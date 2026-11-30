@@ -104,10 +104,13 @@ func (c *Client) touchNode(ctx context.Context) error {
 	n, err := c.st.execN(ctx, c.st.db, "UPDATE {nodes} SET mode = ?, queues = ?, workers = ?, running = ?, started_at = ?, last_seen = ? WHERE id = ?",
 		string(c.mode()), string(raw), workers, running, c.startedAt, now, c.nodeID)
 	if err == nil && n == 0 {
-		_, err = c.st.exec(ctx, c.st.db, "INSERT INTO {nodes} (id, mode, queues, workers, running, started_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		// Another client with this id may insert first (several clients of
+		// one process share the default node id); its row is kept without a
+		// statement error (insertKeep) and the next touch updates it.
+		err = c.st.insertKeep(ctx, c.st.db, "INSERT INTO {nodes} (id, mode, queues, workers, running, started_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)", "id",
 			c.nodeID, string(c.mode()), string(raw), workers, running, c.startedAt, now)
 		if err != nil && c.st.isUnique(err) {
-			err = nil // another client with this id inserted first; the next touch updates it
+			err = nil
 		}
 	}
 	if err == nil {

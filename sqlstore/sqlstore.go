@@ -1014,21 +1014,19 @@ func (c *Client) prepare(ctx context.Context) error {
 	return nil
 }
 
-// ensureLock inserts the lock row name when it is missing. Two clients
-// starting at once both try; the loser's duplicate is the expected
-// outcome.
+// ensureLock inserts the lock row name when it is missing. Every client
+// does this at start, so all but the first find the row there; the insert
+// keeps the existing row without a statement error (insertKeep), so a
+// start of several clients logs nothing on the database server. A unique
+// error from a classifier that still reports one is the same outcome.
 func (c *Client) ensureLock(ctx context.Context, name string) error {
-	err := c.st.retry(ctx, func() error {
-		_, err := c.st.exec(ctx, c.st.db, "INSERT INTO {locks} (name, n) VALUES (?, 0)", name)
+	return c.st.retry(ctx, func() error {
+		err := c.st.insertKeep(ctx, c.st.db, "INSERT INTO {locks} (name, n) VALUES (?, 0)", "name", name)
 		if c.st.isUnique(err) {
 			return nil
 		}
 		return err
 	})
-	if err != nil {
-		return err
-	}
-	return nil
 }
 
 // lockName is the lock row that serialises admission for one workflow.

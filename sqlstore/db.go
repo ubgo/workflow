@@ -213,6 +213,35 @@ func (s *store) execN(ctx context.Context, x sqlb.DBTX, q string, args ...any) (
 	return n, nil
 }
 
+// insertKeep runs insert (a plain INSERT of one row) and leaves the row in
+// place when one with the same key already exists, without a statement
+// error. keyColumn is the table's key, which MySQL's form names.
+//
+// Why it exists: a row every client ensures at start (a lock row, the
+// leader row) is inserted by whichever client comes first, and every other
+// insert finds it there. Letting the database refuse the duplicate gave the
+// same result, but the database logs every refused statement as an error
+// (Postgres: "duplicate key value violates unique constraint"), so each
+// start of a client, and each leader campaign, wrote errors into the
+// server's log that operators then had to learn to ignore.
+//
+// The forms: Postgres and SQLite append ON CONFLICT DO NOTHING (any unique
+// key; SQLite 3.24 and later); MySQL appends ON DUPLICATE KEY UPDATE
+// key = key, which changes nothing and, unlike INSERT IGNORE, still fails
+// on every other error (a NULL in a NOT NULL column, a truncated value).
+//
+// Invariant: only for a row whose existing copy is as good as the new one;
+// a caller that must learn it lost the race keeps the plain INSERT and the
+// unique error (an idempotency key, a cron tick).
+func (s *store) insertKeep(ctx context.Context, x sqlb.DBTX, insert, keyColumn string, args ...any) error {
+	q := insert + " ON CONFLICT DO NOTHING"
+	if s.engine == engineMySQL {
+		q = insert + " ON DUPLICATE KEY UPDATE " + keyColumn + " = " + keyColumn
+	}
+	_, err := s.exec(ctx, x, q, args...)
+	return err
+}
+
 // one reads exactly one row into targets through sqlb's raw query, so the
 // scan targets travel with the statement. It returns sqlb.ErrNoRows when
 // nothing matches.

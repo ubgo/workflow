@@ -4,6 +4,14 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+## [sqlstore 0.2.6] - 2026-11-30
+
+Only the `sqlstore` module changes (tag `sqlstore/v0.2.6`); every other module stays at v0.2.5.
+
+### Fixed
+
+- `sqlstore`: starting a client no longer makes the database log errors. Use case: an app runs its api, its workers and its scheduler as separate processes on one Postgres; every start of each process inserted the same lock rows (`admit:<workflow>`, `admit-scope:<scope>`, the queue limits, the prune lock), and every leader campaign (each node, every third of the lease) inserted the same leader row, and relied on the database refusing the duplicate. The result was right, but Postgres logs each refused statement, so a quiet cluster wrote a `duplicate key value violates unique constraint "workflow_locks_pkey"` burst on every start and a `workflow_leaders_pkey` error every few seconds per scheduler, which hides real errors and sets off log alerts. These inserts, and the insert of a node's row in the nodes table, now keep an existing row without a statement error (`ON CONFLICT DO NOTHING` on Postgres and SQLite, `ON DUPLICATE KEY UPDATE <key> = <key>` on MySQL, which unlike `INSERT IGNORE` still fails on any other error). Inserts whose caller must learn it lost a race (idempotency keys, cron ticks, declared schedules) keep the unique error. New test `TestStartLogsNoRefusedInsert`: three clients with an admission lock row and leader election start at once and campaign; no insert reaches the error classifier as a unique violation (68 did before the change on Postgres).
+
 ## [0.2.5] - 2026-11-28
 
 v0.2.4 was tagged by mistake from a commit that did not contain this release and is retracted; use v0.2.5.

@@ -192,7 +192,10 @@ func (e *LeaderElector) Term() int64 {
 func (e *LeaderElector) Campaign(ctx context.Context) (bool, error) {
 	from := e.clk.Now()
 	now := from.UnixNano()
-	if _, err := e.st.exec(ctx, e.st.db, "INSERT INTO {leaders} (name, holder, lease_until, term) VALUES (?, '', 0, 0)", e.role); err != nil && !e.st.isUnique(err) {
+	// The role's row exists after the first campaign of any node; every
+	// later campaign (each node, every third of the lease) finds it and the
+	// insert keeps it without a statement error (insertKeep).
+	if err := e.st.insertKeep(ctx, e.st.db, "INSERT INTO {leaders} (name, holder, lease_until, term) VALUES (?, '', 0, 0)", "name", e.role); err != nil && !e.st.isUnique(err) {
 		return e.lost(), fmt.Errorf("sqlstore: create the leader row: %w", err)
 	}
 	// term is assigned first: MySQL evaluates SET left to right with the new
