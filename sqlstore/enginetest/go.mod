@@ -14,11 +14,11 @@ replace (
 
 require (
 	github.com/jackc/pgx/v5 v5.7.5
-	github.com/ubgo/sqlb v0.1.1
+	github.com/ubgo/sqlb v0.1.3
 	github.com/ubgo/sqlb/contrib/driver-mysql v0.1.0
 	github.com/ubgo/sqlb/contrib/driver-pgx v0.1.0
 	github.com/ubgo/sqlb/contrib/driver-sqlite v0.1.0
-	github.com/ubgo/sqlb/contrib/migrate v0.1.1
+	github.com/ubgo/sqlb/contrib/migrate v0.1.4
 	github.com/ubgo/workflow v0.2.5
 	github.com/ubgo/workflow/sqlstore v0.2.5
 	github.com/ubgo/workflow/sqlstore/pgnotify v0.2.5
