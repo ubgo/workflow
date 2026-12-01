@@ -133,6 +133,19 @@ if tooNew, ok := errors.AsType[*sqlstore.SchemaTooNewError](err); ok {
 
 The check is per owner: a store's migration only counts against code that knows that store's owner. Another store's migration is named with its owner's last path element, such as `unique/002_x` ([`checkVersion`](ds:block?id=sql-store-checkversion-p7cnnnvj)). So a rollback is a roll forward: fix the newer release and deploy it again.
 
+### Going back after a failed upgrade
+
+Some platforms upgrade a service and move it back to the previous version by themselves when the new one fails its check. By then the new version's `Migrate` has run, and the previous version refuses the database as above, so going back would need a restore that loses everything written since. sqlstore's migrations only add (tables, columns with defaults, indexes), so the previous version can run on that schema. Give it [`WithNewerSchema`](ds:block?id=sql-withnewerschema-ynj789gm), in the release you may go back to:
+
+```go
+c, err := sqlstore.New(db, sqlb.PostgresDialect{}, sqlstore.WithNewerSchema())
+st, err := c.MigrationStatus(ctx) // st.UnknownNames(): what the newer release added
+err = c.Migrate(ctx)              // applies nothing to the newer ledger, returns nil
+err = c.Start(ctx)                // starts
+```
+
+With the option, `Migrate` (the client's and every store's) applies nothing to a ledger a newer release migrated and returns nil, the label backfill included, and `Start` starts. A newer ledger that also lacks one of this code's own migrations, or holds one with another checksum, is still refused: the error is a `SchemaTooNewError` whose `Missing` names them, because the two releases disagree on what ran. A ledger that is not newer is migrated as without the option. [`Client.MigrationStatus`](ds:block?id=sql-client-migrationstatus-vrppc2d3) compares the ledger with the code without changing anything (no lock, no table created), for a health check or a log line that says what the newer release added. Without the option nothing changes: a newer schema is refused.
+
 ## Ship the SQL through your own tool
 
 When DDL goes through goose, Atlas, Flyway, Liquibase or a DBA review, or the app's database user has no DDL rights, take the SQL from [`MigrationScripts(dialect, opts...)`](ds:block?id=sql-migrationscripts-3yurujx6). It returns every migration `Client.Migrate` applies, in order, as [`MigrationScript`](ds:block?id=sql-migrationscript-ucujx4tr) values: `Owner`, `Name` and the exact `Statements`, with table names resolved for the `WithTablePrefix` and `WithSchema` options you pass (others are ignored). Pass the same table options the app gives `New`.
@@ -294,7 +307,7 @@ The program stands in for a newer release by inserting a `099_from_the_future` r
 - Never edit an applied migration's SQL in your own tool: a later [`Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d) compares checksums and refuses the database.
 - With your own tool, record each `(Owner, Name)` there; the next release adds new migrations to `MigrationScripts`, and only those should run.
 - Under `WithSchema`, the ledger is not in that schema ([`ledger`](ds:block?id=sql-store-ledger-79jdgppv)); grants for the app user must cover the `search_path` schema's `<prefix>migrations` table too.
-- Restarting a worker of the old release after the new `Migrate` fails with [`ErrSchemaTooNew`](ds:block?id=sql-errschematoonew-ry9z2uyp).
+- Restarting a worker of the old release after the new `Migrate` fails with [`ErrSchemaTooNew`](ds:block?id=sql-errschematoonew-ry9z2uyp), unless that release runs with `WithNewerSchema` ([Going back after a failed upgrade](#going-back-after-a-failed-upgrade)).
 - Migration `005_run_labels` creates the label index but cannot fill it in SQL, since the labels are JSON decoded in Go. `Migrate` runs the backfill ([`Client.IndexLabels`](ds:block?id=sql-client-indexlabels-ccg4tdkz)) after the scripts; with your own tool, call `IndexLabels` once after applying 005, or label searches miss the older runs ([Search by label](../jobs/manage-runs.md#the-label-index-on-the-sql-driver)).
 
 ## Related

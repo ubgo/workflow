@@ -132,11 +132,14 @@ type store struct {
 	classify   ErrorClassifier
 	txAttempts int
 	ids        IDGenerator
+	// allowNewer is WithNewerSchema's switch: a ledger a newer release
+	// migrated is lived with (nothing applied) instead of refused.
+	allowNewer bool
 }
 
 func newStore(db *sql.DB, d sqlb.Dialect, c *Client) *store {
 	s := &store{db: db, d: d, engine: sqlb.DialectName(d), prefix: c.prefix, schema: c.schema,
-		classify: c.classify, txAttempts: c.txAttempts, ids: c.ids}
+		classify: c.classify, txAttempts: c.txAttempts, ids: c.ids, allowNewer: c.allowNewer}
 	pairs := make([]string, 0, 2*len(allTables))
 	for _, t := range allTables {
 		pairs = append(pairs, "{"+t+"}", s.table(t))

@@ -4,6 +4,15 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+## [sqlstore 0.2.7] - 2026-12-01
+
+Only the `sqlstore` module changes (tag `sqlstore/v0.2.7`); every other module stays at v0.2.5.
+
+### Added
+
+- `sqlstore`: `WithNewerSchema` lets a client run on a database a newer release migrated, and `Client.MigrationStatus` says what the ledger holds. Use case: a platform upgrades a service that runs `Migrate` at start and moves it back to the previous version when the new one fails its check; the new version has already migrated the database, and the previous version refused it with `ErrSchemaTooNew`, so going back needed a restore that lost everything written since. sqlstore's migrations only add, so the previous version can run on that schema. With the option, `Migrate` (the client's and every store's) applies nothing to a newer ledger and returns nil, the label backfill included, and `Start` starts; a newer ledger that lacks or changed one of this code's own migrations is still refused, with the new `SchemaTooNewError.Missing` naming them. `MigrationStatus` compares the ledger with the code without a lock or a write (sqlb `contrib/migrate` v0.1.4's `Ledger.Status`). Without the option nothing changes. The guide's new section is [Going back after a failed upgrade](docs/operations/migrations.md#going-back-after-a-failed-upgrade).
+- `sqlstore` now requires `github.com/ubgo/sqlb` v0.1.3 and `github.com/ubgo/sqlb/contrib/migrate` v0.1.4.
+
 ## [sqlstore 0.2.6] - 2026-11-30
 
 Only the `sqlstore` module changes (tag `sqlstore/v0.2.6`); every other module stays at v0.2.5.

@@ -593,6 +593,8 @@ type Client struct {
 	tickObservers []workflow.TickObserver
 	// enqueueOnly is WithEnqueueOnly; doneOnce closes done on its Stop.
 	enqueueOnly bool
+	// allowNewer is set by WithNewerSchema (newer.go).
+	allowNewer bool
 	doneOnce    sync.Once
 	// errHistory is WithErrorHistory: how many attempt errors a run keeps
 	// (0 or less: none).
@@ -926,7 +928,7 @@ func (c *Client) Start(ctx context.Context) error {
 	if err := c.checkSchema(ctx); err != nil {
 		return err
 	}
-	if err := c.checkVersion(ctx); err != nil {
+	if err := c.checkStartVersion(ctx); err != nil {
 		return err
 	}
 	if err := c.prepare(ctx); err != nil {

@@ -43,10 +43,19 @@ var ErrSchemaTooNew = errors.New("sqlstore: the database schema is newer than th
 //ds:def id=sql-schematoonewerror-uzbczmue owner=@khanakia stability=api
 type SchemaTooNewError struct {
 	Unknown []string
+	// Missing, set only under WithNewerSchema, are this code's own
+	// migrations the newer database lacks or holds with another checksum:
+	// the newer release and this one disagree on what ran, so this code
+	// cannot live with the database even though newer schemas are allowed.
+	Missing []string
 }
 
 func (e *SchemaTooNewError) Error() string {
-	return ErrSchemaTooNew.Error() + ": unknown migration(s) " + strings.Join(e.Unknown, ", ") + "; upgrade this client"
+	msg := ErrSchemaTooNew.Error() + ": unknown migration(s) " + strings.Join(e.Unknown, ", ")
+	if len(e.Missing) > 0 {
+		return msg + ", and it lacks or changed this code's migration(s) " + strings.Join(e.Missing, ", ") + "; this client cannot run on it"
+	}
+	return msg + "; upgrade this client"
 }
 
 // Is makes errors.Is(err, ErrSchemaTooNew) true.
@@ -162,19 +171,32 @@ func (s *store) ledger() (migrate.Ledger, error) {
 // too, so Client.UniqueStore and Client.DebounceStore need no Migrate of
 // their own. Last it runs IndexLabels, the label index backfill of
 // migration 005, which finds nothing to do once the index is current.
+// Under WithNewerSchema a ledger a newer release migrated is lived with
+// instead: nothing is applied, IndexLabels included (newer.go).
 //
 //ds:def id=sql-client-migrate-vdt8uy3d owner=@khanakia stability=stable
 func (c *Client) Migrate(ctx context.Context) error {
-	if err := c.st.migrate(ctx, c.st.allMigrations()); err != nil {
+	ms := c.st.allMigrations()
+	newer, err := c.st.livesWithNewer(ctx, ms)
+	if err != nil || newer {
+		// A newer release's ledger under WithNewerSchema: nothing is
+		// applied, and the label backfill is that release's business.
 		return err
 	}
-	_, err := c.IndexLabels(ctx)
+	if err := c.st.migrate(ctx, ms); err != nil {
+		return err
+	}
+	_, err = c.IndexLabels(ctx)
 	return err
 }
 
 // migrate applies ms (each owner's full list) under the ledger's lock,
-// refusing a database a newer release migrated.
+// refusing a database a newer release migrated, or, under WithNewerSchema,
+// applying nothing to one this code can live with (livesWithNewer).
 func (s *store) migrate(ctx context.Context, ms []migrate.Migration) error {
+	if newer, err := s.livesWithNewer(ctx, ms); err != nil || newer {
+		return err
+	}
 	// The early check names the unknown migrations; the ledger's own
 	// RefuseUnknown repeats it under the lock, for a newer release that
 	// migrates between the two.
@@ -227,11 +249,7 @@ func (s *store) checkVersion(ctx context.Context, ms []migrate.Migration) error 
 	var unknown []string
 	for _, r := range rows {
 		if owners[r.Owner] && !known[[2]string{r.Owner, r.Name}] {
-			name := r.Name
-			if r.Owner != s.owner(MigrationOwner) {
-				name = strings.TrimSuffix(r.Owner[strings.LastIndex(r.Owner, "/")+1:], "@"+s.schema) + "/" + r.Name
-			}
-			unknown = append(unknown, name)
+			unknown = append(unknown, s.displayName(r.Owner, r.Name))
 		}
 	}
 	if len(unknown) > 0 {
@@ -239,6 +257,15 @@ func (s *store) checkVersion(ctx context.Context, ms []migrate.Migration) error 
 		return &SchemaTooNewError{Unknown: unknown}
 	}
 	return nil
+}
+
+// displayName is how an error names a recorded migration: sqlstore's own
+// bare, another owner's with the owner's last path element (unique/002_x).
+func (s *store) displayName(owner, name string) string {
+	if owner == s.owner(MigrationOwner) {
+		return name
+	}
+	return strings.TrimSuffix(owner[strings.LastIndex(owner, "/")+1:], "@"+s.schema) + "/" + name
 }
 
 // MigrationScript is one migration as SQL text: the exact statements

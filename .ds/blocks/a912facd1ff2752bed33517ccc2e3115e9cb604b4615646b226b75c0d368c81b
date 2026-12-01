@@ -1,0 +1,14 @@
+func (c *Client) Migrate(ctx context.Context) error {
+	ms := c.st.allMigrations()
+	newer, err := c.st.livesWithNewer(ctx, ms)
+	if err != nil || newer {
+		// A newer release's ledger under WithNewerSchema: nothing is
+		// applied, and the label backfill is that release's business.
+		return err
+	}
+	if err := c.st.migrate(ctx, ms); err != nil {
+		return err
+	}
+	_, err = c.IndexLabels(ctx)
+	return err
+}
