@@ -57,64 +57,10 @@ var _ events.LineageStore = (*LineageStore)(nil)
 const LineageMigrationOwner = "ubgo/workflow/sqlstore/lineage"
 
 // tblLineage is LineageStore's table stem, resolved by the store itself
-// because the table belongs to its own migration list.
+// because the table belongs to its own owner.
 //
 //ds:def id=sql-tbllineage-6729y5yp owner=@khanakia stability=stable
 const tblLineage = "lineage"
-
-// lineageMigrations is every LineageStore schema change, in order, under
-// the same rules as migrations: never edit a released one, append a new
-// one.
-//
-//ds:def id=sql-lineagestore-lineagemigrations-9yyjjh6e owner=@khanakia stability=stable
-func (s *LineageStore) lineageMigrations() []migrate.Migration {
-	stmts := s.st.render(lineageDefs(typesFor(s.st.engine)))
-	for i, q := range stmts {
-		stmts[i] = s.names.Replace(q)
-	}
-	return []migrate.Migration{
-		{Owner: s.st.owner(LineageMigrationOwner), Name: "001_lineage", Script: s.st.script(stmts)},
-	}
-}
-
-// lineageDefs is LineageStore's table. Its rendered text is frozen once
-// released, like ddl.
-func lineageDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblLineage, lines: []string{
-		// id orders records by recording: Find breaks ties of At by it,
-		// latest first.
-		"id " + t.serial,
-		// ident is the SHA-256 in hex of the identifying fields. Its
-		// unique constraint is what makes Record idempotent across
-		// processes (ADR-0003, a structural constraint): the second
-		// insert of one fact loses.
-		"ident " + t.id + " NOT NULL",
-		"kind " + t.name + " NOT NULL",
-		// ds_hash is the SHA-256 in hex of the dataset, the indexed
-		// form: a dataset name (an S3 prefix, a URI) can be longer than
-		// an indexable column; dataset keeps the name as given.
-		"ds_hash " + t.id + " NOT NULL",
-		"dataset " + t.text + " NOT NULL",
-		"version " + t.text + " NOT NULL",
-		// run and trig are indexed (Outputs and Inputs, a trigger's last
-		// consumed version); workflow and step are only returned.
-		"run " + t.name + " NOT NULL",
-		"workflow " + t.text + " NOT NULL",
-		"step " + t.text + " NOT NULL",
-		"trig " + t.name + " NOT NULL",
-		// meta is Lineage.Meta as a JSON object, empty for a nil map.
-		"meta " + t.text + " NOT NULL",
-		// at_s and at_n are Lineage.At in Unix seconds and the
-		// nanoseconds within the second.
-		"at_s " + t.int + " NOT NULL",
-		"at_n " + t.int + " NOT NULL",
-		"UNIQUE (ident)",
-	}, indexes: []index{
-		{"dataset", "ds_hash, kind, at_s, at_n, id"},
-		{"run", "run, at_s, at_n, id"},
-		{"trig", "trig, ds_hash, at_s, at_n, id"},
-	}}}
-}
 
 // NewLineageStore returns the lineage store over db for dialect d. Of the
 // Options, WithTablePrefix, WithSchema, WithTxAttempts and
@@ -139,21 +85,25 @@ func (c *Client) LineageStore() *LineageStore {
 	return &LineageStore{st: c.st, names: strings.NewReplacer("{"+tblLineage+"}", c.st.table(tblLineage))}
 }
 
-// Migrate creates the lineage table (its own migration list, under the
-// same ledger and lock as Client.Migrate), and nothing else.
+// Migrate creates the lineage table with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
 //
 //ds:def id=sql-lineagestore-migrate-5nmd5b3c owner=@khanakia stability=stable
-func (s *LineageStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.lineageMigrations())
-}
+func (s *LineageStore) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }
 
-// MigrationScripts returns the store's migrations as SQL text, with table
-// names resolved for its prefix and schema, for teams whose DDL goes
-// through their own pipeline (see the package's MigrationScripts).
-//
-//ds:def id=sql-lineagestore-migrationscripts-8q862stq owner=@khanakia stability=stable
-func (s *LineageStore) MigrationScripts() []MigrationScript {
-	return scriptsOf(s.lineageMigrations())
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (s *LineageStore) Contribution() migrate.Contribution { return s.st.contribution(s.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (s *LineageStore) LegacyLedger() migrate.LegacyLedger { return s.st.legacyLedger(s.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (s *LineageStore) part() part {
+	return part{LineageMigrationOwner, lineageTables, s.lineageMigrations}
 }
 
 // lineageIdent is the hash of l's identifying fields, each length-prefixed

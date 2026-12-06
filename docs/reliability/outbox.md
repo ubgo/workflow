@@ -12,7 +12,7 @@ When the queue is the same SQL database and no enqueue middleware is needed, [`E
 
 ## Write jobs inside your transaction
 
-[`outbox.New(db, dialect, opts...)`](ds:block?id=outbox-new-2c322ued) returns an [`Outbox`](ds:block?id=outbox-outbox-apbjta4y), which holds no state of its own: every entry is a row. [`Migrate`](ds:block?id=outbox-outbox-migrate-dkanysjn) creates the table through the same versioned ledger sqlstore uses, under its own owner, and is explicit: `Write` and relays never migrate. Then [`Write(ctx, tx, job)`](ds:block?id=outbox-outbox-write-pxkp6pag) adds the job inside the app's transaction and returns the entry's ID:
+[`outbox.New(db, dialect, opts...)`](ds:block?id=outbox-new-2c322ued) returns an [`Outbox`](ds:block?id=outbox-outbox-apbjta4y), which holds no state of its own: every entry is a row. [`Migrate`](ds:block?id=outbox-outbox-migrate-dkanysjn) creates the table with sqlb's auto mode, on the same ledger sqlstore uses, under its own owner, and is explicit: `Write` and relays never migrate. Then [`Write(ctx, tx, job)`](ds:block?id=outbox-outbox-write-pxkp6pag) adds the job inside the app's transaction and returns the entry's ID:
 
 <!-- snippet: examples/outbox/main.go#write -->
 ```go
@@ -44,7 +44,7 @@ if err := tx.Commit(); err != nil {
 }
 ```
 
-The example's clock is a fake one ([`outbox.WithClock`](ds:block?id=outbox-withclock-bbxuj3eu)), so the backoff below passes on demand. [`WithTablePrefix`](ds:block?id=outbox-withtableprefix-r9udebxk) names the table ([`wf_`](ds:block?id=outbox-defaulttableprefix-rjhz5epr) by default), [`WithSchema`](ds:block?id=outbox-withschema-vyhab4c4) puts it in a Postgres schema, [`WithIDGenerator`](ds:block?id=outbox-withidgenerator-sa4cq8nf) replaces the entry ID format (`obx_` and 32 hex characters: [`DefaultIDGenerator`](ds:block?id=outbox-defaultidgenerator-md5cgbac), [`randomID`](ds:block?id=outbox-randomid-ms2ck98b)), and [`WithLogger`](ds:block?id=outbox-withlogger-32st7x3h) takes what a relay cannot report to a caller. [`outbox.MigrationScripts(dialect, opts...)`](ds:block?id=outbox-migrationscripts-w4t9z546) returns the same migration as SQL text for teams that apply DDL with their own tool.
+The example's clock is a fake one ([`outbox.WithClock`](ds:block?id=outbox-withclock-bbxuj3eu)), so the backoff below passes on demand. [`WithTablePrefix`](ds:block?id=outbox-withtableprefix-r9udebxk) names the table ([`wf_`](ds:block?id=outbox-defaulttableprefix-rjhz5epr) by default), [`WithSchema`](ds:block?id=outbox-withschema-vyhab4c4) puts it in a Postgres schema, [`WithIDGenerator`](ds:block?id=outbox-withidgenerator-sa4cq8nf) replaces the entry ID format (`obx_` and 32 hex characters: [`DefaultIDGenerator`](ds:block?id=outbox-defaultidgenerator-md5cgbac), [`randomID`](ds:block?id=outbox-randomid-ms2ck98b)), and [`WithLogger`](ds:block?id=outbox-withlogger-32st7x3h) takes what a relay cannot report to a caller. [`outbox.InstallScript(dialect, opts...)`](ds:block?id=outbox-installscript-b8n2kt4r) returns the table's DDL for teams that apply DDL with their own tool, and an app that migrates its modules in one `migrate.Auto` call passes [`Contribution()`](ds:block?id=outbox-outbox-contribution-z3m8rk2v) there, with [`LegacyLedger()`](ds:block?id=outbox-outbox-legacyledger-q6w2hn8d) in its `Config.Legacy` ([`MigrateConfig`](ds:block?id=outbox-outbox-migrateconfig-v9k4xp7c) is what `Migrate` runs with).
 
 ## Relay entries to any client
 
@@ -167,6 +167,6 @@ accepted: 1, idempotency key sent: ""
 
 - [Transactional enqueue](transactional-enqueue.md): no relay, when the queue is the same SQL database.
 - [Idempotency keys](../jobs/idempotency.md): what the target does with the key the relay sends.
-- [Migrations](../operations/migrations.md): the shared ledger and `MigrationScripts`.
+- [Migrations](../operations/migrations.md): the shared ledger, `InstallScript` and one `migrate.Auto` call for the whole app.
 - [Failover](failover.md): another way to keep accepting jobs while an engine is down.
 - Example: [examples/outbox](../../examples/outbox/).

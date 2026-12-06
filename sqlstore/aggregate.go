@@ -57,60 +57,13 @@ const AggregateMigrationOwner = "ubgo/workflow/sqlstore/aggregate"
 
 // The aggregate tables' stems. They are resolved by the store itself, not
 // by the client's table list, because the tables belong to this store's
-// own migration list.
+// own owner.
 const (
 	//ds:def id=sql-tblaggitems-9za63rfa owner=@khanakia stability=stable
 	tblAggItems = "aggregate_items"
 	//ds:def id=sql-tblagggroups-rtvhqbte owner=@khanakia stability=stable
 	tblAggGroups = "aggregate_groups"
 )
-
-// aggregateMigrations is every AggregateStore schema change, in order,
-// under the same rules as migrations: never edit a released one, append a
-// new one.
-//
-//ds:def id=sql-aggregatestore-aggregatemigrations-qep75jy2 owner=@khanakia stability=stable
-func (s *AggregateStore) aggregateMigrations() []migrate.Migration {
-	stmts := s.st.render(aggregateDefs(typesFor(s.st.engine)))
-	for i, q := range stmts {
-		stmts[i] = s.names.Replace(q)
-	}
-	return []migrate.Migration{
-		{Owner: s.st.owner(AggregateMigrationOwner), Name: "001_aggregate", Script: s.st.script(stmts)},
-	}
-}
-
-// aggregateDefs is AggregateStore's tables. Their rendered text is frozen
-// once released, like ddl.
-func aggregateDefs(t sqlTypes) []tableDef {
-	return []tableDef{
-		{stem: tblAggGroups, lines: []string{
-			// group_hash is the SHA-256 of the group in hex, as in
-			// unique_locks: a fixed-width primary key whatever the group's
-			// length. The primary key is what makes two first Appends of
-			// one group race to one row (ADR-0003, a structural
-			// constraint).
-			"group_hash " + t.id + " NOT NULL PRIMARY KEY",
-			// gkey is the group as given, for an operator reading the
-			// table.
-			"gkey " + t.text + " NOT NULL",
-			// ver is bumped first by every Append and Take, which is how
-			// they lock the group before reading its items.
-			"ver " + t.int + " NOT NULL",
-		}},
-		{stem: tblAggItems, lines: []string{
-			// id orders a group's items: rows are inserted under the
-			// group's lock, so a later item always has a larger id.
-			"id " + t.serial,
-			"group_hash " + t.id + " NOT NULL",
-			// item is the payload as Append got it.
-			"item " + t.blob + " NOT NULL",
-			// at_ns is Append's now in Unix nanoseconds; the oldest
-			// pending one is the group's first.
-			"at_ns " + t.int + " NOT NULL",
-		}, indexes: []index{{"group_id", "group_hash, id"}}},
-	}
-}
 
 // NewAggregateStore returns the aggregate store over db for dialect d. Of
 // the Options, WithTablePrefix, WithSchema, WithTxAttempts and
@@ -137,29 +90,25 @@ func (c *Client) AggregateStore() *AggregateStore {
 	)}
 }
 
-// Migrate creates the aggregate tables (their own migration list, under
-// the same ledger and lock as Client.Migrate), and nothing else.
+// Migrate creates the aggregate tables with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
 //
 //ds:def id=sql-aggregatestore-migrate-fw595ta7 owner=@khanakia stability=stable
-func (s *AggregateStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.aggregateMigrations())
-}
+func (s *AggregateStore) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }
 
-// MigrationScripts returns the store's migrations as SQL text, with table
-// names resolved for its prefix and schema, for teams whose DDL goes
-// through their own pipeline (see the package's MigrationScripts).
-//
-//ds:def id=sql-aggregatestore-migrationscripts-g5bh3kkg owner=@khanakia stability=stable
-func (s *AggregateStore) MigrationScripts() []MigrationScript {
-	var out []MigrationScript
-	for _, m := range s.aggregateMigrations() {
-		ms := MigrationScript{Owner: m.Owner, Name: m.Name}
-		for _, st := range m.Script {
-			ms.Statements = append(ms.Statements, st.SQL)
-		}
-		out = append(out, ms)
-	}
-	return out
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (s *AggregateStore) Contribution() migrate.Contribution { return s.st.contribution(s.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (s *AggregateStore) LegacyLedger() migrate.LegacyLedger { return s.st.legacyLedger(s.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (s *AggregateStore) part() part {
+	return part{AggregateMigrationOwner, aggregateTables, s.aggregateMigrations}
 }
 
 // Append implements middleware.AggregateStore, atomically per group (see

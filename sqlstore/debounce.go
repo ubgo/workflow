@@ -57,40 +57,6 @@ var _ middleware.DebounceStore = (*DebounceStore)(nil)
 //ds:def id=sql-debouncemigrationowner-v2wud9py owner=@khanakia stability=stable
 const DebounceMigrationOwner = "ubgo/workflow/sqlstore/debounce"
 
-// debounceMigrations is every DebounceStore schema change, in order, under
-// the same rules as migrations: never edit a released one, append a new one.
-//
-//ds:def id=sql-store-debouncemigrations-gfww36g2 owner=@khanakia stability=stable
-func (s *store) debounceMigrations() []migrate.Migration {
-	return []migrate.Migration{
-		{Owner: s.owner(DebounceMigrationOwner), Name: "001_debounce", Script: s.script(s.render(debounceDefs(typesFor(s.engine))))},
-	}
-}
-
-// debounceDefs is DebounceStore's table. Its rendered text is frozen once
-// released, like ddl.
-func debounceDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblDebounce, lines: []string{
-		// key_hash is the SHA-256 of the key in hex, as in unique_locks: a
-		// fixed-width primary key whatever the key's length. The primary key
-		// is what makes two first Swaps of one key race to one row
-		// (ADR-0003, a structural constraint).
-		"key_hash " + t.id + " NOT NULL PRIMARY KEY",
-		// dkey is the key as given, for an operator reading the table.
-		"dkey " + t.text + " NOT NULL",
-		// first_at and run_at are DebounceBurst.First and RunAt in Unix
-		// nanoseconds.
-		"first_at " + t.int + " NOT NULL",
-		"run_at " + t.int + " NOT NULL",
-		// run_id and scheduled_id are DebounceBurst.Ref; empty when unset.
-		"run_id " + t.name + " NOT NULL",
-		"scheduled_id " + t.name + " NOT NULL",
-		// ver is bumped first by every Swap, which is how Swap locks the
-		// row before reading it.
-		"ver " + t.int + " NOT NULL",
-	}, indexes: []index{{"run_at", "run_at"}}}}
-}
-
 // NewDebounceStore returns the debounce store over db for dialect d. Of the
 // Options, WithTablePrefix, WithSchema, WithClock (pruning), WithTxAttempts
 // and WithErrorClassifier apply; the others configure a Client and are
@@ -111,13 +77,24 @@ func NewDebounceStore(db *sql.DB, d sqlb.Dialect, opts ...Option) (*DebounceStor
 //ds:def id=sql-client-debouncestore-hxs5szus owner=@khanakia stability=stable
 func (c *Client) DebounceStore() *DebounceStore { return &DebounceStore{st: c.st, clk: c.clk} }
 
-// Migrate creates the debounce table (its own migration list, under the
-// same ledger and lock as Client.Migrate), and nothing else.
+// Migrate creates the debounce table with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
 //
 //ds:def id=sql-debouncestore-migrate-b4je72m3 owner=@khanakia stability=stable
-func (s *DebounceStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.st.debounceMigrations())
-}
+func (s *DebounceStore) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }
+
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (s *DebounceStore) Contribution() migrate.Contribution { return s.st.contribution(s.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (s *DebounceStore) LegacyLedger() migrate.LegacyLedger { return s.st.legacyLedger(s.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (s *DebounceStore) part() part { return s.st.partOf(DebounceMigrationOwner) }
 
 // debounceCols is the column list a burst is read with, in scan order.
 const debounceCols = "first_at, run_at, run_id, scheduled_id"

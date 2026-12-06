@@ -100,7 +100,7 @@ go run ./examples/internal/doccheck/snippets -root . -sync docs/reliability/fail
 
 **Every closed-set value is a named constant, and every exported symbol has a doc comment** that says why it exists and what stays true, not what the code does.
 
-**Schema changes are new numbered migrations.** `sqlstore` and `sqlstore/outbox` apply numbered migrations through sqlb's `contrib/migrate` ledger ([`migrations`](ds:block?id=sql-store-migrations-sysbsdpd)); an applied migration is never edited, since the ledger stores each one's checksum.
+**Schema changes are changes to the declarations.** `sqlstore` and `sqlstore/outbox` declare every table once (`sqlstore/tables.go`, [`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)) and sqlb's `contrib/migrate` auto mode brings a database to them. A change raises the owner's [`Generation`](ds:block?id=sql-generation-t2v7mq4k) in the same commit (`TestGenerations` and `testdata/generations.txt` in `sqlstore/enginetest` fail otherwise), and on SQLite and MySQL auto mode only creates tables and adds columns, so new data goes in a new table. The numbered migrations of the releases before auto mode are frozen history in `sqlstore/legacy.go` ([`migrations`](ds:block?id=sql-store-migrations-sysbsdpd)): never edit them, since adoption checks each recorded row's checksum against them.
 
 ## Tests
 

@@ -1,15 +1,17 @@
 # Migrations
 
-The SQL driver's schema is a list of numbered migrations. You apply them in one of two ways: [`Client.Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d), which records each one in a ledger table under the engine's migration lock, or [`sqlstore.MigrationScripts`](ds:block?id=sql-migrationscripts-3yurujx6), which hands the same SQL to your own tool (goose, Atlas, Flyway, Liquibase, a DBA review). Either way, nothing is applied behind your back: `Start` never migrates ([`Start`](ds:block?id=sql-client-start-ab8ayzsy)).
+The SQL driver declares its tables once and hands them to sqlb's `contrib/migrate` auto mode, which compares the declarations with the live database and makes what is missing. You apply them in one of three ways: [`Client.Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d), which runs `migrate.Auto` for the SQL driver alone; your application's own `migrate.Auto` call, which takes the driver's [`Contributions`](ds:block?id=sql-client-contributions-r8n3vq6x) beside your own modules' tables; or [`sqlstore.InstallScript`](ds:block?id=sql-installscript-m3c7wq9z), which hands the DDL of an empty database to your own tool (goose, Atlas, Flyway, Liquibase, a DBA review). Either way, nothing is applied behind your back: `Start` never migrates ([`Start`](ds:block?id=sql-client-start-ab8ayzsy)).
+
+Releases up to v0.2.7 built the same tables with numbered migrations. A database they migrated switches on the first `Migrate` of this release, with nothing run again ([Upgrading from numbered migrations](#upgrading-from-numbered-migrations)).
 
 ## Before you start
 
-- A [SQL driver](../drivers/sqlstore.md) client, or a [UniqueStore or DebounceStore](#each-stores-migration-list) on its own.
+- A [SQL driver](../drivers/sqlstore.md) client, or a [UniqueStore or DebounceStore](#each-stores-owner) on its own.
 - For [`WithSchema`](ds:block?id=sql-withschema-es3gsbyz), a Postgres schema that already exists: `Migrate` does not create it.
 
 ## Run the migrations
 
-Call `Migrate` at deploy time, before `Start`. It is safe to run from every process at once: the ledger applies each migration once, serialised by the engine's own lock (an advisory lock on Postgres, a named lock on MySQL, a lock table on SQLite: [`ledger`](ds:block?id=sql-store-ledger-79jdgppv)). A second call is a no-op ([`Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d)).
+Call `Migrate` at deploy time, before `Start`. It is safe to run from every process at once: each change is applied once, with its ledger row, serialised by the engine's own lock (an advisory lock on Postgres, a named lock on MySQL, a lock table on SQLite), and a second call finds nothing to do ([`Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d)).
 
 <!-- snippet: examples/migrations-export/main.go#migrate -->
 ```go
@@ -18,57 +20,82 @@ if err != nil {
 	return err
 }
 // Run it at deploy time, before Start, from as many processes as you
-// like: the ledger applies each migration once, under the engine's lock.
+// like: each change is applied once, with its ledger row, under the
+// engine's lock.
 if err := c.Migrate(ctx); err != nil {
 	return err
 }
-if err := c.Migrate(ctx); err != nil { // a second call is a no-op
+if err := c.Migrate(ctx); err != nil { // a second call finds nothing to do
 	return err
 }
 ```
 
-The ledger is a table named `<prefix>migrations` (`wf_migrations` by default: [`ledger`](ds:block?id=sql-store-ledger-79jdgppv), [`defaultTablePrefix`](ds:block?id=sql-defaulttableprefix-2cbmbc9h)), one row per applied migration, keyed by owner and name. After `Migrate` on an empty database it holds:
+The ledger is sqlb's, a table named `<prefix>sqlb_migrations` (`wf_sqlb_migrations` by default: [`MigrateConfig`](ds:block?id=sql-client-migrateconfig-p4x8tn2w), [`defaultTablePrefix`](ds:block?id=sql-defaulttableprefix-2cbmbc9h)). For each owner it records every change it applied (a table created, a column added), the data steps it ran, and the state the owner's declarations reached, keyed by owner and name. After `Migrate` on an empty database it holds, per owner:
 
 ```text
-ubgo/workflow/sqlstore 001_initial
-ubgo/workflow/sqlstore 002_schedule_misfire
-ubgo/workflow/sqlstore 003_queues_admin
-ubgo/workflow/sqlstore 004_run_states_chain
-ubgo/workflow/sqlstore 005_run_labels
-ubgo/workflow/sqlstore 006_schedule_history
-ubgo/workflow/sqlstore/debounce 001_debounce
-ubgo/workflow/sqlstore/output 001_output
-ubgo/workflow/sqlstore/unique 001_unique
+ubgo/workflow/sqlstore change x38
+ubgo/workflow/sqlstore state x1
+ubgo/workflow/sqlstore statement x4
+ubgo/workflow/sqlstore step x1
+ubgo/workflow/sqlstore/unique change x2
+ubgo/workflow/sqlstore/unique state x1
+...
 ```
 
-[`sqlstore.MigrationOwner`](ds:block?id=sql-migrationowner-abfzxxtf) (`ubgo/workflow/sqlstore`) owns the queue's own list, so an app that keeps its own migrations in a ledger table of the same name never collides with these. A released migration is never edited: the ledger stores a checksum, and an edited script is refused on every database that applied it ([`migrations`](ds:block?id=sql-store-migrations-sysbsdpd)). A schema change is a new migration appended to the list. There are no down migrations.
+[`sqlstore.MigrationOwner`](ds:block?id=sql-migrationowner-abfzxxtf) (`ubgo/workflow/sqlstore`) owns the queue's tables, so an app that keeps its own modules in a ledger of the same name never collides with them. Every owner states the [`Generation`](ds:block?id=sql-generation-t2v7mq4k) of its declarations; a release that changes a table raises it, and an older release then knows the database is newer than it ([Rolling back the code](#rolling-back-the-code)). There are no down migrations, and nothing is ever dropped.
 
-The deploy order for a release that adds a migration (as `002_schedule_misfire` did for the misfire table, `003_queues_admin` for queues, retry overrides, pauses and schedule windows, `004_run_states_chain` for job chains and the discarded status, `005_run_labels` for the label index, `006_schedule_history` for schedule overlap, last fire and per-attempt errors, `001_debounce` for the debounce table, and `001_output` for captured output):
+What auto mode makes depends on the engine. On Postgres it makes every change sqlb's auto mode knows (tables, columns, indexes, defaults, types). On SQLite and MySQL it creates tables and adds columns, and refuses any other difference with `migrate.ErrNotInPhase1` until sqlb's phase 2. sqlstore's history only ever added tables, so every database a numbered release made switches on all three engines.
+
+The deploy order for a release that changes a table:
 
 1. Run `Migrate` with the new code (a release step, an init container, or the first process to start).
-2. Then start the new workers. `Start` checks that every table it needs is readable and fails with "table ... is not readable (run Migrate, or apply MigrationScripts, first)" otherwise ([`checkSchema`](ds:block?id=sql-client-checkschema-5y2gj6z7)).
-3. Workers of the old release that are already running are not checked again: the version check ([`checkVersion`](ds:block?id=sql-store-checkversion-p7cnnnvj)) happens only in `Migrate` and `Start`. One that restarts after step 1 is refused, as the next section explains, so finish the rollout rather than restarting old workers.
+2. Then start the new workers. `Start` checks that every table it needs is readable and fails with "table ... is not readable (run Migrate, or apply InstallScript, first)" otherwise ([`checkSchema`](ds:block?id=sql-client-checkschema-5y2gj6z7)).
+3. Workers of the old release that are already running are not checked again: the version check happens only in `Migrate` and `Start`. One that restarts after step 1 is refused, as [Rolling back the code](#rolling-back-the-code) explains, unless it runs with `WithNewerSchema`.
 
-## Each store's migration list
+## One migrate.Auto call for the whole application
 
-The stores that apps use without the queue have their own lists, under their own owners, in the same ledger table and under the same lock:
+An application that declares its own tables with `contrib/migrate` passes sqlstore's contributions in its one `migrate.Auto` call, so the whole database is on one ledger and planned together. [`Client.Contributions`](ds:block?id=sql-client-contributions-r8n3vq6x) is every owner `Client.Migrate` applies; [`Client.MigrateConfig`](ds:block?id=sql-client-migrateconfig-p4x8tn2w) is the `migrate.Config` it runs with, which names the ledger, the lock every sqlstore release has taken and, in `Legacy`, the rows the numbered releases left ([`LegacyLedgers`](ds:block?id=sql-client-legacyledgers-c5w9kd3m)):
 
-| Store | Owner constant | Migrations | Applied by |
-|---|---|---|---|
-| The queue | `sqlstore.MigrationOwner` | [`migrations`](ds:block?id=sql-store-migrations-sysbsdpd): `001_initial`, `002_schedule_misfire`, `003_queues_admin`, `004_run_states_chain`, `005_run_labels`, `006_schedule_history`, `007_leader_archive`, `008_run_info_nodes`, `009_schedule_tenant`, `010_run_version`, `011_fair_turns`, `012_concurrency_limits`, `013_run_hold`, `014_checkpoints_coalesce_schedule_idempotency`, `015_run_scopes` | `Client.Migrate` |
-| `UniqueStore` (durable unique jobs) | `sqlstore.UniqueMigrationOwner` | [`uniqueMigrations`](ds:block?id=sql-store-uniquemigrations-b2uddpwt): `001_unique`, `002_unique_holder` | `Client.Migrate` or `UniqueStore.Migrate` |
-| `DebounceStore` (durable debounce) | `sqlstore.DebounceMigrationOwner` | [`debounceMigrations`](ds:block?id=sql-store-debouncemigrations-gfww36g2): `001_debounce` | `Client.Migrate` or `DebounceStore.Migrate` |
-| `OutputStore` (captured step output) | `sqlstore.OutputMigrationOwner` (`ubgo/workflow/sqlstore/output`) | [`outputMigrations`](ds:block?id=sql-store-outputmigrations-v26pg56t): `001_output` | `Client.Migrate` or `OutputStore.Migrate` |
-| `JournalStore` (memoised results; `PromiseStore` shares its table: [`PromiseStore.Migrate`](ds:block?id=sql-promisestore-migrate-vbtntpgy)) | `sqlstore.JournalMigrationOwner` | [`journalMigrations`](ds:block?id=sql-store-journalmigrations-qu36ngwz): `001_journal` | `Client.Migrate` or `JournalStore.Migrate` |
-| `BucketStore` (upstream limits) | `sqlstore.BucketMigrationOwner` | [`bucketMigrations`](ds:block?id=sql-store-bucketmigrations-tva2x5qu): `001_buckets` | `Client.Migrate` or `BucketStore.Migrate` |
-| `DataStore` (run, folder and global data) | `sqlstore.DataMigrationOwner` | [`dataMigrations`](ds:block?id=sql-store-datamigrations-hmesyyuv): `001_data` | `Client.Migrate` or `DataStore.Migrate` |
-| `Inbox` (consumer inbox) | `sqlstore.InboxMigrationOwner` | [`inboxMigrations`](ds:block?id=sql-store-inboxmigrations-gb5pjrwy): `001_inbox` | `Client.Migrate` or `Inbox.Migrate` |
-| The transactional outbox | `outbox.MigrationOwner` (`ubgo/workflow/sqlstore/outbox`) | [`migrations`](ds:block?id=outbox-outbox-migrations-4ska2yrr): `001_outbox` | `Outbox.Migrate` only |
-| `AggregateStore` (aggregated jobs) | `sqlstore.AggregateMigrationOwner` | [`aggregateMigrations`](ds:block?id=sql-aggregatestore-aggregatemigrations-qep75jy2): `001_aggregate` | `AggregateStore.Migrate` only |
-| `DisableStore` (endpoint switches for `AutoDisable`) | `sqlstore.DisableMigrationOwner` | [`disableMigrations`](ds:block?id=sql-disablestore-disablemigrations-qejfpcxy): `001_disable` | `DisableStore.Migrate` only |
-| `LineageStore` (dataset lineage) | `sqlstore.LineageMigrationOwner` | [`lineageMigrations`](ds:block?id=sql-lineagestore-lineagemigrations-9yyjjh6e): `001_lineage` | `LineageStore.Migrate` only |
+<!-- snippet: examples/migrations-export/main.go#auto -->
+```go
+// The application's own tables, declared once like sqlstore's.
+orders := sqlb.Table{Name: "orders"}
+orderID := sqlb.Col[string](orders, "id")
+app := migrate.Contribution{Owner: "acme/orders", Generation: 1, Tables: []migrate.Table{
+	sqlite.CreateTable(orders).Column(ddl.Column(orderID)).Clause(sqlite.PrimaryKey(orderID)),
+}}
 
-`Client.Migrate` applies the first eight ([`allMigrations`](ds:block?id=sql-store-allmigrations-c224kr7n)), a set fixed at v0.2.0. The others migrate only through their own `Migrate` (or their `MigrationScripts`), and so will every store added later: upgrading the library never makes `Client.Migrate` create tables your app did not ask for. An app that uses one of them calls its `Migrate` next to `Client.Migrate`; each takes the same ledger lock, so both are safe from every process at start-up. A store built on its own migrates only its own table, which is how an app running on Hatchet gets durable unique jobs from its database:
+// sqlstore's config names its ledger, its lock and the rows its
+// numbered releases left (Config.Legacy); the app adds its own module.
+cfg := c.MigrateConfig()
+res, err := migrate.Auto(ctx, db, cfg, append(c.Contributions(), app)...)
+if err != nil {
+	return err
+}
+```
+
+Use the same contributions and config with `migrate.PlanDB`, `Check` and `Inspect`, or with the embedded `contrib/migrate` command line, so they plan exactly as the start does. A store that `Client.Migrate` does not apply (the outbox, `AggregateStore`, `LineageStore`, `DisableStore`) adds its own `Contribution()` to the list and its `LegacyLedger()` to `cfg.Legacy`.
+
+## Each store's owner
+
+The stores that apps use without the queue are owners of their own, in the same ledger and under the same lock:
+
+| Store | Owner constant | Applied by |
+|---|---|---|
+| The queue | `sqlstore.MigrationOwner` | `Client.Migrate` |
+| `UniqueStore` (durable unique jobs) | `sqlstore.UniqueMigrationOwner` | `Client.Migrate` or `UniqueStore.Migrate` |
+| `DebounceStore` (durable debounce) | `sqlstore.DebounceMigrationOwner` | `Client.Migrate` or `DebounceStore.Migrate` |
+| `OutputStore` (captured step output) | `sqlstore.OutputMigrationOwner` (`ubgo/workflow/sqlstore/output`) | `Client.Migrate` or `OutputStore.Migrate` |
+| `JournalStore` (memoised results; `PromiseStore` shares its table: [`PromiseStore.Migrate`](ds:block?id=sql-promisestore-migrate-vbtntpgy)) | `sqlstore.JournalMigrationOwner` | `Client.Migrate` or `JournalStore.Migrate` |
+| `BucketStore` (upstream limits) | `sqlstore.BucketMigrationOwner` | `Client.Migrate` or `BucketStore.Migrate` |
+| `DataStore` (run, folder and global data) | `sqlstore.DataMigrationOwner` | `Client.Migrate` or `DataStore.Migrate` |
+| `Inbox` (consumer inbox) | `sqlstore.InboxMigrationOwner` | `Client.Migrate` or `Inbox.Migrate` |
+| The transactional outbox | `outbox.MigrationOwner` (`ubgo/workflow/sqlstore/outbox`) | `Outbox.Migrate` only |
+| `AggregateStore` (aggregated jobs) | `sqlstore.AggregateMigrationOwner` | `AggregateStore.Migrate` only |
+| `DisableStore` (endpoint switches for `AutoDisable`) | `sqlstore.DisableMigrationOwner` | `DisableStore.Migrate` only |
+| `LineageStore` (dataset lineage) | `sqlstore.LineageMigrationOwner` | `LineageStore.Migrate` only |
+
+`Client.Migrate` applies the first eight, a set fixed at v0.2.0. The others migrate only through their own `Migrate` (or your `migrate.Auto` call with their `Contribution`), and so will every store added later: upgrading the library never makes `Client.Migrate` create tables your app did not ask for. Each store's `Migrate` takes the same ledger lock, so all are safe from every process at start-up. A store built on its own migrates only its own tables, which is how an app running on Hatchet gets durable unique jobs from its database:
 
 <!-- snippet: examples/migrations-export/main.go#unique -->
 ```go
@@ -76,50 +103,45 @@ locks, err := sqlstore.NewUniqueStore(db, sqlb.SQLiteDialect{})
 if err != nil {
 	return err
 }
-if err := locks.Migrate(ctx); err != nil { // its own list: only the lock table
+if err := locks.Migrate(ctx); err != nil { // its own owner: only the lock tables
 	return err
 }
 ```
 
 The ledger then holds the unique store's rows only.
 
-Every ledger row is keyed by its owner and name, so a tool of your own (or a check in your deploy pipeline) can tell the lists apart with the owner constants. [`MigrationScripts`](ds:block?id=sql-migrationscripts-3yurujx6) returns the lists `Client.Migrate` applies, each script carrying its `Owner`; the outbox has its own [`outbox.MigrationScripts`](ds:block?id=outbox-migrationscripts-w4t9z546):
+Under the default table prefix and no schema the owners are the names above. Under another prefix or `WithSchema` each ends in `@<prefix>` or `@<schema>.<prefix>`, so two sqlstore instances in one ledger keep separate rows:
 
 <!-- snippet: examples/migrations-export/main.go#owners -->
 ```go
-queue, err := sqlstore.MigrationScripts(sqlb.SQLiteDialect{}) // what Client.Migrate applies
+c, err := sqlstore.New(db, sqlb.SQLiteDialect{})
 if err != nil {
 	return err
 }
-box, err := outbox.MigrationScripts(sqlb.SQLiteDialect{}) // what Outbox.Migrate applies
+box, err := outbox.New(db, sqlb.SQLiteDialect{})
 if err != nil {
 	return err
 }
-inClient := map[string]int{}
-for _, m := range queue {
-	inClient[m.Owner]++ // the ledger keys every row by (Owner, Name)
+fmt.Println("owners Client.Migrate applies:")
+for _, ct := range c.Contributions() {
+	fmt.Printf("  %s, tables: %d\n", ct.Owner, len(ct.Tables)) // the ledger keys every row by its owner
 }
-fmt.Println("migrations per owner:")
-for _, owner := range []string{sqlstore.MigrationOwner, sqlstore.UniqueMigrationOwner, sqlstore.DebounceMigrationOwner, outbox.MigrationOwner} {
-	fmt.Printf("  %s: %d in Client.Migrate\n", owner, inClient[owner])
-}
-fmt.Printf("  %s: %d in Outbox.Migrate\n", outbox.MigrationOwner, len(box))
+fmt.Printf("Outbox.Migrate applies %s\n", box.Contribution().Owner)
 ```
 
-```text
-migrations per owner:
-  ubgo/workflow/sqlstore: 13 in Client.Migrate
-  ubgo/workflow/sqlstore/unique: 2 in Client.Migrate
-  ubgo/workflow/sqlstore/debounce: 1 in Client.Migrate
-  ubgo/workflow/sqlstore/outbox: 0 in Client.Migrate
-  ubgo/workflow/sqlstore/outbox: 1 in Outbox.Migrate
-```
+## Upgrading from numbered migrations
 
-The outbox's list is separate from `Client.Migrate`; call `Outbox.Migrate` ([Outbox](../reliability/outbox.md#write-jobs-inside-your-transaction)), and likewise `AggregateStore.Migrate` ([Aggregate jobs](../reliability/aggregate.md#aggregate-jobs-into-one-run-per-window)).
+Releases up to v0.2.7 applied numbered migrations (`001_initial` to `015_run_scopes`, each store's `001_…`) and recorded them in `<prefix>migrations`. This release keeps those scripts as history only, in `sqlstore/legacy.go`, for [`LegacyLedgers`](ds:block?id=sql-client-legacyledgers-c5w9kd3m) and declares the tables they made. Its first `Migrate` on such a database:
+
+1. copies each numbered row from `<prefix>migrations` into the new ledger as a baseline row, after checking its checksum against the script that release ran (a changed one refuses that owner with `migrate.ErrChecksumMismatch`, nothing of it adopted);
+2. compares the tables with the declarations, which match, so nothing is created or altered;
+3. records the data work the numbered migrations did as done: the run_ext, run_info and schedule_last backfills of `003`, `008` and `006` and the discarded status of `004` are each that migration's work (`migrate.Once(...).IsMigration`), so they are recorded without running where the migration ran, and run where the database is older than it. The label index backfill of `005` ([`Client.IndexLabels`](ds:block?id=sql-client-indexlabels-ccg4tdkz)) is a Go step and runs once over the runs past its watermark.
+
+`<prefix>migrations` is only read, never written, so a worker of the release before still starts beside this one during the rolling deploy, and the new release takes the same migration lock (`<prefix>migrate`) as the old one. A database at any numbered release switches directly, without first running the last numbered release. A numbered row this code does not know (a numbered migration from elsewhere under sqlstore's owner) is refused as a newer release's, with `ErrSchemaTooNew`.
 
 ## Rolling back the code
 
-A database that a newer release migrated is refused, not overwritten: older code could write rows the new schema does not expect. `Migrate` and `Start` both return an error matching [`sqlstore.ErrSchemaTooNew`](ds:block?id=sql-errschematoonew-ry9z2uyp); it is a [`sqlstore.SchemaTooNewError`](ds:block?id=sql-schematoonewerror-uzbczmue) pointer whose `Unknown` names the migrations this code does not know. Nothing is changed.
+A database that a newer release migrated is refused, not overwritten: older code could write rows the new schema does not expect. `Migrate` and `Start` both return an error matching [`sqlstore.ErrSchemaTooNew`](ds:block?id=sql-errschematoonew-ry9z2uyp); it is a [`sqlstore.SchemaTooNewError`](ds:block?id=sql-schematoonewerror-uzbczmue) pointer whose `Unknown` names what the newer release recorded (a generation, or a numbered migration this code does not know), and whose `Unwrap` is sqlb's `migrate.ErrNewerDatabase` or `migrate.ErrUnknownMigration`. Nothing is changed.
 
 <!-- snippet: examples/migrations-export/main.go#too-new -->
 ```go
@@ -127,65 +149,60 @@ err = c.Migrate(ctx)
 if tooNew, ok := errors.AsType[*sqlstore.SchemaTooNewError](err); ok {
 	// The code is older than the schema: deploy the newer release again
 	// rather than run this one. Nothing was changed.
-	fmt.Println("refused, unknown migrations:", tooNew.Unknown)
+	fmt.Println("refused, the database has:", tooNew.Unknown)
 }
 ```
 
-The check is per owner: a store's migration only counts against code that knows that store's owner. Another store's migration is named with its owner's last path element, such as `unique/002_x` ([`checkVersion`](ds:block?id=sql-store-checkversion-p7cnnnvj)). So a rollback is a roll forward: fix the newer release and deploy it again.
+The check is per owner: a store's change only counts against code that knows that store's owner. Another store's is named with its owner's last path element, such as `unique/generation 2`. So a rollback is a roll forward: fix the newer release and deploy it again.
 
 ### Going back after a failed upgrade
 
-Some platforms upgrade a service and move it back to the previous version by themselves when the new one fails its check. By then the new version's `Migrate` has run, and the previous version refuses the database as above, so going back would need a restore that loses everything written since. sqlstore's migrations only add (tables, columns with defaults, indexes), so the previous version can run on that schema. Give it [`WithNewerSchema`](ds:block?id=sql-withnewerschema-ynj789gm), in the release you may go back to:
+Some platforms upgrade a service and move it back to the previous version by themselves when the new one fails its check. By then the new version's `Migrate` has run, and the previous version refuses the database as above, so going back would need a restore that loses everything written since. sqlstore's changes only add (tables, columns with defaults, indexes), so the previous version can run on that schema. Give it [`WithNewerSchema`](ds:block?id=sql-withnewerschema-ynj789gm), in the release you may go back to:
 
 ```go
 c, err := sqlstore.New(db, sqlb.PostgresDialect{}, sqlstore.WithNewerSchema())
-st, err := c.MigrationStatus(ctx) // st.UnknownNames(): what the newer release added
-err = c.Migrate(ctx)              // applies nothing to the newer ledger, returns nil
+st, err := c.MigrationStatus(ctx) // st.UnknownNames(): what the newer release recorded
+err = c.Migrate(ctx)              // applies nothing to an owner the database is newer for, returns nil
 err = c.Start(ctx)                // starts
 ```
 
-With the option, `Migrate` (the client's and every store's) applies nothing to a ledger a newer release migrated and returns nil, the label backfill included, and `Start` starts. A newer ledger that also lacks one of this code's own migrations, or holds one with another checksum, is still refused: the error is a `SchemaTooNewError` whose `Missing` names them, because the two releases disagree on what ran. A ledger that is not newer is migrated as without the option. [`Client.MigrationStatus`](ds:block?id=sql-client-migrationstatus-vrppc2d3) compares the ledger with the code without changing anything (no lock, no table created), for a health check or a log line that says what the newer release added. Without the option nothing changes: a newer schema is refused.
+With the option, `Migrate` runs auto mode under `migrate.NewerRefuseBreaking`: it changes nothing for an owner the database is newer for, runs none of its data steps, and returns nil, and `Start` starts. A newer release that recorded a breaking change (a rename, a drop) is still refused: the error is a `SchemaTooNewError` whose `Missing` names it. A database that is not newer is migrated as without the option. [`Client.MigrationStatus`](ds:block?id=sql-client-migrationstatus-vrppc2d3) compares the database with the code without changing anything (no lock, no table created), for a health check or a log line that says what the newer release added. Without the option nothing changes: a newer schema is refused.
 
 ## Ship the SQL through your own tool
 
-When DDL goes through goose, Atlas, Flyway, Liquibase or a DBA review, or the app's database user has no DDL rights, take the SQL from [`MigrationScripts(dialect, opts...)`](ds:block?id=sql-migrationscripts-3yurujx6). It returns every migration `Client.Migrate` applies, in order, as [`MigrationScript`](ds:block?id=sql-migrationscript-ucujx4tr) values: `Owner`, `Name` and the exact `Statements`, with table names resolved for the `WithTablePrefix` and `WithSchema` options you pass (others are ignored). Pass the same table options the app gives `New`.
+When DDL goes through goose, Atlas, Flyway, Liquibase or a DBA review, or the app's database user has no DDL rights, take the DDL of an empty database from [`InstallScript(dialect, opts...)`](ds:block?id=sql-installscript-m3c7wq9z): every table `Client.Migrate` creates, rendered from the declarations by `migrate.Install`, with table names resolved for the `WithTablePrefix` and `WithSchema` options you pass (others are ignored). Pass the same table options the app gives `New`. The outbox has its own [`outbox.InstallScript`](ds:block?id=outbox-installscript-b8n2kt4r).
 
 <!-- snippet: examples/migrations-export/main.go#export -->
 ```go
-scripts, err := sqlstore.MigrationScripts(sqlb.PostgresDialect{},
+script, err := sqlstore.InstallScript(sqlb.PostgresDialect{},
 	sqlstore.WithTablePrefix("jobs_"), // the same table options the app's New gets
 )
 if err != nil {
 	return err
 }
-if err := os.MkdirAll(dir, 0o755); err != nil { // rwxr-xr-x: anyone may read the scripts
+if err := os.MkdirAll(dir, 0o755); err != nil { // rwxr-xr-x: anyone may read the script
 	return err
 }
-for i, m := range scripts {
-	// One file per migration, in order. Record (Owner, Name) in your tool
-	// so a later release's new migrations are the only ones it applies.
-	name := fmt.Sprintf("%03d_%s_%s.sql", i+1, strings.ReplaceAll(m.Owner, "/", "_"), m.Name)
-	body := "-- owner: " + m.Owner + "\n-- name: " + m.Name + "\n" + strings.Join(m.Statements, ";\n\n") + ";\n"
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil { // rw-r--r--
-		return err
-	}
-	fmt.Println("wrote", name)
+var body strings.Builder
+for _, st := range script {
+	body.WriteString(st.SQL + ";\n\n")
+}
+if err := os.WriteFile(filepath.Join(dir, "sqlstore_install.sql"), []byte(body.String()), 0o644); err != nil { // rw-r--r--
+	return err
 }
 ```
 
-The text is frozen per release exactly as `Migrate`'s is, and every statement is safe to run twice (`IF NOT EXISTS` forms). `Start` checks the tables, not the ledger ([`checkSchema`](ds:block?id=sql-client-checkschema-5y2gj6z7)), so a schema applied this way starts without `Migrate`:
+`Start` checks the tables, not the ledger ([`checkSchema`](ds:block?id=sql-client-checkschema-5y2gj6z7)), so a schema applied this way starts without `Migrate`:
 
 <!-- snippet: examples/migrations-export/main.go#apply -->
 ```go
-scripts, err := sqlstore.MigrationScripts(sqlb.SQLiteDialect{})
+script, err := sqlstore.InstallScript(sqlb.SQLiteDialect{})
 if err != nil {
 	return err
 }
-for _, m := range scripts {
-	for _, stmt := range m.Statements {
-		if _, err := db.ExecContext(ctx, stmt); err != nil { // each is safe to run twice
-			return fmt.Errorf("%s %s: %w", m.Owner, m.Name, err)
-		}
+for _, st := range script {
+	if _, err := db.ExecContext(ctx, st.SQL); err != nil {
+		return err
 	}
 }
 // Start checks that the tables are readable, not the ledger, so a client
@@ -203,27 +220,26 @@ if err := c.Start(ctx); err != nil {
 c.Stop()
 ```
 
-`Migrate` is still safe on such a database later: it re-runs each script (a no-op) and records it ([`MigrationScripts`](ds:block?id=sql-migrationscripts-3yurujx6)). A database that holds only one store needs only that store's scripts: filter by `Owner`.
+`Migrate` is still safe on such a database later: it finds the tables equal to the declarations and only records them. For a database that already exists, the change a new release needs is `migrate.PlanDB(ctx, db, c.MigrateConfig(), c.Contributions()...)`, whose `Changes.SQL()` is the plan as SQL, or the `sql` command of the `contrib/migrate` command line.
 
 ## Table names and schemas
 
-[`WithTablePrefix(p)`](ds:block?id=sql-withtableprefix-27tumk8t) starts every table name (default `wf_`, [`defaultTablePrefix`](ds:block?id=sql-defaulttableprefix-2cbmbc9h)), so two independent queues can share one database. It must match `^[a-z][a-z0-9_]{0,30}$` ([`prefixPattern`](ds:block?id=sql-prefixpattern-yghnagrg)); `New` refuses anything else ([`build`](ds:block?id=sql-build-8nb2xeb9)).
+[`WithTablePrefix(p)`](ds:block?id=sql-withtableprefix-27tumk8t) starts every table name (default `wf_`, [`defaultTablePrefix`](ds:block?id=sql-defaulttableprefix-2cbmbc9h)), so two independent queues can share one database, each with its own ledger, `<prefix>sqlb_migrations`, and its own lock. It must match `^[a-z][a-z0-9_]{0,30}$` ([`prefixPattern`](ds:block?id=sql-prefixpattern-yghnagrg)); `New` refuses anything else ([`build`](ds:block?id=sql-build-8nb2xeb9)).
 
-[`WithSchema(name)`](ds:block?id=sql-withschema-es3gsbyz) puts every table in a Postgres schema of its own (`"jobs"."wf_runs"`), for apps that keep queue tables apart for grants, backup or ownership, or one schema per tenant, without changing the pool's `search_path`. The schema must exist. The ledger stays in the connection's `search_path`, named `<prefix>migrations` as always, and its rows for this store are owned as `<owner>@<schema>` ([`owner`](ds:block?id=sql-store-owner-eex7yefx)), so several schemas share one ledger table and keep separate histories. `New` refuses `WithSchema` on SQLite, which has no schemas, and on MySQL, whose schema is the database ([`build`](ds:block?id=sql-build-8nb2xeb9)): point the pool at that database instead.
+[`WithSchema(name)`](ds:block?id=sql-withschema-es3gsbyz) puts every table in a Postgres schema of its own (`"jobs"."wf_runs"`), for apps that keep queue tables apart for grants, backup or ownership, or one schema per tenant, without changing the pool's `search_path`. The schema must exist. The ledger stays in the connection's `search_path`, named `<prefix>sqlb_migrations` as always, and this store's rows are owned as `<owner>@<schema>.<prefix>`, so several schemas share one ledger table and keep separate histories. `New` refuses `WithSchema` on SQLite, which has no schemas, and on MySQL, whose schema is the database ([`build`](ds:block?id=sql-build-8nb2xeb9)): point the pool at that database instead.
 
 <!-- snippet: examples/migrations-export/main.go#schema -->
 ```go
-scripts, err := sqlstore.MigrationScripts(sqlb.PostgresDialect{},
+script, err := sqlstore.InstallScript(sqlb.PostgresDialect{},
 	sqlstore.WithTablePrefix("wf_"),
 	sqlstore.WithSchema("jobs"), // the schema must exist; Migrate does not create it
 )
 if err != nil {
 	return err
 }
-fmt.Println("postgres:", firstLine(scripts[0].Statements[0]))
-fmt.Println("ledger owner:", scripts[0].Owner)
+fmt.Println("postgres:", firstLine(script[0].SQL))
 
-_, err = sqlstore.New(db, sqlb.SQLiteDialect{}, sqlstore.WithSchema("jobs"))
+_, err = sqlstore.InstallScript(sqlb.SQLiteDialect{}, sqlstore.WithSchema("jobs"))
 fmt.Println("sqlite:", err)
 ```
 
@@ -234,85 +250,21 @@ cd examples
 go run ./migrations-export
 ```
 
-```text
-ledger after Migrate:
-  ubgo/workflow/sqlstore 001_initial
-  ubgo/workflow/sqlstore 002_schedule_misfire
-  ubgo/workflow/sqlstore 003_queues_admin
-  ubgo/workflow/sqlstore 004_run_states_chain
-  ubgo/workflow/sqlstore 005_run_labels
-  ubgo/workflow/sqlstore 006_schedule_history
-  ubgo/workflow/sqlstore 007_leader_archive
-  ubgo/workflow/sqlstore 008_run_info_nodes
-  ubgo/workflow/sqlstore 009_schedule_tenant
-  ubgo/workflow/sqlstore 010_run_version
-  ubgo/workflow/sqlstore 011_fair_turns
-  ubgo/workflow/sqlstore 012_concurrency_limits
-  ubgo/workflow/sqlstore 013_run_hold
-  ubgo/workflow/sqlstore 014_checkpoints_coalesce_schedule_idempotency
-  ubgo/workflow/sqlstore 015_run_scopes
-  ubgo/workflow/sqlstore/bucket 001_buckets
-  ubgo/workflow/sqlstore/data 001_data
-  ubgo/workflow/sqlstore/debounce 001_debounce
-  ubgo/workflow/sqlstore/inbox 001_inbox
-  ubgo/workflow/sqlstore/journal 001_journal
-  ubgo/workflow/sqlstore/output 001_output
-  ubgo/workflow/sqlstore/unique 001_unique
-  ubgo/workflow/sqlstore/unique 002_unique_holder
-wrote 001_ubgo_workflow_sqlstore_001_initial.sql
-wrote 002_ubgo_workflow_sqlstore_002_schedule_misfire.sql
-wrote 003_ubgo_workflow_sqlstore_003_queues_admin.sql
-wrote 004_ubgo_workflow_sqlstore_004_run_states_chain.sql
-wrote 005_ubgo_workflow_sqlstore_005_run_labels.sql
-wrote 006_ubgo_workflow_sqlstore_006_schedule_history.sql
-wrote 007_ubgo_workflow_sqlstore_007_leader_archive.sql
-wrote 008_ubgo_workflow_sqlstore_008_run_info_nodes.sql
-wrote 009_ubgo_workflow_sqlstore_009_schedule_tenant.sql
-wrote 010_ubgo_workflow_sqlstore_010_run_version.sql
-wrote 011_ubgo_workflow_sqlstore_011_fair_turns.sql
-wrote 012_ubgo_workflow_sqlstore_012_concurrency_limits.sql
-wrote 013_ubgo_workflow_sqlstore_013_run_hold.sql
-wrote 014_ubgo_workflow_sqlstore_014_checkpoints_coalesce_schedule_idempotency.sql
-wrote 015_ubgo_workflow_sqlstore_015_run_scopes.sql
-wrote 016_ubgo_workflow_sqlstore_unique_001_unique.sql
-wrote 017_ubgo_workflow_sqlstore_unique_002_unique_holder.sql
-wrote 018_ubgo_workflow_sqlstore_debounce_001_debounce.sql
-wrote 019_ubgo_workflow_sqlstore_output_001_output.sql
-wrote 020_ubgo_workflow_sqlstore_journal_001_journal.sql
-wrote 021_ubgo_workflow_sqlstore_bucket_001_buckets.sql
-wrote 022_ubgo_workflow_sqlstore_data_001_data.sql
-wrote 023_ubgo_workflow_sqlstore_inbox_001_inbox.sql
-started on a schema applied without Migrate
-ledger after UniqueStore.Migrate:
-  ubgo/workflow/sqlstore/unique 001_unique
-  ubgo/workflow/sqlstore/unique 002_unique_holder
-migrations per owner:
-  ubgo/workflow/sqlstore: 15 in Client.Migrate
-  ubgo/workflow/sqlstore/unique: 2 in Client.Migrate
-  ubgo/workflow/sqlstore/debounce: 1 in Client.Migrate
-  ubgo/workflow/sqlstore/outbox: 0 in Client.Migrate
-  ubgo/workflow/sqlstore/outbox: 1 in Outbox.Migrate
-refused, unknown migrations: [099_from_the_future]
-Start refused too: sqlstore: the database schema is newer than this code
-postgres: CREATE TABLE IF NOT EXISTS "jobs"."wf_runs"
-ledger owner: ubgo/workflow/sqlstore@jobs
-sqlite: workflow: WithSchema on sqlite unsupported by this driver: only Postgres has schemas inside a database; on MySQL point the pool at the database
-```
-
-The program stands in for a newer release by inserting a `099_from_the_future` row into the ledger.
+The output is in the example's [README](../../examples/migrations-export/README.md). The program stands in for a newer release by inserting the queue's state row at generation 2 into the ledger.
 
 ## Pitfalls
 
-- `Start` never migrates. Forgetting `Migrate` (or the new scripts) after an upgrade fails `Start` on the missing table ([`checkSchema`](ds:block?id=sql-client-checkschema-5y2gj6z7)).
-- Never edit an applied migration's SQL in your own tool: a later [`Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d) compares checksums and refuses the database.
-- With your own tool, record each `(Owner, Name)` there; the next release adds new migrations to `MigrationScripts`, and only those should run.
-- Under `WithSchema`, the ledger is not in that schema ([`ledger`](ds:block?id=sql-store-ledger-79jdgppv)); grants for the app user must cover the `search_path` schema's `<prefix>migrations` table too.
+- `Start` never migrates. Forgetting `Migrate` (or the new DDL) after an upgrade fails `Start` on the missing table ([`checkSchema`](ds:block?id=sql-client-checkschema-5y2gj6z7)).
+- Never edit the numbered scripts in `legacy.go`: adoption checks every recorded row against them and refuses a database whose checksum no longer matches.
+- On SQLite and MySQL auto mode only creates tables and adds columns; a release that needs another change there waits for sqlb's phase 2, which is why sqlstore keeps adding tables rather than changing old ones.
+- Under `WithSchema`, the ledger is not in that schema; grants for the app user must cover the `search_path` schema's `<prefix>sqlb_migrations` table too (and, while you may still roll back to a numbered release, its `<prefix>migrations`).
 - Restarting a worker of the old release after the new `Migrate` fails with [`ErrSchemaTooNew`](ds:block?id=sql-errschematoonew-ry9z2uyp), unless that release runs with `WithNewerSchema` ([Going back after a failed upgrade](#going-back-after-a-failed-upgrade)).
-- Migration `005_run_labels` creates the label index but cannot fill it in SQL, since the labels are JSON decoded in Go. `Migrate` runs the backfill ([`Client.IndexLabels`](ds:block?id=sql-client-indexlabels-ccg4tdkz)) after the scripts; with your own tool, call `IndexLabels` once after applying 005, or label searches miss the older runs ([Search by label](../jobs/manage-runs.md#the-label-index-on-the-sql-driver)).
+- The label index cannot be filled in SQL, since the labels are JSON decoded in Go. `Migrate` runs the backfill ([`Client.IndexLabels`](ds:block?id=sql-client-indexlabels-ccg4tdkz)) as a step; with your own tool, call `IndexLabels` once after applying the DDL to a database that holds runs, or label searches miss them ([Search by label](../jobs/manage-runs.md#the-label-index-on-the-sql-driver)).
 
 ## Related
 
 - [The SQL driver](../drivers/sqlstore.md)
 - [Deploy workers](deploy.md)
 - [Unique jobs](../reliability/unique-jobs.md#a-store-shared-by-every-process), [Debounce](../reliability/debounce.md#a-store-shared-by-every-process), [Outbox](../reliability/outbox.md)
+- sqlb's guide to auto mode: the `contrib/migrate` README, and its page on moving from numbered migrations
 - Example: [migrations-export](../../examples/migrations-export/)

@@ -29,18 +29,6 @@ import (
 //ds:def id=sql-tblrunlimits-bgqvrpez owner=@khanakia stability=stable
 const tblRunLimits = "run_limits"
 
-// limitDefs are migration 012's table.
-func limitDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblRunLimits, lines: []string{
-		"run_id " + t.id + " NOT NULL",
-		"workflow " + t.name + " NOT NULL",
-		"lim " + t.int + " NOT NULL",
-		"lkey " + t.name + " NOT NULL",
-		// One key per limit of a run: a re-admission replaces its rows.
-		"PRIMARY KEY (run_id, lim)",
-	}, indexes: []index{{"bucket", "workflow, lim, lkey"}}}}
-}
-
 // hasAdmissionPolicy reports whether wf's runs are admitted under its lock
 // row: it has a concurrency key, more concurrency keys or a rate limit.
 func hasAdmissionPolicy(wf workflow.Workflow) bool {

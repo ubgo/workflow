@@ -28,41 +28,6 @@ const (
 	tblScheduleKey = "schedule_key"
 )
 
-// gapDefs is migration 014: side tables, never a new column on runs or
-// schedules, for the reason scheduleTenantDefs gives (an ALTER TABLE ADD
-// COLUMN cannot be written to run twice on MySQL).
-func gapDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblCheckpoints, lines: []string{
-		"run_id " + t.id + " NOT NULL",
-		"step " + t.name + " NOT NULL",
-		"data " + t.blob,
-		// saved_at and expires_at are Unix nanoseconds on the scheduling
-		// clock; expires_at 0: kept until the run ends.
-		"saved_at " + t.int + " NOT NULL",
-		"expires_at " + t.int + " NOT NULL",
-		// One checkpoint per step of a run: a save replaces it.
-		"PRIMARY KEY (run_id, step)",
-	}}, {stem: tblRunNext, lines: []string{
-		"workflow " + t.name + " NOT NULL",
-		"ikey " + t.name + " NOT NULL",
-		// run_id is the pending run: scheduled, run_at parkedRunAt, no
-		// idem_active until its holder ends (promoteNext).
-		"run_id " + t.id + " NOT NULL",
-		// run_at is the pending run's own Job.RunAt (0: none), the
-		// earliest it may start once promoted.
-		"run_at " + t.int + " NOT NULL",
-		// At most one run waits behind a key: the guard that makes a
-		// concurrent enqueue fold into the one already stored.
-		"PRIMARY KEY (workflow, ikey)",
-	}, indexes: []index{{"run", "run_id"}}}, {stem: tblScheduleKey, lines: []string{
-		"schedule_id " + t.id + " NOT NULL PRIMARY KEY",
-		// template is Schedule.IdempotencyKey; never empty here.
-		"template " + t.text + " NOT NULL",
-		// on_held is Schedule.OnHeld ("" for the default).
-		"on_held " + t.short + " NOT NULL",
-	}}}
-}
-
 // WithMaxCheckpoint sets the largest checkpoint a step may save
 // (workflow.SaveCheckpoint), in bytes; a bigger one is refused with a
 // *workflow.CheckpointTooLargeError before anything is written. Zero or

@@ -107,31 +107,6 @@ var ErrOutputNoRun = errors.New("sqlstore: output has no run (captured outside a
 //ds:def id=sql-outputmigrationowner-e6qguwyc owner=@khanakia stability=stable
 const OutputMigrationOwner = "ubgo/workflow/sqlstore/output"
 
-//ds:def id=sql-store-outputmigrations-v26pg56t owner=@khanakia stability=stable
-func (s *store) outputMigrations() []migrate.Migration {
-	return []migrate.Migration{
-		{Owner: s.owner(OutputMigrationOwner), Name: "001_output", Script: s.script(s.render(outputDefs(typesFor(s.engine))))},
-	}
-}
-
-// outputDefs is OutputStore's table. Its rendered text is frozen once
-// released, like ddl.
-func outputDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblOutputs, lines: []string{
-		// id orders a run's attempts as they were delivered.
-		"id " + t.serial,
-		"run_id " + t.id + " NOT NULL",
-		"step " + t.name + " NOT NULL",
-		"attempt " + t.int + " NOT NULL",
-		// started_at and finished_at are Unix nanoseconds.
-		"started_at " + t.int + " NOT NULL",
-		"finished_at " + t.int + " NOT NULL",
-		"body " + t.text + " NOT NULL",
-		"truncated " + t.int + " NOT NULL",
-		"err " + t.text + " NOT NULL",
-	}, indexes: []index{{"run", "run_id, id"}, {"finished", "finished_at"}}}}
-}
-
 // NewOutputStore returns the output store over db for dialect d, bounded
 // by lim. Of the Options, WithTablePrefix, WithSchema, WithTxAttempts and
 // WithErrorClassifier apply; the others configure a Client and are
@@ -155,11 +130,22 @@ func (c *Client) OutputStore(lim OutputLimits) *OutputStore {
 	return &OutputStore{st: c.st, lim: lim.withDefaults()}
 }
 
-// Migrate creates the outputs table (its own migration list, under the
-// same ledger and lock as Client.Migrate), and nothing else.
-func (s *OutputStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.st.outputMigrations())
-}
+// Migrate creates the outputs table with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
+func (s *OutputStore) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }
+
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (s *OutputStore) Contribution() migrate.Contribution { return s.st.contribution(s.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (s *OutputStore) LegacyLedger() migrate.LegacyLedger { return s.st.legacyLedger(s.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (s *OutputStore) part() part { return s.st.partOf(OutputMigrationOwner) }
 
 // Deliver implements middleware.OutputSink: it stores one attempt's output
 // under its run and deletes the run's attempts past OutputLimits.PerRun,

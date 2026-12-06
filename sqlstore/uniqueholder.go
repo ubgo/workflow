@@ -18,19 +18,6 @@ import (
 //ds:def id=sql-tbluniqueholder-ugf42htr owner=@khanakia stability=stable
 const tblUniqueHolder = "unique_holders"
 
-// uniqueHolderDefs is the unique_holders table.
-func uniqueHolderDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblUniqueHolder, lines: []string{
-		// One row per held key whose run was recorded. owner repeats the
-		// lock's owner: a row whose owner no longer holds the lock (it
-		// expired and was taken over) is ignored and replaced.
-		"key_hash " + t.id + " NOT NULL PRIMARY KEY",
-		"owner " + t.text + " NOT NULL",
-		"run_id " + t.id + " NOT NULL",
-		"scheduled_id " + t.id + " NOT NULL",
-	}}}
-}
-
 var _ middleware.UniqueHolders = (*UniqueStore)(nil)
 
 // SetHolder records ref as the run of key while owner holds it

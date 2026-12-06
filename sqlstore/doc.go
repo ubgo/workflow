@@ -6,7 +6,7 @@
 //
 //	db, _ := driversqlite.Open("app.db")      // or driverpgx.Open(dsn)
 //	c, _ := sqlstore.New(db, sqlb.SQLiteDialect{})
-//	_ = c.Migrate(ctx)                         // explicit, versioned; Start never migrates
+//	_ = c.Migrate(ctx)                         // explicit, sqlb auto mode; Start never migrates
 //	_ = c.Register(wf)
 //	_ = c.Start(ctx)                           // nothing runs before this
 //
@@ -392,8 +392,8 @@
 // it from a Client (Client.UniqueStore, created by Client.Migrate) or build
 // it with NewUniqueStore over any *sql.DB, which needs no running Client:
 // an app on Hatchet with a database gets durable uniqueness that way. Its
-// table has its own migration list (owner ubgo/workflow/sqlstore/unique) in
-// the same ledger, so UniqueStore.Migrate creates only that table. Expired
+// table has its own owner (ubgo/workflow/sqlstore/unique) in the same
+// ledger, so UniqueStore.Migrate creates only that table. Expired
 // locks are deleted by the dispatcher's prune, or by PruneExpired.
 //
 // # Debounce state
@@ -405,9 +405,9 @@
 // before reading the burst it replaces; a first-insert race is retried), so
 // every replaced run is cancelled once. Take it from a Client
 // (Client.DebounceStore, created by Client.Migrate) or build it with
-// NewDebounceStore over any *sql.DB; its table has its own migration list
-// (owner ubgo/workflow/sqlstore/debounce, migration 001_debounce) in the
-// shared <prefix>migrations ledger. Bursts whose run has started are
+// NewDebounceStore over any *sql.DB; its table has its own owner
+// (ubgo/workflow/sqlstore/debounce) in the shared <prefix>sqlb_migrations
+// ledger. Bursts whose run has started are
 // deleted by the dispatcher's housekeeping, or by PruneExpired.
 //
 // # Journal, bucket and data state
@@ -422,9 +422,9 @@
 // calling one upstream draws from one bucket; time is the now the caller
 // passes. Take each from a Client (Client.JournalStore, Client.BucketStore,
 // created by Client.Migrate) or build it with NewJournalStore or
-// NewBucketStore over any *sql.DB; each has its own migration list (owners
-// ubgo/workflow/sqlstore/journal and ubgo/workflow/sqlstore/bucket, both
-// 001) in the shared ledger. DataStore is a durable workflow.DataStore
+// NewBucketStore over any *sql.DB; each has its own owner
+// (ubgo/workflow/sqlstore/journal and ubgo/workflow/sqlstore/bucket) in the
+// shared ledger. DataStore is a durable workflow.DataStore
 // (folder, workflow and global data shared across runs): one row per
 // scope and name in <prefix>data with a version, a conditional Put being
 // one guarded UPDATE or one INSERT decided by the primary key;
@@ -449,8 +449,8 @@
 // the same transaction), so of any number of concurrent Fails exactly
 // one reports the crossing and onDisable runs once. Take it from a Client
 // (Client.DisableStore) or build it with NewDisableStore over any *sql.DB;
-// its table has its own migration list (owner
-// ubgo/workflow/sqlstore/disable, 001_disable) in the shared ledger,
+// its table has its own owner (ubgo/workflow/sqlstore/disable) in the
+// shared ledger,
 // applied by DisableStore.Migrate and not by Client.Migrate, so an app
 // that never switches endpoints gets no table for it.
 //
@@ -466,8 +466,8 @@
 // nanoseconds) and then by recording, newest first, with indexes for a
 // dataset's records by kind, a run's records, and a trigger's records of a
 // dataset. Take it from a Client (Client.LineageStore) or build it with
-// NewLineageStore over any *sql.DB; its table has its own migration list
-// (owner ubgo/workflow/sqlstore/lineage, 001_lineage), applied by
+// NewLineageStore over any *sql.DB; its table has its own owner
+// (ubgo/workflow/sqlstore/lineage), applied by
 // LineageStore.Migrate and not by Client.Migrate.
 // Migration 009 adds schedule_tenant:
 // Schedule.Tenant, the Job.Tenant of every run the schedule fires or is
@@ -541,18 +541,18 @@
 //
 // WithTablePrefix starts every table name ("wf_" by default). On Postgres,
 // WithSchema puts the tables in a schema of their own; the migration ledger
-// then stays in the search_path with its rows owned as "<owner>@<schema>".
-// SQLite and MySQL refuse WithSchema.
+// then stays in the search_path with its rows owned as
+// "<owner>@<schema>.<prefix>". SQLite and MySQL refuse WithSchema.
 //
 // # Which tables Migrate creates
 //
-// Client.Migrate (and MigrationScripts) applies a fixed set of migration
-// lists: the queue's (MigrationOwner) and those of the stores that shipped
-// inside it by v0.2.0, UniqueStore, DebounceStore, OutputStore,
-// JournalStore (which PromiseStore shares), BucketStore, DataStore and
-// Inbox. Every other store has its own list under its own owner in the
-// same <prefix>migrations ledger and is created only by that store's
-// Migrate (or its MigrationScripts): the outbox (outbox.Outbox.Migrate),
+// Client.Migrate (and Client.Contributions) applies a fixed set of owners:
+// the queue's (MigrationOwner) and those of the stores that shipped inside
+// it by v0.2.0, UniqueStore, DebounceStore, OutputStore, JournalStore
+// (which PromiseStore shares), BucketStore, DataStore and Inbox. Every
+// other store is an owner of its own on the same <prefix>sqlb_migrations
+// ledger and is created only by that store's Migrate (or its Contribution
+// in an app's own migrate.Auto call): the outbox (outbox.Outbox.Migrate),
 // AggregateStore, DisableStore and LineageStore. The rule that decides it:
 // upgrading the library never makes Client.Migrate create tables an app
 // did not ask for, so a store added from now on always migrates on its
@@ -566,37 +566,40 @@
 // may run from every process at start-up. TestClientMigrateOwnersAreFixed
 // in the engine tests pins the set.
 //
-// # Schema versions
+// # Schema
 //
-// The schema is a list of numbered migrations (migrations.go; 001_initial
-// is the baseline; UniqueStore's table is a second list under its own
-// owner) applied by Migrate through sqlb's contrib/migrate ledger,
-// in a table named <prefix>migrations, under the engine's migration lock, so
-// concurrent Migrate calls are safe. A released migration is never edited
-// (its checksum would refuse every database that applied it); a schema
-// change is a new migration appended to the list (002_schedule_misfire adds
-// the misfire table, 003_queues_admin the queue, retry, pause and
-// schedule-window tables and backfills a run_ext row for every existing
-// run, 004_run_states_chain the run_chain and step_err tables and rewrites runs earlier
-// releases stored as cancelled with run_ext.discarded = 1 to discarded,
-// 005_run_labels the run_labels label index, whose backfill of existing runs
-// is Client.IndexLabels, run by Migrate after the scripts and safe to run
-// twice and from several processes, 006_schedule_history the schedule_last
-// table (each schedule's overlap policy and last fire, backfilled for every
-// existing schedule) and the attempt_errors table (each run's error history),
-// 007_leader_archive the leaders table (LeaderElector) and the cold
-// runs_archive and steps_archive tables (WithArchiveTable),
-// 008_run_info_nodes the run_info, attempt_err_node, step_cancel,
-// schedule_spec and nodes tables (backfilling a run_info row for every
-// existing run);
-// Start refuses a database without them until Migrate runs). Migrate and Start refuse a database a newer release migrated, with
-// an error matching ErrSchemaTooNew that names the unknown migrations.
-// There are no down migrations.
+// Every table is declared once (tables.go) and handed to sqlb's
+// contrib/migrate auto mode as a contribution of its owner (contribute.go).
+// Migrate runs migrate.Auto over them: it creates what the database lacks,
+// records each change and each owner's state in the ledger
+// <prefix>sqlb_migrations under the engine's migration lock, so concurrent
+// Migrate calls are safe, and never drops anything. A change to a table is
+// a change to its declaration with the owner's Generation raised
+// (TestGenerations fails otherwise); on SQLite and MySQL auto mode only
+// creates tables and adds columns, which is why every addition so far has
+// been a table of its own. An application that migrates its own modules
+// with contrib/migrate passes Contributions in its one migrate.Auto call,
+// with MigrateConfig (and LegacyLedgers in its Config.Legacy).
 //
-// MigrationScripts returns the same migrations as SQL text, per dialect and
+// Releases up to v0.2.7 built the same tables with numbered migrations
+// (001_initial to 015_run_scopes, and each store's 001), recorded in
+// <prefix>migrations. They are kept frozen in legacy.go as history only:
+// the first Migrate of an auto-mode release copies each recorded row into
+// the new ledger as a baseline row once its checksum matches the script,
+// finds the tables equal to the declarations, and records the data work
+// those migrations did as done (the run_ext, run_info and schedule_last
+// backfills of 003, 008 and 006 and the discarded status of 004 run only on
+// a database older than the migration; 005's label backfill,
+// Client.IndexLabels, runs as a step over the runs past its watermark).
+// The old ledger is only read, so a numbered release still starts beside
+// an auto-mode one. Migrate and Start refuse a database a newer release
+// migrated, with an error matching ErrSchemaTooNew (WithNewerSchema lives
+// with an additive one). There are no down migrations.
+//
+// InstallScript returns the DDL of an empty database, per dialect and
 // table options, for teams that ship DDL through goose, Atlas, Flyway,
-// Liquibase or a DBA review: apply the statements there (each is safe to
-// run twice). Start checks the tables, not the ledger, so a schema applied
-// that way starts without Migrate; call Client.IndexLabels once after
-// applying 005_run_labels, since its backfill decodes JSON in Go.
+// Liquibase or a DBA review. Start checks the tables, not the ledger, so a
+// schema applied that way starts without Migrate; on a database that
+// already holds runs, call Client.IndexLabels once, since the label
+// backfill decodes JSON in Go.
 package sqlstore

@@ -130,14 +130,15 @@ func TestLabelFilterReadsTheIndex(t *testing.T) {
 }
 
 // TestMigration005Backfill: runs written before 005 (and by an older
-// client after it) are indexed by the backfill, which Migrate runs; a
+// client after it) are indexed by the backfill, which Migrate runs as its
+// index_labels step; a
 // second run of it changes nothing, and two at once index each run once.
 func TestMigration005Backfill(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {
 			ctx := context.Background()
 			db, prefix := e.open(t)
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name != "005_run_labels" })
+			applyLegacy(t, e, db, prefix, func(name string) bool { return name != "005_run_labels" })
 			q := e.dialect.QuoteIdent
 			p := e.dialect.Placeholder
 			ins := "INSERT INTO " + q(prefix+"runs") + " (id, workflow, labels, priority, bucket, rate_keys, status, run_at, sig_floor," +

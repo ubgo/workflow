@@ -38,22 +38,6 @@ const (
 	tblRunFair = "run_fair"
 )
 
-// fairDefs are migration 011's tables.
-func fairDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblFairKeys, lines: []string{
-		"workflow " + t.name + " NOT NULL",
-		"fkey " + t.name + " NOT NULL",
-		"pass " + t.int + " NOT NULL",
-		// One pass per key of a workflow: the admission upserts it under
-		// the workflow's lock row.
-		"PRIMARY KEY (workflow, fkey)",
-	}}, {stem: tblRunFair, lines: []string{
-		"run_id " + t.id + " NOT NULL PRIMARY KEY",
-		"workflow " + t.name + " NOT NULL",
-		"fair " + t.int + " NOT NULL",
-	}, indexes: []index{{"order", "workflow, fair"}}}}
-}
-
 // fairClaimLock is the lock row a SQLite claim of a client serving a
 // round-robin workflow writes first (claimTurn).
 const fairClaimLock = "claim:fair"

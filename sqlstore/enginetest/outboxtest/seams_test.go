@@ -12,7 +12,6 @@ import (
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/sqlb/contrib/migrate"
-	"github.com/ubgo/sqlb/ddl"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/sqlstore/outbox"
@@ -28,30 +27,37 @@ var frozenChecksums = map[string]string{
 	"mysql 001_outbox":    "7125189956ad517226b0d55ad51bb2627596f7bca7760b1bbfb50afa2664b1be",
 }
 
-func TestMigrationScriptsAreFrozen(t *testing.T) {
+// offline is an outbox for dialect d over a pool it never queries.
+func offline(t *testing.T, d sqlb.Dialect, opts ...outbox.Option) (*outbox.Outbox, error) {
+	t.Helper()
+	db, _ := engines(t)[0].open(t)
+	return outbox.New(db, d, opts...)
+}
+
+// TestLegacyMigrationIsFrozen proves the numbered migration the switch
+// adopts against (LegacyLedger's Known) is exactly the script the release
+// ran.
+func TestLegacyMigrationIsFrozen(t *testing.T) {
 	seen := 0
 	for _, d := range []sqlb.Dialect{sqlb.SQLiteDialect{}, sqlb.PostgresDialect{}, sqlb.MySQLDialect{}} {
-		scripts, err := outbox.MigrationScripts(d)
+		ob, err := offline(t, d)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range scripts {
-			var sc ddl.Script
-			for _, st := range m.Statements {
-				sc = append(sc, ddl.Statement{SQL: st, Transactional: true})
-			}
+		l := ob.LegacyLedger()
+		if l.Owner != outbox.MigrationOwner || l.Table != "wf_migrations" {
+			t.Errorf("legacy ledger %s in %s", l.Owner, l.Table)
+		}
+		for _, m := range l.Known {
 			key := sqlb.DialectName(d) + " " + m.Name
-			if m.Owner != outbox.MigrationOwner {
-				t.Errorf("%s: owner %q, want %q", key, m.Owner, outbox.MigrationOwner)
-			}
 			want, ok := frozenChecksums[key]
 			if !ok {
-				t.Errorf("%s has no pinned checksum; add %q", key, migrate.Checksum(sc))
+				t.Errorf("%s has no pinned checksum; add %q", key, migrate.Checksum(m.Script))
 				continue
 			}
 			seen++
-			if got := migrate.Checksum(sc); got != want {
-				t.Errorf("%s changed: checksum %s, pinned %s. A released migration is never edited; append a new one", key, got, want)
+			if got := migrate.Checksum(m.Script); got != want {
+				t.Errorf("%s changed: checksum %s, pinned %s. A released migration is never edited", key, got, want)
 			}
 		}
 	}
@@ -61,52 +67,49 @@ func TestMigrationScriptsAreFrozen(t *testing.T) {
 }
 
 func TestSchemaOption(t *testing.T) {
-	scripts, err := outbox.MigrationScripts(sqlb.PostgresDialect{}, outbox.WithSchema("jobs"))
+	ob, err := offline(t, sqlb.PostgresDialect{}, outbox.WithSchema("jobs"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range scripts {
-		if m.Owner != outbox.MigrationOwner+"@jobs" {
-			t.Errorf("owner %q under WithSchema", m.Owner)
-		}
-		for _, st := range m.Statements {
-			if !strings.Contains(st, `"jobs"."wf_outbox"`) {
-				t.Errorf("statement does not name the schema: %s", st)
-			}
-		}
+	ct := ob.Contribution()
+	if ct.Owner != outbox.MigrationOwner+"@jobs.wf_" {
+		t.Errorf("owner %q under WithSchema", ct.Owner)
+	}
+	if desc, err := ct.Tables[0].Describe(); err != nil || desc.Schema != "jobs" || desc.Name != "wf_outbox" {
+		t.Errorf("declares %s.%s (%v), want jobs.wf_outbox", desc.Schema, desc.Name, err)
+	}
+	if key := ob.MigrateConfig().Ledger.Lock.Name; key != "jobs.wf_migrate" {
+		t.Errorf("lock %q under WithSchema", key)
 	}
 	for _, d := range []sqlb.Dialect{sqlb.SQLiteDialect{}, sqlb.MySQLDialect{}} {
-		if _, err := outbox.MigrationScripts(d, outbox.WithSchema("jobs")); !errors.Is(err, workflow.ErrUnsupported) {
+		if _, err := offline(t, d, outbox.WithSchema("jobs")); !errors.Is(err, workflow.ErrUnsupported) {
 			t.Errorf("WithSchema on %s: %v, want ErrUnsupported", sqlb.DialectName(d), err)
 		}
 	}
-	if _, err := outbox.MigrationScripts(sqlb.PostgresDialect{}, outbox.WithSchema("Jobs;")); !errors.Is(err, workflow.ErrInvalid) {
+	if _, err := offline(t, sqlb.PostgresDialect{}, outbox.WithSchema("Jobs;")); !errors.Is(err, workflow.ErrInvalid) {
 		t.Errorf("a schema outside the pattern: %v, want ErrInvalid", err)
 	}
 }
 
 // TestTableAppliedElsewhere: the outbox works on a table created from
-// MigrationScripts with no ledger, each statement run twice.
+// migrate.Install over its Contribution with no ledger, and a later
+// Migrate finds the table equal to the declaration.
 func TestTableAppliedElsewhere(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {
 			db, prefix := e.open(t)
-			scripts, err := outbox.MigrationScripts(e.dialect, outbox.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, m := range scripts {
-				for range 2 {
-					for _, st := range m.Statements {
-						if _, err := db.Exec(st); err != nil {
-							t.Fatalf("%s: %v", m.Name, err)
-						}
-					}
-				}
-			}
 			ob, err := outbox.New(db, e.dialect, outbox.WithTablePrefix(prefix))
 			if err != nil {
 				t.Fatal(err)
+			}
+			script, err := migrate.Install(ob.Contribution())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, st := range script {
+				if _, err := db.Exec(st.SQL); err != nil {
+					t.Fatalf("%v\n%s", err, st.SQL)
+				}
 			}
 			orders := e.dialect.QuoteIdent(prefix + "orders")
 			if _, err := db.Exec("CREATE TABLE IF NOT EXISTS " + orders + " (id VARCHAR(64) NOT NULL PRIMARY KEY)"); err != nil {

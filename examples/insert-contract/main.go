@@ -170,7 +170,7 @@ func run(ctx context.Context, w io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := worker.Migrate(ctx); err != nil { // or apply sqlstore.MigrationScripts with your own tool
+	if err := worker.Migrate(ctx); err != nil { // or apply sqlstore.InstallScript with your own tool
 		return err
 	}
 	report := workflow.Workflow{Name: "report", Queue: "reports", Steps: []workflow.Step{{Name: "build",

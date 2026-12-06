@@ -311,15 +311,15 @@ func TestRetryRetakesTheKey(t *testing.T) {
 }
 
 // TestMigration003Backfill: a run written before 003 gets its run_ext row
-// (the default queue, its key) from the migration, and a client on the new
-// schema runs it.
+// (the default queue, its key) from Migrate, which runs 003's backfill on a
+// database older than 003, and a client on the new schema runs it.
 func TestMigration003Backfill(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {
 			ctx := context.Background()
 			db, prefix := e.open(t)
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool {
-				return m.Name != "003_queues_admin" && m.Name != "004_run_states_chain"
+			applyLegacy(t, e, db, prefix, func(name string) bool {
+				return name != "003_queues_admin" && name != "004_run_states_chain"
 			})
 			q := e.dialect.QuoteIdent
 			p := e.dialect.Placeholder
@@ -329,9 +329,7 @@ func TestMigration003Backfill(t *testing.T) {
 			if _, err := db.Exec(ins, "run_old", "K1"); err != nil {
 				t.Fatal(err)
 			}
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool {
-				return m.Name == "003_queues_admin" || m.Name == "004_run_states_chain"
-			})
+			c := newClient(t, e, db, prefix) // the switch runs 003's backfill: the database is older than it
 			var queue, key string
 			if err := db.QueryRow("SELECT queue, idem_key FROM "+q(prefix+"run_ext")+" WHERE run_id = "+p(1), "run_old").Scan(&queue, &key); err != nil {
 				t.Fatalf("read the backfilled row: %v", err)
@@ -339,7 +337,6 @@ func TestMigration003Backfill(t *testing.T) {
 			if queue != workflow.DefaultQueue || key != "K1" {
 				t.Fatalf("backfilled queue %q key %q, want %q and K1", queue, key, workflow.DefaultQueue)
 			}
-			c := newClient(t, e, db, prefix) // Migrate records the hand-applied scripts
 			startWith(t, c, queueWorkflow("old", ""))
 			waitStatus(t, c, workflow.RunRef{RunID: "run_old"}, workflow.StatusSucceeded)
 			page, err := c.Runs(ctx, workflow.RunQuery{Workflow: "old"})

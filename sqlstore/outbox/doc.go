@@ -71,18 +71,21 @@
 //
 // # Schema
 //
-// Migrate creates the outbox table through sqlb's contrib/migrate ledger,
-// under its own owner (ubgo/workflow/sqlstore/outbox) in the ledger table
-// <prefix>migrations: the same ledger and migration lock sqlstore uses for
-// the same prefix, but its own list of numbered migrations, because an app
-// relaying to Hatchet has no sqlstore tables and must not get them. A
-// database a newer release migrated is refused (ErrSchemaTooNew).
-// MigrationScripts returns the same migrations as SQL text for teams that
-// apply DDL with their own tool; Write and relays need only the table.
+// The outbox table is declared once (contribute.go) and Migrate creates it
+// with sqlb's contrib/migrate auto mode, under its own owner
+// (ubgo/workflow/sqlstore/outbox) in the ledger table
+// <prefix>sqlb_migrations: the same ledger and migration lock sqlstore uses
+// for the same prefix, but an owner of its own, because an app relaying to
+// Hatchet has no sqlstore tables and must not get them. A database the
+// numbered release migrated is adopted from <prefix>migrations, which is
+// only read (LegacyLedger); one a newer release migrated is refused
+// (ErrSchemaTooNew). Contribution puts the table in an app's own
+// migrate.Auto call; InstallScript returns its DDL for teams that apply DDL
+// with their own tool; Write and relays need only the table.
 //
 // WithTablePrefix names the table ("wf_" by default); on Postgres,
 // WithSchema puts it in a schema of its own (the ledger then stays in the
-// search_path, its rows owned as "<owner>@<schema>"). WithIDGenerator
+// search_path, its rows owned as "<owner>@<schema>.<prefix>"). WithIDGenerator
 // replaces the entry ID format ("obx_<32 hex>"); the ID is also the default
 // idempotency key, so it must be unique.
 package outbox

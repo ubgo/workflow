@@ -48,17 +48,6 @@ import (
 //ds:def id=sql-tblrunscopes-rv2shref owner=@khanakia stability=stable
 const tblRunScopes = "run_scopes"
 
-// scopeDefs are migration 015's table.
-func scopeDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblRunScopes, lines: []string{
-		"run_id " + t.id + " NOT NULL",
-		"scope " + t.name + " NOT NULL",
-		"lkey " + t.name + " NOT NULL",
-		// One key per scope of a run: a rewrite replaces it.
-		"PRIMARY KEY (run_id, scope)",
-	}, indexes: []index{{"bucket", "scope, lkey"}}}}
-}
-
 // scopeLockName is the lock row that serialises admission on one scope.
 func scopeLockName(scope string) string { return "admit-scope:" + scope }
 

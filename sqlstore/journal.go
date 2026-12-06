@@ -39,34 +39,6 @@ var _ workflow.JournalStore = (*JournalStore)(nil)
 //ds:def id=sql-journalmigrationowner-2yavjbps owner=@khanakia stability=stable
 const JournalMigrationOwner = "ubgo/workflow/sqlstore/journal"
 
-// journalMigrations is every JournalStore schema change, in order, under
-// the same rules as migrations: never edit a released one, append a new one.
-//
-//ds:def id=sql-store-journalmigrations-qu36ngwz owner=@khanakia stability=stable
-func (s *store) journalMigrations() []migrate.Migration {
-	return []migrate.Migration{
-		{Owner: s.owner(JournalMigrationOwner), Name: "001_journal", Script: s.script(s.render(journalDefs(typesFor(s.engine))))},
-	}
-}
-
-// journalDefs is JournalStore's table. Its rendered text is frozen once
-// released, like ddl.
-func journalDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblJournal, lines: []string{
-		"run_id " + t.id + " NOT NULL",
-		// jkey is the key Memo built (step name length, step, memo name).
-		// It is hashed like unique_locks' keys: the key is as long as the
-		// step name and the memo name together, past any indexable width.
-		"key_hash " + t.id + " NOT NULL",
-		"jkey " + t.text + " NOT NULL",
-		"val " + t.blob + " NOT NULL",
-		// One entry per (run, key): Save of a key replaces its entry, and
-		// two first Saves of one key race to one row (ADR-0003, a
-		// structural constraint).
-		"PRIMARY KEY (run_id, key_hash)",
-	}}}
-}
-
 // NewJournalStore returns the journal store over db for dialect d. Of the
 // Options, WithTablePrefix, WithSchema, WithTxAttempts and
 // WithErrorClassifier apply; the others configure a Client and are
@@ -87,13 +59,24 @@ func NewJournalStore(db *sql.DB, d sqlb.Dialect, opts ...Option) (*JournalStore,
 //ds:def id=sql-client-journalstore-wdbnns8s owner=@khanakia stability=stable
 func (c *Client) JournalStore() *JournalStore { return &JournalStore{st: c.st} }
 
-// Migrate creates the journal table (its own migration list, under the same
-// ledger and lock as Client.Migrate), and nothing else.
+// Migrate creates the journal table with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
 //
 //ds:def id=sql-journalstore-migrate-g46s2pj7 owner=@khanakia stability=stable
-func (s *JournalStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.st.journalMigrations())
-}
+func (s *JournalStore) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }
+
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (s *JournalStore) Contribution() migrate.Contribution { return s.st.contribution(s.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (s *JournalStore) LegacyLedger() migrate.LegacyLedger { return s.st.legacyLedger(s.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (s *JournalStore) part() part { return s.st.partOf(JournalMigrationOwner) }
 
 // Load implements workflow.JournalStore.
 func (s *JournalStore) Load(ctx context.Context, run workflow.RunID, key string) ([]byte, bool, error) {

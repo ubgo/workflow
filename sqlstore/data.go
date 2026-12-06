@@ -40,38 +40,6 @@ var _ workflow.DataStore = (*DataStore)(nil)
 //ds:def id=sql-datamigrationowner-awxy22fn owner=@khanakia stability=stable
 const DataMigrationOwner = "ubgo/workflow/sqlstore/data"
 
-// dataMigrations is every DataStore schema change, in order, under the
-// same rules as migrations: never edit a released one, append a new one.
-//
-//ds:def id=sql-store-datamigrations-hmesyyuv owner=@khanakia stability=stable
-func (s *store) dataMigrations() []migrate.Migration {
-	return []migrate.Migration{
-		{Owner: s.owner(DataMigrationOwner), Name: "001_data", Script: s.script(s.render(dataDefs(typesFor(s.engine))))},
-	}
-}
-
-// dataDefs is DataStore's table. Its rendered text is frozen once
-// released, like ddl.
-func dataDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblData, lines: []string{
-		// key_hash is the SHA-256 in hex of workflow.DataScope.Key(name),
-		// which is as long as the scope name and the value name together,
-		// past any indexable width. One row per key: the primary key is
-		// what makes two first Puts of one key race to one row (ADR-0003,
-		// a structural constraint).
-		"key_hash " + t.id + " PRIMARY KEY",
-		// kind, scope and name are the key's parts, kept readable for an
-		// operator; lookups go by key_hash only.
-		"kind " + t.short + " NOT NULL",
-		"scope " + t.text + " NOT NULL",
-		"name " + t.text + " NOT NULL",
-		"val " + t.blob + " NOT NULL",
-		// ver is the workflow.DataVersion: 1 on insert, one more on every
-		// write.
-		"ver " + t.int + " NOT NULL",
-	}}}
-}
-
 // NewDataStore returns the data store over db for dialect d. Of the
 // Options, WithTablePrefix, WithSchema, WithTxAttempts and
 // WithErrorClassifier apply; the others configure a Client and are
@@ -90,11 +58,22 @@ func NewDataStore(db *sql.DB, d sqlb.Dialect, opts ...Option) (*DataStore, error
 // Client.Migrate creates its table.
 func (c *Client) DataStore() *DataStore { return &DataStore{st: c.st} }
 
-// Migrate creates the data table (its own migration list, under the same
-// ledger and lock as Client.Migrate), and nothing else.
-func (s *DataStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.st.dataMigrations())
-}
+// Migrate creates the data table with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
+func (s *DataStore) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }
+
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (s *DataStore) Contribution() migrate.Contribution { return s.st.contribution(s.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (s *DataStore) LegacyLedger() migrate.LegacyLedger { return s.st.legacyLedger(s.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (s *DataStore) part() part { return s.st.partOf(DataMigrationOwner) }
 
 // Get implements workflow.DataStore.
 func (s *DataStore) Get(ctx context.Context, scope workflow.DataScope, name string) ([]byte, workflow.DataVersion, bool, error) {

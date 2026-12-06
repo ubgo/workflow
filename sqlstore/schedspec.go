@@ -21,22 +21,6 @@ import (
 //ds:def id=sql-tblschedulespec-7cmnxgk2 owner=@khanakia stability=stable
 const tblScheduleSpec = "schedule_spec"
 
-// scheduleSpecDefs is the schedule_spec table of migration 008.
-func scheduleSpecDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblScheduleSpec, lines: []string{
-		"schedule_id " + t.id + " NOT NULL PRIMARY KEY",
-		// seconds is 1 when the expression has a seconds field first
-		// (Schedule.Seconds, parsed with cron.ParseSeconds).
-		"seconds " + t.int + " NOT NULL",
-		// active_from and active_until are Schedule.Active, Unix
-		// nanoseconds; 0: unbounded on that side.
-		"active_from " + t.int + " NOT NULL",
-		"active_until " + t.int + " NOT NULL",
-		// keep_runs is Schedule.KeepRuns; 0 keeps every run.
-		"keep_runs " + t.int + " NOT NULL",
-	}}}
-}
-
 // scheduleSpec is one schedule's schedule_spec settings.
 type scheduleSpec struct {
 	seconds bool

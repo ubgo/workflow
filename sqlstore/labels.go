@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ubgo/sqlb"
 )
 
 // labelIndexWidth is how many characters of a label key or value the
@@ -79,7 +81,7 @@ func labelPairs(labels map[string]string) [][2]string {
 }
 
 // insertLabels writes the run_labels rows of run id in tx.
-func (c *Client) insertLabels(ctx context.Context, tx *sql.Tx, id string, labels map[string]string) error {
+func (c *Client) insertLabels(ctx context.Context, tx sqlb.DBTX, id string, labels map[string]string) error {
 	for _, p := range labelPairs(labels) {
 		if _, err := c.st.exec(ctx, tx, "INSERT INTO {run_labels} (run_id, lkey, lval) VALUES (?, ?, ?)", id, p[0], p[1]); err != nil {
 			return fmt.Errorf("sqlstore: index the labels of run %s: %w", id, err)
@@ -146,8 +148,9 @@ func likePrefix(p string) string {
 // IndexLabels writes the label index rows (migration 005's run_labels) of
 // every run past the backfill watermark (rewriting rows a run already has), in transactions
 // of a few hundred runs, and returns how many runs it indexed. Migrate
-// calls it after applying the migrations, so most apps never call it.
-// Call it after applying MigrationScripts with another tool, and once more
+// runs the same backfill as its index_labels step, so most apps never call
+// it. Call it after applying InstallScript with another tool to a database
+// that holds runs, and once more
 // after a rolling deploy in which a client older than 005 kept enqueueing:
 // until then a label filter in Runs or CancelAll does not see those runs.
 //
@@ -190,7 +193,7 @@ type labelRun struct {
 // indexLabelChunk indexes the next labelBackfillChunk runs past the
 // watermark in tx and moves the watermark past them. It reports how many
 // of them had labels and whether more runs may follow.
-func (c *Client) indexLabelChunk(ctx context.Context, tx *sql.Tx) (int, bool, error) {
+func (c *Client) indexLabelChunk(ctx context.Context, tx sqlb.DBTX) (int, bool, error) {
 	// A write first, so the transaction holds the watermark row (and
 	// SQLite's write lock) before it reads: a concurrent backfill waits here
 	// rather than indexing the same runs.

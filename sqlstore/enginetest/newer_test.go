@@ -4,38 +4,57 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 	"testing"
 
+	"github.com/ubgo/sqlb"
+	"github.com/ubgo/sqlb/contrib/migrate"
+	"github.com/ubgo/sqlb/ddl"
+	"github.com/ubgo/sqlb/mysql"
+	"github.com/ubgo/sqlb/pg"
+	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow/sqlstore"
 )
 
-// recordFuture writes a ledger row a newer release would have written: a
-// migration of owner this code has never heard of.
-func recordFuture(t *testing.T, e engine, db *sql.DB, prefix, owner, name string) {
-	t.Helper()
-	d := e.dialect
-	cols := d.QuoteIdent("owner") + ", " + d.QuoteIdent("name") + ", " + d.QuoteIdent("checksum") + ", " + d.QuoteIdent("applied_at")
-	ins := "INSERT INTO " + d.QuoteIdent(prefix+"migrations") + " (" + cols + ") VALUES (" +
-		d.Placeholder(1) + ", " + d.Placeholder(2) + ", " + d.Placeholder(3) + ", " + d.Placeholder(4) + ")"
-	if _, err := db.Exec(ins, owner, name, "x", "2027-01-01T00:00:00Z"); err != nil {
-		t.Fatal(err)
+// futureTable is a table a newer release of sqlstore declares and this one
+// does not: one key column, on e's engine.
+func futureTable(e engine, name string) migrate.Table {
+	t := sqlb.Table{Name: name}
+	id := sqlb.Col[int64](t, "id")
+	cols := []ddl.ColumnSpec{ddl.Column(id).NotNull()}
+	switch e.name {
+	case "postgres":
+		return pg.CreateTable(t).Columns(cols).Clause(pg.PrimaryKey(id))
+	case "mysql":
+		return mysql.CreateTable(t).Columns(cols).Clause(mysql.PrimaryKey(id))
 	}
+	return sqlite.CreateTable(t).Columns(cols).Clause(sqlite.PrimaryKey(id))
 }
 
-// ledgerRows counts the ledger's rows, to prove nothing was applied.
-func ledgerRows(t *testing.T, e engine, db *sql.DB, prefix string) int {
+// migrateNewer migrates the database as a newer release would: the queue's
+// and UniqueStore's owners at generation 2, each with a table more.
+func migrateNewer(t *testing.T, e engine, db *sql.DB, prefix string) {
 	t.Helper()
-	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM " + e.dialect.QuoteIdent(prefix+"migrations")).Scan(&n); err != nil {
+	c, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
+	if err != nil {
 		t.Fatal(err)
 	}
-	return n
+	cs := c.Contributions()
+	cs[0].Generation, cs[0].Tables = 2, append(cs[0].Tables, futureTable(e, prefix+"future_queue"))
+	cs[1].Generation, cs[1].Tables = 2, append(cs[1].Tables, futureTable(e, prefix+"future_unique"))
+	if _, err := migrate.Auto(context.Background(), db, c.MigrateConfig(), cs...); err != nil {
+		t.Fatalf("the newer release's migrate: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, n := range []string{"future_queue", "future_unique"} {
+			_, _ = db.Exec("DROP TABLE IF EXISTS " + e.dialect.QuoteIdent(prefix+n))
+		}
+	})
 }
 
-// TestNewerSchemaStatusAndStart pins WithNewerSchema: MigrationStatus names
-// what a newer release added; without the option Migrate and Start still
-// refuse; with it Migrate applies nothing and returns nil and Start starts.
+// TestNewerSchemaStatusAndStart pins WithNewerSchema (#14) in auto mode:
+// MigrationStatus names what a newer release recorded; without the option
+// Migrate and Start refuse; with it Migrate applies nothing and returns
+// nil, a store's Migrate too, and Start starts.
 func TestNewerSchemaStatusAndStart(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {
@@ -55,30 +74,27 @@ func TestNewerSchemaStatusAndStart(t *testing.T) {
 				t.Fatalf("a current ledger: %+v", st)
 			}
 
-			recordFuture(t, e, db, prefix, sqlstore.MigrationOwner, "999_future")
-			recordFuture(t, e, db, prefix, sqlstore.UniqueMigrationOwner, "999_future")
+			migrateNewer(t, e, db, prefix)
 			st, err = plain.MigrationStatus(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := []string{sqlstore.MigrationOwner + "/999_future", sqlstore.UniqueMigrationOwner + "/999_future"}
-			got := st.UnknownNames()
-			slices.Sort(got)
-			slices.Sort(want)
-			if !st.Newer() || !slices.Equal(got, want) || len(st.Pending) != 0 || len(st.Changed) != 0 {
+			if !st.Newer() || len(st.Pending) != 0 || len(st.Changed) != 0 {
 				t.Fatalf("a newer ledger: %+v", st)
 			}
 
-			// Without the option: refused, as before.
-			if err := plain.Migrate(ctx); !errors.Is(err, sqlstore.ErrSchemaTooNew) {
-				t.Fatalf("Migrate without the option: %v, want ErrSchemaTooNew", err)
+			// Without the option: refused.
+			var tooNew *sqlstore.SchemaTooNewError
+			if err := plain.Migrate(ctx); !errors.As(err, &tooNew) || len(tooNew.Unknown) == 0 || !errors.Is(err, migrate.ErrNewerDatabase) {
+				t.Fatalf("Migrate without the option: %v, want a SchemaTooNewError wrapping migrate.ErrNewerDatabase", err)
 			}
 			if err := plain.Start(ctx); !errors.Is(err, sqlstore.ErrSchemaTooNew) {
+				plain.Stop()
 				t.Fatalf("Start without the option: %v, want ErrSchemaTooNew", err)
 			}
 
 			// With it: nothing applied, Start starts.
-			before := ledgerRows(t, e, db, prefix)
+			before := countRows(t, e, db, prefix+"sqlb_migrations")
 			c := newClient(t, e, db, prefix, sqlstore.WithNewerSchema())
 			if err := c.Migrate(ctx); err != nil {
 				t.Fatalf("Migrate with the option: %v", err)
@@ -90,7 +106,7 @@ func TestNewerSchemaStatusAndStart(t *testing.T) {
 			if err := u.Migrate(ctx); err != nil {
 				t.Fatalf("a store's Migrate with the option: %v", err)
 			}
-			if after := ledgerRows(t, e, db, prefix); after != before {
+			if after := countRows(t, e, db, prefix+"sqlb_migrations"); after != before {
 				t.Fatalf("the ledger went from %d to %d rows: something was applied to a newer schema", before, after)
 			}
 			startWith(t, c)
@@ -98,17 +114,25 @@ func TestNewerSchemaStatusAndStart(t *testing.T) {
 	}
 }
 
-// TestNewerSchemaThatLacksAMigrationIsRefused pins the limit of the option:
-// a newer ledger that lacks one of this code's own migrations means the two
-// releases disagree on what ran, and is refused with Missing named.
-func TestNewerSchemaThatLacksAMigrationIsRefused(t *testing.T) {
+// TestNewerSchemaWithABreakingChangeIsRefused pins the limit of the option:
+// a newer release that recorded a breaking change (a rename, a drop) is one
+// this code cannot run beside, and is refused with Missing named.
+func TestNewerSchemaWithABreakingChangeIsRefused(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {
 			ctx := context.Background()
 			db, prefix := e.open(t)
 			newClient(t, e, db, prefix)
-			recordFuture(t, e, db, prefix, sqlstore.MigrationOwner, "999_future")
-			if _, err := db.Exec("DELETE FROM "+e.dialect.QuoteIdent(prefix+"migrations")+" WHERE "+e.dialect.QuoteIdent("name")+" = "+e.dialect.Placeholder(1), "015_run_scopes"); err != nil {
+			migrateNewer(t, e, db, prefix)
+			q := e.dialect.QuoteIdent
+			var seq int64
+			if err := db.QueryRow("SELECT MAX(" + q("seq") + ") FROM " + q(prefix+"sqlb_migrations")).Scan(&seq); err != nil {
+				t.Fatal(err)
+			}
+			ins := "INSERT INTO " + q(prefix+"sqlb_migrations") + " (" + q("owner") + ", " + q("name") + ", " + q("checksum") + ", " + q("applied_at") + ", " +
+				q("seq") + ", " + q("kind") + ", " + q("generation") + ", " + q("effect") + ", " + q("detail") + ") VALUES ('" + ownerFor(sqlstore.MigrationOwner, prefix) +
+				"', 'change/999', 'x', '2027-01-01T00:00:00Z', 999, 'change', 3, 'breaking', 'table runs column err: rename to error')"
+			if _, err := db.Exec(ins); err != nil {
 				t.Fatal(err)
 			}
 			c, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix), sqlstore.WithNewerSchema())
@@ -116,11 +140,12 @@ func TestNewerSchemaThatLacksAMigrationIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			var tooNew *sqlstore.SchemaTooNewError
-			if err := c.Migrate(ctx); !errors.As(err, &tooNew) || !slices.Equal(tooNew.Missing, []string{sqlstore.MigrationOwner + "/015_run_scopes"}) {
-				t.Fatalf("Migrate on a diverged ledger: %v, want a SchemaTooNewError with Missing", err)
+			if err := c.Migrate(ctx); !errors.As(err, &tooNew) || len(tooNew.Missing) != 1 || tooNew.Missing[0] != "change/999" {
+				t.Fatalf("Migrate beside a breaking change: %v, want a SchemaTooNewError with Missing change/999", err)
 			}
 			if err := c.Start(ctx); !errors.As(err, &tooNew) || len(tooNew.Missing) != 1 {
-				t.Fatalf("Start on a diverged ledger: %v", err)
+				c.Stop()
+				t.Fatalf("Start beside a breaking change: %v", err)
 			}
 		})
 	}

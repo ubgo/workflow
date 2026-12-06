@@ -25,9 +25,9 @@ if err != nil {
 fmt.Println("second enqueue returned the first run:", second == first)
 ```
 
-The second `Enqueue` returns the first run's `RunRef` and a nil error: the caller cannot tell, and does not need to, whether it started the run or found it. Keys are scoped to the workflow, so `invoice:order-42` on two workflows is two keys (the [memory](ds:block?id=memory-client-enqueuelocked-z3x2cytk) driver keys its index by workflow and key, the [SQL](ds:block?id=sql-tabledefs-cgz8s9k6) driver has a unique index on both).
+The second `Enqueue` returns the first run's `RunRef` and a nil error: the caller cannot tell, and does not need to, whether it started the run or found it. Keys are scoped to the workflow, so `invoice:order-42` on two workflows is two keys (the [memory](ds:block?id=memory-client-enqueuelocked-z3x2cytk) driver keys its index by workflow and key, the [SQL](ds:block?id=sql-queuetables-k4w8dn2p) driver has a unique index on both).
 
-The key is held until the run is terminal (succeeded, failed or cancelled; the SQL driver's `idem_active` column in [`tableDefs`](ds:block?id=sql-tabledefs-cgz8s9k6) is cleared then). After that the same key starts a new run, which is what you want for "rebuild the report" but not for "charge the card":
+The key is held until the run is terminal (succeeded, failed or cancelled; the SQL driver's `idem_active` column in [`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p) is cleared then). After that the same key starts a new run, which is what you want for "rebuild the report" but not for "charge the card":
 
 <!-- snippet: examples/idempotency/main.go#released -->
 ```go
@@ -200,11 +200,11 @@ no CapIdempotencyKey: workflow: Job.IdempotencyKey unsupported by this driver (m
 
 ## Pitfalls
 
-- **A key dedups while the run is unfinished, not forever.** Once the run is terminal the key is free ([`enqueueLocked`](ds:block?id=memory-client-enqueuelocked-z3x2cytk), [`tableDefs`](ds:block?id=sql-tabledefs-cgz8s9k6)). For "at most once per order, ever", record the fact in your own database inside the step, or use [unique jobs](../reliability/unique-jobs.md) with a time window.
+- **A key dedups while the run is unfinished, not forever.** Once the run is terminal the key is free ([`enqueueLocked`](ds:block?id=memory-client-enqueuelocked-z3x2cytk), [`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)). For "at most once per order, ever", record the fact in your own database inside the step, or use [unique jobs](../reliability/unique-jobs.md) with a time window.
 - **A key dedups within one backend.** Two clients on different backends (a [failover](../reliability/failover.md) pair, two databases) each honour the key on their own; that is why the failover client requires a key and dedups only as well as each side does.
 - **Hatchet holds a key until the run's first step ends, and at most `Config.IdempotencyMaxHold`** (default [`DefaultIdempotencyMaxHold`](ds:block?id=hatchet-defaultidempotencymaxhold-9vxvg6ux), a day). The engine releases a key when the first task created with the run ends, so during a multi-step run's later steps the same key starts a second run; use [unique jobs](../reliability/unique-jobs.md) when the hold must last until the run ends. A delayed job with a key starts at once there and sleeps in a start gate until `RunAt`, holding the key until then; it is refused when `RunAt` is further ahead than `IdempotencyMaxHold` or the workflow has a `Concurrency` ([`checkDelayedKey`](ds:block?id=hatchet-checkdelayedkey-8s6en9y6)). See [Hatchet limitations](../drivers/hatchet.md#limitations).
 - **An inbox forgets an ID after `Keep`** ([`InboxConsumer.Once`](ds:block?id=inboxconsumer-once-mta79w6e)). Set it longer than the longest redelivery your source can make (SQS keeps a message up to 14 days, Pub/Sub up to 31 with retention).
-- **On the SQL driver the key is a unique index** ([`tableDefs`](ds:block?id=sql-tabledefs-cgz8s9k6)), so it holds across every process sharing the database; on the memory driver it holds within the process ([`enqueueLocked`](ds:block?id=memory-client-enqueuelocked-z3x2cytk)).
+- **On the SQL driver the key is a unique index** ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)), so it holds across every process sharing the database; on the memory driver it holds within the process ([`enqueueLocked`](ds:block?id=memory-client-enqueuelocked-z3x2cytk)).
 
 ## Related
 

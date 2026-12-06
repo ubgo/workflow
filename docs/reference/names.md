@@ -76,12 +76,13 @@ The SQL driver and its stores create these tables in your database. `<prefix>` i
 | [`<prefix>disabled_endpoints`](ds:block?id=sql-tbldisabled-r4qv45z7) | `DisableStore.Migrate` (not `Client.Migrate`) | The switches of `sqlstore.DisableStore` (`middleware.AutoDisable`): one row per key with its consecutive failures and whether it is disabled |
 | [`<prefix>lineage`](ds:block?id=sql-tbllineage-6729y5yp) | `LineageStore.Migrate` (not `Client.Migrate`) | The append-only lineage records of `sqlstore.LineageStore` (`events.Datasets`): one row per produced or consumed dataset version |
 | [`<prefix>outbox`](ds:block?id=outbox-tablestem-bwgtu3j8) | `outbox.Outbox.Migrate` | Outbox entries |
-| [`<prefix>migrations`](ds:block?id=sql-ledgerstem-bnbpm838) | Any of the `Migrate` calls above | The migration ledger, shared by all of them for one prefix |
+| `<prefix>sqlb_migrations` ([`MigrateConfig`](ds:block?id=sql-client-migrateconfig-p4x8tn2w)) | Any of the `Migrate` calls above | sqlb's auto-mode ledger, shared by all of them for one prefix: every change applied, each owner's state, and the adopted history |
+| [`<prefix>migrations`](ds:block?id=sql-ledgerstem-bnbpm838) | The releases before auto mode (up to v0.2.7) | Their numbered-migration ledger; auto mode only reads it, adopting its rows once |
 | [`<prefix>migrate_lock`](ds:block?id=sql-lockstem-3wfkz59q) | Any `Migrate` on SQLite | The migration lock (Postgres and MySQL use an advisory or named lock instead) |
 
-Each list of migrations is recorded in the ledger under its own owner, so a database that only needs one store gets only its table:
+Each store's tables are a contrib/migrate contribution under an owner of its own, recorded in the ledger under that owner, so a database that only needs one store gets only its tables:
 
-| Owner | Constant | Migrations |
+| Owner | Constant | Tables |
 |---|---|---|
 | `ubgo/workflow/sqlstore` | [`sqlstore.MigrationOwner`](ds:block?id=sql-migrationowner-abfzxxtf) | The queue tables |
 | `ubgo/workflow/sqlstore/unique` | [`sqlstore.UniqueMigrationOwner`](ds:block?id=sql-uniquemigrationowner-69t5td7t) | `<prefix>unique_locks`, `<prefix>unique_holders` |
@@ -96,7 +97,7 @@ Each list of migrations is recorded in the ledger under its own owner, so a data
 | `ubgo/workflow/sqlstore/lineage` | [`sqlstore.LineageMigrationOwner`](ds:block?id=sql-lineagemigrationowner-sfgeqp26) | `<prefix>lineage` |
 | `ubgo/workflow/sqlstore/outbox` | [`outbox.MigrationOwner`](ds:block?id=outbox-migrationowner-kv94uax4) | `<prefix>outbox` |
 
-Under `WithSchema` the recorded owner is `<owner>@<schema>`, because the ledger table itself is never schema-qualified.
+Under a table prefix other than `wf_` the recorded owner is `<owner>@<prefix>`, and under `WithSchema` `<owner>@<schema>.<prefix>`, so two instances never share rows in one ledger (the ledger table itself is never schema-qualified). The releases before auto mode recorded `<owner>@<schema>` in `<prefix>migrations`; adoption maps those rows to the new owner.
 
 ## Generated IDs and engine names
 
@@ -158,7 +159,7 @@ Spans are named `workflow.step <workflow>/<step>` per step attempt and `workflow
 ## Related
 
 - [Labels](../concepts/labels.md): what labels are for and how they travel.
-- [Migrations](../operations/migrations.md): the ledger, `MigrationScripts` and running `Migrate` in a deploy.
+- [Migrations](../operations/migrations.md): the ledger, `InstallScript`, one `migrate.Auto` call for the whole app, and running `Migrate` in a deploy.
 - [OpenTelemetry](../observability/opentelemetry.md): wiring the spans and metrics.
 - [Failure alerts and error reporting](../observability/failure-alerts.md#report-to-sentry): the Sentry reporter that sets the tags and context above.
 - [Feature index](features.md).

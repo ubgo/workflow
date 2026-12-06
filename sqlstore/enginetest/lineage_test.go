@@ -36,9 +36,8 @@ func TestLineageStore(t *testing.T) {
 			if err := b.Migrate(ctx); err != nil {
 				t.Fatalf("a second Migrate: %v", err)
 			}
-			scripts := a.MigrationScripts()
-			if len(scripts) != 1 || scripts[0].Owner != sqlstore.LineageMigrationOwner || scripts[0].Name != "001_lineage" {
-				t.Fatalf("migration scripts = %+v", scripts)
+			if ct, l := a.Contribution(), a.LegacyLedger(); ct.Owner != ownerFor(sqlstore.LineageMigrationOwner, prefix) || len(ct.Tables) == 0 || l.Owner != ct.Owner || len(l.Known) != 1 || l.Known[0].Name != "001_lineage" {
+				t.Fatalf("contribution %s with %d tables, legacy %s %+v", ct.Owner, len(ct.Tables), l.Owner, l.Known)
 			}
 			workflowtest.LineageStoreContract(t, a, b)
 		})

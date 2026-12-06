@@ -165,7 +165,7 @@ if err != nil {
 fmt.Println("  the v2 run on a fleet of v1 workers:", st) // queued until a v2 worker takes it
 ```
 
-`RunInfo.Version` shows each run's version in the admin API and `Runs`. The [memory](ds:block?id=memory-caps-yxkuq583), [SQL](ds:block?id=sql-p5caps-wggh6esn) and [Redis](ds:block?id=redis-caps-bfgdst9t) drivers declare `CapWorkflowVersion`; the SQL driver keeps the version in `<prefix>run_version` (migration `010_run_version`, [`runVersionDefs`](ds:block?id=sql-runversiondefs-nmhgsrjq)), the Redis driver in the run and in per-version keys. Hatchet refuses a versioned workflow at [`Register`](ds:block?id=hatchet-client-register-zg59b2j4) ([`workflow.Requires`](ds:block?id=requires-6tcjbcfj) asks for `CapWorkflowVersion`, which [Hatchet](ds:block?id=hatchet-caps-d6x9fv8z) lacks): it hands a run to any worker that registered the workflow's name.
+`RunInfo.Version` shows each run's version in the admin API and `Runs`. The [memory](ds:block?id=memory-caps-yxkuq583), [SQL](ds:block?id=sql-p5caps-wggh6esn) and [Redis](ds:block?id=redis-caps-bfgdst9t) drivers declare `CapWorkflowVersion`; the SQL driver keeps the version in `<prefix>run_version` (migration `010_run_version`, [`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)), the Redis driver in the run and in per-version keys. Hatchet refuses a versioned workflow at [`Register`](ds:block?id=hatchet-client-register-zg59b2j4) ([`workflow.Requires`](ds:block?id=requires-6tcjbcfj) asks for `CapWorkflowVersion`, which [Hatchet](ds:block?id=hatchet-caps-d6x9fv8z) lacks): it hands a run to any worker that registered the workflow's name.
 
 ## Shut down cleanly
 
