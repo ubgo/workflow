@@ -10,7 +10,7 @@
 
 ## Create the client
 
-[`sqlstore.New(db, dialect, opts...)`](ds:block?id=sql-new-89qpbdvm) takes the app's pool and the sqlb dialect its SQL is written for. It opens nothing and starts nothing. Then the order is always: [`Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d) (explicit, versioned; `Start` never migrates), `Register`, `Start`.
+[`sqlstore.New(db, dialect, opts...)`](ds:block?id=sql-new-89qpbdvm) takes the app's pool and the sqlb dialect its SQL is written for. It opens nothing and starts nothing. Then the order is always: [`Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d) (explicit, through sqlb's auto mode; `Start` never migrates), `Register`, `Start`.
 
 Step 1: open the database. A SQLite file survives restarts; `:memory:` does not.
 
@@ -835,7 +835,7 @@ The recorder's end-to-end suite runs its driver cases on this driver on SQLite, 
 ## Pitfalls
 
 - **One more pool connection with `pgnotify`.** Its listener ([`pgnotify.Notifier.Listen`](ds:block?id=pgnotify-notifier-listen-sc6f8es4)) holds a connection for as long as the client runs; a pool sized exactly to the workers starves a worker.
-- [`Start`](ds:block?id=sql-client-start-ab8ayzsy) never migrates. A database that has not been migrated (or that lacks a table a newer release added, such as `002_schedule_misfire`'s) fails `Start` with "table ... is not readable (run Migrate, or apply MigrationScripts, first)" ([`checkSchema`](ds:block?id=sql-client-checkschema-5y2gj6z7)).
+- [`Start`](ds:block?id=sql-client-start-ab8ayzsy) never migrates. A database that has not been migrated (or that lacks a table a newer release added) fails `Start` with "table ... is not readable (run Migrate, or apply InstallScript, first)" ([`checkSchema`](ds:block?id=sql-client-checkschema-5y2gj6z7)).
 - Concurrency and rate-limit keys must be Go functions (`workflow.KeyFunc`); a `workflow.KeyExpr` is refused at `Start` ([`exprKeys`](ds:block?id=sql-exprkeys-wxvw57q3)), because SQL has no engine expression language.
 - A client only claims, admits, fires and delivers for the workflows it registered ([`claimFilter`](ds:block?id=sql-client-claimfilter-fxuq8cus)). A run of a workflow no running client registered waits in the table.
 - Cancel reaches a step running on another client at that client's next lease renewal (a third of the lease, [`heartbeat`](ds:block?id=sql-client-heartbeat-uu2x8xhn)), not at once.

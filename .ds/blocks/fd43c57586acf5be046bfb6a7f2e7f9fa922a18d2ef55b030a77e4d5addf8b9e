@@ -1,0 +1,1 @@
+func (s *DebounceStore) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }

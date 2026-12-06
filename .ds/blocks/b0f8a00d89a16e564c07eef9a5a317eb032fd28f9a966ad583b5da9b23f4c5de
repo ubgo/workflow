@@ -1,0 +1,1 @@
+func (u *UniqueStore) Migrate(ctx context.Context) error { return u.st.migrateOne(ctx, u.part()) }

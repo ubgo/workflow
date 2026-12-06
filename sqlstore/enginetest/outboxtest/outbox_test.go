@@ -74,7 +74,7 @@ func shared(t *testing.T, open func() (*sql.DB, error), quote string) func(*test
 		_, _ = rand.Read(b)
 		prefix := "o" + hex.EncodeToString(b) + "_"
 		tt.Cleanup(func() {
-			for _, tbl := range []string{"outbox", "orders", "migrations", "migrate_lock"} {
+			for _, tbl := range []string{"outbox", "orders", "migrations", "sqlb_migrations", "migrate_lock"} {
 				_, _ = db.Exec("DROP TABLE IF EXISTS " + quote + prefix + tbl + quote)
 			}
 		})

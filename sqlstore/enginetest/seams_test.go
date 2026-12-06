@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -19,7 +18,6 @@ import (
 	"github.com/ubgo/sqlb"
 	driverpgx "github.com/ubgo/sqlb/contrib/driver-pgx"
 	"github.com/ubgo/sqlb/contrib/migrate"
-	"github.com/ubgo/sqlb/ddl"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
@@ -103,35 +101,40 @@ var frozenChecksums = map[string]string{
 	"mysql ubgo/workflow/sqlstore/inbox 001_inbox":                                  "e5a4167c7c75e0a38e8d2b64d9421f77a994bfca0ab426c3ecfb797d7af0de3e",
 }
 
-// checksum is the ledger's checksum of a MigrationScript, rebuilt the way
-// Migrate builds its ddl.Script (every statement transactional).
-func checksum(m sqlstore.MigrationScript) string {
-	var sc ddl.Script
-	for _, st := range m.Statements {
-		sc = append(sc, ddl.Statement{SQL: st, Transactional: true})
+// offlineClient is a client for dialect d that never reaches a database:
+// its contributions and legacy entries are pure values.
+func offlineClient(t *testing.T, d sqlb.Dialect, opts ...sqlstore.Option) *sqlstore.Client {
+	t.Helper()
+	db, _ := openSQLite(t)
+	c, err := sqlstore.New(db, d, opts...)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return migrate.Checksum(sc)
+	return c
 }
 
-// TestMigrationScriptsAreFrozen proves MigrationScripts is the exact text
-// Migrate records, and that no released migration changed.
-func TestMigrationScriptsAreFrozen(t *testing.T) {
+// TestLegacyMigrationsAreFrozen proves the numbered migrations the switch
+// adopts against (LegacyLedgers' Known, legacy.go) are exactly the scripts
+// the releases ran: an edited one would refuse every database that ran it
+// with migrate.ErrChecksumMismatch.
+func TestLegacyMigrationsAreFrozen(t *testing.T) {
 	seen := 0
 	for _, d := range []sqlb.Dialect{sqlb.SQLiteDialect{}, sqlb.PostgresDialect{}, sqlb.MySQLDialect{}} {
-		scripts, err := sqlstore.MigrationScripts(d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range scripts {
-			key := sqlb.DialectName(d) + " " + m.Owner + " " + m.Name
-			want, ok := frozenChecksums[key]
-			if !ok {
-				t.Errorf("%s has no pinned checksum; add %q", key, checksum(m))
-				continue
+		for _, l := range offlineClient(t, d).LegacyLedgers() {
+			if l.Table != "wf_migrations" {
+				t.Errorf("%s adopts from %q, want wf_migrations", l.Owner, l.Table)
 			}
-			seen++
-			if got := checksum(m); got != want {
-				t.Errorf("%s changed: checksum %s, pinned %s. A released migration is never edited; append a new one", key, got, want)
+			for _, m := range l.Known {
+				key := sqlb.DialectName(d) + " " + l.Owner + " " + m.Name
+				want, ok := frozenChecksums[key]
+				if !ok {
+					t.Errorf("%s has no pinned checksum; add %q", key, migrate.Checksum(m.Script))
+					continue
+				}
+				seen++
+				if got := migrate.Checksum(m.Script); got != want {
+					t.Errorf("%s changed: checksum %s, pinned %s. A released migration is never edited", key, got, want)
+				}
 			}
 		}
 	}
@@ -140,202 +143,69 @@ func TestMigrationScriptsAreFrozen(t *testing.T) {
 	}
 }
 
-// TestMigrationScriptsWithSchema checks the schema-qualified text and the
-// refusals: a schema on SQLite or MySQL, and a schema name a statement
-// could not hold unquoted.
-func TestMigrationScriptsWithSchema(t *testing.T) {
-	scripts, err := sqlstore.MigrationScripts(sqlb.PostgresDialect{}, sqlstore.WithSchema("jobs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range scripts {
-		if !strings.HasSuffix(m.Owner, "@jobs") {
-			t.Errorf("owner %q under WithSchema, want an @jobs suffix", m.Owner)
+// TestWithSchemaOwnersAndRefusals: under WithSchema every owner ends in
+// @<schema>.<prefix> and every declared table is in the schema; a schema on
+// SQLite or MySQL, and a schema name a statement could not hold unquoted,
+// are refused.
+func TestWithSchemaOwnersAndRefusals(t *testing.T) {
+	c := offlineClient(t, sqlb.PostgresDialect{}, sqlstore.WithSchema("jobs"))
+	for _, ct := range c.Contributions() {
+		if !strings.HasSuffix(ct.Owner, "@jobs.wf_") {
+			t.Errorf("owner %q under WithSchema, want an @jobs.wf_ suffix", ct.Owner)
 		}
-		for _, st := range m.Statements {
-			if !strings.Contains(st, `"jobs"."wf_`) {
-				t.Errorf("statement does not name the schema: %s", st)
+		for _, tb := range ct.Tables {
+			if desc, err := tb.Describe(); err != nil || desc.Schema != "jobs" {
+				t.Errorf("%s declares %s.%s (%v), want schema jobs", ct.Owner, desc.Schema, desc.Name, err)
 			}
 		}
 	}
+	if l := c.MigrateConfig().Ledger; l.Schema != "jobs" || l.Table != "wf_sqlb_migrations" {
+		t.Errorf("ledger %s.%s under WithSchema, want jobs.wf_sqlb_migrations", l.Schema, l.Table)
+	}
+	if key := c.MigrateConfig().Ledger.Lock.Name; key != "jobs.wf_migrate" {
+		t.Errorf("lock %q under WithSchema, want jobs.wf_migrate", key)
+	}
+	db, _ := openSQLite(t)
 	for _, d := range []sqlb.Dialect{sqlb.SQLiteDialect{}, sqlb.MySQLDialect{}} {
-		if _, err := sqlstore.MigrationScripts(d, sqlstore.WithSchema("jobs")); !errors.Is(err, workflow.ErrUnsupported) {
+		if _, err := sqlstore.New(db, d, sqlstore.WithSchema("jobs")); !errors.Is(err, workflow.ErrUnsupported) {
 			t.Errorf("WithSchema on %s: %v, want ErrUnsupported", sqlb.DialectName(d), err)
 		}
 	}
-	if _, err := sqlstore.MigrationScripts(sqlb.PostgresDialect{}, sqlstore.WithSchema(`jobs"; DROP`)); !errors.Is(err, workflow.ErrInvalid) {
+	if _, err := sqlstore.New(db, sqlb.PostgresDialect{}, sqlstore.WithSchema(`jobs"; DROP`)); !errors.Is(err, workflow.ErrInvalid) {
 		t.Errorf("a schema outside the pattern: %v, want ErrInvalid", err)
 	}
 }
 
-// applyScripts runs the statements of the scripts kept by keep by hand,
-// twice each, the way a DBA or goose would: no ledger, and proof that each
-// statement is safe to run again.
-func applyScripts(t *testing.T, e engine, db *sql.DB, prefix string, keep func(sqlstore.MigrationScript) bool) {
-	t.Helper()
-	scripts, err := sqlstore.MigrationScripts(e.dialect, sqlstore.WithTablePrefix(prefix))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range scripts {
-		if !keep(m) {
-			continue
-		}
-		for range 2 {
-			for _, st := range m.Statements {
-				if _, err := db.Exec(st); err != nil {
-					t.Fatalf("%s: %v\n%s", m.Name, err, st)
-				}
-			}
-		}
-	}
-}
-
-// TestSchemaAppliedElsewhereStarts is the point of MigrationScripts: a
-// schema applied by another tool starts without Migrate. It also walks the
-// upgrade from a release that had only the 001 migrations: Start refuses
-// until 002 and then 003 are applied, and Migrate over the hand-applied schema then
-// succeeds and records every migration.
+// TestSchemaAppliedElsewhereStarts: a team whose DDL goes through its own
+// pipeline renders the fresh schema with migrate.Install over
+// Contributions and applies it by hand; Start starts on it without
+// Migrate, and a later Migrate finds the tables equal to the declarations
+// and records only each owner's state and its data steps.
 func TestSchemaAppliedElsewhereStarts(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {
 			ctx := context.Background()
 			db, prefix := e.open(t)
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return strings.HasPrefix(m.Name, "001_") })
-
-			old, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := old.Start(ctx); err == nil || !strings.Contains(err.Error(), "schedule_misfire") {
-				old.Stop()
-				t.Fatalf("Start on a 001-only schema: %v, want an error naming schedule_misfire", err)
-			}
-
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "002_schedule_misfire" })
-			mid, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := mid.Start(ctx); err == nil || !strings.Contains(err.Error(), "run_ext") {
-				mid.Stop()
-				t.Fatalf("Start on a schema up to 002: %v, want an error naming run_ext", err)
-			}
-
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "003_queues_admin" })
-			late, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := late.Start(ctx); err == nil || !strings.Contains(err.Error(), "run_chain") {
-				late.Stop()
-				t.Fatalf("Start on a schema up to 003: %v, want an error naming run_chain", err)
-			}
-
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "004_run_states_chain" })
-			before, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := before.Start(ctx); err == nil || !strings.Contains(err.Error(), "run_labels") {
-				before.Stop()
-				t.Fatalf("Start on a schema up to 004: %v, want an error naming run_labels", err)
-			}
-
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "005_run_labels" })
-			pre6, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pre6.Start(ctx); err == nil || !strings.Contains(err.Error(), "schedule_last") {
-				pre6.Stop()
-				t.Fatalf("Start on a schema up to 005: %v, want an error naming schedule_last", err)
-			}
-
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "006_schedule_history" })
-			pre7, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pre7.Start(ctx); err == nil || !strings.Contains(err.Error(), "leaders") {
-				pre7.Stop()
-				t.Fatalf("Start on a schema up to 006: %v, want an error naming leaders", err)
-			}
-
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "007_leader_archive" })
-			pre8, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pre8.Start(ctx); err == nil || !strings.Contains(err.Error(), "run_info") {
-				pre8.Stop()
-				t.Fatalf("Start on a schema up to 007: %v, want an error naming run_info", err)
-			}
-
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool {
-				return m.Name == "008_run_info_nodes" || m.Name == "002_unique_holder"
-			})
-			pre9, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pre9.Start(ctx); err == nil || !strings.Contains(err.Error(), "schedule_tenant") {
-				pre9.Stop()
-				t.Fatalf("Start on a schema up to 008: %v, want an error naming schedule_tenant", err)
-			}
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool {
-				return m.Name == "009_schedule_tenant" || m.Name == "001_journal" || m.Name == "001_buckets" || m.Name == "001_data" || m.Name == "001_inbox" || m.Name == "010_run_version"
-			})
-			pre11, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pre11.Start(ctx); err == nil || !strings.Contains(err.Error(), "fair_keys") {
-				pre11.Stop()
-				t.Fatalf("Start on a schema up to 010: %v, want an error naming fair_keys", err)
-			}
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "011_fair_turns" })
-			pre12, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pre12.Start(ctx); err == nil || !strings.Contains(err.Error(), "run_limits") {
-				pre12.Stop()
-				t.Fatalf("Start on a schema up to 011: %v, want an error naming run_limits", err)
-			}
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "012_concurrency_limits" })
-			pre13, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pre13.Start(ctx); err == nil || !strings.Contains(err.Error(), "run_hold") {
-				pre13.Stop()
-				t.Fatalf("Start on a schema up to 012: %v, want an error naming run_hold", err)
-			}
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "013_run_hold" })
-			pre14, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pre14.Start(ctx); err == nil || !strings.Contains(err.Error(), "checkpoints") {
-				pre14.Stop()
-				t.Fatalf("Start on a schema up to 013: %v, want an error naming checkpoints", err)
-			}
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool {
-				return m.Name == "014_checkpoints_coalesce_schedule_idempotency"
-			})
-			pre15, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pre15.Start(ctx); err == nil || !strings.Contains(err.Error(), "run_scopes") {
-				pre15.Stop()
-				t.Fatalf("Start on a schema up to 014: %v, want an error naming run_scopes", err)
-			}
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "015_run_scopes" })
 			c, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix), sqlstore.WithPollInterval(testPoll))
 			if err != nil {
 				t.Fatal(err)
+			}
+			script, err := migrate.Install(c.Contributions()...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			early, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := early.Start(ctx); err == nil {
+				early.Stop()
+				t.Fatal("Start on an empty database succeeded")
+			}
+			for _, st := range script {
+				if _, err := db.Exec(st.SQL); err != nil {
+					t.Fatalf("%v\n%s", err, st.SQL)
+				}
 			}
 			wf := workflow.Workflow{Name: "w", Steps: []workflow.Step{{Name: "a", Run: func(_ context.Context, in []byte) ([]byte, error) { return in, nil }}}}
 			if err := c.Register(wf); err != nil {
@@ -353,45 +223,34 @@ func TestSchemaAppliedElsewhereStarts(t *testing.T) {
 				st, err := c.Status(ctx, ref)
 				return err == nil && st == workflow.StatusSucceeded
 			})
-			if err := c.Migrate(ctx); err != nil {
+			res, err := migrate.Auto(ctx, db, c.MigrateConfig(), c.Contributions()...)
+			if err != nil {
 				t.Fatalf("Migrate over a hand-applied schema: %v", err)
 			}
-			var n int
-			q := "SELECT COUNT(*) FROM " + e.dialect.QuoteIdent(prefix+"migrations")
-			if err := db.QueryRow(q).Scan(&n); err != nil {
-				t.Fatal(err)
-			}
-			if n != len(frozenChecksums)/3 {
-				t.Fatalf("ledger holds %d rows after Migrate, want %d", n, len(frozenChecksums)/3)
+			for _, ch := range res.Applied {
+				if ch.Kind != 0 {
+					t.Errorf("Migrate over a hand-applied schema changed it: %s %s", ch.Owner, ch.Object)
+				}
 			}
 		})
 	}
 }
 
-// createTable finds the table each CREATE TABLE statement creates.
-var createTable = regexp.MustCompile(`^CREATE TABLE IF NOT EXISTS "([^"]+)"\."([^"]+)"`)
-
-// scriptTables is the set of tables every Postgres migration script
-// creates in schema, under prefix.
-func scriptTables(t *testing.T, schema, prefix string) map[string]bool {
+// declaredTables is the set of tables the client declares in schema.
+func declaredTables(t *testing.T, c *sqlstore.Client, schema string) map[string]bool {
 	t.Helper()
-	scripts, err := sqlstore.MigrationScripts(sqlb.PostgresDialect{}, sqlstore.WithTablePrefix(prefix), sqlstore.WithSchema(schema))
-	if err != nil {
-		t.Fatal(err)
-	}
 	out := map[string]bool{}
-	for _, m := range scripts {
-		for _, st := range m.Statements {
-			if g := createTable.FindStringSubmatch(st); g != nil {
-				if g[1] != schema {
-					t.Fatalf("%s creates a table in schema %q, want %q", m.Name, g[1], schema)
-				}
-				out[g[2]] = true
+	for _, ct := range c.Contributions() {
+		for _, tb := range ct.Tables {
+			desc, err := tb.Describe()
+			if err != nil {
+				t.Fatal(err)
 			}
+			if desc.Schema != schema {
+				t.Fatalf("%s declares %s in schema %q, want %q", ct.Owner, desc.Name, desc.Schema, schema)
+			}
+			out[desc.Name] = true
 		}
-	}
-	if len(out) == 0 {
-		t.Fatal("no CREATE TABLE found in the migration scripts; the pattern no longer matches their text")
 	}
 	return out
 }
@@ -435,8 +294,8 @@ func setDiff(a, b map[string]bool) []string {
 }
 
 // TestWithSchemaPostgres runs a client in its own Postgres schema: the
-// tables are created there, nothing is created under the prefix in the
-// search_path apart from the shared ledger, and a run goes through.
+// tables and the migration ledger are created there, nothing under the
+// prefix in the search_path, and a run goes through.
 func TestWithSchemaPostgres(t *testing.T) {
 	for _, e := range engines(t) {
 		if e.name != "postgres" {
@@ -471,23 +330,22 @@ func TestWithSchemaPostgres(t *testing.T) {
 				prefix+"%", prefix+"migrations").Scan(&outside); err != nil {
 				t.Fatal(err)
 			}
-			// The schema holds exactly the tables the migration scripts create
-			// (the ledger lives in the search_path, not the schema), so a new
-			// migration needs no edit here.
-			want := scriptTables(t, schema, prefix)
+			// The schema holds exactly the tables the client declares (the
+			// ledger lives in the search_path, not the schema), so a new table
+			// needs no edit here.
+			want := declaredTables(t, c, schema)
+			want[prefix+"sqlb_migrations"] = true // the ledger lives beside the tables
 			got := schemaTables(t, db, schema)
 			if missing, extra := setDiff(want, got), setDiff(got, want); len(missing) > 0 || len(extra) > 0 {
 				t.Fatalf("schema %s: missing tables %v, unexpected tables %v", schema, missing, extra)
 			}
 			if outside != 0 {
-				t.Fatalf("%d tables beside the ledger in the search_path, want 0", outside)
+				t.Fatalf("%d of the client's tables in the search_path, want 0: the ledger belongs in the schema", outside)
 			}
 			var owner string
-			if err := db.QueryRow(`SELECT "owner" FROM "` + prefix + `migrations" WHERE "name" = '001_initial'`).Scan(&owner); err != nil {
-				t.Fatal(err)
-			}
-			if owner != sqlstore.MigrationOwner+"@"+schema {
-				t.Fatalf("ledger owner %q, want %q", owner, sqlstore.MigrationOwner+"@"+schema)
+			wantOwner := sqlstore.MigrationOwner + "@" + schema + "." + prefix
+			if err := db.QueryRow(`SELECT "owner" FROM "`+schema+`"."`+prefix+`sqlb_migrations" WHERE "kind" = 'state' AND "owner" = $1`, wantOwner).Scan(&owner); err != nil {
+				t.Fatalf("no state row of the queue's owner %q: %v", wantOwner, err)
 			}
 		})
 	}

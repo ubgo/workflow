@@ -120,7 +120,7 @@ PASS
 - A [`UniqueStore`](ds:block?id=mw-uniquestore-udbnz7hp) `Release` that deletes the key whatever its value lets a duplicate run-finished event for an old run free the lock a newer job took since.
 - An in-process store (the `Memory*` defaults, such as [`MemoryUnique`](ds:block?id=mw-memoryunique-uwj4x9gs)) holds only inside one process. With several worker or API processes, every one of them enqueueing, uniqueness and debouncing need a shared store to mean anything.
 - A store keeps its own time. Expiry measured by the service's clock and by your processes' clocks can differ; keep TTLs well above clock skew.
-- The SQL stores need their tables: [`sqlstore.Client.Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d) creates the unique and debounce tables; a standalone [`NewUniqueStore`](ds:block?id=sql-newuniquestore-65hb2yyu) or [`NewDebounceStore`](ds:block?id=sql-newdebouncestore-4ymc7ecv) has its own `Migrate` ([Each store's migration list](../operations/migrations.md#each-stores-migration-list)).
+- The SQL stores need their tables: [`sqlstore.Client.Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d) creates the unique and debounce tables; a standalone [`NewUniqueStore`](ds:block?id=sql-newuniquestore-65hb2yyu) or [`NewDebounceStore`](ds:block?id=sql-newdebouncestore-4ymc7ecv) has its own `Migrate` ([Each store's owner](../operations/migrations.md#each-stores-owner)).
 
 ## Related
 

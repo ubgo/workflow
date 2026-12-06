@@ -4,14 +4,14 @@ A billing service in Python, a Rails app or a nightly SQL script needs to start 
 
 ## Before you start
 
-- A database migrated by [`Client.Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d), or by the statements [`sqlstore.MigrationScripts`](ds:block?id=sql-migrationscripts-3yurujx6) returns applied with your own tool ([Migrations](../operations/migrations.md)). The column list below is the frozen schema of migrations `001` to `009`; a later release adds new migrations and tables, never a changed column, so a writer built against this page keeps working.
+- A database migrated by [`Client.Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d), or by the DDL [`sqlstore.InstallScript`](ds:block?id=sql-installscript-m3c7wq9z) returns applied with your own tool ([Migrations](../operations/migrations.md)). The column list below is the schema the numbered migrations `001` to `009` created, which the declarations in `sqlstore/tables.go` keep; a later release adds new tables, never a changed column, so a writer built against this page keeps working.
 - At least one Go client (`sqlstore.New(db, dialect, ...)`, started) that registers the workflow, on the same tables: the same table prefix ([`WithTablePrefix`](ds:block?id=sql-withtableprefix-27tumk8t), default `wf_`) and, on Postgres, the same schema ([`WithSchema`](ds:block?id=sql-withschema-es3gsbyz)).
 - SQLite, Postgres and MySQL 8 follow the same contract. It is proven by [`TestForeignInsert`](ds:block?id=enginetest-testforeigninsert-e8axw8f6) in `sqlstore/enginetest/foreign_insert_test.go` on all three, which inserts with exactly the statements below.
 - The runnable writer is [`examples/insert-contract`](../../examples/insert-contract): it writes the rows with `database/sql` and no `sqlstore` call, the way a Python or Ruby program would with its own driver, and a Go worker runs them. [A writer, step by step](#a-writer-step-by-step) walks through it.
 
 ## The rows to write
 
-One run is three rows, written in one transaction: `<prefix>runs` ([`tableDefs`](ds:block?id=sql-tabledefs-cgz8s9k6)), `<prefix>run_ext` and `<prefix>run_info` ([`runInfoDefs`](ds:block?id=sql-runinfodefs-mje58wrf)), plus one `<prefix>run_labels` row per label when the run has labels ([`labelDefs`](ds:block?id=sql-labeldefs-yz6wwuqp)). Table names carry the prefix (`wf_runs` by default) and, on Postgres under `WithSchema`, the schema (`"jobs"."wf_runs"`). Each `?` is a parameter; use your driver's placeholder (`$1` on Postgres). These are the statements the contract test sends ([`foreignRun`](ds:block?id=enginetest-foreignrun-rkf6n8qx), [`foreignRunExt`](ds:block?id=enginetest-foreignrunext-zuvsh9y6), [`foreignRunInfo`](ds:block?id=enginetest-foreignruninfo-fz5tjbvv), [`foreignRunLabel`](ds:block?id=enginetest-foreignrunlabel-7vk4p34x)):
+One run is three rows, written in one transaction: `<prefix>runs` ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)), `<prefix>run_ext` and `<prefix>run_info` ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)), plus one `<prefix>run_labels` row per label when the run has labels ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)). Table names carry the prefix (`wf_runs` by default) and, on Postgres under `WithSchema`, the schema (`"jobs"."wf_runs"`). Each `?` is a parameter; use your driver's placeholder (`$1` on Postgres). These are the statements the contract test sends ([`foreignRun`](ds:block?id=enginetest-foreignrun-rkf6n8qx), [`foreignRunExt`](ds:block?id=enginetest-foreignrunext-zuvsh9y6), [`foreignRunInfo`](ds:block?id=enginetest-foreignruninfo-fz5tjbvv), [`foreignRunLabel`](ds:block?id=enginetest-foreignrunlabel-7vk4p34x)):
 
 ```sql
 INSERT INTO wf_runs (id, scheduled_id, workflow, payload, labels, idem_active, priority, bucket, rate_keys,
@@ -53,11 +53,11 @@ The literals in the statements are part of the contract too:
 - `sig_floor` is the highest signal ID when the run is written, read by the subquery (the Go side writes it the same way in [`insertRun`](ds:block?id=sql-client-insertrun-6w3uw293)): the run takes only signals sent after it (`Signal`'s look-back). Keep the subquery.
 - `finished_at`, `fail_until`, `notified`, `notify_until`, `ver`, and in `run_ext`, `run_info` the zeros, `NULL`s and `'[]'` shown, are the state of a run nothing has touched yet. The columns left out (`err`, `fail_step`, `fail_input`, `fail_token`) stay `NULL`.
 
-Times are always Unix nanoseconds in a 64-bit integer, UTC by definition, so no engine's date type or session time zone can shift them. Every engine's columns are `BIGINT` ([`typesFor`](ds:block?id=sql-typesfor-6wkwbx9y)). On Postgres compute now with `(extract(epoch from clock_timestamp()) * 1000000000)::bigint`, on MySQL with `CAST(UNIX_TIMESTAMP(NOW(6)) * 1000000000 AS SIGNED)`, on SQLite with `CAST((julianday('now') - 2440587.5) * 86400000000000 AS INTEGER)`, or pass the value from your language's clock.
+Times are always Unix nanoseconds in a 64-bit integer, UTC by definition, so no engine's date type or session time zone can shift them. Every engine's columns are `BIGINT` ([`decl.Type`](ds:block?id=decl-type-v6n2xk8p)). On Postgres compute now with `(extract(epoch from clock_timestamp()) * 1000000000)::bigint`, on MySQL with `CAST(UNIX_TIMESTAMP(NOW(6)) * 1000000000 AS SIGNED)`, on SQLite with `CAST((julianday('now') - 2440587.5) * 86400000000000 AS INTEGER)`, or pass the value from your language's clock.
 
 ## Idempotency keys
 
-A key held by an unfinished run of the workflow is unique: the unique index on `runs (workflow, idem_active)` ([`tableDefs`](ds:block?id=sql-tabledefs-cgz8s9k6)) makes a second insert with the same workflow and key fail with a unique violation, and the failed transaction writes nothing. Treat that error as "already enqueued": roll back (on Postgres the failed statement has aborted the transaction anyway) and, if you need the existing run, read it with `SELECT id, scheduled_id FROM wf_runs WHERE workflow = ? AND idem_active = ?`. A Go [`Enqueue`](ds:block?id=sql-client-enqueue-k67k79h8) or `EnqueueTx` with the same key returns that run (on a [coalescing workflow](../reliability/coalesce.md) whose holder has left the queue, it stores one run pending behind it instead), and the key is free again once the run finishes, exactly as for runs enqueued from Go. On Postgres, `ON CONFLICT (workflow, idem_active) DO NOTHING` on the `runs` insert avoids the aborted transaction; skip the other inserts when it inserted nothing.
+A key held by an unfinished run of the workflow is unique: the unique index on `runs (workflow, idem_active)` ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)) makes a second insert with the same workflow and key fail with a unique violation, and the failed transaction writes nothing. Treat that error as "already enqueued": roll back (on Postgres the failed statement has aborted the transaction anyway) and, if you need the existing run, read it with `SELECT id, scheduled_id FROM wf_runs WHERE workflow = ? AND idem_active = ?`. A Go [`Enqueue`](ds:block?id=sql-client-enqueue-k67k79h8) or `EnqueueTx` with the same key returns that run (on a [coalescing workflow](../reliability/coalesce.md) whose holder has left the queue, it stores one run pending behind it instead), and the key is free again once the run finishes, exactly as for runs enqueued from Go. On Postgres, `ON CONFLICT (workflow, idem_active) DO NOTHING` on the `runs` insert avoids the aborted transaction; skip the other inserts when it inserted nothing.
 
 A workflow-level idempotency policy that derives the key in Go (`Workflow.Idempotency` with a key function) does not run for a foreign insert: compute the key yourself.
 
@@ -81,7 +81,7 @@ worker, err := sqlstore.New(db, sqlb.SQLiteDialect{}, sqlstore.WithPollInterval(
 if err != nil {
 	return err
 }
-if err := worker.Migrate(ctx); err != nil { // or apply sqlstore.MigrationScripts with your own tool
+if err := worker.Migrate(ctx); err != nil { // or apply sqlstore.InstallScript with your own tool
 	return err
 }
 report := workflow.Workflow{Name: "report", Queue: "reports", Steps: []workflow.Step{{Name: "build",
@@ -121,7 +121,7 @@ VALUES (?, ?, NULL, 0, NULL, '[]', 0, '')`
 
 ### Step 3: describe a run and write its rows in one transaction
 
-The other program's view of a run is a handful of values. Absent values go in as SQL `NULL`, labels as a JSON object (`{}` for none), times as Unix nanoseconds (the `BIGINT` columns of [`typesFor`](ds:block?id=sql-typesfor-6wkwbx9y)):
+The other program's view of a run is a handful of values. Absent values go in as SQL `NULL`, labels as a JSON object (`{}` for none), times as Unix nanoseconds (the `BIGINT` columns of [`decl.Type`](ds:block?id=decl-type-v6n2xk8p)):
 
 <!-- snippet: examples/insert-contract/main.go#job -->
 ```go
@@ -211,7 +211,7 @@ The worker runs both. The label row lets `RunQuery.Labels` find the first, and t
 
 ### Step 5: handle a held idempotency key
 
-A second insert with a key an unfinished run holds fails on the unique index ([`tableDefs`](ds:block?id=sql-tabledefs-cgz8s9k6)); the transaction rolls back and writes nothing. A Go [`Enqueue`](ds:block?id=sql-client-enqueue-k67k79h8) with the same key returns the run the other program inserted:
+A second insert with a key an unfinished run holds fails on the unique index ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)); the transaction rolls back and writes nothing. A Go [`Enqueue`](ds:block?id=sql-client-enqueue-k67k79h8) with the same key returns the run the other program inserted:
 
 <!-- snippet: examples/insert-contract/main.go#key -->
 ```go
@@ -263,11 +263,11 @@ The insert above is the whole contract. Everything else belongs to the Go client
 
 - The checks Go's [`Enqueue`](ds:block?id=sql-client-enqueue-k67k79h8) runs ([`workflow.ValidateJob`](ds:block?id=validatejob-a7nq3u2t), [`WithPayloadLimit`](ds:block?id=sql-withpayloadlimit-vufzfrhq), capability checks, enqueue middleware such as unique jobs or debounce) do not run for a foreign insert. A payload the workflow cannot decode fails the step, as it would for a bad payload from Go.
 - A run of a workflow no client registers stays pending forever ([`claimFilter`](ds:block?id=sql-client-claimfilter-fxuq8cus)): nothing executes it, and nothing reports it. Register the workflow before inserting runs for it.
-- Write all rows in one transaction. A `runs` row without its `run_ext` row reads as the `default` queue ([`queueOf`](ds:block?id=sql-queueof-xtfmjesa); a client serving only named queues never claims it), and one without its `run_info` row never gets a run timeout (`RunTimeout` lives there, [`runInfoDefs`](ds:block?id=sql-runinfodefs-mje58wrf)).
-- On MySQL use `utf8mb4` and keep the tables' `utf8mb4_bin` collation ([`typesFor`](ds:block?id=sql-typesfor-6wkwbx9y)): workflow names and keys compare byte for byte.
+- Write all rows in one transaction. A `runs` row without its `run_ext` row reads as the `default` queue ([`queueOf`](ds:block?id=sql-queueof-xtfmjesa); a client serving only named queues never claims it), and one without its `run_info` row never gets a run timeout (`RunTimeout` lives there, [`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)).
+- On MySQL use `utf8mb4` and keep the tables' `utf8mb4_bin` collation ([`decl.Type`](ds:block?id=decl-type-v6n2xk8p)): workflow names and keys compare byte for byte.
 - Transaction poolers are fine for the insert; only `pgnotify`'s `LISTEN` on the Go side ([`pgnotify.Notifier.Listen`](ds:block?id=pgnotify-notifier-listen-sc6f8es4)) needs a direct connection.
 - Write both IDs for a `scheduled` run and `NULL` for `scheduled_id` on a `pending` one, as the table above says: the `scheduled_id` is the `RunRef.ScheduledID` Go code hands to `Status` and `Cancel` before the run starts, and [`TestForeignInsert`](ds:block?id=enginetest-testforeigninsert-e8axw8f6) reads the delayed run's status by it.
-- On Postgres a unique violation (the index of [`tableDefs`](ds:block?id=sql-tabledefs-cgz8s9k6)) aborts the transaction: roll back before anything else, or use `ON CONFLICT (workflow, idem_active) DO NOTHING` on the `runs` insert and skip the other three inserts when it inserted nothing ([Idempotency keys](#idempotency-keys)).
+- On Postgres a unique violation (the index of [`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)) aborts the transaction: roll back before anything else, or use `ON CONFLICT (workflow, idem_active) DO NOTHING` on the `runs` insert and skip the other three inserts when it inserted nothing ([Idempotency keys](#idempotency-keys)).
 
 ## Related
 
@@ -275,4 +275,4 @@ The insert above is the whole contract. Everything else belongs to the Go client
 - [`examples/insert-contract`](../../examples/insert-contract): the writer and the worker on this page, run by the test suite.
 - [Transactional enqueue](../reliability/transactional-enqueue.md): the same insert from Go, inside the app's transaction.
 - [Database change triggers](../reliability/change-triggers.md): jobs from row changes, written by a trigger into the outbox.
-- [Migrations](../operations/migrations.md): `MigrationScripts` for the exact DDL of every table above.
+- [Migrations](../operations/migrations.md): `InstallScript` for the exact DDL of every table above.

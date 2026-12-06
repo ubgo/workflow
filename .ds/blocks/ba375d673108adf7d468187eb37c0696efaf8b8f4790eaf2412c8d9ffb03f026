@@ -1,0 +1,9 @@
+func (o *Outbox) Migrate(ctx context.Context) error {
+	if _, err := migrate.Auto(ctx, o.db, o.MigrateConfig(), o.Contribution()); err != nil {
+		if errors.Is(err, migrate.ErrNewerDatabase) || errors.Is(err, migrate.ErrUnknownMigration) {
+			return fmt.Errorf("%w: %w; upgrade this client", ErrSchemaTooNew, err)
+		}
+		return fmt.Errorf("outbox: migrate: %w", err)
+	}
+	return nil
+}

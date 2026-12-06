@@ -26,33 +26,6 @@ const (
 	tblStepsArchive = "steps_archive"
 )
 
-// archiveDefs is the cold tables of migration 007.
-//
-//ds:def id=sql-archivedefs-y8yu7zqd owner=@khanakia stability=stable
-func archiveDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblRunsArchive, lines: []string{
-		// One row per run, moved once from runs.
-		"id " + t.id + " NOT NULL PRIMARY KEY",
-		"scheduled_id " + t.id,
-		"workflow " + t.name + " NOT NULL",
-		// status is the run's terminal state as runs stored it.
-		"status " + t.short + " NOT NULL",
-		"labels " + t.text + " NOT NULL",
-		"payload " + t.blob,
-		"err " + t.text,
-		"created_at " + t.int + " NOT NULL",
-		"finished_at " + t.int + " NOT NULL",
-		// archived_at is when Prune moved it, on the scheduling clock.
-		"archived_at " + t.int + " NOT NULL",
-	}, indexes: []index{{"wf", "workflow, finished_at"}}}, {stem: tblStepsArchive, lines: []string{
-		// The output of each step of an archived run that succeeded.
-		"run_id " + t.id + " NOT NULL",
-		"name " + t.name + " NOT NULL",
-		"out_data " + t.blob,
-		"PRIMARY KEY (run_id, name)",
-	}}}
-}
-
 // WithArchiveTable makes Prune move finished runs into the cold tables
 // (<prefix>runs_archive and <prefix>steps_archive) instead of dropping
 // them: the queue's hot tables stay as small as retention keeps them while

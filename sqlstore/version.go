@@ -28,19 +28,6 @@ import (
 //ds:def id=sql-tblrunversion-snc77g9q owner=@khanakia stability=stable
 const tblRunVersion = "run_version"
 
-// runVersionDefs is migration 010's table. Its rendered text is frozen
-// once released, like ddl.
-//
-//ds:def id=sql-runversiondefs-nmhgsrjq owner=@khanakia stability=stable
-func runVersionDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblRunVersion, lines: []string{
-		"run_id " + t.id + " NOT NULL PRIMARY KEY",
-		// version is the run's Workflow.Version, never zero here (zero is
-		// no row).
-		"version " + t.int + " NOT NULL",
-	}}}
-}
-
 // insertVersion records a run's version in tx; nothing for version zero.
 func (c *Client) insertVersion(ctx context.Context, tx *sql.Tx, reg *registered, id string) error {
 	if reg.stub || reg.wf.Version == 0 {

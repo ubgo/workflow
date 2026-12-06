@@ -10,12 +10,9 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/ubgo/sqlb"
-	"github.com/ubgo/sqlb/contrib/migrate"
-	"github.com/ubgo/sqlb/ddl"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 )
@@ -81,9 +78,10 @@ func WithTablePrefix(p string) Option { return func(o *Outbox) { o.prefix = p } 
 
 // WithSchema puts the outbox table in the named Postgres schema, as
 // sqlstore.WithSchema does: the schema must exist and match the prefix
-// pattern; New refuses it on SQLite and MySQL. The migration ledger stays
-// in the connection's search_path, its rows owned as
-// "<MigrationOwner>@<schema>".
+// pattern; New refuses it on SQLite and MySQL. The migration ledger,
+// <prefix>sqlb_migrations, lives in the same schema, its rows owned as
+// "<MigrationOwner>@<schema>.<prefix>"; the numbered release's old ledger
+// is read from the search_path once, when Migrate adopts it.
 //
 //ds:def id=outbox-withschema-vyhab4c4 owner=@khanakia stability=stable
 func WithSchema(name string) Option { return func(o *Outbox) { o.schema = name } }
@@ -160,7 +158,7 @@ func New(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Outbox, error) {
 	return build(db, d, opts)
 }
 
-// build is New without the nil-pool check: MigrationScripts renders SQL
+// build is New without the nil-pool check: InstallScript renders SQL
 // text and never touches a pool.
 //
 //ds:def id=outbox-build-vqqgq3hz owner=@khanakia stability=stable
@@ -293,169 +291,4 @@ func (o *Outbox) owner() string {
 		return MigrationOwner
 	}
 	return MigrationOwner + "@" + o.schema
-}
-
-// migrations is every outbox schema change, in order. A released migration
-// is never edited (the ledger checks its checksum); a change is a new,
-// numbered migration appended here. Each script is safe to run twice (IF
-// NOT EXISTS), because MySQL commits DDL implicitly.
-//
-//ds:def id=outbox-outbox-migrations-4ska2yrr owner=@khanakia stability=stable
-func (o *Outbox) migrations() []migrate.Migration {
-	return []migrate.Migration{{Owner: o.owner(), Name: "001_outbox", Script: o.script001()}}
-}
-
-// script001 creates the outbox table. Its text is frozen once released.
-func (o *Outbox) script001() ddl.Script {
-	id, name, short, blob, text, integer, serial, suffix := "VARCHAR(64)", "VARCHAR(191)", "VARCHAR(16)", "BYTEA", "TEXT", "BIGINT", "BIGSERIAL PRIMARY KEY", ""
-	switch o.engine {
-	case sqlb.DialectMySQL:
-		// utf8mb4_bin: keys compare byte for byte, as in sqlstore.
-		blob, text, serial = "LONGBLOB", "LONGTEXT", "BIGINT AUTO_INCREMENT PRIMARY KEY"
-		suffix = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
-	case sqlb.DialectSQLite:
-		id, name, short, blob, integer, serial = "TEXT", "TEXT", "TEXT", "BLOB", "INTEGER", "INTEGER PRIMARY KEY AUTOINCREMENT"
-	}
-	index := o.d.QuoteIdent(o.prefix + tableStem + "_claim")
-	lines := []string{
-		// seq is the relay order: first written, first relayed.
-		"seq " + serial,
-		// id is the entry's ID and the default idempotency key.
-		"id " + id + " NOT NULL",
-		"workflow " + name + " NOT NULL",
-		"payload " + blob,
-		"labels " + text + " NOT NULL",
-		// idem is the job's own idempotency key; NULL when it had none.
-		"idem " + name,
-		"priority " + integer + " NOT NULL",
-		// run_at is Job.RunAt (0: now), passed on to the target.
-		"run_at " + integer + " NOT NULL",
-		// status is statusPending or statusDead.
-		"status " + short + " NOT NULL",
-		// attempts counts failed enqueues.
-		"attempts " + integer + " NOT NULL",
-		// due is when the entry may be claimed (after a failure: its backoff).
-		"due " + integer + " NOT NULL",
-		"lease_token " + id,
-		"lease_until " + integer + " NOT NULL",
-		"created_at " + integer + " NOT NULL",
-		"last_err " + text,
-		"UNIQUE (id)",
-	}
-	if o.engine == sqlb.DialectMySQL { // no CREATE INDEX IF NOT EXISTS
-		lines = append(lines, "INDEX "+index+" (status, due)", "INDEX "+o.d.QuoteIdent(o.prefix+tableStem+"_lease")+" (lease_token)")
-	}
-	stmts := []string{"CREATE TABLE IF NOT EXISTS {t} (\n\t" + strings.Join(lines, ",\n\t") + "\n)" + suffix}
-	if o.engine != sqlb.DialectMySQL {
-		stmts = append(stmts,
-			"CREATE INDEX IF NOT EXISTS "+index+" ON {t} (status, due)",
-			"CREATE INDEX IF NOT EXISTS "+o.d.QuoteIdent(o.prefix+tableStem+"_lease")+" ON {t} (lease_token)")
-	}
-	out := make(ddl.Script, len(stmts))
-	for i, q := range stmts {
-		out[i] = ddl.Statement{SQL: o.sql(q), Transactional: true}
-	}
-	return out
-}
-
-// ledger is the migration ledger shared with sqlstore for this prefix. The
-// ledger table is never schema-qualified (sqlb's ledger has no schema);
-// under WithSchema the lock key carries the schema, as in sqlstore.
-func (o *Outbox) ledger() (migrate.Ledger, error) {
-	key := o.prefix + lockStem
-	if o.schema != "" {
-		key = o.schema + "." + key
-	}
-	l, err := migrate.NewLedger(o.d, o.prefix+ledgerStem, migrate.EngineLock(o.d, key))
-	if err != nil {
-		return migrate.Ledger{}, fmt.Errorf("outbox: migration ledger: %w", err)
-	}
-	return l, nil
-}
-
-// Migrate brings the outbox table up to this code's version, under the
-// engine's migration lock, so concurrent calls are safe. It refuses a
-// database a newer release migrated (ErrSchemaTooNew) and never drops
-// anything. Write and relays never migrate: running it is the deploy's
-// decision.
-//
-//ds:def id=outbox-outbox-migrate-dkanysjn owner=@khanakia stability=stable
-func (o *Outbox) Migrate(ctx context.Context) error {
-	if err := o.checkVersion(ctx); err != nil {
-		return err
-	}
-	l, err := o.ledger()
-	if err != nil {
-		return err
-	}
-	if _, err := l.RefuseUnknown().ApplyDB(ctx, o.db, o.migrations()...); err != nil {
-		if errors.Is(err, migrate.ErrUnknownMigration) {
-			if verr := o.checkVersion(ctx); verr != nil {
-				return verr
-			}
-		}
-		return fmt.Errorf("outbox: migrate: %w", err)
-	}
-	return nil
-}
-
-// checkVersion fails with an error matching ErrSchemaTooNew, naming the
-// migrations, when the ledger records an outbox migration this code lacks.
-func (o *Outbox) checkVersion(ctx context.Context) error {
-	l, err := o.ledger()
-	if err != nil {
-		return err
-	}
-	rows, err := l.AppliedDB(ctx, o.db)
-	if err != nil {
-		return fmt.Errorf("outbox: read the migration ledger %s%s: %w", o.prefix, ledgerStem, err)
-	}
-	known := map[string]bool{}
-	for _, m := range o.migrations() {
-		known[m.Name] = true
-	}
-	var unknown []string
-	for _, r := range rows {
-		if r.Owner == o.owner() && !known[r.Name] {
-			unknown = append(unknown, r.Name)
-		}
-	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
-		return fmt.Errorf("%w: unknown migration(s) %s; upgrade this client", ErrSchemaTooNew, strings.Join(unknown, ", "))
-	}
-	return nil
-}
-
-// MigrationScript is one outbox migration as SQL text: the exact statements
-// Migrate runs, in order, with the table name resolved for the options'
-// prefix and schema. Owner and Name are what Migrate records in its ledger.
-type MigrationScript struct {
-	Owner, Name string
-	Statements  []string
-}
-
-// MigrationScripts returns every migration Outbox.Migrate applies, in
-// order, as SQL text for dialect d and the table options among opts
-// (WithTablePrefix, WithSchema), for teams whose DDL goes through goose,
-// Atlas, Flyway, Liquibase or a DBA review. The text is frozen per release
-// as Migrate's is, and each statement is safe to run twice. Write and
-// relays never read the ledger, so a table applied this way works as is,
-// and a later Migrate re-runs each script (a no-op) and records it.
-//
-//ds:def id=outbox-migrationscripts-w4t9z546 owner=@khanakia stability=stable
-func MigrationScripts(d sqlb.Dialect, opts ...Option) ([]MigrationScript, error) {
-	o, err := build(nil, d, opts)
-	if err != nil {
-		return nil, err
-	}
-	var out []MigrationScript
-	for _, m := range o.migrations() {
-		ms := MigrationScript{Owner: m.Owner, Name: m.Name}
-		for _, st := range m.Script {
-			ms.Statements = append(ms.Statements, st.SQL)
-		}
-		out = append(out, ms)
-	}
-	return out, nil
 }

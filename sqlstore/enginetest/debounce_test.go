@@ -130,7 +130,7 @@ func TestDebounceDispatcherPrunes(t *testing.T) {
 
 // TestDebounceStoreRoundTrip: Get of an unknown key, Swap stores every
 // field, PruneExpired drops only bursts whose run has started, and the
-// store's table comes from its own migration list.
+// store's table comes from its own owner.
 func TestDebounceStoreRoundTrip(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {

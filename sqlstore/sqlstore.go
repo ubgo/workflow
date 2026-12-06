@@ -319,11 +319,13 @@ func WithTablePrefix(p string) Option { return func(cl *Client) { cl.prefix = p 
 // no schemas, and on MySQL, whose schema is the database: point the pool
 // at that database instead.
 //
-// The migration ledger stays in the connection's search_path (sqlb's
-// ledger table is not schema-qualified), named <prefix>migrations as
-// always; its rows for this store are owned as "<owner>@<schema>", so
-// several schemas share one ledger table and keep separate histories.
-// MigrationScripts with the same options gives the schema-qualified DDL.
+// The migration ledger, <prefix>sqlb_migrations, lives in the same schema
+// beside the tables, so the role that runs Migrate needs CREATE on that
+// schema only; its rows are owned as "<owner>@<schema>.<prefix>". A
+// database a numbered release migrated keeps its old ledger,
+// <prefix>migrations, on the search_path, where Migrate reads it once to
+// adopt its rows.
+// InstallScript with the same options gives the schema-qualified DDL.
 //
 //ds:def id=sql-withschema-es3gsbyz owner=@khanakia stability=stable
 func WithSchema(name string) Option { return func(cl *Client) { cl.schema = name } }
@@ -595,7 +597,7 @@ type Client struct {
 	enqueueOnly bool
 	// allowNewer is set by WithNewerSchema (newer.go).
 	allowNewer bool
-	doneOnce    sync.Once
+	doneOnce   sync.Once
 	// errHistory is WithErrorHistory: how many attempt errors a run keeps
 	// (0 or less: none).
 	errHistory int
@@ -648,7 +650,7 @@ func New(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Client, error) {
 	return build(db, d, opts)
 }
 
-// build is New without the nil-pool check: MigrationScripts renders SQL
+// build is New without the nil-pool check: InstallScript renders SQL
 // text from the options and never touches a pool, so it passes none.
 //
 //ds:def id=sql-build-8nb2xeb9 owner=@khanakia stability=stable

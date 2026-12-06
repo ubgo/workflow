@@ -1,9 +1,12 @@
-// Command migrations-export shows the two ways sqlstore's schema reaches a
-// database: Migrate, which applies numbered migrations under a ledger and
-// the engine's lock, and MigrationScripts, which hands the same SQL to a
-// tool of your own (goose, Atlas, Flyway, a DBA review). It also shows a
-// lock store migrated on its own, the refusal of a schema a newer release
-// wrote, and the Postgres-only WithSchema option.
+// Command migrations-export shows how sqlstore's schema reaches a
+// database. sqlstore declares its tables once and hands them to
+// contrib/migrate's auto mode: Migrate brings the database to them under a
+// ledger and the engine's lock, an application that migrates its own
+// modules the same way passes sqlstore's contributions in its one
+// migrate.Auto call, and InstallScript hands the DDL to a tool of your own
+// (goose, Atlas, Flyway, a DBA review). It also shows a lock store migrated
+// on its own, the refusal of a schema a newer release wrote, and the
+// Postgres-only WithSchema option.
 //
 // It is the program behind docs/operations/migrations.md: the guide copies
 // its regions (marked "snippet:") and task docs:snippets fails when they
@@ -21,6 +24,9 @@ import (
 
 	"github.com/ubgo/sqlb"
 	driversqlite "github.com/ubgo/sqlb/contrib/driver-sqlite"
+	"github.com/ubgo/sqlb/contrib/migrate"
+	"github.com/ubgo/sqlb/ddl"
+	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/outbox"
@@ -46,12 +52,13 @@ func run(ctx context.Context) (err error) {
 	// works on its own database file in dir.
 	steps := []func() error{
 		func() error { return migrateAndList(ctx, filepath.Join(dir, "app.db")) },
+		func() error { return oneAutoCall(ctx, filepath.Join(dir, "whole.db")) },
 		func() error { return export(filepath.Join(dir, "sql")) },
 		func() error { return applyYourself(ctx, filepath.Join(dir, "tool.db")) },
 		func() error { return uniqueOnly(ctx, filepath.Join(dir, "locks.db")) },
-		owners,
+		func() error { return owners(filepath.Join(dir, "owners.db")) },
 		func() error { return tooNew(ctx, filepath.Join(dir, "app.db")) },
-		func() error { return schemaOption(filepath.Join(dir, "app.db")) },
+		schemaOption,
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -61,7 +68,7 @@ func run(ctx context.Context) (err error) {
 	return nil
 }
 
-// migrateAndList runs Migrate twice and prints the ledger it wrote.
+// migrateAndList runs Migrate twice and prints what the ledger recorded.
 func migrateAndList(ctx context.Context, path string) (err error) {
 	db, err := driversqlite.Open(path)
 	if err != nil {
@@ -75,11 +82,12 @@ func migrateAndList(ctx context.Context, path string) (err error) {
 		return err
 	}
 	// Run it at deploy time, before Start, from as many processes as you
-	// like: the ledger applies each migration once, under the engine's lock.
+	// like: each change is applied once, with its ledger row, under the
+	// engine's lock.
 	if err := c.Migrate(ctx); err != nil {
 		return err
 	}
-	if err := c.Migrate(ctx); err != nil { // a second call is a no-op
+	if err := c.Migrate(ctx); err != nil { // a second call finds nothing to do
 		return err
 	}
 	// snippet:end
@@ -88,35 +96,67 @@ func migrateAndList(ctx context.Context, path string) (err error) {
 	return printLedger(ctx, db, "wf_")
 }
 
-// export writes every migration as a .sql file, the way a team that ships
-// DDL through its own tool would.
+// oneAutoCall migrates sqlstore beside an application's own module in one
+// migrate.Auto call, the way an application that declares its own tables
+// does.
+func oneAutoCall(ctx context.Context, path string) (err error) {
+	db, err := driversqlite.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	c, err := sqlstore.New(db, sqlb.SQLiteDialect{})
+	if err != nil {
+		return err
+	}
+
+	// snippet:auto
+	// The application's own tables, declared once like sqlstore's.
+	orders := sqlb.Table{Name: "orders"}
+	orderID := sqlb.Col[string](orders, "id")
+	app := migrate.Contribution{Owner: "acme/orders", Generation: 1, Tables: []migrate.Table{
+		sqlite.CreateTable(orders).Column(ddl.Column(orderID)).Clause(sqlite.PrimaryKey(orderID)),
+	}}
+
+	// sqlstore's config names its ledger, its lock and the rows its
+	// numbered releases left (Config.Legacy); the app adds its own module.
+	cfg := c.MigrateConfig()
+	res, err := migrate.Auto(ctx, db, cfg, append(c.Contributions(), app)...)
+	if err != nil {
+		return err
+	}
+	// snippet:end
+	fmt.Printf("one Auto call: %d changes, %d owners\n", len(res.Applied), len(c.Contributions())+1)
+	return nil
+}
+
+// export writes the DDL of an empty database as one .sql file, the way a
+// team that ships DDL through its own tool would.
 func export(dir string) error {
 	// snippet:export
-	scripts, err := sqlstore.MigrationScripts(sqlb.PostgresDialect{},
+	script, err := sqlstore.InstallScript(sqlb.PostgresDialect{},
 		sqlstore.WithTablePrefix("jobs_"), // the same table options the app's New gets
 	)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil { // rwxr-xr-x: anyone may read the scripts
+	if err := os.MkdirAll(dir, 0o755); err != nil { // rwxr-xr-x: anyone may read the script
 		return err
 	}
-	for i, m := range scripts {
-		// One file per migration, in order. Record (Owner, Name) in your tool
-		// so a later release's new migrations are the only ones it applies.
-		name := fmt.Sprintf("%03d_%s_%s.sql", i+1, strings.ReplaceAll(m.Owner, "/", "_"), m.Name)
-		body := "-- owner: " + m.Owner + "\n-- name: " + m.Name + "\n" + strings.Join(m.Statements, ";\n\n") + ";\n"
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil { // rw-r--r--
-			return err
-		}
-		fmt.Println("wrote", name)
+	var body strings.Builder
+	for _, st := range script {
+		body.WriteString(st.SQL + ";\n\n")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sqlstore_install.sql"), []byte(body.String()), 0o644); err != nil { // rw-r--r--
+		return err
 	}
 	// snippet:end
+	fmt.Printf("wrote sqlstore_install.sql: %d statements\n", len(script))
 	return nil
 }
 
-// applyYourself applies MigrationScripts with plain Exec calls, as an
-// external tool would, then starts a client that never ran Migrate.
+// applyYourself applies InstallScript with plain Exec calls, as an external
+// tool would, then starts a client that never ran Migrate.
 func applyYourself(ctx context.Context, path string) (err error) {
 	db, err := driversqlite.Open(path)
 	if err != nil {
@@ -125,15 +165,13 @@ func applyYourself(ctx context.Context, path string) (err error) {
 	defer func() { err = errors.Join(err, db.Close()) }()
 
 	// snippet:apply
-	scripts, err := sqlstore.MigrationScripts(sqlb.SQLiteDialect{})
+	script, err := sqlstore.InstallScript(sqlb.SQLiteDialect{})
 	if err != nil {
 		return err
 	}
-	for _, m := range scripts {
-		for _, stmt := range m.Statements {
-			if _, err := db.ExecContext(ctx, stmt); err != nil { // each is safe to run twice
-				return fmt.Errorf("%s %s: %w", m.Owner, m.Name, err)
-			}
+	for _, st := range script {
+		if _, err := db.ExecContext(ctx, st.SQL); err != nil {
+			return err
 		}
 	}
 	// Start checks that the tables are readable, not the ledger, so a client
@@ -168,7 +206,7 @@ func uniqueOnly(ctx context.Context, path string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := locks.Migrate(ctx); err != nil { // its own list: only the lock table
+	if err := locks.Migrate(ctx); err != nil { // its own owner: only the lock tables
 		return err
 	}
 	// snippet:end
@@ -176,33 +214,35 @@ func uniqueOnly(ctx context.Context, path string) (err error) {
 	return printLedger(ctx, db, "wf_")
 }
 
-// owners counts each store's migrations by its owner constant: which lists
-// Client.Migrate applies, and the outbox's, which only Outbox.Migrate does.
-func owners() error {
+// owners lists the owners Client.Migrate applies, and the outbox's, which
+// only Outbox.Migrate does.
+func owners(path string) (err error) {
+	db, err := driversqlite.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+
 	// snippet:owners
-	queue, err := sqlstore.MigrationScripts(sqlb.SQLiteDialect{}) // what Client.Migrate applies
+	c, err := sqlstore.New(db, sqlb.SQLiteDialect{})
 	if err != nil {
 		return err
 	}
-	box, err := outbox.MigrationScripts(sqlb.SQLiteDialect{}) // what Outbox.Migrate applies
+	box, err := outbox.New(db, sqlb.SQLiteDialect{})
 	if err != nil {
 		return err
 	}
-	inClient := map[string]int{}
-	for _, m := range queue {
-		inClient[m.Owner]++ // the ledger keys every row by (Owner, Name)
+	fmt.Println("owners Client.Migrate applies:")
+	for _, ct := range c.Contributions() {
+		fmt.Printf("  %s, tables: %d\n", ct.Owner, len(ct.Tables)) // the ledger keys every row by its owner
 	}
-	fmt.Println("migrations per owner:")
-	for _, owner := range []string{sqlstore.MigrationOwner, sqlstore.UniqueMigrationOwner, sqlstore.DebounceMigrationOwner, outbox.MigrationOwner} {
-		fmt.Printf("  %s: %d in Client.Migrate\n", owner, inClient[owner])
-	}
-	fmt.Printf("  %s: %d in Outbox.Migrate\n", outbox.MigrationOwner, len(box))
+	fmt.Printf("Outbox.Migrate applies %s\n", box.Contribution().Owner)
 	// snippet:end
 	return nil
 }
 
-// tooNew records a migration this code has never heard of, as a newer
-// release would, and shows that Migrate and Start refuse the database.
+// tooNew records what a newer release's Migrate would (the queue's state at
+// a later generation) and shows that Migrate and Start refuse the database.
 func tooNew(ctx context.Context, path string) (err error) {
 	db, err := driversqlite.Open(path)
 	if err != nil {
@@ -210,8 +250,8 @@ func tooNew(ctx context.Context, path string) (err error) {
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	// Stands in for a newer release's Migrate.
-	if _, err := db.ExecContext(ctx, `INSERT INTO wf_migrations (owner, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
-		sqlstore.MigrationOwner, "099_from_the_future", "x", "2027-01-01T00:00:00Z"); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO wf_sqlb_migrations (owner, name, checksum, applied_at, seq, kind, generation)
+		VALUES (?, 'state/999', 'x', '2027-01-01T00:00:00Z', 999, 'state', 2)`, sqlstore.MigrationOwner); err != nil {
 		return err
 	}
 
@@ -224,7 +264,7 @@ func tooNew(ctx context.Context, path string) (err error) {
 	if tooNew, ok := errors.AsType[*sqlstore.SchemaTooNewError](err); ok {
 		// The code is older than the schema: deploy the newer release again
 		// rather than run this one. Nothing was changed.
-		fmt.Println("refused, unknown migrations:", tooNew.Unknown)
+		fmt.Println("refused, the database has:", tooNew.Unknown)
 	}
 	// snippet:end
 	if !errors.Is(err, sqlstore.ErrSchemaTooNew) {
@@ -239,25 +279,18 @@ func tooNew(ctx context.Context, path string) (err error) {
 
 // schemaOption shows WithSchema: schema-qualified DDL for Postgres, and the
 // refusal on SQLite.
-func schemaOption(path string) (err error) {
-	db, err := driversqlite.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, db.Close()) }()
-
+func schemaOption() error {
 	// snippet:schema
-	scripts, err := sqlstore.MigrationScripts(sqlb.PostgresDialect{},
+	script, err := sqlstore.InstallScript(sqlb.PostgresDialect{},
 		sqlstore.WithTablePrefix("wf_"),
 		sqlstore.WithSchema("jobs"), // the schema must exist; Migrate does not create it
 	)
 	if err != nil {
 		return err
 	}
-	fmt.Println("postgres:", firstLine(scripts[0].Statements[0]))
-	fmt.Println("ledger owner:", scripts[0].Owner)
+	fmt.Println("postgres:", firstLine(script[0].SQL))
 
-	_, err = sqlstore.New(db, sqlb.SQLiteDialect{}, sqlstore.WithSchema("jobs"))
+	_, err = sqlstore.InstallScript(sqlb.SQLiteDialect{}, sqlstore.WithSchema("jobs"))
 	fmt.Println("sqlite:", err)
 	// snippet:end
 	if err == nil {
@@ -266,26 +299,28 @@ func schemaOption(path string) (err error) {
 	return nil
 }
 
-// firstLine returns the first line of a migration's SQL without a trailing
-// "(", so the program prints one short line per statement.
+// firstLine returns the first line of a statement without a trailing "(",
+// so the program prints one short line per statement.
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "("))
 }
 
-// printLedger lists the ledger's (owner, name) rows in the order applied.
+// printLedger lists, per owner, what the auto-mode ledger recorded: how
+// many changes it applied and the state it reached.
 func printLedger(ctx context.Context, db *sql.DB, prefix string) (err error) {
-	rows, err := db.QueryContext(ctx, `SELECT owner, name FROM `+prefix+`migrations ORDER BY owner, name`)
+	rows, err := db.QueryContext(ctx, `SELECT owner, kind, COUNT(*) FROM `+prefix+`sqlb_migrations GROUP BY owner, kind ORDER BY owner, kind`)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
-		var owner, name string
-		if err := rows.Scan(&owner, &name); err != nil {
+		var owner, kind string
+		var n int
+		if err := rows.Scan(&owner, &kind, &n); err != nil {
 			return err
 		}
-		fmt.Printf("  %s %s\n", owner, name)
+		fmt.Printf("  %s %s x%d\n", owner, kind, n)
 	}
 	return rows.Err()
 }

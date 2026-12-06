@@ -44,17 +44,6 @@ import (
 //ds:def id=sql-tblrunhold-c5w8rk2p owner=@khanakia stability=stable
 const tblRunHold = "run_hold"
 
-// holdDefs are migration 013's table. n is bumped by every claim and
-// park, so each write takes the row's lock even when nothing else
-// changes.
-func holdDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblRunHold, lines: []string{
-		"run_id " + t.id + " NOT NULL PRIMARY KEY",
-		"parked " + t.int + " NOT NULL",
-		"n " + t.int + " NOT NULL",
-	}, indexes: []index{{"parked", "parked"}}}}
-}
-
 // notParked is the claim filter's guard: no step of a parked run.
 const notParked = "NOT EXISTS (SELECT 1 FROM {run_hold} hh WHERE hh.run_id = st.run_id AND hh.parked = 1)"
 

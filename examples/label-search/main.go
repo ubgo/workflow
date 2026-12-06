@@ -96,7 +96,7 @@ func run(ctx context.Context) (err error) {
 	fmt.Println("has a coupon:", labelValues(withCoupon, "order"))
 
 	// snippet:backfill
-	n, err := c.IndexLabels(ctx) // after MigrationScripts applied by your own tool
+	n, err := c.IndexLabels(ctx) // after InstallScript applied by your own tool, on a database holding runs
 	if err != nil {
 		return err
 	}

@@ -60,9 +60,8 @@ func TestAggregateStore(t *testing.T) {
 			if err := rr.stores[1].Migrate(ctx); err != nil {
 				t.Fatalf("a second Migrate: %v", err)
 			}
-			scripts := rr.stores[0].MigrationScripts()
-			if len(scripts) != 1 || scripts[0].Owner != sqlstore.AggregateMigrationOwner || scripts[0].Name != "001_aggregate" {
-				t.Fatalf("migration scripts = %+v", scripts)
+			if ct, l := rr.stores[0].Contribution(), rr.stores[0].LegacyLedger(); ct.Owner != ownerFor(sqlstore.AggregateMigrationOwner, prefix) || len(ct.Tables) == 0 || l.Owner != ct.Owner || len(l.Known) != 1 || l.Known[0].Name != "001_aggregate" {
+				t.Fatalf("contribution %s with %d tables, legacy %s %+v", ct.Owner, len(ct.Tables), l.Owner, l.Known)
 			}
 			workflowtest.AggregateStoreContract(t, rr)
 

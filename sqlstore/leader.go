@@ -32,22 +32,6 @@ type Elector interface {
 //ds:def id=sql-tblleaders-g7h4fa2s owner=@khanakia stability=stable
 const tblLeaders = "leaders"
 
-// leaderDefs is the leader table of migration 007.
-func leaderDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblLeaders, lines: []string{
-		// One row per role; the holder leads while lease_until is ahead.
-		"name " + t.name + " NOT NULL PRIMARY KEY",
-		// holder is the leading node's id; empty when nobody ever led.
-		"holder " + t.name + " NOT NULL",
-		// lease_until is the holder's lease end, Unix nanoseconds on the
-		// lease clock; 0 after a resignation.
-		"lease_until " + t.int + " NOT NULL",
-		// term counts changes of holder: a fencing token that grows each
-		// time leadership moves.
-		"term " + t.int + " NOT NULL",
-	}}}
-}
-
 // defaultLeaderRole is the role WithLeaderElection campaigns for.
 //
 //ds:def id=sql-defaultleaderrole-auzsgvfw owner=@khanakia stability=stable

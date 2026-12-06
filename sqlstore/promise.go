@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/ubgo/sqlb"
+	"github.com/ubgo/sqlb/contrib/migrate"
 	"github.com/ubgo/workflow"
 )
 
@@ -56,13 +57,24 @@ func NewPromiseStore(db *sql.DB, d sqlb.Dialect, opts ...Option) (*PromiseStore,
 //ds:def id=sql-client-promisestore-fw6wxfdm owner=@khanakia stability=stable
 func (c *Client) PromiseStore() *PromiseStore { return &PromiseStore{st: c.st} }
 
-// Migrate creates the journal table the promises live in (JournalStore's
-// migration list), and nothing else.
+// Migrate creates the journal table the promises live in (JournalStore's owner) with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
 //
 //ds:def id=sql-promisestore-migrate-vbtntpgy owner=@khanakia stability=stable
-func (s *PromiseStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.st.journalMigrations())
-}
+func (s *PromiseStore) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }
+
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (s *PromiseStore) Contribution() migrate.Contribution { return s.st.contribution(s.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (s *PromiseStore) LegacyLedger() migrate.LegacyLedger { return s.st.legacyLedger(s.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (s *PromiseStore) part() part { return s.st.partOf(JournalMigrationOwner) }
 
 // Settle implements workflow.PromiseStore.
 func (s *PromiseStore) Settle(ctx context.Context, id string, val []byte) ([]byte, bool, error) {

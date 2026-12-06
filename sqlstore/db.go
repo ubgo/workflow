@@ -56,7 +56,7 @@ const (
 	// (migration 002); a schedule without a row uses the default.
 	//ds:def id=sql-tblmisfire-wzsef3uz owner=@khanakia stability=stable
 	tblMisfire = "schedule_misfire"
-	// tblDebounce holds DebounceStore's bursts (its own migration list).
+	// tblDebounce holds DebounceStore's bursts (an owner of its own).
 	//ds:def id=sql-tbldebounce-hn8hybqy owner=@khanakia stability=stable
 	tblDebounce = "debounce"
 	// tblRunExt, tblStepExt, tblPauses and tblScheduleExt are migration
@@ -91,22 +91,22 @@ const (
 	// tblRunForced is migration 006's marker of runs ForceFail ended.
 	//ds:def id=sql-tblrunforced-v6wrmhzw owner=@khanakia stability=stable
 	tblRunForced = "run_forced"
-	// tblOutputs is OutputStore's table (its own migration list, output.go).
+	// tblOutputs is OutputStore's table (an owner of its own, output.go).
 	//ds:def id=sql-tbloutputs-awmn9gcn owner=@khanakia stability=stable
 	tblOutputs = "outputs"
 	// tblScheduleTenant is migration 009: Schedule.Tenant per schedule.
 	//ds:def id=sql-tblscheduletenant-wvy2ce87 owner=@khanakia stability=stable
 	tblScheduleTenant = "schedule_tenant"
 	// tblJournal and tblBuckets are JournalStore's and BucketStore's tables
-	// (each its own migration list).
+	// (each an owner of its own).
 	//ds:def id=sql-tbljournal-qvy5a5gx owner=@khanakia stability=stable
 	tblJournal = "journal"
 	//ds:def id=sql-tblbuckets-ddjy9v4m owner=@khanakia stability=stable
 	tblBuckets = "buckets"
-	// tblData is DataStore's table (its own migration list, data.go).
+	// tblData is DataStore's table (an owner of its own, data.go).
 	//ds:def id=sql-tbldata-3efb5e72 owner=@khanakia stability=stable
 	tblData = "data"
-	// tblInbox is Inbox's table (its own migration list, inbox.go).
+	// tblInbox is Inbox's table (an owner of its own, inbox.go).
 	//ds:def id=sql-tblinbox-4sjrc252 owner=@khanakia stability=stable
 	tblInbox = "inbox"
 )
@@ -159,12 +159,10 @@ func (s *store) table(stem string) string {
 	return s.d.QuoteIdent(s.schema) + "." + s.d.QuoteIdent(s.prefix+stem)
 }
 
-// owner is the ledger owner of a migration list in this store. Under
-// WithSchema it carries "@<schema>", because sqlb's ledger table is not
-// schema-qualified: it lives in the connection's search_path, and two
-// schemas sharing one ledger must keep separate histories.
-//
-//ds:def id=sql-store-owner-eex7yefx owner=@khanakia stability=stable
+// owner is the owner a numbered release (up to v0.2.7) recorded base's
+// migrations under in <prefix>migrations: under WithSchema it carried
+// "@<schema>". Adoption (legacyLedger) maps those rows to ownerName, the
+// auto-mode owner.
 func (s *store) owner(base string) string {
 	if s.schema == "" {
 		return base

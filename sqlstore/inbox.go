@@ -55,40 +55,6 @@ const (
 	inboxDone = "done"
 )
 
-// inboxMigrations is every Inbox schema change, in order, under the same
-// rules as migrations: never edit a released one, append a new one.
-//
-//ds:def id=sql-store-inboxmigrations-gb5pjrwy owner=@khanakia stability=stable
-func (s *store) inboxMigrations() []migrate.Migration {
-	return []migrate.Migration{
-		{Owner: s.owner(InboxMigrationOwner), Name: "001_inbox", Script: s.script(s.render(inboxDefs(typesFor(s.engine))))},
-	}
-}
-
-// inboxDefs is Inbox's table. Its rendered text is frozen once released,
-// like ddl.
-func inboxDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblInbox, lines: []string{
-		// key_hash is the SHA-256 in hex of workflow.InboxKey.String(). One
-		// row per consumer and message: the primary key is what makes two
-		// first claims of one message race to one row (ADR-0003, a
-		// structural constraint).
-		"key_hash " + t.id + " PRIMARY KEY",
-		// consumer and msg_id are the key's parts, kept readable for an
-		// operator; lookups go by key_hash only.
-		"consumer " + t.text + " NOT NULL",
-		"msg_id " + t.text + " NOT NULL",
-		// state is held (a claim is processing it) or done.
-		"state " + t.short + " NOT NULL",
-		// token fences a claim: Complete and Release act only for the
-		// claim that holds the row.
-		"token " + t.id + " NOT NULL",
-		// until_ns is when the claim's lease or the done entry's keep
-		// ends, in Unix nanoseconds of the caller's now.
-		"until_ns " + t.int + " NOT NULL",
-	}, indexes: []index{{name: "until", cols: "until_ns"}}}}
-}
-
 // NewInbox returns the inbox over db for dialect d. Of the Options,
 // WithTablePrefix, WithSchema, WithTxAttempts and WithErrorClassifier
 // apply; the others configure a Client and are
@@ -107,11 +73,22 @@ func NewInbox(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Inbox, error) {
 // Client.Migrate creates its table.
 func (c *Client) Inbox() *Inbox { return &Inbox{st: c.st} }
 
-// Migrate creates the inbox table (its own migration list, under the same
-// ledger and lock as Client.Migrate), and nothing else.
-func (s *Inbox) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.st.inboxMigrations())
-}
+// Migrate creates the inbox table with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
+func (s *Inbox) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }
+
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (s *Inbox) Contribution() migrate.Contribution { return s.st.contribution(s.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (s *Inbox) LegacyLedger() migrate.LegacyLedger { return s.st.legacyLedger(s.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (s *Inbox) part() part { return s.st.partOf(InboxMigrationOwner) }
 
 // inboxAttempts bounds Claim's loop for a row that disappears between the
 // failed insert and the read (a Release in between).

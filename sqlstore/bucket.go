@@ -43,42 +43,6 @@ var _ workflow.BucketStore = (*BucketStore)(nil)
 //ds:def id=sql-bucketmigrationowner-vr3u74kv owner=@khanakia stability=stable
 const BucketMigrationOwner = "ubgo/workflow/sqlstore/bucket"
 
-// bucketMigrations is every BucketStore schema change, in order, under the
-// same rules as migrations: never edit a released one, append a new one.
-//
-//ds:def id=sql-store-bucketmigrations-tva2x5qu owner=@khanakia stability=stable
-func (s *store) bucketMigrations() []migrate.Migration {
-	return []migrate.Migration{
-		{Owner: s.owner(BucketMigrationOwner), Name: "001_buckets", Script: s.script(s.render(bucketDefs(typesFor(s.engine))))},
-	}
-}
-
-// bucketDefs is BucketStore's table. Its rendered text is frozen once
-// released, like ddl.
-//
-//ds:def id=sql-bucketdefs-sdj7yu7m owner=@khanakia stability=stable
-func bucketDefs(t sqlTypes) []tableDef {
-	return []tableDef{{stem: tblBuckets, lines: []string{
-		// key_hash is the SHA-256 of the key in hex, as in unique_locks. The
-		// primary key is what makes two first Takes of one key race to one
-		// row (ADR-0003, a structural constraint).
-		"key_hash " + t.id + " NOT NULL PRIMARY KEY",
-		// bkey is the key as given, for an operator reading the table.
-		"bkey " + t.text + " NOT NULL",
-		// level is the bucket's level at at_ns, in shortest-round-trip
-		// decimal text: no engine's float type reads back the exact value
-		// MemoryBuckets holds, and the level is only ever read inside the
-		// locked transaction.
-		"level " + t.name + " NOT NULL",
-		// at_ns is when level was set, in Unix nanoseconds of the caller's
-		// now.
-		"at_ns " + t.int + " NOT NULL",
-		// ver is bumped first by every Take and Observe, which is how they
-		// lock the row before reading it.
-		"ver " + t.int + " NOT NULL",
-	}}}
-}
-
 // NewBucketStore returns the bucket store over db for dialect d. Of the
 // Options, WithTablePrefix, WithSchema, WithTxAttempts and
 // WithErrorClassifier apply; the others configure a Client and are
@@ -99,11 +63,22 @@ func NewBucketStore(db *sql.DB, d sqlb.Dialect, opts ...Option) (*BucketStore, e
 //ds:def id=sql-client-bucketstore-wtdv6ta9 owner=@khanakia stability=stable
 func (c *Client) BucketStore() *BucketStore { return &BucketStore{st: c.st} }
 
-// Migrate creates the buckets table (its own migration list, under the same
-// ledger and lock as Client.Migrate), and nothing else.
-func (s *BucketStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.st.bucketMigrations())
-}
+// Migrate creates the buckets table with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
+func (s *BucketStore) Migrate(ctx context.Context) error { return s.st.migrateOne(ctx, s.part()) }
+
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (s *BucketStore) Contribution() migrate.Contribution { return s.st.contribution(s.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (s *BucketStore) LegacyLedger() migrate.LegacyLedger { return s.st.legacyLedger(s.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (s *BucketStore) part() part { return s.st.partOf(BucketMigrationOwner) }
 
 // formatLevel is the stored text of a level: the shortest decimal that reads
 // back to the same float64.

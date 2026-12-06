@@ -136,7 +136,10 @@ func sharedOpener(t *testing.T, open func() (*sql.DB, error), quote string) func
 
 func dropTables(db *sql.DB, prefix, quote string) {
 	for _, tbl := range []string{"runs", "steps", "signals", "consumed", "schedules", "ticks", "locks", "starts", "batches", "unique_locks", "schedule_misfire", "debounce",
-		"run_ext", "step_ext", "pauses", "schedule_ext", "run_chain", "step_err", "run_labels", "schedule_last", "attempt_errors", "run_forced", "outputs", "leaders", "runs_archive", "steps_archive", "run_info", "attempt_err_node", "nodes", "step_cancel", "schedule_spec", "unique_holders", "schedule_tenant", "journal", "buckets", "migrations", "migrate_lock"} {
+		"run_ext", "step_ext", "pauses", "schedule_ext", "run_chain", "step_err", "run_labels", "schedule_last", "attempt_errors", "run_forced", "outputs", "leaders",
+		"runs_archive", "steps_archive", "run_info", "attempt_err_node", "nodes", "step_cancel", "schedule_spec", "unique_holders", "schedule_tenant", "journal", "buckets",
+		"data", "inbox", "run_version", "fair_keys", "run_fair", "run_limits", "run_hold", "checkpoints", "run_next", "schedule_key", "run_scopes",
+		"aggregate_groups", "aggregate_items", "lineage", "disabled_endpoints", "outbox", "migrations", "sqlb_migrations", "migrate_lock", "sqlb_migrations_lock"} {
 		_, _ = db.Exec("DROP TABLE IF EXISTS " + quote + prefix + tbl + quote)
 	}
 }

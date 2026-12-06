@@ -80,14 +80,15 @@ func TestRunStatesAcrossClients(t *testing.T) {
 }
 
 // TestMigration004RewritesDiscards: a run an earlier release discarded
-// (stored cancelled, run_ext.discarded = 1) reads Discarded once 004 is
-// applied, and a plain cancelled run stays cancelled.
+// (stored cancelled, run_ext.discarded = 1) reads Discarded once Migrate
+// has run 004's work (the discarded_status statement) on a database older
+// than 004, and a plain cancelled run stays cancelled.
 func TestMigration004RewritesDiscards(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {
 			ctx := context.Background()
 			db, prefix := e.open(t)
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name != "004_run_states_chain" })
+			applyLegacy(t, e, db, prefix, func(name string) bool { return name != "004_run_states_chain" })
 			q := e.dialect.QuoteIdent
 			p := e.dialect.Placeholder
 			for i, id := range []string{"run_discarded", "run_cancelled"} {
@@ -101,8 +102,7 @@ func TestMigration004RewritesDiscards(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			applyScripts(t, e, db, prefix, func(m sqlstore.MigrationScript) bool { return m.Name == "004_run_states_chain" })
-			c := newClient(t, e, db, prefix)
+			c := newClient(t, e, db, prefix) // the switch runs 004's work: the database is older than it
 			startWith(t, c, workflow.Workflow{Name: "old", Steps: []workflow.Step{{Name: "a",
 				Run: func(_ context.Context, in []byte) ([]byte, error) { return in, nil }}}})
 			for id, want := range map[string]workflow.Status{"run_discarded": workflow.StatusDiscarded, "run_cancelled": workflow.StatusCancelled} {

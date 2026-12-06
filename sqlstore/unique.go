@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/sqlb"
+	"github.com/ubgo/sqlb/contrib/migrate"
 	"github.com/ubgo/workflow/clock"
 )
 
@@ -62,14 +63,24 @@ func NewUniqueStore(db *sql.DB, d sqlb.Dialect, opts ...Option) (*UniqueStore, e
 //ds:def id=sql-client-uniquestore-k86jhwu9 owner=@khanakia stability=stable
 func (c *Client) UniqueStore() *UniqueStore { return &UniqueStore{st: c.st, clk: c.clk} }
 
-// Migrate creates the lock table (its own migration list, under the same
-// ledger and lock as Client.Migrate), and nothing else, so a database with
-// no sqlstore queue gets only this table.
+// Migrate creates the lock tables with migrate.Auto over Contribution, under the
+// same ledger and lock as Client.Migrate, adopting the rows a numbered
+// release recorded, and nothing else.
 //
 //ds:def id=sql-uniquestore-migrate-y9u8ckrz owner=@khanakia stability=stable
-func (u *UniqueStore) Migrate(ctx context.Context) error {
-	return u.st.migrate(ctx, u.st.uniqueMigrations())
-}
+func (u *UniqueStore) Migrate(ctx context.Context) error { return u.st.migrateOne(ctx, u.part()) }
+
+// Contribution is the store's tables as a contrib/migrate contribution,
+// for an application's one migrate.Auto call; LegacyLedger goes in that
+// call's Config.Legacy beside it.
+func (u *UniqueStore) Contribution() migrate.Contribution { return u.st.contribution(u.part()) }
+
+// LegacyLedger is the store's entry in Config.Legacy: the rows its
+// numbered migrations recorded in <prefix>migrations, adopted once.
+func (u *UniqueStore) LegacyLedger() migrate.LegacyLedger { return u.st.legacyLedger(u.part()) }
+
+// part is the store's owner, tables and numbered history.
+func (u *UniqueStore) part() part { return u.st.partOf(UniqueMigrationOwner) }
 
 // keyHash is the primary key of key's row.
 func keyHash(key string) string {

@@ -39,7 +39,7 @@ if err != nil {
 }
 ```
 
-`start` builds the client with `sqlstore.New`, runs `Migrate`, registers the workflow and calls `Start`. Each prefix gets its own full set of tables and its own migration ledger (`<prefix>migrations`, [`ledger`](ds:block?id=sql-store-ledger-79jdgppv)), so each namespace migrates on its own and can run a different library version during a rollout.
+`start` builds the client with `sqlstore.New`, runs `Migrate`, registers the workflow and calls `Start`. Each prefix gets its own full set of tables and its own migration ledger (`<prefix>sqlb_migrations`, [`MigrateConfig`](ds:block?id=sql-client-migrateconfig-p4x8tn2w)), so each namespace migrates on its own and can run a different library version during a rollout.
 
 On Postgres, [`sqlstore.WithSchema("staging")`](ds:block?id=sql-withschema-es3gsbyz) puts the tables in a schema (`"staging"."wf_runs"`) without changing the pool's `search_path`. The schema must exist already (`Migrate` does not create it). Use it when the namespaces need separate grants or backups; combine it with a prefix or not. See [Table names and schemas](migrations.md#table-names-and-schemas).
 
@@ -142,7 +142,7 @@ fmt.Fprintf(w, "schema on SQLite: unsupported %t\n", errors.Is(err, workflow.Err
 - A table prefix must match `^[a-z][a-z0-9_]{0,30}$` ([`prefixPattern`](ds:block?id=sql-prefixpattern-yghnagrg)): lower case, starting with a letter. `sqlstore.New` refuses anything else with `workflow.ErrInvalid` ([`build`](ds:block?id=sql-build-8nb2xeb9)), so `Staging-` or `prod.` fail at build time, not at the first query. A schema name follows the same pattern.
 - [`WithSchema`](ds:block?id=sql-withschema-es3gsbyz) is Postgres only. `sqlstore.New` refuses it on SQLite (no schemas) and on MySQL (the schema is the database: point the pool at another database instead) with `workflow.ErrUnsupported` ([`build`](ds:block?id=sql-build-8nb2xeb9)).
 - A namespace is not a tenant. Inside one namespace, `Job.Tenant` (with [`CapTenant`](ds:block?id=captenant-wgqeku2w)) scopes runs, queries and quotas per customer; use a namespace for environments or products that must never share anything, and [tenants](../jobs/tenants.md) for customers of one product.
-- The migration ledger of sqlstore is per table prefix (`<prefix>migrations`, [`ledger`](ds:block?id=sql-store-ledger-79jdgppv)), so each namespace migrates on its own. Running `Migrate` for staging never touches production's tables.
+- The migration ledger of sqlstore is per table prefix (`<prefix>sqlb_migrations`, [`MigrateConfig`](ds:block?id=sql-client-migrateconfig-p4x8tn2w)), so each namespace migrates on its own. Running `Migrate` for staging never touches production's tables.
 - Every client of a namespace must use the same prefix (and schema). A worker deployed with a typo in its prefix silently becomes a namespace of its own: it migrates fresh tables and never sees the work. Read the prefix from one config value shared by every process.
 - On Redis, every client of one server with the default prefix shares one namespace ([`WithPrefix`](ds:block?id=redis-withprefix-h97vgfbr)). Give each app and each test its own prefix.
 
