@@ -4,6 +4,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+## [sqlstore 0.2.8] - 2026-12-06
+
 ### Changed
 
 - `sqlstore` and `sqlstore/outbox` move from numbered migrations to sqlb's `contrib/migrate` auto mode. Use case: an application that already declares its own tables once and brings the database to them with one `migrate.Auto` call had to run sqlstore's numbered migrations beside it, on a second ledger and a second runner, and every new sqlstore table meant a numbered script written twice (the migration and the queries). Now every table is declared once (`sqlstore/tables.go`, shared builder in `sqlstore/internal/decl`) and handed over as a contribution per owner: `Client.Contributions`, `Client.MigrateConfig` and `Client.LegacyLedgers` put the SQL driver in the app's one `migrate.Auto` call, and each store that migrates on its own (`AggregateStore`, `LineageStore`, `DisableStore`, the outbox, and every store built alone) has `Contribution` and `LegacyLedger`. `Client.Migrate` and every store's `Migrate` keep their signatures and are now `migrate.Auto` over those contributions, on the ledger `<prefix>sqlb_migrations`, under the lock every release has taken (`<prefix>migrate`). Owners keep their names under the default prefix; under another prefix they end in `@<prefix>`, under `WithSchema` in `@<schema>.<prefix>`. Under `WithSchema` the ledger lives in that schema beside the tables, so the role that migrates needs `CREATE` on that schema only (a numbered release's old ledger is still read from the search path when its rows are adopted). Each owner has a `Generation` (1), pinned per engine by `TestGenerations` and `sqlstore/enginetest/testdata/generations.txt`.
