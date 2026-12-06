@@ -159,6 +159,9 @@ func TestWithSchemaOwnersAndRefusals(t *testing.T) {
 			}
 		}
 	}
+	if l := c.MigrateConfig().Ledger; l.Schema != "jobs" || l.Table != "wf_sqlb_migrations" {
+		t.Errorf("ledger %s.%s under WithSchema, want jobs.wf_sqlb_migrations", l.Schema, l.Table)
+	}
 	if key := c.MigrateConfig().Ledger.Lock.Name; key != "jobs.wf_migrate" {
 		t.Errorf("lock %q under WithSchema, want jobs.wf_migrate", key)
 	}
@@ -291,8 +294,8 @@ func setDiff(a, b map[string]bool) []string {
 }
 
 // TestWithSchemaPostgres runs a client in its own Postgres schema: the
-// tables are created there, nothing is created under the prefix in the
-// search_path apart from the shared ledger, and a run goes through.
+// tables and the migration ledger are created there, nothing under the
+// prefix in the search_path, and a run goes through.
 func TestWithSchemaPostgres(t *testing.T) {
 	for _, e := range engines(t) {
 		if e.name != "postgres" {
@@ -324,23 +327,24 @@ func TestWithSchemaPostgres(t *testing.T) {
 			})
 			var outside int
 			if err := db.QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE $1 AND table_name <> $2",
-				prefix+"%", prefix+"sqlb_migrations").Scan(&outside); err != nil {
+				prefix+"%", prefix+"migrations").Scan(&outside); err != nil {
 				t.Fatal(err)
 			}
 			// The schema holds exactly the tables the client declares (the
 			// ledger lives in the search_path, not the schema), so a new table
 			// needs no edit here.
 			want := declaredTables(t, c, schema)
+			want[prefix+"sqlb_migrations"] = true // the ledger lives beside the tables
 			got := schemaTables(t, db, schema)
 			if missing, extra := setDiff(want, got), setDiff(got, want); len(missing) > 0 || len(extra) > 0 {
 				t.Fatalf("schema %s: missing tables %v, unexpected tables %v", schema, missing, extra)
 			}
 			if outside != 0 {
-				t.Fatalf("%d tables beside the ledger in the search_path, want 0", outside)
+				t.Fatalf("%d of the client's tables in the search_path, want 0: the ledger belongs in the schema", outside)
 			}
 			var owner string
 			wantOwner := sqlstore.MigrationOwner + "@" + schema + "." + prefix
-			if err := db.QueryRow(`SELECT "owner" FROM "`+prefix+`sqlb_migrations" WHERE "kind" = 'state' AND "owner" = $1`, wantOwner).Scan(&owner); err != nil {
+			if err := db.QueryRow(`SELECT "owner" FROM "`+schema+`"."`+prefix+`sqlb_migrations" WHERE "kind" = 'state' AND "owner" = $1`, wantOwner).Scan(&owner); err != nil {
 				t.Fatalf("no state row of the queue's owner %q: %v", wantOwner, err)
 			}
 		})

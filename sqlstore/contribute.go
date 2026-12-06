@@ -125,8 +125,10 @@ func (s *store) contribution(p part, stmts ...migrate.Statement) migrate.Contrib
 
 // legacyLedger is p's entry in Config.Legacy: the rows of p's numbered
 // migrations in <prefix>migrations, recorded there under s.owner(p.owner),
-// copied under this store's owner after each is checked against its
-// script in Known. A row of another owner (another store, or an app's own
+// read where the numbered releases kept it, unqualified (on the search path
+// under WithSchema too), and
+// copied under this store's owner into this store's ledger after each is
+// checked against its script in Known. A row of another owner (another store, or an app's own
 // migrations in a ledger of the same name) is left to its own entry.
 func (s *store) legacyLedger(p part) migrate.LegacyLedger {
 	from, to := s.owner(p.owner), s.ownerName(p.owner)
@@ -158,9 +160,11 @@ func (s *store) lockKey() string {
 }
 
 // migrateConfig is the migrate.Config this store migrates with: the ledger
-// <prefix>sqlb_migrations (never schema-qualified: sqlb's ledger has no
-// schema), the lock every release has taken (lockKey), legacy, and the
-// newer-database policy of WithNewerSchema.
+// <prefix>sqlb_migrations, in the store's schema under WithSchema (beside
+// its tables, so the role that migrates needs CREATE on that schema only)
+// and where an unqualified name resolves otherwise, the lock every release
+// has taken (lockKey), legacy, and the newer-database policy of
+// WithNewerSchema.
 func (s *store) migrateConfig(legacy []migrate.LegacyLedger) migrate.Config {
 	newer := migrate.NewerRefuse
 	if s.allowNewer {
@@ -168,7 +172,7 @@ func (s *store) migrateConfig(legacy []migrate.LegacyLedger) migrate.Config {
 	}
 	return migrate.Config{
 		Dialect: s.d,
-		Ledger:  migrate.LedgerConfig{Table: s.prefix + migrate.DefaultLedgerTable, Lock: migrate.LockConfig{Name: s.lockKey()}},
+		Ledger:  migrate.LedgerConfig{Schema: s.schema, Table: s.prefix + migrate.DefaultLedgerTable, Lock: migrate.LockConfig{Name: s.lockKey()}},
 		Legacy:  legacy,
 		Newer:   newer,
 	}
@@ -215,8 +219,9 @@ func (c *Client) LegacyLedgers() []migrate.LegacyLedger {
 }
 
 // MigrateConfig is the migrate.Config Client.Migrate runs Auto with: the
-// ledger <prefix>sqlb_migrations under the lock every sqlstore release has
-// taken (<prefix>migrate, schema-qualified under WithSchema), LegacyLedgers,
+// ledger <prefix>sqlb_migrations (in the store's schema under WithSchema,
+// beside its tables) under the lock every sqlstore release has taken
+// (<prefix>migrate, schema-qualified under WithSchema), LegacyLedgers,
 // and NewerRefuse (NewerRefuseBreaking under WithNewerSchema). Use it with
 // Contributions for migrate.PlanDB, Check, Inspect or the contrib/migrate
 // command line, so they plan exactly as Migrate runs.

@@ -75,8 +75,9 @@ func (o *Outbox) Contribution() migrate.Contribution {
 }
 
 // LegacyLedger is the outbox's entry in Config.Legacy: the row 001_outbox
-// recorded in <prefix>migrations, checked once against its script and
-// adopted as a baseline row under the outbox's owner.
+// recorded in <prefix>migrations (where the numbered release kept it, on
+// the search path), checked once against its script and adopted as a
+// baseline row under the outbox's owner.
 //
 //ds:def id=outbox-outbox-legacyledger-q6w2hn8d owner=@khanakia stability=stable
 func (o *Outbox) LegacyLedger() migrate.LegacyLedger {
@@ -95,7 +96,8 @@ func (o *Outbox) LegacyLedger() migrate.LegacyLedger {
 }
 
 // MigrateConfig is the migrate.Config Migrate runs Auto with: the ledger
-// <prefix>sqlb_migrations, under the lock sqlstore and every outbox release
+// <prefix>sqlb_migrations (in the outbox's schema under WithSchema, beside
+// its table), under the lock sqlstore and every outbox release
 // take (<prefix>migrate, schema-qualified under WithSchema), and
 // LegacyLedger.
 //
@@ -106,7 +108,7 @@ func (o *Outbox) MigrateConfig() migrate.Config {
 		key = o.schema + "." + key
 	}
 	return migrate.Config{Dialect: o.d, Newer: migrate.NewerRefuse,
-		Ledger: migrate.LedgerConfig{Table: o.prefix + migrate.DefaultLedgerTable, Lock: migrate.LockConfig{Name: key}},
+		Ledger: migrate.LedgerConfig{Schema: o.schema, Table: o.prefix + migrate.DefaultLedgerTable, Lock: migrate.LockConfig{Name: key}},
 		Legacy: []migrate.LegacyLedger{o.LegacyLedger()}}
 }
 

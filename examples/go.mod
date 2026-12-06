@@ -14,7 +14,7 @@ require (
 	github.com/ubgo/sqlb/contrib/driver-mysql v0.1.1
 	github.com/ubgo/sqlb/contrib/driver-pgx v0.1.1
 	github.com/ubgo/sqlb/contrib/driver-sqlite v0.1.1
-	github.com/ubgo/sqlb/contrib/migrate v0.1.12
+	github.com/ubgo/sqlb/contrib/migrate v0.1.13
 	github.com/ubgo/workflow v0.2.5
 	github.com/ubgo/workflow/admin v0.2.5
 	github.com/ubgo/workflow/cli v0.2.5

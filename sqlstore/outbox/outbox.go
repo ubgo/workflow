@@ -78,9 +78,10 @@ func WithTablePrefix(p string) Option { return func(o *Outbox) { o.prefix = p } 
 
 // WithSchema puts the outbox table in the named Postgres schema, as
 // sqlstore.WithSchema does: the schema must exist and match the prefix
-// pattern; New refuses it on SQLite and MySQL. The migration ledger stays
-// in the connection's search_path, its rows owned as
-// "<MigrationOwner>@<schema>".
+// pattern; New refuses it on SQLite and MySQL. The migration ledger,
+// <prefix>sqlb_migrations, lives in the same schema, its rows owned as
+// "<MigrationOwner>@<schema>.<prefix>"; the numbered release's old ledger
+// is read from the search_path once, when Migrate adopts it.
 //
 //ds:def id=outbox-withschema-vyhab4c4 owner=@khanakia stability=stable
 func WithSchema(name string) Option { return func(o *Outbox) { o.schema = name } }

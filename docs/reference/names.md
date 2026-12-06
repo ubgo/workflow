@@ -97,7 +97,7 @@ Each store's tables are a contrib/migrate contribution under an owner of its own
 | `ubgo/workflow/sqlstore/lineage` | [`sqlstore.LineageMigrationOwner`](ds:block?id=sql-lineagemigrationowner-sfgeqp26) | `<prefix>lineage` |
 | `ubgo/workflow/sqlstore/outbox` | [`outbox.MigrationOwner`](ds:block?id=outbox-migrationowner-kv94uax4) | `<prefix>outbox` |
 
-Under a table prefix other than `wf_` the recorded owner is `<owner>@<prefix>`, and under `WithSchema` `<owner>@<schema>.<prefix>`, so two instances never share rows in one ledger (the ledger table itself is never schema-qualified). The releases before auto mode recorded `<owner>@<schema>` in `<prefix>migrations`; adoption maps those rows to the new owner.
+Under a table prefix other than `wf_` the recorded owner is `<owner>@<prefix>`, and under `WithSchema` `<owner>@<schema>.<prefix>`, so two instances never share rows in one ledger, such as an app's own when it passes sqlstore's contributions to its one `migrate.Auto` call. Under `WithSchema` sqlstore's own ledger, `<prefix>sqlb_migrations`, lives in that schema beside the tables. The releases before auto mode recorded `<owner>@<schema>` in `<prefix>migrations` on the search path; adoption reads it there and maps those rows to the new owner.
 
 ## Generated IDs and engine names
 

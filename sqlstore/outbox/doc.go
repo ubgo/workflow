@@ -84,8 +84,8 @@
 // with their own tool; Write and relays need only the table.
 //
 // WithTablePrefix names the table ("wf_" by default); on Postgres,
-// WithSchema puts it in a schema of its own (the ledger then stays in the
-// search_path, its rows owned as "<owner>@<schema>.<prefix>"). WithIDGenerator
+// WithSchema puts it in a schema of its own, with its migration ledger
+// beside it (rows owned as "<owner>@<schema>.<prefix>"). WithIDGenerator
 // replaces the entry ID format ("obx_<32 hex>"); the ID is also the default
 // idempotency key, so it must be unique.
 package outbox

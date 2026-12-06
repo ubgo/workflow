@@ -190,8 +190,8 @@ github.com/ubgo/sqlb/contrib/driver-pgx v0.1.0 h1:Lc2RiI7VPzSQ72SHS4guTFupgSE92F
 github.com/ubgo/sqlb/contrib/driver-pgx v0.1.0/go.mod h1:nISS7UdAB/3CWlB2XVvUeVU/92xwnPrVsC5eFwit3h0=
 github.com/ubgo/sqlb/contrib/driver-sqlite v0.1.0 h1:zKHbpLblDCaNAO8Orqu5dtNf3wpw4S0qbvTIwqWx26I=
 github.com/ubgo/sqlb/contrib/driver-sqlite v0.1.0/go.mod h1:GDLe0KjDQyWI5iTFGyuUegzxCIVZhDMh18mn/MJRrdc=
-github.com/ubgo/sqlb/contrib/migrate v0.1.12 h1:S6+aOjBvNV4+9efdkcP/Unkl4Jwyp0XDcoJl2R7Avno=
-github.com/ubgo/sqlb/contrib/migrate v0.1.12/go.mod h1:RzwPk78zwuS6VbH4wYv/IdzpXx03dSDkc2w+JSDyIRU=
+github.com/ubgo/sqlb/contrib/migrate v0.1.13 h1:fDmjVWkweBYItgGqnyeCY/eCBnPZhTKcXToNdomJinI=
+github.com/ubgo/sqlb/contrib/migrate v0.1.13/go.mod h1:RzwPk78zwuS6VbH4wYv/IdzpXx03dSDkc2w+JSDyIRU=
 github.com/valyala/bytebufferpool v1.0.0 h1:GqA5TC/0021Y/b9FG4Oi9Mr3q7XYx6KllzawFIhcdPw=
 github.com/valyala/bytebufferpool v1.0.0/go.mod h1:6bBcMArwyJ5K/AmCkWv1jt77kVWyCJ6HpOuEn7z0Csc=
 github.com/valyala/fasttemplate v1.2.2 h1:lxLXG0uE3Qnshl9QyaK6XJxMXlQZELvChBOCmQD0Loo=

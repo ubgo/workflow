@@ -540,9 +540,10 @@
 // # Placement
 //
 // WithTablePrefix starts every table name ("wf_" by default). On Postgres,
-// WithSchema puts the tables in a schema of their own; the migration ledger
-// then stays in the search_path with its rows owned as
-// "<owner>@<schema>.<prefix>". SQLite and MySQL refuse WithSchema.
+// WithSchema puts the tables in a schema of their own, and the migration
+// ledger <prefix>sqlb_migrations beside them, its rows owned as
+// "<owner>@<schema>.<prefix>", so the role that migrates needs CREATE on
+// that schema only. SQLite and MySQL refuse WithSchema.
 //
 // # Which tables Migrate creates
 //
