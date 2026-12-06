@@ -31,7 +31,7 @@ const (
 )
 
 // Column is one declared column. Serial marks the auto-numbered 64-bit
-// primary key (BIGSERIAL, INTEGER PRIMARY KEY AUTOINCREMENT,
+// primary key (bigserial, pg.BigSerial; INTEGER PRIMARY KEY AUTOINCREMENT;
 // AUTO_INCREMENT); a table has at most one and then no other key.
 type Column struct {
 	Name     string
@@ -124,7 +124,9 @@ func (b Builder) spec(c Column, t sqlb.Table) ddl.ColumnSpec {
 	switch c.Kind {
 	case Int:
 		if c.Serial && b.Engine == sqlb.DialectPostgres {
-			typ = "BIGSERIAL"
+			// bigserial, as every release created these keys: the column,
+			// its owned sequence and its nextval default in one word.
+			return ddl.Column(sqlb.Col[int64](t, c.Name)).As(pg.BigSerial[int64]())
 		}
 		return nullability(ddl.Column(sqlb.Col[int64](t, c.Name)).As(ddl.RawType[int64](typ)), c.Nullable && !c.Serial)
 	case Blob:
@@ -150,15 +152,12 @@ func colRefs(t sqlb.Table, names []string) []ddl.ColumnRef {
 	return out
 }
 
-// UniqueName is the name engine gave an unnamed UNIQUE over cols of the
-// table named table: Postgres <table>_<columns>_key; SQLite keeps it as
+// UniqueName is the name Postgres gave an unnamed UNIQUE over cols of the
+// table named table, <table>_<columns>_key. SQLite keeps such a key as
 // sqlite_autoindex_<table>_<n>, which a unique index over the same columns
-// is matched to, so it is declared under the Postgres name; MySQL names it
-// after its first column (no table here has two of one first column).
-func UniqueName(engine, table string, cols []string) string {
-	if engine == sqlb.DialectMySQL {
-		return cols[0]
-	}
+// is matched to, so it is declared under the Postgres name too; MySQL's is
+// declared unnamed (mysql.UnnamedUnique).
+func UniqueName(table string, cols []string) string {
 	return table + "_" + strings.Join(cols, "_") + "_key"
 }
 
@@ -184,7 +183,7 @@ func (b Builder) Build(t Table) migrate.Table {
 		cls := []pg.TableClause{pg.PrimaryKey(pk[0], pk[1:]...)}
 		for _, u := range t.Uniques {
 			r := colRefs(st, u)
-			cls = append(cls, pg.Unique(pg.TableConstraint{Table: st, Name: UniqueName(b.Engine, st.Name, u)}, r[0], r[1:]...))
+			cls = append(cls, pg.Unique(pg.TableConstraint{Table: st, Name: UniqueName(st.Name, u)}, r[0], r[1:]...))
 		}
 		ct := pg.CreateTable(st).Columns(specs).Clause(cls...)
 		for _, i := range t.Indexes {
@@ -198,8 +197,10 @@ func (b Builder) Build(t Table) migrate.Table {
 			cls = append(cls, mysql.AutoIncrement(sqlb.Col[int64](st, serial)))
 		}
 		for _, u := range t.Uniques {
+			// Unnamed, as every release wrote it: MySQL names the key after
+			// its first column, and contrib/migrate matches it by columns.
 			r := colRefs(st, u)
-			cls = append(cls, mysql.Unique(mysql.TableConstraint{Table: st, Name: UniqueName(b.Engine, st.Name, u)}, r[0], r[1:]...))
+			cls = append(cls, mysql.UnnamedUnique(r[0], r[1:]...))
 		}
 		cls = append(cls, mysql.RawTableOption(MySQLTableOptions))
 		ct := mysql.CreateTable(st).Columns(specs).Clause(cls...)
@@ -217,7 +218,7 @@ func (b Builder) Build(t Table) migrate.Table {
 	}
 	for _, u := range t.Uniques {
 		r := colRefs(st, u)
-		ct = ct.Index(sqlite.CreateIndex(sqlite.Index{Name: UniqueName(b.Engine, st.Name, u)}, st).Unique().OnColumns(r[0], r[1:]...))
+		ct = ct.Index(sqlite.CreateIndex(sqlite.Index{Name: UniqueName(st.Name, u)}, st).Unique().OnColumns(r[0], r[1:]...))
 	}
 	for _, i := range t.Indexes {
 		r := colRefs(st, i.Cols)

@@ -1,6 +1,6 @@
-github.com/ubgo/sqlb v0.1.6 h1:1+OUyJK0VZn3gw8O6lIa38nLwUJ7jRNtamui6Cmdx88=
-github.com/ubgo/sqlb v0.1.6/go.mod h1:OD0l9pgY+j8GjpFMHcN364SKaFnNXIuZk3FAzJHG71U=
-github.com/ubgo/sqlb/contrib/migrate v0.1.9 h1:SrLXYDso1vHZDxuUO44vjLKNugA7bbcPqZbD9Iltn/I=
-github.com/ubgo/sqlb/contrib/migrate v0.1.9/go.mod h1:nirRO97xVRN7L+ijSka/Bn/1YI2b2d0v/jbwhg65PZI=
+github.com/ubgo/sqlb v0.1.7 h1:V1qEeubTWQf3dkaAAdTD+e1vjbhDsP+x5/1ly+x8MqA=
+github.com/ubgo/sqlb v0.1.7/go.mod h1:OD0l9pgY+j8GjpFMHcN364SKaFnNXIuZk3FAzJHG71U=
+github.com/ubgo/sqlb/contrib/migrate v0.1.10 h1:EpUroAIj/MakKAsoMNJRW2A8KH74tx2/77Uw5E1z/y0=
+github.com/ubgo/sqlb/contrib/migrate v0.1.10/go.mod h1:SZPMDzYRHVUyp7OXW95v7EMEbWGfvCmFR9Q9rAGDxT0=
 github.com/ubgo/workflow v0.2.5 h1:64F7gYjHNfpTU4yvre+DHp1Tqx0/IP/DBqh4G6FYf7g=
 github.com/ubgo/workflow v0.2.5/go.mod h1:hULQw9SVqSAmNKrwA5oTke01Zffa2LaO7k25tdvSUB8=

@@ -18,7 +18,7 @@ replace (
 
 require (
 	github.com/redis/go-redis/v9 v9.22.0
-	github.com/ubgo/sqlb v0.1.6
+	github.com/ubgo/sqlb v0.1.7
 	github.com/ubgo/sqlb/contrib/driver-pgx v0.1.0
 	github.com/ubgo/sqlb/contrib/driver-sqlite v0.1.0
 	github.com/ubgo/workflow v0.2.5
@@ -88,7 +88,7 @@ require (
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
-	github.com/ubgo/sqlb/contrib/migrate v0.1.9 // indirect
+	github.com/ubgo/sqlb/contrib/migrate v0.1.10 // indirect
 	github.com/ubgo/workflow/sqlstore/pgnotify v0.2.5
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect

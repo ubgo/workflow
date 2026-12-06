@@ -44,7 +44,7 @@ ubgo/workflow/sqlstore/unique state x1
 
 [`sqlstore.MigrationOwner`](ds:block?id=sql-migrationowner-abfzxxtf) (`ubgo/workflow/sqlstore`) owns the queue's tables, so an app that keeps its own modules in a ledger of the same name never collides with them. Every owner states the [`Generation`](ds:block?id=sql-generation-t2v7mq4k) of its declarations; a release that changes a table raises it, and an older release then knows the database is newer than it ([Rolling back the code](#rolling-back-the-code)). There are no down migrations, and nothing is ever dropped.
 
-What auto mode makes depends on the engine. On Postgres it makes every change sqlb's auto mode knows (tables, columns, indexes, defaults, types). On SQLite and MySQL it creates tables and adds columns, and refuses any other difference with `migrate.ErrNotInPhase1` until sqlb's phase 2. sqlstore's history only ever added tables, so every database a numbered release made switches on all three engines.
+What auto mode makes depends on the engine. On Postgres it makes every change sqlb's auto mode knows (tables, columns, indexes, defaults, types). On SQLite and MySQL it creates tables and adds columns and indexes, and refuses any other difference with `migrate.ErrNotInPhase1` until sqlb's phase 2 is complete. sqlstore's history only ever added tables, so every database a numbered release made switches on all three engines.
 
 The deploy order for a release that changes a table:
 
@@ -256,7 +256,7 @@ The output is in the example's [README](../../examples/migrations-export/README.
 
 - `Start` never migrates. Forgetting `Migrate` (or the new DDL) after an upgrade fails `Start` on the missing table ([`checkSchema`](ds:block?id=sql-client-checkschema-5y2gj6z7)).
 - Never edit the numbered scripts in `legacy.go`: adoption checks every recorded row against them and refuses a database whose checksum no longer matches.
-- On SQLite and MySQL auto mode only creates tables and adds columns; a release that needs another change there waits for sqlb's phase 2, which is why sqlstore keeps adding tables rather than changing old ones.
+- On SQLite and MySQL auto mode only creates tables and adds columns and indexes; a release that needs another change there waits for sqlb's phase 2, which is why sqlstore keeps adding tables rather than changing old ones.
 - Under `WithSchema`, the ledger is not in that schema; grants for the app user must cover the `search_path` schema's `<prefix>sqlb_migrations` table too (and, while you may still roll back to a numbered release, its `<prefix>migrations`).
 - Restarting a worker of the old release after the new `Migrate` fails with [`ErrSchemaTooNew`](ds:block?id=sql-errschematoonew-ry9z2uyp), unless that release runs with `WithNewerSchema` ([Going back after a failed upgrade](#going-back-after-a-failed-upgrade)).
 - The label index cannot be filled in SQL, since the labels are JSON decoded in Go. `Migrate` runs the backfill ([`Client.IndexLabels`](ds:block?id=sql-client-indexlabels-ccg4tdkz)) as a step; with your own tool, call `IndexLabels` once after applying the DDL to a database that holds runs, or label searches miss them ([Search by label](../jobs/manage-runs.md#the-label-index-on-the-sql-driver)).
