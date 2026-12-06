@@ -5,7 +5,7 @@ go 1.26.0
 
 require (
 	github.com/redis/go-redis/v9 v9.22.0
-	github.com/ubgo/sqlb v0.1.8
+	github.com/ubgo/sqlb v0.1.9
 	github.com/ubgo/sqlb/contrib/driver-mysql v0.1.0
 	github.com/ubgo/sqlb/contrib/driver-pgx v0.1.0
 	github.com/ubgo/sqlb/contrib/driver-sqlite v0.1.0
@@ -80,7 +80,7 @@ require (
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
-	github.com/ubgo/sqlb/contrib/migrate v0.1.11 // indirect
+	github.com/ubgo/sqlb/contrib/migrate v0.1.12 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect

@@ -575,9 +575,9 @@
 // <prefix>sqlb_migrations under the engine's migration lock, so concurrent
 // Migrate calls are safe, and never drops anything. A change to a table is
 // a change to its declaration with the owner's Generation raised
-// (TestGenerations fails otherwise); on SQLite and MySQL auto mode only
-// creates tables and adds columns and indexes, which is why every addition
-// so far has been a table of its own. An application that migrates its own modules
+// (TestGenerations fails otherwise). Auto mode makes every kind of change
+// on all three engines (on SQLite by a table rebuild), but every addition
+// so far has been a table of its own, which no engine has to rewrite. An application that migrates its own modules
 // with contrib/migrate passes Contributions in its one migrate.Auto call,
 // with MigrateConfig (and LegacyLedgers in its Config.Legacy).
 //
