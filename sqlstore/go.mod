@@ -3,8 +3,8 @@ module github.com/ubgo/workflow/sqlstore
 go 1.24.0
 
 require (
-	github.com/ubgo/sqlb v0.1.7
-	github.com/ubgo/sqlb/contrib/migrate v0.1.10
+	github.com/ubgo/sqlb v0.1.8
+	github.com/ubgo/sqlb/contrib/migrate v0.1.11
 	github.com/ubgo/workflow v0.2.5
 )
 
