@@ -4,6 +4,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+## [sqlstore 0.2.10] - 2026-12-07
+
 ### Fixed
 
 - `sqlstore` and `sqlstore/outbox`: a numbered release (up to v0.2.7) started on a database this release made no longer runs every numbered migration again. Use case: a rollback, or a worker still on the numbered release during a rolling deploy, after auto mode created the database: it found `<prefix>migrations` missing and ran `001_initial` onwards over the tables auto mode had made, re-running each backfill over rows the new release wrote (every statement is guarded, so it did not fail, but it was not a no-op). Every `Migrate` now keeps `<prefix>migrations` complete for those releases (sqlb's `LegacyLedger.Complete`): on a database it made, or brought forward from an earlier numbered release, it writes each numbered migration the ledger lacks, under the owner those releases recorded, creating the table when it is not there, so they find every migration done. Not under `WithSchema`, whose numbered releases found that ledger on the search path, where the migrating role need hold no rights (`TestWithSchema_ARoleThatCreatesOnlyInItsSchema`); there a numbered release still re-runs its guarded migrations, changing nothing. A database a numbered release migrated is unchanged: its ledger is complete already. `TestAutoMode_ANumberedReleaseAfterAFreshInstall` runs both start orders, one after the other, for every store and the outbox, on SQLite, Postgres 17 and MySQL 8.4. The example outputs show the ledger's baseline rows and the extra table.
