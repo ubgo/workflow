@@ -11,7 +11,7 @@ Releases up to v0.2.7 built the same tables with numbered migrations. A database
 
 ## Run the migrations
 
-Call `Migrate` at deploy time, before `Start`. It is safe to run from every process at once: each change is applied once, with its ledger row, serialised by the engine's own lock (an advisory lock on Postgres, a named lock on MySQL, a lock table on SQLite), and a second call finds nothing to do ([`Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d)).
+Call `Migrate` at deploy time, before `Start`. It is safe to run from every process at once: each change is applied once, with its ledger row, serialised by the engine's own lock (an advisory lock on Postgres, a named lock on MySQL, a lock table on SQLite; see [The migration lock](#the-migration-lock)), and a second call finds nothing to do ([`Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d)).
 
 <!-- snippet: examples/migrations-export/main.go#migrate -->
 ```go
@@ -129,6 +129,18 @@ for _, ct := range c.Contributions() {
 fmt.Printf("Outbox.Migrate applies %s\n", box.Contribution().Owner)
 ```
 
+## The migration lock
+
+Every run takes one lock per table prefix, the one every release has taken, named `<prefix>migrate` (`<schema>.<prefix>migrate` under `WithSchema`), so a store's `Migrate`, `Client.Migrate` and the outbox's `Migrate` on one prefix exclude each other ([`MigrateConfig`](ds:block?id=sql-client-migrateconfig-p4x8tn2w)). On Postgres it is an advisory lock and on SQLite the table `<prefix>migrate_lock`, both the database's own. On MySQL a `GET_LOCK` name belongs to the server, not to a database, so the lock is that name qualified by the connection's database (sqlb's `MySQLNamedLock.PerDatabase`), and two applications on one MySQL server, each in a database of its own, never wait on each other's migrations.
+
+Releases up to v0.2.8 took the MySQL name unqualified, server-wide. So that a worker of such a release, starting during a rolling deploy, still waits for this one and this one for it (on a fresh database both would create the same tables), every run also takes that old name, as the `Lock` of each [`LegacyLedgers`](ds:block?id=sql-client-legacyledgers-c5w9kd3m) entry. While it does, two databases on one server still meet on it, and a run waits for a run in another database. Once no release before this one can start against any database of the server, give [`WithoutLegacyMigrationLock`](ds:block?id=sql-withoutlegacymigrationlock-hswjhfux) (and the outbox's [`outbox.WithoutLegacyMigrationLock`](ds:block?id=outbox-withoutlegacymigrationlock-f9nn2tkb)) and only the per-database lock is taken:
+
+```go
+c, err := sqlstore.New(db, sqlb.MySQLDialect{}, sqlstore.WithoutLegacyMigrationLock())
+```
+
+On Postgres and SQLite the old lock is the one the ledger takes, so the option changes nothing there. An application that puts `LegacyLedgers` in its own `Config.Legacy` gets the same: its run takes its own ledger's lock and the old `<prefix>migrate` with it, and none once the option is given.
+
 ## Upgrading from numbered migrations
 
 Releases up to v0.2.7 applied numbered migrations (`001_initial` to `015_run_scopes`, each store's `001_…`) and recorded them in `<prefix>migrations`. This release keeps those scripts as history only, in `sqlstore/legacy.go`, for [`LegacyLedgers`](ds:block?id=sql-client-legacyledgers-c5w9kd3m) and declares the tables they made. Its first `Migrate` on such a database:
@@ -137,7 +149,7 @@ Releases up to v0.2.7 applied numbered migrations (`001_initial` to `015_run_sco
 2. compares the tables with the declarations, which match, so nothing is created or altered;
 3. records the data work the numbered migrations did as done: the run_ext, run_info and schedule_last backfills of `003`, `008` and `006` and the discarded status of `004` are each that migration's work (`migrate.Once(...).IsMigration`), so they are recorded without running where the migration ran, and run where the database is older than it. The label index backfill of `005` ([`Client.IndexLabels`](ds:block?id=sql-client-indexlabels-ccg4tdkz)) is a Go step and runs once over the runs past its watermark.
 
-`<prefix>migrations` is only read, never written, so a worker of the release before still starts beside this one during the rolling deploy, and the new release takes the same migration lock (`<prefix>migrate`) as the old one. A database at any numbered release switches directly, without first running the last numbered release. A numbered row this code does not know (a numbered migration from elsewhere under sqlstore's owner) is refused as a newer release's, with `ErrSchemaTooNew`.
+`<prefix>migrations` is only read, never written, so a worker of the release before still starts beside this one during the rolling deploy, and the new release also takes the migration lock the old one took, `<prefix>migrate` ([The migration lock](#the-migration-lock)). A database at any numbered release switches directly, without first running the last numbered release. A numbered row this code does not know (a numbered migration from elsewhere under sqlstore's owner) is refused as a newer release's, with `ErrSchemaTooNew`.
 
 ## Rolling back the code
 

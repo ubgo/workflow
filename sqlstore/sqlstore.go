@@ -595,9 +595,11 @@ type Client struct {
 	tickObservers []workflow.TickObserver
 	// enqueueOnly is WithEnqueueOnly; doneOnce closes done on its Stop.
 	enqueueOnly bool
-	// allowNewer is set by WithNewerSchema (newer.go).
+	// allowNewer is set by WithNewerSchema (contribute.go).
 	allowNewer bool
-	doneOnce   sync.Once
+	// noLegacyLock is set by WithoutLegacyMigrationLock (contribute.go).
+	noLegacyLock bool
+	doneOnce     sync.Once
 	// errHistory is WithErrorHistory: how many attempt errors a run keeps
 	// (0 or less: none).
 	errHistory int

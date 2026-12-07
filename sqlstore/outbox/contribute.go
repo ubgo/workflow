@@ -77,7 +77,9 @@ func (o *Outbox) Contribution() migrate.Contribution {
 // LegacyLedger is the outbox's entry in Config.Legacy: the row 001_outbox
 // recorded in <prefix>migrations (where the numbered release kept it, on
 // the search path), checked once against its script and adopted as a
-// baseline row under the outbox's owner.
+// baseline row under the outbox's owner. Its Lock is the migration lock as
+// the releases before this one took it (server-wide on MySQL), unless
+// WithoutLegacyMigrationLock, so they and this one exclude each other.
 //
 //ds:def id=outbox-outbox-legacyledger-q6w2hn8d owner=@khanakia stability=stable
 func (o *Outbox) LegacyLedger() migrate.LegacyLedger {
@@ -86,7 +88,7 @@ func (o *Outbox) LegacyLedger() migrate.LegacyLedger {
 	for i := range known {
 		known[i].Owner = to
 	}
-	return migrate.LegacyLedger{Table: o.prefix + ledgerStem, Owner: to, Known: known,
+	return migrate.LegacyLedger{Table: o.prefix + ledgerStem, Owner: to, Known: known, Lock: decl.LegacyLock(o.lockKey(), o.noLegacyLock),
 		Translate: func(r migrate.LegacyRow) (migrate.LegacyRow, error) {
 			if r.Owner == from {
 				r.Owner = to
@@ -97,19 +99,25 @@ func (o *Outbox) LegacyLedger() migrate.LegacyLedger {
 
 // MigrateConfig is the migrate.Config Migrate runs Auto with: the ledger
 // <prefix>sqlb_migrations (in the outbox's schema under WithSchema, beside
-// its table), under the lock sqlstore and every outbox release
-// take (<prefix>migrate, schema-qualified under WithSchema), and
-// LegacyLedger.
+// its table), under the lock sqlstore and every outbox release take
+// (<prefix>migrate, schema-qualified under WithSchema; on MySQL qualified
+// by the connection's database, so two databases on one server never wait
+// on each other), and LegacyLedger.
 //
 //ds:def id=outbox-outbox-migrateconfig-v9k4xp7c owner=@khanakia stability=stable
 func (o *Outbox) MigrateConfig() migrate.Config {
-	key := o.prefix + lockStem
-	if o.schema != "" {
-		key = o.schema + "." + key
-	}
 	return migrate.Config{Dialect: o.d, Newer: migrate.NewerRefuse,
-		Ledger: migrate.LedgerConfig{Schema: o.schema, Table: o.prefix + migrate.DefaultLedgerTable, Lock: migrate.LockConfig{Name: key}},
+		Ledger: migrate.LedgerConfig{Schema: o.schema, Table: o.prefix + migrate.DefaultLedgerTable, Lock: decl.LedgerLock(o.engine, o.lockKey())},
 		Legacy: []migrate.LegacyLedger{o.LegacyLedger()}}
+}
+
+// lockKey is the migration lock's name every release has taken, sqlstore's
+// for the same prefix: <prefix>migrate, schema-qualified under WithSchema.
+func (o *Outbox) lockKey() string {
+	if o.schema != "" {
+		return o.schema + "." + o.prefix + lockStem
+	}
+	return o.prefix + lockStem
 }
 
 // Migrate brings the outbox table to this code's declaration with
