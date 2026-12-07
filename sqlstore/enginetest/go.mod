@@ -13,12 +13,13 @@ replace (
 )
 
 require (
+	github.com/go-sql-driver/mysql v1.10.1
 	github.com/jackc/pgx/v5 v5.7.5
-	github.com/ubgo/sqlb v0.1.9
+	github.com/ubgo/sqlb v0.1.10
 	github.com/ubgo/sqlb/contrib/driver-mysql v0.1.1
 	github.com/ubgo/sqlb/contrib/driver-pgx v0.1.1
 	github.com/ubgo/sqlb/contrib/driver-sqlite v0.1.1
-	github.com/ubgo/sqlb/contrib/migrate v0.1.13
+	github.com/ubgo/sqlb/contrib/migrate v0.1.17
 	github.com/ubgo/workflow v0.2.5
 	github.com/ubgo/workflow/sqlstore v0.2.5
 	github.com/ubgo/workflow/sqlstore/pgnotify v0.2.5
@@ -28,7 +29,6 @@ require (
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
-	github.com/go-sql-driver/mysql v1.10.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect

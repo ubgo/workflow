@@ -135,11 +135,14 @@ type store struct {
 	// allowNewer is WithNewerSchema's switch: a ledger a newer release
 	// migrated is lived with (nothing applied) instead of refused.
 	allowNewer bool
+	// noLegacyLock is WithoutLegacyMigrationLock's switch: the lock older
+	// releases took is not taken beside the ledger's.
+	noLegacyLock bool
 }
 
 func newStore(db *sql.DB, d sqlb.Dialect, c *Client) *store {
 	s := &store{db: db, d: d, engine: sqlb.DialectName(d), prefix: c.prefix, schema: c.schema,
-		classify: c.classify, txAttempts: c.txAttempts, ids: c.ids, allowNewer: c.allowNewer}
+		classify: c.classify, txAttempts: c.txAttempts, ids: c.ids, allowNewer: c.allowNewer, noLegacyLock: c.noLegacyLock}
 	pairs := make([]string, 0, 2*len(allTables))
 	for _, t := range allTables {
 		pairs = append(pairs, "{"+t+"}", s.table(t))

@@ -86,6 +86,19 @@ func WithTablePrefix(p string) Option { return func(o *Outbox) { o.prefix = p } 
 //ds:def id=outbox-withschema-vyhab4c4 owner=@khanakia stability=stable
 func WithSchema(name string) Option { return func(o *Outbox) { o.schema = name } }
 
+// WithoutLegacyMigrationLock stops Migrate taking the migration lock the
+// releases before this one took, as sqlstore.WithoutLegacyMigrationLock
+// does for sqlstore: on MySQL the lock is now <prefix>migrate qualified by
+// the connection's database, and every run also takes the old server-wide
+// name, so a worker of an older release starting during a rolling deploy
+// still excludes it, but two databases on one server still wait on each
+// other while it does. Give it, in the outbox and in sqlstore alike, once
+// no release before this one can start against any database of the
+// server. Only MySQL changes; LegacyLedger then carries no Lock.
+//
+//ds:def id=outbox-withoutlegacymigrationlock-f9nn2tkb owner=@khanakia stability=api
+func WithoutLegacyMigrationLock() Option { return func(o *Outbox) { o.noLegacyLock = true } }
+
 // IDGenerator returns a new entry ID. The ID is also the idempotency key the
 // relay sends for a job without its own, so it must be unique across every
 // writer of the table; a duplicate fails Write. An ID is 1 to 64 bytes;
@@ -145,6 +158,8 @@ type Outbox struct {
 	ids    IDGenerator
 	clk    clock.Clock
 	log    *slog.Logger
+	// noLegacyLock is WithoutLegacyMigrationLock's switch.
+	noLegacyLock bool
 }
 
 // New returns the outbox over db, whose SQL is written for d (sqlb's

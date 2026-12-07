@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/sqlb/contrib/migrate"
 	"github.com/ubgo/sqlb/ddl"
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/sqlstore/internal/decl"
 )
 
 // sqlstore's tables in contrib/migrate's auto mode. Every store hands its
@@ -126,10 +127,11 @@ func (s *store) contribution(p part, stmts ...migrate.Statement) migrate.Contrib
 // legacyLedger is p's entry in Config.Legacy: the rows of p's numbered
 // migrations in <prefix>migrations, recorded there under s.owner(p.owner),
 // read where the numbered releases kept it, unqualified (on the search path
-// under WithSchema too), and
-// copied under this store's owner into this store's ledger after each is
-// checked against its script in Known. A row of another owner (another store, or an app's own
-// migrations in a ledger of the same name) is left to its own entry.
+// under WithSchema too), and copied under this store's owner into this
+// store's ledger after each is checked against its script in Known. A row
+// of another owner (another store, or an app's own migrations in a ledger
+// of the same name) is left to its own entry. Its Lock is the lock older
+// releases took (decl.LegacyLock), unless WithoutLegacyMigrationLock.
 func (s *store) legacyLedger(p part) migrate.LegacyLedger {
 	from, to := s.owner(p.owner), s.ownerName(p.owner)
 	known := p.known()
@@ -140,6 +142,7 @@ func (s *store) legacyLedger(p part) migrate.LegacyLedger {
 		Table: s.prefix + ledgerStem,
 		Owner: to,
 		Known: known,
+		Lock:  decl.LegacyLock(s.lockKey(), s.noLegacyLock),
 		Translate: func(r migrate.LegacyRow) (migrate.LegacyRow, error) {
 			if r.Owner == from {
 				r.Owner = to
@@ -149,9 +152,11 @@ func (s *store) legacyLedger(p part) migrate.LegacyLedger {
 	}
 }
 
-// lockKey is the migration lock every release takes: <prefix>migrate,
-// qualified by the schema under WithSchema, so migrating one schema does
-// not wait on another.
+// lockKey is the name of the migration lock every release has taken:
+// <prefix>migrate, qualified by the schema under WithSchema, so migrating
+// one schema does not wait on another. On MySQL this release qualifies it
+// by the database (decl.LedgerLock) and older releases took it as it is
+// (decl.LegacyLock).
 func (s *store) lockKey() string {
 	if s.schema != "" {
 		return s.schema + "." + s.prefix + lockStem
@@ -163,8 +168,8 @@ func (s *store) lockKey() string {
 // <prefix>sqlb_migrations, in the store's schema under WithSchema (beside
 // its tables, so the role that migrates needs CREATE on that schema only)
 // and where an unqualified name resolves otherwise, the lock every release
-// has taken (lockKey), legacy, and the newer-database policy of
-// WithNewerSchema.
+// has taken (lockKey, per database on MySQL: decl.LedgerLock), legacy, and
+// the newer-database policy of WithNewerSchema.
 func (s *store) migrateConfig(legacy []migrate.LegacyLedger) migrate.Config {
 	newer := migrate.NewerRefuse
 	if s.allowNewer {
@@ -172,7 +177,7 @@ func (s *store) migrateConfig(legacy []migrate.LegacyLedger) migrate.Config {
 	}
 	return migrate.Config{
 		Dialect: s.d,
-		Ledger:  migrate.LedgerConfig{Schema: s.schema, Table: s.prefix + migrate.DefaultLedgerTable, Lock: migrate.LockConfig{Name: s.lockKey()}},
+		Ledger:  migrate.LedgerConfig{Schema: s.schema, Table: s.prefix + migrate.DefaultLedgerTable, Lock: decl.LedgerLock(s.engine, s.lockKey())},
 		Legacy:  legacy,
 		Newer:   newer,
 	}
@@ -221,8 +226,11 @@ func (c *Client) LegacyLedgers() []migrate.LegacyLedger {
 // MigrateConfig is the migrate.Config Client.Migrate runs Auto with: the
 // ledger <prefix>sqlb_migrations (in the store's schema under WithSchema,
 // beside its tables) under the lock every sqlstore release has taken
-// (<prefix>migrate, schema-qualified under WithSchema), LegacyLedgers,
-// and NewerRefuse (NewerRefuseBreaking under WithNewerSchema). Use it with
+// (<prefix>migrate, schema-qualified under WithSchema; on MySQL qualified
+// by the connection's database, so two databases on one server never wait
+// on each other), LegacyLedgers, whose Lock is that name as older releases
+// took it (server-wide on MySQL; see WithoutLegacyMigrationLock), and
+// NewerRefuse (NewerRefuseBreaking under WithNewerSchema). Use it with
 // Contributions for migrate.PlanDB, Check, Inspect or the contrib/migrate
 // command line, so they plan exactly as Migrate runs.
 //
@@ -333,6 +341,29 @@ func (e *SchemaTooNewError) Unwrap() error { return e.Err }
 //
 //ds:def id=sql-withnewerschema-ynj789gm owner=@khanakia stability=api
 func WithNewerSchema() Option { return func(cl *Client) { cl.allowNewer = true } }
+
+// WithoutLegacyMigrationLock stops Migrate taking the migration lock the
+// releases before this one took, once none of them can start any more.
+//
+// Why it exists: on MySQL a GET_LOCK name belongs to the server, not to a
+// database, and every release up to v0.2.8 locked its migrations with the
+// name <prefix>migrate alone, so two applications on one MySQL server,
+// each in a database of its own, waited on each other's migrations, and a
+// bounded wait failed because of another database's run. This release
+// locks with that name qualified by the connection's database. To keep a
+// rolling upgrade safe, where a worker of an older release may start and
+// migrate the same database at the same moment (on a fresh database both
+// create the same tables), every run also takes the old server-wide name
+// (each LegacyLedgers entry's Lock), so the two still exclude each other;
+// while it does, two databases on one server still wait on each other.
+// When no release before this one can start against any database of the
+// server, give this option and the old name is no longer taken. Only MySQL
+// changes: on Postgres and SQLite the old lock is the ledger's own and is
+// taken either way. LegacyLedgers then carry no Lock, for an application
+// that puts them in its own Config.Legacy.
+//
+//ds:def id=sql-withoutlegacymigrationlock-hswjhfux owner=@khanakia stability=api
+func WithoutLegacyMigrationLock() Option { return func(cl *Client) { cl.noLegacyLock = true } }
 
 // MigrationStatus compares the database with every owner Client.Migrate
 // applies without changing anything: no lock, no table created. It is

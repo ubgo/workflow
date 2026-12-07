@@ -4,6 +4,11 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+### Fixed
+
+- `sqlstore` and `sqlstore/outbox` on MySQL: two applications on one MySQL server, each in a database of its own, no longer wait on each other's migrations. Use case: two services, or a staging and a test database, share one MySQL server with the default table prefix; every release took its migration lock with `GET_LOCK('<prefix>migrate')`, and a `GET_LOCK` name belongs to the server, not to a database, so one database's `Migrate` waited for the other's, and a run with a bounded wait failed because of another database's run. The ledger's lock is now that name qualified by the connection's database (sqlb's `MySQLNamedLock.PerDatabase`); Postgres (an advisory key) and SQLite (the table `<prefix>migrate_lock`) keep the lock they took, which was already the database's own. During a rolling deploy a worker of a release up to v0.2.8 still takes the old server-wide name, and on a fresh database it and this release would create the same tables, so every run also takes the old name as the `Lock` of each `LegacyLedgers` entry (sqlb `contrib/migrate`'s `LegacyLedger.Lock`), and the two still exclude each other; while it does, two databases on one server still meet on it. New `sqlstore.WithoutLegacyMigrationLock` and `outbox.WithoutLegacyMigrationLock` stop taking it once no older release can start against any database of the server. New engine tests on MySQL 8.4: `TestMigrate_MySQLTwoDatabasesAtOnce` (a run in a second database applies with no wait while a run in the first holds its locks, a second run in the first is `ErrLocked`) and `TestMigrate_MySQLAnOlderReleaseExcludes` (an older release holding the old name stops this one before anything is applied, and this one running stops the older one). The guide's new section is [The migration lock](docs/operations/migrations.md#the-migration-lock).
+- `sqlstore` now requires `github.com/ubgo/sqlb` v0.1.10 and `github.com/ubgo/sqlb/contrib/migrate` v0.1.17.
+
 ## [sqlstore 0.2.8] - 2026-12-06
 
 ### Changed
