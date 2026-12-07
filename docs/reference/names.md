@@ -77,7 +77,7 @@ The SQL driver and its stores create these tables in your database. `<prefix>` i
 | [`<prefix>lineage`](ds:block?id=sql-tbllineage-6729y5yp) | `LineageStore.Migrate` (not `Client.Migrate`) | The append-only lineage records of `sqlstore.LineageStore` (`events.Datasets`): one row per produced or consumed dataset version |
 | [`<prefix>outbox`](ds:block?id=outbox-tablestem-bwgtu3j8) | `outbox.Outbox.Migrate` | Outbox entries |
 | `<prefix>sqlb_migrations` ([`MigrateConfig`](ds:block?id=sql-client-migrateconfig-p4x8tn2w)) | Any of the `Migrate` calls above | sqlb's auto-mode ledger, shared by all of them for one prefix: every change applied, each owner's state, and the adopted history |
-| [`<prefix>migrations`](ds:block?id=sql-ledgerstem-bnbpm838) | The releases before auto mode (up to v0.2.7) | Their numbered-migration ledger; auto mode only reads it, adopting its rows once |
+| [`<prefix>migrations`](ds:block?id=sql-ledgerstem-bnbpm838) | The releases before auto mode (up to v0.2.7) | Their numbered-migration ledger; auto mode adopts its rows once and, on a database it made or brought forward, writes each numbered migration it lacks, so a numbered release started afterwards runs none |
 | [`<prefix>migrate_lock`](ds:block?id=sql-lockstem-3wfkz59q) | Any `Migrate` on SQLite | The migration lock (Postgres uses an advisory lock instead, MySQL a named lock qualified by the database: [The migration lock](../operations/migrations.md#the-migration-lock)) |
 
 Each store's tables are a contrib/migrate contribution under an owner of its own, recorded in the ledger under that owner, so a database that only needs one store gets only its tables:

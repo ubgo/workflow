@@ -256,21 +256,97 @@ func TestAutoMode_AFreshDatabase(t *testing.T) {
 			if got := countRows(t, e, db, prefix+"sqlb_migrations"); got != n {
 				t.Fatalf("two more Migrate calls wrote %d ledger rows", got-n)
 			}
-			var oldLedger int
-			q := "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?"
-			if e.name == "sqlite" {
-				q = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
-			} else if e.name == "postgres" {
-				q = "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = $1"
+			// The numbered releases' ledger is kept complete for them
+			// (LegacyLedger.Complete): every numbered migration of
+			// Client.Migrate's owners, under the owner they recorded.
+			_, ls, _ := everything(t, e, db, prefix)
+			want := 0
+			for _, l := range ls[:8] {
+				want += len(l.Known)
 			}
-			if err := db.QueryRow(q, prefix+"migrations").Scan(&oldLedger); err != nil || oldLedger != 0 {
-				t.Fatalf("a fresh database got the numbered releases' ledger (%d, %v)", oldLedger, err)
+			if got := countRows(t, e, db, prefix+"migrations"); got != want {
+				t.Fatalf("a fresh database's numbered ledger holds %d rows, want %d", got, want)
 			}
 			st, err := c.MigrationStatus(ctx)
 			if err != nil || !st.Current() {
 				t.Fatalf("MigrationStatus on a fresh database: %+v, %v", st, err)
 			}
 			startWith(t, c)
+		})
+	}
+}
+
+// numberedStart is the last numbered release starting: Ledger.Apply on the
+// old ledger with every numbered migration of ls under the owner it
+// recorded, with the bridge's RefuseUnknown when bridge is true. It
+// returns what it applied.
+func numberedStart(t *testing.T, e engine, db *sql.DB, prefix string, ls []migrate.LegacyLedger, bridge bool) ([]string, error) {
+	t.Helper()
+	l, err := migrate.NewLedger(e.dialect, prefix+"migrations", migrate.EngineLock(e.dialect, prefix+"migrate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bridge {
+		l = l.RefuseUnknown()
+	}
+	var ms []migrate.Migration
+	for _, ll := range ls {
+		for _, m := range ll.Known {
+			m.Owner = oldOwner(ll.Owner)
+			ms = append(ms, m)
+		}
+	}
+	return l.ApplyDB(context.Background(), db, ms...)
+}
+
+// TestAutoMode_ANumberedReleaseAfterAFreshInstall: the last numbered
+// release and this one on a fresh database, in both orders, one after the
+// other, never raced, for every store and the outbox. Started after this
+// release made the database, it finds every numbered migration recorded in
+// its ledger (LegacyLedger.Complete) and runs none, so no backfill runs
+// again over rows this release wrote; before, it found its ledger missing
+// and ran every migration again. Started first, it makes the database and
+// this release adopts it with nothing to complete; started again, it runs
+// nothing.
+func TestAutoMode_ANumberedReleaseAfterAFreshInstall(t *testing.T) {
+	for _, e := range engines(t) {
+		t.Run(e.name+"/this release first", func(t *testing.T) {
+			ctx := context.Background()
+			db, prefix := e.open(t)
+			cs, ls, cfg := everything(t, e, db, prefix)
+			res, err := migrate.Auto(ctx, db, cfg, cs...)
+			if err != nil || len(res.Applied) == 0 || len(res.Completed) == 0 {
+				t.Fatalf("Auto on a fresh database: %d applied, %d completed: %v", len(res.Applied), len(res.Completed), err)
+			}
+			for _, bridge := range []bool{false, true} {
+				if applied, err := numberedStart(t, e, db, prefix, ls, bridge); err != nil || len(applied) != 0 {
+					t.Fatalf("the numbered release (bridge %t) after Auto applied %v: %v", bridge, applied, err)
+				}
+			}
+			res, err = migrate.Auto(ctx, db, cfg, cs...)
+			if err != nil || len(res.Applied)+len(res.Adopted)+len(res.Completed) != 0 {
+				t.Fatalf("the next start: %+v: %v", res, err)
+			}
+		})
+		t.Run(e.name+"/the numbered release first", func(t *testing.T) {
+			ctx := context.Background()
+			db, prefix := e.open(t)
+			cs, ls, cfg := everything(t, e, db, prefix)
+			if applied, err := numberedStart(t, e, db, prefix, ls, false); err != nil || len(applied) == 0 {
+				t.Fatalf("the numbered release on a fresh database applied %v: %v", applied, err)
+			}
+			res, err := migrate.Auto(ctx, db, cfg, cs...)
+			if err != nil || len(res.Adopted) == 0 || len(res.Completed) != 0 {
+				t.Fatalf("Auto after the numbered release: %d adopted, %d completed: %v", len(res.Adopted), len(res.Completed), err)
+			}
+			for _, c := range res.Applied {
+				if len(c.Script) != 0 {
+					t.Fatalf("Auto after the numbered release changed the schema:\n%s", res.Applied.Text())
+				}
+			}
+			if applied, err := numberedStart(t, e, db, prefix, ls, true); err != nil || len(applied) != 0 {
+				t.Fatalf("the numbered release started again applied %v: %v", applied, err)
+			}
 		})
 	}
 }
@@ -387,9 +463,12 @@ func TestAutoMode_ANonDefaultPrefixKeepsItsOwnLedger(t *testing.T) {
 				}
 			}
 			q := e.dialect.QuoteIdent
+			// baselines counts the rows adopted from an old ledger: a fresh
+			// prefix's ledger also holds the baseline rows completing its
+			// own old ledger wrote (made by the definitions), which are not.
 			baselines := func(p string) int {
 				var n int
-				if err := db.QueryRow("SELECT COUNT(*) FROM " + q(p+"sqlb_migrations") + " WHERE " + q("kind") + " = 'baseline'").Scan(&n); err != nil {
+				if err := db.QueryRow("SELECT COUNT(*) FROM " + q(p+"sqlb_migrations") + " WHERE " + q("kind") + " = 'baseline' AND " + q("detail") + " LIKE 'adopted%'").Scan(&n); err != nil {
 					t.Fatal(err)
 				}
 				return n
@@ -399,6 +478,9 @@ func TestAutoMode_ANonDefaultPrefixKeepsItsOwnLedger(t *testing.T) {
 			}
 			if got := baselines(b); got != 0 {
 				t.Fatalf("prefix %s adopted %d rows of prefix %s", b, got, a)
+			}
+			if got := countRows(t, e, db, b+"migrations"); got != n {
+				t.Fatalf("prefix %s's own numbered ledger holds %d rows, want its %d, kept complete for its numbered releases", b, got, n)
 			}
 		})
 	}

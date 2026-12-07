@@ -89,6 +89,7 @@ func (o *Outbox) LegacyLedger() migrate.LegacyLedger {
 		known[i].Owner = to
 	}
 	return migrate.LegacyLedger{Table: o.prefix + ledgerStem, Owner: to, Known: known, Lock: decl.LegacyLock(o.lockKey(), o.noLegacyLock),
+		Complete: decl.LegacyCompletion(from, o.schema),
 		Translate: func(r migrate.LegacyRow) (migrate.LegacyRow, error) {
 			if r.Owner == from {
 				r.Owner = to

@@ -88,7 +88,7 @@ require (
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
-	github.com/ubgo/sqlb/contrib/migrate v0.1.17 // indirect
+	github.com/ubgo/sqlb/contrib/migrate v0.1.19 // indirect
 	github.com/ubgo/workflow/sqlstore/pgnotify v0.2.5
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
