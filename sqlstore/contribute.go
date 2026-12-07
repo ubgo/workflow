@@ -131,7 +131,10 @@ func (s *store) contribution(p part, stmts ...migrate.Statement) migrate.Contrib
 // store's ledger after each is checked against its script in Known. A row
 // of another owner (another store, or an app's own migrations in a ledger
 // of the same name) is left to its own entry. Its Lock is the lock older
-// releases took (decl.LegacyLock), unless WithoutLegacyMigrationLock.
+// releases took (decl.LegacyLock), unless WithoutLegacyMigrationLock. It is
+// kept complete for the numbered releases (decl.LegacyCompletion): on a
+// database auto mode made, the table is created and given every numbered
+// migration, as those releases wrote it; not under WithSchema.
 func (s *store) legacyLedger(p part) migrate.LegacyLedger {
 	from, to := s.owner(p.owner), s.ownerName(p.owner)
 	known := p.known()
@@ -143,6 +146,8 @@ func (s *store) legacyLedger(p part) migrate.LegacyLedger {
 		Owner: to,
 		Known: known,
 		Lock:  decl.LegacyLock(s.lockKey(), s.noLegacyLock),
+		// Kept complete for the numbered releases (decl.LegacyCompletion).
+		Complete: decl.LegacyCompletion(from, s.schema),
 		Translate: func(r migrate.LegacyRow) (migrate.LegacyRow, error) {
 			if r.Owner == from {
 				r.Owner = to
