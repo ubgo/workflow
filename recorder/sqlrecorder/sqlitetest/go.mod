@@ -3,7 +3,7 @@ module github.com/ubgo/workflow/recorder/sqlrecorder/sqlitetest
 go 1.24.0
 
 require (
-	github.com/ubgo/sqlb/contrib/driver-sqlite v0.1.0
+	github.com/ubgo/sqlb/contrib/driver-sqlite v0.1.1
 	github.com/ubgo/workflow v0.2.5
 	github.com/ubgo/workflow/recorder v0.2.5
 	github.com/ubgo/workflow/recorder/sqlrecorder v0.2.5
