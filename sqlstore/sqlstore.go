@@ -521,16 +521,18 @@ type Client struct {
 	// (CapSlotCost); made at Start.
 	slots *workflow.SlotPool
 	// fetch is WithFetchBatch: rows per dispatcher query.
-	fetch      int
-	log        *slog.Logger
-	mw         []workflow.Middleware
-	prefix     string
-	schema     string
-	parse      cron.Parser
-	rnd        func() float64 // jitter draws; nil means math/rand/v2
-	classify   ErrorClassifier
-	ids        IDGenerator
-	txAttempts int
+	fetch  int
+	log    *slog.Logger
+	mw     []workflow.Middleware
+	prefix string
+	schema string
+	// ledgerTable is WithMigrationLedger (contribute.go).
+	ledgerTable string
+	parse       cron.Parser
+	rnd         func() float64 // jitter draws; nil means math/rand/v2
+	classify    ErrorClassifier
+	ids         IDGenerator
+	txAttempts  int
 	// tickRetention, housekeepEvery and pruneChunk are the tunings of
 	// WithTickRetention, WithHousekeepingEvery and WithPruneChunk.
 	tickRetention  time.Duration
@@ -722,6 +724,9 @@ func build(db *sql.DB, d sqlb.Dialect, opts []Option) (*Client, error) {
 		if !prefixPattern.MatchString(c.schema) {
 			return nil, fmt.Errorf("%w: schema %q must match %s", workflow.ErrInvalid, c.schema, prefixPattern)
 		}
+	}
+	if c.ledgerTable != "" && !prefixPattern.MatchString(c.ledgerTable) {
+		return nil, fmt.Errorf("%w: migration ledger %q must match %s", workflow.ErrInvalid, c.ledgerTable, prefixPattern)
 	}
 	c.st = newStore(db, d, c)
 	c.buildLeader()

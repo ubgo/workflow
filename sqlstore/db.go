@@ -138,11 +138,14 @@ type store struct {
 	// noLegacyLock is WithoutLegacyMigrationLock's switch: the lock older
 	// releases took is not taken beside the ledger's.
 	noLegacyLock bool
+	// ledgerTable is WithMigrationLedger's table; empty is
+	// <prefix>sqlb_migrations.
+	ledgerTable string
 }
 
 func newStore(db *sql.DB, d sqlb.Dialect, c *Client) *store {
 	s := &store{db: db, d: d, engine: sqlb.DialectName(d), prefix: c.prefix, schema: c.schema,
-		classify: c.classify, txAttempts: c.txAttempts, ids: c.ids, allowNewer: c.allowNewer, noLegacyLock: c.noLegacyLock}
+		classify: c.classify, txAttempts: c.txAttempts, ids: c.ids, allowNewer: c.allowNewer, noLegacyLock: c.noLegacyLock, ledgerTable: c.ledgerTable}
 	pairs := make([]string, 0, 2*len(allTables))
 	for _, t := range allTables {
 		pairs = append(pairs, "{"+t+"}", s.table(t))
