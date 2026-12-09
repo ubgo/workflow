@@ -16,6 +16,13 @@ version: '3'
 set: [pipefail]
 
 vars:
+  # GOFMT is the gofmt of the Go release ../go.work pins with its toolchain line,
+  # not whatever gofmt is first on PATH: gofmt output differs between Go
+  # releases, and the gate must format exactly as CI does. GOTOOLCHAIN set to
+  # that release also covers a machine whose own Go is newer (the toolchain
+  # line only ever upgrades).
+  GOFMT:
+    sh: 'echo "$(GOTOOLCHAIN=$(sed -n "s/^toolchain //p" ../go.work) go env GOROOT)/bin/gofmt"'
   # LOCK prefixes the heavy commands: `testlock` (the machine-wide lock the
   # maintainers use so two suites never run at once on one machine) when it
   # is on PATH, otherwise empty, so the command runs directly.
@@ -97,6 +104,6 @@ tasks:
   check:
     desc: gofmt, vet and the race tests on SQLite and Postgres
     cmds:
-      - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - test -z "$("{{.GOFMT}}" -l .)" || ("{{.GOFMT}}" -l . && exit 1)
       - task: vet
       - task: test:pg

@@ -2,6 +2,15 @@
 // declares go 1.26.0); the core module itself stays at go 1.24.0.
 go 1.26.0
 
+// toolchain pins the Go release that builds, formats and tests the workspace,
+// so a developer machine and CI (setup-go reads this line through
+// go-version-file: go.work) run the same Go and the same gofmt. Without it CI
+// ran go1.26 while machines ran go1.27, and the two gofmt versions align
+// trailing comments differently, so the gate failed in one and passed in the
+// other. A machine with an older Go downloads this one by itself
+// (GOTOOLCHAIN=auto); task gomin still vets each module under its own minimum.
+toolchain go1.27.4
+
 // ./hatchet is a separate module so an app that never uses Hatchet never
 // downloads its SDK.
 use (

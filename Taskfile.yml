@@ -22,6 +22,13 @@ vars:
   # is on PATH, otherwise empty, so the command runs directly.
   LOCK:
     sh: 'command -v testlock >/dev/null 2>&1 && echo testlock || true'
+  # GOFMT is the gofmt of the Go release go.work pins with its toolchain line,
+  # not whatever gofmt is first on PATH: gofmt output differs between Go
+  # releases, and the gate must format exactly as CI does. GOTOOLCHAIN set to
+  # that release also covers a machine whose own Go is newer (the toolchain
+  # line only ever upgrades).
+  GOFMT:
+    sh: 'echo "$(GOTOOLCHAIN=$(sed -n "s/^toolchain //p" go.work) go env GOROOT)/bin/gofmt"'
 
 includes:
   hatchet:
@@ -72,12 +79,12 @@ tasks:
     cmds: ['go vet $(go list -m | sed "s|$|/...|")']
 
   fmt:
-    desc: Format every Go file with gofmt
-    cmds: ['gofmt -w .']
+    desc: Format every Go file with the gofmt of the Go release go.work pins
+    cmds: ['"{{.GOFMT}}" -w .']
 
   fmt:check:
-    desc: Fail when any Go file is not gofmt clean
-    cmds: ['test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)']
+    desc: Fail when any Go file is not gofmt clean under the Go release go.work pins
+    cmds: ['test -z "$("{{.GOFMT}}" -l .)" || ("{{.GOFMT}}" -l . && exit 1)']
 
   # A `go build` inside a folder with a main package writes a program named
   # after the folder; .gitignore lists every such folder, and this catches
