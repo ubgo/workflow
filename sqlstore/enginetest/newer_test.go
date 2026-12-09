@@ -150,3 +150,54 @@ func TestNewerSchemaWithABreakingChangeIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// TestMigrationLedgerOfTheApplication pins WithMigrationLedger: an
+// application runs one migrate.Auto over the store's Contributions on a
+// ledger of its own ("<prefix>app_ledger"); a client with the option reads
+// that ledger, so its status is current there and Start refuses once a newer
+// release moved it on, while a client without the option reads
+// <prefix>sqlb_migrations, which nobody wrote, and sees nothing newer.
+func TestMigrationLedgerOfTheApplication(t *testing.T) {
+	for _, e := range engines(t) {
+		t.Run(e.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, prefix := e.open(t)
+			ledger := prefix + "app_ledger"
+			c, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix), sqlstore.WithMigrationLedger(ledger))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := c.MigrateConfig()
+			if cfg.Ledger.Table != ledger {
+				t.Fatalf("MigrateConfig ledger %q, want %q", cfg.Ledger.Table, ledger)
+			}
+			cfg.Legacy, cfg.NoHistory = nil, true // an application with no numbered history
+			if _, err := migrate.Auto(ctx, db, cfg, c.Contributions()...); err != nil {
+				t.Fatal(err)
+			}
+			if st, err := c.MigrationStatus(ctx); err != nil || !st.Current() || len(st.Applied) == 0 {
+				t.Fatalf("status on the application's ledger: %+v %v", st, err)
+			}
+			cs := c.Contributions()
+			cs[0].Generation, cs[0].Tables = 2, append(cs[0].Tables, futureTable(e, prefix+"future_queue"))
+			if _, err := migrate.Auto(ctx, db, cfg, cs...); err != nil {
+				t.Fatalf("the newer release's migrate: %v", err)
+			}
+			t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS " + e.dialect.QuoteIdent(prefix+"future_queue")) })
+			if err := c.Start(ctx); !errors.Is(err, sqlstore.ErrSchemaTooNew) {
+				c.Stop()
+				t.Fatalf("Start with the option on a newer ledger: %v, want ErrSchemaTooNew", err)
+			}
+			blind, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st, err := blind.MigrationStatus(ctx); err != nil || st.Newer() {
+				t.Fatalf("without the option the status read another ledger: %+v %v", st, err)
+			}
+			if _, err := sqlstore.New(db, e.dialect, sqlstore.WithMigrationLedger("Bad-Name")); err == nil {
+				t.Fatal("a ledger name that is no plain identifier was accepted")
+			}
+		})
+	}
+}

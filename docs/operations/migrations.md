@@ -76,6 +76,8 @@ if err != nil {
 
 Use the same contributions and config with `migrate.PlanDB`, `Check` and `Inspect`, or with the embedded `contrib/migrate` command line, so they plan exactly as the start does. A store that `Client.Migrate` does not apply (the outbox, `AggregateStore`, `LineageStore`, `DisableStore`) adds its own `Contribution()` to the list and its `LegacyLedger()` to `cfg.Legacy`.
 
+**The application's own ledger.** An application that keeps one ledger for every module and library (say `sqlb_migrations`) runs `Auto` with that ledger, not `<prefix>sqlb_migrations`. Give the client [`WithMigrationLedger`](ds:block?id=sql-withmigrationledger-k7q2xv9m) with the same table, so `MigrationStatus`, `MigrateConfig` and `Start`'s check for a database a newer release migrated read the rows that run writes; without it they read `<prefix>sqlb_migrations`, which nobody writes, and never see a newer release. An application none of whose databases ever ran a numbered release passes no `Legacy` entry and sets `Config.NoHistory` (`contrib/migrate` v0.1.21), so the store's `IsMigration` backfills are accepted and run once on the fresh database, and no `<prefix>migrations` table is made (`TestMigrationLedgerOfTheApplication`).
+
 ## Each store's owner
 
 The stores that apps use without the queue are owners of their own, in the same ledger and under the same lock:

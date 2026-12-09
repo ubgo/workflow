@@ -182,7 +182,7 @@ func (s *store) migrateConfig(legacy []migrate.LegacyLedger) migrate.Config {
 	}
 	return migrate.Config{
 		Dialect: s.d,
-		Ledger:  migrate.LedgerConfig{Schema: s.schema, Table: s.prefix + migrate.DefaultLedgerTable, Lock: decl.LedgerLock(s.engine, s.lockKey())},
+		Ledger:  migrate.LedgerConfig{Schema: s.schema, Table: s.ledger(), Lock: decl.LedgerLock(s.engine, s.lockKey())},
 		Legacy:  legacy,
 		Newer:   newer,
 	}
@@ -346,6 +346,31 @@ func (e *SchemaTooNewError) Unwrap() error { return e.Err }
 //
 //ds:def id=sql-withnewerschema-ynj789gm owner=@khanakia stability=api
 func WithNewerSchema() Option { return func(cl *Client) { cl.allowNewer = true } }
+
+// ledger is the auto-mode ledger table: WithMigrationLedger's, or
+// <prefix>sqlb_migrations.
+func (s *store) ledger() string {
+	if s.ledgerTable != "" {
+		return s.ledgerTable
+	}
+	return s.prefix + migrate.DefaultLedgerTable
+}
+
+// WithMigrationLedger names the auto-mode ledger table Migrate,
+// MigrationStatus, MigrateConfig and Start's version check use, instead of
+// <prefix>sqlb_migrations.
+//
+// Why it exists: an application that runs one migrate.Auto for its whole
+// database passes Contributions with a ledger of its own (one table for
+// every module and library, say sqlb_migrations); without the option
+// Start's check for a database a newer release migrated read
+// <prefix>sqlb_migrations, which that application never writes, and so
+// never found one. With it the store reads the ledger the application's run
+// writes. The name is a plain identifier, used as it is (in the store's
+// schema under WithSchema); New refuses another with workflow.ErrInvalid.
+//
+//ds:def id=sql-withmigrationledger-k7q2xv9m owner=@khanakia stability=api
+func WithMigrationLedger(table string) Option { return func(cl *Client) { cl.ledgerTable = table } }
 
 // WithoutLegacyMigrationLock stops Migrate taking the migration lock the
 // releases before this one took, once none of them can start any more.

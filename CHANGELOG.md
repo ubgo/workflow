@@ -4,6 +4,12 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+## [sqlstore 0.2.11] - 2026-12-09
+
+### Added
+
+- `sqlstore`: `WithMigrationLedger(table)`, the auto-mode ledger `Migrate`, `MigrationStatus`, `MigrateConfig` and `Start`'s version check use instead of `<prefix>sqlb_migrations`. Use case: an application runs one `migrate.Auto` over every module's and library's contributions on one ledger table (`sqlb_migrations`) and passes `Client.Contributions` in it; the client's `Start` checked for a database a newer release migrated in `<prefix>sqlb_migrations`, which that application never writes, so it never found one, and `MigrationStatus` reported every owner pending. With the option they read the application's ledger. The name is a plain identifier; `New` refuses another with `workflow.ErrInvalid`. The guide says how such an application, with no numbered history, passes no `Legacy` entry (`Config.NoHistory`, `contrib/migrate` v0.1.21). Test: `TestMigrationLedgerOfTheApplication` (SQLite, Postgres 17; MySQL where `WFTEST_MYSQL_DSN` is set): the status current on the application's ledger, `Start` refused once a newer release moved it on, a client without the option blind to it, a bad name refused.
+
 ## [sqlstore 0.2.10] - 2026-12-07
 
 ### Fixed
