@@ -4,6 +4,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+### Fixed
+
+- The GitHub Actions gate (`test.yml`) failed at `fmt:check` on main while `task check` passed on a developer machine: setup-go took Go 1.26 from `go.work`'s `go` line while machines ran Go 1.27, and the two gofmt releases align trailing comments differently (`examples/flow-patterns/main.go`). `go.work` now pins `toolchain go1.27.4` (as brick and aisdk do), which setup-go reads and the `go` command downloads on an older machine, and `task fmt`, `fmt:check`, `sqlstore:check` and `hatchet:check` run the gofmt of that release instead of the first one on `PATH`. Use case: a contributor or CI run gets one answer from the gate. Module minimums are unchanged and still proven by `task gomin`. Eight docsync sentences in `docs/operations/migrations.md`, `docs/operations/namespaces.md` and `docs/drivers/sqlstore.md` whose cited code changed form under them (`build`, `checkSchema`, `PromiseStore.Migrate`) were re-read against the code and re-acked, so `task docs:drift` is green again.
+
 ## [sqlstore 0.2.12] - 2026-12-09
 
 ### Changed

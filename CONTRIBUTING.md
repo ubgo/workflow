@@ -12,7 +12,7 @@ The backend suites skip without their server; [Tasks while you work](#tasks-whil
 
 ## Before you start
 
-- Go 1.26 (the `go.work` version; `task gomin` fetches the older toolchains it needs by itself), [Task](https://taskfile.dev) v3, and Docker for the suites that start a throwaway database, Redis or Hatchet.
+- Go 1.21 or later. `go.work` pins the release that builds, formats and tests the workspace (`toolchain go1.27.4`), and the `go` command downloads it by itself when yours is older, so your machine and the GitHub Actions run use the same Go and the same gofmt; `task gomin` fetches the older toolchains it vets the module minimums with. Also [Task](https://taskfile.dev) v3, and Docker for the suites that start a throwaway database, Redis or Hatchet.
 - Nothing for locking. The heavy tasks (`test`, `vet`, `check`, `gomin`, `examples:test`, `redis:test`, `sqlstore:test`, `recorder:test` and the live suites) wrap their command in `testlock` when it is on your `PATH`: a machine-wide lock the maintainers use so two suites never run at once on one machine. It is not part of this repository; without it the commands run directly (the Taskfiles' `LOCK` variable).
 - The `ds` CLI for `docs:drift` (`go install github.com/ubgo/docsync/cli/cmd/ds@latest`).
 
@@ -24,8 +24,8 @@ The backend suites skip without their server; [Tasks while you work](#tasks-whil
 
 | Command | What it does | When |
 |---|---|---|
-| `task fmt` | `gofmt -w .`: formats every Go file in place | After editing Go code |
-| `task fmt:check` | Fails and lists every Go file that is not gofmt clean (`gofmt -l .`); changes nothing | Before proposing; `check` runs it first |
+| `task fmt` | `gofmt -w .` with the gofmt of the Go release `go.work` pins (not the first gofmt on `PATH`: gofmt output differs between releases): formats every Go file in place | After editing Go code |
+| `task fmt:check` | Fails and lists every Go file that is not gofmt clean (`gofmt -l .`, with the same pinned gofmt); changes nothing | Before proposing; `check` runs it first |
 | `task bin:check` | Fails and names every file git tracks or would track that is a compiled program (ELF, Mach-O, PE or WebAssembly, by its first bytes): `go build` in a folder with a main package writes one named after the folder. `.gitignore` lists every such folder; a new main folder gets its line there | Before proposing; `check` runs it second |
 | `task build` | `go build` of every package of every module in `go.work` | After a change to an exported API, to see every module that uses it still compiles |
 | `task vet` | `go vet` over every module in `go.work` | After any Go change; `check` runs it |
@@ -37,7 +37,7 @@ task fmt:check
 ```
 
 ```text
-task: [fmt:check] test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+task: [fmt:check] test -z "$("/home/you/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/bin/gofmt" -l .)" || ("/home/you/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/bin/gofmt" -l . && exit 1)
 ```
 
 ### Step 2: test what you changed

@@ -32,7 +32,9 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
-          # go.work declares the highest module minimum (hatchet, go 1.26).
+          # setup-go takes go.work's toolchain line (go1.27.4), the release
+          # every developer machine runs too, so gofmt and vet agree with
+          # `task check` locally; task gomin still vets each module's minimum.
           go-version-file: go.work
           cache: true
       - uses: arduino/setup-task@v2
