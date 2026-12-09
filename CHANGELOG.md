@@ -4,6 +4,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+## [sqlstore 0.2.12] - 2026-12-09
+
 ### Changed
 
 - `sqlstore` now requires `github.com/ubgo/sqlb/contrib/migrate` v0.1.21 (from v0.1.19; `github.com/ubgo/sqlb` stays v0.1.10, the newest). Use case: an application on auto mode already builds with v0.1.21, so the store's own tests now run on the release it gets, and an application none of whose databases ran a numbered release can set `Config.NoHistory` (v0.1.21) with nothing else to raise, as `docs/operations/migrations.md` describes; it also brings `Contribution.After` (v0.1.20) and the `LegacyLedger.Complete` fixes. No change to the store's tables, API or behaviour.
