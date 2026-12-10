@@ -139,7 +139,11 @@ func dropTables(db *sql.DB, prefix, quote string) {
 		"run_ext", "step_ext", "pauses", "schedule_ext", "run_chain", "step_err", "run_labels", "schedule_last", "attempt_errors", "run_forced", "outputs", "leaders",
 		"runs_archive", "steps_archive", "run_info", "attempt_err_node", "nodes", "step_cancel", "schedule_spec", "unique_holders", "schedule_tenant", "journal", "buckets",
 		"data", "inbox", "run_version", "fair_keys", "run_fair", "run_limits", "run_hold", "checkpoints", "run_next", "schedule_key", "run_scopes",
-		"aggregate_groups", "aggregate_items", "lineage", "disabled_endpoints", "outbox", "migrations", "sqlb_migrations", "migrate_lock", "sqlb_migrations_lock"} {
+		"aggregate_groups", "aggregate_items", "lineage", "disabled_endpoints", "outbox",
+		// the naming convention's names; the ones above are what a legacy install makes.
+		"consumeds", "schedule_misfires", "debounces", "run_exts", "step_exts", "schedule_exts", "run_chains", "step_errs", "schedule_lasts", "run_forceds",
+		"runs_archives", "steps_archives", "run_infos", "attempt_err_nodes", "step_cancels", "schedule_specs", "schedule_tenants", "journals", "inboxes",
+		"run_versions", "run_fairs", "run_holds", "run_nexts", "schedule_keys", "lineages", "outboxes", "migrations", "sqlb_migrations", "migrate_lock", "sqlb_migrations_lock"} {
 		_, _ = db.Exec("DROP TABLE IF EXISTS " + quote + prefix + tbl + quote)
 	}
 }

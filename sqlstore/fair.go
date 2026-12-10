@@ -16,7 +16,7 @@ import (
 // Start-time fair queueing, the algorithm every driver shares
 // (workflow.FairTurn): when the admission pass of a ConcurrencyRoundRobin
 // workflow admits a run, the run gets a start tag max(key pass, virtual
-// time) in <prefix>run_fair and its key's pass moves on by
+// time) in <prefix>run_fairs and its key's pass moves on by
 // workflow.FairStride(weight) in <prefix>fair_keys. Both are written only
 // inside the admission transaction, which already holds the workflow's
 // lock row, so fairness adds no lock and no write to the claim.
@@ -35,7 +35,7 @@ const (
 	tblFairKeys = "fair_keys"
 	// tblRunFair holds each admitted round-robin run's start tag.
 	//ds:def id=sql-tblrunfair-sgxyns7d owner=@khanakia stability=stable
-	tblRunFair = "run_fair"
+	tblRunFair = "run_fairs"
 )
 
 // fairClaimLock is the lock row a SQLite claim of a client serving a
@@ -63,7 +63,7 @@ type fairPass struct {
 // one row per key with work.
 func (c *Client) fairBegin(ctx context.Context, tx *sql.Tx, name string) (*fairPass, error) {
 	var now sql.NullInt64
-	err := c.st.one(ctx, tx, "SELECT MIN(f.fair) FROM {run_fair} f JOIN {steps} st ON st.run_id = f.run_id WHERE f.workflow = ? AND st.workflow = ? AND st.status = ? AND st.due <= ?",
+	err := c.st.one(ctx, tx, "SELECT MIN(f.fair) FROM {run_fairs} f JOIN {steps} st ON st.run_id = f.run_id WHERE f.workflow = ? AND st.workflow = ? AND st.status = ? AND st.due <= ?",
 		[]any{name, name, stepReady, c.nowNanos()}, &now)
 	if err != nil {
 		return nil, fmt.Errorf("sqlstore: read the virtual time of %s: %w", name, err)
@@ -110,10 +110,10 @@ func (c *Client) fairAssign(ctx context.Context, tx *sql.Tx, fp *fairPass, reg *
 		}
 		fp.have[r.bucket] = true
 	}
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_fair} WHERE run_id = ?", r.id); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_fairs} WHERE run_id = ?", r.id); err != nil {
 		return err
 	}
-	_, err := c.st.exec(ctx, tx, "INSERT INTO {run_fair} (run_id, workflow, fair) VALUES (?, ?, ?)", r.id, name, start)
+	_, err := c.st.exec(ctx, tx, "INSERT INTO {run_fairs} (run_id, workflow, fair) VALUES (?, ?, ?)", r.id, name, start)
 	return err
 }
 
@@ -145,7 +145,7 @@ func fairArgs(wf workflow.Workflow) []any {
 func (c *Client) claimFair(ctx context.Context, tx *sql.Tx, queues []any, name string, prio int64) (string, int64, error) {
 	// Equal tags go by the run's own arrival (runs.seq): a step's run_seq
 	// may be a place it took over from an earlier turn.
-	q := "SELECT st.id, st.run_seq FROM {steps} st JOIN {runs} fr ON fr.id = st.run_id LEFT JOIN {run_fair} f ON f.run_id = st.run_id WHERE " + c.claimFilter(queues) +
+	q := "SELECT st.id, st.run_seq FROM {steps} st JOIN {runs} fr ON fr.id = st.run_id LEFT JOIN {run_fairs} f ON f.run_id = st.run_id WHERE " + c.claimFilter(queues) +
 		" AND st.workflow = ? AND st.priority = ? ORDER BY COALESCE(f.fair, 0), fr.seq, st.id LIMIT 1"
 	if c.st.engine != engineSQLite {
 		q += " FOR UPDATE OF st SKIP LOCKED"

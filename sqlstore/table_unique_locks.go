@@ -9,6 +9,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func uniqueLocksTable() table {
 	return decl.Table{
 		Stem: tblUnique,
+		Type: "UniqueLock",
 		Cols: []decl.Column{
 			decl.Col("key_hash", decl.ID),
 			decl.Col("ukey", decl.Text),
@@ -18,7 +19,7 @@ func uniqueLocksTable() table {
 		Key: decl.Keys("key_hash"),
 		Indexes: []decl.Index{
 			// The sweep of expired locks.
-			decl.Ix("expires", "expires"),
+			decl.Ix("expires").Formerly("expires"),
 		},
 	}
 }

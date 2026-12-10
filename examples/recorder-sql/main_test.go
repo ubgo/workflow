@@ -12,7 +12,7 @@ import (
 const want = `dialects: [postgres mysql sqlite]
 refused: history database "oracle": want one of [postgres mysql sqlite]
 retried: sqlite busy true | proxy busy true | syntax error false
-migration statements: 15, tables: hist_events hist_labels hist_runs hist_schema hist_steps
+migration statements: 15, tables: hist_events hist_labels hist_runs hist_schemas hist_steps
 day 0: report succeeded steps=1, billing succeeded steps=1
 prune after a week: steps cleared=1 runs deleted=0 archived=0
 day 7: report succeeded steps=0, billing succeeded steps=1
@@ -20,7 +20,7 @@ prune after a month, archive down: deleted=0 error=sqlrecorder: archive: cold st
 day 31: report succeeded steps=0, billing succeeded steps=1
 archived: report (steps kept: 0)
 after PruneEvery: report gone, billing succeeded steps=1
-archive store: migration statements: 19, tables: arch_archive arch_events arch_labels arch_runs arch_schema arch_steps
+archive store: migration statements: 19, tables: arch_archives arch_events arch_labels arch_runs arch_schemas arch_steps
 archive prune: runs deleted=3 moved=3
 archived runs, pages of 2: 2+1 runs: exp-1 exp-2 exp-3
 archived run exp-1: succeeded steps=1 events=1

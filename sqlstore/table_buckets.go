@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func bucketsTable() table {
 	return decl.Table{
 		Stem: tblBuckets,
+		Type: "Bucket",
 		Cols: []decl.Column{
 			decl.Col("key_hash", decl.ID),
 			decl.Col("bkey", decl.Text),

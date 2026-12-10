@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func locksTable() table {
 	return decl.Table{
 		Stem: tblLocks,
+		Type: "Lock",
 		Cols: []decl.Column{
 			decl.Col("name", decl.Name),
 			decl.Col("n", decl.Int),

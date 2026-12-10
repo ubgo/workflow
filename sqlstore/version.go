@@ -12,7 +12,7 @@ import (
 )
 
 // Workflow versions for rolling deploys (LO-11). A run records the
-// Workflow.Version of the client that enqueued it in <prefix>run_version
+// Workflow.Version of the client that enqueued it in <prefix>run_versions
 // (migration 010; no row means version zero, so runs written before 010
 // and unversioned runs cost nothing). A client admits, claims and
 // advances only runs whose version its own definition runs
@@ -26,21 +26,21 @@ import (
 // tblRunVersion is migration 010's table.
 //
 //ds:def id=sql-tblrunversion-snc77g9q owner=@khanakia stability=stable
-const tblRunVersion = "run_version"
+const tblRunVersion = "run_versions"
 
 // insertVersion records a run's version in tx; nothing for version zero.
 func (c *Client) insertVersion(ctx context.Context, tx *sql.Tx, reg *registered, id string) error {
 	if reg.stub || reg.wf.Version == 0 {
 		return nil
 	}
-	_, err := c.st.exec(ctx, tx, "INSERT INTO {run_version} (run_id, version) VALUES (?, ?)", id, reg.wf.Version)
+	_, err := c.st.exec(ctx, tx, "INSERT INTO {run_versions} (run_id, version) VALUES (?, ?)", id, reg.wf.Version)
 	return err
 }
 
 // runVersion reads run id's version; zero when it has none.
 func (c *Client) runVersion(ctx context.Context, x sqlb.DBTX, id string) (int, error) {
 	var v int64
-	err := c.st.one(ctx, x, "SELECT version FROM {run_version} WHERE run_id = ?", []any{id}, &v)
+	err := c.st.one(ctx, x, "SELECT version FROM {run_versions} WHERE run_id = ?", []any{id}, &v)
 	if errors.Is(err, sqlb.ErrNoRows) {
 		return 0, nil
 	}
@@ -107,14 +107,14 @@ func (c *Client) buildVersionFilter() versionFilter {
 func (c *Client) versionWhere(runID, wfCol string) (string, []any) {
 	f := c.verFilter
 	var b strings.Builder
-	b.WriteString("((NOT EXISTS (SELECT 1 FROM {run_version} rv WHERE rv.run_id = " + runID + ")")
+	b.WriteString("((NOT EXISTS (SELECT 1 FROM {run_versions} rv WHERE rv.run_id = " + runID + ")")
 	if len(f.pinned) > 0 {
 		b.WriteString(" AND " + wfCol + " NOT IN (" + inList(len(f.pinned)) + ")")
 	}
 	b.WriteString(")")
 	args := append([]any(nil), f.pinned...)
 	if n := len(f.ranges) / 3; n > 0 {
-		b.WriteString(" OR EXISTS (SELECT 1 FROM {run_version} rv WHERE rv.run_id = " + runID + " AND (")
+		b.WriteString(" OR EXISTS (SELECT 1 FROM {run_versions} rv WHERE rv.run_id = " + runID + " AND (")
 		for i := range n {
 			if i > 0 {
 				b.WriteString(" OR ")

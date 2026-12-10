@@ -83,7 +83,7 @@ func TestChangeTriggerShape(t *testing.T) {
 	if len(pg.Create) != 3 || len(pg.Drop) != 2 {
 		t.Fatalf("postgres: %d create and %d drop statements, want 3 and 2", len(pg.Create), len(pg.Drop))
 	}
-	for _, want := range []string{`INSERT INTO "jobs"."app_outbox"`, `"app_accounts_outbox_fn"()`, "json_build_object('id', r.\"id\", 'email', r.\"email\", 'op', lower(TG_OP))",
+	for _, want := range []string{`INSERT INTO "jobs"."app_outboxes"`, `"app_accounts_outbox_fn"()`, "json_build_object('id', r.\"id\", 'email', r.\"email\", 'op', lower(TG_OP))",
 		`r."id"::text`, "'account.changed'"} {
 		if !strings.Contains(pg.Create[0], want) {
 			t.Errorf("postgres function lacks %q:\n%s", want, pg.Create[0])
@@ -100,7 +100,7 @@ func TestChangeTriggerShape(t *testing.T) {
 	if len(my.Create) != 4 || len(my.Drop) != 2 {
 		t.Fatalf("mysql: %d create and %d drop statements, want 4 and 2", len(my.Create), len(my.Drop))
 	}
-	for i, want := range []string{"CREATE TRIGGER `wf_accounts_outbox_ins` AFTER INSERT ON `accounts` FOR EACH ROW INSERT INTO `wf_outbox`",
+	for i, want := range []string{"CREATE TRIGGER `wf_accounts_outbox_ins` AFTER INSERT ON `accounts` FOR EACH ROW INSERT INTO `wf_outboxes`",
 		"CREATE TRIGGER `wf_accounts_outbox_del` AFTER DELETE ON `accounts`"} {
 		if !strings.HasPrefix(my.Create[2*i+1], want) {
 			t.Errorf("mysql trigger %d:\n%s\nwant prefix:\n%s", i, my.Create[2*i+1], want)
@@ -114,7 +114,7 @@ func TestChangeTriggerShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(lite.Create[1], "FOR EACH ROW BEGIN INSERT INTO \"wf_outbox\"") || !strings.HasSuffix(lite.Create[1], "; END") ||
+	if !strings.Contains(lite.Create[1], "FOR EACH ROW BEGIN INSERT INTO \"wf_outboxes\"") || !strings.HasSuffix(lite.Create[1], "; END") ||
 		!strings.Contains(lite.Create[1], "json_object('id', NEW.\"id\", 'email', NEW.\"email\", 'op', 'insert')") {
 		t.Errorf("sqlite insert trigger:\n%s", lite.Create[1])
 	}

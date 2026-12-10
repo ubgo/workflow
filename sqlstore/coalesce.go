@@ -82,7 +82,7 @@ func (c *Client) placeRun(ctx context.Context, tx *sql.Tx, reg *registered, job 
 		return placement{row: holder, dup: true}, c.fold(ctx, tx, reg, holder, job)
 	}
 	var nextID string
-	err = c.st.one(ctx, tx, "SELECT run_id FROM {run_next} WHERE workflow = ? AND ikey = ?", []any{reg.wf.Name, key}, &nextID)
+	err = c.st.one(ctx, tx, "SELECT run_id FROM {run_nexts} WHERE workflow = ? AND ikey = ?", []any{reg.wf.Name, key}, &nextID)
 	switch {
 	case err == nil:
 		next, err := c.loadRun(ctx, tx, "id", nextID)
@@ -105,10 +105,10 @@ func (c *Client) placeRun(ctx context.Context, tx *sql.Tx, reg *registered, job 
 	}
 	// insertRun records the key on run_ext only when it holds it; the
 	// pending run takes it over on promotion, so record it now.
-	if _, err := c.st.exec(ctx, tx, "UPDATE {run_ext} SET idem_key = ? WHERE run_id = ?", key, row.id); err != nil {
+	if _, err := c.st.exec(ctx, tx, "UPDATE {run_exts} SET idem_key = ? WHERE run_id = ?", key, row.id); err != nil {
 		return placement{}, err
 	}
-	if _, err := c.st.exec(ctx, tx, "INSERT INTO {run_next} (workflow, ikey, run_id, run_at) VALUES (?, ?, ?, ?)",
+	if _, err := c.st.exec(ctx, tx, "INSERT INTO {run_nexts} (workflow, ikey, run_id, run_at) VALUES (?, ?, ?, ?)",
 		reg.wf.Name, key, row.id, own); err != nil {
 		return placement{}, err
 	}
@@ -203,12 +203,12 @@ func (c *Client) runEnded(ctx context.Context, tx *sql.Tx, runID string, out *tx
 	if err := c.dropCheckpoints(ctx, tx, runID); err != nil {
 		return err
 	}
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_next} WHERE run_id = ?", runID); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_nexts} WHERE run_id = ?", runID); err != nil {
 		return err
 	}
 	var wf string
 	var key sql.NullString
-	err := c.st.one(ctx, tx, "SELECT r.workflow, x.idem_key FROM {runs} r JOIN {run_ext} x ON x.run_id = r.id WHERE r.id = ?",
+	err := c.st.one(ctx, tx, "SELECT r.workflow, x.idem_key FROM {runs} r JOIN {run_exts} x ON x.run_id = r.id WHERE r.id = ?",
 		[]any{runID}, &wf, &key)
 	if isNoRows(err) || (err == nil && !key.Valid) {
 		return nil
@@ -226,7 +226,7 @@ func (c *Client) runEnded(ctx context.Context, tx *sql.Tx, runID string, out *tx
 func (c *Client) promoteNext(ctx context.Context, tx *sql.Tx, wf, key string, out *txOut) error {
 	var nextID string
 	var own int64
-	err := c.st.one(ctx, tx, "SELECT run_id, run_at FROM {run_next} WHERE workflow = ? AND ikey = ?", []any{wf, key}, &nextID, &own)
+	err := c.st.one(ctx, tx, "SELECT run_id, run_at FROM {run_nexts} WHERE workflow = ? AND ikey = ?", []any{wf, key}, &nextID, &own)
 	if isNoRows(err) {
 		return nil
 	}
@@ -245,7 +245,7 @@ func (c *Client) promoteNext(ctx context.Context, tx *sql.Tx, wf, key string, ou
 		key, at, nextID, runScheduled); err != nil {
 		return err
 	}
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_next} WHERE run_id = ?", nextID); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_nexts} WHERE run_id = ?", nextID); err != nil {
 		return err
 	}
 	out.changed = true
@@ -281,13 +281,13 @@ func (c *Client) placeKeyedTx(ctx context.Context, tx *sql.Tx, reg *registered, 
 // id's schedule_key row in tx: no row without a template. The delete comes
 // first so the transaction opens with a write.
 func (c *Client) writeScheduleKey(ctx context.Context, tx *sql.Tx, id string, s workflow.Schedule) error {
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_key} WHERE schedule_id = ?", id); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_keys} WHERE schedule_id = ?", id); err != nil {
 		return err
 	}
 	if s.IdempotencyKey == "" {
 		return nil
 	}
-	_, err := c.st.exec(ctx, tx, "INSERT INTO {schedule_key} (schedule_id, template, on_held) VALUES (?, ?, ?)", id, s.IdempotencyKey, string(s.OnHeld))
+	_, err := c.st.exec(ctx, tx, "INSERT INTO {schedule_keys} (schedule_id, template, on_held) VALUES (?, ?, ?)", id, s.IdempotencyKey, string(s.OnHeld))
 	return err
 }
 

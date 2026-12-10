@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func pausesTable() table {
 	return decl.Table{
 		Stem: tblPauses,
+		Type: "Pause",
 		Cols: []decl.Column{
 			decl.Col("kind", decl.Short),
 			decl.Col("name", decl.Name),

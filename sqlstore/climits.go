@@ -84,7 +84,7 @@ func (c *Client) limitBegin(ctx context.Context, tx *sql.Tx, wf workflow.Workflo
 	// A parked run (hold.go) does not hold a HoldWhileRunning limit's
 	// bucket: its rows are counted apart and left out for those limits.
 	err := c.st.each(ctx, tx, "SELECT l.lim, l.lkey, COALESCE(h.parked, 0), COUNT(*) FROM {run_limits} l JOIN {runs} r ON r.id = l.run_id"+
-		" LEFT JOIN {run_hold} h ON h.run_id = l.run_id WHERE l.workflow = ? AND r.status IN (?, ?) GROUP BY l.lim, l.lkey, COALESCE(h.parked, 0)",
+		" LEFT JOIN {run_holds} h ON h.run_id = l.run_id WHERE l.workflow = ? AND r.status IN (?, ?) GROUP BY l.lim, l.lkey, COALESCE(h.parked, 0)",
 		[]any{wf.Name, runActive, runFailing}, func() error {
 			if b.lim < 0 || b.lim >= len(wf.ConcurrencyLimits) || wf.ConcurrencyLimits[b.lim].Scope != "" {
 				return nil // a scoped limit counts across workflows (scopeBegin)

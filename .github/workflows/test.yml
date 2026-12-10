@@ -48,3 +48,44 @@ jobs:
       # suite and the Postgres and MySQL sqlstore runs skip without their servers.
       - name: task check (gofmt, vet, race tests of every module, Go minimum per module, docs drift)
         run: task check:run
+
+  # The upgrade to the naming convention on real servers: a database the
+  # previous release made (sqlstore/enginetest/testdata/upgrade), plain and
+  # prefixed, and one the numbered releases made, each renamed in place and
+  # then compared with a fresh install, rows intact; with the adoption and
+  # generation tests beside them. Manual, like the job above.
+  upgrade:
+    name: upgrade tests on Postgres ${{ matrix.postgres }} and MySQL 8.4
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["17", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: workflow
+          POSTGRES_DB: ubgo_workflow_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: workflow
+          MYSQL_DATABASE: workflow
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -pworkflow" --health-interval 5s --health-retries 30
+    env:
+      WFTEST_PG_DSN: postgres://postgres:workflow@localhost:5432/ubgo_workflow_test?sslmode=disable
+      WFTEST_MYSQL_DSN: root:workflow@tcp(127.0.0.1:3306)/workflow
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: true
+      - name: upgrade, adoption, naming convention and generation tests (race)
+        working-directory: sqlstore/enginetest
+        run: go test -race -count=1 -timeout 15m -run 'TestUpgrade|TestNamingConvention|TestAutoMode|TestGenerations|TestMigrat|TestLegacy' .

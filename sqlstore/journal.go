@@ -12,7 +12,7 @@ import (
 )
 
 // JournalStore is a durable workflow.JournalStore: a run's memoised results
-// (workflow.Memo) are rows of <prefix>journal, so a step retried after the
+// (workflow.Memo) are rows of <prefix>journals, so a step retried after the
 // process died, on any node sharing the database, gets its stored results
 // back. Like UniqueStore it needs no running Client: build it with
 // NewJournalStore over any *sql.DB (an app on Hatchet with a database), or
@@ -81,7 +81,7 @@ func (s *JournalStore) part() part { return s.st.partOf(JournalMigrationOwner) }
 // Load implements workflow.JournalStore.
 func (s *JournalStore) Load(ctx context.Context, run workflow.RunID, key string) ([]byte, bool, error) {
 	var val []byte
-	err := s.st.one(ctx, s.st.db, "SELECT val FROM {journal} WHERE run_id = ? AND key_hash = ?", []any{string(run), keyHash(key)}, &val)
+	err := s.st.one(ctx, s.st.db, "SELECT val FROM {journals} WHERE run_id = ? AND key_hash = ?", []any{string(run), keyHash(key)}, &val)
 	if errors.Is(err, sqlb.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -100,11 +100,11 @@ func (s *JournalStore) Save(ctx context.Context, run workflow.RunID, key string,
 	var err error
 	for range s.st.txAttempts {
 		err = s.st.tx(ctx, func(tx *sql.Tx) error {
-			n, err := s.st.execN(ctx, tx, "UPDATE {journal} SET val = ? WHERE run_id = ? AND key_hash = ?", val, string(run), h)
+			n, err := s.st.execN(ctx, tx, "UPDATE {journals} SET val = ? WHERE run_id = ? AND key_hash = ?", val, string(run), h)
 			if err != nil || n > 0 {
 				return err
 			}
-			_, err = s.st.exec(ctx, tx, "INSERT INTO {journal} (run_id, key_hash, jkey, val) VALUES (?, ?, ?, ?)", string(run), h, key, val)
+			_, err = s.st.exec(ctx, tx, "INSERT INTO {journals} (run_id, key_hash, jkey, val) VALUES (?, ?, ?, ?)", string(run), h, key, val)
 			return err
 		})
 		if !s.st.isUnique(err) || ctx.Err() != nil {
@@ -119,7 +119,7 @@ func (s *JournalStore) Save(ctx context.Context, run workflow.RunID, key string,
 
 // Forget implements workflow.JournalStore.
 func (s *JournalStore) Forget(ctx context.Context, run workflow.RunID) error {
-	if _, err := s.st.exec(ctx, s.st.db, "DELETE FROM {journal} WHERE run_id = ?", string(run)); err != nil {
+	if _, err := s.st.exec(ctx, s.st.db, "DELETE FROM {journals} WHERE run_id = ?", string(run)); err != nil {
 		return fmt.Errorf("sqlstore: journal forget: %w", err)
 	}
 	return nil

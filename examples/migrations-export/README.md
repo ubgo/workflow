@@ -54,12 +54,12 @@ owners Client.Migrate applies:
   ubgo/workflow/sqlstore/data, tables: 1
   ubgo/workflow/sqlstore/inbox, tables: 1
 Outbox.Migrate applies ubgo/workflow/sqlstore/outbox
-refused, the database has: [generation 2]
+refused, the database has: [generation 3]
 Start refused too: sqlstore: the database schema is newer than this code
-postgres: CREATE TABLE "jobs"."wf_attempt_err_node" ("run_id" VARCHAR(64) NOT NULL, "step" VARCHAR(191) NOT NULL, "attempt" BIGINT NOT NULL, "node" VARCHAR(191) NOT NULL, PRIMARY KEY ("run_id", "step", "attempt"))
+postgres: CREATE TABLE "jobs"."wf_attempt_err_nodes" ("run_id" VARCHAR(64) NOT NULL, "step" VARCHAR(191) NOT NULL, "attempt" BIGINT NOT NULL, "node" VARCHAR(191) NOT NULL, PRIMARY KEY ("run_id", "step", "attempt"))
 sqlite: workflow: WithSchema on sqlite unsupported by this driver: only Postgres has schemas inside a database; on MySQL point the pool at the database
 ```
 
-Everything runs on SQLite files in a temporary directory; the Postgres DDL is only generated, never applied, so no server is needed. The "newer release" is simulated by inserting the queue's state row at generation 2 into the ledger, as a newer release's `Migrate` would.
+Everything runs on SQLite files in a temporary directory; the Postgres DDL is only generated, never applied, so no server is needed. The "newer release" is simulated by inserting the queue's state row one generation past this release's (3) into the ledger, as a newer release's `Migrate` would.
 
 `main_test.go` runs the program and checks every line. The guide [docs/operations/migrations.md](../../docs/operations/migrations.md) copies its code from the regions marked `snippet:`.

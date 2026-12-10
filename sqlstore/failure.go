@@ -32,7 +32,7 @@ func (c *Client) recordFailure(ctx context.Context, tx *sql.Tx, reg *registered,
 	}
 	policy := workflow.EffectiveRetriesFor(step, reg.wf, workflow.Job{Retry: override})
 	var errs, first int64
-	err = c.st.one(ctx, tx, "SELECT errors, first_at FROM {step_ext} WHERE step_id = ?", []any{a.stepID}, &errs, &first)
+	err = c.st.one(ctx, tx, "SELECT errors, first_at FROM {step_exts} WHERE step_id = ?", []any{a.stepID}, &errs, &first)
 	if err != nil && !errors.Is(err, sqlb.ErrNoRows) {
 		return fmt.Errorf("sqlstore: read attempt counts: %w", err)
 	}
@@ -43,10 +43,10 @@ func (c *Client) recordFailure(ctx context.Context, tx *sql.Tx, reg *registered,
 		return err
 	}
 	att := workflow.Attempts{N: int(a.failures), Errors: int(errs), First: unixTime(first)}.Count(herr)
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_ext} WHERE step_id = ?", a.stepID); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_exts} WHERE step_id = ?", a.stepID); err != nil {
 		return err
 	}
-	if _, err := c.st.exec(ctx, tx, "INSERT INTO {step_ext} (step_id, errors, first_at) VALUES (?, ?, ?)", a.stepID, att.Errors, first); err != nil {
+	if _, err := c.st.exec(ctx, tx, "INSERT INTO {step_exts} (step_id, errors, first_at) VALUES (?, ?, ?)", a.stepID, att.Errors, first); err != nil {
 		return err
 	}
 	now := c.clk.Now()
@@ -54,10 +54,10 @@ func (c *Client) recordFailure(ctx context.Context, tx *sql.Tx, reg *registered,
 		o.changed = true
 		o.events = append(o.events, workflow.LifecycleEvent{Kind: workflow.LifecycleRetrying, Ref: workflow.RunRef{RunID: workflow.RunID(a.runID)},
 			Workflow: a.workflow, Queue: a.queue, Tenant: a.tenant, Step: a.name, Attempt: int(a.attempts), Status: workflow.StatusRetrying, Err: herr})
-		if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_err} WHERE step_id = ?", a.stepID); err != nil {
+		if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_errs} WHERE step_id = ?", a.stepID); err != nil {
 			return err
 		}
-		if _, err := c.st.exec(ctx, tx, "INSERT INTO {step_err} (step_id, err) VALUES (?, ?)", a.stepID, herr.Error()); err != nil {
+		if _, err := c.st.exec(ctx, tx, "INSERT INTO {step_errs} (step_id, err) VALUES (?, ?)", a.stepID, herr.Error()); err != nil {
 			return err
 		}
 		_, err := c.st.exec(ctx, tx, `UPDATE {steps} SET status = ?, due = ?, lease_token = NULL, lease_until = 0, failures = ?, reclaims = 0
@@ -80,7 +80,7 @@ func (c *Client) recordFailure(ctx context.Context, tx *sql.Tx, reg *registered,
 // runRetry reads run id's Job.Retry override; nil when it has none.
 func (c *Client) runRetry(ctx context.Context, x sqlb.DBTX, id string) (*workflow.RetryPolicy, error) {
 	var raw sql.NullString
-	err := c.st.one(ctx, x, "SELECT retry FROM {run_ext} WHERE run_id = ?", []any{id}, &raw)
+	err := c.st.one(ctx, x, "SELECT retry FROM {run_exts} WHERE run_id = ?", []any{id}, &raw)
 	if errors.Is(err, sqlb.ErrNoRows) {
 		return nil, nil // a run from before migration 003
 	}
@@ -102,7 +102,7 @@ func (c *Client) discardRun(ctx context.Context, tx *sql.Tx, row *runRow, step s
 	if err != nil || !changed {
 		return err
 	}
-	_, err = c.st.exec(ctx, tx, "UPDATE {run_ext} SET discarded = 1 WHERE run_id = ?", row.id)
+	_, err = c.st.exec(ctx, tx, "UPDATE {run_exts} SET discarded = 1 WHERE run_id = ?", row.id)
 	return err
 }
 

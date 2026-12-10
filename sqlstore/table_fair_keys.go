@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func fairKeysTable() table {
 	return decl.Table{
 		Stem: tblFairKeys,
+		Type: "FairKey",
 		Cols: []decl.Column{
 			decl.Col("workflow", decl.Name),
 			decl.Col("fkey", decl.Name),

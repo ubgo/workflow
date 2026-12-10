@@ -42,7 +42,7 @@ func (c *Client) PendingSignals(ctx context.Context, run workflow.RunID, names [
 		return nil, nil
 	}
 	q := `SELECT id, name, payload FROM {signals} WHERE ev_key = ? AND name IN (?` + strings.Repeat(", ?", len(names)-1) + `)
-		AND id > ? AND id NOT IN (SELECT signal_id FROM {consumed} WHERE run_id = ?) ORDER BY id`
+		AND id > ? AND id NOT IN (SELECT signal_id FROM {consumeds} WHERE run_id = ?) ORDER BY id`
 	args := []any{workflow.RunKey(run)}
 	for _, n := range names {
 		args = append(args, n)
@@ -99,11 +99,11 @@ func (c *Client) TakeSignal(ctx context.Context, run workflow.RunID, id string) 
 		if n == 0 || !openRun(row.status) {
 			return fmt.Errorf("%w: signal %q for run %s", workflow.ErrNotFound, id, run)
 		}
-		err = c.st.one(ctx, tx, "SELECT COUNT(*) FROM {consumed} WHERE run_id = ? AND signal_id = ?", []any{row.id, sigID}, &n)
+		err = c.st.one(ctx, tx, "SELECT COUNT(*) FROM {consumeds} WHERE run_id = ? AND signal_id = ?", []any{row.id, sigID}, &n)
 		if err != nil || n > 0 {
 			return err
 		}
-		if _, err := c.st.exec(ctx, tx, "INSERT INTO {consumed} (run_id, signal_id) VALUES (?, ?)", row.id, sigID); err != nil {
+		if _, err := c.st.exec(ctx, tx, "INSERT INTO {consumeds} (run_id, signal_id) VALUES (?, ?)", row.id, sigID); err != nil {
 			return err
 		}
 		took = true

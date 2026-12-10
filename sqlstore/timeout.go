@@ -101,7 +101,7 @@ func (c *Client) setTimeoutKind(ctx context.Context, tx *sql.Tx, id, kind string
 	if kind == timeoutNone {
 		return nil
 	}
-	_, err := c.st.exec(ctx, tx, "UPDATE {run_info} SET timeout = ? WHERE run_id = ?", kind, id)
+	_, err := c.st.exec(ctx, tx, "UPDATE {run_infos} SET timeout = ? WHERE run_id = ?", kind, id)
 	return err
 }
 
@@ -110,7 +110,7 @@ func (c *Client) armRunTimeout(ctx context.Context, tx *sql.Tx, reg *registered,
 	if reg.wf.RunTimeout <= 0 {
 		return nil
 	}
-	_, err := c.st.exec(ctx, tx, "UPDATE {run_info} SET deadline = ? WHERE run_id = ?", c.nowNanos()+int64(reg.wf.RunTimeout), row.id)
+	_, err := c.st.exec(ctx, tx, "UPDATE {run_infos} SET deadline = ? WHERE run_id = ?", c.nowNanos()+int64(reg.wf.RunTimeout), row.id)
 	return err
 }
 
@@ -121,7 +121,7 @@ func (c *Client) armRunTimeout(ctx context.Context, tx *sql.Tx, reg *registered,
 func (c *Client) expireRuns(ctx context.Context) error {
 	var ids []string
 	var id string
-	err := c.st.each(ctx, c.st.db, "SELECT r.id FROM {runs} r JOIN {run_info} i ON i.run_id = r.id WHERE r."+c.inNames()+
+	err := c.st.each(ctx, c.st.db, "SELECT r.id FROM {runs} r JOIN {run_infos} i ON i.run_id = r.id WHERE r."+c.inNames()+
 		" AND r.status = ? AND i.deadline > 0 AND i.deadline <= ? LIMIT ?",
 		c.nameArgs(runActive, c.nowNanos(), c.fetch), func() error { ids = append(ids, id); return nil }, &id)
 	if err != nil {

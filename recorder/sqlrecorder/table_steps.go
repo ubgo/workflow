@@ -6,6 +6,7 @@ package sqlrecorder
 func stepsTable(dialect Dialect) tableDef {
 	return tableDef{
 		name: tableSteps,
+		typ:  "Step",
 		cols: []columnDef{
 			{"run_id", dialect.idType(keyWidth), notNull},
 			{"step", dialect.idType(nameWidth), notNull},

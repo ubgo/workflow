@@ -15,7 +15,7 @@ import (
 )
 
 // DebounceStore is a durable middleware.DebounceStore: each debounce key's
-// pending burst is a row of <prefix>debounce, so middleware.Debounce
+// pending burst is a row of <prefix>debounces, so middleware.Debounce
 // debounces a key enqueued from every process sharing the database (a web
 // tier with several replicas), not one burst per process. Like UniqueStore
 // it needs no running Client: build it with NewDebounceStore over any
@@ -118,7 +118,7 @@ func (r burstRow) burst() middleware.DebounceBurst {
 // Get implements middleware.DebounceStore.
 func (s *DebounceStore) Get(ctx context.Context, key string) (middleware.DebounceBurst, bool, error) {
 	var r burstRow
-	err := s.st.one(ctx, s.st.db, "SELECT "+debounceCols+" FROM {debounce} WHERE key_hash = ?", []any{keyHash(key)}, r.targets()...)
+	err := s.st.one(ctx, s.st.db, "SELECT "+debounceCols+" FROM {debounces} WHERE key_hash = ?", []any{keyHash(key)}, r.targets()...)
 	if errors.Is(err, sqlb.ErrNoRows) {
 		return middleware.DebounceBurst{}, false, nil
 	}
@@ -141,21 +141,21 @@ func (s *DebounceStore) Swap(ctx context.Context, key string, b middleware.Debou
 		found = false
 		err = s.st.tx(ctx, func(tx *sql.Tx) error {
 			h := keyHash(key)
-			n, err := s.st.execN(ctx, tx, "UPDATE {debounce} SET ver = ver + 1 WHERE key_hash = ?", h)
+			n, err := s.st.execN(ctx, tx, "UPDATE {debounces} SET ver = ver + 1 WHERE key_hash = ?", h)
 			if err != nil {
 				return err
 			}
 			args := []any{b.First.UnixNano(), b.RunAt.UnixNano(), string(b.Ref.RunID), string(b.Ref.ScheduledID)}
 			if n == 0 {
-				_, err := s.st.exec(ctx, tx, "INSERT INTO {debounce} (key_hash, dkey, first_at, run_at, run_id, scheduled_id, ver) VALUES (?, ?, ?, ?, ?, ?, 0)",
+				_, err := s.st.exec(ctx, tx, "INSERT INTO {debounces} (key_hash, dkey, first_at, run_at, run_id, scheduled_id, ver) VALUES (?, ?, ?, ?, ?, ?, 0)",
 					append([]any{h, key}, args...)...)
 				return err
 			}
-			if err := s.st.one(ctx, tx, "SELECT "+debounceCols+" FROM {debounce} WHERE key_hash = ?", []any{h}, prev.targets()...); err != nil {
+			if err := s.st.one(ctx, tx, "SELECT "+debounceCols+" FROM {debounces} WHERE key_hash = ?", []any{h}, prev.targets()...); err != nil {
 				return fmt.Errorf("sqlstore: read debounce key: %w", err)
 			}
 			found = true
-			_, err = s.st.exec(ctx, tx, "UPDATE {debounce} SET first_at = ?, run_at = ?, run_id = ?, scheduled_id = ? WHERE key_hash = ?",
+			_, err = s.st.exec(ctx, tx, "UPDATE {debounces} SET first_at = ?, run_at = ?, run_id = ?, scheduled_id = ? WHERE key_hash = ?",
 				append(args, h)...)
 			return err
 		})
@@ -178,5 +178,5 @@ func (s *DebounceStore) Swap(ctx context.Context, key string, b middleware.Debou
 //
 //ds:def id=sql-debouncestore-pruneexpired-hbamxymb owner=@khanakia stability=stable
 func (s *DebounceStore) PruneExpired(ctx context.Context) (int64, error) {
-	return s.st.execN(ctx, s.st.db, "DELETE FROM {debounce} WHERE run_at <= ?", s.clk.Now().UnixNano())
+	return s.st.execN(ctx, s.st.db, "DELETE FROM {debounces} WHERE run_at <= ?", s.clk.Now().UnixNano())
 }

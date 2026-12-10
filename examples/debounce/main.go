@@ -148,7 +148,7 @@ func acrossProcesses(ctx context.Context, path string) error {
 		if err != nil {
 			return process{}, nil, err
 		}
-		if err := sc.Migrate(ctx); err != nil { // also creates wf_debounce
+		if err := sc.Migrate(ctx); err != nil { // also creates wf_debounces
 			return process{}, nil, err
 		}
 		if err := sc.Register(reindex(ran)); err != nil {

@@ -33,10 +33,10 @@ func (c *Client) addAttemptError(ctx context.Context, tx *sql.Tx, a *attempt, he
 		a.runID, e.Step, e.Attempt, e.Error, e.Stack, e.At.UnixNano()); err != nil {
 		return fmt.Errorf("sqlstore: record an attempt error: %w", err)
 	}
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {attempt_err_node} WHERE run_id = ? AND step = ? AND attempt = ?", a.runID, e.Step, e.Attempt); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {attempt_err_nodes} WHERE run_id = ? AND step = ? AND attempt = ?", a.runID, e.Step, e.Attempt); err != nil {
 		return err
 	}
-	if _, err := c.st.exec(ctx, tx, "INSERT INTO {attempt_err_node} (run_id, step, attempt, node) VALUES (?, ?, ?, ?)",
+	if _, err := c.st.exec(ctx, tx, "INSERT INTO {attempt_err_nodes} (run_id, step, attempt, node) VALUES (?, ?, ?, ?)",
 		a.runID, e.Step, e.Attempt, c.nodeID); err != nil {
 		return fmt.Errorf("sqlstore: record an attempt's node: %w", err)
 	}
@@ -63,7 +63,7 @@ func (c *Client) readAttemptErrors(ctx context.Context, infos []workflow.RunInfo
 	var node sql.NullString
 	var attempt, when int64
 	err := c.st.each(ctx, c.st.db, "SELECT e.run_id, e.step, e.attempt, e.err, e.stack, e.at, n.node FROM {attempt_errors} e"+
-		" LEFT JOIN {attempt_err_node} n ON n.run_id = e.run_id AND n.step = e.step AND n.attempt = e.attempt"+
+		" LEFT JOIN {attempt_err_nodes} n ON n.run_id = e.run_id AND n.step = e.step AND n.attempt = e.attempt"+
 		" WHERE e.run_id IN ("+inList(len(ids))+") ORDER BY e.run_id, e.id",
 		ids, func() error {
 			i, ok := at[runID]

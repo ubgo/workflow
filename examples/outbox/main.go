@@ -91,7 +91,7 @@ func run(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := ob.Migrate(ctx); err != nil { // creates wf_outbox; explicit, versioned
+	if err := ob.Migrate(ctx); err != nil { // creates wf_outboxes; explicit, versioned
 		return err
 	}
 

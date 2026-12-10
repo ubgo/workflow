@@ -106,7 +106,7 @@ func (c *Client) checkIdle(ctx context.Context) (int64, error) {
 	q := "SELECT COUNT(*) FROM {runs} r WHERE r." + c.inNames() + " AND r.status IN (?, ?, ?, ?)"
 	args := c.nameArgs(runScheduled, runPending, runActive, runFailing)
 	if len(c.served) > 0 {
-		q += " AND COALESCE((SELECT x.queue FROM {run_ext} x WHERE x.run_id = r.id), '" + workflow.DefaultQueue + "') IN (" + inList(len(c.served)) + ")"
+		q += " AND COALESCE((SELECT x.queue FROM {run_exts} x WHERE x.run_id = r.id), '" + workflow.DefaultQueue + "') IN (" + inList(len(c.served)) + ")"
 		args = append(args, c.served...)
 	}
 	var n int64

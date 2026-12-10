@@ -450,7 +450,7 @@ after PruneEvery: report gone, billing succeeded steps=1
 
 ### Archive into a table, exactly once
 
-[`sqlrecorder.WithArchiveTable()`](ds:block?id=sqlrec-witharchivetable-cduufku5) moves each run that stage two deletes into `<prefix>archive` ([`wf_rec_archive`](ds:block?id=sqlrec-defaulttableprefix-af54bca4) by default) in the same transaction as the delete: one row per run, keyed like the runs table, with `run_id`, `workflow`, `tenant`, `status`, `finished_at`, `archived_at` (the store's clock at the move) and `record`, the whole `recorder.RunRecord` (steps and events included) as JSON. The archive copy and the delete commit together, so each run is in exactly one of the two places: a cancelled context, a crash or a failed commit rolls the batch back whole, and the next prune moves it. Two processes pruning the same tables move each run once ([`TestSQLRecorderArchiveTableExactlyOnce`](ds:block?id=e2e-testsqlrecorderarchivetableexactlyonce-c7vjhu87) holds both on every engine).
+[`sqlrecorder.WithArchiveTable()`](ds:block?id=sqlrec-witharchivetable-cduufku5) moves each run that stage two deletes into `<prefix>archives` ([`wf_rec_archives`](ds:block?id=sqlrec-defaulttableprefix-af54bca4) by default) in the same transaction as the delete: one row per run, keyed like the runs table, with `run_id`, `workflow`, `tenant`, `status`, `finished_at`, `archived_at` (the store's clock at the move) and `record`, the whole `recorder.RunRecord` (steps and events included) as JSON. The archive copy and the delete commit together, so each run is in exactly one of the two places: a cancelled context, a crash or a failed commit rolls the batch back whole, and the next prune moves it. Two processes pruning the same tables move each run once ([`TestSQLRecorderArchiveTableExactlyOnce`](ds:block?id=e2e-testsqlrecorderarchivetableexactlyonce-c7vjhu87) holds both on every engine).
 
 The second store of [examples/recorder-sql](../../examples/recorder-sql/) lives in the same SQLite database under its own prefix, `arch_`, keeps runs a month and moves them to the table:
 
@@ -461,7 +461,7 @@ store, err := sqlrecorder.New(db, sqlrecorder.SQLite,
 	sqlrecorder.WithClock(clk),
 	// Retention decides what moves and when; the table is where it goes.
 	sqlrecorder.WithRetention(recorder.Retention{RetentionRule: recorder.RetentionRule{Runs: runsAge}}),
-	sqlrecorder.WithArchiveTable(), // Migrate also creates arch_archive
+	sqlrecorder.WithArchiveTable(), // Migrate also creates arch_archives
 )
 if err != nil {
 	return err
@@ -658,7 +658,7 @@ func dialectFor(name string) (sqlrecorder.Dialect, error) {
 }
 ```
 
-Steps and events are rows of their own, so a busy run never rewrites one large row per event. Times are Unix nanoseconds in UTC (0 for unset), identifiers compare byte by byte on every engine, and every write is one transaction that locks the run's row first and is [retried on contention](ds:block?id=sqlrec-defaultretryable-h3ustvp4). [`Migrate`](ds:block?id=sqlrec-store-migrate-63gjrdbn) is idempotent and safe to run on every start: it records [`SchemaVersion`](ds:block?id=sqlrec-schemaversion-scf4u7mm) in the `schema` table and refuses a database whose recorded version is newer than the release running it; [`MigrationScripts`](ds:block?id=sqlrec-store-migrationscripts-xbepgg67) returns its statements for your own migration tool.
+Steps and events are rows of their own, so a busy run never rewrites one large row per event. Times are Unix nanoseconds in UTC (0 for unset), identifiers compare byte by byte on every engine, and every write is one transaction that locks the run's row first and is [retried on contention](ds:block?id=sqlrec-defaultretryable-h3ustvp4). [`Migrate`](ds:block?id=sqlrec-store-migrate-63gjrdbn) is idempotent and safe to run on every start: it records [`SchemaVersion`](ds:block?id=sqlrec-schemaversion-scf4u7mm) in the `schemas` table (version 2 since tables and indexes take the convention's names; a version-1 database's `schema` and `archive` tables and its indexes are renamed in place first) and refuses a database whose recorded version is newer than the release running it; [`MigrationScripts`](ds:block?id=sqlrec-store-migrationscripts-xbepgg67) returns its statements for your own migration tool.
 
 A write transaction that hits contention (two first writes of one run racing, a deadlock, a serialization failure, a busy SQLite file) runs again, up to [`WithTxAttempts(n)`](ds:block?id=sqlrec-withtxattempts-dqc6w5mx) times ([8](ds:block?id=sqlrec-defaulttxattempts-a3fk8dhr) by default). Which errors count as contention is [`DefaultRetryable`](ds:block?id=sqlrec-defaultretryable-h3ustvp4): it matches the error text of each engine (`40001`, `40P01`, `deadlock`, `Error 1213`, `database is locked`, the unique violations and more), so the module needs no driver's error types. A driver or a proxy whose errors read differently adds its own with [`WithRetryable`](ds:block?id=sqlrec-withretryable-cx2mmux2); keep `DefaultRetryable` in it, as here:
 

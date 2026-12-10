@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func uniqueHoldersTable() table {
 	return decl.Table{
 		Stem: tblUniqueHolder,
+		Type: "UniqueHolder",
 		Cols: []decl.Column{
 			decl.Col("key_hash", decl.ID),
 			decl.Col("owner", decl.Text),

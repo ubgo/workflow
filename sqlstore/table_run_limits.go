@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func runLimitsTable() table {
 	return decl.Table{
 		Stem: tblRunLimits,
+		Type: "RunLimit",
 		Cols: []decl.Column{
 			decl.Col("run_id", decl.ID),
 			decl.Col("workflow", decl.Name),
@@ -16,7 +17,7 @@ func runLimitsTable() table {
 		Key: decl.Keys("run_id", "lim"),
 		Indexes: []decl.Index{
 			// The runs holding one key of one limit (admission's count).
-			decl.Ix("bucket", "workflow", "lim", "lkey"),
+			decl.Ix("workflow", "lim", "lkey").Formerly("bucket"),
 		},
 	}
 }

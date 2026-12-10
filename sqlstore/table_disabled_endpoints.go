@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func disabledEndpointsTable() table {
 	return decl.Table{
 		Stem: tblDisabled,
+		Type: "DisabledEndpoint",
 		Cols: []decl.Column{
 			decl.Col("key_hash", decl.ID),
 			decl.Col("dkey", decl.Text),

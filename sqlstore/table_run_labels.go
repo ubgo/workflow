@@ -8,6 +8,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func runLabelsTable() table {
 	return decl.Table{
 		Stem: tblRunLabels,
+		Type: "RunLabel",
 		Cols: []decl.Column{
 			decl.Col("run_id", decl.ID),
 			decl.Col("lkey", decl.Name),
@@ -18,7 +19,7 @@ func runLabelsTable() table {
 		Key: decl.Keys("run_id", "lkey", "lval"),
 		Indexes: []decl.Index{
 			// A label filter: the runs with a key, or a key and value.
-			decl.Ix("kv", "lkey", "lval", "run_id"),
+			decl.Ix("lkey", "lval", "run_id").Formerly("kv"),
 		},
 	}
 }

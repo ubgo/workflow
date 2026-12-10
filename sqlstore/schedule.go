@@ -81,16 +81,16 @@ func (c *Client) syncDeclared(ctx context.Context, reg *registered) error {
 			if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedules} WHERE id = ?", h); err != nil {
 				return err
 			}
-			if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_ext} WHERE schedule_id = ?", h); err != nil {
+			if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_exts} WHERE schedule_id = ?", h); err != nil {
 				return err
 			}
-			if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_last} WHERE schedule_id = ?", h); err != nil {
+			if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_lasts} WHERE schedule_id = ?", h); err != nil {
 				return err
 			}
-			if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_spec} WHERE schedule_id = ?", h); err != nil {
+			if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_specs} WHERE schedule_id = ?", h); err != nil {
 				return err
 			}
-			_, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_misfire} WHERE schedule_id = ?", h)
+			_, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_misfires} WHERE schedule_id = ?", h)
 			return err
 		})
 		if err != nil {
@@ -136,13 +136,13 @@ func (c *Client) syncDeclared(ctx context.Context, reg *registered) error {
 // transaction opens with a write (SQLite then takes its write lock up front
 // instead of failing a read-to-write upgrade).
 func (c *Client) writeMisfire(ctx context.Context, tx *sql.Tx, id string, m workflow.Misfire) error {
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_misfire} WHERE schedule_id = ?", id); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_misfires} WHERE schedule_id = ?", id); err != nil {
 		return err
 	}
 	if m.IsZero() {
 		return nil
 	}
-	_, err := c.st.exec(ctx, tx, "INSERT INTO {schedule_misfire} (schedule_id, policy, within_ns, max_fires) VALUES (?, ?, ?, ?)",
+	_, err := c.st.exec(ctx, tx, "INSERT INTO {schedule_misfires} (schedule_id, policy, within_ns, max_fires) VALUES (?, ?, ?, ?)",
 		id, string(m.Policy), int64(m.Within), m.Max)
 	return err
 }
@@ -367,9 +367,9 @@ const scheduleCols = "s.id, s.workflow, s.name, s.cron, s.location, s.in_data, s
 	" m.policy, m.within_ns, m.max_fires, x.windows, x.paused, l.overlap, l.last_fire, l.last_run," +
 	" p.seconds, p.active_from, p.active_until, p.keep_runs, tn.tenant, sk.template, sk.on_held"
 
-const scheduleFrom = " FROM {schedules} s LEFT JOIN {schedule_misfire} m ON m.schedule_id = s.id LEFT JOIN {schedule_ext} x ON x.schedule_id = s.id" +
-	" LEFT JOIN {schedule_last} l ON l.schedule_id = s.id LEFT JOIN {schedule_spec} p ON p.schedule_id = s.id" +
-	" LEFT JOIN {schedule_tenant} tn ON tn.schedule_id = s.id LEFT JOIN {schedule_key} sk ON sk.schedule_id = s.id"
+const scheduleFrom = " FROM {schedules} s LEFT JOIN {schedule_misfires} m ON m.schedule_id = s.id LEFT JOIN {schedule_exts} x ON x.schedule_id = s.id" +
+	" LEFT JOIN {schedule_lasts} l ON l.schedule_id = s.id LEFT JOIN {schedule_specs} p ON p.schedule_id = s.id" +
+	" LEFT JOIN {schedule_tenants} tn ON tn.schedule_id = s.id LEFT JOIN {schedule_keys} sk ON sk.schedule_id = s.id"
 
 // scheduleScan reads one row of scheduleCols.
 type scheduleScan struct {

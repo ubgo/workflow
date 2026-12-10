@@ -28,18 +28,18 @@ var errLastMoved = errors.New("sqlstore: the schedule fired elsewhere since the 
 // backfill ran). Same shape as ensureScheduleExt: the update comes first
 // so the transaction opens with a write.
 func (c *Client) ensureScheduleLast(ctx context.Context, tx *sql.Tx, id string) error {
-	n, err := c.st.execN(ctx, tx, "UPDATE {schedule_last} SET schedule_id = schedule_id WHERE schedule_id = ?", id)
+	n, err := c.st.execN(ctx, tx, "UPDATE {schedule_lasts} SET schedule_id = schedule_id WHERE schedule_id = ?", id)
 	if err != nil || n > 0 {
 		return err
 	}
 	var have int64
-	if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {schedule_last} WHERE schedule_id = ?", []any{id}, &have); err != nil {
+	if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {schedule_lasts} WHERE schedule_id = ?", []any{id}, &have); err != nil {
 		return err
 	}
 	if have > 0 {
 		return nil // MySQL counts an update that changes nothing as zero rows
 	}
-	_, err = c.st.exec(ctx, tx, "INSERT INTO {schedule_last} (schedule_id, overlap, last_fire, last_run) VALUES (?, '', 0, '')", id)
+	_, err = c.st.exec(ctx, tx, "INSERT INTO {schedule_lasts} (schedule_id, overlap, last_fire, last_run) VALUES (?, '', 0, '')", id)
 	return err
 }
 
@@ -52,7 +52,7 @@ func (c *Client) writeOverlap(ctx context.Context, tx *sql.Tx, id string, p work
 	if p == workflow.OverlapAllow {
 		p = "" // one spelling of the default in the table
 	}
-	_, err := c.st.exec(ctx, tx, "UPDATE {schedule_last} SET overlap = ? WHERE schedule_id = ?", string(p), id)
+	_, err := c.st.exec(ctx, tx, "UPDATE {schedule_lasts} SET overlap = ? WHERE schedule_id = ?", string(p), id)
 	return err
 }
 
@@ -66,7 +66,7 @@ func (c *Client) moveLast(ctx context.Context, tx *sql.Tx, d dueSchedule, fire i
 	if err := c.ensureScheduleLast(ctx, tx, d.id); err != nil {
 		return err
 	}
-	q, args := "UPDATE {schedule_last} SET last_fire = ?, last_run = ? WHERE schedule_id = ?", []any{fire, run, d.id}
+	q, args := "UPDATE {schedule_lasts} SET last_fire = ?, last_run = ? WHERE schedule_id = ?", []any{fire, run, d.id}
 	if d.overlap == workflow.OverlapSkip {
 		q, args = q+" AND last_run = ?", append(args, d.lastRun)
 	}

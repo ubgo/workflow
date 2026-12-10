@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,7 +31,7 @@ func unmigrated(t *testing.T, opts ...sqlrecorder.Option) (*sqlrecorder.Store, *
 
 func schemaRows(t *testing.T, db *sql.DB) []int {
 	t.Helper()
-	rows, err := db.Query(`SELECT "version" FROM "p_schema"`)
+	rows, err := db.Query(`SELECT "version" FROM "p_schemas"`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,10 +88,10 @@ func TestMigrate(t *testing.T) {
 		t.Fatalf("schema rows after scripts = %v", v)
 	}
 
-	if _, err := db.Exec(`UPDATE "p_schema" SET "version" = 7`); err != nil {
+	if _, err := db.Exec(`UPDATE "p_schemas" SET "version" = 7`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Migrate(ctx); err == nil || !strings.Contains(err.Error(), "version 7, newer than this release's 1") {
+	if err := s.Migrate(ctx); err == nil || !strings.Contains(err.Error(), "version 7, newer than this release's "+strconv.Itoa(sqlrecorder.SchemaVersion)) {
 		t.Fatalf("newer schema: %v", err)
 	}
 }
@@ -127,8 +128,8 @@ func TestMigrateFailures(t *testing.T) {
 		is   bool
 	}{
 		{"create table", fault{op: opExec, match: `CREATE TABLE IF NOT EXISTS "p_steps"`}, `sqlrecorder: migrate: injected failure` + "\n" + `CREATE TABLE IF NOT EXISTS "p_steps"`, true},
-		{"create index", fault{op: opExec, match: `CREATE INDEX IF NOT EXISTS "p_labels_kv"`}, `"p_labels_kv"`, true},
-		{"record version", fault{op: opExec, match: `INSERT INTO "p_schema"`}, "record schema version", true},
+		{"create index", fault{op: opExec, match: `CREATE INDEX IF NOT EXISTS "plabel_k_v"`}, `"plabel_k_v"`, true},
+		{"record version", fault{op: opExec, match: `INSERT INTO "p_schemas"`}, "record schema version", true},
 		{"read version", fault{op: opQuery, match: `MAX("version")`}, "read schema version", true},
 		{"read version scan", fault{op: opCorrupt, match: `MAX("version")`, col: 0, val: "x"}, "read schema version", false},
 	}
@@ -138,7 +139,7 @@ func TestMigrateFailures(t *testing.T) {
 			if c.name == "read version scan" {
 				// The table must exist for a row to come back.
 				must(t, s.Migrate(ctx))
-				if _, err := db.Exec(`DELETE FROM "p_schema"`); err != nil {
+				if _, err := db.Exec(`DELETE FROM "p_schemas"`); err != nil {
 					t.Fatal(err)
 				}
 			}

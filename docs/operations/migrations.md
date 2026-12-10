@@ -148,10 +148,24 @@ On Postgres and SQLite the old lock is the one the ledger takes, so the option c
 Releases up to v0.2.7 applied numbered migrations (`001_initial` to `015_run_scopes`, each store's `001_…`) and recorded them in `<prefix>migrations`. This release keeps those scripts as history only, in `sqlstore/legacy.go`, for [`LegacyLedgers`](ds:block?id=sql-client-legacyledgers-c5w9kd3m) and declares the tables they made. Its first `Migrate` on such a database:
 
 1. copies each numbered row from `<prefix>migrations` into the new ledger as a baseline row, after checking its checksum against the script that release ran (a changed one refuses that owner with `migrate.ErrChecksumMismatch`, nothing of it adopted);
-2. compares the tables with the declarations, which match, so nothing is created or altered;
+2. compares the tables with the declarations, which match but for their names, so the only change is the rename in place to the convention's names ([Table and index names](#table-and-index-names));
 3. records the data work the numbered migrations did as done: the run_ext, run_info and schedule_last backfills of `003`, `008` and `006` and the discarded status of `004` are each that migration's work (`migrate.Once(...).IsMigration`), so they are recorded without running where the migration ran, and run where the database is older than it. The label index backfill of `005` ([`Client.IndexLabels`](ds:block?id=sql-client-indexlabels-ccg4tdkz)) is a Go step and runs once over the runs past its watermark.
 
-On a database a numbered release migrated, `<prefix>migrations` is only read, so a worker of the release before still starts beside this one during the rolling deploy. On a database this release made, or brought forward from an earlier numbered release, every `Migrate` writes there each numbered migration it lacks, as those releases recorded it, creating the table when it is not there (sqlb's `LegacyLedger.Complete`), so a numbered release started afterwards, a rollback, finds every migration done and runs none of them again, its backfills included. Not under `WithSchema`: the numbered releases found that ledger on the search path, where the role that migrates a schema need hold no rights, so there a numbered release started afterwards runs its migrations again, every one guarded, changing nothing. Either way, the new release also takes the migration lock the old one took, `<prefix>migrate` ([The migration lock](#the-migration-lock)). A database at any numbered release switches directly, without first running the last numbered release. A numbered row this code does not know (a numbered migration from elsewhere under sqlstore's owner) is refused as a newer release's, with `ErrSchemaTooNew`.
+On a database a numbered release migrated, `<prefix>migrations` is only read. A worker of a numbered release cannot run beside this one, since this release renames the tables it reads ([Table and index names](#table-and-index-names)): stop the old workers before the first `Migrate`. On a database this release made, or brought forward from an earlier numbered release, every `Migrate` writes there each numbered migration it lacks, as those releases recorded it, creating the table when it is not there (sqlb's `LegacyLedger.Complete`), so a numbered release started afterwards, a rollback, finds every migration done and runs none of them again, its backfills included. Not under `WithSchema`: the numbered releases found that ledger on the search path, where the role that migrates a schema need hold no rights, so there a numbered release started afterwards runs its migrations again, every one guarded, changing nothing. Either way, the new release also takes the migration lock the old one took, `<prefix>migrate` ([The migration lock](#the-migration-lock)). A database at any numbered release switches directly, without first running the last numbered release. A numbered row this code does not know (a numbered migration from elsewhere under sqlstore's owner) is refused as a newer release's, with `ErrSchemaTooNew`.
+
+## Table and index names
+
+Every table, index and unique key follows one naming convention, so each name is predictable from its table's type and its columns. The prefix's words are part of the type: `wf_runs` is the table of `WfRun`, `wf_run_exts` of `WfRunExt`. A table is the snake_case plural of its type; an index is the type in lower case and its columns (`wfrun_status_workflow`, `wfrunext_queue`); a one-column unique key is `<table>_<column>_key` on Postgres and SQLite (`wf_runs_id_key`) and the column's name on MySQL; a unique key of several columns is named as an index (`wfrun_workflow_idem_active`). [Names and labels](../reference/names.md#tables) lists every table.
+
+Releases up to sqlstore v0.2.13 named 26 tables in the singular or after a word (`wf_run_ext`, `wf_debounce`, `wf_outbox`, `wf_lineage`) and their indexes `<prefix><table>_<suffix>` (`wf_runs_status`). The first `Migrate` of this release renames each in place, rows and all, with sqlb's rename hints: the tables, their indexes and unique keys, and on Postgres the primary key, the NOT NULL constraints (Postgres 18) and the sequences of the serial keys named after the table. Nothing is dropped or created again, and a second `Migrate` finds nothing to do. Every owner's generation becomes 2. On a database a numbered release made, the adoption and the renames happen in the same run.
+
+A rename is breaking: a release before this one refuses a renamed database with `ErrSchemaTooNew` (a numbered release fails at `Start` on the tables it can no longer find), and [`WithNewerSchema`](ds:block?id=sql-withnewerschema-ynj789gm) does not change that. So for this upgrade:
+
+- stop every worker of the older release before the first `Migrate` of this one, and do not go back to it afterwards without a restore;
+- on Postgres, run that first `Migrate` as the role that owns the tables: renaming a table takes its owner, so a role that may only read and write the rows (one that adopted tables an administrator made, under `WithSchema` say) fails with `must be owner of table`; once renamed, such a role migrates as before;
+- triggers made with [`outbox.ChangeTrigger`](../reliability/change-triggers.md) name the outbox table in their body: on Postgres and MySQL re-create them with this release's statements after the upgrade (SQLite rewrites them with the rename);
+- SQL of your own that names a table or an index (a report, a grant, an index hint) takes the new name;
+- `recorder/sqlrecorder` moves to `SchemaVersion` 2 the same way on its next `Migrate`: `<prefix>schema` becomes `<prefix>schemas`, `<prefix>archive` becomes `<prefix>archives`, and its indexes take the convention's names.
 
 ## Rolling back the code
 
@@ -167,7 +181,7 @@ if tooNew, ok := errors.AsType[*sqlstore.SchemaTooNewError](err); ok {
 }
 ```
 
-The check is per owner: a store's change only counts against code that knows that store's owner. Another store's is named with its owner's last path element, such as `unique/generation 2`. So a rollback is a roll forward: fix the newer release and deploy it again.
+The check is per owner: a store's change only counts against code that knows that store's owner. Another store's is named with its owner's last path element, such as `unique/generation 3`. So a rollback is a roll forward: fix the newer release and deploy it again.
 
 ### Going back after a failed upgrade
 
@@ -264,7 +278,7 @@ cd examples
 go run ./migrations-export
 ```
 
-The output is in the example's [README](../../examples/migrations-export/README.md). The program stands in for a newer release by inserting the queue's state row at generation 2 into the ledger.
+The output is in the example's [README](../../examples/migrations-export/README.md). The program stands in for a newer release by inserting the queue's state row one generation past this release's into the ledger.
 
 ## Pitfalls
 

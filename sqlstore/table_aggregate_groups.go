@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func aggregateGroupsTable() table {
 	return decl.Table{
 		Stem: tblAggGroups,
+		Type: "AggregateGroup",
 		Cols: []decl.Column{
 			decl.Col("group_hash", decl.ID),
 			decl.Col("gkey", decl.Text),

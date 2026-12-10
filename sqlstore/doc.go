@@ -85,7 +85,7 @@
 //     the default misfire policy a tick missed while no client ran fires
 //     once on return and older missed ticks are not replayed; a
 //     workflow.Misfire on the schedule or workflow (stored in
-//     <prefix>schedule_misfire) fires what Misfire.Due picks instead:
+//     <prefix>schedule_misfires) fires what Misfire.Due picks instead:
 //     nothing late (MisfireSkip), the newest tick within Within
 //     (MisfireFireOnce), or up to Max missed ticks, oldest first, each
 //     with its own tick row (MisfireFireAll).
@@ -95,7 +95,7 @@
 //     declaration keeps its next fire time. A schedule without a Name is
 //     new on every call.
 //   - Queues: every run's queue (workflow.EffectiveQueue) is stored in
-//     <prefix>run_ext with its Job.Retry override and idempotency key. A
+//     <prefix>run_exts with its Job.Retry override and idempotency key. A
 //     client built WithQueues claims only its queues, at most each
 //     queue's Workers at once, higher Priority tiers first; without it, it
 //     claims every queue. Runs of a queue no started client serves wait.
@@ -105,20 +105,20 @@
 //     lease, so two nodes cannot both take the last slot and a dead node's
 //     slots free when its leases expire. Workers stays per client.
 //   - Pauses (Pauser, SchedulePauser) are rows in <prefix>pauses and
-//     <prefix>schedule_ext. The claim statement itself excludes held runs,
+//     <prefix>schedule_exts. The claim statement itself excludes held runs,
 //     so a pause is obeyed by every client from its commit on and survives
 //     restarts. A paused schedule's due ticks are reported TickSkipped
 //     (reason paused) once across the cluster and never fire, not even
 //     on resume: its next fire time moves past them.
 //   - A failed attempt is judged by workflow.RetryPolicy.Next with the
 //     run's Job.Retry (else the step's or workflow's policy) and the step's
-//     stored counts: steps.failures is Attempts.N, <prefix>step_ext holds
+//     stored counts: steps.failures is Attempts.N, <prefix>step_exts holds
 //     Errors and First, so Until and MaxErrors hold across restarts and
 //     nodes. A retry waits as a ready step whose due time is the end of
 //     its backoff; while one does (and no attempt of the run executes) the
 //     run reads StatusRetrying on every client, and RunInfo.NextAttempt,
 //     NextAttemptAt and Error give that step's next attempt and its last
-//     attempt's error (kept in <prefix>step_err). A step returning
+//     attempt's error (kept in <prefix>step_errs). A step returning
 //     workflow.Discard ends its run with the stored status discarded
 //     (StatusDiscarded) and an Err matching ErrDiscarded and ErrCancelled;
 //     OnFailure does not run and Retry refuses it. A run out of retries,
@@ -127,7 +127,7 @@
 //     discarded, with no OnFailure. Retention keeps a
 //     discarded run as long as a cancelled one (Retention.Cancelled).
 //   - Chains: Job.Chain, and the edits a step makes with PrependToChain
-//     and AppendToChain, are a row of <prefix>run_chain. An attempt's
+//     and AppendToChain, are a row of <prefix>run_chains. An attempt's
 //     edits are written in the transaction that records its success, so a
 //     failed attempt's edits are dropped and a crash loses none. The run's
 //     success inserts the next job as a new run carrying the rest of the
@@ -333,8 +333,8 @@
 // on Postgres every finished run kept there adds index entries and every
 // update a dead row for VACUUM. Retention keeps them small. To keep the
 // history anyway, WithArchiveTable makes Prune move each run, with its
-// steps' outputs, into the cold tables <prefix>runs_archive and
-// <prefix>steps_archive in the transaction that deletes it, append-only and
+// steps' outputs, into the cold tables <prefix>runs_archives and
+// <prefix>steps_archives in the transaction that deletes it, append-only and
 // never read by the queue; Client.ArchivedRuns reads them back.
 //
 // # Transactional enqueue
@@ -373,14 +373,14 @@
 // <prefix>checkpoints (step checkpoints, CapCheckpoint: a save is fenced
 // by the step's lease token in its own transaction, and a run's rows are
 // deleted in the transaction that ends it; WithMaxCheckpoint caps their
-// size), <prefix>run_next (the run pending behind a held key of a
+// size), <prefix>run_nexts (the run pending behind a held key of a
 // Workflow.Coalesce workflow, CapCoalesce: stored scheduled and never due
 // until the holder's end promotes it in the same transaction, then
 // admitted like any run under its concurrency keys, ConcurrencyLimits and
 // rate limits; a fold under CoalesceKeepLast rewrites its payload,
 // priority and stored concurrency and rate keys; EnqueueTx coalesces,
 // EnqueueMany refuses a keyed job of such a workflow) and
-// <prefix>schedule_key (Schedule.IdempotencyKey and OnHeld,
+// <prefix>schedule_keys (Schedule.IdempotencyKey and OnHeld,
 // CapScheduleKey: a fire or trigger whose key is held records the tick
 // with the holder as its run).
 //
@@ -399,7 +399,7 @@
 // # Debounce state
 //
 // DebounceStore is a durable middleware.DebounceStore: each debounce key's
-// pending burst is a row of <prefix>debounce, so middleware.Debounce with
+// pending burst is a row of <prefix>debounces, so middleware.Debounce with
 // WithDebounceStore debounces a key enqueued from every process sharing
 // the database. Swap is atomic across processes (it locks the key's row
 // before reading the burst it replaces; a first-insert race is retried), so
@@ -414,7 +414,7 @@
 //
 // JournalStore is a durable workflow.JournalStore (the memo of workflow.Memo
 // and the helpers built on it): a run's memoised results are rows of
-// <prefix>journal, so a step retried after a crash, on any node, gets them
+// <prefix>journals, so a step retried after a crash, on any node, gets them
 // back. BucketStore is a durable workflow.BucketStore, the leaky bucket
 // behind workflow.UpstreamLimit: one row per bucket key in <prefix>buckets,
 // and Take is atomic across processes (it locks the key's row before
@@ -431,7 +431,7 @@
 // Client.DataStore or NewDataStore, owner ubgo/workflow/sqlstore/data.
 // Inbox is a durable workflow.Inbox (idempotent consumption: the message
 // IDs each consumer claimed or processed, one row per consumer and ID in
-// <prefix>inbox); MarkTx records a message inside the app's own
+// <prefix>inboxes); MarkTx records a message inside the app's own
 // transaction, so the record and the app's writes commit together and the
 // message is processed exactly once; expired rows are deleted by the
 // dispatcher's housekeeping or PruneExpired; Client.Inbox or NewInbox,
@@ -458,7 +458,7 @@
 //
 // LineageStore is a durable events.LineageStore, where events.Datasets
 // keeps every produced dataset version and every version a trigger
-// consumed: an append-only table <prefix>lineage, so every process
+// consumed: an append-only table <prefix>lineages, so every process
 // sharing the database decides triggers from the same records and the
 // lineage queries answer for the fleet. Record is an insert under a unique
 // hash of the record's identifying fields, so the same fact recorded
@@ -592,8 +592,10 @@
 // backfills of 003, 008 and 006 and the discarded status of 004 run only on
 // a database older than the migration; 005's label backfill,
 // Client.IndexLabels, runs as a step over the runs past its watermark).
-// The old ledger is only read, so a numbered release still starts beside
-// an auto-mode one. Migrate and Start refuse a database a newer release
+// The old ledger is only read. Tables and indexes follow the naming
+// convention (wf_run_exts, wfrun_status_workflow); a database an earlier
+// release made is renamed in place on the next Migrate, and a release
+// before that one refuses the renamed database. Migrate and Start refuse a database a newer release
 // migrated, with an error matching ErrSchemaTooNew (WithNewerSchema lives
 // with an additive one). There are no down migrations.
 //

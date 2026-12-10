@@ -138,7 +138,7 @@ func (c *Client) CompleteTx(ctx context.Context, tx *sql.Tx, output []byte) erro
 		}
 		return fmt.Errorf("sqlstore: complete step %q: the step is no longer this attempt's: %w", a.name, ErrLeaseLost)
 	}
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_cancel} WHERE step_id = ?", a.stepID); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_cancels} WHERE step_id = ?", a.stepID); err != nil {
 		return err
 	}
 	if err := c.applyChainEdits(ctx, tx, a); err != nil {

@@ -34,7 +34,7 @@ func (o *Outbox) script001() ddl.Script {
 	case sqlb.DialectSQLite:
 		id, name, short, blob, integer, serial = "TEXT", "TEXT", "TEXT", "BLOB", "INTEGER", "INTEGER PRIMARY KEY AUTOINCREMENT"
 	}
-	index := o.d.QuoteIdent(o.prefix + tableStem + "_claim")
+	index := o.d.QuoteIdent(o.prefix + formerStem + "_claim")
 	lines := []string{
 		// seq is the relay order: first written, first relayed.
 		"seq " + serial,
@@ -61,17 +61,17 @@ func (o *Outbox) script001() ddl.Script {
 		"UNIQUE (id)",
 	}
 	if o.engine == sqlb.DialectMySQL { // no CREATE INDEX IF NOT EXISTS
-		lines = append(lines, "INDEX "+index+" (status, due)", "INDEX "+o.d.QuoteIdent(o.prefix+tableStem+"_lease")+" (lease_token)")
+		lines = append(lines, "INDEX "+index+" (status, due)", "INDEX "+o.d.QuoteIdent(o.prefix+formerStem+"_lease")+" (lease_token)")
 	}
 	stmts := []string{"CREATE TABLE IF NOT EXISTS {t} (\n\t" + strings.Join(lines, ",\n\t") + "\n)" + suffix}
 	if o.engine != sqlb.DialectMySQL {
 		stmts = append(stmts,
 			"CREATE INDEX IF NOT EXISTS "+index+" ON {t} (status, due)",
-			"CREATE INDEX IF NOT EXISTS "+o.d.QuoteIdent(o.prefix+tableStem+"_lease")+" ON {t} (lease_token)")
+			"CREATE INDEX IF NOT EXISTS "+o.d.QuoteIdent(o.prefix+formerStem+"_lease")+" ON {t} (lease_token)")
 	}
 	out := make(ddl.Script, len(stmts))
 	for i, q := range stmts {
-		out[i] = ddl.Statement{SQL: o.sql(q), Transactional: true}
+		out[i] = ddl.Statement{SQL: o.legacySQL(q), Transactional: true}
 	}
 	return out
 }

@@ -26,8 +26,9 @@ import (
 // ledger, <prefix>migrations, which auto mode only reads: each row is
 // checked once against the numbered script it names (legacy.go) and copied
 // into the auto-mode ledger as a baseline row, so nothing runs again. The
-// old ledger is never written, so a release from before auto mode still
-// starts beside this one during a rolling deploy.
+// old ledger is never written. The tables those releases made are renamed
+// to the convention's names in the same run (decl.Builder.Renames), so a release from
+// before auto mode no longer starts beside this one.
 
 // Ledger owners. Each store keeps its own owner, so a database used only
 // for, say, uniqueness locks holds only that store's table and rows. Under
@@ -48,11 +49,13 @@ const (
 
 // Generation is the generation of every owner's declared tables: 1 for the
 // shape the numbered migrations left (the queue's 015_run_scopes and each
-// store's 001 or 002). Raise an owner's generation with every change to its
-// tables or statements; TestGenerations fails the change that forgets.
+// store's 001 or 002), 2 for the naming convention (plural tables, indexes
+// named <type>_<columns>, each renamed in place from its former name). Raise an
+// owner's generation with every change to its tables or statements;
+// TestGenerations fails the change that forgets.
 //
 //ds:def id=sql-generation-t2v7mq4k owner=@khanakia stability=stable
-const Generation = 1
+const Generation = 2
 
 // Ledger naming. Both derive from the table prefix (WithTablePrefix), so
 // two prefixes in one database keep separate ledgers and separate locks.
@@ -121,7 +124,7 @@ func (s *store) ownerName(base string) string { return base + s.instanceSuffix()
 
 // contribution is p's contribution, with stmts run after its tables.
 func (s *store) contribution(p part, stmts ...migrate.Statement) migrate.Contribution {
-	return migrate.Contribution{Owner: s.ownerName(p.owner), Generation: Generation, Tables: s.builds(p.tables()), Statements: stmts}
+	return migrate.Contribution{Owner: s.ownerName(p.owner), Generation: Generation, Tables: s.builds(p.tables()), Statements: stmts, Renames: s.renames(p.tables())}
 }
 
 // legacyLedger is p's entry in Config.Legacy: the rows of p's numbered
@@ -216,7 +219,7 @@ func (c *Client) Contributions() []migrate.Contribution {
 // in <prefix>migrations, each checked once against the migration it names
 // and adopted as a baseline row. A row no numbered release of this code
 // wrote is reported as one a newer release ran. The old ledger is only
-// read, so a release from before auto mode still starts beside this one.
+// read.
 //
 //ds:def id=sql-client-legacyledgers-c5w9kd3m owner=@khanakia stability=stable
 func (c *Client) LegacyLedgers() []migrate.LegacyLedger {
@@ -479,49 +482,64 @@ func (s *store) displayName(owner, name string) string {
 // work (IsMigration), so it runs only on a database older than the
 // migration, where the rows it fills were written without it; a database
 // that ran the migration records it without running it, and a fresh one
-// runs it over empty tables.
+// runs it over empty tables. Each names its tables as they are now, and,
+// through Formerly, as they were before the naming convention, so a database whose
+// ledger recorded the old text counts it as run.
 func (c *Client) queueStatements() []migrate.Statement {
-	s := c.st
-	d := s.d
-	runs, ext, sched, last, info := s.sqlTable(tblRuns), s.sqlTable(tblRunExt), s.sqlTable(tblSchedules), s.sqlTable(tblScheduleLast), s.sqlTable(tblRunInfo)
+	now, was := c.backfills(c.st.sqlTable), c.backfills(c.st.sqlTableFormerly)
+	return []migrate.Statement{
+		// 003: every run gets its run_ext row (the default queue, its
+		// idempotency key while it holds one).
+		migrate.Once("backfill_run_ext", now.runExt).Formerly(was.runExt).IsMigration("003_queues_admin"),
+		// 004: runs ended with workflow.Discard before it had a status of
+		// its own were stored cancelled with run_ext.discarded = 1.
+		migrate.Once("discarded_status", now.discarded).Formerly(was.discarded).IsMigration("004_run_states_chain"),
+		// 005: the label index of every run written before it, in Go,
+		// since no statement decodes the JSON labels portably.
+		migrate.Step("index_labels", 1, c.indexLabelsStep),
+		// 006: every schedule gets its schedule_last row (allow, never
+		// fired).
+		migrate.Once("backfill_schedule_last", now.scheduleLast).Formerly(was.scheduleLast).IsMigration("006_schedule_history"),
+		// 008: every run gets its run_info row (no tenant, no output, no
+		// deadline).
+		migrate.Once("backfill_run_info", now.runInfo).Formerly(was.runInfo).IsMigration("008_run_info_nodes"),
+	}
+}
+
+// backfillScripts are the one-time backfills of queueStatements.
+type backfillScripts struct {
+	runExt, discarded, scheduleLast, runInfo migrate.EngineScript
+}
+
+// backfills is each backfill of queueStatements over the tables table
+// names: sqlTable for the text a run sends, sqlTableFormerly for the text
+// a release before the naming convention recorded.
+func (c *Client) backfills(table func(stem string) sqlb.Table) backfillScripts {
+	d := c.st.d
+	runs, ext, sched, last, info := table(tblRuns), table(tblRunExt), table(tblSchedules), table(tblScheduleLast), table(tblRunInfo)
 	runID, runIdem, runStatus := sqlb.Col[string](runs, "id"), sqlb.Col[*string](runs, "idem_active"), sqlb.Col[string](runs, "status")
 	extRun := sqlb.Col[string](ext, "run_id")
 	schedID, lastSched := sqlb.Col[string](sched, "id"), sqlb.Col[string](last, "schedule_id")
 	infoRun := sqlb.Col[string](info, "run_id")
 	str := func(v string) sqlb.Expr[string] { return sqlb.Param(v) }
 	zero := sqlb.Param[int64](0)
-	return []migrate.Statement{
-		// 003: every run gets its run_ext row (the default queue, its
-		// idempotency key while it holds one).
-		migrate.Once("backfill_run_ext", migrate.Write(sqlb.NewInsert(d).Into(ext).
+	return backfillScripts{
+		runExt: migrate.Write(sqlb.NewInsert(d).Into(ext).
 			Columns(extRun, sqlb.Col[string](ext, "queue"), sqlb.Col[*string](ext, "idem_key"), sqlb.Col[int64](ext, "started_at"), sqlb.Col[int64](ext, "discarded")).
 			Select(sqlb.NewSelect(d).Exprs(runID, str(workflow.DefaultQueue), runIdem, zero, zero).From(runs).
-				Where(sqlb.NotInSubquery(runID, sqlb.NewSelect(d).Exprs(extRun).From(ext)))))).
-			IsMigration("003_queues_admin"),
-		// 004: runs ended with workflow.Discard before it had a status of
-		// its own were stored cancelled with run_ext.discarded = 1.
-		migrate.Once("discarded_status", migrate.Write(sqlb.NewUpdate(d).Table(runs).Set(sqlb.Set(runStatus, runDiscarded)).
+				Where(sqlb.NotInSubquery(runID, sqlb.NewSelect(d).Exprs(extRun).From(ext))))),
+		discarded: migrate.Write(sqlb.NewUpdate(d).Table(runs).Set(sqlb.Set(runStatus, runDiscarded)).
 			Where(sqlb.Eq(runStatus, runCancelled), sqlb.InSubquery(runID,
-				sqlb.NewSelect(d).Exprs(extRun).From(ext).Where(sqlb.Eq(sqlb.Col[int64](ext, "discarded"), 1)))))).
-			IsMigration("004_run_states_chain"),
-		// 005: the label index of every run written before it, in Go,
-		// since no statement decodes the JSON labels portably.
-		migrate.Step("index_labels", 1, c.indexLabelsStep),
-		// 006: every schedule gets its schedule_last row (allow, never
-		// fired).
-		migrate.Once("backfill_schedule_last", migrate.Write(sqlb.NewInsert(d).Into(last).
+				sqlb.NewSelect(d).Exprs(extRun).From(ext).Where(sqlb.Eq(sqlb.Col[int64](ext, "discarded"), 1))))),
+		scheduleLast: migrate.Write(sqlb.NewInsert(d).Into(last).
 			Columns(lastSched, sqlb.Col[string](last, "overlap"), sqlb.Col[int64](last, "last_fire"), sqlb.Col[string](last, "last_run")).
 			Select(sqlb.NewSelect(d).Exprs(schedID, str(""), zero, str("")).From(sched).
-				Where(sqlb.NotInSubquery(schedID, sqlb.NewSelect(d).Exprs(lastSched).From(last)))))).
-			IsMigration("006_schedule_history"),
-		// 008: every run gets its run_info row (no tenant, no output, no
-		// deadline).
-		migrate.Once("backfill_run_info", migrate.Write(sqlb.NewInsert(d).Into(info).
+				Where(sqlb.NotInSubquery(schedID, sqlb.NewSelect(d).Exprs(lastSched).From(last))))),
+		runInfo: migrate.Write(sqlb.NewInsert(d).Into(info).
 			Columns(infoRun, sqlb.Col[string](info, "tenant"), sqlb.Col[int64](info, "has_output"), sqlb.Col[string](info, "nodes"),
 				sqlb.Col[int64](info, "deadline"), sqlb.Col[string](info, "timeout")).
 			Select(sqlb.NewSelect(d).Exprs(runID, str(""), zero, str("[]"), zero, str("")).From(runs).
-				Where(sqlb.NotInSubquery(runID, sqlb.NewSelect(d).Exprs(infoRun).From(info)))))).
-			IsMigration("008_run_info_nodes"),
+				Where(sqlb.NotInSubquery(runID, sqlb.NewSelect(d).Exprs(infoRun).From(info))))),
 	}
 }
 

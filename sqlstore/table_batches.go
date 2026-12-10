@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func batchesTable() table {
 	return decl.Table{
 		Stem: tblBatches,
+		Type: "Batch",
 		Cols: []decl.Column{
 			decl.Col("id", decl.Name),
 			// doc is the batch.State as JSON; ver is bumped first by every
@@ -20,7 +21,7 @@ func batchesTable() table {
 		Key: decl.Keys("id"),
 		Indexes: []decl.Index{
 			// The open batches (Unfinished, the retention guard).
-			decl.Ix("open", "finished"),
+			decl.Ix("finished").Formerly("open"),
 		},
 	}
 }

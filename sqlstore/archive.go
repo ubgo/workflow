@@ -21,13 +21,13 @@ import (
 // add no dead rows and no work to any query the queue runs.
 const (
 	//ds:def id=sql-tblrunsarchive-hb8hnxjx owner=@khanakia stability=stable
-	tblRunsArchive = "runs_archive"
+	tblRunsArchive = "runs_archives"
 	//ds:def id=sql-tblstepsarchive-zse3pg7q owner=@khanakia stability=stable
-	tblStepsArchive = "steps_archive"
+	tblStepsArchive = "steps_archives"
 )
 
 // WithArchiveTable makes Prune move finished runs into the cold tables
-// (<prefix>runs_archive and <prefix>steps_archive) instead of dropping
+// (<prefix>runs_archives and <prefix>steps_archives) instead of dropping
 // them: the queue's hot tables stay as small as retention keeps them while
 // the history stays in the database, readable with ArchivedRuns. The move
 // is one transaction per chunk, so a run is in exactly one of the two
@@ -109,7 +109,7 @@ func (c *Client) ArchivedRuns(ctx context.Context, q ArchiveQuery) ([]FinishedRu
 	var sid, errMsg sql.NullString
 	var payload []byte
 	var created, finished int64
-	err := c.st.each(ctx, c.st.db, "SELECT id, scheduled_id, workflow, status, labels, payload, err, created_at, finished_at FROM {runs_archive} WHERE "+
+	err := c.st.each(ctx, c.st.db, "SELECT id, scheduled_id, workflow, status, labels, payload, err, created_at, finished_at FROM {runs_archives} WHERE "+
 		where+" ORDER BY finished_at DESC, id LIMIT ?", append(args, limit), func() error {
 		r := runRow{id: id, labels: labels}
 		lm, lerr := r.labelMap()
@@ -138,7 +138,7 @@ func (c *Client) ArchivedRuns(ctx context.Context, q ArchiveQuery) ([]FinishedRu
 	}
 	var runID, name string
 	var data []byte
-	err = c.st.each(ctx, c.st.db, "SELECT run_id, name, out_data FROM {steps_archive} WHERE run_id IN ("+inList(len(ids))+")", ids, func() error {
+	err = c.st.each(ctx, c.st.db, "SELECT run_id, name, out_data FROM {steps_archives} WHERE run_id IN ("+inList(len(ids))+")", ids, func() error {
 		fr := &out[idx[runID]]
 		if fr.Outputs == nil {
 			fr.Outputs = map[string][]byte{}
@@ -174,12 +174,12 @@ func (c *Client) moveToArchive(ctx context.Context, tx *sql.Tx, cond string, arg
 		return nil, nil
 	}
 	in := "(" + inList(len(keep)) + ")"
-	if _, err := c.st.exec(ctx, tx, "INSERT INTO {runs_archive} (id, scheduled_id, workflow, status, labels, payload, err, created_at, finished_at, archived_at)"+
+	if _, err := c.st.exec(ctx, tx, "INSERT INTO {runs_archives} (id, scheduled_id, workflow, status, labels, payload, err, created_at, finished_at, archived_at)"+
 		" SELECT id, scheduled_id, workflow, status, labels, payload, err, created_at, finished_at, ? FROM {runs} WHERE id IN "+in,
 		append([]any{c.nowNanos()}, keep...)...); err != nil {
 		return nil, fmt.Errorf("sqlstore: archive runs: %w", err)
 	}
-	if _, err := c.st.exec(ctx, tx, "INSERT INTO {steps_archive} (run_id, name, out_data) SELECT run_id, name, out_data FROM {steps} WHERE status = ? AND run_id IN "+in,
+	if _, err := c.st.exec(ctx, tx, "INSERT INTO {steps_archives} (run_id, name, out_data) SELECT run_id, name, out_data FROM {steps} WHERE status = ? AND run_id IN "+in,
 		append([]any{stepSucceeded}, keep...)...); err != nil {
 		return nil, fmt.Errorf("sqlstore: archive step outputs: %w", err)
 	}

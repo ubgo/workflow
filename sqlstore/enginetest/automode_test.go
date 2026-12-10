@@ -121,6 +121,16 @@ func rowsOf(t *testing.T, e engine, db *sql.DB, table string) []string {
 	return out
 }
 
+// isRename reports whether c is one of the naming convention's renames in place, the
+// only schema change a database an earlier release made gets.
+func isRename(c migrate.Change) bool {
+	switch c.Kind {
+	case migrate.ChangeRenameTable, migrate.ChangeRenameIndex, migrate.ChangeRenameConstraint:
+		return true
+	}
+	return false
+}
+
 // countRows is how many rows table holds.
 func countRows(t *testing.T, e engine, db *sql.DB, table string) int {
 	t.Helper()
@@ -131,14 +141,15 @@ func countRows(t *testing.T, e engine, db *sql.DB, table string) int {
 	return n
 }
 
-// TestAutoMode_TheCurrentReleaseIsAdoptedWithNoChange is the switch: a
+// TestAutoMode_TheCurrentReleaseIsAdoptedAndOnlyRenamed is the switch: a
 // database every numbered migration made (the queue, every store and the
 // outbox) is adopted row by row, its tables compare equal to the
-// declarations so nothing is created or altered, the backfills each
-// numbered migration did are recorded without running, and the old ledger
-// is left exactly as it was, so the release before the switch still
-// starts beside this one. A second start adopts and applies nothing.
-func TestAutoMode_TheCurrentReleaseIsAdoptedWithNoChange(t *testing.T) {
+// declarations but for their names, so the only change is the naming
+// convention's renames in place (nothing created, altered or dropped), the backfills
+// each numbered migration did are recorded without running, and the old
+// ledger is left exactly as it was. A second start adopts and applies
+// nothing.
+func TestAutoMode_TheCurrentReleaseIsAdoptedAndOnlyRenamed(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -159,7 +170,7 @@ func TestAutoMode_TheCurrentReleaseIsAdoptedWithNoChange(t *testing.T) {
 			}
 			for _, ch := range res.Applied {
 				switch {
-				case ch.Kind != 0:
+				case ch.Kind != 0 && !isRename(ch):
 					t.Errorf("the switch changed the schema: %s %s %s", ch.Owner, ch.Object, ch.Detail)
 				case strings.HasPrefix(ch.Object, "statement"):
 					if !strings.HasPrefix(ch.Detail, "done by migration") {
@@ -340,8 +351,8 @@ func TestAutoMode_ANumberedReleaseAfterAFreshInstall(t *testing.T) {
 				t.Fatalf("Auto after the numbered release: %d adopted, %d completed: %v", len(res.Adopted), len(res.Completed), err)
 			}
 			for _, c := range res.Applied {
-				if len(c.Script) != 0 {
-					t.Fatalf("Auto after the numbered release changed the schema:\n%s", res.Applied.Text())
+				if len(c.Script) != 0 && !isRename(c) {
+					t.Fatalf("Auto after the numbered release changed more than names:\n%s", res.Applied.Text())
 				}
 			}
 			if applied, err := numberedStart(t, e, db, prefix, ls, true); err != nil || len(applied) != 0 {
@@ -381,14 +392,14 @@ func TestAutoMode_AnOlderDatabaseSwitchesDirectly(t *testing.T) {
 			}
 			c := newClient(t, e, db, prefix)
 			var queue, idem string
-			if err := db.QueryRow("SELECT queue, idem_key FROM "+q(prefix+"run_ext")+" WHERE run_id = "+e.dialect.Placeholder(1), "r1").Scan(&queue, &idem); err != nil || queue != "default" || idem != "k1" {
+			if err := db.QueryRow("SELECT queue, idem_key FROM "+q(prefix+"run_exts")+" WHERE run_id = "+e.dialect.Placeholder(1), "r1").Scan(&queue, &idem); err != nil || queue != "default" || idem != "k1" {
 				t.Fatalf("the run's run_ext row: %q %q %v", queue, idem, err)
 			}
 			var nodes string
-			if err := db.QueryRow("SELECT nodes FROM "+q(prefix+"run_info")+" WHERE run_id = "+e.dialect.Placeholder(1), "r1").Scan(&nodes); err != nil || nodes != "[]" {
+			if err := db.QueryRow("SELECT nodes FROM "+q(prefix+"run_infos")+" WHERE run_id = "+e.dialect.Placeholder(1), "r1").Scan(&nodes); err != nil || nodes != "[]" {
 				t.Fatalf("the run's run_info row: %q %v", nodes, err)
 			}
-			if n := countRows(t, e, db, prefix+"schedule_last"); n != 1 {
+			if n := countRows(t, e, db, prefix+"schedule_lasts"); n != 1 {
 				t.Fatalf("schedule_last holds %d rows, want the schedule's", n)
 			}
 			st, err := c.MigrationStatus(ctx)

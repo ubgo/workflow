@@ -242,6 +242,10 @@ tasks:
     dir: scripts/admin-screenshots
     cmds: ['go run . -out ../../docs/assets/admin-ui']
 
+  upgrade:fixtures:
+    desc: 'Write the upgrade tests'' fixtures, the databases a released sqlstore leaves on Postgres, MySQL and SQLite, plain and under t_ (task upgrade:fixtures -- v0.2.12; the release is the one scripts/upgrade-fixtures/go.mod requires; needs Docker; never part of check)'
+    cmds: ['scripts/upgrade-fixtures/make.sh {{.CLI_ARGS}}']
+
   docs:words:
     desc: Fail when a forbidden word appears in the Markdown under docs/ and examples/, the top-level public Markdown files or any Go file git tracks or would track (ignored private overlays such as docsi are skipped); the list comes from FORBIDDEN_WORDS or the private docsi/forbidden-words.txt (one word per line), and the check is skipped when neither exists
     # The list itself is private: writing the names here would publish the

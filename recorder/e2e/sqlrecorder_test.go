@@ -89,10 +89,10 @@ func TestSQLRecorderMigrate(t *testing.T) {
 				q = "`"
 			}
 			var n int
-			if err := db.QueryRow("SELECT COUNT(*) FROM " + q + prefix + "rec_schema" + q).Scan(&n); err != nil || n != 1 {
+			if err := db.QueryRow("SELECT COUNT(*) FROM " + q + prefix + "rec_schemas" + q).Scan(&n); err != nil || n != 1 {
 				t.Fatalf("schema rows = %d, %v", n, err)
 			}
-			if _, err := db.Exec("UPDATE " + q + prefix + "rec_schema" + q + " SET " + q + "version" + q + " = 99"); err != nil {
+			if _, err := db.Exec("UPDATE " + q + prefix + "rec_schemas" + q + " SET " + q + "version" + q + " = 99"); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.Migrate(ctx); err == nil || !strings.Contains(err.Error(), "newer") {

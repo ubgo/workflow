@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func stepsTable() table {
 	return decl.Table{
 		Stem: tblSteps,
+		Type: "Step",
 		Cols: []decl.Column{
 			decl.Col("id", decl.ID),
 			decl.Col("run_id", decl.ID),
@@ -42,9 +43,9 @@ func stepsTable() table {
 		},
 		Indexes: []decl.Index{
 			// The claim: steps in a status that are due.
-			decl.Ix("claim", "status", "due"),
+			decl.Ix("status", "due").Formerly("claim"),
 			// The lease checks of a running step by its lease token.
-			decl.Ix("lease", "lease_token"),
+			decl.Ix("lease_token").Formerly("lease"),
 		},
 	}
 }

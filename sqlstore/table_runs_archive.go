@@ -2,11 +2,13 @@ package sqlstore
 
 import "github.com/ubgo/workflow/sqlstore/internal/decl"
 
-// runsArchiveTable is wf_runs_archive: one row is one finished run moved out
+// runsArchiveTable is wf_runs_archives: one row is one finished run moved out
 // of wf_runs by Prune under WithArchiveTable; written once, never updated.
 func runsArchiveTable() table {
 	return decl.Table{
 		Stem: tblRunsArchive,
+		Type: "RunsArchive",
+		Was:  "runs_archive",
 		Cols: []decl.Column{
 			decl.Col("id", decl.ID),
 			decl.Null("scheduled_id", decl.ID),
@@ -22,7 +24,7 @@ func runsArchiveTable() table {
 		Key: decl.Keys("id"),
 		Indexes: []decl.Index{
 			// A workflow's archived runs, newest first.
-			decl.Ix("wf", "workflow", "finished_at"),
+			decl.Ix("workflow", "finished_at").Formerly("wf"),
 		},
 	}
 }

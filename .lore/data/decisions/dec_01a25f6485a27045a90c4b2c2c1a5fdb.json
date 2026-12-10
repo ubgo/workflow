@@ -1,0 +1,30 @@
+{
+  "_hlc": "2026-12-10T09:59:13.176Z/0000/act_eed7179abc3d7c58a0a0613f51dfa322",
+  "_o": {
+    "cmd": "decision add",
+    "git": {
+      "branch": "refactor/naming-convention",
+      "commit": "70434cc352b8cc7159605483dd81526a63667276",
+      "state": "branch"
+    },
+    "project": "prj_01a115555ae37c48ae7fddcfa96da417",
+    "store": "repo"
+  },
+  "_table": "decisions",
+  "_v": 2,
+  "_w": {
+    "v": "0.1.89"
+  },
+  "body": "Decided 2026-12-10 (owner's ask, relayed through the table-layout brief and the owner's rule of the same day: name it the naming convention). The convention: a table is the snake_case plural of its type, the prefix's words being part of the type (WfRunExt -> wf_run_exts; under acme_ acme_run_exts); an index is the type in lower case (its words joined) and its columns (wfrunext_queue, acmerunext_queue); a one-column unique key keeps <table>_<column>_key on Postgres and SQLite and the column's name on MySQL (declared unnamed); a unique key of several columns is named as an index and kept a UNIQUE constraint on Postgres and MySQL. Choices: a stem already plural keeps its name (runs, steps, run_labels); the plural of each type is fixed once and pinned in sqlstore/enginetest/testdata/names.txt (consumeds, run_forceds, run_infos; data stays data), checked by TestNamingConvention. Existing databases are renamed in place by sqlb contrib/migrate rename hints (decl.Table.Was, decl.Index.Formerly, decl.Builder.Renames); the frozen numbered history (legacy.go, outbox/legacy.go) renders the old names through a replacer of its own; the one-time backfills carry their old text through Statement.Formerly; Generation 2 for every owner and the outbox. recorder/sqlrecorder, which has no sqlb, moves to SchemaVersion 2 and renames schema/archive and its indexes itself (naming.go), only when it finds a version-1 install. Each rename is breaking: a release before refuses the renamed database; outbox change triggers must be re-created on Postgres and MySQL. Needed sqlb contrib/migrate v0.1.27 (a Postgres table rename renames the sequences its serial columns own, sqlb PR #100).",
+  "created_at": "2026-12-10T09:59:13.176000000Z",
+  "created_by": "act_eed7179abc3d7c58a0a0613f51dfa322",
+  "created_by_actor_id": "act_eed7179abc3d7c58a0a0613f51dfa322",
+  "id": "dec_01a25f6485a27045a90c4b2c2c1a5fdb",
+  "project_id": "prj_01a115555ae37c48ae7fddcfa96da417",
+  "source_kind": "manual",
+  "status": "accepted",
+  "title": "Tables, indexes and unique keys follow one naming convention, renamed in place",
+  "trust_score": 0.5,
+  "updated_at": "2026-12-10T09:59:13.176000000Z",
+  "updated_by": "act_eed7179abc3d7c58a0a0613f51dfa322"
+}

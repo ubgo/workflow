@@ -32,7 +32,7 @@ func archivedKeys(t *testing.T, s *sqlrecorder.Store) map[string]int {
 }
 
 // TestArchiveTableMovesOnce: with WithArchiveTable, stage two moves each
-// expired run, whole (steps, events, labels), into <prefix>archive in the
+// expired run, whole (steps, events, labels), into <prefix>archives in the
 // transaction that deletes it, so ArchivedRun returns what Run returned
 // and the hot tables keep only the live and kept runs.
 func TestArchiveTableMovesOnce(t *testing.T) {
@@ -54,7 +54,7 @@ func TestArchiveTableMovesOnce(t *testing.T) {
 	if n := count(t, db, "p_runs"); n != 2 {
 		t.Fatalf("hot runs left = %d, want 2", n)
 	}
-	if n := count(t, db, "p_archive"); n != 4 {
+	if n := count(t, db, "p_archives"); n != 4 {
 		t.Fatalf("archive rows = %d, want 4", n)
 	}
 	for key, want := range before {
@@ -114,7 +114,7 @@ func TestArchiveTableExactlyOnce(t *testing.T) {
 		if _, err := s.Prune(ctx); !errors.Is(err, errBoom) {
 			t.Fatalf("prune with a failing step = %v, want the injected error", err)
 		}
-		if n := count(t, db, "p_archive"); n != 0 {
+		if n := count(t, db, "p_archives"); n != 0 {
 			t.Fatalf("a rolled-back move left %d archive rows", n)
 		}
 		if after := dump(t, db, prefix); after != before {
@@ -125,11 +125,11 @@ func TestArchiveTableExactlyOnce(t *testing.T) {
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	in.add(fault{op: opExec, match: `INSERT INTO "p_archive"`, skip: 2, times: 1, before: cancel})
+	in.add(fault{op: opExec, match: `INSERT INTO "p_archives"`, skip: 2, times: 1, before: cancel})
 	if _, err := s.Prune(cctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled prune = %v, want context.Canceled", err)
 	}
-	if n := count(t, db, "p_archive"); n != 2 {
+	if n := count(t, db, "p_archives"); n != 2 {
 		t.Fatalf("after the cancel: %d archive rows, want the first batch's 2", n)
 	}
 	if n := count(t, db, "p_runs"); n != 4 {
@@ -186,7 +186,7 @@ func TestArchiveTableWithCallback(t *testing.T) {
 			t.Errorf("%s in the table %d times, want once", key, n)
 		}
 	}
-	if n := count(t, db, "p_archive"); n != 4 {
+	if n := count(t, db, "p_archives"); n != 4 {
 		t.Fatalf("archive rows = %d, want 4", n)
 	}
 	twice := 0
@@ -209,7 +209,7 @@ func TestArchiveTableMigrate(t *testing.T) {
 	ctx := context.Background()
 	plain, db, _ := newStore(t)
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'p_archive'`).Scan(&n); err != nil || n != 0 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'p_archives'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("a default store made the archive table: %d, %v", n, err)
 	}
 	with, err := sqlrecorder.New(db, sqlrecorder.SQLite, sqlrecorder.WithTablePrefix(prefix), sqlrecorder.WithArchiveTable())
@@ -225,11 +225,11 @@ func TestArchiveTableMigrate(t *testing.T) {
 		must(t, <-errs)
 	}
 	must(t, with.Migrate(ctx))
-	if n := count(t, db, "p_archive"); n != 0 {
+	if n := count(t, db, "p_archives"); n != 0 {
 		t.Fatalf("archive rows after Migrate = %d", n)
 	}
 	var v int
-	if err := db.QueryRow(`SELECT MAX("version") FROM "p_schema"`).Scan(&v); err != nil || v != sqlrecorder.SchemaVersion {
+	if err := db.QueryRow(`SELECT MAX("version") FROM "p_schemas"`).Scan(&v); err != nil || v != sqlrecorder.SchemaVersion {
 		t.Fatalf("schema version = %d, %v; want %d", v, err, sqlrecorder.SchemaVersion)
 	}
 }

@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func runsTable() table {
 	return decl.Table{
 		Stem: tblRuns,
+		Type: "Run",
 		Cols: []decl.Column{
 			// seq orders runs first come, first served across nodes; it is the
 			// key.
@@ -54,7 +55,7 @@ func runsTable() table {
 		Indexes: []decl.Index{
 			// A workflow's runs in one status: admission and the dispatcher's
 			// due and failure scans.
-			decl.Ix("status", "status", "workflow"),
+			decl.Ix("status", "workflow").Formerly("status"),
 		},
 	}
 }

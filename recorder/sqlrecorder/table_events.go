@@ -5,6 +5,7 @@ package sqlrecorder
 func eventsTable(dialect Dialect) tableDef {
 	return tableDef{
 		name: tableEvents,
+		typ:  "Event",
 		cols: []columnDef{
 			{"run_id", dialect.idType(keyWidth), notNull},
 			{"step", dialect.idType(nameWidth), notNull},

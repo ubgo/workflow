@@ -285,7 +285,7 @@ func (c *Client) deliver(ctx context.Context) error {
 		JOIN {runs} r ON r.id = st.run_id
 		JOIN {signals} sg ON sg.name = st.wait_event AND sg.ev_key = st.wait_key AND sg.id > r.sig_floor
 		WHERE st.status = ? AND st.`+c.inNames()+` AND r.status = ?
-		AND NOT EXISTS (SELECT 1 FROM {consumed} cs WHERE cs.run_id = st.run_id AND cs.signal_id = sg.id)
+		AND NOT EXISTS (SELECT 1 FROM {consumeds} cs WHERE cs.run_id = st.run_id AND cs.signal_id = sg.id)
 		ORDER BY sg.id, r.seq LIMIT ?`,
 		append(append([]any{stepWaiting}, c.nameArgs()...), runActive, c.fetch),
 		func() error {
@@ -315,7 +315,7 @@ func (c *Client) deliver(ctx context.Context) error {
 			if err := c.st.one(ctx, tx, "SELECT status FROM {steps} WHERE run_id = ? AND name = ?", []any{cand.runID, cand.step}, &st); err != nil {
 				return err
 			}
-			if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {consumed} WHERE run_id = ? AND signal_id = ?",
+			if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {consumeds} WHERE run_id = ? AND signal_id = ?",
 				[]any{cand.runID, cand.sigID}, &taken); err != nil {
 				return err
 			}
@@ -386,7 +386,7 @@ func (c *Client) prune(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := c.st.exec(ctx, c.st.db, "DELETE FROM {consumed} WHERE run_id IN (SELECT id FROM {runs} WHERE "+terminalIn+")",
+	if _, err := c.st.exec(ctx, c.st.db, "DELETE FROM {consumeds} WHERE run_id IN (SELECT id FROM {runs} WHERE "+terminalIn+")",
 		terminalArgs()...); err != nil {
 		return err
 	}
@@ -435,7 +435,7 @@ func (c *Client) nextDue(ctx context.Context) (int64, error) {
 		{"SELECT MIN(due) FROM {steps} WHERE " + c.inNames() + " AND status IN (?, ?, ?, ?) AND due > ?",
 			c.nameArgs(stepReady, stepSnoozed, stepSleeping, stepWaiting, now)},
 		{"SELECT MIN(run_at) FROM {runs} WHERE " + c.inNames() + " AND status = ?", c.nameArgs(runScheduled)},
-		{"SELECT MIN(i.deadline) FROM {runs} r JOIN {run_info} i ON i.run_id = r.id WHERE r." + c.inNames() + " AND r.status = ? AND i.deadline > ?",
+		{"SELECT MIN(i.deadline) FROM {runs} r JOIN {run_infos} i ON i.run_id = r.id WHERE r." + c.inNames() + " AND r.status = ? AND i.deadline > ?",
 			c.nameArgs(runActive, now)},
 		{"SELECT MIN(next_fire) FROM {schedules} WHERE " + c.inNames() + " AND active = 1 AND next_fire > ?", c.nameArgs(now)},
 	} {
@@ -478,7 +478,7 @@ func (c *Client) notifyFinished(ctx context.Context) error {
 	var list []ended
 	var e ended
 	err := c.st.each(ctx, c.st.db, "SELECT r.id, r.scheduled_id, r.workflow, r.status, r.err, r.labels, r.finished_at, x.discarded, r.fail_step, f.run_id, i.timeout"+
-		" FROM {runs} r LEFT JOIN {run_ext} x ON x.run_id = r.id LEFT JOIN {run_forced} f ON f.run_id = r.id LEFT JOIN {run_info} i ON i.run_id = r.id WHERE r."+c.inNames()+
+		" FROM {runs} r LEFT JOIN {run_exts} x ON x.run_id = r.id LEFT JOIN {run_forceds} f ON f.run_id = r.id LEFT JOIN {run_infos} i ON i.run_id = r.id WHERE r."+c.inNames()+
 		" AND r."+terminalIn+" AND r.notified = 0 AND r.notify_until < ? ORDER BY r.seq LIMIT ?",
 		c.nameArgs(append(terminalArgs(), c.expiredBefore(), c.fetch)...),
 		func() error { list = append(list, e); return nil }, &e.id, &e.sid, &e.workflow, &e.status, &e.errMsg, &e.labels, &e.finished, &e.discarded, &e.failStep, &e.forced, &e.kind)

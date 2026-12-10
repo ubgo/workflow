@@ -74,7 +74,7 @@ func shared(t *testing.T, open func() (*sql.DB, error), quote string) func(*test
 		_, _ = rand.Read(b)
 		prefix := "o" + hex.EncodeToString(b) + "_"
 		tt.Cleanup(func() {
-			for _, tbl := range []string{"outbox", "orders", "migrations", "sqlb_migrations", "migrate_lock"} {
+			for _, tbl := range []string{"outbox", "outboxes", "orders", "migrations", "sqlb_migrations", "migrate_lock"} {
 				_, _ = db.Exec("DROP TABLE IF EXISTS " + quote + prefix + tbl + quote)
 			}
 		})
@@ -147,7 +147,7 @@ func (f fixture) pending(t *testing.T, status string) int {
 
 // tableName is the outbox table, found through the app table's prefix.
 func (f fixture) tableName() string {
-	return f.orders[:len(f.orders)-len("orders")-1] + "outbox" + f.orders[len(f.orders)-1:]
+	return f.orders[:len(f.orders)-len("orders")-1] + "outboxes" + f.orders[len(f.orders)-1:]
 }
 
 // target is a started memory client with one workflow, counting runs.

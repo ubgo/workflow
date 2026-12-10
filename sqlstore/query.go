@@ -139,7 +139,7 @@ type infoRow struct {
 const infoCols = "r.seq, r.id, r.scheduled_id, r.workflow, r.payload, r.labels, r.priority, r.bucket, r.rate_keys, r.status, r.sig_floor, r.finished_at, r.err," +
 	" COALESCE(x.queue, '" + workflow.DefaultQueue + "'), r.created_at, x.started_at, r.fail_step, x.discarded," +
 	" r.run_at, i.tenant, i.output, i.has_output, i.progress, i.nodes," +
-	" (SELECT rv.version FROM {run_version} rv WHERE rv.run_id = r.id)"
+	" (SELECT rv.version FROM {run_versions} rv WHERE rv.run_id = r.id)"
 
 func (r *infoRow) targets() []any {
 	return append(r.run.targets(), &r.queue, &r.created, &r.started, &r.failStep, &r.discarded,
@@ -262,7 +262,7 @@ func (c *Client) runFilter(q workflow.RunQuery) (string, []any) {
 // infoQuery is the statement readInfo runs for where: one page of runs in
 // listing order, its last argument the row limit.
 func infoQuery(where string) string {
-	return "SELECT " + infoCols + " FROM {runs} r LEFT JOIN {run_ext} x ON x.run_id = r.id LEFT JOIN {run_info} i ON i.run_id = r.id WHERE " + where +
+	return "SELECT " + infoCols + " FROM {runs} r LEFT JOIN {run_exts} x ON x.run_id = r.id LEFT JOIN {run_infos} i ON i.run_id = r.id WHERE " + where +
 		" ORDER BY r.created_at DESC, r.id DESC LIMIT ?"
 }
 
@@ -394,7 +394,7 @@ func (c *Client) nextAttempts(ctx context.Context, infos []workflow.RunInfo, now
 	var runID string
 	var due, attempts int64
 	var msg sql.NullString
-	err := c.st.each(ctx, c.st.db, "SELECT st.run_id, st.due, st.attempts, se.err FROM {steps} st LEFT JOIN {step_err} se ON se.step_id = st.id"+
+	err := c.st.each(ctx, c.st.db, "SELECT st.run_id, st.due, st.attempts, se.err FROM {steps} st LEFT JOIN {step_errs} se ON se.step_id = st.id"+
 		" WHERE st.run_id IN ("+inList(len(ids))+") AND st.status = ? AND st.failures > 0 AND st.due > ?", append(ids, stepReady, now),
 		func() error {
 			info := &infos[at[runID]]
@@ -474,7 +474,7 @@ func (c *Client) retryFrom(ctx context.Context, ref workflow.RunRef, rerun []str
 			}
 		}
 		var key sql.NullString
-		if err := c.st.one(ctx, tx, "SELECT idem_key FROM {run_ext} WHERE run_id = ?", []any{row.id}, &key); err != nil && !isNoRows(err) {
+		if err := c.st.one(ctx, tx, "SELECT idem_key FROM {run_exts} WHERE run_id = ?", []any{row.id}, &key); err != nil && !isNoRows(err) {
 			return err
 		}
 		var idem any
@@ -486,7 +486,7 @@ func (c *Client) retryFrom(ctx context.Context, ref workflow.RunRef, rerun []str
 			runPending, idem, row.id); err != nil {
 			return err
 		}
-		for _, side := range []string{"step_ext", "step_err"} {
+		for _, side := range []string{tblStepExt, tblStepErr} {
 			if _, err := c.st.exec(ctx, tx, "DELETE FROM {"+side+"} WHERE step_id IN (SELECT id FROM {steps} WHERE run_id = ? AND "+again+")",
 				append([]any{row.id}, againArgs...)...); err != nil {
 				return err
@@ -497,10 +497,10 @@ func (c *Client) retryFrom(ctx context.Context, ref workflow.RunRef, rerun []str
 			append([]any{stepPending, row.id}, againArgs...)...); err != nil {
 			return err
 		}
-		if _, err := c.st.exec(ctx, tx, "UPDATE {run_ext} SET discarded = 0 WHERE run_id = ?", row.id); err != nil {
+		if _, err := c.st.exec(ctx, tx, "UPDATE {run_exts} SET discarded = 0 WHERE run_id = ?", row.id); err != nil {
 			return err
 		}
-		if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_forced} WHERE run_id = ?", row.id); err != nil {
+		if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_forceds} WHERE run_id = ?", row.id); err != nil {
 			return err
 		}
 		if err := c.clearRunResult(ctx, tx, row.id); err != nil {

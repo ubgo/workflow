@@ -6,7 +6,7 @@ When the queue is the same SQL database and no enqueue middleware is needed, [`E
 
 ## Before you start
 
-- The `github.com/ubgo/workflow/sqlstore` module, which holds the `sqlstore/outbox` package, and the app's `*sql.DB` on Postgres, MySQL 8 or SQLite ([`outbox.New`](ds:block?id=outbox-build-vqqgq3hz)). The outbox table needs no sqlstore queue: an app relaying to Hatchet gets only `<prefix>outbox` and the shared migration ledger.
+- The `github.com/ubgo/workflow/sqlstore` module, which holds the `sqlstore/outbox` package, and the app's `*sql.DB` on Postgres, MySQL 8 or SQLite ([`outbox.New`](ds:block?id=outbox-build-vqqgq3hz)). The outbox table needs no sqlstore queue: an app relaying to Hatchet gets only `<prefix>outboxes` and the shared migration ledger.
 - A target client that declares `CapIdempotencyKey` (memory, SQL, Redis and Hatchet all do: [`memory`](ds:block?id=memory-caps-yxkuq583), [`SQL`](ds:block?id=sql-caps-yu37ef2j), [`Redis`](ds:block?id=redis-caps-bfgdst9t), [`Hatchet`](ds:block?id=hatchet-caps-d6x9fv8z)), or the decision to accept duplicates (see the last section).
 - The runnable program for this page is [examples/outbox](../../examples/outbox/).
 
@@ -20,7 +20,7 @@ ob, err := outbox.New(db, sqlb.SQLiteDialect{}, outbox.WithClock(clk))
 if err != nil {
 	return err
 }
-if err := ob.Migrate(ctx); err != nil { // creates wf_outbox; explicit, versioned
+if err := ob.Migrate(ctx); err != nil { // creates wf_outboxes; explicit, versioned
 	return err
 }
 

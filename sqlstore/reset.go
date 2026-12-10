@@ -63,7 +63,7 @@ func (c *Client) ResetRunWith(ctx context.Context, ref workflow.RunRef, step str
 //ds:def id=sql-client-markredo-yt3wcuhc owner=@khanakia stability=stable
 func (c *Client) markRedo(ctx context.Context, tx *sql.Tx, row *runRow) error {
 	var n int64
-	if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {run_chain} WHERE run_id = ?", []any{row.id}, &n); err != nil {
+	if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {run_chains} WHERE run_id = ?", []any{row.id}, &n); err != nil {
 		return err
 	}
 	if n > 0 {
@@ -193,7 +193,7 @@ func (c *Client) forkJob(ctx context.Context, orig *runRow, rerun []string, step
 	}
 	var queue string
 	var retry sql.NullString
-	if err := c.st.one(ctx, c.st.db, "SELECT queue, retry FROM {run_ext} WHERE run_id = ?", []any{orig.id}, &queue, &retry); err != nil && !isNoRows(err) {
+	if err := c.st.one(ctx, c.st.db, "SELECT queue, retry FROM {run_exts} WHERE run_id = ?", []any{orig.id}, &queue, &retry); err != nil && !isNoRows(err) {
 		return workflow.Job{}, nil, fmt.Errorf("sqlstore: read the run's queue: %w", err)
 	}
 	policy, err := decodeRetry(retry)
@@ -201,7 +201,7 @@ func (c *Client) forkJob(ctx context.Context, orig *runRow, rerun []string, step
 		return workflow.Job{}, nil, err
 	}
 	var tenant sql.NullString
-	if err := c.st.one(ctx, c.st.db, "SELECT tenant FROM {run_info} WHERE run_id = ?", []any{orig.id}, &tenant); err != nil && !isNoRows(err) {
+	if err := c.st.one(ctx, c.st.db, "SELECT tenant FROM {run_infos} WHERE run_id = ?", []any{orig.id}, &tenant); err != nil && !isNoRows(err) {
 		return workflow.Job{}, nil, fmt.Errorf("sqlstore: read the run's tenant: %w", err)
 	}
 	st := runStatus(orig.status, nil) // terminal: the step counts are not read

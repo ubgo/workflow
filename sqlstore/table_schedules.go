@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func schedulesTable() table {
 	return decl.Table{
 		Stem: tblSchedules,
+		Type: "Schedule",
 		Cols: []decl.Column{
 			decl.Col("id", decl.ID),
 			decl.Col("workflow", decl.Name),

@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func dataTable() table {
 	return decl.Table{
 		Stem: tblData,
+		Type: "Data",
 		Cols: []decl.Column{
 			// key_hash was written without NOT NULL; a primary key implies it
 			// on Postgres and MySQL, and SQLite, which does not, keeps it

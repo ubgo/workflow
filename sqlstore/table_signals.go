@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func signalsTable() table {
 	return decl.Table{
 		Stem: tblSignals,
+		Type: "Signal",
 		Cols: []decl.Column{
 			// id orders the signals and is the key: a run takes only those
 			// above its sig_floor.
@@ -18,7 +19,7 @@ func signalsTable() table {
 		},
 		Indexes: []decl.Index{
 			// A waiting run's next signal of its name and key.
-			decl.Ix("match", "name", "ev_key"),
+			decl.Ix("name", "ev_key").Formerly("match"),
 		},
 	}
 }

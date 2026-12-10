@@ -195,7 +195,7 @@ func (c *Client) scopeBegin(ctx context.Context, tx *sql.Tx, lp *limitPass, keys
 	var scope, key string
 	var parked, n int64
 	err := c.st.each(ctx, tx, "SELECT s.scope, s.lkey, COALESCE(h.parked, 0), COUNT(*) FROM {run_scopes} s JOIN {runs} r ON r.id = s.run_id"+
-		" LEFT JOIN {run_hold} h ON h.run_id = s.run_id WHERE "+where+" AND r.status IN (?, ?) GROUP BY s.scope, s.lkey, COALESCE(h.parked, 0)",
+		" LEFT JOIN {run_holds} h ON h.run_id = s.run_id WHERE "+where+" AND r.status IN (?, ?) GROUP BY s.scope, s.lkey, COALESCE(h.parked, 0)",
 		append(append([]any(nil), base...), runActive, runFailing), func() error {
 			i := idx[scope]
 			if parked == 1 && wf.ConcurrencyLimits[i].Hold.WhileRunning() {
@@ -231,7 +231,7 @@ func (c *Client) scopeBegin(ctx context.Context, tx *sql.Tx, lp *limitPass, keys
 	}
 	err = c.st.each(ctx, tx, "SELECT s.scope, s.lkey, r.priority, MIN(r.seq) FROM {run_scopes} s JOIN {runs} r ON r.id = s.run_id"+
 		" WHERE "+where+" AND r.workflow <> ? AND r.status = ?"+
-		" AND r.id IN (SELECT run_id FROM {run_hold} WHERE parked = 1)"+
+		" AND r.id IN (SELECT run_id FROM {run_holds} WHERE parked = 1)"+
 		" AND EXISTS (SELECT 1 FROM {steps} st WHERE st.run_id = r.id AND st.status IN (?, ?) AND st.due <= ?)"+
 		" GROUP BY s.scope, s.lkey, r.priority",
 		append(append([]any(nil), base...), wf.Name, runActive, stepReady, stepSnoozed, c.nowNanos()), collect(true), &scope, &key, &prio, &seq)

@@ -26,7 +26,7 @@ import (
 func (s *AggregateStore) aggregateMigrations() []migrate.Migration {
 	stmts := s.st.render(aggregateDefs(typesFor(s.st.engine)))
 	for i, q := range stmts {
-		stmts[i] = s.names.Replace(q)
+		stmts[i] = s.st.legacyNames.Replace(q)
 	}
 	return []migrate.Migration{
 		{Owner: s.st.owner(AggregateMigrationOwner), Name: "001_aggregate", Script: s.st.script(stmts)},
@@ -237,7 +237,7 @@ func debounceDefs(t sqlTypes) []tableDef {
 func (s *DisableStore) disableMigrations() []migrate.Migration {
 	stmts := s.st.render(disableDefs(typesFor(s.st.engine)))
 	for i, q := range stmts {
-		stmts[i] = s.names.Replace(q)
+		stmts[i] = s.st.legacyNames.Replace(q)
 	}
 	return []migrate.Migration{
 		{Owner: s.st.owner(DisableMigrationOwner), Name: "001_disable", Script: s.st.script(stmts)},
@@ -376,7 +376,7 @@ func leaderDefs(t sqlTypes) []tableDef {
 func (s *LineageStore) lineageMigrations() []migrate.Migration {
 	stmts := s.st.render(lineageDefs(typesFor(s.st.engine)))
 	for i, q := range stmts {
-		stmts[i] = s.names.Replace(q)
+		stmts[i] = s.st.legacyNames.Replace(q)
 	}
 	return []migrate.Migration{
 		{Owner: s.st.owner(LineageMigrationOwner), Name: "001_lineage", Script: s.st.script(stmts)},
@@ -473,7 +473,7 @@ func (s *store) uniqueMigrations() []migrate.Migration {
 func (s *store) script(stmts []string) ddl.Script {
 	out := make(ddl.Script, len(stmts))
 	for i, q := range stmts {
-		out[i] = ddl.Statement{SQL: s.sqlText(q), Transactional: true}
+		out[i] = ddl.Statement{SQL: s.legacyText(q), Transactional: true}
 	}
 	return out
 }
@@ -962,13 +962,13 @@ func (s *store) render(defs []tableDef) []string {
 		lines := td.lines
 		if t.inlineIndex {
 			for _, ix := range td.indexes {
-				lines = append(lines, "INDEX "+s.d.QuoteIdent(s.prefix+td.stem+"_"+ix.name)+" ("+ix.cols+")")
+				lines = append(lines, "INDEX "+s.d.QuoteIdent(s.prefix+s.formerStems[td.stem]+"_"+ix.name)+" ("+ix.cols+")")
 			}
 		}
-		out = append(out, "CREATE TABLE IF NOT EXISTS {"+td.stem+"} (\n\t"+strings.Join(lines, ",\n\t")+"\n)"+t.suffix)
+		out = append(out, "CREATE TABLE IF NOT EXISTS {"+s.formerStems[td.stem]+"} (\n\t"+strings.Join(lines, ",\n\t")+"\n)"+t.suffix)
 		if !t.inlineIndex {
 			for _, ix := range td.indexes {
-				out = append(out, "CREATE INDEX IF NOT EXISTS "+s.d.QuoteIdent(s.prefix+td.stem+"_"+ix.name)+" ON {"+td.stem+"} ("+ix.cols+")")
+				out = append(out, "CREATE INDEX IF NOT EXISTS "+s.d.QuoteIdent(s.prefix+s.formerStems[td.stem]+"_"+ix.name)+" ON {"+s.formerStems[td.stem]+"} ("+ix.cols+")")
 			}
 		}
 	}

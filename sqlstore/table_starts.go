@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func startsTable() table {
 	return decl.Table{
 		Stem: tblStarts,
+		Type: "Start",
 		Cols: []decl.Column{
 			// id is the key.
 			decl.Serial("id"),
@@ -17,7 +18,7 @@ func startsTable() table {
 		},
 		Indexes: []decl.Index{
 			// The starts of one limit of a workflow inside its window.
-			decl.Ix("window", "workflow", "lim", "rkey", "started_at"),
+			decl.Ix("workflow", "lim", "rkey", "started_at").Formerly("window"),
 		},
 	}
 }

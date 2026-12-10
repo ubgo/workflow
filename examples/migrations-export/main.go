@@ -251,7 +251,7 @@ func tooNew(ctx context.Context, path string) (err error) {
 	defer func() { err = errors.Join(err, db.Close()) }()
 	// Stands in for a newer release's Migrate.
 	if _, err := db.ExecContext(ctx, `INSERT INTO wf_sqlb_migrations (owner, name, checksum, applied_at, seq, kind, generation)
-		VALUES (?, 'state/999', 'x', '2027-01-01T00:00:00Z', 999, 'state', 2)`, sqlstore.MigrationOwner); err != nil {
+		VALUES (?, 'state/999', 'x', '2027-01-01T00:00:00Z', 999, 'state', ?)`, sqlstore.MigrationOwner, sqlstore.Generation+1); err != nil {
 		return err
 	}
 
