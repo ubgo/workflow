@@ -43,54 +43,7 @@ var archiveColumns = []string{"run_key", "run_id", "workflow", "tenant", "status
 // archiveDDL returns the archive table and its indexes, idempotent like
 // ddl. They are outside SchemaVersion: a later change to this table needs
 // its own step.
-func (s *Store) archiveDDL() []string {
-	d := s.d
-	id, txt, num := d.idType, d.textType(), d.intType()
-	q := d.quote
-	cols := []string{
-		// One row per archived run, keyed like <prefix>runs.
-		q("run_key") + " " + id(keyWidth) + " NOT NULL PRIMARY KEY",
-		q("run_id") + " " + id(keyWidth) + " NULL",
-		q("workflow") + " " + id(nameWidth) + " NOT NULL",
-		q("tenant") + " " + id(nameWidth) + " NOT NULL",
-		q("status") + " " + id(statusWidth) + " NOT NULL",
-		// finished_at is the run's end, archived_at the store's clock at
-		// the move; Unix nanoseconds like every other time column.
-		q("finished_at") + " " + num + " NOT NULL",
-		q("archived_at") + " " + num + " NOT NULL",
-		// record is the recorder.RunRecord, steps and events included, as
-		// JSON.
-		q("record") + " " + txt + " NOT NULL",
-	}
-	type index struct {
-		name string
-		cols []string
-	}
-	idx := []index{
-		{"run_id", []string{"run_id"}},
-		{"finished", []string{"finished_at", "run_key"}},
-		{"workflow", []string{"workflow", "finished_at"}},
-	}
-	quoted := func(cs []string) string {
-		out := make([]string, len(cs))
-		for i, c := range cs {
-			out[i] = q(c)
-		}
-		return strings.Join(out, ", ")
-	}
-	name := func(ix index) string { return q(s.prefix + tableArchive + "_" + ix.name) }
-	if d == MySQL {
-		for _, ix := range idx {
-			cols = append(cols, "INDEX "+name(ix)+" ("+quoted(ix.cols)+")")
-		}
-		return []string{"CREATE TABLE IF NOT EXISTS " + s.table(tableArchive) + " (\n  " + strings.Join(cols, ",\n  ") + "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"}
-	}
-	out := []string{"CREATE TABLE IF NOT EXISTS " + s.table(tableArchive) + " (\n  " + strings.Join(cols, ",\n  ") + "\n)"}
-	for _, ix := range idx {
-		out = append(out, "CREATE INDEX IF NOT EXISTS "+name(ix)+" ON "+s.table(tableArchive)+" ("+quoted(ix.cols)+")")
-	}
-	return out
-}
+func (s *Store) archiveDDL() []string { return s.render([]tableDef{archiveTable(s.d)}) }
 
 // moveRun moves the run of victim v into the archive table inside tx:
 // it reads the run (locking its row), deletes it with its steps, events

@@ -47,140 +47,16 @@ const (
 // table returns the quoted name of a table.
 func (s *Store) table(name string) string { return s.d.quote(s.prefix + name) }
 
-// ddl returns the statements that create the version-1 schema. Every
-// statement is idempotent (IF NOT EXISTS), so a Migrate that died half way
-// runs again cleanly; MySQL declares its indexes inside CREATE TABLE
-// because it has no CREATE INDEX IF NOT EXISTS.
+// ddl returns the statements that create the version-1 schema, each
+// idempotent (render).
 func (s *Store) ddl() []string {
-	d := s.d
-	id, txt, blob, num := d.idType, d.textType(), d.blobType(), d.intType()
-	q := d.quote
-	runs := []string{
-		q("run_key") + " " + id(keyWidth) + " NOT NULL PRIMARY KEY",
-		q("run_id") + " " + id(keyWidth) + " NULL",
-		q("scheduled_id") + " " + id(keyWidth) + " NULL",
-		q("workflow") + " " + id(nameWidth) + " NOT NULL",
-		q("queue") + " " + id(nameWidth) + " NOT NULL",
-		q("tenant") + " " + id(nameWidth) + " NOT NULL",
-		q("source") + " " + id(sourceWidth) + " NOT NULL",
-		q("source_ref") + " " + id(refWidth) + " NOT NULL",
-		q("status") + " " + id(statusWidth) + " NOT NULL",
-		q("outcome") + " " + id(statusWidth) + " NOT NULL",
-		q("outcome_note") + " " + txt + " NOT NULL",
-		q("outcome_set") + " " + num + " NOT NULL",
-		q("error") + " " + txt + " NOT NULL",
-		q("failed_step") + " " + id(nameWidth) + " NOT NULL",
-		q("labels") + " " + txt + " NOT NULL",
-		q("payload") + " " + blob + " NULL",
-		q("payload_size") + " " + num + " NOT NULL",
-		q("output") + " " + blob + " NULL",
-		q("output_size") + " " + num + " NOT NULL",
-		q("priority") + " " + num + " NOT NULL",
-		q("attempts") + " " + num + " NOT NULL",
-		q("attempt_errors") + " " + txt + " NOT NULL",
-		q("attempted_by") + " " + txt + " NOT NULL",
-		q("enqueued_at") + " " + num + " NOT NULL",
-		q("started_at") + " " + num + " NOT NULL",
-		q("finished_at") + " " + num + " NOT NULL",
-		q("run_at") + " " + num + " NOT NULL",
-		q("updated_at") + " " + num + " NOT NULL",
-		q("checked_at") + " " + num + " NOT NULL",
-		q("stale") + " " + num + " NOT NULL",
-	}
-	steps := []string{
-		q("run_id") + " " + id(keyWidth) + " NOT NULL",
-		q("step") + " " + id(nameWidth) + " NOT NULL",
-		q("attempt") + " " + num + " NOT NULL",
-		q("status") + " " + id(statusWidth) + " NOT NULL",
-		q("input") + " " + blob + " NULL",
-		q("output") + " " + blob + " NULL",
-		q("input_size") + " " + num + " NOT NULL",
-		q("output_size") + " " + num + " NOT NULL",
-		q("error") + " " + txt + " NOT NULL",
-		q("stack") + " " + txt + " NOT NULL",
-		q("node") + " " + id(nameWidth) + " NOT NULL",
-		q("started_at") + " " + num + " NOT NULL",
-		q("finished_at") + " " + num + " NOT NULL",
-		"PRIMARY KEY (" + q("run_id") + ", " + q("step") + ", " + q("attempt") + ")",
-	}
-	events := []string{
-		q("run_id") + " " + id(keyWidth) + " NOT NULL",
-		q("step") + " " + id(nameWidth) + " NOT NULL",
-		q("attempt") + " " + num + " NOT NULL",
-		q("seq") + " " + num + " NOT NULL",
-		q("message") + " " + txt + " NOT NULL",
-		q("level") + " " + num + " NOT NULL",
-		q("attrs") + " " + txt + " NOT NULL",
-		q("at") + " " + num + " NOT NULL",
-		"PRIMARY KEY (" + q("run_id") + ", " + q("step") + ", " + q("attempt") + ", " + q("seq") + ")",
-	}
-	labels := []string{
-		q("run_key") + " " + id(keyWidth) + " NOT NULL",
-		q("k") + " " + id(nameWidth) + " NOT NULL",
-		q("v") + " " + txt + " NOT NULL",
-		"PRIMARY KEY (" + q("run_key") + ", " + q("k") + ")",
-	}
-	// The version is the key, so two Migrates racing to record it cannot
-	// both insert: the loser's duplicate is retried and finds the row.
-	schema := []string{q("version") + " " + num + " NOT NULL PRIMARY KEY"}
-
-	// Indexes: the listing order, the filters a runs page uses, Pending's
-	// order and the retention scan.
-	type index struct {
-		table, name string
-		cols        []string
-		unique      bool
-	}
-	idx := []index{
-		{tableRuns, "run_id", []string{"run_id"}, true},
-		{tableRuns, "scheduled_id", []string{"scheduled_id"}, true},
-		{tableRuns, "enqueued", []string{"enqueued_at", "run_key"}, false},
-		{tableRuns, "workflow", []string{"workflow", "enqueued_at"}, false},
-		{tableRuns, "status", []string{"status", "enqueued_at"}, false},
-		{tableRuns, "tenant", []string{"tenant", "enqueued_at"}, false},
-		{tableRuns, "source", []string{"source", "enqueued_at"}, false},
-		{tableRuns, "pending", []string{"status", "checked_at"}, false},
-		{tableRuns, "finished", []string{"finished_at"}, false},
-		{tableLabels, "kv", []string{"k", "v"}, false},
-	}
-	cols := func(ix index) string {
-		parts := make([]string, len(ix.cols))
-		for i, c := range ix.cols {
-			parts[i] = q(c)
-			if d == MySQL && ix.table == tableLabels && c == "v" {
-				parts[i] += fmt.Sprintf("(%d)", mysqlLabelPrefix)
-			}
-		}
-		return strings.Join(parts, ", ")
-	}
-	defs := map[string][]string{tableRuns: runs, tableSteps: steps, tableEvents: events, tableLabels: labels, tableSchema: schema}
-	if d == MySQL {
-		for _, ix := range idx {
-			kind := "INDEX"
-			if ix.unique {
-				kind = "UNIQUE INDEX"
-			}
-			defs[ix.table] = append(defs[ix.table], kind+" "+q(s.prefix+ix.table+"_"+ix.name)+" ("+cols(ix)+")")
-		}
-	}
-	suffix := ""
-	if d == MySQL {
-		suffix = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
-	}
-	var out []string
-	for _, t := range []string{tableRuns, tableSteps, tableEvents, tableLabels, tableSchema} {
-		out = append(out, "CREATE TABLE IF NOT EXISTS "+s.table(t)+" (\n  "+strings.Join(defs[t], ",\n  ")+"\n)"+suffix)
-	}
-	if d != MySQL {
-		for _, ix := range idx {
-			kind := "INDEX"
-			if ix.unique {
-				kind = "UNIQUE INDEX"
-			}
-			out = append(out, "CREATE "+kind+" IF NOT EXISTS "+q(s.prefix+ix.table+"_"+ix.name)+" ON "+s.table(ix.table)+" ("+cols(ix)+")")
-		}
-	}
-	return out
+	return s.render([]tableDef{
+		runsTable(s.d),
+		stepsTable(s.d),
+		eventsTable(s.d),
+		labelsTable(s.d),
+		schemaTable(s.d),
+	})
 }
 
 // MigrationScripts returns the statements Migrate runs, for an app that

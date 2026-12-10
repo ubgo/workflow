@@ -22,36 +22,6 @@ import (
 // shape 001_outbox left. Raise it with every change to the table.
 const Generation = 1
 
-// table is the outbox table as it stands.
-func table() decl.Table {
-	return decl.Table{Stem: tableStem, Cols: []decl.Column{
-		// seq is the relay order: first written, first relayed.
-		decl.Serial("seq"),
-		// id is the entry's ID and the default idempotency key.
-		decl.Col("id", decl.ID),
-		decl.Col("workflow", decl.Name),
-		decl.Null("payload", decl.Blob),
-		decl.Col("labels", decl.Text),
-		// idem is the job's own idempotency key; NULL when it had none.
-		decl.Null("idem", decl.Name),
-		decl.Col("priority", decl.Int),
-		// run_at is Job.RunAt (0: now), passed on to the target.
-		decl.Col("run_at", decl.Int),
-		// status is statusPending or statusDead.
-		decl.Col("status", decl.Short),
-		// attempts counts failed enqueues.
-		decl.Col("attempts", decl.Int),
-		// due is when the entry may be claimed (after a failure: its backoff).
-		decl.Col("due", decl.Int),
-		decl.Null("lease_token", decl.ID),
-		decl.Col("lease_until", decl.Int),
-		decl.Col("created_at", decl.Int),
-		decl.Null("last_err", decl.Text),
-	}, Uniques: [][]string{decl.Keys("id")}, Indexes: []decl.Index{
-		decl.Ix("claim", "status", "due"), decl.Ix("lease", "lease_token"),
-	}}
-}
-
 // ownerName is the outbox's owner in the auto-mode ledger: MigrationOwner,
 // ending in "@<schema>.<prefix>" under WithSchema and "@<prefix>" under a
 // non-default prefix, as sqlstore's owners do.
