@@ -44,12 +44,12 @@ var notPaused = notPausedFor("st.workflow", queueOf)
 // workflow's run on a shared scope, and an enqueue of a Workflow.Coalesce
 // key it holds folds into it instead of storing a second run behind it.
 var runNotPaused = notPausedFor("r.workflow",
-	"COALESCE((SELECT rq.queue FROM {run_ext} rq WHERE rq.run_id = r.id), '"+workflow.DefaultQueue+"')")
+	"COALESCE((SELECT rq.queue FROM {run_exts} rq WHERE rq.run_id = r.id), '"+workflow.DefaultQueue+"')")
 
 // argNotPaused is runNotPaused for a run given by two arguments, its
 // workflow and its ID, in a statement without the r alias.
 var argNotPaused = notPausedFor("?",
-	"COALESCE((SELECT rq.queue FROM {run_ext} rq WHERE rq.run_id = ?), '"+workflow.DefaultQueue+"')")
+	"COALESCE((SELECT rq.queue FROM {run_exts} rq WHERE rq.run_id = ?), '"+workflow.DefaultQueue+"')")
 
 // queueTiers groups qs by Priority, highest first, each tier's queues by
 // name, and returns the names as IN-list arguments.
