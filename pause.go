@@ -95,7 +95,12 @@ func (t PauseTarget) Holds(wf, q string) bool {
 //
 // While a target is paused, no step attempt of a run it holds is claimed:
 // new runs and the next steps of running runs alike stay StatusQueued.
-// Attempts already executing finish. Enqueue is still accepted. Timers
+// A held run that was not admitted yet stays in the queue until Resume: it
+// takes no concurrency slot or rate-limit start, a run of another workflow
+// waiting on a shared scope key does not wait behind it, and a
+// Workflow.Coalesce enqueue of the key it holds folds into it instead of
+// storing a second run. Attempts already executing finish. Enqueue is
+// still accepted. Timers
 // (RunAt, sleeps, wait deadlines, retry backoffs) keep running, and what
 // they make ready waits. A run is held while any paused target holds it.
 // On a durable driver a pause is stored, so every node obeys it and it

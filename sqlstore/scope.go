@@ -210,7 +210,9 @@ func (c *Client) scopeBegin(ctx context.Context, tx *sql.Tx, lp *limitPass, keys
 
 	// Waiting runs of the other workflows: pending, or parked with a step
 	// claimable now (they want their slots back; only under a scope held
-	// while running, since a parked run keeps its whole-run keys).
+	// while running, since a parked run keeps its whole-run keys). A run a
+	// pause holds waits for nothing until Resume, so it stands ahead of no
+	// one (runNotPaused).
 	var prio, seq int64
 	collect := func(parkedRuns bool) func() error {
 		return func() error {
@@ -224,7 +226,7 @@ func (c *Client) scopeBegin(ctx context.Context, tx *sql.Tx, lp *limitPass, keys
 		}
 	}
 	err = c.st.each(ctx, tx, "SELECT s.scope, s.lkey, r.priority, MIN(r.seq) FROM {run_scopes} s JOIN {runs} r ON r.id = s.run_id"+
-		" WHERE "+where+" AND r.workflow <> ? AND r.status = ? GROUP BY s.scope, s.lkey, r.priority",
+		" WHERE "+where+" AND r.workflow <> ? AND r.status = ? AND "+runNotPaused+" GROUP BY s.scope, s.lkey, r.priority",
 		append(append([]any(nil), base...), wf.Name, runPending), collect(false), &scope, &key, &prio, &seq)
 	if err != nil {
 		return fmt.Errorf("sqlstore: read runs waiting on shared concurrency keys: %w", err)
@@ -233,7 +235,7 @@ func (c *Client) scopeBegin(ctx context.Context, tx *sql.Tx, lp *limitPass, keys
 		" WHERE "+where+" AND r.workflow <> ? AND r.status = ?"+
 		" AND r.id IN (SELECT run_id FROM {run_holds} WHERE parked = 1)"+
 		" AND EXISTS (SELECT 1 FROM {steps} st WHERE st.run_id = r.id AND st.status IN (?, ?) AND st.due <= ?)"+
-		" GROUP BY s.scope, s.lkey, r.priority",
+		" AND "+runNotPaused+" GROUP BY s.scope, s.lkey, r.priority",
 		append(append([]any(nil), base...), wf.Name, runActive, stepReady, stepSnoozed, c.nowNanos()), collect(true), &scope, &key, &prio, &seq)
 	if err != nil {
 		return fmt.Errorf("sqlstore: read parked runs waiting on shared concurrency keys: %w", err)

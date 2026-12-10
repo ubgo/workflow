@@ -7,9 +7,9 @@ package workflow
 // idempotency key (Job.IdempotencyKey, or a schedule's key) is already held:
 //
 //   - no run holds the key: a run starts as usual and holds it;
-//   - the holder is still in the queue (scheduled or not yet admitted):
-//     the enqueue folds into it and returns its RunRef, as without
-//     Coalesce;
+//   - the holder is still in the queue (scheduled or not yet admitted,
+//     which a run a pause holds is not until Resume): the enqueue folds
+//     into it and returns its RunRef, as without Coalesce;
 //   - the holder has left the queue (admitted: running, waiting, retrying)
 //     and no run is pending behind it: a new pending run is stored and its
 //     RunRef returned; it reports StatusScheduled and starts only once the

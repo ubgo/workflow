@@ -330,7 +330,7 @@ Any other state returns `workflow.ErrWrongState` (a succeeded or cancelled run, 
 
 ## Pause and resume
 
-[`Pause`](ds:block?id=pauser-5p4t8yg6) holds runs without cancelling them. The target is one workflow (`workflow.PauseWorkflow`), one queue (`workflow.PauseQueue`) or everything (`workflow.PauseAll`); [`CheckPause`](ds:block?id=checkpause-9fyvd7wv) refuses a target the driver lacks the capability for. While a target is paused no step attempt of a run it holds is claimed: new runs and the next step of a running run alike stay `queued`. Attempts already running finish, enqueues are accepted, and timers (delays, sleeps, wait deadlines, backoffs) keep running.
+[`Pause`](ds:block?id=pauser-5p4t8yg6) holds runs without cancelling them. The target is one workflow (`workflow.PauseWorkflow`), one queue (`workflow.PauseQueue`) or everything (`workflow.PauseAll`); [`CheckPause`](ds:block?id=checkpause-9fyvd7wv) refuses a target the driver lacks the capability for. While a target is paused no step attempt of a run it holds is claimed: new runs and the next step of a running run alike stay `queued`. A held run that was not admitted yet stays in the queue: it takes no concurrency slot or rate-limit start, runs of other workflows on a shared [scope](concurrency.md#share-a-limit-between-workflows) key do not wait behind it, and a [coalescing](../reliability/coalesce.md) enqueue of its key folds into it. Attempts already running finish, enqueues are accepted, and timers (delays, sleeps, wait deadlines, backoffs) keep running.
 
 <!-- snippet: examples/manage-runs/main.go#pause -->
 ```go

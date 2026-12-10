@@ -23,13 +23,33 @@ func queueOfAs(alias string) string {
 	return "COALESCE((SELECT rq.queue FROM {run_exts} rq WHERE rq.run_id = " + alias + ".run_id), '" + workflow.DefaultQueue + "')"
 }
 
+// notPausedFor is the predicate that is true while no pause holds a run
+// of workflow wf on queue q (SQL expressions): no pause of everything, of
+// the workflow or of the queue.
+func notPausedFor(wf, q string) string {
+	return "NOT EXISTS (SELECT 1 FROM {pauses} p WHERE p.kind = '" + pauseAll + "'" +
+		" OR (p.kind = '" + pauseWorkflow + "' AND p.name = " + wf + ")" +
+		" OR (p.kind = '" + pauseQueue + "' AND p.name = " + q + "))"
+}
+
 // notPaused is the predicate that keeps the step row aliased st out of a
-// claim while a pause holds its run: a pause of everything, of its
-// workflow or of its queue. It is part of the claim statement itself, so a
-// Pause that committed before the claim began is obeyed on every node.
-const notPaused = "NOT EXISTS (SELECT 1 FROM {pauses} p WHERE p.kind = '" + pauseAll + "'" +
-	" OR (p.kind = '" + pauseWorkflow + "' AND p.name = st.workflow)" +
-	" OR (p.kind = '" + pauseQueue + "' AND p.name = " + queueOf + "))"
+// claim while a pause holds its run. It is part of the claim statement
+// itself, so a Pause that committed before the claim began is obeyed on
+// every node.
+var notPaused = notPausedFor("st.workflow", queueOf)
+
+// runNotPaused keeps the run row aliased r out of admission while a pause
+// holds it, so a held run stays in the queue (pending): it takes no
+// concurrency slot or rate-limit start, stands ahead of no other
+// workflow's run on a shared scope, and an enqueue of a Workflow.Coalesce
+// key it holds folds into it instead of storing a second run behind it.
+var runNotPaused = notPausedFor("r.workflow",
+	"COALESCE((SELECT rq.queue FROM {run_ext} rq WHERE rq.run_id = r.id), '"+workflow.DefaultQueue+"')")
+
+// argNotPaused is runNotPaused for a run given by two arguments, its
+// workflow and its ID, in a statement without the r alias.
+var argNotPaused = notPausedFor("?",
+	"COALESCE((SELECT rq.queue FROM {run_ext} rq WHERE rq.run_id = ?), '"+workflow.DefaultQueue+"')")
 
 // queueTiers groups qs by Priority, highest first, each tier's queues by
 // name, and returns the names as IN-list arguments.

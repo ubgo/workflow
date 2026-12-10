@@ -507,6 +507,12 @@ var pauseCases = []testCase{
 		}
 		e.waitStatus(refA, workflow.StatusSucceeded, e.tm.unit)
 	}},
+	{"a paused Coalesce workflow folds every enqueue of a key into its queued run", func(e *env) {
+		pausedCoalesce(e, func(wf string) workflow.PauseTarget { return workflow.PauseWorkflow(wf) }, workflow.CapPauseWorkflow)
+	}},
+	{"a paused queue folds every Coalesce enqueue of a key into its queued run", func(e *env) {
+		pausedCoalesce(e, func(string) workflow.PauseTarget { return workflow.PauseQueue(queueA) }, workflow.CapsOf(workflow.CapPauseQueue, workflow.CapQueue))
+	}},
 	{"an invalid pause target is ErrInvalid", func(e *env) {
 		e.need(workflow.CapPauseWorkflow)
 		e.up(oneStep(e.name("w"), (&counter{}).echo()))
@@ -798,4 +804,53 @@ func (e *env) registerAndStart(wf workflow.Workflow) error {
 	}
 	e.wfs = append(e.wfs, wf)
 	return e.tryStart()
+}
+
+// pausedCoalesce is the paused Coalesce scenario: with the target pause
+// holds in force before any enqueue, three enqueues of one key, a quiet
+// window after each (in which a driver's admission passes run), all name
+// the one queued run; after Resume it runs once, with the last payload
+// (CoalesceKeepLast). A driver that admitted the held run would answer
+// the later enqueues with a second run pending behind it.
+func pausedCoalesce(e *env, pause func(wf string) workflow.PauseTarget, caps workflow.Caps) {
+	e.t.Helper()
+	e.need(workflow.CapsOf(workflow.CapCoalesce, caps))
+	var c counter
+	wf := oneStep(e.name("w"), c.echo())
+	wf.Coalesce = &workflow.Coalesce{Payload: workflow.CoalesceKeepLast}
+	if caps.Has(workflow.CapQueue) {
+		wf.Queue = queueA
+	}
+	e.up(wf)
+	p := as[workflow.Pauser](e, "workflow.Pauser")
+	ctx, cancel := e.callCtx()
+	defer cancel()
+	target := pause(wf.Name)
+	if err := p.Pause(ctx, target); err != nil {
+		e.t.Fatalf("Pause: %v", err)
+	}
+	key := e.name("k")
+	first := e.enqueue(workflow.Job{Workflow: wf.Name, IdempotencyKey: key, Payload: []byte(`"a"`)})
+	e.quiet()
+	for _, in := range []string{`"b"`, `"c"`} {
+		ref := e.enqueue(workflow.Job{Workflow: wf.Name, IdempotencyKey: key, Payload: []byte(in)})
+		if !sameRef(ref, first) {
+			e.t.Fatalf("an enqueue of %s while paused returned %+v, want the queued run %+v", in, ref, first)
+		}
+		e.quiet()
+	}
+	if st := e.status(first); st != workflow.StatusQueued {
+		e.t.Errorf("the held run is %s, want %s", st, workflow.StatusQueued)
+	}
+	if c.count() != 0 {
+		e.t.Fatal("a paused run executed")
+	}
+	if err := p.Resume(ctx, target); err != nil {
+		e.t.Fatalf("Resume: %v", err)
+	}
+	e.waitStatus(first, workflow.StatusSucceeded, e.tm.unit)
+	e.quiet()
+	if n, in := c.count(), string(c.input()); n != 1 || in != `"c"` {
+		e.t.Fatalf("after Resume the step ran %d times, last with %s; want once, with the last payload \"c\"", n, in)
+	}
 }

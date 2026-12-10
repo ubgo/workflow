@@ -25,7 +25,7 @@ if err := c.Register(workflow.Workflow{
 | The key | The enqueue |
 |---|---|
 | Free | Starts a run that holds the key, as without `Coalesce` |
-| Held by a run still in the queue (scheduled, or not yet admitted) | Folds into that run and returns its `RunRef` (outcome: duplicate) |
+| Held by a run still in the queue (scheduled, or not yet admitted; a run a [pause](../jobs/manage-runs.md#pause-and-resume) holds is not admitted until `Resume`) | Folds into that run and returns its `RunRef` (outcome: duplicate) |
 | Held by a run that left the queue (admitted: running, waiting, retrying), nothing pending | Stores a new run pending behind it and returns its `RunRef` (outcome: inserted). The pending run reports `StatusScheduled` and starts only once the holder ends, whatever its end: succeeded, failed, cancelled or discarded. Then it holds the key |
 | Held, with a run already pending | Folds into the pending run and returns its `RunRef` |
 
@@ -69,6 +69,7 @@ fmt.Println("while v1 runs, the pending run is:", st)
 - On sqlstore the pending run's `RunInfo.RunAt` reads as the far future until the holder ends.
 - This is not a concurrency limit: runs of other keys run as usual. Use [concurrency keys](../jobs/concurrency.md) to cap runs across keys.
 - It combines with them. Once its holder ends, the pending run is admitted like any other run: it waits for room on its concurrency key, on every `ConcurrencyLimits` key and under its rate limits, and runs that were already waiting for those keys go first. Under `CoalesceKeepLast` its keys are evaluated from the payload it will run with, not from the payload of the enqueue that stored it.
+- A paused workflow or queue keeps its runs in the queue, so every enqueue of a key while it is paused folds into the one queued run. A holder admitted before the pause began has left the queue: an enqueue behind it is kept pending, and both wait for `Resume`.
 - A holder parked under [`HoldWhileRunning`](../jobs/concurrency.md#choose-how-long-a-run-holds-its-slot) has left the queue, so an enqueue behind it is kept pending, not folded into the holder.
 
 ## Related
