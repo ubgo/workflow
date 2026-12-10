@@ -4,24 +4,24 @@ A billing service in Python, a Rails app or a nightly SQL script needs to start 
 
 ## Before you start
 
-- A database migrated by [`Client.Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d), or by the DDL [`sqlstore.InstallScript`](ds:block?id=sql-installscript-m3c7wq9z) returns applied with your own tool ([Migrations](../operations/migrations.md)). The column list below is the schema the numbered migrations `001` to `009` created, which the declarations in `sqlstore/table_<stem>.go` (one file per table) keep; a later release adds new tables, never a changed column, so a writer built against this page keeps working.
+- A database migrated by [`Client.Migrate`](ds:block?id=sql-client-migrate-vdt8uy3d), or by the DDL [`sqlstore.InstallScript`](ds:block?id=sql-installscript-m3c7wq9z) returns applied with your own tool ([Migrations](../operations/migrations.md)). The column list below is the schema the numbered migrations `001` to `009` created, which the declarations in `sqlstore/table_<stem>.go` (one file per table) keep. The tables are named by the naming convention (`<prefix>run_exts`, `<prefix>run_infos`); releases before that named two of the four `run_ext` and `run_info`, and `Migrate` renamed them in place ([Table and index names](../operations/migrations.md#table-and-index-names)), so a writer built against an earlier version of this page takes the new names. Otherwise a later release adds new tables, never a changed column, so a writer built against this page keeps working.
 - At least one Go client (`sqlstore.New(db, dialect, ...)`, started) that registers the workflow, on the same tables: the same table prefix ([`WithTablePrefix`](ds:block?id=sql-withtableprefix-27tumk8t), default `wf_`) and, on Postgres, the same schema ([`WithSchema`](ds:block?id=sql-withschema-es3gsbyz)).
 - SQLite, Postgres and MySQL 8 follow the same contract. It is proven by [`TestForeignInsert`](ds:block?id=enginetest-testforeigninsert-e8axw8f6) in `sqlstore/enginetest/foreign_insert_test.go` on all three, which inserts with exactly the statements below.
 - The runnable writer is [`examples/insert-contract`](../../examples/insert-contract): it writes the rows with `database/sql` and no `sqlstore` call, the way a Python or Ruby program would with its own driver, and a Go worker runs them. [A writer, step by step](#a-writer-step-by-step) walks through it.
 
 ## The rows to write
 
-One run is three rows, written in one transaction: `<prefix>runs` ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)), `<prefix>run_ext` and `<prefix>run_info` ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)), plus one `<prefix>run_labels` row per label when the run has labels ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)). Table names carry the prefix (`wf_runs` by default) and, on Postgres under `WithSchema`, the schema (`"jobs"."wf_runs"`). Each `?` is a parameter; use your driver's placeholder (`$1` on Postgres). These are the statements the contract test sends ([`foreignRun`](ds:block?id=enginetest-foreignrun-rkf6n8qx), [`foreignRunExt`](ds:block?id=enginetest-foreignrunext-zuvsh9y6), [`foreignRunInfo`](ds:block?id=enginetest-foreignruninfo-fz5tjbvv), [`foreignRunLabel`](ds:block?id=enginetest-foreignrunlabel-7vk4p34x)):
+One run is three rows, written in one transaction: `<prefix>runs` ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)), `<prefix>run_exts` and `<prefix>run_infos` ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)), plus one `<prefix>run_labels` row per label when the run has labels ([`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)). Table names carry the prefix (`wf_runs` by default) and, on Postgres under `WithSchema`, the schema (`"jobs"."wf_runs"`). Each `?` is a parameter; use your driver's placeholder (`$1` on Postgres). These are the statements the contract test sends ([`foreignRun`](ds:block?id=enginetest-foreignrun-rkf6n8qx), [`foreignRunExt`](ds:block?id=enginetest-foreignrunext-zuvsh9y6), [`foreignRunInfo`](ds:block?id=enginetest-foreignruninfo-fz5tjbvv), [`foreignRunLabel`](ds:block?id=enginetest-foreignrunlabel-7vk4p34x)):
 
 ```sql
 INSERT INTO wf_runs (id, scheduled_id, workflow, payload, labels, idem_active, priority, bucket, rate_keys,
   status, run_at, sig_floor, created_at, finished_at, fail_until, notified, notify_until, ver)
 VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, (SELECT COALESCE(MAX(id), 0) FROM wf_signals), ?, 0, 0, 0, 0, 0);
 
-INSERT INTO wf_run_ext (run_id, queue, idem_key, retry, started_at, discarded)
+INSERT INTO wf_run_exts (run_id, queue, idem_key, retry, started_at, discarded)
 VALUES (?, ?, ?, NULL, 0, 0);
 
-INSERT INTO wf_run_info (run_id, tenant, output, has_output, progress, nodes, deadline, timeout)
+INSERT INTO wf_run_infos (run_id, tenant, output, has_output, progress, nodes, deadline, timeout)
 VALUES (?, ?, NULL, 0, NULL, '[]', 0, '');
 
 -- one per label, only when the run has labels
@@ -32,7 +32,7 @@ The values, in parameter order:
 
 | Column | Value |
 |---|---|
-| `runs.id`, `run_ext.run_id`, `run_info.run_id`, `run_labels.run_id` | The run ID: unique, 1 to 64 bytes. The Go side makes `run_` and 32 random hex characters ([`DefaultIDGenerator`](ds:block?id=sql-defaultidgenerator-s4a7t379)); any unique string works, such as a UUIDv7. It is the `RunRef.RunID` Go code passes to `Status`, `Cancel` and `Result`. |
+| `runs.id`, `run_exts.run_id`, `run_infos.run_id`, `run_labels.run_id` | The run ID: unique, 1 to 64 bytes. The Go side makes `run_` and 32 random hex characters ([`DefaultIDGenerator`](ds:block?id=sql-defaultidgenerator-s4a7t379)); any unique string works, such as a UUIDv7. It is the `RunRef.RunID` Go code passes to `Status`, `Cancel` and `Result`. |
 | `scheduled_id` | `NULL` for a run that starts now. For a delayed run, a second unique ID (`sched_` and 32 hex characters, [`IDScheduled`](ds:block?id=sql-idscheduled-gss6h33a)), which is the `RunRef.ScheduledID`. |
 | `workflow` | The workflow name, exactly as registered in Go. |
 | `payload` | The bytes the first step receives as its input, usually UTF-8 JSON; `NULL` for none. Bytes are stored as given: no encoding is added. |
@@ -42,16 +42,16 @@ The values, in parameter order:
 | `status` | `pending` for a run that starts now, `scheduled` for a delayed one. |
 | `run_at` | Unix nanoseconds (a 64-bit integer): now for a pending run, the start time for a scheduled one. |
 | `created_at` | Unix nanoseconds now. |
-| `run_ext.queue` | The run's queue, or `''` to have the first worker that admits the run fill in the workflow's queue (`Workflow.Queue`, else `default`; [`evaluateKeys`](ds:block?id=sql-client-evaluatekeys-gnscfsy7)). |
-| `run_ext.idem_key` | The same key as `idem_active`, or `NULL`. |
-| `run_info.tenant` | `Job.Tenant`, or `''`. |
+| `run_exts.queue` | The run's queue, or `''` to have the first worker that admits the run fill in the workflow's queue (`Workflow.Queue`, else `default`; [`evaluateKeys`](ds:block?id=sql-client-evaluatekeys-gnscfsy7)). |
+| `run_exts.idem_key` | The same key as `idem_active`, or `NULL`. |
+| `run_infos.tenant` | `Job.Tenant`, or `''`. |
 | `run_labels.lkey`, `lval` | One row per label, key and value each cut to 191 characters ([`labelIndexWidth`](ds:block?id=sql-labelindexwidth-xdtnr3dj)). Needed only for `RunQuery.Labels` and label-prefix searches to find the run; the labels themselves are read from `runs.labels`. |
 
 The literals in the statements are part of the contract too:
 
 - `bucket = ''` and `rate_keys = ''` mark the run's concurrency key and rate-limit keys as not yet evaluated ([`unevaluatedKeys`](ds:block?id=sql-unevaluatedkeys-y85mmxge)): the first worker that admits it evaluates them from the workflow's Go definition (`Concurrency.Key`, `RateLimits`; [`evaluateKeys`](ds:block?id=sql-client-evaluatekeys-gnscfsy7)), as it does for runs from an enqueue-only client. Never write your own values there.
 - `sig_floor` is the highest signal ID when the run is written, read by the subquery (the Go side writes it the same way in [`insertRun`](ds:block?id=sql-client-insertrun-6w3uw293)): the run takes only signals sent after it (`Signal`'s look-back). Keep the subquery.
-- `finished_at`, `fail_until`, `notified`, `notify_until`, `ver`, and in `run_ext`, `run_info` the zeros, `NULL`s and `'[]'` shown, are the state of a run nothing has touched yet. The columns left out (`err`, `fail_step`, `fail_input`, `fail_token`) stay `NULL`.
+- `finished_at`, `fail_until`, `notified`, `notify_until`, `ver`, and in `run_exts`, `run_infos` the zeros, `NULL`s and `'[]'` shown, are the state of a run nothing has touched yet. The columns left out (`err`, `fail_step`, `fail_input`, `fail_token`) stay `NULL`.
 
 Times are always Unix nanoseconds in a 64-bit integer, UTC by definition, so no engine's date type or session time zone can shift them. Every engine's columns are `BIGINT` ([`decl.Type`](ds:block?id=decl-type-v6n2xk8p)). On Postgres compute now with `(extract(epoch from clock_timestamp()) * 1000000000)::bigint`, on MySQL with `CAST(UNIX_TIMESTAMP(NOW(6)) * 1000000000 AS SIGNED)`, on SQLite with `CAST((julianday('now') - 2440587.5) * 86400000000000 AS INTEGER)`, or pass the value from your language's clock.
 
@@ -97,7 +97,7 @@ if err := worker.Register(report); err != nil { // register before runs are inse
 }
 ```
 
-`Queue: "reports"` is the workflow's queue. The runs below leave `run_ext.queue` empty, and the worker that admits them fills it in ([`evaluateKeys`](ds:block?id=sql-client-evaluatekeys-gnscfsy7)).
+`Queue: "reports"` is the workflow's queue. The runs below leave `run_exts.queue` empty, and the worker that admits them fills it in ([`evaluateKeys`](ds:block?id=sql-client-evaluatekeys-gnscfsy7)).
 
 ### Step 2: keep the statements
 
@@ -111,9 +111,9 @@ const (
 	insertRun = `INSERT INTO wf_runs (id, scheduled_id, workflow, payload, labels, idem_active, priority, bucket, rate_keys,
   status, run_at, sig_floor, created_at, finished_at, fail_until, notified, notify_until, ver)
 VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, (SELECT COALESCE(MAX(id), 0) FROM wf_signals), ?, 0, 0, 0, 0, 0)`
-	insertRunExt = `INSERT INTO wf_run_ext (run_id, queue, idem_key, retry, started_at, discarded)
+	insertRunExt = `INSERT INTO wf_run_exts (run_id, queue, idem_key, retry, started_at, discarded)
 VALUES (?, ?, ?, NULL, 0, 0)`
-	insertRunInfo = `INSERT INTO wf_run_info (run_id, tenant, output, has_output, progress, nodes, deadline, timeout)
+	insertRunInfo = `INSERT INTO wf_run_infos (run_id, tenant, output, has_output, progress, nodes, deadline, timeout)
 VALUES (?, ?, NULL, 0, NULL, '[]', 0, '')`
 	insertRunLabel = `INSERT INTO wf_run_labels (run_id, lkey, lval) VALUES (?, ?, ?)`
 )
@@ -207,7 +207,7 @@ for _, job := range []foreignJob{now, later} {
 }
 ```
 
-The worker runs both. The label row lets `RunQuery.Labels` find the first, and the run reports the queue the worker filled in and the tenant from `run_info`.
+The worker runs both. The label row lets `RunQuery.Labels` find the first, and the run reports the queue the worker filled in and the tenant from `run_infos`.
 
 ### Step 5: handle a held idempotency key
 
@@ -256,14 +256,14 @@ The insert above is the whole contract. Everything else belongs to the Go client
 - Never write `<prefix>steps`: a worker creates the step rows when it admits the run ([`evaluateKeys`](ds:block?id=sql-client-evaluatekeys-gnscfsy7) runs in that admission).
 - Never insert a run in any status other than `pending` or `scheduled`, and never update or delete an existing run. Cancel, retry, delete and reschedule go through a Go client (`Cancel`, `Retry`, `Delete`, `Reschedule`) or the `admin` HTTP API.
 - Never write the lease, failure or notification columns (`lease_*`, `fail_*`, `notified`, `notify_until`), the `locks`, `starts`, `schedules`, `ticks`, `signals` or `consumed` tables, or the `migrations` ledger.
-- Never write `bucket` or `rate_keys` (keep `''`, [`unevaluatedKeys`](ds:block?id=sql-unevaluatedkeys-y85mmxge)) or `run_ext.retry` (keep `NULL`; a per-job retry override is a Go `Job.Retry`).
+- Never write `bucket` or `rate_keys` (keep `''`, [`unevaluatedKeys`](ds:block?id=sql-unevaluatedkeys-y85mmxge)) or `run_exts.retry` (keep `NULL`; a per-job retry override is a Go `Job.Retry`).
 - Never change the schema: a column added by hand breaks nothing today but the next migration may collide with it.
 
 ## Pitfalls
 
 - The checks Go's [`Enqueue`](ds:block?id=sql-client-enqueue-k67k79h8) runs ([`workflow.ValidateJob`](ds:block?id=validatejob-a7nq3u2t), [`WithPayloadLimit`](ds:block?id=sql-withpayloadlimit-vufzfrhq), capability checks, enqueue middleware such as unique jobs or debounce) do not run for a foreign insert. A payload the workflow cannot decode fails the step, as it would for a bad payload from Go.
 - A run of a workflow no client registers stays pending forever ([`claimFilter`](ds:block?id=sql-client-claimfilter-fxuq8cus)): nothing executes it, and nothing reports it. Register the workflow before inserting runs for it.
-- Write all rows in one transaction. A `runs` row without its `run_ext` row reads as the `default` queue ([`queueOf`](ds:block?id=sql-queueof-xtfmjesa); a client serving only named queues never claims it), and one without its `run_info` row never gets a run timeout (`RunTimeout` lives there, [`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)).
+- Write all rows in one transaction. A `runs` row without its `run_exts` row reads as the `default` queue ([`queueOf`](ds:block?id=sql-queueof-xtfmjesa); a client serving only named queues never claims it), and one without its `run_infos` row never gets a run timeout (`RunTimeout` lives there, [`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)).
 - On MySQL use `utf8mb4` and keep the tables' `utf8mb4_bin` collation ([`decl.Type`](ds:block?id=decl-type-v6n2xk8p)): workflow names and keys compare byte for byte.
 - Transaction poolers are fine for the insert; only `pgnotify`'s `LISTEN` on the Go side ([`pgnotify.Notifier.Listen`](ds:block?id=pgnotify-notifier-listen-sc6f8es4)) needs a direct connection.
 - Write both IDs for a `scheduled` run and `NULL` for `scheduled_id` on a `pending` one, as the table above says: the `scheduled_id` is the `RunRef.ScheduledID` Go code hands to `Status` and `Cancel` before the run starts, and [`TestForeignInsert`](ds:block?id=enginetest-testforeigninsert-e8axw8f6) reads the delayed run's status by it.

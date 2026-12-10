@@ -37,7 +37,10 @@ const (
 	ledgerStem = "migrations"
 	lockStem   = "migrate"
 	//ds:def id=outbox-tablestem-bwgtu3j8 owner=@khanakia stability=stable
-	tableStem = "outbox"
+	tableStem = "outboxes"
+	// formerStem is the table's name before the naming convention, which the numbered
+	// release's history (legacy.go) names and Migrate renames it from.
+	formerStem = "outbox"
 )
 
 // defaultTablePrefix starts every table name, as in sqlstore.
@@ -154,10 +157,13 @@ type Outbox struct {
 	engine string
 	prefix string
 	schema string // Postgres schema (WithSchema); empty: the search_path
-	table  string // quoted, schema-qualified <prefix>outbox
-	ids    IDGenerator
-	clk    clock.Clock
-	log    *slog.Logger
+	table  string // quoted, schema-qualified <prefix>outboxes
+	// formerTable is table under its name before the naming convention,
+	// <prefix>outboxes, for the numbered release's history.
+	formerTable string
+	ids         IDGenerator
+	clk         clock.Clock
+	log         *slog.Logger
 	// noLegacyLock is WithoutLegacyMigrationLock's switch.
 	noLegacyLock bool
 }
@@ -202,8 +208,10 @@ func build(db *sql.DB, d sqlb.Dialect, opts []Option) (*Outbox, error) {
 			return nil, fmt.Errorf("%w: schema %q must match %s", workflow.ErrInvalid, o.schema, prefixPattern)
 		}
 		o.table = d.QuoteIdent(o.schema) + "." + d.QuoteIdent(o.prefix+tableStem)
+		o.formerTable = d.QuoteIdent(o.schema) + "." + d.QuoteIdent(o.prefix+formerStem)
 	} else {
 		o.table = d.QuoteIdent(o.prefix + tableStem)
+		o.formerTable = d.QuoteIdent(o.prefix + formerStem)
 	}
 	return o, nil
 }
@@ -253,8 +261,16 @@ func (o *Outbox) Write(ctx context.Context, tx *sql.Tx, job workflow.Job) (strin
 // quoted outbox table and each ? the dialect's placeholder. The statements
 // in this package hold no ? other than parameters and no string literal
 // with a brace.
-func (o *Outbox) sql(q string) string {
-	q = strings.ReplaceAll(q, "{t}", o.table)
+func (o *Outbox) sql(q string) string { return o.placeholders(strings.ReplaceAll(q, "{t}", o.table)) }
+
+// legacySQL is sql for the numbered release's history: {t} becomes the
+// table's quoted name before the naming convention.
+func (o *Outbox) legacySQL(q string) string {
+	return o.placeholders(strings.ReplaceAll(q, "{t}", o.formerTable))
+}
+
+// placeholders turns each ? of q into the dialect's placeholder.
+func (o *Outbox) placeholders(q string) string {
 	if o.d.Placeholder(1) == "?" {
 		return q
 	}

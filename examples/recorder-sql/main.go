@@ -44,7 +44,7 @@ const (
 	historyDialect = "sqlite"
 
 	// tablePrefix keeps the history's tables apart from the app's own
-	// (hist_runs, hist_steps, hist_events, hist_labels, hist_schema).
+	// (hist_runs, hist_steps, hist_events, hist_labels, hist_schemas).
 	tablePrefix = "hist_"
 
 	// txAttempts is how often a write transaction runs on contention
@@ -83,7 +83,7 @@ const (
 // The archive-table store, the second half of the demo.
 const (
 	// archivePrefix keeps the second store's tables apart from the first's
-	// in the same database: arch_runs and the rest, plus arch_archive, the
+	// in the same database: arch_runs and the rest, plus arch_archives, the
 	// table WithArchiveTable adds.
 	archivePrefix = "arch_"
 
@@ -318,7 +318,7 @@ func run(ctx context.Context, w io.Writer) (err error) {
 }
 
 // archiveTable is the second half of the demo: a store whose prune moves
-// each expired run into the arch_archive table in the same transaction as
+// each expired run into the arch_archives table in the same transaction as
 // the delete, then reads the archive back a page at a time and one run by
 // its reference.
 func archiveTable(ctx context.Context, w io.Writer, db *sql.DB, clk *clock.Fake) error {
@@ -331,7 +331,7 @@ func archiveTable(ctx context.Context, w io.Writer, db *sql.DB, clk *clock.Fake)
 		sqlrecorder.WithClock(clk),
 		// Retention decides what moves and when; the table is where it goes.
 		sqlrecorder.WithRetention(recorder.Retention{RetentionRule: recorder.RetentionRule{Runs: runsAge}}),
-		sqlrecorder.WithArchiveTable(), // Migrate also creates arch_archive
+		sqlrecorder.WithArchiveTable(), // Migrate also creates arch_archives
 	)
 	if err != nil {
 		return err

@@ -6,6 +6,7 @@ package sqlrecorder
 func labelsTable(dialect Dialect) tableDef {
 	return tableDef{
 		name: tableLabels,
+		typ:  "Label",
 		cols: []columnDef{
 			{"run_key", dialect.idType(keyWidth), notNull},
 			{"k", dialect.idType(nameWidth), notNull},
@@ -16,7 +17,7 @@ func labelsTable(dialect Dialect) tableDef {
 		indexes: []indexDef{
 			// A label filter: the runs with a key and value (MySQL indexes
 			// the first mysqlLabelPrefix characters of the value).
-			{name: "kv", cols: []string{"k", "v"}, mysqlPrefix: map[string]int{"v": mysqlLabelPrefix}},
+			indexDef{cols: []string{"k", "v"}, mysqlPrefix: map[string]int{"v": mysqlLabelPrefix}}.formerly("kv"),
 		},
 	}
 }

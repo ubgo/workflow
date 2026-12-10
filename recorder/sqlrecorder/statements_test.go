@@ -228,9 +228,9 @@ func TestMigrateStatements(t *testing.T) {
 		insert  string
 		creates int
 	}{
-		{Postgres, `SELECT MAX("version") FROM "p_schema"`, `INSERT INTO "p_schema" ("version") SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM "p_schema" AS x)`, 15},
-		{MySQL, "SELECT MAX(`version`) FROM `p_schema`", "INSERT INTO `p_schema` (`version`) SELECT ? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM `p_schema` AS x)", 5},
-		{SQLite, `SELECT MAX("version") FROM "p_schema"`, `INSERT INTO "p_schema" ("version") SELECT ? WHERE NOT EXISTS (SELECT 1 FROM "p_schema" AS x)`, 15},
+		{Postgres, `SELECT MAX("version") FROM "p_schemas"`, `INSERT INTO "p_schemas" ("version") SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM "p_schemas" AS x WHERE x."version" >= $2)`, 15},
+		{MySQL, "SELECT MAX(`version`) FROM `p_schemas`", "INSERT INTO `p_schemas` (`version`) SELECT ? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM `p_schemas` AS x WHERE x.`version` >= ?)", 5},
+		{SQLite, `SELECT MAX("version") FROM "p_schemas"`, `INSERT INTO "p_schemas" ("version") SELECT ? WHERE NOT EXISTS (SELECT 1 FROM "p_schemas" AS x WHERE x."version" >= ?)`, 15},
 	}
 	for _, c := range cases {
 		t.Run(string(c.d), func(t *testing.T) {
@@ -243,7 +243,7 @@ func TestMigrateStatements(t *testing.T) {
 				t.Fatalf("%d statements, first %q", len(st), st[0].query)
 			}
 			last := st[len(st)-1]
-			if last.query != c.insert || len(last.args) != 1 || last.args[0] != int64(SchemaVersion) {
+			if last.query != c.insert || len(last.args) != 2 || last.args[0] != int64(SchemaVersion) || last.args[1] != int64(SchemaVersion) {
 				t.Fatalf("version insert = %q %v", last.query, last.args)
 			}
 			for i, x := range st[1 : len(st)-1] {
@@ -282,7 +282,7 @@ func TestWriteStatements(t *testing.T) {
 			want := []string{"SELECT", "INSERT", "DELETE", "INSERT", "INSERT"}
 			if d == SQLite {
 				want = append([]string{"UPDATE"}, want...)
-				if st[0].query != `UPDATE "p_schema" SET "version" = "version" WHERE 1 = 0` {
+				if st[0].query != `UPDATE "p_schemas" SET "version" = "version" WHERE 1 = 0` {
 					t.Fatalf("sqlite lock = %q", st[0].query)
 				}
 				st = st[1:]
@@ -507,7 +507,7 @@ func TestMigrateOnAnEmptyVersionAnswer(t *testing.T) {
 	if err := s.Migrate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if st := rec.take(); len(st) != 17 || !strings.HasPrefix(st[len(st)-1].query, `INSERT INTO "p_schema"`) {
+	if st := rec.take(); len(st) != 17 || !strings.HasPrefix(st[len(st)-1].query, `INSERT INTO "p_schemas"`) {
 		t.Fatalf("%d statements", len(st))
 	}
 }

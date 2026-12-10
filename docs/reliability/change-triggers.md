@@ -76,6 +76,7 @@ The rest of the spec:
 - `Priority` is the job's priority.
 - `Name` is the trigger's name, by default the outbox's table prefix ([`wf_`](ds:block?id=outbox-defaulttableprefix-rjhz5epr) unless set), the table and `_outbox` (`wf_accounts_outbox`, filled in by [`checkTrigger`](ds:block?id=outbox-outbox-checktrigger-54jagn5j)). Set it to put two triggers on one table.
 - The outbox options `WithTablePrefix` and `WithSchema` say which outbox table the entries go to, as for `outbox.New`.
+- A trigger names the outbox table in its body. The outbox table is `<prefix>outboxes` since the tables took the convention's names; a trigger made before that names `<prefix>outbox`, which the upgrade renames, so on Postgres and MySQL re-create it with this release's statements after the upgrade (SQLite rewrites a trigger's body when the table it names is renamed) ([Table and index names](../operations/migrations.md#table-and-index-names)).
 
 ## Try it
 

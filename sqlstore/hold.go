@@ -13,7 +13,7 @@ import (
 // CapHoldWhileRunning), migration 013_run_hold.
 //
 // Every run of a workflow with a HoldWhileRunning key gets one
-// <prefix>run_hold row when it is admitted, parked 0. A run parks (parked
+// <prefix>run_holds row when it is admitted, parked 0. A run parks (parked
 // 1) when it has no step running and no step claimable now: every
 // unfinished step is in a retry backoff, snoozed, asleep, waiting for a
 // signal or waiting for a parent. A parked run does not count in the
@@ -42,10 +42,10 @@ import (
 // HoldWhileRunning key, whether it is parked.
 //
 //ds:def id=sql-tblrunhold-c5w8rk2p owner=@khanakia stability=stable
-const tblRunHold = "run_hold"
+const tblRunHold = "run_holds"
 
 // notParked is the claim filter's guard: no step of a parked run.
-const notParked = "NOT EXISTS (SELECT 1 FROM {run_hold} hh WHERE hh.run_id = st.run_id AND hh.parked = 1)"
+const notParked = "NOT EXISTS (SELECT 1 FROM {run_holds} hh WHERE hh.run_id = st.run_id AND hh.parked = 1)"
 
 // errClaimParked rolls back a claim that found its run parked.
 var errClaimParked = errors.New("sqlstore: the claimed step's run is parked")
@@ -67,10 +67,10 @@ func holdOf(wf workflow.Workflow, limit int) workflow.ConcurrencyHold {
 // holdStart gives run id, just admitted in tx, its run_hold row, replacing
 // any a previous admission (before a Retry) left.
 func (c *Client) holdStart(ctx context.Context, tx *sql.Tx, id string) error {
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_hold} WHERE run_id = ?", id); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_holds} WHERE run_id = ?", id); err != nil {
 		return err
 	}
-	_, err := c.st.exec(ctx, tx, "INSERT INTO {run_hold} (run_id, parked, n) VALUES (?, 0, 0)", id)
+	_, err := c.st.exec(ctx, tx, "INSERT INTO {run_holds} (run_id, parked, n) VALUES (?, 0, 0)", id)
 	return err
 }
 
@@ -83,12 +83,12 @@ func (c *Client) holdClaim(ctx context.Context, tx *sql.Tx, a *attempt) error {
 	if reg == nil || !holdWhileRunning(reg.wf) {
 		return nil
 	}
-	n, err := c.st.execN(ctx, tx, "UPDATE {run_hold} SET n = n + 1 WHERE run_id = ? AND parked = 0", a.runID)
+	n, err := c.st.execN(ctx, tx, "UPDATE {run_holds} SET n = n + 1 WHERE run_id = ? AND parked = 0", a.runID)
 	if err != nil || n > 0 {
 		return err
 	}
 	var rows int64
-	if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {run_hold} WHERE run_id = ?", []any{a.runID}, &rows); err != nil {
+	if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {run_holds} WHERE run_id = ?", []any{a.runID}, &rows); err != nil {
 		return err
 	}
 	if rows > 0 {
@@ -124,7 +124,7 @@ func (c *Client) park(ctx context.Context, id string) (bool, error) {
 	parked := false
 	err := c.st.tx(ctx, func(tx *sql.Tx) error {
 		parked = false
-		n, err := c.st.execN(ctx, tx, "UPDATE {run_hold} SET parked = 1, n = n + 1 WHERE run_id = ? AND parked = 0", id)
+		n, err := c.st.execN(ctx, tx, "UPDATE {run_holds} SET parked = 1, n = n + 1 WHERE run_id = ? AND parked = 0", id)
 		if err != nil || n == 0 {
 			return err
 		}
@@ -186,7 +186,7 @@ func (c *Client) parkIdle(ctx context.Context) error {
 	var id string
 	args := append(append([]any(nil), names...), runActive, stepRunning, stepReady, stepSnoozed, c.nowNanos(), c.fetch)
 	err := c.st.each(ctx, c.st.db, "SELECT r.id FROM {runs} r WHERE r.workflow IN ("+inList(len(names))+") AND r.status = ?"+
-		" AND r.id IN (SELECT run_id FROM {run_hold} WHERE parked = 0)"+
+		" AND r.id IN (SELECT run_id FROM {run_holds} WHERE parked = 0)"+
 		" AND NOT EXISTS (SELECT 1 FROM {steps} st WHERE st.run_id = r.id AND (st.status = ? OR (st.status IN (?, ?) AND st.due <= ?)))"+
 		" ORDER BY r.seq LIMIT ?", args, func() error { ids = append(ids, id); return nil }, &id)
 	if err != nil {
@@ -250,7 +250,7 @@ func (c *Client) rejoinRuns(ctx context.Context, tx *sql.Tx, wf workflow.Workflo
 	vw, vargs := c.versionWhere("r.id", "r.workflow")
 	args := append(append([]any{wf.Name, runActive, stepReady, stepSnoozed, c.nowNanos()}, vargs...), c.fetch)
 	err := c.st.each(ctx, tx, "SELECT "+runCols+" FROM {runs} r WHERE workflow = ? AND status = ?"+
-		" AND id IN (SELECT run_id FROM {run_hold} WHERE parked = 1)"+
+		" AND id IN (SELECT run_id FROM {run_holds} WHERE parked = 1)"+
 		" AND EXISTS (SELECT 1 FROM {steps} st WHERE st.run_id = r.id AND st.status IN (?, ?) AND st.due <= ?)"+
 		" AND "+vw+" ORDER BY priority DESC, seq LIMIT ?",
 		args, func() error { cp := r; rows = append(rows, &cp); return nil }, r.targets()...)
@@ -282,6 +282,6 @@ func (c *Client) storedLimitKeys(ctx context.Context, tx *sql.Tx, wf workflow.Wo
 // admission transaction that found room for them. It reports whether the
 // run was still parked.
 func (c *Client) unpark(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
-	n, err := c.st.execN(ctx, tx, "UPDATE {run_hold} SET parked = 0, n = n + 1 WHERE run_id = ? AND parked = 1", id)
+	n, err := c.st.execN(ctx, tx, "UPDATE {run_holds} SET parked = 0, n = n + 1 WHERE run_id = ? AND parked = 1", id)
 	return n > 0, err
 }

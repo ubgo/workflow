@@ -123,7 +123,7 @@ func TestLabelFilterReadsTheIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 		joined := strings.Join(plan, "\n")
-		if !strings.Contains(joined, prefix+"run_labels_kv") {
+		if !strings.Contains(joined, strings.ReplaceAll(prefix, "_", "")+"runlabel_lkey_lval_run_id") {
 			t.Fatalf("the filter %+v does not read the label index; plan:\n%s", q, joined)
 		}
 	}

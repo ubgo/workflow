@@ -12,7 +12,7 @@ import (
 )
 
 // PromiseStore is a durable workflow.PromiseStore: each settled promise
-// is a row of the journal table (<prefix>journal) under a run id no run
+// is a row of the journal table (<prefix>journals) under a run id no run
 // ever has, so it needs no table or migration of its own beyond
 // JournalStore's. Settle is an insert decided by the table's primary key:
 // of two processes settling one promise at once, one insert succeeds and
@@ -81,7 +81,7 @@ func (s *PromiseStore) Settle(ctx context.Context, id string, val []byte) ([]byt
 	if val == nil {
 		val = []byte{}
 	}
-	_, err := s.st.exec(ctx, s.st.db, "INSERT INTO {journal} (run_id, key_hash, jkey, val) VALUES (?, ?, ?, ?)", promiseRun, keyHash(id), id, val)
+	_, err := s.st.exec(ctx, s.st.db, "INSERT INTO {journals} (run_id, key_hash, jkey, val) VALUES (?, ?, ?, ?)", promiseRun, keyHash(id), id, val)
 	if err == nil {
 		return append([]byte{}, val...), true, nil
 	}
@@ -103,7 +103,7 @@ func (s *PromiseStore) Settle(ctx context.Context, id string, val []byte) ([]byt
 // Get implements workflow.PromiseStore.
 func (s *PromiseStore) Get(ctx context.Context, id string) ([]byte, bool, error) {
 	var val []byte
-	err := s.st.one(ctx, s.st.db, "SELECT val FROM {journal} WHERE run_id = ? AND key_hash = ?", []any{promiseRun, keyHash(id)}, &val)
+	err := s.st.one(ctx, s.st.db, "SELECT val FROM {journals} WHERE run_id = ? AND key_hash = ?", []any{promiseRun, keyHash(id)}, &val)
 	if errors.Is(err, sqlb.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -115,7 +115,7 @@ func (s *PromiseStore) Get(ctx context.Context, id string) ([]byte, bool, error)
 
 // Delete implements workflow.PromiseStore.
 func (s *PromiseStore) Delete(ctx context.Context, id string) error {
-	if _, err := s.st.exec(ctx, s.st.db, "DELETE FROM {journal} WHERE run_id = ? AND key_hash = ?", promiseRun, keyHash(id)); err != nil {
+	if _, err := s.st.exec(ctx, s.st.db, "DELETE FROM {journals} WHERE run_id = ? AND key_hash = ?", promiseRun, keyHash(id)); err != nil {
 		return fmt.Errorf("sqlstore: promise delete: %w", err)
 	}
 	return nil

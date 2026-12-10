@@ -88,7 +88,7 @@ func (c *Client) evaluateKeys(ctx context.Context, tx *sql.Tx, reg *registered, 
 		bucket, rk, r.id, unevaluatedKeys); err != nil {
 		return err
 	}
-	if _, err := c.st.exec(ctx, tx, "UPDATE {run_ext} SET queue = ? WHERE run_id = ? AND queue = ''",
+	if _, err := c.st.exec(ctx, tx, "UPDATE {run_exts} SET queue = ? WHERE run_id = ? AND queue = ''",
 		workflow.EffectiveQueue(reg.wf, workflow.Job{}), r.id); err != nil {
 		return err
 	}

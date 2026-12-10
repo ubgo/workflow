@@ -478,7 +478,7 @@ func (c *Client) finalizeFailure(ctx context.Context, f failClaim) {
 	var wfName string
 	var input []byte
 	var msg, step, kind sql.NullString
-	err := c.st.one(ctx, c.st.db, "SELECT r.workflow, r.fail_input, r.err, r.fail_step, i.timeout FROM {runs} r LEFT JOIN {run_info} i ON i.run_id = r.id"+
+	err := c.st.one(ctx, c.st.db, "SELECT r.workflow, r.fail_input, r.err, r.fail_step, i.timeout FROM {runs} r LEFT JOIN {run_infos} i ON i.run_id = r.id"+
 		" WHERE r.id = ? AND r.status = ? AND r.fail_token = ?",
 		[]any{f.runID, runFailing, f.token}, &wfName, &input, &msg, &step, &kind)
 	if err != nil {
@@ -625,7 +625,7 @@ func (c *Client) startStep(ctx context.Context, tx *sql.Tx, reg *registered, row
 	var sigID int64
 	var payload []byte
 	err = c.st.one(ctx, tx, `SELECT id, payload FROM {signals} WHERE name = ? AND ev_key = ? AND id > ?
-		AND id NOT IN (SELECT signal_id FROM {consumed} WHERE run_id = ?) ORDER BY id LIMIT 1`,
+		AND id NOT IN (SELECT signal_id FROM {consumeds} WHERE run_id = ?) ORDER BY id LIMIT 1`,
 		[]any{s.Wait.Event, key, row.sigFloor, row.id}, &sigID, &payload)
 	if errors.Is(err, sqlb.ErrNoRows) {
 		return nil
@@ -640,7 +640,7 @@ func (c *Client) startStep(ctx context.Context, tx *sql.Tx, reg *registered, row
 // step with the payload. The consumed row's primary key is the guard that
 // one run never takes one signal twice.
 func (c *Client) takeSignal(ctx context.Context, tx *sql.Tx, reg *registered, row *runRow, step string, sigID int64, payload []byte, o *txOut) error {
-	if _, err := c.st.exec(ctx, tx, "INSERT INTO {consumed} (run_id, signal_id) VALUES (?, ?)", row.id, sigID); err != nil {
+	if _, err := c.st.exec(ctx, tx, "INSERT INTO {consumeds} (run_id, signal_id) VALUES (?, ?)", row.id, sigID); err != nil {
 		return err
 	}
 	return c.completeStep(ctx, tx, reg, row, step, payload, o)

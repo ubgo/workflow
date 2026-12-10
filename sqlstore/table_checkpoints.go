@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func checkpointsTable() table {
 	return decl.Table{
 		Stem: tblCheckpoints,
+		Type: "Checkpoint",
 		Cols: []decl.Column{
 			decl.Col("run_id", decl.ID),
 			decl.Col("step", decl.Name),

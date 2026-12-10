@@ -155,7 +155,7 @@ func (c *Client) setSchedulePause(ctx context.Context, t workflow.ScheduleTarget
 				if _, err := c.st.exec(ctx, tx, "DELETE FROM {pauses} WHERE kind = ?", pauseSchedules); err != nil {
 					return err
 				}
-				_, err := c.st.exec(ctx, tx, "UPDATE {schedule_ext} SET paused = 0")
+				_, err := c.st.exec(ctx, tx, "UPDATE {schedule_exts} SET paused = 0")
 				return err
 			})
 		}
@@ -173,7 +173,7 @@ func (c *Client) setSchedulePause(ctx context.Context, t workflow.ScheduleTarget
 		return fmt.Errorf("%w: schedule %q", workflow.ErrNotFound, id)
 	}
 	err := c.withScheduleExt(ctx, id, func(tx *sql.Tx) error {
-		_, err := c.st.exec(ctx, tx, "UPDATE {schedule_ext} SET paused = ? WHERE schedule_id = ?", flag(paused), id)
+		_, err := c.st.exec(ctx, tx, "UPDATE {schedule_exts} SET paused = ? WHERE schedule_id = ?", flag(paused), id)
 		return err
 	})
 	if err == nil {
@@ -206,7 +206,7 @@ func (c *Client) withScheduleExt(ctx context.Context, id string, fn func(tx *sql
 // missing. The update comes first so the transaction opens with a write
 // (SQLite then takes its write lock up front).
 func (c *Client) ensureScheduleExt(ctx context.Context, tx *sql.Tx, id string) error {
-	n, err := c.st.execN(ctx, tx, "UPDATE {schedule_ext} SET schedule_id = schedule_id WHERE schedule_id = ?", id)
+	n, err := c.st.execN(ctx, tx, "UPDATE {schedule_exts} SET schedule_id = schedule_id WHERE schedule_id = ?", id)
 	if err != nil {
 		return err
 	}
@@ -214,7 +214,7 @@ func (c *Client) ensureScheduleExt(ctx context.Context, tx *sql.Tx, id string) e
 		return nil
 	}
 	var have int64
-	if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {schedule_ext} WHERE schedule_id = ?", []any{id}, &have); err != nil {
+	if err := c.st.one(ctx, tx, "SELECT COUNT(*) FROM {schedule_exts} WHERE schedule_id = ?", []any{id}, &have); err != nil {
 		return err
 	}
 	if have > 0 {
@@ -222,7 +222,7 @@ func (c *Client) ensureScheduleExt(ctx context.Context, tx *sql.Tx, id string) e
 		// value; the row is there.
 		return nil
 	}
-	_, err = c.st.exec(ctx, tx, "INSERT INTO {schedule_ext} (schedule_id, windows, paused) VALUES (?, '', 0)", id)
+	_, err = c.st.exec(ctx, tx, "INSERT INTO {schedule_exts} (schedule_id, windows, paused) VALUES (?, '', 0)", id)
 	return err
 }
 

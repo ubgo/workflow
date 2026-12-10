@@ -19,7 +19,7 @@ import (
 // bound. A schedule without a row uses the defaults.
 //
 //ds:def id=sql-tblschedulespec-7cmnxgk2 owner=@khanakia stability=stable
-const tblScheduleSpec = "schedule_spec"
+const tblScheduleSpec = "schedule_specs"
 
 // scheduleSpec is one schedule's schedule_spec settings.
 type scheduleSpec struct {
@@ -43,7 +43,7 @@ func declaredSpec(wf workflow.Workflow) scheduleSpec {
 // writeSpec stores spec as schedule id's settings in tx: no row for the
 // defaults. The delete comes first so the transaction opens with a write.
 func (c *Client) writeSpec(ctx context.Context, tx *sql.Tx, id string, spec scheduleSpec) error {
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_spec} WHERE schedule_id = ?", id); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_specs} WHERE schedule_id = ?", id); err != nil {
 		return err
 	}
 	if spec.isZero() {
@@ -53,7 +53,7 @@ func (c *Client) writeSpec(ctx context.Context, tx *sql.Tx, id string, spec sche
 	if spec.seconds {
 		sec = 1
 	}
-	_, err := c.st.exec(ctx, tx, "INSERT INTO {schedule_spec} (schedule_id, seconds, active_from, active_until, keep_runs) VALUES (?, ?, ?, ?, ?)",
+	_, err := c.st.exec(ctx, tx, "INSERT INTO {schedule_specs} (schedule_id, seconds, active_from, active_until, keep_runs) VALUES (?, ?, ?, ?, ?)",
 		id, sec, nanosOrZero(spec.active.From), nanosOrZero(spec.active.Until), spec.keep)
 	return err
 }
@@ -153,7 +153,7 @@ func (c *Client) trimHistories(ctx context.Context) error {
 	var list []dueSchedule
 	var id string
 	var keep int64
-	err := c.st.each(ctx, c.st.db, "SELECT p.schedule_id, p.keep_runs FROM {schedule_spec} p JOIN {schedules} s ON s.id = p.schedule_id WHERE s."+c.inNames()+
+	err := c.st.each(ctx, c.st.db, "SELECT p.schedule_id, p.keep_runs FROM {schedule_specs} p JOIN {schedules} s ON s.id = p.schedule_id WHERE s."+c.inNames()+
 		" AND p.keep_runs > 0", c.nameArgs(), func() error {
 		list = append(list, dueSchedule{id: id, spec: scheduleSpec{keep: int(keep)}})
 		return nil
@@ -173,7 +173,7 @@ func (c *Client) trimHistories(ctx context.Context) error {
 // ended, so the history holds the bound without waiting for the next fire.
 func (c *Client) keepAfterEnd(ctx context.Context, id string) {
 	var keep int64
-	err := c.st.one(ctx, c.st.db, "SELECT keep_runs FROM {schedule_spec} WHERE schedule_id = ?", []any{id}, &keep)
+	err := c.st.one(ctx, c.st.db, "SELECT keep_runs FROM {schedule_specs} WHERE schedule_id = ?", []any{id}, &keep)
 	if errors.Is(err, sqlb.ErrNoRows) || (err == nil && keep <= 0) {
 		return
 	}

@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func leadersTable() table {
 	return decl.Table{
 		Stem: tblLeaders,
+		Type: "Leader",
 		Cols: []decl.Column{
 			decl.Col("name", decl.Name),
 			decl.Col("holder", decl.Name),

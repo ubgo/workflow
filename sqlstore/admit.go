@@ -200,7 +200,7 @@ func (c *Client) admitLocked(ctx context.Context, tx *sql.Tx, reg *registered, o
 		var r runRow
 		q := "SELECT " + runCols + " FROM {runs} r WHERE workflow = ? AND status IN (?, ?)"
 		if wf.Concurrency.Hold.WhileRunning() {
-			q += " AND NOT EXISTS (SELECT 1 FROM {run_hold} h WHERE h.run_id = r.id AND h.parked = 1)"
+			q += " AND NOT EXISTS (SELECT 1 FROM {run_holds} h WHERE h.run_id = r.id AND h.parked = 1)"
 		}
 		err := c.st.each(ctx, tx, q+" ORDER BY seq",
 			[]any{wf.Name, runActive, runFailing}, func() error { cp := r; active[r.bucket] = append(active[r.bucket], &cp); return nil },

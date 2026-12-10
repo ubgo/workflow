@@ -16,11 +16,11 @@ import (
 // migration 003 (which has no row).
 //
 //ds:def id=sql-queueof-xtfmjesa owner=@khanakia stability=stable
-const queueOf = "COALESCE((SELECT rq.queue FROM {run_ext} rq WHERE rq.run_id = st.run_id), '" + workflow.DefaultQueue + "')"
+const queueOf = "COALESCE((SELECT rq.queue FROM {run_exts} rq WHERE rq.run_id = st.run_id), '" + workflow.DefaultQueue + "')"
 
 // queueOfAs is queueOf for the step row aliased alias.
 func queueOfAs(alias string) string {
-	return "COALESCE((SELECT rq.queue FROM {run_ext} rq WHERE rq.run_id = " + alias + ".run_id), '" + workflow.DefaultQueue + "')"
+	return "COALESCE((SELECT rq.queue FROM {run_exts} rq WHERE rq.run_id = " + alias + ".run_id), '" + workflow.DefaultQueue + "')"
 }
 
 // notPaused is the predicate that keeps the step row aliased st out of a
@@ -143,7 +143,7 @@ func (c *Client) insertRunExt(ctx context.Context, tx *sql.Tx, reg *registered, 
 	if key != "" {
 		idem = key
 	}
-	_, err = c.st.exec(ctx, tx, "INSERT INTO {run_ext} (run_id, queue, idem_key, retry, started_at, discarded) VALUES (?, ?, ?, ?, 0, 0)",
+	_, err = c.st.exec(ctx, tx, "INSERT INTO {run_exts} (run_id, queue, idem_key, retry, started_at, discarded) VALUES (?, ?, ?, ?, 0, 0)",
 		id, runQueue(reg, job), idem, retry)
 	return err
 }

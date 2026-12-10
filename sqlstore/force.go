@@ -29,7 +29,7 @@ func (c *Client) ForceComplete(ctx context.Context, ref workflow.RunRef) error {
 		if err != nil || n == 0 {
 			return err
 		}
-		if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_forced} WHERE run_id = ?", row.id); err != nil {
+		if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_forceds} WHERE run_id = ?", row.id); err != nil {
 			return err
 		}
 		if err := c.cancelSteps(ctx, tx, row.id); err != nil {
@@ -61,10 +61,10 @@ func (c *Client) ForceFail(ctx context.Context, ref workflow.RunRef, reason stri
 		// The flag, not the message, is what makes the run's error match
 		// workflow.ErrForced (runError): a step's own error may begin with
 		// the same words.
-		if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_forced} WHERE run_id = ?", row.id); err != nil {
+		if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_forceds} WHERE run_id = ?", row.id); err != nil {
 			return err
 		}
-		_, err = c.st.exec(ctx, tx, "INSERT INTO {run_forced} (run_id) VALUES (?)", row.id)
+		_, err = c.st.exec(ctx, tx, "INSERT INTO {run_forceds} (run_id) VALUES (?)", row.id)
 		return err
 	})
 }

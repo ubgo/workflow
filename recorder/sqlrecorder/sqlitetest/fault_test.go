@@ -236,7 +236,7 @@ func openDB(t *testing.T) (*sql.DB, *injector) {
 func dump(t *testing.T, db *sql.DB, prefix string) string {
 	t.Helper()
 	var b strings.Builder
-	for _, tbl := range []string{"runs", "steps", "events", "labels", "schema"} {
+	for _, tbl := range []string{"runs", "steps", "events", "labels", "schemas"} {
 		rows, err := db.Query(`SELECT * FROM "` + prefix + tbl + `"`)
 		if err != nil {
 			t.Fatalf("dump %s: %v", tbl, err)

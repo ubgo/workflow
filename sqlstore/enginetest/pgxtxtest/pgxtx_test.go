@@ -178,7 +178,7 @@ func TestRollbackInPgxTx(t *testing.T) {
 		t.Fatalf("Status after rollback: %v, want ErrNotFound", err)
 	}
 	var n int
-	if err := conn.QueryRow(ctx, "SELECT COUNT(*) FROM "+prefix+"outbox").Scan(&n); err != nil {
+	if err := conn.QueryRow(ctx, "SELECT COUNT(*) FROM "+prefix+"outboxes").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 || runs.Load() != 0 {

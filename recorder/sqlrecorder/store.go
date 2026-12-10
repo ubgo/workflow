@@ -20,7 +20,7 @@ import (
 // Defaults of a Store.
 const (
 	// DefaultTablePrefix starts every table name: wf_rec_runs,
-	// wf_rec_steps, wf_rec_events, wf_rec_labels and wf_rec_schema.
+	// wf_rec_steps, wf_rec_events, wf_rec_labels and wf_rec_schemas.
 	//
 	//ds:def id=sqlrec-defaulttableprefix-af54bca4 owner=@khanakia stability=stable
 	DefaultTablePrefix = "wf_rec_"
@@ -64,7 +64,7 @@ type Store struct {
 	clk       clock.Clock
 	retention recorder.Retention
 	// archiveTable is WithArchiveTable: stage two moves runs into
-	// <prefix>archive in the delete's transaction.
+	// <prefix>archives in the delete's transaction.
 	archiveTable bool
 	attempts     int
 	retryable    func(error) bool

@@ -14,7 +14,7 @@ import (
 )
 
 // WithArchiveTable makes Prune's stage two move each expired run into
-// <prefix>archive (created by Migrate for a store with this option; the
+// <prefix>archives (created by Migrate for a store with this option; the
 // default schema and SchemaVersion do not change) instead of only
 // deleting it: the whole record (run, steps, events, labels) is written
 // there as one JSON row in the same transaction that deletes it from the

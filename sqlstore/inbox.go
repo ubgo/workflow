@@ -13,7 +13,7 @@ import (
 )
 
 // Inbox is a durable workflow.Inbox (MQ-15, TX-07): the message IDs each
-// consumer claimed or processed are rows of <prefix>inbox, so a message
+// consumer claimed or processed are rows of <prefix>inboxes, so a message
 // redelivered to any process sharing the database is processed once. Like
 // UniqueStore it needs no running Client: build it with NewInbox over any
 // *sql.DB (an app on Hatchet with a database, a broker consumer), or take
@@ -104,7 +104,7 @@ func (s *Inbox) Claim(ctx context.Context, key workflow.InboxKey, lease time.Dur
 	for range inboxAttempts {
 		var n int64
 		err := s.st.retry(ctx, func() (err error) {
-			n, err = s.st.execN(ctx, s.st.db, "UPDATE {inbox} SET state = ?, token = ?, until_ns = ? WHERE key_hash = ? AND until_ns <= ?",
+			n, err = s.st.execN(ctx, s.st.db, "UPDATE {inboxes} SET state = ?, token = ?, until_ns = ? WHERE key_hash = ? AND until_ns <= ?",
 				inboxHeld, token, until, h, at)
 			return err
 		})
@@ -115,7 +115,7 @@ func (s *Inbox) Claim(ctx context.Context, key workflow.InboxKey, lease time.Dur
 			return workflow.InboxClaimed, token, nil
 		}
 		err = s.st.retry(ctx, func() error {
-			_, err := s.st.exec(ctx, s.st.db, "INSERT INTO {inbox} (key_hash, consumer, msg_id, state, token, until_ns) VALUES (?, ?, ?, ?, ?, ?)",
+			_, err := s.st.exec(ctx, s.st.db, "INSERT INTO {inboxes} (key_hash, consumer, msg_id, state, token, until_ns) VALUES (?, ?, ?, ?, ?, ?)",
 				h, key.Consumer, key.ID, inboxHeld, token, until)
 			return err
 		})
@@ -127,7 +127,7 @@ func (s *Inbox) Claim(ctx context.Context, key workflow.InboxKey, lease time.Dur
 		}
 		var state string
 		var untilNs int64
-		err = s.st.one(ctx, s.st.db, "SELECT state, until_ns FROM {inbox} WHERE key_hash = ?", []any{h}, &state, &untilNs)
+		err = s.st.one(ctx, s.st.db, "SELECT state, until_ns FROM {inboxes} WHERE key_hash = ?", []any{h}, &state, &untilNs)
 		if errors.Is(err, sqlb.ErrNoRows) {
 			continue // released in between: claim again
 		}
@@ -149,7 +149,7 @@ func (s *Inbox) Claim(ctx context.Context, key workflow.InboxKey, lease time.Dur
 func (s *Inbox) Complete(ctx context.Context, key workflow.InboxKey, token string, keep time.Duration, now time.Time) error {
 	var n int64
 	err := s.st.retry(ctx, func() (err error) {
-		n, err = s.st.execN(ctx, s.st.db, "UPDATE {inbox} SET state = ?, until_ns = ? WHERE key_hash = ? AND token = ? AND state = ?",
+		n, err = s.st.execN(ctx, s.st.db, "UPDATE {inboxes} SET state = ?, until_ns = ? WHERE key_hash = ? AND token = ? AND state = ?",
 			inboxDone, now.Add(keep).UnixNano(), keyHash(key.String()), token, inboxHeld)
 		return err
 	})
@@ -165,7 +165,7 @@ func (s *Inbox) Complete(ctx context.Context, key workflow.InboxKey, token strin
 // Release implements workflow.Inbox.
 func (s *Inbox) Release(ctx context.Context, key workflow.InboxKey, token string) error {
 	err := s.st.retry(ctx, func() error {
-		_, err := s.st.exec(ctx, s.st.db, "DELETE FROM {inbox} WHERE key_hash = ? AND token = ? AND state = ?", keyHash(key.String()), token, inboxHeld)
+		_, err := s.st.exec(ctx, s.st.db, "DELETE FROM {inboxes} WHERE key_hash = ? AND token = ? AND state = ?", keyHash(key.String()), token, inboxHeld)
 		return err
 	})
 	if err != nil {
@@ -194,7 +194,7 @@ func (s *Inbox) MarkTx(ctx context.Context, tx *sql.Tx, key workflow.InboxKey, k
 		return false, fmt.Errorf("%w: sqlstore: inbox key needs a Consumer and an ID", workflow.ErrInvalid)
 	}
 	h, at, until := keyHash(key.String()), now.UnixNano(), now.Add(keep).UnixNano()
-	n, err := s.st.execN(ctx, tx, "UPDATE {inbox} SET state = ?, token = ?, until_ns = ? WHERE key_hash = ? AND until_ns <= ?",
+	n, err := s.st.execN(ctx, tx, "UPDATE {inboxes} SET state = ?, token = ?, until_ns = ? WHERE key_hash = ? AND until_ns <= ?",
 		inboxDone, "", until, h, at)
 	if err != nil {
 		return false, fmt.Errorf("sqlstore: inbox mark: %w", err)
@@ -205,7 +205,7 @@ func (s *Inbox) MarkTx(ctx context.Context, tx *sql.Tx, key workflow.InboxKey, k
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+inboxSavepoint); err != nil {
 		return false, fmt.Errorf("sqlstore: inbox mark: savepoint: %w", err)
 	}
-	_, err = s.st.exec(ctx, tx, "INSERT INTO {inbox} (key_hash, consumer, msg_id, state, token, until_ns) VALUES (?, ?, ?, ?, ?, ?)",
+	_, err = s.st.exec(ctx, tx, "INSERT INTO {inboxes} (key_hash, consumer, msg_id, state, token, until_ns) VALUES (?, ?, ?, ?, ?, ?)",
 		h, key.Consumer, key.ID, inboxDone, "", until)
 	if err == nil {
 		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT "+inboxSavepoint); err != nil {
@@ -229,5 +229,5 @@ func (s *Inbox) MarkTx(ctx context.Context, tx *sql.Tx, key workflow.InboxKey, k
 //
 //ds:def id=sql-inbox-pruneexpired-s434c38w owner=@khanakia stability=stable
 func (s *Inbox) PruneExpired(ctx context.Context, now time.Time) (int64, error) {
-	return s.st.execN(ctx, s.st.db, "DELETE FROM {inbox} WHERE until_ns <= ?", now.UnixNano())
+	return s.st.execN(ctx, s.st.db, "DELETE FROM {inboxes} WHERE until_ns <= ?", now.UnixNano())
 }

@@ -2,12 +2,14 @@ package outbox
 
 import "github.com/ubgo/workflow/sqlstore/internal/decl"
 
-// table is wf_outbox: one row is one job written in an application's
+// table is wf_outboxes: one row is one job written in an application's
 // transaction and waiting for the relay to enqueue it on the target queue,
 // or dead after its last failed attempt.
 func table() decl.Table {
 	return decl.Table{
 		Stem: tableStem,
+		Type: "Outbox",
+		Was:  formerStem,
 		Cols: []decl.Column{
 			// seq is the relay order: first written, first relayed; it is
 			// the key.
@@ -41,9 +43,9 @@ func table() decl.Table {
 		},
 		Indexes: []decl.Index{
 			// The relay's claim: pending entries that are due.
-			decl.Ix("claim", "status", "due"),
+			decl.Ix("status", "due").Formerly("claim"),
 			// The relay's lease checks of a claimed entry by its lease token.
-			decl.Ix("lease", "lease_token"),
+			decl.Ix("lease_token").Formerly("lease"),
 		},
 	}
 }

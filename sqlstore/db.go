@@ -37,7 +37,7 @@ const (
 	//ds:def id=sql-tblsignals-tzpgbhs8 owner=@khanakia stability=stable
 	tblSignals = "signals"
 	//ds:def id=sql-tblconsumed-fr8wadgj owner=@khanakia stability=stable
-	tblConsumed = "consumed"
+	tblConsumed = "consumeds"
 	//ds:def id=sql-tblschedules-da7nr9br owner=@khanakia stability=stable
 	tblSchedules = "schedules"
 	//ds:def id=sql-tblticks-gwfthj6n owner=@khanakia stability=stable
@@ -55,28 +55,28 @@ const (
 	// tblMisfire holds the misfire policy of the schedules that set one
 	// (migration 002); a schedule without a row uses the default.
 	//ds:def id=sql-tblmisfire-wzsef3uz owner=@khanakia stability=stable
-	tblMisfire = "schedule_misfire"
+	tblMisfire = "schedule_misfires"
 	// tblDebounce holds DebounceStore's bursts (an owner of its own).
 	//ds:def id=sql-tbldebounce-hn8hybqy owner=@khanakia stability=stable
-	tblDebounce = "debounce"
+	tblDebounce = "debounces"
 	// tblRunExt, tblStepExt, tblPauses and tblScheduleExt are migration
 	// 003's tables (adminDefs): queues, retry overrides and discards per
 	// run, attempt counts per step, pauses, and schedule windows and pauses.
 	//ds:def id=sql-tblrunext-dvgwbhqn owner=@khanakia stability=stable
-	tblRunExt = "run_ext"
+	tblRunExt = "run_exts"
 	//ds:def id=sql-tblstepext-d423z354 owner=@khanakia stability=stable
-	tblStepExt = "step_ext"
+	tblStepExt = "step_exts"
 	//ds:def id=sql-tblpauses-aczgu7kr owner=@khanakia stability=stable
 	tblPauses = "pauses"
 	//ds:def id=sql-tblscheduleext-2emgnm3b owner=@khanakia stability=stable
-	tblScheduleExt = "schedule_ext"
+	tblScheduleExt = "schedule_exts"
 	// tblRunChain and tblStepErr are migration 004's tables
 	// (statesChainDefs): the rest of a run's job chain (chain.go), and the
 	// error of a step's last failed attempt while it waits on its backoff.
 	//ds:def id=sql-tblrunchain-mu5pw4ps owner=@khanakia stability=stable
-	tblRunChain = "run_chain"
+	tblRunChain = "run_chains"
 	//ds:def id=sql-tblsteperr-x969pp4w owner=@khanakia stability=stable
-	tblStepErr = "step_err"
+	tblStepErr = "step_errs"
 	// tblRunLabels is migration 005's label index (labelDefs, labels.go):
 	// one row per label of a run, so a label filter reads an index.
 	//ds:def id=sql-tblrunlabels-e7nm2sa2 owner=@khanakia stability=stable
@@ -85,22 +85,22 @@ const (
 	// (historyDefs): each schedule's overlap policy and last fire, and the
 	// bounded per-attempt error history of each run.
 	//ds:def id=sql-tblschedulelast-kpdez43k owner=@khanakia stability=stable
-	tblScheduleLast = "schedule_last"
+	tblScheduleLast = "schedule_lasts"
 	//ds:def id=sql-tblattempterr-y8ddesqf owner=@khanakia stability=stable
 	tblAttemptErr = "attempt_errors"
 	// tblRunForced is migration 006's marker of runs ForceFail ended.
 	//ds:def id=sql-tblrunforced-v6wrmhzw owner=@khanakia stability=stable
-	tblRunForced = "run_forced"
+	tblRunForced = "run_forceds"
 	// tblOutputs is OutputStore's table (an owner of its own, output.go).
 	//ds:def id=sql-tbloutputs-awmn9gcn owner=@khanakia stability=stable
 	tblOutputs = "outputs"
 	// tblScheduleTenant is migration 009: Schedule.Tenant per schedule.
 	//ds:def id=sql-tblscheduletenant-wvy2ce87 owner=@khanakia stability=stable
-	tblScheduleTenant = "schedule_tenant"
+	tblScheduleTenant = "schedule_tenants"
 	// tblJournal and tblBuckets are JournalStore's and BucketStore's tables
 	// (each an owner of its own).
 	//ds:def id=sql-tbljournal-qvy5a5gx owner=@khanakia stability=stable
-	tblJournal = "journal"
+	tblJournal = "journals"
 	//ds:def id=sql-tblbuckets-ddjy9v4m owner=@khanakia stability=stable
 	tblBuckets = "buckets"
 	// tblData is DataStore's table (an owner of its own, data.go).
@@ -108,7 +108,7 @@ const (
 	tblData = "data"
 	// tblInbox is Inbox's table (an owner of its own, inbox.go).
 	//ds:def id=sql-tblinbox-4sjrc252 owner=@khanakia stability=stable
-	tblInbox = "inbox"
+	tblInbox = "inboxes"
 )
 
 var allTables = []string{tblRuns, tblSteps, tblSignals, tblConsumed, tblSchedules, tblTicks, tblLocks, tblStarts, tblBatches, tblUnique, tblMisfire, tblDebounce,
@@ -125,7 +125,13 @@ type store struct {
 	d      sqlb.Dialect
 	engine string
 	names  *strings.Replacer // {stem} -> quoted, schema-qualified, prefixed table name
-	prefix string
+	// legacyNames is names for the numbered migrations (legacy.go): each
+	// table's former stem, the name it had before the naming convention, as {former}
+	// -> its quoted former name, so the history renders byte for byte.
+	legacyNames *strings.Replacer
+	// formerStems maps each stem to the stem it had before the naming convention.
+	formerStems map[string]string
+	prefix      string
 	// schema is the Postgres schema the tables live in (WithSchema); empty
 	// means the connection's search_path.
 	schema     string
@@ -151,7 +157,20 @@ func newStore(db *sql.DB, d sqlb.Dialect, c *Client) *store {
 		pairs = append(pairs, "{"+t+"}", s.table(t))
 	}
 	s.names = strings.NewReplacer(pairs...)
+	s.formerStems = map[string]string{}
+	var legacy []string
+	for _, t := range everyTable() {
+		s.formerStems[t.Stem] = t.Former()
+		legacy = append(legacy, "{"+t.Former()+"}", s.table(t.Former()))
+	}
+	s.legacyNames = strings.NewReplacer(legacy...)
 	return s
+}
+
+// legacyText is sqlText for a numbered migration: {former} becomes the
+// table's quoted name before the naming convention.
+func (s *store) legacyText(q string) string {
+	return s.placeholders(s.legacyNames.Replace(q))
 }
 
 // table is the quoted name of the table stem, qualified by the schema when
@@ -180,8 +199,10 @@ func (s *store) owner(base string) string {
 // the quoted table name and each ? becomes the dialect's placeholder. The
 // statements this package writes contain no ? other than parameters and no
 // string literal holding a brace, which is what makes the rewrite safe.
-func (s *store) sqlText(q string) string {
-	q = s.names.Replace(q)
+func (s *store) sqlText(q string) string { return s.placeholders(s.names.Replace(q)) }
+
+// placeholders turns each ? of q into the dialect's placeholder.
+func (s *store) placeholders(q string) string {
 	if s.d.Placeholder(1) == "?" {
 		return q
 	}

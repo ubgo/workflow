@@ -18,7 +18,7 @@ import (
 )
 
 // LineageStore is a durable events.LineageStore: every lineage record is a
-// row of the append-only table <prefix>lineage, so events.Datasets in
+// row of the append-only table <prefix>lineages, so events.Datasets in
 // every process sharing the database sees every produced version and every
 // version a trigger consumed, and lineage queries (events.Producers,
 // Consumers, Outputs, Inputs) answer for the whole fleet. Like
@@ -43,7 +43,7 @@ import (
 //ds:def id=sql-lineagestore-dvvv742n owner=@khanakia stability=stable
 type LineageStore struct {
 	st    *store
-	names *strings.Replacer // {lineage} -> quoted name
+	names *strings.Replacer // {lineages} -> quoted name
 }
 
 var _ events.LineageStore = (*LineageStore)(nil)
@@ -60,7 +60,7 @@ const LineageMigrationOwner = "ubgo/workflow/sqlstore/lineage"
 // because the table belongs to its own owner.
 //
 //ds:def id=sql-tbllineage-6729y5yp owner=@khanakia stability=stable
-const tblLineage = "lineage"
+const tblLineage = "lineages"
 
 // NewLineageStore returns the lineage store over db for dialect d. Of the
 // Options, WithTablePrefix, WithSchema, WithTxAttempts and
@@ -133,7 +133,7 @@ func (s *LineageStore) Record(ctx context.Context, l events.Lineage) error {
 		meta = string(b)
 	}
 	err := s.st.retry(ctx, func() error {
-		_, err := s.st.exec(ctx, s.st.db, s.q(`INSERT INTO {lineage} (ident, kind, ds_hash, dataset, version, run, workflow, step, trig, meta, at_s, at_n)
+		_, err := s.st.exec(ctx, s.st.db, s.q(`INSERT INTO {lineages} (ident, kind, ds_hash, dataset, version, run, workflow, step, trig, meta, at_s, at_n)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 			lineageIdent(l), string(l.Kind), keyHash(l.Dataset), l.Dataset, l.Version, string(l.Run), l.Workflow, l.Step, l.Trigger, meta,
 			l.At.Unix(), int64(l.At.Nanosecond()))
@@ -172,7 +172,7 @@ func (s *LineageStore) Find(ctx context.Context, q events.LineageQuery) ([]event
 	if q.Trigger != "" {
 		where, args = append(where, "trig = ?"), append(args, q.Trigger)
 	}
-	stmt := "SELECT kind, dataset, version, run, workflow, step, trig, meta, at_s, at_n FROM {lineage}"
+	stmt := "SELECT kind, dataset, version, run, workflow, step, trig, meta, at_s, at_n FROM {lineages}"
 	if len(where) > 0 {
 		stmt += " WHERE " + strings.Join(where, " AND ")
 	}

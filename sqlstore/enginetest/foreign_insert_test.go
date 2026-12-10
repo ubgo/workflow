@@ -21,10 +21,10 @@ const (
   status, run_at, sig_floor, created_at, finished_at, fail_until, notified, notify_until, ver)
 VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, (SELECT COALESCE(MAX(id), 0) FROM {p}signals), ?, 0, 0, 0, 0, 0)`
 	//ds:def id=enginetest-foreignrunext-zuvsh9y6 owner=@khanakia stability=stable
-	foreignRunExt = `INSERT INTO {p}run_ext (run_id, queue, idem_key, retry, started_at, discarded)
+	foreignRunExt = `INSERT INTO {p}run_exts (run_id, queue, idem_key, retry, started_at, discarded)
 VALUES (?, ?, ?, NULL, 0, 0)`
 	//ds:def id=enginetest-foreignruninfo-fz5tjbvv owner=@khanakia stability=stable
-	foreignRunInfo = `INSERT INTO {p}run_info (run_id, tenant, output, has_output, progress, nodes, deadline, timeout)
+	foreignRunInfo = `INSERT INTO {p}run_infos (run_id, tenant, output, has_output, progress, nodes, deadline, timeout)
 VALUES (?, ?, NULL, 0, NULL, '[]', 0, '')`
 	//ds:def id=enginetest-foreignrunlabel-7vk4p34x owner=@khanakia stability=stable
 	foreignRunLabel = `INSERT INTO {p}run_labels (run_id, lkey, lval) VALUES (?, ?, ?)`

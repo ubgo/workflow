@@ -147,6 +147,17 @@ func disableTables() []table {
 	}
 }
 
+// everyTable is every table any owner declares, so the store knows each
+// one's former name (legacyNames).
+func everyTable() []table {
+	var out []table
+	for _, ts := range [][]table{queueTables(), uniqueTables(), debounceTables(), outputTables(), journalTables(), bucketTables(),
+		dataTables(), inboxTables(), aggregateTables(), lineageTables(), disableTables()} {
+		out = append(out, ts...)
+	}
+	return out
+}
+
 // table is one declared table (internal/decl, which the outbox shares).
 type table = decl.Table
 
@@ -162,3 +173,20 @@ func (s *store) sqlTable(stem string) sqlb.Table { return s.declBuilder().Table(
 
 // builds is every table of ts as its CREATE TABLE builder.
 func (s *store) builds(ts []table) []migrate.Table { return s.declBuilder().Builds(ts) }
+
+// renames is every rename hint of ts (decl.Builder.Renames): a database made
+// before the naming convention is renamed to these names in place on the next Migrate.
+func (s *store) renames(ts []table) []migrate.Rename {
+	var out []migrate.Rename
+	b := s.declBuilder()
+	for _, t := range ts {
+		out = append(out, b.Renames(t)...)
+	}
+	return out
+}
+
+// sqlTableFormerly is stem's table under the name it had before the naming convention,
+// for the text a one-time statement ran as (Statement.Formerly).
+func (s *store) sqlTableFormerly(stem string) sqlb.Table {
+	return s.declBuilder().Table(s.formerStems[stem])
+}

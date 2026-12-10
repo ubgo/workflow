@@ -10,11 +10,13 @@ import (
 )
 
 // SchemaVersion is the version of the tables this release writes. Migrate
-// records it in the <prefix>schema table, so a later release knows which
-// steps to apply.
+// records it in the <prefix>schemas table, so a later release knows which
+// steps to apply: 1 is the first schema, 2 the naming convention (the tables and
+// indexes named by the naming convention, renamed in place from version
+// 1's names by Migrate).
 //
 //ds:def id=sqlrec-schemaversion-scf4u7mm owner=@khanakia stability=stable
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // The table names, after the prefix (WithTablePrefix).
 const (
@@ -22,12 +24,16 @@ const (
 	tableSteps  = "steps"
 	tableEvents = "events"
 	tableLabels = "labels"
-	tableSchema = "schema"
+	tableSchema = "schemas"
 	// tableArchive is WithArchiveTable's table. It is opt-in and not part
 	// of SchemaVersion: Migrate creates it, idempotently, only for a store
 	// with that option, so the default schema and its version stay as
 	// they were.
-	tableArchive = "archive"
+	tableArchive = "archives"
+	// formerTableSchema and formerTableArchive are the two tables' names
+	// before the naming convention (SchemaVersion 1), which Migrate renames them from.
+	formerTableSchema  = "schema"
+	formerTableArchive = "archive"
 )
 
 // Column widths of the identifier columns. Identifiers longer than these
@@ -61,8 +67,10 @@ func (s *Store) ddl() []string {
 
 // MigrationScripts returns the statements Migrate runs, for an app that
 // applies schema changes with its own migration tool instead. After running
-// them, the app inserts SchemaVersion into the <prefix>schema table, or
-// calls Migrate once, which then only records the version. With
+// them, the app inserts SchemaVersion into the <prefix>schemas table, or
+// calls Migrate once, which then only records the version. They create the
+// tables; a database of SchemaVersion 1 is renamed to this release's names
+// by Migrate (renameToConventionNames), not by these statements. With
 // WithArchiveTable they end with the archive table's statements, which are
 // idempotent and recorded by no version.
 //
@@ -75,7 +83,9 @@ func (s *Store) MigrationScripts() []string {
 }
 
 // Migrate creates the store's tables and indexes when they are missing and
-// records SchemaVersion. It is idempotent and safe to run on every start;
+// records SchemaVersion. A database an earlier release made (SchemaVersion
+// 1) has its tables and indexes renamed to the convention's names in place first, rows
+// and all. It is idempotent and safe to run on every start;
 // two processes running it at once both succeed. It refuses a database
 // whose recorded version is newer than this release knows (an older binary
 // against a newer schema), with an error naming both versions. With
@@ -84,7 +94,7 @@ func (s *Store) MigrationScripts() []string {
 //
 //ds:def id=sqlrec-store-migrate-63gjrdbn owner=@khanakia stability=stable
 func (s *Store) Migrate(ctx context.Context) error {
-	have, err := s.schemaVersion(ctx)
+	have, former, err := s.schemaVersion(ctx)
 	if err != nil {
 		return err
 	}
@@ -92,6 +102,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return fmt.Errorf("sqlrecorder: the database schema is version %d, newer than this release's %d", have, SchemaVersion)
 	}
 	if have < SchemaVersion {
+		if former {
+			if err := s.renameToConventionNames(ctx); err != nil {
+				return err
+			}
+		}
 		if err := s.migrateSchema(ctx); err != nil {
 			return err
 		}
@@ -106,7 +121,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return nil
 }
 
-// migrateSchema creates the version-1 schema and records SchemaVersion.
+// migrateSchema creates the schema and records SchemaVersion beside the
+// versions an earlier release recorded.
 func (s *Store) migrateSchema(ctx context.Context) error {
 	for _, stmt := range s.ddl() {
 		if err := s.execRetry(ctx, stmt); err != nil {
@@ -120,7 +136,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 	}
 	tbl := s.table(tableSchema)
 	ins := "INSERT INTO " + tbl + " (" + s.d.quote("version") + ") SELECT " + a.add(SchemaVersion) + from +
-		" WHERE NOT EXISTS (SELECT 1 FROM " + tbl + " AS x)"
+		" WHERE NOT EXISTS (SELECT 1 FROM " + tbl + " AS x WHERE x." + s.d.quote("version") + " >= " + a.add(SchemaVersion) + ")"
 	if err := s.execRetry(ctx, ins, a.vals...); err != nil {
 		return fmt.Errorf("sqlrecorder: record schema version: %w", err)
 	}
@@ -188,28 +204,39 @@ func (s *Store) retryOn(ctx context.Context, again func(error) bool, fn func() e
 }
 
 // schemaVersion reads the recorded version: 0 when the schema table does
-// not exist yet or is empty. The read is retried on a contention error like
+// not exist yet or is empty. A database an earlier release made keeps its
+// versions in the schema table's former name (formerTableSchema), read when
+// this release's is missing; former is true when the version came from
+// there. The read is retried on a contention error like
 // the statements after it: on a fresh SQLite file another process switching
 // the journal to WAL makes it fail at once with SQLITE_BUSY.
-func (s *Store) schemaVersion(ctx context.Context) (int, error) {
+func (s *Store) schemaVersion(ctx context.Context) (version int, former bool, err error) {
+	for _, table := range []string{tableSchema, formerTableSchema} {
+		v, err := s.versionIn(ctx, table)
+		if err == nil {
+			return v, table == formerTableSchema, nil
+		}
+		// A missing table reads as no version; Migrate creates it. Any
+		// other failure (no connection) is the caller's to see.
+		if !missingTable(err) {
+			return 0, false, fmt.Errorf("sqlrecorder: read schema version: %w", err)
+		}
+	}
+	return 0, false, nil
+}
+
+// versionIn is the highest version recorded in table, 0 when it is empty.
+func (s *Store) versionIn(ctx context.Context, table string) (int, error) {
 	var v int
 	err := s.retry(ctx, func() error {
 		v = 0
-		err := s.db.QueryRowContext(ctx, "SELECT MAX("+s.d.quote("version")+") FROM "+s.table(tableSchema)).Scan(&nullInt{&v})
+		err := s.db.QueryRowContext(ctx, "SELECT MAX("+s.d.quote("version")+") FROM "+s.table(table)).Scan(&nullInt{&v})
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
 	})
-	if err == nil {
-		return v, nil
-	}
-	// A missing table reads as version 0; Migrate creates it. Any other
-	// failure (no connection) is the caller's to see.
-	if missingTable(err) {
-		return 0, nil
-	}
-	return 0, fmt.Errorf("sqlrecorder: read schema version: %w", err)
+	return v, err
 }
 
 // missingTable reports whether err is "table does not exist" on any engine.

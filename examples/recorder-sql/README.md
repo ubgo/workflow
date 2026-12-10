@@ -1,6 +1,6 @@
 # recorder-sql
 
-The run history in SQL with the recorder's own store, `sqlrecorder`, on SQLite in memory. The program reads the dialect from configuration and checks it against `sqlrecorder.Dialects()`, gives the tables a prefix of its own, adds a proxy's contention error to `DefaultRetryable` with `WithRetryable`, and sets two-stage retention with an archive hook: step rows go after a week, run rows after a month once the archive accepted them, and a `billing` workflow keeps its runs a year. An archive that is down stops the prune with nothing deleted; `recorder.PruneEvery` prunes again once it is back. A second store in the same database, under the prefix `arch_`, takes `sqlrecorder.WithArchiveTable()`: its prune moves each expired run into `arch_archive` in the same transaction as the delete, exactly once, and the program reads the archive back a page at a time with `ArchivedRuns` and one run with `ArchivedRun`. Time moves on a fake clock, so a month passes at once and the output never varies.
+The run history in SQL with the recorder's own store, `sqlrecorder`, on SQLite in memory. The program reads the dialect from configuration and checks it against `sqlrecorder.Dialects()`, gives the tables a prefix of its own, adds a proxy's contention error to `DefaultRetryable` with `WithRetryable`, and sets two-stage retention with an archive hook: step rows go after a week, run rows after a month once the archive accepted them, and a `billing` workflow keeps its runs a year. An archive that is down stops the prune with nothing deleted; `recorder.PruneEvery` prunes again once it is back. A second store in the same database, under the prefix `arch_`, takes `sqlrecorder.WithArchiveTable()`: its prune moves each expired run into `arch_archives` in the same transaction as the delete, exactly once, and the program reads the archive back a page at a time with `ArchivedRuns` and one run with `ArchivedRun`. Time moves on a fake clock, so a month passes at once and the output never varies.
 
 ```sh
 cd examples
@@ -11,7 +11,7 @@ go run ./recorder-sql
 dialects: [postgres mysql sqlite]
 refused: history database "oracle": want one of [postgres mysql sqlite]
 retried: sqlite busy true | proxy busy true | syntax error false
-migration statements: 15, tables: hist_events hist_labels hist_runs hist_schema hist_steps
+migration statements: 15, tables: hist_events hist_labels hist_runs hist_schemas hist_steps
 day 0: report succeeded steps=1, billing succeeded steps=1
 prune after a week: steps cleared=1 runs deleted=0 archived=0
 day 7: report succeeded steps=0, billing succeeded steps=1
@@ -19,7 +19,7 @@ prune after a month, archive down: deleted=0 error=sqlrecorder: archive: cold st
 day 31: report succeeded steps=0, billing succeeded steps=1
 archived: report (steps kept: 0)
 after PruneEvery: report gone, billing succeeded steps=1
-archive store: migration statements: 19, tables: arch_archive arch_events arch_labels arch_runs arch_schema arch_steps
+archive store: migration statements: 19, tables: arch_archives arch_events arch_labels arch_runs arch_schemas arch_steps
 archive prune: runs deleted=3 moved=3
 archived runs, pages of 2: 2+1 runs: exp-1 exp-2 exp-3
 archived run exp-1: succeeded steps=1 events=1
@@ -79,7 +79,7 @@ store, err := sqlrecorder.New(db, sqlrecorder.SQLite,
 	sqlrecorder.WithClock(clk),
 	// Retention decides what moves and when; the table is where it goes.
 	sqlrecorder.WithRetention(recorder.Retention{RetentionRule: recorder.RetentionRule{Runs: runsAge}}),
-	sqlrecorder.WithArchiveTable(), // Migrate also creates arch_archive
+	sqlrecorder.WithArchiveTable(), // Migrate also creates arch_archives
 )
 if err != nil {
 	return err

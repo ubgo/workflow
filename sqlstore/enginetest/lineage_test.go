@@ -21,7 +21,7 @@ func TestLineageStore(t *testing.T) {
 		t.Run(e.name, func(t *testing.T) {
 			ctx := context.Background()
 			db, prefix := e.open(t)
-			t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS " + e.dialect.QuoteIdent(prefix+"lineage")) })
+			t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS " + e.dialect.QuoteIdent(prefix+"lineages")) })
 			a, err := sqlstore.NewLineageStore(db, e.dialect, sqlstore.WithTablePrefix(prefix))
 			if err != nil {
 				t.Fatal(err)
@@ -54,7 +54,7 @@ func TestDatasetsSharedLineage(t *testing.T) {
 		t.Run(e.name, func(t *testing.T) {
 			ctx := context.Background()
 			db, prefix := e.open(t)
-			t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS " + e.dialect.QuoteIdent(prefix+"lineage")) })
+			t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS " + e.dialect.QuoteIdent(prefix+"lineages")) })
 			var clients []*sqlstore.Client
 			start := func(t *testing.T, wfs ...workflow.Workflow) workflow.Client {
 				c := newClient(t, e, db, prefix, sqlstore.WithLease(queueCaseLease))

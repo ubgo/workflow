@@ -19,8 +19,11 @@ import (
 // migrated is adopted from the old ledger, which is only read.
 
 // Generation is the generation of the outbox's declared table: 1 for the
-// shape 001_outbox left. Raise it with every change to the table.
-const Generation = 1
+// shape 001_outbox left, 2 for the naming convention (wf_outboxes, indexes
+// named <type>_<columns>, renamed in place from wf_outbox and its old
+// index names).
+// Raise it with every change to the table.
+const Generation = 2
 
 // ownerName is the outbox's owner in the auto-mode ledger: MigrationOwner,
 // ending in "@<schema>.<prefix>" under WithSchema and "@<prefix>" under a
@@ -41,7 +44,7 @@ func (o *Outbox) ownerName() string {
 //ds:def id=outbox-outbox-contribution-z3m8rk2v owner=@khanakia stability=stable
 func (o *Outbox) Contribution() migrate.Contribution {
 	b := decl.Builder{Engine: o.engine, Schema: o.schema, Prefix: o.prefix}
-	return migrate.Contribution{Owner: o.ownerName(), Generation: Generation, Tables: []migrate.Table{b.Build(table())}}
+	return migrate.Contribution{Owner: o.ownerName(), Generation: Generation, Tables: []migrate.Table{b.Build(table())}, Renames: b.Renames(table())}
 }
 
 // LegacyLedger is the outbox's entry in Config.Legacy: the row 001_outbox

@@ -4,7 +4,7 @@ An idempotency key held by a run that is executing drops a new enqueue with the 
 
 ## Before you start
 
-- A driver with `workflow.CapCoalesce` (and `CapIdempotencyKey`): memory and sqlstore (migration `014_checkpoints_coalesce_schedule_idempotency`, table `<prefix>run_next`). Redis and Hatchet refuse the workflow at `Start` (`CheckCaps`).
+- A driver with `workflow.CapCoalesce` (and `CapIdempotencyKey`): memory and sqlstore (migration `014_checkpoints_coalesce_schedule_idempotency`, table `<prefix>run_nexts`). Redis and Hatchet refuse the workflow at `Start` (`CheckCaps`).
 - The example is [`examples/coalesce`](../../examples/coalesce). Run it with `go run ./coalesce` from `examples/`.
 
 ## Turn it on

@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func aggregateItemsTable() table {
 	return decl.Table{
 		Stem: tblAggItems,
+		Type: "AggregateItem",
 		Cols: []decl.Column{
 			// id orders a group's items and is the key.
 			decl.Serial("id"),
@@ -16,7 +17,7 @@ func aggregateItemsTable() table {
 		},
 		Indexes: []decl.Index{
 			// A group's items in order, their count and their trim.
-			decl.Ix("group_id", "group_hash", "id"),
+			decl.Ix("group_hash", "id").Formerly("group_id"),
 		},
 	}
 }

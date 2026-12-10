@@ -23,59 +23,59 @@ The Hatchet driver stores labels as the run's additional metadata, beside keys o
 
 ## Tables
 
-The SQL driver and its stores create these tables in your database. `<prefix>` is `wf_` by default ([`defaultTablePrefix`](ds:block?id=sql-defaulttableprefix-2cbmbc9h)) and is set with `WithTablePrefix` (it must match `^[a-z][a-z0-9_]{0,30}$`, [`prefixPattern`](ds:block?id=sql-prefixpattern-yghnagrg)); on Postgres, `WithSchema` puts the tables in a schema of their own.
+The SQL driver and its stores create these tables in your database. `<prefix>` is `wf_` by default ([`defaultTablePrefix`](ds:block?id=sql-defaulttableprefix-2cbmbc9h)) and is set with `WithTablePrefix` (it must match `^[a-z][a-z0-9_]{0,30}$`, [`prefixPattern`](ds:block?id=sql-prefixpattern-yghnagrg)); on Postgres, `WithSchema` puts the tables in a schema of their own. Tables, indexes and unique keys take the names of the naming convention, the prefix's words being part of the type: a table is the snake_case plural of its type (`wf_run_exts` for `WfRunExt`), an index the type in lower case and its columns (`wfrunext_queue`), a one-column unique key `<table>_<column>_key` (the column's name on MySQL). Releases up to sqlstore v0.2.13 used other names, which the next `Migrate` renames in place ([Table and index names](../operations/migrations.md#table-and-index-names)).
 
 | Table | Created by | Holds |
 |---|---|---|
 | [`<prefix>runs`](ds:block?id=sql-tblruns-crcw4vkh) | `sqlstore.Client.Migrate` | One row per run |
 | [`<prefix>steps`](ds:block?id=sql-tblsteps-mx6jws2f) | `Client.Migrate` | One row per step of a run, with its lease |
 | [`<prefix>signals`](ds:block?id=sql-tblsignals-tzpgbhs8) | `Client.Migrate` | Signals sent, matched to waits by name and key |
-| [`<prefix>consumed`](ds:block?id=sql-tblconsumed-fr8wadgj) | `Client.Migrate` | Which run took which signal |
+| [`<prefix>consumeds`](ds:block?id=sql-tblconsumed-fr8wadgj) | `Client.Migrate` | Which run took which signal |
 | [`<prefix>schedules`](ds:block?id=sql-tblschedules-da7nr9br) | `Client.Migrate` | Declared crons and `Schedule` calls |
 | [`<prefix>ticks`](ds:block?id=sql-tblticks-gwfthj6n) | `Client.Migrate` | One row per cron tick, so a tick fires once across nodes |
 | [`<prefix>locks`](ds:block?id=sql-tbllocks-639vb69r) | `Client.Migrate` | Lock rows that serialise admission per workflow (`admit:<workflow>`) and per shared concurrency scope (`admit-scope:<scope>`, taken after the workflow's); on SQLite also `claim:fair`, created at `Start` when a round-robin workflow is registered, which queues fair claims on SQLite's one writer |
 | [`<prefix>starts`](ds:block?id=sql-tblstarts-9p5vzj2d) | `Client.Migrate` | Start times for rate limits |
 | [`<prefix>batches`](ds:block?id=sql-tblbatches-w54n66kh) | `Client.Migrate` | The durable `batch.Store` (`Client.BatchStore`) |
-| [`<prefix>schedule_misfire`](ds:block?id=sql-tblmisfire-wzsef3uz) | `Client.Migrate` | The misfire policy of schedules that set one |
+| [`<prefix>schedule_misfires`](ds:block?id=sql-tblmisfire-wzsef3uz) | `Client.Migrate` | The misfire policy of schedules that set one |
 | [`<prefix>unique_locks`](ds:block?id=sql-tblunique-3bscsy6b) | `Client.Migrate`, or `UniqueStore.Migrate` alone | The locks of `sqlstore.UniqueStore` |
 | [`<prefix>unique_holders`](ds:block?id=sql-tbluniqueholder-ugf42htr) | `Client.Migrate`, or `UniqueStore.Migrate` alone (`002_unique_holder`) | The run that holds each unique key, for `middleware.UniqueWith`'s `States` and `ReturnExisting` |
-| [`<prefix>debounce`](ds:block?id=sql-tbldebounce-hn8hybqy) | `Client.Migrate`, or `DebounceStore.Migrate` alone | The bursts of `sqlstore.DebounceStore` |
-| [`<prefix>run_ext`](ds:block?id=sql-tblrunext-dvgwbhqn) | `Client.Migrate` (migration `003_queues_admin`) | Per run: its queue, idempotency key, per-job retry policy, start time and whether it was discarded; backfilled for runs written before 003 |
-| [`<prefix>step_ext`](ds:block?id=sql-tblstepext-d423z354) | `Client.Migrate` (`003_queues_admin`) | Per step: the error count and first attempt time that `RetryPolicy.MaxErrors` and `Until` read |
+| [`<prefix>debounces`](ds:block?id=sql-tbldebounce-hn8hybqy) | `Client.Migrate`, or `DebounceStore.Migrate` alone | The bursts of `sqlstore.DebounceStore` |
+| [`<prefix>run_exts`](ds:block?id=sql-tblrunext-dvgwbhqn) | `Client.Migrate` (migration `003_queues_admin`) | Per run: its queue, idempotency key, per-job retry policy, start time and whether it was discarded; backfilled for runs written before 003 |
+| [`<prefix>step_exts`](ds:block?id=sql-tblstepext-d423z354) | `Client.Migrate` (`003_queues_admin`) | Per step: the error count and first attempt time that `RetryPolicy.MaxErrors` and `Until` read |
 | [`<prefix>pauses`](ds:block?id=sql-tblpauses-aczgu7kr) | `Client.Migrate` (`003_queues_admin`) | Durable workflow, queue and global pauses (`Pauser`), shared by every client on the database |
-| [`<prefix>schedule_ext`](ds:block?id=sql-tblscheduleext-2emgnm3b) | `Client.Migrate` (`003_queues_admin`) | Per schedule: its windows and whether it is paused |
-| [`<prefix>step_err`](ds:block?id=sql-tblsteperr-x969pp4w) | `Client.Migrate` (`004_run_states_chain`) | Per step in retry backoff: the last failed attempt's error, which `RunInfo.Error` shows while the run is retrying |
-| [`<prefix>run_chain`](ds:block?id=sql-tblrunchain-mu5pw4ps) | `Client.Migrate` (`004_run_states_chain`) | Per run with a `Job.Chain`: the rest of the chain as JSON, and the next workflow when the client that finished the run had not registered it. The same migration rewrites runs discarded by earlier releases (stored cancelled) to the `discarded` status |
+| [`<prefix>schedule_exts`](ds:block?id=sql-tblscheduleext-2emgnm3b) | `Client.Migrate` (`003_queues_admin`) | Per schedule: its windows and whether it is paused |
+| [`<prefix>step_errs`](ds:block?id=sql-tblsteperr-x969pp4w) | `Client.Migrate` (`004_run_states_chain`) | Per step in retry backoff: the last failed attempt's error, which `RunInfo.Error` shows while the run is retrying |
+| [`<prefix>run_chains`](ds:block?id=sql-tblrunchain-mu5pw4ps) | `Client.Migrate` (`004_run_states_chain`) | Per run with a `Job.Chain`: the rest of the chain as JSON, and the next workflow when the client that finished the run had not registered it. The same migration rewrites runs discarded by earlier releases (stored cancelled) to the `discarded` status |
 | [`<prefix>run_labels`](ds:block?id=sql-tblrunlabels-e7nm2sa2) | `Client.Migrate` (`005_run_labels`) | The label index: one row per label of a run (key and value cut to 191 characters), indexed on key, value and run, read by `RunQuery.Labels` and `LabelPrefixes`; filled at enqueue and, for older runs, by `Client.IndexLabels`, which keeps its watermark in the `<prefix>locks` row `labels:indexed` |
-| [`<prefix>run_version`](ds:block?id=sql-tblrunversion-snc77g9q) | `Client.Migrate` (`010_run_version`) | Per versioned run: its `Workflow.Version` (no row for version 0), read by admission and claims so a worker takes only the versions it runs |
+| [`<prefix>run_versions`](ds:block?id=sql-tblrunversion-snc77g9q) | `Client.Migrate` (`010_run_version`) | Per versioned run: its `Workflow.Version` (no row for version 0), read by admission and claims so a worker takes only the versions it runs |
 | [`<prefix>fair_keys`](ds:block?id=sql-tblfairkeys-6ddtxj45) | `Client.Migrate` (`011_fair_turns`) | Per round-robin key: where its last admitted run ends in its workflow's turns (rows behind the workflow's current turn are deleted) |
-| [`<prefix>run_fair`](ds:block?id=sql-tblrunfair-sgxyns7d) | `Client.Migrate` (`011_fair_turns`) | Per admitted round-robin run: its turn (start tag); pruned with the run |
+| [`<prefix>run_fairs`](ds:block?id=sql-tblrunfair-sgxyns7d) | `Client.Migrate` (`011_fair_turns`) | Per admitted round-robin run: its turn (start tag); pruned with the run |
 | [`<prefix>run_limits`](ds:block?id=sql-tblrunlimits-bgqvrpez) | `Client.Migrate` (`012_concurrency_limits`) | Per admitted run of a workflow with `ConcurrencyLimits`: its key value under each limit; counted only while the run holds a slot, pruned with the run |
-| [`<prefix>run_hold`](ds:block?id=sql-tblrunhold-c5w8rk2p) | `Client.Migrate` (`013_run_hold`) | Per admitted run of a workflow with a key set to `HoldWhileRunning`: whether the run is parked (its `HoldWhileRunning` slots given back); written by park, claim and admission, pruned with the run |
+| [`<prefix>run_holds`](ds:block?id=sql-tblrunhold-c5w8rk2p) | `Client.Migrate` (`013_run_hold`) | Per admitted run of a workflow with a key set to `HoldWhileRunning`: whether the run is parked (its `HoldWhileRunning` slots given back); written by park, claim and admission, pruned with the run |
 | `<prefix>checkpoints` | `Client.Migrate` (`014_checkpoints_coalesce_schedule_idempotency`) | Per step of an unfinished run: its saved checkpoint and expiry (`SaveCheckpoint`); deleted when the run ends |
-| `<prefix>run_next` | `Client.Migrate` (`014_checkpoints_coalesce_schedule_idempotency`) | Per held key of a `Workflow.Coalesce` workflow: the run pending behind the holder and its own `RunAt`; deleted when it is promoted or ends |
-| `<prefix>schedule_key` | `Client.Migrate` (`014_checkpoints_coalesce_schedule_idempotency`) | Per schedule with `IdempotencyKey`: the key template and `OnHeld` |
+| `<prefix>run_nexts` | `Client.Migrate` (`014_checkpoints_coalesce_schedule_idempotency`) | Per held key of a `Workflow.Coalesce` workflow: the run pending behind the holder and its own `RunAt`; deleted when it is promoted or ends |
+| `<prefix>schedule_keys` | `Client.Migrate` (`014_checkpoints_coalesce_schedule_idempotency`) | Per schedule with `IdempotencyKey`: the key template and `OnHeld` |
 | [`<prefix>run_scopes`](ds:block?id=sql-tblrunscopes-rv2shref) | `Client.Migrate` (`015_run_scopes`) | Per run of a workflow with a limit that names a `Scope`: its key value under each scope, written at insert, rewritten while the run waits and replaced at admission; counted across workflows while the run holds a slot, read as waiting while it is pending, pruned with the run |
-| [`<prefix>schedule_last`](ds:block?id=sql-tblschedulelast-kpdez43k) | `Client.Migrate` (`006_schedule_history`) | Per schedule: its overlap policy, last fire time and last run, backfilled for existing schedules |
+| [`<prefix>schedule_lasts`](ds:block?id=sql-tblschedulelast-kpdez43k) | `Client.Migrate` (`006_schedule_history`) | Per schedule: its overlap policy, last fire time and last run, backfilled for existing schedules |
 | [`<prefix>attempt_errors`](ds:block?id=sql-tblattempterr-y8ddesqf) | `Client.Migrate` (`006_schedule_history`) | Per-attempt error history (`RunInfo.Errors`), bounded per run by `WithErrorHistory`, deleted with the run |
-| [`<prefix>run_forced`](ds:block?id=sql-tblrunforced-v6wrmhzw) | `Client.Migrate` (`006_schedule_history`) | Runs ended by `ForceFail`, so their error matches [`workflow.ErrForced`](ds:block?id=errforced-2cdhp8xs) by a flag, not by text; cleared by `Retry` and `ForceComplete` |
+| [`<prefix>run_forceds`](ds:block?id=sql-tblrunforced-v6wrmhzw) | `Client.Migrate` (`006_schedule_history`) | Runs ended by `ForceFail`, so their error matches [`workflow.ErrForced`](ds:block?id=errforced-2cdhp8xs) by a flag, not by text; cleared by `Retry` and `ForceComplete` |
 | [`<prefix>leaders`](ds:block?id=sql-tblleaders-g7h4fa2s) | `Client.Migrate` (`007_leader_archive`) | The leader leases of `sqlstore.LeaderElector`: one row per role, held by one node until its lease expires |
-| [`<prefix>runs_archive`](ds:block?id=sql-tblrunsarchive-hb8hnxjx), [`<prefix>steps_archive`](ds:block?id=sql-tblstepsarchive-zse3pg7q) | `Client.Migrate` (`007_leader_archive`) | Finished runs, with their succeeded steps' outputs, that `Prune` moved out of the hot tables under `WithArchiveTable`; append-only |
-| [`<prefix>run_info`](ds:block?id=sql-tblruninfo-4kabrcgv) | `Client.Migrate` (`008_run_info_nodes`) | Per run: the facts the queue's own statements never read (tenant, result, progress, the nodes that ran it) |
-| [`<prefix>attempt_err_node`](ds:block?id=sql-tblattemptnode-ztx847jj) | `Client.Migrate` (`008_run_info_nodes`) | The node of each recorded attempt error |
+| [`<prefix>runs_archives`](ds:block?id=sql-tblrunsarchive-hb8hnxjx), [`<prefix>steps_archives`](ds:block?id=sql-tblstepsarchive-zse3pg7q) | `Client.Migrate` (`007_leader_archive`) | Finished runs, with their succeeded steps' outputs, that `Prune` moved out of the hot tables under `WithArchiveTable`; append-only |
+| [`<prefix>run_infos`](ds:block?id=sql-tblruninfo-4kabrcgv) | `Client.Migrate` (`008_run_info_nodes`) | Per run: the facts the queue's own statements never read (tenant, result, progress, the nodes that ran it) |
+| [`<prefix>attempt_err_nodes`](ds:block?id=sql-tblattemptnode-ztx847jj) | `Client.Migrate` (`008_run_info_nodes`) | The node of each recorded attempt error |
 | [`<prefix>nodes`](ds:block?id=sql-tblnodes-atd9gguc) | `Client.Migrate` (`008_run_info_nodes`) | The node registry; a node that stops beating stays listed for an hour ([`defaultNodesTTL`](ds:block?id=sql-defaultnodesttl-b9p86gq7)) |
-| [`<prefix>step_cancel`](ds:block?id=sql-tblstepcancel-t92j8scu) | `Client.Migrate` (`008_run_info_nodes`) | Running steps `CancelStep` asked to stop; the node running one sees its row at its next lease renewal |
-| [`<prefix>schedule_spec`](ds:block?id=sql-tblschedulespec-7cmnxgk2) | `Client.Migrate` (`008_run_info_nodes`) | Schedule settings with a non-default value (a seconds field, an active period, a run history bound); a schedule without a row uses the defaults |
-| [`<prefix>schedule_tenant`](ds:block?id=sql-tblscheduletenant-wvy2ce87) | `Client.Migrate` (`009_schedule_tenant`) | `Schedule.Tenant` per schedule |
+| [`<prefix>step_cancels`](ds:block?id=sql-tblstepcancel-t92j8scu) | `Client.Migrate` (`008_run_info_nodes`) | Running steps `CancelStep` asked to stop; the node running one sees its row at its next lease renewal |
+| [`<prefix>schedule_specs`](ds:block?id=sql-tblschedulespec-7cmnxgk2) | `Client.Migrate` (`008_run_info_nodes`) | Schedule settings with a non-default value (a seconds field, an active period, a run history bound); a schedule without a row uses the defaults |
+| [`<prefix>schedule_tenants`](ds:block?id=sql-tblscheduletenant-wvy2ce87) | `Client.Migrate` (`009_schedule_tenant`) | `Schedule.Tenant` per schedule |
 | [`<prefix>outputs`](ds:block?id=sql-tbloutputs-awmn9gcn) | `Client.Migrate`, or `OutputStore.Migrate` alone | Captured step output of `sqlstore.OutputStore`, bounded per run |
 | [`<prefix>data`](ds:block?id=sql-tbldata-3efb5e72) | `Client.Migrate`, or `DataStore.Migrate` alone | Scoped values of `sqlstore.DataStore` (folder, workflow and global data): one row per scope and name, with its version |
-| [`<prefix>journal`](ds:block?id=sql-tbljournal-qvy5a5gx) | `Client.Migrate`, or `JournalStore.Migrate` alone | The memoised results of `sqlstore.JournalStore` (`workflow.Memo`), so a step retried on any node gets them back |
+| [`<prefix>journals`](ds:block?id=sql-tbljournal-qvy5a5gx) | `Client.Migrate`, or `JournalStore.Migrate` alone | The memoised results of `sqlstore.JournalStore` (`workflow.Memo`), so a step retried on any node gets them back |
 | [`<prefix>buckets`](ds:block?id=sql-tblbuckets-ddjy9v4m) | `Client.Migrate`, or `BucketStore.Migrate` alone | The bucket levels of `sqlstore.BucketStore`, so every process calling one upstream draws from one bucket |
-| [`<prefix>inbox`](ds:block?id=sql-tblinbox-4sjrc252) | `Client.Migrate`, or `Inbox.Migrate` alone | The consumer inbox of `sqlstore.Inbox`: one row per consumer and message ID, held or done, until its lease or keep ends |
+| [`<prefix>inboxes`](ds:block?id=sql-tblinbox-4sjrc252) | `Client.Migrate`, or `Inbox.Migrate` alone | The consumer inbox of `sqlstore.Inbox`: one row per consumer and message ID, held or done, until its lease or keep ends |
 | [`<prefix>aggregate_items`](ds:block?id=sql-tblaggitems-9za63rfa), [`<prefix>aggregate_groups`](ds:block?id=sql-tblagggroups-rtvhqbte) | `AggregateStore.Migrate` (not `Client.Migrate`) | The items and groups of `sqlstore.AggregateStore` (`middleware.Aggregate`) |
 | [`<prefix>disabled_endpoints`](ds:block?id=sql-tbldisabled-r4qv45z7) | `DisableStore.Migrate` (not `Client.Migrate`) | The switches of `sqlstore.DisableStore` (`middleware.AutoDisable`): one row per key with its consecutive failures and whether it is disabled |
-| [`<prefix>lineage`](ds:block?id=sql-tbllineage-6729y5yp) | `LineageStore.Migrate` (not `Client.Migrate`) | The append-only lineage records of `sqlstore.LineageStore` (`events.Datasets`): one row per produced or consumed dataset version |
-| [`<prefix>outbox`](ds:block?id=outbox-tablestem-bwgtu3j8) | `outbox.Outbox.Migrate` | Outbox entries |
+| [`<prefix>lineages`](ds:block?id=sql-tbllineage-6729y5yp) | `LineageStore.Migrate` (not `Client.Migrate`) | The append-only lineage records of `sqlstore.LineageStore` (`events.Datasets`): one row per produced or consumed dataset version |
+| [`<prefix>outboxes`](ds:block?id=outbox-tablestem-bwgtu3j8) | `outbox.Outbox.Migrate` | Outbox entries |
 | `<prefix>sqlb_migrations` ([`MigrateConfig`](ds:block?id=sql-client-migrateconfig-p4x8tn2w)) | Any of the `Migrate` calls above | sqlb's auto-mode ledger, shared by all of them for one prefix: every change applied, each owner's state, and the adopted history |
 | [`<prefix>migrations`](ds:block?id=sql-ledgerstem-bnbpm838) | The releases before auto mode (up to v0.2.7) | Their numbered-migration ledger; auto mode adopts its rows once and, on a database it made or brought forward, writes each numbered migration it lacks, so a numbered release started afterwards runs none |
 | [`<prefix>migrate_lock`](ds:block?id=sql-lockstem-3wfkz59q) | Any `Migrate` on SQLite | The migration lock (Postgres uses an advisory lock instead, MySQL a named lock qualified by the database: [The migration lock](../operations/migrations.md#the-migration-lock)) |
@@ -86,16 +86,16 @@ Each store's tables are a contrib/migrate contribution under an owner of its own
 |---|---|---|
 | `ubgo/workflow/sqlstore` | [`sqlstore.MigrationOwner`](ds:block?id=sql-migrationowner-abfzxxtf) | The queue tables |
 | `ubgo/workflow/sqlstore/unique` | [`sqlstore.UniqueMigrationOwner`](ds:block?id=sql-uniquemigrationowner-69t5td7t) | `<prefix>unique_locks`, `<prefix>unique_holders` |
-| `ubgo/workflow/sqlstore/debounce` | [`sqlstore.DebounceMigrationOwner`](ds:block?id=sql-debouncemigrationowner-v2wud9py) | `<prefix>debounce` |
+| `ubgo/workflow/sqlstore/debounce` | [`sqlstore.DebounceMigrationOwner`](ds:block?id=sql-debouncemigrationowner-v2wud9py) | `<prefix>debounces` |
 | `ubgo/workflow/sqlstore/output` | [`sqlstore.OutputMigrationOwner`](ds:block?id=sql-outputmigrationowner-e6qguwyc) | `<prefix>outputs` |
 | `ubgo/workflow/sqlstore/data` | [`sqlstore.DataMigrationOwner`](ds:block?id=sql-datamigrationowner-awxy22fn) | `<prefix>data` |
-| `ubgo/workflow/sqlstore/journal` | [`sqlstore.JournalMigrationOwner`](ds:block?id=sql-journalmigrationowner-2yavjbps) | `<prefix>journal` |
+| `ubgo/workflow/sqlstore/journal` | [`sqlstore.JournalMigrationOwner`](ds:block?id=sql-journalmigrationowner-2yavjbps) | `<prefix>journals` |
 | `ubgo/workflow/sqlstore/bucket` | [`sqlstore.BucketMigrationOwner`](ds:block?id=sql-bucketmigrationowner-vr3u74kv) | `<prefix>buckets` |
-| `ubgo/workflow/sqlstore/inbox` | [`sqlstore.InboxMigrationOwner`](ds:block?id=sql-inboxmigrationowner-t7bmxnmy) | `<prefix>inbox` |
+| `ubgo/workflow/sqlstore/inbox` | [`sqlstore.InboxMigrationOwner`](ds:block?id=sql-inboxmigrationowner-t7bmxnmy) | `<prefix>inboxes` |
 | `ubgo/workflow/sqlstore/aggregate` | [`sqlstore.AggregateMigrationOwner`](ds:block?id=sql-aggregatemigrationowner-rwfj7uay) | `<prefix>aggregate_items`, `<prefix>aggregate_groups` |
 | `ubgo/workflow/sqlstore/disable` | [`sqlstore.DisableMigrationOwner`](ds:block?id=sql-disablemigrationowner-am6g4z2t) | `<prefix>disabled_endpoints` |
-| `ubgo/workflow/sqlstore/lineage` | [`sqlstore.LineageMigrationOwner`](ds:block?id=sql-lineagemigrationowner-sfgeqp26) | `<prefix>lineage` |
-| `ubgo/workflow/sqlstore/outbox` | [`outbox.MigrationOwner`](ds:block?id=outbox-migrationowner-kv94uax4) | `<prefix>outbox` |
+| `ubgo/workflow/sqlstore/lineage` | [`sqlstore.LineageMigrationOwner`](ds:block?id=sql-lineagemigrationowner-sfgeqp26) | `<prefix>lineages` |
+| `ubgo/workflow/sqlstore/outbox` | [`outbox.MigrationOwner`](ds:block?id=outbox-migrationowner-kv94uax4) | `<prefix>outboxes` |
 
 Under a table prefix other than `wf_` the recorded owner is `<owner>@<prefix>`, and under `WithSchema` `<owner>@<schema>.<prefix>`, so two instances never share rows in one ledger, such as an app's own when it passes sqlstore's contributions to its one `migrate.Auto` call. Under `WithSchema` sqlstore's own ledger, `<prefix>sqlb_migrations`, lives in that schema beside the tables. The releases before auto mode recorded `<owner>@<schema>` in `<prefix>migrations` on the search path; adoption reads it there and maps those rows to the new owner.
 

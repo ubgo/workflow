@@ -14,7 +14,7 @@ import (
 // to stop: the node running one sees its row at its next lease renewal.
 //
 //ds:def id=sql-tblstepcancel-t92j8scu owner=@khanakia stability=stable
-const tblStepCancel = "step_cancel"
+const tblStepCancel = "step_cancels"
 
 // CancelStep stops one step of a run (workflow.StepCanceller). A running
 // attempt has its context cancelled with cause workflow.ErrStepCancelled
@@ -59,10 +59,10 @@ func (c *Client) CancelStep(ctx context.Context, ref workflow.RunRef, step strin
 		switch {
 		case st == stepRunning:
 			running = true
-			if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_cancel} WHERE step_id = ?", id); err != nil {
+			if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_cancels} WHERE step_id = ?", id); err != nil {
 				return err
 			}
-			_, err := c.st.exec(ctx, tx, "INSERT INTO {step_cancel} (step_id) VALUES (?)", id)
+			_, err := c.st.exec(ctx, tx, "INSERT INTO {step_cancels} (step_id) VALUES (?)", id)
 			return err
 		case st == stepSnoozed, st == stepWaiting, st == stepSleeping, st == stepReady && failures > 0:
 			msg := fmt.Sprintf("sqlstore: step %q: %v", step, workflow.ErrStepCancelled)
@@ -95,7 +95,7 @@ func (c *Client) cancelLocalStep(runID, step string, cause error) {
 // stepCancelRequested reports whether CancelStep asked a's step to stop.
 func (c *Client) stepCancelRequested(ctx context.Context, a *attempt) (bool, error) {
 	var n int64
-	err := c.st.one(ctx, c.st.db, "SELECT COUNT(*) FROM {step_cancel} WHERE step_id = ?", []any{a.stepID}, &n)
+	err := c.st.one(ctx, c.st.db, "SELECT COUNT(*) FROM {step_cancels} WHERE step_id = ?", []any{a.stepID}, &n)
 	return n > 0, err
 }
 

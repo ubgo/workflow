@@ -111,7 +111,7 @@ func run(ctx context.Context, w io.Writer) (err error) {
 	// snippet:archive
 	c, err := sqlstore.New(db, sqlb.SQLiteDialect{},
 		sqlstore.WithRetention(sqlstore.Retention{Succeeded: keepSucceeded, Undelivered: true}),
-		sqlstore.WithArchiveTable(),         // Prune moves runs to wf_runs_archive and wf_steps_archive
+		sqlstore.WithArchiveTable(),         // Prune moves runs to wf_runs_archives and wf_steps_archives
 		sqlstore.WithFetchBatch(fetchBatch), // rows per dispatcher query (default 100)
 		sqlstore.WithIDGenerator(ids.next),  // run, step and delayed-start IDs
 		sqlstore.WithoutAutoPrune(),         // this program calls Prune itself

@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func runScopesTable() table {
 	return decl.Table{
 		Stem: tblRunScopes,
+		Type: "RunScope",
 		Cols: []decl.Column{
 			decl.Col("run_id", decl.ID),
 			decl.Col("scope", decl.Name),
@@ -15,7 +16,7 @@ func runScopesTable() table {
 		Key: decl.Keys("run_id", "scope"),
 		Indexes: []decl.Index{
 			// The runs holding one key of one scope (admission's count).
-			decl.Ix("bucket", "scope", "lkey"),
+			decl.Ix("scope", "lkey").Formerly("bucket"),
 		},
 	}
 }

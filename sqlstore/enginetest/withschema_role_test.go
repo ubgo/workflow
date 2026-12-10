@@ -23,11 +23,13 @@ import (
 // CREATE on the search path.
 //
 //   - A database the numbered releases (up to v0.2.7) migrated under
-//     WithSchema, its tables in the schema and its old ledger
-//     <prefix>migrations on the search path, owned "<owner>@<schema>": the
-//     switch reads the old ledger there (the role may only SELECT it),
-//     adopts every row into <schema>.<prefix>sqlb_migrations, creates
-//     nothing on the search path, and a second Migrate writes nothing.
+//     WithSchema as this role, its tables in the schema and owned by the
+//     role, and its old ledger <prefix>migrations on the search path,
+//     owned "<owner>@<schema>": the switch reads the old ledger there (the
+//     role may only SELECT it), adopts every row into
+//     <schema>.<prefix>sqlb_migrations, renames the tables to the naming
+//     convention (which takes their owner), creates nothing on the search
+//     path, and a second Migrate writes nothing.
 //   - A fresh schema: Migrate creates every table and the ledger in it, the
 //     outbox's too, and a run goes through.
 func TestWithSchema_ARoleThatCreatesOnlyInItsSchema(t *testing.T) {
@@ -93,6 +95,10 @@ func TestWithSchema_ARoleThatCreatesOnlyInItsSchema(t *testing.T) {
 	exec(admin, `GRANT SELECT ON "`+prefix+`migrations" TO `+role)
 	exec(admin, "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "+old+" TO "+role)
 	exec(admin, "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA "+old+" TO "+role)
+	// The tables are the role's, as when the numbered release ran as it:
+	// renaming a table to the naming convention takes its owner on
+	// Postgres, and the sequences follow their tables.
+	exec(admin, "DO $$ DECLARE r record; BEGIN FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = '"+old+"' LOOP EXECUTE format('ALTER TABLE %I.%I OWNER TO "+role+"', '"+old+"', r.tablename); END LOOP; END $$")
 	u, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)

@@ -18,9 +18,9 @@ import (
 // recorded attempt error, and the node registry.
 const (
 	//ds:def id=sql-tblruninfo-4kabrcgv owner=@khanakia stability=stable
-	tblRunInfo = "run_info"
+	tblRunInfo = "run_infos"
 	//ds:def id=sql-tblattemptnode-ztx847jj owner=@khanakia stability=stable
-	tblAttemptNode = "attempt_err_node"
+	tblAttemptNode = "attempt_err_nodes"
 	//ds:def id=sql-tblnodes-atd9gguc owner=@khanakia stability=stable
 	tblNodes = "nodes"
 	//ds:def id=sql-defaultnodesttl-b9p86gq7 owner=@khanakia stability=stable
@@ -29,7 +29,7 @@ const (
 
 // insertRunInfo writes run id's run_info row in tx.
 func (c *Client) insertRunInfo(ctx context.Context, tx *sql.Tx, job workflow.Job, id string) error {
-	_, err := c.st.exec(ctx, tx, "INSERT INTO {run_info} (run_id, tenant, output, has_output, progress, nodes, deadline, timeout) VALUES (?, ?, NULL, 0, NULL, '[]', 0, '')",
+	_, err := c.st.exec(ctx, tx, "INSERT INTO {run_infos} (run_id, tenant, output, has_output, progress, nodes, deadline, timeout) VALUES (?, ?, NULL, 0, NULL, '[]', 0, '')",
 		id, job.Tenant)
 	return err
 }
@@ -69,14 +69,14 @@ func (x infoExtra) fill(c *Client, info *workflow.RunInfo) {
 
 // storeOutput writes the result of run id, which just succeeded in tx.
 func (c *Client) storeOutput(ctx context.Context, tx *sql.Tx, id string, out []byte) error {
-	_, err := c.st.exec(ctx, tx, "UPDATE {run_info} SET output = ?, has_output = 1 WHERE run_id = ?", out, id)
+	_, err := c.st.exec(ctx, tx, "UPDATE {run_infos} SET output = ?, has_output = 1 WHERE run_id = ?", out, id)
 	return err
 }
 
 // clearRunResult forgets run id's result and progress, for a run that
 // starts over (Retry).
 func (c *Client) clearRunResult(ctx context.Context, tx *sql.Tx, id string) error {
-	_, err := c.st.exec(ctx, tx, "UPDATE {run_info} SET output = NULL, has_output = 0, progress = NULL, deadline = 0, timeout = '' WHERE run_id = ?", id)
+	_, err := c.st.exec(ctx, tx, "UPDATE {run_infos} SET output = NULL, has_output = 0, progress = NULL, deadline = 0, timeout = '' WHERE run_id = ?", id)
 	return err
 }
 
@@ -93,7 +93,7 @@ func (c *Client) Result(ctx context.Context, ref workflow.RunRef) ([]byte, error
 	}
 	var out []byte
 	var has int64
-	err = c.st.one(ctx, c.st.db, "SELECT output, has_output FROM {run_info} WHERE run_id = ?", []any{r.id}, &out, &has)
+	err = c.st.one(ctx, c.st.db, "SELECT output, has_output FROM {run_infos} WHERE run_id = ?", []any{r.id}, &out, &has)
 	if errors.Is(err, sqlb.ErrNoRows) || (err == nil && has == 0) {
 		return nil, nil // succeeded before results were stored
 	}
@@ -114,7 +114,7 @@ func (c *Client) progressReporter(a *attempt) workflow.ProgressFunc {
 		if err != nil {
 			return fmt.Errorf("sqlstore: encode progress: %w", err)
 		}
-		if _, err := c.st.exec(ctx, c.st.db, "UPDATE {run_info} SET progress = ? WHERE run_id = ?", string(raw), a.runID); err != nil {
+		if _, err := c.st.exec(ctx, c.st.db, "UPDATE {run_infos} SET progress = ? WHERE run_id = ?", string(raw), a.runID); err != nil {
 			return err
 		}
 		c.emit(ctx, workflow.LifecycleEvent{Kind: workflow.LifecycleProgress, Ref: workflow.RunRef{RunID: workflow.RunID(a.runID)},
@@ -200,6 +200,6 @@ func (c *Client) addRunNode(ctx context.Context, tx *sql.Tx, runID, raw string) 
 	if err != nil {
 		return err
 	}
-	_, err = c.st.exec(ctx, tx, "UPDATE {run_info} SET nodes = ? WHERE run_id = ?", string(enc), runID)
+	_, err = c.st.exec(ctx, tx, "UPDATE {run_infos} SET nodes = ? WHERE run_id = ?", string(enc), runID)
 	return err
 }

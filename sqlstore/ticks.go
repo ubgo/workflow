@@ -67,7 +67,7 @@ func (c *Client) writeWindows(ctx context.Context, tx *sql.Tx, id string, w work
 	if err := c.ensureScheduleExt(ctx, tx, id); err != nil {
 		return err
 	}
-	_, err := c.st.exec(ctx, tx, "UPDATE {schedule_ext} SET windows = ? WHERE schedule_id = ?", doc, id)
+	_, err := c.st.exec(ctx, tx, "UPDATE {schedule_exts} SET windows = ? WHERE schedule_id = ?", doc, id)
 	return err
 }
 

@@ -934,10 +934,13 @@ func (c *Client) Start(ctx context.Context) error {
 	if err := c.syncClock(ctx); err != nil {
 		return err
 	}
-	if err := c.checkSchema(ctx); err != nil {
+	// The version first: a database a newer release migrated may name its
+	// tables otherwise (the naming convention renamed them), and the reason to report
+	// is the newer schema, not a missing table.
+	if err := c.checkStartVersion(ctx); err != nil {
 		return err
 	}
-	if err := c.checkStartVersion(ctx); err != nil {
+	if err := c.checkSchema(ctx); err != nil {
 		return err
 	}
 	if err := c.prepare(ctx); err != nil {

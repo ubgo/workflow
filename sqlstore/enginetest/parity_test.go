@@ -331,7 +331,7 @@ func TestMigration003Backfill(t *testing.T) {
 			}
 			c := newClient(t, e, db, prefix) // the switch runs 003's backfill: the database is older than it
 			var queue, key string
-			if err := db.QueryRow("SELECT queue, idem_key FROM "+q(prefix+"run_ext")+" WHERE run_id = "+p(1), "run_old").Scan(&queue, &key); err != nil {
+			if err := db.QueryRow("SELECT queue, idem_key FROM "+q(prefix+"run_exts")+" WHERE run_id = "+p(1), "run_old").Scan(&queue, &key); err != nil {
 				t.Fatalf("read the backfilled row: %v", err)
 			}
 			if queue != workflow.DefaultQueue || key != "K1" {

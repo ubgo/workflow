@@ -23,9 +23,9 @@ const (
 	tblCheckpoints = "checkpoints"
 	// tblRunNext holds the run pending behind each held key of a
 	// Workflow.Coalesce workflow.
-	tblRunNext = "run_next"
+	tblRunNext = "run_nexts"
 	// tblScheduleKey holds Schedule.IdempotencyKey and Schedule.OnHeld.
-	tblScheduleKey = "schedule_key"
+	tblScheduleKey = "schedule_keys"
 )
 
 // WithMaxCheckpoint sets the largest checkpoint a step may save

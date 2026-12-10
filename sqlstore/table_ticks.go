@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func ticksTable() table {
 	return decl.Table{
 		Stem: tblTicks,
+		Type: "Tick",
 		Cols: []decl.Column{
 			decl.Col("schedule_id", decl.ID),
 			decl.Col("fire_at", decl.Int),

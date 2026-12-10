@@ -1,0 +1,16 @@
+type Outbox struct {
+	db     *sql.DB
+	d      sqlb.Dialect
+	engine string
+	prefix string
+	schema string // Postgres schema (WithSchema); empty: the search_path
+	table  string // quoted, schema-qualified <prefix>outboxes
+	// formerTable is table under its name before the naming convention,
+	// <prefix>outboxes, for the numbered release's history.
+	formerTable string
+	ids         IDGenerator
+	clk         clock.Clock
+	log         *slog.Logger
+	// noLegacyLock is WithoutLegacyMigrationLock's switch.
+	noLegacyLock bool
+}

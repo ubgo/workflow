@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func attemptErrorsTable() table {
 	return decl.Table{
 		Stem: tblAttemptErr,
+		Type: "AttemptError",
 		Cols: []decl.Column{
 			// id orders a run's history and is the key.
 			decl.Serial("id"),
@@ -19,7 +20,7 @@ func attemptErrorsTable() table {
 		},
 		Indexes: []decl.Index{
 			// A run's history, newest first, and its trim to the bound.
-			decl.Ix("run", "run_id", "id"),
+			decl.Ix("run_id", "id").Formerly("run"),
 		},
 	}
 }

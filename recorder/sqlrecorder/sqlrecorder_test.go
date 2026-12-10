@@ -133,7 +133,7 @@ func TestDDLPerDialect(t *testing.T) {
 		}
 		stmts := s.MigrationScripts()
 		joined := strings.Join(stmts, "\n")
-		for _, tbl := range []string{"p_runs", "p_steps", "p_events", "p_labels", "p_schema"} {
+		for _, tbl := range []string{"p_runs", "p_steps", "p_events", "p_labels", "p_schemas"} {
 			if !strings.Contains(joined, tbl) {
 				t.Errorf("%s: no table %s", d, tbl)
 			}

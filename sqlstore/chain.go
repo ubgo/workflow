@@ -90,7 +90,7 @@ func fromChainDocs(docs []chainDoc) []workflow.Job {
 // loadChain reads run runID's stored chain; nil when it has none.
 func (c *Client) loadChain(ctx context.Context, x sqlb.DBTX, runID string) ([]workflow.Job, error) {
 	var raw string
-	err := c.st.one(ctx, x, "SELECT chain FROM {run_chain} WHERE run_id = ?", []any{runID}, &raw)
+	err := c.st.one(ctx, x, "SELECT chain FROM {run_chains} WHERE run_id = ?", []any{runID}, &raw)
 	if errors.Is(err, sqlb.ErrNoRows) {
 		return nil, nil
 	}
@@ -111,7 +111,7 @@ func decodeChain(raw string) ([]workflow.Job, error) {
 // saveChain replaces run runID's chain with chain in tx; an empty chain
 // removes the row.
 func (c *Client) saveChain(ctx context.Context, tx *sql.Tx, runID string, chain []workflow.Job) error {
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_chain} WHERE run_id = ?", runID); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_chains} WHERE run_id = ?", runID); err != nil {
 		return err
 	}
 	if len(chain) == 0 {
@@ -121,7 +121,7 @@ func (c *Client) saveChain(ctx context.Context, tx *sql.Tx, runID string, chain 
 	if err != nil {
 		return fmt.Errorf("sqlstore: encode the chain: %w", err)
 	}
-	_, err = c.st.exec(ctx, tx, "INSERT INTO {run_chain} (run_id, chain, next_wf) VALUES (?, ?, '')", runID, string(b))
+	_, err = c.st.exec(ctx, tx, "INSERT INTO {run_chains} (run_id, chain, next_wf) VALUES (?, ?, '')", runID, string(b))
 	return err
 }
 
@@ -229,10 +229,10 @@ func (c *Client) handoffChain(ctx context.Context, tx *sql.Tx, row *runRow, o *t
 	next, _ := workflow.NextInChain(chain)
 	reg := c.reg(next.Workflow)
 	if reg == nil {
-		_, err := c.st.exec(ctx, tx, "UPDATE {run_chain} SET next_wf = ? WHERE run_id = ?", next.Workflow, row.id)
+		_, err := c.st.exec(ctx, tx, "UPDATE {run_chains} SET next_wf = ? WHERE run_id = ?", next.Workflow, row.id)
 		return err
 	}
-	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_chain} WHERE run_id = ?", row.id); err != nil {
+	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_chains} WHERE run_id = ?", row.id); err != nil {
 		return err
 	}
 	return c.insertChained(ctx, tx, reg, row.id, next, o)
@@ -276,7 +276,7 @@ func (c *Client) handoffChains(ctx context.Context) error {
 	type pending struct{ runID, chain string }
 	var list []pending
 	var p pending
-	err := c.st.each(ctx, c.st.db, "SELECT run_id, chain FROM {run_chain} WHERE next_wf IN ("+inList(len(c.names))+") LIMIT ?",
+	err := c.st.each(ctx, c.st.db, "SELECT run_id, chain FROM {run_chains} WHERE next_wf IN ("+inList(len(c.names))+") LIMIT ?",
 		c.nameArgs(c.fetch), func() error { list = append(list, p); return nil }, &p.runID, &p.chain)
 	if err != nil {
 		return err
@@ -297,7 +297,7 @@ func (c *Client) handoffChains(ctx context.Context) error {
 		var out txOut
 		err = c.st.tx(ctx, func(tx *sql.Tx) error {
 			out = txOut{}
-			n, err := c.st.execN(ctx, tx, "DELETE FROM {run_chain} WHERE run_id = ? AND next_wf <> ''", p.runID)
+			n, err := c.st.execN(ctx, tx, "DELETE FROM {run_chains} WHERE run_id = ? AND next_wf <> ''", p.runID)
 			if err != nil || n == 0 {
 				return err // another client took it
 			}

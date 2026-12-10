@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func nodesTable() table {
 	return decl.Table{
 		Stem: tblNodes,
+		Type: "Node",
 		Cols: []decl.Column{
 			decl.Col("id", decl.Name),
 			decl.Col("mode", decl.Short),

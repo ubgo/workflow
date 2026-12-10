@@ -913,7 +913,7 @@ func TestDeclaredMisfireAndZone(t *testing.T) {
 			c2 := newClient(t, e, db, prefix, sqlstore.WithClock(clk))
 			startWith(t, c2, wf)
 			var policy string
-			if err := db.QueryRow("SELECT policy FROM " + e.dialect.QuoteIdent(prefix+"schedule_misfire")).Scan(&policy); err != nil {
+			if err := db.QueryRow("SELECT policy FROM " + e.dialect.QuoteIdent(prefix+"schedule_misfires")).Scan(&policy); err != nil {
 				t.Fatal(err)
 			}
 			if policy != string(workflow.MisfireFireAll) {
@@ -926,7 +926,7 @@ func TestDeclaredMisfireAndZone(t *testing.T) {
 			c3 := newClient(t, e, db, prefix, sqlstore.WithClock(clk))
 			startWith(t, c3, wf)
 			var n int
-			if err := db.QueryRow("SELECT COUNT(*) FROM " + e.dialect.QuoteIdent(prefix+"schedule_misfire")).Scan(&n); err != nil {
+			if err := db.QueryRow("SELECT COUNT(*) FROM " + e.dialect.QuoteIdent(prefix+"schedule_misfires")).Scan(&n); err != nil {
 				t.Fatal(err)
 			}
 			if n != 0 {

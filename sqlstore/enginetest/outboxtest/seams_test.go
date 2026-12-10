@@ -75,8 +75,8 @@ func TestSchemaOption(t *testing.T) {
 	if ct.Owner != outbox.MigrationOwner+"@jobs.wf_" {
 		t.Errorf("owner %q under WithSchema", ct.Owner)
 	}
-	if desc, err := ct.Tables[0].Describe(); err != nil || desc.Schema != "jobs" || desc.Name != "wf_outbox" {
-		t.Errorf("declares %s.%s (%v), want jobs.wf_outbox", desc.Schema, desc.Name, err)
+	if desc, err := ct.Tables[0].Describe(); err != nil || desc.Schema != "jobs" || desc.Name != "wf_outboxes" {
+		t.Errorf("declares %s.%s (%v), want jobs.wf_outboxes", desc.Schema, desc.Name, err)
 	}
 	if key := ob.MigrateConfig().Ledger.Lock.Name; key != "jobs.wf_migrate" {
 		t.Errorf("lock %q under WithSchema", key)

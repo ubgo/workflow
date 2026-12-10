@@ -243,7 +243,7 @@ func (c *Client) claimFrom(ctx context.Context, queues []any) (*attempt, error) 
 		var tenant, nodes sql.NullString
 		var version sql.NullInt64
 		err := c.st.one(ctx, tx, "SELECT st.id, st.run_id, st.workflow, st.name, st.in_data, st.attempts, st.failures, st.reclaims, st.due, "+queueOf+
-			", i.tenant, i.nodes, (SELECT rv.version FROM {run_version} rv WHERE rv.run_id = st.run_id) FROM {steps} st LEFT JOIN {run_info} i ON i.run_id = st.run_id WHERE st.lease_token = ?",
+			", i.tenant, i.nodes, (SELECT rv.version FROM {run_versions} rv WHERE rv.run_id = st.run_id) FROM {steps} st LEFT JOIN {run_infos} i ON i.run_id = st.run_id WHERE st.lease_token = ?",
 			[]any{token}, &cand.stepID, &cand.runID, &cand.workflow, &cand.name, &cand.in, &cand.attempts, &cand.failures, &cand.reclaims, &cand.readyAt, &cand.queue,
 			&tenant, &nodes, &version)
 		if err != nil {
@@ -303,7 +303,7 @@ func (c *Client) execute(a *attempt) {
 		// The run's first attempt, as far as this step knows: record the
 		// run's start once (RunInfo.StartedAt). A miss only leaves the time
 		// unset, so the error is logged, not returned.
-		if _, err := c.st.exec(c.ctx, c.st.db, "UPDATE {run_ext} SET started_at = ? WHERE run_id = ? AND started_at = 0", a.started, a.runID); err != nil {
+		if _, err := c.st.exec(c.ctx, c.st.db, "UPDATE {run_exts} SET started_at = ? WHERE run_id = ? AND started_at = 0", a.started, a.runID); err != nil {
 			c.log.Error("sqlstore: record a run's start time", "run", a.runID, "error", err)
 		}
 	}
@@ -698,7 +698,7 @@ func (c *Client) record(a *attempt, reg *registered, step workflow.Step, out []b
 		if mine == 0 {
 			return nil
 		}
-		if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_cancel} WHERE step_id = ?", a.stepID); err != nil {
+		if _, err := c.st.exec(ctx, tx, "DELETE FROM {step_cancels} WHERE step_id = ?", a.stepID); err != nil {
 			return err
 		}
 		if herr == nil {

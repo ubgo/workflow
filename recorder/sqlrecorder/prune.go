@@ -26,7 +26,7 @@ import (
 //     one archive the same runs again.
 //
 // With WithArchiveTable each run of the batch is also moved into
-// <prefix>archive by the transaction that deletes it, so the archive copy
+// <prefix>archives by the transaction that deletes it, so the archive copy
 // and the delete commit together: exactly once, and a cancelled or failed
 // prune rolls the batch back whole for the next prune to move.
 //

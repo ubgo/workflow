@@ -7,6 +7,7 @@ package sqlrecorder
 func runsTable(dialect Dialect) tableDef {
 	return tableDef{
 		name: tableRuns,
+		typ:  "Run",
 		cols: []columnDef{
 			{"run_key", dialect.idType(keyWidth), primaryKey},
 			{"run_id", dialect.idType(keyWidth), nullable},
@@ -44,23 +45,23 @@ func runsTable(dialect Dialect) tableDef {
 		},
 		indexes: []indexDef{
 			// A run id names one recorded run (NULL until the run has one).
-			{name: "run_id", cols: []string{"run_id"}, unique: true},
+			indexDef{cols: []string{"run_id"}, unique: true}.formerly("run_id"),
 			// A scheduled id names one recorded run.
-			{name: "scheduled_id", cols: []string{"scheduled_id"}, unique: true},
+			indexDef{cols: []string{"scheduled_id"}, unique: true}.formerly("scheduled_id"),
 			// The listing order: by enqueue time, then key.
-			{name: "enqueued", cols: []string{"enqueued_at", "run_key"}},
+			indexDef{cols: []string{"enqueued_at", "run_key"}}.formerly("enqueued"),
 			// The workflow filter of a runs page, in listing order.
-			{name: "workflow", cols: []string{"workflow", "enqueued_at"}},
+			indexDef{cols: []string{"workflow", "enqueued_at"}}.formerly("workflow"),
 			// The status filter of a runs page, in listing order.
-			{name: "status", cols: []string{"status", "enqueued_at"}},
+			indexDef{cols: []string{"status", "enqueued_at"}}.formerly("status"),
 			// The tenant filter of a runs page, in listing order.
-			{name: "tenant", cols: []string{"tenant", "enqueued_at"}},
+			indexDef{cols: []string{"tenant", "enqueued_at"}}.formerly("tenant"),
 			// The source filter of a runs page, in listing order.
-			{name: "source", cols: []string{"source", "enqueued_at"}},
+			indexDef{cols: []string{"source", "enqueued_at"}}.formerly("source"),
 			// Pending's order: the unfinished runs, least recently checked first.
-			{name: "pending", cols: []string{"status", "checked_at"}},
+			indexDef{cols: []string{"status", "checked_at"}}.formerly("pending"),
 			// The retention scan of finished runs.
-			{name: "finished", cols: []string{"finished_at"}},
+			indexDef{cols: []string{"finished_at"}}.formerly("finished"),
 		},
 	}
 }

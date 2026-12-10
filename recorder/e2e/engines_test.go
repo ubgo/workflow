@@ -90,12 +90,12 @@ func sharedOpener(t *testing.T, open func() (*sql.DB, error), quote string) func
 }
 
 // recorderTables are the sqlrecorder table names after the prefix.
-var recorderTables = []string{"events", "steps", "labels", "runs", "schema", "archive"}
+var recorderTables = []string{"events", "steps", "labels", "runs", "schema", "archive", "schemas", "archives"}
 
 // sqlstoreTables are the sqlstore driver's table names after the prefix,
 // for the driver cases that put both in one database.
 var sqlstoreTables = []string{"runs", "steps", "signals", "consumed", "schedules", "ticks", "locks", "starts", "batches", "unique_locks", "schedule_misfire", "debounce",
-	"run_ext", "step_ext", "pauses", "schedule_ext", "run_chain", "step_err", "run_labels", "schedule_last", "attempt_errors", "run_forced", "outputs", "leaders", "runs_archive", "steps_archive", "run_info", "attempt_err_node", "nodes", "step_cancel", "schedule_spec", "unique_holders", "schedule_tenant", "journal", "buckets", "migrations", "migrate_lock"}
+	"run_ext", "step_ext", "pauses", "schedule_ext", "run_chain", "step_err", "run_labels", "schedule_last", "attempt_errors", "run_forced", "outputs", "leaders", "runs_archive", "steps_archive", "run_info", "attempt_err_node", "nodes", "step_cancel", "schedule_spec", "unique_holders", "schedule_tenant", "journal", "buckets", "migrations", "migrate_lock", "consumeds", "schedule_misfires", "debounces", "run_exts", "step_exts", "schedule_exts", "run_chains", "step_errs", "schedule_lasts", "run_forceds", "runs_archives", "steps_archives", "run_infos", "attempt_err_nodes", "step_cancels", "schedule_specs", "schedule_tenants", "journals", "inboxes", "run_versions", "run_fairs", "run_holds", "run_nexts", "schedule_keys", "lineages", "outboxes"}
 
 // dropPrefixed drops every table a test made under prefix: the recorder's
 // under prefix+"rec_", the driver's under prefix.

@@ -6,6 +6,7 @@
 package decl
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/ubgo/sqlb"
@@ -55,15 +56,24 @@ func Serial(name string) Column { return Column{Name: name, Kind: Int, Serial: t
 // and each engine's catalogue reads it as it made it.
 func KeyNoNotNull(name string, k Kind) Column { return Column{Name: name, Kind: k, Nullable: true} }
 
-// Index is one secondary index, named <prefix><stem>_<suffix> as every
-// release has named it.
+// Index is one secondary index, named by the naming convention: the table's
+// type in lower case under the prefix, then its columns (Builder.IndexName).
 type Index struct {
-	Suffix string
-	Cols   []string
+	Cols []string
+	// Was is the suffix the index had before the naming convention, when every
+	// release named it <prefix><stem>_<suffix>; Migrate renames it from
+	// that name in place. Empty for an index that never had another name.
+	Was string
 }
 
 // Ix is an Index over cols.
-func Ix(suffix string, cols ...string) Index { return Index{Suffix: suffix, Cols: cols} }
+func Ix(cols ...string) Index { return Index{Cols: cols} }
+
+// Formerly is ix with the suffix it had before the naming convention.
+func (ix Index) Formerly(suffix string) Index {
+	ix.Was = suffix
+	return ix
+}
 
 // Keys is a primary key or unique column list.
 func Keys(cols ...string) []string { return cols }
@@ -71,15 +81,35 @@ func Keys(cols ...string) []string { return cols }
 // Table is one declared table under its stem (the name without the
 // prefix).
 type Table struct {
+	// Stem is the table's name after the prefix: the snake_case plural of
+	// Type (wf_ + run_exts for WfRunExt).
 	Stem string
+	// Type is the table's type without the prefix's words (RunExt for
+	// wf_run_exts). Every index name starts with the whole type in lower
+	// case, prefix included (wfrunext_queue).
+	Type string
+	// Was is the stem the table had before the naming convention; Migrate
+	// renames the table from it in place. Empty when it kept its name.
+	Was  string
 	Cols []Column
 	// Key is the primary key, unless a column is Serial.
 	Key []string
-	// Uniques are UNIQUE constraints written inside CREATE TABLE without a
-	// name, as every release wrote them; each engine names them its own
-	// way, and UniqueName declares that name.
+	// Uniques are the unique keys. A one-column key is named
+	// <table>_<column>_key on Postgres and SQLite (UniqueName) and after its
+	// column on MySQL, where it is declared unnamed so MySQL names it so. A
+	// key of several columns is named as an index (IndexName) and kept a
+	// UNIQUE constraint on Postgres and MySQL.
 	Uniques [][]string
 	Indexes []Index
+}
+
+// Former is the stem the table had before the naming convention: Was, or Stem when it
+// kept its name.
+func (t Table) Former() string {
+	if t.Was != "" {
+		return t.Was
+	}
+	return t.Stem
 }
 
 // Type is kind k's spelling on engine, as each engine's catalogue prints
@@ -152,13 +182,57 @@ func colRefs(t sqlb.Table, names []string) []ddl.ColumnRef {
 	return out
 }
 
-// UniqueName is the name Postgres gave an unnamed UNIQUE over cols of the
-// table named table, <table>_<columns>_key. SQLite keeps such a key as
-// sqlite_autoindex_<table>_<n>, which a unique index over the same columns
-// is matched to, so it is declared under the Postgres name too; MySQL's is
-// declared unnamed (mysql.UnnamedUnique).
+// UniqueName is the name Postgres gives an unnamed UNIQUE over cols of the
+// table named table, <table>_<columns>_key, which is also the convention's
+// name for a one-column unique key on Postgres and SQLite. SQLite keeps an unnamed key
+// as sqlite_autoindex_<table>_<n>, which a unique index over the same
+// columns is matched to, so it is declared under this name too; MySQL's is
+// declared unnamed (mysql.UnnamedUnique) and MySQL names it after its first
+// column.
 func UniqueName(table string, cols []string) string {
 	return table + "_" + strings.Join(cols, "_") + "_key"
+}
+
+// typeBase is the start of every index name of t: the type in lower case,
+// the prefix's words and the table's type joined (wfrunext for WfRunExt).
+func (b Builder) typeBase(t Table) string {
+	return strings.ReplaceAll(b.Prefix, "_", "") + strings.ToLower(t.Type)
+}
+
+// IndexName is the convention's name for an index of t over cols: the type in lower
+// case and the columns, joined by "_" (wfrun_status_workflow).
+func (b Builder) IndexName(t Table, cols []string) string {
+	return b.typeBase(t) + "_" + strings.Join(cols, "_")
+}
+
+// FormerIndexName is the name every release before the naming convention gave index
+// ix of t: <prefix><former stem>_<suffix>.
+func (b Builder) FormerIndexName(t Table, ix Index) string {
+	return b.Prefix + t.Former() + "_" + ix.Was
+}
+
+// index is ix as the engine's CREATE INDEX on st, unique when unique.
+func (b Builder) index(st sqlb.Table, name string, cols []string, unique bool) migrate.NamedIndex {
+	r := colRefs(st, cols)
+	switch b.Engine {
+	case sqlb.DialectPostgres:
+		q := pg.CreateIndex(pg.Index{Name: name}, st)
+		if unique {
+			q = q.Unique()
+		}
+		return q.OnColumns(r[0], r[1:]...)
+	case sqlb.DialectMySQL:
+		q := mysql.CreateIndex(mysql.Index{Name: name}, st)
+		if unique {
+			q = q.Unique()
+		}
+		return q.OnColumns(r[0], r[1:]...)
+	}
+	q := sqlite.CreateIndex(sqlite.Index{Name: name}, st)
+	if unique {
+		q = q.Unique()
+	}
+	return q.OnColumns(r[0], r[1:]...)
 }
 
 // Build is t's CREATE TABLE builder.
@@ -177,18 +251,17 @@ func (b Builder) Build(t Table) migrate.Table {
 		key = []string{serial}
 	}
 	pk := colRefs(st, key)
-	idxName := func(i Index) string { return b.Prefix + t.Stem + "_" + i.Suffix }
 	switch b.Engine {
 	case sqlb.DialectPostgres:
 		cls := []pg.TableClause{pg.PrimaryKey(pk[0], pk[1:]...)}
 		for _, u := range t.Uniques {
 			r := colRefs(st, u)
-			cls = append(cls, pg.Unique(pg.TableConstraint{Table: st, Name: UniqueName(st.Name, u)}, r[0], r[1:]...))
+			cls = append(cls, pg.Unique(pg.TableConstraint{Table: st, Name: b.uniqueName(t, u)}, r[0], r[1:]...))
 		}
 		ct := pg.CreateTable(st).Columns(specs).Clause(cls...)
 		for _, i := range t.Indexes {
 			r := colRefs(st, i.Cols)
-			ct = ct.Index(pg.CreateIndex(pg.Index{Name: idxName(i)}, st).OnColumns(r[0], r[1:]...))
+			ct = ct.Index(pg.CreateIndex(pg.Index{Name: b.IndexName(t, i.Cols)}, st).OnColumns(r[0], r[1:]...))
 		}
 		return ct
 	case sqlb.DialectMySQL:
@@ -197,16 +270,20 @@ func (b Builder) Build(t Table) migrate.Table {
 			cls = append(cls, mysql.AutoIncrement(sqlb.Col[int64](st, serial)))
 		}
 		for _, u := range t.Uniques {
-			// Unnamed, as every release wrote it: MySQL names the key after
-			// its first column, and contrib/migrate matches it by columns.
 			r := colRefs(st, u)
-			cls = append(cls, mysql.UnnamedUnique(r[0], r[1:]...))
+			if len(u) == 1 {
+				// Unnamed, as every release wrote it: MySQL names the key
+				// after its column, which is the convention's name for a one-column unique key.
+				cls = append(cls, mysql.UnnamedUnique(r[0]))
+				continue
+			}
+			cls = append(cls, mysql.Unique(mysql.TableConstraint{Table: st, Name: b.IndexName(t, u)}, r[0], r[1:]...))
 		}
 		cls = append(cls, mysql.RawTableOption(MySQLTableOptions))
 		ct := mysql.CreateTable(st).Columns(specs).Clause(cls...)
 		for _, i := range t.Indexes {
 			r := colRefs(st, i.Cols)
-			ct = ct.Index(mysql.CreateIndex(mysql.Index{Name: idxName(i)}, st).OnColumns(r[0], r[1:]...))
+			ct = ct.Index(mysql.CreateIndex(mysql.Index{Name: b.IndexName(t, i.Cols)}, st).OnColumns(r[0], r[1:]...))
 		}
 		return ct
 	}
@@ -218,13 +295,22 @@ func (b Builder) Build(t Table) migrate.Table {
 	}
 	for _, u := range t.Uniques {
 		r := colRefs(st, u)
-		ct = ct.Index(sqlite.CreateIndex(sqlite.Index{Name: UniqueName(st.Name, u)}, st).Unique().OnColumns(r[0], r[1:]...))
+		ct = ct.Index(sqlite.CreateIndex(sqlite.Index{Name: b.uniqueName(t, u)}, st).Unique().OnColumns(r[0], r[1:]...))
 	}
 	for _, i := range t.Indexes {
 		r := colRefs(st, i.Cols)
-		ct = ct.Index(sqlite.CreateIndex(sqlite.Index{Name: idxName(i)}, st).OnColumns(r[0], r[1:]...))
+		ct = ct.Index(sqlite.CreateIndex(sqlite.Index{Name: b.IndexName(t, i.Cols)}, st).OnColumns(r[0], r[1:]...))
 	}
 	return ct
+}
+
+// uniqueName is the name of unique key u of t on Postgres and SQLite:
+// <table>_<column>_key for one column, the index name for several.
+func (b Builder) uniqueName(t Table, u []string) string {
+	if len(u) == 1 {
+		return UniqueName(b.Prefix+t.Stem, u)
+	}
+	return b.IndexName(t, u)
 }
 
 // Builds is every table of ts as its CREATE TABLE builder.
@@ -232,6 +318,56 @@ func (b Builder) Builds(ts []Table) []migrate.Table {
 	out := make([]migrate.Table, len(ts))
 	for i, t := range ts {
 		out[i] = b.Build(t)
+	}
+	return out
+}
+
+// Renames is every contrib/migrate rename hint that moves a database made
+// before the naming convention to t's names in place, rows and all: the table, each
+// index, and each unique key whose name changes on this engine. A hint
+// whose rename ran finds nothing to rename the next time, so the list
+// stays as it is.
+func (b Builder) Renames(t Table) []migrate.Rename {
+	st := b.Table(t.Stem)
+	former := b.Prefix + t.Former()
+	var out []migrate.Rename
+	if t.Was != "" {
+		out = append(out, migrate.RenameTable(st, former))
+	}
+	for _, ix := range t.Indexes {
+		if ix.Was == "" {
+			continue
+		}
+		if from, to := b.FormerIndexName(t, ix), b.IndexName(t, ix.Cols); from != to {
+			out = append(out, migrate.RenameIndex(b.index(st, to, ix.Cols, false), from))
+		}
+	}
+	mysqlNames := map[string]int{}
+	for _, u := range t.Uniques {
+		switch b.Engine {
+		case sqlb.DialectMySQL:
+			// Every release left the key unnamed: MySQL named it after its
+			// first column, _2, _3 for a name the table already had. A
+			// one-column key stays unnamed and keeps that name.
+			first := u[0]
+			mysqlNames[first]++
+			from := first
+			if mysqlNames[first] > 1 {
+				from = first + "_" + strconv.Itoa(mysqlNames[first])
+			}
+			if len(u) > 1 {
+				out = append(out, migrate.RenameConstraint(ddl.TableConstraint{Table: st, Name: b.IndexName(t, u)}, from))
+			}
+		case sqlb.DialectSQLite:
+			// SQLite holds the key as a unique index (Build).
+			if from, to := UniqueName(former, u), b.uniqueName(t, u); from != to {
+				out = append(out, migrate.RenameIndex(b.index(st, to, u, true), from))
+			}
+		default:
+			if from, to := UniqueName(former, u), b.uniqueName(t, u); from != to {
+				out = append(out, migrate.RenameConstraint(ddl.TableConstraint{Table: st, Name: to}, from))
+			}
+		}
 	}
 	return out
 }

@@ -73,9 +73,9 @@ const (
 	insertRun = `INSERT INTO wf_runs (id, scheduled_id, workflow, payload, labels, idem_active, priority, bucket, rate_keys,
   status, run_at, sig_floor, created_at, finished_at, fail_until, notified, notify_until, ver)
 VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, (SELECT COALESCE(MAX(id), 0) FROM wf_signals), ?, 0, 0, 0, 0, 0)`
-	insertRunExt = `INSERT INTO wf_run_ext (run_id, queue, idem_key, retry, started_at, discarded)
+	insertRunExt = `INSERT INTO wf_run_exts (run_id, queue, idem_key, retry, started_at, discarded)
 VALUES (?, ?, ?, NULL, 0, 0)`
-	insertRunInfo = `INSERT INTO wf_run_info (run_id, tenant, output, has_output, progress, nodes, deadline, timeout)
+	insertRunInfo = `INSERT INTO wf_run_infos (run_id, tenant, output, has_output, progress, nodes, deadline, timeout)
 VALUES (?, ?, NULL, 0, NULL, '[]', 0, '')`
 	insertRunLabel = `INSERT INTO wf_run_labels (run_id, lkey, lval) VALUES (?, ?, ?)`
 )

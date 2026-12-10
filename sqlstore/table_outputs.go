@@ -7,6 +7,7 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 func outputsTable() table {
 	return decl.Table{
 		Stem: tblOutputs,
+		Type: "Output",
 		Cols: []decl.Column{
 			// id orders a run's outputs and is the key.
 			decl.Serial("id"),
@@ -22,9 +23,9 @@ func outputsTable() table {
 		Indexes: []decl.Index{
 			// A run's outputs, newest first, and their trim to
 			// OutputLimits.PerRun.
-			decl.Ix("run", "run_id", "id"),
+			decl.Ix("run_id", "id").Formerly("run"),
 			// The retention sweep of old outputs.
-			decl.Ix("finished", "finished_at"),
+			decl.Ix("finished_at").Formerly("finished"),
 		},
 	}
 }

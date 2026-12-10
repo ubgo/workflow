@@ -31,7 +31,7 @@ func futureTable(e engine, name string) migrate.Table {
 }
 
 // migrateNewer migrates the database as a newer release would: the queue's
-// and UniqueStore's owners at generation 2, each with a table more.
+// and UniqueStore's owners one generation past this release's, each with a table more.
 func migrateNewer(t *testing.T, e engine, db *sql.DB, prefix string) {
 	t.Helper()
 	c, err := sqlstore.New(db, e.dialect, sqlstore.WithTablePrefix(prefix))
@@ -39,8 +39,8 @@ func migrateNewer(t *testing.T, e engine, db *sql.DB, prefix string) {
 		t.Fatal(err)
 	}
 	cs := c.Contributions()
-	cs[0].Generation, cs[0].Tables = 2, append(cs[0].Tables, futureTable(e, prefix+"future_queue"))
-	cs[1].Generation, cs[1].Tables = 2, append(cs[1].Tables, futureTable(e, prefix+"future_unique"))
+	cs[0].Generation, cs[0].Tables = sqlstore.Generation+1, append(cs[0].Tables, futureTable(e, prefix+"future_queue"))
+	cs[1].Generation, cs[1].Tables = sqlstore.Generation+1, append(cs[1].Tables, futureTable(e, prefix+"future_unique"))
 	if _, err := migrate.Auto(context.Background(), db, c.MigrateConfig(), cs...); err != nil {
 		t.Fatalf("the newer release's migrate: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestMigrationLedgerOfTheApplication(t *testing.T) {
 				t.Fatalf("status on the application's ledger: %+v %v", st, err)
 			}
 			cs := c.Contributions()
-			cs[0].Generation, cs[0].Tables = 2, append(cs[0].Tables, futureTable(e, prefix+"future_queue"))
+			cs[0].Generation, cs[0].Tables = sqlstore.Generation+1, append(cs[0].Tables, futureTable(e, prefix+"future_queue"))
 			if _, err := migrate.Auto(ctx, db, cfg, cs...); err != nil {
 				t.Fatalf("the newer release's migrate: %v", err)
 			}
