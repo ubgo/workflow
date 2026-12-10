@@ -8,6 +8,12 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 - The GitHub Actions gate (`test.yml`) failed at `fmt:check` on main while `task check` passed on a developer machine: setup-go took Go 1.26 from `go.work`'s `go` line while machines ran Go 1.27, and the two gofmt releases align trailing comments differently (`examples/flow-patterns/main.go`). `go.work` now pins `toolchain go1.27.4` (as brick and aisdk do), which setup-go reads and the `go` command downloads on an older machine, and `task fmt`, `fmt:check`, `sqlstore:check` and `hatchet:check` run the gofmt of that release instead of the first one on `PATH`. Use case: a contributor or CI run gets one answer from the gate. Module minimums are unchanged and still proven by `task gomin`. Eight docsync sentences in `docs/operations/migrations.md`, `docs/operations/namespaces.md` and `docs/drivers/sqlstore.md` whose cited code changed form under them (`build`, `checkSchema`, `PromiseStore.Migrate`) were re-read against the code and re-acked, so `task docs:drift` is green again.
 
+## [sqlstore 0.2.13, recorder/sqlrecorder 0.2.6] - 2026-12-10
+
+### Changed
+
+- `sqlstore`, `sqlstore/outbox` and `recorder/sqlrecorder`: every table is declared in a file of its own, `table_<name>.go`: a comment saying what one row is, the columns one per line in their real order with their kind (or the engine type) and nullability, the key, and each unique key and index with a comment naming the query or rule it serves. `sqlstore/tables.go` is now one short list per owner (one line per table), and `recorder/sqlrecorder` renders its declarations through one function (`schemadef.go`) instead of building strings per table. Use case: a maintainer or an application author reading what a table holds, or why an index exists, finds it in one place instead of in one 300-line function of abbreviated column calls. Layout only: nothing in any database changes. A fresh database of every engine (Postgres 17 and 18, MySQL 8.4, SQLite), plain, under a table prefix and (Postgres) under `WithSchema`, with every store, the outbox and the recorder's archive table, dumps byte-identical before and after (`pg_dump --schema-only`, `mysqldump --no-data`, SQLite's schema), as do the ledger rows, `InstallScript` and `MigrationScripts`; `testdata/generations.txt` and every `Generation` are unchanged.
+
 ## [sqlstore 0.2.12] - 2026-12-09
 
 ### Changed
