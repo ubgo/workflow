@@ -24,7 +24,7 @@ resumed: 1
 resumed again: 0 (zero is not an error)
 an event without a name: true
 -- withdraw a step, force an end
-cancel step await of run-7: run failed at step await
+cancel step await of run-6: run failed at step await
 forced apac: succeeded
 forced latam: failed, error workflow: run ended by an operator: region retired
 a reason over 1024 bytes: true
