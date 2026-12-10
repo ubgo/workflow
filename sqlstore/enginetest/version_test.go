@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -171,6 +173,280 @@ func TestWorkflowVersionSleepNotAdvancedByOldCode(t *testing.T) {
 			waitStatus(t, again, ref, workflow.StatusSucceeded)
 			if got := log.all(); len(got) != 2 || got[1] != "new2 b v2" {
 				t.Fatalf("log = %v; want step a by new and step b by new2, both v2", got)
+			}
+		})
+	}
+}
+
+// shaped is one definition of workflow "w" with the given steps, each
+// "name" or "name<parent" (one parent), every Run step logging
+// "<who> <step> v<run version>". A step named in hold blocks until its
+// client stops, so the test can replace a worker in the middle of a run.
+//
+// The workflow has a concurrency policy so that a run is admitted by a
+// dispatcher's pass, never inline by the client that enqueues it (as
+// Postgres and MySQL do for a workflow without one): the tests choose
+// which definition admits a run.
+func shaped(who string, version int, log *versionLog, hold string, steps ...string) workflow.Workflow {
+	wf := workflow.Workflow{Name: "w", Version: version, Concurrency: &workflow.Concurrency{MaxRuns: 100}}
+	for _, s := range steps {
+		name, parent, _ := strings.Cut(s, "<")
+		st := workflow.Step{Name: name, Run: func(ctx context.Context, in []byte) ([]byte, error) {
+			if name == hold {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			info, _ := workflow.StepInfoFrom(ctx)
+			log.add(fmt.Sprintf("%s %s v%d", who, name, info.Version))
+			return in, nil
+		}}
+		if parent != "" {
+			st.After = []string{parent}
+		}
+		wf.Steps = append(wf.Steps, st)
+	}
+	return wf
+}
+
+// stepRows waits until run ref has step rows (it was admitted) and
+// returns their names and statuses, "name=status" sorted.
+func stepRows(t *testing.T, e engine, db *sql.DB, prefix string, ref workflow.RunRef) []string {
+	t.Helper()
+	q := "SELECT name, status FROM " + e.dialect.QuoteIdent(prefix+"steps") + " WHERE run_id = " + e.dialect.Placeholder(1) + " ORDER BY name"
+	var out []string
+	waitFor(t, 10*time.Second, "the run's step rows", func() bool {
+		out = out[:0]
+		rows, err := db.QueryContext(context.Background(), q, string(ref.RunID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n, s string
+			if err := rows.Scan(&n, &s); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, n+"="+s)
+		}
+		return len(out) > 0
+	})
+	return out
+}
+
+// sortedLog is log's lines sorted (steps of one run may interleave).
+func sortedLog(log *versionLog) []string {
+	got := log.all()
+	sort.Strings(got)
+	return got
+}
+
+// TestWorkflowVersionAdmittedByOlderMoreSteps: a run admitted by a v1
+// client (its step rows charge and email) and finished by a v2 worker that
+// added a fraud step before the charge succeeds, with the v2 steps run
+// for it: the newer definition drains the run with its own steps, as it
+// does when it admits the run itself. The run used to stay active with
+// nothing to claim, because the run was judged done when its succeeded
+// steps numbered the executing definition's three.
+func TestWorkflowVersionAdmittedByOlderMoreSteps(t *testing.T) {
+	for _, e := range engines(t) {
+		t.Run(e.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, prefix := e.open(t)
+			log := &versionLog{}
+			sched := startVersioned(t, e, db, prefix, shaped("old", 1, log, "", "charge", "email<charge"), sqlstore.WithSchedulerOnly())
+			ref, err := sched.Enqueue(ctx, workflow.Job{Workflow: "w"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := stepRows(t, e, db, prefix, ref); strings.Join(got, " ") != "charge=ready email=pending" {
+				t.Fatalf("the v1 admission wrote %v; want the v1 steps", got)
+			}
+			sched.Stop()
+			newer := startVersioned(t, e, db, prefix, shaped("new", 2, log, "", "fraud", "charge<fraud", "email<charge"))
+			waitStatus(t, newer, ref, workflow.StatusSucceeded)
+			if got, want := strings.Join(sortedLog(log), ", "), "new charge v1, new email v1, new fraud v1"; got != want {
+				t.Fatalf("ran %s; want %s", got, want)
+			}
+		})
+	}
+}
+
+// TestWorkflowVersionAdmittedByOlderFewerSteps: v1 (a, b, then c after a)
+// ran b and was replaced while running a; v2 (a, then d after a) dropped
+// b and c and added d. The v2 worker finishes the run with its own steps:
+// d runs and c does not. The run used to succeed as soon as a finished,
+// without d, because the succeeded steps (a, and b of v1) numbered v2's
+// two.
+func TestWorkflowVersionAdmittedByOlderFewerSteps(t *testing.T) {
+	for _, e := range engines(t) {
+		t.Run(e.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, prefix := e.open(t)
+			log := &versionLog{}
+			old := startVersioned(t, e, db, prefix, shaped("old", 1, log, "a", "a", "b", "c<a"))
+			ref, err := old.Enqueue(ctx, workflow.Job{Workflow: "w"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, 10*time.Second, "v1 to run b", func() bool { return len(log.all()) == 1 })
+			waitFor(t, 10*time.Second, "v1 to hold a", func() bool {
+				return strings.Join(stepRows(t, e, db, prefix, ref), " ") == "a=running b=succeeded c=pending"
+			})
+			old.Stop() // hands a back
+			newer := startVersioned(t, e, db, prefix, shaped("new", 2, log, "", "a", "d<a"))
+			waitStatus(t, newer, ref, workflow.StatusSucceeded)
+			if got, want := strings.Join(sortedLog(log), ", "), "new a v1, new d v1, old b v1"; got != want {
+				t.Fatalf("ran %s; want %s", got, want)
+			}
+		})
+	}
+}
+
+// TestWorkflowVersionDroppedStepInFlight: v1 (a, b after a, c after b)
+// was replaced while running b; v2 (a, then c after a) has no b. The v2
+// worker does not fail the run for a step it has no handler for: it
+// drops b (its row is marked cancelled) and runs c.
+func TestWorkflowVersionDroppedStepInFlight(t *testing.T) {
+	for _, e := range engines(t) {
+		t.Run(e.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, prefix := e.open(t)
+			log := &versionLog{}
+			old := startVersioned(t, e, db, prefix, shaped("old", 1, log, "b", "a", "b<a", "c<b"))
+			ref, err := old.Enqueue(ctx, workflow.Job{Workflow: "w"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, 10*time.Second, "v1 to hold b", func() bool {
+				return strings.Join(stepRows(t, e, db, prefix, ref), " ") == "a=succeeded b=running c=pending"
+			})
+			old.Stop() // hands b back
+			newer := startVersioned(t, e, db, prefix, shaped("new", 2, log, "", "a", "c<a"))
+			waitStatus(t, newer, ref, workflow.StatusSucceeded)
+			if got, want := strings.Join(sortedLog(log), ", "), "new c v1, old a v1"; got != want {
+				t.Fatalf("ran %s; want %s", got, want)
+			}
+			if got := strings.Join(stepRows(t, e, db, prefix, ref), " "); got != "a=succeeded b=cancelled c=succeeded" {
+				t.Fatalf("step rows %s; want a and c succeeded, b dropped (cancelled)", got)
+			}
+		})
+	}
+}
+
+// TestWorkflowVersionOldWorkerLeavesNewSteps: during a rolling deploy a
+// v2 node admits a v1 run, so the run's steps are v2's (fraud first). A
+// v1 worker still running claims only the steps its definition has: it
+// leaves fraud alone instead of failing the run for want of a handler,
+// and the run finishes once a v2 worker runs fraud.
+func TestWorkflowVersionOldWorkerLeavesNewSteps(t *testing.T) {
+	for _, e := range engines(t) {
+		t.Run(e.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, prefix := e.open(t)
+			log := &versionLog{}
+			oldWeb := startVersioned(t, e, db, prefix, shaped("oldweb", 1, log, "", "charge", "email<charge"), sqlstore.WithEnqueueOnly())
+			ref, err := oldWeb.Enqueue(ctx, workflow.Job{Workflow: "w"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v2 := shaped("new", 2, log, "", "fraud", "charge<fraud", "email<charge")
+			sched := startVersioned(t, e, db, prefix, v2, sqlstore.WithSchedulerOnly())
+			if got := stepRows(t, e, db, prefix, ref); strings.Join(got, " ") != "charge=pending email=pending fraud=ready" {
+				t.Fatalf("the v2 admission wrote %v; want the v2 steps", got)
+			}
+			sched.Stop()
+			startVersioned(t, e, db, prefix, shaped("old", 1, log, "", "charge", "email<charge"))
+			time.Sleep(20 * testPoll)
+			if st, _ := oldWeb.Status(ctx, ref); st.IsTerminal() {
+				t.Fatalf("with only a v1 worker, the run whose steps are v2's ended %v; want it waiting for a v2 worker", st)
+			}
+			newer := startVersioned(t, e, db, prefix, v2)
+			waitStatus(t, newer, ref, workflow.StatusSucceeded)
+			for _, line := range log.all() {
+				if strings.HasPrefix(line, "old fraud") {
+					t.Fatalf("the v1 worker ran %s", line)
+				}
+			}
+		})
+	}
+}
+
+// TestWorkflowVersionRunOlderThanTwoDefinitions: an unversioned run (from
+// a web node that does not register the workflow) is admitted by a v2
+// node, so its steps are v2's (fraud first), and only a v1 worker is left.
+// Both definitions are newer than the run, so the v1 worker drains it
+// with its own steps: it drops fraud, which v1 does not have, and runs the
+// rest. A v2 worker started afterwards does not add fraud back.
+func TestWorkflowVersionRunOlderThanTwoDefinitions(t *testing.T) {
+	for _, e := range engines(t) {
+		t.Run(e.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, prefix := e.open(t)
+			log := &versionLog{}
+			web := newClient(t, e, db, prefix, sqlstore.WithEnqueueOnly())
+			if err := web.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			ref, err := web.Enqueue(ctx, workflow.Job{Workflow: "w"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v2 := shaped("new", 2, log, "", "fraud", "charge<fraud", "email<charge")
+			sched := startVersioned(t, e, db, prefix, v2, sqlstore.WithSchedulerOnly())
+			if got := stepRows(t, e, db, prefix, ref); strings.Join(got, " ") != "charge=pending email=pending fraud=ready" {
+				t.Fatalf("the v2 admission wrote %v; want the v2 steps", got)
+			}
+			sched.Stop()
+			old := startVersioned(t, e, db, prefix, shaped("old", 1, log, "", "charge", "email<charge"))
+			waitStatus(t, old, ref, workflow.StatusSucceeded)
+			if got, want := strings.Join(sortedLog(log), ", "), "old charge v0, old email v0"; got != want {
+				t.Fatalf("ran %s; want %s", got, want)
+			}
+			if got := strings.Join(stepRows(t, e, db, prefix, ref), " "); got != "charge=succeeded email=succeeded fraud=cancelled" {
+				t.Fatalf("step rows %s; want fraud dropped by the v1 worker", got)
+			}
+		})
+	}
+}
+
+// TestWorkflowVersionTwoDefinitionsDoNotUndoEachOther: v1 (legacy, then
+// charge) and v2 (fraud, then charge) both run an unversioned run, which
+// neither admitted the way the other would: each drops the step it does
+// not have, and neither adds back a step the other dropped, so the run
+// ends instead of passing from one definition to the other forever.
+func TestWorkflowVersionTwoDefinitionsDoNotUndoEachOther(t *testing.T) {
+	for _, e := range engines(t) {
+		t.Run(e.name, func(t *testing.T) {
+			ctx := context.Background()
+			db, prefix := e.open(t)
+			log := &versionLog{}
+			web := newClient(t, e, db, prefix, sqlstore.WithEnqueueOnly())
+			if err := web.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var refs []workflow.RunRef
+			for range 20 {
+				ref, err := web.Enqueue(ctx, workflow.Job{Workflow: "w"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				refs = append(refs, ref)
+			}
+			startVersioned(t, e, db, prefix, shaped("old", 1, log, "", "legacy", "charge<legacy"))
+			startVersioned(t, e, db, prefix, shaped("new", 2, log, "", "fraud", "charge<fraud"))
+			for _, ref := range refs {
+				waitStatus(t, web, ref, workflow.StatusSucceeded)
+			}
+			for _, ref := range refs {
+				charge := 0
+				for _, r := range stepRows(t, e, db, prefix, ref) {
+					if r == "charge=succeeded" {
+						charge++
+					}
+				}
+				if charge != 1 {
+					t.Fatalf("run %s: step rows %v; want charge succeeded once", ref.RunID, stepRows(t, e, db, prefix, ref))
+				}
 			}
 		})
 	}

@@ -98,12 +98,13 @@ func (c *Client) claimFilter(queues []any) string {
 		q = " AND " + queueOf + " IN (" + inList(len(queues)) + ")"
 	}
 	vw, _ := c.versionWhere("st.run_id", "st.workflow")
+	own, _ := c.ownStepsWhere()
 	hold := ""
 	if c.holdAny {
 		hold = " AND " + notParked // a parked run's steps wait for admission (hold.go)
 	}
 	return "st.workflow IN (" + inList(len(c.names)) + ") AND ((st.status IN (?, ?) AND st.due <= ?) OR (st.status = ? AND st.lease_until < ?))" +
-		q + c.limitSQL() + " AND " + notPaused + hold + " AND " + vw
+		q + c.limitSQL() + " AND " + notPaused + hold + " AND " + vw + own
 }
 
 func (c *Client) claimArgs(queues []any) []any {
@@ -112,7 +113,8 @@ func (c *Client) claimArgs(queues []any) []any {
 	args = append(args, queues...)
 	args = append(args, c.limitArgs()...)
 	_, vargs := c.versionWhere("st.run_id", "st.workflow")
-	return append(args, vargs...)
+	_, oargs := c.ownStepsWhere()
+	return append(append(args, vargs...), oargs...)
 }
 
 // claim takes one step and leases it to this client, or returns nil when
@@ -279,6 +281,9 @@ func (c *Client) claimFrom(ctx context.Context, queues []any) (*attempt, error) 
 //ds:def id=sql-client-execute-5rxes7u5 owner=@khanakia stability=stable
 func (c *Client) execute(a *attempt) {
 	defer c.endAttempt()
+	if c.foreignStep(a) {
+		return
+	}
 	// Tracked from the first instant, so a drain whose deadline ends now
 	// still lists this attempt as cut off.
 	defer c.drainTrack.Begin(workflow.DrainCut{RunID: workflow.RunID(a.runID), Workflow: a.workflow, Step: a.name, Attempt: int(a.attempts)})()
@@ -360,6 +365,48 @@ func (c *Client) execute(a *attempt) {
 	}
 	c.record(a, reg, step, out, herr)
 	c.recycleAfterAttempt()
+}
+
+// foreignStep handles a claimed step that this client's definition of
+// the run's workflow does not have, and reports whether a was one. Claims
+// take such a step only in a run of an older version (ownStepsWhere),
+// whose rows an older definition wrote: the step is dropped and the run
+// goes on with this definition's steps (alignSteps). Should the step
+// stay (the write failed), the claim is handed back.
+func (c *Client) foreignStep(a *attempt) bool {
+	reg := c.reg(a.workflow)
+	if reg == nil || reg.wf.Version == 0 {
+		return false // unversioned: no handler fails the step, as it always did
+	}
+	if _, ok := reg.steps[a.name]; ok {
+		return false
+	}
+	defer c.countRunning(a.queue, -1)
+	var o txOut
+	dropped := false
+	err := c.st.tx(c.ctx, func(tx *sql.Tx) error {
+		o, dropped = txOut{}, false
+		row, err := c.touch(c.ctx, tx, a.runID)
+		if err != nil || row.status != runActive {
+			dropped = err == nil // an ended run's step is not handed back
+			return err
+		}
+		reg, err := c.runsRun(c.ctx, tx, row)
+		if err != nil || reg == nil {
+			return err
+		}
+		dropped, err = c.dropForeign(c.ctx, tx, reg, row, a.name, a.token, &o)
+		return err
+	})
+	if err != nil {
+		c.log.Error("sqlstore: drop a step the workflow's definition no longer has", "run", a.runID, "step", a.name, "error", err)
+	}
+	if !dropped {
+		c.release(a)
+		return true
+	}
+	c.afterTx(c.ctx, o)
+	return true
 }
 
 // call runs the step handler with StepInfo on its context and its timeout

@@ -475,8 +475,11 @@
 // run_version (CapWorkflowVersion): a versioned run's Workflow.Version,
 // read by admission, claims and failure takeover, and checked before a
 // sleep, signal or run timeout advances a run, so a client takes only the
-// run versions its definition runs. Migration 011 adds fair_keys and
-// run_fair (CapRoundRobin, CapKeyWeights; fair.go): under
+// run versions its definition runs. A run's steps are its step rows,
+// written by the node that admitted it: a worker claims only the steps
+// its definition has, and one whose definition is newer than the run
+// first brings the rows to its own steps (version.go). Migration 011
+// adds fair_keys and run_fair (CapRoundRobin, CapKeyWeights; fair.go): under
 // ConcurrencyRoundRobin each admitted run gets a turn from its key
 // (workflow.FairTurn), written in the admission transaction under the
 // workflow's lock row; a claim that picks a step of a round-robin

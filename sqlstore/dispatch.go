@@ -251,7 +251,13 @@ func (c *Client) expireWaits(ctx context.Context) error {
 	}
 	for _, ref := range refs {
 		err := c.onStep(ctx, ref, stepWaiting, func(tx *sql.Tx, reg *registered, row *runRow, in []byte, o *txOut) error {
-			s := reg.steps[ref.name]
+			s, ok := reg.steps[ref.name]
+			if !ok {
+				// A wait this definition does not have, of a run an older
+				// definition admitted: dropped, not failed (version.go).
+				_, err := c.dropForeign(ctx, tx, reg, row, ref.name, "", o)
+				return err
+			}
 			msg := fmt.Sprintf("sqlstore: wait step %q for event %q expired: %v: %v", ref.name, s.Wait.Event,
 				workflow.TimeoutError(workflow.ErrWaitTimeout, ""), context.DeadlineExceeded)
 			if err := c.markFailing(ctx, tx, row, ref.name, in, msg, o); err != nil {
