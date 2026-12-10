@@ -165,13 +165,13 @@ func run(ctx context.Context) error {
 	fmt.Println("  the v2 run on a fleet of v1 workers:", st) // queued until a v2 worker takes it
 	// snippet:end
 
-	// An old web node still enqueues a v1 run during the deploy.
+	// The old worker is replaced, and an old web node still enqueues a
+	// v1 run during the deploy.
+	old.Stop()
 	third, err := oldWeb.Enqueue(ctx, workflow.Job{Workflow: "checkout"})
 	if err != nil {
 		return err
 	}
-	old.Stop() // the old worker is replaced before it takes the v1 run
-	_ = third
 
 	fmt.Println("new worker up: runs the v2 run and drains the v1 run")
 	newer, err := start(v2(j))

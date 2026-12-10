@@ -172,11 +172,22 @@ func registerWorkflows(c *memory.Client, lines chan<- string, m **batch.Manager)
 			return nil, nil
 		}}}},
 		// snippet:add
-		{Name: "split", Steps: []workflow.Step{{Name: "run", Run: func(ctx context.Context, _ []byte) ([]byte, error) {
-			info, _ := workflow.StepInfoFrom(ctx)
-			id := batch.ID(info.Labels[batch.LabelBatch]) // the batch this job belongs to
-			return nil, (*m).Add(ctx, id, workflow.Job{Workflow: "resize"}, workflow.Job{Workflow: "resize"})
-		}}}},
+		{Name: "split", Steps: []workflow.Step{{
+			Name: "run",
+			Run: func(ctx context.Context, _ []byte) ([]byte, error) {
+				info, _ := workflow.StepInfoFrom(ctx)
+				id := batch.ID(info.Labels[batch.LabelBatch]) // the batch this job belongs to
+				return nil, (*m).Add(ctx, id, workflow.Job{Workflow: "resize"}, workflow.Job{Workflow: "resize"})
+			},
+			// The job can start before Dispatch has marked its batch
+			// dispatched, and Add refuses with ErrDispatching until then:
+			// retry that error, and only that one.
+			Retry: &workflow.RetryPolicy{
+				Max:       50,
+				Backoff:   workflow.Backoff{Initial: 10 * time.Millisecond},
+				NoRetryOn: func(err error) bool { return !errors.Is(err, batch.ErrDispatching) },
+			},
+		}}},
 		// snippet:end
 	}
 	for _, kind := range []string{"before", "progress", "then", "catch", "finally"} {

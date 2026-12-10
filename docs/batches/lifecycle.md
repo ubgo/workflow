@@ -34,11 +34,22 @@ A progress callback that fired only on successes would miss failed jobs. Here it
 
 <!-- snippet: examples/batch-lifecycle/main.go#add -->
 ```go
-{Name: "split", Steps: []workflow.Step{{Name: "run", Run: func(ctx context.Context, _ []byte) ([]byte, error) {
-	info, _ := workflow.StepInfoFrom(ctx)
-	id := batch.ID(info.Labels[batch.LabelBatch]) // the batch this job belongs to
-	return nil, (*m).Add(ctx, id, workflow.Job{Workflow: "resize"}, workflow.Job{Workflow: "resize"})
-}}}},
+{Name: "split", Steps: []workflow.Step{{
+	Name: "run",
+	Run: func(ctx context.Context, _ []byte) ([]byte, error) {
+		info, _ := workflow.StepInfoFrom(ctx)
+		id := batch.ID(info.Labels[batch.LabelBatch]) // the batch this job belongs to
+		return nil, (*m).Add(ctx, id, workflow.Job{Workflow: "resize"}, workflow.Job{Workflow: "resize"})
+	},
+	// The job can start before Dispatch has marked its batch
+	// dispatched, and Add refuses with ErrDispatching until then:
+	// retry that error, and only that one.
+	Retry: &workflow.RetryPolicy{
+		Max:       50,
+		Backoff:   workflow.Backoff{Initial: 10 * time.Millisecond},
+		NoRetryOn: func(err error) bool { return !errors.Is(err, batch.ErrDispatching) },
+	},
+}}},
 ```
 
 The new jobs take the next indexes, count in `Progress` from then on, and keep `Then`, `Catch` and `Finally` waiting until they end too. `Add` refuses a batch that has finished or was cancelled with [`batch.ErrClosed`](ds:block?id=batch-errclosed-2uqeatej), and a batch whose own dispatch is still running with [`batch.ErrDispatching`](ds:block?id=batch-errdispatching-rr7bhna5) ([`claimChange`](ds:block?id=batch-manager-claimchange-6dvwuu8g)). The second is transient: return it from the step and the step's retry policy calls `Add` again.

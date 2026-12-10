@@ -527,41 +527,24 @@ type stepRow struct {
 }
 
 // completeStep marks step succeeded with out and starts every child whose
-// parents have now all succeeded; when every step has succeeded the run
-// succeeds. Callers have touched the run.
+// parents are now all done (parentDone); when every step of the run is
+// done (allDone) the run succeeds. Callers have touched the run.
 func (c *Client) completeStep(ctx context.Context, tx *sql.Tx, reg *registered, row *runRow, step string, out []byte, o *txOut) error {
 	if _, err := c.st.exec(ctx, tx, "UPDATE {steps} SET status = ?, out_data = ?, lease_token = NULL WHERE run_id = ? AND name = ?",
 		stepSucceeded, out, row.id, step); err != nil {
 		return err
 	}
 	o.changed = true
-	steps := map[string]stepRow{}
-	var name, st string
-	var data []byte
-	err := c.st.each(ctx, tx, "SELECT name, status, out_data FROM {steps} WHERE run_id = ?", []any{row.id},
-		func() error { steps[name] = stepRow{status: st, out: append([]byte(nil), data...)}; return nil }, &name, &st, &data)
+	steps, err := c.readSteps(ctx, tx, row.id)
 	if err != nil {
-		return fmt.Errorf("sqlstore: read steps: %w", err)
+		return err
 	}
-	done := 0
-	for _, s := range steps {
-		if s.status == stepSucceeded {
-			done++
-		}
+	if !stepsMatch(reg, steps) {
+		// Another version's definition admitted the run (version.go).
+		return c.advanceOther(ctx, tx, reg, row, steps, "", o)
 	}
-	if done == len(reg.wf.Steps) {
-		changed, err := c.finishRun(ctx, tx, row, runSucceeded, "", o)
-		if err != nil || !changed {
-			return err
-		}
-		outs := make(map[string][]byte, len(steps))
-		for name, s := range steps {
-			outs[name] = s.out
-		}
-		if err := c.storeOutput(ctx, tx, row.id, workflow.RunOutput(reg.wf, outs)); err != nil {
-			return err
-		}
-		return c.handoffChain(ctx, tx, row, o)
+	if allDone(steps) {
+		return c.succeedRun(ctx, tx, reg, row, steps, o)
 	}
 	for _, child := range reg.children[step] {
 		if steps[child].status != stepPending {
@@ -571,7 +554,7 @@ func (c *Client) completeStep(ctx context.Context, tx *sql.Tx, reg *registered, 
 		outs := make(map[string][]byte, len(cs.After))
 		ready := true
 		for _, p := range cs.After {
-			if steps[p].status != stepSucceeded {
+			if !parentDone(steps, p) {
 				ready = false
 				break
 			}
@@ -585,6 +568,23 @@ func (c *Client) completeStep(ctx context.Context, tx *sql.Tx, reg *registered, 
 		}
 	}
 	return nil
+}
+
+// succeedRun ends row succeeded, every one of its steps being done,
+// with the run's output from their outputs, and hands off its chain.
+func (c *Client) succeedRun(ctx context.Context, tx *sql.Tx, reg *registered, row *runRow, steps map[string]stepRow, o *txOut) error {
+	changed, err := c.finishRun(ctx, tx, row, runSucceeded, "", o)
+	if err != nil || !changed {
+		return err
+	}
+	outs := make(map[string][]byte, len(steps))
+	for name, s := range steps {
+		outs[name] = s.out
+	}
+	if err := c.storeOutput(ctx, tx, row.id, workflow.RunOutput(reg.wf, outs)); err != nil {
+		return err
+	}
+	return c.handoffChain(ctx, tx, row, o)
 }
 
 // startStep begins step s of row with input in, by its kind: a Run step
@@ -693,15 +693,22 @@ func (c *Client) activate(ctx context.Context, tx *sql.Tx, reg *registered, row 
 // those parents as its input. Steps that succeeded before keep their
 // outputs and do not run again.
 func (c *Client) resume(ctx context.Context, tx *sql.Tx, reg *registered, row *runRow, o *txOut) error {
-	steps := map[string]stepRow{}
-	var name, st string
-	var data []byte
-	err := c.st.each(ctx, tx, "SELECT name, status, out_data FROM {steps} WHERE run_id = ?", []any{row.id},
-		func() error { steps[name] = stepRow{status: st, out: append([]byte(nil), data...)}; return nil }, &name, &st, &data)
+	steps, err := c.readSteps(ctx, tx, row.id)
 	if err != nil {
-		return fmt.Errorf("sqlstore: read steps: %w", err)
+		return err
 	}
 	row.status = runActive
+	if !stepsMatch(reg, steps) {
+		// Another version's definition admitted the run (version.go).
+		return c.advanceOther(ctx, tx, reg, row, steps, "", o)
+	}
+	return c.startReady(ctx, tx, reg, row, steps, o)
+}
+
+// startReady starts every step of reg that is pending in steps and whose
+// parents are all done (parentDone), with their stored outputs as its
+// input.
+func (c *Client) startReady(ctx context.Context, tx *sql.Tx, reg *registered, row *runRow, steps map[string]stepRow, o *txOut) error {
 	for _, s := range reg.wf.Steps {
 		if steps[s.Name].status != stepPending {
 			continue
@@ -709,7 +716,7 @@ func (c *Client) resume(ctx context.Context, tx *sql.Tx, reg *registered, row *r
 		outs := make(map[string][]byte, len(s.After))
 		ready := true
 		for _, p := range s.After {
-			if steps[p].status != stepSucceeded {
+			if !parentDone(steps, p) {
 				ready = false
 				break
 			}
