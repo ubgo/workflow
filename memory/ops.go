@@ -353,6 +353,7 @@ func (c *Client) Resume(ctx context.Context, t workflow.PauseTarget) error {
 	} else {
 		delete(c.pauses, t)
 	}
+	c.admitLocked() // the runs the pause kept from admission
 	c.taskCond.Broadcast()
 	return nil
 }

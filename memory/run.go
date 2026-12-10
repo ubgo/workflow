@@ -278,6 +278,13 @@ func (c *Client) admitLocked() {
 	var held *limitHolds
 	kept := c.pending[:0]
 	for _, r := range c.pending {
+		// A run a pause holds stays in the queue: it takes no slot or
+		// rate-limit start and stands ahead of no one until Resume, and a
+		// Workflow.Coalesce enqueue of its key folds into it.
+		if c.heldLocked(r) {
+			kept = append(kept, r)
+			continue
+		}
 		wf := r.reg.wf
 		bk := bucketKey{workflow: wf.Name, key: r.bucket}
 		// A run that gave its slots back while parked rejoins here, at

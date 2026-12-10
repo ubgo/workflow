@@ -41,22 +41,22 @@ metrics           yes
 exit 0 cli.ExitOK
 $ myapp admin runs --workflow etl --count
 RUN    WORKFLOW  QUEUE    STATUS  ATT  ENQUEUED             FINISHED             ERROR
-run-6  etl       default  failed  2    2026-10-14 09:00:00  2026-10-14 09:00:00  memory: step "transform" failed after 1 attempt(s): transform: bad date in row 7
+run-5  etl       default  failed  2    2026-10-14 09:00:00  2026-10-14 09:00:00  memory: step "transform" failed after 1 attempt(s): transform: bad date in row 7
 run-3  etl       default  failed  2    2026-10-14 09:00:00  2026-10-14 09:00:00  memory: step "transform" failed after 1 attempt(s): transform: bad date in row 7
 2 of 2
 exit 0 cli.ExitOK
 $ myapp admin failures
-RUN     WORKFLOW    QUEUE    STATUS  ATT  ENQUEUED             FINISHED             ERROR
-run-12  send-email  emails   failed  1    2026-10-14 09:00:00  2026-10-14 09:00:00  memory: step "send" failed after 1 attempt(s): smtp: connection refused
-run-6   etl         default  failed  2    2026-10-14 09:00:00  2026-10-14 09:00:00  memory: step "transform" failed after 1 attempt(s): transform: bad date in row 7
-run-3   etl         default  failed  2    2026-10-14 09:00:00  2026-10-14 09:00:00  memory: step "transform" failed after 1 attempt(s): transform: bad date in row 7
+RUN    WORKFLOW    QUEUE    STATUS  ATT  ENQUEUED             FINISHED             ERROR
+run-9  send-email  emails   failed  1    2026-10-14 09:00:00  2026-10-14 09:00:00  memory: step "send" failed after 1 attempt(s): smtp: connection refused
+run-5  etl         default  failed  2    2026-10-14 09:00:00  2026-10-14 09:00:00  memory: step "transform" failed after 1 attempt(s): transform: bad date in row 7
+run-3  etl         default  failed  2    2026-10-14 09:00:00  2026-10-14 09:00:00  memory: step "transform" failed after 1 attempt(s): transform: bad date in row 7
 exit 0 cli.ExitOK
 $ myapp admin discarded
 RUN     WORKFLOW  QUEUE    STATUS     ATT  ENQUEUED             FINISHED             ERROR
-run-18  cleanup   default  discarded  1    2026-10-14 09:00:00  2026-10-14 09:00:00  workflow: run cancelled: workflow: run discarded: step "sweep": nothing to clean
+run-13  cleanup   default  discarded  1    2026-10-14 09:00:00  2026-10-14 09:00:00  workflow: run cancelled: workflow: run discarded: step "sweep": nothing to clean
 exit 0 cli.ExitOK
-$ myapp admin inspect run-6 --output
-run          run-6
+$ myapp admin inspect run-5 --output
+run          run-5
 workflow     etl
 queue        default
 status       failed
@@ -74,44 +74,44 @@ ATTEMPT  STEP       AT                   ERROR
 1        transform  2026-10-14 09:00:00  transform: bad date in row 7
 
 output of extract #1 (ok)
-== 2026-10-14T09:00:00Z etl/extract attempt 1 [run-6] ok
+== 2026-10-14T09:00:00Z etl/extract attempt 1 [run-5] ok
 2026-10-14T09:00:00Z INFO extracted rows=42
 
 
 output of transform #1 (error: transform: bad date in row 7)
-== 2026-10-14T09:00:00Z etl/transform attempt 1 [run-6] error: transform: bad date in row 7
+== 2026-10-14T09:00:00Z etl/transform attempt 1 [run-5] error: transform: bad date in row 7
 2026-10-14T09:00:00Z ERROR bad date column row=7
 
 exit 0 cli.ExitOK
 ## act on many runs
 $ myapp admin retry --all --workflow send-email --dry-run
 dry run: would retry 1 runs; nothing changed
-  run-12
+  run-9
 exit 0 cli.ExitOK
 $ myapp admin cancel --all --workflow cache-refresh --status waiting --dry-run
 dry run: would cancel 4 runs; nothing changed
-  run-27
-  run-25
-  run-23
   run-21
+  run-19
+  run-17
+  run-15
 exit 0 cli.ExitOK
 $ myapp admin delete --all --workflow send-email --status succeeded --dry-run
 dry run: would delete 2 runs; nothing changed
-  run-15
-  run-9
+  run-11
+  run-7
 exit 0 cli.ExitOK
 ## act on one run
-$ myapp admin retry run-12
-retried run-12 as run-12
+$ myapp admin retry run-9
+retried run-9 as run-9
 exit 0 cli.ExitOK
-$ myapp admin cancel run-23
-cancelled run-23
+$ myapp admin cancel run-17
+cancelled run-17
 exit 0 cli.ExitOK
-$ myapp admin delete run-9
-deleted run-9
+$ myapp admin delete run-7
+deleted run-7
 exit 0 cli.ExitOK
-$ myapp admin cancel-step run-25 await
-cancelled step await of run-25
+$ myapp admin cancel-step run-19 await
+cancelled step await of run-19
 exit 0 cli.ExitOK
 $ myapp admin reset run-3 --step transform
 reset run-3 from step transform

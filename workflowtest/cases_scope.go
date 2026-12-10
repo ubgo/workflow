@@ -181,6 +181,36 @@ var concurrencyScopeCases = []testCase{
 			e.t.Fatalf("a=x had %d runs of the two workflows at once, want 1", p)
 		}
 	}},
+	{"a run a pause holds keeps no run of the other workflow off a shared key", func(e *env) {
+		e.need(workflow.CapsOf(workflow.CapConcurrencyScope, workflow.CapPauseWorkflow))
+		// A held run stays in the queue: it takes no slot and stands ahead
+		// of no one until Resume.
+		s1, c1 := limitRun{"sync-1", "x", ""}, limitRun{"check-1", "x", ""}
+		tr := newLimitTracker(e, s1, c1)
+		scope := e.scopeName("account")
+		sync := scopeFlow(e, "sync", tr.handler(), e.scopeLimit(limitLabelA, scope, 1, ""))
+		check := scopeFlow(e, "check", tr.handler(), e.scopeLimit(limitLabelA, scope, 1, ""))
+		e.up(sync, check)
+		p := as[workflow.Pauser](e, "workflow.Pauser")
+		ctx, cancel := e.callCtx()
+		defer cancel()
+		if err := p.Pause(ctx, workflow.PauseWorkflow(sync.Name)); err != nil {
+			e.t.Fatalf("Pause: %v", err)
+		}
+		a := e.enqueue(limitJob(sync.Name, s1))
+		e.quiet()
+		b := e.enqueue(limitJob(check.Name, c1))
+		e.eventually("check-1 to start while the paused sync-1 waits on the same key", 0, func() bool { return tr.started(c1.name) })
+		tr.open(c1.name)
+		e.waitStatus(b, workflow.StatusSucceeded, 0)
+		assertNotStarted(e, tr, "while its workflow was paused", s1.name)
+		if err := p.Resume(ctx, workflow.PauseWorkflow(sync.Name)); err != nil {
+			e.t.Fatalf("Resume: %v", err)
+		}
+		e.eventually("sync-1 to start after Resume", 0, func() bool { return tr.started(s1.name) })
+		tr.open(s1.name)
+		e.waitStatus(a, workflow.StatusSucceeded, 0)
+	}},
 	{"a shared scope under load on several workers never exceeds MaxRuns across the workflows", func(e *env) {
 		scopeUnderLoad(e, scopeLoad{name: "both registered"})
 	}},

@@ -129,10 +129,10 @@ for page := 1; ; page++ {
 ```
 
 ```text
-page 1: run-14 succeeded orders-5.csv
-page 1: run-11 failed orders-4-bad.csv
-page 2: run-8 succeeded orders-3.csv
-page 2: run-5 failed orders-2-bad.csv
+page 1: run-10 succeeded orders-5.csv
+page 1: run-8 failed orders-4-bad.csv
+page 2: run-6 succeeded orders-3.csv
+page 2: run-4 failed orders-2-bad.csv
 page 3: run-2 succeeded orders-1.csv
 ```
 
@@ -155,8 +155,8 @@ fmt.Fprintf(w, "discarded: %d run of %s\n", len(discarded.Runs), discarded.Runs[
 ```
 
 ```text
-failed run-11 at step load, 1 attempt(s): load: header row missing
-failed run-5 at step load, 1 attempt(s): load: header row missing
+failed run-8 at step load, 1 attempt(s): load: header row missing
+failed run-4 at step load, 1 attempt(s): load: header row missing
 discarded: 1 run of cleanup
 Failures with statuses set: true
 ```
@@ -277,7 +277,7 @@ if err := adm.ForceFail(ctx, waiting["latam"], "region retired"); err != nil {
 ```
 
 ```text
-cancel step await of run-7: run failed at step await
+cancel step await of run-6: run failed at step await
 forced apac: succeeded
 forced latam: failed, error workflow: run ended by an operator: region retired
 a reason over 1024 bytes: true
@@ -425,9 +425,9 @@ if !one.Last.Fire.IsZero() { // zero before the first fire, or without CapSchedu
 ```
 
 ```text
-schedule-31 "0 2 * * *" paused true, next fire zero true
-schedule-31 next fire 2026-10-15 02:00:00
-last fire 09:03:00 started run-33, now succeeded (trigger returned run-33)
+schedule-27 "0 2 * * *" paused true, next fire zero true
+schedule-27 next fire 2026-10-15 02:00:00
+last fire 09:03:00 started run-29, now succeeded (trigger returned run-29)
 ```
 
 A paused schedule has a zero next fire. `Last` is the zero `ScheduleLast` until the schedule has fired, and on a driver without `CapScheduleHistory`.
@@ -532,8 +532,8 @@ for _, a := range out {
 
 ```text
 step load attempt 1, error "load: header row missing", truncated true
-== 2026-10-14T09:00:00Z import/load attempt 1 [run-11] error: load: header row missing
-2026-10-14T09:00:00Z INFO loading file name=orders-4-
+== 2026-10-14T09:00:00Z import/load attempt 1 [run-8] error: load: header row missing
+2026-10-14T09:00:00Z INFO loading file name=orders-4-b
 without WithOutputs: true
 ```
 
@@ -566,14 +566,14 @@ go run ./admin-inspect
 
 ```text
 -- runs, page by page
-page 1: run-14 succeeded orders-5.csv
-page 1: run-11 failed orders-4-bad.csv
-page 2: run-8 succeeded orders-3.csv
-page 2: run-5 failed orders-2-bad.csv
+page 1: run-10 succeeded orders-5.csv
+page 1: run-8 failed orders-4-bad.csv
+page 2: run-6 succeeded orders-3.csv
+page 2: run-4 failed orders-2-bad.csv
 page 3: run-2 succeeded orders-1.csv
 -- failed and discarded
-failed run-11 at step load, 1 attempt(s): load: header row missing
-failed run-5 at step load, 1 attempt(s): load: header row missing
+failed run-8 at step load, 1 attempt(s): load: header row missing
+failed run-4 at step load, 1 attempt(s): load: header row missing
 discarded: 1 run of cleanup
 Failures with statuses set: true
 -- count for numbered pages
@@ -584,17 +584,17 @@ emails   depth 4, oldest wait 3m0s, workers 2, running 0
 truncated false, worker counts true, at 09:03:00
 with WithMaxScan(3): emails depth 3 (a lower bound)
 -- schedules
-schedule-31 "0 2 * * *" paused true, next fire zero true
-schedule-31 next fire 2026-10-15 02:00:00
-last fire 09:03:00 started run-33, now succeeded (trigger returned run-33)
+schedule-27 "0 2 * * *" paused true, next fire zero true
+schedule-27 next fire 2026-10-15 02:00:00
+last fire 09:03:00 started run-29, now succeeded (trigger returned run-29)
 -- nodes and health
 node worker-1 (full) queues [default emails], 4 workers, 0 running
 live true, ready true
   check workers ok=true 0 of 4 busy
 -- captured output
 step load attempt 1, error "load: header row missing", truncated true
-== 2026-10-14T09:00:00Z import/load attempt 1 [run-11] error: load: header row missing
-2026-10-14T09:00:00Z INFO loading file name=orders-4-
+== 2026-10-14T09:00:00Z import/load attempt 1 [run-8] error: load: header row missing
+2026-10-14T09:00:00Z INFO loading file name=orders-4-b
 without WithOutputs: true
 ```
 
@@ -619,7 +619,7 @@ resumed: 1
 resumed again: 0 (zero is not an error)
 an event without a name: true
 -- withdraw a step, force an end
-cancel step await of run-7: run failed at step await
+cancel step await of run-6: run failed at step await
 forced apac: succeeded
 forced latam: failed, error workflow: run ended by an operator: region retired
 a reason over 1024 bytes: true

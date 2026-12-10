@@ -252,7 +252,7 @@ func (c *Client) rejoinRuns(ctx context.Context, tx *sql.Tx, wf workflow.Workflo
 	err := c.st.each(ctx, tx, "SELECT "+runCols+" FROM {runs} r WHERE workflow = ? AND status = ?"+
 		" AND id IN (SELECT run_id FROM {run_holds} WHERE parked = 1)"+
 		" AND EXISTS (SELECT 1 FROM {steps} st WHERE st.run_id = r.id AND st.status IN (?, ?) AND st.due <= ?)"+
-		" AND "+vw+" ORDER BY priority DESC, seq LIMIT ?",
+		" AND "+vw+" AND "+runNotPaused+" ORDER BY priority DESC, seq LIMIT ?", // a held run takes no slot back while paused
 		args, func() error { cp := r; rows = append(rows, &cp); return nil }, r.targets()...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlstore: read parked runs: %w", err)

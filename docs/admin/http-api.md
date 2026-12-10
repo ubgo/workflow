@@ -173,12 +173,12 @@ func nextStep(code string) string {
 ```text
 400 POST /runs/delete  invalid: fix the request
 401 GET /failures  unauthorized: log in again
-403 POST /runs/run-6/retry  forbidden: ask for a role that allows it
+403 POST /runs/run-5/retry  forbidden: ask for a role that allows it
 404 GET /runs/no-such-run  not_found: refresh the list: the run or schedule is gone
 409 POST /runs/run-3/retry  conflict: reload the run: its state changed
-415 POST /runs/run-6/retry  unsupported_media_type: send Content-Type: application/json
+415 POST /runs/run-5/retry  unsupported_media_type: send Content-Type: application/json
 501 GET /metrics  unsupported: hide the button: the server cannot do it
-500 GET /runs/run-6/output  internal: try again later: the server logged the cause
+500 GET /runs/run-5/output  internal: try again later: the server logged the cause
 ```
 
 The 500 says nothing of the cause; the handler logs it to [`admin.WithLogger`](ds:block?id=admin-withlogger-dy7a7bwx) ([`fail`](ds:block?id=admin-handler-fail-nf9d8sqp)) and an [`admin.WithAudit`](ds:block?id=admin-withaudit-qj2q5pss) entry carries it in `Err`.
@@ -230,19 +230,19 @@ go run ./admin-routes
 200 GET /runs/run-3  etl failed, failed step transform
 200 GET /failures  3 failed runs
 200 GET /discarded  1 discarded run of cleanup
-200 GET /runs/run-6/output  2 attempts captured, last: step transform, error "transform: bad date in row 7"
+200 GET /runs/run-5/output  2 attempts captured, last: step transform, error "transform: bad date in row 7"
 -- act on many runs
 200 POST /runs/cancel  matched 4, done 0, dry run true
 200 POST /runs/retry  matched 2, done 0, dry run true
 200 POST /runs/delete  matched 1, done 1, dry run false, more match true
 -- act on one run
-200 POST /runs/run-12/retry  ref run-12
-200 POST /runs/run-23/cancel  ok true
-200 DELETE /runs/run-9  ok true
-200 POST /runs/run-25/steps/await/cancel  ok true
+200 POST /runs/run-9/retry  ref run-9
+200 POST /runs/run-17/cancel  ok true
+200 DELETE /runs/run-7  ok true
+200 POST /runs/run-19/steps/await/cancel  ok true
 200 POST /runs/run-3/reset  ref run-3
 200 POST /runs/run-3/fork  ref run-36
-200 POST /runs/run-27/complete  ok true
+200 POST /runs/run-21/complete  ok true
 200 POST /signals/waiting  resumed 1
 -- pauses and queues
 200 POST /pause  ok true
@@ -270,12 +270,12 @@ go run ./admin-routes
 -- error codes
 400 POST /runs/delete  invalid: fix the request
 401 GET /failures  unauthorized: log in again
-403 POST /runs/run-6/retry  forbidden: ask for a role that allows it
+403 POST /runs/run-5/retry  forbidden: ask for a role that allows it
 404 GET /runs/no-such-run  not_found: refresh the list: the run or schedule is gone
 409 POST /runs/run-3/retry  conflict: reload the run: its state changed
-415 POST /runs/run-6/retry  unsupported_media_type: send Content-Type: application/json
+415 POST /runs/run-5/retry  unsupported_media_type: send Content-Type: application/json
 501 GET /metrics  unsupported: hide the button: the server cannot do it
-500 GET /runs/run-6/output  internal: try again later: the server logged the cause
+500 GET /runs/run-5/output  internal: try again later: the server logged the cause
 ```
 
 The delayed run's routes carry `?scheduled=1`: until it starts, its ID is a `ScheduledID`.

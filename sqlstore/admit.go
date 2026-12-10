@@ -64,7 +64,10 @@ func (c *Client) admitInline(ctx context.Context, tx *sql.Tx, reg *registered, r
 	if row.status != runPending || reg.stub || hasAdmissionPolicy(reg.wf) {
 		return nil
 	}
-	n, err := c.st.execN(ctx, tx, "UPDATE {runs} SET status = ?, ver = ver + 1 WHERE id = ? AND status = ?", runActive, row.id, runPending)
+	// A run a pause holds stays pending (runNotPaused); Resume nudges the
+	// dispatcher, whose admission pass takes it then.
+	n, err := c.st.execN(ctx, tx, "UPDATE {runs} SET status = ?, ver = ver + 1 WHERE id = ? AND status = ? AND "+argNotPaused,
+		runActive, row.id, runPending, row.workflow, row.id)
 	if err != nil || n == 0 {
 		return err
 	}
@@ -87,7 +90,8 @@ func (c *Client) pendingRuns(ctx context.Context, x interface {
 		full = fullBuckets
 	}
 	args := append(append(append([]any{wf.Name, runPending}, vargs...), fargs...), c.fetch)
-	err := c.st.each(ctx, x, "SELECT "+runCols+" FROM {runs} r WHERE workflow = ? AND status = ? AND "+vw+full+" ORDER BY priority DESC, seq LIMIT ?",
+	// Runs a pause holds are not admitted (runNotPaused).
+	err := c.st.each(ctx, x, "SELECT "+runCols+" FROM {runs} r WHERE workflow = ? AND status = ? AND "+vw+full+" AND "+runNotPaused+" ORDER BY priority DESC, seq LIMIT ?",
 		args, func() error { cp := r; rows = append(rows, &cp); return nil }, r.targets()...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlstore: read pending runs: %w", err)
