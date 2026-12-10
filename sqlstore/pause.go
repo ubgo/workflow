@@ -183,7 +183,7 @@ func (c *Client) setSchedulePause(ctx context.Context, t workflow.ScheduleTarget
 }
 
 // withScheduleExt runs fn in a transaction in which schedule id has a
-// schedule_ext row (inserted with the defaults when missing). Two nodes
+// schedule_exts row (inserted with the defaults when missing). Two nodes
 // inserting it at once: the loser's transaction is tried again and finds
 // the row.
 func (c *Client) withScheduleExt(ctx context.Context, id string, fn func(tx *sql.Tx) error) error {
@@ -202,7 +202,7 @@ func (c *Client) withScheduleExt(ctx context.Context, id string, fn func(tx *sql
 	return err
 }
 
-// ensureScheduleExt inserts schedule id's schedule_ext row when it is
+// ensureScheduleExt inserts schedule id's schedule_exts row when it is
 // missing. The update comes first so the transaction opens with a write
 // (SQLite then takes its write lock up front).
 func (c *Client) ensureScheduleExt(ctx context.Context, tx *sql.Tx, id string) error {

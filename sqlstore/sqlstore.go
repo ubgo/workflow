@@ -64,7 +64,7 @@ var parityCaps = workflow.CapsOf(
 var batch2Caps = workflow.CapsOf(workflow.CapRunStates, workflow.CapChain, workflow.CapWorkerScale, p4Caps)
 
 // p4Caps are overlap skip, trigger now and last-fire bookkeeping (one
-// schedule_last row per schedule, moved in the firing transaction), the
+// schedule_lasts row per schedule, moved in the firing transaction), the
 // enqueue-only mode (WithEnqueueOnly), the bounded per-attempt error
 // history (attempt_errors), shutdown requeue (a step cut short by a clean
 // stop is handed back with its attempt refunded: attempt.release) and
@@ -76,7 +76,7 @@ var p4Caps = workflow.CapsOf(
 	workflow.CapEnqueueOnly, workflow.CapErrorHistory, workflow.CapShutdownRequeue, workflow.CapForceRun, p5Caps,
 )
 
-// p5Caps are stored per run in run_info (migration 008): the tenant, the
+// p5Caps are stored per run in run_infos (migration 008): the tenant, the
 // result written when the run succeeds and the nodes that claimed its
 // attempts; due times are the runs table's run_at, kept after the start;
 // every client reports itself in the nodes table.
@@ -85,10 +85,10 @@ var p4Caps = workflow.CapsOf(
 var p5Caps = workflow.CapsOf(
 	workflow.CapTenant, workflow.CapResult, workflow.CapDueQuery, workflow.CapNodeIdentity, workflow.CapSnooze, workflow.CapHeartbeat, workflow.CapRunTimeout, workflow.CapKeyFIFO,
 	workflow.CapCronSeconds, workflow.CapScheduleActive, workflow.CapScheduleKeep, workflow.CapTickTime,
-	workflow.CapWorkflowVersion,                    // run_version (migration 010)
-	workflow.CapRoundRobin, workflow.CapKeyWeights, // fair_keys and run_fair (migration 011)
+	workflow.CapWorkflowVersion,                    // run_versions (migration 010)
+	workflow.CapRoundRobin, workflow.CapKeyWeights, // fair_keys and run_fairs (migration 011)
 	workflow.CapConcurrencyLimits, // run_limits (migration 012)
-	workflow.CapHoldWhileRunning,  // run_hold (migration 013)
+	workflow.CapHoldWhileRunning,  // run_holds (migration 013)
 	workflow.CapConcurrencyScope,  // run_scopes (migration 015)
 )
 

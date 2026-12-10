@@ -19,7 +19,7 @@ import (
 // MaxErrors and Until are judged the way every driver judges them.
 //
 // steps.failures is Attempts.N (failed attempts, releases included; an
-// attempt cut off by a stop or a dead worker is not one), step_ext holds
+// attempt cut off by a stop or a dead worker is not one), step_exts holds
 // Errors and First. First is the start of the step's first failed
 // attempt: an earlier attempt whose worker died before it could record
 // anything left no trace, so a takeover's start stands in for it.
@@ -95,7 +95,7 @@ func (c *Client) runRetry(ctx context.Context, x sqlb.DBTX, id string) (*workflo
 // RunInfo) matching workflow.ErrDiscarded and workflow.ErrCancelled. The
 // stored status is workflow.EndStatus's answer for this driver's
 // capabilities (StatusDiscarded under CapRunStates), so every driver maps
-// a discard the same way. run_ext.discarded is still set, for readers of
+// a discard the same way. run_exts.discarded is still set, for readers of
 // rows written before migration 004.
 func (c *Client) discardRun(ctx context.Context, tx *sql.Tx, row *runRow, step string, herr error, o *txOut) error {
 	changed, err := c.finishRun(ctx, tx, row, string(workflow.EndStatus(caps, herr)), workflow.DiscardedError(step, herr).Error(), o)
@@ -119,9 +119,9 @@ func (e discardedError) Is(target error) bool {
 }
 
 // runError is the Err of a finished run as observers see it, rebuilt from
-// what the runs table stores; forced is the run_forced flag. A failed run's
-// is a *workflow.RunError naming the run, its workflow and the failing step
-// around the stored message.
+// what the runs table stores; forced is whether the run has a run_forceds
+// row. A failed run's is a *workflow.RunError naming the run, its workflow
+// and the failing step around the stored message.
 func runError(id, wf, step, status, msg, kind string, discarded, forced bool) error {
 	switch {
 	case status == runFailed && forced:

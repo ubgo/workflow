@@ -488,7 +488,7 @@ func (s *store) displayName(owner, name string) string {
 func (c *Client) queueStatements() []migrate.Statement {
 	now, was := c.backfills(c.st.sqlTable), c.backfills(c.st.sqlTableFormerly)
 	return []migrate.Statement{
-		// 003: every run gets its run_ext row (the default queue, its
+		// 003: every run gets its run_exts row (the default queue, its
 		// idempotency key while it holds one).
 		migrate.Once("backfill_run_ext", now.runExt).Formerly(was.runExt).IsMigration("003_queues_admin"),
 		// 004: runs ended with workflow.Discard before it had a status of
@@ -497,10 +497,10 @@ func (c *Client) queueStatements() []migrate.Statement {
 		// 005: the label index of every run written before it, in Go,
 		// since no statement decodes the JSON labels portably.
 		migrate.Step("index_labels", 1, c.indexLabelsStep),
-		// 006: every schedule gets its schedule_last row (allow, never
+		// 006: every schedule gets its schedule_lasts row (allow, never
 		// fired).
 		migrate.Once("backfill_schedule_last", now.scheduleLast).Formerly(was.scheduleLast).IsMigration("006_schedule_history"),
-		// 008: every run gets its run_info row (no tenant, no output, no
+		// 008: every run gets its run_infos row (no tenant, no output, no
 		// deadline).
 		migrate.Once("backfill_run_info", now.runInfo).Formerly(was.runInfo).IsMigration("008_run_info_nodes"),
 	}

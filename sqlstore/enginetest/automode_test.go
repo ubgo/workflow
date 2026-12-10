@@ -366,7 +366,7 @@ func TestAutoMode_ANumberedReleaseAfterAFreshInstall(t *testing.T) {
 // at 002_schedule_misfire, holding a run and a schedule: the switch creates
 // every table added since and runs each backfill those migrations did,
 // because the database is older than each of them, so the run gets its
-// run_ext and run_info rows and the schedule its schedule_last row.
+// run_exts and run_infos rows and the schedule its schedule_lasts row.
 func TestAutoMode_AnOlderDatabaseSwitchesDirectly(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {
@@ -393,14 +393,14 @@ func TestAutoMode_AnOlderDatabaseSwitchesDirectly(t *testing.T) {
 			c := newClient(t, e, db, prefix)
 			var queue, idem string
 			if err := db.QueryRow("SELECT queue, idem_key FROM "+q(prefix+"run_exts")+" WHERE run_id = "+e.dialect.Placeholder(1), "r1").Scan(&queue, &idem); err != nil || queue != "default" || idem != "k1" {
-				t.Fatalf("the run's run_ext row: %q %q %v", queue, idem, err)
+				t.Fatalf("the run's run_exts row: %q %q %v", queue, idem, err)
 			}
 			var nodes string
 			if err := db.QueryRow("SELECT nodes FROM "+q(prefix+"run_infos")+" WHERE run_id = "+e.dialect.Placeholder(1), "r1").Scan(&nodes); err != nil || nodes != "[]" {
-				t.Fatalf("the run's run_info row: %q %v", nodes, err)
+				t.Fatalf("the run's run_infos row: %q %v", nodes, err)
 			}
 			if n := countRows(t, e, db, prefix+"schedule_lasts"); n != 1 {
-				t.Fatalf("schedule_last holds %d rows, want the schedule's", n)
+				t.Fatalf("schedule_lasts holds %d rows, want the schedule's", n)
 			}
 			st, err := c.MigrationStatus(ctx)
 			if err != nil || !st.Current() {

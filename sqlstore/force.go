@@ -92,7 +92,7 @@ func (c *Client) force(ctx context.Context, ref workflow.RunRef, fn func(tx *sql
 	return nil
 }
 
-// forcedError rebuilds the error of a run ForceFail ended (run_forced
+// forcedError rebuilds the error of a run ForceFail ended (run_forceds
 // holds its flag) from its stored message, so it matches workflow.ErrForced
 // again. The message is ForcedFailure's text; only the reason is kept.
 func forcedError(msg string) error {

@@ -21,7 +21,7 @@ import (
 //ds:def id=sql-tblschedulespec-7cmnxgk2 owner=@khanakia stability=stable
 const tblScheduleSpec = "schedule_specs"
 
-// scheduleSpec is one schedule's schedule_spec settings.
+// scheduleSpec is one schedule's schedule_specs settings.
 type scheduleSpec struct {
 	seconds bool
 	active  workflow.Active

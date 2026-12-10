@@ -9,7 +9,7 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// Failure classes as stored in run_info.timeout: which deadline failed the
+// Failure classes as stored in run_infos.timeout: which deadline failed the
 // run, so OnTimeout is chosen over OnFailure (workflow.FailureHandler), or
 // that its workers abandoned it; either way the run's error matches its
 // sentinel again once the run has ended, when it is rebuilt from the

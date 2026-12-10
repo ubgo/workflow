@@ -310,7 +310,7 @@ func TestRetryRetakesTheKey(t *testing.T) {
 	}
 }
 
-// TestMigration003Backfill: a run written before 003 gets its run_ext row
+// TestMigration003Backfill: a run written before 003 gets its run_exts row
 // (the default queue, its key) from Migrate, which runs 003's backfill on a
 // database older than 003, and a client on the new schema runs it.
 func TestMigration003Backfill(t *testing.T) {

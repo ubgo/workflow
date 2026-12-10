@@ -27,24 +27,24 @@ const (
 	defaultNodesTTL = time.Hour // how long a silent node stays listed
 )
 
-// insertRunInfo writes run id's run_info row in tx.
+// insertRunInfo writes run id's run_infos row in tx.
 func (c *Client) insertRunInfo(ctx context.Context, tx *sql.Tx, job workflow.Job, id string) error {
 	_, err := c.st.exec(ctx, tx, "INSERT INTO {run_infos} (run_id, tenant, output, has_output, progress, nodes, deadline, timeout) VALUES (?, ?, NULL, 0, NULL, '[]', 0, '')",
 		id, job.Tenant)
 	return err
 }
 
-// infoExtra is what Runs reads from run_info for one run.
+// infoExtra is what Runs reads from run_infos for one run.
 type infoExtra struct {
 	tenant    sql.NullString
 	output    []byte
 	hasOutput sql.NullInt64
 	progress  sql.NullString
 	nodes     sql.NullString
-	version   sql.NullInt64 // run_version (LO-11); NULL for version zero
+	version   sql.NullInt64 // run_versions (LO-11); NULL for version zero
 }
 
-// fill copies the run_info facts into info.
+// fill copies the run_infos facts into info.
 func (x infoExtra) fill(c *Client, info *workflow.RunInfo) {
 	info.Tenant = x.tenant.String
 	info.Version = int(x.version.Int64)

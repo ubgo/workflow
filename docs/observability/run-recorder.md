@@ -640,7 +640,7 @@ func TestRecorderOnMemoryDriver(t *testing.T) {
 | `steps` | step attempt | the run's steps |
 | `events` | step event | the attempt's timeline |
 | `labels` | run label | label and label-prefix filters |
-| `schema` | applied schema version | `Migrate` |
+| `schemas` | applied schema version | `Migrate` |
 
 Pick the dialect from the same setting that picked your database driver, and refuse an unknown one before anything is opened. [`sqlrecorder.Dialects()`](ds:block?id=sqlrec-dialects-f8qtn3z5) lists the three ([`Postgres`](ds:block?id=sqlrec-postgres-h97qy2kb), [`MySQL`](ds:block?id=sqlrec-mysql-pq4wcncq), [`SQLite`](ds:block?id=sqlrec-sqlite-pa63vhwe)); `New` itself refuses any other value with `workflow.ErrInvalid`:
 

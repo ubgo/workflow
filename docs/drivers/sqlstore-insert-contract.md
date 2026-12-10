@@ -255,7 +255,7 @@ The insert above is the whole contract. Everything else belongs to the Go client
 
 - Never write `<prefix>steps`: a worker creates the step rows when it admits the run ([`evaluateKeys`](ds:block?id=sql-client-evaluatekeys-gnscfsy7) runs in that admission).
 - Never insert a run in any status other than `pending` or `scheduled`, and never update or delete an existing run. Cancel, retry, delete and reschedule go through a Go client (`Cancel`, `Retry`, `Delete`, `Reschedule`) or the `admin` HTTP API.
-- Never write the lease, failure or notification columns (`lease_*`, `fail_*`, `notified`, `notify_until`), the `locks`, `starts`, `schedules`, `ticks`, `signals` or `consumed` tables, or the `migrations` ledger.
+- Never write the lease, failure or notification columns (`lease_*`, `fail_*`, `notified`, `notify_until`), the `locks`, `starts`, `schedules`, `ticks`, `signals` or `consumeds` tables, or the `migrations` ledger.
 - Never write `bucket` or `rate_keys` (keep `''`, [`unevaluatedKeys`](ds:block?id=sql-unevaluatedkeys-y85mmxge)) or `run_exts.retry` (keep `NULL`; a per-job retry override is a Go `Job.Retry`).
 - Never change the schema: a column added by hand breaks nothing today but the next migration may collide with it.
 

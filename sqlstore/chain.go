@@ -15,7 +15,7 @@ import (
 )
 
 // A run's chain (workflow.Job.Chain, then the edits its steps made) is a
-// row of run_chain, written with the run and rewritten in the transaction
+// row of run_chains, written with the run and rewritten in the transaction
 // that records the step success making an edit. The run's success hands the
 // chain on in the transaction that marks the run succeeded: the next job is
 // inserted as a new run carrying the rest of the chain, and the row is
@@ -33,7 +33,7 @@ import (
 // since the chain is still there when that run succeeds. Delete and Prune
 // remove the row with the run, except a row waiting for a handoff.
 
-// chainDoc is one workflow.Job as stored in run_chain.chain. Only data
+// chainDoc is one workflow.Job as stored in run_chains.chain. Only data
 // fields exist: workflow.ValidateJob refuses a Job.Retry with functions on
 // every chained job, so nothing is lost. RunAt is Unix nanoseconds (0:
 // none).

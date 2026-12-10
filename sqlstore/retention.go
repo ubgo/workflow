@@ -506,7 +506,7 @@ func (c *Client) deleteChunk(ctx context.Context, rule pruneRule, runs []Finishe
 
 // deleteOrphans deletes, in tx, the rows that hang off the runs ids once
 // those runs are gone: step attempt counts, steps, consumed-signal markers,
-// run_ext rows, label index rows, attempt error history, concurrency limit keys, shared scope keys, hold state and captured output. A run among ids that still exists (a guard kept it) is
+// run_exts rows, label index rows, attempt error history, concurrency limit keys, shared scope keys, hold state and captured output. A run among ids that still exists (a guard kept it) is
 // left whole.
 //
 //ds:def id=sql-client-deleteorphans-w6zn7vsw owner=@khanakia stability=stable

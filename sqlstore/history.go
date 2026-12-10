@@ -12,7 +12,7 @@ import (
 
 // Schedule overlap (workflow.OverlapSkip), the last fire of each schedule
 // (ScheduleInfo.Last) and running a schedule now (ScheduleTriggerer) share
-// one row per schedule in schedule_last (migration 006). Every fire, tick
+// one row per schedule in schedule_lasts (migration 006). Every fire, tick
 // or trigger, moves last_fire and last_run there in the transaction that
 // enqueues the run. Under OverlapSkip that move is a compare-and-set on
 // the last_run the overlap decision read, so a tick and a trigger deciding
@@ -23,7 +23,7 @@ import (
 // since its overlap decision.
 var errLastMoved = errors.New("sqlstore: the schedule fired elsewhere since the overlap decision")
 
-// ensureScheduleLast inserts schedule id's schedule_last row when it is
+// ensureScheduleLast inserts schedule id's schedule_lasts row when it is
 // missing (a schedule written by a client older than 006 after the
 // backfill ran). Same shape as ensureScheduleExt: the update comes first
 // so the transaction opens with a write.
