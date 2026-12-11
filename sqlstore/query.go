@@ -131,11 +131,11 @@ type infoRow struct {
 	failStep  sql.NullString
 	discarded sql.NullInt64
 	runAt     int64
-	extra     infoExtra // run_info, aliased i
+	extra     infoExtra // run_infos, aliased i
 }
 
 // infoCols is the column list infoRow.targets scans, runs aliased r and
-// run_ext x.
+// run_exts x.
 const infoCols = "r.seq, r.id, r.scheduled_id, r.workflow, r.payload, r.labels, r.priority, r.bucket, r.rate_keys, r.status, r.sig_floor, r.finished_at, r.err," +
 	" COALESCE(x.queue, '" + workflow.DefaultQueue + "'), r.created_at, x.started_at, r.fail_step, x.discarded," +
 	" r.run_at, i.tenant, i.output, i.has_output, i.progress, i.nodes," +
@@ -206,7 +206,7 @@ func (c *Client) Runs(ctx context.Context, q workflow.RunQuery) (workflow.RunPag
 	}
 }
 
-// runFilter is the SQL half of q's filter, over runs r and run_ext x.
+// runFilter is the SQL half of q's filter, over runs r and run_exts x.
 func (c *Client) runFilter(q workflow.RunQuery) (string, []any) {
 	where := "1 = 1"
 	var args []any
@@ -355,7 +355,7 @@ func (c *Client) runInfos(ctx context.Context, rows []infoRow) ([]workflow.RunIn
 // nextAttempts sets RunInfo.NextAttempt, NextAttemptAt and Error on the
 // Retrying runs of infos: the step in backoff that is due first, its next
 // attempt number, when its backoff ends and its last attempt's error
-// (step_err). now is the instant the step counts
+// (step_errs). now is the instant the step counts
 // were read at, so a step counted in backoff is found here too.
 func (c *Client) nextAttempts(ctx context.Context, infos []workflow.RunInfo, now int64) error {
 	at := map[string]int{}

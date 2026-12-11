@@ -76,7 +76,7 @@ func (c *Client) writeWindows(ctx context.Context, tx *sql.Tx, id string, w work
 // (workflow.ScheduleLister). An unscheduled schedule, or a declared one
 // whose workflow dropped the expression, is not listed. Next is the
 // stored next fire time; Overlap and Last (the last fire, tick or trigger,
-// its run and that run's status now) come from schedule_last.
+// its run and that run's status now) come from schedule_lasts.
 func (c *Client) Schedules(ctx context.Context) ([]workflow.ScheduleInfo, error) {
 	allPaused, err := c.schedulesPaused(ctx)
 	if err != nil {

@@ -346,23 +346,23 @@ type dueSchedule struct {
 	misfire                               workflow.Misfire
 	windows                               workflow.Windows
 	paused                                bool
-	// overlap, lastFire and lastRun are the schedule_last row (zero for a
+	// overlap, lastFire and lastRun are the schedule_lasts row (zero for a
 	// schedule that has none yet).
 	overlap  workflow.OverlapPolicy
 	lastFire int64
 	lastRun  string
-	// spec is the schedule_spec row (zero: the defaults).
+	// spec is the schedule_specs row (zero: the defaults).
 	spec scheduleSpec
-	// tenant is the schedule_tenant row: Schedule.Tenant, "" for none.
+	// tenant is the schedule_tenants row: Schedule.Tenant, "" for none.
 	tenant string
-	// key and onHeld are the schedule_key row: Schedule.IdempotencyKey
+	// key and onHeld are the schedule_keys row: Schedule.IdempotencyKey
 	// ("" for none) and Schedule.OnHeld.
 	key    string
 	onHeld workflow.HeldPolicy
 }
 
 // scheduleCols is the column list fireSchedules and Schedules scan:
-// schedules s, schedule_misfire m, schedule_ext x and schedule_last l.
+// schedules s, schedule_misfires m, schedule_exts x and schedule_lasts l.
 const scheduleCols = "s.id, s.workflow, s.name, s.cron, s.location, s.in_data, s.labels, s.next_fire, s.declared, s.active," +
 	" m.policy, m.within_ns, m.max_fires, x.windows, x.paused, l.overlap, l.last_fire, l.last_run," +
 	" p.seconds, p.active_from, p.active_until, p.keep_runs, tn.tenant, sk.template, sk.on_held"

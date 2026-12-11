@@ -12,7 +12,7 @@ import (
 )
 
 // queueOf is the SQL expression for the queue of the step row aliased st:
-// its run's run_ext row, or the default queue for a run written before
+// its run's run_exts row, or the default queue for a run written before
 // migration 003 (which has no row).
 //
 //ds:def id=sql-queueof-xtfmjesa owner=@khanakia stability=stable
@@ -111,7 +111,7 @@ func (c *Client) countRunning(queue string, delta int) {
 	}
 }
 
-// retryDoc is a workflow.RetryPolicy as stored in run_ext.retry. Only the
+// retryDoc is a workflow.RetryPolicy as stored in run_exts.retry. Only the
 // data fields: workflow.ValidateJob refuses a Job.Retry with NoRetryOn or
 // DelayFor, because a function cannot be stored. Durations are
 // nanoseconds.
@@ -152,7 +152,7 @@ func decodeRetry(s sql.NullString) (*workflow.RetryPolicy, error) {
 	return fromRetryDoc(d), nil
 }
 
-// insertRunExt writes run id's run_ext row in tx: its queue, its key and
+// insertRunExt writes run id's run_exts row in tx: its queue, its key and
 // its retry override.
 func (c *Client) insertRunExt(ctx context.Context, tx *sql.Tx, reg *registered, job workflow.Job, key, id string) error {
 	retry, err := encodeRetry(job.Retry)

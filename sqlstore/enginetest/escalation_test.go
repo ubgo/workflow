@@ -10,7 +10,7 @@ import (
 
 // TestEscalationFlows proves run-addressed signals on every engine:
 // OwnRun waits, SignalParent, OnSignals handlers between steps over the
-// signals and consumed tables, and the RunSignalReader contract.
+// signals and consumeds tables, and the RunSignalReader contract.
 func TestEscalationFlows(t *testing.T) {
 	for _, e := range engines(t) {
 		t.Run(e.name, func(t *testing.T) {

@@ -67,7 +67,7 @@
 //     least once), then the run is failed.
 //   - Sleeps and wait deadlines are due times in the steps table. Signals
 //     are rows; a run takes only signals stored after its enqueue (its
-//     signal floor), and the consumed table's primary key means one run
+//     signal floor), and the consumeds table's primary key means one run
 //     never takes one signal twice. Signals no unfinished run can take are
 //     pruned. A wait with WaitSpec.OwnRun stores the run's address
 //     (workflow.RunKey) as its key (CapWaitOwnRun). PendingSignals and
@@ -229,7 +229,7 @@
 //
 // # Schedule overlap, trigger and history
 //
-// Each schedule has a schedule_last row with its overlap policy
+// Each schedule has a schedule_lasts row with its overlap policy
 // (Schedule.Overlap, Workflow.CronOverlap) and its last fire: the time and
 // the run of the last tick or TriggerSchedule. Under OverlapSkip a tick is
 // skipped (TickSkipped, TickReasonOverlap) while that run is unfinished, and
@@ -247,12 +247,12 @@
 //
 // # Run facts and schedules
 //
-// Migration 008 adds run_info, one row per run: Job.Tenant (StepInfo,
+// Migration 008 adds run_infos, one row per run: Job.Tenant (StepInfo,
 // RunInfo, RunQuery.Tenant), the result stored when the run succeeds
 // (workflow.RunOutput of its final steps; Result, RunInfo.Output), the
 // latest workflow.ReportProgress (RunInfo.Progress) and the nodes that
 // claimed its attempts (RunInfo.AttemptedBy; the node of each recorded
-// attempt error is in attempt_err_node). Reschedule moves a scheduled run;
+// attempt error is in attempt_err_nodes). Reschedule moves a scheduled run;
 // RunQuery.DueFrom and DueTo select delayed runs by RunInfo.RunAt. A
 // workflow.Snooze puts its step back as the same attempt (status snoozed,
 // run Waiting); a step's HeartbeatTimeout fails an attempt that stops
@@ -263,7 +263,7 @@
 // running attempt with workflow.ErrStepCancelled, on another client at its
 // next lease renewal. Concurrency.FIFO keeps runs of one key in enqueue
 // order past a rate limit too. Schedule.Seconds, Active and KeepRuns (and
-// the Workflow.Cron equivalents) are stored in schedule_spec; KeepRuns is
+// the Workflow.Cron equivalents) are stored in schedule_specs; KeepRuns is
 // applied at each fire and at housekeeping; every fired run carries
 // workflow.LabelTickAt.
 //
@@ -469,17 +469,17 @@
 // NewLineageStore over any *sql.DB; its table has its own owner
 // (ubgo/workflow/sqlstore/lineage), applied by
 // LineageStore.Migrate and not by Client.Migrate.
-// Migration 009 adds schedule_tenant:
+// Migration 009 adds schedule_tenants:
 // Schedule.Tenant, the Job.Tenant of every run the schedule fires or is
 // triggered to run, reported in ScheduleInfo.Tenant. Migration 010 adds
-// run_version (CapWorkflowVersion): a versioned run's Workflow.Version,
+// run_versions (CapWorkflowVersion): a versioned run's Workflow.Version,
 // read by admission, claims and failure takeover, and checked before a
 // sleep, signal or run timeout advances a run, so a client takes only the
 // run versions its definition runs. A run's steps are its step rows,
 // written by the node that admitted it: a worker claims only the steps
 // its definition has, and one whose definition is newer than the run
 // first brings the rows to its own steps (version.go). Migration 011
-// adds fair_keys and run_fair (CapRoundRobin, CapKeyWeights; fair.go): under
+// adds fair_keys and run_fairs (CapRoundRobin, CapKeyWeights; fair.go): under
 // ConcurrencyRoundRobin each admitted run gets a turn from its key
 // (workflow.FairTurn), written in the admission transaction under the
 // workflow's lock row; a claim that picks a step of a round-robin
@@ -494,7 +494,7 @@
 // bucket's count is the rows whose run is active or failing, so a run
 // that ends gives back every key at once; a waiting run is admitted only
 // when all of its buckets have room, and no later run of the pass takes a
-// key an earlier waiting run needs. Migration 013 adds run_hold
+// key an earlier waiting run needs. Migration 013 adds run_holds
 // (CapHoldWhileRunning; hold.go): each admitted run of a workflow with a
 // key set to HoldWhileRunning gets a row, and the run parks (parked 1)
 // once it has no step running and none claimable now, in the transaction

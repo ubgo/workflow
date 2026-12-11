@@ -25,7 +25,7 @@ type attempt struct {
 	reclaims int64  // lease expiries of this attempt, this claim included
 	queue    string // the run's queue (counted in Client.running)
 	tenant   string // the run's Job.Tenant
-	version  int    // the run's workflow version (run_version), StepInfo.Version
+	version  int    // the run's workflow version (run_versions), StepInfo.Version
 	started  int64  // when it was claimed, on the scheduling clock
 	readyAt  int64  // when it became claimable (steps.due), StepInfo.ReadyAt
 	token    string

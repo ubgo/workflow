@@ -51,7 +51,7 @@ func (c *Client) holderOf(ctx context.Context, tx *sql.Tx, wf, key string) (*run
 // inserts a run holding it; a held key answers with the holder, except on
 // a Workflow.Coalesce workflow whose holder has left the queue, where the
 // run pending behind the holder answers, or a new pending run is stored
-// (scheduled at parkedRunAt, recorded in run_next). id is the new run's
+// (scheduled at parkedRunAt, recorded in run_nexts). id is the new run's
 // RunID (empty: generated). A race that inserts a holder meanwhile fails
 // with a unique violation the caller retries.
 func (c *Client) placeRun(ctx context.Context, tx *sql.Tx, reg *registered, job workflow.Job, key, id string) (placement, error) {
@@ -103,7 +103,7 @@ func (c *Client) placeRun(ctx context.Context, tx *sql.Tx, reg *registered, job 
 	if err != nil {
 		return placement{}, err
 	}
-	// insertRun records the key on run_ext only when it holds it; the
+	// insertRun records the key on run_exts only when it holds it; the
 	// pending run takes it over on promotion, so record it now.
 	if _, err := c.st.exec(ctx, tx, "UPDATE {run_exts} SET idem_key = ? WHERE run_id = ?", key, row.id); err != nil {
 		return placement{}, err
@@ -278,7 +278,7 @@ func (c *Client) placeKeyedTx(ctx context.Context, tx *sql.Tx, reg *registered, 
 }
 
 // writeScheduleKey stores s's key template and held policy as schedule
-// id's schedule_key row in tx: no row without a template. The delete comes
+// id's schedule_keys row in tx: no row without a template. The delete comes
 // first so the transaction opens with a write.
 func (c *Client) writeScheduleKey(ctx context.Context, tx *sql.Tx, id string, s workflow.Schedule) error {
 	if _, err := c.st.exec(ctx, tx, "DELETE FROM {schedule_keys} WHERE schedule_id = ?", id); err != nil {

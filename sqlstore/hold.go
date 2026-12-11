@@ -64,7 +64,7 @@ func holdOf(wf workflow.Workflow, limit int) workflow.ConcurrencyHold {
 	return wf.ConcurrencyLimits[limit].Hold
 }
 
-// holdStart gives run id, just admitted in tx, its run_hold row, replacing
+// holdStart gives run id, just admitted in tx, its run_holds row, replacing
 // any a previous admission (before a Retry) left.
 func (c *Client) holdStart(ctx context.Context, tx *sql.Tx, id string) error {
 	if _, err := c.st.exec(ctx, tx, "DELETE FROM {run_holds} WHERE run_id = ?", id); err != nil {
@@ -75,7 +75,7 @@ func (c *Client) holdStart(ctx context.Context, tx *sql.Tx, id string) error {
 }
 
 // holdClaim checks, in the claim transaction tx, that the claimed step's
-// run is not parked, taking the run_hold row's lock (see the comment at
+// run is not parked, taking the run_holds row's lock (see the comment at
 // the top of this file). A run without a row (admitted before its
 // workflow held while running) is never parked.
 func (c *Client) holdClaim(ctx context.Context, tx *sql.Tx, a *attempt) error {
