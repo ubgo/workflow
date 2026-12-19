@@ -1,0 +1,13 @@
+func (l ConcurrencyLimit) CapFor(ctx context.Context, key string) int {
+	if l.MaxRunsOf == nil {
+		return l.MaxRuns
+	}
+	n, err := l.MaxRunsOf(ctx, key)
+	if err != nil {
+		return l.MaxRuns
+	}
+	if n <= 0 {
+		return NoCap
+	}
+	return n
+}

@@ -4,6 +4,12 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+## [0.2.7, sqlstore 0.2.17] - 2026-12-19
+
+### Added
+
+- `workflow`, `memory` and `sqlstore`: `ConcurrencyLimit.MaxRunsOf func(ctx, key) (int, error)`, a cap read per bucket at every admission pass, and `ConcurrencyLimit.CapFor`, which stores call to get it. Use case: an application caps how many runs one customer may have at once (one limit keyed by customer, shared by every workflow that does that customer's work through `Scope`), and keeps the cap as a setting in its own database that an operator raises for one customer and leaves alone for the others. With `MaxRuns` alone the cap was fixed at `Register`, so changing it meant a new definition and a restart of every client, and one cap for every customer. Now the store asks `MaxRunsOf` for each bucket's cap: a positive answer is the cap, 0 or less is no cap (so an unset setting can mean "no cap"), and an error falls back to `MaxRuns`. A raised cap admits waiting runs at the next pass; a lowered one admits nothing new until the bucket is under it and never stops a running run. A bucket without a cap (`workflow.NoCap`) always has room, so the rule that keeps later runs off the keys an earlier waiting run needs does not keep it: a limit whose answer is 0 for every key changes nothing. Workflows sharing a `Scope` must all set it or none (`CheckConcurrencyScopes`). New capability `CapMaxRunsOf` (73), declared by the memory and SQL drivers and asked for by `Requires`; Redis and Hatchet already refuse `ConcurrencyLimits`, so such a limit is refused with them. No migration: the SQL driver asks once per bucket per pass inside the admission transaction. Tests: three conformance cases (`maxrunsof` group: a cap read at admission caps a bucket, changes without a restart and 0 is no cap; an error falls back to `MaxRuns`; a bucket without a cap is not kept by a run waiting on another key) on the memory driver and every sqlstore engine, the first two failing when `CapFor` ignores `MaxRunsOf` and the third when an uncapped bucket is kept; unit tests for `CapFor`, `Requires` and the scope rule; the refusal case for a driver without the capability. The concurrency guide has a new section, [Read a cap per key at run time](docs/jobs/concurrency.md#read-a-cap-per-key-at-run-time).
+
 ## [sqlstore 0.2.16] - 2026-12-10
 
 ### Fixed

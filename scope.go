@@ -31,6 +31,10 @@ func CheckConcurrencyScopes(wf Workflow, others []Workflow) error {
 					return invalidf("workflow %q: ConcurrencyLimits[%d] names Scope %q with MaxRuns %d, but workflow %q ConcurrencyLimits[%d] names it with MaxRuns %d: workflows sharing a scope must declare the same MaxRuns",
 						wf.Name, i, l.Scope, l.MaxRuns, o.Name, j, ol.MaxRuns)
 				}
+				if (ol.MaxRunsOf == nil) != (l.MaxRunsOf == nil) {
+					return invalidf("workflow %q: ConcurrencyLimits[%d] names Scope %q and %s MaxRunsOf, but workflow %q ConcurrencyLimits[%d] %s: workflows sharing a scope must all set MaxRunsOf or none",
+						wf.Name, i, l.Scope, setWord(l.MaxRunsOf != nil), o.Name, j, setWord(ol.MaxRunsOf != nil))
+				}
 				if holdName(ol.Hold) != holdName(l.Hold) {
 					return invalidf("workflow %q: ConcurrencyLimits[%d] names Scope %q with Hold %q, but workflow %q ConcurrencyLimits[%d] names it with Hold %q: workflows sharing a scope must declare the same Hold",
 						wf.Name, i, l.Scope, holdName(l.Hold), o.Name, j, holdName(ol.Hold))
@@ -60,4 +64,12 @@ func holdName(h ConcurrencyHold) ConcurrencyHold {
 		return HoldWholeRun
 	}
 	return h
+}
+
+// setWord says whether a MaxRunsOf is set, for CheckConcurrencyScopes.
+func setWord(set bool) string {
+	if set {
+		return "sets"
+	}
+	return "does not set"
 }

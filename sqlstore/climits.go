@@ -71,11 +71,27 @@ type limitPass struct {
 	// ahead lists, per scoped bucket, where the waiting runs of other
 	// workflows stand (behind).
 	ahead map[limitBucket][]scopePos
+	// ctx and caps: each bucket's cap, asked once per pass
+	// (ConcurrencyLimit.CapFor: MaxRuns, or MaxRunsOf's answer).
+	ctx  context.Context
+	caps map[limitBucket]int
+}
+
+// capOf is the cap of bucket b, asked of its limit once per pass.
+// ds:def id=limitpass-capof-4ckmtbnx
+func (lp *limitPass) capOf(b limitBucket) int {
+	if n, ok := lp.caps[b]; ok {
+		return n
+	}
+	n := lp.wf.ConcurrencyLimits[b.lim].CapFor(lp.ctx, b.key)
+	lp.caps[b] = n
+	return n
 }
 
 // limitBegin reads, in tx, how many runs hold each bucket of wf's limits.
 func (c *Client) limitBegin(ctx context.Context, tx *sql.Tx, wf workflow.Workflow) (*limitPass, error) {
-	lp := &limitPass{wf: wf, count: map[limitBucket]int{}, held: map[limitBucket]bool{}, heldConc: map[string]bool{}, ahead: map[limitBucket][]scopePos{}}
+	lp := &limitPass{wf: wf, count: map[limitBucket]int{}, held: map[limitBucket]bool{}, heldConc: map[string]bool{}, ahead: map[limitBucket][]scopePos{},
+		ctx: ctx, caps: map[limitBucket]int{}}
 	if len(wf.ConcurrencyLimits) == 0 {
 		return lp, nil
 	}
@@ -110,9 +126,9 @@ func (lp *limitPass) blocked(bucket string, full bool, keys []string) bool {
 	if lp.wf.Concurrency != nil && (full || lp.heldConc[bucket]) {
 		return true
 	}
-	for i, l := range lp.wf.ConcurrencyLimits {
+	for i := range lp.wf.ConcurrencyLimits {
 		b := limitBucket{lim: i, key: keys[i]}
-		if lp.held[b] || lp.count[b] >= l.MaxRuns {
+		if lp.held[b] || lp.count[b] >= lp.capOf(b) {
 			return true
 		}
 	}
@@ -125,9 +141,9 @@ func (lp *limitPass) blockedNeed(bucket string, full bool, keys []string, need f
 	if lp.wf.Concurrency != nil && need(-1) && (full || lp.heldConc[bucket]) {
 		return true
 	}
-	for i, l := range lp.wf.ConcurrencyLimits {
+	for i := range lp.wf.ConcurrencyLimits {
 		b := limitBucket{lim: i, key: keys[i]}
-		if need(i) && (lp.held[b] || lp.count[b] >= l.MaxRuns) {
+		if need(i) && (lp.held[b] || lp.count[b] >= lp.capOf(b)) {
 			return true
 		}
 	}
@@ -140,8 +156,8 @@ func (lp *limitPass) holdNeed(bucket string, keys []string, need func(limit int)
 		lp.heldConc[bucket] = true
 	}
 	for i, k := range keys {
-		if need(i) {
-			lp.held[limitBucket{lim: i, key: k}] = true
+		if b := (limitBucket{lim: i, key: k}); need(i) && lp.capOf(b) != workflow.NoCap {
+			lp.held[b] = true
 		}
 	}
 }
@@ -152,7 +168,11 @@ func (lp *limitPass) hold(bucket string, keys []string) {
 		lp.heldConc[bucket] = true
 	}
 	for i, k := range keys {
-		lp.held[limitBucket{lim: i, key: k}] = true
+		// A bucket without a cap (workflow.NoCap) always has room, so
+		// the waiting run keeps no one off it.
+		if b := (limitBucket{lim: i, key: k}); lp.capOf(b) != workflow.NoCap {
+			lp.held[b] = true
+		}
 	}
 }
 

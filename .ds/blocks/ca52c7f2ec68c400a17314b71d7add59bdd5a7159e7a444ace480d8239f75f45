@@ -1,0 +1,10 @@
+var p5Caps = workflow.CapsOf(
+	workflow.CapTenant, workflow.CapResult, workflow.CapDueQuery, workflow.CapNodeIdentity, workflow.CapSnooze, workflow.CapHeartbeat, workflow.CapRunTimeout, workflow.CapKeyFIFO,
+	workflow.CapCronSeconds, workflow.CapScheduleActive, workflow.CapScheduleKeep, workflow.CapTickTime,
+	workflow.CapWorkflowVersion,                    // run_versions (migration 010)
+	workflow.CapRoundRobin, workflow.CapKeyWeights, // fair_keys and run_fairs (migration 011)
+	workflow.CapConcurrencyLimits, // run_limits (migration 012)
+	workflow.CapHoldWhileRunning,  // run_holds (migration 013)
+	workflow.CapMaxRunsOf,         // ConcurrencyLimit.MaxRunsOf, asked per admission pass (climits.go)
+	workflow.CapConcurrencyScope,  // run_scopes (migration 015)
+)

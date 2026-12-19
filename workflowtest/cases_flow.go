@@ -384,6 +384,9 @@ var capsCases = []testCase{
 			{workflow.CapConcurrencyScope, func(w *workflow.Workflow) {
 				w.ConcurrencyLimits = []workflow.ConcurrencyLimit{{Key: e.h.keyFromLabel("k"), MaxRuns: 1, Scope: "shared"}}
 			}},
+			{workflow.CapMaxRunsOf, func(w *workflow.Workflow) {
+				w.ConcurrencyLimits = []workflow.ConcurrencyLimit{{Key: e.h.keyFromLabel("k"), MaxRuns: 1, MaxRunsOf: func(context.Context, string) (int, error) { return 1, nil }}}
+			}},
 			{workflow.CapHoldWhileRunning, func(w *workflow.Workflow) {
 				w.Concurrency = &workflow.Concurrency{Key: e.h.keyFromLabel("k"), MaxRuns: 1, Hold: workflow.HoldWhileRunning}
 			}},

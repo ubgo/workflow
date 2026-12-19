@@ -325,3 +325,118 @@ var concurrencyLimitCases = []testCase{
 		}
 	}},
 }
+
+// maxRunsOfCases: ConcurrencyLimit.MaxRunsOf (CapMaxRunsOf) gives a
+// bucket's cap at each admission pass.
+var maxRunsOfCases = []testCase{
+	{"MaxRunsOf: a cap read at admission caps a bucket, changes without a restart, and 0 is no cap", func(e *env) {
+		e.need(workflow.CapConcurrencyLimits)
+		e.need(workflow.CapMaxRunsOf)
+		var mu sync.Mutex
+		caps := map[string]int{"x": 1}
+		capOf := func(_ context.Context, key string) (int, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return caps[key], nil
+		}
+		setCap := func(key string, n int) {
+			mu.Lock()
+			defer mu.Unlock()
+			caps[key] = n
+		}
+		r1, r2, r3, r4 := limitRun{"r1", "x", "p1"}, limitRun{"r2", "x", "p2"}, limitRun{"r3", "x", "p3"}, limitRun{"r4", "y", "p4"}
+		tr := newLimitTracker(e, r1, r2, r3, r4)
+		wf := oneStep(e.name("maxrunsof"), tr.handler())
+		wf.Steps[0].Retry = workflow.RetriesNone()
+		wf.ConcurrencyLimits = []workflow.ConcurrencyLimit{{Key: e.h.keyFromLabel(limitLabelA), MaxRuns: 1, MaxRunsOf: capOf}}
+		e.up(wf)
+		refs := map[string]workflow.RunRef{}
+		for _, r := range []limitRun{r1, r2, r3} {
+			refs[r.name] = e.enqueue(limitJob(wf.Name, r))
+		}
+		e.eventually("one run of a=x to start (cap 1)", 0, func() bool { return tr.started("r1") || tr.started("r2") || tr.started("r3") })
+		e.quiet()
+		if n := countStarted(tr, "r1", "r2", "r3"); n != 1 {
+			e.t.Fatalf("%d runs of a=x started under a cap of 1", n)
+		}
+		// a=y has no entry: 0, no cap; it starts beside the capped bucket.
+		refs[r4.name] = e.enqueue(limitJob(wf.Name, r4))
+		e.eventually("a=y (no cap) to start", 0, func() bool { return tr.started("r4") })
+		// Raised to 3: the next admission pass (here r4 ending) admits the rest.
+		setCap("x", 3)
+		tr.open("r4")
+		e.eventually("every run of a=x to start once the cap was 3", 0, func() bool {
+			return tr.started("r1") && tr.started("r2") && tr.started("r3")
+		})
+		for _, r := range []string{"r1", "r2", "r3"} {
+			tr.open(r)
+		}
+		for _, ref := range refs {
+			e.waitStatus(ref, workflow.StatusSucceeded, 0)
+		}
+	}},
+	{"MaxRunsOf: an error falls back to MaxRuns", func(e *env) {
+		e.need(workflow.CapConcurrencyLimits)
+		e.need(workflow.CapMaxRunsOf)
+		r1, r2 := limitRun{"r1", "x", "p1"}, limitRun{"r2", "x", "p2"}
+		tr := newLimitTracker(e, r1, r2)
+		wf := oneStep(e.name("maxrunsoferr"), tr.handler())
+		wf.Steps[0].Retry = workflow.RetriesNone()
+		failing := func(context.Context, string) (int, error) { return 0, errors.New("settings unreachable") }
+		wf.ConcurrencyLimits = []workflow.ConcurrencyLimit{{Key: e.h.keyFromLabel(limitLabelA), MaxRuns: 1, MaxRunsOf: failing}}
+		e.up(wf)
+		a := e.enqueue(limitJob(wf.Name, r1))
+		b := e.enqueue(limitJob(wf.Name, r2))
+		e.eventually("one run to start", 0, func() bool { return tr.started("r1") || tr.started("r2") })
+		e.quiet()
+		if n := countStarted(tr, "r1", "r2"); n != 1 {
+			e.t.Fatalf("%d runs started though MaxRunsOf failed and MaxRuns is 1", n)
+		}
+		tr.open("r1")
+		tr.open("r2")
+		e.waitStatus(a, workflow.StatusSucceeded, 0)
+		e.waitStatus(b, workflow.StatusSucceeded, 0)
+	}},
+	{"MaxRunsOf: a bucket without a cap is not reserved by a run waiting on another key", func(e *env) {
+		e.need(workflow.CapConcurrencyLimits)
+		e.need(workflow.CapMaxRunsOf)
+		// a: 1 per value; b: no cap (MaxRunsOf answers 0). waiter needs
+		// a=x, which holder has; other needs a=y and shares b=w with
+		// waiter. A bucket with a cap would be kept for waiter; one
+		// without a cap always has room, so other starts at once.
+		holder, waiter, other := limitRun{"holder", "x", "w"}, limitRun{"waiter", "x", "w"}, limitRun{"other", "y", "w"}
+		tr := newLimitTracker(e, holder, waiter, other)
+		wf := oneStep(e.name("maxrunsofnocap"), tr.handler())
+		wf.Steps[0].Retry = workflow.RetriesNone()
+		noCap := func(context.Context, string) (int, error) { return 0, nil }
+		wf.ConcurrencyLimits = []workflow.ConcurrencyLimit{
+			{Key: e.h.keyFromLabel(limitLabelA), MaxRuns: 1},
+			{Key: e.h.keyFromLabel(limitLabelB), MaxRuns: 1, MaxRunsOf: noCap},
+		}
+		e.up(wf)
+		h := e.enqueue(limitJob(wf.Name, holder))
+		e.eventually("the holder to start", 0, func() bool { return tr.started(holder.name) })
+		w := e.enqueue(limitJob(wf.Name, waiter))
+		o := e.enqueue(limitJob(wf.Name, other))
+		e.eventually("other to start while waiter waits for a=x (b=w has no cap)", 0, func() bool { return tr.started(other.name) })
+		assertNotStarted(e, tr, "while the holder had a=x", waiter.name)
+		tr.open(holder.name)
+		e.eventually("waiter to start once a=x had room", 0, func() bool { return tr.started(waiter.name) })
+		tr.open(waiter.name)
+		tr.open(other.name)
+		for _, ref := range []workflow.RunRef{h, w, o} {
+			e.waitStatus(ref, workflow.StatusSucceeded, 0)
+		}
+	}},
+}
+
+// countStarted is how many of names have started.
+func countStarted(tr *limitTracker, names ...string) int {
+	n := 0
+	for _, name := range names {
+		if tr.started(name) {
+			n++
+		}
+	}
+	return n
+}
