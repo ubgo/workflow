@@ -253,7 +253,11 @@ func (lp *limitPass) behind(r *runRow, keys []string, need func(limit int) bool)
 		if need != nil && !need(i) {
 			continue
 		}
-		for _, p := range lp.ahead[limitBucket{lim: i, key: keys[i]}] {
+		b := limitBucket{lim: i, key: keys[i]}
+		if lp.capOf(b) == workflow.NoCap {
+			continue // always has room: a run waiting elsewhere keeps no one off it
+		}
+		for _, p := range lp.ahead[b] {
 			if p.priority > r.priority || (p.priority == r.priority && p.seq < r.seq) {
 				return true
 			}

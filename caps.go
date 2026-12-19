@@ -333,6 +333,12 @@ var (
 	// per workflow.
 	//ds:def id=capconcurrencyscope-s7x7v2es owner=@khanakia stability=stable
 	CapConcurrencyScope = defineCap(72, "ConcurrencyScope")
+	// CapMaxRunsOf: ConcurrencyLimit.MaxRunsOf is honoured: each bucket's
+	// cap is asked of it at every admission pass, 0 or less is no cap, an
+	// error falls back to MaxRuns, and a changed cap applies from the next
+	// pass without a restart or a new Register.
+	//ds:def id=capmaxrunsof-4wq8nk3t owner=@khanakia stability=stable
+	CapMaxRunsOf = defineCap(73, "MaxRunsOf")
 )
 
 // Requires computes the capabilities a driver needs to run wf as written.
@@ -373,7 +379,9 @@ func Requires(wf Workflow) Caps {
 		for _, l := range wf.ConcurrencyLimits {
 			if l.Scope != "" {
 				c = c.With(CapConcurrencyScope)
-				break
+			}
+			if l.MaxRunsOf != nil {
+				c = c.With(CapMaxRunsOf)
 			}
 		}
 	}

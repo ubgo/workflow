@@ -94,6 +94,7 @@ func allGroups() []suiteGroup {
 		{"sleep", sleepCases},
 		{"concurrency", concurrencyCases},
 		{"concurrencylimits", concurrencyLimitCases},
+		{"maxrunsof", maxRunsOfCases},
 		{"concurrencyhold", concurrencyHoldCases},
 		{"concurrencyscope", concurrencyScopeCases},
 		{"ratelimit", rateLimitCases},

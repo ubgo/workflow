@@ -23,7 +23,7 @@ import (
 // the memory driver accepts. It includes the declarative fields the Fake
 // only validates (queues, per-job retry, Discard, DiscardOnExhaust,
 // Step.Slots, round-robin concurrency, concurrency limits, their shared
-// scopes and hold policies, schedule conditions) and the calls it records (RunRetrier, RunDeleter, Pauser).
+// scopes, hold policies and caps read per key, schedule conditions) and the calls it records (RunRetrier, RunDeleter, Pauser).
 // TestFakeDefaultCapsFollowMemory fails when memory claims a capability
 // that is in neither list.
 //
@@ -45,6 +45,7 @@ var fakeDefaultCaps = workflow.CapsOf(
 	workflow.CapWorkflowVersion, workflow.CapWaitOwnRun, workflow.CapKeyWeights,
 	workflow.CapDiscardExhausted, workflow.CapSlotCost, workflow.CapRoundRobin,
 	workflow.CapConcurrencyLimits, workflow.CapHoldWhileRunning, workflow.CapConcurrencyScope,
+	workflow.CapMaxRunsOf,
 )
 
 // fakeUnserved are the capabilities the Fake never claims, whatever

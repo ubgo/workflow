@@ -675,7 +675,7 @@ without a reporter: workflow: ReportProgress unsupported by this driver: the dri
 go test ./custom-driver -run TestConformance -v
 ```
 
-45 cases pass (lifecycle, runs and DAG inputs, retries and `StepInfo`, timeouts, `OnFailure`, job retry policies, chains, closures, tenants, versions and the refusal cases) and 259 are skipped, each naming why, across the 77 groups of [`allGroups`](ds:block?id=workflowtest-allgroups-uk4d9m6p) ([`p5Groups`](ds:block?id=workflowtest-p5groups-svs5kb3f), [`p3Groups`](ds:block?id=workflowtest-p3groups-hzv36c8h), [`attemptErrorGroups`](ds:block?id=workflowtest-attempterrorgroups-pckw5r63), `gapGroups`):
+45 cases pass (lifecycle, runs and DAG inputs, retries and `StepInfo`, timeouts, `OnFailure`, job retry policies, chains, closures, tenants, versions and the refusal cases) and 262 are skipped, each naming why, across the 78 groups of [`allGroups`](ds:block?id=workflowtest-allgroups-uk4d9m6p) ([`p5Groups`](ds:block?id=workflowtest-p5groups-svs5kb3f), [`p3Groups`](ds:block?id=workflowtest-p3groups-hzv36c8h), [`attemptErrorGroups`](ds:block?id=workflowtest-attempterrorgroups-pckw5r63), `gapGroups`):
 
 ```text
     cases_basic.go:164: driver lacks IdempotencyKey
@@ -708,7 +708,7 @@ share 2: cron misfire schedule overlap trigger
 share 3: every other group (66 of 76)
 ```
 
-The last share's count follows the suite: 77 groups in [`workflowtest.GroupNames()`](ds:block?id=workflowtest-allgroups-uk4d9m6p) today, 10 of them named by the first two shares.
+The last share's count follows the suite: 78 groups in [`workflowtest.GroupNames()`](ds:block?id=workflowtest-allgroups-uk4d9m6p) today, 10 of them named by the first two shares.
 
 ```sh
 go test ./driver-conformance -run 'TestConformance|TestCoreHelperFlows' -v | grep -E '^(--- |    --- |ok)'

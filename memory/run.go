@@ -364,7 +364,7 @@ func (c *Client) limitRoomLocked(r *run, bk bucketKey) bool {
 		return false
 	}
 	for i, l := range wf.ConcurrencyLimits {
-		if r.needs(i) && c.limitRuns[limitKeyOf(wf, i, r.limitKeys[i])] >= l.MaxRuns {
+		if r.needs(i) && c.limitRuns[limitKeyOf(wf, i, r.limitKeys[i])] >= l.CapFor(context.Background(), r.limitKeys[i]) {
 			return false
 		}
 	}
@@ -493,7 +493,9 @@ func (h *limitHolds) hold(r *run, bk bucketKey) {
 		h.buckets[bk] = true
 	}
 	for i, k := range r.limitKeys {
-		if r.needs(i) {
+		// A bucket without a cap (workflow.NoCap) always has room, so
+		// the run keeps no one off it.
+		if r.needs(i) && r.reg.wf.ConcurrencyLimits[i].CapFor(context.Background(), k) != workflow.NoCap {
 			h.limits[limitKeyOf(r.reg.wf, i, k)] = true
 		}
 	}

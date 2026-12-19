@@ -89,6 +89,7 @@ var p5Caps = workflow.CapsOf(
 	workflow.CapRoundRobin, workflow.CapKeyWeights, // fair_keys and run_fairs (migration 011)
 	workflow.CapConcurrencyLimits, // run_limits (migration 012)
 	workflow.CapHoldWhileRunning,  // run_holds (migration 013)
+	workflow.CapMaxRunsOf,         // ConcurrencyLimit.MaxRunsOf, asked per admission pass (climits.go)
 	workflow.CapConcurrencyScope,  // run_scopes (migration 015)
 )
 

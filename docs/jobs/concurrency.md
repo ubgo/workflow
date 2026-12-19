@@ -4,7 +4,7 @@ Some work must not run too much at once: one report per tenant, so a big custome
 
 ## Before you start
 
-- Concurrency needs `workflow.CapConcurrencyKey`, more keys per workflow `workflow.CapConcurrencyLimits`, a limit shared by several workflows `workflow.CapConcurrencyScope`, and rate limits `workflow.CapRateLimit` ([`Requires`](ds:block?id=requires-6tcjbcfj)). The [memory](ds:block?id=memory-caps-yxkuq583), [SQL](ds:block?id=sql-caps-yu37ef2j), [Redis](ds:block?id=redis-caps-bfgdst9t) and [Hatchet](ds:block?id=hatchet-caps-d6x9fv8z) drivers have concurrency and rate limits, with the key forms noted under [Limit runs per key](#limit-runs-per-key); only the memory and SQL drivers have more keys per workflow ([Limit runs on several keys](#limit-runs-on-several-keys)) and limits shared between workflows ([Share a limit between workflows](#share-a-limit-between-workflows)).
+- Concurrency needs `workflow.CapConcurrencyKey`, more keys per workflow `workflow.CapConcurrencyLimits`, a limit shared by several workflows `workflow.CapConcurrencyScope`, a cap read per key at run time `workflow.CapMaxRunsOf`, and rate limits `workflow.CapRateLimit` ([`Requires`](ds:block?id=requires-6tcjbcfj)). The [memory](ds:block?id=memory-caps-yxkuq583), [SQL](ds:block?id=sql-caps-yu37ef2j), [Redis](ds:block?id=redis-caps-bfgdst9t) and [Hatchet](ds:block?id=hatchet-caps-d6x9fv8z) drivers have concurrency and rate limits, with the key forms noted under [Limit runs per key](#limit-runs-per-key); only the memory and SQL drivers have more keys per workflow ([Limit runs on several keys](#limit-runs-on-several-keys)) and limits shared between workflows ([Share a limit between workflows](#share-a-limit-between-workflows)).
 - The example is [`examples/concurrency`](../../examples/concurrency). It runs on the memory driver with a fake clock, so a one-minute rate window passes when the program moves the clock. Run it with `go run ./concurrency` from `examples/`.
 
 ## Limit runs per key
@@ -267,6 +267,32 @@ err = m.Register(lighter) // the scope's cap is the account's, not the workflow'
 - **Rate limits** stay per workflow: a scope shares concurrency slots, not `RateLimits` windows.
 - **Clients that know only one of the workflows.** On the SQL driver the shared counts and the waiting runs of every workflow are read from the database ([`tblRunScopes`](ds:block?id=sql-tblrunscopes-rv2shref), [`behind`](ds:block?id=sql-limitpass-behind-9upke76c)), so a worker that registers only `sync` still keeps the cap and the fairness rule against `check` runs that another node serves. Workflows registered on one client are checked against each other at `Register`; clients that each register only one of the workflows must be given the same `MaxRuns` and `Hold`, since nothing in the database records them (with different values each client admits its own workflow's runs at its own cap). A run enqueued by an [enqueue-only client](../operations/deploy.md#web-nodes-that-only-enqueue) takes its place in the shared line when the first worker that has its workflow reads it; until then it holds back no run of another workflow, and it cannot start either.
 - **Drivers.** A scope needs `workflow.CapConcurrencyScope` ([`CapConcurrencyScope`](ds:block?id=capconcurrencyscope-s7x7v2es)). The [memory](ds:block?id=memory-caps-yxkuq583) driver has it (one bucket per scope and key value, [`limitKeyOf`](ds:block?id=memory-limitkeyof-9nn9qdbp)) and the [SQL](ds:block?id=sql-p5caps-wggh6esn) driver from migration `015_run_scopes`. Redis refuses a scoped limit at `Start` and Hatchet at `Register` ([`checkSupported`](ds:block?id=hatchet-checksupported-733uwgsp)), rather than cap each workflow on its own under the name of a shared cap.
+
+## Read a cap per key at run time
+
+`MaxRuns` is fixed when the workflow is registered. When the cap is a setting an operator changes while the clients run (a cap per customer kept in a database table, raised for one customer and left alone for the others), set [`ConcurrencyLimit.MaxRunsOf`](ds:block?id=concurrencylimit-5anrp8rw): a function from a bucket's key value to its cap, asked by the store each time it admits runs ([`CapFor`](ds:block?id=concurrencylimit-capfor-7mq2wk9d)).
+
+```go
+tenant := workflow.KeyFunc(func(j workflow.Job) string { return j.Labels["tenant"] })
+perTenant := workflow.ConcurrencyLimit{
+	Key:     tenant,
+	MaxRuns: 4, // used when MaxRunsOf fails
+	MaxRunsOf: func(ctx context.Context, tenant string) (int, error) {
+		return settings.RunsPerTenant(ctx, tenant) // a cached read; 0 means no cap
+	},
+	Scope: "tenant",
+	Hold:  workflow.HoldWhileRunning,
+}
+```
+
+The rules:
+
+- **When it is asked.** At every admission pass: an enqueue, a run ending or parking, and the store's own poll. A raised cap admits the waiting runs at the next pass, with no restart and no new `Register`; a lowered cap admits nothing new until the bucket is under it, and never stops a run already holding a slot. The SQL driver asks once per bucket per pass.
+- **Answers.** A positive number is the bucket's cap. Zero or less means the bucket has no cap, so the default of a setting nobody set can be "no cap". An error falls back to `MaxRuns`, so an unreachable settings store never lets a burst through; `MaxRuns` stays required.
+- **A bucket without a cap is never kept for a waiting run.** The [fairness rule](#limit-runs-on-several-keys) keeps later runs off every key an earlier waiting run needs, so the waiting run is not starved of room. A bucket `MaxRunsOf` leaves without a cap ([`NoCap`](ds:block?id=nocap-3vh8xq5p)) always has room, so it is not kept: with a cap per tenant left at 0, a run of the tenant that waits for its account's slot does not hold back the tenant's runs on other accounts, and the limit changes nothing until a cap is set. A bucket with a cap keeps the rule and its head-of-line waiting.
+- **Keep it fast.** The store calls it while it admits runs, on the SQL driver inside the admission transaction under the workflow's lock row: read a cached value, do not query a remote service on each call, and have no side effects.
+- **Scopes.** Workflows sharing a `Scope` must all set `MaxRunsOf` or none (`Register` refuses a mix with `ErrInvalid`, [`CheckConcurrencyScopes`](ds:block?id=checkconcurrencyscopes-k6juwpv8)). The admitting workflow's function is asked, so give every workflow of the scope the same one.
+- **Drivers.** `MaxRunsOf` needs `workflow.CapMaxRunsOf` ([`CapMaxRunsOf`](ds:block?id=capmaxrunsof-4wq8nk3t)), which the [memory](ds:block?id=memory-caps-yxkuq583) and [SQL](ds:block?id=sql-p5caps-wggh6esn) drivers declare; no migration is needed. Redis and Hatchet refuse `ConcurrencyLimits` already, so a limit with `MaxRunsOf` is refused with it.
 
 ## Share the workers fairly between keys
 

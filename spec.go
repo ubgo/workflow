@@ -732,8 +732,23 @@ type ConcurrencyLimit struct {
 	// in one bucket of this limit.
 	Key ConcurrencyKey
 
-	// MaxRuns is the cap per bucket; it must be at least 1.
+	// MaxRuns is the cap per bucket; it must be at least 1. With MaxRunsOf
+	// it is the cap used when MaxRunsOf fails.
 	MaxRuns int
+
+	// MaxRunsOf, when set, gives the cap of the bucket whose key value is
+	// key, asked at every admission pass, so a cap can change while the
+	// client runs (a setting an operator edits in a database, a cap per
+	// tenant). A result of 0 or less is no cap for that bucket (NoCap: a
+	// run waiting on another key never reserves it); an error
+	// falls back to MaxRuns. A lowered cap admits nothing new until the
+	// bucket is under it (running runs are never stopped); a raised one
+	// admits waiting runs at the next admission pass (the next enqueue, a
+	// run ending, or the store's own poll). It is called while the store
+	// admits runs, often under its lock: keep it fast and free of side
+	// effects (read a cached value). Workflows sharing a Scope must all
+	// set it or none (CheckConcurrencyScopes). Needs CapMaxRunsOf.
+	MaxRunsOf func(ctx context.Context, key string) (int, error)
 
 	// Hold says how long a run keeps its slot in this limit's bucket, as
 	// Concurrency.Hold does. Empty means HoldWholeRun; HoldWhileRunning
@@ -889,3 +904,31 @@ const (
 	//ds:def id=idempotencyoff-n73f93jz owner=@khanakia stability=stable
 	IdempotencyOff IdempotencyPolicy = "off" // keys are ignored
 )
+
+// NoCap is CapFor's answer for a bucket MaxRunsOf leaves without a cap.
+// A store never reserves such a bucket for a waiting run: the rule that a
+// waiting run is not overtaken on its keys (ConcurrencyLimit) guards a run
+// against starving for room, and a bucket without a cap always has room,
+// so a run that waits on another key keeps no one off this one.
+//
+//ds:def id=nocap-3vh8xq5p owner=@khanakia stability=stable
+const NoCap = int(^uint(0) >> 1)
+
+// CapFor is the cap of the bucket whose key value is key: MaxRuns, or
+// MaxRunsOf's answer when it is set (no cap for 0 or less, MaxRuns when it
+// fails). Stores call it when they admit runs.
+//
+//ds:def id=concurrencylimit-capfor-7mq2wk9d owner=@khanakia stability=stable
+func (l ConcurrencyLimit) CapFor(ctx context.Context, key string) int {
+	if l.MaxRunsOf == nil {
+		return l.MaxRuns
+	}
+	n, err := l.MaxRunsOf(ctx, key)
+	if err != nil {
+		return l.MaxRuns
+	}
+	if n <= 0 {
+		return NoCap
+	}
+	return n
+}

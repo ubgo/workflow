@@ -41,7 +41,7 @@ var caps = workflow.CapsOf(
 	workflow.CapSlotCost,
 	workflow.CapWaitOwnRun,
 	workflow.CapRoundRobin, workflow.CapKeyWeights,
-	workflow.CapConcurrencyLimits, workflow.CapHoldWhileRunning,
+	workflow.CapConcurrencyLimits, workflow.CapHoldWhileRunning, workflow.CapMaxRunsOf,
 	workflow.CapScheduleKey, workflow.CapCheckpoint, workflow.CapCoalesce,
 	workflow.CapConcurrencyScope,
 )
