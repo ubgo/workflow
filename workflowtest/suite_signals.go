@@ -118,6 +118,31 @@ func signalCases(t *testing.T, h Harness) {
 		s.equal("output", done(s, fl, "r", ""), "in time")
 	})
 
+	h.run(t, "a signal that arrives during the pass, in time, beats a deadline that passes in it", func(s *suite) {
+		passes := 0
+		fl := workflow.Define("race", func(ctx workflow.Ctx, _ string) (string, error) {
+			if passes++; passes == 2 { // after this pass read its signals
+				s.mustSend("r", "approve", `"in time"`)
+				s.clock.Advance(2 * time.Hour)
+			}
+			v, err := workflow.Wait(ctx, "ok", approve, workflow.Timeout(time.Hour))
+			if errors.Is(err, workflow.ErrTimeout) {
+				return "timeout", nil
+			}
+			return v, err
+		}, workflow.Accepts(approve))
+		b, err := s.store.Begin(context.Background(), s.begin(fl, "r", ""))
+		if err != nil {
+			s.Fatal(err)
+		}
+		rec := journal.Record{Key: "ok#0", ID: "ok", Kind: journal.KindWait, Action: "approve", Status: journal.StatusWaiting, Attempt: 1, WakeAt: epoch.Add(time.Hour), Reached: epoch}
+		if err := errors.Join(s.store.Put(context.Background(), "r", b.Lease, rec), s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Abandon: true})); err != nil {
+			s.Fatal(err)
+		}
+		passes = 1
+		s.equal("output", done(s, fl, "r", ""), "in time")
+	})
+
 	h.run(t, "SinceReached leaves an older signal for another wait", func(s *suite) {
 		fl := workflow.Define("months", func(ctx workflow.Ctx, _ string) (string, error) {
 			if err := workflow.Sleep(ctx, "z", time.Hour); err != nil {

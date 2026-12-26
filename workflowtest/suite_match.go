@@ -160,6 +160,22 @@ func matchCases(t *testing.T, h Harness) {
 		})
 	}
 
+	h.run(t, "a call removed before the wait stops a run that would only park again", func(s *suite) {
+		mk := func(both bool) workflow.Flow[string, string] {
+			return workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+				if both {
+					if _, err := do(ctx, "a", s.plain("a"), in); err != nil {
+						return "", err
+					}
+				}
+				return workflow.Wait(ctx, "ok", approve)
+			}, workflow.Accepts(approve))
+		}
+		stops(s, mk(true), "r", "x", workflow.StatusWaiting)
+		stops(s, mk(false), "r", "x", workflow.StatusChanged)
+		stops(s, mk(true), "r", "x", workflow.StatusWaiting)
+	})
+
 	h.run(t, "a flag that flips while the run waits stops it", func(s *suite) {
 		flag := false
 		fl := workflow.Define("flag", func(ctx workflow.Ctx, in string) (string, error) {

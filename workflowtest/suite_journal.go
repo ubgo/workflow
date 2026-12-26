@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -234,6 +235,60 @@ func JournalSuite(t *testing.T, h Harness) {
 		last := v.Past[len(v.Past)-1]
 		s.equal("in the attempt that asked", fmt.Sprintf("%d %s", last.Attempt, last.Records[0].ID), "1 "+at.EndSignal())
 	})
+
+	// family is a parent parked on a Spawn of two, and its running children.
+	family := func(s *suite) (at journal.Address, a, b journal.Begun) {
+		p := begin(s, req("p"))
+		at = journal.Address{Instance: p.Instance, Attempt: 1, Key: "c#0"}
+		if err := s.store.Put(ctx, "p", p.Lease, journal.Record{Key: "c#0", ID: "c", Kind: journal.KindSpawn, Action: "f", Status: journal.StatusDone, Definite: true, Attempt: 1},
+			journal.Record{Key: "w#0", ID: "w", Kind: journal.KindWait, Action: at.GroupSignal(), Status: journal.StatusWaiting, Attempt: 1}); err != nil {
+			s.Fatal(err)
+		}
+		kids := make([]journal.Begun, 2)
+		for i := range kids {
+			r := req(fmt.Sprintf("k%d", i))
+			r.Parent = &journal.Parent{Run: "p", Address: at.String(), Identity: fmt.Sprintf("i/c%d", i), Index: i, Size: 2}
+			kids[i] = begin(s, r)
+			if err := s.store.Put(ctx, r.Run, kids[i].Lease, rec("a#0", journal.StatusDone)); err != nil {
+				s.Fatal(err)
+			}
+		}
+		settle(s, p, journal.Settlement{Run: "p", Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "w#0", Signal: at.GroupSignal()}}})
+		return at, kids[0], kids[1]
+	}
+
+	h.run(t, "a child reset alone takes its end back from the group", func(s *suite) {
+		_, a, b := family(s)
+		settle(s, a, journal.Settlement{Run: "k0", Status: journal.RunFailed})
+		s.mustReset("k0", journal.ResetRequest{From: "a#0"})
+		settle(s, b, journal.Settlement{Run: "k1", Status: journal.RunDone})
+		s.equal("one child runs again, so there is no Done", len(s.view("p").Untaken()), 0)
+		s.equal("the parent waits on", s.view("p").Status, journal.RunWaiting)
+		settle(s, begin(s, req("k0")), journal.Settlement{Run: "k0", Status: journal.RunDone})
+		s.equal("Done", len(s.view("p").Untaken()), 1)
+		s.equal("the parent is due", s.view("p").Status, journal.RunQueued)
+	})
+
+	for _, how := range []string{"resumed", "reset alone", "cancelled"} {
+		h.run(t, "a parked parent stops with its changed child and is due when it is "+how, func(s *suite) {
+			_, a, _ := family(s)
+			settle(s, a, journal.Settlement{Run: "k0", Status: journal.RunChanged, Err: &journal.SavedError{Msg: "a#0 differs", Code: "changed"}})
+			v := s.view("p")
+			s.equal("the parent", v.Status, journal.RunChanged)
+			s.equal("names the child", v.Err != nil && strings.Contains(v.Err.Msg, "k0") && strings.Contains(v.Err.Msg, "a#0 differs"), true)
+			switch how {
+			case "resumed":
+				r := req("k0")
+				r.Resume = true
+				begin(s, r)
+			case "reset alone":
+				s.mustReset("k0", journal.ResetRequest{From: "a#0"})
+			case "cancelled":
+				s.cancel("k0")
+			}
+			s.equal("the parent", s.view("p").Status, journal.RunQueued)
+		})
+	}
 
 	h.run(t, "a Reset for a parent is done once per parent call", func(s *suite) {
 		p := begin(s, req("p"))

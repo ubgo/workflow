@@ -164,18 +164,20 @@ func callCases(t *testing.T, h Harness) {
 			Kept string
 			lost string
 		}
+		var seen []string
 		fl := workflow.Define("lossy", func(ctx workflow.Ctx, _ string) (string, error) {
 			v, err := workflow.Run(ctx, "v", func(context.Context) (lossy, error) { return lossy{"a", "b"}, nil })
 			if err != nil {
 				return "", err
 			}
-			seen := v.Kept + v.lost
+			seen = append(seen, v.Kept+v.lost)
 			if err := workflow.Sleep(ctx, "z", time.Hour); err != nil {
 				return "", err
 			}
-			return seen + v.lost, nil
+			return "", nil
 		})
-		s.equal("output", done(s, fl, "r", ""), "a")
+		done(s, fl, "r", "")
+		s.equal("what each pass saw", fmt.Sprint(seen), "[a a]")
 	})
 
 	h.run(t, "a result that does not encode fails the call for good, outcome unknown", func(s *suite) {
@@ -313,6 +315,9 @@ func callCases(t *testing.T, h Harness) {
 			defer func() { _, _ = do(ctx, "bye", s.plain("bye"), "x") }()
 			if err := workflow.Sleep(ctx, "z", time.Hour); err != nil {
 				return "", err
+			}
+			if s.world.asked("bye x") > 0 {
+				return "", errors.New("it ran while the run only parked")
 			}
 			return "ok", nil
 		})
