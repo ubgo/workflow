@@ -67,7 +67,13 @@ func shapeOf(t types.Type, open []types.Type) *shape {
 		return &shape{Kind: "map", Key: shapeOf(x.Key(), open).Kind, Elem: shapeOf(x.Elem(), open)}
 	case *types.Struct:
 		s := &shape{Kind: "object", Fields: map[string]field{}}
-		addFields(s, x, open)
+		found := map[string][]candidate{}
+		addFields(found, x, open, 0)
+		for name, list := range found {
+			if f := visible(list); f != nil {
+				s.Fields[name] = *f
+			}
+		}
 		return s
 	case *types.Interface:
 		return &shape{Kind: "any"}
@@ -75,7 +81,29 @@ func shapeOf(t types.Type, open []types.Type) *shape {
 	return &shape{Kind: types.TypeString(t, nil)}
 }
 
-func addFields(s *shape, x *types.Struct, open []types.Type) {
+// candidate is a field that wants a name: a struct's own, or one of a struct
+// embedded in it.
+type candidate struct {
+	field
+	depth  int
+	tagged bool
+}
+
+// visible is the field encoding/json uses among those of one name: the least
+// deep, then the one named by a tag; nil when two are left.
+func visible(list []candidate) *field {
+	least := slices.MinFunc(list, func(a, b candidate) int { return a.depth - b.depth }).depth
+	list = slices.DeleteFunc(slices.Clone(list), func(c candidate) bool { return c.depth > least })
+	if slices.ContainsFunc(list, func(c candidate) bool { return c.tagged }) {
+		list = slices.DeleteFunc(list, func(c candidate) bool { return !c.tagged })
+	}
+	if len(list) > 1 {
+		return nil
+	}
+	return &list[0].field
+}
+
+func addFields(found map[string][]candidate, x *types.Struct, open []types.Type, depth int) {
 	for i := range x.NumFields() {
 		f, tag := x.Field(i), reflect.StructTag(x.Tag(i))
 		named, _, _ := strings.Cut(tag.Get("json"), ",")
@@ -90,12 +118,12 @@ func addFields(s *shape, x *types.Struct, open []types.Type) {
 			}
 			if st, ok := e.Underlying().(*types.Struct); ok && !ownJSON(e) {
 				if !slices.ContainsFunc(open, func(o types.Type) bool { return types.Identical(o, e) }) {
-					addFields(s, st, append(slices.Clone(open), e))
+					addFields(found, st, append(slices.Clone(open), e), depth+1)
 				}
 				continue
 			}
 		}
-		s.Fields[name] = field{Type: shapeOf(f.Type(), open), OmitZero: omits(f.Type(), opts), Required: tag.Get("workflow") == "required", Quoted: quoted(f.Type(), opts)}
+		found[name] = append(found[name], candidate{depth: depth, tagged: named != "", field: field{Type: shapeOf(f.Type(), open), OmitZero: omits(f.Type(), opts), Required: tag.Get("workflow") == "required", Quoted: quoted(f.Type(), opts)}})
 	}
 }
 
@@ -255,7 +283,16 @@ func diff(old, now *shape, path string, input bool) []string {
 		if input && was.OmitZero && !is.OmitZero {
 			out = append(out, fmt.Sprintf("field %s no longer leaves its zero value out of a saved call input, which stops waiting runs: %s", p, fixOmit))
 		}
-		out = append(out, diff(was.Type, is.Type, p, input)...)
+		then := was.Type
+		if was.OmitZero && is.OmitZero && then.Pointer != is.Type.Pointer { // unset, it is in the bytes on neither side
+			if input && then.Pointer {
+				out = append(out, fmt.Sprintf("field %s wrote a zero that was set in a saved call input and now leaves it out, which stops waiting runs: %s", p, fixInput))
+			}
+			same := *then
+			same.Pointer = is.Type.Pointer
+			then = &same
+		}
+		out = append(out, diff(then, is.Type, p, input)...)
 	}
 	for _, name := range added {
 		f, p := now.Fields[name], strings.TrimPrefix(path+"."+name, ".")
@@ -297,11 +334,14 @@ func widens(old, now string) bool {
 func (u *unit) types(dir string, opt Options) error {
 	list := u.payloads()
 	now := snapshot{}
+	places := map[string][]payload{} // every place that writes a key, in source order: they may differ in type
 	for _, p := range list {
-		s := shapeOf(p.typ, nil)
-		if old := now[p.key]; old == nil {
-			now[p.key] = s
+		if hasTypeParam(p.typ, nil) {
+			u.advise(p.pos, fmt.Sprintf("%s: the type is a type parameter here, so nothing is checked about it: make the call where its type is known", p.key))
+			continue
 		}
+		places[p.key] = append(places[p.key], p)
+		now[numbered(p.key, len(places[p.key]))] = shapeOf(p.typ, nil)
 	}
 	old, err := readSnapshot(dir)
 	if err != nil {
@@ -315,19 +355,26 @@ func (u *unit) types(dir string, opt Options) error {
 		broken = true
 		u.fail(p.pos, fmt.Sprintf("%s: %s", p.key, what))
 	}
-	seen := map[string]bool{}
 	alive := map[string]payload{}
 	for _, p := range list {
 		if alive[p.flow].key == "" {
 			alive[p.flow] = p
 		}
-		if seen[p.key] {
-			continue
+	}
+	for _, key := range slices.Sorted(maps.Keys(places)) {
+		at := places[key]
+		var gone []*shape // what the last release had at this key and no place writes as it was
+		for n := 1; old[numbered(key, n)] != nil; n++ {
+			was := old[numbered(key, n)]
+			if i := slices.IndexFunc(at, func(p payload) bool { return len(diff(was, shapeOf(p.typ, nil), "", p.input)) == 0 }); i >= 0 {
+				at = slices.Delete(slices.Clone(at), i, i+1)
+				continue
+			}
+			gone = append(gone, was)
 		}
-		seen[p.key] = true
-		if was := old[p.key]; was != nil {
-			for _, w := range diff(was, now[p.key], "", p.input) {
-				tell(p, w)
+		for i, was := range gone[:min(len(gone), len(at))] {
+			for _, w := range diff(was, shapeOf(at[i].typ, nil), "", at[i].input) {
+				tell(at[i], w)
 			}
 		}
 	}
@@ -344,6 +391,45 @@ func (u *unit) types(dir string, opt Options) error {
 		return nil
 	}
 	return now.write(dir)
+}
+
+// numbered is the key of the n-th place that writes a payload.
+func numbered(key string, n int) string {
+	if n == 1 {
+		return key
+	}
+	return fmt.Sprintf("%s#%d", key, n)
+}
+
+// hasTypeParam reports whether a payload's type is only known where a generic
+// helper is called.
+func hasTypeParam(t types.Type, open []types.Type) bool {
+	t = types.Unalias(t)
+	if slices.ContainsFunc(open, func(o types.Type) bool { return types.Identical(o, t) }) {
+		return false
+	}
+	open = append(slices.Clone(open), t)
+	switch x := t.(type) {
+	case *types.TypeParam:
+		return true
+	case *types.Named:
+		return hasTypeParam(x.Underlying(), open)
+	case *types.Pointer:
+		return hasTypeParam(x.Elem(), open)
+	case *types.Slice:
+		return hasTypeParam(x.Elem(), open)
+	case *types.Array:
+		return hasTypeParam(x.Elem(), open)
+	case *types.Map:
+		return hasTypeParam(x.Key(), open) || hasTypeParam(x.Elem(), open)
+	case *types.Struct:
+		for i := range x.NumFields() {
+			if hasTypeParam(x.Field(i).Type(), open) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // across compares the inputs of a flow's versions, where one reads another's
@@ -363,12 +449,36 @@ func (u *unit) across(tell func(payload, string)) {
 		}
 	}
 	lacks := func(older *flowDef, p payload, why string) {
-		was, is := shapeOf(older.in, nil), shapeOf(p.typ, nil)
-		for _, name := range slices.Sorted(maps.Keys(was.Fields)) {
-			if _, ok := is.Fields[name]; !ok && is.Kind == "object" {
-				tell(p, fmt.Sprintf("field %s, which version %d reads, is not in it, so version %d reads it as empty (%s): keep the field while version %d has a body", name, older.version, older.version, why, older.version))
+		var walk func(was, is *shape, path string)
+		walk = func(was, is *shape, path string) {
+			at := strings.TrimPrefix(path, ".")
+			if at == "" {
+				at = "the value"
+			}
+			again := strings.HasPrefix(was.Kind, "again ") && strings.HasPrefix(is.Kind, "again ")
+			if was.Kind != is.Kind && !again && !widens(was.Kind, is.Kind) {
+				tell(p, fmt.Sprintf("%s is %s in version %d and %s here, so one cannot read the other's (%s): keep its type while version %d has a body", at, was.Kind, older.version, is.Kind, why, older.version))
+				return
+			}
+			if was.Kind != is.Kind {
+				return
+			}
+			if was.Elem != nil && is.Elem != nil {
+				walk(was.Elem, is.Elem, path+"[]")
+			}
+			for _, name := range slices.Sorted(maps.Keys(was.Fields)) {
+				f, sub := is.Fields[name], path+"."+name
+				switch {
+				case f.Type == nil:
+					tell(p, fmt.Sprintf("field %s, which version %d reads, is not in it, so version %d reads it as empty (%s): keep the field while version %d has a body", strings.TrimPrefix(sub, "."), older.version, older.version, why, older.version))
+				case f.Quoted != was.Fields[name].Quoted:
+					tell(p, fmt.Sprintf("field %s has the string option of its json tag in one of this version and version %d, so neither reads the other's (%s)", strings.TrimPrefix(sub, "."), older.version, why))
+				default:
+					walk(was.Fields[name].Type, f.Type, sub)
+				}
 			}
 		}
+		walk(shapeOf(older.in, nil), shapeOf(p.typ, nil), "")
 	}
 	for name, defs := range byName {
 		slices.SortFunc(defs, func(a, b *flowDef) int { return a.version - b.version })

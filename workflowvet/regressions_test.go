@@ -1,6 +1,7 @@
 package workflowvet
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -75,5 +76,154 @@ var F = workflow.Define("f", svc{}.body)
 	}
 	if got := rvPair(t, rep(s, "(R, error) { return workflow", "(int, error) { _, err := workflow", "in) }", "in); return 0, err }"), rep(s, "(R, error) { return workflow", "(int, error) { _, err := workflow", "in) }", "in); return 0, err }", "type R struct { ID int64 }", "type R struct { Num string }")); got == "" {
 		t.Fatal("a call result of a body that is a method was renamed and retyped, and the check is silent")
+	}
+}
+
+func TestRegressSameIDText2(t *testing.T) {
+	s := `
+type P struct { ID int64 }
+type R struct { ID int64 }
+type T struct { ID int64 }
+func one(ctx workflow.Ctx, id string) error { _, err := workflow.Do(ctx, id, act[P, R]{}, P{}); return err }
+func two(ctx workflow.Ctx, id string) error { _, err := workflow.Do(ctx, id, act[P, T]{}, P{}); return err }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in P) (string, error) {
+	if err := two(ctx, "b"); err != nil { return "", err }
+	return "", one(ctx, "a")
+})
+`
+	for _, x := range []string{"R", "T"} {
+		if got := rvPair(t, s, rep(s, "type "+x+" struct { ID int64 }", "type "+x+" struct { ID string }")); got == "" {
+			t.Errorf("%s.ID went from a number to a string and the check is silent", x)
+		}
+	}
+}
+
+func TestRegressGeneric(t *testing.T) {
+	s := `
+type P struct { ID int64 }
+type R struct { ID int64 }
+func step[I, O any](ctx workflow.Ctx, id string, in I) (O, error) { return workflow.Do(ctx, id, act[I, O]{}, in) }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in P) (string, error) {
+	_, err := step[P, R](ctx, "a", in)
+	return "", err
+})
+`
+	r := newRelease(t)
+	r.write("app.go", app+s)
+	found, err := Check(Options{Dir: r.dir, Env: alone(), Update: true}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(found, func(f Finding) bool { return f.Advice && strings.Contains(f.Message, "type parameter") }) {
+		t.Errorf("a payload whose type nobody knows is not reported: %v", found)
+	}
+}
+
+// The places of one id are told apart by what they save, not by their order.
+func TestRegressSameIDPlaces(t *testing.T) {
+	s := `
+type P struct { ID int64 }
+type R struct { ID int64 }
+type T struct { Name string }
+func one(ctx workflow.Ctx, id string) error { _, err := workflow.Do(ctx, id, act[P, R]{}, P{}); return err }
+func two(ctx workflow.Ctx, id string) error { _, err := workflow.Do(ctx, id, act[P, R]{}, P{}); return err }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in P) (string, error) {
+	if err := one(ctx, "b"); err != nil { return "", err }
+	return "", two(ctx, "a")
+})
+`
+	other := "func two(ctx workflow.Ctx, id string) error { _, err := workflow.Do(ctx, id, act[P, T]{}, P{}); return err }"
+	two := "func two(ctx workflow.Ctx, id string) error { _, err := workflow.Do(ctx, id, act[P, R]{}, P{}); return err }"
+	if got := rvPair(t, s, rep(s, two, other)); got == "" {
+		t.Error("one of two equal results is now another type and the check is silent")
+	}
+	none := rep(s, two, "", "two(ctx, \"a\")", "nil")
+	added := rep(none, "if err := one", "if err := three(ctx, \"c\"); err != nil { return \"\", err }\n	if err := one") + rep(other, "two", "three")
+	if got := rvPair(t, none, added); got != "" {
+		t.Errorf("a new call before the old one, with the old one unchanged: %s", got)
+	}
+	if got := rvPair(t, s, none); got != "" {
+		t.Errorf("one of two calls is gone: %s", got)
+	}
+}
+
+func TestRegressAcrossVersions(t *testing.T) {
+	base := `
+type N1 struct { Region string }
+type P1 struct { ID int64; To N1 }
+type N2 struct { Region string }
+type P2 struct { ID int64; To N2 }
+type R struct { ID int64 }
+var F1 = workflow.Define("f", func(ctx workflow.Ctx, in P1) (R, error) { return R{}, nil })
+var F2 = workflow.Define("f", func(ctx workflow.Ctx, in P2) (R, error) { return R{}, nil }, workflow.Version(2), workflow.ContinueFrom(1))
+`
+	for name, s := range map[string]string{
+		"top level removed": rep(base, "type P2 struct { ID int64;", "type P2 struct {"),
+		"nested removed":    rep(base, "type N2 struct { Region string }", "type N2 struct { }"),
+		"retyped":           rep(base, "type P2 struct { ID int64;", "type P2 struct { ID string;"),
+		"in a list":         rep(base, "type N2 struct { Region string }", "type N2 struct { }", "To N1", "To []N1", "To N2", "To []N2"),
+		"quoted":            rep(base, "type P2 struct { ID int64;", "type P2 struct { ID int64 `json:\",string\"`;"),
+	} {
+		r := newRelease(t)
+		if got := r.check(s, Options{Update: true}); got == "" {
+			t.Errorf("%s: version 2 cannot read version 1's bytes and the check is silent", name)
+		}
+	}
+}
+
+func TestRegressShadowed(t *testing.T) {
+	s := rep(rvBase, "NAME", "x") + "\ntype Base struct { ID int64 }\n"
+	s = rep(s, "type R struct { ID int64 }", "type R struct { ID int64; Base }")
+	if got := rvPair(t, s, rep(s, "type R struct { ID int64;", "type R struct { ID string;")); got == "" {
+		t.Error("ID went from a number to a string and the check is silent")
+	}
+}
+
+func TestRegressPointerOmitted(t *testing.T) {
+	s := rep(rvBase, "NAME", "x", "Note *string", "Note string `json:\",omitempty\"`")
+	if got := rvPair(t, s, rep(s, "Note string", "Note *string")); got != "" {
+		t.Errorf("unset is left out before and after: %s", got)
+	}
+}
+
+// A type inside itself, and a number that grows, read in both versions.
+func TestRegressAcrossVersionsSame(t *testing.T) {
+	r := newRelease(t)
+	if got := r.check(`
+type N1 struct { Region string; Next *N1 }
+type P1 struct { ID int32; To N1 }
+type N2 struct { Region string; Next *N2 }
+type P2 struct { ID int64; To N2 }
+type R struct { ID int64 }
+var F1 = workflow.Define("f", func(ctx workflow.Ctx, in P1) (R, error) { return R{}, nil })
+var F2 = workflow.Define("f", func(ctx workflow.Ctx, in P2) (R, error) { return R{}, nil }, workflow.Version(2), workflow.ContinueFrom(1))
+`, Options{Update: true}); got != "" {
+		t.Error(got)
+	}
+}
+
+// Of two embedded fields with one name, encoding/json uses the tagged one, or
+// neither.
+func TestRegressEmbeddedClash(t *testing.T) {
+	for _, c := range []struct {
+		a, b, from, to string
+		told           bool
+	}{
+		{"ID int64", "ID int64", "type A struct { ID int64 }", "type A struct { ID string }", false},
+		{"X int64 `json:\"ID\"`", "ID int64", "type B struct { ID int64 }", "type B struct { ID string }", false},
+		{"X int64 `json:\"ID\"`", "ID int64", "type A struct { X int64", "type A struct { X string", true},
+	} {
+		s := rep(rvBase, "NAME", "x", "type R struct { ID int64 }", "type R struct { A; B }") + "\ntype A struct { " + c.a + " }\ntype B struct { " + c.b + " }\n"
+		if got := rvPair(t, s, rep(s, c.from, c.to)); (got != "") != c.told {
+			t.Errorf("%s to %s: %q", c.from, c.to, got)
+		}
+	}
+}
+
+// A pointer to a zero was written under omitempty; the plain zero is not.
+func TestRegressPointerOmittedBack(t *testing.T) {
+	s := rep(rvBase, "NAME", "x", "Note *string", "Note *string `json:\",omitempty\"`")
+	if got := rvPair(t, s, rep(s, "Note *string", "Note string")); !strings.Contains(got, "leaves it out") {
+		t.Errorf("%q", got)
 	}
 }
