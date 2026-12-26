@@ -8,7 +8,9 @@
 // Each run is a folder with one JSON file per version of a record and one
 // index, run.json, that names the versions in use. A write adds the new
 // record files first and then replaces the index in one rename, so a crash
-// leaves the run as it was before the write or after it, never between.
+// leaves the run as it was before the write or after it, never between. A
+// write that changes several runs (a parent and its children) first puts all
+// their new indexes in one file, .commit, which the next one to come finishes.
 //
 // One process runs a run at a time: a lock file per run is held from the
 // moment the run is taken until it is given back, and the system drops it when
@@ -24,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -50,41 +53,38 @@ var Features = journal.Features{journal.Durable, journal.RunHistory}
 
 // Dir returns the store in a folder, which is made at the first write.
 func Dir(dir string) *Store {
-	t := &table{dir: dir, held: map[journal.RunID]*os.File{}, cache: map[journal.RunID]*cached{}}
+	t := &table{dir: dir, held: map[journal.RunID]*hold{}, cache: map[journal.RunID]*cached{}, rename: os.Rename}
 	return &Store{Store: journal.NewStore(t, journal.StoreOptions{Exclusive: true}), t: t}
 }
 
 // Begin takes the run's lock file and then the run. A run another process
 // holds is refused.
 func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
-	if req.Operator && !s.t.exists(req.Run) { // asking about a run must not make its folder
-		return journal.Begun{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, req.Run)
+	if req.Operator { // asking about a run must not make its folder
+		if _, err := s.View(ctx, req.Run); err != nil {
+			return journal.Begun{}, err
+		}
 	}
-	taken, err := s.t.hold(req.Run)
-	if err != nil {
+	if err := s.t.hold(req.Run, req.Operator); err != nil {
 		return journal.Begun{}, err
 	}
 	b, err := s.Store.Begin(ctx, req)
-	if (err != nil || b.Lease == journal.Lease{}) && taken {
-		s.t.free(req.Run)
-	}
+	s.t.began(req.Run, b.Lease)
 	return b, err
 }
 
-// Settle ends the pass and gives the run back.
+// Settle ends the pass and gives the run back, also when the write failed: the
+// lease keeps a late write of this pass out whoever takes the run next.
 func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) error {
-	err := s.Store.Settle(ctx, lease, set)
-	if err == nil {
-		s.t.free(set.Run)
-	}
-	return err
+	defer s.t.free(set.Run, lease)
+	return s.Store.Settle(ctx, lease, set)
 }
 
 // Reset starts the run's next attempt and gives the run back.
 func (s *Store) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) error {
 	err := s.Store.Reset(ctx, run, lease, req)
 	if err == nil && req.Parent == "" {
-		s.t.free(run)
+		s.t.free(run, lease)
 	}
 	return err
 }
@@ -96,8 +96,8 @@ func (s *Store) Close() error {
 	s.t.mu.Lock()
 	defer s.t.mu.Unlock()
 	var errs []error
-	for id, f := range s.t.held {
-		errs = append(errs, f.Close())
+	for id, h := range s.t.held {
+		errs = append(errs, h.file.Close())
 		delete(s.t.held, id)
 	}
 	return errors.Join(errs...)
@@ -139,7 +139,8 @@ const (
 	recordsDir = "records"
 	holdFile   = "held" // locked while a process runs the run
 	storeLock  = ".lock"
-	maxName    = 200 // of a folder's name; a longer run id is hashed
+	commitFile = ".commit" // the new indexes of a write that changes several runs
+	maxName    = 200       // of a folder's name; a longer run id is hashed
 )
 
 // index is run.json: the run without its records, and which record files are
@@ -156,8 +157,18 @@ type table struct {
 	dir string
 
 	mu    sync.Mutex
-	held  map[journal.RunID]*os.File
+	held  map[journal.RunID]*hold
 	cache map[journal.RunID]*cached
+
+	rename func(from, to string) error // os.Rename; a test makes it fail
+}
+
+// hold is a run's lock file while this process has the run: during a Begin,
+// and then until the latest lease it gave is settled.
+type hold struct {
+	file   *os.File
+	begins int           // Begins on their way
+	lease  journal.Lease // the latest one given
 }
 
 // cached are the record files this process read or wrote. A file never
@@ -176,25 +187,25 @@ func (t *table) runDir(id journal.RunID) string {
 	return filepath.Join(t.dir, name)
 }
 
-func (t *table) exists(id journal.RunID) bool {
-	_, err := os.Stat(filepath.Join(t.runDir(id), indexFile))
-	return err == nil
-}
-
-// hold locks the run for this process. It reports false when this store holds
-// it already: a second Begin here takes the run over from the first.
-func (t *table) hold(id journal.RunID) (bool, error) {
+// hold locks the run for this process, for one Begin. A second Begin here
+// takes the run over from the first, as another worker's would after a stall;
+// an operator's is refused while a pass of this process may be running it.
+func (t *table) hold(id journal.RunID, operator bool) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.held[id] != nil {
-		return false, nil
+	if h := t.held[id]; h != nil {
+		if operator {
+			return fmt.Errorf("%w: run %s is running in this process: cancel it, or wait for it to park", journal.ErrLeaseLost, id)
+		}
+		h.begins++
+		return nil
 	}
 	if err := os.MkdirAll(t.runDir(id), 0o755); err != nil {
-		return false, err
+		return err
 	}
 	f, err := os.OpenFile(filepath.Join(t.runDir(id), holdFile), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return false, err
+		return err
 	}
 	ok, err := tryLock(f)
 	if err != nil || !ok {
@@ -202,17 +213,49 @@ func (t *table) hold(id journal.RunID) (bool, error) {
 		if err == nil {
 			err = fmt.Errorf("%w: run %s is in use by another process", journal.ErrLeaseLost, id)
 		}
-		return false, err
+		return err
 	}
-	t.held[id] = f
-	return true, nil
+	t.held[id] = &hold{file: f, begins: 1}
+	return nil
 }
 
-func (t *table) free(id journal.RunID) {
+// began ends a hold's Begin with the lease it gave, empty for none.
+func (t *table) began(id journal.RunID, lease journal.Lease) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if f := t.held[id]; f != nil {
-		_ = f.Close() // closing drops the lock
+	h := t.held[id]
+	if h == nil { // the store was closed meanwhile
+		return
+	}
+	h.begins--
+	if later(lease, h.lease) { // two Begins may come back in the other order
+		h.lease = lease
+	}
+	t.drop(id, h)
+}
+
+// later reports whether a was given after b: leases count up.
+func later(a, b journal.Lease) bool {
+	x, _ := strconv.Atoi(a.Token)
+	y, _ := strconv.Atoi(b.Token)
+	return x > y
+}
+
+// free ends a lease. A stale one frees nothing: somebody here took the run
+// over.
+func (t *table) free(id journal.RunID, lease journal.Lease) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if h := t.held[id]; h != nil && h.lease == lease {
+		h.lease = journal.Lease{}
+		t.drop(id, h)
+	}
+}
+
+// drop gives the lock file up once nothing here needs it (t.mu held).
+func (t *table) drop(id journal.RunID, h *hold) {
+	if h.begins == 0 && h.lease == (journal.Lease{}) {
+		_ = h.file.Close() // closing drops the lock
 		delete(t.held, id)
 	}
 }
@@ -231,6 +274,9 @@ func (t *table) Update(_ context.Context, fn func(journal.Tx) error) error {
 	}
 	defer func() { _ = lock.Close() }()
 	if err := waitLock(lock); err != nil {
+		return err
+	}
+	if err := t.recover(); err != nil {
 		return err
 	}
 	x := &tx{t: t, runs: map[journal.RunID]*open{}}
@@ -306,20 +352,91 @@ func (x *tx) Create(st *journal.RunState) error {
 	return nil
 }
 
-// save writes every run that changed. A child is opened before its parent,
-// and the last opened is written first, so a crash in between leaves a parent
-// that has the child's end and a child that settles, and delivers it, again.
+// save writes every run that changed: the record files first, which nothing
+// names yet, then the indexes. One index is one rename. Several go into the
+// commit file first, and its rename is the moment the write happened: from
+// then on it is finished, by this Update or by the next.
 func (x *tx) save() error {
-	for _, id := range slices.Backward(x.order) {
+	c := commit{Indexes: map[journal.RunID]json.RawMessage{}}
+	for _, id := range x.order {
 		o := x.runs[id]
-		if err := x.t.write(o.st, o.before); err != nil {
+		b, err := x.t.prepare(o.st, o.before)
+		if err != nil {
+			return err
+		}
+		if b != nil {
+			c.Indexes[id] = b
+		}
+	}
+	if len(c.Indexes) > 1 {
+		b, err := json.Marshal(c)
+		if err != nil {
+			return err
+		}
+		if err := x.t.writeFile(filepath.Join(x.t.dir, commitFile), b); err != nil {
+			return err
+		}
+		if x.t.finish(c) != nil {
+			return nil // it is written: the next Update finishes it, or says why it cannot
+		}
+	} else if err := x.t.replace(c); err != nil {
+		return err
+	}
+	for id := range c.Indexes {
+		x.t.sweep(x.runs[id].st)
+	}
+	return nil
+}
+
+// commit is the new indexes of one write.
+type commit struct {
+	Indexes map[journal.RunID]json.RawMessage `json:"indexes"`
+}
+
+// recover finishes a write whose process died, or whose disk failed, between
+// two indexes.
+func (t *table) recover() error {
+	b, err := os.ReadFile(filepath.Join(t.dir, commitFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var c commit
+	if err == nil {
+		err = json.Unmarshal(b, &c)
+	}
+	if err == nil {
+		err = t.finish(c)
+	}
+	if err != nil {
+		return fmt.Errorf("filestore: finishing an earlier write: %w", err)
+	}
+	return nil
+}
+
+// finish puts a commit file's indexes in place and removes it. Until it is
+// gone no Update goes on, so it never writes over a newer index.
+func (t *table) finish(c commit) error {
+	if err := t.replace(c); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(t.dir, commitFile)); err != nil {
+		return err
+	}
+	return syncDir(t.dir)
+}
+
+func (t *table) replace(c commit) error {
+	for _, id := range slices.Sorted(maps.Keys(c.Indexes)) {
+		if err := t.writeFile(filepath.Join(t.runDir(id), indexFile), c.Indexes[id]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (t *table) write(st *journal.RunState, before []byte) error {
+// prepare writes the record files a run's new index names, and returns the
+// index, nil when nothing changed.
+func (t *table) prepare(st *journal.RunState, before []byte) ([]byte, error) {
 	ix := index{RunState: *st, CallRevs: make(map[string]int64, len(st.Calls))}
 	ix.Calls, ix.Signals, ix.Past = nil, nil, nil
 	var recs []*journal.Stored
@@ -343,50 +460,64 @@ func (t *table) write(st *journal.RunState, before []byte) error {
 		ix.PastRevs = append(ix.PastRevs, revs)
 	}
 	b, err := json.Marshal(ix)
-	if err != nil {
-		return err
-	}
-	if string(b) == string(before) {
-		return nil
+	if err != nil || string(b) == string(before) {
+		return nil, err
 	}
 	dir := t.runDir(st.Run)
 	c := t.cached(st.Run)
-	if len(recs) > 0 {
-		if err := os.MkdirAll(filepath.Join(dir, recordsDir), 0o755); err != nil {
-			return err
-		}
-	} else if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+	made := before == nil
+	if err := os.MkdirAll(filepath.Join(dir, recordsDir), 0o755); err != nil {
+		return nil, err
 	}
-	var stale []int64
-	used := make(map[int64]bool, len(recs))
+	wrote := false
 	for _, r := range recs {
-		used[r.Rev] = true
 		if c.recs[r.Rev] != nil {
 			continue
 		}
 		rb, err := json.Marshal(r)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if err := writeFile(t.recordPath(st.Run, r.Rev), rb); err != nil {
-			return err
+		if err := t.put(t.recordPath(st.Run, r.Rev), rb); err != nil {
+			return nil, err
 		}
-		c.recs[r.Rev] = r
+		c.recs[r.Rev], wrote = r, true
 	}
-	if err := writeFile(filepath.Join(dir, indexFile), b); err != nil {
-		return err
+	if wrote {
+		if err := syncDir(filepath.Join(dir, recordsDir)); err != nil {
+			return nil, err
+		}
 	}
+	if made { // the run's folder itself must last
+		if err := errors.Join(syncDir(dir), syncDir(t.dir)); err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
+}
+
+// sweep removes the record files a run's index no longer names. One left
+// behind is only space.
+func (t *table) sweep(st *journal.RunState) {
+	used := map[int64]bool{}
+	for _, c := range st.Calls {
+		used[c.Rev] = true
+	}
+	for _, s := range st.Signals {
+		used[s.Rev] = true
+	}
+	for _, p := range st.Past {
+		for _, r := range p.Records {
+			used[r.Rev] = true
+		}
+	}
+	c := t.cached(st.Run)
 	for rev := range c.recs {
 		if !used[rev] {
-			stale = append(stale, rev)
+			delete(c.recs, rev)
+			_ = os.Remove(t.recordPath(st.Run, rev))
 		}
 	}
-	for _, rev := range stale { // the index no longer names them
-		delete(c.recs, rev)
-		_ = os.Remove(t.recordPath(st.Run, rev)) // a file left behind is only space
-	}
-	return nil
 }
 
 func (t *table) cached(id journal.RunID) *cached {
@@ -431,8 +562,17 @@ func (t *table) record(id journal.RunID, rev int64) (*journal.Stored, error) {
 	return r, nil
 }
 
-// writeFile replaces a file in one rename, after its bytes are on the disk.
-func writeFile(path string, b []byte) error {
+// writeFile replaces a file in one rename, and returns when both the bytes and
+// the rename are on the disk.
+func (t *table) writeFile(path string, b []byte) error {
+	if err := t.put(path, b); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+// put replaces a file in one rename, after its bytes are on the disk.
+func (t *table) put(path string, b []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
@@ -445,10 +585,20 @@ func writeFile(path string, b []byte) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), path)
+		err = t.rename(f.Name(), path)
 	}
 	if err != nil {
 		_ = os.Remove(f.Name())
 	}
 	return err
+}
+
+// syncDir puts a folder's renames on the disk: without it a power cut can
+// take back a write that was reported as done.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
