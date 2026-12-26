@@ -358,6 +358,100 @@ func callCases(t *testing.T, h Harness) {
 		s.equal("the real run", done(s, fl, "d-42", "x"), "noon pushed")
 		s.equal("pushes", s.world.asked("push x"), 1)
 	})
+
+	h.run(t, "a branch in backoff parks alone: its siblings and the body run on", func(s *suite) {
+		s.world.failNext("flaky", errBoom)
+		passes := 0
+		fl := workflow.Define("fan", func(ctx workflow.Ctx, _ string) (string, error) {
+			passes++
+			a := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return do(ctx, "flaky", s.plain("flaky"), "x", attempts(2)) })
+			b := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return do(ctx, "steady", s.plain("steady"), "x") })
+			if _, err := b.Get(ctx); err != nil {
+				return "", err
+			}
+			if _, err := do(ctx, "body", s.plain("body"), "x"); err != nil {
+				return "", err
+			}
+			if passes == 1 && s.world.asked("body x") != 1 {
+				return "", errors.New("the body did not go on")
+			}
+			return a.Get(ctx)
+		})
+		done(s, fl, "r", "")
+		s.equal("requests", fmt.Sprint(s.world.asked("flaky x"), s.world.asked("steady x"), s.world.asked("body x")), "2 1 1")
+		s.equal("passes", passes, 2)
+	})
+
+	h.run(t, "a body that returned waits for a branch in backoff", func(s *suite) {
+		s.world.failNext("side", errBoom)
+		fl := workflow.Define("fan", func(ctx workflow.Ctx, _ string) (string, error) {
+			workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return do(ctx, "side", s.plain("side"), "x", attempts(2)) })
+			return "ok", nil
+		})
+		s.equal("output", done(s, fl, "r", ""), "ok")
+		s.equal("the branch finished", s.record("r", "side#0").Status, journal.StatusDone)
+	})
+
+	h.run(t, "a stalled worker's writes are refused and its call is the only one that repeats", func(s *suite) {
+		entered, release, first := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		stall := true
+		fl := workflow.Define("stall", func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := do(ctx, "before", s.plain("before"), in); err != nil {
+				return "", err
+			}
+			return workflow.Do(ctx, "charge", hook{s.keyed("charge"), func() {
+				if stall { // read and written before the second worker starts
+					stall = false
+					close(entered)
+					<-release
+				}
+			}}, in)
+		})
+		go func() { _, err := inline(s, fl, "r", "7"); first <- err }()
+		<-entered // the first worker stands still inside the call, past its lease
+		s.equal("the second worker finishes", done(s, fl, "r", "7"), "charge 7=2")
+		close(release)
+		if err := <-first; !errors.Is(err, journal.ErrLeaseLost) {
+			s.Fatalf("the first worker: %v", err)
+		}
+		s.equal("requests", fmt.Sprint(s.world.asked("before 7"), s.world.asked("charge 7")), "1 2")
+		s.equal("one key, one charge", fmt.Sprint(s.world.distinctKeys("charge 7"), s.world.count("charge 7")), "1 1")
+	})
+
+	h.run(t, "a plain job never touches the journal", func(s *suite) {
+		c := &counting{InlineStore: s.store}
+		s.store = c
+		fl := workflow.Define("job", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
+		done(s, fl, "j", "x")
+		s.equal("reads and writes", c.n, 0)
+	})
+}
+
+// hook is an action that does something before it asks the provider.
+type hook struct {
+	action
+	before func()
+}
+
+func (h hook) Run(ctx context.Context, in string) (string, error) {
+	h.before()
+	return h.action.Run(ctx, in)
+}
+
+// counting counts the journal operations of passes.
+type counting struct {
+	journal.InlineStore
+	n int
+}
+
+func (c *counting) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
+	c.n++
+	return c.InlineStore.Snapshot(ctx, run)
+}
+
+func (c *counting) Put(ctx context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
+	c.n++
+	return c.InlineStore.Put(ctx, run, l, recs...)
 }
 
 // begin is the Begin of a flow's run with a string input, as RunInline makes

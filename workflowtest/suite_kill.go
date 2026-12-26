@@ -27,6 +27,7 @@ import (
 const (
 	killDir = "WORKFLOWTEST_KILL_DIR" // set in the process that is killed: where its store and its effects are
 	killAt  = "WORKFLOWTEST_KILL_AT"  // and at which point it dies; 0: nowhere
+	killIn  = "WORKFLOWTEST_KILL_IN"  // or inside which action
 )
 
 // KillSuite proves a durable store across real process deaths. A flow with a
@@ -39,9 +40,14 @@ const (
 // open opens the store in a folder; every process calls it.
 func KillSuite(t *testing.T, open func(dir string) (journal.InlineStore, error)) {
 	if dir := os.Getenv(killDir); dir != "" {
-		killedProcess(t, dir, open)
+		if id := os.Getenv(killIn); id != "" {
+			dieInside(t, dir, id, open)
+		} else {
+			killedProcess(t, dir, open)
+		}
 		return
 	}
+	t.Run("then a deploy", func(t *testing.T) { killThenDeploy(t, open) })
 	want := killRun(t, 0)
 	points := want.points
 	if points < 40 {
@@ -75,8 +81,8 @@ func KillSuite(t *testing.T, open func(dir string) (journal.InlineStore, error))
 					t.Errorf("%s never ran", name)
 				}
 			}
-			if twice > 1 {
-				t.Errorf("%d calls ran again, and only the one that was running may: %v", twice, got.effects)
+			if both := len(got.effects["x 7"]) == 2 && len(got.effects["y 7"]) == 2; twice > 1 && (!both || twice > 2) { // x and y run side by side
+				t.Errorf("%d calls ran again, and only the ones that were running may: %v", twice, got.effects)
 			}
 		})
 	}
@@ -280,4 +286,127 @@ func killFlow(e *effects) workflow.Flow[string, string] {
 		}
 		return "", self.ContinueAsNew(ctx, fmt.Sprint(in, r.Succeeded, r.Children[1].Out))
 	}, workflow.Accepts(approve))
+}
+
+// shopFlow charges, books a courier and mails; edit changes it as a deploy
+// does. The courier retries once.
+func shopFlow(e *effects, edit string) workflow.Flow[string, string] {
+	name := func(id string) string {
+		if edit == "rename "+id {
+			return id + "-2"
+		}
+		return id
+	}
+	return workflow.Define("shop", func(ctx workflow.Ctx, in string) (string, error) {
+		if edit == "insert before" {
+			if _, err := workflow.Do(ctx, "audit", killAction{e, "audit"}, in); err != nil {
+				return "", err
+			}
+		}
+		if edit != "remove charge" {
+			amount := in
+			if edit == "another input" {
+				amount += "9"
+			}
+			if _, err := workflow.Do(ctx, name("charge"), killAction{e, "charge"}, amount); err != nil {
+				return "", err
+			}
+		}
+		if _, err := workflow.Do(ctx, name("courier"), killAction{e, "courier"}, in, workflow.Retry(workflow.RetryPolicy{Attempts: 2})); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Wait(ctx, "ok", approve); err != nil {
+			return "", err
+		}
+		out, err := workflow.Do(ctx, name("mail"), killAction{e, "mail"}, in)
+		if err == nil && edit == "append" {
+			_, err = workflow.Do(ctx, "audit", killAction{e, "audit"}, in)
+		}
+		return out, err
+	}, workflow.Accepts(approve))
+}
+
+// dieInside runs the shop until it is inside an action, and dies there.
+func dieInside(t *testing.T, dir, id string, open func(string) (journal.InlineStore, error)) {
+	store, err := open(filepath.Join(dir, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.OpenFile(filepath.Join(dir, "effects"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &reaper{at: 1 << 40}
+	if id == "park" {
+		_, err := workflow.RunInline(context.Background(), shopFlow(&effects{log: log, r: r}, ""), "7", workflow.Store(store), workflow.RunIDOf("shop"))
+		if !errors.Is(err, workflow.ErrWaiting) {
+			t.Fatal(err)
+		}
+	} else {
+		r.at = map[string]int64{"charge": 2, "courier": 4}[id] // each action has a point before and after its effect
+		_, _ = workflow.RunInline(context.Background(), shopFlow(&effects{log: log, r: r}, ""), "7", workflow.Store(store), workflow.RunIDOf("shop"))
+	}
+	_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	select {}
+}
+
+// killThenDeploy kills a process inside a call, or after its run parked, and
+// lets changed code continue the run: a finished call never runs again, the
+// one that was running does, and a change to what the run already did stops it.
+func killThenDeploy(t *testing.T, open func(string) (journal.InlineStore, error)) {
+	for _, c := range []struct {
+		dies, edit string
+		stops      bool
+		effects    string // charge, courier, mail, audit
+	}{
+		{"courier", "", false, "1 2 1 0"},
+		{"courier", "rename mail", false, "1 2 1 0"},
+		{"courier", "append", false, "1 2 1 1"},
+		{"courier", "rename charge", true, "1 1 0 0"},
+		{"courier", "rename courier", true, "1 1 0 0"},
+		{"courier", "insert before", true, "1 1 0 0"},
+		{"courier", "remove charge", true, "1 2 0 0"}, // the courier was in flight, so it runs again before the run stops
+		{"courier", "another input", true, "1 1 0 0"},
+		{"charge", "", false, "2 1 1 0"},
+		{"park", "", false, "1 1 1 0"},
+		{"park", "append", false, "1 1 1 1"},
+		{"park", "rename courier", true, "1 1 0 0"},
+	} {
+		t.Run(strings.TrimSpace("dies at "+c.dies+", "+c.edit), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			cmd := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(strings.Split(t.Name(), "/")[0])+"$", "-test.count=1")
+			cmd.Env = append(os.Environ(), killDir+"="+dir, killIn+"="+c.dies)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("the process did not die: %v\n%s", err, out)
+			}
+			store, err := open(filepath.Join(dir, "store"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			log, err := os.OpenFile(filepath.Join(dir, "effects"), os.O_WRONLY|os.O_APPEND, 0o644)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = log.Close() }()
+			_, err = workflow.RunInline(context.Background(), shopFlow(&effects{log: log, r: &reaper{}}, c.edit), "7", workflow.Store(store), workflow.RunIDOf("shop"),
+				workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"yes"`), nil }))
+			if c.stops != errors.Is(err, workflow.ErrChanged) || !c.stops && err != nil {
+				t.Fatalf("the new code ended with %v", err)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "effects"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, name := range []string{"charge", "courier", "mail", "audit"} {
+				got = append(got, strconv.Itoa(strings.Count(string(b), name+" ")))
+			}
+			if strings.Join(got, " ") != c.effects {
+				t.Fatalf("effects %v, want %s\n%s", got, c.effects, b)
+			}
+		})
+	}
 }

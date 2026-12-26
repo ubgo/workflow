@@ -284,6 +284,74 @@ func TestParkedBodyLeavesABlockedBranch(t *testing.T) {
 	}
 }
 
+// A branch that is only slow is left behind when the body parks, and its saved
+// calls, not reached this time, do not stop the run as changed.
+func TestParkedBodyLeavesASlowBranch(t *testing.T) {
+	sig := workflow.NewSignal[string]("s")
+	var passes atomic.Int32
+	st := journal.NewMemoryJournal()
+	fl := workflow.Define("slow", func(ctx workflow.Ctx, _ int) (int, error) {
+		n := passes.Add(1)
+		b := workflow.Go(ctx, func(ctx workflow.Ctx) (int, error) {
+			if n == 2 {
+				time.Sleep(300 * time.Millisecond)
+			}
+			return workflow.Run(ctx, "side", one)
+		})
+		if _, err := workflow.Wait(ctx, "w", sig); err != nil {
+			return 0, err
+		}
+		return b.Get(ctx)
+	}, workflow.Accepts(sig))
+	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Grace(40 * time.Millisecond)}
+	for range 2 {
+		if _, err := workflow.RunInline(bg, fl, 0, opts...); !errors.Is(err, workflow.ErrWaiting) {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Deliver(bg, "r", journal.Record{ID: "s", Output: []byte(`"x"`)}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := workflow.RunInline(bg, fl, 0, opts...); err != nil || out != 1 {
+		t.Fatal(out, err)
+	}
+}
+
+// Without the goroutine check, as in production, misuse never swaps results:
+// distinct ids stay apart, and a repeated one still fails the run.
+func TestMisuseWithoutTheGoroutineCheck(t *testing.T) {
+	for i := range 100 {
+		same := i%2 == 0
+		fl := workflow.Define("raw", func(ctx workflow.Ctx, _ int) (int, error) {
+			var out [2]int
+			var wg sync.WaitGroup
+			for n := range 2 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					id := "a"
+					if n == 1 && !same {
+						id = "b"
+					}
+					out[n], _ = workflow.Run(ctx, id, func(context.Context) (int, error) { return n + 1, nil })
+				}()
+			}
+			wg.Wait()
+			return out[0]*10 + out[1], nil
+		})
+		st := journal.NewMemoryJournal()
+		b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "raw", Version: 1, Input: []byte("0"), KeyHash: "sha256"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := fl.Pass(bg, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Grace: 50 * time.Millisecond})
+		misused := errors.Is(res.Err, workflow.ErrMisuse)
+		if same && !misused || !misused && string(res.Output) != "12" {
+			t.Fatalf("same id %v: %s %s %v", same, res.End, res.Output, res.Err)
+		}
+	}
+}
+
 // A cancelled pass waits for its call in flight, does not save its error as
 // the call's, and gives a run held by a blocked goroutine back.
 func TestCancelledPass(t *testing.T) {

@@ -216,6 +216,25 @@ func JournalSuite(t *testing.T, h Harness) {
 		}
 	})
 
+	h.run(t, "an end for a call that a reset moved is history, never a kept signal", func(s *suite) {
+		p := begin(s, req("p"))
+		if err := s.store.Put(ctx, "p", p.Lease, journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Action: "f", Status: journal.StatusWaiting, Attempt: 1}); err != nil {
+			s.Fatal(err)
+		}
+		at := journal.Address{Instance: p.Instance, Attempt: 1, Key: "c#0"}
+		kid := req("k")
+		kid.Parent = &journal.Parent{Run: "p", Address: at.String(), Identity: "i/c"}
+		b := begin(s, kid)
+		settle(s, p, journal.Settlement{Run: "p", Status: journal.RunWaiting})
+		s.mustReset("p", journal.ResetRequest{From: "c#0"}) // the child still runs: it gets a cancel request
+		settle(s, b, journal.Settlement{Run: "k", Status: journal.RunFailed})
+		s.equal("the child", s.view("k").Status, journal.RunCancelled)
+		v := s.view("p")
+		s.equal("kept", len(v.Records), 0)
+		last := v.Past[len(v.Past)-1]
+		s.equal("in the attempt that asked", fmt.Sprintf("%d %s", last.Attempt, last.Records[0].ID), "1 "+at.EndSignal())
+	})
+
 	h.run(t, "a Reset for a parent is done once per parent call", func(s *suite) {
 		p := begin(s, req("p"))
 		spawn := journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Action: "f", Status: journal.StatusRunning, Attempt: 1}
