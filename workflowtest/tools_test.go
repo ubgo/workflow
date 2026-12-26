@@ -1,0 +1,313 @@
+package workflowtest_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/cron"
+	"github.com/ubgo/workflow/filestore"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/workflowtest"
+)
+
+// tb records what a helper reports.
+type tb struct{ errs, logs []string }
+
+func (*tb) Helper()                   {}
+func (b *tb) Logf(f string, a ...any) { b.logs = append(b.logs, fmt.Sprintf(f, a...)) }
+func (b *tb) Errorf(f string, a ...any) {
+	b.errs = append(b.errs, fmt.Sprintf(f, a...))
+}
+func (b *tb) Fatalf(f string, a ...any) { b.Errorf(f, a...) }
+
+type sender struct{ keyed bool }
+
+func (sender) Name() string                                     { return "send" }
+func (s sender) Keyed() bool                                    { return s.keyed }
+func (sender) Run(_ context.Context, in string) (string, error) { return "sent " + in, nil }
+
+var yes = workflow.NewSignal[string]("yes")
+
+func send(ctx workflow.Ctx, id, in string) (string, error) {
+	return workflow.Do(ctx, id, sender{true}, in)
+}
+
+func flow(body func(ctx workflow.Ctx, in string) (string, error), opts ...workflow.DefineOption) workflow.Flow[string, string] {
+	return workflow.Define("f", body, append(opts, workflow.Accepts(yes))...)
+}
+
+func TestCheck(t *testing.T) {
+	child := workflow.Define("child", func(ctx workflow.Ctx, _ string) (string, error) { return "", workflow.Sleep(ctx, "z", time.Hour) })
+	waits := workflow.Define("waits", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", yes) }, workflow.Accepts(yes))
+	calls := 0
+	for name, c := range map[string]struct {
+		fl   workflow.Flow[string, string]
+		opts []workflowtest.CheckOption
+		says string // "" when the flow is right
+	}{
+		"a right flow": {flow(func(ctx workflow.Ctx, in string) (string, error) {
+			a := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return send(ctx, "a", in) })
+			b := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return send(ctx, "b", in) })
+			x, err := a.Get(ctx)
+			if err != nil {
+				return "", err
+			}
+			y, err := b.Get(ctx)
+			if err != nil {
+				return "", err
+			}
+			if err := workflow.Sleep(ctx, "z", 30*24*time.Hour); err != nil {
+				return "", err
+			}
+			v, err := workflow.Wait(ctx, "w", yes)
+			return x + y + v, err
+		}), []workflowtest.CheckOption{workflowtest.Answers(yes, "ok")}, ""},
+		"a wait with no answer": {flow(func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", yes) }), nil, "has no answer"},
+		"a decision that changes": {flow(func(ctx workflow.Ctx, in string) (string, error) {
+			calls++
+			return send(ctx, fmt.Sprintf("send-%d", calls), in)
+		}), nil, "does not repeat its own calls"},
+		"an output from the clock": {flow(func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := send(ctx, "a", in); err != nil {
+				return "", err
+			}
+			calls++
+			return fmt.Sprint(calls), nil
+		}), nil, "decides on something outside its calls"},
+		"branches that share a variable": {flow(func(ctx workflow.Ctx, in string) (string, error) {
+			order := make(chan string, 2)
+			for _, n := range []string{"a", "b"} {
+				workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
+					defer func() { order <- n }()
+					return send(ctx, n, in)
+				})
+			}
+			f := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return "", nil })
+			if _, err := f.Get(ctx); err != nil {
+				return "", err
+			}
+			return <-order + <-order, nil
+		}), nil, "decides on something outside its calls"},
+		"a result that does not survive": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			v, err := workflow.Run(ctx, "t", func(context.Context) (struct{ secret, Public string }, error) {
+				return struct{ secret, Public string }{"a", "b"}, nil
+			})
+			return v.Public, err
+		}), nil, "the result of t#0 changes when it is saved"},
+		"a raw goroutine": {flow(func(ctx workflow.Ctx, in string) (string, error) {
+			ch := make(chan string)
+			go func() { v, _ := send(ctx, "a", in); ch <- v }()
+			return <-ch, nil
+		}), nil, ""},
+		"two items with one identity": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			for range 2 {
+				if _, err := send(ctx, "charge", "customer 7, 500"); err != nil {
+					return "", err
+				}
+			}
+			return "", nil
+		}), nil, "put the item's id in the input"},
+		"a repeat that is meant": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			_, _ = send(ctx, "ping", "x")
+			return send(ctx, "ping", "x")
+		}), []workflowtest.CheckOption{workflowtest.AllowEqual("ping")}, ""},
+		"children nobody waits for": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			_, err := workflow.Spawn(ctx, "kids", waits, []string{"a"})
+			return "", err
+		}), nil, "add Detach"},
+		"detached children": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			_, err := workflow.Spawn(ctx, "kids", waits, []string{"a"}, workflow.Detach())
+			return "", err
+		}), nil, ""},
+		"a child": {flow(func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "c", child, in) }), nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &tb{}
+			_, err := workflowtest.Check(rec, c.fl, "in", c.opts...)
+			if name == "a raw goroutine" && !errors.Is(err, workflow.ErrMisuse) {
+				t.Fatalf("not caught: %v", err)
+			}
+			if got := strings.Join(rec.errs, "\n"); (c.says == "") != (got == "") || !strings.Contains(got, c.says) {
+				t.Fatalf("reported %q, want %q", got, c.says)
+			}
+		})
+	}
+}
+
+// history runs a flow to where it stops and returns its history.
+func history(t *testing.T, fl workflow.Flow[string, string], signals ...string) workflowtest.History {
+	t.Helper()
+	st := journal.NewMemoryJournal()
+	_, err := workflow.RunInline(context.Background(), fl, "in", workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(clock.NewFake(time.Unix(1000, 0))),
+		workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) {
+			if len(signals) == 0 {
+				return nil, workflow.ErrWaiting
+			}
+			s := signals[0]
+			signals = signals[1:]
+			return []byte(s), nil
+		}))
+	var re *workflow.RunError
+	if err != nil && !errors.As(err, &re) {
+		t.Fatal(err)
+	}
+	h, err := st.View(context.Background(), "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestReplay(t *testing.T) {
+	v1 := func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := send(ctx, "charge", in); err != nil {
+			return "", err
+		}
+		return workflow.Wait(ctx, "w", yes)
+	}
+	audited := func(ctx workflow.Ctx, in string) (string, error) {
+		v, err := v1(ctx, in)
+		if err != nil {
+			return "", err
+		}
+		return send(ctx, "audit", v)
+	}
+	failsThen := func(alert string) workflow.Flow[string, string] {
+		return flow(func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := send(ctx, "charge", in); err != nil {
+				return "", err
+			}
+			_, err := workflow.Run(ctx, "ship", func(context.Context) (int, error) { return 0, errors.New("no courier") })
+			if err != nil {
+				_, _ = send(ctx, alert, "ops")
+			}
+			return "", err
+		})
+	}
+	waiting, done, failed := history(t, flow(v1)), history(t, flow(v1), `"ok"`), history(t, failsThen("alert"))
+	if waiting.Status != journal.RunWaiting || done.Status != journal.RunDone || failed.Anchor != "ship#0" {
+		t.Fatal(waiting.Status, done.Status, failed.Anchor)
+	}
+	badKept := waiting
+	badKept.Records = append(append([]journal.Record{}, waiting.Records...), journal.Record{Key: "~in/yes#0", ID: "yes", Kind: journal.KindSignal, Output: []byte("7"), Seq: 99})
+	typed := func(name string) workflow.Definition {
+		type in struct {
+			ID string `workflow:"required"`
+		}
+		return workflow.Define(name, func(workflow.Ctx, in) (string, error) { return "", nil }, workflow.Version(2), workflow.ContinueFrom(1), workflow.Accepts(yes))
+	}
+	for name, c := range map[string]struct {
+		h    workflowtest.History
+		defs []workflow.Definition
+		says string
+	}{
+		"waiting, unchanged":                  {waiting, []workflow.Definition{flow(v1)}, ""},
+		"done, unchanged":                     {done, []workflow.Definition{flow(v1)}, ""},
+		"waiting, a call added after":         {waiting, []workflow.Definition{flow(audited)}, ""},
+		"done, a call added after":            {done, []workflow.Definition{flow(audited)}, "made no call audit#0"},
+		"the change bumped, old body kept":    {done, []workflow.Definition{flow(audited, workflow.Version(2)), flow(v1)}, ""},
+		"the change bumped, old body deleted": {done, []workflow.Definition{flow(audited, workflow.Version(2))}, "no body serves version 1"},
+		"an upgrade that does not fit":        {waiting, []workflow.Definition{flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "charge-card", in) }, workflow.Version(2), workflow.UpgradeFrom(1))}, "charge#0 was not reached"},
+		"a call removed": {done, []workflow.Definition{flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			return workflow.Wait(ctx, "w", yes)
+		})}, "charge#0 was not reached"},
+		"another action": {waiting, []workflow.Definition{flow(func(ctx workflow.Ctx, in string) (string, error) {
+			return workflow.Do(ctx, "charge", other{}, in)
+		})}, `saved as "send", the code now calls "other"`},
+		"another output": {done, []workflow.Definition{flow(func(ctx workflow.Ctx, in string) (string, error) { v, err := v1(ctx, in); return v + "!", err })}, ""},
+		"failed, what follows the failure renamed": {failed, []workflow.Definition{failsThen("page")}, ""},
+		"failed, a call before it changed": {failed, []workflow.Definition{flow(func(ctx workflow.Ctx, in string) (string, error) {
+			_, err := workflow.Run(ctx, "ship", func(context.Context) (int, error) { return 0, nil })
+			return "", err
+		})}, "charge#0"},
+		"failed, the failed call is another kind now": {failed, []workflow.Definition{flow(func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := send(ctx, "charge", in); err != nil {
+				return "", err
+			}
+			return send(ctx, "ship", in)
+		})}, "ship#0 was saved as a run"},
+		"a kept signal of another type":    {badKept, []workflow.Definition{flow(v1)}, "kept ~in/yes#0"},
+		"ContinueFrom that cannot read it": {waiting, []workflow.Definition{flow(v1), typed("f")}, "says ContinueFrom(1) and cannot read it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ds := workflowtest.Replay(context.Background(), c.defs, []workflowtest.History{c.h})
+			got := ""
+			if len(ds) > 0 {
+				got = ds[0].String()
+			}
+			if (c.says == "") != (got == "") || !strings.Contains(got, c.says) {
+				t.Fatalf("the gate said %q, want %q", got, c.says)
+			}
+		})
+	}
+}
+
+type other struct{}
+
+func (other) Name() string { return "other" }
+func (other) Run(context.Context, string) (string, error) {
+	return "", errors.New("a replay ran an action")
+}
+
+func TestReplayDir(t *testing.T) {
+	dir, codes := t.TempDir(), workflow.NewErrorCodes().MustRegister("app/gone", errors.New("gone"))
+	body := func(suffix string) workflow.Flow[string, string] {
+		return flow(func(ctx workflow.Ctx, in string) (string, error) {
+			v, err := send(ctx, "a", in)
+			return v + suffix, err
+		})
+	}
+	rec := &tb{}
+	workflowtest.ReplayDir(rec, dir, []workflow.Definition{body("")})
+	if len(rec.errs) != 1 || !strings.Contains(rec.errs[0], "no histories") {
+		t.Fatalf("an empty folder: %q", rec.errs)
+	}
+	if _, err := workflowtest.Check(t, body(""), "x", workflowtest.SaveHistory(dir), workflowtest.Errors(codes)); err != nil {
+		t.Fatal(err)
+	}
+	rec = &tb{}
+	workflowtest.ReplayDir(rec, dir, []workflow.Definition{body("")}, workflowtest.Errors(codes))
+	if len(rec.errs)+len(rec.logs) != 0 {
+		t.Fatalf("%q %q", rec.errs, rec.logs)
+	}
+	workflowtest.ReplayDir(rec, dir, []workflow.Definition{body("!")})
+	if len(rec.errs) != 0 || len(rec.logs) != 1 || !strings.Contains(rec.logs[0], "another output") {
+		t.Fatalf("an output change is a note: %q %q", rec.errs, rec.logs)
+	}
+	workflowtest.ReplayDir(rec, dir, []workflow.Definition{flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "b", in) })})
+	if len(rec.errs) != 1 {
+		t.Fatalf("a renamed call: %q", rec.errs)
+	}
+}
+
+func TestRequires(t *testing.T) {
+	fl := flow(func(workflow.Ctx, string) (string, error) { return "", nil })
+	at := cron.Spec{Expr: "0 2 * * *", Loc: time.FixedZone("CET", 3600)}
+	utc := workflow.Schedule(fl, "utc", cron.Spec{Expr: "0 2 * * *"}, "")
+	zoned := workflow.Schedule(fl, "zoned", at, "")
+	for name, c := range map[string]struct {
+		host workflowtest.Features
+		defs []any
+		want int
+	}{
+		"a flow needs nothing":        {filestore.Features, []any{fl}, 0},
+		"a schedule on files":         {filestore.Features, []any{fl, utc}, 1},
+		"a zoned one on files":        {filestore.Features, []any{zoned}, 2},
+		"a zoned one on UTC cron":     {workflowtest.Features{workflowtest.Schedules}, []any{utc, zoned}, 1},
+		"a host that has both":        {workflowtest.Features{workflowtest.Schedules, workflowtest.ScheduleZones}, []any{utc, zoned}, 0},
+		"a schedule Schedule refused": {workflowtest.Features{workflowtest.Schedules}, []any{workflow.Schedule(fl, "a b", cron.Spec{Expr: "0 2 * * *"}, "")}, 1},
+		"something else":              {nil, []any{7}, 1},
+	} {
+		rec := &tb{}
+		workflowtest.Requires(rec, c.host, c.defs...)
+		if len(rec.errs) != c.want {
+			t.Errorf("%s: %q, want %d errors", name, rec.errs, c.want)
+		}
+	}
+}

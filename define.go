@@ -212,8 +212,36 @@ type Definition interface {
 	// LimitKeys are the limits a run of this input holds, in the order they
 	// were chained. The input is a run's plain canonical input.
 	LimitKeys(input []byte) ([]journal.LimitKey, error)
+	// CheckInput reports an input this body could not read, and CheckSignal a
+	// signal the flow does not accept or a payload its type could not read.
+	// Both take plain JSON. A host asks before it keeps a payload.
+	CheckInput(input []byte) error
+	CheckSignal(name string, payload []byte) error
 	// Pass runs one pass over the journal.
 	Pass(ctx context.Context, p journal.PassRequest) journal.PassResult
+}
+
+// CheckInput implements Definition.
+func (fl Flow[In, Out]) CheckInput(input []byte) error {
+	var in In
+	if err := decodeSaved(input, &in); err != nil {
+		return decodeError("the run's input", "", writerOf[In](fl.Name(), fl.Version()), err)
+	}
+	return nil
+}
+
+// CheckSignal implements Definition.
+func (fl Flow[In, Out]) CheckSignal(name string, payload []byte) error {
+	for _, s := range fl.settings().accepts {
+		if s.Name != name {
+			continue
+		}
+		if err := decodeSaved(payload, reflect.New(s.Type).Interface()); err != nil {
+			return decodeError("signal "+name, "", s.Type.String(), err)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: flow %s, signal %s", ErrUnknownSignal, fl.Name(), name)
 }
 
 // ContinueOption is an option of ContinueAsNew. It has no member yet.

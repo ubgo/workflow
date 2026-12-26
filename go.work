@@ -9,6 +9,9 @@ toolchain go1.27.4
 // through its own legacy/go.work.
 use (
 	.
+	// ./workflowtest/sqlitetest is test-only: it proves the contract on a real
+	// SQLite file, so the driver stays out of the root module.
+	./workflowtest/sqlitetest
 	// ./examples holds the repository's checkers, apart from the library.
 	./examples
 )

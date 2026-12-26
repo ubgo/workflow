@@ -23,9 +23,14 @@ type goPackage struct {
 	XTestImports []string
 }
 
-func listPackages(t *testing.T, args ...string) []goPackage {
+// listPackages runs go list; without the workspace it sees the root module
+// alone.
+func listPackages(t *testing.T, workspace bool, args ...string) []goPackage {
 	t.Helper()
 	cmd := exec.Command("go", append([]string{"list", "-json=ImportPath,Standard,Module,Imports,TestImports,XTestImports"}, args...)...)
+	if !workspace {
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -60,7 +65,7 @@ func TestRootModuleIsStdlibOnly(t *testing.T) {
 			t.Errorf("the root module has %q: move the package that needs it into a module of its own", line)
 		}
 	}
-	for _, p := range listPackages(t, "-deps", "-test", root+"/...") {
+	for _, p := range listPackages(t, false, "-deps", "-test", root+"/...") {
 		inModule := p.Module != nil && p.Module.Path == root || strings.HasPrefix(p.ImportPath, root)
 		if !p.Standard && !inModule && !strings.HasSuffix(p.ImportPath, ".test") {
 			t.Errorf("the root module imports %s", p.ImportPath)

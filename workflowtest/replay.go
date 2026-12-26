@@ -1,0 +1,305 @@
+package workflowtest
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// History is one saved run: what a store's View shows, as a JSON file.
+type History = journal.View
+
+// Divergence is one history the current code no longer replays the same way.
+type Divergence struct {
+	Flow   string
+	Run    workflow.RunID
+	Pin    int    // the version the run is pinned to
+	Reason string // the first difference
+}
+
+// String names the flow, the version and the difference.
+func (d Divergence) String() string {
+	return fmt.Sprintf("%s v%d: the history of %s: %s", d.Flow, d.Pin, d.Run, d.Reason)
+}
+
+// ReplayOption is an option of Replay and ReplayDir.
+type ReplayOption interface{ replayOpt(*replaySettings) }
+
+type replaySettings struct {
+	codes *workflow.ErrorCodes
+	order journal.BranchOrder
+	note  func(string)
+}
+
+// ErrorsOption is what Errors returns: an option of Replay, ReplayDir and
+// Check.
+type ErrorsOption struct{ codes *workflow.ErrorCodes }
+
+// Errors gives the host's error codes, so a body that branches on a
+// registered error takes the branch it took in production.
+func Errors(codes *workflow.ErrorCodes) ErrorsOption { return ErrorsOption{codes} }
+
+func (o ErrorsOption) replayOpt(s *replaySettings) { s.codes = o.codes }
+func (o ErrorsOption) checkOpt(s *checkSettings)   { s.codes = o.codes }
+
+// Replay runs saved histories against the current code: each on the body that
+// serves its version, over saved results only, so no action runs and nothing
+// is written. It returns the histories a deploy of this code would stop, or
+// whose version the change should have bumped:
+//
+//   - no body serves the history's version;
+//   - the code makes a call the history has not got while it still holds
+//     others, leaves a saved call unreached, or makes another one in its place
+//     (another kind, action, signal, child flow or input);
+//   - a done run would make a call it never made: a change to a version's calls
+//     needs a new version, even one added at the end;
+//   - a saved input, result or signal does not decode into today's type.
+//
+// A failed run is compared up to the call it failed on. What a body returns
+// after its last saved call is never compared.
+func Replay(ctx context.Context, defs []workflow.Definition, histories []History, opts ...ReplayOption) []Divergence {
+	var set replaySettings
+	for _, o := range opts {
+		o.replayOpt(&set)
+	}
+	var out []Divergence
+	for _, h := range histories {
+		if why := replayOne(ctx, defs, h, set); why != "" {
+			out = append(out, Divergence{Flow: h.Flow, Run: h.Run, Pin: h.Pin, Reason: why})
+		}
+	}
+	return out
+}
+
+// bodyFor is the body that serves a version: its own, or the one that
+// upgrades from it.
+func bodyFor(defs []workflow.Definition, flow string, pin int) workflow.Definition {
+	var up workflow.Definition
+	for _, d := range defs {
+		switch {
+		case d.Name() != flow:
+		case d.Version() == pin:
+			return d
+		case journal.Takes(pin, d.Version(), d.UpgradeFrom()):
+			up = d
+		}
+	}
+	return up
+}
+
+func replayOne(ctx context.Context, defs []workflow.Definition, h History, set replaySettings) string {
+	d := bodyFor(defs, h.Flow, h.Pin)
+	if d == nil {
+		return fmt.Sprintf("no body serves version %d: keep it registered until its runs are gone", h.Pin)
+	}
+	for _, r := range h.Untaken() {
+		if _, own := journal.AddressOf(r.ID); own {
+			continue
+		}
+		if err := d.CheckSignal(r.ID, r.Output); err != nil {
+			return fmt.Sprintf("kept %s: %v", r.Key, err)
+		}
+	}
+	for _, next := range defs { // a newer body that takes the run's next generation must read this one's input
+		if next.Name() == h.Flow && journal.NextPin(h.Pin, next.Version(), next.ContinueFrom()) != h.Pin {
+			if err := next.CheckInput(h.Input); err != nil {
+				return fmt.Sprintf("version %d says ContinueFrom(%d) and cannot read it: %v", next.Version(), next.ContinueFrom(), err)
+			}
+		}
+	}
+	res := d.Pass(ctx, journal.PassRequest{Run: h.Run, Lease: journal.Lease{Token: "replay"}, Journal: frozen{h}, Now: lastTime(h), Replay: true, Branches: set.order,
+		Codes: set.codes, DryRun: h.Dry, Limits: journal.Limits{Records: 99_999, Bytes: 1 << 40},
+		Begun: journal.Begun{Count: len(h.Records), Declines: h.Declines, Instance: h.Instance, FirstInstance: h.FirstInstance, Generation: h.Generation, Attempt: h.Attempt,
+			Pin: h.Pin, Version: h.Version, PrevPin: h.PrevPin, KeyHash: h.KeyHash, Input: h.Input, Writer: h.Writer, Dry: h.Dry, Labels: h.Labels, Tick: h.Tick, BodyTries: h.BodyTries}})
+	return compare(h, res, set)
+}
+
+// compare says how a replay differs from its history, "" when it does not.
+func compare(h History, res journal.PassResult, set replaySettings) string {
+	if h.Status == journal.RunFailed && h.Anchor != "" {
+		return compareFailed(h, res)
+	}
+	switch res.End {
+	case journal.PassChanged:
+		return res.Err.Error()
+	case journal.PassReplayed:
+		var end *journal.ReplayEnd
+		if errors.As(res.Err, &end) && h.Status == journal.RunDone {
+			return fmt.Sprintf("the done run made no call %s (%s), which the code now makes: a change to the calls of a version needs a new version", end.Key, end.Kind)
+		}
+		return ""
+	case journal.PassWaiting:
+		if h.Status == journal.RunDone {
+			return "the run is done, and the code now waits at " + res.Waiting[0].Key
+		}
+		return ""
+	case journal.PassFailed:
+		if errors.Is(res.Err, workflow.ErrMisuse) || errors.Is(res.Err, workflow.ErrUnknownSignal) {
+			return res.Err.Error()
+		}
+	}
+	if h.Status == journal.RunDone && set.note != nil {
+		if was, now := string(h.Status), string(res.End); was != now {
+			set.note(fmt.Sprintf("%s v%d: done run %s would now end %s: %v", h.Flow, h.Pin, h.Run, now, res.Err))
+		} else if !sameJSON(h.Output, res.Output) {
+			set.note(fmt.Sprintf("%s v%d: done run %s now returns another output", h.Flow, h.Pin, h.Run))
+		}
+	}
+	return ""
+}
+
+// compareFailed holds a failed run to its history up to the call it failed on.
+// What the body did about the failure is free to change: a reset from that
+// call sends it to history.
+func compareFailed(h History, res journal.PassResult) string {
+	var anchor journal.Record
+	for _, r := range h.Records {
+		if r.Key == h.Anchor {
+			anchor = r
+		}
+	}
+	for _, r := range h.Records {
+		if r.Kind == journal.KindSignal || r.Seq > anchor.Seq || slices.Contains(res.Reached, r.Key) {
+			continue
+		}
+		if res.Err != nil {
+			return res.Err.Error()
+		}
+		return "saved call " + r.Key + " is no longer made"
+	}
+	if res.End == journal.PassChanged && strings.Contains(res.Err.Error(), h.Anchor+" was saved ") {
+		return res.Err.Error() // the call it failed on is now another one
+	}
+	return ""
+}
+
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return bytes.Equal(a, b)
+	}
+	ja, errA := json.Marshal(x)
+	jb, errB := json.Marshal(y)
+	return errA == nil && errB == nil && bytes.Equal(ja, jb)
+}
+
+// lastTime is the latest moment the history names.
+func lastTime(h History) time.Time {
+	t := h.Created
+	for _, r := range h.Records {
+		for _, x := range []time.Time{r.At, r.Ended, r.WakeAt} {
+			if x.After(t) {
+				t = x
+			}
+		}
+	}
+	if t.IsZero() {
+		t = time.Unix(1, 0)
+	}
+	return t
+}
+
+// frozen is a history as a journal that takes no write.
+type frozen struct{ h History }
+
+var errFrozen = errors.New("workflowtest: a replay writes nothing")
+
+func (f frozen) Snapshot(context.Context, journal.RunID) (journal.Snapshot, error) {
+	return journal.Snapshot{Records: f.h.Records, Declines: f.h.Declines}, nil
+}
+
+func (f frozen) Put(context.Context, journal.RunID, journal.Lease, ...journal.Record) error {
+	return errFrozen
+}
+
+func (f frozen) Reset(context.Context, journal.RunID, journal.Lease, journal.ResetRequest) error {
+	return errFrozen
+}
+
+func (f frozen) Deliver(context.Context, journal.RunID, journal.Record) error { return errFrozen }
+
+func (f frozen) Input(_ context.Context, _ journal.RunID, key string) ([]byte, error) {
+	if b, ok := f.h.Inputs[key]; ok {
+		return b, nil
+	}
+	return nil, workflow.ErrNotFound
+}
+
+// ReplayDir is the replay gate, a required step before a release, as one line
+// of a test:
+//
+//	func TestReplayGate(t *testing.T) {
+//		workflowtest.ReplayDir(t, "testdata/histories", app.Flows(), workflowtest.Errors(app.ErrorCodes))
+//	}
+//
+// It replays every *.json history under dir against the bodies the release
+// registers and fails the test for each one that diverges. An empty folder
+// fails too: a gate that checks nothing must not pass.
+func ReplayDir(t TB, dir string, defs []workflow.Definition, opts ...ReplayOption) {
+	t.Helper()
+	hs, err := LoadHistories(dir)
+	if err != nil {
+		t.Fatalf("replay gate: %v", err)
+		return
+	}
+	if len(hs) == 0 {
+		t.Fatalf("replay gate: no histories in %s: export them from production, or save them with Check and SaveHistory", dir)
+		return
+	}
+	opts = append(opts, noteOption(func(s string) { t.Logf("replay gate, a note: %s", s) }))
+	for _, d := range Replay(context.Background(), defs, hs, opts...) {
+		t.Errorf("replay gate: %s", d)
+	}
+}
+
+type noteOption func(string)
+
+func (o noteOption) replayOpt(s *replaySettings) { s.note = o }
+
+// LoadHistories reads every *.json history under dir, in the order of their
+// names.
+func LoadHistories(dir string) ([]History, error) {
+	var out []History
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || !strings.HasSuffix(path, ".json") {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		var h History
+		if err := json.Unmarshal(b, &h); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		out = append(out, h)
+		return nil
+	})
+	return out, err
+}
+
+// WriteHistory writes one history into dir, named by its flow, version and
+// instance id, so two stores' runs of one name never overwrite each other. The
+// run's older attempts are left out: a replay never reads them.
+func WriteHistory(dir string, h History) error {
+	h.Past, h.Page = nil, nil
+	b, err := json.MarshalIndent(h, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, h.Instance)), append(b, '\n'), 0o644)
+}

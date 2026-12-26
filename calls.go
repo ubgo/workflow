@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"time"
 
+	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -249,7 +251,11 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if err := p.put(r); err != nil {
 		return zero, err
 	}
-	return savedResult[T](p, r)
+	saved, err := savedResult[T](p, r)
+	if probe := seal.ProbeOf(p.base); probe != nil && err == nil && !reflect.DeepEqual(v, saved) {
+		probe.Lossy(r.Key, v, saved)
+	}
+	return saved, err
 }
 
 // runTry runs a call's function, with its deadline, inside the interceptors.

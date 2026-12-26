@@ -19,6 +19,8 @@ func (outsideDef) RetryPolicy() workflow.RetryPolicy            { return workflo
 func (outsideDef) JobRetry() workflow.RetryPolicy               { return workflow.RetryPolicy{} }
 func (outsideDef) Accepts() []workflow.SignalInfo               { return nil }
 func (outsideDef) LimitKeys([]byte) ([]journal.LimitKey, error) { return nil, nil }
+func (outsideDef) CheckInput([]byte) error                      { return nil }
+func (outsideDef) CheckSignal(string, []byte) error             { return nil }
 func (outsideDef) Pass(context.Context, journal.PassRequest) journal.PassResult {
 	return journal.PassResult{}
 }

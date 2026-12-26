@@ -25,14 +25,15 @@ const (
 // its layer, or the test fails: a package with no clear layer is found at
 // review.
 var layers = map[string]layer{
-	"":              contract,
-	"clock":         primitives,
-	"cron":          primitives,
-	"cron/tzdata":   primitives,
-	"internal/seal": contract,
-	"journal":       contract,
-	"filestore":     contract,
-	"workflowtest":  engines,
+	"":                        contract,
+	"clock":                   primitives,
+	"cron":                    primitives,
+	"cron/tzdata":             primitives,
+	"internal/seal":           contract,
+	"journal":                 contract,
+	"filestore":               contract,
+	"workflowtest":            engines,
+	"workflowtest/sqlitetest": repository,
 }
 
 // layerPrefixes cover the modules whose packages all share one layer.
@@ -88,7 +89,7 @@ func TestImportRules(t *testing.T) {
 		patterns = append(patterns, m+"/...")
 	}
 	seen := 0
-	for _, p := range listPackages(t, patterns...) {
+	for _, p := range listPackages(t, true, patterns...) {
 		from := strings.TrimPrefix(strings.TrimPrefix(p.ImportPath, root), "/")
 		a, ok := layerOf(from)
 		if !ok {
@@ -123,7 +124,7 @@ func TestContractImports(t *testing.T) {
 		root + "/internal/seal": nil,
 		root:                    {root + "/clock", root + "/cron", root + "/journal", root + "/internal/seal"},
 	}
-	for _, p := range listPackages(t, root, root+"/journal", root+"/internal/seal") {
+	for _, p := range listPackages(t, true, root, root+"/journal", root+"/internal/seal") {
 		for _, imp := range p.Imports {
 			if strings.HasPrefix(imp, root) && !slices.Contains(allowed[p.ImportPath], imp) {
 				t.Errorf("%s imports %s", p.ImportPath, imp)

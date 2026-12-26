@@ -44,6 +44,10 @@ type Store struct {
 
 var _ journal.InlineStore = (*Store)(nil)
 
+// Features is what a run on the file store has: it survives, on one machine,
+// and nothing fires while no process runs it.
+var Features = journal.Features{journal.Durable, journal.RunHistory}
+
 // Dir returns the store in a folder, which is made at the first write.
 func Dir(dir string) *Store {
 	t := &table{dir: dir, held: map[journal.RunID]*os.File{}, cache: map[journal.RunID]*cached{}}

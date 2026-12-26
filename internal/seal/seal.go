@@ -1,8 +1,11 @@
-// Package seal holds the two values that only packages of this module can
-// make: the Token that seals workflow.Host, and the Origin that marks a
-// start the library made itself. It is internal, so no program outside the
-// module can name either type, which is the whole point.
+// Package seal holds the values that only packages of this module can make:
+// the Token that seals workflow.Host, the Origin that marks a start the
+// library made itself, and the Probe through which workflowtest watches a
+// pass. It is internal, so no program outside the module can name them, which
+// is the whole point.
 package seal
+
+import "context"
 
 // Token is the parameter of workflow.Host's sealing method. A type outside
 // this module cannot name it, so it cannot implement Host, and Host may
@@ -23,3 +26,23 @@ func (o Origin) FromLibrary() bool { return o.library }
 
 // Dry reports whether the start belongs to a rehearsal.
 func (o Origin) Dry() bool { return o.dry }
+
+// Probe watches a pass for workflowtest.Check.
+type Probe struct {
+	// Lossy is told of a call whose result is not the same after its saved
+	// bytes were decoded: what the action returned, and what the flow gets.
+	Lossy func(key string, live, saved any)
+}
+
+type probeKey struct{}
+
+// WithProbe returns a context whose passes report to p.
+func WithProbe(ctx context.Context, p *Probe) context.Context {
+	return context.WithValue(ctx, probeKey{}, p)
+}
+
+// ProbeOf is the context's probe, nil outside a test.
+func ProbeOf(ctx context.Context) *Probe {
+	p, _ := ctx.Value(probeKey{}).(*Probe)
+	return p
+}

@@ -1,0 +1,205 @@
+package workflowtest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/internal/seal"
+	"github.com/ubgo/workflow/journal"
+)
+
+// CheckOption is an option of Check.
+type CheckOption interface{ checkOpt(*checkSettings) }
+
+type checkSettings struct {
+	codes   *workflow.ErrorCodes
+	answers map[string][]json.RawMessage
+	equal   []string
+	saveDir string
+	inline  []workflow.InlineOption
+	bad     error
+}
+
+type checkFunc func(*checkSettings)
+
+func (f checkFunc) checkOpt(s *checkSettings) { f(s) }
+
+// Answers sends these values, one at a time, whenever the flow waits for the
+// signal. When they are used up the wait runs into its deadline.
+func Answers[T any](sig workflow.Signal[T], values ...T) CheckOption {
+	return checkFunc(func(s *checkSettings) {
+		for _, v := range values {
+			b, err := json.Marshal(v)
+			if err != nil {
+				s.bad = fmt.Errorf("the answer to %s: %w", sig.Name(), err)
+				return
+			}
+			s.answers[sig.Name()] = append(s.answers[sig.Name()], b)
+		}
+	})
+}
+
+// AllowEqual says that calls with these ids are meant to repeat a request with
+// an equal input.
+func AllowEqual(ids ...string) CheckOption {
+	return checkFunc(func(s *checkSettings) { s.equal = append(s.equal, ids...) })
+}
+
+// SaveHistory writes the run's history into dir, for the replay gate. Keep the
+// histories of a released version in the repository: they are how the gate
+// sees a call added after a flow's last wait.
+func SaveHistory(dir string) CheckOption {
+	return checkFunc(func(s *checkSettings) { s.saveDir = dir })
+}
+
+// With passes options on to workflow.RunInline: an Interceptor, an Observer.
+func With(opts ...workflow.InlineOption) CheckOption {
+	return checkFunc(func(s *checkSettings) { s.inline = append(s.inline, opts...) })
+}
+
+// replays is how often Check runs the body again over its own history.
+const replays = 10
+
+// Check runs a flow to its end in memory, with a clock that jumps over every
+// sleep, and returns what it returned. Then it runs the body ten more times
+// over the saved results, with nothing allowed to execute and the Go branches
+// forced to run one at a time, first to last and last to first. It fails the
+// test when
+//
+//   - a later pass makes other calls, or the output depends on the order of
+//     the branches;
+//   - a call's result is not the same after it was saved and read back;
+//   - a call was made from a goroutine the flow did not start;
+//   - two calls of an action that sends its CallKey have one id and an equal
+//     input, unless AllowEqual names the id: two different items then share
+//     an identity, and the item's id belongs in the input;
+//   - the flow ended done and cancelled children nobody waited for: a
+//     fire-and-forget Spawn needs Detach.
+//
+// It is a help, not a proof: a decision that changes over days, such as a
+// feature flag, does not change within a test.
+func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOption) (Out, error) {
+	t.Helper()
+	set := checkSettings{answers: map[string][]json.RawMessage{}}
+	for _, o := range opts {
+		o.checkOpt(&set)
+	}
+	var zero Out
+	if set.bad != nil {
+		t.Fatalf("workflowtest: %v", set.bad)
+		return zero, set.bad
+	}
+	var mu sync.Mutex
+	var lossy []string
+	ctx := seal.WithProbe(context.Background(), &seal.Probe{Lossy: func(key string, live, saved any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lossy = append(lossy, fmt.Sprintf("the result of %s changes when it is saved: the call returned %+v, the flow gets %+v", key, live, saved))
+	}})
+	store, id := journal.NewMemoryJournal(), workflow.RunID("check")
+	run := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id), workflow.WithErrors(set.codes), workflow.Answers(set.answer),
+		workflow.Clock(clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))}
+	out, err := workflow.RunInline(ctx, fl, in, append(run, set.inline...)...)
+	for _, l := range lossy {
+		t.Errorf("workflowtest: %s", l)
+	}
+	if errors.Is(err, workflow.ErrWaiting) {
+		t.Fatalf("workflowtest: the flow waits and the test has no answer: %v (use Answers)", err)
+		return out, err
+	}
+	h, verr := store.View(context.Background(), id)
+	if verr != nil {
+		t.Fatalf("workflowtest: %v", verr)
+		return out, err
+	}
+	if h.Status == journal.RunChanged {
+		t.Errorf("workflowtest: the flow does not repeat its own calls: %v", err)
+		return out, err
+	}
+	for i := range replays {
+		order := journal.BranchesForward
+		if i%2 == 1 {
+			order = journal.BranchesReverse
+		}
+		var notes []string
+		ds := Replay(context.Background(), []workflow.Definition{fl}, []History{h}, Errors(set.codes), orderOption(order), noteOption(func(s string) { notes = append(notes, s) }))
+		for _, d := range ds {
+			t.Errorf("workflowtest: the flow does not repeat its own calls: %s", d.Reason)
+		}
+		for _, n := range notes {
+			t.Errorf("workflowtest: the flow decides on something outside its calls (the time, a random number, a variable its branches share): %s", n)
+		}
+		if len(ds)+len(notes) > 0 {
+			break
+		}
+	}
+	set.review(t, h)
+	if set.saveDir != "" {
+		if err := WriteHistory(set.saveDir, h); err != nil {
+			t.Errorf("workflowtest: %v", err)
+		}
+	}
+	return out, err
+}
+
+type orderOption journal.BranchOrder
+
+func (o orderOption) replayOpt(s *replaySettings) { s.order = journal.BranchOrder(o) }
+
+func (s *checkSettings) answer(_ context.Context, w workflow.Waiting) ([]byte, error) {
+	left := s.answers[w.Signal]
+	if len(left) == 0 {
+		return nil, workflow.ErrWaiting
+	}
+	s.answers[w.Signal] = left[1:]
+	return left[0], nil
+}
+
+// review reads the finished history for mistakes that run fine and cost later.
+func (s *checkSettings) review(t TB, h History) {
+	t.Helper()
+	first := map[string]string{}
+	for _, r := range h.Records {
+		if r.InputFP != "" && r.Kind == journal.KindDo && !slices.Contains(s.equal, r.ID) {
+			who := r.ID + " " + r.InputFP
+			switch prev := first[who]; {
+			case prev == "":
+				first[who] = r.Key
+			case r.Keyed:
+				t.Errorf("workflowtest: %s and %s are equal requests: when they are two different items, put the item's id in the input; when the repeat is meant, AllowEqual(%q)", prev, r.Key, r.ID)
+			default:
+				t.Logf("workflowtest: %s and %s are equal requests", prev, r.Key)
+			}
+		}
+		if r.Kind == journal.KindDo && !r.Keyed && !r.ReadOnly {
+			t.Logf("workflowtest: %s (%s) does not say it sends its CallKey (Keyed) or only reads (ReadOnly): a crash or a reset may repeat its effect", r.Key, r.Action)
+		}
+		if (r.Kind == journal.KindDo || r.Kind == journal.KindRun) && r.Status == journal.StatusFailed && r.Tries == 1 && !r.Definite {
+			t.Logf("workflowtest: %s failed at its only try: it has no Retry", r.Key)
+		}
+		if r.Kind == journal.KindSpawn && h.Status == journal.RunDone && !r.Detached && !readGroup(h, r) && closedLive(h) {
+			t.Errorf("workflowtest: the flow ended and cancelled the children of %s, whose group it never waited on: add Detach to a fire-and-forget Spawn", r.Key)
+		}
+	}
+}
+
+// readGroup reports whether the body waited on a Spawn's group.
+func readGroup(h History, spawn journal.Record) bool {
+	at := journal.Address{Instance: h.Instance, Attempt: spawn.Attempt, Key: spawn.Key}
+	return slices.ContainsFunc(h.Records, func(r journal.Record) bool {
+		return (r.Kind == journal.KindWait || r.Kind == journal.KindSelect) && (strings.Contains(r.Action, at.GroupSignal()) || strings.Contains(r.Action, at.EndedSignal()))
+	})
+}
+
+// closedLive reports whether the run's end cancelled a live child.
+func closedLive(h History) bool {
+	return slices.ContainsFunc(h.Page, func(r journal.Record) bool { return strings.Contains(string(r.Output), "cancelled with its parent") })
+}
