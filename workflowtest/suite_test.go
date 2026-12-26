@@ -36,3 +36,6 @@ func TestFlowsOnFiles(t *testing.T)  { workflowtest.FlowSuite(t, files()) }
 
 func TestJournalOnMemory(t *testing.T) { workflowtest.JournalSuite(t, memory()) }
 func TestJournalOnFiles(t *testing.T)  { workflowtest.JournalSuite(t, files()) }
+
+func TestInteractOnMemory(t *testing.T) { workflowtest.InteractSuite(t, memory()) }
+func TestInteractOnFiles(t *testing.T)  { workflowtest.InteractSuite(t, files()) }

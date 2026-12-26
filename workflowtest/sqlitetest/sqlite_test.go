@@ -49,3 +49,5 @@ func TestKillOnSQLite(t *testing.T) {
 		return s, err
 	})
 }
+
+func TestInteractOnSQLite(t *testing.T) { workflowtest.InteractSuite(t, sqlite()) }

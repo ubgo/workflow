@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -314,16 +315,16 @@ func TestCancelledPass(t *testing.T) {
 func TestStallStopsTheRun(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	sig := workflow.NewSignal[string]("s")
-	blocked := false
+	var blocked atomic.Bool // the abandoned branch still reads it
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
 		gate := make(chan struct{})
 		b := workflow.Go(ctx, func(ctx workflow.Ctx) (int, error) {
-			if blocked {
+			if blocked.Load() {
 				<-gate // fed by the body, which waits on its new call below
 			}
 			return workflow.Run(ctx, "side", one)
 		})
-		if blocked {
+		if blocked.Load() {
 			if _, err := workflow.Run(ctx, "new", one); err != nil {
 				return 0, err
 			}
@@ -339,11 +340,11 @@ func TestStallStopsTheRun(t *testing.T) {
 	if _, err := workflow.RunInline(bg, fl, 0, opts...); !errors.Is(err, workflow.ErrWaiting) {
 		t.Fatal(err)
 	}
-	blocked = true
+	blocked.Store(true)
 	if _, err := workflow.RunInline(bg, fl, 0, opts...); !errors.Is(err, workflow.ErrChanged) || !strings.Contains(err.Error(), "side#0") {
 		t.Fatal(err)
 	}
-	blocked = false
+	blocked.Store(false)
 	if err := st.Deliver(bg, "r", journal.Record{ID: "s", Output: []byte(`"x"`)}); err != nil {
 		t.Fatal(err)
 	}

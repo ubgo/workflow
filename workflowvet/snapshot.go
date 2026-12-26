@@ -250,8 +250,11 @@ func widens(old, now string) bool {
 		return true
 	}
 	a, b := bits[old], bits[now]
-	if a > 0 && (now == "float64" || now == "float32") || old == "float32" && now == "float64" {
+	if old == "float32" && now == "float64" {
 		return true
+	}
+	if a > 0 && (now == "float64" || now == "float32") { // exact up to 53 and 24 bits: a 64-bit id would change
+		return now == "float64" && a <= 32 || a <= 16
 	}
 	if a == 0 || b == 0 {
 		return false
