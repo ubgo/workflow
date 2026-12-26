@@ -115,3 +115,15 @@ var Job = workflow.Define("job", func(ctx workflow.Ctx, in string) (string, erro
 	_ = workflow.Event(ctx, "e", "fine")
 	return workflow.Do(ctx, "a", act{}, in) // want "flow job has JobRetry and makes a saved call"
 }, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3}))
+
+var unknownBody func(workflow.Ctx, int) (int, error)
+
+// Hidden's body is in no function of this package.
+var Hidden = workflow.Define("hidden", unknownBody) // want "cannot find the body"
+
+type service struct{}
+
+func (service) body(ctx workflow.Ctx, in int) (int, error) { return in, nil }
+
+// Method's body is a method, which the check reads as it does a function.
+var Method = workflow.Define("method", service{}.body)

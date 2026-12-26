@@ -25,19 +25,24 @@ type shape struct {
 	Len    int64            `json:"len,omitempty"`  // array
 	Key    string           `json:"key,omitempty"`  // map
 	Fields map[string]field `json:"fields,omitempty"`
+	// Pointer: its unset value is written as null, not as its type's zero.
+	Pointer bool `json:"pointer,omitempty"`
 }
 
 type field struct {
 	Type     *shape `json:"type"`
 	OmitZero bool   `json:"omitZero,omitempty"` // its tag leaves its zero out of the bytes
 	Required bool   `json:"required,omitempty"`
+	Quoted   bool   `json:"quoted,omitempty"` // the tag's string option: a number or a bool inside a string
 }
 
 // shapeOf describes a type. A type inside itself is named, not repeated.
 func shapeOf(t types.Type, open []types.Type) *shape {
 	t = types.Unalias(t)
 	if p, ok := t.(*types.Pointer); ok {
-		return shapeOf(p.Elem(), open)
+		s := shapeOf(p.Elem(), open)
+		s.Pointer = true
+		return s
 	}
 	if n, ok := t.(*types.Named); ok {
 		if ownJSON(n) {
@@ -73,11 +78,12 @@ func shapeOf(t types.Type, open []types.Type) *shape {
 func addFields(s *shape, x *types.Struct, open []types.Type) {
 	for i := range x.NumFields() {
 		f, tag := x.Field(i), reflect.StructTag(x.Tag(i))
+		named, _, _ := strings.Cut(tag.Get("json"), ",")
 		name, opts := jsonName(x, i)
 		if name == "" {
 			continue
 		}
-		if f.Embedded() && tag.Get("json") == "" { // its fields sit beside the others
+		if f.Embedded() && named == "" { // its fields sit beside the others
 			e := types.Unalias(f.Type())
 			if p, ok := e.(*types.Pointer); ok {
 				e = types.Unalias(p.Elem())
@@ -89,7 +95,7 @@ func addFields(s *shape, x *types.Struct, open []types.Type) {
 				continue
 			}
 		}
-		s.Fields[name] = field{Type: shapeOf(f.Type(), open), OmitZero: omits(f.Type(), opts), Required: tag.Get("workflow") == "required"}
+		s.Fields[name] = field{Type: shapeOf(f.Type(), open), OmitZero: omits(f.Type(), opts), Required: tag.Get("workflow") == "required", Quoted: quoted(f.Type(), opts)}
 	}
 }
 
@@ -124,6 +130,16 @@ func omits(t types.Type, opts string) bool {
 		return x.Len() == 0
 	}
 	return true
+}
+
+// quoted reports whether the tag's string option applies: to a string, a
+// number or a bool, and to a pointer to one.
+func quoted(t types.Type, opts string) bool {
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	_, basic := t.Underlying().(*types.Basic)
+	return basic && !ownJSON(t) && slices.Contains(strings.Split(opts, ","), "string")
 }
 
 // ownJSON reports whether a type encodes itself.
@@ -175,6 +191,7 @@ const (
 	fixVersion  = "raise the flow's Version and keep the old body with its types, or keep the field"
 	fixRequired = "tag it only once no saved payload without it can reach a reader"
 	fixOmit     = "add omitzero to its json tag"
+	fixInput    = "keep it as it was, or raise the flow's Version and keep the old body with its types"
 )
 
 // diff compares a payload with the last release's.
@@ -186,10 +203,14 @@ func diff(old, now *shape, path string, input bool) []string {
 	if old.Kind != now.Kind && !widens(old.Kind, now.Kind) {
 		return []string{fmt.Sprintf("%s was %s and is now %s: %s", at, old.Kind, now.Kind, fixVersion)}
 	}
-	if old.Kind != now.Kind {
-		return nil
-	}
 	var out []string
+	if input && old.Pointer != now.Pointer {
+		word := map[bool]string{true: "null", false: "its zero value"}
+		out = append(out, fmt.Sprintf("%s was saved as %s when unset in a call input and is now saved as %s, which stops waiting runs: %s", at, word[old.Pointer], word[now.Pointer], fixInput))
+	}
+	if old.Kind != now.Kind {
+		return out
+	}
 	switch old.Kind {
 	case "list", "array":
 		if old.Len != now.Len {
@@ -223,6 +244,13 @@ func diff(old, now *shape, path string, input bool) []string {
 		}
 		if is.Required && !was.Required {
 			out = append(out, fmt.Sprintf("field %s is now workflow:\"required\", so a saved payload without it stops its run: %s", p, fixRequired))
+		}
+		if was.Quoted != is.Quoted {
+			out = append(out, fmt.Sprintf("field %s changed the string option of its json tag, so neither side reads the other's: %s", p, fixVersion))
+			continue
+		}
+		if input && !was.OmitZero && is.OmitZero {
+			out = append(out, fmt.Sprintf("field %s now leaves its zero value out of a saved call input, which stops waiting runs: %s", p, fixInput))
 		}
 		if input && was.OmitZero && !is.OmitZero {
 			out = append(out, fmt.Sprintf("field %s no longer leaves its zero value out of a saved call input, which stops waiting runs: %s", p, fixOmit))
@@ -305,7 +333,8 @@ func (u *unit) types(dir string, opt Options) error {
 	}
 	for _, key := range slices.Sorted(maps.Keys(old)) { // a version that is gone, while its runs may not be
 		flow, isInput := strings.CutSuffix(key, " in")
-		if isInput && alive[flow].key == "" && !slices.Contains(opt.Accept, key) {
+		if isInput && strings.Count(key, " ") == 2 && // "report v1 in", not a call with the id "in"
+			alive[flow].key == "" && !slices.Contains(opt.Accept, key) {
 			broken = true
 			u.fail(u.files[0].Package, fmt.Sprintf("%s: this version is gone, and its runs with it: keep the body until none is live, or accept it", key))
 		}

@@ -23,7 +23,7 @@ type unit struct {
 
 	flows  []*flowDef
 	byVar  map[types.Object]*flowDef      // package variables that hold a flow
-	funcs  map[types.Object]*ast.FuncDecl // functions of the package
+	funcs  map[types.Object]*ast.FuncDecl // functions and methods of the package
 	accept map[int]map[string]bool        // file line: the //workflowvet: marks that cover it
 	report func(Finding)
 }
@@ -194,7 +194,7 @@ func (u *unit) index() {
 			}
 		}
 		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil {
+			if fd, ok := d.(*ast.FuncDecl); ok {
 				u.funcs[u.info.Defs[fd.Name]] = fd
 			}
 		}
@@ -302,6 +302,9 @@ func (u *unit) flowOf(c *ast.CallExpr) *flowDef {
 	if !d.ref {
 		d.body, d.bodyIdentity = u.function(c.Args[1])
 		opts = c.Args[2:]
+		if d.body == nil {
+			u.advise(c.Args[1].Pos(), "the check cannot find the body of this flow, so nothing is checked about its calls: give Define a function or a method of this package")
+		}
 	}
 	for _, o := range opts {
 		oc, ok := astutil.Unparen(o).(*ast.CallExpr)
@@ -340,14 +343,33 @@ func (u *unit) function(e ast.Expr) (ast.Node, types.Object) {
 		if fd := u.funcs[obj]; fd != nil && fd.Body != nil {
 			return fd.Body, obj
 		}
-	case *ast.CallExpr: // a function that returns the body
-		if id, ok := astutil.Unparen(e.Fun).(*ast.Ident); ok {
-			if fd := u.funcs[u.info.Uses[id]]; fd != nil && fd.Body != nil {
-				return fd.Body, u.info.Uses[id]
+	case *ast.SelectorExpr: // a method of a value
+		if obj := u.method(e); obj != nil {
+			if fd := u.funcs[obj]; fd != nil && fd.Body != nil {
+				return fd.Body, obj
 			}
+		}
+	case *ast.CallExpr: // a function or method that returns the body
+		var obj types.Object
+		switch f := astutil.Unparen(e.Fun).(type) {
+		case *ast.Ident:
+			obj = u.info.Uses[f]
+		case *ast.SelectorExpr:
+			obj = u.method(f)
+		}
+		if fd := u.funcs[obj]; fd != nil && fd.Body != nil {
+			return fd.Body, obj
 		}
 	}
 	return nil, nil
+}
+
+// method is the function a selector names, as it was declared.
+func (u *unit) method(e *ast.SelectorExpr) types.Object {
+	if f, ok := u.info.Uses[e.Sel].(*types.Func); ok {
+		return f.Origin()
+	}
+	return nil
 }
 
 // signal reads a signal expression: its payload type, and its name when the
@@ -401,7 +423,11 @@ func (u *unit) reach(body ast.Node) []ast.Node {
 			if !ok {
 				return true
 			}
-			if fd := u.funcs[u.info.Uses[id]]; fd != nil && fd.Body != nil && u.takesCtx(fd.Type) && !seen[fd.Body] {
+			obj := u.info.Uses[id]
+			if f, ok := obj.(*types.Func); ok {
+				obj = f.Origin()
+			}
+			if fd := u.funcs[obj]; fd != nil && fd.Body != nil && u.takesCtx(fd.Type) && !seen[fd.Body] {
 				seen[fd.Body] = true
 				out = append(out, fd.Body)
 			}
