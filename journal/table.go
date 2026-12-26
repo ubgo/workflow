@@ -88,6 +88,7 @@ type RunState struct {
 	DueAt         time.Time              `json:"dueAt,omitzero"`
 	Waits         []Waiting              `json:"waits,omitempty"`
 	ChangedBy     RunID                  `json:"changedBy,omitempty"` // the child that stopped this run as changed
+	ChangedAt     time.Time              `json:"changedAt,omitzero"`  // since when the run stands changed
 	Output        []byte                 `json:"output,omitempty"`
 	Err           *SavedError            `json:"err,omitempty"`
 	Anchor        string                 `json:"anchor,omitempty"`

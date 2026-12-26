@@ -49,6 +49,9 @@ func Go[T any](ctx Ctx, fn func(ctx Ctx) (T, error), opts ...GoOption) *Future[T
 	if err := sc.checkGoroutine(); err != nil {
 		return fail(err)
 	}
+	if err := sc.checkBusy(); err != nil {
+		return fail(err)
+	}
 	if err := p.becomeFlow("Go"); err != nil {
 		return fail(err)
 	}
@@ -78,14 +81,13 @@ func (u *Future[T]) run(ctx Ctx, sc *scope, fn func(Ctx) (T, error)) {
 		p.branches.Done()
 	}()
 	sc.owner = p.own()
-	func() {
-		defer func() {
-			if v := recover(); v != nil {
-				u.err = panicError("in a Go branch", v)
-			}
-		}()
-		u.v, u.err = fn(ctx)
+	defer func() {
+		if v := recover(); v != nil { // it fails the run, as one in the body does, whatever the body makes of this branch
+			returned = false
+			p.setFault(panicError("in a Go branch", v))
+		}
 	}()
+	u.v, u.err = fn(ctx)
 	returned = true
 }
 
@@ -98,6 +100,9 @@ func (u *Future[T]) Get(ctx Ctx) (T, error) {
 		return zero, err
 	}
 	if err := sc.checkGoroutine(); err != nil {
+		return zero, err
+	}
+	if err := sc.checkBusy(); err != nil {
 		return zero, err
 	}
 	if p := u.p; p != nil {

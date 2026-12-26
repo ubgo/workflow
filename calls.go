@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"time"
 
 	"github.com/ubgo/workflow/internal/seal"
@@ -191,7 +190,7 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 	case r.Status == journal.StatusDone:
 		return savedResult[T](p, r)
 	case r.Status == journal.StatusFailed: // for good: only a reset runs it again
-		return zero, callError(p.codes, r)
+		return zero, p.callError(r)
 	case p.req.Replay:
 		return zero, p.park(m.sc)
 	case r.Status == journal.StatusRetry || r.Status == journal.StatusSnooze:
@@ -252,8 +251,10 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 		return zero, err
 	}
 	saved, err := savedResult[T](p, r)
-	if probe := seal.ProbeOf(p.base); probe != nil && err == nil && !reflect.DeepEqual(v, saved) {
-		probe.Lossy(r.Key, v, saved)
+	if probe := seal.ProbeOf(p.base); probe != nil && err == nil {
+		if field, lost := seal.Lost(v, saved); lost {
+			probe.Lossy(r.Key, field, v, saved)
+		}
 	}
 	return saved, err
 }
@@ -297,12 +298,12 @@ func runTry[T any](c callCtx, sc *scope, w work[T], info CallInfo) (T, error) {
 	late := fmt.Errorf("%w: no answer within %v (an action that ignores its context may still be running)", ErrTimeout, w.timeout)
 	select {
 	case o := <-ch:
-		if o.err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if o.err != nil && c.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return o.v, late // whatever the action called it
 		}
 		return o.v, o.err
 	case <-ctx.Done():
-		if !errors.Is(ctx.Err(), context.DeadlineExceeded) { // the pass was cancelled: its calls in flight are waited for
+		if c.Err() != nil { // the pass was stopped, not this try: its calls in flight are waited for
 			o := <-ch
 			return o.v, o.err
 		}
@@ -369,7 +370,7 @@ func (p *pass) fail(r journal.Record, cause error) error {
 	if err := p.put(r); err != nil {
 		return err
 	}
-	return callError(p.codes, r)
+	return p.callError(r)
 }
 
 // backoff is what a call between tries waits for.

@@ -36,6 +36,19 @@ func (c flowCtx) Value(key any) any {
 	return c.Context.Value(key)
 }
 
+// bodyCtx is what a pass's body stands on: the host's ctx without the state of
+// a call the host itself runs in (RunInline inside a Do), whose key is not
+// this run's.
+type bodyCtx struct{ context.Context }
+
+func (c bodyCtx) Value(key any) any {
+	switch key.(type) {
+	case callStateKey, compensatesKey:
+		return nil
+	}
+	return c.Context.Value(key)
+}
+
 // valuesCtx takes its values from another context and everything else, the
 // library's own values included, from the flow's.
 type valuesCtx struct {

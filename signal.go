@@ -74,7 +74,8 @@ func Wait[T any](ctx Ctx, id string, s Signal[T], opts ...WaitOption) (T, error)
 	if err != nil {
 		return zero, err
 	}
-	return took.value.(T), nil
+	v, _ := took.value.(T) // a null in a Signal[any] is a nil, which holds no T
+	return v, nil
 }
 
 // Case is one way a Select ends: On a signal, or OnTimeout.
@@ -88,7 +89,7 @@ type Case[R any] struct {
 // and runs after the decision is saved, so it may make saved calls.
 func On[T, R any](s Signal[T], fn func(ctx Ctx, v T) (R, error)) Case[R] {
 	src := sourceOf(s)
-	return Case[R]{src: &src, run: func(ctx Ctx, v any) (R, error) { return fn(ctx, v.(T)) }}
+	return Case[R]{src: &src, run: func(ctx Ctx, v any) (R, error) { x, _ := v.(T); return fn(ctx, x) }}
 }
 
 // OnTimeout runs fn when none of the signals arrived within d of the moment

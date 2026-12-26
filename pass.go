@@ -67,6 +67,7 @@ type pass struct {
 	waitKey   string
 	moved     time.Time // when a goroutine last made or finished a call
 	bytes     int64     // of saved results
+	seq       int64     // of the latest record, as this pass counts them
 	flowCall  string    // the first call that made the body a flow
 	jobUse    string    // what the body did as a job's one call
 	parked    int
@@ -80,7 +81,7 @@ type pass struct {
 
 func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass {
 	p := &pass{req: req, run: req.Begun, flow: s.name, version: s.version, retry: s.retry, job: s.jobRetry, accepts: map[string]reflect.Type{},
-		codec: codecOr(req.Codec), grace: req.Grace, limits: req.Limits, base: ctx, store: context.WithoutCancel(ctx), faulted: make(chan struct{}),
+		codec: codecOr(req.Codec), grace: req.Grace, limits: req.Limits, base: bodyCtx{ctx}, store: context.WithoutCancel(ctx), faulted: make(chan struct{}),
 		recs: map[string]journal.Record{}, counts: map[string]int{}, equal: map[string]int{}, branchIDs: map[string]bool{}, pending: map[string]bool{},
 		reached: map[string]bool{}, owners: map[int64]bool{}, active: 1, moved: time.Now()}
 	p.cond = sync.NewCond(&p.mu)
@@ -271,6 +272,7 @@ func (p *pass) load(snap journal.Snapshot) {
 			continue
 		}
 		p.recs[r.Key] = r
+		p.seq = max(p.seq, r.Seq)
 		p.pending[r.Key] = true
 		p.bytes += int64(len(r.Output))
 		if r.RunsOrWaits() && p.flowCall == "" {
@@ -361,7 +363,12 @@ func (p *pass) put(r journal.Record) error {
 	if err == nil {
 		r.Input = nil
 		p.bytes += int64(len(r.Output) - len(p.recs[r.Key].Output))
-		p.recs[r.Key] = r
+		mine := r // the store numbers records in the order they are put, as this does
+		if mine.Seq = p.recs[r.Key].Seq; mine.Seq == 0 {
+			p.seq++
+			mine.Seq = p.seq
+		}
+		p.recs[r.Key] = mine
 		p.moved = time.Now()
 	}
 	p.mu.Unlock()
@@ -449,7 +456,11 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 		return out
 	}
 	if fault != nil {
-		return fail(faultEnd(*fault), *fault)
+		as := faultEnd(*fault)
+		if as == journal.PassFailed && p.flowCall != "" {
+			out.Anchor = p.anchor(*fault)
+		}
+		return fail(as, *fault)
 	}
 	switch {
 	case p.parked > 0 && len(p.pending) > 0 && !p.abandoned:
@@ -536,19 +547,23 @@ func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
 }
 
 // anchor is the call an operator resets a failed run from: the failed call
-// the error wraps, else the last one that failed (p.mu held).
+// the error wraps, the earliest of several, else the last one that failed
+// (p.mu held).
 func (p *pass) anchor(err error) string {
-	var last journal.Record
+	var last, wrapped journal.Record
 	for _, r := range p.recs {
 		if r.Status != journal.StatusFailed {
 			continue
 		}
-		if wrapsCall(err, r.Key) {
-			return r.Key
+		if wrapsCall(err, r.Key) && (wrapped.Key == "" || r.Seq < wrapped.Seq) {
+			wrapped = r
 		}
 		if r.Seq > last.Seq || last.Key == "" || r.Seq == last.Seq && strings.Compare(r.Key, last.Key) > 0 {
 			last = r
 		}
+	}
+	if wrapped.Key != "" {
+		return wrapped.Key
 	}
 	return last.Key
 }

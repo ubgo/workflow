@@ -70,17 +70,16 @@ const (
 
 // PassResult is how one pass ended.
 type PassResult struct {
-	End       PassEnd
-	Output    []byte
-	Err       error
-	Saved     *SavedError // Err as it is saved
-	WakeAt    time.Time   // the earliest timer (zero: a signal only)
-	Waiting   []Waiting
-	Unreached []string // done, failed: saved records the pass never reached
-	Anchor    string   // failed: the failed call the error wraps, else the last failed one
-	Reached   []string // the records the pass reached, in order
-	Continue  *Continue
-	Progress  []byte
+	End      PassEnd
+	Output   []byte
+	Err      error
+	Saved    *SavedError // Err as it is saved
+	WakeAt   time.Time   // the earliest timer (zero: a signal only)
+	Waiting  []Waiting
+	Anchor   string   // failed: the failed call the error wraps, else the last failed one
+	Reached  []string // the records the pass reached, in order
+	Continue *Continue
+	Progress []byte
 	// A plain job's body.
 	BodyTries, BodySnoozes int
 	BodyDefinite           bool
@@ -203,6 +202,7 @@ type Observed struct {
 	Flow     string
 	Version  int
 	Instance string
+	Next     string // with status continued: the next generation's instance id
 	Record   Record // never the input, in any form
 	Status   RunStatus
 	Err      error

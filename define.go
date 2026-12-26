@@ -263,6 +263,9 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In, opts ...ContinueOption) er
 		return err
 	}
 	p := sc.p
+	if p.fault.Load() != nil || p.unwinding(sc) { // in a defer of a run that is stopping
+		return p.halt(nil)
+	}
 	if err := sc.checkGoroutine(); err != nil {
 		return err
 	}

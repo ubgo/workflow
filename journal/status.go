@@ -40,6 +40,7 @@ const (
 	RunFailed    RunStatus = "failed"    // the body returned an error; an operator may resume or reset it
 	RunChanged   RunStatus = "changed"   // the code does not fit the history; as failed
 	RunCancelled RunStatus = "cancelled" // ended by a cancel
+	RunContinued RunStatus = "continued" // only as an Observer sees it: a generation ended, and the run goes on
 )
 
 // Ended reports whether a run in this status is over for good. A failed or

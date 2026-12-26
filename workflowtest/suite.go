@@ -146,6 +146,7 @@ func (s *suite) reset(run string, req journal.ResetRequest) error {
 	if err != nil {
 		return err
 	}
+	req.Now = s.clock.Now()
 	if err := s.store.Reset(ctx, id, b.Lease, req); err != nil {
 		return errors.Join(err, s.store.Settle(ctx, b.Lease, journal.Settlement{Run: id, Abandon: true}))
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"strconv"
@@ -301,7 +302,7 @@ func canonical(v any) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: a %T does not encode as an input: %w", ErrMisuse, v, err)
 	}
-	if hasBadUTF8(v, b) {
+	if !utf8.Valid(b) || hasBadUTF8(v, b) { // raw JSON passes through Marshal as it is
 		return nil, fmt.Errorf("%w: a string in the input is not valid UTF-8 (put binary in a []byte)", ErrMisuse)
 	}
 	return canonicalJSON(b)
@@ -313,6 +314,9 @@ func canonicalJSON(b []byte) ([]byte, error) {
 	var x any
 	if err := d.Decode(&x); err != nil {
 		return nil, err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("more than one JSON value")
 	}
 	return json.Marshal(x)
 }

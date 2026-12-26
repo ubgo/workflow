@@ -142,7 +142,7 @@ func (st *RunState) view() View {
 		Version: st.Version, PrevPin: st.PrevPin, Instance: st.Instance, FirstInstance: st.FirstInstance, Generation: st.Generation,
 		Attempt: st.Attempt, Attempts: slices.Clone(st.Attempts), KeyHash: st.KeyHash, StartInput: st.StartInput, Input: st.Input,
 		Writer: st.Writer, Output: st.Output, Err: st.Err, Anchor: st.Anchor, DueAt: st.DueAt, Waits: slices.Clone(st.Waits),
-		Progress: st.Progress, Created: st.Created, Ended: st.Ended, TimeoutFrom: st.TimeoutFrom, BodyTries: st.BodyTries, BodyDefinite: st.BodyDefinite && st.Status == RunFailed, BodyErrs: slices.Clone(st.BodyErrs),
+		Progress: st.Progress, Created: st.Created, Ended: st.Ended, TimeoutFrom: st.TimeoutFrom, BodyTries: st.BodyTries, BodyDefinite: st.BodyDefinite, BodyErrs: slices.Clone(st.BodyErrs),
 		Declines: copyMap(st.Declines), Children: slices.Clone(st.Children), Records: st.records(), Inputs: map[string][]byte{},
 		Page: slices.Clone(st.Page)}
 	if st.Parent != nil {
@@ -219,7 +219,15 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 				return err
 			}
 		}
-		if req.Resume && (st.Status == RunFailed || st.Status == RunChanged) {
+		resumes := req.Resume && (st.Status == RunFailed || st.Status == RunChanged)
+		if st.Status.Stopped() && !resumes {
+			b = st.begun()
+			return nil
+		}
+		if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the resume, so a refusal changes nothing
+			return fmt.Errorf("%w: run %s is on version %d, this body is version %d", ErrPinned, st.Run, st.Pin, req.Version)
+		}
+		if resumes {
 			if st.Status == RunFailed && st.plainJob() {
 				return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
 			}
@@ -227,12 +235,9 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 				return err
 			}
 		}
-		if st.Status.Stopped() {
+		if st.Status == RunQueued && st.BodyTries+st.BodySnoozes > 0 && st.DueAt.After(req.Now) { // a job between tries
 			b = st.begun()
 			return nil
-		}
-		if !Takes(st.Pin, req.Version, req.UpgradeFrom) {
-			return fmt.Errorf("%w: run %s is on version %d, this body is version %d", ErrPinned, st.Run, st.Pin, req.Version)
 		}
 		st.reclaim()
 		if st.BodyStarted.IsZero() {
@@ -285,7 +290,7 @@ func (st *RunState) lease(operator bool) Begun {
 }
 
 func (st *RunState) begun() Begun {
-	return Begun{Status: st.Status, Count: len(st.Calls) + len(st.Signals), Declines: copyMap(st.Declines), Instance: st.Instance,
+	return Begun{Status: st.Status, DueAt: st.DueAt, Count: len(st.Calls) + len(st.Signals), Declines: copyMap(st.Declines), Instance: st.Instance,
 		FirstInstance: st.FirstInstance, Generation: st.Generation, Attempt: st.Attempt, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
 		KeyHash: st.KeyHash, Input: st.Input, Writer: st.Writer, Dry: st.Dry, Labels: copyMap(st.Labels), BodyTries: st.BodyTries,
 		BodySnoozes: st.BodySnoozes, BodyReclaims: st.BodyReclaims, BodyStarted: st.BodyStarted, TimeoutFrom: st.TimeoutFrom,

@@ -134,7 +134,7 @@ func PlanReset(v View, req ResetRequest) (ResetPlan, error) {
 		p.Raises = append(p.Raises, id)
 	}
 	slices.Sort(p.Raises)
-	p.describe(v, calls, raise)
+	p.describe(v, calls, raise, req.DropSignals)
 	return p, nil
 }
 
@@ -206,11 +206,11 @@ func (p *ResetPlan) compensated(calls []Record, x Record, keep bool) error {
 }
 
 // describe fills the calls that run again and the unknown ones of the past.
-func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool) {
+func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop bool) {
 	untaken := map[string]string{} // signal name: the oldest kept record free after the reset
 	took := map[string]bool{}
 	for _, r := range calls {
-		if r.Seq < p.fromSeq && r.Took != "" {
+		if (r.Seq < p.fromSeq || drop) && r.Took != "" { // dropped: the signals it took stay taken
 			took[r.Took] = true
 		}
 	}

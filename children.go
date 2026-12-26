@@ -96,7 +96,7 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 	case m.found && r.Status == journal.StatusDone:
 		return savedResult[Out](p, r)
 	case m.found && r.Status == journal.StatusFailed:
-		return zero, callError(p.codes, r)
+		return zero, p.callError(r)
 	case m.found && p.req.Replay:
 		return zero, p.park(m.sc)
 	}
@@ -179,7 +179,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 		if err := p.put(r); err != nil {
 			return zero, err
 		}
-		return zero, callError(p.codes, r)
+		return zero, p.callError(r)
 	case due:
 		if !set.detach {
 			if err := p.req.Starter.CancelChild(p.store, journal.ChildRef{Flow: flow, Key: r.Child}); err != nil {
@@ -190,7 +190,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 		if err := p.put(r); err != nil {
 			return zero, err
 		}
-		return zero, callError(p.codes, r)
+		return zero, p.callError(r)
 	}
 	return zero, p.park(sc, journal.Waiting{Kind: journal.KindCall, Key: r.Key, Child: r.Child, Until: r.WakeAt})
 }

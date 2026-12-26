@@ -98,11 +98,20 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 		return zero, set.bad
 	}
 	var mu sync.Mutex
-	var lossy []string
-	ctx := seal.WithProbe(context.Background(), &seal.Probe{Lossy: func(key string, live, saved any) {
+	var lossy, unknown []string
+	ctx := seal.WithProbe(context.Background(), &seal.Probe{Lossy: func(key, field string, live, saved any) {
 		mu.Lock()
 		defer mu.Unlock()
-		lossy = append(lossy, fmt.Sprintf("the result of %s changes when it is saved: the call returned %+v, the flow gets %+v", key, live, saved))
+		if field != "" {
+			field = "field " + field + " of "
+		}
+		lossy = append(lossy, fmt.Sprintf("%sthe result of %s changes when it is saved: the call returned %+v, the flow gets %+v", field, key, live, saved))
+	}, Unregistered: func(key, target string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if s := fmt.Sprintf("the flow asks the failure of %s for %s, which has no error code, so the answer is always no: register it, and pass the table with Errors", key, target); !slices.Contains(unknown, s) {
+			unknown = append(unknown, s)
+		}
 	}})
 	store, id := journal.NewMemoryJournal(), workflow.RunID("check")
 	run := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id), workflow.WithErrors(set.codes), workflow.Answers(set.answer),
@@ -110,6 +119,9 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	out, err := workflow.RunInline(ctx, fl, in, append(run, set.inline...)...)
 	for _, l := range lossy {
 		t.Errorf("workflowtest: %s", l)
+	}
+	for _, u := range unknown {
+		t.Logf("workflowtest: %s", u)
 	}
 	if errors.Is(err, workflow.ErrWaiting) {
 		t.Fatalf("workflowtest: the flow waits and the test has no answer: %v (use Answers)", err)
@@ -179,6 +191,18 @@ func (s *checkSettings) review(t TB, h History) {
 				t.Logf("workflowtest: %s and %s are equal requests", prev, r.Key)
 			}
 		}
+		if r.Kind == journal.KindCall && r.InputFP != "" && !slices.Contains(s.equal, r.ID) {
+			if who := r.ID + " " + r.InputFP; first[who] != "" {
+				t.Logf("workflowtest: %s and %s are equal requests: two children do the same work; AllowEqual(%q) when it is meant", first[who], r.Key, r.ID)
+			} else {
+				first[who] = r.Key
+			}
+		}
+		if r.Kind == journal.KindSpawn && !slices.Contains(s.equal, r.ID) {
+			if n := equalItems(h, r.Key); n > 0 {
+				t.Logf("workflowtest: %s has %d item(s) equal to an earlier one: put the item's id in the input, or AllowEqual(%q) when it is meant", r.Key, n, r.ID)
+			}
+		}
 		if r.Kind == journal.KindDo && !r.Keyed && !r.ReadOnly {
 			t.Logf("workflowtest: %s (%s) does not say it sends its CallKey (Keyed) or only reads (ReadOnly): a crash or a reset may repeat its effect", r.Key, r.Action)
 		}
@@ -189,6 +213,18 @@ func (s *checkSettings) review(t TB, h History) {
 			t.Errorf("workflowtest: the flow ended and cancelled the children of %s, whose group it never waited on: add Detach to a fire-and-forget Spawn", r.Key)
 		}
 	}
+}
+
+// equalItems counts the children of a Spawn whose item came before: their
+// identity ends in an occurrence above 0.
+func equalItems(h History, spawn string) int {
+	n := 0
+	for _, c := range h.Children {
+		if c.Record == spawn && !strings.HasSuffix(c.Identity, "#0") {
+			n++
+		}
+	}
+	return n
 }
 
 // readGroup reports whether the body waited on a Spawn's group.

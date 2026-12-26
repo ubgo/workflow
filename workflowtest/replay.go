@@ -104,10 +104,10 @@ func replayOne(ctx context.Context, defs []workflow.Definition, h History, set r
 		return fmt.Sprintf("no body serves version %d: keep it registered until its runs are gone", h.Pin)
 	}
 	for _, r := range h.Untaken() {
-		if _, own := journal.AddressOf(r.ID); own {
+		if _, own := journal.AddressOf(r.ID); own || h.Status.Ended() {
 			continue
 		}
-		if err := d.CheckSignal(r.ID, r.Output); err != nil {
+		if err := d.CheckSignal(r.ID, r.Output); err != nil && !errors.Is(err, workflow.ErrUnknownSignal) { // one the body does not accept is never read
 			return fmt.Sprintf("kept %s: %v", r.Key, err)
 		}
 	}
@@ -127,6 +127,9 @@ func replayOne(ctx context.Context, defs []workflow.Definition, h History, set r
 
 // compare says how a replay differs from its history, "" when it does not.
 func compare(h History, res journal.PassResult, set replaySettings) string {
+	if res.End == journal.PassLost { // a check that did not happen must not pass
+		return fmt.Sprintf("the replay could not run: %v", res.Err)
+	}
 	if h.Status == journal.RunFailed && h.Anchor != "" {
 		return compareFailed(h, res)
 	}
@@ -141,7 +144,7 @@ func compare(h History, res journal.PassResult, set replaySettings) string {
 		return ""
 	case journal.PassWaiting:
 		if h.Status == journal.RunDone {
-			return "the run is done, and the code now waits at " + res.Waiting[0].Key
+			return "the run is done, and the code now waits at " + res.Reached[len(res.Reached)-1]
 		}
 		return ""
 	case journal.PassFailed:

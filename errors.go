@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -166,11 +168,14 @@ func (t *ErrorCodes) encode(err error) (string, []byte) {
 		out = append(out, codeAbandoned)
 	}
 	if t != nil {
+		// An error's own Is and As may ask this table again, so no lock is held
+		// while they run.
 		t.mu.RLock()
-		defer t.mu.RUnlock()
-		match(t.codes)
-		for code, typ := range t.types {
-			v := reflect.New(typ)
+		codes, types := maps.Clone(t.codes), maps.Clone(t.types)
+		t.mu.RUnlock()
+		match(codes)
+		for _, code := range slices.Sorted(maps.Keys(types)) { // sorted: of two types that match, always the same one is kept
+			v := reflect.New(types[code])
 			if errors.As(err, v.Interface()) {
 				if b, jerr := json.Marshal(v.Interface()); jerr == nil && typed == nil {
 					out, typed = append(out, code), b
@@ -189,16 +194,12 @@ func (t *ErrorCodes) savedIs(code string, target error) bool {
 	if code == "" || target == nil {
 		return false
 	}
-	var own map[string]error
-	if t != nil {
-		t.mu.RLock()
-		defer t.mu.RUnlock()
-		own = t.codes
-	}
 	for _, c := range strings.Split(code, "+") {
 		s := builtin[c]
-		if s == nil {
-			s = own[c]
+		if s == nil && t != nil {
+			t.mu.RLock()
+			s = t.codes[c]
+			t.mu.RUnlock()
 		}
 		if s != nil && (sameError(s, target) || errors.Is(s, target)) {
 			return true
@@ -260,16 +261,64 @@ type CallError struct {
 	table *ErrorCodes
 	typed []byte
 	child *RunError // a Call: how the child ended
+	probe *seal.Probe
 }
 
 // Error names the call and says what went wrong.
 func (e *CallError) Error() string { return e.Call + ": " + e.Message }
 
 // Is reports whether the saved codes stand for target.
-func (e *CallError) Is(target error) bool { return e.table.savedIs(e.Code, target) }
+func (e *CallError) Is(target error) bool {
+	if e.table.savedIs(e.Code, target) {
+		return true
+	}
+	if e.probe != nil && target != errAbandoned && !e.table.has(target) {
+		e.probe.Unregistered(e.Call, fmt.Sprintf("%q", target))
+	}
+	return false
+}
 
 // As finds an error of a registered type.
-func (e *CallError) As(target any) bool { return e.table.savedAs(e.Code, e.typed, target) }
+func (e *CallError) As(target any) bool {
+	if e.table.savedAs(e.Code, e.typed, target) {
+		return true
+	}
+	if t := reflect.TypeOf(target); e.probe != nil && t != nil && t.Kind() == reflect.Pointer && !e.table.hasType(t.Elem()) && !ours(t.Elem()) {
+		e.probe.Unregistered(e.Call, t.Elem().String())
+	}
+	return false
+}
+
+// has reports whether some code stands for a sentinel.
+func (t *ErrorCodes) has(target error) bool {
+	codes := []string{}
+	for c := range builtin {
+		codes = append(codes, c)
+	}
+	if t != nil {
+		t.mu.RLock()
+		codes = slices.AppendSeq(codes, maps.Keys(t.codes))
+		t.mu.RUnlock()
+	}
+	return t.savedIs(strings.Join(codes, "+"), target)
+}
+
+func (t *ErrorCodes) hasType(typ reflect.Type) bool {
+	if t == nil {
+		return false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return slices.ContainsFunc(slices.Collect(maps.Values(t.types)), func(r reflect.Type) bool { return r.AssignableTo(typ) })
+}
+
+// ours reports whether an error type is this package's own.
+func ours(t reflect.Type) bool {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.PkgPath() == reflect.TypeFor[CallError]().PkgPath()
+}
 
 // Unwrap returns the child's *RunError when a Call failed because its child
 // did.
@@ -280,6 +329,13 @@ func (e *CallError) Unwrap() error {
 	return e.child
 }
 
+// callError is a failed call's error in this pass, watched by a test's probe.
+func (p *pass) callError(r journal.Record) *CallError {
+	e := callError(p.codes, r)
+	e.probe = seal.ProbeOf(p.base)
+	return e
+}
+
 // callError rebuilds a failed call's error from its record.
 func callError(t *ErrorCodes, r journal.Record) *CallError {
 	e := &CallError{Call: r.Key, Attempts: r.Tries, table: t}
@@ -288,7 +344,7 @@ func callError(t *ErrorCodes, r journal.Record) *CallError {
 	}
 	e.Message, e.Code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
 	if c := r.Err.End; c != nil {
-		e.child = &RunError{Ref: RunRef(c.Ref), Status: c.Status, Resumable: !c.Status.Ended(), Err: endError(t, c.Status, c.Err, c.Code, nil)}
+		e.child = &RunError{Ref: RunRef(c.Ref), Status: c.Status, Resumable: !c.Status.Ended(), Err: endError(t, c.Status, c.Err, c.Code, c.Type)}
 	}
 	return e
 }

@@ -13,7 +13,8 @@ type RunLock interface {
 	// ErrKeyConflict, a dry mark that differs with ErrMisuse and a body of a
 	// version the run is not pinned to with ErrPinned, and never moves the
 	// pin. A run that stopped comes back with its status and no lease, unless
-	// the request resumes it.
+	// the request resumes it; so does a job whose next try is not due yet
+	// (queued, with its DueAt).
 	Begin(ctx context.Context, req BeginRequest) (Begun, error)
 
 	// Settle ends what Begin began and gives the run back. A stale lease
@@ -63,9 +64,10 @@ type Parent struct {
 
 // Begun is what a pass is told about its run.
 type Begun struct {
-	Lease         Lease // empty when the run had stopped
+	Lease         Lease // empty when the run had stopped, or is not due
 	Status        RunStatus
-	Count         int // records and kept signals; 0: the pass never reads the journal
+	DueAt         time.Time // queued: when the next try is due
+	Count         int       // records and kept signals; 0: the pass never reads the journal
 	Declines      map[string]int
 	Instance      string
 	FirstInstance string

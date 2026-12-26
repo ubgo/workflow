@@ -37,17 +37,20 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
 			st.Output = set.Output
 			return end(tx, st, RunDone, set.Now)
 		case RunCancelled:
+			if set.Status == RunFailed { // cancelled while its last try failed: a reset of its parent asks how
+				st.body(set)
+			}
 			return end(tx, st, RunCancelled, set.Now)
 		case RunFailed:
 			st.Status, st.Anchor = RunFailed, set.Anchor
 			st.body(set)
 			return deliverEnd(tx, st, set.Now)
 		case RunChanged:
-			st.Status = RunChanged
+			st.Status, st.ChangedAt = RunChanged, set.Now
 			return markParent(tx, st, set.Now)
 		case RunWaiting:
 			if child, why := st.changedChild(set.Waits); child != "" {
-				st.stopFor(child, why)
+				st.stopFor(child, why, set.Now)
 				return markParent(tx, st, set.Now)
 			}
 			st.Status, st.DueAt, st.Waits = RunWaiting, set.DueAt, set.Waits
@@ -107,7 +110,9 @@ func cancelRun(tx Tx, st *RunState, now time.Time) error {
 		st.CancelAsked = true
 		return nil
 	}
-	st.Err = nil
+	if st.Status != RunFailed { // why it failed stays on its page
+		st.Err = nil
+	}
 	st.Token++
 	return end(tx, st, RunCancelled, now)
 }
@@ -168,6 +173,7 @@ func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
 
 // fresh makes the run due now with no result and no body count.
 func (st *RunState) fresh(now time.Time) {
+	st.restartClocks(now)
 	st.Status, st.DueAt, st.Waits, st.Wake = RunQueued, now, nil, false
 	st.Output, st.Err, st.Anchor, st.Ended, st.ChangedBy = nil, nil, "", time.Time{}, ""
 	st.BodyTries, st.BodySnoozes, st.BodyReclaims, st.BodyDefinite, st.BodyStarted = 0, 0, 0, false, time.Time{}

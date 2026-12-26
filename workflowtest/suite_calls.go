@@ -21,6 +21,7 @@ func FlowSuite(t *testing.T, h Harness) {
 	t.Run("signals", func(t *testing.T) { signalCases(t, h) })
 	t.Run("children", func(t *testing.T) { childCases(t, h) })
 	t.Run("reset", func(t *testing.T) { resetCases(t, h) })
+	t.Run("stopped", func(t *testing.T) { stoppedCases(t, h) })
 	t.Run("generations", func(t *testing.T) { generationCases(t, h) })
 }
 

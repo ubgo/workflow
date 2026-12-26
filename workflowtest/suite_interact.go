@@ -381,6 +381,7 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 		s.die("an operator's lease: %v", berr)
 	}
 	before := fmt.Sprint(v.Attempt, v.Status, len(v.Records))
+	req.Now = s.clock.Now()
 	err = s.store.Reset(ctx, v.Run, b.Lease, req)
 	if err != nil {
 		if serr := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true}); serr != nil {

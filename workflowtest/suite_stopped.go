@@ -1,0 +1,212 @@
+package workflowtest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/journal"
+)
+
+// still is a fake clock RunInline does not move: a run that sleeps parks.
+type still struct{ clock.Clock }
+
+func (s *suite) still() workflow.InlineOption { return workflow.Clock(still{s.clock}) }
+
+// notFound is an error a host keeps by type.
+type notFound struct{ Shop string }
+
+func (e *notFound) Error() string { return "no shop " + e.Shop }
+
+// stoppedCases are what a run that stopped, or that stands between tries,
+// still knows when it goes on.
+func stoppedCases(t *testing.T, h Harness) {
+	h.run(t, "a declined job started again by its parent's reset sends a new key", func(s *suite) {
+		job := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) { return s.world.call(ctx, "pay", in, true) })
+		one := workflow.Define("one", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "pay", job, in) })
+		many := workflow.Define("many", func(ctx workflow.Ctx, in string) (string, error) {
+			g, err := workflow.Spawn(ctx, "pay", job, []string{in})
+			if err != nil {
+				return "", err
+			}
+			r, err := workflow.Wait(ctx, "w", g.Done())
+			if err != nil || r.Failed > 0 {
+				return "", fmt.Errorf("%d failed: %w", r.Failed, err)
+			}
+			return r.Children[0].Out, nil
+		})
+		for _, fl := range []workflow.Flow[string, string]{one, many} {
+			in := fl.Name()
+			s.world.failNext("pay", workflow.Permanent(errBoom), errBoom)
+			_, _ = inline(s, fl, in, in)
+			s.mustReset(in, journal.ResetRequest{From: "pay#0"})
+			_, _ = inline(s, fl, in, in) // fails with no answer: the key stays
+			s.mustReset(in, journal.ResetRequest{From: "pay#0"})
+			done(s, fl, in, in)
+			k := s.world.keysOf("pay " + in)
+			s.equal(in+": the keys", fmt.Sprint(len(k), k[0] != k[1], k[1] == k[2]), "3 true true")
+		}
+	})
+
+	for _, code := range []string{"changed child", "changed itself"} {
+		h.run(t, "no timeout runs while a run stands changed: "+code, func(s *suite) {
+			mk := func(id string) workflow.Flow[string, string] {
+				return workflow.Define("child", func(ctx workflow.Ctx, in string) (string, error) {
+					if _, err := do(ctx, id, s.plain("a"), in); err != nil {
+						return "", err
+					}
+					return workflow.Wait(ctx, "ok", approve)
+				}, workflow.Accepts(approve))
+			}
+			parent := func(id string, c workflow.Flow[string, string]) workflow.Flow[string, string] {
+				return workflow.Define("parent", func(ctx workflow.Ctx, in string) (string, error) {
+					if _, err := do(ctx, id, s.plain("b"), in); err != nil {
+						return "", err
+					}
+					return workflow.Call(ctx, "c", c, in, workflow.Timeout(10*time.Hour))
+				}, workflow.Timeout(24*time.Hour))
+			}
+			good, bad := parent("b", mk("a")), parent("b", mk("renamed"))
+			if code == "changed itself" {
+				bad = parent("renamed", mk("a"))
+			}
+			go1 := func(fl workflow.Flow[string, string], run string) error {
+				_, err := inline(s, fl, run, "x", s.still())
+				return err
+			}
+			if err := go1(good, "p"); !errors.Is(err, workflow.ErrWaiting) {
+				s.Fatal(err)
+			}
+			kid := s.child("p", "c#0")
+			s.clock.Advance(4 * time.Hour)
+			if err := go1(bad, "p"); !errors.Is(err, workflow.ErrChanged) {
+				s.Fatal(err)
+			}
+			s.clock.Advance(72 * time.Hour) // the operator is away
+			if code == "changed child" {
+				if err := go1(mk("a"), kid); !errors.Is(err, workflow.ErrWaiting) {
+					s.Fatal(err)
+				}
+			}
+			if err := go1(good, "p"); !errors.Is(err, workflow.ErrWaiting) {
+				s.Fatalf("fixed after three days: %v", err)
+			}
+			s.clock.Advance(5 * time.Hour) // nine of the Call's ten hours are used now
+			s.mustSend(kid, "approve", `"yes"`)
+			if err := go1(good, "p"); err != nil {
+				s.Fatalf("the Call had an hour left: %v", err)
+			}
+		})
+	}
+
+	h.run(t, "a changed run's Call has only the time left it had", func(s *suite) {
+		child := workflow.Define("child", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "ok", approve) }, workflow.Accepts(approve))
+		parent := func(id string) workflow.Flow[string, string] {
+			return workflow.Define("parent", func(ctx workflow.Ctx, in string) (string, error) {
+				if _, err := do(ctx, id, s.plain("b"), in); err != nil {
+					return "", err
+				}
+				return workflow.Call(ctx, "c", child, in, workflow.Timeout(10*time.Hour))
+			})
+		}
+		_, _ = inline(s, parent("b"), "p", "x", s.still())
+		_, _ = inline(s, parent("renamed"), "p", "x", s.still())
+		s.clock.Advance(72 * time.Hour)
+		if _, err := inline(s, parent("b"), "p", "x", s.still()); !errors.Is(err, workflow.ErrWaiting) {
+			s.Fatal(err)
+		}
+		s.clock.Advance(11 * time.Hour)
+		if _, err := inline(s, parent("b"), "p", "x", s.still()); !errors.Is(err, workflow.ErrTimeout) {
+			s.Fatalf("eleven hours of a ten hour Timeout: %v", err)
+		}
+	})
+
+	h.run(t, "a refused version changes nothing", func(s *suite) {
+		mk := func(v int) workflow.Flow[string, string] {
+			return workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return do(ctx, "a", s.plain("a"), in) }, workflow.Version(v))
+		}
+		s.world.failNext("a", errBoom)
+		stops(s, mk(1), "r", "x", workflow.StatusFailed)
+		before := s.dump("r")
+		if _, err := inline(s, mk(2), "r", "x"); !errors.Is(err, journal.ErrPinned) {
+			s.Fatal(err)
+		}
+		s.equal("the run", s.dump("r"), before)
+	})
+
+	h.run(t, "a job's backoff and snooze outlast the process", func(s *suite) {
+		for _, c := range []struct {
+			run   string
+			err   error
+			after time.Duration
+		}{{"retries", errBoom, time.Hour}, {"snoozes", workflow.Snooze(24 * time.Hour), 24 * time.Hour}} {
+			fl := workflow.Define("job", func(ctx workflow.Ctx, in string) (string, error) { return s.world.call(ctx, c.run, in, true) },
+				workflow.JobRetry(workflow.RetryPolicy{Attempts: 5, Initial: time.Hour}))
+			s.world.failNext(c.run, c.err)
+			for range 3 { // a process that ends during the wait, three times
+				ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				_, err := workflow.RunInline(ctx, fl, "x", workflow.Store(s.store), s.still(), workflow.RunIDOf(workflow.RunID(c.run)))
+				stop()
+				if !errors.Is(err, context.DeadlineExceeded) {
+					s.Fatalf("%s: %v", c.run, err)
+				}
+			}
+			s.equal(c.run+": tries", s.world.asked(c.run+" x"), 1)
+			s.clock.Advance(c.after)
+			if _, err := inline(s, fl, c.run, "x", s.still()); err != nil {
+				s.Fatal(err)
+			}
+			s.equal(c.run+": tries after the wait", s.world.asked(c.run+" x"), 2)
+		}
+	})
+
+	h.run(t, "an attempt's history says what the run was when the reset came", func(s *suite) {
+		child := workflow.Define("child", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "ok", approve) }, workflow.Accepts(approve))
+		fl := workflow.Define("p", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "c", child, in) })
+		stops(s, fl, "p", "x", workflow.StatusWaiting)
+		s.mustReset("p", journal.ResetRequest{From: "c#0"}) // the cancelled child's end makes the run due on the way
+		s.equal("status", s.view("p").Attempts[0].Status, journal.RunWaiting)
+	})
+
+	h.run(t, "a failed child cancelled with its parent keeps its error", func(s *suite) {
+		s.world.failNext("a", errBoom)
+		child := workflow.Define("child", func(ctx workflow.Ctx, in string) (string, error) { return do(ctx, "a", s.plain("a"), in) })
+		fl := workflow.Define("p", func(ctx workflow.Ctx, in string) (string, error) {
+			_, _ = workflow.Call(ctx, "c", child, in)
+			return "", nil
+		})
+		done(s, fl, "p", "x")
+		c := s.view(s.child("p", "c#0"))
+		s.equal("the child", fmt.Sprintf("%s %v", c.Status, c.Err != nil && strings.Contains(c.Err.Msg, "boom")), "cancelled true")
+	})
+
+	h.run(t, "a registered error keeps its type through a Call", func(s *suite) {
+		codes := workflow.NewErrorCodes()
+		if err := workflow.RegisterErrorType[*notFound](codes, "shop/notfound"); err != nil {
+			s.Fatal(err)
+		}
+		s.world.failNext("a", &notFound{"acme"})
+		child := workflow.Define("child", func(ctx workflow.Ctx, in string) (string, error) { return do(ctx, "a", s.plain("a"), in) })
+		var seen []string
+		fl := workflow.Define("p", func(ctx workflow.Ctx, in string) (string, error) {
+			_, err := workflow.Call(ctx, "c", child, in)
+			var nf *notFound
+			if errors.As(err, &nf) {
+				seen = append(seen, nf.Shop)
+			} else {
+				seen = append(seen, fmt.Sprint(err))
+			}
+			return "", workflow.Sleep(ctx, "z", time.Hour)
+		})
+		done(s, fl, "p", "x", workflow.WithErrors(codes))
+		if len(seen) < 2 || slices.ContainsFunc(seen, func(v string) bool { return v != "acme" }) {
+			s.Fatalf("not the same on every pass: %q", seen)
+		}
+	})
+}

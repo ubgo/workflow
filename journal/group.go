@@ -19,6 +19,7 @@ type ChildEnd struct {
 	Out    []byte    `json:"Out,omitempty"`
 	Err    string    `json:"Err,omitempty"`
 	Code   string    `json:"Code,omitempty"`
+	Type   []byte    `json:"Type,omitempty"` // the error as JSON, when its type is registered
 }
 
 // GroupEnd is the payload of a group's Done: the counts and every child's

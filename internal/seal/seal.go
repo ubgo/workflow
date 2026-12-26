@@ -30,8 +30,12 @@ func (o Origin) Dry() bool { return o.dry }
 // Probe watches a pass for workflowtest.Check.
 type Probe struct {
 	// Lossy is told of a call whose result is not the same after its saved
-	// bytes were decoded: what the action returned, and what the flow gets.
-	Lossy func(key string, live, saved any)
+	// bytes were decoded: the first field that differs, what the action
+	// returned, and what the flow gets.
+	Lossy func(key, field string, live, saved any)
+	// Unregistered is told of an error the flow asks a failed call for, which
+	// no saved code stands for: the answer is no on every pass.
+	Unregistered func(key, target string)
 }
 
 type probeKey struct{}

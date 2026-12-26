@@ -1,6 +1,9 @@
 package journal
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Journal keeps the records of runs: in memory, in files, or as part of an
 // engine's backend.
@@ -72,6 +75,8 @@ type ResetRequest struct {
 	// in the old attempt. Without it they are kept again, in the order the
 	// store first kept them.
 	DropSignals bool
+	// Now is the host's clock, as in a Begin; zero: the store's own.
+	Now time.Time
 	// Parent is set only by the library: the address of the parent's call
 	// that starts this child again from its start. The write is fenced on
 	// the parent's lease, and does nothing when the child's current attempt

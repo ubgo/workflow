@@ -8,7 +8,10 @@ import (
 
 // Reset implements Journal.
 func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequest) error {
-	now := s.opt.Now()
+	if req.Now.IsZero() {
+		req.Now = s.opt.Now()
+	}
+	now := req.Now
 	return s.t.Update(ctx, func(tx Tx) error {
 		st, err := find(tx, run)
 		if err != nil {
@@ -30,7 +33,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if err := takeBack(tx, st); err != nil {
 			return err
 		}
-		wasChanged := st.Status == RunChanged
+		was := st.Status // a child's end, delivered by its cancel, may change it
 		var again, kept []ChildLink
 		for _, l := range st.Children {
 			if c := st.Calls[l.Record]; c != nil && c.Record.Seq < plan.fromSeq {
@@ -45,13 +48,13 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		st.Children = kept
 		raise(st, plan.Raises)
 		st.moveFrom(plan.fromSeq, req.DropSignals, again)
-		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: st.Status, Ended: now})
+		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now})
 		st.Attempt++
 		st.Token++
 		st.Operator, st.CancelAsked = false, false
 		st.KeepDone, st.DropSignals, st.TimeoutFrom = req.KeepDone, req.DropSignals, now
 		st.fresh(now)
-		if wasChanged {
+		if was == RunChanged {
 			return unmark(tx, st, now)
 		}
 		return nil
@@ -77,7 +80,7 @@ func (s *Store) resetForParent(tx Tx, st *RunState, lease Lease, req ResetReques
 	}
 	p := *st.Parent
 	p.Address = req.Parent
-	return startAgain(tx, st, &p, st.Pin, req.DropSignals, req.KeepDone, s.opt.Now())
+	return startAgain(tx, st, &p, st.Pin, req.DropSignals, req.KeepDone, req.Now)
 }
 
 // raise adds one to the decline count of each identity.

@@ -236,6 +236,24 @@ func JournalSuite(t *testing.T, h Harness) {
 		s.equal("in the attempt that asked", fmt.Sprintf("%d %s", last.Attempt, last.Records[0].ID), "1 "+at.EndSignal())
 	})
 
+	h.run(t, "a job declined while its cancel was asked for sends a new key when its parent starts it again", func(s *suite) {
+		call := func(p journal.Begun) journal.BeginRequest {
+			if err := s.store.Put(ctx, "p", p.Lease, journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Action: "f", Status: journal.StatusWaiting, Attempt: p.Attempt}); err != nil {
+				s.Fatal(err)
+			}
+			kid := req("k")
+			kid.Parent = &journal.Parent{Run: "p", Address: journal.Address{Instance: p.Instance, Attempt: p.Attempt, Key: "c#0"}.String(), Identity: "i/c"}
+			return kid
+		}
+		p := begin(s, req("p"))
+		kid := begin(s, call(p))
+		settle(s, p, journal.Settlement{Run: "p", Status: journal.RunWaiting})
+		s.mustReset("p", journal.ResetRequest{From: "c#0"}) // the child runs on, asked to stop
+		settle(s, kid, journal.Settlement{Run: "k", Status: journal.RunFailed, BodyTries: 1, BodyDefinite: true, Err: &journal.SavedError{Msg: "declined"}})
+		again := begin(s, call(begin(s, req("p"))))
+		s.equal("the body's declines", again.Declines[journal.BodyKey(again.Instance)], 1)
+	})
+
 	// family is a parent parked on a Spawn of two, and its running children.
 	family := func(s *suite) (at journal.Address, a, b journal.Begun) {
 		p := begin(s, req("p"))

@@ -72,17 +72,18 @@ func startAgain(tx Tx, st *RunState, parent *Parent, version int, drop, keepDone
 		st.Parent = old
 		return err
 	}
+	was := st.Status // a child's end, delivered here, may change it
 	if err := cancelChildren(tx, st, st.Children, true, "cancelled: its parent starts again", now); err != nil {
 		return err
 	}
 	raise(st, st.declined(0))
-	if st.plainJob() && st.BodyDefinite && st.Status == RunFailed {
+	if st.plainJob() && st.BodyDefinite { // whatever became of the run since: a reset of its parent cancels it first
 		raise(st, []string{BodyKey(st.Instance)})
 	}
 	st.moveFrom(0, drop, st.Children)
 	st.Children = nil
 	st.offerPast(drop)
-	st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: FromStart, Status: st.Status, Ended: now})
+	st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: FromStart, Status: was, Ended: now})
 	st.Attempt++
 	st.Token++
 	st.Operator = false
@@ -145,7 +146,7 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 	if st.Status == RunDone {
 		e.Out = st.Output
 	} else if st.Err != nil {
-		e.Err, e.Code = st.Err.Msg, st.Err.Code
+		e.Err, e.Code, e.Type = st.Err.Msg, st.Err.Code, st.Err.Type
 	}
 	what := func(kind string) string { return a.deliveryFrom(kind, st.Run, st.Instance, st.Attempt) }
 	if p.Size == 0 {
@@ -211,7 +212,7 @@ func markParent(tx Tx, st *RunState, now time.Time) error {
 	}
 	if parent.Status == RunWaiting {
 		if child, text := parent.changedChild(parent.Waits); child != "" {
-			parent.stopFor(child, text)
+			parent.stopFor(child, text, now)
 			return markParent(tx, parent, now)
 		}
 	}
@@ -246,8 +247,8 @@ func (st *RunState) changedChild(waits []Waiting) (RunID, string) {
 }
 
 // stopFor stops the run as changed because of a child it waits on.
-func (st *RunState) stopFor(child RunID, why string) {
-	st.Status, st.ChangedBy, st.Waits, st.DueAt = RunChanged, child, nil, time.Time{}
+func (st *RunState) stopFor(child RunID, why string, now time.Time) {
+	st.Status, st.ChangedAt, st.ChangedBy, st.Waits, st.DueAt = RunChanged, now, child, nil, time.Time{}
 	st.Err = &SavedError{Msg: "child " + string(child) + " stopped as changed: " + why, Code: "changed"}
 }
 
@@ -268,7 +269,8 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 		}
 	}
 	if parent.Status == RunChanged && parent.ChangedBy == st.Run {
-		parent.Status, parent.DueAt, parent.Err, parent.ChangedBy = RunQueued, now, nil, ""
+		parent.Status, parent.DueAt, parent.Err, parent.ChangedBy, parent.TimeoutFrom = RunQueued, now, nil, "", now
+		parent.restartClocks(now)
 		return unmark(tx, parent, now) // the parent may have stopped its own parent
 	}
 	return nil
@@ -277,7 +279,24 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 // resume makes a failed or changed run due as it stands.
 func resume(tx Tx, st *RunState, now time.Time) error {
 	st.Status, st.DueAt, st.Err, st.Anchor, st.ChangedBy, st.TimeoutFrom = RunQueued, now, nil, "", "", now
+	st.restartClocks(now)
 	return unmark(tx, st, now)
+}
+
+// restartClocks moves the deadline of each open Call on by the time the run
+// stood changed: nothing could run then, so no timeout ran either.
+func (st *RunState) restartClocks(now time.Time) {
+	stood := now.Sub(st.ChangedAt)
+	if st.ChangedAt.IsZero() || stood <= 0 {
+		return
+	}
+	st.ChangedAt = time.Time{}
+	for k, c := range st.Calls {
+		if r := c.Record; r.Kind == KindCall && !r.Finished() && !r.WakeAt.IsZero() {
+			r.WakeAt = r.WakeAt.Add(stood)
+			st.Calls[k] = st.stored(r, c.Input)
+		}
+	}
 }
 
 // takeBack withdraws a child's end from its parent before a reset of the

@@ -84,6 +84,7 @@ type inlineRun struct {
 	grace     time.Duration
 	id        RunID
 	reset     string
+	caller    context.Context // RunInline's own: a detached child outlives its parent's pass
 }
 
 // inTest reports whether this program is a test binary. There the goroutine
@@ -125,7 +126,8 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 		}
 	}
 	req.Resume = r.id != "" && !r.dry
-	end, err := r.drive(ctx, fl, req, time.Time{})
+	r.caller = ctx
+	end, err := r.drive(ctx, fl, req, deadline{})
 	ref := RunRef{Flow: fl.Name(), ID: req.Run}
 	switch {
 	case err != nil:
@@ -177,8 +179,8 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 	if err != nil {
 		return err
 	}
-	if err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset}); err != nil {
-		_ = r.store.Settle(ctx, b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
+	if err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, Now: r.clock.Now()}); err != nil {
+		_ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
 		return err
 	}
 	return nil
@@ -191,9 +193,8 @@ type stopped struct {
 }
 
 // drive runs passes of one run until it stops, or waits for something that
-// is not here. until, when set, is a parent's deadline: the run is not waited
-// for past it.
-func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRequest, until time.Time) (stopped, error) {
+// is not here. by is what its parents leave it.
+func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRequest, by deadline) (stopped, error) {
 	for {
 		req.Now = r.clock.Now()
 		b, err := r.store.Begin(ctx, req)
@@ -202,15 +203,22 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 		}
 		req.Resume = false
 		if b.Lease == (journal.Lease{}) {
-			return stopped{Begun: b}, nil
+			if b.Status != StatusQueued {
+				return stopped{Begun: b}, nil
+			}
+			if going, err := r.wait(ctx, d, journal.View{Status: b.Status, DueAt: b.DueAt, TimeoutFrom: b.TimeoutFrom}, by); err != nil || !going { // a job between tries
+				b.Status = StatusWaiting
+				return stopped{Begun: b}, err
+			}
+			continue
 		}
 		r.status(d, req.Run, b, StatusRunning, nil)
-		res := r.pass(ctx, d, req, b)
+		res := r.pass(ctx, d, req, b, by)
 		set := res.Settlement(req.Run, r.clock.Now())
 		if set.Continue != nil {
 			set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
 		}
-		if err := r.store.Settle(ctx, b.Lease, set); err != nil && res.End != journal.PassLost {
+		if err := r.store.Settle(context.WithoutCancel(ctx), b.Lease, set); err != nil && res.End != journal.PassLost {
 			return stopped{}, err
 		}
 		if res.End == journal.PassLost {
@@ -223,12 +231,15 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 		if err != nil {
 			return stopped{}, err
 		}
-		b.Status, b.Output, b.Err = v.Status, v.Output, v.Err
+		if set.Continue != nil && v.Instance == set.Continue.Instance {
+			r.emit(Observed{Run: req.Run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Next: v.Instance, Status: journal.RunContinued})
+		}
+		b.Status, b.Output, b.Err, b.Instance = v.Status, v.Output, v.Err, v.Instance
 		r.status(d, req.Run, b, v.Status, res.Err)
 		if v.Status.Stopped() {
 			return stopped{Begun: b}, nil
 		}
-		going, err := r.wait(ctx, d, v, until)
+		going, err := r.wait(ctx, d, v, by)
 		if err != nil {
 			return stopped{}, err
 		}
@@ -243,21 +254,48 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 // timed out.
 var errRunTimeout = fmt.Errorf("%w: %w: the whole run's Timeout passed", ErrCancelled, ErrTimeout)
 
-// pass runs one pass, under the run's own deadline.
-func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginRequest, b journal.Begun) journal.PassResult {
-	base, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+// errParentTimeout ends a child whose parent's Timeout passed.
+var errParentTimeout = fmt.Errorf("%w: the Timeout of its parent passed", ErrCancelled)
+
+// deadline is what the parents of an inline child leave it, however deep it
+// sits: nothing else here can stop it when their time is over.
+type deadline struct {
+	wait time.Time // it is not waited for past this
+	kill time.Time // it is cancelled at this; never set below a Detach
+}
+
+type deadlineKey struct{}
+
+// sooner is the earlier of two times, where zero is never.
+func sooner(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// pass runs one pass, under the run's own deadline and its parents'.
+func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginRequest, b journal.Begun, by deadline) journal.PassResult {
+	cause := errParentTimeout
 	if limit := d.definition().timeout; limit > 0 {
-		left := b.TimeoutFrom.Add(limit).Sub(r.clock.Now())
+		if own := b.TimeoutFrom.Add(limit); by.kill.IsZero() || own.Before(by.kill) {
+			by.kill, cause = own, errRunTimeout
+		}
+		by.wait = sooner(by.wait, by.kill)
+	}
+	base, cancel := context.WithCancelCause(context.WithValue(ctx, deadlineKey{}, by))
+	defer cancel(nil)
+	if !by.kill.IsZero() {
+		left := by.kill.Sub(r.clock.Now())
 		if left <= 0 {
-			return journal.PassResult{End: journal.PassCancelled, Err: errRunTimeout, Saved: r.codes.save(errRunTimeout)}
+			return journal.PassResult{End: journal.PassCancelled, Err: cause, Saved: r.codes.save(cause)}
 		}
 		t := r.clock.NewTimer(left)
 		defer t.Stop()
 		go func() {
 			select {
 			case <-t.C():
-				cancel(errRunTimeout)
+				cancel(cause)
 			case <-base.Done():
 			}
 		}()
@@ -279,14 +317,18 @@ func (r *inlineRun) observe() Observer {
 }
 
 func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, s RunStatus, err error) {
+	r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Status: s, Err: err})
+}
+
+func (r *inlineRun) emit(o Observed) {
 	if f := r.observe(); f != nil {
-		f(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Status: s, Err: err})
+		f(o)
 	}
 }
 
 // wait does what can be done here about a parked run: an answer, or time. It
 // reports whether another pass has something to do.
-func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, until time.Time) (bool, error) {
+func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, by deadline) (bool, error) {
 	now := r.clock.Now()
 	if v.Status == StatusQueued && !v.DueAt.After(now) {
 		return true, nil
@@ -296,6 +338,7 @@ func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, unti
 		return answered, err
 	}
 	due := v.DueAt
+	backoff := v.Status == StatusQueued || slices.ContainsFunc(v.Waits, func(w journal.Waiting) bool { return w.Until.Equal(due) && isBackoff(w) })
 	if limit := d.definition().timeout; limit > 0 {
 		if end := v.TimeoutFrom.Add(limit); due.IsZero() || end.Before(due) {
 			due = end
@@ -304,12 +347,11 @@ func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, unti
 	if due.IsZero() {
 		return false, nil
 	}
-	backoff := v.Status == StatusQueued || slices.ContainsFunc(v.Waits, func(w journal.Waiting) bool { return w.Until.Equal(due) && isBackoff(w) })
 	if _, moves := r.clock.(clock.Setter); r.durable && !moves && !backoff {
 		return false, nil
 	}
-	if !until.IsZero() && !due.Before(until) {
-		return false, r.sleep(ctx, until)
+	if !by.wait.IsZero() && !due.Before(by.wait) {
+		return false, r.sleep(ctx, by.wait)
 	}
 	return true, r.sleep(ctx, due)
 }
@@ -337,6 +379,9 @@ func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (b
 		}
 		if b, err = canonicalJSON(b); err != nil {
 			return false, fmt.Errorf("%w: the answer to %s is not JSON: %w", ErrDecode, w.Key, err)
+		}
+		if err := d.CheckSignal(w.Signal, b); err != nil { // before it is kept: the wait would take it on every pass
+			return false, fmt.Errorf("the answer to %s: %w", w.Key, err)
 		}
 		return true, r.store.Deliver(ctx, v.Run, journal.Record{ID: w.Signal, Output: b, Writer: "Answers", At: r.clock.Now()})
 	}
@@ -400,6 +445,11 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 	if len(req.Items) == 0 {
 		return r.store.Deliver(ctx, req.Parent, journal.Record{ID: req.Address.GroupSignal(), Output: []byte(`{"Children":[]}`), DeliveryID: req.Address.DoneDelivery(), At: r.clock.Now()})
 	}
+	by, _ := ctx.Value(deadlineKey{}).(deadline)
+	by.wait, by.kill = sooner(by.wait, req.Until), sooner(by.kill, req.Until)
+	if req.Detached { // no end of its parent stops it
+		by.kill, ctx = time.Time{}, r.caller
+	}
 	for i, it := range req.Items {
 		size := len(req.Items)
 		if req.Call {
@@ -411,7 +461,7 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 		if err := r.complete(&begin, d); err != nil {
 			return err
 		}
-		if _, err := r.drive(ctx, d, begin, req.Until); err != nil {
+		if _, err := r.drive(ctx, d, begin, by); err != nil {
 			return err
 		}
 	}
