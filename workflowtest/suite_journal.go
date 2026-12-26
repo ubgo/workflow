@@ -308,6 +308,50 @@ func JournalSuite(t *testing.T, h Harness) {
 		})
 	}
 
+	h.run(t, "a Reset for a parent keeps what the child was, not what its own children made it", func(s *suite) {
+		call := func(b journal.Begun, run, key string) string {
+			if err := s.store.Put(ctx, journal.RunID(run), b.Lease, journal.Record{Key: key, ID: key[:1], Kind: journal.KindCall, Action: "f", Status: journal.StatusWaiting, Attempt: 1}); err != nil {
+				s.Fatal(err)
+			}
+			return journal.Address{Instance: b.Instance, Attempt: 1, Key: key}.String()
+		}
+		p := begin(s, req("p"))
+		kid := req("k")
+		kid.Parent = &journal.Parent{Run: "p", Address: call(p, "p", "c#0"), Identity: "i/c"}
+		k := begin(s, kid)
+		grand := req("g")
+		grand.Parent = &journal.Parent{Run: "k", Address: call(k, "k", "e#0"), Identity: "i/e"}
+		settle(s, begin(s, grand), journal.Settlement{Run: "g", Status: journal.RunWaiting})
+		settle(s, k, journal.Settlement{Run: "k", Status: journal.RunWaiting})
+		again := journal.ResetRequest{From: journal.FromStart, Parent: call(p, "p", "d#0"), Now: epoch}
+		if err := s.store.Reset(ctx, "k", p.Lease, again); err != nil {
+			s.Fatal(err)
+		}
+		s.equal("the grandchild", s.view("g").Status, journal.RunCancelled)
+		s.equal("the attempt before", s.view("k").Attempts[0].Status, journal.RunWaiting)
+	})
+
+	h.run(t, "the time a run stood changed counts once, and only for the Calls open then", func(s *suite) {
+		stop := begin(s, req("r"))
+		if err := s.store.Put(ctx, "r", stop.Lease, rec("a#0", journal.StatusDone)); err != nil {
+			s.Fatal(err)
+		}
+		settle(s, stop, journal.Settlement{Run: "r", Status: journal.RunChanged, Err: &journal.SavedError{Msg: "a#0 differs", Code: "changed"}})
+		s.clock.Advance(72 * time.Hour)
+		s.mustReset("r", journal.ResetRequest{From: "a#0"})
+		next := req("r")
+		next.Now = s.clock.Now()
+		b := begin(s, next)
+		wake := next.Now.Add(10 * time.Hour)
+		if err := s.store.Put(ctx, "r", b.Lease, journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Action: "f", Status: journal.StatusWaiting, Attempt: b.Attempt, WakeAt: wake}); err != nil {
+			s.Fatal(err)
+		}
+		settle(s, b, journal.Settlement{Run: "r", Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
+		next.Resume = true
+		begin(s, next)
+		s.equal("the later Call's deadline", s.view("r").Records[0].WakeAt.Equal(wake), true)
+	})
+
 	h.run(t, "a Reset for a parent is done once per parent call", func(s *suite) {
 		p := begin(s, req("p"))
 		spawn := journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Action: "f", Status: journal.StatusRunning, Attempt: 1}

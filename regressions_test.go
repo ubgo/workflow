@@ -270,17 +270,22 @@ func TestRegressGoInsideRun(t *testing.T) {
 	if _, err := workflow.RunInline(bg, fl, 1); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("Go with the outer Ctx inside a Run: %v", err)
 	}
-	fl2 := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) {
-		_, err := workflow.Run(ctx, "a", func(context.Context) (int, error) {
-			return workflow.Go(ctx, func(c workflow.Ctx) (int, error) { return workflow.Run(c, "b", one) }).Get(ctx)
+	alone := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) {
+		return workflow.Run(ctx, "a", func(context.Context) (int, error) {
+			workflow.Go(ctx, func(workflow.Ctx) (int, error) { return 1, nil })
+			return 1, nil
 		})
-		if err == nil {
-			err = workflow.Sleep(ctx, "z", time.Second)
-		}
-		return 0, err
 	})
-	_, err := workflow.RunInline(bg, fl2, 1, workflow.Clock(clock.NewFake(rvT0)))
-	t.Log(err)
+	if _, err := workflow.RunInline(bg, alone, 1); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("Go inside a Run, with no Get: %v", err)
+	}
+	get := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) {
+		u := workflow.Go(ctx, func(workflow.Ctx) (int, error) { return 1, nil })
+		return workflow.Run(ctx, "a", func(context.Context) (int, error) { return u.Get(ctx) })
+	})
+	if _, err := workflow.RunInline(bg, get, 1); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("Get inside a Run: %v", err)
+	}
 }
 
 // The preview of a reset with DropSignals shows signals the reset will not offer.
@@ -324,6 +329,13 @@ func TestRegressAnyNull(t *testing.T) {
 	if err != nil {
 		t.Fatal(strings.SplitN(err.Error(), "\n", 2)[0])
 	}
+	sel := workflow.Define("f", func(ctx workflow.Ctx, _ int) (bool, error) {
+		return workflow.Select(ctx, "s", workflow.On(sig, func(_ workflow.Ctx, v any) (bool, error) { return v == nil, nil }))
+	}, workflow.Accepts(sig))
+	got, err := workflow.RunInline(bg, sel, 1, workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte("null"), nil }))
+	if err != nil || !got {
+		t.Fatalf("a null in a Select: %v %v", got, err)
+	}
 }
 
 type rawAct struct{ n *int }
@@ -361,10 +373,11 @@ func (s slowIs) Is(target error) bool {
 }
 
 func TestRegressCodesDeadlock(t *testing.T) {
-	codes := workflow.NewErrorCodes().MustRegister("a/mine", errors.New("mine"))
+	mine := errors.New("mine")
+	codes := workflow.NewErrorCodes().MustRegister("a/mine", mine)
 	var call error
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
-		_, call = workflow.Run(ctx, "a", func(context.Context) (int, error) { return 0, workflow.Permanent(errors.New("x")) })
+		_, call = workflow.Run(ctx, "a", func(context.Context) (int, error) { return 0, mine })
 		return 0, nil
 	})
 	_, _ = workflow.RunInline(bg, fl, 1, workflow.WithErrors(codes))
@@ -531,7 +544,7 @@ func TestRegressDeadlineReachesACallInFlight(t *testing.T) {
 
 // The continued event names both generations, and what follows names the new one.
 func TestRegressContinuedNamesBothGenerations(t *testing.T) {
-	var from, to, last string
+	var from, to, next string
 	fl := workflow.Define("f", func(ctx workflow.Ctx, n int) (int, error) {
 		if n > 0 {
 			return n, nil
@@ -541,13 +554,14 @@ func TestRegressContinuedNamesBothGenerations(t *testing.T) {
 	if _, err := workflow.RunInline(bg, fl, 0, workflow.Observe(func(o workflow.Observed) {
 		if o.Status == journal.RunContinued {
 			from, to = o.Instance, o.Next
+		} else if to != "" && next == "" {
+			next = o.Instance
 		}
-		last = o.Instance
 	})); err != nil {
 		t.Fatal(err)
 	}
-	if from == "" || to == "" || from == to || last != to {
-		t.Fatalf("from %q to %q, then %q", from, to, last)
+	if from == "" || to == "" || from == to || next != to {
+		t.Fatalf("from %q to %q, then %q", from, to, next)
 	}
 }
 
@@ -579,7 +593,8 @@ func TestRegressCheckListsUnregisteredErrors(t *testing.T) {
 		_, err := workflow.Run(ctx, "a", func(context.Context) (int, error) { return 0, errPlain })
 		var se *shopErr
 		var ce *workflow.CallError
-		if errors.Is(err, errPlain) || errors.Is(err, known) || errors.Is(err, workflow.ErrTimeout) || errors.As(err, &se) || !errors.As(err, &ce) {
+		var re *workflow.RunError
+		if errors.As(err, &re) || errors.Is(err, errPlain) || errors.Is(err, known) || errors.Is(err, workflow.ErrTimeout) || errors.As(err, &se) || !errors.As(err, &ce) {
 			return 0, errors.New("a wrong answer")
 		}
 		return 1, nil
@@ -615,5 +630,83 @@ func TestRegressCheckEqualItems(t *testing.T) {
 	_, _ = workflowtest.Check(meant, fl, 0, workflowtest.AllowEqual("pay"))
 	if !strings.Contains(strings.Join(b.all, " "), "1 item(s) equal") || len(meant.all) > 0 {
 		t.Fatalf("%q, and when it is meant %q", b.all, meant.all)
+	}
+}
+
+// A detached child's call in flight at its parent's deadline runs to its end.
+func TestRegressDetachedCallInFlight(t *testing.T) {
+	for _, own := range []bool{true, false} { // the run's Timeout, or the Call's
+		st, finished := journal.NewMemoryJournal(), false
+		child := workflow.Define("child", func(ctx workflow.Ctx, _ int) (int, error) {
+			return workflow.Run(ctx, "slow", func(c context.Context) (int, error) {
+				select {
+				case <-c.Done():
+					return 0, c.Err()
+				case <-time.After(300 * time.Millisecond):
+					finished = true
+					return 1, nil
+				}
+			})
+		})
+		callOpts, flowOpts := []workflow.ChildOption{workflow.Detach()}, []workflow.DefineOption{}
+		if own {
+			flowOpts = append(flowOpts, workflow.Timeout(50*time.Millisecond))
+		} else {
+			callOpts = append(callOpts, workflow.Timeout(50*time.Millisecond))
+		}
+		fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "c", child, 1, callOpts...) }, flowOpts...)
+		if _, err := workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("p")); !own && !errors.Is(err, workflow.ErrTimeout) || !finished { // a body that made all its calls ends done, even past the run's own deadline
+			t.Errorf("own %v: the detached child's call finished: %v; the parent: %v", own, finished, err)
+		}
+		v, _ := st.View(bg, "p")
+		if c, _ := st.View(bg, v.Children[0].Run); c.Status != journal.RunDone {
+			t.Errorf("own %v: the detached child is %s", own, c.Status)
+		}
+	}
+}
+
+// The gate reads the kept signals a run may still take, and no other.
+func TestRegressReplayReadsOnlyLiveSignals(t *testing.T) {
+	ok := workflow.NewSignal[int]("ok")
+	fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", ok) }, workflow.Accepts(ok))
+	for _, c := range []struct {
+		signal, payload string
+		done, fails     bool
+	}{{"other", `1`, false, false}, {"ok", `"abc"`, true, false}, {"ok", `"abc"`, false, true}} {
+		st := journal.NewMemoryJournal()
+		run := func() { _, _ = workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r")) }
+		run()
+		if c.done {
+			_ = st.Deliver(bg, "r", journal.Record{ID: "ok", Output: []byte("1")})
+		}
+		_ = st.Deliver(bg, "r", journal.Record{ID: c.signal, Output: []byte(c.payload)})
+		if c.done {
+			run()
+		}
+		v, _ := st.View(bg, "r")
+		if c.done != (v.Status == journal.RunDone) || len(v.Untaken()) != 1 {
+			t.Fatalf("setup: %s, %d kept", v.Status, len(v.Untaken()))
+		}
+		if d := workflowtest.Replay(bg, []workflow.Definition{fl}, []workflowtest.History{v}); (len(d) > 0) != c.fails {
+			t.Errorf("signal %s %s, done %v: %v", c.signal, c.payload, c.done, d)
+		}
+	}
+}
+
+// A Begin that is refused leaves the run with the pass that holds it.
+func TestRegressRefusedBeginKeepsTheHold(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filestore.Dir(dir), filestore.Dir(dir)
+	req := journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte("1"), InputFP: "x", KeyHash: "sha256"}
+	if _, err := a.Begin(bg, req); err != nil {
+		t.Fatal(err)
+	}
+	other := req
+	other.Input, other.InputFP = []byte("2"), "y"
+	if _, err := a.Begin(bg, other); !errors.Is(err, workflow.ErrKeyConflict) {
+		t.Fatal(err)
+	}
+	if _, err := b.Begin(bg, req); !errors.Is(err, journal.ErrLeaseLost) {
+		t.Fatalf("a second process took a run that is held: %v", err)
 	}
 }

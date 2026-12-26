@@ -298,7 +298,7 @@ func runTry[T any](c callCtx, sc *scope, w work[T], info CallInfo) (T, error) {
 	late := fmt.Errorf("%w: no answer within %v (an action that ignores its context may still be running)", ErrTimeout, w.timeout)
 	select {
 	case o := <-ch:
-		if o.err != nil && c.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if o.err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return o.v, late // whatever the action called it
 		}
 		return o.v, o.err
