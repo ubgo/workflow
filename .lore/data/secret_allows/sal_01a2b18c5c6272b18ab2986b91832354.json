@@ -1,0 +1,29 @@
+{
+  "_hlc": "2026-12-26T08:51:35.798Z/0000/act_eed7179abc3d7c58a0a0613f51dfa322",
+  "_o": {
+    "cmd": "secrets allow",
+    "git": {
+      "branch": "v03",
+      "commit": "ceedaf8167ee3e0684320f2ccfcdc16fc7df37a4",
+      "state": "branch"
+    },
+    "project": "prj_01a115555ae37c48ae7fddcfa96da417",
+    "store": "repo"
+  },
+  "_table": "secret_allows",
+  "_v": 2,
+  "_w": {
+    "v": "0.1.113"
+  },
+  "created_at": "2026-12-26T08:51:35.798000000Z",
+  "created_by": "act_eed7179abc3d7c58a0a0613f51dfa322",
+  "field": "file",
+  "id": "sal_01a2b18c5c6272b18ab2986b91832354",
+  "match_hash": 2531606166,
+  "path": "legacy/sqlstore/Taskfile.yml",
+  "reason": "password of a throwaway local test container on 127.0.0.1; the same line is already on main; the owner approved on 2026-12-26",
+  "row_id": "prj_01a115555ae37c48ae7fddcfa96da417",
+  "rule_id": "url_with_password",
+  "updated_at": "2026-12-26T08:51:35.798000000Z",
+  "updated_by": "act_eed7179abc3d7c58a0a0613f51dfa322"
+}
