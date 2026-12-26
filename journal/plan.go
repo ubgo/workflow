@@ -140,7 +140,9 @@ func PlanReset(v View, req ResetRequest) (ResetPlan, error) {
 
 // identities are what the decline counts of a record's keys are kept under:
 // the request of a Do, the child of a Call, each child of a Spawn.
-func (v View) identities(r Record) []string {
+func (v View) identities(r Record) []string { return identities(v.Children, r) }
+
+func identities(children []ChildLink, r Record) []string {
 	if r.Kind != KindSpawn {
 		if r.Request == "" {
 			return nil
@@ -148,7 +150,7 @@ func (v View) identities(r Record) []string {
 		return []string{r.Request}
 	}
 	var out []string
-	for _, c := range v.Children {
+	for _, c := range children {
 		if c.Record == r.Key {
 			out = append(out, c.Identity)
 		}
@@ -165,8 +167,8 @@ func (p *ResetPlan) compensated(calls []Record, x Record, keep bool) error {
 	if x.Compensates != "" {
 		return nil
 	}
-	for moved := true; moved; {
-		moved = false
+	for {
+		var move *Record
 		for _, e := range calls {
 			if e.Seq >= p.fromSeq {
 				continue
@@ -190,19 +192,19 @@ func (p *ResetPlan) compensated(calls []Record, x Record, keep bool) error {
 					}
 					p.Unsafe[e.Key] = append(done, unknown...)
 				}
-			case len(unknown) > 0:
+			case len(unknown) > 0: // whatever the other compensations did
 				return fmt.Errorf("%w: nobody knows whether %s undid %s: reset from %s so it runs again under its own key; or check the provider and reset from %s with NextKey(%q) when it was undone, or with KeepCompensated when it was not",
 					ErrMisuse, strings.Join(unknown, ", "), e.Key, unknown[0], e.Key, e.Key)
-			case len(done) > 0:
-				p.fromSeq, p.From, moved = e.Seq, e.Key, true
+			case len(done) > 0 && move == nil:
+				move = &e
 				p.Why = fmt.Sprintf("moved from %s to %s: %s undid %s, and this reset sends it to history", p.Requested, e.Key, strings.Join(done, ", "), e.Key)
 			}
-			if moved {
-				break
-			}
 		}
+		if move == nil {
+			return nil
+		}
+		p.fromSeq, p.From = move.Seq, move.Key
 	}
-	return nil
 }
 
 // describe fills the calls that run again and the unknown ones of the past.

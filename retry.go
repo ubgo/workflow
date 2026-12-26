@@ -64,7 +64,12 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 		d = p.Max
 	}
 	if p.Jitter > 0 {
-		d = time.Duration(float64(d) * (1 + p.Jitter*(2*rand.Float64()-1)))
+		if f := float64(d) * (1 + p.Jitter*(2*rand.Float64()-1)); f < math.MaxInt64 {
+			d = time.Duration(f)
+		}
+		if p.Max > 0 {
+			d = min(d, p.Max)
+		}
 	}
 	return max(d, 0)
 }

@@ -55,7 +55,10 @@ func (o ErrorsOption) checkOpt(s *checkSettings)   { s.codes = o.codes }
 
 // Replay runs saved histories against the current code: each on the body that
 // serves its version, over saved results only, so no action runs and nothing
-// is written. It returns the histories a deploy of this code would stop, or
+// is written. What a body does outside its calls does run, as on every pass:
+// a plain job's work is in its body, up to the first thing it asks a host for
+// (a Start, a Send, its CallKey), where its replay ends. Replay it where its
+// clients are test doubles. It returns the histories a deploy of this code would stop, or
 // whose version the change should have bumped:
 //
 //   - no body serves the history's version;
@@ -138,7 +141,7 @@ func compare(h History, res journal.PassResult, set replaySettings) string {
 		return res.Err.Error()
 	case journal.PassReplayed:
 		var end *journal.ReplayEnd
-		if errors.As(res.Err, &end) && h.Status == journal.RunDone {
+		if errors.As(res.Err, &end) && h.Status == journal.RunDone && end.Kind != journal.KindBody {
 			return fmt.Sprintf("the done run made no call %s (%s), which the code now makes: a change to the calls of a version needs a new version", end.Key, end.Kind)
 		}
 		return ""

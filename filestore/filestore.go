@@ -105,10 +105,19 @@ func (s *Store) Close() error {
 
 // Runs lists the ids of the runs in the folder, sorted.
 func (s *Store) Runs() ([]journal.RunID, error) {
-	entries, err := os.ReadDir(s.t.dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(s.t.dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	var out []journal.RunID
+	err := s.t.locked(func() (err error) {
+		out, err = s.t.runs()
+		return err
+	})
+	return out, err
+}
+
+func (t *table) runs() ([]journal.RunID, error) {
+	entries, err := os.ReadDir(t.dir)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +127,7 @@ func (s *Store) Runs() ([]journal.RunID, error) {
 			continue
 		}
 		var x index
-		b, err := os.ReadFile(filepath.Join(s.t.dir, e.Name(), indexFile))
+		b, err := os.ReadFile(filepath.Join(t.dir, e.Name(), indexFile))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -159,6 +168,8 @@ type table struct {
 	mu    sync.Mutex
 	held  map[journal.RunID]*hold
 	cache map[journal.RunID]*cached
+
+	unsynced string // the folder of a write whose rename may not be on the disk yet
 
 	rename func(from, to string) error // os.Rename; a test makes it fail
 }
@@ -263,6 +274,24 @@ func (t *table) drop(id journal.RunID, h *hold) {
 // Update implements journal.Table: one writer at a time in the whole folder,
 // for the length of one change.
 func (t *table) Update(_ context.Context, fn func(journal.Tx) error) error {
+	return t.locked(func() error {
+		x := &tx{t: t, runs: map[journal.RunID]*open{}}
+		err := fn(x)
+		if err == nil {
+			err = x.save()
+		}
+		if err != nil {
+			for id := range x.runs { // what it held may never have reached the disk
+				delete(t.cache, id)
+			}
+		}
+		return err
+	})
+}
+
+// locked runs fn while nothing else reads or writes the folder, with every
+// earlier write finished.
+func (t *table) locked(fn func() error) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := os.MkdirAll(t.dir, 0o755); err != nil {
@@ -276,19 +305,16 @@ func (t *table) Update(_ context.Context, fn func(journal.Tx) error) error {
 	if err := waitLock(lock); err != nil {
 		return err
 	}
+	if t.unsynced != "" {
+		if err := syncDir(t.unsynced); err != nil {
+			return fmt.Errorf("filestore: an earlier write is not safely on the disk: %w", err)
+		}
+		t.unsynced = ""
+	}
 	if err := t.recover(); err != nil {
 		return err
 	}
-	x := &tx{t: t, runs: map[journal.RunID]*open{}}
-	if err = fn(x); err == nil {
-		err = x.save()
-	}
-	if err != nil {
-		for id := range x.runs { // what it held may never have reached the disk
-			delete(t.cache, id)
-		}
-	}
-	return err
+	return fn()
 }
 
 // tx is one Update: the runs it opened, in order.
@@ -373,14 +399,21 @@ func (x *tx) save() error {
 		if err != nil {
 			return err
 		}
-		if err := x.t.writeFile(filepath.Join(x.t.dir, commitFile), b); err != nil {
+		if err := x.t.put(filepath.Join(x.t.dir, commitFile), b); err != nil {
 			return err
 		}
 		if x.t.finish(c) != nil {
 			return nil // it is written: the next Update finishes it, or says why it cannot
 		}
-	} else if err := x.t.replace(c); err != nil {
-		return err
+	} else {
+		for id, b := range c.Indexes {
+			if err := x.t.put(filepath.Join(x.t.runDir(id), indexFile), b); err != nil {
+				return err
+			}
+			if syncDir(x.t.runDir(id)) != nil {
+				x.t.unsynced = x.t.runDir(id) // it is written: the next Update syncs it first, or says why it cannot
+			}
+		}
 	}
 	for id := range c.Indexes {
 		x.t.sweep(x.runs[id].st)
@@ -416,6 +449,9 @@ func (t *table) recover() error {
 // finish puts a commit file's indexes in place and removes it. Until it is
 // gone no Update goes on, so it never writes over a newer index.
 func (t *table) finish(c commit) error {
+	if err := syncDir(t.dir); err != nil { // no index before the commit file is sure to last
+		return err
+	}
 	if err := t.replace(c); err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -708,5 +709,188 @@ func TestRegressRefusedBeginKeepsTheHold(t *testing.T) {
 	}
 	if _, err := b.Begin(bg, req); !errors.Is(err, journal.ErrLeaseLost) {
 		t.Fatalf("a second process took a run that is held: %v", err)
+	}
+}
+
+func TestRegressJobTimeoutInBackoff(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	fl := workflow.Define("job", func(ctx workflow.Ctx, _ int) (int, error) { return 0, errors.New("x") },
+		workflow.JobRetry(workflow.RetryPolicy{Attempts: 5, Initial: 2 * time.Hour}), workflow.Timeout(time.Hour))
+	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
+	_, err := workflow.RunInline(ctx, fl, 1, workflow.Clock(clock.NewFake(start)))
+	if !errors.Is(err, workflow.ErrTimeout) {
+		t.Fatalf("a one hour Timeout, the next try in two: %v", err)
+	}
+}
+
+// takes runs before just ahead of the parent's first write that takes a signal.
+type takes struct {
+	journal.InlineStore
+	before func()
+}
+
+func (b *takes) Put(ctx context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
+	if f := b.before; f != nil && run == "p" && recs[0].Took != "" {
+		b.before = nil
+		f()
+	}
+	return b.InlineStore.Put(ctx, run, l, recs...)
+}
+
+func TestRegressTwoProcesses(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	mine, other := filestore.Dir(dir), filestore.Dir(dir) // two processes on one folder
+	ok, fail := workflow.NewSignal[int]("ok"), true
+	child := workflow.Define("child", func(ctx workflow.Ctx, _ int) (int, error) {
+		if _, err := workflow.Wait(ctx, "w", ok); err != nil {
+			return 0, err
+		}
+		return workflow.Run(ctx, "a", func(context.Context) (int, error) {
+			if fail {
+				return 0, errors.New("boom")
+			}
+			return 7, nil
+		})
+	}, workflow.Accepts(ok))
+	parent := workflow.Define("parent", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "c", child, 1) })
+	_, _ = workflow.RunInline(ctx, parent, 1, workflow.Store(mine), workflow.RunIDOf("p"))
+	v, _ := mine.View(ctx, "p")
+	kid := v.Children[0].Run
+	if err := mine.Deliver(ctx, kid, journal.Record{ID: "ok", Output: []byte("1")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := workflow.RunInline(ctx, child, 1, workflow.Store(mine), workflow.RunIDOf(kid)) // fails: its end is kept for the parent
+	t.Log("child:", err)
+	reset := errors.New("not reached")
+	_, err = workflow.RunInline(ctx, parent, 1, workflow.RunIDOf("p"), workflow.Store(&takes{mine, func() {
+		b, err := other.Begin(ctx, journal.BeginRequest{Run: kid, Operator: true, Now: time.Now()})
+		if err == nil {
+			err = other.Reset(ctx, kid, b.Lease, journal.ResetRequest{From: "a#0"})
+		}
+		reset = err
+	}}))
+	k, _ := mine.View(ctx, kid)
+	p, _ := mine.View(ctx, "p")
+	if reset == nil && p.Status == journal.RunFailed {
+		t.Fatalf("the reset withdrew the end, and the parent took it all the same: parent %s (%v), child %s on attempt %d", p.Status, err, k.Status, k.Attempt)
+	}
+}
+
+func TestRegressReplayStartsForReal(t *testing.T) {
+	h := newHost()
+	other := workflow.Define("other", func(workflow.Ctx, int) (int, error) { return 0, nil })
+	job := workflow.Define("job", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, err := other.Start(ctx, h, 1)
+		return 0, err
+	})
+	st := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(context.Background(), job, 1, workflow.Store(st), workflow.RunIDOf("j")); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := st.View(context.Background(), "j")
+	starts := len(h.starts)
+	ds := workflowtest.Replay(context.Background(), []workflow.Definition{job}, []workflowtest.History{v})
+	if len(ds) != 0 || len(h.starts) != starts {
+		t.Fatalf("%v: the replay started a run for real: %d starts, was %d", ds, len(h.starts), starts)
+	}
+	flow := workflow.Define("job", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Run(ctx, "a", one) })
+	if ds := workflowtest.Replay(bg, []workflow.Definition{flow}, []workflowtest.History{v}); len(ds) != 1 {
+		t.Fatalf("a done job that now makes a saved call: %v", ds)
+	}
+	if _, err := workflow.RunInline(bg, flow, 1, workflow.Store(st), workflow.RunIDOf("f")); err != nil {
+		t.Fatal(err)
+	}
+	made, _ := st.View(bg, "f")
+	if ds := workflowtest.Replay(bg, []workflow.Definition{job}, []workflowtest.History{made}); len(ds) != 1 || len(h.starts) != starts {
+		t.Fatalf("a done flow whose code now starts a run first: %v", ds)
+	}
+}
+
+// A detached job's next try comes after the deadline its parent leaves it.
+func TestRegressChildJobTimeoutInBackoff(t *testing.T) {
+	job := workflow.Define("job", func(workflow.Ctx, int) (int, error) { return 0, errors.New("x") },
+		workflow.JobRetry(workflow.RetryPolicy{Attempts: 5, Initial: 2 * time.Hour}))
+	fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "c", job, 1) }, workflow.Timeout(time.Hour))
+	ctx, stop := context.WithTimeout(bg, 5*time.Second)
+	defer stop()
+	if _, err := workflow.RunInline(ctx, fl, 1, workflow.Clock(clock.NewFake(rvT0))); !errors.Is(err, workflow.ErrTimeout) || ctx.Err() != nil {
+		t.Fatalf("a parent's one hour Timeout, its child's next try in two: %v", err)
+	}
+}
+
+type RvMoney struct {
+	Amount int `workflow:"required"`
+}
+
+type rvRes struct {
+	ID string
+	*RvMoney
+}
+
+type rvEmbedAct struct{}
+
+func (rvEmbedAct) Name() string                               { return "z" }
+func (rvEmbedAct) Run(context.Context, string) (rvRes, error) { return rvRes{ID: "x"}, nil }
+
+func TestRegressEmbeddedRequired(t *testing.T) {
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+		r, err := workflow.Do(ctx, "a", rvEmbedAct{}, in)
+		return r.ID, err
+	})
+	if _, err := workflow.RunInline(context.Background(), fl, "i"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRegressJitterMax(t *testing.T) {
+	for range 50 {
+		var at []time.Time
+		ck := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		fl := workflow.Define("job", func(ctx workflow.Ctx, _ int) (int, error) {
+			return workflow.Run(ctx, "a", func(context.Context) (int, error) { at = append(at, ck.Now()); return 0, errors.New("x") },
+				workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Hour, Max: time.Hour, Jitter: 0.2}))
+		})
+		_, _ = workflow.RunInline(context.Background(), fl, 1, workflow.Clock(ck))
+		if d := at[1].Sub(at[0]); d > time.Hour {
+			t.Fatalf("Max is 1h, the delay %v", d)
+		}
+	}
+}
+
+type rvNode struct {
+	ID string `workflow:"required"`
+	*rvNode
+}
+
+type rvNodeAct struct{}
+
+func (rvNodeAct) Name() string                                { return "n" }
+func (rvNodeAct) Run(context.Context, string) (rvNode, error) { return rvNode{ID: "x"}, nil }
+
+// A struct embedded in itself has no end to walk to.
+func TestRegressEmbeddedInItself(t *testing.T) {
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+		r, err := workflow.Do(ctx, "a", rvNodeAct{}, in)
+		return r.ID, err
+	})
+	if out, err := workflow.RunInline(bg, fl, "i"); err != nil || out != "x" {
+		t.Fatal(out, err)
+	}
+}
+
+// The longest delay there is, with jitter, is still a delay.
+func TestRegressJitterOverflow(t *testing.T) {
+	for range 50 {
+		var at []time.Time
+		ck := clock.NewFake(rvT0)
+		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+			return workflow.Run(ctx, "a", func(context.Context) (int, error) { at = append(at, ck.Now()); return 0, errors.New("x") },
+				workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: math.MaxInt64, Jitter: 0.2}))
+		})
+		_, _ = workflow.RunInline(bg, fl, 1, workflow.Clock(ck))
+		if len(at) != 2 || at[1].Sub(at[0]) < time.Hour {
+			t.Fatalf("no delay: %v", at)
+		}
 	}
 }

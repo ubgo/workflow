@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -113,12 +114,13 @@ func missing(b []byte, t reflect.Type, path string) string {
 		if json.Unmarshal(b, &m) != nil {
 			return ""
 		}
-		return missingField(m, t, path)
+		return missingField(m, t, path, nil)
 	}
 	return ""
 }
 
-func missingField(m map[string]json.RawMessage, t reflect.Type, path string) string {
+func missingField(m map[string]json.RawMessage, t reflect.Type, path string, around []reflect.Type) string {
+	around = append(slices.Clip(around), t)
 	for i := range t.NumField() {
 		f := t.Field(i)
 		if !savedField(f) {
@@ -130,7 +132,10 @@ func missingField(m map[string]json.RawMessage, t reflect.Type, path string) str
 			ft = ft.Elem()
 		}
 		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct && !ownDecoder(ft) { // its fields sit in the same object
-			if p := missingField(m, ft, path); p != "" {
+			if slices.Contains(around, ft) || f.Type.Kind() == reflect.Pointer && !hasField(m, ft, around) { // a nil one wrote nothing
+				continue
+			}
+			if p := missingField(m, ft, path, around); p != "" {
 				return p
 			}
 			continue
@@ -151,6 +156,35 @@ func missingField(m map[string]json.RawMessage, t reflect.Type, path string) str
 		}
 	}
 	return ""
+}
+
+// hasField reports whether an object holds any field of an embedded struct.
+func hasField(m map[string]json.RawMessage, t reflect.Type, around []reflect.Type) bool {
+	around = append(slices.Clip(around), t)
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !savedField(f) {
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		ft := f.Type
+		for ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct && !ownDecoder(ft) {
+			if !slices.Contains(around, ft) && hasField(m, ft, around) {
+				return true
+			}
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		if _, ok := lookupFold(m, name); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // lookupFold finds a key as encoding/json does: exactly, else in any case.

@@ -153,6 +153,9 @@ func JournalSuite(t *testing.T, h Harness) {
 			Definite: true, ReadOnly: true, Keyed: true, Detached: true, Compensates: "a#0", Beat: []byte("beat"), Reclaims: 2, Codec: "json", InputFP: "sha256:00", Canon: []byte(`{"a":1}`),
 			Output: []byte("7"), Err: &journal.SavedError{Msg: "m", Code: "a+b", Type: []byte("{}"), End: &journal.ChildEnd{Index: 1, Status: journal.RunFailed}, Try: 1, At: at}, Tries: 3,
 			TryErrs: []journal.SavedError{{Msg: "x", Try: 1, At: at}}, Snoozes: 4, WakeAt: at, Reached: at, Took: "~in/x#0", DeliveryID: "d", Writer: "w", Offered: true, At: at, Started: at, Ended: at}
+		if err := s.store.Deliver(ctx, "r", journal.Record{ID: "x", At: epoch}); err != nil {
+			s.Fatal(err)
+		}
 		if err := s.store.Put(ctx, "r", b.Lease, full); err != nil {
 			s.Fatal(err)
 		}
@@ -273,6 +276,64 @@ func JournalSuite(t *testing.T, h Harness) {
 		}
 		settle(s, p, journal.Settlement{Run: "p", Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "w#0", Signal: at.GroupSignal()}}})
 		return at, kids[0], kids[1]
+	}
+
+	for _, kind := range []string{"a Call", "an Ended", "a Done"} {
+		for _, first := range []string{"the reset", "the take"} {
+			h.run(t, "a child reset alone against its parent taking "+kind+": "+first+" is first", func(s *suite) {
+				p := begin(s, req("p"))
+				at := journal.Address{Instance: p.Instance, Attempt: 1, Key: "c#0"}
+				start := journal.Record{Key: "c#0", ID: "c", Kind: journal.KindSpawn, Action: "f", Status: journal.StatusDone, Attempt: 1}
+				taker := journal.Record{Key: "w#0", ID: "w", Kind: journal.KindWait, Status: journal.StatusDone, Attempt: 1}
+				kid := req("k")
+				kid.Parent = &journal.Parent{Run: "p", Address: at.String(), Identity: "i/c", Size: 1, Each: kind == "an Ended"}
+				signal := map[string]string{"a Call": at.EndSignal(), "an Ended": at.EndedSignal(), "a Done": at.GroupSignal()}[kind]
+				if kind == "a Call" {
+					start.Kind, start.Status, kid.Parent.Size = journal.KindCall, journal.StatusWaiting, 0
+					taker = start
+					taker.Status = journal.StatusFailed
+				}
+				if kind == "an Ended" {
+					kid.Parent.Size = 2 // the group is still open
+				}
+				if err := s.store.Put(ctx, "p", p.Lease, start); err != nil {
+					s.Fatal(err)
+				}
+				settle(s, begin(s, kid), journal.Settlement{Run: "k", Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
+				for _, r := range s.view("p").Untaken() { // what the parent's pass read
+					if r.ID == signal {
+						taker.Took = r.Key
+					}
+				}
+				if taker.Took == "" {
+					s.Fatal("the end did not reach the parent")
+				}
+				take := func() error { return s.store.Put(ctx, "p", p.Lease, taker) }
+				reset := func() error { return s.reset("k", journal.ResetRequest{From: journal.FromBody}) }
+				if first == "the take" || kind == "a Done" { // a group's Done closes it at once, taken or not
+					if first == "the reset" {
+						if err := reset(); !errors.Is(err, journal.ErrMisuse) {
+							s.Fatalf("the reset, once the group closed: %v", err)
+						}
+					}
+					if err := take(); err != nil {
+						s.Fatalf("the take: %v", err)
+					}
+					if err := reset(); !errors.Is(err, journal.ErrMisuse) {
+						s.Fatalf("the reset after the take: %v", err)
+					}
+					return
+				}
+				if err := reset(); err != nil {
+					s.Fatal(err)
+				}
+				before := s.dump("p")
+				if err := take(); !errors.Is(err, journal.ErrLeaseLost) {
+					s.Fatalf("the take of an end that was withdrawn: %v", err)
+				}
+				s.equal("the parent", s.dump("p"), before)
+			})
+		}
 	}
 
 	h.run(t, "a child reset alone takes its end back from the group", func(s *suite) {

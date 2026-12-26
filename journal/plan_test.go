@@ -112,3 +112,23 @@ func TestGroupAndDeclines(t *testing.T) {
 		}
 	}
 }
+
+func TestRegressUnknownBehindDone(t *testing.T) {
+	v := view(rec(1, "charge#0", StatusDone), rec(2, "reserve#0", StatusDone), rec(3, "courier#0", StatusFailed),
+		rec(4, "release#0", StatusFailed, undoes("reserve#0")), rec(5, "refund#0", StatusDone, undoes("charge#0")))
+	p, err := PlanReset(v, ResetRequest{From: "courier#0"})
+	if !errors.Is(err, ErrMisuse) {
+		t.Fatalf("nobody knows whether release#0 undid reserve#0, and the reset goes ahead from %s, raising only %v", p.From, p.Raises)
+	}
+}
+
+// TestLeavingRaisesOnce: an effect undone by two calls gets one new key.
+func TestLeavingRaisesOnce(t *testing.T) {
+	st := &RunState{Calls: map[string]*Stored{}}
+	for _, r := range []Record{rec(1, "a#0", StatusDone), rec(2, "u#0", StatusDone, undoes("a#0")), rec(3, "u#1", StatusDone, undoes("a#0"))} {
+		st.Calls[r.Key] = &Stored{Record: r}
+	}
+	if got := st.leaving(); len(got) != 1 {
+		t.Fatal(got)
+	}
+}

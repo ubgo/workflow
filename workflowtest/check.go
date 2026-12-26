@@ -71,7 +71,8 @@ const replays = 10
 // Check runs a flow to its end in memory, with a clock that jumps over every
 // sleep, and returns what it returned. Then it runs the body ten more times
 // over the saved results, with nothing allowed to execute and the Go branches
-// forced to run one at a time, first to last and last to first. It fails the
+// forced to run one at a time, first to last and last to first. The body of a
+// plain job, which makes no saved call, does its work each time. It fails the
 // test when
 //
 //   - a later pass makes other calls, or the output depends on the order of

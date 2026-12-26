@@ -201,7 +201,7 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 		if err != nil {
 			return stopped{}, err
 		}
-		req.Resume = false
+		req.Resume, req.Overdue = false, false
 		if b.Lease == (journal.Lease{}) {
 			if b.Status != StatusQueued {
 				return stopped{Begun: b}, nil
@@ -210,6 +210,7 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 				b.Status = StatusWaiting
 				return stopped{Begun: b}, err
 			}
+			req.Overdue = b.DueAt.After(r.clock.Now()) // the wait ended at a Timeout
 			continue
 		}
 		r.status(d, req.Run, b, StatusRunning, nil)

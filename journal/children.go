@@ -76,7 +76,7 @@ func startAgain(tx Tx, st *RunState, parent *Parent, version int, drop, keepDone
 	if err := cancelChildren(tx, st, st.Children, true, "cancelled: its parent starts again", now); err != nil {
 		return err
 	}
-	raise(st, st.declined(0))
+	raise(st, st.leaving())
 	if st.plainJob() && st.BodyDefinite { // whatever became of the run since: a reset of its parent cancels it first
 		raise(st, []string{BodyKey(st.Instance)})
 	}

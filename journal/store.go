@@ -88,6 +88,11 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 		if st.Calls == nil {
 			st.Calls = map[string]*Stored{}
 		}
+		for _, r := range recs { // before the first change
+			if r.Took != "" && !st.keeps(r.Took) {
+				return fmt.Errorf("%w: run %s: the signal %s that %s takes was withdrawn since the pass read it", ErrLeaseLost, run, r.Took, r.Key)
+			}
+		}
 		for _, r := range recs {
 			input := r.Input
 			if old := st.Calls[r.Key]; old != nil {
@@ -103,6 +108,11 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 		}
 		return nil
 	})
+}
+
+// keeps reports whether the run still holds a signal.
+func (st *RunState) keeps(key string) bool {
+	return slices.ContainsFunc(st.Signals, func(s *Stored) bool { return s.Record.Key == key })
 }
 
 // Input implements Journal.
@@ -235,7 +245,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 				return err
 			}
 		}
-		if st.Status == RunQueued && st.BodyTries+st.BodySnoozes > 0 && st.DueAt.After(req.Now) { // a job between tries
+		if st.Status == RunQueued && st.BodyTries+st.BodySnoozes > 0 && st.DueAt.After(req.Now) && !req.Overdue { // a job between tries
 			b = st.begun()
 			return nil
 		}

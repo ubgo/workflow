@@ -224,8 +224,18 @@ var numbers = workflow.NewSignal[int]("n")
 func (s *story) children() workflow.Flow[string, string] {
 	return workflow.Define("interact-child", func(ctx workflow.Ctx, in string) (string, error) {
 		out, err := workflow.Do(ctx, "child", s.bank.charge(), in, s.bank.policy())
-		if err != nil || !strings.Contains(in, "waits") {
+		if err != nil {
 			return out, err
+		}
+		call, _ := workflow.LastCall(ctx)
+		ship, err := workflow.Do(ctx, "ship", s.bank.charge(), in+" ship", s.bank.policy())
+		if err != nil {
+			_, uerr := workflow.Do(workflow.Compensating(ctx, call), "undo", s.bank.refund(), out, s.bank.policy())
+			return "", errors.Join(err, uerr)
+		}
+		out += "+" + ship // whoever undoes this child undoes both
+		if !strings.Contains(in, "waits") {
+			return out, nil
 		}
 		_, err = workflow.Wait(ctx, "w", numbers)
 		return out, err
@@ -365,6 +375,14 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	plan, err := journal.PlanReset(v, req)
 	if err == nil {
 		for _, c := range plan.Again {
+			for _, l := range c.Children { // a child that starts again is not refused, whatever is unknown in it
+				child := s.view(string(l.Run))
+				for _, r := range child.Records {
+					if r.Compensates != "" && r.Unknown() && s.bank.wasUndone(s.answerOf(child, r.Compensates)) && !slices.Contains(req.NextKey, c.Key) {
+						req.NextKey = append(req.NextKey, c.Key)
+					}
+				}
+			}
 			for _, r := range v.Records {
 				if r.Compensates == c.Key && r.Unknown() && s.bank.wasUndone(s.answerOf(v, c.Key)) && !slices.Contains(req.NextKey, c.Key) {
 					req.NextKey = append(req.NextKey, c.Key)
@@ -474,6 +492,14 @@ func (s *story) finished(v journal.View) {
 			s.die("the finished run holds %s, whose effect %s was undone", r.Key, id)
 		}
 	}
+	for _, l := range v.Children {
+		c := s.view(string(l.Run))
+		for _, r := range c.Records {
+			if c.Status == journal.RunDone && r.Kind == journal.KindDo && r.Status == journal.StatusDone && !s.forgot && s.bank.wasUndone(strings.Trim(string(r.Output), `"`)) {
+				s.die("child %s ended done and holds %s, which was undone", l.Run, r.Key)
+			}
+		}
+	}
 	var st interactState
 	if err := json.Unmarshal(v.Output, &st); err != nil {
 		s.die("output: %v", err)
@@ -546,7 +572,9 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 	}
 	id := fmt.Sprintf("e%d", len(b.effects)+len(b.undone)+1)
 	if a.name == "refund" {
-		b.undone[in] = true
+		for _, e := range strings.Split(in, "+") {
+			b.undone[e] = true
+		}
 		id = "refunded " + in
 	} else {
 		b.effects[id] = req
@@ -559,6 +587,7 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 }
 
 func (b *bank) wasUndone(id string) bool {
+	id, _, _ = strings.Cut(id, "+") // a child's two effects are undone together
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.undone[id]

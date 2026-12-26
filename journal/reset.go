@@ -106,10 +106,27 @@ func (st *RunState) declined(seq int64) []string {
 	return out
 }
 
+// leaving are the identities to raise when every current record goes to
+// history: what was declined, and what a finished compensation undid, which
+// under its old key would come back as undone.
+func (st *RunState) leaving() []string {
+	out := st.declined(0)
+	for _, c := range st.Calls {
+		if e := st.Calls[c.Record.Compensates]; e != nil && c.Record.Status == StatusDone {
+			for _, id := range identities(st.Children, e.Record) {
+				if !slices.Contains(out, id) {
+					out = append(out, id)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // moveFrom moves every record created at or after seq to the history of the
 // current stretch, with the signals the library sent it. A signal from
 // outside that a moved wait took goes along when drop is set, and is kept
-// again otherwise.
+// again otherwise, as is a child's end that a moved wait took.
 func (st *RunState) moveFrom(seq int64, drop bool, children []ChildLink) *PastState {
 	var moved []*Stored
 	took := map[string]bool{}
@@ -133,7 +150,7 @@ func (st *RunState) moveFrom(seq int64, drop bool, children []ChildLink) *PastSt
 			moved = append(moved, s)
 		case !internal && took[s.Record.Key] && drop:
 			moved = append(moved, s)
-		case !internal && took[s.Record.Key]:
+		case took[s.Record.Key]: // it was taken in time once, so it passes every SinceReached
 			r := s.Record
 			r.Offered = true
 			signals, offered = append(signals, st.stored(r, nil)), true

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,5 +110,108 @@ func TestAnUnfinishedWriteHoldsTheStore(t *testing.T) {
 	}
 	if _, err := os.Stat(dir + "/" + commitFile); !os.IsNotExist(err) {
 		t.Fatalf("the commit file is still there: %v", err)
+	}
+}
+
+func zflow() workflow.Flow[int, int] {
+	ok := workflow.NewSignal[int]("ok")
+	child := workflow.Define("child", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", ok) }, workflow.Accepts(ok))
+	return workflow.Define("parent", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "c", child, 1) })
+}
+
+// TestRegressErrorButApplied: an error means before, also when the disk fails
+// right after the rename that decides.
+func TestRegressErrorButApplied(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	s := Dir(dir)
+	_, err := workflow.RunInline(ctx, zflow(), 1, workflow.Store(s), workflow.RunIDOf("p"))
+	if !errors.Is(err, workflow.ErrWaiting) {
+		t.Fatal(err)
+	}
+	b, err := s.Begin(ctx, journal.BeginRequest{Run: "p", Operator: true, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := false
+	s.t.rename = func(from, to string) error {
+		if fi, err := os.Stat(dir); err == nil && fi.Mode().Perm() == 0o300 {
+			early = true
+		}
+		err := os.Rename(from, to)
+		if strings.HasSuffix(to, commitFile) {
+			_ = os.Chmod(dir, 0o300) // the folder's sync fails now
+		}
+		return err
+	}
+	err = s.Reset(ctx, "p", b.Lease, journal.ResetRequest{From: "c#0"})
+	_ = os.Chmod(dir, 0o755)
+	s.t.rename = os.Rename
+	v, verr := s.View(ctx, "p")
+	if verr != nil {
+		t.Fatal(verr)
+	}
+	if err != nil && v.Attempt != 1 {
+		t.Fatalf("Reset said %v, and the run is on attempt %d", err, v.Attempt)
+	}
+	if early {
+		t.Fatal("an index was replaced before the commit file was sure to last")
+	}
+}
+
+// One run's write is final from its rename on, and nothing goes on before the
+// rename is on the disk.
+func TestRegressOneRunUnsynced(t *testing.T) {
+	ctx, s := context.Background(), Dir(t.TempDir())
+	if _, err := workflow.RunInline(ctx, zflow(), 1, workflow.Store(s), workflow.RunIDOf("p")); !errors.Is(err, workflow.ErrWaiting) {
+		t.Fatal(err)
+	}
+	run := s.t.runDir("p")
+	s.t.rename = func(from, to string) error {
+		err := os.Rename(from, to)
+		if strings.HasSuffix(to, indexFile) {
+			_ = os.Chmod(run, 0o300)
+		}
+		return err
+	}
+	send := func() error {
+		return s.Deliver(ctx, "p", journal.Record{ID: "other", Output: []byte("1"), At: time.Now()})
+	}
+	err := send()
+	s.t.rename = os.Rename
+	second := send()
+	_ = os.Chmod(run, 0o755)
+	if err != nil || second == nil {
+		t.Fatalf("the write went through and said %v; the next one, over a rename nobody synced, said %v", err, second)
+	}
+	v, verr := s.View(ctx, "p")
+	if verr != nil || len(v.Untaken()) != 1 {
+		t.Fatalf("%d signals kept (%v)", len(v.Untaken()), verr)
+	}
+}
+
+func TestRegressRunsAfterCommit(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	s := Dir(dir)
+	committed := false
+	s.t.rename = func(from, to string) error {
+		if committed && strings.HasSuffix(to, indexFile) {
+			return errors.New("the process died")
+		}
+		committed = committed || strings.HasSuffix(to, commitFile)
+		return os.Rename(from, to)
+	}
+	_, _ = workflow.RunInline(ctx, zflow(), 1, workflow.Store(s), workflow.RunIDOf("p"), workflow.Grace(time.Millisecond))
+	_ = s.Close()
+	fresh := Dir(dir)
+	list, err := fresh.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.View(ctx, "p"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := fresh.Runs()
+	if len(after) != len(list) {
+		t.Fatalf("Runs lists %v, and after the next read %v", list, after)
 	}
 }

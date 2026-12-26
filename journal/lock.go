@@ -40,6 +40,9 @@ type BeginRequest struct {
 	// Resume continues a failed or changed run as it stands. A plain job has
 	// nothing to continue over and is refused with ErrMisuse.
 	Resume bool
+	// Overdue takes a plain job between tries although its next one is not
+	// due: a Timeout passed, and only a pass can end the run for it.
+	Overdue bool
 	// Operator takes a lease for a change, not for a pass: a Reset, or a
 	// Settle that cancels the run. A run that does not exist is ErrNotFound.
 	Operator bool
