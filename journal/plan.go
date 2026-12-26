@@ -123,6 +123,8 @@ func PlanReset(v View, req ResetRequest) (ResetPlan, error) {
 			return p, fmt.Errorf("%w: NextKey names %q, which the run's current attempt has not made", ErrNotFound, k)
 		case r.Seq < p.fromSeq:
 			return p, fmt.Errorf("%w: NextKey names %s, which is before the reset point %s and does not run again: reset from it or earlier", ErrMisuse, k, p.From)
+		case r.Kind == KindSpawn && !r.Finished():
+			return p, fmt.Errorf("%w: NextKey names %s, which had not started all its children when its process died, so not all of them can be given a new key: run it on first, or reset without NextKey", ErrMisuse, k)
 		case r.Kind != KindDo && r.Kind != KindCall && r.Kind != KindSpawn:
 			return p, fmt.Errorf("%w: NextKey names %s, a %s: only a Do, a Call or a Spawn keeps its key across resets", ErrMisuse, k, r.Kind)
 		}

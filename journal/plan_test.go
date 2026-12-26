@@ -132,3 +132,17 @@ func TestLeavingRaisesOnce(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// TestNextKeyOfAHalfStartedSpawn: the children nobody linked yet cannot be
+// given new keys, so the request is refused and not half done.
+func TestNextKeyOfAHalfStartedSpawn(t *testing.T) {
+	r := rec(1, "s#0", StatusRunning)
+	r.Kind = KindSpawn
+	if _, err := PlanReset(view(r), ResetRequest{From: "s#0", NextKey: []string{"s#0"}}); !errors.Is(err, ErrMisuse) {
+		t.Fatal(err)
+	}
+	r.Status = StatusDone
+	if _, err := PlanReset(view(r), ResetRequest{From: "s#0", NextKey: []string{"s#0"}}); err != nil {
+		t.Fatal(err)
+	}
+}

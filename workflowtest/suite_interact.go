@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -375,8 +376,8 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	plan, err := journal.PlanReset(v, req)
 	if err == nil {
 		for _, c := range plan.Again {
-			for _, l := range c.Children { // a child that starts again is not refused, whatever is unknown in it
-				child := s.view(string(l.Run))
+			for run := range s.childrenOf(v, c.Key) { // a child that starts again is not refused, whatever is unknown in it
+				child := s.view(run)
 				for _, r := range child.Records {
 					if r.Compensates != "" && r.Unknown() && s.bank.wasUndone(s.answerOf(child, r.Compensates)) && !slices.Contains(req.NextKey, c.Key) {
 						req.NextKey = append(req.NextKey, c.Key)
@@ -426,13 +427,32 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 				s.bank.allow(r.Request)
 			}
 		}
-		for _, l := range v.Children {
-			if l.Record == k {
-				s.bank.allow(s.view(string(l.Run)).Instance + "/")
-			}
+		for run := range s.childrenOf(v, k) {
+			s.bank.allow(s.view(run).Instance + "/")
 		}
 	}
 	return true
+}
+
+// childrenOf are the children of a call. A process that died right after it
+// saved the Call never linked it to the child it is about to take up again:
+// that one is found under the attempt that started it.
+func (s *story) childrenOf(v journal.View, key string) map[string]bool {
+	out := map[string]bool{}
+	for _, l := range v.Children {
+		out[string(l.Run)] = out[string(l.Run)] || l.Record == key
+	}
+	for _, r := range v.Records {
+		for _, p := range v.Past {
+			for _, l := range p.Children {
+				if r.Key == key && l.Identity == r.Request {
+					out[string(l.Run)] = true
+				}
+			}
+		}
+	}
+	maps.DeleteFunc(out, func(_ string, yes bool) bool { return !yes })
+	return out
 }
 
 // answerOf is the answer a charge or a Call saved.
