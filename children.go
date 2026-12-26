@@ -385,9 +385,10 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 	if m.found && r.Status == journal.StatusFailed {
 		return none, p.callError(r)
 	}
-	items, err := p.spawnItems(id, canons)
-	if m.bad != nil {
-		err = m.bad
+	err = m.bad
+	var items []journal.SpawnItem
+	if err == nil { // one that fails names no child: the next pass does not come this far
+		items, err = p.spawnItems(id, canons)
 	}
 	switch {
 	case err != nil && !m.found:
@@ -432,19 +433,20 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 // spawnItems names each item's child: by the item's own hash, and its place
 // among equal items under every Spawn of this id.
 func (p *pass) spawnItems(id string, canons []json.RawMessage) ([]journal.SpawnItem, error) {
-	items := make([]journal.SpawnItem, len(canons))
+	items, hashes := make([]journal.SpawnItem, len(canons)), make([]string, len(canons))
 	for i, c := range canons {
 		h, err := hashUnder(p.store, p.codec, p.run.KeyHash, c)
 		if err != nil {
 			return nil, err
 		}
-		h = h[:hashDigits]
-		slot := "item " + id + " " + h
-		p.mu.Lock()
-		k := p.equal[slot]
+		hashes[i] = h[:hashDigits]
+	}
+	p.mu.Lock() // counted only now that nothing can fail
+	defer p.mu.Unlock()
+	for i, c := range canons {
+		slot := "item " + id + " " + hashes[i]
+		who := spawnChild(p.run.Instance, id, hashes[i], p.equal[slot])
 		p.equal[slot]++
-		p.mu.Unlock()
-		who := spawnChild(p.run.Instance, id, h, k)
 		items[i] = journal.SpawnItem{Identity: who, Key: journal.WithDecline(who, p.run.Declines[who]), Input: c}
 	}
 	return items, nil

@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -82,9 +83,14 @@ func (u *Future[T]) run(ctx Ctx, sc *scope, fn func(Ctx) (T, error)) {
 	}()
 	sc.owner = p.own()
 	defer func() {
+		p.mu.Lock()
+		own := !returned && !sc.down
+		p.mu.Unlock()
 		if v := recover(); v != nil { // it fails the run, as one in the body does, whatever the body makes of this branch
 			returned = false
 			p.setFault(panicError("in a Go branch", v))
+		} else if own {
+			p.setFault(errors.New("workflow: a Go branch ended its own goroutine"))
 		}
 	}()
 	u.v, u.err = fn(ctx)

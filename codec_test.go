@@ -608,3 +608,83 @@ func TestCodecOfAChildStartedAgain(t *testing.T) {
 		t.Fatalf("started again: %d %v", out, err)
 	}
 }
+
+// oneBadHash refuses one hash for good: the bad-th from now.
+type oneBadHash struct {
+	*xorCodec
+	bad int
+}
+
+func (c *oneBadHash) KeyHash(ctx context.Context, id string, b []byte) ([]byte, error) {
+	if c.bad--; c.bad == 0 {
+		return nil, errors.New("this list is refused")
+	}
+	return c.xorCodec.KeyHash(ctx, id, b)
+}
+
+// TestSpawnNamesAfterARefusedHash: whichever hash is refused, of the list or of
+// an item, the next Spawn names the same children on every pass.
+func TestSpawnNamesAfterARefusedHash(t *testing.T) {
+	for n := 1; n <= 4; n++ {
+		t.Run(fmt.Sprint(n), func(t *testing.T) { spawnAfterARefusal(t, n) })
+	}
+}
+
+func spawnAfterARefusal(t *testing.T, bad int) {
+	c := &oneBadHash{xorCodec: &xorCodec{key: 3, hash: "k"}}
+	kid := Define("kid", func(_ Ctx, in int) (int, error) { return in, nil })
+	sig := NewSignal[int]("go")
+	var refs []RunRef
+	fl := Define("f", func(ctx Ctx, _ int) (int, error) {
+		c.bad, bad = bad, 0
+		_, err := Spawn(ctx, "x", kid, []int{1, 1})
+		if err == nil {
+			t.Error("the first Spawn worked")
+		}
+		g, err := Spawn(ctx, "x", kid, []int{1})
+		if err != nil {
+			return 0, err
+		}
+		refs = append(refs, g.Child(0))
+		_, err = Wait(ctx, "w", sig)
+		return 0, err
+	}, Accepts(sig))
+	st := journal.WithCodec(journal.NewMemoryJournal(), c)
+	for range 2 {
+		_, _ = RunInline(context.Background(), fl, 0, Store(st), RunIDOf("r"))
+	}
+	if refs[0] != refs[len(refs)-1] {
+		t.Fatalf("the group's child has another name on the second pass: %v", refs)
+	}
+}
+
+// TestDefinite: only a mark on the call's own failure is the provider's no.
+func TestDefinite(t *testing.T) {
+	no := Permanent(errors.New("declined"))
+	other := &RunError{Err: &CallError{Message: "no such address", Code: "permanent"}}
+	if !IsPermanent(other) {
+		t.Fatal("the other run's failure is permanent")
+	}
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"none":                       {nil, false},
+		"unmarked":                   {errors.New("timeout"), false},
+		"marked":                     {no, true},
+		"wrapped":                    {fmt.Errorf("card: %w", no), true},
+		"joined":                     {errors.Join(errors.New("a"), no), true},
+		"nothing was sent":           {unsentError{errors.New("x")}, true},
+		"a result that is not saved": {unsavedError{no}, false},
+		"another run's":              {other, false},
+		"a no beside one not saved":  {errors.Join(no, unsavedError{no}), false},
+		"another job's":              {&RunError{Err: no}, false},
+		"another run's, wrapped":     {fmt.Errorf("receipt: %w", other), false},
+		"another run's, marked here": {Permanent(other), true},
+		"another run's beside a no":  {errors.Join(other, no), true},
+	} {
+		if got := definite(c.err); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}

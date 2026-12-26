@@ -146,9 +146,10 @@ func generationInstance(first string, n int, inputHash string) string {
 }
 
 // inlineChildID is the run id of a child under RunInline: the same whenever
-// its parent asks for the same child, in the one form run ids have.
-func inlineChildID(key string) RunID {
-	h := sha256.Sum256([]byte("inline child " + key))
+// its parent asks for the same child, in the one form run ids have. A run key
+// belongs to one flow, so the id says both.
+func inlineChildID(flow, key string) RunID {
+	h := sha256.Sum256([]byte("inline child " + flow + " " + key))
 	return RunID("r_" + hex.EncodeToString(h[:16]))
 }
 

@@ -270,8 +270,11 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 
 // intercept runs fn inside the host's interceptors, the first outermost.
 func (p *pass) intercept(ctx context.Context, info CallInfo, fn func(context.Context) error) error {
-	called := false
-	next := func(c context.Context) error { called = true; return fn(c) }
+	called, failed := false, error(nil)
+	next := func(c context.Context) error {
+		called, failed = true, fn(c)
+		return failed
+	}
 	for _, i := range slices.Backward(p.req.Intercept) {
 		inner := next
 		next = func(c context.Context) error { return i(c, info, inner) }
@@ -279,6 +282,9 @@ func (p *pass) intercept(ctx context.Context, info CallInfo, fn func(context.Con
 	err := next(ctx)
 	if err == nil && !called {
 		return Permanent(fmt.Errorf("%w: an Interceptor returned nil for %s without calling next, so the call has no result", ErrMisuse, info.Key))
+	}
+	if err == nil { // an interceptor lost it: a call that failed has no result either
+		return failed
 	}
 	return err
 }

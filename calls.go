@@ -301,7 +301,7 @@ func runTry[T any](c callCtx, sc *scope, w work[T], info CallInfo) (T, error) {
 		p.mu.Unlock()
 	}()
 	exec := func(ctx context.Context) (v T, err error) {
-		return v, guarded(ctx, func(ctx context.Context) error {
+		err = guarded(ctx, func(ctx context.Context) error {
 			return p.intercept(ctx, info, func(ctx context.Context) error {
 				return guarded(ctx, func(ctx context.Context) (err error) {
 					v, err = w.run(ctx)
@@ -309,6 +309,7 @@ func runTry[T any](c callCtx, sc *scope, w work[T], info CallInfo) (T, error) {
 				})
 			})
 		})
+		return v, err
 	}
 	if w.timeout <= 0 {
 		return exec(c)
@@ -321,8 +322,9 @@ func runTry[T any](c callCtx, sc *scope, w work[T], info CallInfo) (T, error) {
 	}
 	ch := make(chan outcome, 1) // buffered: a late action never blocks on it
 	go func() {
-		v, err := exec(ctx)
-		ch <- outcome{v, err}
+		o := outcome{err: errors.New("workflow: the action ended its own goroutine")}
+		defer func() { ch <- o }()
+		o.v, o.err = exec(ctx)
 	}()
 	late := fmt.Errorf("%w: no answer within %v (an action that ignores its context may still be running)", ErrTimeout, w.timeout)
 	select {

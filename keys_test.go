@@ -147,7 +147,7 @@ func TestGenerationInstance(t *testing.T) {
 			t.Fatal("two generations share an instance id")
 		}
 	}
-	if !isRunIDForm(string(inlineChildID("some key"))) || inlineChildID("a") == inlineChildID("b") {
+	if !isRunIDForm(string(inlineChildID("f", "some key"))) || inlineChildID("f", "a") == inlineChildID("f", "b") || inlineChildID("f", "a") == inlineChildID("g", "a") {
 		t.Fatal("an inline child's id")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"strings"
 
 	"golang.org/x/tools/go/ast/astutil"
 )
@@ -24,7 +25,9 @@ func versioned(d *flowDef) string { return fmt.Sprintf("%s v%d", d.name, d.versi
 
 // payloads lists every payload type of the package's flows: each version's
 // input and output, the signals it accepts, each call's result, and each
-// input a call, a child or a schedule is given.
+// input a call, a child or a schedule is given. The calls of a function that no
+// flow of the package reaches are kept under the function's name: a flow of
+// another package may call it.
 func (u *unit) payloads() []payload {
 	var out []payload
 	add := func(flow, role string, pos token.Pos, t types.Type, input bool) {
@@ -32,8 +35,39 @@ func (u *unit) payloads() []payload {
 			out = append(out, payload{key: flow + " " + role, flow: flow, pos: pos, typ: t, input: input})
 		}
 	}
+	reached := map[ast.Node]bool{} // the functions some flow of the package calls
+	calls := func(who string, b ast.Node) {
+		reached[b] = true
+		fed := u.feeding(b)
+		ast.Inspect(b, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok || len(c.Args) < 2 {
+				return true
+			}
+			switch u.saved(c) {
+			case "Do":
+				id := u.idText(c.Args[1])
+				add(who, "input "+id, c.Args[3].Pos(), u.info.TypeOf(c.Args[3]), true)
+				add(who, "result "+id, c.Pos(), first(u.info.TypeOf(c)), fed[c])
+			case "Run":
+				add(who, "result "+u.idText(c.Args[1]), c.Pos(), first(u.info.TypeOf(c)), fed[c])
+			case "Call", "Spawn":
+				id := u.idText(c.Args[1])
+				if in, res, ok := flowTypes(u.info.TypeOf(c.Args[2])); ok {
+					add(who, "child input "+id, c.Args[2].Pos(), in, true)
+					add(who, "child result "+id, c.Args[2].Pos(), res, fed[c])
+				}
+			}
+			return true
+		})
+	}
 	for _, d := range u.flows {
 		if d.name == "" || d.ref {
+			if d.body != nil {
+				for _, b := range u.reach(d.body) {
+					reached[b] = true // said once, at the Define
+				}
+			}
 			continue
 		}
 		who := versioned(d)
@@ -46,32 +80,14 @@ func (u *unit) payloads() []payload {
 			continue
 		}
 		for _, b := range u.reach(d.body) {
-			fed := u.feeding(b)
-			ast.Inspect(b, func(n ast.Node) bool {
-				c, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				kind := u.saved(c)
-				if len(c.Args) < 2 {
-					return true
-				}
-				switch kind {
-				case "Do":
-					id := u.idText(c.Args[1])
-					add(who, "input "+id, c.Args[3].Pos(), u.info.TypeOf(c.Args[3]), true)
-					add(who, "result "+id, c.Pos(), first(u.info.TypeOf(c)), fed[c])
-				case "Run":
-					add(who, "result "+u.idText(c.Args[1]), c.Pos(), first(u.info.TypeOf(c)), fed[c])
-				case "Call", "Spawn":
-					id := u.idText(c.Args[1])
-					if in, res, ok := flowTypes(u.info.TypeOf(c.Args[2])); ok {
-						add(who, "child input "+id, c.Args[2].Pos(), in, true)
-						add(who, "child result "+id, c.Args[2].Pos(), res, fed[c])
-					}
-				}
-				return true
-			})
+			calls(who, b)
+		}
+	}
+	for _, f := range u.files { // the rest are helpers and bodies for flows of other packages
+		for _, dl := range f.Decls {
+			if fd, ok := dl.(*ast.FuncDecl); ok && fd.Body != nil && u.takesCtx(fd.Type) && !reached[fd.Body] {
+				calls("func "+funcName(fd), fd.Body)
+			}
 		}
 	}
 	for _, f := range u.files {
@@ -89,6 +105,14 @@ func (u *unit) payloads() []payload {
 		})
 	}
 	return out
+}
+
+// funcName is a function's name in its package, with a method's type.
+func funcName(fd *ast.FuncDecl) string {
+	if fd.Recv == nil || len(fd.Recv.List) == 0 {
+		return fd.Name.Name
+	}
+	return strings.TrimPrefix(types.ExprString(fd.Recv.List[0].Type), "*") + "." + fd.Name.Name
 }
 
 // first is a call's first result.

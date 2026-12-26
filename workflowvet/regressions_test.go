@@ -1,6 +1,7 @@
 package workflowvet
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -278,5 +279,163 @@ func TestRegressNullEitherWay(t *testing.T) {
 	s = rep(s, "L []string", "L int32 `json:\",omitempty\"`")
 	if got := rvPair(t, s, rep(s, "L int32", "L any")); got != "" {
 		t.Errorf("unset is left out before and after: %s", got)
+	}
+}
+
+// advice is all the check says about flows, as one text.
+func advice(t *testing.T, flows string) string {
+	r := newRelease(t)
+	r.write("app.go", app+flows)
+	found, err := Check(Options{Dir: r.dir, Env: alone()}, "./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, f := range found {
+		out = append(out, f.String())
+	}
+	return strings.Join(out, "\n")
+}
+
+// TestUnreadableDefine: what the check cannot read of a flow, it says.
+func TestUnreadableDefine(t *testing.T) {
+	for want, s := range map[string]string{
+		"cannot read this flow's name": `
+var name = "f"
+var F = workflow.Define(name, func(ctx workflow.Ctx, in string) (string, error) { return "", nil })`,
+		"cannot read this option": `
+var sig = workflow.NewSignal[int]("go")
+var opts = []workflow.DefineOption{workflow.Accepts(sig)}
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return "", nil }, opts...)`,
+		"cannot read this version": `
+var two = 2
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return "", nil }, workflow.Version(two))`,
+	} {
+		if got := advice(t, s); !strings.Contains(got, want) {
+			t.Errorf("want %q, got %q", want, got)
+		}
+	}
+}
+
+// TestCallsInAHelperPackage: a flow's calls may sit in a package without a flow.
+func TestCallsInAHelperPackage(t *testing.T) {
+	r := newRelease(t)
+	put := func(field string) string {
+		r.write("app.go", `package app
+
+import (
+	"github.com/ubgo/workflow"
+	"example.com/app/steps"
+)
+
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	return steps.Charge(ctx, in)
+})
+`)
+		if err := os.MkdirAll(r.dir+"/steps", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r.write("steps/steps.go", `package steps
+
+import (
+	"context"
+	"github.com/ubgo/workflow"
+)
+
+type R struct { `+field+` string }
+
+type act struct{}
+
+func (act) Name() string { return "charge" }
+func (act) Run(context.Context, string) (R, error) { return R{}, nil }
+
+func Charge(ctx workflow.Ctx, in string) (string, error) {
+	r, err := workflow.Do(ctx, "charge", act{}, in)
+	return r.`+field+`, err
+}
+`)
+		found, err := Check(Options{Dir: r.dir, Env: alone(), Update: true}, "./...")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, f := range found {
+			out = append(out, f.String())
+		}
+		return strings.Join(out, "\n")
+	}
+	if got := put("Ref"); got != "" {
+		t.Fatal(got)
+	}
+	if got := put("Reference"); !strings.Contains(got, "func Charge result charge") {
+		t.Fatal("the saved result of a call in a helper package was renamed and the check is silent")
+	}
+}
+
+// TestAdviceBehindHelpers: a decision or a call one function away is seen, and
+// what only looks like one is not.
+func TestAdviceBehindHelpers(t *testing.T) {
+	for name, s := range map[string]string{
+		"time behind a helper": `
+func isLate() bool { return time.Now().Hour() > 17 }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	if isLate() { return workflow.Do(ctx, "a", act[string, string]{}, in) }
+	return workflow.Do(ctx, "b", act[string, string]{}, in)
+})`,
+		"package variable that is a struct": `
+var cfg struct{ Fast bool }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	if cfg.Fast { return workflow.Do(ctx, "a", act[string, string]{}, in) }
+	return workflow.Do(ctx, "b", act[string, string]{}, in)
+})`,
+		"map range with the call in a helper": `
+func one(ctx workflow.Ctx, k string) error { _, err := workflow.Do(ctx, "a", act[string, string]{}, k); return err }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in map[string]int) (string, error) {
+	for k := range in { if err := one(ctx, k); err != nil { return "", err } }
+	return "", nil
+})`,
+		"go statement with a helper": `
+func one(ctx workflow.Ctx, k string) error { _, err := workflow.Do(ctx, "a", act[string, string]{}, k); return err }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	go one(ctx, in)
+	return "", nil
+})`,
+		"range over maps.Keys": `
+func keys(m map[string]int) func(func(string) bool) { return func(y func(string) bool) { for k := range m { if !y(k) { return } } } }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in map[string]int) (string, error) {
+	for k := range keys(in) { if _, err := workflow.Do(ctx, "a", act[string, string]{}, k); err != nil { return "", err } }
+	return "", nil
+})`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := advice(t, s); got == "" {
+				t.Error("silent")
+			} else {
+				t.Log(got)
+			}
+		})
+	}
+}
+
+func TestNoAdviceBehindHelpers(t *testing.T) {
+	if got := advice(t, `
+type conf struct{ Name string }
+var sig = workflow.NewSignal[int]("go")
+var a = act[string, string]{}
+func label(in string) string { return in + "!" }
+func sorted(m map[string]int) func(func(string) bool) {
+	return func(y func(string) bool) {
+		var ks []string
+		for k := range m { ks = append(ks, k) }
+		for _, k := range ks { if !y(k) { return } }
+	}
+}
+var F = workflow.Define("f", func(ctx workflow.Ctx, in map[string]int) (string, error) {
+	c := conf{Name: "x"}
+	for k := range sorted(in) { if _, err := workflow.Do(ctx, "a", a, label(k)+c.Name); err != nil { return "", err } }
+	_, err := workflow.Wait(ctx, "w", sig)
+	return "", err
+}, workflow.Accepts(sig))`); got != "" {
+		t.Error(got)
 	}
 }

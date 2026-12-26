@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"time"
 )
 
@@ -103,10 +104,27 @@ func IsPermanent(err error) bool {
 }
 
 // definite reports whether a failure is the provider's own no, after which a
-// request made again needs a new key.
+// request made again needs a new key. The failure of another run, which an
+// action started and returns, is permanent when that run's was, and it says
+// nothing about what the action itself did: only a mark around it does.
 func definite(err error) bool {
-	var u unsavedError
-	return unsent(err) || IsPermanent(err) && !errors.As(err, &u)
+	switch e := err.(type) {
+	case nil, *CallError, *RunError, unsavedError:
+		return false
+	case unsentError, permanentError:
+		var u unsavedError
+		return !errors.As(err, &u)
+	case interface{ Permanent() bool }:
+		return e.Permanent()
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return definite(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		var u unsavedError
+		return slices.ContainsFunc(e.Unwrap(), definite) && !errors.As(err, &u)
+	}
+	return false
 }
 
 // unsentError is a call that failed before anything was sent: its input could

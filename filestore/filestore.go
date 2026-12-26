@@ -183,8 +183,12 @@ type hold struct {
 }
 
 // cached are the record files this process read or wrote. A file never
-// changes once it is written, so they stay true whatever other processes do.
-type cached struct{ recs map[int64]*journal.Stored }
+// changes once it is written, so they stay true whatever other processes do,
+// until somebody deletes the folder and the run is made anew.
+type cached struct {
+	made string // the run's first instance, an id made with it
+	recs map[int64]*journal.Stored
+}
 
 func (t *table) runDir(id journal.RunID) string {
 	name := url.PathEscape(string(id))
@@ -355,6 +359,7 @@ func (x *tx) Run(id journal.RunID) (*journal.RunState, error) {
 		return nil, fmt.Errorf("filestore: the folder of run %s holds run %s", id, ix.Run)
 	}
 	st := ix.RunState
+	x.t.of(&st)
 	st.Calls = make(map[string]*journal.Stored, len(ix.CallRevs))
 	for k, rev := range ix.CallRevs {
 		if st.Calls[k], err = x.t.record(id, rev); err != nil {
@@ -500,7 +505,7 @@ func (t *table) prepare(st *journal.RunState, before []byte) ([]byte, error) {
 		return nil, err
 	}
 	dir := t.runDir(st.Run)
-	c := t.cached(st.Run)
+	c := t.of(st)
 	made := before == nil
 	if err := os.MkdirAll(filepath.Join(dir, recordsDir), 0o755); err != nil {
 		return nil, err
@@ -554,6 +559,16 @@ func (t *table) sweep(st *journal.RunState) {
 			_ = os.Remove(t.recordPath(st.Run, rev))
 		}
 	}
+}
+
+// of is the cache of this very run, and not of one deleted under its name.
+func (t *table) of(st *journal.RunState) *cached {
+	c := t.cached(st.Run)
+	if c.made != st.FirstInstance {
+		c.made = st.FirstInstance
+		clear(c.recs)
+	}
+	return c
 }
 
 func (t *table) cached(id journal.RunID) *cached {

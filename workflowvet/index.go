@@ -298,6 +298,9 @@ func (u *unit) flowOf(c *ast.CallExpr) *flowDef {
 	}
 	d := &flowDef{call: c, ref: name == "Ref", version: 1, in: res.TypeArgs().At(0), out: res.TypeArgs().At(1)}
 	d.name, _ = u.constString(c.Args[0])
+	if d.name == "" && !d.ref {
+		u.advise(c.Args[0].Pos(), "the check cannot read this flow's name, so nothing is checked about its payload types: give Define a constant")
+	}
 	opts := c.Args[1:]
 	if !d.ref {
 		d.body, d.bodyIdentity = u.function(c.Args[1])
@@ -308,13 +311,16 @@ func (u *unit) flowOf(c *ast.CallExpr) *flowDef {
 	}
 	for _, o := range opts {
 		oc, ok := astutil.Unparen(o).(*ast.CallExpr)
-		if !ok {
+		if !ok || u.callee(oc) == "" {
+			u.advise(o.Pos(), "the check cannot read this option, so a version, an upgrade or a signal in it is not checked: write it in the Define")
 			continue
 		}
 		switch u.callee(oc) {
 		case "Version":
 			if n, ok := u.constInt(oc.Args[0]); ok {
 				d.version = n
+			} else {
+				u.advise(oc.Args[0].Pos(), "the check cannot read this version, so it takes the flow for version 1: give Version a constant")
 			}
 		case "UpgradeFrom", "ContinueFrom":
 			d.upgrade = true

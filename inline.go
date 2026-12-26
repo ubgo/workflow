@@ -491,7 +491,7 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 		if req.Call {
 			size = 0
 		}
-		begin := journal.BeginRequest{Run: inlineChildID(it.Key), Key: it.Key, Dry: r.dry, Input: it.Input, Writer: req.Writer, Labels: req.ParentTags,
+		begin := journal.BeginRequest{Run: inlineChildID(req.Child.Name(), it.Key), Key: it.Key, Dry: r.dry, Input: it.Input, Writer: req.Writer, Labels: req.ParentTags,
 			KeepDone: req.KeepDone, KeepCompensated: it.KeepCompensated, DropSignals: req.DropTaken,
 			Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size, Each: req.Each, Counts: req.Counts, Detached: req.Detached}}
 		if err := r.complete(ctx, &begin, d); err != nil {
@@ -515,7 +515,7 @@ func (r *inlineRun) DriveChildren(ctx context.Context, req journal.SpawnRequest)
 
 // CancelChild implements journal.Starter.
 func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef) error {
-	id := inlineChildID(child.Key)
+	id := inlineChildID(child.Flow, child.Key)
 	b, err := r.store.Begin(ctx, journal.BeginRequest{Run: id, Operator: true, Now: r.clock.Now()})
 	if errors.Is(err, ErrNotFound) {
 		return nil
