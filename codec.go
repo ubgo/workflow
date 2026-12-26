@@ -96,10 +96,21 @@ func openPayload(ctx context.Context, host Codec, name string, info CodecInfo, b
 	}
 	var plain json.RawMessage
 	if err := c.Unmarshal(ctx, info, b, &plain); err != nil {
-		return nil, codecFailure(err)
+		if err = codecFailure(err); !isGiveBack(err) {
+			err = unopened{err}
+		}
+		return nil, err
 	}
 	return plain, nil
 }
+
+// unopened is a payload its codec refuses: bytes of another run, changed bytes,
+// or a key that is not the one it was sealed with. No change of the code is
+// behind it.
+type unopened struct{ err error }
+
+func (e unopened) Error() string { return "the payload does not open: " + e.err.Error() }
+func (e unopened) Unwrap() error { return e.err }
 
 // The hash schemes of keys and fingerprints: plain, or keyed by the host's
 // codec, followed by the id of the hash key.
@@ -210,7 +221,7 @@ func findSecret(v reflect.Value, path string, way trail) (string, bool) {
 			if p, ok := findSecret(it.Key(), path+" key", way); ok {
 				return p, true
 			}
-			if p, ok := findSecret(it.Value(), fmt.Sprintf("%s[%v]", path, it.Key()), way); ok {
+			if p, ok := findSecret(it.Value(), path+"[key]", way); ok {
 				return p, true
 			}
 		}

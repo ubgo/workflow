@@ -335,6 +335,19 @@ func (p *pass) interrupted() error {
 	return interruption{context.Cause(p.base)}
 }
 
+// begin counts a call as in flight, until release, and then asks whether the
+// pass still goes on: one that was stopped, or gives its run back, waits for the
+// calls it counts, so a call is counted before anybody hears of it.
+func (p *pass) begin() (release func(), err error) {
+	p.inflight.Add(1)
+	release = func() { p.inflight.Add(-1) }
+	if ie := p.interrupted(); ie != nil || p.fault.Load() != nil {
+		release()
+		return nil, p.halt(ie)
+	}
+	return release, nil
+}
+
 var errParked = errors.New("workflow: the run is parking")
 
 func (p *pass) setFault(err error) {

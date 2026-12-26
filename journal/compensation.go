@@ -21,8 +21,11 @@ const (
 // request, so one that is done never hides another nobody knows about. It is
 // never part of the match, and it moves with its record.
 type Compensation struct {
-	By      string `json:"by"`      // the compensating call's key
-	Request string `json:"request"` // its request; a Run's is its key
+	By string `json:"by"` // the compensating call's key
+	// Request is what was asked, by the key it was sent under: an entry is
+	// replaced by the answer to the same one only. A Run has a new key in every
+	// attempt, so its request is its record's key and that attempt.
+	Request string `json:"request"`
 	Attempt int    `json:"attempt"` // the attempt whose history holds it
 	Outcome Undone `json:"outcome"`
 }
@@ -36,8 +39,8 @@ func (r Record) isEffect() bool { return r.Kind == KindDo || r.Kind == KindRun |
 
 // marks are the entries of effect e once the compensating records among moved
 // have gone to the history of attempt. A newer outcome of a request replaces
-// an older one, but a definite no writes none: it settles an unknown one, and
-// says nothing against one that is done.
+// an older one, but nothing takes back one that is done, and a definite no
+// writes none: it only settles an unknown one.
 func (e Record) marks(moved []Record, attempt int) []Compensation {
 	out := slices.Clone(e.Compensation)
 	for _, c := range moved {
@@ -46,7 +49,7 @@ func (e Record) marks(moved []Record, attempt int) []Compensation {
 		}
 		x := Compensation{By: c.Key, Request: c.Request, Attempt: attempt, Outcome: UndoneDone}
 		if x.Request == "" {
-			x.Request = c.Key
+			x.Request = inAttempt(c.Key, c.Attempt)
 		}
 		if c.Unknown() {
 			x.Outcome = UndoneUnknown
@@ -57,6 +60,7 @@ func (e Record) marks(moved []Record, attempt int) []Compensation {
 			if i >= 0 && out[i].Outcome == UndoneUnknown {
 				out = slices.Delete(out, i, i+1)
 			}
+		case i >= 0 && out[i].Outcome == UndoneDone && x.Outcome == UndoneUnknown: // it did it once, whatever became of asking again
 		case i >= 0:
 			out[i] = x
 		default:
@@ -64,6 +68,11 @@ func (e Record) marks(moved []Record, attempt int) []Compensation {
 		}
 	}
 	return out
+}
+
+// inAttempt is a request whose key no other attempt sends.
+func inAttempt(request string, attempt int) string {
+	return request + "~a" + strconv.Itoa(attempt)
 }
 
 // undoneEffect is an effect whose compensation state is done or unknown.

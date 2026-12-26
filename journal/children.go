@@ -192,20 +192,16 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 // generation, stands or may. Then a compensation made by this child undid
 // nothing, for sure.
 func (st *RunState) saidNo() bool {
-	if st.Status != RunFailed {
+	if st.Status != RunFailed || slices.ContainsFunc(st.Attempts, func(a AttemptEnd) bool { return a.Status == RunDone }) {
 		return false
 	}
-	if st.plainJob() {
-		return st.BodyDefinite
-	}
-	c := st.Calls[st.Anchor]
-	if c == nil || !c.Record.Declined() {
+	if c := st.Calls[st.Anchor]; !st.plainJob() && (c == nil || !c.Record.Declined()) || st.plainJob() && !st.BodyDefinite {
 		return false
 	}
-	no := map[string]bool{} // the requests whose last answer was no
 	recs := st.records()
+	no := map[string]bool{} // the requests whose last answer was no, under the only key they had: it settles what was unknown, and nothing that was done
 	for _, r := range recs {
-		no[r.Request] = r.Request != "" && r.Declined()
+		no[r.Request] = r.Request != "" && r.Declined() && st.Declines[r.Request] == 0
 	}
 	for _, p := range st.Past {
 		for _, s := range p.Records {
@@ -214,7 +210,7 @@ func (st *RunState) saidNo() bool {
 	}
 	return !slices.ContainsFunc(recs, func(r Record) bool {
 		effect := r.isEffect() || r.Kind == KindSpawn
-		return effect && !r.ReadOnly && !r.Declined() && !no[r.Request]
+		return effect && !r.ReadOnly && !r.Declined() && (r.Status == StatusDone || !no[r.Request])
 	})
 }
 

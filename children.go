@@ -238,14 +238,16 @@ func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error 
 	if p.req.Starter == nil {
 		return p.halt(fmt.Errorf("%w: %s %s on a host that starts no children", ErrUnsupported, r.Kind, r.ID))
 	}
-	p.inflight.Add(1)
-	var err error
+	release, err := p.begin()
+	if err != nil {
+		return err
+	}
 	if r.Status == journal.StatusRunning {
 		err = p.req.Starter.StartChildren(p.base, req)
 	} else if d, ok := p.req.Starter.(journal.Driver); ok {
 		err = d.DriveChildren(p.base, req)
 	}
-	p.inflight.Add(-1)
+	release()
 	if err != nil {
 		if ie := p.interrupted(); ie != nil {
 			return p.halt(ie)

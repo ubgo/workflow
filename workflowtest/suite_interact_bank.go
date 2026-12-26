@@ -26,6 +26,7 @@ type bank struct {
 	effects map[string]string // effect id: its request
 	undone  map[string]bool
 	extra   map[string]int // requests an operator gave a new key while their effect stood
+	said    int            // times it answered that a refund was made already
 	broken  string
 	stop    func(childKey, delivery string) error
 }
@@ -44,6 +45,21 @@ type bankAction struct {
 func (b *bank) charge() bankAction { return bankAction{b, "charge"} }
 func (b *bank) refund() bankAction { return bankAction{b, "refund"} }
 
+// hold is a charge made in a Run, which has a new key in every attempt.
+func (b *bank) hold() bankAction { return bankAction{b, "hold"} }
+
+// inRun makes a provider's call in a Run.
+func inRun(ctx workflow.Ctx, id string, a bankAction, in string) (string, error) {
+	return workflow.Run(ctx, id, func(ctx context.Context) (string, error) { return a.Run(ctx, in) })
+}
+
+// unlucky is a body that fails between its calls, now and then.
+func (b *bank) unlucky() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.chaos && b.r.IntN(3) == 0
+}
+
 func (a bankAction) Name() string { return a.name }
 func (a bankAction) Keyed() bool  { return true }
 
@@ -58,6 +74,10 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 	b.asked[key] = req
 	if ans, ok := b.answers[key]; ok {
 		return ans, nil
+	}
+	if a.name == "refund" && b.chaos && b.undone[strings.Split(in, "+")[0]] && b.r.IntN(2) == 0 { // another key for what is undone: a no that undid nothing, and says nothing about the first
+		b.said++
+		return "", workflow.Permanent(errors.New("refunded already"))
 	}
 	luck := 0
 	if b.chaos {
@@ -212,12 +232,37 @@ func (b *bank) flows() bankFlows {
 				return "stopped: " + why, err
 			}))
 	}, workflow.Accepts(numbers, halt))
-	// a compensation that is itself a child
+	// a compensation that is itself a child, with work after the refund: in the
+	// same generation, or in one that fails on its own
+	rest := workflow.Ref[string, string]("interact-unbook")
 	f.unbook = workflow.Define("interact-unbook", func(ctx workflow.Ctx, in string) (string, error) {
-		return workflow.Do(ctx, "undo", b.refund(), in, b.policy())
+		in, _, second := strings.Cut(in, "|")
+		if second {
+			if b.unlucky() {
+				return "", workflow.Permanent(errors.New("no such mailbox"))
+			}
+			return workflow.Do(ctx, "mail", b.charge(), in+" mail", b.policy())
+		}
+		out, err := workflow.Do(ctx, "undo", b.refund(), in, b.policy())
+		switch {
+		case err != nil || len(in)%3 == 0:
+			return out, err
+		case len(in)%3 == 1:
+			return workflow.Do(ctx, "mail", b.charge(), in+" mail", b.policy())
+		}
+		return "", rest.ContinueAsNew(ctx, in+"|mail")
 	})
 	return f
 }
+
+// undoing is the kind of call that undoes an effect.
+type undoing int
+
+const (
+	byDo undoing = iota
+	byCall
+	byRun
+)
 
 // flow is a program as a flow's body.
 func (b *bank) flow(p program) func(workflow.Ctx, interactState) (interactState, error) {
@@ -227,16 +272,20 @@ func (b *bank) flow(p program) func(workflow.Ctx, interactState) (interactState,
 		type made struct {
 			call   workflow.CallRef
 			effect string
-			unbook bool
+			how    undoing
+			step   string
 		}
 		var all []made
 		undo := func(cause error) (interactState, error) {
 			for _, m := range slices.Backward(all) {
 				back := workflow.Compensating(ctx, m.call)
 				var err error
-				if m.unbook {
+				switch m.how {
+				case byCall:
 					_, err = workflow.Call(back, "unbook", kids.unbook, m.effect)
-				} else {
+				case byRun:
+					_, err = inRun(back, "unrun-"+m.step, b.refund(), m.effect)
+				default:
 					_, err = workflow.Do(back, "undo", b.refund(), m.effect, b.policy())
 				}
 				if err != nil {
@@ -245,11 +294,11 @@ func (b *bank) flow(p program) func(workflow.Ctx, interactState) (interactState,
 			}
 			return st, cause
 		}
-		call := func(id string, child workflow.Flow[string, string], item string, unbook bool) error {
+		call := func(id string, child workflow.Flow[string, string], item string, how undoing) error {
 			out, err := workflow.Call(ctx, id, child, item)
 			if err == nil {
 				ref, _ := workflow.LastCall(ctx)
-				all = append(all, made{ref, out, unbook})
+				all = append(all, made{ref, out, how, id})
 			}
 			return err
 		}
@@ -272,24 +321,42 @@ func (b *bank) flow(p program) func(workflow.Ctx, interactState) (interactState,
 				id, err := workflow.Do(ctx, "charge", b.charge(), item, b.policy())
 				if err == nil {
 					ref, _ := workflow.LastCall(ctx)
-					all = append(all, made{ref, id, false})
+					all = append(all, made{ref, id, byDo, x.id})
 				}
 				failed = err
 			case "booked": // a charge that a child flow undoes
 				id, err := workflow.Do(ctx, "book", b.charge(), item, b.policy())
 				if err == nil {
 					ref, _ := workflow.LastCall(ctx)
-					all = append(all, made{ref, id, true})
+					all = append(all, made{ref, id, byCall, x.id})
+				}
+				failed = err
+			case "chit": // a charge that a Run undoes
+				id, err := workflow.Do(ctx, "chit", b.charge(), item, b.policy())
+				if err == nil {
+					ref, _ := workflow.LastCall(ctx)
+					all = append(all, made{ref, id, byRun, x.id})
+				}
+				failed = err
+			case "hold": // a charge made in a Run
+				id, err := inRun(ctx, "hold-"+x.id, b.hold(), item)
+				if err == nil {
+					ref, _ := workflow.LastCall(ctx)
+					all = append(all, made{ref, id, byDo, x.id})
 				}
 				failed = err
 			case "call":
-				failed = call("call", kids.child, item, false)
+				failed = call("call", kids.child, item, byDo)
 			case "deep":
-				failed = call("deep", kids.deep, item, x.id > "s3")
+				how := byDo
+				if x.id > "s3" {
+					how = byCall
+				}
+				failed = call("deep", kids.deep, item, how)
 			case "wide":
-				failed = call("wide", kids.wide, item, false)
+				failed = call("wide", kids.wide, item, byDo)
 			case "again":
-				failed = call("again", kids.again, item, false)
+				failed = call("again", kids.again, item, byDo)
 			case "branches":
 				var fs []*workflow.Future[string]
 				for _, n := range []string{"a", "b"} {

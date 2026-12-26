@@ -274,3 +274,98 @@ func TestSecretInAnErrorType(t *testing.T) {
 		}
 	})
 }
+
+// slowSMS is a text message that takes longer than the pass's grace.
+type slowSMS struct{ s *suite }
+
+func (slowSMS) Name() string { return "sms" }
+func (a slowSMS) Run(ctx context.Context, in string) (string, error) {
+	out, err := a.s.world.call(ctx, "sms", in, false)
+	time.Sleep(500 * time.Millisecond) // longer than the grace
+	return out, err
+}
+
+// startsLate is a call whose input is still being sealed when the pass ends.
+func startsLate(t *testing.T, stop bool) {
+	onMemory(t, func(s *suite) {
+		out, reached := true, make(chan struct{})
+		c := &hookedCodec{Codec: testCodec(t, "k1")}
+		slow := func() { close(reached); time.Sleep(50 * time.Millisecond) }
+		c.seal = func(i workflow.CodecInfo) error {
+			switch {
+			case !out:
+			case i.Key == "sms#0" && i.Payload == journal.PayloadInput:
+				slow()
+			case i.Key == "x#0" && !stop:
+				return keysDown{}
+			}
+			return nil
+		}
+		s.store = journal.WithCodec(s.store, c)
+		ctx, cancel := context.WithCancel(context.Background())
+		fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+			b := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return workflow.Do(ctx, "sms", slowSMS{s}, "hello") })
+			<-reached
+			if stop && out {
+				cancel()
+			}
+			if _, err := do(ctx, "x", s.keyed("x"), "1"); err != nil {
+				return "", err
+			}
+			return b.Get(ctx)
+		})
+		if _, err := workflow.RunInline(ctx, fl, "1", s.options("r", nil)...); !errors.Is(err, keysDown{}) && !errors.Is(err, context.Canceled) {
+			t.Fatalf("the first pass: %v", err)
+		}
+		cancel()
+		out = false
+		done(s, fl, "r", "1")
+		if n := s.world.count("sms hello"); n != 1 {
+			t.Errorf("%d messages sent, with no retry policy and no crash", n)
+		}
+	})
+}
+
+// TestNoCallStartsAfterThePassEnded: the next pass makes the call, and so this
+// one must not.
+func TestNoCallStartsAfterThePassEnded(t *testing.T) {
+	t.Run("the run is given back", func(t *testing.T) { startsLate(t, false) })
+	t.Run("the pass is stopped", func(t *testing.T) { startsLate(t, true) })
+}
+
+// TestSecretInAMapNamesNoKey: the key of a map is a payload too.
+func TestSecretInAMapNamesNoKey(t *testing.T) {
+	onMemory(t, func(s *suite) {
+		s.store = journal.WithCodec(s.store, testCodec(t, "k1"))
+		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+			_, err := workflow.Do(ctx, "pay", payCard[map[string]apiToken]{}, map[string]apiToken{"alice@example.com": "x"})
+			return 0, err
+		})
+		_, err := inline(s, fl, "r", 1)
+		if err == nil || strings.Contains(s.dump("r"), "alice@example.com") {
+			t.Errorf("%v; saved: %+v", err, s.view("r").Err)
+		}
+	})
+}
+
+// TestAPayloadThatDoesNotOpenSaysSo: the code is not at fault, and no type is.
+func TestAPayloadThatDoesNotOpenSaysSo(t *testing.T) {
+	onMemory(t, func(s *suite) {
+		mem := s.store
+		s.store = journal.WithCodec(mem, testCodec(t, "k1"))
+		sig := workflow.NewSignal[int]("go")
+		fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (int, error) { return workflow.Wait(ctx, "w", sig) }, workflow.Accepts(sig))
+		_, _ = inline(s, fl, "r", "1")
+		b, err := testCodec(t, "k1").Marshal(context.Background(), workflow.CodecInfo{Run: "another"}, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mem.Deliver(context.Background(), "r", journal.Record{ID: "go", Output: b, Codec: testCodec(t, "k1").Name(), At: s.clock.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = inline(s, fl, "r", "1")
+		if !strings.Contains(s.view("r").Err.Msg, "does not open") {
+			t.Errorf("the saved error hides why: %s", s.view("r").Err.Msg)
+		}
+	})
+}

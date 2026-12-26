@@ -189,16 +189,62 @@ func TestMarks(t *testing.T) {
 		"done":                     {nil, []Record{rec(5, "u#0", StatusDone, undoes("a#0"))}, "[{u#0 i/u~h0#0 2 done}]"},
 		"unknown":                  {nil, []Record{rec(5, "u#0", StatusRetry, undoes("a#0"))}, "[{u#0 i/u~h0#0 2 unknown}]"},
 		"a definite no":            {nil, []Record{rec(5, "u#0", StatusFailed, undoes("a#0"), definite)}, "[]"},
-		"a Run is its own request": {nil, []Record{rec(5, "u#0", StatusDone, undoes("a#0"), kind(KindRun))}, "[{u#0 u#0 2 done}]"},
+		"a Run is its own request": {nil, []Record{rec(5, "u#0", StatusDone, undoes("a#0"), kind(KindRun))}, "[{u#0 u#0~a1 2 done}]"},
 		"unknown, then done":       {[]Compensation{was(UndoneUnknown)}, []Record{rec(5, "u#0", StatusDone, undoes("a#0"))}, "[{u#0 i/u~h0#0 2 done}]"},
 		"unknown, then refused":    {[]Compensation{was(UndoneUnknown)}, []Record{rec(5, "u#0", StatusFailed, undoes("a#0"), definite)}, "[]"},
 		"done, then refused":       {[]Compensation{was(UndoneDone)}, []Record{rec(5, "u#0", StatusFailed, undoes("a#0"), definite)}, "[{u#0 i/u~h0#0 1 done}]"},
+		"done, then unknown":       {[]Compensation{was(UndoneDone)}, []Record{rec(5, "u#0", StatusFailed, undoes("a#0"))}, "[{u#0 i/u~h0#0 1 done}]"},
+		"settled, then unknown":    {[]Compensation{was(UndoneSettled)}, []Record{rec(5, "u#0", StatusFailed, undoes("a#0"))}, "[{u#0 i/u~h0#0 2 unknown}]"},
 		"settled, then done":       {[]Compensation{was(UndoneSettled)}, []Record{rec(5, "u#0", StatusDone, undoes("a#0"))}, "[{u#0 i/u~h0#0 2 done}]"},
 		"two requests":             {[]Compensation{was(UndoneDone)}, []Record{rec(5, "v#0", StatusFailed, undoes("a#0"))}, "[{u#0 i/u~h0#0 1 done} {v#0 i/v~h0#0 2 unknown}]"},
 		"another effect's":         {nil, []Record{rec(5, "u#0", StatusDone, undoes("b#0"))}, "[]"},
 	} {
 		if got := fmt.Sprint(rec(1, "a#0", StatusDone, marked(c.mark...)).marks(c.undo, 2)); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+// TestSaidNo: a failed child did nothing only when every request of it got a no,
+// in every attempt and generation.
+func TestSaidNo(t *testing.T) {
+	no := rec(1, "u#0", StatusFailed, definite)
+	unknown, did := rec(1, "u#0", StatusFailed), rec(1, "u#0", StatusDone)
+	for name, c := range map[string]struct {
+		now, past []Record
+		change    func(*RunState)
+		want      bool
+	}{
+		"a no":                                  {now: []Record{no}, want: true},
+		"nobody knows":                          {now: []Record{unknown}},
+		"unknown, then a no":                    {now: []Record{no}, past: []Record{unknown}, want: true},
+		"unknown, then a no under a new key":    {now: []Record{no}, past: []Record{unknown}, change: func(st *RunState) { st.Declines = map[string]int{no.Request: 1} }},
+		"done, then a no":                       {now: []Record{no}, past: []Record{did}},
+		"a no beside something done":            {now: []Record{no, rec(2, "v#0", StatusDone)}},
+		"a no beside something read":            {now: []Record{no, rec(2, "v#0", StatusDone, readOnly)}, want: true},
+		"unknown in a Run, then a no in one":    {now: []Record{rec(1, "u#0", StatusFailed, kind(KindRun), definite)}, past: []Record{rec(1, "u#0", StatusFailed, kind(KindRun))}},
+		"a job's no":                            {change: func(st *RunState) { st.BodyDefinite = true }, want: true},
+		"a job that failed":                     {},
+		"a job's no after a generation's work":  {past: []Record{did}, change: func(st *RunState) { st.BodyDefinite = true }},
+		"a job's no after an attempt that did":  {change: func(st *RunState) { st.BodyDefinite, st.Attempts = true, []AttemptEnd{{Status: RunDone}} }},
+		"a job's no after one that did not end": {change: func(st *RunState) { st.BodyDefinite, st.Attempts = true, []AttemptEnd{{Status: RunFailed}} }, want: true},
+		"cancelled":                             {now: []Record{no}, change: func(st *RunState) { st.Status = RunCancelled }},
+	} {
+		st := &RunState{Status: RunFailed, Anchor: "u#0", Calls: map[string]*Stored{}}
+		for _, r := range c.now {
+			st.Calls[r.Key] = &Stored{Record: r}
+		}
+		if len(c.past) > 0 {
+			st.Past = []*PastState{{}}
+			for _, r := range c.past {
+				st.Past[0].Records = append(st.Past[0].Records, &Stored{Record: r})
+			}
+		}
+		if c.change != nil {
+			c.change(st)
+		}
+		if got := st.saidNo(); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
 }

@@ -265,6 +265,8 @@ func (e undecoded) discreet() string {
 	var syntax *json.SyntaxError
 	var missing requiredError
 	switch {
+	case errors.As(e.err, &unopened{}):
+		return "the payload does not open: it is another run's, or it was changed"
 	case errors.As(e.err, &mismatch):
 		kind, _, _ := strings.Cut(mismatch.Value, " ") // "number 300": the rest is the value
 		return fmt.Sprintf("a JSON %s does not fit %s", kind, mismatch.Type)

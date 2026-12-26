@@ -29,7 +29,8 @@ const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 
 // InteractSuite lets the rules meet each other. Each round is one run of a
 // random flow, with charges, branches, children that have sagas and children of
-// their own, waits, stops, compensations and generations, through a random
+// their own, waits, stops, compensations made in every kind of call, and
+// generations, through a random
 // story: failures of every kind, crashes, good and bad deploys and their
 // rollbacks, signals and their redeliveries, a key service that comes and goes,
 // keys that rotate, resets from random points with random options, several in a
@@ -71,7 +72,7 @@ func InteractSuite(t *testing.T, h Harness) {
 		}
 	}
 	t.Logf("%d rounds: %v", rounds, totals)
-	for _, k := range []string{"reset", "crash", "bad deploy", "deploy", "changed", "refund", "generation", "child reset", "refused reset", "next key", "keep compensated", "item named", "inside a child", "asked the bank", "from the refund", "stopped child", "given back", "rotation", "timed out call", "resets in a row"} {
+	for _, k := range []string{"reset", "crash", "bad deploy", "deploy", "changed", "refund", "generation", "child reset", "refused reset", "next key", "keep compensated", "item named", "inside a child", "asked the bank", "from the refund", "stopped child", "given back", "rotation", "timed out call", "resets in a row", "refunded already"} {
 		if rounds > 1000 && totals[k] == 0 {
 			t.Errorf("no round had a %q, so nothing was proven about it", k)
 		}
@@ -129,7 +130,7 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 
 func (s *story) program() program {
 	p := program{rounds: 1 + s.r.IntN(3), carries: s.r.IntN(2) == 0, upgrades: s.r.IntN(4) == 0}
-	kinds := []string{"charge", "charge", "branches", "call", "deep", "wide", "again", "booked", "payouts", "spawn", "impatient", "hurry", "stoppable", "wait", "price"}
+	kinds := []string{"charge", "charge", "branches", "call", "deep", "wide", "again", "booked", "chit", "hold", "payouts", "spawn", "impatient", "hurry", "stoppable", "wait", "price"}
 	for i := range 2 + s.r.IntN(5) {
 		p.steps = append(p.steps, step{kinds[s.r.IntN(len(kinds))], fmt.Sprintf("s%d", i)})
 	}
@@ -525,7 +526,7 @@ func (s *story) decide(v journal.View, req journal.ResetRequest) journal.ResetRe
 		}
 		s.count["asked the bank"]++
 		if _, again, ok := strings.Cut(err.Error(), "; or reset from "); ok && s.r.IntN(3) == 0 {
-			from, _, _ := strings.Cut(again, " ")
+			from := strings.TrimSuffix(strings.Fields(again)[0], ",")
 			s.count["from the refund"]++
 			return journal.ResetRequest{From: from}
 		}
@@ -784,11 +785,12 @@ func (s *story) check() {
 		}
 	}
 	for req, n := range live {
-		if n > 1+s.bank.extra[req] {
+		if n > 1+s.bank.extra[req] && !strings.HasPrefix(req, "hold ") { // a Run that runs again is another effect
 			s.die("%q has %d live effects, and an operator gave it a new key %d times", req, n, s.bank.extra[req])
 		}
 	}
 	s.count["refund"] += len(s.bank.undone)
+	s.count["refunded already"] += s.bank.said
 	s.undid(s.view(interactRun), map[string]bool{})
 }
 
@@ -837,7 +839,7 @@ func (s *story) stands(v journal.View) {
 	}
 	for _, g := range s.stretches(v) {
 		for _, r := range g.Records {
-			if r.Kind == journal.KindDo && r.Status == journal.StatusDone && r.Compensates == "" && r.ID != "forward" && !undone[r.Key] && s.bank.wasUndone(s.answer(v, r)) {
+			if (r.Kind == journal.KindDo || strings.HasPrefix(r.ID, "hold-")) && r.Status == journal.StatusDone && r.Compensates == "" && r.ID != "forward" && !undone[r.Key] && s.bank.wasUndone(s.answer(v, r)) {
 				s.die("%s ended done and holds %s (generation %d), whose effect %s was undone", v.Run, r.Key, g.Generation, s.answer(v, r))
 			}
 		}

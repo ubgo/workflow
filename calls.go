@@ -229,6 +229,11 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if r.Started.IsZero() {
 		r.Started = start
 	}
+	release, err := p.begin()
+	if err != nil {
+		return zero, err
+	}
+	defer release()
 	r.Status, r.WakeAt, r.Definite = journal.StatusRunning, time.Time{}, false
 	if err := p.put(r); err != nil {
 		return zero, err
@@ -237,8 +242,6 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if r.Kind == journal.KindDo {
 		key = journal.WithDecline(r.Request, p.run.Declines[r.Request])
 	}
-	p.inflight.Add(1)
-	defer p.inflight.Add(-1)
 	v, terr := runTry(callCtx{Context: ctx, cs: p.callState(key)}, sc, w, CallInfo{Run: p.req.Run, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries, Labels: p.run.Labels})
 	if terr != nil {
 		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping: the record stays running
