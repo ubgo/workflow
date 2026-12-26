@@ -101,7 +101,7 @@ var secretType = reflect.TypeFor[secret]()
 // place encoding/json would write. It runs before any codec: an encrypted
 // store still keeps a payload for its whole retention.
 func refuseSecret(v any) error {
-	if path, found := findSecret(reflect.ValueOf(v), "", 0); found {
+	if path, found := findSecret(reflect.ValueOf(v), "", trail{}); found {
 		if path == "" {
 			path = "the value"
 		}
@@ -110,8 +110,8 @@ func refuseSecret(v any) error {
 	return nil
 }
 
-func findSecret(v reflect.Value, path string, depth int) (string, bool) {
-	if !v.IsValid() || depth > 100 || !canHoldSecret(v.Type()) {
+func findSecret(v reflect.Value, path string, way trail) (string, bool) {
+	if !v.IsValid() || !canHoldSecret(v.Type()) {
 		return "", false
 	}
 	switch v.Kind() {
@@ -123,31 +123,36 @@ func findSecret(v reflect.Value, path string, depth int) (string, bool) {
 	if t := v.Type(); t.Implements(secretType) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(secretType) {
 		return path, true
 	}
+	leave, ok := way.enter(v)
+	if !ok {
+		return "", false
+	}
+	defer leave()
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
-		return findSecret(v.Elem(), path, depth+1)
+		return findSecret(v.Elem(), path, way)
 	case reflect.Struct:
 		for i := range v.NumField() {
 			f := v.Type().Field(i)
 			if !savedField(f) {
 				continue
 			}
-			if p, ok := findSecret(v.Field(i), path+"."+f.Name, depth+1); ok {
+			if p, ok := findSecret(v.Field(i), path+"."+f.Name, way); ok {
 				return p, true
 			}
 		}
 	case reflect.Slice, reflect.Array:
 		for i := range v.Len() {
-			if p, ok := findSecret(v.Index(i), fmt.Sprintf("%s[%d]", path, i), depth+1); ok {
+			if p, ok := findSecret(v.Index(i), fmt.Sprintf("%s[%d]", path, i), way); ok {
 				return p, true
 			}
 		}
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			if p, ok := findSecret(it.Key(), path+" key", depth+1); ok {
+			if p, ok := findSecret(it.Key(), path+" key", way); ok {
 				return p, true
 			}
-			if p, ok := findSecret(it.Value(), fmt.Sprintf("%s[%v]", path, it.Key()), depth+1); ok {
+			if p, ok := findSecret(it.Value(), fmt.Sprintf("%s[%v]", path, it.Key()), way); ok {
 				return p, true
 			}
 		}
@@ -194,4 +199,35 @@ func typeMayHold(t reflect.Type, seen map[reflect.Type]bool) bool {
 		}
 	}
 	return false
+}
+
+// trail is the way a walk through a value came, so a value that holds itself
+// ends the walk and a deep one does not.
+type trail map[step]bool
+
+type step struct {
+	t reflect.Type
+	p uintptr
+	n int
+}
+
+// enter adds a pointer, map or slice to the way, and reports false when it is
+// on it already. leave takes it off.
+func (w trail) enter(v reflect.Value) (leave func(), ok bool) {
+	s := step{t: v.Type()}
+	switch v.Kind() {
+	case reflect.Slice:
+		s.n = v.Len()
+		fallthrough
+	case reflect.Pointer, reflect.Map:
+		s.p = v.Pointer()
+	}
+	if s.p == 0 {
+		return func() {}, true
+	}
+	if w[s] {
+		return nil, false
+	}
+	w[s] = true
+	return func() { delete(w, s) }, true
 }

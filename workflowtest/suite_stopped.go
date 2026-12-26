@@ -286,4 +286,84 @@ func stoppedCases(t *testing.T, h Harness) {
 			s.Errorf("%q %v", out, err)
 		}
 	})
+
+	{
+		start := workflow.NewSignal[int]("go")
+		child := workflow.Define("child", func(ctx workflow.Ctx, in string) (string, error) {
+			_, err := workflow.Wait(ctx, "w", start)
+			return in, err
+		}, workflow.Accepts(start))
+		flow := func(detach bool) workflow.Flow[string, string] {
+			return workflow.Define("parent", func(ctx workflow.Ctx, in string) (string, error) {
+				var g workflow.Group[string]
+				var err error
+				if detach {
+					g, err = workflow.Spawn(ctx, "s", child, []string{"a"}, workflow.Detach())
+				} else {
+					g, err = workflow.Spawn(ctx, "s", child, []string{"a"})
+				}
+				if err != nil {
+					return "", err
+				}
+				r, err := workflow.Wait(ctx, "all", g.Done(), workflow.Timeout(time.Hour))
+				if errors.Is(err, workflow.ErrTimeout) {
+					return "gave up", nil
+				}
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("%d of %d, %d cancelled", r.Succeeded, len(r.Children), r.Cancelled), nil
+			})
+		}
+		h.run(t, "a done run reset to a wait on its group: children cancelled at the close", func(s *suite) {
+			fl := flow(false)
+			s.equal("first", done(s, fl, "p", "x"), "gave up")
+			s.equal("child", s.view(s.child("p", "s#0")).Status, "cancelled")
+			s.mustReset("p", journal.ResetRequest{From: "all#0"})
+			s.equal("after the reset", done(s, fl, "p", "x"), "0 of 1, 1 cancelled")
+		})
+		h.run(t, "a done run reset to a wait on its group: a detached child that finished later", func(s *suite) {
+			fl := flow(true)
+			s.equal("first", done(s, fl, "p", "x"), "gave up")
+			c := s.child("p", "s#0")
+			s.mustSend(c, "go", "1")
+			done(s, child, c, "a")
+			s.mustReset("p", journal.ResetRequest{From: "all#0"})
+			s.equal("after the reset", done(s, fl, "p", "x"), "1 of 1, 0 cancelled")
+		})
+		h.run(t, "a done run reset to a wait on its group: a Select with no timeout", func(s *suite) {
+			abort := workflow.NewSignal[string]("abort")
+			fl := workflow.Define("parent", func(ctx workflow.Ctx, in string) (string, error) {
+				g, err := workflow.Spawn(ctx, "s", child, []string{"a"})
+				if err != nil {
+					return "", err
+				}
+				return workflow.Select(ctx, "either",
+					workflow.On(g.Done(), func(workflow.Ctx, workflow.GroupResult[string]) (string, error) { return "group", nil }),
+					workflow.On(abort, func(workflow.Ctx, string) (string, error) { return "aborted", nil }))
+			}, workflow.Accepts(abort))
+			_, err := inline(s, fl, "p", "x")
+			if !errors.Is(err, workflow.ErrWaiting) {
+				s.Fatal(err)
+			}
+			s.mustSend("p", "abort", `"stop"`)
+			s.equal("first", done(s, fl, "p", "x"), "aborted")
+			s.mustReset("p", journal.ResetRequest{From: "either#0", DropSignals: true})
+			s.equal("after the reset", done(s, fl, "p", "x"), "group")
+		})
+	}
+
+	h.run(t, "a cancel of a done run changes nothing", func(s *suite) {
+		fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return do(ctx, "pay", s.keyed("pay"), in) })
+		done(s, fl, "r", "x")
+		was := s.view("r")
+		b, err := s.store.Begin(context.Background(), journal.BeginRequest{Run: "r", Operator: true, Now: s.clock.Now()})
+		if err == nil {
+			if err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Status: journal.RunCancelled, Now: s.clock.Now()}); !errors.Is(err, workflow.ErrRunEnded) {
+				s.Errorf("the cancel: %v", err)
+			}
+		}
+		now := s.view("r")
+		s.equal("status and output", fmt.Sprint(now.Status, " ", string(now.Output)), fmt.Sprint(was.Status, " ", string(was.Output)))
+	})
 }

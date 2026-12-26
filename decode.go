@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -114,12 +115,51 @@ func missing(b []byte, t reflect.Type, path string) string {
 		if json.Unmarshal(b, &m) != nil {
 			return ""
 		}
-		return missingField(m, t, path, nil)
+		return missingField(m, t, path)
 	}
 	return ""
 }
 
-func missingField(m map[string]json.RawMessage, t reflect.Type, path string, around []reflect.Type) string {
+// missingField checks the fields encoding/json would write of a struct.
+func missingField(m map[string]json.RawMessage, t reflect.Type, path string) string {
+	fields := visible(fieldsOf(t, "", 0, nil, nil))
+	set := map[string]bool{} // the embedded pointers that were not nil: something of theirs was written
+	for _, f := range fields {
+		if _, ok := lookupFold(m, f.name); ok {
+			for _, p := range f.under {
+				set[p] = true
+			}
+		}
+	}
+	for _, f := range fields {
+		at := strings.TrimPrefix(path+"."+f.name, ".")
+		raw, ok := lookupFold(m, f.name)
+		if !ok {
+			nilAbove := slices.ContainsFunc(f.under, func(p string) bool { return !set[p] })
+			if f.Tag.Get(requiredTag) == requiredValue && !nilAbove {
+				return at
+			}
+			continue
+		}
+		if p := missing(raw, f.Type, at); p != "" {
+			return p
+		}
+	}
+	return ""
+}
+
+// jsonField is a field of a struct, or of one embedded in it, under the name
+// it has in the object.
+type jsonField struct {
+	reflect.StructField
+	name   string
+	tagged bool
+	depth  int
+	under  []string // the embedded pointers it sits behind, by their place
+}
+
+func fieldsOf(t reflect.Type, place string, depth int, under []string, around []reflect.Type) []jsonField {
+	var out []jsonField
 	around = append(slices.Clip(around), t)
 	for i := range t.NumField() {
 		f := t.Field(i)
@@ -132,59 +172,38 @@ func missingField(m map[string]json.RawMessage, t reflect.Type, path string, aro
 			ft = ft.Elem()
 		}
 		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct && !ownDecoder(ft) { // its fields sit in the same object
-			if slices.Contains(around, ft) || f.Type.Kind() == reflect.Pointer && !hasField(m, ft, around) { // a nil one wrote nothing
+			if slices.Contains(around, ft) {
 				continue
 			}
-			if p := missingField(m, ft, path, around); p != "" {
-				return p
+			here, behind := place+"."+f.Name, under
+			if f.Type.Kind() == reflect.Pointer {
+				behind = append(slices.Clip(under), here)
 			}
+			out = append(out, fieldsOf(ft, here, depth+1, behind, around)...)
 			continue
 		}
-		if name == "" {
-			name = f.Name
-		}
-		at := strings.TrimPrefix(path+"."+name, ".")
-		raw, ok := lookupFold(m, name)
-		if !ok {
-			if f.Tag.Get(requiredTag) == requiredValue {
-				return at
-			}
-			continue
-		}
-		if p := missing(raw, f.Type, at); p != "" {
-			return p
-		}
+		out = append(out, jsonField{f, cmp.Or(name, f.Name), name != "", depth, under})
 	}
-	return ""
+	return out
 }
 
-// hasField reports whether an object holds any field of an embedded struct.
-func hasField(m map[string]json.RawMessage, t reflect.Type, around []reflect.Type) bool {
-	around = append(slices.Clip(around), t)
-	for i := range t.NumField() {
-		f := t.Field(i)
-		if !savedField(f) {
-			continue
-		}
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		ft := f.Type
-		for ft.Kind() == reflect.Pointer {
-			ft = ft.Elem()
-		}
-		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct && !ownDecoder(ft) {
-			if !slices.Contains(around, ft) && hasField(m, ft, around) {
-				return true
+// visible are the fields encoding/json uses where several share a name: the
+// least deep one, then the one named by a tag, and none when two are left.
+func visible(all []jsonField) []jsonField {
+	var out []jsonField
+	for i, f := range all {
+		hidden := false
+		for j, o := range all {
+			if i == j || o.name != f.name || o.depth > f.depth {
+				continue
 			}
-			continue
+			hidden = hidden || o.depth < f.depth || o.tagged || !f.tagged
 		}
-		if name == "" {
-			name = f.Name
-		}
-		if _, ok := lookupFold(m, name); ok {
-			return true
+		if !hidden {
+			out = append(out, f)
 		}
 	}
-	return false
+	return out
 }
 
 // lookupFold finds a key as encoding/json does: exactly, else in any case.

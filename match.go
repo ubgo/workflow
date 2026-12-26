@@ -327,21 +327,26 @@ func hasBadUTF8(v any, enc []byte) bool {
 	if !bytes.Contains(enc, []byte("\uFFFD")) && !bytes.Contains(enc, []byte(`\ufffd`)) {
 		return false
 	}
-	return badUTF8(reflect.ValueOf(v), 0)
+	return badUTF8(reflect.ValueOf(v), trail{})
 }
 
-func badUTF8(v reflect.Value, depth int) bool {
-	if depth > 100 || !v.IsValid() {
+func badUTF8(v reflect.Value, way trail) bool {
+	if !v.IsValid() {
 		return false
 	}
+	leave, ok := way.enter(v)
+	if !ok {
+		return false
+	}
+	defer leave()
 	switch v.Kind() {
 	case reflect.String:
 		return !utf8.ValidString(v.String())
 	case reflect.Pointer, reflect.Interface:
-		return !v.IsNil() && badUTF8(v.Elem(), depth+1)
+		return !v.IsNil() && badUTF8(v.Elem(), way)
 	case reflect.Struct:
 		for i := range v.NumField() {
-			if savedField(v.Type().Field(i)) && badUTF8(v.Field(i), depth+1) {
+			if savedField(v.Type().Field(i)) && badUTF8(v.Field(i), way) {
 				return true
 			}
 		}
@@ -350,13 +355,13 @@ func badUTF8(v reflect.Value, depth int) bool {
 			return false
 		}
 		for i := range v.Len() {
-			if badUTF8(v.Index(i), depth+1) {
+			if badUTF8(v.Index(i), way) {
 				return true
 			}
 		}
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			if badUTF8(it.Key(), depth+1) || badUTF8(it.Value(), depth+1) {
+			if badUTF8(it.Key(), way) || badUTF8(it.Value(), way) {
 				return true
 			}
 		}

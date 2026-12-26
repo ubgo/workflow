@@ -22,6 +22,9 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
 		if st.Operator && set.Status != RunCancelled {
 			return fmt.Errorf("%w: an operator's lease ends with a Reset or a cancel, not %s", ErrMisuse, set.Status)
 		}
+		if st.Status.Ended() { // an operator may hold a done run, for a reset
+			return fmt.Errorf("%w: run %s", ErrRunEnded, st.Run)
+		}
 		st.Token++ // late writes of this pass are refused from here on
 		st.Operator = false
 		if set.Progress != nil {

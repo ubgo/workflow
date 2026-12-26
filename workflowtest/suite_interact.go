@@ -65,7 +65,7 @@ func InteractSuite(t *testing.T, h Harness) {
 
 // step is one line of a random flow.
 type step struct {
-	kind string // charge, branches, call, spawn, wait, price
+	kind string // charge, branches, call, spawn, impatient, wait, price
 	id   string
 }
 
@@ -109,7 +109,7 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 
 func (s *story) program() program {
 	p := program{rounds: 1 + s.r.IntN(3), carries: s.r.IntN(2) == 0, upgrades: s.r.IntN(4) == 0}
-	kinds := []string{"charge", "charge", "branches", "call", "spawn", "wait", "price"}
+	kinds := []string{"charge", "charge", "branches", "call", "spawn", "impatient", "wait", "price"}
 	for i := range 2 + s.r.IntN(5) {
 		p.steps = append(p.steps, step{kinds[s.r.IntN(len(kinds))], fmt.Sprintf("s%d", i)})
 	}
@@ -435,8 +435,8 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 }
 
 // childrenOf are the children of a call. A process that died right after it
-// saved the Call never linked it to the child it is about to take up again:
-// that one is found under the attempt that started it.
+// saved the call never linked it to each child it is about to take up again:
+// those are found under the attempt that started it.
 func (s *story) childrenOf(v journal.View, key string) map[string]bool {
 	out := map[string]bool{}
 	for _, l := range v.Children {
@@ -445,7 +445,8 @@ func (s *story) childrenOf(v journal.View, key string) map[string]bool {
 	for _, r := range v.Records {
 		for _, p := range v.Past {
 			for _, l := range p.Children {
-				if r.Key == key && l.Identity == r.Request {
+				id, _, _ := strings.Cut(l.Record, "#")
+				if r.Key == key && (l.Identity == r.Request || r.Kind == journal.KindSpawn && id == r.ID && p.Instance == v.Instance) {
 					out[string(l.Run)] = true
 				}
 			}
@@ -518,6 +519,20 @@ func (s *story) finished(v journal.View) {
 			if c.Status == journal.RunDone && r.Kind == journal.KindDo && r.Status == journal.StatusDone && !s.forgot && s.bank.wasUndone(strings.Trim(string(r.Output), `"`)) {
 				s.die("child %s ended done and holds %s, which was undone", l.Run, r.Key)
 			}
+		}
+	}
+	for _, r := range v.Records {
+		if r.ID != "patience" || r.Status != journal.StatusFailed {
+			continue
+		}
+		open := false
+		for _, l := range v.Children {
+			if c := s.view(string(l.Run)); l.Record == "impatient"+strings.TrimPrefix(r.Key, r.ID) {
+				open = open || !c.Status.Ended() || c.Ended.After(r.Reached)
+			}
+		}
+		if !open {
+			s.die("%s timed out, and every child it waited for had ended before it was reached", r.Key)
 		}
 	}
 	var st interactState
@@ -694,6 +709,14 @@ func (b *bank) flow(p program, child workflow.Flow[string, string]) func(workflo
 					return st, err
 				}
 				if _, err := workflow.Wait(ctx, "spawned", g.Done()); err != nil {
+					return st, err
+				}
+			case "impatient": // it may end done while its group is still open
+				g, err := workflow.Spawn(ctx, "impatient", child, []string{item + " one", item + " two waits"})
+				if err != nil {
+					return st, err
+				}
+				if _, err := workflow.Wait(ctx, "patience", g.Done(), workflow.Timeout(time.Second)); err != nil && !errors.Is(err, workflow.ErrTimeout) {
 					return st, err
 				}
 			case "wait":

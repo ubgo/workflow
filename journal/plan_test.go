@@ -3,6 +3,7 @@ package journal
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -133,16 +134,29 @@ func TestLeavingRaisesOnce(t *testing.T) {
 	}
 }
 
-// TestNextKeyOfAHalfStartedSpawn: the children nobody linked yet cannot be
-// given new keys, so the request is refused and not half done.
+// TestNextKeyOfAHalfStartedSpawn: a process that died while it started the
+// children again linked only some; the others are found in the attempt before.
 func TestNextKeyOfAHalfStartedSpawn(t *testing.T) {
-	r := rec(1, "s#0", StatusRunning)
-	r.Kind = KindSpawn
-	if _, err := PlanReset(view(r), ResetRequest{From: "s#0", NextKey: []string{"s#0"}}); !errors.Is(err, ErrMisuse) {
-		t.Fatal(err)
+	spawn, other := rec(1, "s#0", StatusRunning), rec(2, "s#1", StatusDone)
+	spawn.Kind, other.Kind = KindSpawn, KindSpawn
+	v := view(spawn, other)
+	v.Children = []ChildLink{{Record: "s#0", Identity: "one"}, {Record: "s#1", Identity: "moved"}}
+	v.Past = []Stretch{
+		{Instance: v.Instance, Children: []ChildLink{{Record: "s#0", Identity: "one"}, {Record: "s#0", Identity: "two"}, {Record: "s#0", Identity: "moved"}, {Record: "x#0", Identity: "x"}}},
+		{Instance: "i_other", Children: []ChildLink{{Record: "s#0", Identity: "older"}}},
 	}
-	r.Status = StatusDone
-	if _, err := PlanReset(view(r), ResetRequest{From: "s#0", NextKey: []string{"s#0"}}); err != nil {
-		t.Fatal(err)
+	raises := func() string {
+		p, err := PlanReset(v, ResetRequest{From: "s#0", NextKey: []string{"s#0"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(p.Raises, " ")
+	}
+	if got := raises(); got != "one two" {
+		t.Fatal(got)
+	}
+	v.Records[0].Status = StatusDone // it started all it has
+	if got := raises(); got != "one" {
+		t.Fatal(got)
 	}
 }

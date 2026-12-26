@@ -894,3 +894,115 @@ func TestRegressJitterOverflow(t *testing.T) {
 		}
 	}
 }
+
+type RvBase struct {
+	ID   string
+	Name string `workflow:"required"`
+}
+
+type rvShadow struct {
+	*RvBase
+	ID string
+}
+
+type RvTwinA struct {
+	Name string `workflow:"required"`
+}
+
+type RvTwinB struct {
+	Name string `workflow:"required"`
+}
+
+type rvTwins struct {
+	RvTwinA
+	RvTwinB
+	ID string
+}
+
+type rvTagged struct {
+	RvTwinA
+	Other string `json:"Name" workflow:"required"`
+}
+
+type RvTagA struct {
+	X string `json:"Name" workflow:"required"`
+}
+
+type rvShallow struct {
+	RvTagA
+	Name string `json:",omitempty"`
+}
+
+// rvSaved runs a call that returns v and decodes it from its saved bytes.
+func rvSaved[T any](v T) error {
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, err := workflow.Run(ctx, "load", func(context.Context) (T, error) { return v, nil })
+		return 0, err
+	})
+	_, err := workflow.RunInline(bg, fl, 1)
+	return err
+}
+
+// A required field is asked for only where encoding/json writes it.
+func TestRegressRequiredHidden(t *testing.T) {
+	for name, err := range map[string]error{
+		"a nil embedded struct with a shadowed name": rvSaved(rvShadow{ID: "x"}),
+		"two embedded structs with one name":         rvSaved(rvTwins{ID: "x"}),
+		"a field left out over an embedded tag":      rvSaved(rvShallow{}),
+		"a tag over an embedded field":               rvSaved(rvTagged{Other: "x"}),
+	} {
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	old := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, err := workflow.Run(ctx, "load", func(context.Context) (map[string]string, error) { return map[string]string{"ID": "x"}, nil })
+		return 0, errors.Join(err, errors.New("stop"))
+	})
+	st := journal.NewMemoryJournal()
+	_, _ = workflow.RunInline(bg, old, 1, workflow.Store(st), workflow.RunIDOf("r"))
+	now := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, err := workflow.Run(ctx, "load", func(context.Context) (struct{ RvBase }, error) { return struct{ RvBase }{}, nil })
+		return 0, err
+	})
+	v, _ := st.View(bg, "r")
+	if ds := workflowtest.Replay(bg, []workflow.Definition{now}, []workflowtest.History{v}); len(ds) != 1 {
+		t.Errorf("a required field of an embedded struct is missing, and the gate says %v", ds)
+	}
+}
+
+type rvKey string
+
+func (rvKey) WorkflowSecret() {}
+
+type rvLink struct {
+	Next  *rvLink
+	Value any
+}
+
+// A secret is found, and a broken string refused, however deep it sits; a
+// value that holds itself is an error and no endless walk.
+func TestRegressDeepValues(t *testing.T) {
+	list := func(v any) *rvLink {
+		n := &rvLink{Value: v}
+		for range 300 {
+			n = &rvLink{Next: n}
+		}
+		return n
+	}
+	if err := rvSaved(list(rvKey("x"))); !errors.Is(err, workflow.ErrSecret) {
+		t.Errorf("a deep secret was saved: %v", err)
+	}
+	if err := rvSaved(list("fine")); err != nil {
+		t.Error(err)
+	}
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in *rvLink) (int, error) { return 0, nil })
+	if _, err := workflow.RunInline(bg, fl, list("\xff")); err == nil {
+		t.Error("a deep string that is not UTF-8 was taken as an input")
+	}
+	self := &rvLink{}
+	self.Next = self
+	if err := rvSaved(self); err == nil {
+		t.Error("a value that holds itself was saved")
+	}
+}

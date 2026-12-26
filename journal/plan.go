@@ -123,13 +123,16 @@ func PlanReset(v View, req ResetRequest) (ResetPlan, error) {
 			return p, fmt.Errorf("%w: NextKey names %q, which the run's current attempt has not made", ErrNotFound, k)
 		case r.Seq < p.fromSeq:
 			return p, fmt.Errorf("%w: NextKey names %s, which is before the reset point %s and does not run again: reset from it or earlier", ErrMisuse, k, p.From)
-		case r.Kind == KindSpawn && !r.Finished():
-			return p, fmt.Errorf("%w: NextKey names %s, which had not started all its children when its process died, so not all of them can be given a new key: run it on first, or reset without NextKey", ErrMisuse, k)
 		case r.Kind != KindDo && r.Kind != KindCall && r.Kind != KindSpawn:
 			return p, fmt.Errorf("%w: NextKey names %s, a %s: only a Do, a Call or a Spawn keeps its key across resets", ErrMisuse, k, r.Kind)
 		}
 		for _, id := range v.identities(r) {
 			raise[id] = true
+		}
+		if r.Kind == KindSpawn && !r.Finished() {
+			for _, id := range v.unlinked(r) {
+				raise[id] = true
+			}
 		}
 	}
 	for id := range raise {
@@ -143,6 +146,25 @@ func PlanReset(v View, req ResetRequest) (ResetPlan, error) {
 // identities are what the decline counts of a record's keys are kept under:
 // the request of a Do, the child of a Call, each child of a Spawn.
 func (v View) identities(r Record) []string { return identities(v.Children, r) }
+
+// unlinked are the children an earlier attempt's Spawn of this id started,
+// which r would take up again and had not when its process died. One no
+// attempt started has sent nothing, so it needs no new key.
+func (v View) unlinked(r Record) []string {
+	kept := map[string]bool{} // another call's now
+	for _, c := range v.Children {
+		kept[c.Identity] = c.Record != r.Key
+	}
+	var out []string
+	for _, s := range v.Past {
+		for _, c := range s.Children {
+			if id, _, _ := strings.Cut(c.Record, "#"); s.Instance == v.Instance && id == r.ID && !kept[c.Identity] {
+				out = append(out, c.Identity)
+			}
+		}
+	}
+	return out
+}
 
 func identities(children []ChildLink, r Record) []string {
 	if r.Kind != KindSpawn {

@@ -286,11 +286,12 @@ func resume(tx Tx, st *RunState, now time.Time) error {
 // restartClocks moves the deadline of each open Call on by the time the run
 // stood changed: nothing could run then, so no timeout ran either.
 func (st *RunState) restartClocks(now time.Time) {
-	stood := now.Sub(st.ChangedAt)
-	if st.ChangedAt.IsZero() || stood <= 0 {
+	since := st.ChangedAt
+	st.ChangedAt = time.Time{}
+	stood := now.Sub(since)
+	if since.IsZero() || stood <= 0 {
 		return
 	}
-	st.ChangedAt = time.Time{}
 	for k, c := range st.Calls {
 		if r := c.Record; r.Kind == KindCall && !r.Finished() && !r.WakeAt.IsZero() {
 			r.WakeAt = r.WakeAt.Add(stood)
