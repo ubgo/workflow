@@ -106,7 +106,19 @@ func IsPermanent(err error) bool {
 // request made again needs a new key.
 func definite(err error) bool {
 	var u unsavedError
-	return IsPermanent(err) && !errors.As(err, &u)
+	return unsent(err) || IsPermanent(err) && !errors.As(err, &u)
+}
+
+// unsentError is a call that failed before anything was sent: its input could
+// not be encoded or hashed. A definite no, which its policy may still retry.
+type unsentError struct{ err error }
+
+func (e unsentError) Error() string { return "nothing was sent: " + e.err.Error() }
+func (e unsentError) Unwrap() error { return e.err }
+
+func unsent(err error) bool {
+	var u unsentError
+	return errors.As(err, &u)
 }
 
 // unsavedError is a result that cannot be saved: the work ran, so no retry

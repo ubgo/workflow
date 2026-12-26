@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -105,15 +106,20 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 		if err != nil {
 			return zero, err
 		}
-		who := journal.CallChild(request(p.run.Instance, id, m.hash[:hashDigits], m.n), child.Name())
 		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindCall, Action: set.identity(child.Name()), Status: journal.StatusRunning, Attempt: p.run.Attempt,
-			InputFP: m.fp, Request: who, Child: journal.WithDecline(who, p.run.Declines[who]), Detached: set.detach, Started: now}
+			Detached: set.detach, Started: now}
 		r.Compensates, _ = ctx.Value(compensatesKey{}).(string)
 		if set.timeout > 0 {
 			r.WakeAt = now.Add(set.timeout)
 		}
-		if r.Canon, err = p.seal(m.key, journal.PayloadInput, canon); err != nil {
-			return zero, p.halt(err)
+		err = m.bad
+		if err == nil {
+			r.InputFP, r.Request = m.fp, journal.CallChild(request(p.run.Instance, id, m.hash[:hashDigits], m.n), child.Name())
+			r.Child = journal.WithDecline(r.Request, p.run.Declines[r.Request])
+			r.Canon, err = p.seal(m.key, journal.PayloadInput, canon, set.timeout)
+		}
+		if err != nil {
+			return zero, p.notStarted(r, err)
 		}
 		r.Input = r.Canon
 		if err := p.put(r); err != nil {
@@ -126,6 +132,16 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 		return zero, err
 	}
 	return awaitChild[Out](m.sc, r, child.Name(), set)
+}
+
+// notStarted fails a Call or Spawn whose input the codec could not take:
+// nothing was started, so it is a definite no.
+func (p *pass) notStarted(r journal.Record, err error) error {
+	if err = p.stopOr(err); isGiveBack(err) || p.interrupted() != nil {
+		return p.halt(err)
+	}
+	r.InputFP, r.Request, r.Child, r.Tries = "", "", "", 1
+	return p.fail(r, unsentError{err})
 }
 
 // awaitChild takes the child's end, times out, or parks.
@@ -153,17 +169,17 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 		}
 		r.Took, r.Ended, r.Tries = sig.Key, now, 1
 		if e.Status == StatusDone {
-			var plain json.RawMessage
-			if err := openWith(p.store, p.codec, childInfo(e.Ref), e.Out, &plain); err != nil {
-				return zero, p.halt(fmt.Errorf("%w: %w", ErrChanged, decodeError("the result of child "+r.Child, "", fmt.Sprintf("%T", zero), err)))
-			}
+			plain, err := openPayload(p.base, p.codec, e.Codec, childInfo(e), e.Out)
 			var v Out
-			if err := decodeSaved(plain, &v); err != nil { // before it is taken, so a fixed deploy can take it
-				return zero, p.halt(fmt.Errorf("%w: %w", ErrChanged, decodeError("the result of child "+r.Child, "flow "+flow, writerOf[Out](p.flow, p.version), err)))
+			if err == nil {
+				err = decodeSaved(plain, &v)
+			}
+			if err != nil { // before it is taken, so a fixed deploy can take it
+				return zero, p.halt(p.unreadable(err, decodeError("the result of child "+r.Child, "flow "+flow, writerOf[Out](p.flow, p.version), err)))
 			}
 			r.Status, r.Definite = journal.StatusDone, true
-			if r.Output, err = p.seal(r.Key, journal.PayloadOutput, plain); err != nil {
-				return zero, p.halt(err)
+			if err := p.sealOutput(&r, plain, 0); err != nil { // the end stays kept, so nothing is done twice for it
+				return zero, p.halt(p.stopOr(err))
 			}
 			return v, p.put(r)
 		}
@@ -174,7 +190,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 		if e.Status == StatusCancelled {
 			code = joinCode(code, "cancelled")
 		}
-		e.Out = nil
+		e.Out, e.Labels = nil, nil
 		r.Status, r.Err = journal.StatusFailed, &journal.SavedError{Msg: msg, Code: code, End: &e}
 		if err := p.put(r); err != nil {
 			return zero, err
@@ -195,8 +211,9 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 	return zero, p.park(sc, journal.Waiting{Kind: journal.KindCall, Key: r.Key, Child: r.Child, Until: r.WakeAt})
 }
 
-func childInfo(c journal.ChildRef) CodecInfo {
-	return CodecInfo{Run: c.ID, Flow: c.Flow, Payload: journal.PayloadOutput}
+// childInfo is what a child's output was sealed with: the child's own.
+func childInfo(e journal.ChildEnd) CodecInfo {
+	return CodecInfo{Run: e.Ref.ID, RunKey: e.RunKey, Flow: e.Ref.Flow, Payload: journal.PayloadOutput, Labels: e.Labels}
 }
 
 func (p *pass) addressOf(r journal.Record) journal.Address {
@@ -204,6 +221,9 @@ func (p *pass) addressOf(r journal.Record) journal.Address {
 }
 
 func (p *pass) spawnRequest(r journal.Record, child journal.Child, set childSettings, items []journal.SpawnItem, writer string) journal.SpawnRequest {
+	for i := range items {
+		items[i].KeepCompensated = journal.KeptInside(p.run.KeepCompensated, r, items[i].Identity)
+	}
 	return journal.SpawnRequest{Parent: p.req.Run, Address: p.addressOf(r), Child: child, Each: set.each, Counts: set.counts, Detached: set.detach,
 		Queue: set.queue, Writer: writer, Items: items, DryRun: p.req.DryRun, KeepDone: p.run.KeepDone, DropTaken: p.run.DropSignals, KeyHash: p.run.KeyHash,
 		ParentTags: p.run.Labels}
@@ -227,6 +247,9 @@ func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error 
 	if err != nil {
 		if ie := p.interrupted(); ie != nil {
 			return p.halt(ie)
+		}
+		if errors.Is(err, journal.ErrUnsettled) { // nobody started it, and no path of this code may act on that
+			return p.halt(fmt.Errorf("%w: %s: %w", ErrChanged, r.Key, err))
 		}
 		return p.halt(asStoreError(fmt.Errorf("%s %s: %w", r.Kind, r.Key, err)))
 	}
@@ -307,7 +330,7 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 	if e.Status != StatusDone || e.Out == nil {
 		return r, nil
 	}
-	if err := openWith(p.store, p.codec, childInfo(e.Ref), e.Out, &r.Out); err != nil {
+	if err := p.openAs(e.Codec, childInfo(e), e.Out, &r.Out); err != nil {
 		return r, fmt.Errorf("child %d (%s): %w", e.Index, RunRef(e.Ref), err)
 	}
 	return r, nil
@@ -354,13 +377,23 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindSpawn, Action: set.identity(child.Name()), Status: journal.StatusRunning, Attempt: p.run.Attempt,
 			InputFP: m.fp, Detached: set.detach, Started: now}
 		r.Compensates, _ = ctx.Value(compensatesKey{}).(string)
+	}
+	if m.found && r.Status == journal.StatusFailed {
+		return none, p.callError(r)
+	}
+	items, err := p.spawnItems(id, canons)
+	if m.bad != nil {
+		err = m.bad
+	}
+	switch {
+	case err != nil && !m.found:
+		return none, p.notStarted(r, err)
+	case err != nil:
+		return none, p.halt(p.stopOr(err))
+	case !m.found:
 		if err := p.put(r); err != nil {
 			return none, err
 		}
-	}
-	items, err := p.spawnItems(id, canons)
-	if err != nil {
-		return none, p.halt(storeError{err})
 	}
 	g := Group[Out]{at: p.addressOf(r), each: set.each, refs: make([]RunRef, len(items))}
 	for i, it := range items {
@@ -386,8 +419,8 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 		return none, err
 	}
 	r.Status, r.Definite = journal.StatusDone, true
-	if r.Output, err = p.seal(m.key, journal.PayloadOutput, fmt.Appendf(nil, "%d", len(ins))); err != nil {
-		return none, p.halt(err)
+	if err := p.sealOutput(&r, fmt.Appendf(nil, "%d", len(ins)), 0); err != nil {
+		return none, p.halt(p.stopOr(err))
 	}
 	return g, p.put(r)
 }

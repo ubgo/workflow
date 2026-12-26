@@ -228,6 +228,8 @@ func resetCases(t *testing.T, h Harness) {
 
 	resetChildren(t, h)
 	resetSagas(t, h)
+	resetTwice(t, h)
+	resetChildSagas(t, h)
 
 	h.run(t, "ResetFrom on RunInline", func(s *suite) {
 		s.world.failNext("ship", errBoom)
@@ -446,7 +448,7 @@ func resetSagas(t *testing.T, h Harness) {
 		fl := saga(s)
 		stops(s, fl, "o", "7", workflow.StatusFailed)
 		s.equal("refund links to the charge", s.record("o", "refund#0").Compensates, "charge#0")
-		plan, err := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "courier#0"})
+		plan, err := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "courier#0"}, s.read)
 		if err != nil {
 			s.Fatal(err)
 		}
@@ -463,12 +465,12 @@ func resetSagas(t *testing.T, h Harness) {
 		s.world.failNext("courier", errBoom)
 		fl := saga(s)
 		stops(s, fl, "o", "7", workflow.StatusFailed)
-		plan, err := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "courier#0", KeepCompensated: true})
+		plan, err := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "courier#0", KeepCompensated: []string{"charge#0", "reserve#0"}}, s.read)
 		if err != nil {
 			s.Fatal(err)
 		}
 		s.equal("the plan warns", fmt.Sprint(plan.Unsafe["charge#0"]), "[refund#0]")
-		s.mustReset("o", journal.ResetRequest{From: "courier#0", KeepCompensated: true})
+		s.mustReset("o", journal.ResetRequest{From: "courier#0", KeepCompensated: []string{"charge#0", "reserve#0"}})
 		done(s, fl, "o", "7")
 		s.equal("charges", s.world.asked("charge 7"), 1)
 	})

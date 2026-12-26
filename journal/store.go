@@ -96,13 +96,13 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 		for _, r := range recs {
 			input := r.Input
 			if old := st.Calls[r.Key]; old != nil {
-				r.Seq = old.Record.Seq
+				r.Seq, r.Compensation = old.Record.Seq, old.Record.Compensation
 				if input == nil {
 					input = old.Input
 				}
 			} else {
 				st.Seq++
-				r.Seq = st.Seq
+				r.Seq, r.Compensation = st.Seq, nil
 			}
 			st.Calls[r.Key] = st.stored(r, input)
 		}
@@ -150,8 +150,8 @@ func (s *Store) View(ctx context.Context, run RunID) (View, error) {
 func (st *RunState) view() View {
 	v := View{Run: st.Run, Flow: st.Flow, Key: st.Key, Label: st.Label, Labels: copyMap(st.Labels), Dry: st.Dry, Status: st.Status, Pin: st.Pin,
 		Version: st.Version, PrevPin: st.PrevPin, Instance: st.Instance, FirstInstance: st.FirstInstance, Generation: st.Generation,
-		Attempt: st.Attempt, Attempts: slices.Clone(st.Attempts), KeyHash: st.KeyHash, StartInput: st.StartInput, Input: st.Input,
-		Writer: st.Writer, Output: st.Output, Err: st.Err, Anchor: st.Anchor, DueAt: st.DueAt, Waits: slices.Clone(st.Waits),
+		Attempt: st.Attempt, Attempts: slices.Clone(st.Attempts), KeyHash: st.KeyHash, StartInput: st.StartInput, StartFP: st.StartFP, Input: st.Input, InputCodec: st.InputCodec, OutputCodec: st.OutputCodec,
+		Writer: st.Writer, Output: st.Output, Err: st.Err, Anchor: st.Anchor, DueAt: st.DueAt, NeedsKey: slices.Clone(st.NeedsKey), Waits: slices.Clone(st.Waits),
 		Progress: st.Progress, Created: st.Created, Ended: st.Ended, TimeoutFrom: st.TimeoutFrom, BodyTries: st.BodyTries, BodyDefinite: st.BodyDefinite, BodyErrs: slices.Clone(st.BodyErrs),
 		Declines: copyMap(st.Declines), Children: slices.Clone(st.Children), Records: st.records(), Inputs: map[string][]byte{},
 		Page: slices.Clone(st.Page)}
@@ -165,7 +165,7 @@ func (st *RunState) view() View {
 		}
 	}
 	for _, p := range st.Past {
-		x := Stretch{Instance: p.Instance, Generation: p.Generation, Attempt: p.Attempt, Children: slices.Clone(p.Children)}
+		x := Stretch{Instance: p.Instance, Generation: p.Generation, Attempt: p.Attempt, Children: slices.Clone(p.Children), Continued: p.Offerable}
 		for _, r := range p.Records {
 			rec := r.Record
 			rec.Input = r.Input
@@ -229,6 +229,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 				return err
 			}
 		}
+		again := st.Status == RunQueued // not one that stopped, which goes on over what it saved
 		resumes := req.Resume && (st.Status == RunFailed || st.Status == RunChanged)
 		if st.Status.Stopped() && !resumes {
 			b = st.begun()
@@ -245,11 +246,11 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 				return err
 			}
 		}
-		if st.Status == RunQueued && st.BodyTries+st.BodySnoozes > 0 && st.DueAt.After(req.Now) && !req.Overdue { // a job between tries
+		if st.Status == RunQueued && (st.Held || st.BodyTries+st.BodySnoozes > 0) && st.DueAt.After(req.Now) && !req.Overdue { // a job between tries, or a run given back for later
 			b = st.begun()
 			return nil
 		}
-		st.reclaim()
+		st.reclaim(again)
 		if st.BodyStarted.IsZero() {
 			st.BodyStarted = req.Now
 		}
@@ -263,7 +264,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 func create(tx Tx, req BeginRequest) (*RunState, error) {
 	first := NewInstanceID()
 	st := &RunState{Schema: SchemaVersion, Run: req.Run, Flow: req.Flow, Key: req.Key, Label: req.Label, Labels: copyMap(req.Labels), Dry: req.Dry,
-		StartInput: req.Input, StartFP: req.InputFP, StartWriter: req.Writer, Input: req.Input, Writer: req.Writer, KeyHash: req.KeyHash,
+		StartInput: req.Input, StartFP: req.InputFP, StartWriter: req.Writer, StartCodec: req.Codec, InputCodec: req.Codec, Input: req.Input, Writer: req.Writer, KeyHash: req.KeyHash,
 		FirstInstance: first, Instance: first, Generation: 1, Attempt: 1, Pin: req.Version, Version: req.Version, Status: RunQueued,
 		Created: req.Now, TimeoutFrom: req.Now, Parent: req.Parent}
 	if req.Parent != nil {
@@ -292,7 +293,7 @@ func (st *RunState) lease(operator bool) Begun {
 	st.Token++
 	st.Operator = operator
 	if !operator {
-		st.Status, st.Wake = RunRunning, false
+		st.Status, st.Wake, st.Held = RunRunning, false, false
 	}
 	b := st.begun()
 	b.Lease = Lease{Token: strconv.Itoa(st.Token)}
@@ -302,14 +303,14 @@ func (st *RunState) lease(operator bool) Begun {
 func (st *RunState) begun() Begun {
 	return Begun{Status: st.Status, DueAt: st.DueAt, Count: len(st.Calls) + len(st.Signals), Declines: copyMap(st.Declines), Instance: st.Instance,
 		FirstInstance: st.FirstInstance, Generation: st.Generation, Attempt: st.Attempt, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
-		KeyHash: st.KeyHash, Input: st.Input, Writer: st.Writer, Dry: st.Dry, Labels: copyMap(st.Labels), BodyTries: st.BodyTries,
+		KeyHash: st.KeyHash, Input: st.Input, Codec: st.InputCodec, Writer: st.Writer, OutputCodec: st.OutputCodec, Dry: st.Dry, Labels: copyMap(st.Labels), BodyTries: st.BodyTries,
 		BodySnoozes: st.BodySnoozes, BodyReclaims: st.BodyReclaims, BodyStarted: st.BodyStarted, TimeoutFrom: st.TimeoutFrom,
-		KeepDone: st.KeepDone, DropSignals: st.DropSignals, Output: st.Output, Err: st.Err}
+		Key: st.Key, KeepDone: st.KeepDone, KeepCompensated: slices.Clone(st.KeepCompensated), DropSignals: st.DropSignals, Output: st.Output, Err: st.Err}
 }
 
 // reclaim counts what a dead holder left running, and clears the events of a
 // job's earlier try: the next try writes its own.
-func (st *RunState) reclaim() {
+func (st *RunState) reclaim(again bool) {
 	crashed := st.Status == RunRunning
 	if crashed {
 		for k, c := range st.Calls {
@@ -326,7 +327,7 @@ func (st *RunState) reclaim() {
 	if crashed {
 		st.BodyReclaims++
 	}
-	if len(st.Calls) > 0 && (crashed || st.BodyTries+st.BodySnoozes > 0) {
+	if len(st.Calls) > 0 && (crashed || again) {
 		var moved []*Stored
 		for _, c := range st.Calls {
 			moved = append(moved, c)

@@ -1,11 +1,14 @@
 package workflowtest_test
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/codec"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
 )
 
@@ -18,6 +21,9 @@ func TestRegressCheckEveryGeneration(t *testing.T) {
 		fl := flow(func(ctx workflow.Ctx, in string) (string, error) {
 			if in == "second" {
 				return send(ctx, "last", in)
+			}
+			if _, err := send(ctx, "first", in); err != nil {
+				return "", err
 			}
 			passes++
 			if _, err := send(ctx, fmt.Sprintf("send-%d", passes), in); err != nil {
@@ -105,6 +111,9 @@ func TestRegressCheckTheEndOfAGeneration(t *testing.T) {
 			if in != "in" {
 				return "", nil
 			}
+			if _, err := send(ctx, "first", in); err != nil {
+				return "", err
+			}
 			passes++
 			return "", self.ContinueAsNew(ctx, fmt.Sprint(passes))
 		}),
@@ -139,4 +148,36 @@ func TestRegressCheckTheEndOfAGeneration(t *testing.T) {
 		t.Fatalf("%d histories saved of two generations (%v)", len(hs), err)
 	}
 	workflowtest.ReplayDir(t, dir, []workflow.Definition{good})
+}
+
+// A history of encrypted payloads replays with the host's codec, and is
+// reported, not passed, without it.
+func TestRegressReplayEncrypted(t *testing.T) {
+	c, err := codec.Encrypted(codec.JSON(), codec.Keys{Seal: []codec.Key{{ID: "s", Secret: bytes.Repeat([]byte{1}, 32)}}, Hash: []codec.Key{{ID: "h", Secret: bytes.Repeat([]byte{2}, 32)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := journal.WithCodec(journal.NewMemoryJournal(), c)
+	fl := flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "a", in) })
+	if _, err := workflow.RunInline(t.Context(), fl, "in", workflow.Store(st), workflow.RunIDOf("r")); err != nil {
+		t.Fatal(err)
+	}
+	v, err := st.View(t.Context(), "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "a", in+"!") })
+	for name, tc := range map[string]struct {
+		fl     workflow.Definition
+		opts   []workflowtest.ReplayOption
+		stands bool
+	}{
+		"with the codec":    {fl, []workflowtest.ReplayOption{workflowtest.Codec(c)}, true},
+		"another input":     {other, []workflowtest.ReplayOption{workflowtest.Codec(c)}, false},
+		"without the codec": {fl, nil, false},
+	} {
+		if d := workflowtest.Replay(t.Context(), []workflow.Definition{tc.fl}, []workflowtest.History{v}, tc.opts...); (len(d) == 0) != tc.stands {
+			t.Errorf("%s: %v", name, d)
+		}
+	}
 }

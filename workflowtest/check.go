@@ -72,8 +72,8 @@ const replays = 10
 // sleep, and returns what it returned. Then it runs the body ten more times
 // over the saved results, with nothing allowed to execute and the Go branches
 // forced to run one at a time, first to last and last to first. The body of a
-// plain job, which makes no saved call, does its work each time. It fails the
-// test when
+// plain job, which makes no saved call, is not run again: its work is in it. It
+// fails the test when
 //
 //   - a later pass makes other calls, or the output depends on the order of
 //     the branches;
@@ -197,7 +197,7 @@ func (g *generations) Settle(ctx context.Context, l journal.Lease, set journal.S
 		return err
 	}
 	h.Page = after.Page[min(len(h.Page), len(after.Page)):] // what its end did
-	h.Status, h.Output = journal.RunContinued, set.Continue.Input
+	h.Status, h.Output, h.OutputCodec = journal.RunContinued, set.Continue.Input, set.Continue.Codec
 	g.ended = append(g.ended, h)
 	return nil
 }

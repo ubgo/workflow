@@ -1,6 +1,9 @@
 package journal
 
-import "time"
+import (
+	"cmp"
+	"time"
+)
 
 // SchemaVersion is the version of the saved format this package knows: every
 // field of Record, ResetRequest, BeginRequest and Settlement. A store that
@@ -27,38 +30,45 @@ type Record struct {
 	// Request is the identity the call's decline count is kept under: a Do's
 	// "<instance>/<id>~h<h>#<k>", or a Call child's key without its own
 	// decline suffix. "" where no count is kept.
-	Request     string       `json:"request,omitempty"`
-	Child       string       `json:"child,omitempty"`       // a Call's child run key
-	Definite    bool         `json:"definite,omitempty"`    // the last outcome was an answer: a success, or a failure marked Permanent
-	ReadOnly    bool         `json:"readOnly,omitempty"`    // the call only reads
-	Keyed       bool         `json:"keyed,omitempty"`       // a Do whose action sends its CallKey to its provider
-	Detached    bool         `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
-	Compensates string       `json:"compensates,omitempty"` // the key of the call this one undoes
-	Beat        []byte       `json:"beat,omitempty"`        // reserved for an action's heartbeat
-	Reclaims    int          `json:"reclaims,omitempty"`    // how often a claim found it running after a lost lease
-	Codec       string       `json:"codec,omitempty"`       // the codec of Canon, Input and Output
-	InputFP     string       `json:"fp,omitempty"`          // "<scheme>:<hex>" of the plain canonical input
-	Canon       []byte       `json:"canon,omitempty"`       // the canonical input, through the codec
-	Input       []byte       `json:"-"`                     // the input for the run page and undo: kept apart, never read by a pass
-	Output      []byte       `json:"out,omitempty"`
-	Err         *SavedError  `json:"err,omitempty"`
-	Tries       int          `json:"tries,omitempty"`   // tries that ended
-	TryErrs     []SavedError `json:"tryErrs,omitempty"` // each failed try's error, the newest MaxTryErrs
-	Snoozes     int          `json:"snoozes,omitempty"`
-	WakeAt      time.Time    `json:"wake,omitzero"`    // a sleep's end, a backoff's end, a wait's deadline
-	Reached     time.Time    `json:"reached,omitzero"` // when a wait was first reached (SinceReached)
-	Took        string       `json:"took,omitempty"`   // the key of the signal record a wait, select or call took
-	DeliveryID  string       `json:"delivery,omitempty"`
-	Writer      string       `json:"writer,omitempty"`  // a kept signal's sender type; a result's writer: named when a decode fails
-	Offered     bool         `json:"offered,omitempty"` // a kept signal a reset made kept again: it passes every SinceReached
-	At          time.Time    `json:"at,omitzero"`       // a kept signal: when the store kept it, by the store's clock
-	Seq         int64        `json:"seq"`               // the store's order of creation: what a reset splits by; never for matching
-	Started     time.Time    `json:"started,omitzero"`  // the first try's start
-	Ended       time.Time    `json:"ended,omitzero"`
+	Request     string `json:"request,omitempty"`
+	Child       string `json:"child,omitempty"`       // a Call's child run key
+	Definite    bool   `json:"definite,omitempty"`    // the last outcome was an answer: a success, or a failure marked Permanent
+	ReadOnly    bool   `json:"readOnly,omitempty"`    // the call only reads
+	Keyed       bool   `json:"keyed,omitempty"`       // a Do whose action sends its CallKey to its provider
+	Detached    bool   `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
+	Compensates string `json:"compensates,omitempty"` // the key of the call this one undoes
+	// Compensation says what the compensations a reset sent to history did to
+	// this effect. Only a reset writes it: a store keeps it through a Put.
+	Compensation []Compensation `json:"compensation,omitempty"`
+	Beat         []byte         `json:"beat,omitempty"`     // reserved for an action's heartbeat
+	Reclaims     int            `json:"reclaims,omitempty"` // how often a claim found it running after a lost lease
+	Codec        string         `json:"codec,omitempty"`    // the codec of Canon and Input, and of Output unless OutCodec names another
+	OutCodec     string         `json:"outCodec,omitempty"`
+	InputFP      string         `json:"fp,omitempty"`    // "<scheme>:<hex>" of the plain canonical input
+	Canon        []byte         `json:"canon,omitempty"` // the canonical input, through the codec
+	Input        []byte         `json:"-"`               // the input for the run page and undo: kept apart, never read by a pass
+	Output       []byte         `json:"out,omitempty"`
+	Err          *SavedError    `json:"err,omitempty"`
+	Tries        int            `json:"tries,omitempty"`   // tries that ended
+	TryErrs      []SavedError   `json:"tryErrs,omitempty"` // each failed try's error, the newest MaxTryErrs
+	Snoozes      int            `json:"snoozes,omitempty"`
+	WakeAt       time.Time      `json:"wake,omitzero"`    // a sleep's end, a backoff's end, a wait's deadline
+	Reached      time.Time      `json:"reached,omitzero"` // when a wait was first reached (SinceReached)
+	Took         string         `json:"took,omitempty"`   // the key of the signal record a wait, select or call took
+	DeliveryID   string         `json:"delivery,omitempty"`
+	Writer       string         `json:"writer,omitempty"`  // a kept signal's sender type; a result's writer: named when a decode fails
+	Offered      bool           `json:"offered,omitempty"` // a kept signal a reset made kept again: it passes every SinceReached
+	At           time.Time      `json:"at,omitzero"`       // a kept signal: when the store kept it, by the store's clock
+	Seq          int64          `json:"seq"`               // the store's order of creation: what a reset splits by; never for matching
+	Started      time.Time      `json:"started,omitzero"`  // the first try's start
+	Ended        time.Time      `json:"ended,omitzero"`
 }
 
 // MaxTryErrs is how many failed tries' errors a record keeps.
 const MaxTryErrs = 10
+
+// OutputCodec is the name of the codec that wrote Output.
+func (r Record) OutputCodec() string { return cmp.Or(r.OutCodec, r.Codec, JSONCodec) }
 
 // Finished reports whether the call will not run again on its own.
 func (r Record) Finished() bool { return r.Status == StatusDone || r.Status == StatusFailed }

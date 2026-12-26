@@ -1,14 +1,16 @@
 package workflowtest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math/rand/v2"
 	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,17 +24,27 @@ import (
 // InteractEnv sets how long InteractSuite runs ("1h"); two seconds without it.
 const InteractEnv = "WORKFLOWTEST_INTERACT"
 
+// InteractSeedEnv repeats the round of one seed, which a failure prints.
+const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
+
 // InteractSuite lets the rules meet each other. Each round is one run of a
-// random flow, with charges, branches, children, waits, compensations and
-// generations, through a random story: failures of every kind, crashes, good
-// and bad deploys and their rollbacks, signals and their redeliveries, resets
-// from random points with random options, children reset alone. After every
-// step it checks what must hold whatever happened:
+// random flow, with charges, branches, children that have sagas and children of
+// their own, waits, stops, compensations and generations, through a random
+// story: failures of every kind, crashes, good and bad deploys and their
+// rollbacks, signals and their redeliveries, a key service that comes and goes,
+// keys that rotate, resets from random points with random options, several in a
+// row, children reset alone. Where nobody knows whether a refund went through,
+// an operator looks at the bank and answers with what the refusal offers. After
+// every step it checks what must hold whatever happened:
 //
 //   - one key always names one request;
-//   - no request has two live effects, unless an operator gave it a new key;
-//   - a finished run holds no effect that was undone;
+//   - no request has two live effects, unless an operator gave a new key to one
+//     that stood;
+//   - a compensation that is done undid the effect it names, in the run and in
+//     every child: no refund is reported and never sent;
+//   - a finished run, and a finished child, holds no effect that was undone;
 //   - every signal is taken once, in the order it was sent, or still kept;
+//   - no payload of an encrypted run is saved in the clear;
 //   - every refusal is one the contract lists, and every run can be finished.
 func InteractSuite(t *testing.T, h Harness) {
 	d := 2 * time.Second
@@ -45,6 +57,9 @@ func InteractSuite(t *testing.T, h Harness) {
 	rounds, totals := 0, map[string]int{}
 	for end := time.Now().Add(d); time.Now().Before(end) && !t.Failed(); rounds++ {
 		seed := rand.Uint64()
+		if v := os.Getenv(InteractSeedEnv); v != "" {
+			seed, _ = strconv.ParseUint(v, 10, 64)
+		}
 		if !t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			s := newStory(t, h, seed)
 			s.run()
@@ -56,8 +71,8 @@ func InteractSuite(t *testing.T, h Harness) {
 		}
 	}
 	t.Logf("%d rounds: %v", rounds, totals)
-	for _, k := range []string{"reset", "crash", "bad deploy", "deploy", "changed", "refund", "generation", "child reset", "refused reset", "next key"} {
-		if rounds > 200 && totals[k] == 0 {
+	for _, k := range []string{"reset", "crash", "bad deploy", "deploy", "changed", "refund", "generation", "child reset", "refused reset", "next key", "keep compensated", "item named", "inside a child", "asked the bank", "from the refund", "stopped child", "given back", "rotation", "timed out call", "resets in a row"} {
+		if rounds > 1000 && totals[k] == 0 {
 			t.Errorf("no round had a %q, so nothing was proven about it", k)
 		}
 	}
@@ -65,7 +80,7 @@ func InteractSuite(t *testing.T, h Harness) {
 
 // step is one line of a random flow.
 type step struct {
-	kind string // charge, branches, call, spawn, impatient, wait, price
+	kind string // see bank.flow
 	id   string
 }
 
@@ -96,20 +111,25 @@ type story struct {
 	bad      *program  // a deploy that changed a released version
 	sent     int
 	dropped  bool
-	forgot   bool // a reset from a compensation was accepted: see finished
+	resets   int    // in a row, with no pass between
+	vault    *vault // nil while payloads are JSON
 	log      []string
 }
 
 func newStory(t *testing.T, h Harness, seed uint64) *story {
 	s := &story{T: t, r: rand.New(rand.NewPCG(seed, 1)), h: h, store: h.New(t), clock: clock.NewFake(epoch), count: map[string]int{}}
 	s.bank = &bank{r: rand.New(rand.NewPCG(seed, 2)), answers: map[string]string{}, asked: map[string]string{}, effects: map[string]string{}, undone: map[string]bool{}, extra: map[string]int{}, chaos: true, price: 100}
+	s.bank.stop = s.stopChild
+	if s.r.IntN(2) == 0 {
+		s.vault = newVault(rand.New(rand.NewPCG(seed, 3)))
+	}
 	s.versions = []program{s.program()}
 	return s
 }
 
 func (s *story) program() program {
 	p := program{rounds: 1 + s.r.IntN(3), carries: s.r.IntN(2) == 0, upgrades: s.r.IntN(4) == 0}
-	kinds := []string{"charge", "charge", "branches", "call", "spawn", "impatient", "wait", "price"}
+	kinds := []string{"charge", "charge", "branches", "call", "deep", "again", "booked", "payouts", "spawn", "impatient", "hurry", "stoppable", "wait", "price"}
 	for i := range 2 + s.r.IntN(5) {
 		p.steps = append(p.steps, step{kinds[s.r.IntN(len(kinds))], fmt.Sprintf("s%d", i)})
 	}
@@ -136,8 +156,11 @@ func (s *story) run() {
 		s.check()
 	}
 	s.bad = nil
-	s.bank.chaos = false
-	for range 60 {
+	s.bank.calm()
+	if s.vault != nil {
+		s.vault.calm()
+	}
+	for range 80 {
 		s.drive(0)
 		s.check()
 		v := s.view(interactRun)
@@ -149,8 +172,8 @@ func (s *story) run() {
 			s.recover(v)
 		default:
 			s.send()
-			for _, c := range v.Children {
-				s.sendTo(string(c.Run))
+			for _, c := range s.family(v) {
+				s.sendTo(c)
 			}
 		}
 	}
@@ -159,7 +182,17 @@ func (s *story) run() {
 
 // act is one random event.
 func (s *story) act() {
-	switch n := s.r.IntN(20); {
+	switch n := s.r.IntN(26); {
+	case n >= 25:
+		s.rotate()
+	case n >= 24:
+		s.stranger()
+	case n >= 22:
+		s.halt()
+	case n >= 20:
+		if all := s.family(s.view(interactRun)); len(all) > 0 {
+			s.sendTo(all[s.r.IntN(len(all))])
+		}
 	case n < 7:
 		s.drive(0)
 	case n < 9:
@@ -187,6 +220,10 @@ func (s *story) act() {
 	}
 }
 
+func (s *story) read(run journal.RunID) (journal.View, error) {
+	return s.store.View(context.Background(), run)
+}
+
 func (s *story) view(run string) journal.View {
 	v, err := s.store.View(context.Background(), journal.RunID(run))
 	if errors.Is(err, journal.ErrNotFound) {
@@ -210,37 +247,14 @@ func (s *story) body() workflow.Flow[interactState, interactState] {
 	} else if pin < len(s.versions) && s.versions[pin].upgrades {
 		p, version = s.versions[pin], pin+1
 	}
-	opts := []workflow.DefineOption{workflow.Version(version), workflow.Accepts(numbers)}
+	opts := []workflow.DefineOption{workflow.Version(version), workflow.Accepts(numbers, halt)}
 	if version > 1 && p.upgrades {
 		opts = append(opts, workflow.UpgradeFrom(version-1))
 	}
 	if version > 1 && p.carries {
 		opts = append(opts, workflow.ContinueFrom(1))
 	}
-	return workflow.Define("interact", s.bank.flow(p, s.children()), opts...)
-}
-
-var numbers = workflow.NewSignal[int]("n")
-
-func (s *story) children() workflow.Flow[string, string] {
-	return workflow.Define("interact-child", func(ctx workflow.Ctx, in string) (string, error) {
-		out, err := workflow.Do(ctx, "child", s.bank.charge(), in, s.bank.policy())
-		if err != nil {
-			return out, err
-		}
-		call, _ := workflow.LastCall(ctx)
-		ship, err := workflow.Do(ctx, "ship", s.bank.charge(), in+" ship", s.bank.policy())
-		if err != nil {
-			_, uerr := workflow.Do(workflow.Compensating(ctx, call), "undo", s.bank.refund(), out, s.bank.policy())
-			return "", errors.Join(err, uerr)
-		}
-		out += "+" + ship // whoever undoes this child undoes both
-		if !strings.Contains(in, "waits") {
-			return out, nil
-		}
-		_, err = workflow.Wait(ctx, "w", numbers)
-		return out, err
-	}, workflow.Accepts(numbers))
+	return workflow.Define("interact", s.bank.flow(p), opts...)
 }
 
 // drive runs the flow until it stops or waits, or until its process dies
@@ -250,6 +264,11 @@ func (s *story) drive(writes int) {
 	if writes > 0 {
 		st = &doomed{InlineStore: s.store, left: writes}
 	}
+	if s.vault != nil {
+		st = journal.WithCodec(st, s.vault)
+	}
+	s.resets = 0
+	held := s.view(interactRun).Status == journal.RunRunning // by a pass that died
 	_, err := workflow.RunInline(context.Background(), s.body(), interactState{}, workflow.Store(st), workflow.RunIDOf(interactRun), workflow.Clock(s.clock), workflow.Grace(2*time.Second))
 	var re *workflow.RunError
 	switch {
@@ -267,6 +286,11 @@ func (s *story) drive(writes int) {
 		}
 	case errors.Is(err, workflow.ErrMisuse) && strings.Contains(err.Error(), "plain job"): // a body that failed before its first call
 		s.note("job resumed", "")
+	case errors.Is(err, errKeyService):
+		s.note("given back", err.Error())
+		if v := s.view(interactRun); v.Status == journal.RunRunning && !held && writes == 0 { // a process that dies gives nothing back
+			s.die("a run given back is still held: %+v", v)
+		}
 	default:
 		s.die("driving: %v", err)
 	}
@@ -319,7 +343,7 @@ func (s *story) send() {
 	if s.sent > 0 && s.r.IntN(3) == 0 {
 		n = 1 + s.r.IntN(s.sent)
 	}
-	err := s.store.Deliver(context.Background(), interactRun, journal.Record{ID: "n", Output: fmt.Appendf(nil, "%d", n), DeliveryID: fmt.Sprintf("d%d", n), At: s.clock.Now()})
+	err := s.store.Deliver(context.Background(), interactRun, s.signal(interactRun, "n", fmt.Sprint(n), fmt.Sprintf("d%d", n)))
 	if err == nil {
 		s.sent = max(s.sent, n)
 		s.note("signal", fmt.Sprint(n))
@@ -329,10 +353,103 @@ func (s *story) send() {
 }
 
 func (s *story) sendTo(child string) {
-	err := s.store.Deliver(context.Background(), journal.RunID(child), journal.Record{ID: "n", Output: []byte("1"), At: s.clock.Now()})
+	err := s.store.Deliver(context.Background(), journal.RunID(child), s.signal(child, "n", "1", ""))
 	if err != nil && !errors.Is(err, journal.ErrRunEnded) {
 		s.die("send to a child: %v", err)
 	}
+}
+
+// signal is a signal to a run as its host keeps it.
+func (s *story) signal(run, name, payload, delivery string) journal.Record {
+	r := journal.Record{ID: name, Output: []byte(payload), DeliveryID: delivery, At: s.clock.Now()}
+	if s.vault != nil {
+		b, err := s.vault.codec.Marshal(context.Background(), s.info(s.view(run), journal.PayloadSignal), json.RawMessage(payload))
+		if err != nil {
+			s.die("sealing a signal: %v", err)
+		}
+		r.Output, r.Codec = b, s.vault.Name()
+	}
+	return r
+}
+
+// halt asks the run to stop what it runs in a child, as a cancel button does.
+func (s *story) halt() {
+	err := s.store.Deliver(context.Background(), interactRun, s.signal(interactRun, "halt", `"asked"`, ""))
+	if err == nil {
+		s.note("halt", "")
+	} else if !errors.Is(err, journal.ErrRunEnded) && !errors.Is(err, journal.ErrNotFound) {
+		s.die("halt: %v", err)
+	}
+}
+
+// stopChild forwards a stop to the child of this key: what a flow's action does.
+func (s *story) stopChild(key, delivery string) error {
+	for _, l := range s.view(interactRun).Children {
+		if c := s.view(string(l.Run)); c.Key == key {
+			err := s.store.Deliver(context.Background(), l.Run, s.signal(string(l.Run), "halt", `"forwarded"`, delivery))
+			if errors.Is(err, journal.ErrRunEnded) {
+				return nil
+			}
+			return err
+		}
+	}
+	return fmt.Errorf("no child has the key %s", key)
+}
+
+// rotate turns encryption on, or replaces a key.
+func (s *story) rotate() {
+	if s.vault == nil {
+		s.vault = newVault(rand.New(rand.NewPCG(s.r.Uint64(), 3)))
+		s.note("encryption on", "")
+		return
+	}
+	s.note("rotation", s.vault.rotate(s.r.IntN(2) == 0))
+}
+
+// stranger is a host that lacks the run's keys: it changes nothing.
+func (s *story) stranger() {
+	before := s.view(interactRun)
+	if s.vault == nil || before.Run == "" || before.InputCodec == journal.JSONCodec || before.Status.Stopped() {
+		return
+	}
+	other := newVault(rand.New(rand.NewPCG(1, 1)))
+	other.foreign()
+	_, err := workflow.RunInline(context.Background(), s.body(), interactState{}, workflow.Store(journal.WithCodec(s.store, other)), workflow.RunIDOf(interactRun), workflow.Clock(s.clock))
+	var missing *journal.MissingKeyError
+	if errors.Is(err, journal.ErrLeaseLost) { // left running by a crash
+		return
+	}
+	after := s.view(interactRun)
+	if !errors.As(err, &missing) || after.Status != before.Status && after.Status != journal.RunQueued || len(after.Records) != len(before.Records) {
+		s.die("a host without the keys: %v; the run was %s and is %s", err, before.Status, after.Status)
+	}
+	s.note("stranger", missing.Need)
+}
+
+func (s *story) info(v journal.View, what journal.Payload) workflow.CodecInfo {
+	return workflow.CodecInfo{Run: v.Run, RunKey: v.Key, Flow: v.Flow, Payload: what, Labels: v.Labels}
+}
+
+// open is the plain JSON of bytes a run saved.
+func (s *story) open(v journal.View, what journal.Payload, codec string, b []byte) []byte {
+	s.Helper()
+	if codec == "" || codec == journal.JSONCodec {
+		return b
+	}
+	var plain json.RawMessage
+	if err := s.vault.codec.Unmarshal(context.Background(), s.info(v, what), b, &plain); err != nil {
+		s.die("a payload of %s does not open: %v", v.Run, err)
+	}
+	return plain
+}
+
+// family are every child of a run, and theirs.
+func (s *story) family(v journal.View) []string {
+	var out []string
+	for _, l := range v.Children {
+		out = append(append(out, string(l.Run)), s.family(s.view(string(l.Run)))...)
+	}
+	return out
 }
 
 // randomReset is an operator who resets from anywhere, with any options.
@@ -351,8 +468,25 @@ func (s *story) randomReset() {
 	req := journal.ResetRequest{From: points[s.r.IntN(len(points))], KeepDone: s.r.IntN(4) == 0, DropSignals: s.r.IntN(12) == 0}
 	if s.r.IntN(5) == 0 {
 		req.NextKey = []string{points[s.r.IntN(len(points))]}
+		for _, r := range v.Records {
+			if items := s.childrenOf(v, r); r.Key == req.NextKey[0] && r.Kind == journal.KindSpawn && len(items) > 0 {
+				req.NextKey[0] += "/" + itemName(items[s.r.IntN(len(items))])
+				s.count["item named"]++
+			}
+		}
 	}
-	s.reset(v, req)
+	for s.reset(v, req) && s.r.IntN(3) == 0 { // and again, before anything ran
+		v = s.view(interactRun)
+		req = journal.ResetRequest{From: journal.FromStart}
+		for _, r := range v.Records {
+			if r.Kind != journal.KindSignal && s.r.IntN(2) == 0 {
+				req.From = r.Key
+			}
+		}
+		if !slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.RunsOrWaits() }) {
+			req.From = journal.FromBody
+		}
+	}
 }
 
 // recover is an operator who finishes a stopped run: from the call that
@@ -370,27 +504,134 @@ func (s *story) recover(v journal.View) {
 	}
 }
 
-// reset asks the plan first, as an operator does: where nobody knows whether
-// an effect was undone, it looks at the bank and gives the effect a new key.
-func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
-	plan, err := journal.PlanReset(v, req)
-	if err == nil {
-		for _, c := range plan.Again {
-			for run := range s.childrenOf(v, c.Key) { // a child that starts again is not refused, whatever is unknown in it
-				child := s.view(run)
-				for _, r := range child.Records {
-					if r.Compensates != "" && r.Unknown() && s.bank.wasUndone(s.answerOf(child, r.Compensates)) && !slices.Contains(req.NextKey, c.Key) {
-						req.NextKey = append(req.NextKey, c.Key)
-					}
-				}
+var offers = regexp.MustCompile(`(reset (?:from (\S+) )?with )?(NextKey|KeepCompensated)\(([^)]*)\)`)
+
+// decide asks the plan first, as an operator does. Where nobody knows whether an
+// effect was undone it looks at the bank, and answers with what the refusal
+// offers: a new key for what was undone, the old one for what stands, or the
+// compensation once more.
+func (s *story) decide(v journal.View, req journal.ResetRequest) journal.ResetRequest {
+	first := req
+	for range 40 {
+		plan, err := journal.PlanReset(v, req, s.read)
+		if err != nil && strings.Contains(err.Error(), "KeepCompensated names") && len(first.NextKey) > 0 {
+			first.NextKey = nil // the key a random NextKey gave away took an effect with it
+			req = first
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "nobody knows whether") {
+			_ = plan
+			return req
+		}
+		s.count["asked the bank"]++
+		if _, again, ok := strings.Cut(err.Error(), "; or reset from "); ok && s.r.IntN(3) == 0 {
+			from, _, _ := strings.Cut(again, " ")
+			s.count["from the refund"]++
+			return journal.ResetRequest{From: from}
+		}
+		var next, keep []string
+		from := ""
+		for _, m := range offers.FindAllStringSubmatch(err.Error(), 2) {
+			var list []string
+			for _, q := range strings.Split(m[4], ", ") {
+				list = append(list, strings.Trim(q, `"`))
 			}
-			for _, r := range v.Records {
-				if r.Compensates == c.Key && r.Unknown() && s.bank.wasUndone(s.answerOf(v, c.Key)) && !slices.Contains(req.NextKey, c.Key) {
-					req.NextKey = append(req.NextKey, c.Key)
+			if m[3] == "NextKey" {
+				from, next = m[2], list
+			} else {
+				keep = list
+			}
+		}
+		if len(keep) == 0 || len(next) != len(keep) {
+			s.die("a refusal that offers no way on: %v", err)
+		}
+		for i, k := range keep {
+			if !s.bank.wasUndone(s.answerAt(v, k)) {
+				req.KeepCompensated = append(slices.Clone(req.KeepCompensated), k)
+				continue
+			}
+			req.NextKey = append(slices.Clone(req.NextKey), next[i])
+			req.KeepCompensated = slices.DeleteFunc(slices.Clone(req.KeepCompensated), func(k string) bool { return strings.HasPrefix(k, next[i]+"/") })
+			if len(req.KeepCompensated) == 0 {
+				req.KeepCompensated = nil
+			}
+			if from != "" && s.before(v, next[i], req.From) {
+				req.From = from
+			}
+		}
+	}
+	s.die("an operator who does what each refusal offers never gets a plan: %+v", req)
+	return req
+}
+
+// before reports whether a call was made before the reset point.
+func (s *story) before(v journal.View, call, point string) bool {
+	call, _, _ = strings.Cut(call, "/")
+	for _, r := range v.Records {
+		if r.Key == call || r.Key == point {
+			return r.Key == call && call != point
+		}
+	}
+	return false
+}
+
+// answerAt is what the effect a KeepCompensated names returned: "charge#0", or
+// a path through children, "payouts#0/9f3a#2/charge#0".
+func (s *story) answerAt(v journal.View, path string) string {
+	key, rest, inside := strings.Cut(path, "/")
+	for _, g := range s.stretches(v) {
+		for _, r := range g.Records {
+			if r.Key != key {
+				continue
+			}
+			if !inside {
+				if r.Output != nil {
+					return s.answer(v, r)
+				}
+				continue
+			}
+			item, deeper := "", rest
+			if r.Kind == journal.KindSpawn {
+				item, deeper, _ = strings.Cut(rest, "/")
+			}
+			at := v
+			at.Children = g.Children
+			for _, l := range s.childrenOf(at, r) {
+				if item == "" || fits(l, item) {
+					if a := s.answerAt(s.view(string(l.Run)), deeper); a != "" {
+						return a
+					}
 				}
 			}
 		}
 	}
+	return ""
+}
+
+func (s *story) stretches(v journal.View) []journal.Stretch {
+	out := []journal.Stretch{{Records: v.Records, Children: v.Children}}
+	for _, p := range v.Past {
+		if p.Continued {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// itemName is a Spawn item as an operator types it, with a short hash.
+func itemName(l journal.ChildLink) string {
+	hash, k, _ := strings.Cut(l.Identity[strings.LastIndex(l.Identity, "/")+1:], "#")
+	return hash[:8] + "#" + k
+}
+
+func fits(l journal.ChildLink, item string) bool {
+	hash, k, _ := strings.Cut(item, "#")
+	h, n, _ := strings.Cut(l.Identity[strings.LastIndex(l.Identity, "/")+1:], "#")
+	return strings.HasPrefix(h, hash) && n == k
+}
+
+func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
+	req = s.decide(v, req)
 	ctx := context.Background()
 	b, berr := s.store.Begin(ctx, journal.BeginRequest{Run: v.Run, Operator: true, Now: s.clock.Now()})
 	if berr != nil {
@@ -401,7 +642,7 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	}
 	before := fmt.Sprint(v.Attempt, v.Status, len(v.Records))
 	req.Now = s.clock.Now()
-	err = s.store.Reset(ctx, v.Run, b.Lease, req)
+	err := s.store.Reset(ctx, v.Run, b.Lease, req)
 	if err != nil {
 		if serr := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true}); serr != nil {
 			s.die("giving the run back: %v", serr)
@@ -419,51 +660,98 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	if req.DropSignals {
 		s.dropped = true
 	}
-	s.forgot = s.forgot || slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Key == plan.From && r.Compensates != "" })
+	if s.resets++; s.resets == 2 {
+		s.count["resets in a row"]++
+	}
+	if len(req.KeepCompensated) > 0 {
+		s.count["keep compensated"]++
+	}
+	for _, k := range append(slices.Clone(req.NextKey), req.KeepCompensated...) {
+		if strings.Contains(k, "/") {
+			s.count["inside a child"]++
+		}
+	}
 	for _, k := range req.NextKey {
 		s.count["next key"]++
+		key, item, _ := strings.Cut(k, "/")
 		for _, r := range v.Records {
-			if r.Key == k && r.Kind == journal.KindDo {
+			if r.Key != key {
+				continue
+			}
+			if r.Kind == journal.KindDo {
 				s.bank.allow(r.Request)
 			}
-		}
-		for run := range s.childrenOf(v, k) {
-			s.bank.allow(s.view(run).Instance + "/")
+			for _, l := range s.childrenOf(v, r) {
+				if item == "" || fits(l, item) {
+					s.allowIn(s.view(string(l.Run)))
+				}
+			}
 		}
 	}
 	return true
 }
 
-// childrenOf are the children of a call. A process that died right after it
-// saved the call never linked it to each child it is about to take up again:
-// those are found under the attempt that started it.
-func (s *story) childrenOf(v journal.View, key string) map[string]bool {
-	out := map[string]bool{}
-	for _, l := range v.Children {
-		out[string(l.Run)] = out[string(l.Run)] || l.Record == key
-	}
-	for _, r := range v.Records {
-		for _, p := range v.Past {
-			for _, l := range p.Children {
-				id, _, _ := strings.Cut(l.Record, "#")
-				if r.Key == key && (l.Identity == r.Request || r.Kind == journal.KindSpawn && id == r.ID && p.Instance == v.Instance) {
-					out[string(l.Run)] = true
-				}
-			}
+// allowIn notes that every request in a child, and in its own children, gets a
+// new key.
+func (s *story) allowIn(v journal.View) {
+	seen := map[string]bool{}
+	for _, i := range append([]string{v.Instance, v.FirstInstance}, instances(v)...) {
+		if !seen[i] {
+			seen[i] = true
+			s.bank.allow(i + "/")
 		}
 	}
-	maps.DeleteFunc(out, func(_ string, yes bool) bool { return !yes })
+	links := slices.Clone(v.Children)
+	for _, p := range v.Past {
+		links = append(links, p.Children...)
+	}
+	for _, l := range links {
+		if c := s.view(string(l.Run)); !seen[string(l.Run)] {
+			seen[string(l.Run)] = true
+			s.allowIn(c)
+		}
+	}
+}
+
+func instances(v journal.View) []string {
+	var out []string
+	for _, p := range v.Past {
+		out = append(out, p.Instance)
+	}
 	return out
 }
 
-// answerOf is the answer a charge or a Call saved.
-func (s *story) answerOf(v journal.View, key string) string {
-	for _, r := range v.Records {
-		if r.Key == key {
-			return strings.Trim(string(r.Output), `"`)
+// childrenOf are the children of a call. A process that died right after it
+// saved the call never linked it to each child it is about to take up again:
+// those are found under the attempt that started it.
+func (s *story) childrenOf(v journal.View, r journal.Record) []journal.ChildLink {
+	var out []journal.ChildLink
+	seen := map[journal.RunID]bool{}
+	add := func(l journal.ChildLink) {
+		if !seen[l.Run] {
+			seen[l.Run] = true
+			out = append(out, l)
 		}
 	}
-	return ""
+	for _, l := range v.Children {
+		if l.Record == r.Key {
+			add(l)
+		}
+	}
+	for _, p := range v.Past {
+		for _, l := range p.Children {
+			id, _, _ := strings.Cut(l.Record, "#")
+			if r.Request != "" && l.Identity == r.Request || r.Kind == journal.KindSpawn && id == r.ID && p.Instance == v.Instance {
+				add(l)
+			}
+		}
+	}
+	return out
+}
+
+// answer is what a call returned.
+func (s *story) answer(v journal.View, r journal.Record) string {
+	return strings.Trim(string(s.open(v, journal.PayloadOutput, r.OutputCodec(), r.Output)), `"`)
 }
 
 func (s *story) childReset() {
@@ -471,7 +759,8 @@ func (s *story) childReset() {
 	if len(v.Children) == 0 {
 		return
 	}
-	c := s.view(string(v.Children[s.r.IntN(len(v.Children))].Run))
+	all := s.family(v)
+	c := s.view(all[s.r.IntN(len(all))])
 	if len(c.Records) == 0 {
 		return
 	}
@@ -500,24 +789,80 @@ func (s *story) check() {
 		}
 	}
 	s.count["refund"] += len(s.bank.undone)
+	s.undid(s.view(interactRun), map[string]bool{})
 }
 
-// finished is what holds of a run that ended done. A reset from a compensation
-// sends it to history and keeps the effect it undid, so until it is made again
-// another reset does not know of it: that gap is in the reset rule itself and
-// is waiting for a decision, so such a story skips the check of undone effects.
-func (s *story) finished(v journal.View) {
+// undid holds every finished compensation of a run and its children to the
+// bank: what it says it undid is undone (the bank is locked).
+func (s *story) undid(v journal.View, seen map[string]bool) {
 	s.Helper()
 	for _, r := range v.Records {
-		if id := strings.Trim(string(r.Output), `"`); !s.forgot && r.Kind == journal.KindDo && r.Status == journal.StatusDone && s.bank.wasUndone(id) {
-			s.die("the finished run holds %s, whose effect %s was undone", r.Key, id)
+		if s.vault != nil && (bytes.Contains(r.Output, []byte("round")) || bytes.Contains(v.Inputs[r.Key], []byte("round"))) && r.Codec != journal.JSONCodec {
+			s.die("%s of %s is saved in the clear", r.Key, v.Run)
+		}
+		if r.ID == "hurry" && r.Status == journal.StatusFailed && r.Err.End == nil {
+			s.count["timed out call"]++
+		}
+		if r.Compensates == "" || r.Status != journal.StatusDone {
+			continue
+		}
+		for _, e := range v.Records {
+			if e.Key != r.Compensates {
+				continue
+			}
+			for _, id := range strings.Split(s.answer(v, e), "+") {
+				if !s.bank.undone[id] {
+					s.die("%s of %s is done and says it undid %s, whose effect %s stands: its refund was never sent", r.Key, v.Run, e.Key, id)
+				}
+			}
 		}
 	}
 	for _, l := range v.Children {
-		c := s.view(string(l.Run))
-		for _, r := range c.Records {
-			if c.Status == journal.RunDone && r.Kind == journal.KindDo && r.Status == journal.StatusDone && !s.forgot && s.bank.wasUndone(strings.Trim(string(r.Output), `"`)) {
-				s.die("child %s ended done and holds %s, which was undone", l.Run, r.Key)
+		if !seen[string(l.Run)] {
+			seen[string(l.Run)] = true
+			s.undid(s.view(string(l.Run)), seen)
+		}
+	}
+}
+
+// stands is what holds of a run that ended done, and of its children that did:
+// each effect it has stands, but for those it says it undid.
+func (s *story) stands(v journal.View) {
+	s.Helper()
+	undone := map[string]bool{}
+	for _, r := range v.Records {
+		if r.Compensates != "" && r.Status == journal.StatusDone {
+			undone[r.Compensates] = true
+		}
+	}
+	for _, g := range s.stretches(v) {
+		for _, r := range g.Records {
+			if r.Kind == journal.KindDo && r.Status == journal.StatusDone && r.Compensates == "" && r.ID != "forward" && !undone[r.Key] && s.bank.wasUndone(s.answer(v, r)) {
+				s.die("%s ended done and holds %s (generation %d), whose effect %s was undone", v.Run, r.Key, g.Generation, s.answer(v, r))
+			}
+		}
+		for _, l := range g.Children {
+			if c := s.view(string(l.Run)); c.Status == journal.RunDone && !undone[l.Record] {
+				s.stands(c)
+			}
+		}
+	}
+}
+
+// finished is what holds of a run that ended done.
+func (s *story) finished(v journal.View) {
+	s.Helper()
+	s.stands(v)
+	for _, r := range v.Records {
+		if r.ID != "forward" || r.Status != journal.StatusDone {
+			continue
+		}
+		for _, l := range v.Children {
+			if c := s.view(string(l.Run)); l.Record == "stoppable"+strings.TrimPrefix(r.Key, r.ID) {
+				s.count["stopped child"]++
+				if !c.Status.Ended() {
+					s.die("the run ended before the child it stopped, which is %s", c.Status)
+				}
 			}
 		}
 	}
@@ -536,7 +881,7 @@ func (s *story) finished(v journal.View) {
 		}
 	}
 	var st interactState
-	if err := json.Unmarshal(v.Output, &st); err != nil {
+	if err := json.Unmarshal(s.open(v, journal.PayloadOutput, v.OutputCodec, v.Output), &st); err != nil {
 		s.die("output: %v", err)
 	}
 	if !slices.IsSorted(st.Seen) || len(slices.Compact(slices.Clone(st.Seen))) != len(st.Seen) {
@@ -545,192 +890,11 @@ func (s *story) finished(v journal.View) {
 	kept := slices.Clone(st.Seen)
 	for _, r := range v.Untaken() {
 		var n int
-		if r.ID == "n" && json.Unmarshal(r.Output, &n) == nil {
+		if r.ID == "n" && json.Unmarshal(s.open(v, journal.PayloadSignal, r.OutputCodec(), r.Output), &n) == nil {
 			kept = append(kept, n)
 		}
 	}
 	if !s.dropped && len(kept) != s.sent {
 		s.die("%d signals sent, %d taken or kept: %v", s.sent, len(kept), kept)
-	}
-}
-
-// bank is a payment provider that fails in every way one can.
-type bank struct {
-	mu      sync.Mutex
-	r       *rand.Rand
-	chaos   bool
-	price   int
-	answers map[string]string // by key
-	asked   map[string]string // the request a key named first
-	effects map[string]string // effect id: its request
-	undone  map[string]bool
-	extra   map[string]int // requests an operator gave a new key
-	broken  string
-}
-
-type bankAction struct {
-	b    *bank
-	name string
-}
-
-func (b *bank) charge() bankAction { return bankAction{b, "charge"} }
-func (b *bank) refund() bankAction { return bankAction{b, "refund"} }
-
-func (a bankAction) Name() string { return a.name }
-func (a bankAction) Keyed() bool  { return true }
-
-func (a bankAction) Run(ctx context.Context, in string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
-	b, req := a.b, a.name+" "+in
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if was, ok := b.asked[key]; ok && was != req {
-		b.broken = fmt.Sprintf("key %s named %q and then %q", key, was, req)
-	}
-	b.asked[key] = req
-	if ans, ok := b.answers[key]; ok {
-		return ans, nil
-	}
-	luck := 0
-	if b.chaos {
-		luck = b.r.IntN(100)
-	}
-	switch {
-	case luck >= 92:
-		return "", workflow.Permanent(errors.New("declined"))
-	case luck >= 84:
-		return "", errors.New("connection refused")
-	case luck >= 81:
-		panic("a nil reply")
-	case luck >= 80:
-		return "", workflow.Snooze(time.Second)
-	}
-	id := fmt.Sprintf("e%d", len(b.effects)+len(b.undone)+1)
-	if a.name == "refund" {
-		for _, e := range strings.Split(in, "+") {
-			b.undone[e] = true
-		}
-		id = "refunded " + in
-	} else {
-		b.effects[id] = req
-	}
-	b.answers[key] = id
-	if luck >= 74 {
-		return "", errors.New("the reply was lost")
-	}
-	return id, nil
-}
-
-func (b *bank) wasUndone(id string) bool {
-	id, _, _ = strings.Cut(id, "+") // a child's two effects are undone together
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.undone[id]
-}
-
-// allow notes that an operator gave new keys to the requests made under keys
-// that start so.
-func (b *bank) allow(prefix string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	seen := map[string]bool{}
-	for key, req := range b.asked {
-		if strings.HasPrefix(key, prefix) && !seen[req] {
-			seen[req] = true
-			b.extra[req]++
-		}
-	}
-}
-
-func (b *bank) policy() workflow.CallOption {
-	return workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Second})
-}
-
-// flow is a program as a flow's body.
-func (b *bank) flow(p program, child workflow.Flow[string, string]) func(workflow.Ctx, interactState) (interactState, error) {
-	self := workflow.Ref[interactState, interactState]("interact")
-	return func(ctx workflow.Ctx, st interactState) (interactState, error) {
-		type made struct {
-			call   workflow.CallRef
-			effect string
-		}
-		var all []made
-		undo := func(cause error) (interactState, error) {
-			for _, m := range slices.Backward(all) {
-				if _, err := workflow.Do(workflow.Compensating(ctx, m.call), "undo", b.refund(), m.effect, b.policy()); err != nil {
-					return st, errors.Join(cause, err)
-				}
-			}
-			return st, cause
-		}
-		price := "0"
-		for _, x := range p.steps {
-			item := fmt.Sprintf("%s %s round %d price %s", x.kind, x.id, st.Round, price) // the kind: another program may give this id to another request
-			switch x.kind {
-			case "price":
-				v, err := workflow.Run(ctx, x.id, func(context.Context) (string, error) {
-					b.mu.Lock()
-					defer b.mu.Unlock()
-					return fmt.Sprint(b.price), nil
-				}, workflow.ReadOnly())
-				if err != nil {
-					return st, err
-				}
-				price = v
-			case "charge":
-				id, err := workflow.Do(ctx, "charge", b.charge(), item, b.policy())
-				if err != nil {
-					return undo(err)
-				}
-				call, _ := workflow.LastCall(ctx)
-				all = append(all, made{call, id})
-			case "call":
-				id, err := workflow.Call(ctx, "call", child, item)
-				if err != nil {
-					return undo(err)
-				}
-				call, _ := workflow.LastCall(ctx)
-				all = append(all, made{call, id})
-			case "branches":
-				var fs []*workflow.Future[string]
-				for _, n := range []string{"a", "b"} {
-					fs = append(fs, workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-						return workflow.Do(ctx, x.id+n, b.charge(), item+n, b.policy())
-					}))
-				}
-				for _, f := range fs {
-					if _, err := f.Get(ctx); err != nil {
-						return undo(err)
-					}
-				}
-			case "spawn":
-				g, err := workflow.Spawn(ctx, "spawn", child, []string{item + " one", item + " two waits"})
-				if err != nil {
-					return st, err
-				}
-				if _, err := workflow.Wait(ctx, "spawned", g.Done()); err != nil {
-					return st, err
-				}
-			case "impatient": // it may end done while its group is still open
-				g, err := workflow.Spawn(ctx, "impatient", child, []string{item + " one", item + " two waits"})
-				if err != nil {
-					return st, err
-				}
-				if _, err := workflow.Wait(ctx, "patience", g.Done(), workflow.Timeout(time.Second)); err != nil && !errors.Is(err, workflow.ErrTimeout) {
-					return st, err
-				}
-			case "wait":
-				n, err := workflow.Wait(ctx, "number", numbers)
-				if err != nil {
-					return st, err
-				}
-				st.Seen = append(slices.Clone(st.Seen), n)
-			}
-		}
-		if st.Round+1 < p.rounds {
-			st.Round++
-			return st, self.ContinueAsNew(ctx, st)
-		}
-		return st, nil
 	}
 }

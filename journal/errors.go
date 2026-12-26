@@ -14,6 +14,10 @@ var (
 	// ErrPinned: the run is pinned to a version this body does not run.
 	ErrPinned = errors.New("workflow: the run is pinned to another version of this flow")
 
+	// ErrUnsettled: a child cannot start again, since one of its effects may
+	// have been undone and nobody knows. The parent stops as changed.
+	ErrUnsettled = errors.New("workflow: a compensation of a child has no known outcome")
+
 	ErrNotFound    = errors.New("workflow: not found")
 	ErrRunEnded    = errors.New("workflow: run already ended")
 	ErrMisuse      = errors.New("workflow: misuse")

@@ -297,7 +297,7 @@ func TestRegressPlanDropSignals(t *testing.T) {
 	fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", ok) }, workflow.Accepts(ok))
 	_, _ = workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r"), workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte("1"), nil }))
 	v, _ := st.View(bg, "r")
-	p, err := journal.PlanReset(v, journal.ResetRequest{From: "w#0", DropSignals: true})
+	p, err := journal.PlanReset(v, journal.ResetRequest{From: "w#0", DropSignals: true}, nil)
 	if err != nil || p.Again[0].Signal != "" {
 		t.Fatalf("the plan of a reset that drops taken signals says the wait takes %q (%v)", p.Again[0].Signal, err)
 	}
@@ -796,8 +796,8 @@ func TestRegressReplayStartsForReal(t *testing.T) {
 		t.Fatalf("%v: the replay started a run for real: %d starts, was %d", ds, len(h.starts), starts)
 	}
 	flow := workflow.Define("job", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Run(ctx, "a", one) })
-	if ds := workflowtest.Replay(bg, []workflow.Definition{flow}, []workflowtest.History{v}); len(ds) != 1 {
-		t.Fatalf("a done job that now makes a saved call: %v", ds)
+	if ds := workflowtest.Replay(bg, []workflow.Definition{flow}, []workflowtest.History{v}); len(ds) != 0 {
+		t.Fatalf("the history of a job says nothing about the calls of its body: %v", ds)
 	}
 	if _, err := workflow.RunInline(bg, flow, 1, workflow.Store(st), workflow.RunIDOf("f")); err != nil {
 		t.Fatal(err)

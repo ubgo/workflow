@@ -20,6 +20,10 @@ type ChildEnd struct {
 	Err    string    `json:"Err,omitempty"`
 	Code   string    `json:"Code,omitempty"`
 	Type   []byte    `json:"Type,omitempty"` // the error as JSON, when its type is registered
+	// What Out is opened with: the child's own key, labels and codec.
+	RunKey string            `json:"RunKey,omitempty"`
+	Labels map[string]string `json:"Labels,omitempty"`
+	Codec  string            `json:"Codec,omitempty"`
 }
 
 // GroupEnd is the payload of a group's Done: the counts and every child's
@@ -46,7 +50,7 @@ func GroupOf(ends []ChildEnd, counts bool) GroupEnd {
 			g.Failed++
 		}
 		if counts {
-			g.Children[i].Out = nil
+			g.Children[i].Out, g.Children[i].Labels = nil, nil
 		}
 	}
 	return g

@@ -176,16 +176,7 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 	p, r := m.sc.p, m.rec
 	switch {
 	case !m.found:
-		r = journal.Record{Key: m.key, ID: w.id, Kind: w.kind, Action: w.what, Attempt: p.run.Attempt, InputFP: m.fp, Keyed: w.keyed, ReadOnly: w.readOnly}
-		if w.kind == journal.KindDo {
-			r.Request = request(p.run.Instance, w.id, m.hash[:hashDigits], m.n)
-		}
-		if w.canon != nil {
-			if r.Canon, err = p.seal(m.key, journal.PayloadInput, w.canon); err != nil {
-				return zero, p.halt(err)
-			}
-			r.Input = r.Canon
-		}
+		r = journal.Record{Key: m.key, ID: w.id, Kind: w.kind, Action: w.what, Attempt: p.run.Attempt, Keyed: w.keyed, ReadOnly: w.readOnly}
 		r.Compensates, _ = ctx.Value(compensatesKey{}).(string)
 	case r.Status == journal.StatusDone:
 		return savedResult[T](p, r)
@@ -205,6 +196,21 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		r.Tries++
 		return zero, p.fail(r, fmt.Errorf("%w: the call was running at %d crashes of its worker", errAbandoned, r.Reclaims))
 	}
+	if w.canon != nil && r.Canon == nil { // new, or failed before anything was sent
+		err := m.bad
+		if err == nil {
+			r.InputFP, r.Request = m.fp, request(p.run.Instance, w.id, m.hash[:hashDigits], m.n)
+			r.Canon, err = p.seal(m.key, journal.PayloadInput, w.canon, w.timeout)
+		}
+		if err != nil {
+			if err = p.stopOr(err); isGiveBack(err) || p.interrupted() != nil {
+				return zero, p.halt(err)
+			}
+			r.InputFP, r.Request = "", ""
+			return zero, p.failedTry(m.sc, r, w.retry, unsentError{err})
+		}
+		r.Input = r.Canon
+	}
 	return try(ctx, m.sc, r, w)
 }
 
@@ -219,7 +225,7 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if r.Started.IsZero() {
 		r.Started = start
 	}
-	r.Status, r.WakeAt = journal.StatusRunning, time.Time{}
+	r.Status, r.WakeAt, r.Definite = journal.StatusRunning, time.Time{}, false
 	if err := p.put(r); err != nil {
 		return zero, err
 	}
@@ -239,8 +245,11 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 		r.Tries++
 		return zero, p.fail(r, unsavedError{fmt.Errorf("the result: %w", err)})
 	}
-	if r.Output, err = p.seal(r.Key, journal.PayloadOutput, b); err != nil {
-		return zero, p.halt(err)
+	if err := p.sealOutput(&r, b, w.timeout); err != nil {
+		if ie := p.interrupted(); ie != nil { // it says nothing: the call runs again under its key
+			return zero, p.halt(ie)
+		}
+		return zero, p.failedTry(sc, r, w.retry, unsealedError(err))
 	}
 	end, err := p.clock()
 	if err != nil {
@@ -257,6 +266,17 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 		}
 	}
 	return saved, err
+}
+
+// sealOutput seals a record's result under the host's codec, whatever codec
+// wrote its input.
+func (p *pass) sealOutput(r *journal.Record, plain []byte, timeout time.Duration) (err error) {
+	if r.Output, err = p.seal(r.Key, journal.PayloadOutput, plain, timeout); err != nil {
+		r.Output = nil
+		return err
+	}
+	r.OutCodec = p.codec.Name()
+	return nil
 }
 
 // runTry runs a call's function, with its deadline, inside the interceptors.
@@ -343,6 +363,10 @@ func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, terr e
 		return p.fail(r, fmt.Errorf("workflow: the call snoozed too often (%d times) or past its policy's Until", r.Snoozes))
 	}
 	r.Tries++
+	if r.Started.IsZero() {
+		r.Started = now
+	}
+	r.Definite = unsent(terr)
 	e := p.codes.save(terr)
 	e.Try, e.At = r.Tries, now
 	r.TryErrs = append(append([]journal.SavedError{}, r.TryErrs...), *e)
@@ -382,9 +406,9 @@ func backoff(r journal.Record, policy RetryPolicy) journal.Waiting {
 // ran it too, so the first pass and every later one see the same value.
 func savedResult[T any](p *pass, r journal.Record) (T, error) {
 	var v T
-	if err := p.open(r.Key, journal.PayloadOutput, r.Output, &v); err != nil {
+	if err := p.open(r.OutputCodec(), r.Key, journal.PayloadOutput, r.Output, &v); err != nil {
 		var zero T
-		return zero, p.halt(fmt.Errorf("%w: %w", ErrChanged, decodeError("the result of "+r.Key, r.Writer, writerOf[T](p.flow, p.version), err)))
+		return zero, p.halt(p.unreadable(err, decodeError("the result of "+r.Key, r.Writer, writerOf[T](p.flow, p.version), err)))
 	}
 	return v, nil
 }
@@ -469,8 +493,8 @@ func Event(ctx Ctx, id, msg string, opts ...EventOption) error {
 	if err != nil {
 		return err
 	}
-	if b, err = p.seal(m.key, journal.PayloadOutput, b); err != nil {
-		return p.halt(err)
+	if b, err = p.seal(m.key, journal.PayloadOutput, b, 0); err != nil {
+		return p.halt(p.stopOr(err))
 	}
 	return p.put(journal.Record{Key: m.key, ID: id, Kind: journal.KindEvent, Status: journal.StatusDone, Definite: true, Attempt: p.run.Attempt, Output: b, Started: now, Ended: now})
 }

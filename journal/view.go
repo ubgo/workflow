@@ -23,12 +23,16 @@ type View struct {
 	KeyHash       string            `json:"keyHash,omitempty"`
 	Tick          time.Time         `json:"tick,omitzero"`
 	StartInput    []byte            `json:"startInput,omitempty"`
-	Input         []byte            `json:"input,omitempty"` // the current generation's
+	StartFP       string            `json:"startFP,omitempty"` // its fingerprint
+	Input         []byte            `json:"input,omitempty"`   // the current generation's
+	InputCodec    string            `json:"inputCodec,omitempty"`
 	Writer        string            `json:"writer,omitempty"`
 	Output        []byte            `json:"output,omitempty"`
+	OutputCodec   string            `json:"outputCodec,omitempty"`
 	Err           *SavedError       `json:"err,omitempty"`
 	Anchor        string            `json:"anchor,omitempty"`
 	DueAt         time.Time         `json:"dueAt,omitzero"`
+	NeedsKey      []string          `json:"needsKey,omitempty"` // see Settlement
 	Waits         []Waiting         `json:"waits,omitempty"`
 	Progress      []byte            `json:"progress,omitempty"`
 	Created       time.Time         `json:"created,omitzero"`
@@ -62,6 +66,9 @@ type Stretch struct {
 	Attempt    int         `json:"attempt"`
 	Records    []Record    `json:"records"`
 	Children   []ChildLink `json:"children,omitempty"`
+	// Continued: a ContinueAsNew ended it, and the run has not started again
+	// from its first generation since.
+	Continued bool `json:"continued,omitempty"`
 }
 
 // ChildLink is a child run a Call or Spawn record started.

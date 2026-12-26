@@ -289,15 +289,15 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In, opts ...ContinueOption) er
 	}
 	h, err := hashUnder(p.store, p.codec, p.run.KeyHash, canon)
 	if err != nil {
-		return p.halt(storeError{err})
+		return p.halt(p.stopOr(err))
 	}
-	saved, err := p.seal("", journal.PayloadInput, canon)
+	saved, err := p.seal("", journal.PayloadInput, canon, 0)
 	if err != nil {
-		return p.halt(err)
+		return p.halt(p.stopOr(err))
 	}
 	p.mu.Lock()
 	sc.down = true
-	p.next = &journal.Continue{Input: saved, Writer: writerOf[In](fl.Name(), fl.Version()), Instance: generationInstance(p.run.FirstInstance, p.run.Generation+1, h)}
+	p.next = &journal.Continue{Input: saved, Codec: p.codec.Name(), Writer: writerOf[In](fl.Name(), fl.Version()), Instance: generationInstance(p.run.FirstInstance, p.run.Generation+1, h)}
 	p.mu.Unlock()
 	return p.halt(nil)
 }
@@ -315,8 +315,8 @@ func (fl Flow[In, Out]) Pass(ctx context.Context, req journal.PassRequest) journ
 		return p.refused(fmt.Errorf("%w: run %s and a pass with DryRun %v: a rehearsal is a run of its own", ErrMisuse, req.Run, req.DryRun))
 	}
 	var in In
-	if err := p.open("", journal.PayloadInput, req.Begun.Input, &in); err != nil {
-		return p.refused(fmt.Errorf("%w: %w", ErrChanged, decodeError("the run's input", req.Begun.Writer, writerOf[In](s.name, s.version), err)))
+	if err := p.open(req.Begun.Codec, "", journal.PayloadInput, req.Begun.Input, &in); err != nil {
+		return p.refused(p.unreadable(err, decodeError("the run's input", req.Begun.Writer, writerOf[In](s.name, s.version), err)))
 	}
 	return p.do(func(c Ctx) ([]byte, error) {
 		out, err := fl.d.fn(c, in)

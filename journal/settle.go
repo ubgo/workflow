@@ -3,6 +3,7 @@ package journal
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -17,7 +18,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
 			return ErrLeaseLost
 		}
 		if set.Abandon {
-			return nil // the lease stays the run's last one until somebody takes the run again
+			return st.giveBack(tx, set)
 		}
 		if st.Operator && set.Status != RunCancelled {
 			return fmt.Errorf("%w: an operator's lease ends with a Reset or a cancel, not %s", ErrMisuse, set.Status)
@@ -25,6 +26,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
 		if st.Status.Ended() { // an operator may hold a done run, for a reset
 			return fmt.Errorf("%w: run %s", ErrRunEnded, st.Run)
 		}
+		st.NeedsKey = nil
 		st.Token++ // late writes of this pass are refused from here on
 		st.Operator = false
 		if set.Progress != nil {
@@ -37,7 +39,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
 		st.Err, st.Output, st.Anchor, st.Waits, st.DueAt = set.Err, nil, "", nil, time.Time{}
 		switch status {
 		case RunDone:
-			st.Output = set.Output
+			st.Output, st.OutputCodec = set.Output, set.Codec
 			return end(tx, st, RunDone, set.Now)
 		case RunCancelled:
 			if set.Status == RunFailed { // cancelled while its last try failed: a reset of its parent asks how
@@ -71,6 +73,31 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
 		}
 		return fmt.Errorf("%w: a run cannot settle %q", ErrMisuse, set.Status)
 	})
+}
+
+// giveBack ends a pass that settled nothing: the run is due again, and since
+// nobody died its running calls are not counted as reclaimed. An operator
+// gives the run back as it was.
+func (st *RunState) giveBack(tx Tx, set Settlement) error {
+	st.Token++
+	if st.Operator {
+		st.Operator = false
+		return nil
+	}
+	if st.CancelAsked {
+		st.Err = nil
+		return end(tx, st, RunCancelled, set.Now)
+	}
+	for _, k := range set.NeedsKey {
+		if !slices.Contains(st.NeedsKey, k) {
+			st.NeedsKey = append(st.NeedsKey, k)
+		}
+	}
+	st.Status, st.DueAt, st.Held, st.Wake, st.Waits = RunQueued, set.Now, false, false, nil
+	if set.DueAt.After(set.Now) {
+		st.DueAt, st.Held = set.DueAt, true
+	}
+	return nil
 }
 
 // body saves how a plain job's try ended.
@@ -160,12 +187,12 @@ func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
 	if err := cancelChildren(tx, st, st.Children, false, "cancelled with its generation", now); err != nil {
 		return err
 	}
-	raise(st, st.leaving())
+	raise(st, st.leaving(nil))
 	st.moveFrom(0, true, st.Children).Offerable = true
 	st.Children = nil
 	st.Generation++
 	st.Instance = c.Instance
-	st.Input, st.Writer = c.Input, c.Writer
+	st.Input, st.InputCodec, st.Writer = c.Input, c.Codec, c.Writer
 	st.PrevPin = st.Pin
 	st.Pin = NextPin(st.Pin, c.Target, c.ContinueFrom)
 	st.Version = st.Pin
@@ -178,6 +205,7 @@ func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
 func (st *RunState) fresh(now time.Time) {
 	st.restartClocks(now)
 	st.Status, st.DueAt, st.Waits, st.Wake = RunQueued, now, nil, false
+	st.Held, st.NeedsKey = false, nil
 	st.Output, st.Err, st.Anchor, st.Ended, st.ChangedBy = nil, nil, "", time.Time{}, ""
 	st.BodyTries, st.BodySnoozes, st.BodyReclaims, st.BodyDefinite, st.BodyStarted = 0, 0, 0, false, time.Time{}
 }

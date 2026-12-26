@@ -19,6 +19,20 @@ type still struct{ clock.Clock }
 
 func (s *suite) still() workflow.InlineOption { return workflow.Clock(still{s.clock}) }
 
+// stopping is an action during which the worker is asked to stop.
+type stopping struct {
+	action
+	stop func()
+}
+
+func (a stopping) Run(ctx context.Context, in string) (string, error) {
+	out, err := a.action.Run(ctx, in)
+	if a.stop(); ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return out, err
+}
+
 // notFound is an error a host keeps by type.
 type notFound struct{ Shop string }
 
@@ -52,6 +66,21 @@ func stoppedCases(t *testing.T, h Harness) {
 			k := s.world.keysOf("pay " + in)
 			s.equal(in+": the keys", fmt.Sprint(len(k), k[0] != k[1], k[1] == k[2]), "3 true true")
 		}
+	})
+
+	h.run(t, "a stop gives the run back with no crash counted", func(s *suite) {
+		ctx, stop := context.WithCancel(context.Background())
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			return workflow.Do(ctx, "charge", stopping{s.keyed("charge"), stop}, in)
+		})
+		if _, err := workflow.RunInline(ctx, fl, "7", s.options("o", nil)...); !errors.Is(err, context.Canceled) {
+			s.Fatalf("stopped: %v", err)
+		}
+		v := s.view("o")
+		s.equal("due now, with its call running", fmt.Sprintf("%s %v %s", v.Status, !v.DueAt.After(s.clock.Now()), v.Records[0].Status), "queued true running")
+		s.equal("output", done(s, fl, "o", "7"), "charge 7=1")
+		s.equal("reclaims", s.record("o", "charge#0").Reclaims, 0)
+		s.equal("charges", s.keys("charge 7"), "1 effects, one key")
 	})
 
 	for _, code := range []string{"changed child", "changed itself"} {

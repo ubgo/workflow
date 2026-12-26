@@ -157,7 +157,7 @@ func Progress(ctx Ctx, v any) error {
 	if err != nil {
 		return fmt.Errorf("progress: %w", err)
 	}
-	if b, err = p.seal("", journal.PayloadOutput, b); err != nil {
+	if b, err = p.seal("", journal.PayloadOutput, b, 0); err != nil {
 		return err
 	}
 	p.mu.Lock()
@@ -290,6 +290,7 @@ type CallRef struct {
 	run     RunID
 	key     string
 	attempt int
+	kind    journal.Kind
 }
 
 // Key is the call's key, "charge#0".
@@ -314,8 +315,13 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // Compensating returns a Ctx of the same scope whose saved calls are recorded
 // as undoing the call c names. A reset reads the link: it never keeps an
 // effect whose compensation it sends to history. It changes nothing about how
-// calls run or match. A CallRef of another run, or of a call this pass has not
-// made, fails the run with ErrMisuse.
+// calls run or match. A CallRef of another run, of a call this pass has not
+// made, or of a Spawn, whose children each undo their own work, fails the run
+// with ErrMisuse.
+//
+// Give the undoing call what the effect returned (the charge's id), not only
+// what it was asked for (the order's): its key comes from its input, so a second
+// refund of one order is the first one again to the provider, and is not sent.
 func Compensating(ctx Ctx, c CallRef) Ctx {
 	sc, err := scopeOf(ctx)
 	if err != nil {
@@ -327,6 +333,9 @@ func Compensating(ctx Ctx, c CallRef) Ctx {
 	p.mu.Unlock()
 	if !made {
 		_ = p.halt(fmt.Errorf("%w: Compensating names call %q, which this pass of run %s has not made", ErrMisuse, c.key, p.req.Run))
+	}
+	if c.kind == journal.KindSpawn {
+		_ = p.halt(fmt.Errorf("%w: Compensating names %s, a Spawn: compensate inside each child's own saga, or make each item a Call", ErrMisuse, c.key))
 	}
 	return flowCtx{Context: context.WithValue(ctx, compensatesKey{}, c.key), sc: sc}
 }

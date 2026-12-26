@@ -106,7 +106,7 @@ func generationCases(t *testing.T, h Harness) {
 			}
 			s.equal("the stream again, in its first order", fmt.Sprint(v.Generation, v.Attempt), "4 2")
 			s.equal("reached with the same input, generation 3 is the same one", instanceOf(v, 3), three.Instance)
-			s.equal("state", strings.Contains(string(v.Input), `"Seen":"abcdef"`), true)
+			s.equal("state", strings.Contains(s.input(v), `"Seen":"abcdef"`), true)
 			s.equal("deduped", s.world.count("open 0"), 1)
 		}
 	})

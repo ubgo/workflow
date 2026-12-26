@@ -2,6 +2,7 @@ package workflowtest
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -463,7 +464,8 @@ func (c *counting) Put(ctx context.Context, run journal.RunID, l journal.Lease, 
 // begin is the Begin of a flow's run with a string input, as RunInline makes
 // it.
 func (s *suite) begin(fl workflow.Definition, run, in string) journal.BeginRequest {
-	return journal.BeginRequest{Run: journal.RunID(run), Flow: fl.Name(), Version: fl.Version(), Input: fmt.Appendf(nil, "%q", in), InputFP: "", KeyHash: "sha256", Now: s.clock.Now()}
+	b := fmt.Appendf(nil, "%q", in)
+	return journal.BeginRequest{Run: journal.RunID(run), Flow: fl.Name(), Version: fl.Version(), Input: b, InputFP: fmt.Sprintf("sha256:%x", sha256.Sum256(b)), KeyHash: "sha256", Now: s.clock.Now()}
 }
 
 // reopen lets another process take over, when the store outlives one.

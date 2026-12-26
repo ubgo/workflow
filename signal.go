@@ -146,17 +146,17 @@ type source struct {
 	typ      reflect.Type
 	internal bool
 	bad      error
-	decode   func(p *pass, b []byte) (any, error)
+	decode   func(p *pass, codec string, b []byte) (any, error)
 }
 
 func sourceOf[T any](s Signal[T]) source {
 	src := source{name: s.name, typeName: s.typeName, typ: reflect.TypeFor[T](), internal: s.internal, bad: s.bad}
-	src.decode = func(p *pass, b []byte) (any, error) {
+	src.decode = func(p *pass, codec string, b []byte) (any, error) {
 		if s.decode != nil {
 			return s.decode(p, b)
 		}
 		var v T
-		err := p.open(s.name, journal.PayloadSignal, b, &v)
+		err := p.open(codec, "", journal.PayloadSignal, b, &v)
 		return v, err
 	}
 	return src
@@ -218,7 +218,7 @@ func await(ctx Ctx, c call, sources []source, set waitSettings) (taken, error) {
 		if r.Took == "" {
 			return taken{}, fmt.Errorf("%s: %w", m.key, errTimedOut)
 		}
-		return p.readSignal(m.key, sources, journal.SignalName(r.Took), r.Output, r.Writer)
+		return p.readSignal(m.key, sources, journal.SignalName(r.Took), r.OutputCodec(), r.Output, r.Writer)
 	}
 	if m.found && p.req.Replay {
 		return taken{}, p.park(m.sc)
@@ -249,11 +249,11 @@ func await(ctx Ctx, c call, sources []source, set waitSettings) (taken, error) {
 	case ok:
 		// Decoded before it is taken: a payload that does not fit stops the
 		// run with the signal still kept, for a fixed deploy to take.
-		t, err := p.readSignal(m.key, sources, sig.ID, sig.Output, sig.Writer)
+		t, err := p.readSignal(m.key, sources, sig.ID, sig.OutputCodec(), sig.Output, sig.Writer)
 		if err != nil {
 			return taken{}, err
 		}
-		r.Status, r.Definite, r.Took, r.Output, r.Writer, r.Ended = journal.StatusDone, true, sig.Key, sig.Output, sig.Writer, now
+		r.Status, r.Definite, r.Took, r.Output, r.OutCodec, r.Writer, r.Ended = journal.StatusDone, true, sig.Key, sig.Output, sig.OutputCodec(), sig.Writer, now
 		return t, p.put(r)
 	case due:
 		r.Status, r.Definite, r.Ended = journal.StatusDone, true, now
@@ -274,14 +274,14 @@ func await(ctx Ctx, c call, sources []source, set waitSettings) (taken, error) {
 }
 
 // readSignal decodes a signal's payload for the wait at key.
-func (p *pass) readSignal(key string, sources []source, name string, payload []byte, writer string) (taken, error) {
+func (p *pass) readSignal(key string, sources []source, name, codec string, payload []byte, writer string) (taken, error) {
 	i := slices.IndexFunc(sources, func(s source) bool { return s.name == name })
 	if i < 0 {
 		return taken{}, p.halt(fmt.Errorf("%w: %s took signal %s, which the code no longer waits for there", ErrChanged, key, name))
 	}
-	v, err := sources[i].decode(p, payload)
+	v, err := sources[i].decode(p, codec, payload)
 	if err != nil {
-		return taken{}, p.halt(fmt.Errorf("%w: %s: %w", ErrChanged, key, decodeError("signal "+name, writer, sources[i].typ.String(), err)))
+		return taken{}, p.halt(p.unreadable(err, fmt.Errorf("%s: %w", key, decodeError("signal "+name, writer, sources[i].typ.String(), err))))
 	}
 	return taken{name: name, value: v}, nil
 }

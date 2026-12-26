@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,9 +36,10 @@ type call struct {
 type match struct {
 	sc    *scope
 	key   string // the position
-	hash  string // of the input, for the keys handed outside
+	hash  string // a new call's: of the input, for the keys handed outside
 	n     int    // equal requests made before
 	fp    string // the fingerprint a new record saves
+	bad   error  // the codec could not hash the input: the call fails with nothing sent
 	rec   journal.Record
 	found bool
 }
@@ -76,12 +78,10 @@ func begin(ctx Ctx, c call) (match, error) {
 			return m, err
 		}
 	}
-	if c.canon != nil {
-		if m.hash, err = hashUnder(p.store, p.codec, p.run.KeyHash, c.canon); err != nil {
-			return m, p.halt(storeError{err})
-		}
+	count := ""
+	if c.canon != nil { // never saved, so this process's own hash does
+		count = fmt.Sprintf("%s %s %x", c.kind, c.id, sha256.Sum256(c.canon))
 	}
-
 	p.mu.Lock()
 	n := p.counts[c.id]
 	if n > 0 && (c.kind == journal.KindRun || sc.branch || p.branchIDs[c.id]) {
@@ -91,9 +91,8 @@ func begin(ctx Ctx, c call) (match, error) {
 	p.counts[c.id]++
 	p.branchIDs[c.id] = p.branchIDs[c.id] || sc.branch
 	if c.canon != nil {
-		same := string(c.kind) + " " + c.id + " " + m.hash
-		m.n = p.equal[same]
-		p.equal[same]++
+		m.n = p.equal[count]
+		p.equal[count]++
 	}
 	m.key = position(c.id, n)
 	p.moved = time.Now()
@@ -112,7 +111,7 @@ func begin(ctx Ctx, c call) (match, error) {
 	if !m.found {
 		p.reach(m.key)
 	}
-	if ref := (CallRef{run: p.req.Run, key: m.key, attempt: p.run.Attempt}); c.kind == journal.KindDo || c.kind == journal.KindRun || c.kind == journal.KindCall || c.kind == journal.KindSpawn {
+	if ref := (CallRef{run: p.req.Run, key: m.key, attempt: p.run.Attempt, kind: c.kind}); c.kind == journal.KindDo || c.kind == journal.KindRun || c.kind == journal.KindCall || c.kind == journal.KindSpawn {
 		if m.found {
 			ref.attempt = m.rec.Attempt
 		}
@@ -124,17 +123,24 @@ func begin(ctx Ctx, c call) (match, error) {
 	if full {
 		return m, p.halt(fmt.Errorf("workflow: call %s would grow the history past its limit (%d records, %d bytes of results), which every pass reads: run the work in child runs (Call, Spawn), or continue as new", m.key, p.limits.Records, p.limits.Bytes))
 	}
-	if !m.found {
-		if c.canon != nil {
-			m.fp, err = fingerprint(p.store, p.codec, keyHashScheme(p.codec), c.canon)
-			if err != nil {
-				return m, p.halt(storeError{err})
-			}
+	if m.found {
+		if err := p.sameCall(m, c); err != nil {
+			return m, p.halt(err)
 		}
-		return m, nil
+	} else if p.req.Replay { // the code needs more than the history holds
+		return m, p.halt(&journal.ReplayEnd{Key: m.key, Kind: c.kind})
 	}
-	if err := p.sameCall(m, c); err != nil {
-		return m, p.halt(err)
+	if c.canon != nil && m.rec.InputFP == "" && !p.req.Replay { // new, or a call whose input could not be hashed yet
+		if m.hash, err = hashUnder(p.store, p.codec, p.run.KeyHash, c.canon); err == nil {
+			m.fp, err = fingerprint(p.store, p.codec, keyHashScheme(p.codec), c.canon)
+		}
+		if ie := p.interrupted(); err != nil && ie != nil {
+			return m, p.halt(ie)
+		}
+		if isGiveBack(err) {
+			return m, p.halt(err)
+		}
+		m.bad = err
 	}
 	return m, nil
 }
@@ -147,12 +153,12 @@ func (p *pass) sameCall(m match, c call) error {
 		return fmt.Errorf("%w: %s was saved as a %s, the code now makes a %s (%s)", ErrChanged, m.key, r.Kind, c.kind, howToBump)
 	case r.Action != c.what:
 		return fmt.Errorf("%w: %s was saved as %s, the code now calls %s (%s)", ErrChanged, m.key, quoteOr(r.Action, "(none)"), quoteOr(c.what, "(none)"), howToBump)
-	case c.canon == nil:
+	case c.canon == nil, r.InputFP == "": // "": nothing was sent for it yet
 		return nil
 	}
 	fp, err := fingerprint(p.store, p.codec, schemeOf(r.InputFP), c.canon)
 	if err != nil {
-		return fmt.Errorf("%w: %s was saved under a hash this host cannot make: %w", ErrChanged, m.key, err)
+		return p.unreadable(err, fmt.Errorf("%s was saved under a hash this host cannot make: %w", m.key, err))
 	}
 	if fp == r.InputFP {
 		return nil
@@ -163,7 +169,7 @@ func (p *pass) sameCall(m match, c call) error {
 // differs names the fields of an input that changed, for the message only.
 func (p *pass) differs(r journal.Record, now []byte) string {
 	var was json.RawMessage
-	if r.Canon == nil || p.open(r.Key, journal.PayloadInput, r.Canon, &was) != nil {
+	if r.Canon == nil || p.open(r.Codec, r.Key, journal.PayloadInput, r.Canon, &was) != nil {
 		return "the value changed"
 	}
 	a, b := objectOf(was), objectOf(now)
@@ -390,7 +396,7 @@ func quoteOr(s, or string) string {
 	return strconv.Quote(s)
 }
 
-// storeError is the store's, the codec's or the host's failure during a pass
+// storeError is the store's or the host's failure during a pass
 // (a dropped connection, a full disk). It is never the flow's: the pass ends
 // with nothing settled and no try counted, and the run comes back.
 type storeError struct{ err error }
@@ -403,7 +409,7 @@ func (e storeError) Unwrap() error { return e.err }
 // asStoreError keeps the contract's own errors and the lost lease, and marks
 // anything else as the store's.
 func asStoreError(err error) error {
-	if errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, ErrKeyConflict) || errors.Is(err, ErrMisuse) || errors.Is(err, ErrNotFound) {
+	if isGiveBack(err) || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, ErrKeyConflict) || errors.Is(err, ErrMisuse) || errors.Is(err, ErrNotFound) {
 		return err
 	}
 	return storeError{err}

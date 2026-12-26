@@ -368,7 +368,7 @@ func TestCancelledPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err := st.View(bg, "r")
-	if err != nil || v.Records[0].Status != journal.StatusRunning || v.Status != journal.RunRunning {
+	if err != nil || v.Records[0].Status != journal.StatusRunning || v.Status != journal.RunQueued || v.DueAt.After(time.Now()) {
 		t.Fatalf("%+v %v", v, err)
 	}
 	ctx, cancel = context.WithCancel(bg)

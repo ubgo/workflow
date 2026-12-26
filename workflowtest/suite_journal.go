@@ -369,6 +369,20 @@ func JournalSuite(t *testing.T, h Harness) {
 		})
 	}
 
+	h.run(t, "a failed child resumed before its end is taken sends its new end", func(s *suite) {
+		_, a, b := family(s)
+		settle(s, a, journal.Settlement{Run: "k0", Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
+		r := req("k0")
+		r.Resume = true
+		again := begin(s, r)
+		settle(s, b, journal.Settlement{Run: "k1", Status: journal.RunDone})
+		s.equal("no Done while it runs", len(s.view("p").Untaken()), 0)
+		settle(s, again, journal.Settlement{Run: "k0", Status: journal.RunDone})
+		kept := s.view("p").Untaken()
+		s.equal("one Done", len(kept), 1)
+		s.equal("with its new end", strings.Contains(string(kept[0].Output), `"failed"`), false)
+	})
+
 	h.run(t, "a Reset for a parent keeps what the child was, not what its own children made it", func(s *suite) {
 		call := func(b journal.Begun, run, key string) string {
 			if err := s.store.Put(ctx, journal.RunID(run), b.Lease, journal.Record{Key: key, ID: key[:1], Kind: journal.KindCall, Action: "f", Status: journal.StatusWaiting, Attempt: 1}); err != nil {

@@ -31,6 +31,7 @@ var layers = map[string]layer{
 	"cron/tzdata":                 primitives,
 	"internal/seal":               contract,
 	"journal":                     contract,
+	"codec":                       contract,
 	"filestore":                   contract,
 	"workflowtest":                engines,
 	"workflowtest/sqlitetest":     repository,

@@ -32,7 +32,7 @@ func TestPlanReset(t *testing.T) {
 	v := view(rec(1, "a#0", StatusDone, keyed), rec(2, "b#0", StatusFailed, definite, keyed), rec(3, "c#0", StatusDone), rec(4, "d#0", StatusDone, kind(KindRun)), rec(5, "e#0", StatusDone, kind(KindRun), readOnly),
 		rec(6, "w#0", StatusDone, kind(KindWait), func(r *Record) { r.Action, r.Took = "ok T", "~in/ok#0" }), Record{Key: "~in/ok#0", ID: "ok", Kind: KindSignal, Seq: 7}, rec(8, "f#0", StatusRetry, keyed))
 	v.Past = []Stretch{{Generation: 1, Attempt: 1, Records: []Record{rec(1, "lost#0", StatusFailed), rec(2, "b#0", StatusFailed)}}}
-	p, err := PlanReset(v, ResetRequest{From: "b#0"})
+	p, err := PlanReset(v, ResetRequest{From: "b#0"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,15 +66,25 @@ func TestPlanCompensated(t *testing.T) {
 		"nothing undone":                  {nil, ResetRequest{From: "c#0"}, "c#0", 0},
 		"both undone":                     {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusDone, undoes("a#0"))}, ResetRequest{From: "c#0"}, "a#0", 2},
 		"one undone":                      {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "c#0"}, "b#0", 1},
-		"kept on purpose":                 {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "c#0", KeepCompensated: true}, "c#0", 0},
+		"kept on purpose":                 {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "c#0", KeepCompensated: []string{"b#0"}}, "c#0", 0},
 		"undone or not, nobody knows":     {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "c#0"}, "", 0},
 		"one done, one unknown":           {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusRunning, undoes("a#0"))}, ResetRequest{From: "c#0"}, "", 0},
 		"the undo was refused":            {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"), definite)}, ResetRequest{From: "c#0"}, "c#0", 1},
 		"from the compensation":           {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusFailed, undoes("a#0"))}, ResetRequest{From: "ua#0"}, "ua#0", 0},
+		"named, and another undone":       {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusDone, undoes("a#0"))}, ResetRequest{From: "c#0", KeepCompensated: []string{"b#0"}}, "a#0", 1},
+		"unknown, and named":              {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "c#0", KeepCompensated: []string{"b#0"}}, "c#0", 0},
+		"moves, and nobody knows":         {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "b#0"}, "", 0},
+		"moves, and it was undone":        {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "b#0", NextKey: []string{"b#0"}}, "b#0", 1},
+		"moves, and it was not":           {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: FromStart, KeepCompensated: []string{"b#0"}}, FromStart, 0},
+		"moves, undone, and settled":      {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: FromStart, KeepCompensated: []string{"b#0"}}, FromStart, 0},
+		"settles nothing":                 {nil, ResetRequest{From: "c#0", KeepCompensated: []string{"b#0"}}, "", 0},
+		"settles no name":                 {nil, ResetRequest{From: "c#0", KeepCompensated: []string{}}, "", 0},
+		"undone in two parts":             {[]Record{rec(5, "u1#0", StatusDone, undoes("b#0")), rec(6, "u2#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "c#0"}, "", 0},
+		"undone and not":                  {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "b#0", NextKey: []string{"b#0"}, KeepCompensated: []string{"b#0"}}, "", 0},
 		"from the effect itself":          {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "b#0"}, "b#0", 1},
 		"NextKey does not count it twice": {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "b#0", NextKey: []string{"b#0"}}, "b#0", 1},
 	} {
-		p, err := PlanReset(view(append(append([]Record{}, base...), c.undo...)...), c.req)
+		p, err := PlanReset(view(append(append([]Record{}, base...), c.undo...)...), c.req, nil)
 		if c.from == "" {
 			if !errors.Is(err, ErrMisuse) {
 				t.Errorf("%s: %v", name, err)
@@ -86,14 +96,14 @@ func TestPlanCompensated(t *testing.T) {
 		}
 	}
 	// A chain: undoing a call that was itself made after another undone one.
-	p, err := PlanReset(view(rec(1, "a#0", StatusDone), rec(2, "b#0", StatusDone), rec(3, "ua#0", StatusDone, undoes("a#0")), rec(4, "c#0", StatusFailed), rec(5, "ub#0", StatusDone, undoes("b#0"))), ResetRequest{From: "c#0"})
+	p, err := PlanReset(view(rec(1, "a#0", StatusDone), rec(2, "b#0", StatusDone), rec(3, "ua#0", StatusDone, undoes("a#0")), rec(4, "c#0", StatusFailed), rec(5, "ub#0", StatusDone, undoes("b#0"))), ResetRequest{From: "c#0"}, nil)
 	if err != nil || p.From != "a#0" {
 		t.Errorf("a chain ends at %s: %v", p.From, err)
 	}
 }
 
 func TestPlanEqualRequests(t *testing.T) {
-	p, err := PlanReset(view(rec(1, "pay#0", StatusDone, equal), rec(2, "pay#1", StatusFailed, equal), rec(3, "x#0", StatusDone)), ResetRequest{From: FromStart})
+	p, err := PlanReset(view(rec(1, "pay#0", StatusDone, equal), rec(2, "pay#1", StatusFailed, equal), rec(3, "x#0", StatusDone)), ResetRequest{From: FromStart}, nil)
 	if err != nil || fmt.Sprint(p.Again[0].EqualTo, p.Again[1].EqualTo, p.Again[2].EqualTo) != "[pay#1] [pay#0] []" {
 		t.Fatalf("%+v %v", p.Again, err)
 	}
@@ -117,7 +127,7 @@ func TestGroupAndDeclines(t *testing.T) {
 func TestRegressUnknownBehindDone(t *testing.T) {
 	v := view(rec(1, "charge#0", StatusDone), rec(2, "reserve#0", StatusDone), rec(3, "courier#0", StatusFailed),
 		rec(4, "release#0", StatusFailed, undoes("reserve#0")), rec(5, "refund#0", StatusDone, undoes("charge#0")))
-	p, err := PlanReset(v, ResetRequest{From: "courier#0"})
+	p, err := PlanReset(v, ResetRequest{From: "courier#0"}, nil)
 	if !errors.Is(err, ErrMisuse) {
 		t.Fatalf("nobody knows whether release#0 undid reserve#0, and the reset goes ahead from %s, raising only %v", p.From, p.Raises)
 	}
@@ -129,7 +139,7 @@ func TestLeavingRaisesOnce(t *testing.T) {
 	for _, r := range []Record{rec(1, "a#0", StatusDone), rec(2, "u#0", StatusDone, undoes("a#0")), rec(3, "u#1", StatusDone, undoes("a#0"))} {
 		st.Calls[r.Key] = &Stored{Record: r}
 	}
-	if got := st.leaving(); len(got) != 1 {
+	if got := st.leaving(nil); len(got) != 1 {
 		t.Fatal(got)
 	}
 }
@@ -146,7 +156,7 @@ func TestNextKeyOfAHalfStartedSpawn(t *testing.T) {
 		{Instance: "i_other", Children: []ChildLink{{Record: "s#0", Identity: "older"}}},
 	}
 	raises := func() string {
-		p, err := PlanReset(v, ResetRequest{From: "s#0", NextKey: []string{"s#0"}})
+		p, err := PlanReset(v, ResetRequest{From: "s#0", NextKey: []string{"s#0"}}, gone)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -158,5 +168,158 @@ func TestNextKeyOfAHalfStartedSpawn(t *testing.T) {
 	v.Records[0].Status = StatusDone // it started all it has
 	if got := raises(); got != "one" {
 		t.Fatal(got)
+	}
+}
+
+func gone(RunID) (View, error) { return View{}, ErrNotFound }
+
+func marked(m ...Compensation) func(*Record) { return func(r *Record) { r.Compensation = m } }
+
+// TestMarks: what an effect's record says after its compensations moved, for
+// every order of outcomes.
+func TestMarks(t *testing.T) {
+	was := func(o Undone) Compensation {
+		return Compensation{By: "u#0", Request: "i/u~h0#0", Attempt: 1, Outcome: o}
+	}
+	for name, c := range map[string]struct {
+		mark []Compensation
+		undo []Record
+		want string
+	}{
+		"done":                     {nil, []Record{rec(5, "u#0", StatusDone, undoes("a#0"))}, "[{u#0 i/u~h0#0 2 done}]"},
+		"unknown":                  {nil, []Record{rec(5, "u#0", StatusRetry, undoes("a#0"))}, "[{u#0 i/u~h0#0 2 unknown}]"},
+		"a definite no":            {nil, []Record{rec(5, "u#0", StatusFailed, undoes("a#0"), definite)}, "[]"},
+		"a Run is its own request": {nil, []Record{rec(5, "u#0", StatusDone, undoes("a#0"), kind(KindRun))}, "[{u#0 u#0 2 done}]"},
+		"unknown, then done":       {[]Compensation{was(UndoneUnknown)}, []Record{rec(5, "u#0", StatusDone, undoes("a#0"))}, "[{u#0 i/u~h0#0 2 done}]"},
+		"unknown, then refused":    {[]Compensation{was(UndoneUnknown)}, []Record{rec(5, "u#0", StatusFailed, undoes("a#0"), definite)}, "[]"},
+		"done, then refused":       {[]Compensation{was(UndoneDone)}, []Record{rec(5, "u#0", StatusFailed, undoes("a#0"), definite)}, "[{u#0 i/u~h0#0 1 done}]"},
+		"settled, then done":       {[]Compensation{was(UndoneSettled)}, []Record{rec(5, "u#0", StatusDone, undoes("a#0"))}, "[{u#0 i/u~h0#0 2 done}]"},
+		"two requests":             {[]Compensation{was(UndoneDone)}, []Record{rec(5, "v#0", StatusFailed, undoes("a#0"))}, "[{u#0 i/u~h0#0 1 done} {v#0 i/v~h0#0 2 unknown}]"},
+		"another effect's":         {nil, []Record{rec(5, "u#0", StatusDone, undoes("b#0"))}, "[]"},
+	} {
+		if got := fmt.Sprint(rec(1, "a#0", StatusDone, marked(c.mark...)).marks(c.undo, 2)); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+// TestPlanMarks: a compensation an earlier reset sent to history counts as one
+// among the current records does.
+func TestPlanMarks(t *testing.T) {
+	done := Compensation{By: "ua#0", Request: "i/ua~h0#0", Attempt: 1, Outcome: UndoneDone}
+	unknown, settled := done, done
+	unknown.Outcome, settled.Outcome = UndoneUnknown, UndoneSettled
+	plan := func(mark Compensation, req ResetRequest) (ResetPlan, error) {
+		v := view(rec(1, "a#0", StatusDone, marked(mark)), rec(2, "c#0", StatusFailed))
+		v.Attempt = 2
+		return PlanReset(v, req, nil)
+	}
+	p, err := plan(done, ResetRequest{From: "c#0"})
+	if err != nil || p.From != "a#0" || fmt.Sprint(p.Raises) != "[i/a~h0#0]" || !strings.Contains(p.Why, "ua#0 of attempt 1 undid a#0") || fmt.Sprint(p.Again[0].CompensatedBy) != "[ua#0 (attempt 1, in history)]" {
+		t.Errorf("done: %+v, %v", p, err)
+	}
+	_, err = plan(unknown, ResetRequest{From: "c#0"})
+	if !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), "ua#0 of attempt 1") || !strings.Contains(err.Error(), `NextKey("a#0")`) || !strings.Contains(err.Error(), "leave the run queued") || strings.Contains(err.Error(), "or reset from ua#0") {
+		t.Errorf("unknown: %v", err)
+	}
+	if p, err = plan(settled, ResetRequest{From: "c#0"}); err != nil || p.From != "c#0" || p.marks != nil {
+		t.Errorf("settled: %+v, %v", p, err)
+	}
+	if p, err = plan(unknown, ResetRequest{From: "c#0", KeepCompensated: []string{"a#0"}}); err != nil || fmt.Sprint(p.marks) != "map[a#0:[{ua#0 i/ua~h0#0 1 settled}]]" {
+		t.Errorf("kept: %+v, %v", p, err)
+	}
+}
+
+// TestPlanRunEffect: a Run has a new key at every reset, so NextKey may name
+// one only to say that it was undone.
+func TestPlanRunEffect(t *testing.T) {
+	for undo, ok := range map[Status]bool{StatusFailed: true, StatusDone: false} {
+		p, err := PlanReset(view(rec(1, "a#0", StatusDone, kind(KindRun)), rec(2, "u#0", undo, undoes("a#0"))), ResetRequest{From: "a#0", NextKey: []string{"a#0"}}, nil)
+		if ok != (err == nil) || len(p.Raises) != 0 {
+			t.Errorf("undone %s: %v, raises %v", undo, err, p.Raises)
+		}
+	}
+}
+
+// TestPlanItems: one item of a Spawn is named by its hash, shortened or not.
+func TestPlanItems(t *testing.T) {
+	spawn := rec(1, "pay#0", StatusDone, kind(KindSpawn))
+	v := view(spawn, rec(2, "x#0", StatusFailed))
+	for i, id := range []string{"i/pay/spawn/9f3a11#0", "i/pay/spawn/9f3a22#0", "i/pay/spawn/9f3a22#1", "i/pay/spawn/77aa00#0"} {
+		v.Children = append(v.Children, ChildLink{Run: RunID(fmt.Sprint("c", i)), Record: "pay#0", Identity: id})
+	}
+	read := func(id RunID) (View, error) {
+		c := view(rec(1, "charge#0", StatusDone), rec(2, "fee#0", StatusDone), rec(3, "undo#0", StatusFailed, undoes("charge#0")))
+		c.Run, c.Instance = id, string(id)
+		if id != "c1" {
+			c.Records = c.Records[:2]
+		}
+		return c, nil
+	}
+	for name, c := range map[string]struct {
+		next, keep []string
+		want       string // the raises, or a part of the refusal
+	}{
+		"nobody knows":              {nil, nil, `KeepCompensated("pay#0/9f3a2#0/charge#0")`},
+		"another item":              {[]string{"pay#0/77aa#0"}, nil, `NextKey("pay#0/9f3a2#0")`},
+		"the item is new":           {[]string{"pay#0/9f3a2#0"}, nil, "[i/pay/spawn/9f3a22#0]"},
+		"every item is new":         {[]string{"pay#0"}, nil, "[i/pay/spawn/77aa00#0 i/pay/spawn/9f3a11#0 i/pay/spawn/9f3a22#0 i/pay/spawn/9f3a22#1]"},
+		"two items fit":             {[]string{"pay#0/9f3a#0"}, nil, "fits 2 items"},
+		"two items fit, kept":       {nil, []string{"pay#0/9f3a#0"}, "fits 2 items"},
+		"no such item":              {[]string{"pay#0/beef#0"}, nil, "no child for that item"},
+		"the effect stands":         {nil, []string{"pay#0/9f3a2#0/charge#0"}, "[]"},
+		"every effect of the item":  {nil, []string{"pay#0/9f3a22#0"}, "[]"},
+		"every effect of all":       {nil, []string{"pay#0"}, "[]"},
+		"an effect nothing undid":   {nil, []string{"pay#0/9f3a2#0", "pay#0/9f3a2#0/fee#0"}, "it can name pay#0/9f3a22#0/charge#0"},
+		"an item nothing undid":     {nil, []string{"pay#0/9f3a2#0", "pay#0/77aa#0"}, "names \"pay#0/77aa#0\""},
+		"an item of something else": {[]string{"x#0/77aa#0"}, nil, "has not made"},
+	} {
+		p, err := PlanReset(v, ResetRequest{From: "pay#0", NextKey: c.next, KeepCompensated: c.keep}, read)
+		got := fmt.Sprint(p.Raises)
+		if err != nil {
+			got = err.Error()
+		}
+		if !strings.Contains(got, c.want) || err != nil && strings.HasPrefix(c.want, "[") {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+	p, err := PlanReset(v, ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0/9f3a2#0/charge#0"}}, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(KeptInside(p.keep, spawn, "i/pay/spawn/9f3a22#0"), KeptInside(p.keep, spawn, "i/pay/spawn/9f3a11#0")); got != "[charge#0] []" {
+		t.Errorf("passed down: %s", got)
+	}
+	if _, err := PlanReset(v, ResetRequest{From: "x#0"}, nil); err != nil { // the children stay
+		t.Errorf("after the children: %v", err)
+	}
+}
+
+// TestPlanGenerations: a child starts again from its first generation, whose
+// effects a compensation of that time may have undone.
+func TestPlanGenerations(t *testing.T) {
+	v := view(rec(1, "pay#0", StatusDone, kind(KindCall)))
+	v.Children = []ChildLink{{Run: "c", Record: "pay#0", Identity: "i/pay~h0#0~call/kid"}}
+	child := view()
+	first := []Record{rec(1, "charge#0", StatusDone), rec(2, "undo#0", StatusDone, undoes("charge#0"))}
+	child.Past = []Stretch{{Generation: 1, Attempt: 1, Records: first, Continued: true}}
+	read := func(RunID) (View, error) { return child, nil }
+	p, err := PlanReset(v, ResetRequest{From: "pay#0"}, read)
+	if err != nil || !strings.Contains(fmt.Sprint(p.Notes), "generation 1: charge#0 was compensated") {
+		t.Errorf("%v %v", p.Notes, err)
+	}
+	if _, err := PlanReset(v, ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}}, read); !errors.Is(err, ErrMisuse) {
+		t.Errorf("an ended generation's key is final: %v", err)
+	}
+	first[1].Status, first[1].Definite = StatusFailed, false
+	if _, err := PlanReset(v, ResetRequest{From: "pay#0"}, read); !errors.Is(err, ErrMisuse) {
+		t.Errorf("unknown in generation 1: %v", err)
+	}
+	if _, err := PlanReset(v, ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}}, read); err != nil {
+		t.Error(err)
+	}
+	child.Past[0].Continued = false // it started again since
+	if _, err := PlanReset(v, ResetRequest{From: "pay#0"}, read); err != nil {
+		t.Error(err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -26,7 +27,7 @@ type (
 // jsonCodec is the default codec.
 type jsonCodec struct{}
 
-func (jsonCodec) Name() string { return "json" }
+func (jsonCodec) Name() string { return journal.JSONCodec }
 
 func (jsonCodec) Marshal(_ context.Context, _ CodecInfo, v any) ([]byte, error) {
 	return json.Marshal(v)
@@ -41,6 +42,63 @@ func codecOr(c Codec) Codec {
 		return jsonCodec{}
 	}
 	return c
+}
+
+// codecNamed is the codec that wrote a payload: the host's own, or JSON, which
+// every host has.
+func codecNamed(host Codec, name string) (Codec, error) {
+	switch name {
+	case host.Name():
+		return host, nil
+	case "", journal.JSONCodec:
+		return jsonCodec{}, nil
+	}
+	return nil, &journal.MissingKeyError{Need: "codec:" + name}
+}
+
+// giveBack is a codec that cannot work now, or not on this host: the run is
+// given back, for later or for another host, and nothing about it is saved.
+type giveBack struct{ err error }
+
+func (e giveBack) Error() string { return "workflow: the codec cannot work now: " + e.err.Error() }
+func (e giveBack) Unwrap() error { return e.err }
+
+// codecFailure sorts a codec's error: a giveBack, or the error as it is, which
+// no wait and no other host mends.
+func codecFailure(err error) error {
+	var missing *journal.MissingKeyError
+	if journal.Temporary(err) || errors.As(err, &missing) {
+		return giveBack{err}
+	}
+	return err
+}
+
+func isGiveBack(err error) bool {
+	var g giveBack
+	return errors.As(err, &g)
+}
+
+// sealPayload passes plain JSON through a codec.
+func sealPayload(ctx context.Context, c Codec, info CodecInfo, plain []byte) ([]byte, error) {
+	b, err := c.Marshal(ctx, info, json.RawMessage(plain))
+	if err != nil {
+		return nil, codecFailure(fmt.Errorf("codec %s: %w", c.Name(), err))
+	}
+	return b, nil
+}
+
+// openPayload is the plain JSON of saved bytes, read by the codec that wrote
+// them.
+func openPayload(ctx context.Context, host Codec, name string, info CodecInfo, b []byte) (json.RawMessage, error) {
+	c, err := codecNamed(host, name)
+	if err != nil {
+		return nil, codecFailure(err)
+	}
+	var plain json.RawMessage
+	if err := c.Unmarshal(ctx, info, b, &plain); err != nil {
+		return nil, codecFailure(err)
+	}
+	return plain, nil
 }
 
 // The hash schemes of keys and fingerprints: plain, or keyed by the host's
@@ -67,11 +125,11 @@ func hashUnder(ctx context.Context, c Codec, scheme string, b []byte) (string, e
 	}
 	k, ok := c.(KeyHasher)
 	if !ok {
-		return "", fmt.Errorf("workflow: the run hashes under key %q and the host's codec %s has no hash keys", id, c.Name())
+		return "", codecFailure(&journal.MissingKeyError{Need: "hash:" + id})
 	}
 	h, err := k.KeyHash(ctx, id, b)
 	if err != nil {
-		return "", fmt.Errorf("workflow: hash key %q: %w", id, err)
+		return "", codecFailure(fmt.Errorf("workflow: hash key %q: %w", id, err))
 	}
 	return hex.EncodeToString(h), nil
 }

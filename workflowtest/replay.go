@@ -38,6 +38,7 @@ type ReplayOption interface{ replayOpt(*replaySettings) }
 
 type replaySettings struct {
 	codes *workflow.ErrorCodes
+	codec workflow.Codec
 	order journal.BranchOrder
 	note  func(string)
 }
@@ -53,13 +54,33 @@ func Errors(codes *workflow.ErrorCodes) ErrorsOption { return ErrorsOption{codes
 func (o ErrorsOption) replayOpt(s *replaySettings) { s.codes = o.codes }
 func (o ErrorsOption) checkOpt(s *checkSettings)   { s.codes = o.codes }
 
+// CodecOption is what Codec returns: an option of Replay and ReplayDir.
+type CodecOption struct{ codec workflow.Codec }
+
+// Codec gives the host's codec, for histories that are not saved as JSON.
+func Codec(c workflow.Codec) CodecOption { return CodecOption{c} }
+
+func (o CodecOption) replayOpt(s *replaySettings) { s.codec = o.codec }
+
+// open is the plain JSON of a run's saved bytes.
+func (s replaySettings) open(ctx context.Context, h History, codec string, what journal.Payload, b []byte) ([]byte, error) {
+	switch {
+	case codec == "" || codec == journal.JSONCodec:
+		return b, nil
+	case s.codec == nil || s.codec.Name() != codec:
+		return nil, &journal.MissingKeyError{Need: "codec:" + codec}
+	}
+	var plain json.RawMessage
+	err := s.codec.Unmarshal(ctx, workflow.CodecInfo{Run: h.Run, RunKey: h.Key, Flow: h.Flow, Payload: what, Labels: h.Labels}, b, &plain)
+	return plain, err
+}
+
 // Replay runs saved histories against the current code: each on the body that
 // serves its version, over saved results only, so no action runs and nothing
-// is written. What a body does outside its calls does run, as on every pass:
-// a plain job's work is in its body, up to the first thing it asks a host for
-// (a Start, a Send, its CallKey), where its replay ends. Replay it where its
-// clients are test doubles. It returns the histories a deploy of this code would stop, or
-// whose version the change should have bumped:
+// is written. A plain job's body is not run, since its work is in it: for a
+// history that saved no call, Replay checks only that a body serves its version
+// and reads its input. It returns the histories a deploy of this code would
+// stop, or whose version the change should have bumped:
 //
 //   - no body serves the history's version;
 //   - the code makes a call the history has not got while it still holds
@@ -110,26 +131,40 @@ func replayOne(ctx context.Context, defs []workflow.Definition, h History, set r
 		if _, own := journal.AddressOf(r.ID); own || h.Status.Ended() {
 			continue
 		}
-		if err := d.CheckSignal(r.ID, r.Output); err != nil && !errors.Is(err, workflow.ErrUnknownSignal) { // one the body does not accept is never read
+		b, err := set.open(ctx, h, r.OutputCodec(), journal.PayloadSignal, r.Output)
+		if err != nil {
+			return fmt.Sprintf("kept %s: %v", r.Key, err)
+		}
+		if err := d.CheckSignal(r.ID, b); err != nil && !errors.Is(err, workflow.ErrUnknownSignal) { // one the body does not accept is never read
 			return fmt.Sprintf("kept %s: %v", r.Key, err)
 		}
 	}
+	input, err := set.open(ctx, h, h.InputCodec, journal.PayloadInput, h.Input)
+	if err != nil {
+		return fmt.Sprintf("the run's input: %v", err)
+	}
 	for _, next := range defs { // a newer body that takes the run's next generation must read this one's input
 		if next.Name() == h.Flow && journal.NextPin(h.Pin, next.Version(), next.ContinueFrom()) != h.Pin {
-			if err := next.CheckInput(h.Input); err != nil {
+			if err := next.CheckInput(input); err != nil {
 				return fmt.Sprintf("version %d says ContinueFrom(%d) and cannot read it: %v", next.Version(), next.ContinueFrom(), err)
 			}
 		}
 	}
+	if !slices.ContainsFunc(h.Records, journal.Record.RunsOrWaits) {
+		if err := d.CheckInput(input); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
 	res := d.Pass(ctx, journal.PassRequest{Run: h.Run, Lease: journal.Lease{Token: "replay"}, Journal: frozen{h}, Now: lastTime(h), Replay: true, Branches: set.order,
-		Codes: set.codes, DryRun: h.Dry, Limits: journal.Limits{Records: 99_999, Bytes: 1 << 40},
-		Begun: journal.Begun{Count: len(h.Records), Declines: h.Declines, Instance: h.Instance, FirstInstance: h.FirstInstance, Generation: h.Generation, Attempt: h.Attempt,
+		Codes: set.codes, Codec: set.codec, DryRun: h.Dry, Limits: journal.Limits{Records: 99_999, Bytes: 1 << 40},
+		Begun: journal.Begun{Key: h.Key, Codec: h.InputCodec, Count: len(h.Records), Declines: h.Declines, Instance: h.Instance, FirstInstance: h.FirstInstance, Generation: h.Generation, Attempt: h.Attempt,
 			Pin: h.Pin, Version: h.Version, PrevPin: h.PrevPin, KeyHash: h.KeyHash, Input: h.Input, Writer: h.Writer, Dry: h.Dry, Labels: h.Labels, Tick: h.Tick, BodyTries: h.BodyTries}})
-	return compare(h, res, set)
+	return compare(ctx, h, res, set)
 }
 
 // compare says how a replay differs from its history, "" when it does not.
-func compare(h History, res journal.PassResult, set replaySettings) string {
+func compare(ctx context.Context, h History, res journal.PassResult, set replaySettings) string {
 	if res.End == journal.PassLost { // a check that did not happen must not pass
 		return fmt.Sprintf("the replay could not run: %v", res.Err)
 	}
@@ -158,11 +193,11 @@ func compare(h History, res journal.PassResult, set replaySettings) string {
 	}
 	if closed && set.note != nil {
 		if res.Continue != nil {
-			res.Output = res.Continue.Input
+			res.Output, res.Codec = res.Continue.Input, res.Continue.Codec
 		}
 		if was, now := string(h.Status), string(res.End); was != now {
 			set.note(fmt.Sprintf("%s v%d: done run %s would now end %s: %v", h.Flow, h.Pin, h.Run, now, res.Err))
-		} else if !sameJSON(h.Output, res.Output) {
+		} else if !set.sameJSON(ctx, h, res) {
 			set.note(fmt.Sprintf("%s v%d: done run %s now returns another output", h.Flow, h.Pin, h.Run))
 		}
 	}
@@ -194,7 +229,16 @@ func compareFailed(h History, res journal.PassResult) string {
 	return ""
 }
 
-func sameJSON(a, b []byte) bool {
+func (s replaySettings) sameJSON(ctx context.Context, h History, res journal.PassResult) bool {
+	what := journal.PayloadOutput
+	if h.Status == journal.RunContinued {
+		what = journal.PayloadInput
+	}
+	a, errA := s.open(ctx, h, h.OutputCodec, what, h.Output)
+	b, errB := s.open(ctx, h, res.Codec, what, res.Output)
+	if errA != nil || errB != nil {
+		return false
+	}
 	var x, y any
 	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
 		return bytes.Equal(a, b)

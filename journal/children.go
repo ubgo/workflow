@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -55,14 +56,25 @@ func adopt(tx Tx, st *RunState, req BeginRequest) error {
 		}
 		return deliverEnd(tx, st, req.Now)
 	}
-	return startAgain(tx, st, req.Parent, req.Version, req.DropSignals, req.KeepDone, req.Now)
+	return startAgain(tx, st, req)
 }
 
 // startAgain begins the next attempt of a child from its start, for a
 // parent's call made again: generation 1, the first instance id, the start
 // input, and every signal the ending attempt had, taken or not, in the order
 // the store first kept them (with drop, only the untaken ones).
-func startAgain(tx Tx, st *RunState, parent *Parent, version int, drop, keepDone bool, now time.Time) error {
+//
+// An effect of the child that may have been undone starts nothing: only a
+// person who asks the provider can say which key it runs under. The reset that
+// brought the parent here refused that; it became so since.
+func startAgain(tx Tx, st *RunState, req BeginRequest) error {
+	parent, version, drop, now := req.Parent, req.Version, req.DropSignals, req.Now
+	for _, u := range st.view().undone() {
+		if u.unknown() && !names(req.KeepCompensated, u.effect.Key) {
+			return fmt.Errorf("%w: child %s holds %s, and nobody knows whether %s undid it: check the provider, and reset the parent from the call that starts the child, with NextKey naming the call when it was undone, or with KeepCompensated naming the call or the effect in it when it was not",
+				ErrUnsettled, st.Run, u.effect.Key, strings.Join(u.by(st.Attempt), ", "))
+		}
+	}
 	old := st.Parent
 	st.Parent = parent
 	if err := link(tx, st); err != nil {
@@ -73,7 +85,7 @@ func startAgain(tx Tx, st *RunState, parent *Parent, version int, drop, keepDone
 	if err := cancelChildren(tx, st, st.Children, true, "cancelled: its parent starts again", now); err != nil {
 		return err
 	}
-	raise(st, st.leaving())
+	raise(st, st.leaving(req.KeepCompensated))
 	if st.plainJob() && st.BodyDefinite { // whatever became of the run since: a reset of its parent cancels it first
 		raise(st, []string{BodyKey(st.Instance)})
 	}
@@ -85,8 +97,9 @@ func startAgain(tx Tx, st *RunState, parent *Parent, version int, drop, keepDone
 	st.Token++
 	st.Operator = false
 	st.Generation, st.Instance, st.Input, st.Writer = 1, st.FirstInstance, st.StartInput, st.StartWriter
+	st.InputCodec = st.StartCodec
 	st.Pin, st.Version, st.PrevPin = version, version, 0
-	st.KeepDone, st.DropSignals, st.CancelAsked, st.TimeoutFrom = keepDone, drop, false, now
+	st.KeepDone, st.KeepCompensated, st.DropSignals, st.CancelAsked, st.TimeoutFrom = req.KeepDone, req.KeepCompensated, drop, false, now
 	st.fresh(now)
 	return nil
 }
@@ -141,7 +154,7 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 	}
 	e := ChildEnd{Index: p.Index, Ref: ChildRef{Flow: st.Flow, ID: st.Run, Key: st.Key}, Status: st.Status}
 	if st.Status == RunDone {
-		e.Out = st.Output
+		e.Out, e.RunKey, e.Labels, e.Codec = st.Output, st.Key, st.Labels, st.OutputCodec
 	} else if st.Err != nil {
 		e.Err, e.Code, e.Type = st.Err.Msg, st.Err.Code, st.Err.Type
 	}
@@ -273,8 +286,22 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 	return nil
 }
 
-// resume makes a failed or changed run due as it stands.
+// resume makes a failed or changed run due as it stands. A failed child's end
+// is withdrawn from its parent first, and will be sent again: once the parent
+// took it, only a reset of the parent helps.
 func resume(tx Tx, st *RunState, now time.Time) error {
+	if st.Status == RunFailed {
+		parent, err := takeBack(tx, st)
+		if err != nil {
+			return err
+		}
+		if parent != nil {
+			a, _ := ParseAddress(st.Parent.Address)
+			for _, kind := range []string{"end", "ended"} { // the attempt goes on, so its next end has the same id
+				delete(parent.Delivered, a.deliveryFrom(kind, st.Run, st.Instance, st.Attempt))
+			}
+		}
+	}
 	st.Status, st.DueAt, st.Err, st.Anchor, st.ChangedBy, st.TimeoutFrom = RunQueued, now, nil, "", "", now
 	st.restartClocks(now)
 	return unmark(tx, st, now)
@@ -298,20 +325,21 @@ func (st *RunState) restartClocks(now time.Time) {
 }
 
 // takeBack withdraws a child's end from its parent before a reset of the
-// child alone, or refuses when the parent already took it.
-func takeBack(tx Tx, st *RunState) error {
+// child alone, or refuses when the parent already took it. It returns the
+// parent, nil when nobody will take the end.
+func takeBack(tx Tx, st *RunState) (*RunState, error) {
 	p := st.Parent
 	if p == nil {
-		return nil
+		return nil, nil
 	}
 	parent, err := tx.Run(p.Run)
 	if err != nil || parent == nil || parent.Status == RunCancelled {
-		return err
+		return nil, err
 	}
 	a, ok := ParseAddress(p.Address)
 	rec := parent.open(a)
 	if !ok || rec == nil {
-		return nil // the call moved to an old attempt: nobody will take the end
+		return nil, nil // the call moved to an old attempt: nobody will take the end
 	}
 	refuse := func() error {
 		return fmt.Errorf("%w: run %s took the end of child %s at %s: reset the parent from %s instead", ErrMisuse, parent.Run, st.Run, a.Key, a.Key)
@@ -321,21 +349,21 @@ func takeBack(tx Tx, st *RunState) error {
 	if p.Size > 0 {
 		signal = a.EndedSignal()
 		if g != nil && g.Sealed {
-			return refuse()
+			return nil, refuse()
 		}
 	} else if rec.Finished() {
-		return refuse()
+		return nil, refuse()
 	}
 	from := a.deliveryFrom(map[bool]string{true: "end", false: "ended"}[p.Size == 0], st.Run, st.Instance, st.Attempt)
 	at := slices.IndexFunc(parent.Signals, func(s *Stored) bool { return s.Record.ID == signal && s.Record.DeliveryID == from })
 	if at >= 0 {
 		if parent.taker(parent.Signals[at].Record.Key) != nil {
-			return refuse()
+			return nil, refuse()
 		}
 		parent.Signals = slices.Delete(parent.Signals, at, at+1) // its delivery id stays recorded
 	}
 	if g != nil {
 		delete(g.Ends, p.Index)
 	}
-	return nil
+	return parent, nil
 }

@@ -1,8 +1,10 @@
 package workflowtest_test
 
 import (
+	"bytes"
 	"testing"
 
+	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/filestore"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
@@ -32,7 +34,18 @@ func files() workflowtest.Harness {
 }
 
 func TestFlowsOnMemory(t *testing.T) { workflowtest.FlowSuite(t, memory()) }
-func TestFlowsOnFiles(t *testing.T)  { workflowtest.FlowSuite(t, files()) }
+
+// Every flow behaves the same when what it saves is encrypted.
+func TestFlowsEncrypted(t *testing.T) {
+	key := func(id string, b byte) codec.Key { return codec.Key{ID: id, Secret: bytes.Repeat([]byte{b}, 32)} }
+	c, err := codec.Encrypted(codec.JSON(), codec.Keys{Seal: []codec.Key{key("s", 1)}, Hash: []codec.Key{key("h", 2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflowtest.FlowSuite(t, workflowtest.Harness{New: func(*testing.T) journal.InlineStore { return journal.WithCodec(journal.NewMemoryJournal(), c) }})
+}
+
+func TestFlowsOnFiles(t *testing.T) { workflowtest.FlowSuite(t, files()) }
 
 func TestJournalOnMemory(t *testing.T) { workflowtest.JournalSuite(t, memory()) }
 func TestJournalOnFiles(t *testing.T)  { workflowtest.JournalSuite(t, files()) }

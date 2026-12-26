@@ -26,11 +26,17 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if st.Status == RunCancelled {
 			return fmt.Errorf("%w: run %s was cancelled: start a new run", ErrRunEnded, run)
 		}
-		plan, err := PlanReset(st.view(), req)
+		plan, err := PlanReset(st.view(), req, func(id RunID) (View, error) {
+			child, err := find(tx, id)
+			if err != nil {
+				return View{}, err
+			}
+			return child.view(), nil
+		})
 		if err != nil {
 			return err
 		}
-		if err := takeBack(tx, st); err != nil {
+		if _, err := takeBack(tx, st); err != nil {
 			return err
 		}
 		was := st.Status // a child's end, delivered by its cancel, may change it
@@ -47,12 +53,17 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		}
 		st.Children = kept
 		raise(st, plan.Raises)
+		for key, marks := range plan.marks {
+			c := st.Calls[key]
+			c.Record.Compensation = marks
+			st.Calls[key] = st.stored(c.Record, c.Input)
+		}
 		st.moveFrom(plan.fromSeq, req.DropSignals, again)
 		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now})
 		st.Attempt++
 		st.Token++
 		st.Operator, st.CancelAsked = false, false
-		st.KeepDone, st.DropSignals, st.TimeoutFrom = req.KeepDone, req.DropSignals, now
+		st.KeepDone, st.KeepCompensated, st.DropSignals, st.TimeoutFrom = req.KeepDone, plan.keep, req.DropSignals, now
 		st.fresh(now)
 		if was == RunChanged {
 			return unmark(tx, st, now)
@@ -80,7 +91,7 @@ func (s *Store) resetForParent(tx Tx, st *RunState, lease Lease, req ResetReques
 	}
 	p := *st.Parent
 	p.Address = req.Parent
-	return startAgain(tx, st, &p, st.Pin, req.DropSignals, req.KeepDone, req.Now)
+	return startAgain(tx, st, BeginRequest{Parent: &p, Version: st.Pin, DropSignals: req.DropSignals, KeepDone: req.KeepDone, KeepCompensated: req.KeepCompensated, Now: req.Now})
 }
 
 // raise adds one to the decline count of each identity.
@@ -108,16 +119,12 @@ func (st *RunState) declined(seq int64) []string {
 
 // leaving are the identities to raise when every current record goes to
 // history: what was declined, and what a finished compensation undid, which
-// under its old key would come back as undone.
-func (st *RunState) leaving() []string {
+// under its old key would come back as undone, but for what keep names.
+func (st *RunState) leaving(keep []string) []string {
 	out := st.declined(0)
-	for _, c := range st.Calls {
-		if e := st.Calls[c.Record.Compensates]; e != nil && c.Record.Status == StatusDone {
-			for _, id := range identities(st.Children, e.Record) {
-				if !slices.Contains(out, id) {
-					out = append(out, id)
-				}
-			}
+	for _, u := range undoneAmong(st.records(), st.Attempt) {
+		if id := u.effect.Request; id != "" && !u.unknown() && !names(keep, u.effect.Key) && !slices.Contains(out, id) {
+			out = append(out, id)
 		}
 	}
 	return out

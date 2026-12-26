@@ -31,6 +31,7 @@ type BeginRequest struct {
 	UpgradeFrom int
 	Input       []byte // the canonical start input, through the codec
 	InputFP     string // its fingerprint: what "the same input" means
+	Codec       string // the name of the codec that wrote Input
 	Writer      string // who built Input
 	KeyHash     string // the hash scheme of every key of a new run
 	Dry         bool
@@ -51,6 +52,10 @@ type BeginRequest struct {
 	// KeepDone and DropSignals are the choices of the reset that began the
 	// parent's attempt, used when the child is started again.
 	KeepDone, DropSignals bool
+	// KeepCompensated is what that reset's KeepCompensated says about this
+	// child: nil when it did not name the call, EveryEffect when it named the
+	// call alone, else the keys inside the child.
+	KeepCompensated []string
 }
 
 // Parent is the call that started a run.
@@ -67,33 +72,37 @@ type Parent struct {
 
 // Begun is what a pass is told about its run.
 type Begun struct {
-	Lease         Lease // empty when the run had stopped, or is not due
-	Status        RunStatus
-	DueAt         time.Time // queued: when the next try is due
-	Count         int       // records and kept signals; 0: the pass never reads the journal
-	Declines      map[string]int
-	Instance      string
-	FirstInstance string
-	Generation    int
-	Attempt       int
-	Pin           int
-	Version       int // the version the current generation started on
-	PrevPin       int
-	KeyHash       string
-	Input         []byte // the current generation's
-	Writer        string
-	Dry           bool
-	Labels        map[string]string
-	Tick          time.Time
-	BodyTries     int
-	BodySnoozes   int
-	BodyReclaims  int
-	BodyStarted   time.Time
-	TimeoutFrom   time.Time // what a whole-run timeout counts from
-	KeepDone      bool
-	DropSignals   bool
-	Output        []byte // when done
-	Err           *SavedError
+	Lease           Lease // empty when the run had stopped, or is not due
+	Status          RunStatus
+	DueAt           time.Time // queued: when the next try is due
+	Count           int       // records and kept signals; 0: the pass never reads the journal
+	Declines        map[string]int
+	Instance        string
+	FirstInstance   string
+	Generation      int
+	Attempt         int
+	Pin             int
+	Version         int // the version the current generation started on
+	PrevPin         int
+	KeyHash         string
+	Input           []byte // the current generation's
+	Codec           string // Input's
+	Writer          string
+	Dry             bool
+	Labels          map[string]string
+	Tick            time.Time
+	BodyTries       int
+	BodySnoozes     int
+	BodyReclaims    int
+	BodyStarted     time.Time
+	TimeoutFrom     time.Time // what a whole-run timeout counts from
+	Key             string    // the run's own key, fixed for its whole life
+	KeepDone        bool
+	DropSignals     bool
+	KeepCompensated []string
+	Output          []byte // when done
+	OutputCodec     string
+	Err             *SavedError
 }
 
 // Settlement ends a pass, or an operator's lease.
@@ -101,6 +110,7 @@ type Settlement struct {
 	Run    RunID
 	Status RunStatus // done, failed, changed, cancelled, waiting, or queued (a job's next try)
 	Output []byte
+	Codec  string // the name of the codec that wrote Output
 	Err    *SavedError
 	Now    time.Time
 	DueAt  time.Time // waiting, queued: when the run is due (zero: on a signal only)
@@ -114,14 +124,22 @@ type Settlement struct {
 	Progress               []byte
 	// Continue ends the generation and starts the next one.
 	Continue *Continue
-	// Abandon gives the lease back and settles nothing: the store failed or
-	// the pass lost its host. The run comes back as a crashed one does.
+	// Abandon gives the run back and settles nothing: the pass's host stopped
+	// it, a write failed, or the codec could not work. The run is due at DueAt,
+	// now when it is not later, and no signal makes it due sooner; nobody died,
+	// so no call counts as reclaimed. An operator's lease goes back with the
+	// run as it was.
 	Abandon bool
+	// NeedsKey, with Abandon, names what this host lacked to read the run:
+	// "codec:<name>", "seal:<key id>" or "hash:<key id>". The run keeps the
+	// list until a host settles it.
+	NeedsKey []string
 }
 
 // Continue is the next generation of a run.
 type Continue struct {
 	Input    []byte // canonical, through the codec
+	Codec    string // its name
 	Writer   string
 	Instance string // derived from the first instance id, the generation and Input
 	// Target and ContinueFrom are the version a new run would get now and

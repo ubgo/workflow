@@ -22,8 +22,11 @@ func (f inlineFunc) inlineOpt(r *inlineRun) { f(r) }
 // Store keeps the run's journal in s, a filestore for example, so a later
 // RunInline with the same RunIDOf continues it. Without it the journal is in
 // memory and gone when RunInline returns.
+//
+// Payloads go through the store's codec: JSON, or the one journal.WithCodec
+// gave it.
 func Store(s journal.InlineStore) InlineOption {
-	return inlineFunc(func(r *inlineRun) { r.store, r.durable = s, true })
+	return inlineFunc(func(r *inlineRun) { r.store, r.durable, r.codec = s, true, codecOr(journal.CodecOf(s)) })
 }
 
 // DryRun rehearses the flow: Do runs the action's own DryRun, or the action
@@ -74,6 +77,7 @@ func ResetFrom(key string) InlineOption { return inlineFunc(func(r *inlineRun) {
 // inlineRun is RunInline's host: one process, children one after another.
 type inlineRun struct {
 	store     journal.InlineStore
+	codec     Codec
 	durable   bool
 	dry       bool
 	answers   func(context.Context, Waiting) ([]byte, error)
@@ -102,7 +106,7 @@ func inTest() bool { return flag.Lookup("test.v") != nil }
 // always waited for.
 func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts ...InlineOption) (Out, error) {
 	var zero Out
-	r := &inlineRun{clock: clock.Real{}}
+	r := &inlineRun{clock: clock.Real{}, codec: jsonCodec{}}
 	for _, o := range opts {
 		o.inlineOpt(r)
 	}
@@ -116,7 +120,7 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 	if err != nil {
 		return zero, err
 	}
-	req, err := r.request(fl, canon, writerOf[In](fl.Name(), fl.Version()))
+	req, err := r.request(ctx, fl, canon, writerOf[In](fl.Name(), fl.Version()))
 	if err != nil {
 		return zero, err
 	}
@@ -135,7 +139,12 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 	case end.Status == StatusWaiting:
 		return zero, &RunError{Ref: ref, Status: StatusWaiting, Err: fmt.Errorf("%w for %s", ErrWaiting, waitsFor(end.waits))}
 	}
-	o := Outcome{Status: end.Status, Output: end.Output, Codes: r.codes}
+	o := Outcome{Status: end.Status, Codes: r.codes}
+	if end.Status == StatusDone {
+		if o.Output, err = openPayload(ctx, r.codec, end.OutputCodec, CodecInfo{Run: req.Run, RunKey: end.Key, Flow: fl.Name(), Payload: journal.PayloadOutput, Labels: end.Labels}, end.Output); err != nil {
+			return zero, fmt.Errorf("the output of run %s: %w", req.Run, err)
+		}
+	}
 	if end.Err != nil {
 		o.Error, o.Code, o.Type = end.Err.Msg, end.Err.Code, end.Err.Type
 	}
@@ -143,7 +152,7 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 }
 
 // request is the first Begin of the run.
-func (r *inlineRun) request(d Definition, canon []byte, writer string) (journal.BeginRequest, error) {
+func (r *inlineRun) request(ctx context.Context, d Definition, canon []byte, writer string) (journal.BeginRequest, error) {
 	req := journal.BeginRequest{Run: r.id, Dry: r.dry, Input: canon, Writer: writer}
 	switch {
 	case r.reset != "" && (r.id == "" || r.dry):
@@ -161,14 +170,30 @@ func (r *inlineRun) request(d Definition, canon []byte, writer string) (journal.
 	if r.store == nil {
 		r.store = journal.NewMemoryJournal()
 	}
-	return req, r.complete(&req, d)
+	return req, r.complete(ctx, &req, d)
 }
 
-// complete fills what every Begin of a flow says about its body and input.
-func (r *inlineRun) complete(req *journal.BeginRequest, d Definition) error {
-	req.Flow, req.Version, req.UpgradeFrom, req.KeyHash, req.Now = d.Name(), max(d.Version(), 1), d.UpgradeFrom(), hashPlain, r.clock.Now()
+// complete fills what every Begin of a flow says about its body and input,
+// which it passes through the codec. The fingerprint of a run that exists is
+// compared under that run's own scheme.
+func (r *inlineRun) complete(ctx context.Context, req *journal.BeginRequest, d Definition) error {
+	req.Flow, req.Version, req.UpgradeFrom, req.KeyHash, req.Now = d.Name(), max(d.Version(), 1), d.UpgradeFrom(), keyHashScheme(r.codec), r.clock.Now()
+	scheme := req.KeyHash
+	if req.Parent == nil && r.id != "" && !r.dry {
+		v, err := r.store.View(ctx, req.Run)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if v.StartFP != "" {
+			scheme = schemeOf(v.StartFP)
+		}
+	}
 	var err error
-	req.InputFP, err = fingerprint(context.Background(), jsonCodec{}, hashPlain, req.Input)
+	if req.InputFP, err = fingerprint(ctx, r.codec, scheme, req.Input); err != nil {
+		return err
+	}
+	req.Codec = r.codec.Name()
+	req.Input, err = sealPayload(ctx, r.codec, CodecInfo{Run: req.Run, RunKey: req.Key, Flow: req.Flow, Payload: journal.PayloadInput, Labels: req.Labels}, req.Input)
 	return err
 }
 
@@ -235,7 +260,7 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 		if set.Continue != nil && v.Instance == set.Continue.Instance {
 			r.emit(Observed{Run: req.Run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Next: v.Instance, Status: journal.RunContinued})
 		}
-		b.Status, b.Output, b.Err, b.Instance = v.Status, v.Output, v.Err, v.Instance
+		b.Status, b.Output, b.OutputCodec, b.Err, b.Instance = v.Status, v.Output, v.OutputCodec, v.Err, v.Instance
 		r.status(d, req.Run, b, v.Status, res.Err)
 		if v.Status.Stopped() {
 			return stopped{Begun: b}, nil
@@ -302,7 +327,7 @@ func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginReq
 		}()
 	}
 	return d.Pass(base, journal.PassRequest{Run: req.Run, Lease: b.Lease, Journal: r.store, Begun: b, Now: r.clock.Now(),
-		Clock: func(context.Context) (time.Time, error) { return r.clock.Now(), nil }, Grace: r.grace, Codes: r.codes, Starter: r, DryRun: r.dry,
+		Clock: func(context.Context) (time.Time, error) { return r.clock.Now(), nil }, Grace: r.grace, Codes: r.codes, Codec: r.codec, Starter: r, DryRun: r.dry,
 		CheckGoroutines: inTest(), Observe: r.observe(), Intercept: r.intercept})
 }
 
@@ -371,7 +396,7 @@ func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (b
 		if _, own := journal.AddressOf(w.Signal); w.Signal == "" || own {
 			continue
 		}
-		b, err := r.answers(ctx, Waiting{Run: RunRef{Flow: v.Flow, ID: v.Run}, Key: w.Key, Signal: w.Signal, Event: lastEvent(v), Until: w.Until})
+		b, err := r.answers(ctx, Waiting{Run: RunRef{Flow: v.Flow, ID: v.Run}, Key: w.Key, Signal: w.Signal, Event: r.lastEvent(ctx, v), Until: w.Until})
 		if errors.Is(err, ErrWaiting) {
 			continue
 		}
@@ -384,20 +409,30 @@ func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (b
 		if err := d.CheckSignal(w.Signal, b); err != nil { // before it is kept: the wait would take it on every pass
 			return false, fmt.Errorf("the answer to %s: %w", w.Key, err)
 		}
-		return true, r.store.Deliver(ctx, v.Run, journal.Record{ID: w.Signal, Output: b, Writer: "Answers", At: r.clock.Now()})
+		if b, err = sealPayload(ctx, r.codec, viewInfo(v, "", journal.PayloadSignal), b); err != nil {
+			return false, err
+		}
+		return true, r.store.Deliver(ctx, v.Run, journal.Record{ID: w.Signal, Output: b, Codec: r.codec.Name(), Writer: "Answers", At: r.clock.Now()})
 	}
 	return false, nil
 }
 
 // lastEvent is the message of the run's latest Event.
-func lastEvent(v journal.View) string {
-	for _, r := range slices.Backward(v.Records) {
+func (r *inlineRun) lastEvent(ctx context.Context, v journal.View) string {
+	for _, e := range slices.Backward(v.Records) {
+		if e.Kind != journal.KindEvent {
+			continue
+		}
 		var line journal.EventLine
-		if r.Kind == journal.KindEvent && jsonDecode(r.Output, &line) == nil {
+		if b, err := openPayload(ctx, r.codec, e.OutputCodec(), viewInfo(v, e.Key, journal.PayloadOutput), e.Output); err == nil && jsonDecode(b, &line) == nil {
 			return line.Msg
 		}
 	}
 	return ""
+}
+
+func viewInfo(v journal.View, key string, what journal.Payload) CodecInfo {
+	return CodecInfo{Run: v.Run, RunKey: v.Key, Flow: v.Flow, Key: key, Payload: what, Labels: v.Labels}
 }
 
 func (r *inlineRun) sleep(ctx context.Context, t time.Time) error {
@@ -457,9 +492,9 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 			size = 0
 		}
 		begin := journal.BeginRequest{Run: inlineChildID(it.Key), Key: it.Key, Dry: r.dry, Input: it.Input, Writer: req.Writer, Labels: req.ParentTags,
-			KeepDone: req.KeepDone, DropSignals: req.DropTaken,
+			KeepDone: req.KeepDone, KeepCompensated: it.KeepCompensated, DropSignals: req.DropTaken,
 			Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size, Each: req.Each, Counts: req.Counts, Detached: req.Detached}}
-		if err := r.complete(&begin, d); err != nil {
+		if err := r.complete(ctx, &begin, d); err != nil {
 			return err
 		}
 		if _, err := r.drive(ctx, d, begin, by); err != nil {

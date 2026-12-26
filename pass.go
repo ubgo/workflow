@@ -2,9 +2,9 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -120,29 +120,48 @@ func (p *pass) callState(key string) *callState {
 }
 
 func (p *pass) codecInfo(key string, what journal.Payload) CodecInfo {
-	return CodecInfo{Run: p.req.Run, Flow: p.flow, Key: key, Payload: what, Labels: p.run.Labels}
+	return CodecInfo{Run: p.req.Run, RunKey: p.run.Key, Flow: p.flow, Key: key, Payload: what, Labels: p.run.Labels}
 }
 
-// seal passes plain JSON through the codec; a failure is the store's.
-func (p *pass) seal(key string, what journal.Payload, plain []byte) ([]byte, error) {
-	b, err := p.codec.Marshal(p.store, p.codecInfo(key, what), json.RawMessage(plain))
-	if err != nil {
-		return nil, storeError{fmt.Errorf("codec %s: %w", p.codec.Name(), err)}
+// seal passes plain JSON through the host's codec, within timeout when it is
+// set. No cancel reaches it: what is sealed already happened, or is about to be
+// saved.
+func (p *pass) seal(key string, what journal.Payload, plain []byte, timeout time.Duration) ([]byte, error) {
+	ctx := p.store
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
-	return b, nil
+	return sealPayload(ctx, p.codec, p.codecInfo(key, what), plain)
 }
 
-// open reads saved bytes through the codec into v, with the one decode rule.
-func (p *pass) open(key string, what journal.Payload, b []byte, v any) error {
-	return openWith(p.store, p.codec, p.codecInfo(key, what), b, v)
+// open reads saved bytes through the codec that wrote them into v, with the
+// one decode rule.
+func (p *pass) open(codec, key string, what journal.Payload, b []byte, v any) error {
+	return p.openAs(codec, p.codecInfo(key, what), b, v)
 }
 
-func openWith(ctx context.Context, c Codec, info CodecInfo, b []byte, v any) error {
-	var plain json.RawMessage
-	if err := c.Unmarshal(ctx, info, b, &plain); err != nil {
+func (p *pass) openAs(codec string, info CodecInfo, b []byte, v any) error {
+	plain, err := openPayload(p.base, p.codec, codec, info, b)
+	if err != nil {
 		return err
 	}
 	return decodeSaved(plain, v)
+}
+
+// unreadable is how the pass ends when saved bytes do not open or decode. A
+// codec that fails while the pass is being stopped says nothing, and one that
+// cannot work now gives the run back; anything else is a mismatch of code and
+// history.
+func (p *pass) unreadable(err, mismatch error) error {
+	if ie := p.interrupted(); ie != nil {
+		return ie
+	}
+	if isGiveBack(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrChanged, mismatch)
 }
 
 // refused is the result of a pass that never started its body.
@@ -289,6 +308,15 @@ type interruption struct{ cause error }
 func (e interruption) Error() string { return "workflow: the pass was stopped: " + e.cause.Error() }
 func (e interruption) Unwrap() error { return e.cause }
 
+// stopOr is a codec's failure to write, unless the pass is being stopped: that
+// then says why.
+func (p *pass) stopOr(err error) error {
+	if ie := p.interrupted(); ie != nil {
+		return ie
+	}
+	return err
+}
+
 func (p *pass) interrupted() error {
 	if p.base.Err() == nil {
 		return nil
@@ -357,7 +385,9 @@ func (p *pass) put(r journal.Record) error {
 	if p.req.Replay { // the code needs more than the history holds
 		return p.halt(&journal.ReplayEnd{Key: r.Key, Kind: r.Kind})
 	}
-	r.Codec = p.codec.Name()
+	if r.Codec == "" {
+		r.Codec = p.codec.Name()
+	}
 	p.mu.Lock()
 	err := p.req.Journal.Put(p.store, p.req.Run, p.req.Lease, r)
 	if err == nil {
@@ -416,8 +446,9 @@ func (p *pass) waitParked(branches <-chan struct{}) {
 }
 
 // waitOrGrace waits for done. After a fault it waits up to the grace and
-// abandons what is left. A cancelled pass first waits for its calls in flight,
-// however long they take: until they return, the run keeps its key and lease.
+// abandons what is left. A pass that was cancelled, or that gives its run back,
+// first waits for its calls in flight, however long they take: until they
+// return, nobody else may make them.
 func (p *pass) waitOrGrace(done <-chan struct{}) {
 	select {
 	case <-done:
@@ -425,7 +456,8 @@ func (p *pass) waitOrGrace(done <-chan struct{}) {
 	case <-p.faulted:
 	case <-p.base.Done():
 	}
-	if p.base.Err() != nil {
+	f := p.fault.Load()
+	if p.base.Err() != nil || f != nil && faultEnd(*f) == journal.PassLost && !errors.Is(*f, journal.ErrLeaseLost) {
 		tick := time.NewTicker(5 * time.Millisecond)
 		defer tick.Stop()
 		for p.inflight.Load() > 0 {
@@ -460,6 +492,13 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 		if as == journal.PassFailed && p.flowCall != "" {
 			out.Anchor = p.anchor(*fault)
 		}
+		if as == journal.PassLost {
+			out.GaveBack = isGiveBack(*fault)
+			var missing *journal.MissingKeyError
+			if errors.As(*fault, &missing) {
+				out.NeedsKey = []string{missing.Need}
+			}
+		}
 		return fail(as, *fault)
 	}
 	switch {
@@ -473,6 +512,9 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 	case len(p.pending) > 0:
 		return fail(journal.PassChanged, p.unreachedError("the flow returned while"))
 	case p.next != nil:
+		if err := p.forgotten(); err != nil {
+			return fail(journal.PassChanged, err)
+		}
 		out.End, out.Continue = journal.PassContinued, p.next
 		return out
 	case end.err != nil && p.flowCall == "":
@@ -484,12 +526,47 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 		}
 		return fail(journal.PassFailed, end.err)
 	}
-	b, err := p.seal("", journal.PayloadOutput, end.out)
-	if err != nil {
-		return fail(journal.PassLost, err)
+	if err := p.forgotten(); err != nil {
+		return fail(journal.PassChanged, err)
 	}
-	out.End, out.Output = journal.PassDone, b
+	b, err := p.seal("", journal.PayloadOutput, end.out, 0)
+	if err != nil {
+		switch ie := p.interrupted(); {
+		case ie != nil:
+			return fail(faultEnd(ie), ie)
+		case p.flowCall == "": // the job's work is done, and its result is not kept
+			return p.jobFailed(out, unsealedError(err))
+		case isGiveBack(err): // every call is saved: the next pass only returns again
+			out.GaveBack = true
+			return fail(journal.PassLost, err)
+		}
+		return fail(journal.PassFailed, err)
+	}
+	out.End, out.Output, out.Codec = journal.PassDone, b, p.codec.Name()
 	return out
+}
+
+// unsealedError is a result the codec could not take: the work ran, and nobody
+// has its answer. Whatever the codec said of it, it is neither permanent nor a
+// definite no.
+func unsealedError(err error) error {
+	return errors.New("the call ran and its result could not be sealed: " + err.Error())
+}
+
+// forgotten reports an effect that an earlier attempt's compensation undid, or
+// may have, on a path that does not compensate it again: the run would end as
+// if the effect stood (p.mu held).
+func (p *pass) forgotten() error {
+	recs := slices.SortedFunc(maps.Values(p.recs), func(a, b journal.Record) int { return int(a.Seq - b.Seq) })
+	e, c, found := journal.Uncompensated(recs)
+	if !found {
+		return nil
+	}
+	how := "undid"
+	if c.Outcome == journal.UndoneUnknown {
+		how = "may have undone"
+	}
+	return fmt.Errorf("%w: %s of attempt %d %s %s, and the code would now end as if it stood: reset from %s, or reset with KeepCompensated naming it when it does stand", ErrChanged, c.By, c.Attempt, how, e.Key, e.Key)
 }
 
 // faultEnd is how a pass that stopped at a fault ends.
@@ -500,7 +577,7 @@ func faultEnd(err error) journal.PassEnd {
 	switch {
 	case errors.As(err, &ie) && errors.Is(ie.cause, ErrCancelled):
 		return journal.PassCancelled
-	case errors.As(err, &ie), errors.As(err, &se), errors.Is(err, journal.ErrLeaseLost):
+	case errors.As(err, &ie), errors.As(err, &se), isGiveBack(err), errors.Is(err, journal.ErrLeaseLost):
 		return journal.PassLost // nothing is settled: the run comes back
 	case errors.As(err, &re):
 		return journal.PassReplayed

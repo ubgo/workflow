@@ -61,16 +61,23 @@ type ResetRequest struct {
 	From string
 	// NextKey names calls at or after From (or FromBody) whose requests get a
 	// new key, as after a definite decline; on a Call or Spawn, the child
-	// becomes a new one.
+	// becomes a new one. One item of a Spawn is "payouts#0/9f3a#2": the hash
+	// as the plan prints it, or the whole one.
 	NextKey []string
 	// KeepDone keeps, for every Call or Spawn made again, each unchanged
 	// child that ended done.
 	KeepDone bool
-	// KeepCompensated leaves From where it is although a call it sends to
-	// history undid a call that stays. Without it the reset starts from the
-	// earliest call whose finished compensation would go to history, and an
-	// unknown compensation refuses the reset with ErrMisuse.
-	KeepCompensated bool
+	// KeepCompensated names effects an operator settled outside: each keeps
+	// its key, or its place, although a compensation undid it or may have.
+	// Without it the reset starts from the earliest kept effect that a finished
+	// compensation undid, an undone effect that runs again gets a new key, and
+	// one that may have been undone refuses the reset with ErrMisuse.
+	//
+	// "charge#0" is an effect of the run, "pay#0" every effect of that call's
+	// child, "pay#0/charge#0" one of them; an item of a Spawn is named as in
+	// NextKey, alone or with an effect after it. A key that names no such
+	// effect is ErrMisuse, and so is an empty list that is not nil.
+	KeepCompensated []string
 	// DropSignals leaves the signals that waits at or after From took taken
 	// in the old attempt. Without it they are kept again, in the order the
 	// store first kept them.

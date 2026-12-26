@@ -87,6 +87,25 @@ func (s *suite) view(run string) journal.View {
 	return v
 }
 
+// input is a run's input as plain JSON, whatever the store's codec.
+func (s *suite) input(v journal.View) string {
+	s.Helper()
+	c := journal.CodecOf(s.store)
+	if c == nil || c.Name() != v.InputCodec {
+		return string(v.Input)
+	}
+	var plain json.RawMessage
+	if err := c.Unmarshal(context.Background(), workflow.CodecInfo{Run: v.Run, RunKey: v.Key, Flow: v.Flow, Payload: journal.PayloadInput, Labels: v.Labels}, v.Input, &plain); err != nil {
+		s.Fatalf("the input of %s: %v", v.Run, err)
+	}
+	return string(plain)
+}
+
+// read is the ReadRun of a plan.
+func (s *suite) read(run journal.RunID) (journal.View, error) {
+	return s.store.View(context.Background(), run)
+}
+
 // dump is everything the store shows of a run, to compare before and after.
 func (s *suite) dump(run string) string {
 	s.Helper()
