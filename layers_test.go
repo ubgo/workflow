@@ -25,15 +25,17 @@ const (
 // its layer, or the test fails: a package with no clear layer is found at
 // review.
 var layers = map[string]layer{
-	"":                        contract,
-	"clock":                   primitives,
-	"cron":                    primitives,
-	"cron/tzdata":             primitives,
-	"internal/seal":           contract,
-	"journal":                 contract,
-	"filestore":               contract,
-	"workflowtest":            engines,
-	"workflowtest/sqlitetest": repository,
+	"":                            contract,
+	"clock":                       primitives,
+	"cron":                        primitives,
+	"cron/tzdata":                 primitives,
+	"internal/seal":               contract,
+	"journal":                     contract,
+	"filestore":                   contract,
+	"workflowtest":                engines,
+	"workflowtest/sqlitetest":     repository,
+	"workflowvet":                 operations,
+	"workflowvet/cmd/workflowvet": operations,
 }
 
 // layerPrefixes cover the modules whose packages all share one layer.

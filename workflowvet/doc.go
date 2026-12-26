@@ -1,0 +1,26 @@
+// Package workflowvet is a static check for code that defines flows with
+// github.com/ubgo/workflow. Run it on its own:
+//
+//	go run github.com/ubgo/workflow/workflowvet/cmd/workflowvet ./...
+//
+// It finds what the compiler cannot see and a test may miss: a decision made
+// on the clock, a random number, a map's order or an environment variable; a
+// saved call from a goroutine the flow did not start; a branch that uses its
+// parent's Ctx; a Ctx kept past its pass; a side effect in a defer; a lock
+// held across a saved call; an id that names a place in a list.
+//
+// Those are advice: they are printed and fail nothing. Three things are
+// errors, because each costs nothing today and everything later:
+//
+//   - a call input whose type another module declares: an upgrade that adds a
+//     field stops every waiting run (accept one with //workflowvet:frozen);
+//   - a Spawn whose group nobody waits on and that is not detached: its
+//     children are cancelled when the flow ends (accept one with
+//     //workflowvet:cancel-at-close);
+//   - a payload type that changed against workflow.types.json, the snapshot of
+//     the last release, in a way old or new code would misread.
+//
+// The snapshot sits in each package's directory. -types-update writes it, and
+// refuses a breaking change unless -accept names its key, so every accepted
+// break is in the reviewed diff.
+package workflowvet

@@ -1,0 +1,602 @@
+{
+  "album.resize v1 child input resize": {
+    "kind": "object",
+    "fields": {
+      "album": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "url": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "album.resize v1 child result resize": {
+    "kind": "string"
+  },
+  "album.resize v1 in": {
+    "kind": "string"
+  },
+  "album.resize v1 out": {
+    "kind": "object",
+    "fields": {
+      "failed": {
+        "type": {
+          "kind": "int"
+        }
+      },
+      "thumbs": {
+        "type": {
+          "kind": "int"
+        }
+      }
+    }
+  },
+  "album.resize v1 result list": {
+    "kind": "list",
+    "elem": {
+      "kind": "object",
+      "fields": {
+        "album": {
+          "type": {
+            "kind": "string"
+          }
+        },
+        "url": {
+          "type": {
+            "kind": "string"
+          }
+        }
+      }
+    }
+  },
+  "deploy v1 in": {
+    "kind": "object",
+    "fields": {
+      "app": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "version": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "deploy v1 input build-api": {
+    "kind": "object",
+    "fields": {
+      "app": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "version": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "deploy v1 input build-web": {
+    "kind": "object",
+    "fields": {
+      "app": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "version": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "deploy v1 input switch": {
+    "kind": "object",
+    "fields": {
+      "app": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "version": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "deploy v1 out": {
+    "kind": "string"
+  },
+  "deploy v1 result build-api": {
+    "kind": "string"
+  },
+  "deploy v1 result build-web": {
+    "kind": "string"
+  },
+  "deploy v1 result switch": {
+    "kind": "string"
+  },
+  "deploy v1 signal approval": {
+    "kind": "object",
+    "fields": {
+      "approved": {
+        "type": {
+          "kind": "bool"
+        }
+      },
+      "by": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "note": {
+        "type": {
+          "kind": "string"
+        },
+        "omitZero": true
+      }
+    }
+  },
+  "expense.approve v1 in": {
+    "kind": "object",
+    "fields": {
+      "cents": {
+        "type": {
+          "kind": "int64"
+        }
+      },
+      "director": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "manager": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "expense.approve v1 input ask-manager": {
+    "kind": "object",
+    "fields": {
+      "template": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "to": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "expense.approve v1 input escalate": {
+    "kind": "object",
+    "fields": {
+      "template": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "to": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "expense.approve v1 input pay": {
+    "kind": "object",
+    "fields": {
+      "cents": {
+        "type": {
+          "kind": "int64"
+        }
+      },
+      "director": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "manager": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "expense.approve v1 out": {
+    "kind": "string"
+  },
+  "expense.approve v1 result ask-manager": {
+    "kind": "string"
+  },
+  "expense.approve v1 result escalate": {
+    "kind": "string"
+  },
+  "expense.approve v1 result pay": {
+    "kind": "bool"
+  },
+  "expense.approve v1 signal approval": {
+    "kind": "object",
+    "fields": {
+      "approved": {
+        "type": {
+          "kind": "bool"
+        }
+      },
+      "by": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "note": {
+        "type": {
+          "kind": "string"
+        },
+        "omitZero": true
+      }
+    }
+  },
+  "feature.build v1 in": {
+    "kind": "string"
+  },
+  "feature.build v1 input agent": {
+    "kind": "object",
+    "fields": {
+      "session": {
+        "type": {
+          "kind": "string"
+        },
+        "omitZero": true
+      },
+      "text": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "turn": {
+        "type": {
+          "kind": "int"
+        }
+      }
+    }
+  },
+  "feature.build v1 out": {
+    "kind": "string"
+  },
+  "feature.build v1 result agent": {
+    "kind": "object",
+    "fields": {
+      "question": {
+        "type": {
+          "kind": "string"
+        },
+        "omitZero": true
+      },
+      "session": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "feature.build v1 signal reply": {
+    "kind": "string"
+  },
+  "fl schedule nightly": {
+    "kind": "object",
+    "fields": {
+      "day": {
+        "type": {
+          "kind": "time.Time"
+        },
+        "omitZero": true
+      }
+    }
+  },
+  "order.place v1 in": {
+    "kind": "object",
+    "fields": {
+      "cents": {
+        "type": {
+          "kind": "int64"
+        }
+      },
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "order.place v1 input charge": {
+    "kind": "object",
+    "fields": {
+      "cents": {
+        "type": {
+          "kind": "int64"
+        }
+      },
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "order.place v1 input courier": {
+    "kind": "object",
+    "fields": {
+      "Order": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "order.place v1 input refund": {
+    "kind": "object",
+    "fields": {
+      "Charge": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "Order": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "order.place v1 input release": {
+    "kind": "object",
+    "fields": {
+      "Order": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "order.place v1 input reserve": {
+    "kind": "object",
+    "fields": {
+      "Order": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "order.place v1 out": {
+    "kind": "object",
+    "fields": {
+      "charge": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "label": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "order.place v1 result charge": {
+    "kind": "string"
+  },
+  "order.place v1 result courier": {
+    "kind": "string"
+  },
+  "order.place v1 result refund": {
+    "kind": "string"
+  },
+  "order.place v1 result release": {
+    "kind": "bool"
+  },
+  "order.place v1 result reserve": {
+    "kind": "bool"
+  },
+  "photo.resize v1 in": {
+    "kind": "object",
+    "fields": {
+      "album": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "url": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "photo.resize v1 out": {
+    "kind": "string"
+  },
+  "report.nightly v1 in": {
+    "kind": "object",
+    "fields": {
+      "day": {
+        "type": {
+          "kind": "time.Time"
+        },
+        "omitZero": true
+      }
+    }
+  },
+  "report.nightly v1 input upload": {
+    "kind": "string"
+  },
+  "report.nightly v1 out": {
+    "kind": "string"
+  },
+  "report.nightly v1 result upload": {
+    "kind": "string"
+  },
+  "ticket v1 in": {
+    "kind": "object",
+    "fields": {
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "moves": {
+        "type": {
+          "kind": "int"
+        }
+      },
+      "state": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "ticket v1 input enter": {
+    "kind": "object",
+    "fields": {
+      "by": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "move": {
+        "type": {
+          "kind": "int"
+        }
+      },
+      "state": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "ticket": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "ticket v1 out": {
+    "kind": "object",
+    "fields": {
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "moves": {
+        "type": {
+          "kind": "int"
+        }
+      },
+      "state": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "ticket v1 result enter": {
+    "kind": "bool"
+  },
+  "ticket v1 signal event": {
+    "kind": "object",
+    "fields": {
+      "by": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "name": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "trial.followup v1 in": {
+    "kind": "object",
+    "fields": {
+      "account": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "email": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "trial.followup v1 input nudge": {
+    "kind": "object",
+    "fields": {
+      "template": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "to": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "trial.followup v1 input welcome": {
+    "kind": "object",
+    "fields": {
+      "template": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "to": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "trial.followup v1 out": {
+    "kind": "bool"
+  },
+  "trial.followup v1 result nudge": {
+    "kind": "string"
+  },
+  "trial.followup v1 result paid": {
+    "kind": "bool"
+  },
+  "trial.followup v1 result welcome": {
+    "kind": "string"
+  }
+}

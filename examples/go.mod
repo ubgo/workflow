@@ -1,8 +1,11 @@
 // Module examples holds the repository's own checkers (internal/bincheck,
-// internal/depcheck, internal/doccheck) and, from the documentation
-// milestone of v0.3 on, the runnable programs the guides copy their code
-// from. A module of its own, so what an example needs never reaches the
+// internal/depcheck, internal/doccheck) and the reference flows (package
+// reference), which the guides of v0.3 will copy their code from. A module of its own, so what an example needs never reaches the
 // library's dependencies.
 module github.com/ubgo/workflow/examples
 
 go 1.24.0
+
+require github.com/ubgo/workflow v0.0.0
+
+replace github.com/ubgo/workflow => ../
