@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -144,24 +145,92 @@ func names(keep []string, key string) bool {
 	return slices.Contains(keep, EveryEffect) || slices.Contains(keep, key)
 }
 
-// KeptInside is what a KeepCompensated list says about the child of one call:
-// nil when it does not name it, EveryEffect when it names the call or the
-// Spawn's item alone, else the keys inside the child. identity is the child's.
-func KeptInside(keep []string, r Record, identity string) []string {
-	at := r.Key
-	if r.Kind == KindSpawn {
-		at += "/" + itemOf(identity)
-	}
+// KeptInside is what a reset passed down about one child, named by its
+// identity: nil when nothing, EveryEffect when all of it was named, else the
+// effects and children inside it.
+func KeptInside(keep []string, identity string) []string {
 	var out []string
 	for _, k := range keep {
-		if k == EveryEffect || k == r.Key || k == at {
+		if k == EveryEffect || k == identity {
 			return []string{EveryEffect}
 		}
-		if inside, ok := strings.CutPrefix(k, at+"/"); ok {
+		if inside, ok := strings.CutPrefix(k, identity+"/"); ok {
 			out = append(out, inside)
 		}
 	}
 	return out
+}
+
+// answer is one name of a KeepCompensated, as it reads from the run a plan is
+// looking at: "" for everything in it, else an effect or a path to one.
+type answer struct {
+	asked string
+	place int // in the request's list
+	rest  string
+}
+
+type answers []answer
+
+func answersOf(keep []string) (answers, error) {
+	if keep != nil && len(keep) == 0 {
+		return nil, fmt.Errorf("%w: KeepCompensated names no effect", ErrMisuse)
+	}
+	var out answers
+	for i, k := range keep {
+		if k == "" || strings.HasSuffix(k, "/") {
+			return nil, fmt.Errorf("%w: KeepCompensated names %q: want a call, or a path to an effect in its child", ErrMisuse, k)
+		}
+		out = append(out, answer{k, i, k})
+	}
+	return out, nil
+}
+
+// about reports whether an answer covers an effect of this run.
+func (a answers) about(key string) bool {
+	return slices.ContainsFunc(a, func(x answer) bool { return x.rest == "" || x.rest == key })
+}
+
+// all reports whether an answer covers the whole run.
+func (a answers) all() bool {
+	return slices.ContainsFunc(a, func(x answer) bool { return x.rest == "" })
+}
+
+// settles is about for an effect that was undone, or may have been: it marks
+// the answers as having named something.
+func (p *ResetPlan) settles(keep answers, key string) bool {
+	for _, x := range keep {
+		if x.rest == "" || x.rest == key {
+			if p.used == nil {
+				p.used = map[int]bool{}
+			}
+			p.used[x.place] = true
+		}
+	}
+	return keep.about(key)
+}
+
+// into is what is left of an answer inside child l of call r; nil when it is
+// about something else.
+func (a answer) into(r Record, links []ChildLink, l ChildLink) (*string, error) {
+	rest := ""
+	if a.rest == "" || a.rest == r.Key {
+		return &rest, nil
+	}
+	rest, ok := strings.CutPrefix(a.rest, r.Key+"/")
+	if !ok {
+		return nil, nil
+	}
+	if r.Kind == KindSpawn {
+		item, more, _ := strings.Cut(rest, "/")
+		switch ids := matching(links, item); {
+		case len(ids) > 1:
+			return nil, fmt.Errorf("%w: KeepCompensated names %q, which fits %d items of %s: give more of its hash", ErrMisuse, a.asked, len(ids), r.Key)
+		case len(ids) == 0 || ids[0] != l.Identity:
+			return nil, nil
+		}
+		rest = more
+	}
+	return &rest, nil
 }
 
 // itemOf is a Spawn item's name, "<hash>#<k>", from its child's identity.

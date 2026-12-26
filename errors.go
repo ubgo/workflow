@@ -128,7 +128,8 @@ func (t *ErrorCodes) MustRegister(code string, sentinel error) *ErrorCodes {
 }
 
 // RegisterErrorType keeps errors of type E as JSON under a code, so errors.As
-// finds them on every pass. What E does not encode is lost.
+// finds them on every pass. What E does not encode is lost, and of a value that
+// holds a secret (ErrSecret) only the code is kept.
 func RegisterErrorType[E error](t *ErrorCodes, code string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -176,8 +177,12 @@ func (t *ErrorCodes) encode(err error) (string, []byte) {
 		match(codes)
 		for _, code := range slices.Sorted(maps.Keys(types)) { // sorted: of two types that match, always the same one is kept
 			v := reflect.New(types[code])
-			if errors.As(err, v.Interface()) {
-				if b, jerr := json.Marshal(v.Interface()); jerr == nil && typed == nil {
+			if typed == nil && errors.As(err, v.Interface()) {
+				if refuseSecret(v.Elem().Interface()) != nil { // the code stays, the value is not saved
+					out = append(out, code)
+					break
+				}
+				if b, jerr := json.Marshal(v.Interface()); jerr == nil {
 					out, typed = append(out, code), b
 				}
 			}

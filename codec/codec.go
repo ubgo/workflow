@@ -18,6 +18,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -47,6 +48,9 @@ func (k Key) String() string { return "key " + k.ID }
 // GoString is String.
 func (k Key) GoString() string { return k.String() }
 
+// MarshalJSON leaves the secret out too, for a logger that writes JSON.
+func (k Key) MarshalJSON() ([]byte, error) { return json.Marshal(map[string]string{"ID": k.ID}) }
+
 const (
 	format    = 1 // of a payload: this byte, the key id's length, the key id, the nonce, the sealed bytes
 	sealSize  = 32
@@ -60,6 +64,12 @@ type encrypted struct {
 	seal  []sealKey
 	hash  []Key
 }
+
+// String names the codec and shows no key.
+func (c *encrypted) String() string { return c.Name() }
+
+// GoString is String.
+func (c *encrypted) GoString() string { return c.Name() }
 
 type sealKey struct {
 	id   string

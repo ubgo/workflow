@@ -3,6 +3,7 @@ package codec
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -142,5 +143,21 @@ func TestBadKeys(t *testing.T) {
 	mine[0] = 0
 	if b, _ := c.KeyHash(bg, "h", nil); !bytes.Equal(a, b) {
 		t.Error("the caller's slice is still in use")
+	}
+}
+
+func TestKeysAreNotShown(t *testing.T) {
+	k := Keys{Seal: []Key{key("s1", 'S')}, Hash: []Key{key("h1", 'H')}}
+	js, err := json.Marshal(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := must(t, k)
+	for _, s := range []string{string(js), fmt.Sprint(k), fmt.Sprintf("%+v %#v", k, k), fmt.Sprint(c), fmt.Sprintf("%+v", c), fmt.Sprintf("%#v", c)} {
+		for _, bad := range []string{"SSSS", "HHHH", "U1NT", "SEhI", "72 72", "83 83", "0x48, 0x48", "0x53, 0x53"} {
+			if strings.Contains(s, bad) {
+				t.Errorf("a secret is shown: %.200s", s)
+			}
+		}
 	}
 }

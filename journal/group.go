@@ -20,6 +20,9 @@ type ChildEnd struct {
 	Err    string    `json:"Err,omitempty"`
 	Code   string    `json:"Code,omitempty"`
 	Type   []byte    `json:"Type,omitempty"` // the error as JSON, when its type is registered
+	// Definite: a failed child whose failure was a definite no, and that left
+	// nothing done behind it.
+	Definite bool `json:"Definite,omitempty"`
 	// What Out is opened with: the child's own key, labels and codec.
 	RunKey string            `json:"RunKey,omitempty"`
 	Labels map[string]string `json:"Labels,omitempty"`

@@ -157,12 +157,16 @@ func Progress(ctx Ctx, v any) error {
 	if err != nil {
 		return fmt.Errorf("progress: %w", err)
 	}
-	if b, err = p.seal("", journal.PayloadOutput, b, 0); err != nil {
+	b, err = p.seal("", journal.PayloadOutput, b, 0)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if isGiveBack(err) { // the codec cannot work now: people see the value before, and the run goes on
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	p.mu.Lock()
 	p.progress = b
-	p.mu.Unlock()
 	return nil
 }
 

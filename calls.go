@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"time"
 
 	"github.com/ubgo/workflow/internal/seal"
@@ -121,7 +122,7 @@ func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallO
 	if err != nil {
 		return zero, misuse(ctx, err)
 	}
-	w := work[Out]{call: call{id: id, kind: journal.KindDo, what: a.Name(), canon: canon}, input: canon, keyed: isKeyed(a), readOnly: isReadOnly(a)}
+	w := work[Out]{call: call{id: id, kind: journal.KindDo, what: a.Name(), canon: canon, in: reflect.TypeFor[In]()}, input: canon, keyed: isKeyed(a), readOnly: isReadOnly(a)}
 	w.settings(ctx, opts)
 	fn := a.Run
 	if inDryRun(ctx) {
@@ -200,6 +201,7 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		err := m.bad
 		if err == nil {
 			r.InputFP, r.Request = m.fp, request(p.run.Instance, w.id, m.hash[:hashDigits], m.n)
+			r.Codec = p.codec.Name() // of this host, whichever made the record
 			r.Canon, err = p.seal(m.key, journal.PayloadInput, w.canon, w.timeout)
 		}
 		if err != nil {
@@ -214,7 +216,9 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 	return try(ctx, m.sc, r, w)
 }
 
-// try runs one try of a call and saves how it went.
+// try runs one try of a call and saves how it went. The call is in flight until
+// that is saved: a pass that is being stopped waits for it, so what ran is not
+// made again.
 func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	var zero T
 	p := sc.p
@@ -233,6 +237,8 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if r.Kind == journal.KindDo {
 		key = journal.WithDecline(r.Request, p.run.Declines[r.Request])
 	}
+	p.inflight.Add(1)
+	defer p.inflight.Add(-1)
 	v, terr := runTry(callCtx{Context: ctx, cs: p.callState(key)}, sc, w, CallInfo{Run: p.req.Run, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries, Labels: p.run.Labels})
 	if terr != nil {
 		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping: the record stays running
@@ -259,13 +265,13 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if err := p.put(r); err != nil {
 		return zero, err
 	}
-	saved, err := savedResult[T](p, r)
+	kept, err := savedResult[T](p, r)
 	if probe := seal.ProbeOf(p.base); probe != nil && err == nil {
-		if field, lost := seal.Lost(v, saved); lost {
-			probe.Lossy(r.Key, field, v, saved)
+		if field, lost := seal.Lost(v, kept); lost {
+			probe.Lossy(r.Key, field, v, kept)
 		}
 	}
-	return saved, err
+	return kept, err
 }
 
 // sealOutput seals a record's result under the host's codec, whatever codec
@@ -367,7 +373,7 @@ func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, terr e
 		r.Started = now
 	}
 	r.Definite = unsent(terr)
-	e := p.codes.save(terr)
+	e := p.save(terr)
 	e.Try, e.At = r.Tries, now
 	r.TryErrs = append(append([]journal.SavedError{}, r.TryErrs...), *e)
 	if n := len(r.TryErrs); n > journal.MaxTryErrs {
@@ -390,7 +396,7 @@ func (p *pass) fail(r journal.Record, cause error) error {
 		return err
 	}
 	r.Status, r.WakeAt, r.Ended = journal.StatusFailed, time.Time{}, now
-	r.Definite, r.Err = definite(cause), p.codes.save(cause)
+	r.Definite, r.Err = definite(cause), p.save(cause)
 	if err := p.put(r); err != nil {
 		return err
 	}

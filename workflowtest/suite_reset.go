@@ -230,6 +230,7 @@ func resetCases(t *testing.T, h Harness) {
 	resetSagas(t, h)
 	resetTwice(t, h)
 	resetChildSagas(t, h)
+	resetNames(t, h)
 
 	h.run(t, "ResetFrom on RunInline", func(s *suite) {
 		s.world.failNext("ship", errBoom)

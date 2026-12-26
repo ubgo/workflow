@@ -150,6 +150,17 @@ func (p *pass) openAs(codec string, info CodecInfo, b []byte, v any) error {
 	return decodeSaved(plain, v)
 }
 
+// save is err as the journal keeps it. An error text is saved in plain, so
+// where payloads are encrypted it quotes none that did not decode.
+func (p *pass) save(err error) *journal.SavedError {
+	s := p.codes.save(err)
+	var u undecoded
+	if s != nil && p.codec.Name() != journal.JSONCodec && errors.As(err, &u) {
+		s.Msg = strings.ReplaceAll(s.Msg, u.Error(), u.discreet())
+	}
+	return s
+}
+
 // unreadable is how the pass ends when saved bytes do not open or decode. A
 // codec that fails while the pass is being stopped says nothing, and one that
 // cannot work now gives the run back; anything else is a mismatch of code and
@@ -484,7 +495,7 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 		fault = &ie // the body stopped because its ctx did
 	}
 	fail := func(as journal.PassEnd, err error) journal.PassResult {
-		out.End, out.Err, out.Saved = as, err, p.codes.save(err)
+		out.End, out.Err, out.Saved = as, err, p.save(err)
 		return out
 	}
 	if fault != nil {
@@ -589,7 +600,7 @@ func faultEnd(err error) journal.PassEnd {
 
 // jobFailed applies JobRetry to a body that saved nothing that runs or waits.
 func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
-	out.Err, out.Saved = err, p.codes.save(err)
+	out.Err, out.Saved = err, p.save(err)
 	out.BodyTries, out.BodySnoozes = p.run.BodyTries, p.run.BodySnoozes
 	now, cerr := p.req.Now, error(nil)
 	if p.req.Clock != nil && !p.req.Replay {
@@ -611,7 +622,7 @@ func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
 			return out
 		}
 		err = fmt.Errorf("workflow: the job snoozed too often (%d times) or past its policy's Until", out.BodySnoozes)
-		out.End, out.Err, out.Saved = journal.PassFailed, err, p.codes.save(err)
+		out.End, out.Err, out.Saved = journal.PassFailed, err, p.save(err)
 		return out
 	}
 	out.BodyTries++

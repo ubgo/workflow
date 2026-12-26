@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
@@ -88,7 +89,7 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 	if err != nil {
 		return zero, misuse(ctx, err)
 	}
-	m, err := begin(ctx, call{id: id, kind: journal.KindCall, what: set.identity(child.Name()), canon: canon})
+	m, err := begin(ctx, call{id: id, kind: journal.KindCall, what: set.identity(child.Name()), canon: canon, in: reflect.TypeFor[In]()})
 	if err != nil {
 		return zero, err
 	}
@@ -191,6 +192,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 			code = joinCode(code, "cancelled")
 		}
 		e.Out, e.Labels = nil, nil
+		r.Definite = e.Definite
 		r.Status, r.Err = journal.StatusFailed, &journal.SavedError{Msg: msg, Code: code, End: &e}
 		if err := p.put(r); err != nil {
 			return zero, err
@@ -222,7 +224,7 @@ func (p *pass) addressOf(r journal.Record) journal.Address {
 
 func (p *pass) spawnRequest(r journal.Record, child journal.Child, set childSettings, items []journal.SpawnItem, writer string) journal.SpawnRequest {
 	for i := range items {
-		items[i].KeepCompensated = journal.KeptInside(p.run.KeepCompensated, r, items[i].Identity)
+		items[i].KeepCompensated = journal.KeptInside(p.run.KeepCompensated, items[i].Identity)
 	}
 	return journal.SpawnRequest{Parent: p.req.Run, Address: p.addressOf(r), Child: child, Each: set.each, Counts: set.counts, Detached: set.detach,
 		Queue: set.queue, Writer: writer, Items: items, DryRun: p.req.DryRun, KeepDone: p.run.KeepDone, DropTaken: p.run.DropSignals, KeyHash: p.run.KeyHash,

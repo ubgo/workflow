@@ -270,8 +270,9 @@ func TestPlanItems(t *testing.T) {
 		"the effect stands":         {nil, []string{"pay#0/9f3a2#0/charge#0"}, "[]"},
 		"every effect of the item":  {nil, []string{"pay#0/9f3a22#0"}, "[]"},
 		"every effect of all":       {nil, []string{"pay#0"}, "[]"},
-		"an effect nothing undid":   {nil, []string{"pay#0/9f3a2#0", "pay#0/9f3a2#0/fee#0"}, "it can name pay#0/9f3a22#0/charge#0"},
+		"an effect nothing undid":   {nil, []string{"pay#0/9f3a2#0", "pay#0/9f3a2#0/fee#0"}, "it can name pay#0/9f3a2#0/charge#0"},
 		"an item nothing undid":     {nil, []string{"pay#0/9f3a2#0", "pay#0/77aa#0"}, "names \"pay#0/77aa#0\""},
+		"an item, and no effect":    {nil, []string{"pay#0/9f3a2#0/"}, "want a call, or a path"},
 		"an item of something else": {[]string{"x#0/77aa#0"}, nil, "has not made"},
 	} {
 		p, err := PlanReset(v, ResetRequest{From: "pay#0", NextKey: c.next, KeepCompensated: c.keep}, read)
@@ -287,7 +288,7 @@ func TestPlanItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(KeptInside(p.keep, spawn, "i/pay/spawn/9f3a22#0"), KeptInside(p.keep, spawn, "i/pay/spawn/9f3a11#0")); got != "[charge#0] []" {
+	if got := fmt.Sprint(KeptInside(p.passed, "i/pay/spawn/9f3a22#0"), KeptInside(p.passed, "i/pay/spawn/9f3a11#0")); got != "[charge#0] []" {
 		t.Errorf("passed down: %s", got)
 	}
 	if _, err := PlanReset(v, ResetRequest{From: "x#0"}, nil); err != nil { // the children stay
@@ -321,5 +322,20 @@ func TestPlanGenerations(t *testing.T) {
 	child.Past[0].Continued = false // it started again since
 	if _, err := PlanReset(v, ResetRequest{From: "pay#0"}, read); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestPlanUnsent: a call that sent nothing has no key to move on from, and
+// naming it says nothing about any other call.
+func TestPlanUnsent(t *testing.T) {
+	upload := rec(2, "upload#0", StatusFailed)
+	upload.Request, upload.Definite = "", true
+	hold := rec(1, "hold#0", StatusDone, kind(KindRun))
+	hold.Request = ""
+	v := view(hold, upload, rec(3, "void#0", StatusFailed, undoes("hold#0")))
+	for want, next := range map[string][]string{"nobody knows whether void#0 undid hold#0": nil, "upload#0, which sent nothing": {"upload#0"}} {
+		if p, err := PlanReset(v, ResetRequest{From: "hold#0", NextKey: next}, nil); !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), want) {
+			t.Errorf("NextKey %v: %v, raises %q", next, err, p.Raises)
+		}
 	}
 }

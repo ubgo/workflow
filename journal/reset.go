@@ -63,7 +63,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		st.Attempt++
 		st.Token++
 		st.Operator, st.CancelAsked = false, false
-		st.KeepDone, st.KeepCompensated, st.DropSignals, st.TimeoutFrom = req.KeepDone, plan.keep, req.DropSignals, now
+		st.KeepDone, st.KeepCompensated, st.DropSignals, st.TimeoutFrom = req.KeepDone, plan.passed, req.DropSignals, now
 		st.fresh(now)
 		if was == RunChanged {
 			return unmark(tx, st, now)

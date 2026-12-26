@@ -157,6 +157,7 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 		e.Out, e.RunKey, e.Labels, e.Codec = st.Output, st.Key, st.Labels, st.OutputCodec
 	} else if st.Err != nil {
 		e.Err, e.Code, e.Type = st.Err.Msg, st.Err.Code, st.Err.Type
+		e.Definite = st.saidNo()
 	}
 	what := func(kind string) string { return a.deliveryFrom(kind, st.Run, st.Instance, st.Attempt) }
 	if p.Size == 0 {
@@ -184,6 +185,37 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 	}
 	g.Sealed = true
 	return parent.deliver(Record{ID: a.GroupSignal(), Output: mustJSON(GroupOf(ends, g.Counts)), DeliveryID: a.DoneDelivery(), At: now})
+}
+
+// saidNo reports whether a run failed with a definite no and did nothing else:
+// the failure it ended on is one, and no effect of it, in any attempt or
+// generation, stands or may. Then a compensation made by this child undid
+// nothing, for sure.
+func (st *RunState) saidNo() bool {
+	if st.Status != RunFailed {
+		return false
+	}
+	if st.plainJob() {
+		return st.BodyDefinite
+	}
+	c := st.Calls[st.Anchor]
+	if c == nil || !c.Record.Declined() {
+		return false
+	}
+	no := map[string]bool{} // the requests whose last answer was no
+	recs := st.records()
+	for _, r := range recs {
+		no[r.Request] = r.Request != "" && r.Declined()
+	}
+	for _, p := range st.Past {
+		for _, s := range p.Records {
+			recs = append(recs, s.Record)
+		}
+	}
+	return !slices.ContainsFunc(recs, func(r Record) bool {
+		effect := r.isEffect() || r.Kind == KindSpawn
+		return effect && !r.ReadOnly && !r.Declined() && !no[r.Request]
+	})
 }
 
 func mustJSON(v any) []byte {

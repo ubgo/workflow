@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -37,7 +39,7 @@ func checkRequired(b []byte, t reflect.Type) error {
 		return nil
 	}
 	if path := missing(b, t, ""); path != "" {
-		return fmt.Errorf("required field %s is missing", path)
+		return requiredError{path}
 	}
 	return nil
 }
@@ -224,12 +226,63 @@ func lookupFold(m map[string]json.RawMessage, name string, exact map[string]bool
 	return nil, false
 }
 
+type requiredError struct{ path string }
+
+func (e requiredError) Error() string { return "required field " + e.path + " is missing" }
+
+// fieldNames are the names a struct type gives its object; none for another
+// type, or one that encodes itself.
+func fieldNames(t reflect.Type) map[string]bool {
+	out := map[string]bool{}
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() != reflect.Struct || ownDecoder(t) || ownEncoder(t) {
+		return out
+	}
+	for _, f := range visible(fieldsOf(t, "", 0, nil, nil)) {
+		out[f.name] = true
+	}
+	return out
+}
+
+func ownEncoder(t reflect.Type) bool {
+	m := reflect.TypeFor[json.Marshaler]()
+	return t.Implements(m) || reflect.PointerTo(t).Implements(m)
+}
+
+// undecoded is a decoder's failure inside an error that will be saved. Its text
+// may quote the value, and its cause says nothing about the call, so it is not
+// unwrapped.
+type undecoded struct{ err error }
+
+func (e undecoded) Error() string { return e.err.Error() }
+
+// discreet is what may be said of the failure in plain where payloads are
+// encrypted: the types, never the value.
+func (e undecoded) discreet() string {
+	var mismatch *json.UnmarshalTypeError
+	var syntax *json.SyntaxError
+	var missing requiredError
+	switch {
+	case errors.As(e.err, &mismatch):
+		kind, _, _ := strings.Cut(mismatch.Value, " ") // "number 300": the rest is the value
+		return fmt.Sprintf("a JSON %s does not fit %s", kind, mismatch.Type)
+	case errors.As(e.err, &syntax):
+		return "it is not JSON"
+	case errors.As(e.err, &missing):
+		path, _, _ := strings.Cut(missing.path, "[") // what follows may be a map's key
+		return "a required field is missing at " + strconv.Quote(path)
+	}
+	return "it does not fit the type"
+}
+
 // decodeError names what could not be read, who wrote it and who read it.
 func decodeError(what, writer, reader string, err error) error {
 	if writer == "" {
 		writer = "an unknown writer"
 	}
-	return fmt.Errorf("%w: %s, written by %s, read by %s: %v", ErrDecode, what, writer, reader, err)
+	return fmt.Errorf("%w: %s, written by %s, read by %s: %w", ErrDecode, what, writer, reader, undecoded{err})
 }
 
 // writerOf names the version and Go type that built or reads some bytes:

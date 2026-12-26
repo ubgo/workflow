@@ -54,7 +54,7 @@ type BeginRequest struct {
 	KeepDone, DropSignals bool
 	// KeepCompensated is what that reset's KeepCompensated says about this
 	// child: nil when it did not name the call, EveryEffect when it named the
-	// call alone, else the keys inside the child.
+	// call alone, else the effects and children inside it (KeptInside).
 	KeepCompensated []string
 }
 

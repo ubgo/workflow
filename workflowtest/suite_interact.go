@@ -129,7 +129,7 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 
 func (s *story) program() program {
 	p := program{rounds: 1 + s.r.IntN(3), carries: s.r.IntN(2) == 0, upgrades: s.r.IntN(4) == 0}
-	kinds := []string{"charge", "charge", "branches", "call", "deep", "again", "booked", "payouts", "spawn", "impatient", "hurry", "stoppable", "wait", "price"}
+	kinds := []string{"charge", "charge", "branches", "call", "deep", "wide", "again", "booked", "payouts", "spawn", "impatient", "hurry", "stoppable", "wait", "price"}
 	for i := range 2 + s.r.IntN(5) {
 		p.steps = append(p.steps, step{kinds[s.r.IntN(len(kinds))], fmt.Sprintf("s%d", i)})
 	}
@@ -738,7 +738,7 @@ func (s *story) childrenOf(v journal.View, r journal.Record) []journal.ChildLink
 			add(l)
 		}
 	}
-	for _, p := range v.Past {
+	for _, p := range slices.Backward(v.Past) {
 		for _, l := range p.Children {
 			id, _, _ := strings.Cut(l.Record, "#")
 			if r.Request != "" && l.Identity == r.Request || r.Kind == journal.KindSpawn && id == r.ID && p.Instance == v.Instance {

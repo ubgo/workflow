@@ -108,7 +108,7 @@ type RunState struct {
 	KeepDone      bool              `json:"keepDone,omitempty"`
 	DropSignals   bool              `json:"dropSignals,omitempty"`
 	// KeepCompensated names the effects of this attempt's children that keep
-	// their keys although they were compensated.
+	// their keys although they were compensated, each child by its identity.
 	KeepCompensated []string               `json:"keepCompensated,omitempty"`
 	NeedsKey        []string               `json:"needsKey,omitempty"`
 	Held            bool                   `json:"held,omitempty"` // given back until DueAt: nothing makes it due sooner

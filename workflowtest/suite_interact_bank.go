@@ -132,7 +132,7 @@ var (
 
 // bankFlows are the children a program starts.
 type bankFlows struct {
-	child, deep, again, stoppable, unbook workflow.Flow[string, string]
+	child, deep, wide, again, stoppable, unbook workflow.Flow[string, string]
 }
 
 func (b *bank) flows() bankFlows {
@@ -169,6 +169,21 @@ func (b *bank) flows() bankFlows {
 			return "", errors.Join(err, uerr)
 		}
 		return out + "+" + last, nil
+	})
+	// children of its own, all or nothing
+	f.wide = workflow.Define("interact-wide", func(ctx workflow.Ctx, in string) (string, error) {
+		g, err := workflow.Spawn(ctx, "each", f.child, []string{in + " one", in + " two"})
+		if err != nil {
+			return "", err
+		}
+		r, err := workflow.Wait(ctx, "all", g.Done())
+		if err != nil {
+			return "", err
+		}
+		if r.Failed+r.Cancelled > 0 {
+			return "", fmt.Errorf("%d of a child's children failed", r.Failed+r.Cancelled)
+		}
+		return r.Children[0].Out + "+" + r.Children[1].Out, nil
 	})
 	// two generations: the second carries what the first made
 	self := workflow.Ref[string, string]("interact-again")
@@ -271,6 +286,8 @@ func (b *bank) flow(p program) func(workflow.Ctx, interactState) (interactState,
 				failed = call("call", kids.child, item, false)
 			case "deep":
 				failed = call("deep", kids.deep, item, x.id > "s3")
+			case "wide":
+				failed = call("wide", kids.wide, item, false)
 			case "again":
 				failed = call("again", kids.again, item, false)
 			case "branches":

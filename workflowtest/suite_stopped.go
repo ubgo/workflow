@@ -179,10 +179,20 @@ func stoppedCases(t *testing.T, h Harness) {
 				workflow.JobRetry(workflow.RetryPolicy{Attempts: 5, Initial: time.Hour}))
 			s.world.failNext(c.run, c.err)
 			for range 3 { // a process that ends during the wait, three times
-				ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				ctx, stop := context.WithCancel(context.Background())
+				go func() { // not before the wait is saved: a try that is cut short says nothing
+					for ctx.Err() == nil {
+						v, err := s.store.View(ctx, journal.RunID(c.run))
+						if err == nil && v.DueAt.After(s.clock.Now()) {
+							time.Sleep(5 * time.Millisecond)
+							stop()
+						}
+						time.Sleep(time.Millisecond)
+					}
+				}()
 				_, err := workflow.RunInline(ctx, fl, "x", workflow.Store(s.store), s.still(), workflow.RunIDOf(workflow.RunID(c.run)))
 				stop()
-				if !errors.Is(err, context.DeadlineExceeded) {
+				if !errors.Is(err, context.Canceled) {
 					s.Fatalf("%s: %v", c.run, err)
 				}
 			}

@@ -28,8 +28,9 @@ import (
 type call struct {
 	id    string
 	kind  journal.Kind
-	what  string // the identity: an action, signal or child flow; "" where a call has none
-	canon []byte // the canonical input; nil where a call has none
+	what  string       // the identity: an action, signal or child flow; "" where a call has none
+	canon []byte       // the canonical input; nil where a call has none
+	in    reflect.Type // of the input
 }
 
 // match is a call's place in the history.
@@ -163,16 +164,18 @@ func (p *pass) sameCall(m match, c call) error {
 	if fp == r.InputFP {
 		return nil
 	}
-	return fmt.Errorf("%w: %s was saved with another input (%s) (%s)", ErrChanged, m.key, p.differs(r, c.canon), howToBump)
+	return fmt.Errorf("%w: %s was saved with another input (%s) (%s)", ErrChanged, m.key, p.differs(r, c), howToBump)
 }
 
-// differs names the fields of an input that changed, for the message only.
-func (p *pass) differs(r journal.Record, now []byte) string {
+// differs names the fields of an input that changed, for the message only. The
+// message is saved in plain, so under a codec only names the type itself has
+// are shown: the keys of a map are data.
+func (p *pass) differs(r journal.Record, c call) string {
 	var was json.RawMessage
 	if r.Canon == nil || p.open(r.Codec, r.Key, journal.PayloadInput, r.Canon, &was) != nil {
 		return "the value changed"
 	}
-	a, b := objectOf(was), objectOf(now)
+	a, b := objectOf(was), objectOf(c.canon)
 	if a == nil || b == nil {
 		return "the value changed"
 	}
@@ -188,6 +191,12 @@ func (p *pass) differs(r journal.Record, now []byte) string {
 		}
 	}
 	slices.Sort(names)
+	if p.codec.Name() != journal.JSONCodec || r.Codec != journal.JSONCodec {
+		known := fieldNames(c.in)
+		if names = slices.DeleteFunc(names, func(n string) bool { return !known[n] }); len(names) == 0 {
+			return "the value changed"
+		}
+	}
 	return "fields " + strings.Join(names, ", ")
 }
 
