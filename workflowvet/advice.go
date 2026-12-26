@@ -55,7 +55,13 @@ func (u *unit) determinism(body ast.Node) {
 			if u.unordered(n.X) && u.makesCall(n.Body) {
 				u.advise(n.Pos(), "saved calls made while ranging over a map come in another order on the next pass: sort the keys first")
 			}
-		case *ast.SelectorExpr: // a field of a package variable
+		case *ast.SelectorExpr: // a clock kept as a value, or a field of a package variable
+			if f, ok := u.info.Uses[n.Sel].(*types.Func); ok && !called(n, stack) {
+				if what := changes(f); what != "" {
+					u.advise(n.Pos(), "a flow body uses "+f.Pkg().Name()+"."+f.Name()+" as a value, and "+what+" differs on its next pass: read it inside workflow.Run")
+				}
+				return true
+			}
 			id := rootIdent(n)
 			if f, ok := u.info.Uses[n.Sel].(*types.Var); !ok || !f.IsField() || id == nil || assigned(n, stack) {
 				return true
@@ -75,6 +81,20 @@ func (u *unit) determinism(body ast.Node) {
 		}
 		return true
 	})
+}
+
+// called reports whether an expression is the function of a call.
+func called(e ast.Expr, stack []ast.Node) bool {
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch p := stack[i].(type) {
+		case *ast.ParenExpr:
+			continue
+		case *ast.CallExpr:
+			return astutil.Unparen(p.Fun) == e
+		}
+		return false
+	}
+	return false
 }
 
 // changesInside is changes for what a function of the package reads itself or
@@ -208,7 +228,7 @@ func (u *unit) helperCalls(c *ast.CallExpr, seen map[ast.Node]bool) bool {
 func (u *unit) goroutines(body ast.Node) {
 	raw := func(l *ast.FuncLit, how string) {
 		ast.Inspect(l.Body, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok && u.saved(c) != "" {
+			if c, ok := n.(*ast.CallExpr); ok && (u.saved(c) != "" || u.helperCalls(c, map[ast.Node]bool{})) {
 				u.advise(c.Pos(), "a saved call "+how+": only the flow's own goroutines may make one: use workflow.Go and the Ctx it gives")
 				return false
 			}
@@ -229,6 +249,11 @@ func (u *unit) goroutines(body ast.Node) {
 			if f, _ := typeutil.Callee(u.info, n).(*types.Func); f != nil && f.Pkg() != nil && strings.HasSuffix(f.Pkg().Path(), "sync/errgroup") && (f.Name() == "Go" || f.Name() == "TryGo") {
 				if l, ok := astutil.Unparen(n.Args[0]).(*ast.FuncLit); ok {
 					raw(l, "in an errgroup")
+					return false
+				}
+			} else if f != nil && f.FullName() == "(*sync.WaitGroup).Go" {
+				if l, ok := astutil.Unparen(n.Args[0]).(*ast.FuncLit); ok {
+					raw(l, "in a WaitGroup's goroutine")
 					return false
 				}
 			}
@@ -257,6 +282,21 @@ func (u *unit) outerCtx(l *ast.FuncLit) {
 	})
 }
 
+// holdsCtx reports whether a type is a Ctx, or a struct with one in it.
+func holdsCtx(t types.Type) bool {
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	if s, ok := t.Underlying().(*types.Struct); ok {
+		for i := range s.NumFields() {
+			if isCtx(s.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return isCtx(t)
+}
+
 // kept finds a Ctx stored where it outlives its pass.
 func (u *unit) kept() {
 	for _, f := range u.files {
@@ -275,7 +315,7 @@ func (u *unit) kept() {
 						continue
 					}
 					for _, id := range v.Names {
-						if o := u.info.Defs[id]; o != nil && o.Parent() == u.pkg.Scope() && isCtx(o.Type()) {
+						if o := u.info.Defs[id]; o != nil && o.Parent() == u.pkg.Scope() && holdsCtx(o.Type()) {
 							u.advise(id.Pos(), "a workflow.Ctx in a package variable outlives its pass: pass it as an argument")
 						}
 					}

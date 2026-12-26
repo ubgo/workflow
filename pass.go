@@ -185,6 +185,7 @@ type bodyEnd struct {
 	out      []byte
 	err      error
 	returned bool
+	panicked bool
 }
 
 // do runs the body and waits for every goroutine it owns.
@@ -250,7 +251,7 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 	}()
 	defer func() {
 		if v := recover(); v != nil { // code between calls panicked; a park is not a panic
-			end.err, end.returned = panicError("in the flow's body", v), true
+			end.err, end.returned, end.panicked = panicError("in the flow's body", v), true, true
 		}
 	}()
 	sc := newScope(p, p.base, false)
@@ -534,14 +535,14 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 	switch {
 	case p.parked > 0 && len(p.pending) > 0 && !p.abandoned:
 		return fail(journal.PassChanged, p.unreachedError("the flow parked while"))
-	case p.parked > 0:
+	case p.parked > 0 && !end.panicked: // one in a defer, after the park or a ContinueAsNew, fails the run
 		out.End, out.WakeAt, out.Waiting = journal.PassWaiting, p.wakeAt, p.waits
 		return out
 	case !end.returned && p.next == nil:
 		return fail(journal.PassFailed, errors.New("workflow: the flow's body ended its own goroutine"))
 	case len(p.pending) > 0:
 		return fail(journal.PassChanged, p.unreachedError("the flow returned while"))
-	case p.next != nil:
+	case p.next != nil && !end.panicked:
 		if err := p.forgotten(); err != nil {
 			return fail(journal.PassChanged, err)
 		}

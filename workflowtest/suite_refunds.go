@@ -116,6 +116,24 @@ func resetRefunds(t *testing.T, h Harness) {
 		s.refuses("o", journal.ResetRequest{From: "courier#0"}, "nobody knows whether refund#0 of attempt 1 undid charge#0")
 	})
 
+	h.run(t, "a reset by a body of another version changes nothing", func(s *suite) {
+		mk := func(v int) workflow.Flow[string, string] {
+			return workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+				if _, err := do(ctx, "a", s.plain("a"), in); err != nil {
+					return "", err
+				}
+				return do(ctx, "b", s.plain("b"), in)
+			}, workflow.Version(v))
+		}
+		s.world.failNext("b", errBoom)
+		stops(s, mk(1), "r", "x", workflow.StatusFailed)
+		before := s.dump("r")
+		if _, err := inline(s, mk(2), "r", "x", workflow.ResetFrom("a#0")); !errors.Is(err, journal.ErrPinned) {
+			s.Fatal(err)
+		}
+		s.equal("the run", s.dump("r"), before)
+	})
+
 	h.run(t, "NextKey of a child says what of it is made again", func(s *suite) {
 		sub := workflow.Define("sub", func(ctx workflow.Ctx, in string) (string, error) { return do(ctx, "fee", s.keyed("fee"), in) })
 		mid := workflow.Define("mid", func(ctx workflow.Ctx, in string) (string, error) {

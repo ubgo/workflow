@@ -87,7 +87,7 @@ func (u *undoStack) add(ctx workflow.Ctx, step func(workflow.Ctx) error) {
 func (u *undoStack) run(ctx workflow.Ctx, cause error) error {
 	for i := len(u.steps) - 1; i >= 0; i-- {
 		if err := u.steps[i](workflow.Compensating(ctx, u.calls[i])); err != nil {
-			return errors.Join(cause, err)
+			cause = errors.Join(cause, err) // the others are still owed
 		}
 	}
 	return cause

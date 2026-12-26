@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -236,5 +237,31 @@ func TestSpawnAfterAFailedSpawn(t *testing.T) {
 	}
 	if len(charges) != 1 {
 		t.Fatalf("one card was charged %d times: %v", len(charges), charges)
+	}
+}
+
+// A panic in a deferred function fails the run, also when the body had already
+// handed over to its next generation, or parked.
+func TestPanicInADeferAfterTheBody(t *testing.T) {
+	self := workflow.Ref[int, string]("f")
+	sig := workflow.NewSignal[string]("go")
+	for name, leave := range map[string]func(ctx workflow.Ctx) error{
+		"continued": func(ctx workflow.Ctx) error { return self.ContinueAsNew(ctx, 1) },
+		"parked":    func(ctx workflow.Ctx) error { _, err := workflow.Wait(ctx, "w", sig); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fl := workflow.Define("f", func(ctx workflow.Ctx, n int) (string, error) {
+				if n == 1 {
+					return "second", nil
+				}
+				defer func() { panic("lost") }()
+				return "", leave(ctx)
+			}, workflow.Accepts(sig))
+			out, err := workflow.RunInline(bg, fl, 0)
+			var re *workflow.RunError
+			if !errors.As(err, &re) || re.Status != workflow.StatusFailed || !strings.Contains(err.Error(), "lost") {
+				t.Fatalf("%q %v", out, err)
+			}
+		})
 	}
 }

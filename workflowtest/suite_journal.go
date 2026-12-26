@@ -427,6 +427,8 @@ func JournalSuite(t *testing.T, h Harness) {
 		s.equal("the later Call's deadline", s.view("r").Records[0].WakeAt.Equal(wake), true)
 	})
 
+	storeRules(t, h)
+
 	h.run(t, "a Reset for a parent is done once per parent call", func(s *suite) {
 		p := begin(s, req("p"))
 		spawn := journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Action: "f", Status: journal.StatusRunning, Attempt: 1}
@@ -448,6 +450,13 @@ func JournalSuite(t *testing.T, h Harness) {
 			s.Fatalf("fenced on the parent: %v", err)
 		}
 	})
+}
+
+func unJSON(t *testing.T, b []byte, v any) {
+	t.Helper()
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func mustJSON(t *testing.T, v any) string {

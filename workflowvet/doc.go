@@ -9,6 +9,8 @@
 // parent's Ctx; a Ctx kept past its pass; a side effect in a defer; a lock
 // held across a saved call; an id that names a place in a list.
 //
+// It does not see the keys of a map collected into a slice and used unsorted.
+//
 // Those are advice: they are printed and fail nothing. Three things are
 // errors, because each costs nothing today and everything later:
 //

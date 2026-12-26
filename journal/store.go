@@ -208,6 +208,9 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 				if err := st.same(req); err != nil {
 					return err
 				}
+				if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the reset it asks for, which a refusal after it would leave behind
+					return pinned(st, req)
+				}
 			}
 			if st.Status == RunRunning && !s.opt.Exclusive {
 				return fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", ErrLeaseLost, st.Run)
@@ -236,7 +239,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 			return nil
 		}
 		if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the resume, so a refusal changes nothing
-			return fmt.Errorf("%w: run %s is on version %d, this body is version %d", ErrPinned, st.Run, st.Pin, req.Version)
+			return pinned(st, req)
 		}
 		if resumes {
 			if st.Status == RunFailed && st.plainJob() {
@@ -258,6 +261,10 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 		return nil
 	})
 	return b, err
+}
+
+func pinned(st *RunState, req BeginRequest) error {
+	return fmt.Errorf("%w: run %s is on version %d, this body is version %d", ErrPinned, st.Run, st.Pin, req.Version)
 }
 
 // create makes the run of a request, pinned to its version.

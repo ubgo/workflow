@@ -144,3 +144,14 @@ func TestDeploy(t *testing.T) {
 		t.Fatal(out, err, asked, s.Done)
 	}
 }
+
+// The courier refuses, the stock service is down for the release: the customer must still get the money back.
+func TestAFailedReleaseStillRefunds(t *testing.T) {
+	s := reference.NewShop()
+	s.Refuse["courier.book"] = workflow.Permanent(reference.ErrNoCourier)
+	s.Refuse["stock.release"] = errors.New("stock service is down")
+	_, err := workflowtest.Check(t, reference.PlaceOrder(s), reference.Order{ID: "42", Cents: 500}, workflowtest.Errors(reference.Errors))
+	if !slices.Contains(s.Done, "payments.refund {42 ch_42_1}") {
+		t.Fatalf("the shop did %q and never refunded; the run says %v", s.Done, err)
+	}
+}

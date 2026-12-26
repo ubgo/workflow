@@ -47,7 +47,7 @@ func shapeOf(t types.Type, open []types.Type) *shape {
 		return s
 	}
 	if n, ok := t.(*types.Named); ok {
-		if ownJSON(n) {
+		if ownJSON(n) || n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "encoding/json" && n.Obj().Name() == "Number" { // a string in Go, a number in the bytes
 			return &shape{Kind: types.TypeString(n, nil)}
 		}
 		if i := slices.IndexFunc(open, func(o types.Type) bool { return types.Identical(o, t) }); i >= 0 {

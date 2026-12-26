@@ -423,7 +423,7 @@ type conf struct{ Name string }
 var sig = workflow.NewSignal[int]("go")
 var a = act[string, string]{}
 func label(in string) string { return in + "!" }
-func sorted(m map[string]int) func(func(string) bool) {
+func listed(m map[string]int) func(func(string) bool) {
 	return func(y func(string) bool) {
 		var ks []string
 		for k := range m { ks = append(ks, k) }
@@ -432,10 +432,125 @@ func sorted(m map[string]int) func(func(string) bool) {
 }
 var F = workflow.Define("f", func(ctx workflow.Ctx, in map[string]int) (string, error) {
 	c := conf{Name: "x"}
-	for k := range sorted(in) { if _, err := workflow.Do(ctx, "a", a, label(k)+c.Name); err != nil { return "", err } }
+	for k := range listed(in) { if _, err := workflow.Do(ctx, "a", a, label(k)+c.Name); err != nil { return "", err } }
 	_, err := workflow.Wait(ctx, "w", sig)
 	return "", err
 }, workflow.Accepts(sig))`); got != "" {
 		t.Error(got)
+	}
+}
+
+// TestAdviceOutOfSight: a rule broken one function away, in a goroutine another
+// call starts, through a function kept as a value or in a field.
+func TestAdviceOutOfSight(t *testing.T) {
+	const one = `
+func one(ctx workflow.Ctx, k string) error { _, err := workflow.Do(ctx, "a", act[string, string]{}, k); return err }
+`
+	for name, s := range map[string]string{
+		"go literal, call in a helper": one + `
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	go func() { _ = one(ctx, in) }()
+	return "", nil
+})`,
+		"branch literal, outer ctx to helper": one + `
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	u := workflow.Go(ctx, func(c workflow.Ctx) (string, error) { return "", one(ctx, in) })
+	return u.Get(ctx)
+})`,
+		"WaitGroup.Go": `
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _ = workflow.Do(ctx, "a", act[string, string]{}, in) })
+	wg.Wait()
+	return "", nil
+})`,
+		"lock held over a call": `
+var mu sync.Mutex
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	mu.Lock()
+	s, err := workflow.Do(ctx, "a", act[string, string]{}, in)
+	mu.Unlock()
+	return s, err
+})`,
+		"time.Now as value": `
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	now := time.Now
+	if now().Hour() > 3 { return "", nil }
+	return workflow.Do(ctx, "a", act[string, string]{}, in)
+})`,
+		"embedded ctx kept in struct var": `
+type h struct { workflow.Ctx }
+var keep h
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	keep = h{ctx}
+	return "", nil
+})`,
+		"defer closure with ctx side effect": `
+func notify(ctx context.Context) {}
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	defer func() { notify(ctx) }()
+	return workflow.Do(ctx, "a", act[string, string]{}, in)
+})`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := adviceOn(t, s); got == "" {
+				t.Error("silent")
+			}
+		})
+	}
+}
+
+func adviceOn(t *testing.T, s string) string {
+	r := newRelease(t)
+	head := strings.Replace(app, `"time"`, "\"sync\"\n\t\"time\"", 1) + "\nvar _ sync.Mutex\n"
+	r.write("app.go", head+s)
+	found, err := Check(Options{Dir: r.dir, Env: alone()}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, f := range found {
+		out = append(out, f.String())
+	}
+	return strings.Join(out, "\n")
+}
+
+const numberTypes = `
+type P struct { A string; F FIELD }
+type R struct { X RES }
+var sig = workflow.NewSignal[S]("go")
+type S struct { V SIGF }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	r, err := workflow.Do(ctx, "x", act[P, R]{}, P{A: in})
+	_ = r
+	if err != nil { return "", err }
+	_, err = workflow.Wait(ctx, "w", sig)
+	return "", err
+}, workflow.Accepts(sig))
+`
+
+func TestJSONNumberIsNotAString(t *testing.T) {
+	r := newRelease(t)
+	check := func(field string, o Options) int {
+		src := strings.Replace(app, `"time"`, "\"encoding/json\"\n\t\"time\"", 1) + "\nvar _ json.Number\n"
+		r.write("app.go", src+rep(numberTypes, "FIELD", field, "RES", "int", "SIGF", "int"))
+		o.Dir, o.Env = r.dir, alone()
+		found, err := Check(o, ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, f := range found {
+			if !f.Advice {
+				n++
+			}
+		}
+		return n
+	}
+	if n := check("json.Number", Options{Update: true}); n != 0 {
+		t.Fatalf("setup: %d findings", n)
+	}
+	if check("string", Options{}) == 0 {
+		t.Error("json.Number became string and nothing was said")
 	}
 }

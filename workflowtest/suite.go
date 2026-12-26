@@ -48,7 +48,10 @@ func (s *suite) options(run string, opts []workflow.InlineOption) []workflow.Inl
 
 func inline[In, Out any](s *suite, fl workflow.Flow[In, Out], run string, in In, opts ...workflow.InlineOption) (Out, error) {
 	s.Helper()
-	return workflow.RunInline(context.Background(), fl, in, s.options(run, opts)...)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	defer time.AfterFunc(time.Minute, stop).Stop() // a wrong store may offer one signal for ever
+	return workflow.RunInline(ctx, fl, in, s.options(run, opts)...)
 }
 
 // done runs a flow and fails the case unless it ends done.
