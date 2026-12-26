@@ -375,6 +375,9 @@ func waitsFor(ws []journal.Waiting) string {
 		return "its next try"
 	}
 	w := ws[0]
+	if at, own := journal.AddressOf(w.Signal); own {
+		return "the children of " + at.Key
+	}
 	switch {
 	case w.Child != "":
 		return "child " + w.Child
