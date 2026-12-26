@@ -1,0 +1,316 @@
+package workflow
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+// Ctx is the handle a flow body, a Go branch and a helper that makes saved
+// calls receive. It is a context.Context, so it passes to any code that takes
+// one; only a pass makes a Ctx, so a saved call made with a plain
+// context.Context does not compile. A struct that embeds a Ctx is one too, and
+// its own values reach the calls.
+type Ctx interface {
+	context.Context
+	flowScope() *scope
+}
+
+// flowCtx is the Ctx a pass makes.
+type flowCtx struct {
+	context.Context
+	sc *scope
+}
+
+func (c flowCtx) flowScope() *scope { return c.sc }
+
+// Value answers the flow marker, by which a host refuses its own methods.
+func (c flowCtx) Value(key any) any {
+	if key == (journal.FlowMarker{}) {
+		return c.sc
+	}
+	return c.Context.Value(key)
+}
+
+// valuesCtx takes its values from another context and everything else, the
+// library's own values included, from the flow's.
+type valuesCtx struct {
+	context.Context
+	from context.Context
+}
+
+func (c valuesCtx) Value(key any) any {
+	switch key.(type) {
+	case journal.FlowMarker, callStateKey, compensatesKey:
+		return c.Context.Value(key)
+	}
+	return c.from.Value(key)
+}
+
+// WithValues returns a Ctx of the same scope whose values come from from (a
+// span a tracer started, a logger), while its deadline and cancellation stay
+// the Ctx's own.
+func WithValues(ctx Ctx, from context.Context) Ctx {
+	sc, ok := scopeIn(ctx)
+	if !ok || from == nil {
+		return ctx
+	}
+	return flowCtx{Context: valuesCtx{Context: ctx, from: from}, sc: sc}
+}
+
+// scope is one goroutine of a pass that may make saved calls: the body's, or
+// a Go branch's.
+type scope struct {
+	p      *pass
+	branch bool
+	owner  int64
+	busy   atomic.Int32 // calls of this scope running now
+	last   *CallRef     // the latest call, for LastCall (p.mu held)
+	down   bool         // its goroutine parked (p.mu held)
+
+	// The cancellation and deadline of the Ctx the pass made. A wrapper that
+	// replaces them is refused.
+	done     <-chan struct{}
+	deadline time.Time
+}
+
+func newScope(p *pass, ctx context.Context, branch bool) *scope {
+	sc := &scope{p: p, branch: branch, done: ctx.Done()}
+	sc.deadline, _ = ctx.Deadline()
+	return sc
+}
+
+// scopeIn asks a Ctx for its scope; false for a nil Ctx, and for a struct
+// that embeds a nil one, whose method call panics.
+func scopeIn(ctx Ctx) (sc *scope, ok bool) {
+	defer func() {
+		if recover() != nil {
+			sc, ok = nil, false
+		}
+	}()
+	if ctx == nil {
+		return nil, false
+	}
+	sc = ctx.flowScope()
+	return sc, sc != nil
+}
+
+// scopeOf returns the scope of a live Ctx, refusing every way to hold a
+// wrong one.
+func scopeOf(ctx Ctx) (*scope, error) {
+	sc, ok := scopeIn(ctx)
+	if !ok {
+		return nil, errNoFlow
+	}
+	if sc.p.closed.Load() {
+		return nil, errPassEnded
+	}
+	if dl, _ := ctx.Deadline(); ctx.Done() != sc.done || !dl.Equal(sc.deadline) {
+		return nil, sc.p.halt(errOverridden)
+	}
+	return sc, nil
+}
+
+// Info returns what is fixed about the run within a generation: its ref,
+// flow, version, generation, the pin before, the tick and the labels. It is
+// the same on every pass, so a body may branch on it.
+func Info(ctx Ctx) RunInfo {
+	sc, err := scopeOf(ctx)
+	if err != nil {
+		return RunInfo{}
+	}
+	p := sc.p
+	labels := make(map[string]string, len(p.run.Labels))
+	for k, v := range p.run.Labels {
+		labels[k] = v
+	}
+	return RunInfo{Ref: RunRef{Flow: p.flow, ID: p.req.Run}, Flow: p.flow, Version: p.run.Version, Tick: p.run.Tick, Labels: labels,
+		Generation: p.run.Generation, PrevPin: p.run.PrevPin}
+}
+
+// Progress publishes a value for people to see while the run goes on
+// (RunInfo.Progress). It is not a saved call: only the last value is kept.
+func Progress(ctx Ctx, v any) error {
+	sc, err := scopeOf(ctx)
+	if err != nil {
+		return err
+	}
+	p := sc.p
+	b, err := encodeResult(v)
+	if err != nil {
+		return fmt.Errorf("progress: %w", err)
+	}
+	if b, err = p.seal("", journal.PayloadOutput, b); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.progress = b
+	p.mu.Unlock()
+	return nil
+}
+
+type (
+	callStateKey   struct{}
+	compensatesKey struct{}
+)
+
+// callState is what a running call's ctx carries: its key, and how many equal
+// runs and signals it made, for the keys derived from it.
+type callState struct {
+	key    string
+	dry    bool
+	hash   func(context.Context, []byte) (string, error)
+	mu     sync.Mutex
+	counts map[string]int
+}
+
+// derive is the key of the next start or send of this call that carries
+// canon: made again with the same content it finds what it made before.
+func (c *callState) derive(ctx context.Context, what, name string, canon []byte) (string, error) {
+	h, err := c.hash(ctx, canon)
+	if err != nil {
+		return "", err
+	}
+	h = h[:hashDigits]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.counts == nil {
+		c.counts = map[string]int{}
+	}
+	slot := what + "/" + name + "/" + h
+	n := c.counts[slot]
+	c.counts[slot]++
+	return derived(c.key, what, name, h, n), nil
+}
+
+// callCtx is the plain context a call's function gets: the flow's values and
+// cancellation, the call's state, and no flow marker, since inside a call the
+// code talks to the world like any program.
+type callCtx struct {
+	context.Context
+	cs *callState
+}
+
+func (c callCtx) Value(key any) any {
+	switch key.(type) {
+	case journal.FlowMarker, compensatesKey:
+		return nil
+	case callStateKey:
+		return c.cs
+	}
+	return c.Context.Value(key)
+}
+
+// CallKey returns the idempotency key of the call running on ctx, to send to
+// an outside API. In a Do it names the request: the call's id, its input and
+// how many equal requests came before, so every try, every worker and every
+// reset with the same input sends the same key, and a corrected input a new
+// one. In a Run, which has no input, it is new at each reset. In a plain job's
+// body, outside any call, it is the job's one key; a body that reads it may
+// not make a saved call that runs or waits after. ok is false outside a flow.
+func CallKey(ctx context.Context) (string, bool) {
+	if cs, ok := ctx.Value(callStateKey{}).(*callState); ok {
+		return cs.key, true
+	}
+	if sc, ok := ctx.Value(journal.FlowMarker{}).(*scope); ok {
+		cs, err := sc.p.asJob("CallKey")
+		if err != nil {
+			return "", false
+		}
+		return cs.key, true
+	}
+	return "", false
+}
+
+// asJob lets a body act as one call, under the body key: only while it is a
+// plain job, and once it did, it stays one. Which pass it is never decides,
+// so the same code never works once and fails later.
+func (p *pass) asJob(what string) (*callState, error) {
+	if p.closed.Load() {
+		return nil, errPassEnded
+	}
+	p.mu.Lock()
+	flow := p.flowCall
+	if flow == "" {
+		p.jobUse = what
+	}
+	p.mu.Unlock()
+	if flow != "" {
+		return nil, p.halt(fmt.Errorf("%w: %s in a flow's body after its call %s: it is not a saved call, so every pass would make it again (start a run with Spawn or Call; send, start or read CallKey inside a Do or Run)", ErrMisuse, what, flow))
+	}
+	return p.body, nil
+}
+
+// hostCall classes a host call by its ctx. Inside a call it returns the
+// call's state; with a job body's Ctx, the body's; outside any flow, nil. A
+// flow's Ctx is refused for every other host call.
+func hostCall(ctx context.Context, what string, job bool) (*callState, error) {
+	if ctx == nil {
+		return nil, fmt.Errorf("%w: %s with a nil context", ErrMisuse, what)
+	}
+	cs, _ := ctx.Value(callStateKey{}).(*callState)
+	if sc, ok := ctx.Value(journal.FlowMarker{}).(*scope); ok {
+		if !job {
+			return nil, sc.p.halt(fmt.Errorf("%w: %s with a flow's Ctx: it is not a saved call, so every pass would make it again (make it inside a Do or Run)", ErrMisuse, what))
+		}
+		var err error
+		if cs, err = sc.p.asJob(what); err != nil {
+			return nil, err
+		}
+	}
+	if cs != nil && cs.dry {
+		return nil, fmt.Errorf("%w: %s inside a dry run", ErrNoDryRun, what)
+	}
+	return cs, nil
+}
+
+// CallRef names one saved call of this run: its key and the attempt that made
+// it. Only the library makes one.
+type CallRef struct {
+	run     RunID
+	key     string
+	attempt int
+}
+
+// Key is the call's key, "charge#0".
+func (c CallRef) Key() string { return c.key }
+
+// LastCall returns the saved call made most recently on ctx's goroutine in
+// this pass (Do, Run, Call or Spawn), and false when there is none. It is the
+// same on every pass.
+func LastCall(ctx Ctx) (CallRef, bool) {
+	sc, err := scopeOf(ctx)
+	if err != nil {
+		return CallRef{}, false
+	}
+	sc.p.mu.Lock()
+	defer sc.p.mu.Unlock()
+	if sc.last == nil {
+		return CallRef{}, false
+	}
+	return *sc.last, true
+}
+
+// Compensating returns a Ctx of the same scope whose saved calls are recorded
+// as undoing the call c names. A reset reads the link: it never keeps an
+// effect whose compensation it sends to history. It changes nothing about how
+// calls run or match. A CallRef of another run, or of a call this pass has not
+// made, fails the run with ErrMisuse.
+func Compensating(ctx Ctx, c CallRef) Ctx {
+	sc, err := scopeOf(ctx)
+	if err != nil {
+		return ctx
+	}
+	p := sc.p
+	p.mu.Lock()
+	made := c.run == p.req.Run && p.reached[c.key]
+	p.mu.Unlock()
+	if !made {
+		_ = p.halt(fmt.Errorf("%w: Compensating names call %q, which this pass of run %s has not made", ErrMisuse, c.key, p.req.Run))
+	}
+	return flowCtx{Context: context.WithValue(ctx, compensatesKey{}, c.key), sc: sc}
+}

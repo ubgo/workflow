@@ -1,0 +1,90 @@
+package journal
+
+import "time"
+
+// View is a whole run as a store shows it to people and tools: the run page,
+// an export for the replay gate, undo.
+type View struct {
+	Run           RunID             `json:"run"`
+	Flow          string            `json:"flow"`
+	Key           string            `json:"key,omitempty"`
+	Label         string            `json:"label,omitempty"`
+	Labels        map[string]string `json:"labels,omitempty"`
+	Dry           bool              `json:"dry,omitempty"`
+	Status        RunStatus         `json:"status"`
+	Pin           int               `json:"pin"`
+	Version       int               `json:"version"` // the version the current generation started on
+	PrevPin       int               `json:"prevPin,omitempty"`
+	Instance      string            `json:"instance"`
+	FirstInstance string            `json:"firstInstance"`
+	Generation    int               `json:"generation"`
+	Attempt       int               `json:"attempt"`
+	Attempts      []AttemptEnd      `json:"attempts,omitempty"`
+	KeyHash       string            `json:"keyHash,omitempty"`
+	Tick          time.Time         `json:"tick,omitzero"`
+	StartInput    []byte            `json:"startInput,omitempty"`
+	Input         []byte            `json:"input,omitempty"` // the current generation's
+	Writer        string            `json:"writer,omitempty"`
+	Output        []byte            `json:"output,omitempty"`
+	Err           *SavedError       `json:"err,omitempty"`
+	Anchor        string            `json:"anchor,omitempty"`
+	DueAt         time.Time         `json:"dueAt,omitzero"`
+	Waits         []Waiting         `json:"waits,omitempty"`
+	Progress      []byte            `json:"progress,omitempty"`
+	Created       time.Time         `json:"created,omitzero"`
+	Ended         time.Time         `json:"ended,omitzero"`
+	TimeoutFrom   time.Time         `json:"timeoutFrom,omitzero"` // what a whole-run timeout counts from
+	BodyTries     int               `json:"bodyTries,omitempty"`
+	BodyDefinite  bool              `json:"bodyDefinite,omitempty"` // the body's last try failed with a definite no
+	BodyErrs      []SavedError      `json:"bodyErrs,omitempty"`
+	Declines      map[string]int    `json:"declines,omitempty"`
+	Parent        *Parent           `json:"parent,omitempty"`
+	Children      []ChildLink       `json:"children,omitempty"`
+	Records       []Record          `json:"records"`          // the current attempt's, and the kept signals
+	Inputs        map[string][]byte `json:"inputs,omitempty"` // the current records' inputs, by key
+	Past          []Stretch         `json:"past,omitempty"`   // ended attempts and generations, oldest first
+	Page          []Record          `json:"page,omitempty"`   // events the library wrote on the run's page
+}
+
+// AttemptEnd is an attempt a reset ended.
+type AttemptEnd struct {
+	N      int       `json:"n"`
+	From   string    `json:"from"`
+	Status RunStatus `json:"status"` // the run's status when it was reset
+	Ended  time.Time `json:"ended,omitzero"`
+}
+
+// Stretch is what one attempt left behind in one generation: records a reset
+// or a ContinueAsNew moved out of the current ones. A pass never reads it.
+type Stretch struct {
+	Instance   string      `json:"instance"`
+	Generation int         `json:"generation"`
+	Attempt    int         `json:"attempt"`
+	Records    []Record    `json:"records"`
+	Children   []ChildLink `json:"children,omitempty"`
+}
+
+// ChildLink is a child run a Call or Spawn record started.
+type ChildLink struct {
+	Run      RunID  `json:"run"`
+	Record   string `json:"record"`   // the key of the Call or Spawn
+	Identity string `json:"identity"` // the child's identity
+	Detached bool   `json:"detached,omitempty"`
+}
+
+// Untaken returns the kept signals no current record has taken.
+func (v View) Untaken() []Record {
+	took := map[string]bool{}
+	for _, r := range v.Records {
+		if r.Took != "" {
+			took[r.Took] = true
+		}
+	}
+	var out []Record
+	for _, r := range v.Records {
+		if r.Kind == KindSignal && !took[r.Key] {
+			out = append(out, r)
+		}
+	}
+	return out
+}

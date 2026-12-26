@@ -1,0 +1,389 @@
+package journal
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"slices"
+	"sort"
+	"strconv"
+	"time"
+)
+
+// Store is an InlineStore over a Table: the rules of a journal, written once.
+type Store struct {
+	t   Table
+	opt StoreOptions
+}
+
+// StoreOptions are what a Store asks of the code around it.
+type StoreOptions struct {
+	// Now is the store's clock, read when a signal is kept without a time of
+	// its own; nil is the wall clock.
+	Now func() time.Time
+	// Exclusive says a Begin only reaches the Store when no other holder of
+	// the run is alive (the file store takes a lock file first), so an
+	// operator may take a run its dead worker left running.
+	Exclusive bool
+}
+
+// NewStore returns the store that keeps its runs in t.
+func NewStore(t Table, opt StoreOptions) *Store {
+	if opt.Now == nil {
+		opt.Now = time.Now
+	}
+	return &Store{t: t, opt: opt}
+}
+
+// find returns a run or ErrNotFound.
+func find(tx Tx, id RunID) (*RunState, error) {
+	st, err := tx.Run(id)
+	if err == nil && st == nil {
+		err = fmt.Errorf("%w: run %s", ErrNotFound, id)
+	}
+	return st, err
+}
+
+// Snapshot implements Journal.
+func (s *Store) Snapshot(ctx context.Context, run RunID) (Snapshot, error) {
+	var out Snapshot
+	err := s.t.Update(ctx, func(tx Tx) error {
+		st, err := find(tx, run)
+		if err != nil {
+			return err
+		}
+		out = Snapshot{Records: st.records(), Declines: copyMap(st.Declines)}
+		return nil
+	})
+	return out, err
+}
+
+// records are the current records and kept signals, in Seq order.
+func (st *RunState) records() []Record {
+	out := make([]Record, 0, len(st.Calls)+len(st.Signals))
+	for _, s := range st.Calls {
+		out = append(out, s.Record)
+	}
+	for _, s := range st.Signals {
+		out = append(out, s.Record)
+	}
+	sortBySeq(out)
+	return out
+}
+
+func sortBySeq(recs []Record) {
+	sort.Slice(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
+}
+
+// Put implements Journal.
+func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record) error {
+	return s.t.Update(ctx, func(tx Tx) error {
+		st, err := find(tx, run)
+		if err != nil {
+			return err
+		}
+		if !st.leased(lease) {
+			return ErrLeaseLost
+		}
+		if st.Calls == nil {
+			st.Calls = map[string]*Stored{}
+		}
+		for _, r := range recs {
+			input := r.Input
+			if old := st.Calls[r.Key]; old != nil {
+				r.Seq = old.Record.Seq
+				if input == nil {
+					input = old.Input
+				}
+			} else {
+				st.Seq++
+				r.Seq = st.Seq
+			}
+			st.Calls[r.Key] = st.stored(r, input)
+		}
+		return nil
+	})
+}
+
+// Input implements Journal.
+func (s *Store) Input(ctx context.Context, run RunID, key string) ([]byte, error) {
+	var out []byte
+	err := s.t.Update(ctx, func(tx Tx) error {
+		st, err := find(tx, run)
+		if err != nil {
+			return err
+		}
+		c := st.Calls[key]
+		if c == nil {
+			return fmt.Errorf("%w: record %s of run %s", ErrNotFound, key, run)
+		}
+		out = c.Input
+		return nil
+	})
+	return out, err
+}
+
+// View implements InlineStore.
+func (s *Store) View(ctx context.Context, run RunID) (View, error) {
+	var out View
+	err := s.t.Update(ctx, func(tx Tx) error {
+		st, err := find(tx, run)
+		if err != nil {
+			return err
+		}
+		out = st.view()
+		return nil
+	})
+	return out, err
+}
+
+func (st *RunState) view() View {
+	v := View{Run: st.Run, Flow: st.Flow, Key: st.Key, Label: st.Label, Labels: copyMap(st.Labels), Dry: st.Dry, Status: st.Status, Pin: st.Pin,
+		Version: st.Version, PrevPin: st.PrevPin, Instance: st.Instance, FirstInstance: st.FirstInstance, Generation: st.Generation,
+		Attempt: st.Attempt, Attempts: slices.Clone(st.Attempts), KeyHash: st.KeyHash, StartInput: st.StartInput, Input: st.Input,
+		Writer: st.Writer, Output: st.Output, Err: st.Err, Anchor: st.Anchor, DueAt: st.DueAt, Waits: slices.Clone(st.Waits),
+		Progress: st.Progress, Created: st.Created, Ended: st.Ended, TimeoutFrom: st.TimeoutFrom, BodyTries: st.BodyTries, BodyDefinite: st.BodyDefinite && st.Status == RunFailed, BodyErrs: slices.Clone(st.BodyErrs),
+		Declines: copyMap(st.Declines), Children: slices.Clone(st.Children), Records: st.records(), Inputs: map[string][]byte{},
+		Page: slices.Clone(st.Page)}
+	if st.Parent != nil {
+		p := *st.Parent
+		v.Parent = &p
+	}
+	for k, c := range st.Calls {
+		if c.Input != nil {
+			v.Inputs[k] = c.Input
+		}
+	}
+	for _, p := range st.Past {
+		x := Stretch{Instance: p.Instance, Generation: p.Generation, Attempt: p.Attempt, Children: slices.Clone(p.Children)}
+		for _, r := range p.Records {
+			rec := r.Record
+			rec.Input = r.Input
+			x.Records = append(x.Records, rec)
+		}
+		sortBySeq(x.Records)
+		v.Past = append(v.Past, x)
+	}
+	return v
+}
+
+func copyMap[V any](m map[string]V) map[string]V {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]V, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// Begin implements RunLock.
+func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
+	var b Begun
+	err := s.t.Update(ctx, func(tx Tx) error {
+		st, err := tx.Run(req.Run)
+		if err != nil {
+			return err
+		}
+		switch {
+		case st == nil && req.Operator:
+			return fmt.Errorf("%w: run %s", ErrNotFound, req.Run)
+		case st == nil:
+			if st, err = create(tx, req); err != nil {
+				return err
+			}
+		case req.Operator:
+			if req.InputFP != "" {
+				if err := st.same(req); err != nil {
+					return err
+				}
+			}
+			if st.Status == RunRunning && !s.opt.Exclusive {
+				return fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", ErrLeaseLost, st.Run)
+			}
+			b = st.lease(true)
+			return nil
+		default:
+			if err := st.same(req); err != nil {
+				return err
+			}
+			if req.Parent != nil {
+				if err := adopt(tx, st, req); err != nil {
+					return err
+				}
+			}
+		}
+		if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
+			if err := end(tx, st, RunCancelled, req.Now); err != nil {
+				return err
+			}
+		}
+		if req.Resume && (st.Status == RunFailed || st.Status == RunChanged) {
+			if st.Status == RunFailed && st.plainJob() {
+				return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
+			}
+			if err := resume(tx, st, req.Now); err != nil {
+				return err
+			}
+		}
+		if st.Status.Stopped() {
+			b = st.begun()
+			return nil
+		}
+		if !Takes(st.Pin, req.Version, req.UpgradeFrom) {
+			return fmt.Errorf("%w: run %s is on version %d, this body is version %d", ErrPinned, st.Run, st.Pin, req.Version)
+		}
+		st.reclaim()
+		if st.BodyStarted.IsZero() {
+			st.BodyStarted = req.Now
+		}
+		b = st.lease(false)
+		return nil
+	})
+	return b, err
+}
+
+// create makes the run of a request, pinned to its version.
+func create(tx Tx, req BeginRequest) (*RunState, error) {
+	first := NewInstanceID()
+	st := &RunState{Schema: SchemaVersion, Run: req.Run, Flow: req.Flow, Key: req.Key, Label: req.Label, Labels: copyMap(req.Labels), Dry: req.Dry,
+		StartInput: req.Input, StartFP: req.InputFP, StartWriter: req.Writer, Input: req.Input, Writer: req.Writer, KeyHash: req.KeyHash,
+		FirstInstance: first, Instance: first, Generation: 1, Attempt: 1, Pin: req.Version, Version: req.Version, Status: RunQueued,
+		Created: req.Now, TimeoutFrom: req.Now, Parent: req.Parent}
+	if req.Parent != nil {
+		if err := link(tx, st); err != nil {
+			return nil, err
+		}
+	}
+	return st, tx.Create(st)
+}
+
+// same refuses a request that names this run but is not it.
+func (st *RunState) same(req BeginRequest) error {
+	switch {
+	case st.Flow != req.Flow:
+		return fmt.Errorf("%w: run %s is a run of flow %s, not %s", ErrMisuse, st.Run, st.Flow, req.Flow)
+	case st.Dry != req.Dry:
+		return fmt.Errorf("%w: run %s: a dry run and a real run are never the same run", ErrMisuse, st.Run)
+	case req.Parent == nil && st.StartFP != req.InputFP && !bytes.Equal(st.StartInput, req.Input):
+		return fmt.Errorf("%w (run %s)", ErrKeyConflict, st.Run)
+	}
+	return nil
+}
+
+// lease gives the run to one holder; any older lease is stale from here on.
+func (st *RunState) lease(operator bool) Begun {
+	st.Token++
+	st.Operator = operator
+	if !operator {
+		st.Status, st.Wake = RunRunning, false
+	}
+	b := st.begun()
+	b.Lease = Lease{Token: strconv.Itoa(st.Token)}
+	return b
+}
+
+func (st *RunState) begun() Begun {
+	return Begun{Status: st.Status, Count: len(st.Calls) + len(st.Signals), Declines: copyMap(st.Declines), Instance: st.Instance,
+		FirstInstance: st.FirstInstance, Generation: st.Generation, Attempt: st.Attempt, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
+		KeyHash: st.KeyHash, Input: st.Input, Writer: st.Writer, Dry: st.Dry, Labels: copyMap(st.Labels), BodyTries: st.BodyTries,
+		BodySnoozes: st.BodySnoozes, BodyReclaims: st.BodyReclaims, BodyStarted: st.BodyStarted, TimeoutFrom: st.TimeoutFrom,
+		KeepDone: st.KeepDone, DropSignals: st.DropSignals, Output: st.Output, Err: st.Err}
+}
+
+// reclaim counts what a dead holder left running, and clears the events of a
+// job's earlier try: the next try writes its own.
+func (st *RunState) reclaim() {
+	crashed := st.Status == RunRunning
+	if crashed {
+		for k, c := range st.Calls {
+			if c.Record.Status == StatusRunning {
+				r := c.Record
+				r.Reclaims++
+				st.Calls[k] = st.stored(r, c.Input)
+			}
+		}
+	}
+	if !st.plainJob() {
+		return
+	}
+	if crashed {
+		st.BodyReclaims++
+	}
+	if len(st.Calls) > 0 && (crashed || st.BodyTries+st.BodySnoozes > 0) {
+		var moved []*Stored
+		for _, c := range st.Calls {
+			moved = append(moved, c)
+		}
+		st.past(moved, nil)
+		st.Calls = nil
+	}
+}
+
+// Deliver implements Journal.
+func (s *Store) Deliver(ctx context.Context, run RunID, sig Record) error {
+	return s.t.Update(ctx, func(tx Tx) error {
+		st, err := find(tx, run)
+		if err != nil {
+			return err
+		}
+		if sig.At.IsZero() {
+			sig.At = s.opt.Now()
+		}
+		return st.deliver(sig)
+	})
+}
+
+// deliver keeps one signal. A delivery of the library's own whose record is
+// no longer current goes to the history, never to a wait.
+func (st *RunState) deliver(sig Record) error {
+	if sig.DeliveryID != "" && st.Delivered[sig.DeliveryID] {
+		return nil
+	}
+	addr, internal := AddressOf(sig.ID)
+	if st.Status.Ended() && !internal {
+		return fmt.Errorf("%w: run %s", ErrRunEnded, st.Run)
+	}
+	if sig.DeliveryID != "" {
+		if st.Delivered == nil {
+			st.Delivered = map[string]bool{}
+		}
+		st.Delivered[sig.DeliveryID] = true
+	}
+	if st.SignalCount == nil {
+		st.SignalCount = map[string]int{}
+	}
+	n := st.SignalCount[sig.ID]
+	st.SignalCount[sig.ID]++
+	st.Seq++
+	sig.Key, sig.Kind, sig.Status, sig.Seq, sig.Attempt = SignalKey(sig.ID, n), KindSignal, StatusDone, st.Seq, st.Attempt
+	kept := st.stored(sig, nil)
+	if internal && (st.Status.Ended() || st.open(addr) == nil) {
+		st.Past = append(st.Past, &PastState{Instance: addr.Instance, Generation: st.generationOf(addr.Instance), Attempt: addr.Attempt, Records: []*Stored{kept}})
+		return nil
+	}
+	st.Signals = append(st.Signals, kept)
+	switch st.Status {
+	case RunWaiting:
+		st.Status, st.DueAt, st.Waits = RunQueued, sig.At, nil
+	case RunRunning:
+		st.Wake = true
+	}
+	return nil
+}
+
+// generationOf is the generation an instance id names; 0 when unknown.
+func (st *RunState) generationOf(instance string) int {
+	if instance == st.Instance {
+		return st.Generation
+	}
+	for _, p := range st.Past {
+		if p.Instance == instance {
+			return p.Generation
+		}
+	}
+	return 0
+}
+
+var _ InlineStore = (*Store)(nil)

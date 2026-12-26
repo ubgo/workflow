@@ -1,0 +1,29 @@
+// Package workflow is one typed contract for background work: plain jobs,
+// delayed jobs, cron jobs and long workflows that stop for days and continue.
+//
+// A flow is a Go function with a name, bound to its types in one value:
+//
+//	var Checkout = workflow.Define("checkout", func(ctx workflow.Ctx, o Order) (Shipment, error) {
+//		charge, err := workflow.Do(ctx, "charge", payments.Charge, payments.ChargeInput{Order: o.ID, Cents: o.Total})
+//		if err != nil {
+//			return Shipment{}, err
+//		}
+//		label, err := workflow.Do(ctx, "courier", courier.Book, courier.BookInput{Order: o.ID})
+//		return Shipment{Charge: charge.ID, Label: label}, err
+//	})
+//
+// A function with no saved call inside is a plain background job. A saved
+// call (Do, Run, Go, Call, Spawn, Sleep, Wait, Select, Event) is kept when it
+// finishes. When a run continues, after a crash, a sleep or a signal, the
+// function runs again from the top and every finished call returns its saved
+// result at once.
+//
+// The rule for authors: decide only on the input and on call results. The
+// time, a random number, a database read and an HTTP request go inside a Do or
+// a Run. When the code no longer fits a waiting run's history, the run stops
+// as changed instead of guessing.
+//
+// The same flow runs with nothing saved (RunInline), on a folder of files
+// (package filestore) and on an engine over a database; only the host
+// changes. This package imports the standard library only.
+package workflow

@@ -1,0 +1,569 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+const (
+	// defaultGrace is how long a stopped pass waits for its goroutines before
+	// it abandons them, and how long a new call waits while nothing moves.
+	defaultGrace       = 5 * time.Second
+	defaultMaxReclaims = 5
+	defaultMaxRecords  = 20_000
+	maxMaxRecords      = 99_999 // a position's count keeps five digits, as the key lengths assume
+	defaultMaxBytes    = 32 << 20
+)
+
+// pass is one execution of a flow's body from the top, where finished calls
+// return their saved results at once. A call that must wait ends its
+// goroutine, so author code after it never runs while the run merely waits.
+type pass struct {
+	req     journal.PassRequest
+	run     journal.Begun
+	flow    string
+	version int
+	retry   RetryPolicy
+	job     RetryPolicy
+	accepts map[string]reflect.Type
+	codec   Codec
+	codes   *ErrorCodes
+	grace   time.Duration
+	limits  journal.Limits
+	base    context.Context // the body's: the host cancels it
+	store   context.Context // for the journal: never cancelled
+	body    *callState      // the body as a job's one call
+
+	fault    atomic.Pointer[error]
+	faulted  chan struct{}
+	closed   atomic.Bool
+	inflight atomic.Int32 // calls running now
+	branches sync.WaitGroup
+
+	mu        sync.Mutex
+	cond      *sync.Cond
+	recs      map[string]journal.Record
+	signals   []keptSignal
+	counts    map[string]int  // uses of each id
+	equal     map[string]int  // equal requests per kind, id and input
+	branchIDs map[string]bool // ids used inside a branch
+	pending   map[string]bool // saved records not reached yet
+	reached   map[string]bool
+	order     []string
+	owners    map[int64]bool // goroutines the pass started
+	active    int            // of those, the ones that can still reach a record
+	waiters   int            // new calls waiting for records
+	waitKey   string
+	moved     time.Time // when a goroutine last made or finished a call
+	bytes     int64     // of saved results
+	flowCall  string    // the first call that made the body a flow
+	jobUse    string    // what the body did as a job's one call
+	parked    int
+	abandoned bool // branches were left blocked on plain Go after the body parked
+	waits     []journal.Waiting
+	wakeAt    time.Time
+	next      *journal.Continue
+	progress  []byte
+	queue     []func() // branches held back, when they run one at a time
+}
+
+func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass {
+	p := &pass{req: req, run: req.Begun, flow: s.name, version: s.version, retry: s.retry, job: s.jobRetry, accepts: map[string]reflect.Type{},
+		codec: codecOr(req.Codec), grace: req.Grace, limits: req.Limits, base: ctx, store: context.WithoutCancel(ctx), faulted: make(chan struct{}),
+		recs: map[string]journal.Record{}, counts: map[string]int{}, equal: map[string]int{}, branchIDs: map[string]bool{}, pending: map[string]bool{},
+		reached: map[string]bool{}, owners: map[int64]bool{}, active: 1, moved: time.Now()}
+	p.cond = sync.NewCond(&p.mu)
+	p.codes, _ = req.Codes.(*ErrorCodes)
+	for _, a := range s.accepts {
+		p.accepts[a.Name] = a.Type
+	}
+	if p.grace <= 0 {
+		p.grace = defaultGrace
+	}
+	if p.limits.Records <= 0 {
+		p.limits.Records = defaultMaxRecords
+	}
+	p.limits.Records = min(p.limits.Records, maxMaxRecords)
+	if p.limits.Bytes <= 0 {
+		p.limits.Bytes = defaultMaxBytes
+	}
+	if p.req.MaxReclaims <= 0 {
+		p.req.MaxReclaims = defaultMaxReclaims
+	}
+	if p.req.Now.IsZero() {
+		p.req.Now = time.Now()
+	}
+	if p.run.KeyHash == "" {
+		p.run.KeyHash = keyHashScheme(p.codec)
+	}
+	p.body = &callState{key: bodyKey(p.run.Instance, p.run.Declines), dry: req.DryRun, hash: func(ctx context.Context, b []byte) (string, error) {
+		return hashUnder(ctx, p.codec, p.run.KeyHash, b)
+	}}
+	return p
+}
+
+// callState is a running call's, with the pass's hash.
+func (p *pass) callState(key string) *callState {
+	return &callState{key: key, dry: p.body.dry, hash: p.body.hash}
+}
+
+func (p *pass) codecInfo(key string, what journal.Payload) CodecInfo {
+	return CodecInfo{Run: p.req.Run, Flow: p.flow, Key: key, Payload: what, Labels: p.run.Labels}
+}
+
+// seal passes plain JSON through the codec; a failure is the store's.
+func (p *pass) seal(key string, what journal.Payload, plain []byte) ([]byte, error) {
+	b, err := p.codec.Marshal(p.store, p.codecInfo(key, what), json.RawMessage(plain))
+	if err != nil {
+		return nil, storeError{fmt.Errorf("codec %s: %w", p.codec.Name(), err)}
+	}
+	return b, nil
+}
+
+// open reads saved bytes through the codec into v, with the one decode rule.
+func (p *pass) open(key string, what journal.Payload, b []byte, v any) error {
+	return openWith(p.store, p.codec, p.codecInfo(key, what), b, v)
+}
+
+func openWith(ctx context.Context, c Codec, info CodecInfo, b []byte, v any) error {
+	var plain json.RawMessage
+	if err := c.Unmarshal(ctx, info, b, &plain); err != nil {
+		return err
+	}
+	return decodeSaved(plain, v)
+}
+
+// refused is the result of a pass that never started its body.
+func (p *pass) refused(err error) journal.PassResult {
+	p.setFault(err)
+	return p.finish(bodyEnd{})
+}
+
+type bodyEnd struct {
+	out      []byte
+	err      error
+	returned bool
+}
+
+// do runs the body and waits for every goroutine it owns.
+func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
+	if p.run.Count > 0 { // a plain job that saved nothing never reads the journal
+		snap, err := p.req.Journal.Snapshot(p.store, p.req.Run)
+		if err != nil {
+			return p.refused(asStoreError(err))
+		}
+		p.load(snap)
+	}
+	if p.flowCall == "" && p.run.BodyReclaims >= p.req.MaxReclaims {
+		return p.refused(fmt.Errorf("%w: the job was running at %d crashes of its worker", errAbandoned, p.run.BodyReclaims))
+	}
+	stop := context.AfterFunc(p.base, func() { // a cancel wakes the calls that wait for records
+		p.mu.Lock()
+		p.cond.Broadcast()
+		p.mu.Unlock()
+	})
+	defer stop()
+	res := make(chan bodyEnd, 1)
+	done := make(chan struct{})
+	go p.root(body, res, done)
+	p.waitOrGrace(done)
+	var end bodyEnd
+	select {
+	case end = <-res:
+	default: // abandoned
+	}
+	p.runBranches()
+	settled := make(chan struct{})
+	go func() { p.branches.Wait(); close(settled) }()
+	if p.stoppedClean(done) && !end.returned && p.next == nil {
+		p.waitParked(settled)
+	} else {
+		p.waitOrGrace(settled)
+	}
+	p.closed.Store(true)
+	return p.finish(end)
+}
+
+// stoppedClean reports whether the body's goroutine is over with no fault and
+// no cancel: it returned, parked or continued as new.
+func (p *pass) stoppedClean(done chan struct{}) bool {
+	select {
+	case <-done:
+		return p.fault.Load() == nil && p.base.Err() == nil
+	default:
+		return false
+	}
+}
+
+// root runs the body in a goroutine of its own, so a park can end it.
+func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done chan<- struct{}) {
+	var end bodyEnd
+	defer func() {
+		p.mu.Lock()
+		p.active--
+		p.checkIdle()
+		p.mu.Unlock()
+		res <- end
+		close(done)
+	}()
+	defer func() {
+		if v := recover(); v != nil { // code between calls panicked; a park is not a panic
+			end.err, end.returned = panicError("in the flow's body", v), true
+		}
+	}()
+	sc := newScope(p, p.base, false)
+	sc.owner = p.own()
+	root := flowCtx{Context: p.base, sc: sc}
+	if p.flowCall != "" || p.req.Replay || len(p.req.Intercept) == 0 {
+		end.out, end.err = body(root)
+	} else { // so far a job: its whole body is one call
+		info := CallInfo{Run: p.req.Run, Key: journal.FromBody, Kind: journal.KindBody, Try: p.run.BodyTries, Labels: p.run.Labels}
+		end.err = p.intercept(callCtx{Context: p.base, cs: p.body}, info, func(c context.Context) (err error) {
+			end.out, err = body(WithValues(root, c))
+			return err
+		})
+	}
+	end.returned = true
+}
+
+// intercept runs fn inside the host's interceptors, the first outermost.
+func (p *pass) intercept(ctx context.Context, info CallInfo, fn func(context.Context) error) error {
+	called := false
+	next := func(c context.Context) error { called = true; return fn(c) }
+	for _, i := range slices.Backward(p.req.Intercept) {
+		inner := next
+		next = func(c context.Context) error { return i(c, info, inner) }
+	}
+	err := next(ctx)
+	if err == nil && !called {
+		return Permanent(fmt.Errorf("%w: an Interceptor returned nil for %s without calling next, so the call has no result", ErrMisuse, info.Key))
+	}
+	return err
+}
+
+func panicError(where string, v any) error {
+	return fmt.Errorf("workflow: panic %s: %v\n%s", where, v, debug.Stack())
+}
+
+// load reads the run's history into the pass.
+func (p *pass) load(snap journal.Snapshot) {
+	p.run.Declines = snap.Declines
+	took := map[string]bool{}
+	for _, r := range snap.Records {
+		if r.Took != "" {
+			took[r.Took] = true
+		}
+	}
+	for _, r := range snap.Records {
+		if r.Kind == journal.KindSignal {
+			p.keep(r, took[r.Key])
+			continue
+		}
+		p.recs[r.Key] = r
+		p.pending[r.Key] = true
+		p.bytes += int64(len(r.Output))
+		if r.RunsOrWaits() && p.flowCall == "" {
+			p.flowCall = r.Key
+		}
+	}
+}
+
+// interruption is a pass its host cancelled: the run was cancelled, its lease
+// was lost, or the host is stopping. A call that fails meanwhile failed
+// because of it, so its error is not saved.
+type interruption struct{ cause error }
+
+func (e interruption) Error() string { return "workflow: the pass was stopped: " + e.cause.Error() }
+func (e interruption) Unwrap() error { return e.cause }
+
+func (p *pass) interrupted() error {
+	if p.base.Err() == nil {
+		return nil
+	}
+	return interruption{context.Cause(p.base)}
+}
+
+var errParked = errors.New("workflow: the run is parking")
+
+func (p *pass) setFault(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.setFaultLocked(err)
+}
+
+// setFaultLocked keeps the first fault: from then on no call runs.
+func (p *pass) setFaultLocked(err error) {
+	if p.fault.CompareAndSwap(nil, &err) {
+		close(p.faulted)
+	}
+	p.cond.Broadcast()
+}
+
+// unwinding reports whether this goroutine already parked or continued as
+// new: a saved call in a deferred function then does not run.
+func (p *pass) unwinding(sc *scope) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return sc.down
+}
+
+// park records what the calling goroutine waits for; the caller then halts.
+func (p *pass) park(sc *scope, ws ...journal.Waiting) error {
+	p.mu.Lock()
+	sc.down = true
+	p.parked++
+	for _, w := range ws {
+		p.waits = append(p.waits, w)
+		if !w.Until.IsZero() && (p.wakeAt.IsZero() || w.Until.Before(p.wakeAt)) {
+			p.wakeAt = w.Until
+		}
+	}
+	p.cond.Broadcast()
+	p.mu.Unlock()
+	return p.halt(nil)
+}
+
+// clock is the host's time now, which every timer counts from. Failing to
+// read it is a store error; it never falls back to this machine's clock.
+func (p *pass) clock() (time.Time, error) {
+	if p.req.Clock == nil || p.req.Replay {
+		return p.req.Now, nil
+	}
+	t, err := p.req.Clock(p.store)
+	if err != nil {
+		return t, p.halt(storeError{fmt.Errorf("reading the clock: %w", err)})
+	}
+	return t, nil
+}
+
+// put saves a record under the pass's lease and shows it to the observer.
+func (p *pass) put(r journal.Record) error {
+	if p.closed.Load() {
+		return p.halt(journal.ErrLeaseLost)
+	}
+	if p.req.Replay { // the code needs more than the history holds
+		return p.halt(&journal.ReplayEnd{Key: r.Key, Kind: r.Kind})
+	}
+	r.Codec = p.codec.Name()
+	p.mu.Lock()
+	err := p.req.Journal.Put(p.store, p.req.Run, p.req.Lease, r)
+	if err == nil {
+		r.Input = nil
+		p.bytes += int64(len(r.Output) - len(p.recs[r.Key].Output))
+		p.recs[r.Key] = r
+		p.moved = time.Now()
+	}
+	p.mu.Unlock()
+	if err != nil {
+		return p.halt(asStoreError(err))
+	}
+	if p.req.Observe != nil {
+		r.Canon = nil
+		p.req.Observe(Observed{Run: p.req.Run, Flow: p.flow, Version: p.version, Instance: p.run.Instance, Record: r})
+	}
+	return nil
+}
+
+// waitParked waits for the branches of a body that parked. A branch may be
+// blocked on the body through plain Go, and then never ends in this pass; so
+// once no call has run for the grace, the branches left are abandoned. Their
+// finished calls are saved, and the next pass runs them again over those.
+func (p *pass) waitParked(branches <-chan struct{}) {
+	tick := time.NewTicker(max(p.grace/50, time.Millisecond))
+	defer tick.Stop()
+	idle := time.Now()
+	for {
+		select {
+		case <-branches:
+			return
+		case <-p.faulted:
+			p.waitOrGrace(branches)
+			return
+		case <-p.base.Done():
+			p.waitOrGrace(branches)
+			return
+		case <-tick.C:
+		}
+		p.mu.Lock()
+		if p.inflight.Load() > 0 || p.moved.After(idle) {
+			idle = time.Now()
+		}
+		if time.Since(idle) >= p.grace {
+			p.abandoned = true
+			p.mu.Unlock()
+			return
+		}
+		p.mu.Unlock()
+	}
+}
+
+// waitOrGrace waits for done. After a fault it waits up to the grace and
+// abandons what is left. A cancelled pass first waits for its calls in flight,
+// however long they take: until they return, the run keeps its key and lease.
+func (p *pass) waitOrGrace(done <-chan struct{}) {
+	select {
+	case <-done:
+		return
+	case <-p.faulted:
+	case <-p.base.Done():
+	}
+	if p.base.Err() != nil {
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for p.inflight.Load() > 0 {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+			}
+		}
+	}
+	select {
+	case <-done:
+	case <-time.After(p.grace):
+	}
+}
+
+// finish says how the pass ended.
+func (p *pass) finish(end bodyEnd) journal.PassResult {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := journal.PassResult{Reached: slices.Clone(p.order), Progress: p.progress}
+	fault := p.fault.Load()
+	if ie := p.interrupted(); ie != nil && fault == nil && (!end.returned || end.err != nil) {
+		fault = &ie // the body stopped because its ctx did
+	}
+	fail := func(as journal.PassEnd, err error) journal.PassResult {
+		out.End, out.Err, out.Saved = as, err, p.codes.save(err)
+		return out
+	}
+	if fault != nil {
+		return fail(faultEnd(*fault), *fault)
+	}
+	switch {
+	case p.parked > 0 && len(p.pending) > 0 && !p.abandoned:
+		return fail(journal.PassChanged, p.unreachedError("the flow parked while"))
+	case p.parked > 0:
+		out.End, out.WakeAt, out.Waiting = journal.PassWaiting, p.wakeAt, p.waits
+		return out
+	case !end.returned && p.next == nil:
+		return fail(journal.PassFailed, errors.New("workflow: the flow's body ended its own goroutine"))
+	case len(p.pending) > 0:
+		return fail(journal.PassChanged, p.unreachedError("the flow returned while"))
+	case p.next != nil:
+		out.End, out.Continue = journal.PassContinued, p.next
+		return out
+	case end.err != nil && p.flowCall == "":
+		return p.jobFailed(out, end.err)
+	case end.err != nil:
+		out.Anchor = p.anchor(end.err)
+		if out.Anchor != "" && !wrapsCall(end.err, out.Anchor) {
+			end.err = fmt.Errorf("%w (this error wraps no failed call, so a reset starts from the last one that failed, %s; wrap a call's error with %%w)", end.err, out.Anchor)
+		}
+		return fail(journal.PassFailed, end.err)
+	}
+	b, err := p.seal("", journal.PayloadOutput, end.out)
+	if err != nil {
+		return fail(journal.PassLost, err)
+	}
+	out.End, out.Output = journal.PassDone, b
+	return out
+}
+
+// faultEnd is how a pass that stopped at a fault ends.
+func faultEnd(err error) journal.PassEnd {
+	var ie interruption
+	var se storeError
+	var re *journal.ReplayEnd
+	switch {
+	case errors.As(err, &ie) && errors.Is(ie.cause, ErrCancelled):
+		return journal.PassCancelled
+	case errors.As(err, &ie), errors.As(err, &se), errors.Is(err, journal.ErrLeaseLost):
+		return journal.PassLost // nothing is settled: the run comes back
+	case errors.As(err, &re):
+		return journal.PassReplayed
+	case errors.Is(err, ErrChanged):
+		return journal.PassChanged
+	}
+	return journal.PassFailed
+}
+
+// jobFailed applies JobRetry to a body that saved nothing that runs or waits.
+func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
+	out.Err, out.Saved = err, p.codes.save(err)
+	out.BodyTries, out.BodySnoozes = p.run.BodyTries, p.run.BodySnoozes
+	now, cerr := p.req.Now, error(nil)
+	if p.req.Clock != nil && !p.req.Replay {
+		now, cerr = p.req.Clock(p.store)
+	}
+	if cerr != nil {
+		out.End, out.Err = journal.PassLost, storeError{cerr}
+		return out
+	}
+	first := p.run.BodyStarted
+	if first.IsZero() {
+		first = p.req.Now
+	}
+	if d, ok := snoozed(err); ok {
+		at := now.Add(d)
+		if out.BodySnoozes < maxSnoozes && (p.job.Until <= 0 || at.Before(first.Add(p.job.Until))) {
+			out.BodySnoozes++
+			out.End, out.WakeAt = journal.PassAgain, at
+			return out
+		}
+		err = fmt.Errorf("workflow: the job snoozed too often (%d times) or past its policy's Until", out.BodySnoozes)
+		out.End, out.Err, out.Saved = journal.PassFailed, err, p.codes.save(err)
+		return out
+	}
+	out.BodyTries++
+	if at, ok := p.job.next(out.BodyTries, first, now, err); ok {
+		out.End, out.WakeAt = journal.PassAgain, at
+		return out
+	}
+	out.End, out.BodyDefinite = journal.PassFailed, definite(err)
+	return out
+}
+
+// anchor is the call an operator resets a failed run from: the failed call
+// the error wraps, else the last one that failed (p.mu held).
+func (p *pass) anchor(err error) string {
+	var last journal.Record
+	for _, r := range p.recs {
+		if r.Status != journal.StatusFailed {
+			continue
+		}
+		if wrapsCall(err, r.Key) {
+			return r.Key
+		}
+		if r.Seq > last.Seq || last.Key == "" || r.Seq == last.Seq && strings.Compare(r.Key, last.Key) > 0 {
+			last = r
+		}
+	}
+	return last.Key
+}
+
+// wrapsCall reports whether err wraps this run's failed call key.
+func wrapsCall(err error, key string) bool {
+	switch x := err.(type) {
+	case nil:
+		return false
+	case *CallError:
+		return x.Call == key // what it wraps is a child's, whose keys are its own
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(x.Unwrap(), func(e error) bool { return wrapsCall(e, key) })
+	case interface{ Unwrap() error }:
+		return wrapsCall(x.Unwrap(), key)
+	}
+	return false
+}

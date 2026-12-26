@@ -1,0 +1,484 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+// Action is what Do runs: a reusable job with a permanent name. Any type with
+// these two methods is one, so an action package never imports this one. Run
+// gets a plain context, so an action cannot make saved calls.
+type Action[In, Out any] interface {
+	Name() string
+	Run(ctx context.Context, in In) (Out, error)
+}
+
+// DryRunner is an optional interface of an Action that can rehearse itself.
+type DryRunner[In, Out any] interface {
+	CanDryRun() bool
+	DryRun(ctx context.Context, in In) (Out, error)
+}
+
+// Keyed is an optional interface of an Action that sends CallKey to its
+// provider as an idempotency key. It is the author's promise: a reset warns
+// about every finished effect whose action does not make it. An action that
+// only reads says so with a method ReadOnly() bool.
+type Keyed interface{ Keyed() bool }
+
+func isKeyed(a any) bool {
+	k, ok := a.(Keyed)
+	return ok && k.Keyed()
+}
+
+func isReadOnly(a any) bool {
+	r, ok := a.(interface{ ReadOnly() bool })
+	return ok && r.ReadOnly()
+}
+
+// CallOption is an option of Do and Run.
+type CallOption interface{ callOpt(*callSettings) }
+
+type callSettings struct {
+	retry    *RetryPolicy
+	timeout  time.Duration
+	readOnly bool
+}
+
+// RetryOption is what Retry returns.
+type RetryOption struct{ p RetryPolicy }
+
+// Retry says how a call tries again; on Define it is the default for the
+// flow's calls. A failed try is retried inside the call, under the same
+// CallKey, and the body sees only the last outcome. Without a policy a call
+// fails at its first failed try.
+func Retry(p RetryPolicy) RetryOption { return RetryOption{p} }
+
+func (o RetryOption) defineOpt(s *flowSettings) { s.retry = o.p }
+func (o RetryOption) callOpt(s *callSettings)   { s.retry = &o.p }
+
+// TimeoutOption is what Timeout returns.
+type TimeoutOption struct{ d time.Duration }
+
+// Timeout gives up after d; 0 means never. On Do and Run it bounds each try:
+// at d the try fails with ErrTimeout even when the action ignores its context,
+// and then a retry may run beside it. On Call it ends the call and cancels the
+// child. On Wait it ends the wait. On Define it bounds the whole run, every
+// generation of it, and ends it cancelled.
+func Timeout(d time.Duration) TimeoutOption { return TimeoutOption{max(d, 0)} }
+
+func (o TimeoutOption) defineOpt(s *flowSettings) { s.timeout = o.d }
+func (o TimeoutOption) callOpt(s *callSettings)   { s.timeout = o.d }
+func (o TimeoutOption) childOpt(s *childSettings) { s.timeout = o.d }
+func (o TimeoutOption) waitOpt(s *waitSettings)   { s.timeout = o.d }
+
+type readOnlyOption struct{}
+
+func (readOnlyOption) callOpt(s *callSettings) { s.readOnly = true }
+
+// ReadOnly marks a Run that only reads (the time, a setting, a row): it runs
+// for real in a dry run, and a reset does not warn about it.
+func ReadOnly() CallOption { return readOnlyOption{} }
+
+// work is one Do or Run on its way through a pass.
+type work[T any] struct {
+	call
+	input    []byte // for the run page and undo
+	keyed    bool
+	readOnly bool
+	run      func(context.Context) (T, error)
+	retry    RetryPolicy
+	timeout  time.Duration
+}
+
+func (w *work[T]) settings(ctx Ctx, opts []CallOption) {
+	var s callSettings
+	for _, o := range opts {
+		o.callOpt(&s)
+	}
+	w.timeout, w.readOnly = s.timeout, w.readOnly || s.readOnly
+	if s.retry != nil {
+		w.retry = *s.retry
+	} else if sc, ok := scopeIn(ctx); ok {
+		w.retry = sc.p.retry
+	}
+}
+
+// Do runs an action once per run. The id names the call site and may repeat in
+// a loop; the item goes in the input, which is saved and compared on every
+// pass. A failed try is retried inside the call under its RetryPolicy with the
+// same CallKey, and the body sees the result or the final failure, a
+// *CallError. A worker that dies in the middle leaves the call to run again,
+// so an action whose effect must not repeat sends CallKey to its provider.
+func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallOption) (Out, error) {
+	var zero Out
+	canon, err := canonical(in)
+	if err != nil {
+		return zero, misuse(ctx, err)
+	}
+	w := work[Out]{call: call{id: id, kind: journal.KindDo, what: a.Name(), canon: canon}, input: canon, keyed: isKeyed(a), readOnly: isReadOnly(a)}
+	w.settings(ctx, opts)
+	fn := a.Run
+	if inDryRun(ctx) {
+		if d, ok := a.(DryRunner[In, Out]); ok && d.CanDryRun() {
+			fn = d.DryRun
+		} else if !w.readOnly {
+			fn = func(context.Context, In) (Out, error) { return zero, noDryRun("action " + a.Name()) }
+		}
+	}
+	w.run = func(c context.Context) (Out, error) { return fn(c, in) }
+	return execute(ctx, w)
+}
+
+// Run runs fn once per run: a small piece of work with no action of its own,
+// and the place for the time, a random number or a database read. It has no
+// input to compare, so its id is unique in a generation. An effect that must
+// be deduped across resets belongs in a Do.
+func Run[T any](ctx Ctx, id string, fn func(ctx context.Context) (T, error), opts ...CallOption) (T, error) {
+	w := work[T]{call: call{id: id, kind: journal.KindRun}, run: fn}
+	w.settings(ctx, opts)
+	if inDryRun(ctx) && !w.readOnly {
+		w.run = func(context.Context) (T, error) { var zero T; return zero, noDryRun("run " + id) }
+	}
+	return execute(ctx, w)
+}
+
+func inDryRun(ctx Ctx) bool {
+	sc, ok := scopeIn(ctx)
+	return ok && sc.p.req.DryRun
+}
+
+func noDryRun(what string) error {
+	return Permanent(fmt.Errorf("%w: %s has no dry run and does not say it only reads", ErrNoDryRun, what))
+}
+
+// misuse fails the run, whatever the body does with the returned error.
+func misuse(ctx Ctx, err error) error {
+	sc, serr := scopeOf(ctx)
+	if serr != nil {
+		return serr
+	}
+	return sc.p.halt(err)
+}
+
+// execute returns a call's saved outcome, or runs its next try.
+func execute[T any](ctx Ctx, w work[T]) (T, error) {
+	var zero T
+	m, err := begin(ctx, w.call)
+	if err != nil {
+		return zero, err
+	}
+	p, r := m.sc.p, m.rec
+	switch {
+	case !m.found:
+		r = journal.Record{Key: m.key, ID: w.id, Kind: w.kind, Action: w.what, Attempt: p.run.Attempt, InputFP: m.fp, Keyed: w.keyed, ReadOnly: w.readOnly}
+		if w.kind == journal.KindDo {
+			r.Request = request(p.run.Instance, w.id, m.hash[:hashDigits], m.n)
+		}
+		if w.canon != nil {
+			if r.Canon, err = p.seal(m.key, journal.PayloadInput, w.canon); err != nil {
+				return zero, p.halt(err)
+			}
+			r.Input = r.Canon
+		}
+		r.Compensates, _ = ctx.Value(compensatesKey{}).(string)
+	case r.Status == journal.StatusDone:
+		return savedResult[T](p, r)
+	case r.Status == journal.StatusFailed: // for good: only a reset runs it again
+		return zero, callError(p.codes, r)
+	case p.req.Replay:
+		return zero, p.park(m.sc)
+	case r.Status == journal.StatusRetry || r.Status == journal.StatusSnooze:
+		now, err := p.clock()
+		if err != nil {
+			return zero, err
+		}
+		if now.Before(r.WakeAt) {
+			return zero, p.park(m.sc, backoff(r, w.retry))
+		}
+	case r.Reclaims >= p.req.MaxReclaims:
+		r.Tries++
+		return zero, p.fail(r, fmt.Errorf("%w: the call was running at %d crashes of its worker", errAbandoned, r.Reclaims))
+	}
+	return try(ctx, m.sc, r, w)
+}
+
+// try runs one try of a call and saves how it went.
+func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
+	var zero T
+	p := sc.p
+	start, err := p.clock()
+	if err != nil {
+		return zero, err
+	}
+	if r.Started.IsZero() {
+		r.Started = start
+	}
+	r.Status, r.WakeAt = journal.StatusRunning, time.Time{}
+	if err := p.put(r); err != nil {
+		return zero, err
+	}
+	key := runCallKey(p.run.Instance, r.ID, r.Attempt)
+	if r.Kind == journal.KindDo {
+		key = journal.WithDecline(r.Request, p.run.Declines[r.Request])
+	}
+	v, terr := runTry(callCtx{Context: ctx, cs: p.callState(key)}, sc, w, CallInfo{Run: p.req.Run, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries, Labels: p.run.Labels})
+	if terr != nil {
+		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping: the record stays running
+			return zero, p.halt(ie)
+		}
+		return zero, p.failedTry(sc, r, w.retry, terr)
+	}
+	b, err := encodeResult(v)
+	if err != nil {
+		r.Tries++
+		return zero, p.fail(r, unsavedError{fmt.Errorf("the result: %w", err)})
+	}
+	if r.Output, err = p.seal(r.Key, journal.PayloadOutput, b); err != nil {
+		return zero, p.halt(err)
+	}
+	end, err := p.clock()
+	if err != nil {
+		return zero, err
+	}
+	r.Status, r.Definite, r.Err, r.Ended, r.Tries, r.Writer = journal.StatusDone, true, nil, end, r.Tries+1, writerOf[T](p.flow, p.version)
+	if err := p.put(r); err != nil {
+		return zero, err
+	}
+	return savedResult[T](p, r)
+}
+
+// runTry runs a call's function, with its deadline, inside the interceptors.
+func runTry[T any](c callCtx, sc *scope, w work[T], info CallInfo) (T, error) {
+	p := sc.p
+	sc.busy.Add(1)
+	defer sc.busy.Add(-1)
+	p.inflight.Add(1)
+	defer func() {
+		p.inflight.Add(-1)
+		p.mu.Lock()
+		p.moved = time.Now()
+		p.mu.Unlock()
+	}()
+	exec := func(ctx context.Context) (v T, err error) {
+		return v, guarded(ctx, func(ctx context.Context) error {
+			return p.intercept(ctx, info, func(ctx context.Context) error {
+				return guarded(ctx, func(ctx context.Context) (err error) {
+					v, err = w.run(ctx)
+					return err
+				})
+			})
+		})
+	}
+	if w.timeout <= 0 {
+		return exec(c)
+	}
+	ctx, cancel := context.WithTimeout(c, w.timeout)
+	defer cancel()
+	type outcome struct {
+		v   T
+		err error
+	}
+	ch := make(chan outcome, 1) // buffered: a late action never blocks on it
+	go func() {
+		v, err := exec(ctx)
+		ch <- outcome{v, err}
+	}()
+	late := fmt.Errorf("%w: no answer within %v (an action that ignores its context may still be running)", ErrTimeout, w.timeout)
+	select {
+	case o := <-ch:
+		if o.err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return o.v, late // whatever the action called it
+		}
+		return o.v, o.err
+	case <-ctx.Done():
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) { // the pass was cancelled: its calls in flight are waited for
+			o := <-ch
+			return o.v, o.err
+		}
+		var zero T
+		return zero, late
+	}
+}
+
+// guarded turns a panic into the try's error, so one bad reply fails one try
+// and never the worker.
+func guarded(ctx context.Context, fn func(context.Context) error) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = panicError("in the call", v)
+		}
+	}()
+	return fn(ctx)
+}
+
+// failedTry saves a failed try: due again under the policy, or failed.
+func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, terr error) error {
+	now, err := p.clock()
+	if err != nil {
+		return err
+	}
+	if d, ok := snoozed(terr); ok {
+		at := now.Add(d)
+		if r.Snoozes < maxSnoozes && (policy.Until <= 0 || at.Before(r.Started.Add(policy.Until))) {
+			r.Snoozes++
+			r.Status, r.WakeAt = journal.StatusSnooze, at
+			if err := p.put(r); err != nil {
+				return err
+			}
+			return p.park(sc, backoff(r, policy))
+		}
+		r.Tries++
+		return p.fail(r, fmt.Errorf("workflow: the call snoozed too often (%d times) or past its policy's Until", r.Snoozes))
+	}
+	r.Tries++
+	e := p.codes.save(terr)
+	e.Try, e.At = r.Tries, now
+	r.TryErrs = append(append([]journal.SavedError{}, r.TryErrs...), *e)
+	if n := len(r.TryErrs); n > journal.MaxTryErrs {
+		r.TryErrs = r.TryErrs[n-journal.MaxTryErrs:]
+	}
+	if at, ok := policy.next(r.Tries, r.Started, now, terr); ok {
+		r.Status, r.WakeAt, r.Err = journal.StatusRetry, at, e
+		if err := p.put(r); err != nil {
+			return err
+		}
+		return p.park(sc, backoff(r, policy))
+	}
+	return p.fail(r, terr)
+}
+
+// fail saves a call's final failure and returns it as every later pass will.
+func (p *pass) fail(r journal.Record, cause error) error {
+	now, err := p.clock()
+	if err != nil {
+		return err
+	}
+	r.Status, r.WakeAt, r.Ended = journal.StatusFailed, time.Time{}, now
+	r.Definite, r.Err = definite(cause), p.codes.save(cause)
+	if err := p.put(r); err != nil {
+		return err
+	}
+	return callError(p.codes, r)
+}
+
+// backoff is what a call between tries waits for.
+func backoff(r journal.Record, policy RetryPolicy) journal.Waiting {
+	return journal.Waiting{Kind: r.Kind, Key: r.Key, Until: r.WakeAt, Try: r.Tries + 1, Tries: policy.Attempts}
+}
+
+// savedResult decodes a call's result from its saved bytes, on the pass that
+// ran it too, so the first pass and every later one see the same value.
+func savedResult[T any](p *pass, r journal.Record) (T, error) {
+	var v T
+	if err := p.open(r.Key, journal.PayloadOutput, r.Output, &v); err != nil {
+		var zero T
+		return zero, p.halt(fmt.Errorf("%w: %w", ErrChanged, decodeError("the result of "+r.Key, r.Writer, writerOf[T](p.flow, p.version), err)))
+	}
+	return v, nil
+}
+
+// SleepOption is an option of Sleep. It has no member yet.
+type SleepOption interface{ sleepOpt() }
+
+// Sleep parks the run until d after the moment the call is first reached, by
+// the host's clock. No worker is held meanwhile.
+func Sleep(ctx Ctx, id string, d time.Duration, opts ...SleepOption) error {
+	m, err := begin(ctx, call{id: id, kind: journal.KindSleep})
+	if err != nil {
+		return err
+	}
+	p, r := m.sc.p, m.rec
+	if m.found && r.Status == journal.StatusDone {
+		return nil
+	}
+	if m.found && p.req.Replay {
+		return p.park(m.sc)
+	}
+	now, err := p.clock()
+	if err != nil {
+		return err
+	}
+	if !m.found {
+		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindSleep, Status: journal.StatusWaiting, Attempt: p.run.Attempt, Started: now, WakeAt: now.Add(max(d, 0))}
+	}
+	over := p.req.DryRun || !now.Before(r.WakeAt) // a rehearsal does not wait
+	if over {
+		r.Status, r.Definite, r.Ended = journal.StatusDone, true, now
+	}
+	if over || !m.found {
+		if err := p.put(r); err != nil {
+			return err
+		}
+	}
+	if over {
+		return nil
+	}
+	return p.park(m.sc, journal.Waiting{Kind: journal.KindSleep, Key: m.key, Until: r.WakeAt})
+}
+
+// EventOption is an option of Event.
+type EventOption interface{ eventOpt(*eventSettings) }
+
+type eventSettings struct{ attrs []slog.Attr }
+
+type eventFunc func(*eventSettings)
+
+func (f eventFunc) eventOpt(s *eventSettings) { f(s) }
+
+// Attrs adds attributes to an Event.
+func Attrs(attrs ...slog.Attr) EventOption {
+	return eventFunc(func(s *eventSettings) { s.attrs = append(s.attrs, attrs...) })
+}
+
+// Event saves a line in the run's history once: "spend refused: budget used
+// up". Before a Wait it says what a person is asked.
+func Event(ctx Ctx, id, msg string, opts ...EventOption) error {
+	var s eventSettings
+	for _, o := range opts {
+		o.eventOpt(&s)
+	}
+	line := journal.EventLine{Msg: msg, Attrs: attrMap(s.attrs)}
+	b, err := encodeResult(line)
+	if err != nil {
+		if !errors.Is(err, ErrSecret) {
+			err = fmt.Errorf("%w: event %s: %w", ErrMisuse, id, err)
+		}
+		return misuse(ctx, err)
+	}
+	m, err := begin(ctx, call{id: id, kind: journal.KindEvent})
+	if err != nil {
+		return err
+	}
+	p := m.sc.p
+	if m.found {
+		return nil
+	}
+	now, err := p.clock()
+	if err != nil {
+		return err
+	}
+	if b, err = p.seal(m.key, journal.PayloadOutput, b); err != nil {
+		return p.halt(err)
+	}
+	return p.put(journal.Record{Key: m.key, ID: id, Kind: journal.KindEvent, Status: journal.StatusDone, Definite: true, Attempt: p.run.Attempt, Output: b, Started: now, Ended: now})
+}
+
+func attrMap(attrs []slog.Attr) map[string]any {
+	if len(attrs) == 0 {
+		return nil
+	}
+	m := make(map[string]any, len(attrs))
+	for _, a := range attrs {
+		if v := a.Value.Resolve(); v.Kind() == slog.KindGroup {
+			m[a.Key] = attrMap(v.Group())
+		} else {
+			m[a.Key] = v.Any()
+		}
+	}
+	return m
+}

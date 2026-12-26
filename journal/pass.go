@@ -1,0 +1,235 @@
+package journal
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// FlowMarker is the context key under which a flow's Ctx, and every context
+// derived from it outside a call, answers. A host refuses its own methods
+// with such a context: they are not saved calls, so every pass would make
+// them again.
+type FlowMarker struct{}
+
+// PassRequest is one pass of a flow over its journal, as a host asks for it.
+type PassRequest struct {
+	Run     RunID
+	Lease   Lease
+	Journal Journal
+	Begun   Begun                                    // what the lease step said about the run
+	Now     time.Time                                // the host's clock at the start of the pass
+	Clock   func(context.Context) (time.Time, error) // the host's clock, read when a timer is set; nil: Now
+	Grace   time.Duration                            // how long a stopped pass waits for its goroutines; 0: five seconds
+	Codes   Codes                                    // the host's error codes; nil: the built-in ones
+	Codec   Codec                                    // the host's codec; nil: JSON
+	Starter Starter                                  // starts children; nil: Call and Spawn are refused
+	DryRun  bool
+	// Replay runs saved results only: no action runs, no signal is taken, and
+	// the first write ends the pass (PassReplayed).
+	Replay bool
+	// Branches forces Go branches to run one at a time, for tests.
+	Branches        BranchOrder
+	CheckGoroutines bool
+	MaxReclaims     int // how often one call may be found running after a crash; 0: five
+	Limits          Limits
+	Observe         Observer
+	Intercept       []Interceptor // the first outermost
+}
+
+// BranchOrder says how the Go branches of a pass are scheduled.
+type BranchOrder int
+
+const (
+	BranchesTogether BranchOrder = iota // as they are started, in parallel
+	BranchesForward                     // one at a time, in the order they were started
+	BranchesReverse                     // one at a time, the last started first
+)
+
+// Limits bound one generation's history, which every pass reads. A new call
+// beyond one fails the run. Zero values are the defaults.
+type Limits struct {
+	Records int   // default 20,000, at most 99,999
+	Bytes   int64 // of saved outputs; default 32 MB
+}
+
+// PassEnd is how a pass ended.
+type PassEnd string
+
+const (
+	PassDone      PassEnd = "done"
+	PassFailed    PassEnd = "failed"
+	PassChanged   PassEnd = "changed"
+	PassWaiting   PassEnd = "waiting"
+	PassAgain     PassEnd = "again"     // a plain job tries again at WakeAt
+	PassContinued PassEnd = "continued" // ContinueAsNew
+	PassCancelled PassEnd = "cancelled" // the host cancelled the pass
+	PassLost      PassEnd = "lost"      // the lease was lost or the store failed: settle nothing
+	PassReplayed  PassEnd = "replayed"  // a replay reached the end of its history
+)
+
+// PassResult is how one pass ended.
+type PassResult struct {
+	End       PassEnd
+	Output    []byte
+	Err       error
+	Saved     *SavedError // Err as it is saved
+	WakeAt    time.Time   // the earliest timer (zero: a signal only)
+	Waiting   []Waiting
+	Unreached []string // done, failed: saved records the pass never reached
+	Anchor    string   // failed: the failed call the error wraps, else the last failed one
+	Reached   []string // the records the pass reached, in order
+	Continue  *Continue
+	Progress  []byte
+	// A plain job's body.
+	BodyTries, BodySnoozes int
+	BodyDefinite           bool
+}
+
+// Settlement is the store write that ends the pass. Lost and replayed
+// passes settle nothing.
+func (r PassResult) Settlement(run RunID, now time.Time) Settlement {
+	s := Settlement{Run: run, Now: now, Output: r.Output, Err: r.Saved, DueAt: r.WakeAt, Waits: r.Waiting, Anchor: r.Anchor,
+		BodyTries: r.BodyTries, BodySnoozes: r.BodySnoozes, BodyDefinite: r.BodyDefinite, Progress: r.Progress}
+	switch r.End {
+	case PassDone:
+		s.Status = RunDone
+	case PassFailed:
+		s.Status = RunFailed
+	case PassChanged:
+		s.Status = RunChanged
+	case PassCancelled:
+		s.Status = RunCancelled
+	case PassWaiting:
+		s.Status = RunWaiting
+	case PassAgain:
+		s.Status, s.Err, s.BodyErr = RunQueued, nil, r.Saved
+	case PassContinued:
+		s.Status, s.Continue = RunQueued, r.Continue
+	default:
+		s.Abandon = true
+	}
+	return s
+}
+
+// Waiting is one thing a parked pass waits for.
+type Waiting struct {
+	Kind   Kind      `json:"kind"`
+	Key    string    `json:"key"`
+	Signal string    `json:"signal,omitempty"`
+	Child  string    `json:"child,omitempty"` // a Call: the child's run key
+	Until  time.Time `json:"until,omitzero"`
+	Try    int       `json:"try,omitempty"` // a backoff: the try that comes next, from 1
+	Tries  int       `json:"tries,omitempty"`
+}
+
+// Starter starts the children of a Call or Spawn. A request made again (a
+// crash between starting them and saving the call) finds the children it
+// started and starts none twice.
+type Starter interface {
+	StartChildren(ctx context.Context, req SpawnRequest) error
+	// CancelChild asks a child to stop: its Call timed out.
+	CancelChild(ctx context.Context, child ChildRef) error
+}
+
+// Driver is an optional interface of a Starter that runs children in the
+// caller's process: a pass calls it for a saved Call or Spawn whose children
+// may not have ended, since nothing else will run them.
+type Driver interface {
+	DriveChildren(ctx context.Context, req SpawnRequest) error
+}
+
+// SpawnRequest is a Call or a Spawn as the host sees it.
+type SpawnRequest struct {
+	Parent     RunID
+	Address    Address
+	Child      Child
+	Call       bool // one child whose end goes to the Call's own slot
+	Each       bool // ReportEach
+	Counts     bool // CountsOnly
+	Detached   bool
+	Queue      string
+	Writer     string
+	Items      []SpawnItem
+	Until      time.Time // a Call's deadline
+	DryRun     bool
+	KeepDone   bool // the choices of the reset that began the parent's attempt
+	DropTaken  bool
+	KeyHash    string
+	ParentTags map[string]string // the parent's labels
+}
+
+// SpawnItem is one child to start.
+type SpawnItem struct {
+	Key      string // the child's run key
+	Identity string // Key without its decline suffix
+	Input    []byte // the canonical input, plain
+}
+
+// Child is the flow a child run executes, as the host needs it.
+type Child interface {
+	Name() string
+	Version() int
+}
+
+// Codes is the host's table of error codes, a *workflow.ErrorCodes.
+type Codes interface {
+	Code(err error) string
+}
+
+// CallInfo describes a call that really runs. It never carries the input, so
+// an Interceptor cannot change what the journal compared.
+type CallInfo struct {
+	Run    RunID
+	Key    string // "charge#0"; "~body" for a job's whole-body try
+	Kind   Kind   // KindDo, KindRun or KindBody
+	Action string // a Do's action name
+	Try    int    // from 0
+	Labels map[string]string
+}
+
+// Interceptor wraps every real execution of a call: a span, a circuit
+// breaker, a rate limit. It never runs when a pass returns a saved result.
+// What it returns is the call's result, under the call's retry rules: an
+// error it returns without calling next is the call's failure (return
+// workflow.Snooze to hold the call instead). Its ctx carries the call's
+// CallKey, and a panic in it fails the try.
+type Interceptor func(ctx context.Context, c CallInfo, next func(context.Context) error) error
+
+// Observed is one thing an Observer sees: a record as it was saved, or a
+// change of the run's status (Status set, Record zero).
+type Observed struct {
+	Run      RunID
+	Flow     string
+	Version  int
+	Instance string
+	Record   Record // never the input, in any form
+	Status   RunStatus
+	Err      error
+}
+
+// Observer sees every record a pass saves and every change of a run's
+// status, at most once each: a crash between the save and the notice loses
+// that notice, so a copy that must be complete reads the journal too. It must
+// not block.
+type Observer func(o Observed)
+
+// ReplayEnd ends a replay: the code reached a call the history holds no
+// finished record for.
+type ReplayEnd struct {
+	Key    string
+	Kind   Kind
+	Status Status // of the record, "" when the history has none
+}
+
+func (e *ReplayEnd) Error() string {
+	return fmt.Sprintf("workflow: the replay reached the end of the history at %s (%s)", e.Key, e.Kind)
+}
+
+// LimitKey is one concurrency limit of one run, as an engine admits it.
+type LimitKey struct {
+	Key                 string
+	Max                 int
+	ReleaseWhileWaiting bool // the slot is free while the run waits
+	SkipWhenFull        bool // a start that finds the limit full makes no run
+}

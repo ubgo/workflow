@@ -1,0 +1,174 @@
+package journal
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// Settle implements RunLock.
+func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
+	return s.t.Update(ctx, func(tx Tx) error {
+		st, err := find(tx, set.Run)
+		if err != nil {
+			return err
+		}
+		if !st.leased(lease) {
+			return ErrLeaseLost
+		}
+		if set.Abandon {
+			return nil // the lease stays the run's last one until somebody takes the run again
+		}
+		if st.Operator && set.Status != RunCancelled {
+			return fmt.Errorf("%w: an operator's lease ends with a Reset or a cancel, not %s", ErrMisuse, set.Status)
+		}
+		st.Token++ // late writes of this pass are refused from here on
+		st.Operator = false
+		if set.Progress != nil {
+			st.Progress = set.Progress
+		}
+		status := set.Status
+		if st.CancelAsked && status != RunDone {
+			status = RunCancelled
+		}
+		st.Err, st.Output, st.Anchor, st.Waits, st.DueAt = set.Err, nil, "", nil, time.Time{}
+		switch status {
+		case RunDone:
+			st.Output = set.Output
+			return end(tx, st, RunDone, set.Now)
+		case RunCancelled:
+			return end(tx, st, RunCancelled, set.Now)
+		case RunFailed:
+			st.Status, st.Anchor = RunFailed, set.Anchor
+			st.body(set)
+			return deliverEnd(tx, st, set.Now)
+		case RunChanged:
+			st.Status = RunChanged
+			return markParent(tx, st, set.Now)
+		case RunWaiting:
+			if child, why := st.changedChild(set.Waits); child != "" {
+				st.stopFor(child, why)
+				return markParent(tx, st, set.Now)
+			}
+			st.Status, st.DueAt, st.Waits = RunWaiting, set.DueAt, set.Waits
+			if st.Wake {
+				st.Status, st.DueAt, st.Waits = RunQueued, set.Now, nil
+			}
+			return nil
+		case RunQueued:
+			if set.Continue != nil {
+				return continueAs(tx, st, *set.Continue, set.Now)
+			}
+			st.body(set)
+			st.Status, st.DueAt = RunQueued, set.DueAt
+			return nil
+		}
+		return fmt.Errorf("%w: a run cannot settle %q", ErrMisuse, set.Status)
+	})
+}
+
+// body saves how a plain job's try ended.
+func (st *RunState) body(set Settlement) {
+	st.BodyTries, st.BodySnoozes, st.BodyDefinite = set.BodyTries, set.BodySnoozes, set.BodyDefinite
+	if set.BodyErr != nil {
+		st.BodyErrs = append(st.BodyErrs, *set.BodyErr)
+		if n := len(st.BodyErrs); n > MaxTryErrs {
+			st.BodyErrs = st.BodyErrs[n-MaxTryErrs:]
+		}
+	}
+}
+
+// end closes a run for good: done or cancelled. Its end goes to its parent,
+// and each child still live gets a cancel request unless it is detached.
+func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
+	was := st.Status
+	st.Status, st.Ended, st.CancelAsked, st.Waits, st.DueAt = status, now, false, nil, time.Time{}
+	if status == RunCancelled {
+		st.Anchor = ""
+	}
+	if err := cancelChildren(tx, st, st.Children, false, "cancelled with its parent", now); err != nil {
+		return err
+	}
+	if was == RunChanged {
+		if err := unmark(tx, st, now); err != nil {
+			return err
+		}
+	}
+	return deliverEnd(tx, st, now)
+}
+
+// cancelRun is a cancel request: a run no pass holds ends at once, a running
+// one stops at its next chance.
+func cancelRun(tx Tx, st *RunState, now time.Time) error {
+	switch {
+	case st.Status.Ended():
+		return nil
+	case st.Status == RunRunning:
+		st.CancelAsked = true
+		return nil
+	}
+	st.Err = nil
+	st.Token++
+	return end(tx, st, RunCancelled, now)
+}
+
+// cancelChildren asks each live child of links to stop. all includes the
+// detached ones, as a reset does: it runs their call again.
+func cancelChildren(tx Tx, st *RunState, links []ChildLink, all bool, why string, now time.Time) error {
+	for _, l := range links {
+		if l.Detached && !all {
+			continue
+		}
+		child, err := tx.Run(l.Run)
+		if err != nil {
+			return err
+		}
+		if child == nil || child.Status.Ended() || !child.startedBy(st, l.Record) {
+			continue
+		}
+		if err := cancelRun(tx, child, now); err != nil {
+			return err
+		}
+		st.note(now, fmt.Sprintf("child %s %s", l.Run, why))
+	}
+	return nil
+}
+
+// startedBy reports whether the child's current attempt belongs to this
+// record of the parent: a child a later attempt started again is not an
+// earlier attempt's to cancel.
+func (st *RunState) startedBy(parent *RunState, record string) bool {
+	if st.Parent == nil || st.Parent.Run != parent.Run {
+		return false
+	}
+	a, ok := ParseAddress(st.Parent.Address)
+	return ok && a.Instance == parent.Instance && a.Key == record
+}
+
+// continueAs ends the generation and starts the next one: the old records
+// and the signals their waits took become history, every signal no wait took
+// moves along, and the run is due now.
+func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
+	if err := cancelChildren(tx, st, st.Children, false, "cancelled with its generation", now); err != nil {
+		return err
+	}
+	raise(st, st.declined(0))
+	st.moveFrom(0, true, st.Children).Offerable = true
+	st.Children = nil
+	st.Generation++
+	st.Instance = c.Instance
+	st.Input, st.Writer = c.Input, c.Writer
+	st.PrevPin = st.Pin
+	st.Pin = NextPin(st.Pin, c.Target, c.ContinueFrom)
+	st.Version = st.Pin
+	st.Err = nil
+	st.fresh(now)
+	return nil
+}
+
+// fresh makes the run due now with no result and no body count.
+func (st *RunState) fresh(now time.Time) {
+	st.Status, st.DueAt, st.Waits, st.Wake = RunQueued, now, nil, false
+	st.Output, st.Err, st.Anchor, st.Ended, st.ChangedBy = nil, nil, "", time.Time{}, ""
+	st.BodyTries, st.BodySnoozes, st.BodyReclaims, st.BodyDefinite, st.BodyStarted = 0, 0, 0, false, time.Time{}
+}

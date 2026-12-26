@@ -1,0 +1,440 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/journal"
+)
+
+// InlineOption is an option of RunInline.
+type InlineOption interface{ inlineOpt(*inlineRun) }
+
+type inlineFunc func(*inlineRun)
+
+func (f inlineFunc) inlineOpt(r *inlineRun) { f(r) }
+
+// Store keeps the run's journal in s, a filestore for example, so a later
+// RunInline with the same RunIDOf continues it. Without it the journal is in
+// memory and gone when RunInline returns.
+func Store(s journal.InlineStore) InlineOption {
+	return inlineFunc(func(r *inlineRun) { r.store, r.durable = s, true })
+}
+
+// DryRun rehearses the flow: Do runs the action's own DryRun, or the action
+// itself when it only reads, and anything else fails with ErrNoDryRun. A
+// rehearsal is always a run of its own, never resumed and never found by a
+// real run; with RunIDOf, the name is only its label.
+func DryRun() InlineOption { return inlineFunc(func(r *inlineRun) { r.dry = true }) }
+
+// Answers is asked what a parked run waits for: a prompt in a terminal, a
+// fixed answer in a test. It returns the signal's payload as JSON, or
+// ErrWaiting for "no answer now".
+func Answers(fn func(ctx context.Context, w Waiting) ([]byte, error)) InlineOption {
+	return inlineFunc(func(r *inlineRun) { r.answers = fn })
+}
+
+// Clock sets the clock every timer counts from. A clock.Setter, as clock.Fake
+// is, is moved forward instead of slept on.
+func Clock(c clock.Clock) InlineOption { return inlineFunc(func(r *inlineRun) { r.clock = c }) }
+
+// Observe shows every record and every change of status, as it is saved.
+func Observe(o Observer) InlineOption {
+	return inlineFunc(func(r *inlineRun) { r.observers = append(r.observers, o) })
+}
+
+// Intercept wraps every real execution of a call, the first outermost.
+func Intercept(i Interceptor) InlineOption {
+	return inlineFunc(func(r *inlineRun) { r.intercept = append(r.intercept, i) })
+}
+
+// WithErrors gives the run the host's error codes.
+func WithErrors(t *ErrorCodes) InlineOption { return inlineFunc(func(r *inlineRun) { r.codes = t }) }
+
+// Grace is how long a stopped pass waits for its goroutines, five seconds by
+// default.
+func Grace(d time.Duration) InlineOption { return inlineFunc(func(r *inlineRun) { r.grace = d }) }
+
+// RunIDOf names the run. With the id of a saved run it continues that run as
+// it stands, given the same input; a corrected input is a new run
+// (ErrKeyConflict). The id follows the run key rules, or is one the library
+// made.
+func RunIDOf(id RunID) InlineOption { return inlineFunc(func(r *inlineRun) { r.id = id }) }
+
+// ResetFrom starts the next attempt of the run RunIDOf names from one of its
+// calls ("charge#0"), from "~start", or from "~body" for a plain job: what
+// came before stays, and everything from there runs again under its old keys.
+func ResetFrom(key string) InlineOption { return inlineFunc(func(r *inlineRun) { r.reset = key }) }
+
+// inlineRun is RunInline's host: one process, children one after another.
+type inlineRun struct {
+	store     journal.InlineStore
+	durable   bool
+	dry       bool
+	answers   func(context.Context, Waiting) ([]byte, error)
+	clock     clock.Clock
+	observers []Observer
+	intercept []Interceptor
+	codes     *ErrorCodes
+	grace     time.Duration
+	id        RunID
+	reset     string
+}
+
+// inTest reports whether this program is a test binary. There the goroutine
+// check runs on every call: it costs microseconds and finds a saved call made
+// from a goroutine the pass did not start, every time.
+func inTest() bool { return flag.Lookup("test.v") != nil }
+
+// RunInline runs a flow in this process with no engine: a test, a script, a
+// command. It returns the flow's output, or a *RunError with the run's ref:
+// failed, changed, cancelled, or waiting (ErrWaiting) when the run parked and
+// nothing here can wake it. Spawn's children run one after another.
+//
+// A sleep holds the calling goroutine, unless the run has a Store: then it
+// parks, and a later RunInline with its id continues it. A retry's backoff is
+// always waited for.
+func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts ...InlineOption) (Out, error) {
+	var zero Out
+	r := &inlineRun{clock: clock.Real{}}
+	for _, o := range opts {
+		o.inlineOpt(r)
+	}
+	if ctx.Value(journal.FlowMarker{}) != nil {
+		return zero, fmt.Errorf("%w: RunInline with a flow's Ctx: call the flow with Call", ErrMisuse)
+	}
+	if err := fl.Err(); err != nil {
+		return zero, err
+	}
+	canon, err := canonical(in)
+	if err != nil {
+		return zero, err
+	}
+	req, err := r.request(fl, canon, writerOf[In](fl.Name(), fl.Version()))
+	if err != nil {
+		return zero, err
+	}
+	if r.reset != "" {
+		if err := r.resetRun(ctx, req); err != nil {
+			return zero, err
+		}
+	}
+	req.Resume = r.id != "" && !r.dry
+	end, err := r.drive(ctx, fl, req, time.Time{})
+	ref := RunRef{Flow: fl.Name(), ID: req.Run}
+	switch {
+	case err != nil:
+		return zero, err
+	case end.Status == StatusWaiting:
+		return zero, &RunError{Ref: ref, Status: StatusWaiting, Err: fmt.Errorf("%w for %s", ErrWaiting, waitsFor(end.waits))}
+	}
+	o := Outcome{Status: end.Status, Output: end.Output, Codes: r.codes}
+	if end.Err != nil {
+		o.Error, o.Code, o.Type = end.Err.Msg, end.Err.Code, end.Err.Type
+	}
+	return outcome[Out](ref, o)
+}
+
+// request is the first Begin of the run.
+func (r *inlineRun) request(d Definition, canon []byte, writer string) (journal.BeginRequest, error) {
+	req := journal.BeginRequest{Run: r.id, Dry: r.dry, Input: canon, Writer: writer}
+	switch {
+	case r.reset != "" && (r.id == "" || r.dry):
+		return req, fmt.Errorf("%w: ResetFrom needs RunIDOf, and a rehearsal is never reset", ErrMisuse)
+	case r.id != "":
+		if err := validRunID(r.id); err != nil {
+			return req, err
+		}
+	}
+	if r.dry {
+		req.Label, req.Run = string(r.id), journal.NewRunID()
+	} else if r.id == "" {
+		req.Run = journal.NewRunID()
+	}
+	if r.store == nil {
+		r.store = journal.NewMemoryJournal()
+	}
+	return req, r.complete(&req, d)
+}
+
+// complete fills what every Begin of a flow says about its body and input.
+func (r *inlineRun) complete(req *journal.BeginRequest, d Definition) error {
+	req.Flow, req.Version, req.UpgradeFrom, req.KeyHash, req.Now = d.Name(), max(d.Version(), 1), d.UpgradeFrom(), hashPlain, r.clock.Now()
+	var err error
+	req.InputFP, err = fingerprint(context.Background(), jsonCodec{}, hashPlain, req.Input)
+	return err
+}
+
+// resetRun starts the run's next attempt under an operator's lease.
+func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) error {
+	req.Operator = true
+	b, err := r.store.Begin(ctx, req)
+	if err != nil {
+		return err
+	}
+	if err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset}); err != nil {
+		_ = r.store.Settle(ctx, b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
+		return err
+	}
+	return nil
+}
+
+// stopped is where a driven run stands when nothing here can move it.
+type stopped struct {
+	journal.Begun
+	waits []journal.Waiting
+}
+
+// drive runs passes of one run until it stops, or waits for something that
+// is not here. until, when set, is a parent's deadline: the run is not waited
+// for past it.
+func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRequest, until time.Time) (stopped, error) {
+	for {
+		req.Now = r.clock.Now()
+		b, err := r.store.Begin(ctx, req)
+		if err != nil {
+			return stopped{}, err
+		}
+		req.Resume = false
+		if b.Lease == (journal.Lease{}) {
+			return stopped{Begun: b}, nil
+		}
+		r.status(d, req.Run, b, StatusRunning, nil)
+		res := r.pass(ctx, d, req, b)
+		set := res.Settlement(req.Run, r.clock.Now())
+		if set.Continue != nil {
+			set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
+		}
+		if err := r.store.Settle(ctx, b.Lease, set); err != nil && res.End != journal.PassLost {
+			return stopped{}, err
+		}
+		if res.End == journal.PassLost {
+			if ctx.Err() != nil {
+				return stopped{}, context.Cause(ctx)
+			}
+			return stopped{}, res.Err
+		}
+		v, err := r.store.View(ctx, req.Run)
+		if err != nil {
+			return stopped{}, err
+		}
+		b.Status, b.Output, b.Err = v.Status, v.Output, v.Err
+		r.status(d, req.Run, b, v.Status, res.Err)
+		if v.Status.Stopped() {
+			return stopped{Begun: b}, nil
+		}
+		going, err := r.wait(ctx, d, v, until)
+		if err != nil {
+			return stopped{}, err
+		}
+		if !going {
+			b.Status = StatusWaiting
+			return stopped{Begun: b, waits: v.Waits}, nil
+		}
+	}
+}
+
+// errRunTimeout ends a run whose whole-run Timeout passed: cancelled, and
+// timed out.
+var errRunTimeout = fmt.Errorf("%w: %w: the whole run's Timeout passed", ErrCancelled, ErrTimeout)
+
+// pass runs one pass, under the run's own deadline.
+func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginRequest, b journal.Begun) journal.PassResult {
+	base, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if limit := d.definition().timeout; limit > 0 {
+		left := b.TimeoutFrom.Add(limit).Sub(r.clock.Now())
+		if left <= 0 {
+			return journal.PassResult{End: journal.PassCancelled, Err: errRunTimeout, Saved: r.codes.save(errRunTimeout)}
+		}
+		t := r.clock.NewTimer(left)
+		defer t.Stop()
+		go func() {
+			select {
+			case <-t.C():
+				cancel(errRunTimeout)
+			case <-base.Done():
+			}
+		}()
+	}
+	return d.Pass(base, journal.PassRequest{Run: req.Run, Lease: b.Lease, Journal: r.store, Begun: b, Now: r.clock.Now(),
+		Clock: func(context.Context) (time.Time, error) { return r.clock.Now(), nil }, Grace: r.grace, Codes: r.codes, Starter: r, DryRun: r.dry,
+		CheckGoroutines: inTest(), Observe: r.observe(), Intercept: r.intercept})
+}
+
+func (r *inlineRun) observe() Observer {
+	if len(r.observers) == 0 {
+		return nil
+	}
+	return func(o Observed) {
+		for _, f := range r.observers {
+			f(o)
+		}
+	}
+}
+
+func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, s RunStatus, err error) {
+	if f := r.observe(); f != nil {
+		f(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Status: s, Err: err})
+	}
+}
+
+// wait does what can be done here about a parked run: an answer, or time. It
+// reports whether another pass has something to do.
+func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, until time.Time) (bool, error) {
+	now := r.clock.Now()
+	if v.Status == StatusQueued && !v.DueAt.After(now) {
+		return true, nil
+	}
+	answered, err := r.answer(ctx, d, v)
+	if err != nil || answered {
+		return answered, err
+	}
+	due := v.DueAt
+	if limit := d.definition().timeout; limit > 0 {
+		if end := v.TimeoutFrom.Add(limit); due.IsZero() || end.Before(due) {
+			due = end
+		}
+	}
+	if due.IsZero() {
+		return false, nil
+	}
+	backoff := v.Status == StatusQueued || slices.ContainsFunc(v.Waits, func(w journal.Waiting) bool { return w.Until.Equal(due) && isBackoff(w) })
+	if _, moves := r.clock.(clock.Setter); r.durable && !moves && !backoff {
+		return false, nil
+	}
+	if !until.IsZero() && !due.Before(until) {
+		return false, r.sleep(ctx, until)
+	}
+	return true, r.sleep(ctx, due)
+}
+
+// isBackoff reports whether a wait is a call between tries, which is waited for
+// here, and not a sleep, a signal or a child, which may last for days.
+func isBackoff(w journal.Waiting) bool { return w.Kind == journal.KindDo || w.Kind == journal.KindRun }
+
+// answer asks Answers for each signal the run waits for, and keeps the first
+// answer.
+func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (bool, error) {
+	if r.answers == nil {
+		return false, nil
+	}
+	for _, w := range v.Waits {
+		if _, own := journal.AddressOf(w.Signal); w.Signal == "" || own {
+			continue
+		}
+		b, err := r.answers(ctx, Waiting{Run: RunRef{Flow: v.Flow, ID: v.Run}, Key: w.Key, Signal: w.Signal, Event: lastEvent(v), Until: w.Until})
+		if errors.Is(err, ErrWaiting) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if b, err = canonicalJSON(b); err != nil {
+			return false, fmt.Errorf("%w: the answer to %s is not JSON: %w", ErrDecode, w.Key, err)
+		}
+		return true, r.store.Deliver(ctx, v.Run, journal.Record{ID: w.Signal, Output: b, Writer: "Answers", At: r.clock.Now()})
+	}
+	return false, nil
+}
+
+// lastEvent is the message of the run's latest Event.
+func lastEvent(v journal.View) string {
+	for _, r := range slices.Backward(v.Records) {
+		var line journal.EventLine
+		if r.Kind == journal.KindEvent && jsonDecode(r.Output, &line) == nil {
+			return line.Msg
+		}
+	}
+	return ""
+}
+
+func (r *inlineRun) sleep(ctx context.Context, t time.Time) error {
+	if s, ok := r.clock.(clock.Setter); ok {
+		s.Set(t)
+		return ctx.Err()
+	}
+	timer := r.clock.NewTimer(t.Sub(r.clock.Now()))
+	defer timer.Stop()
+	select {
+	case <-timer.C():
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+// waitsFor says what a parked run waits for.
+func waitsFor(ws []journal.Waiting) string {
+	if len(ws) == 0 {
+		return "its next try"
+	}
+	w := ws[0]
+	switch {
+	case w.Child != "":
+		return "child " + w.Child
+	case w.Signal != "":
+		return "signal " + w.Signal
+	case w.Kind == journal.KindSleep:
+		return "its sleep " + w.Key + " until " + w.Until.Format(time.RFC3339)
+	}
+	return "the next try of " + w.Key
+}
+
+// StartChildren implements journal.Starter: each child runs here, one after
+// another, and the store delivers its end to the parent. A child that parks
+// has not ended, so the parent parks on it too.
+func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest) error {
+	d, ok := req.Child.(Definition)
+	if !ok {
+		return fmt.Errorf("%w: child %s is not a flow", ErrMisuse, req.Child.Name())
+	}
+	if len(req.Items) == 0 {
+		return r.store.Deliver(ctx, req.Parent, journal.Record{ID: req.Address.GroupSignal(), Output: []byte(`{"Children":[]}`), DeliveryID: req.Address.DoneDelivery(), At: r.clock.Now()})
+	}
+	for i, it := range req.Items {
+		size := len(req.Items)
+		if req.Call {
+			size = 0
+		}
+		begin := journal.BeginRequest{Run: inlineChildID(it.Key), Key: it.Key, Dry: r.dry, Input: it.Input, Writer: req.Writer, Labels: req.ParentTags,
+			KeepDone: req.KeepDone, DropSignals: req.DropTaken,
+			Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size, Each: req.Each, Counts: req.Counts, Detached: req.Detached}}
+		if err := r.complete(&begin, d); err != nil {
+			return err
+		}
+		if _, err := r.drive(ctx, d, begin, req.Until); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DriveChildren implements journal.Driver: nothing else runs a parked child
+// here, so each pass of the parent gives it a turn.
+func (r *inlineRun) DriveChildren(ctx context.Context, req journal.SpawnRequest) error {
+	if len(req.Items) == 0 {
+		return nil
+	}
+	return r.StartChildren(ctx, req)
+}
+
+// CancelChild implements journal.Starter.
+func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef) error {
+	id := inlineChildID(child.Key)
+	b, err := r.store.Begin(ctx, journal.BeginRequest{Run: id, Operator: true, Now: r.clock.Now()})
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	set := journal.Settlement{Run: id, Status: StatusCancelled, Now: r.clock.Now()}
+	set.Abandon = b.Status.Ended()
+	return r.store.Settle(ctx, b.Lease, set)
+}

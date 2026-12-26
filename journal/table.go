@@ -1,0 +1,183 @@
+package journal
+
+import (
+	"context"
+	"strconv"
+	"time"
+)
+
+// Table keeps whole runs for a Store: a map, files, or one row per run. Update
+// runs fn under the table's lock (or in its transaction) and saves every run
+// fn touched when it returns nil; an error saves nothing.
+type Table interface {
+	Update(ctx context.Context, fn func(tx Tx) error) error
+}
+
+// Tx is what one Update may touch. A Store decides everything before its
+// first change, so an error from fn never leaves a run half changed; an error
+// from Run after a change does, and the table must then drop what it holds.
+type Tx interface {
+	// Run returns a run for change, nil when there is none.
+	Run(id RunID) (*RunState, error)
+	// Create adds a run.
+	Create(st *RunState) error
+}
+
+// Stored is one record with its input. Rev is a number no other version of
+// any record of the run has, so a table that keeps records apart can name
+// each version once and never rewrite it.
+type Stored struct {
+	Rev    int64  `json:"rev"`
+	Record Record `json:"record"`
+	Input  []byte `json:"input,omitempty"`
+}
+
+// PastState is a Stretch as a Store keeps it: with its inputs, and the
+// signals its waits took.
+type PastState struct {
+	Instance   string      `json:"instance"`
+	Generation int         `json:"generation"`
+	Attempt    int         `json:"attempt"`
+	Records    []*Stored   `json:"records"`
+	Children   []ChildLink `json:"children,omitempty"`
+	// Offerable: a ContinueAsNew ended the stretch, and the signals its waits
+	// took are offered again when the run starts again from generation 1.
+	Offerable bool `json:"offerable,omitempty"`
+}
+
+// GroupState is the place the children of one Call or Spawn record end: a
+// Call's slot, or a group's row.
+type GroupState struct {
+	Size       int               `json:"size"` // 0: a Call's slot
+	Each       bool              `json:"each,omitempty"`
+	Counts     bool              `json:"counts,omitempty"`
+	Ends       map[int]ChildEnd  `json:"ends,omitempty"`
+	Changed    map[string]string `json:"changed,omitempty"` // child run id: its first difference
+	Sealed     bool              `json:"sealed,omitempty"`  // Done was sent: every end is taken
+	Identities []string          `json:"identities,omitempty"`
+}
+
+// RunState is everything a Store keeps about one run.
+type RunState struct {
+	Schema        int                    `json:"schema"`
+	Run           RunID                  `json:"run"`
+	Flow          string                 `json:"flow"`
+	Key           string                 `json:"key,omitempty"`
+	Label         string                 `json:"label,omitempty"`
+	Labels        map[string]string      `json:"labels,omitempty"`
+	Dry           bool                   `json:"dry,omitempty"`
+	StartInput    []byte                 `json:"startInput"` // the run's identity: never rewritten
+	StartFP       string                 `json:"startFP"`
+	StartWriter   string                 `json:"startWriter,omitempty"`
+	Input         []byte                 `json:"input"` // the current generation's
+	Writer        string                 `json:"writer,omitempty"`
+	KeyHash       string                 `json:"keyHash"`
+	FirstInstance string                 `json:"firstInstance"`
+	Instance      string                 `json:"instance"`
+	Generation    int                    `json:"generation"`
+	Attempt       int                    `json:"attempt"`
+	Attempts      []AttemptEnd           `json:"attempts,omitempty"`
+	Pin           int                    `json:"pin"`
+	Version       int                    `json:"version"`
+	PrevPin       int                    `json:"prevPin,omitempty"`
+	Status        RunStatus              `json:"status"`
+	Token         int                    `json:"token"`
+	Operator      bool                   `json:"operator,omitempty"` // the lease is an operator's
+	CancelAsked   bool                   `json:"cancelAsked,omitempty"`
+	Wake          bool                   `json:"wake,omitempty"` // a signal arrived during the pass
+	DueAt         time.Time              `json:"dueAt,omitzero"`
+	Waits         []Waiting              `json:"waits,omitempty"`
+	ChangedBy     RunID                  `json:"changedBy,omitempty"` // the child that stopped this run as changed
+	Output        []byte                 `json:"output,omitempty"`
+	Err           *SavedError            `json:"err,omitempty"`
+	Anchor        string                 `json:"anchor,omitempty"`
+	Progress      []byte                 `json:"progress,omitempty"`
+	Created       time.Time              `json:"created,omitzero"`
+	Ended         time.Time              `json:"ended,omitzero"`
+	TimeoutFrom   time.Time              `json:"timeoutFrom,omitzero"`
+	BodyTries     int                    `json:"bodyTries,omitempty"`
+	BodySnoozes   int                    `json:"bodySnoozes,omitempty"`
+	BodyReclaims  int                    `json:"bodyReclaims,omitempty"`
+	BodyDefinite  bool                   `json:"bodyDefinite,omitempty"`
+	BodyStarted   time.Time              `json:"bodyStarted,omitzero"`
+	BodyErrs      []SavedError           `json:"bodyErrs,omitempty"`
+	Declines      map[string]int         `json:"declines,omitempty"`
+	KeepDone      bool                   `json:"keepDone,omitempty"`
+	DropSignals   bool                   `json:"dropSignals,omitempty"`
+	Seq           int64                  `json:"seq"`
+	Rev           int64                  `json:"rev"`
+	SignalCount   map[string]int         `json:"signalCount,omitempty"`
+	Delivered     map[string]bool        `json:"delivered,omitempty"` // every delivery id, for the run's whole life
+	Groups        map[string]*GroupState `json:"groups,omitempty"`    // by the key of the Call or Spawn record
+	Children      []ChildLink            `json:"children,omitempty"`
+	Parent        *Parent                `json:"parent,omitempty"`
+	Calls         map[string]*Stored     `json:"calls,omitempty"` // the current records, by key
+	Signals       []*Stored              `json:"signals,omitempty"`
+	Past          []*PastState           `json:"past,omitempty"`
+	Page          []Record               `json:"page,omitempty"`
+}
+
+// Leased reports whether lease is the run's current one.
+func (st *RunState) leased(l Lease) bool {
+	return l.Token != "" && strconv.Itoa(st.Token) == l.Token
+}
+
+// store wraps a record in a new version.
+func (st *RunState) stored(r Record, input []byte) *Stored {
+	st.Rev++
+	r.Input = nil
+	return &Stored{Rev: st.Rev, Record: r, Input: input}
+}
+
+// plainJob reports whether the run's current attempt saved nothing that runs
+// or waits: a job, retried and reset as a whole.
+func (st *RunState) plainJob() bool {
+	for _, s := range st.Calls {
+		if s.Record.RunsOrWaits() {
+			return false
+		}
+	}
+	return true
+}
+
+// address is where a delivery to one of the current records goes.
+func (st *RunState) address(key string, attempt int) Address {
+	return Address{Instance: st.Instance, Attempt: attempt, Key: key}
+}
+
+// open returns the current Call or Spawn record an address names, nil when a
+// reset or a new generation closed it.
+func (st *RunState) open(a Address) *Record {
+	if a.Instance != st.Instance {
+		return nil
+	}
+	if s := st.Calls[a.Key]; s != nil && s.Record.Attempt == a.Attempt {
+		return &s.Record
+	}
+	return nil
+}
+
+// taker returns the current record that took a signal, nil when none did.
+func (st *RunState) taker(signal string) *Record {
+	for _, s := range st.Calls {
+		if s.Record.Took == signal {
+			return &s.Record
+		}
+	}
+	return nil
+}
+
+// past moves records and children to the history of the current stretch.
+func (st *RunState) past(recs []*Stored, children []ChildLink) *PastState {
+	p := &PastState{Instance: st.Instance, Generation: st.Generation, Attempt: st.Attempt, Records: recs, Children: children}
+	if len(recs)+len(children) > 0 {
+		st.Past = append(st.Past, p)
+	}
+	return p
+}
+
+// note writes a line on the run's page: an event no pass ever matches.
+func (st *RunState) note(now time.Time, msg string) {
+	st.Seq++
+	st.Page = append(st.Page, Record{Key: "~page#" + strconv.Itoa(len(st.Page)), Kind: KindEvent, Status: StatusDone, Attempt: st.Attempt, Output: mustJSON(EventLine{Msg: msg}), Seq: st.Seq, Ended: now})
+}

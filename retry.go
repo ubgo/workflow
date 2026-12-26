@@ -1,0 +1,151 @@
+package workflow
+
+import (
+	"errors"
+	"math"
+	"math/rand/v2"
+	"time"
+)
+
+// RetryPolicy says how a call, or a job's whole body, tries again. It is
+// code, never data: it is not saved with a run.
+//
+// Attempts 0 with Until 0 is no retry; Attempts 0 with Until set is as many
+// tries as start before the deadline; with both set, whichever ends first. The
+// backoff doubles; a curve of its own is DelayFor.
+type RetryPolicy struct {
+	Attempts int           // tries in all, the first included; 1: no retry
+	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
+	Max      time.Duration // the longest delay; 0: no bound
+	Jitter   float64       // 0.2 moves each delay by up to 20% either way
+	Until    time.Duration // no try starts this long after the first one; 0: none
+	// DelayFor chooses the delay for an error: true waits that long, false
+	// uses the backoff. It never stops a retry; Permanent does.
+	DelayFor func(err error) (time.Duration, bool)
+}
+
+// next reports whether another try follows tries that ended, and when.
+// first is when the first try started. The wake time is saved with the call,
+// so a replay never draws the jitter again.
+func (p RetryPolicy) next(tries int, first, now time.Time, err error) (time.Time, bool) {
+	if IsPermanent(err) || p.Attempts <= 0 && p.Until <= 0 || p.Attempts > 0 && tries >= p.Attempts {
+		return time.Time{}, false
+	}
+	at := now.Add(p.delay(tries, err))
+	if p.Until > 0 && !at.Before(first.Add(p.Until)) {
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+// delay is the wait after the tries-th failed try.
+func (p RetryPolicy) delay(tries int, err error) time.Duration {
+	var after retryAfterError
+	if errors.As(err, &after) {
+		return after.d
+	}
+	if p.DelayFor != nil {
+		if d, ok := p.DelayFor(err); ok {
+			return max(d, 0)
+		}
+	}
+	d := p.Initial
+	for i := 1; i < tries && d > 0; i++ {
+		if d > math.MaxInt64/2 {
+			d = math.MaxInt64
+			break
+		}
+		d *= 2
+		if p.Max > 0 && d >= p.Max {
+			break
+		}
+	}
+	if p.Max > 0 && d > p.Max {
+		d = p.Max
+	}
+	if p.Jitter > 0 {
+		d = time.Duration(float64(d) * (1 + p.Jitter*(2*rand.Float64()-1)))
+	}
+	return max(d, 0)
+}
+
+type permanentError struct{ err error }
+
+func (e permanentError) Error() string        { return e.err.Error() }
+func (e permanentError) Unwrap() error        { return e.err }
+func (e permanentError) Is(target error) bool { return target == errPermanent }
+
+var errPermanent = errors.New("workflow: permanent")
+
+// Permanent marks a definite answer: the provider refused, and no retry will
+// change it. The call fails at once, and a reset that runs it again sends a
+// new key. Mark a declined card with it; leave a timeout unmarked.
+func Permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+	return permanentError{err}
+}
+
+// IsPermanent reports whether an error is permanent, on every pass. An error
+// type with its own Permanent() bool method counts too.
+func IsPermanent(err error) bool {
+	if errors.Is(err, errPermanent) {
+		return true
+	}
+	var p interface{ Permanent() bool }
+	return errors.As(err, &p) && p.Permanent()
+}
+
+// definite reports whether a failure is the provider's own no, after which a
+// request made again needs a new key.
+func definite(err error) bool {
+	var u unsavedError
+	return IsPermanent(err) && !errors.As(err, &u)
+}
+
+// unsavedError is a result that cannot be saved: the work ran, so no retry
+// follows, and its effect may stand, so it is not a definite no either.
+type unsavedError struct{ err error }
+
+func (e unsavedError) Error() string   { return e.err.Error() }
+func (e unsavedError) Unwrap() error   { return e.err }
+func (e unsavedError) Permanent() bool { return true }
+
+type snoozeError struct{ d time.Duration }
+
+func (e snoozeError) Error() string { return "workflow: snooze for " + e.d.String() }
+
+// Snooze, returned from an action, a Run function or a job's body, tries
+// again after d without counting a try. A call snoozes at most 100 times and
+// never past its policy's Until.
+func Snooze(d time.Duration) error { return snoozeError{max(d, 0)} }
+
+const maxSnoozes = 100
+
+// snoozed returns the delay err asks for when it is a Snooze.
+func snoozed(err error) (time.Duration, bool) {
+	var s snoozeError
+	if errors.As(err, &s) {
+		return s.d, true
+	}
+	return 0, false
+}
+
+type retryAfterError struct {
+	d   time.Duration
+	err error
+}
+
+func (e retryAfterError) Error() string { return e.err.Error() }
+func (e retryAfterError) Unwrap() error { return e.err }
+
+// RetryAfter is a failed try whose next one waits d instead of the backoff:
+// a provider's Retry-After header. It counts as a try, so without a policy
+// that allows another it fails like any error.
+func RetryAfter(d time.Duration, err error) error {
+	if err == nil {
+		err = errors.New("workflow: retry later")
+	}
+	return retryAfterError{d: max(d, 0), err: err}
+}

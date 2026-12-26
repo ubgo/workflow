@@ -1,0 +1,125 @@
+package journal
+
+import (
+	"context"
+	"time"
+)
+
+// RunLock is the lease step of a store RunInline runs on: taking a run and
+// ending a pass, under the store's own lock.
+type RunLock interface {
+	// Begin takes a run for one pass (or for an operator's change), creating
+	// it when it does not exist. It refuses another start input with
+	// ErrKeyConflict, a dry mark that differs with ErrMisuse and a body of a
+	// version the run is not pinned to with ErrPinned, and never moves the
+	// pin. A run that stopped comes back with its status and no lease, unless
+	// the request resumes it.
+	Begin(ctx context.Context, req BeginRequest) (Begun, error)
+
+	// Settle ends what Begin began and gives the run back. A stale lease
+	// changes nothing (ErrLeaseLost).
+	Settle(ctx context.Context, lease Lease, s Settlement) error
+}
+
+// BeginRequest is one Begin. Fields may be added; see Schemer.
+type BeginRequest struct {
+	Run         RunID
+	Flow        string
+	Key         string // the run's key; "" when it has none
+	Version     int    // the body's version; a new run is pinned to it
+	UpgradeFrom int
+	Input       []byte // the canonical start input, through the codec
+	InputFP     string // its fingerprint: what "the same input" means
+	Writer      string // who built Input
+	KeyHash     string // the hash scheme of every key of a new run
+	Dry         bool
+	Label       string // a rehearsal's name
+	Labels      map[string]string
+	Now         time.Time // the host's clock
+	// Resume continues a failed or changed run as it stands. A plain job has
+	// nothing to continue over and is refused with ErrMisuse.
+	Resume bool
+	// Operator takes a lease for a change, not for a pass: a Reset, or a
+	// Settle that cancels the run. A run that does not exist is ErrNotFound.
+	Operator bool
+	// Parent is set for a child run: the call that starts it.
+	Parent *Parent
+	// KeepDone and DropSignals are the choices of the reset that began the
+	// parent's attempt, used when the child is started again.
+	KeepDone, DropSignals bool
+}
+
+// Parent is the call that started a run.
+type Parent struct {
+	Run      RunID  `json:"run"`
+	Address  string `json:"address"`
+	Identity string `json:"identity"` // the child's identity, its key without a decline suffix
+	Index    int    `json:"index"`
+	Size     int    `json:"size"` // the group's size; 0 for a Call
+	Each     bool   `json:"each,omitempty"`
+	Counts   bool   `json:"counts,omitempty"`
+	Detached bool   `json:"detached,omitempty"`
+}
+
+// Begun is what a pass is told about its run.
+type Begun struct {
+	Lease         Lease // empty when the run had stopped
+	Status        RunStatus
+	Count         int // records and kept signals; 0: the pass never reads the journal
+	Declines      map[string]int
+	Instance      string
+	FirstInstance string
+	Generation    int
+	Attempt       int
+	Pin           int
+	Version       int // the version the current generation started on
+	PrevPin       int
+	KeyHash       string
+	Input         []byte // the current generation's
+	Writer        string
+	Dry           bool
+	Labels        map[string]string
+	Tick          time.Time
+	BodyTries     int
+	BodySnoozes   int
+	BodyReclaims  int
+	BodyStarted   time.Time
+	TimeoutFrom   time.Time // what a whole-run timeout counts from
+	KeepDone      bool
+	DropSignals   bool
+	Output        []byte // when done
+	Err           *SavedError
+}
+
+// Settlement ends a pass, or an operator's lease.
+type Settlement struct {
+	Run    RunID
+	Status RunStatus // done, failed, changed, cancelled, waiting, or queued (a job's next try)
+	Output []byte
+	Err    *SavedError
+	Now    time.Time
+	DueAt  time.Time // waiting, queued: when the run is due (zero: on a signal only)
+	Waits  []Waiting // waiting: what the pass parked on
+	Anchor string    // failed: the call a reset starts from by default
+	// A plain job's body: its try and snooze counts, whether its last
+	// outcome was a definite failure, and the failed try's error.
+	BodyTries, BodySnoozes int
+	BodyDefinite           bool
+	BodyErr                *SavedError
+	Progress               []byte
+	// Continue ends the generation and starts the next one.
+	Continue *Continue
+	// Abandon gives the lease back and settles nothing: the store failed or
+	// the pass lost its host. The run comes back as a crashed one does.
+	Abandon bool
+}
+
+// Continue is the next generation of a run.
+type Continue struct {
+	Input    []byte // canonical, through the codec
+	Writer   string
+	Instance string // derived from the first instance id, the generation and Input
+	// Target and ContinueFrom are the version a new run would get now and
+	// what its body declares; the store pins the generation by NextPin.
+	Target, ContinueFrom int
+}

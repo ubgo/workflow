@@ -1,0 +1,197 @@
+package workflow
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+// Codec, CodecInfo and KeyHasher are how a host stores payloads. The codec
+// belongs to the host, not to a flow: it covers inputs, results and signals
+// alike, and never changes what the journal compares, which is the canonical
+// form of the plain value.
+type (
+	Codec     = journal.Codec
+	CodecInfo = journal.CodecInfo
+	KeyHasher = journal.KeyHasher
+)
+
+// jsonCodec is the default codec.
+type jsonCodec struct{}
+
+func (jsonCodec) Name() string { return "json" }
+
+func (jsonCodec) Marshal(_ context.Context, _ CodecInfo, v any) ([]byte, error) {
+	return json.Marshal(v)
+}
+
+func (jsonCodec) Unmarshal(_ context.Context, _ CodecInfo, b []byte, v any) error {
+	return json.Unmarshal(b, v)
+}
+
+func codecOr(c Codec) Codec {
+	if c == nil {
+		return jsonCodec{}
+	}
+	return c
+}
+
+// The hash schemes of keys and fingerprints: plain, or keyed by the host's
+// codec, followed by the id of the hash key.
+const (
+	hashPlain = "sha256"
+	hashKeyed = "hmac-sha256/"
+)
+
+// keyHashScheme is the scheme new runs of a host use for good.
+func keyHashScheme(c Codec) string {
+	if k, ok := c.(KeyHasher); ok {
+		return hashKeyed + k.KeyHashID()
+	}
+	return hashPlain
+}
+
+// hashUnder hashes b under a scheme, in hex.
+func hashUnder(ctx context.Context, c Codec, scheme string, b []byte) (string, error) {
+	id, keyed := strings.CutPrefix(scheme, hashKeyed)
+	if !keyed {
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:]), nil
+	}
+	k, ok := c.(KeyHasher)
+	if !ok {
+		return "", fmt.Errorf("workflow: the run hashes under key %q and the host's codec %s has no hash keys", id, c.Name())
+	}
+	h, err := k.KeyHash(ctx, id, b)
+	if err != nil {
+		return "", fmt.Errorf("workflow: hash key %q: %w", id, err)
+	}
+	return hex.EncodeToString(h), nil
+}
+
+// fingerprint is "<scheme>:<hex>", so a pass can compare a record saved under
+// an older scheme.
+func fingerprint(ctx context.Context, c Codec, scheme string, canon []byte) (string, error) {
+	h, err := hashUnder(ctx, c, scheme, canon)
+	return scheme + ":" + h, err
+}
+
+// schemeOf is the scheme a fingerprint was made under.
+func schemeOf(fp string) string {
+	if i := strings.LastIndexByte(fp, ':'); i >= 0 {
+		return fp[:i]
+	}
+	return hashPlain
+}
+
+// secret is a type that marks itself never to be saved. The check is by
+// method set, so such a type imports nothing.
+type secret interface{ WorkflowSecret() }
+
+var secretType = reflect.TypeFor[secret]()
+
+// refuseSecret walks a plain value and refuses one that holds a secret in a
+// place encoding/json would write. It runs before any codec: an encrypted
+// store still keeps a payload for its whole retention.
+func refuseSecret(v any) error {
+	if path, found := findSecret(reflect.ValueOf(v), "", 0); found {
+		if path == "" {
+			path = "the value"
+		}
+		return fmt.Errorf("%w: %s is a %T holding one: pass a reference (a name, a vault path) and resolve it inside the action", ErrSecret, path, v)
+	}
+	return nil
+}
+
+func findSecret(v reflect.Value, path string, depth int) (string, bool) {
+	if !v.IsValid() || depth > 100 || !canHoldSecret(v.Type()) {
+		return "", false
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return "", false
+		}
+	}
+	if t := v.Type(); t.Implements(secretType) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(secretType) {
+		return path, true
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return findSecret(v.Elem(), path, depth+1)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			f := v.Type().Field(i)
+			if !savedField(f) {
+				continue
+			}
+			if p, ok := findSecret(v.Field(i), path+"."+f.Name, depth+1); ok {
+				return p, true
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if p, ok := findSecret(v.Index(i), fmt.Sprintf("%s[%d]", path, i), depth+1); ok {
+				return p, true
+			}
+		}
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			if p, ok := findSecret(it.Key(), path+" key", depth+1); ok {
+				return p, true
+			}
+			if p, ok := findSecret(it.Value(), fmt.Sprintf("%s[%v]", path, it.Key()), depth+1); ok {
+				return p, true
+			}
+		}
+	}
+	return "", false
+}
+
+// savedField reports whether encoding/json writes a struct field.
+func savedField(f reflect.StructField) bool {
+	return (f.IsExported() || f.Anonymous) && f.Tag.Get("json") != "-"
+}
+
+// noSecret caches the types that can hold no secret, so a value of plain
+// strings and numbers costs one lookup.
+var noSecret sync.Map // reflect.Type: bool
+
+func canHoldSecret(t reflect.Type) bool {
+	if v, ok := noSecret.Load(t); ok {
+		return v.(bool)
+	}
+	can := typeMayHold(t, map[reflect.Type]bool{})
+	noSecret.Store(t, can)
+	return can
+}
+
+func typeMayHold(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	if t.Kind() == reflect.Interface || t.Implements(secretType) || reflect.PointerTo(t).Implements(secretType) {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return typeMayHold(t.Elem(), seen)
+	case reflect.Map:
+		return typeMayHold(t.Key(), seen) || typeMayHold(t.Elem(), seen)
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if f := t.Field(i); savedField(f) && typeMayHold(f.Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}

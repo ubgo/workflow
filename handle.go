@@ -1,0 +1,332 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/ubgo/workflow/internal/seal"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Host starts runs and talks to them; an engine implements it. It deals in
+// bytes: Flow, Handle and Send do the typed encoding. It is sealed: only this
+// module can name the type its Sealed method takes, so a new ability may be a
+// new method.
+type Host interface {
+	// Sealed keeps every type outside this module from being a Host.
+	Sealed(seal.Token)
+	Start(ctx context.Context, req StartRequest) (RunRef, error)
+	// Deliver keeps a signal. A second delivery with the same ID to the same
+	// run is dropped, and returns nil too.
+	Deliver(ctx context.Context, to RunRef, d Delivery) error
+	// Wait returns once the run is done, cancelled, failed or changed.
+	Wait(ctx context.Context, ref RunRef) (Outcome, error)
+	Info(ctx context.Context, ref RunRef) (RunInfo, error)
+	Cancel(ctx context.Context, ref RunRef) error
+}
+
+// Delivery is one signal on its way to a run, in bytes.
+type Delivery struct {
+	Signal  string
+	Payload []byte // the canonical JSON of the value
+	Writer  string // the Go type that built Payload
+	ID      string // the delivery id; "": never dropped as a repeat
+}
+
+// StartRequest is one run to create, in bytes. Flow and Input are required.
+type StartRequest struct {
+	Flow     string
+	Version  int    // 0: the host pins the run to the flow's current version
+	Input    []byte // the canonical JSON of the input
+	Writer   string // the flow version and Go type that built Input
+	Key      string // "": the run is keyed by its own id
+	KeepKey  bool
+	At       time.Time // zero: now
+	Queue    string
+	Priority int
+	Labels   map[string]string
+	Source   string    // who started it ("webhook", "cli")
+	Signal   *Delivery // the first signal, kept in the same write
+	Parent   RunRef    // the parent of a child run; taken only with a library Origin
+	Origin   seal.Origin
+}
+
+// Outcome is how a run ended, in bytes.
+type Outcome struct {
+	Status RunStatus
+	Output []byte // when done: the plain JSON of the output
+	Error  string // when failed, changed or cancelled
+	Code   string // the error's codes, joined with "+"
+	Type   []byte // a registered error type, as JSON
+	Codes  *ErrorCodes
+}
+
+// StartOption is an option of Start.
+type StartOption interface{ startOpt(*StartRequest) error }
+
+type startFunc func(*StartRequest) error
+
+func (f startFunc) startOpt(r *StartRequest) error { return f(r) }
+
+func setStart(set func(*StartRequest)) StartOption {
+	return startFunc(func(r *StartRequest) error { set(r); return nil })
+}
+
+// Key names the run: while a run with this key has not ended, Start returns
+// that run's handle and ErrExists, or ErrKeyConflict when the input differs. A
+// failed run keeps its key. 1 to 255 bytes of letters, digits, "/" and
+// ". _ - : @ + =".
+func Key(k string) StartOption {
+	return startFunc(func(r *StartRequest) error {
+		r.Key = k
+		return validRunKey("run key", k)
+	})
+}
+
+// KeepKey keeps the key after the run ends, for the store's kept-keys window
+// (90 days by default): a webhook redelivered next week does not start a
+// second run. A send by key needs it.
+func KeepKey() StartOption { return setStart(func(r *StartRequest) { r.KeepKey = true }) }
+
+// At delays the start until t.
+func At(t time.Time) StartOption { return setStart(func(r *StartRequest) { r.At = t }) }
+
+// Priority orders due runs within a queue, higher first.
+func Priority(p int) StartOption { return setStart(func(r *StartRequest) { r.Priority = p }) }
+
+// Labels are kept on the run for search, and read by interceptors.
+func Labels(m map[string]string) StartOption {
+	return setStart(func(r *StartRequest) {
+		r.Labels = make(map[string]string, len(m))
+		for k, v := range m {
+			r.Labels[k] = v
+		}
+	})
+}
+
+// WithSignal gives the run its first signal, in the write that creates it.
+// When the key names a run that has not ended and was started with the same
+// input, the signal goes to that run and Start returns ErrExists; when a kept
+// key's run has ended, nothing is kept and Start returns ErrRunEnded, unless
+// that run already has the DeliveryID.
+func WithSignal[T any](s Signal[T], v T, opts ...SendOption) StartOption {
+	return startFunc(func(r *StartRequest) error {
+		d, err := delivery(s, v, opts)
+		r.Signal = &d
+		return err
+	})
+}
+
+// QueueOption is what Queue returns.
+type QueueOption struct{ name string }
+
+// Queue names which workers may run it: the default on Define, one run on
+// Start and Call, the children on Spawn.
+func Queue(name string) QueueOption { return QueueOption{name: name} }
+
+func (o QueueOption) defineOpt(s *flowSettings) { s.queue = o.name }
+func (o QueueOption) startOpt(r *StartRequest) error {
+	r.Queue = o.name
+	return nil
+}
+func (o QueueOption) childOpt(s *childSettings) { s.queue = o.name }
+func (o QueueOption) spawnOpt(s *childSettings) { s.queue = o.name }
+
+// Start starts a run on a host and returns its handle.
+//
+// Inside an action or a Run function, a start with no Key gets one made from
+// the call and the input, kept for good: the call run again after a crash
+// finds the run it started. A flow's own Ctx is refused, since a start is not
+// a saved call (use Spawn or Call); the one exception is a plain job's body.
+func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartOption) (Handle[Out], error) {
+	cs, err := hostCall(ctx, "Start", true)
+	if err != nil {
+		return Handle[Out]{}, err
+	}
+	if err := fl.Err(); err != nil {
+		return Handle[Out]{}, err
+	}
+	canon, err := canonical(in)
+	if err != nil {
+		return Handle[Out]{}, err
+	}
+	req := StartRequest{Flow: fl.Name(), Version: fl.Version(), Input: canon, Writer: writerOf[In](fl.Name(), fl.Version()), Queue: fl.settings().queue}
+	for _, o := range opts {
+		if err := o.startOpt(&req); err != nil {
+			return Handle[Out]{}, err
+		}
+	}
+	if cs != nil && req.Signal != nil && req.Signal.ID == "" { // the call run again never sends it twice
+		if req.Signal.ID, err = cs.derive(ctx, "send", req.Signal.Signal, req.Signal.Payload); err != nil {
+			return Handle[Out]{}, err
+		}
+	}
+	made := cs != nil && req.Key == ""
+	if made {
+		if req.Key, err = cs.derive(ctx, "start", req.Flow, canon); err != nil {
+			return Handle[Out]{}, err
+		}
+		req.KeepKey, req.Origin = true, seal.Library(false)
+	}
+	ref, err := h.Start(ctx, req)
+	if made && errors.Is(err, ErrExists) && !errors.Is(err, ErrKeyConflict) {
+		err = nil // the same start, made again by the same call
+	}
+	return Handle[Out]{h: h, ref: ref}, err
+}
+
+// Attach rebuilds a typed handle from a stored ref. A ref of another flow is
+// refused: every method of the handle returns ErrMisuse.
+func (fl Flow[In, Out]) Attach(h Host, ref RunRef) Handle[Out] {
+	out := Handle[Out]{h: h, ref: ref}
+	switch {
+	case fl.Err() != nil:
+		out.err = fl.Err()
+	case ref.Flow != "" && ref.Flow != fl.Name():
+		out.err = fmt.Errorf("%w: the ref names a run of flow %s, not %s", ErrMisuse, ref.Flow, fl.Name())
+	}
+	out.ref.Flow = fl.Name()
+	if ref.ID == "" {
+		out.first = &firstAnswer{}
+	}
+	return out
+}
+
+// Handle is a started run with a typed result. A handle made from a key keeps
+// to the run its first answer named, after another run took the key.
+type Handle[Out any] struct {
+	h     Host
+	ref   RunRef
+	err   error
+	first *firstAnswer
+}
+
+type firstAnswer struct {
+	mu sync.Mutex
+	id RunID
+}
+
+// Ref is the run's ref, by id once the handle knows it.
+func (h Handle[Out]) Ref() RunRef {
+	if h.first != nil {
+		h.first.mu.Lock()
+		defer h.first.mu.Unlock()
+		if h.first.id != "" {
+			return RunRef{Flow: h.ref.Flow, ID: h.first.id}
+		}
+	}
+	return h.ref
+}
+
+// target checks a host call and finds the run it reaches.
+func (h Handle[Out]) target(ctx context.Context, what string) (RunRef, error) {
+	if h.err != nil {
+		return RunRef{}, h.err
+	}
+	if h.h == nil {
+		return RunRef{}, fmt.Errorf("%w: %s on a Handle that names no run", ErrMisuse, what)
+	}
+	if _, err := hostCall(ctx, what, false); err != nil {
+		return RunRef{}, err
+	}
+	if h.first == nil {
+		return h.ref, nil
+	}
+	h.first.mu.Lock()
+	defer h.first.mu.Unlock()
+	if h.first.id == "" {
+		info, err := h.h.Info(ctx, h.ref)
+		if err != nil {
+			return RunRef{}, err
+		}
+		h.first.id = info.Ref.ID
+	}
+	return RunRef{Flow: h.ref.Flow, ID: h.first.id}, nil
+}
+
+// Info describes the run.
+func (h Handle[Out]) Info(ctx context.Context) (RunInfo, error) {
+	ref, err := h.target(ctx, "Info")
+	if err != nil {
+		return RunInfo{}, err
+	}
+	return h.h.Info(ctx, ref)
+}
+
+// Cancel ends the run. A running run stops at its next chance and keeps its
+// key until its pass has ended.
+func (h Handle[Out]) Cancel(ctx context.Context) error {
+	ref, err := h.target(ctx, "Cancel")
+	if err != nil {
+		return err
+	}
+	return h.h.Cancel(ctx, ref)
+}
+
+// Result waits until the run is done, cancelled, failed or changed, and
+// returns its output or a *RunError. A failed or changed run has not ended, but
+// Result does not block for days on an operator; Final does.
+func (h Handle[Out]) Result(ctx context.Context) (Out, error) {
+	var zero Out
+	ref, err := h.target(ctx, "Result")
+	if err != nil {
+		return zero, err
+	}
+	o, err := h.h.Wait(ctx, ref)
+	if err != nil {
+		return zero, err
+	}
+	return outcome[Out](ref, o)
+}
+
+// finalPoll is how often Final asks again about a run that waits for an
+// operator.
+const finalPoll = time.Second
+
+// Final waits until the run has ended, done or cancelled, through any resume
+// or reset; only ctx bounds it.
+func (h Handle[Out]) Final(ctx context.Context) (Out, error) {
+	for {
+		out, err := h.Result(ctx)
+		var re *RunError
+		if !errors.As(err, &re) || !re.Resumable {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return out, ctx.Err()
+		case <-time.After(finalPoll):
+		}
+	}
+}
+
+// outcome decodes how a run ended. A handle reads an output leniently, with
+// no required fields: a web tier one release behind keeps working.
+func outcome[Out any](ref RunRef, o Outcome) (Out, error) {
+	var out Out
+	if o.Status == StatusDone {
+		if err := jsonDecode(o.Output, &out); err != nil {
+			return out, decodeError("the run's output", "", fmt.Sprintf("%T", out), err)
+		}
+		return out, nil
+	}
+	return out, &RunError{Ref: ref, Status: o.Status, Resumable: !o.Status.Ended(), Err: endError(o.Codes, o.Status, o.Error, o.Code, o.Type)}
+}
+
+// Interceptor, CallInfo, Observer and Observed are how a host watches and
+// wraps what a flow does: an Interceptor wraps every call that really runs, an
+// Observer sees every record as it is saved and every change of a run's
+// status. They are the seam's types, so the seam owns their growth.
+type (
+	Interceptor = journal.Interceptor
+	CallInfo    = journal.CallInfo
+	Observer    = journal.Observer
+	Observed    = journal.Observed
+)
+
+// StartInterceptor wraps every Start of a host: it may refuse, add labels or a
+// source, or pass the request on. Several run in order.
+type StartInterceptor func(ctx context.Context, req StartRequest, next func(context.Context, StartRequest) (RunRef, error)) (RunRef, error)

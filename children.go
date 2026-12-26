@@ -1,0 +1,421 @@
+package workflow
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+// ChildOption is an option of Call. A child is a run, so it takes a run's
+// options, not a call's.
+type ChildOption interface{ childOpt(*childSettings) }
+
+// SpawnOption is an option of Spawn.
+type SpawnOption interface{ spawnOpt(*childSettings) }
+
+type childSettings struct {
+	timeout              time.Duration
+	queue                string
+	each, counts, detach bool
+}
+
+type spawnFunc func(*childSettings)
+
+func (f spawnFunc) spawnOpt(s *childSettings) { f(s) }
+
+// ReportEach makes the group send Ended once per child as it ends, beside
+// Done: wait on it twice for "two of the three quotes are in".
+func ReportEach() SpawnOption { return spawnFunc(func(s *childSettings) { s.each = true }) }
+
+// CountsOnly leaves the children's outputs out of Done, so a group of ten
+// thousand does not put every output into the parent's history.
+func CountsOnly() SpawnOption { return spawnFunc(func(s *childSettings) { s.counts = true }) }
+
+// DetachOption is what Detach returns, for Call and Spawn alike.
+type DetachOption interface {
+	ChildOption
+	SpawnOption
+}
+
+type detachOption struct{}
+
+func (detachOption) childOpt(s *childSettings) { s.detach = true }
+func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
+
+// Detach lets the children run on when the parent is cancelled or ends done.
+// Without it each child still live then gets a cancel request.
+func Detach() DetachOption { return detachOption{} }
+
+// identity is what a Call or Spawn of a flow is saved as: the flow's name and
+// what changes its meaning, never the child's version, so a bump of the child
+// never stops a waiting parent.
+func (s childSettings) identity(flow string) string {
+	for _, o := range []struct {
+		on   bool
+		name string
+	}{{s.each, " each"}, {s.detach, " detach"}, {s.counts, " counts"}} {
+		if o.on {
+			flow += o.name
+		}
+	}
+	return flow
+}
+
+// Call starts a child run and waits for its result; no worker is held
+// meanwhile. The child is named by the call's id and its input, so a crash
+// never starts a second one, a reset of the parent from here starts the same
+// child again from its start, and another input makes another child: pass ids,
+// and load the data inside the child, when that data may be corrected.
+//
+// A child that failed or was cancelled gives a *CallError that wraps the
+// child's *RunError. A child that stops as changed stops the parent as
+// changed too, until the child is fixed. A Call does not retry: the child's
+// own calls do.
+func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...ChildOption) (Out, error) {
+	var zero Out
+	var set childSettings
+	for _, o := range opts {
+		o.childOpt(&set)
+	}
+	if err := child.Err(); err != nil {
+		return zero, misuse(ctx, err)
+	}
+	canon, err := canonical(in)
+	if err != nil {
+		return zero, misuse(ctx, err)
+	}
+	m, err := begin(ctx, call{id: id, kind: journal.KindCall, what: set.identity(child.Name()), canon: canon})
+	if err != nil {
+		return zero, err
+	}
+	p, r := m.sc.p, m.rec
+	switch {
+	case m.found && r.Status == journal.StatusDone:
+		return savedResult[Out](p, r)
+	case m.found && r.Status == journal.StatusFailed:
+		return zero, callError(p.codes, r)
+	case m.found && p.req.Replay:
+		return zero, p.park(m.sc)
+	}
+	if !m.found {
+		now, err := p.clock()
+		if err != nil {
+			return zero, err
+		}
+		who := journal.CallChild(request(p.run.Instance, id, m.hash[:hashDigits], m.n), child.Name())
+		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindCall, Action: set.identity(child.Name()), Status: journal.StatusRunning, Attempt: p.run.Attempt,
+			InputFP: m.fp, Request: who, Child: journal.WithDecline(who, p.run.Declines[who]), Detached: set.detach, Started: now}
+		r.Compensates, _ = ctx.Value(compensatesKey{}).(string)
+		if set.timeout > 0 {
+			r.WakeAt = now.Add(set.timeout)
+		}
+		if r.Canon, err = p.seal(m.key, journal.PayloadInput, canon); err != nil {
+			return zero, p.halt(err)
+		}
+		r.Input = r.Canon
+		if err := p.put(r); err != nil {
+			return zero, err
+		}
+	}
+	req := p.spawnRequest(r, child, set, []journal.SpawnItem{{Key: r.Child, Identity: r.Request, Input: canon}}, writerOf[In](child.Name(), child.Version()))
+	req.Call, req.Until = true, r.WakeAt
+	if err := p.startChildren(&r, req); err != nil {
+		return zero, err
+	}
+	return awaitChild[Out](m.sc, r, child.Name(), set)
+}
+
+// awaitChild takes the child's end, times out, or parks.
+func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSettings) (Out, error) {
+	var zero Out
+	p := sc.p
+	slot := source{name: p.addressOf(r).EndSignal(), internal: true}
+	sig, ok := p.take([]source{slot}, r.WakeAt, time.Time{})
+	now, err := p.clock()
+	if err != nil {
+		return zero, err
+	}
+	due := !r.WakeAt.IsZero() && !now.Before(r.WakeAt)
+	if !ok {
+		if err := p.refreshSignals(); err != nil {
+			return zero, p.halt(err)
+		}
+		sig, ok = p.take([]source{slot}, r.WakeAt, time.Time{})
+	}
+	switch {
+	case ok:
+		var e journal.ChildEnd
+		if err := json.Unmarshal(sig.Output, &e); err != nil {
+			return zero, p.halt(fmt.Errorf("%w: %w", ErrChanged, decodeError("the end of child "+r.Child, "the library", "journal.ChildEnd", err)))
+		}
+		r.Took, r.Ended, r.Tries = sig.Key, now, 1
+		if e.Status == StatusDone {
+			var plain json.RawMessage
+			if err := openWith(p.store, p.codec, childInfo(e.Ref), e.Out, &plain); err != nil {
+				return zero, p.halt(fmt.Errorf("%w: %w", ErrChanged, decodeError("the result of child "+r.Child, "", fmt.Sprintf("%T", zero), err)))
+			}
+			var v Out
+			if err := decodeSaved(plain, &v); err != nil { // before it is taken, so a fixed deploy can take it
+				return zero, p.halt(fmt.Errorf("%w: %w", ErrChanged, decodeError("the result of child "+r.Child, "flow "+flow, writerOf[Out](p.flow, p.version), err)))
+			}
+			r.Status, r.Definite = journal.StatusDone, true
+			if r.Output, err = p.seal(r.Key, journal.PayloadOutput, plain); err != nil {
+				return zero, p.halt(err)
+			}
+			return v, p.put(r)
+		}
+		msg, code := e.Err, e.Code
+		if msg == "" {
+			msg = "the child run ended " + string(e.Status)
+		}
+		if e.Status == StatusCancelled {
+			code = joinCode(code, "cancelled")
+		}
+		e.Out = nil
+		r.Status, r.Err = journal.StatusFailed, &journal.SavedError{Msg: msg, Code: code, End: &e}
+		if err := p.put(r); err != nil {
+			return zero, err
+		}
+		return zero, callError(p.codes, r)
+	case due:
+		if !set.detach {
+			if err := p.req.Starter.CancelChild(p.store, journal.ChildRef{Flow: flow, Key: r.Child}); err != nil {
+				return zero, p.halt(asStoreError(err))
+			}
+		}
+		r.Status, r.Ended, r.Tries, r.Err = journal.StatusFailed, now, 1, p.codes.save(fmt.Errorf("%w: child %s did not end in time", ErrTimeout, r.Child))
+		if err := p.put(r); err != nil {
+			return zero, err
+		}
+		return zero, callError(p.codes, r)
+	}
+	return zero, p.park(sc, journal.Waiting{Kind: journal.KindCall, Key: r.Key, Child: r.Child, Until: r.WakeAt})
+}
+
+func childInfo(c journal.ChildRef) CodecInfo {
+	return CodecInfo{Run: c.ID, Flow: c.Flow, Payload: journal.PayloadOutput}
+}
+
+func (p *pass) addressOf(r journal.Record) journal.Address {
+	return journal.Address{Instance: p.run.Instance, Attempt: r.Attempt, Key: r.Key}
+}
+
+func (p *pass) spawnRequest(r journal.Record, child journal.Child, set childSettings, items []journal.SpawnItem, writer string) journal.SpawnRequest {
+	return journal.SpawnRequest{Parent: p.req.Run, Address: p.addressOf(r), Child: child, Each: set.each, Counts: set.counts, Detached: set.detach,
+		Queue: set.queue, Writer: writer, Items: items, DryRun: p.req.DryRun, KeepDone: p.run.KeepDone, DropTaken: p.run.DropSignals, KeyHash: p.run.KeyHash,
+		ParentTags: p.run.Labels}
+}
+
+// startChildren starts the children of a record still running, which is safe
+// to repeat, and marks a Call's record as waiting. For a saved one it lets a
+// host that runs children in this process run the ones that have not ended.
+func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error {
+	if p.req.Starter == nil {
+		return p.halt(fmt.Errorf("%w: %s %s on a host that starts no children", ErrUnsupported, r.Kind, r.ID))
+	}
+	p.inflight.Add(1)
+	var err error
+	if r.Status == journal.StatusRunning {
+		err = p.req.Starter.StartChildren(p.base, req)
+	} else if d, ok := p.req.Starter.(journal.Driver); ok {
+		err = d.DriveChildren(p.base, req)
+	}
+	p.inflight.Add(-1)
+	if err != nil {
+		if ie := p.interrupted(); ie != nil {
+			return p.halt(ie)
+		}
+		return p.halt(asStoreError(fmt.Errorf("%s %s: %w", r.Kind, r.Key, err)))
+	}
+	if r.Kind == journal.KindCall && r.Status == journal.StatusRunning {
+		r.Status = journal.StatusWaiting
+		return p.put(*r)
+	}
+	return nil
+}
+
+// Group is the children one Spawn started.
+type Group[Out any] struct {
+	refs []RunRef
+	at   journal.Address
+	each bool
+}
+
+// GroupResult is how a group's children ended, in the order of the inputs.
+type GroupResult[Out any] struct {
+	Succeeded, Failed, Cancelled int
+	Children                     []ChildResult[Out] // no Out with CountsOnly
+}
+
+// ChildResult is how one child ended.
+type ChildResult[Out any] struct {
+	Index  int
+	Ref    RunRef
+	Status RunStatus // done, failed or cancelled
+	Out    Out       // when done
+	Err    string    // when failed
+}
+
+// Size is the number of children.
+func (g Group[Out]) Size() int { return len(g.refs) }
+
+// Child is the ref of the i-th child, to send it a signal or hand it on
+// through a saved call. Never rebuild it from the key format.
+func (g Group[Out]) Child(i int) RunRef { return g.refs[i] }
+
+// Done is the signal sent once, when every child has ended: done, failed or
+// cancelled. It needs no Accepts.
+func (g Group[Out]) Done() Signal[GroupResult[Out]] {
+	return Signal[GroupResult[Out]]{name: g.at.GroupSignal(), internal: true, decode: func(p *pass, b []byte) (GroupResult[Out], error) {
+		var e journal.GroupEnd
+		if err := json.Unmarshal(b, &e); err != nil {
+			return GroupResult[Out]{}, err
+		}
+		out := GroupResult[Out]{Succeeded: e.Succeeded, Failed: e.Failed, Cancelled: e.Cancelled, Children: make([]ChildResult[Out], len(e.Children))}
+		for i, c := range e.Children {
+			r, err := childResult[Out](p, c)
+			if err != nil {
+				return out, err
+			}
+			out.Children[i] = r
+		}
+		return out, nil
+	}}
+}
+
+// Ended is the signal sent once per child as it ends, the earliest first, when
+// the Spawn has ReportEach. Without it a wait on Ended is refused.
+func (g Group[Out]) Ended() Signal[ChildResult[Out]] {
+	s := Signal[ChildResult[Out]]{name: g.at.EndedSignal(), internal: true, decode: func(p *pass, b []byte) (ChildResult[Out], error) {
+		var e journal.ChildEnd
+		if err := json.Unmarshal(b, &e); err != nil {
+			return ChildResult[Out]{}, err
+		}
+		return childResult[Out](p, e)
+	}}
+	if !g.each {
+		s.bad = fmt.Errorf("%w: Ended of a Spawn made without ReportEach never arrives", ErrMisuse)
+	}
+	return s
+}
+
+func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error) {
+	r := ChildResult[Out]{Index: e.Index, Ref: RunRef(e.Ref), Status: e.Status, Err: e.Err}
+	if e.Status != StatusDone || e.Out == nil {
+		return r, nil
+	}
+	if err := openWith(p.store, p.codec, childInfo(e.Ref), e.Out, &r.Out); err != nil {
+		return r, fmt.Errorf("child %d (%s): %w", e.Index, RunRef(e.Ref), err)
+	}
+	return r, nil
+}
+
+// Spawn starts one child run per input and does not wait: it is one saved call
+// whatever their number, and Group.Done tells when all have ended. Each child
+// is named by its own item, never by its place, so a list that grew or shrank
+// before a reset keeps every other item's child. Two different items need
+// different inputs: put the item's id in it.
+func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts ...SpawnOption) (Group[Out], error) {
+	var set childSettings
+	for _, o := range opts {
+		o.spawnOpt(&set)
+	}
+	none := Group[Out]{}
+	if err := child.Err(); err != nil {
+		return none, misuse(ctx, err)
+	}
+	canons := make([]json.RawMessage, len(ins))
+	for i, in := range ins {
+		c, err := canonical(in)
+		if err != nil {
+			return none, misuse(ctx, fmt.Errorf("item %d: %w", i, err))
+		}
+		canons[i] = c
+	}
+	list, err := json.Marshal(canons)
+	if err != nil {
+		return none, misuse(ctx, fmt.Errorf("%w: %w", ErrMisuse, err))
+	}
+	m, err := begin(ctx, call{id: id, kind: journal.KindSpawn, what: set.identity(child.Name()), canon: list})
+	if err != nil {
+		return none, err
+	}
+	p, r := m.sc.p, m.rec
+	if !m.found {
+		now, err := p.clock()
+		if err != nil {
+			return none, err
+		}
+		// The record keeps the inputs' fingerprint only: every pass reads it,
+		// and a thousand inputs would be read each time.
+		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindSpawn, Action: set.identity(child.Name()), Status: journal.StatusRunning, Attempt: p.run.Attempt,
+			InputFP: m.fp, Detached: set.detach, Started: now}
+		r.Compensates, _ = ctx.Value(compensatesKey{}).(string)
+		if err := p.put(r); err != nil {
+			return none, err
+		}
+	}
+	items, err := p.spawnItems(id, canons)
+	if err != nil {
+		return none, p.halt(storeError{err})
+	}
+	g := Group[Out]{at: p.addressOf(r), each: set.each, refs: make([]RunRef, len(items))}
+	for i, it := range items {
+		g.refs[i] = RunRef{Flow: child.Name(), Key: it.Key}
+	}
+	switch {
+	case p.req.Replay && r.Status != journal.StatusDone:
+		return none, p.park(m.sc)
+	case p.req.Replay || r.Status == journal.StatusDone && p.groupDone(g.at):
+		return g, nil
+	}
+	req := p.spawnRequest(r, child, set, items, writerOf[In](child.Name(), child.Version()))
+	if err := p.startChildren(&r, req); err != nil {
+		return none, err
+	}
+	if err := p.refreshSignals(); err != nil {
+		return none, p.halt(err)
+	}
+	if r.Status == journal.StatusDone {
+		return g, nil
+	}
+	if r.Ended, err = p.clock(); err != nil {
+		return none, err
+	}
+	r.Status, r.Definite = journal.StatusDone, true
+	if r.Output, err = p.seal(m.key, journal.PayloadOutput, fmt.Appendf(nil, "%d", len(ins))); err != nil {
+		return none, p.halt(err)
+	}
+	return g, p.put(r)
+}
+
+// spawnItems names each item's child: by the item's own hash, and its place
+// among equal items under every Spawn of this id.
+func (p *pass) spawnItems(id string, canons []json.RawMessage) ([]journal.SpawnItem, error) {
+	items := make([]journal.SpawnItem, len(canons))
+	for i, c := range canons {
+		h, err := hashUnder(p.store, p.codec, p.run.KeyHash, c)
+		if err != nil {
+			return nil, err
+		}
+		h = h[:hashDigits]
+		slot := "item " + id + " " + h
+		p.mu.Lock()
+		k := p.equal[slot]
+		p.equal[slot]++
+		p.mu.Unlock()
+		who := spawnChild(p.run.Instance, id, h, k)
+		items[i] = journal.SpawnItem{Identity: who, Key: journal.WithDecline(who, p.run.Declines[who]), Input: c}
+	}
+	return items, nil
+}
+
+// groupDone reports whether the group's Done was kept.
+func (p *pass) groupDone(at journal.Address) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.ContainsFunc(p.signals, func(s keptSignal) bool { return s.rec.ID == at.GroupSignal() })
+}

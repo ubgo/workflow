@@ -1,0 +1,398 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+// Signal is a typed message from outside into one run.
+type Signal[T any] struct {
+	name     string
+	typeName string
+	// A group's own signals: reserved, decoded from the seam's form, and
+	// refused with bad when the Spawn did not ask for them.
+	internal bool
+	decode   func(p *pass, b []byte) (T, error)
+	bad      error
+}
+
+// NewSignal names a signal and binds its payload type. The name follows the id
+// rules; a bad one is refused where it is used.
+func NewSignal[T any](name string) Signal[T] { return Signal[T]{name: name} }
+
+// Name is the signal's name.
+func (s Signal[T]) Name() string { return s.name }
+
+// TypeName gives the payload type a stable name the author owns. It becomes
+// part of a wait's identity, so changing it stops a waiting run; without one
+// the identity is the signal's name alone, and renaming or moving the Go type
+// changes nothing.
+func (s Signal[T]) TypeName(name string) Signal[T] {
+	s.typeName = name
+	return s
+}
+
+func (Signal[T]) payloadType() reflect.Type { return reflect.TypeFor[T]() }
+
+// WaitOption is an option of Wait.
+type WaitOption interface{ waitOpt(*waitSettings) }
+
+type waitSettings struct {
+	timeout      time.Duration
+	sinceReached bool
+}
+
+type sinceReached struct{}
+
+func (sinceReached) waitOpt(s *waitSettings) { s.sinceReached = true }
+
+// SinceReached makes a Wait take only a signal kept at or after the moment the
+// wait was first reached, so an approval that came after last month's deadline
+// never decides this month's.
+func SinceReached() WaitOption { return sinceReached{} }
+
+// Wait takes the oldest kept signal of that name that no wait has taken, or
+// parks the run until one arrives, or until its Timeout passes (ErrTimeout). A
+// signal kept at or after the deadline never decides the wait, however late
+// the pass runs. The flow lists the signal in Accepts. What the wait took, or
+// that it timed out, is saved: every later pass gets the same answer.
+func Wait[T any](ctx Ctx, id string, s Signal[T], opts ...WaitOption) (T, error) {
+	var zero T
+	var set waitSettings
+	for _, o := range opts {
+		o.waitOpt(&set)
+	}
+	src := sourceOf(s)
+	took, err := await(ctx, call{id: id, kind: journal.KindWait, what: src.identity()}, []source{src}, set)
+	if err != nil {
+		return zero, err
+	}
+	return took.value.(T), nil
+}
+
+// Case is one way a Select ends: On a signal, or OnTimeout.
+type Case[R any] struct {
+	src     *source
+	timeout time.Duration
+	run     func(ctx Ctx, v any) (R, error)
+}
+
+// On runs fn when this signal is the first to arrive. fn gets the flow's Ctx
+// and runs after the decision is saved, so it may make saved calls.
+func On[T, R any](s Signal[T], fn func(ctx Ctx, v T) (R, error)) Case[R] {
+	src := sourceOf(s)
+	return Case[R]{src: &src, run: func(ctx Ctx, v any) (R, error) { return fn(ctx, v.(T)) }}
+}
+
+// OnTimeout runs fn when none of the signals arrived within d of the moment
+// the Select was first reached.
+func OnTimeout[R any](d time.Duration, fn func(ctx Ctx) (R, error)) Case[R] {
+	return Case[R]{timeout: max(d, 0), run: func(ctx Ctx, _ any) (R, error) { return fn(ctx) }}
+}
+
+// Select waits for the first of several signals, of different types if need
+// be, and runs its case. It is one saved decision, so every later pass runs
+// the same case; the signals that lost stay kept. Its identity is the list of
+// its signals, in order.
+func Select[R any](ctx Ctx, id string, cases ...Case[R]) (R, error) {
+	var zero R
+	var sources []source
+	var set waitSettings
+	var onTimeout *Case[R]
+	runs := map[string]func(Ctx, any) (R, error){}
+	var what []string
+	for _, c := range cases {
+		switch {
+		case c.src == nil && (onTimeout != nil || c.run == nil):
+			return zero, misuse(ctx, fmt.Errorf("%w: Select %s has two OnTimeout cases or an empty one", ErrMisuse, id))
+		case c.src == nil:
+			onTimeout, set.timeout = &c, max(c.timeout, 1) // a zero timeout still is one
+			continue
+		case runs[c.src.name] != nil:
+			return zero, misuse(ctx, fmt.Errorf("%w: Select %s has two cases on signal %s: use one, and branch inside it", ErrMisuse, id, c.src.name))
+		}
+		runs[c.src.name] = c.run
+		sources = append(sources, *c.src)
+		what = append(what, c.src.identity())
+	}
+	if len(sources) == 0 {
+		return zero, misuse(ctx, fmt.Errorf("%w: Select %s waits for no signal", ErrMisuse, id))
+	}
+	if onTimeout != nil {
+		what = append(what, "timeout")
+	}
+	took, err := await(ctx, call{id: id, kind: journal.KindSelect, what: strings.Join(what, " | ")}, sources, set)
+	switch {
+	case errors.Is(err, errTimedOut):
+		return onTimeout.run(ctx, nil)
+	case err != nil:
+		return zero, err
+	}
+	return runs[took.name](ctx, took.value)
+}
+
+// source is one signal a wait may take.
+type source struct {
+	name     string
+	typeName string
+	typ      reflect.Type
+	internal bool
+	bad      error
+	decode   func(p *pass, b []byte) (any, error)
+}
+
+func sourceOf[T any](s Signal[T]) source {
+	src := source{name: s.name, typeName: s.typeName, typ: reflect.TypeFor[T](), internal: s.internal, bad: s.bad}
+	src.decode = func(p *pass, b []byte) (any, error) {
+		if s.decode != nil {
+			return s.decode(p, b)
+		}
+		var v T
+		err := p.open(s.name, journal.PayloadSignal, b, &v)
+		return v, err
+	}
+	return src
+}
+
+// identity is what a wait on it is saved as.
+func (s source) identity() string {
+	if s.typeName == "" {
+		return s.name
+	}
+	return s.name + " " + s.typeName
+}
+
+// check refuses a signal the flow may not wait for.
+func (s source) check(p *pass) error {
+	if s.bad != nil || s.internal {
+		return s.bad
+	}
+	if err := validID("signal name", s.name); err != nil {
+		return err
+	}
+	t, ok := p.accepts[s.name]
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: %s (add it to the flow's Accepts)", ErrUnknownSignal, s.name)
+	case t != s.typ:
+		return fmt.Errorf("%w: signal %s is read as %s and accepted as %s", ErrMisuse, s.name, s.typ, t)
+	}
+	return nil
+}
+
+// keptSignal is a kept signal as the pass sees it.
+type keptSignal struct {
+	rec   journal.Record
+	taken bool
+}
+
+type taken struct {
+	name  string
+	value any
+}
+
+// errTimedOut tells a Select's own timeout from any other.
+var errTimedOut = fmt.Errorf("%w: no signal came in time", ErrTimeout)
+
+// await is Wait and Select.
+func await(ctx Ctx, c call, sources []source, set waitSettings) (taken, error) {
+	m, err := begin(ctx, c)
+	if err != nil {
+		return taken{}, err
+	}
+	p, r := m.sc.p, m.rec
+	for _, s := range sources {
+		if err := s.check(p); err != nil {
+			return taken{}, p.halt(fmt.Errorf("%s: %w", m.key, err))
+		}
+	}
+	if m.found && r.Status == journal.StatusDone {
+		if r.Took == "" {
+			return taken{}, fmt.Errorf("%s: %w", m.key, errTimedOut)
+		}
+		return p.readSignal(m.key, sources, journal.SignalName(r.Took), r.Output, r.Writer)
+	}
+	if m.found && p.req.Replay {
+		return taken{}, p.park(m.sc)
+	}
+	now, err := p.clock()
+	if err != nil {
+		return taken{}, err
+	}
+	if !m.found {
+		r = journal.Record{Key: m.key, ID: c.id, Kind: c.kind, Action: c.what, Status: journal.StatusWaiting, Attempt: p.run.Attempt, Started: now, Reached: now}
+		if set.timeout > 0 {
+			r.WakeAt = now.Add(set.timeout)
+		}
+	}
+	since := time.Time{}
+	if set.sinceReached {
+		since = r.Reached
+	}
+	due := !r.WakeAt.IsZero() && !now.Before(r.WakeAt)
+	sig, ok := p.take(sources, r.WakeAt, since)
+	if !ok && due { // a signal kept before the deadline, but after this pass read them, still wins
+		if err := p.refreshSignals(); err != nil {
+			return taken{}, p.halt(err)
+		}
+		sig, ok = p.take(sources, r.WakeAt, since)
+	}
+	switch {
+	case ok:
+		// Decoded before it is taken: a payload that does not fit stops the
+		// run with the signal still kept, for a fixed deploy to take.
+		t, err := p.readSignal(m.key, sources, sig.ID, sig.Output, sig.Writer)
+		if err != nil {
+			return taken{}, err
+		}
+		r.Status, r.Definite, r.Took, r.Output, r.Writer, r.Ended = journal.StatusDone, true, sig.Key, sig.Output, sig.Writer, now
+		return t, p.put(r)
+	case due:
+		r.Status, r.Definite, r.Ended = journal.StatusDone, true, now
+		if err := p.put(r); err != nil {
+			return taken{}, err
+		}
+		return taken{}, fmt.Errorf("%s: %w", m.key, errTimedOut)
+	case !m.found:
+		if err := p.put(r); err != nil {
+			return taken{}, err
+		}
+	}
+	waits := make([]journal.Waiting, len(sources))
+	for i, s := range sources {
+		waits[i] = journal.Waiting{Kind: c.kind, Key: m.key, Signal: s.name, Until: r.WakeAt}
+	}
+	return taken{}, p.park(m.sc, waits...)
+}
+
+// readSignal decodes a signal's payload for the wait at key.
+func (p *pass) readSignal(key string, sources []source, name string, payload []byte, writer string) (taken, error) {
+	i := slices.IndexFunc(sources, func(s source) bool { return s.name == name })
+	if i < 0 {
+		return taken{}, p.halt(fmt.Errorf("%w: %s took signal %s, which the code no longer waits for there", ErrChanged, key, name))
+	}
+	v, err := sources[i].decode(p, payload)
+	if err != nil {
+		return taken{}, p.halt(fmt.Errorf("%w: %s: %w", ErrChanged, key, decodeError("signal "+name, writer, sources[i].typ.String(), err)))
+	}
+	return taken{name: name, value: v}, nil
+}
+
+// keep adds a kept signal, in the store's order: by when it was kept, then by
+// the store's own order of keeping.
+func (p *pass) keep(r journal.Record, taken bool) {
+	p.signals = append(p.signals, keptSignal{rec: r, taken: taken})
+	slices.SortStableFunc(p.signals, func(a, b keptSignal) int {
+		if c := a.rec.At.Compare(b.rec.At); c != 0 {
+			return c
+		}
+		return int(a.rec.Seq - b.rec.Seq)
+	})
+}
+
+// take marks and returns the first kept signal of any of the sources, kept
+// before the deadline and, when since is set, not before the wait was reached.
+func (p *pass) take(sources []source, deadline, since time.Time) (journal.Record, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.signals {
+		s := &p.signals[i]
+		if s.taken || !slices.ContainsFunc(sources, func(x source) bool { return x.name == s.rec.ID }) {
+			continue
+		}
+		if !s.rec.Offered && (!deadline.IsZero() && !s.rec.At.Before(deadline) || s.rec.At.Before(since)) {
+			continue
+		}
+		s.taken = true
+		return s.rec, true
+	}
+	return journal.Record{}, false
+}
+
+// refreshSignals adds the signals the store kept since the pass read them.
+func (p *pass) refreshSignals() error {
+	if p.req.Replay {
+		return nil
+	}
+	snap, err := p.req.Journal.Snapshot(p.store, p.req.Run)
+	if err != nil {
+		return asStoreError(err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, r := range snap.Records {
+		if r.Kind == journal.KindSignal && !slices.ContainsFunc(p.signals, func(s keptSignal) bool { return s.rec.Key == r.Key }) {
+			p.keep(r, false)
+		}
+	}
+	return nil
+}
+
+// SendOption is an option of Send and WithSignal.
+type SendOption interface{ sendOpt(*Delivery) error }
+
+type sendFunc func(*Delivery) error
+
+func (f sendFunc) sendOpt(d *Delivery) error { return f(d) }
+
+// DeliveryID names a delivery: a second one with the same id to the same run
+// is dropped, and Send returns nil. Use the sender's own event id, so a
+// redelivered webhook is kept once. It follows the run key rules.
+func DeliveryID(id string) SendOption {
+	return sendFunc(func(d *Delivery) error {
+		d.ID = id
+		return validRunKey("delivery id", id)
+	})
+}
+
+// delivery encodes one signal.
+func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
+	d := Delivery{Signal: s.name, Writer: strings.TrimSpace(fmt.Sprintf("%s %s", reflect.TypeFor[T](), s.typeName))}
+	if s.internal {
+		return d, fmt.Errorf("%w: signal %s is the library's own: only it sends it", ErrMisuse, s.name)
+	}
+	if err := validID("signal name", s.name); err != nil {
+		return d, err
+	}
+	var err error
+	if d.Payload, err = canonical(v); err != nil {
+		return d, fmt.Errorf("signal %s: %w", s.name, err)
+	}
+	for _, o := range opts {
+		if err := o.sendOpt(&d); err != nil {
+			return d, err
+		}
+	}
+	return d, nil
+}
+
+// Send delivers a signal to one run, from outside a flow: a handler, a CLI,
+// an action. A signal that arrives before the flow waits for it is kept. A
+// run that ended refuses it with ErrRunEnded. To address a run by key, start
+// it with KeepKey: a key that is freed may already name a later run.
+//
+// A Send made inside a call with no DeliveryID gets one made from the call and
+// the payload, so a call that runs again sends it once.
+func Send[T any](ctx context.Context, h Host, to RunRef, s Signal[T], v T, opts ...SendOption) error {
+	cs, err := hostCall(ctx, "Send", true)
+	if err != nil {
+		return err
+	}
+	d, err := delivery(s, v, opts)
+	if err != nil {
+		return err
+	}
+	if cs != nil && d.ID == "" {
+		if d.ID, err = cs.derive(ctx, "send", d.Signal, d.Payload); err != nil {
+			return err
+		}
+	}
+	return h.Deliver(ctx, to, d)
+}

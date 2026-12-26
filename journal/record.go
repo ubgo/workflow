@@ -1,0 +1,89 @@
+package journal
+
+import "time"
+
+// SchemaVersion is the version of the saved format this package knows: every
+// field of Record, ResetRequest, BeginRequest and Settlement. A store that
+// declares an older one (Schemer) is never sent a field it would drop.
+const SchemaVersion = 1
+
+// Schemer is an optional interface of a store: the format version it keeps.
+// A store without it keeps version 1, the set v0.3.0 released.
+type Schemer interface{ Schema() int }
+
+// Record is one saved call, or one kept signal. A pass finds it by Key; it
+// is saved as running before its work starts, so after a crash a running
+// record says "this may or may not have happened".
+type Record struct {
+	Key  string `json:"key"` // the position, "page#3": id and count, unique among the current records; never sent outside
+	ID   string `json:"id"`  // the author's id, or a kept signal's name
+	Kind Kind   `json:"kind"`
+	// Action is what the call is, part of the match: the action's name for a
+	// Do, the signal for a Wait, the cases for a Select, the child flow for a
+	// Call or Spawn; "" for Run, Sleep and Event.
+	Action  string `json:"action,omitempty"`
+	Status  Status `json:"status"`
+	Attempt int    `json:"attempt"` // the run's attempt that made it
+	// Request is the identity the call's decline count is kept under: a Do's
+	// "<instance>/<id>~h<h>#<k>", or a Call child's key without its own
+	// decline suffix. "" where no count is kept.
+	Request     string       `json:"request,omitempty"`
+	Child       string       `json:"child,omitempty"`       // a Call's child run key
+	Definite    bool         `json:"definite,omitempty"`    // the last outcome was an answer: a success, or a failure marked Permanent
+	ReadOnly    bool         `json:"readOnly,omitempty"`    // the call only reads
+	Keyed       bool         `json:"keyed,omitempty"`       // a Do whose action sends its CallKey to its provider
+	Detached    bool         `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
+	Compensates string       `json:"compensates,omitempty"` // the key of the call this one undoes
+	Beat        []byte       `json:"beat,omitempty"`        // reserved for an action's heartbeat
+	Reclaims    int          `json:"reclaims,omitempty"`    // how often a claim found it running after a lost lease
+	Codec       string       `json:"codec,omitempty"`       // the codec of Canon, Input and Output
+	InputFP     string       `json:"fp,omitempty"`          // "<scheme>:<hex>" of the plain canonical input
+	Canon       []byte       `json:"canon,omitempty"`       // the canonical input, through the codec
+	Input       []byte       `json:"-"`                     // the input for the run page and undo: kept apart, never read by a pass
+	Output      []byte       `json:"out,omitempty"`
+	Err         *SavedError  `json:"err,omitempty"`
+	Tries       int          `json:"tries,omitempty"`   // tries that ended
+	TryErrs     []SavedError `json:"tryErrs,omitempty"` // each failed try's error, the newest MaxTryErrs
+	Snoozes     int          `json:"snoozes,omitempty"`
+	WakeAt      time.Time    `json:"wake,omitzero"`    // a sleep's end, a backoff's end, a wait's deadline
+	Reached     time.Time    `json:"reached,omitzero"` // when a wait was first reached (SinceReached)
+	Took        string       `json:"took,omitempty"`   // the key of the signal record a wait, select or call took
+	DeliveryID  string       `json:"delivery,omitempty"`
+	Writer      string       `json:"writer,omitempty"`  // a kept signal's sender type; a result's writer: named when a decode fails
+	Offered     bool         `json:"offered,omitempty"` // a kept signal a reset made kept again: it passes every SinceReached
+	At          time.Time    `json:"at,omitzero"`       // a kept signal: when the store kept it, by the store's clock
+	Seq         int64        `json:"seq"`               // the store's order of creation: what a reset splits by; never for matching
+	Started     time.Time    `json:"started,omitzero"`  // the first try's start
+	Ended       time.Time    `json:"ended,omitzero"`
+}
+
+// MaxTryErrs is how many failed tries' errors a record keeps.
+const MaxTryErrs = 10
+
+// Finished reports whether the call will not run again on its own.
+func (r Record) Finished() bool { return r.Status == StatusDone || r.Status == StatusFailed }
+
+// RunsOrWaits reports whether the record is one that ends job retry: any
+// call but an Event, which runs nothing.
+func (r Record) RunsOrWaits() bool { return r.Kind != KindEvent && r.Kind != KindSignal }
+
+// Unknown reports whether the call's effect may or may not have happened: it
+// started and has no definite answer.
+func (r Record) Unknown() bool {
+	switch r.Kind {
+	case KindDo, KindRun, KindCall, KindSpawn:
+		return r.Status != StatusDone && !r.Definite
+	}
+	return false
+}
+
+// Declined reports whether the last outcome was a definite no, after which a
+// call made again needs a new key.
+func (r Record) Declined() bool { return r.Status == StatusFailed && r.Definite }
+
+// EventLine is an Event's saved line, and the form of the lines the library
+// writes on a run's page.
+type EventLine struct {
+	Msg   string         `json:"msg"`
+	Attrs map[string]any `json:"attrs,omitempty"`
+}

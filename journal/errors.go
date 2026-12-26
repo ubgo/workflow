@@ -1,0 +1,33 @@
+package journal
+
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+// The errors a store or a host returns. The root package re-exports the
+// ones an author meets, as the same values.
+var (
+	// ErrLeaseLost: another worker holds the run; nothing was saved.
+	ErrLeaseLost = errors.New("workflow: lease lost: another worker holds the run")
+	// ErrPinned: the run is pinned to a version this body does not run.
+	ErrPinned = errors.New("workflow: the run is pinned to another version of this flow")
+
+	ErrNotFound    = errors.New("workflow: not found")
+	ErrRunEnded    = errors.New("workflow: run already ended")
+	ErrMisuse      = errors.New("workflow: misuse")
+	ErrUnsupported = errors.New("workflow: the backend does not support this")
+	ErrExists      = errors.New("workflow: a run with this key exists")
+	ErrKeyConflict = fmt.Errorf("%w, started with another input", ErrExists)
+)
+
+// SavedError is an error as the journal keeps it.
+type SavedError struct {
+	Msg  string    `json:"msg"`
+	Code string    `json:"code,omitempty"` // the error's codes, joined with "+"
+	Type []byte    `json:"type,omitempty"` // a registered error type, encoded as JSON
+	End  *ChildEnd `json:"end,omitempty"`  // a failed Call: how the child ended
+	Try  int       `json:"try,omitempty"`  // in Record.TryErrs: which try
+	At   time.Time `json:"at,omitzero"`    // in Record.TryErrs: when
+}
