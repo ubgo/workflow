@@ -108,6 +108,7 @@
 /legacy/examples/hybrid-placement/hybrid-placement
 /legacy/examples/idempotency/idempotency
 /legacy/examples/insert-contract/insert-contract
+/workflowvet/cmd/workflowvet/workflowvet
 /examples/internal/bincheck/bincheck
 /examples/internal/depcheck/depcheck
 /examples/internal/doccheck/mdlinks/mdlinks
