@@ -114,7 +114,8 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 			unknown = append(unknown, s)
 		}
 	}})
-	store, id := journal.NewMemoryJournal(), workflow.RunID("check")
+	id := workflow.RunID("check")
+	store := &generations{InlineStore: journal.NewMemoryJournal(), run: id}
 	run := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id), workflow.WithErrors(set.codes), workflow.Answers(set.answer),
 		workflow.Clock(clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))}
 	out, err := workflow.RunInline(ctx, fl, in, append(run, set.inline...)...)
@@ -137,13 +138,22 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 		t.Errorf("workflowtest: the flow does not repeat its own calls: %v", err)
 		return out, err
 	}
+	for _, g := range append(store.ended, h) {
+		set.checkGeneration(t, fl, g)
+	}
+	return out, err
+}
+
+// checkGeneration replays and reviews one generation of a run.
+func (s *checkSettings) checkGeneration(t TB, fl workflow.Definition, h History) {
+	t.Helper()
 	for i := range replays {
 		order := journal.BranchesForward
 		if i%2 == 1 {
 			order = journal.BranchesReverse
 		}
 		var notes []string
-		ds := Replay(context.Background(), []workflow.Definition{fl}, []History{h}, Errors(set.codes), orderOption(order), noteOption(func(s string) { notes = append(notes, s) }))
+		ds := Replay(context.Background(), []workflow.Definition{fl}, []History{h}, Errors(s.codes), orderOption(order), noteOption(func(s string) { notes = append(notes, s) }))
 		for _, d := range ds {
 			t.Errorf("workflowtest: the flow does not repeat its own calls: %s", d.Reason)
 		}
@@ -154,13 +164,42 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 			break
 		}
 	}
-	set.review(t, h)
-	if set.saveDir != "" {
-		if err := WriteHistory(set.saveDir, h); err != nil {
+	s.review(t, h)
+	if s.saveDir != "" {
+		if err := WriteHistory(s.saveDir, h); err != nil {
 			t.Errorf("workflowtest: %v", err)
 		}
 	}
-	return out, err
+}
+
+// generations is the store of a Check, which keeps each generation of the run
+// as it was when a ContinueAsNew ended it: status continued, and the next
+// one's input as its output.
+type generations struct {
+	journal.InlineStore
+	run   journal.RunID
+	ended []History
+}
+
+func (g *generations) Settle(ctx context.Context, l journal.Lease, set journal.Settlement) error {
+	if set.Run != g.run || set.Continue == nil {
+		return g.InlineStore.Settle(ctx, l, set)
+	}
+	h, err := g.View(ctx, set.Run)
+	if err != nil {
+		return err
+	}
+	if err := g.InlineStore.Settle(ctx, l, set); err != nil {
+		return err
+	}
+	after, err := g.View(ctx, set.Run)
+	if err != nil {
+		return err
+	}
+	h.Page = after.Page[min(len(h.Page), len(after.Page)):] // what its end did
+	h.Status, h.Output = journal.RunContinued, set.Continue.Input
+	g.ended = append(g.ended, h)
+	return nil
 }
 
 type orderOption journal.BranchOrder
@@ -210,7 +249,7 @@ func (s *checkSettings) review(t TB, h History) {
 		if (r.Kind == journal.KindDo || r.Kind == journal.KindRun) && r.Status == journal.StatusFailed && r.Tries == 1 && !r.Definite {
 			t.Logf("workflowtest: %s failed at its only try: it has no Retry", r.Key)
 		}
-		if r.Kind == journal.KindSpawn && h.Status == journal.RunDone && !r.Detached && !readGroup(h, r) && closedLive(h) {
+		if r.Kind == journal.KindSpawn && (h.Status == journal.RunDone || h.Status == journal.RunContinued) && !r.Detached && !readGroup(h, r) && closedLive(h) {
 			t.Errorf("workflowtest: the flow ended and cancelled the children of %s, whose group it never waited on: add Detach to a fire-and-forget Spawn", r.Key)
 		}
 	}
@@ -232,11 +271,28 @@ func equalItems(h History, spawn string) int {
 func readGroup(h History, spawn journal.Record) bool {
 	at := journal.Address{Instance: h.Instance, Attempt: spawn.Attempt, Key: spawn.Key}
 	return slices.ContainsFunc(h.Records, func(r journal.Record) bool {
-		return (r.Kind == journal.KindWait || r.Kind == journal.KindSelect) && (strings.Contains(r.Action, at.GroupSignal()) || strings.Contains(r.Action, at.EndedSignal()))
+		return (r.Kind == journal.KindWait || r.Kind == journal.KindSelect) && (names(r.Action, at.GroupSignal()) || names(r.Action, at.EndedSignal()))
 	})
 }
 
-// closedLive reports whether the run's end cancelled a live child.
+// names reports whether a wait's identity holds a signal, and not only one
+// whose number starts the same.
+func names(action, signal string) bool {
+	for {
+		_, after, found := strings.Cut(action, signal)
+		if !found || after == "" || after[0] < '0' || after[0] > '9' {
+			return found
+		}
+		action = after
+	}
+}
+
+// closedLive reports whether the end of the run, or of its generation,
+// cancelled a live child.
 func closedLive(h History) bool {
-	return slices.ContainsFunc(h.Page, func(r journal.Record) bool { return strings.Contains(string(r.Output), "cancelled with its parent") })
+	why := "cancelled with its parent"
+	if h.Status == journal.RunContinued {
+		why = "cancelled with its generation"
+	}
+	return slices.ContainsFunc(h.Page, func(r journal.Record) bool { return strings.Contains(string(r.Output), why) })
 }

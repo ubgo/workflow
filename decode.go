@@ -123,9 +123,13 @@ func missing(b []byte, t reflect.Type, path string) string {
 // missingField checks the fields encoding/json would write of a struct.
 func missingField(m map[string]json.RawMessage, t reflect.Type, path string) string {
 	fields := visible(fieldsOf(t, "", 0, nil, nil))
+	exact := map[string]bool{}
+	for _, f := range fields {
+		exact[f.name] = true
+	}
 	set := map[string]bool{} // the embedded pointers that were not nil: something of theirs was written
 	for _, f := range fields {
-		if _, ok := lookupFold(m, f.name); ok {
+		if _, ok := lookupFold(m, f.name, exact); ok {
 			for _, p := range f.under {
 				set[p] = true
 			}
@@ -133,7 +137,7 @@ func missingField(m map[string]json.RawMessage, t reflect.Type, path string) str
 	}
 	for _, f := range fields {
 		at := strings.TrimPrefix(path+"."+f.name, ".")
-		raw, ok := lookupFold(m, f.name)
+		raw, ok := lookupFold(m, f.name, exact)
 		if !ok {
 			nilAbove := slices.ContainsFunc(f.under, func(p string) bool { return !set[p] })
 			if f.Tag.Get(requiredTag) == requiredValue && !nilAbove {
@@ -206,13 +210,14 @@ func visible(all []jsonField) []jsonField {
 	return out
 }
 
-// lookupFold finds a key as encoding/json does: exactly, else in any case.
-func lookupFold(m map[string]json.RawMessage, name string) (json.RawMessage, bool) {
+// lookupFold finds a key as encoding/json does: exactly, else in any case, but
+// never one that is another field's exact name.
+func lookupFold(m map[string]json.RawMessage, name string, exact map[string]bool) (json.RawMessage, bool) {
 	if v, ok := m[name]; ok {
 		return v, true
 	}
 	for k, v := range m {
-		if strings.EqualFold(k, name) {
+		if !exact[k] && strings.EqualFold(k, name) {
 			return v, true
 		}
 	}

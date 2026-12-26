@@ -30,6 +30,7 @@ var kinds = []struct {
 	{reflect.TypeFor[float64](), types.Typ[types.Float64]},
 	{reflect.TypeFor[[]string](), types.NewSlice(types.Typ[types.String])},
 	{reflect.TypeFor[map[string]int64](), types.NewMap(types.Typ[types.String], types.Typ[types.Int64])},
+	{reflect.TypeFor[any](), types.Universe.Lookup("any").Type()},
 }
 
 func (m member) tag() string {
@@ -90,6 +91,8 @@ func fill(v reflect.Value) {
 			f.SetFloat(1.5)
 		case reflect.Slice:
 			f.Set(reflect.ValueOf([]string{"a"}))
+		case reflect.Interface:
+			f.Set(reflect.ValueOf("text"))
 		case reflect.Map:
 			f.Set(reflect.ValueOf(map[string]int64{"k": 1 << 40}))
 		}
@@ -115,6 +118,11 @@ func TestTheCheckFlagsWhatDecodingLoses(t *testing.T) {
 		saidInput := diff(shapeOf(oldVet, nil), shapeOf(newVet, nil), "", true)
 		if len(said) > 0 {
 			flagged++
+		}
+		unset, _ := json.Marshal(reflect.New(oldGo).Interface())
+		unsetNow, _ := json.Marshal(reflect.New(newGo).Interface())
+		if canonical(t, unset) != canonical(t, unsetNow) && len(saidInput) == 0 {
+			t.Fatalf("%v as %v writes other bytes for one unset value, and the check says nothing\n%s\n%s", oldGo, newGo, unset, unsetNow)
 		}
 		old := reflect.New(oldGo)
 		fill(old.Elem())

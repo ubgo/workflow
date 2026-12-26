@@ -33,10 +33,12 @@ type field struct {
 	Type     *shape `json:"type"`
 	OmitZero bool   `json:"omitZero,omitempty"` // its tag leaves its zero out of the bytes
 	Required bool   `json:"required,omitempty"`
+	Under    bool   `json:"under,omitempty"`  // it sits behind an embedded pointer, which writes nothing when nil
 	Quoted   bool   `json:"quoted,omitempty"` // the tag's string option: a number or a bool inside a string
 }
 
-// shapeOf describes a type. A type inside itself is named, not repeated.
+// shapeOf describes a type. A type inside itself is named by how
+// many types up it began, which no Go name changes.
 func shapeOf(t types.Type, open []types.Type) *shape {
 	t = types.Unalias(t)
 	if p, ok := t.(*types.Pointer); ok {
@@ -48,8 +50,8 @@ func shapeOf(t types.Type, open []types.Type) *shape {
 		if ownJSON(n) {
 			return &shape{Kind: types.TypeString(n, nil)}
 		}
-		if slices.ContainsFunc(open, func(o types.Type) bool { return types.Identical(o, t) }) {
-			return &shape{Kind: "again " + n.Obj().Name()}
+		if i := slices.IndexFunc(open, func(o types.Type) bool { return types.Identical(o, t) }); i >= 0 {
+			return &shape{Kind: fmt.Sprintf("again %d", len(open)-i)}
 		}
 		open = append(slices.Clone(open), t)
 	}
@@ -68,7 +70,7 @@ func shapeOf(t types.Type, open []types.Type) *shape {
 	case *types.Struct:
 		s := &shape{Kind: "object", Fields: map[string]field{}}
 		found := map[string][]candidate{}
-		addFields(found, x, open, 0)
+		addFields(found, x, open, 0, false)
 		for name, list := range found {
 			if f := visible(list); f != nil {
 				s.Fields[name] = *f
@@ -103,7 +105,7 @@ func visible(list []candidate) *field {
 	return &list[0].field
 }
 
-func addFields(found map[string][]candidate, x *types.Struct, open []types.Type, depth int) {
+func addFields(found map[string][]candidate, x *types.Struct, open []types.Type, depth int, under bool) {
 	for i := range x.NumFields() {
 		f, tag := x.Field(i), reflect.StructTag(x.Tag(i))
 		named, _, _ := strings.Cut(tag.Get("json"), ",")
@@ -112,18 +114,18 @@ func addFields(found map[string][]candidate, x *types.Struct, open []types.Type,
 			continue
 		}
 		if f.Embedded() && named == "" { // its fields sit beside the others
-			e := types.Unalias(f.Type())
+			e, behind := types.Unalias(f.Type()), under
 			if p, ok := e.(*types.Pointer); ok {
-				e = types.Unalias(p.Elem())
+				e, behind = types.Unalias(p.Elem()), true
 			}
 			if st, ok := e.Underlying().(*types.Struct); ok && !ownJSON(e) {
 				if !slices.ContainsFunc(open, func(o types.Type) bool { return types.Identical(o, e) }) {
-					addFields(found, st, append(slices.Clone(open), e), depth+1)
+					addFields(found, st, append(slices.Clone(open), e), depth+1, behind)
 				}
 				continue
 			}
 		}
-		found[name] = append(found[name], candidate{depth: depth, tagged: named != "", field: field{Type: shapeOf(f.Type(), open), OmitZero: omits(f.Type(), opts), Required: tag.Get("workflow") == "required", Quoted: quoted(f.Type(), opts)}})
+		found[name] = append(found[name], candidate{depth: depth, tagged: named != "", field: field{Under: under, Type: shapeOf(f.Type(), open), OmitZero: omits(f.Type(), opts), Required: tag.Get("workflow") == "required", Quoted: quoted(f.Type(), opts)}})
 	}
 }
 
@@ -222,19 +224,24 @@ const (
 	fixInput    = "keep it as it was, or raise the flow's Version and keep the old body with its types"
 )
 
+// null reports whether the type's unset value is written as null.
+func (s *shape) null() bool {
+	return s.Pointer || slices.Contains([]string{"any", "list", "map", "bytes"}, s.Kind)
+}
+
 // diff compares a payload with the last release's.
 func diff(old, now *shape, path string, input bool) []string {
 	at := path
 	if at == "" {
 		at = "the value"
 	}
-	if old.Kind != now.Kind && !widens(old.Kind, now.Kind) {
+	if old.Kind != now.Kind && !reads(old, now) {
 		return []string{fmt.Sprintf("%s was %s and is now %s: %s", at, old.Kind, now.Kind, fixVersion)}
 	}
 	var out []string
-	if input && old.Pointer != now.Pointer {
+	if input && old.null() != now.null() {
 		word := map[bool]string{true: "null", false: "its zero value"}
-		out = append(out, fmt.Sprintf("%s was saved as %s when unset in a call input and is now saved as %s, which stops waiting runs: %s", at, word[old.Pointer], word[now.Pointer], fixInput))
+		out = append(out, fmt.Sprintf("%s was saved as %s when unset in a call input and is now saved as %s, which stops waiting runs: %s", at, word[old.null()], word[now.null()], fixInput))
 	}
 	if old.Kind != now.Kind {
 		return out
@@ -283,13 +290,16 @@ func diff(old, now *shape, path string, input bool) []string {
 		if input && was.OmitZero && !is.OmitZero {
 			out = append(out, fmt.Sprintf("field %s no longer leaves its zero value out of a saved call input, which stops waiting runs: %s", p, fixOmit))
 		}
+		if input && was.Under != is.Under && !(was.OmitZero && is.OmitZero) {
+			out = append(out, fmt.Sprintf("field %s moved into or out of an embedded pointer, which leaves it out of a saved call input when nil and stops waiting runs: %s", p, fixInput))
+		}
 		then := was.Type
-		if was.OmitZero && is.OmitZero && then.Pointer != is.Type.Pointer { // unset, it is in the bytes on neither side
+		if was.OmitZero && is.OmitZero && then.null() != is.Type.null() { // unset, it is in the bytes on neither side
 			if input && then.Pointer {
 				out = append(out, fmt.Sprintf("field %s wrote a zero that was set in a saved call input and now leaves it out, which stops waiting runs: %s", p, fixInput))
 			}
 			same := *then
-			same.Pointer = is.Type.Pointer
+			same.Pointer = is.Type.null()
 			then = &same
 		}
 		out = append(out, diff(then, is.Type, p, input)...)
@@ -309,11 +319,25 @@ func diff(old, now *shape, path string, input bool) []string {
 // bits are the sizes of the number kinds.
 var bits = map[string]int{"int8": 8, "int16": 16, "int32": 32, "rune": 32, "int64": 64, "int": 64, "uint8": 8, "byte": 8, "uint16": 16, "uint32": 32, "uint64": 64, "uint": 64}
 
+// reads reports whether every value of one shape reads into another kind. An
+// any holds each number as a float64.
+func reads(old, now *shape) bool {
+	if now.Kind != "any" {
+		return widens(old.Kind, now.Kind)
+	}
+	if bits[old.Kind] > 0 && !widens(old.Kind, "float64") || old.Elem != nil && old.Elem.Kind != "any" && !reads(old.Elem, now) {
+		return false
+	}
+	for _, f := range old.Fields {
+		if f.Type.Kind != "any" && !f.Quoted && !reads(f.Type, now) {
+			return false
+		}
+	}
+	return true
+}
+
 // widens reports whether every value of one kind reads into another.
 func widens(old, now string) bool {
-	if now == "any" {
-		return true
-	}
 	a, b := bits[old], bits[now]
 	if old == "float32" && now == "float64" {
 		return true
@@ -455,8 +479,7 @@ func (u *unit) across(tell func(payload, string)) {
 			if at == "" {
 				at = "the value"
 			}
-			again := strings.HasPrefix(was.Kind, "again ") && strings.HasPrefix(is.Kind, "again ")
-			if was.Kind != is.Kind && !again && !widens(was.Kind, is.Kind) {
+			if was.Kind != is.Kind && !reads(was, is) {
 				tell(p, fmt.Sprintf("%s is %s in version %d and %s here, so one cannot read the other's (%s): keep its type while version %d has a body", at, was.Kind, older.version, is.Kind, why, older.version))
 				return
 			}

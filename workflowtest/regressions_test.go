@@ -1,0 +1,142 @@
+package workflowtest_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/workflowtest"
+)
+
+// The body decides on something outside its calls. Check finds it when the flow
+// ends there, and not when it goes on as a new generation.
+func TestRegressCheckEveryGeneration(t *testing.T) {
+	for _, generations := range []int{1, 2} {
+		passes := 0
+		self := workflow.Ref[string, string]("f")
+		fl := flow(func(ctx workflow.Ctx, in string) (string, error) {
+			if in == "second" {
+				return send(ctx, "last", in)
+			}
+			passes++
+			if _, err := send(ctx, fmt.Sprintf("send-%d", passes), in); err != nil {
+				return "", err
+			}
+			if generations == 2 {
+				return "", self.ContinueAsNew(ctx, "second")
+			}
+			return "", nil
+		})
+		rec := &tb{}
+		_, _ = workflowtest.Check(rec, fl, "in")
+		if got := strings.Join(rec.errs, "\n"); !strings.Contains(got, "does not repeat its own calls") {
+			t.Errorf("%d generation(s): Check reported %q", generations, got)
+		}
+	}
+}
+
+// Two charges with one identity: an error in the last generation, nothing in
+// an earlier one.
+func TestRegressCheckEqualRequestsInAnEarlierGeneration(t *testing.T) {
+	self := workflow.Ref[string, string]("f")
+	fl := flow(func(ctx workflow.Ctx, in string) (string, error) {
+		if in == "second" {
+			return "", nil
+		}
+		for range 2 {
+			if _, err := send(ctx, "charge", "customer 7, 500"); err != nil {
+				return "", err
+			}
+		}
+		return "", self.ContinueAsNew(ctx, "second")
+	})
+	rec := &tb{}
+	_, _ = workflowtest.Check(rec, fl, "in")
+	if got := strings.Join(rec.errs, "\n"); !strings.Contains(got, "are equal requests") {
+		t.Errorf("Check reported %q", got)
+	}
+}
+
+// Spawn number 1 is never waited on; number 10 is.
+func TestRegressCheckGroupByPrefix(t *testing.T) {
+	kid := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
+		if in == "lost" {
+			return workflow.Wait(ctx, "w", yes) // still waiting when its parent ends
+		}
+		return in, nil
+	}, workflow.Accepts(yes))
+	for _, last := range []int{5, 10} {
+		fl := flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			for i := range last + 1 {
+				in := fmt.Sprint("item ", i)
+				if i == 1 {
+					in = "lost"
+				}
+				g, err := workflow.Spawn(ctx, "kids", kid, []string{in})
+				if err != nil {
+					return "", err
+				}
+				if i == 1 {
+					continue
+				}
+				if _, err := workflow.Wait(ctx, "w", g.Done()); err != nil {
+					return "", err
+				}
+			}
+			return "", nil
+		})
+		rec := &tb{}
+		_, err := workflowtest.Check(rec, fl, "in")
+		if got := strings.Join(rec.errs, "\n"); !strings.Contains(got, "add Detach") {
+			t.Errorf("up to kids#%d: Check reported %q (%v)", last, got, err)
+		}
+	}
+}
+
+// What an earlier generation hands on, and the children its end cancels, are
+// checked as the end of the run is.
+func TestRegressCheckTheEndOfAGeneration(t *testing.T) {
+	self := workflow.Ref[string, string]("f")
+	kid := workflow.Define("kid", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", yes) }, workflow.Accepts(yes))
+	passes := 0
+	for want, fl := range map[string]workflow.Flow[string, string]{
+		"outside its calls": flow(func(ctx workflow.Ctx, in string) (string, error) {
+			if in != "in" {
+				return "", nil
+			}
+			passes++
+			return "", self.ContinueAsNew(ctx, fmt.Sprint(passes))
+		}),
+		"add Detach": flow(func(ctx workflow.Ctx, in string) (string, error) {
+			if in != "in" {
+				return "", nil
+			}
+			if _, err := workflow.Spawn(ctx, "kids", kid, []string{"a"}); err != nil {
+				return "", err
+			}
+			return "", self.ContinueAsNew(ctx, "second")
+		}),
+	} {
+		rec := &tb{}
+		_, _ = workflowtest.Check(rec, fl, "in")
+		if got := strings.Join(rec.errs, "\n"); !strings.Contains(got, want) {
+			t.Errorf("Check reported %q, want %q", got, want)
+		}
+	}
+	dir := t.TempDir()
+	good := flow(func(ctx workflow.Ctx, in string) (string, error) {
+		if in != "in" {
+			return send(ctx, "last", in)
+		}
+		return "", self.ContinueAsNew(ctx, "second")
+	})
+	if _, err := workflowtest.Check(t, good, "in", workflowtest.SaveHistory(dir)); err != nil {
+		t.Fatal(err)
+	}
+	hs, err := workflowtest.LoadHistories(dir)
+	if err != nil || len(hs) != 2 {
+		t.Fatalf("%d histories saved of two generations (%v)", len(hs), err)
+	}
+	workflowtest.ReplayDir(t, dir, []workflow.Definition{good})
+}

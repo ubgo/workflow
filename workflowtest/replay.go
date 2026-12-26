@@ -136,17 +136,18 @@ func compare(h History, res journal.PassResult, set replaySettings) string {
 	if h.Status == journal.RunFailed && h.Anchor != "" {
 		return compareFailed(h, res)
 	}
+	closed := h.Status == journal.RunDone || h.Status == journal.RunContinued // no later pass makes another call
 	switch res.End {
 	case journal.PassChanged:
 		return res.Err.Error()
 	case journal.PassReplayed:
 		var end *journal.ReplayEnd
-		if errors.As(res.Err, &end) && h.Status == journal.RunDone && end.Kind != journal.KindBody {
+		if errors.As(res.Err, &end) && closed && end.Kind != journal.KindBody {
 			return fmt.Sprintf("the done run made no call %s (%s), which the code now makes: a change to the calls of a version needs a new version", end.Key, end.Kind)
 		}
 		return ""
 	case journal.PassWaiting:
-		if h.Status == journal.RunDone {
+		if closed {
 			return "the run is done, and the code now waits at " + res.Reached[len(res.Reached)-1]
 		}
 		return ""
@@ -155,7 +156,10 @@ func compare(h History, res journal.PassResult, set replaySettings) string {
 			return res.Err.Error()
 		}
 	}
-	if h.Status == journal.RunDone && set.note != nil {
+	if closed && set.note != nil {
+		if res.Continue != nil {
+			res.Output = res.Continue.Input
+		}
 		if was, now := string(h.Status), string(res.End); was != now {
 			set.note(fmt.Sprintf("%s v%d: done run %s would now end %s: %v", h.Flow, h.Pin, h.Run, now, res.Err))
 		} else if !sameJSON(h.Output, res.Output) {

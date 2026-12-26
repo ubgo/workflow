@@ -25,6 +25,8 @@ type Host interface {
 	// Wait returns once the run is done, cancelled, failed or changed.
 	Wait(ctx context.Context, ref RunRef) (Outcome, error)
 	Info(ctx context.Context, ref RunRef) (RunInfo, error)
+	// Cancel ends a run. A ref with a Key and no ID names whichever run holds
+	// the key now, so it is refused with ErrMisuse unless the key is kept.
 	Cancel(ctx context.Context, ref RunRef) error
 }
 
@@ -223,17 +225,8 @@ func (h Handle[Out]) Ref() RunRef {
 
 // target checks a host call and finds the run it reaches.
 func (h Handle[Out]) target(ctx context.Context, what string) (RunRef, error) {
-	if h.err != nil {
-		return RunRef{}, h.err
-	}
-	if h.h == nil {
-		return RunRef{}, fmt.Errorf("%w: %s on a Handle that names no run", ErrMisuse, what)
-	}
-	if _, err := hostCall(ctx, what, false); err != nil {
-		return RunRef{}, err
-	}
-	if h.first == nil {
-		return h.ref, nil
+	if ref, err := h.named(ctx, what); err != nil || h.first == nil {
+		return ref, err
 	}
 	h.first.mu.Lock()
 	defer h.first.mu.Unlock()
@@ -247,6 +240,20 @@ func (h Handle[Out]) target(ctx context.Context, what string) (RunRef, error) {
 	return RunRef{Flow: h.ref.Flow, ID: h.first.id}, nil
 }
 
+// named is what the Handle was made from, once ctx may ask a host.
+func (h Handle[Out]) named(ctx context.Context, what string) (RunRef, error) {
+	if h.err != nil {
+		return RunRef{}, h.err
+	}
+	if h.h == nil {
+		return RunRef{}, fmt.Errorf("%w: %s on a Handle that names no run", ErrMisuse, what)
+	}
+	if _, err := hostCall(ctx, what, false); err != nil {
+		return RunRef{}, err
+	}
+	return h.ref, nil
+}
+
 // Info describes the run.
 func (h Handle[Out]) Info(ctx context.Context) (RunInfo, error) {
 	ref, err := h.target(ctx, "Info")
@@ -257,11 +264,21 @@ func (h Handle[Out]) Info(ctx context.Context) (RunInfo, error) {
 }
 
 // Cancel ends the run. A running run stops at its next chance and keeps its
-// key until its pass has ended.
+// key until its pass has ended. A Handle made from a key that has read nothing
+// yet cancels by that key, which the host refuses with ErrMisuse unless the
+// key is kept: a later run may hold it by now. Read Info first, and it names
+// one run.
 func (h Handle[Out]) Cancel(ctx context.Context) error {
-	ref, err := h.target(ctx, "Cancel")
+	ref, err := h.named(ctx, "Cancel")
 	if err != nil {
 		return err
+	}
+	if h.first != nil {
+		h.first.mu.Lock()
+		if h.first.id != "" {
+			ref = RunRef{Flow: h.ref.Flow, ID: h.first.id}
+		}
+		h.first.mu.Unlock()
 	}
 	return h.h.Cancel(ctx, ref)
 }

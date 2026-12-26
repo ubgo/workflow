@@ -17,6 +17,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/filestore"
+	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
 )
@@ -1004,5 +1005,65 @@ func TestRegressDeepValues(t *testing.T) {
 	self.Next = self
 	if err := rvSaved(self); err == nil {
 		t.Error("a value that holds itself was saved")
+	}
+}
+
+// keyHost holds two runs that used the key "deploy:api" one after the other,
+// started without KeepKey. It refuses a cancel by that key, as 4.5 asks.
+type keyHost struct {
+	workflow.Host
+	holder    workflow.RunID
+	cancelled []workflow.RunID
+}
+
+func (*keyHost) Sealed(seal.Token) {}
+func (h *keyHost) Info(_ context.Context, ref workflow.RunRef) (workflow.RunInfo, error) {
+	if ref.ID == "" {
+		ref.ID = h.holder
+	}
+	return workflow.RunInfo{Ref: ref}, nil
+}
+func (h *keyHost) Cancel(_ context.Context, ref workflow.RunRef) error {
+	if ref.ID == "" {
+		return workflow.ErrMisuse // a live-only key: it may name a later run
+	}
+	h.cancelled = append(h.cancelled, ref.ID)
+	return nil
+}
+
+func TestRegressCancelByLiveOnlyKey(t *testing.T) {
+	deploy := workflow.Define("deploy", func(workflow.Ctx, int) (int, error) { return 0, nil })
+	h := &keyHost{holder: "build-1"}
+	stale := deploy.Attach(h, deploy.Key("deploy:api")) // an operator's page about build 1
+	h.holder = "build-2"                                // build 1 ended, and build 2 took the key
+	if err := stale.Cancel(context.Background()); !errors.Is(err, workflow.ErrMisuse) || len(h.cancelled) > 0 {
+		t.Fatalf("cancel by a live-only key: %v, and it cancelled %v", err, h.cancelled)
+	}
+	if _, err := stale.Info(bg); err != nil { // from here on it names build 2
+		t.Fatal(err)
+	}
+	h.holder = "build-3"
+	if err := stale.Cancel(bg); err != nil || len(h.cancelled) != 1 || h.cancelled[0] != "build-2" {
+		t.Fatalf("%v, and it cancelled %v", err, h.cancelled)
+	}
+}
+
+type R4Person struct {
+	Id   string
+	Name string `workflow:"required"`
+}
+
+type R4Order struct {
+	*R4Person
+	ID string
+}
+
+func TestRegressFoldedName(t *testing.T) {
+	fl := workflow.Define("fold", func(ctx workflow.Ctx, _ int) (string, error) {
+		o, err := workflow.Run(ctx, "read", func(context.Context) (R4Order, error) { return R4Order{ID: "x"}, nil })
+		return o.ID, err
+	})
+	if out, err := workflow.RunInline(context.Background(), fl, 1); err != nil || out != "x" {
+		t.Fatalf("%q, %v", out, err)
 	}
 }

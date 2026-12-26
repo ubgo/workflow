@@ -46,9 +46,6 @@ func adopt(tx Tx, st *RunState, req BeginRequest) error {
 		}
 		return nil
 	}
-	if st.Status == RunRunning { // its holder is gone: this Begin takes the run
-		st.CancelAsked = false
-	}
 	if req.KeepDone && st.Status == RunDone {
 		old := st.Parent
 		st.Parent = req.Parent

@@ -227,3 +227,56 @@ func TestRegressPointerOmittedBack(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+const r4Input = `
+type Base struct { A string }
+type P struct { ID int64 ; Base }
+type R struct { ID int64 }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in P) (R, error) {
+	return workflow.Do(ctx, "x", act[P, R]{}, in)
+})
+`
+
+func TestRegressInputNowNull(t *testing.T) {
+	small := rep(r4Input, "ID int64 ; Base", "ID int32 ; Base") // its values read into an any, its unset one is null
+	if got := rvPair(t, small, rep(small, "ID int32 ; Base", "ID any ; Base")); got == "" {
+		t.Error("an unset int32 of a call input was 0 and is null, and the check is silent")
+	}
+	if got := rvPair(t, r4Input, rep(r4Input, "type R struct { ID int64 }", "type R struct { ID any }")); got == "" {
+		t.Error("a 64-bit number read into an any comes back as another, and the check is silent")
+	}
+	if got := rvPair(t, r4Input, rep(r4Input, "ID int64 ; Base", "ID any ; Base")); got == "" {
+		t.Error("an unset field of a call input was 0 and is null, and the check is silent")
+	}
+}
+
+func TestRegressEmbeddedPointer(t *testing.T) {
+	if got := rvPair(t, r4Input, rep(r4Input, "ID int64 ; Base", "ID int64 ; *Base")); got == "" {
+		t.Error(`a call input wrote "A":"" and leaves it out now, and the check is silent`)
+	}
+}
+
+func TestRegressRecursiveTypeRenamed(t *testing.T) {
+	s := `
+type Node struct { Name string ; Kids []Node }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in Node) (int, error) { return 0, nil })
+`
+	if got := rvPair(t, s, rep(s, "Node", "Tree")); got != "" {
+		t.Errorf("only the Go name changed, the JSON is the same: %s", got)
+	}
+}
+
+// A slice, a map and an any are null when unset, as a pointer is.
+func TestRegressNullEitherWay(t *testing.T) {
+	s := rep(r4Input, "ID int64 ; Base", "ID int64 ; L []string ; Base")
+	if got := rvPair(t, s, rep(s, "L []string", "L *[]string")); got != "" {
+		t.Errorf("null before and after: %s", got)
+	}
+	if got := rvPair(t, s, rep(s, "L []string", "L any")); got != "" {
+		t.Errorf("null before and after: %s", got)
+	}
+	s = rep(s, "L []string", "L int32 `json:\",omitempty\"`")
+	if got := rvPair(t, s, rep(s, "L int32", "L any")); got != "" {
+		t.Errorf("unset is left out before and after: %s", got)
+	}
+}

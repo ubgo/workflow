@@ -13,7 +13,10 @@ func Lost(live, saved any) (field string, lost bool) {
 	return differ(reflect.ValueOf(live), reflect.ValueOf(saved), "", 0)
 }
 
-const maxDepth = 100 // JSON of a deeper value would not decode either
+// maxDepth is above what encoding/json reads, 10,000 levels of a pointer and
+// its struct: only a value that holds itself, which its own decoder made,
+// goes deeper.
+const maxDepth = 20_001
 
 func differ(a, b reflect.Value, at string, depth int) (string, bool) {
 	if depth > maxDepth {
