@@ -65,6 +65,9 @@ func childCases(t *testing.T, h Harness) {
 			if !errors.Is(err, workflow.ErrTimeout) {
 				return "", fmt.Errorf("got %w", err)
 			}
+			if st := s.view(s.child("o", "pay#0")).Status; st != journal.RunCancelled { // now, not when the parent ends
+				return "", fmt.Errorf("the child is %s", st)
+			}
 			return "gave up", nil
 		})
 		s.equal("output", done(s, fl, "o", "42"), "gave up")
