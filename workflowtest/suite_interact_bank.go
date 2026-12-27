@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -27,6 +28,9 @@ type bank struct {
 	undone  map[string]bool
 	extra   map[string]int // requests an operator gave a new key while their effect stood
 	said    int            // times it answered that a refund was made already
+	flaky   bool           // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
+	hasty   bool           // refunds are tried once
+	byOrder int            // refunds that named the order
 	broken  string
 	stop    func(childKey, delivery string) error
 }
@@ -53,11 +57,28 @@ func inRun(ctx workflow.Ctx, id string, a bankAction, in string) (string, error)
 	return workflow.Run(ctx, id, func(ctx context.Context) (string, error) { return a.Run(ctx, in) })
 }
 
+// print is a step that costs nothing and fails now and then.
+func (b *bank) print(ctx workflow.Ctx, id string) error {
+	_, err := workflow.Run(ctx, id, func(context.Context) (bool, error) {
+		if b.unlucky() || id == "receipt-A" && b.outOfPaper() {
+			return false, workflow.Permanent(errors.New("the printer is out of paper"))
+		}
+		return true, nil
+	})
+	return err
+}
+
 // unlucky is a body that fails between its calls, now and then.
 func (b *bank) unlucky() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.chaos && b.r.IntN(3) == 0
+}
+
+func (b *bank) outOfPaper() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.chaos && b.flaky
 }
 
 func (a bankAction) Name() string { return a.name }
@@ -75,9 +96,15 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 	if ans, ok := b.answers[key]; ok {
 		return ans, nil
 	}
-	if a.name == "refund" && b.chaos && b.undone[strings.Split(in, "+")[0]] && b.r.IntN(2) == 0 { // another key for what is undone: a no that undid nothing, and says nothing about the first
+	if a.name == "refund" && b.chaos && b.undone[strings.Split(b.meant(in), "+")[0]] && b.r.IntN(2) == 0 { // another key for what is undone: a no that undid nothing, and says nothing about the first
 		b.said++
 		return "", workflow.Permanent(errors.New("refunded already"))
+	}
+	if b.chaos && b.flaky && b.r.IntN(3) == 0 {
+		if a.name == "refund" {
+			return "", errors.New("connection refused")
+		}
+		return "", workflow.Permanent(errors.New("declined"))
 	}
 	luck := 0
 	if b.chaos {
@@ -98,6 +125,10 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 	}
 	id := fmt.Sprintf("e%d", len(b.effects)+len(b.undone)+1)
 	if a.name == "refund" {
+		if strings.HasPrefix(in, orderPrefix) {
+			b.byOrder++
+		}
+		in = b.meant(in)
 		for _, e := range strings.Split(in, "+") {
 			b.undone[e] = true
 		}
@@ -110,6 +141,43 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		return "", errors.New("the reply was lost")
 	}
 	return id, nil
+}
+
+const orderPrefix = "order "
+
+// owed is what a refund asks for: the effect by its id, or the order it was
+// made for, which reads the same when that order is charged again.
+func (b *bank) owed(name, order, id string) string {
+	h := fnv.New32a()
+	h.Write([]byte(order))
+	if h.Sum32()%2 == 0 {
+		return id
+	}
+	return orderPrefix + name + " " + order
+}
+
+// meant are the effects a refund's input stands for: an order's are those that
+// stand now, or every one it had when none does (the bank is locked).
+func (b *bank) meant(in string) string {
+	order, ok := strings.CutPrefix(in, orderPrefix)
+	if !ok {
+		return in
+	}
+	var live, all []string
+	for id, req := range b.effects {
+		if req != order {
+			continue
+		}
+		all = append(all, id)
+		if !b.undone[id] {
+			live = append(live, id)
+		}
+	}
+	if len(live) == 0 {
+		live = all
+	}
+	slices.Sort(live)
+	return strings.Join(live, "+")
 }
 
 func (b *bank) wasUndone(id string) bool {
@@ -135,6 +203,15 @@ func (b *bank) policy() workflow.CallOption {
 	return workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Second})
 }
 
+// refunds is how a refund is tried again: not at all in a hasty story, so that
+// more of them end with nobody knowing.
+func (b *bank) refunds() workflow.CallOption {
+	if b.hasty {
+		return workflow.Retry(workflow.RetryPolicy{Attempts: 1})
+	}
+	return b.policy()
+}
+
 // forward is the action that passes a stop on to a child.
 type forward struct{ b *bank }
 
@@ -152,7 +229,7 @@ var (
 
 // bankFlows are the children a program starts.
 type bankFlows struct {
-	child, deep, wide, again, stoppable, unbook workflow.Flow[string, string]
+	child, deep, wide, again, cards, stoppable, unbook workflow.Flow[string, string]
 }
 
 func (b *bank) flows() bankFlows {
@@ -166,7 +243,7 @@ func (b *bank) flows() bankFlows {
 		call, _ := workflow.LastCall(ctx)
 		ship, err := workflow.Do(ctx, "ship", b.charge(), in+" ship", b.policy())
 		if err != nil {
-			_, uerr := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), out, b.policy())
+			_, uerr := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), b.owed("charge", in, out), b.refunds())
 			return "", errors.Join(err, uerr)
 		}
 		out += "+" + ship // whoever undoes this child undoes both
@@ -185,7 +262,7 @@ func (b *bank) flows() bankFlows {
 		call, _ := workflow.LastCall(ctx)
 		last, err := workflow.Do(ctx, "last", b.charge(), in+" last", b.policy())
 		if err != nil {
-			_, uerr := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), out, b.policy())
+			_, uerr := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), out, b.refunds())
 			return "", errors.Join(err, uerr)
 		}
 		return out + "+" + last, nil
@@ -205,18 +282,51 @@ func (b *bank) flows() bankFlows {
 		}
 		return r.Children[0].Out + "+" + r.Children[1].Out, nil
 	})
-	// two generations: the second carries what the first made
+	// two generations, each with a saga over what it made. The first goes on
+	// whatever became of its refund; the second carries what the first kept.
 	self := workflow.Ref[string, string]("interact-again")
 	f.again = workflow.Define("interact-again", func(ctx workflow.Ctx, in string) (string, error) {
 		in, before, second := strings.Cut(in, "|")
-		out, err := workflow.Do(ctx, "part", b.charge(), fmt.Sprintf("%s second %v", in, second), b.policy())
-		switch {
-		case err != nil:
+		order := in + " first"
+		if second { // another start of this generation is another request
+			order = in + " after " + before
+		}
+		out, err := workflow.Do(ctx, "part", b.charge(), order, b.policy())
+		if err != nil {
 			return "", err
-		case !second:
+		}
+		call, _ := workflow.LastCall(ctx)
+		if err := b.print(ctx, "label"); err != nil {
+			_, uerr := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), b.owed("charge", order, out), b.refunds())
+			if second {
+				return "", errors.Join(err, uerr)
+			}
+			if uerr == nil {
+				out = ""
+			} // else it may stand, and whoever undoes this child undoes it too
+		}
+		if !second {
 			return "", self.ContinueAsNew(ctx, in+"|"+out)
 		}
-		return before + "+" + out, nil
+		return strings.TrimPrefix(before+"+"+out, "+"), nil
+	})
+	// a second card when the first one's receipt fails: it gives back what it
+	// took, and ends done
+	f.cards = workflow.Define("interact-cards", func(ctx workflow.Ctx, in string) (string, error) {
+		for _, card := range []string{"A", "B"} {
+			out, err := workflow.Do(ctx, "card", b.charge(), in+" card "+card, b.policy())
+			if err != nil {
+				return "", err
+			}
+			call, _ := workflow.LastCall(ctx)
+			if err := b.print(ctx, "receipt-"+card); err == nil {
+				return out, nil
+			}
+			if _, err := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), b.owed("charge", in+" card "+card, out), b.refunds()); err != nil {
+				return "", err
+			}
+		}
+		return "", errors.New("both cards failed")
 	})
 	// waits, and tidies up when it is asked to stop
 	f.stoppable = workflow.Define("interact-stoppable", func(ctx workflow.Ctx, in string) (string, error) {
@@ -228,7 +338,7 @@ func (b *bank) flows() bankFlows {
 		return workflow.Select(ctx, "paid-or-stop",
 			workflow.On(numbers, func(workflow.Ctx, int) (string, error) { return out, nil }),
 			workflow.On(halt, func(ctx workflow.Ctx, why string) (string, error) {
-				_, err := workflow.Do(workflow.Compensating(ctx, call), "release", b.refund(), out, b.policy())
+				_, err := workflow.Do(workflow.Compensating(ctx, call), "release", b.refund(), b.owed("charge", in, out), b.refunds())
 				return "stopped: " + why, err
 			}))
 	}, workflow.Accepts(numbers, halt))
@@ -243,14 +353,16 @@ func (b *bank) flows() bankFlows {
 			}
 			return workflow.Do(ctx, "mail", b.charge(), in+" mail", b.policy())
 		}
-		out, err := workflow.Do(ctx, "undo", b.refund(), in, b.policy())
+		// the mail names what was given back: the refund of another charge of the
+		// same order has a mail of its own
+		out, err := workflow.Do(ctx, "undo", b.refund(), in, b.refunds())
 		switch {
 		case err != nil || len(in)%3 == 0:
 			return out, err
 		case len(in)%3 == 1:
-			return workflow.Do(ctx, "mail", b.charge(), in+" mail", b.policy())
+			return workflow.Do(ctx, "mail", b.charge(), out+" mail", b.policy())
 		}
-		return "", rest.ContinueAsNew(ctx, in+"|mail")
+		return "", rest.ContinueAsNew(ctx, out+"|mail")
 	})
 	return f
 }
@@ -270,10 +382,10 @@ func (b *bank) flow(p program) func(workflow.Ctx, interactState) (interactState,
 	kids := b.flows()
 	return func(ctx workflow.Ctx, st interactState) (interactState, error) {
 		type made struct {
-			call   workflow.CallRef
-			effect string
-			how    undoing
-			step   string
+			call workflow.CallRef
+			owed string // what a refund of it asks for
+			how  undoing
+			step string
 		}
 		var all []made
 		undo := func(cause error) (interactState, error) {
@@ -282,11 +394,11 @@ func (b *bank) flow(p program) func(workflow.Ctx, interactState) (interactState,
 				var err error
 				switch m.how {
 				case byCall:
-					_, err = workflow.Call(back, "unbook", kids.unbook, m.effect)
+					_, err = workflow.Call(back, "unbook", kids.unbook, m.owed)
 				case byRun:
-					_, err = inRun(back, "unrun-"+m.step, b.refund(), m.effect)
+					_, err = inRun(back, "unrun-"+m.step, b.refund(), m.owed)
 				default:
-					_, err = workflow.Do(back, "undo", b.refund(), m.effect, b.policy())
+					_, err = workflow.Do(back, "undo", b.refund(), m.owed, b.refunds())
 				}
 				if err != nil {
 					return st, errors.Join(cause, err)
@@ -321,28 +433,28 @@ func (b *bank) flow(p program) func(workflow.Ctx, interactState) (interactState,
 				id, err := workflow.Do(ctx, "charge", b.charge(), item, b.policy())
 				if err == nil {
 					ref, _ := workflow.LastCall(ctx)
-					all = append(all, made{ref, id, byDo, x.id})
+					all = append(all, made{ref, b.owed("charge", item, id), byDo, x.id})
 				}
 				failed = err
 			case "booked": // a charge that a child flow undoes
 				id, err := workflow.Do(ctx, "book", b.charge(), item, b.policy())
 				if err == nil {
 					ref, _ := workflow.LastCall(ctx)
-					all = append(all, made{ref, id, byCall, x.id})
+					all = append(all, made{ref, b.owed("charge", item, id), byCall, x.id})
 				}
 				failed = err
 			case "chit": // a charge that a Run undoes
 				id, err := workflow.Do(ctx, "chit", b.charge(), item, b.policy())
 				if err == nil {
 					ref, _ := workflow.LastCall(ctx)
-					all = append(all, made{ref, id, byRun, x.id})
+					all = append(all, made{ref, b.owed("charge", item, id), byRun, x.id})
 				}
 				failed = err
 			case "hold": // a charge made in a Run
 				id, err := inRun(ctx, "hold-"+x.id, b.hold(), item)
 				if err == nil {
 					ref, _ := workflow.LastCall(ctx)
-					all = append(all, made{ref, id, byDo, x.id})
+					all = append(all, made{ref, b.owed("hold", item, id), byDo, x.id})
 				}
 				failed = err
 			case "call":
@@ -357,6 +469,8 @@ func (b *bank) flow(p program) func(workflow.Ctx, interactState) (interactState,
 				failed = call("wide", kids.wide, item, byDo)
 			case "again":
 				failed = call("again", kids.again, item, byDo)
+			case "cards":
+				failed = call("cards", kids.cards, item, byDo)
 			case "branches":
 				var fs []*workflow.Future[string]
 				for _, n := range []string{"a", "b"} {

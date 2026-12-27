@@ -47,6 +47,9 @@ const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 //   - every signal is taken once, in the order it was sent, or still kept;
 //   - no payload of an encrypted run is saved in the clear;
 //   - every refusal is one the contract lists, and every run can be finished.
+//
+// Half of the refunds name the order and not the charge, so a refund of a new
+// charge under the key of the old one would give nothing back.
 func InteractSuite(t *testing.T, h Harness) {
 	d := 2 * time.Second
 	if v := os.Getenv(InteractEnv); v != "" {
@@ -72,8 +75,13 @@ func InteractSuite(t *testing.T, h Harness) {
 		}
 	}
 	t.Logf("%d rounds: %v", rounds, totals)
-	for _, k := range []string{"reset", "crash", "bad deploy", "deploy", "changed", "refund", "generation", "child reset", "refused reset", "next key", "keep compensated", "item named", "inside a child", "asked the bank", "from the refund", "stopped child", "given back", "rotation", "timed out call", "resets in a row", "refunded already"} {
+	for _, k := range []string{"reset", "crash", "bad deploy", "deploy", "changed", "refund", "generation", "child reset", "refused reset", "next key", "keep compensated", "item named", "inside a child", "asked the bank", "from the refund", "stopped child", "given back", "rotation", "timed out call", "resets in a row", "refunded already", "refund by order", "a generation named", "spawned refund"} {
 		if rounds > 1000 && totals[k] == 0 {
+			t.Errorf("no round had a %q, so nothing was proven about it", k)
+		}
+	}
+	for _, k := range []string{"bare name over a refund", "run kept"} { // one round in 500
+		if rounds > 5000 && totals[k] == 0 {
 			t.Errorf("no round had a %q, so nothing was proven about it", k)
 		}
 	}
@@ -119,7 +127,7 @@ type story struct {
 
 func newStory(t *testing.T, h Harness, seed uint64) *story {
 	s := &story{T: t, r: rand.New(rand.NewPCG(seed, 1)), h: h, store: h.New(t), clock: clock.NewFake(epoch), count: map[string]int{}}
-	s.bank = &bank{r: rand.New(rand.NewPCG(seed, 2)), answers: map[string]string{}, asked: map[string]string{}, effects: map[string]string{}, undone: map[string]bool{}, extra: map[string]int{}, chaos: true, price: 100}
+	s.bank = &bank{r: rand.New(rand.NewPCG(seed, 2)), answers: map[string]string{}, asked: map[string]string{}, effects: map[string]string{}, undone: map[string]bool{}, extra: map[string]int{}, chaos: true, price: 100, hasty: s.r.IntN(2) == 0}
 	s.bank.stop = s.stopChild
 	if s.r.IntN(2) == 0 {
 		s.vault = newVault(rand.New(rand.NewPCG(seed, 3)))
@@ -130,7 +138,13 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 
 func (s *story) program() program {
 	p := program{rounds: 1 + s.r.IntN(3), carries: s.r.IntN(2) == 0, upgrades: s.r.IntN(4) == 0}
-	kinds := []string{"charge", "charge", "branches", "call", "deep", "wide", "again", "booked", "chit", "hold", "payouts", "spawn", "impatient", "hurry", "stoppable", "wait", "price"}
+	kinds := []string{"charge", "charge", "branches", "call", "deep", "wide", "again", "cards", "booked", "chit", "hold", "payouts", "spawn", "impatient", "hurry", "stoppable", "wait", "price"}
+	if s.r.IntN(5) == 0 { // short: a rare refund, and what may fail after it
+		rare := []string{"cards", "hold", "again"}
+		p.steps = []step{{rare[s.r.IntN(len(rare))], "s0"}, {"charge", "s1"}, {"charge", "s2"}, {"charge", "s3"}}
+		s.bank.flaky = true
+		return p
+	}
 	for i := range 2 + s.r.IntN(5) {
 		p.steps = append(p.steps, step{kinds[s.r.IntN(len(kinds))], fmt.Sprintf("s%d", i)})
 	}
@@ -183,7 +197,9 @@ func (s *story) run() {
 
 // act is one random event.
 func (s *story) act() {
-	switch n := s.r.IntN(26); {
+	switch n := s.r.IntN(27); {
+	case n >= 26:
+		s.spawnedRefund()
 	case n >= 25:
 		s.rotate()
 	case n >= 24:
@@ -397,6 +413,36 @@ func (s *story) stopChild(key, delivery string) error {
 	return fmt.Errorf("no child has the key %s", key)
 }
 
+// spawnedRefund is an author who undoes a charge with a Spawn, which the
+// library refuses before a child starts: nothing says that the charge is gone.
+func (s *story) spawnedRefund() {
+	run, charged := journal.RunID(fmt.Sprintf("spawned-%d", len(s.log))), ""
+	kids := s.bank.flows()
+	fl := workflow.Define("interact-spawned", func(ctx workflow.Ctx, in string) (string, error) {
+		id, err := workflow.Do(ctx, "charge", s.bank.charge(), in)
+		if err != nil {
+			return "", err
+		}
+		charged = id
+		ref, _ := workflow.LastCall(ctx)
+		_, _ = workflow.Spawn(workflow.Compensating(ctx, ref), "undo", kids.unbook, []string{id})
+		return "the error is lost", nil
+	})
+	st := s.store
+	if s.vault != nil {
+		st = journal.WithCodec(st, s.vault)
+	}
+	_, err := workflow.RunInline(context.Background(), fl, string(run), workflow.Store(st), workflow.RunIDOf(run), workflow.Clock(s.clock))
+	if charged == "" || errors.Is(err, errKeyService) { // it was never charged, or nobody could save it
+		return
+	}
+	v := s.view(string(run))
+	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "make each item a Call") || v.Status == journal.RunDone || len(v.Children) > 0 || len(v.Records) != 1 || s.bank.wasUndone(charged) {
+		s.die("a Spawn that undoes a charge: %v; the run is %s with %d records and %d children", err, v.Status, len(v.Records), len(v.Children))
+	}
+	s.note("spawned refund", "")
+}
+
 // rotate turns encryption on, or replaces a key.
 func (s *story) rotate() {
 	if s.vault == nil {
@@ -467,6 +513,11 @@ func (s *story) randomReset() {
 	}
 	points = append(points, journal.FromStart)
 	req := journal.ResetRequest{From: points[s.r.IntN(len(points))], KeepDone: s.r.IntN(4) == 0, DropSignals: s.r.IntN(12) == 0}
+	for _, r := range v.Records { // the reset that would make a charge in a Run again, while nobody knows whether it was undone
+		if strings.HasPrefix(r.Compensates, "hold-") && r.Unknown() && s.r.IntN(2) == 0 {
+			req.From = r.Compensates
+		}
+	}
 	if s.r.IntN(5) == 0 {
 		req.NextKey = []string{points[s.r.IntN(len(points))]}
 		for _, r := range v.Records {
@@ -505,6 +556,8 @@ func (s *story) recover(v journal.View) {
 	}
 }
 
+var keptRun = regexp.MustCompile(`KeepCompensated names (\S+), a Run`)
+
 var offers = regexp.MustCompile(`(reset (?:from (\S+) )?with )?(NextKey|KeepCompensated)\(([^)]*)\)`)
 
 // decide asks the plan first, as an operator does. Where nobody knows whether an
@@ -513,15 +566,23 @@ var offers = regexp.MustCompile(`(reset (?:from (\S+) )?with )?(NextKey|KeepComp
 // compensation once more.
 func (s *story) decide(v journal.View, req journal.ResetRequest) journal.ResetRequest {
 	first := req
+	twice := map[string]bool{} // a Run that must run again although it stands, for another answer's sake
 	for range 40 {
-		plan, err := journal.PlanReset(v, req, s.read)
+		_, err := journal.PlanReset(v, req, s.read)
 		if err != nil && strings.Contains(err.Error(), "KeepCompensated names") && len(first.NextKey) > 0 {
 			first.NextKey = nil // the key a random NextKey gave away took an effect with it
 			req = first
 			continue
 		}
+		if m := keptRun.FindStringSubmatch(fmt.Sprint(err)); m != nil && !twice[m[1]] {
+			twice[m[1]] = true
+			req.KeepCompensated = slices.DeleteFunc(slices.Clone(req.KeepCompensated), func(k string) bool { return k == m[1] })
+			if len(req.KeepCompensated) == 0 {
+				req.KeepCompensated = nil
+			}
+			continue
+		}
 		if err == nil || !strings.Contains(err.Error(), "nobody knows whether") {
-			_ = plan
 			return req
 		}
 		s.count["asked the bank"]++
@@ -557,9 +618,11 @@ func (s *story) decide(v journal.View, req journal.ResetRequest) journal.ResetRe
 				req.KeepCompensated = append(slices.Clone(req.KeepCompensated), effect)
 				continue
 			case stands: // a Run that would run again: a later point keeps it, or it is made twice
-				if later := s.following(v, k); later != "" && len(next) == 1 && s.r.IntN(2) == 0 {
+				if later := s.following(v, k); later != "" && len(next) == 1 && !twice[k] {
 					s.count["run kept"]++
-					return journal.ResetRequest{From: later, KeepCompensated: []string{k}}
+					req.From = later
+					req.KeepCompensated = append(slices.Clone(req.KeepCompensated), k)
+					continue
 				}
 			}
 			req.NextKey = append(slices.Clone(req.NextKey), k)
@@ -600,10 +663,18 @@ func (s *story) before(v journal.View, call, point string) bool {
 }
 
 // answerAt is what the effect a KeepCompensated names returned: "charge#0", or
-// a path through children, "payouts#0/9f3a#2/charge#0".
+// a path through children and their generations, "payouts#0/9f3a#2/charge#0" or
+// "again#0/g1/part#0".
 func (s *story) answerAt(v journal.View, path string) string {
 	key, rest, inside := strings.Cut(path, "/")
+	generation := 0
+	if _, err := fmt.Sscanf(key+" ", "g%d ", &generation); err == nil && inside { // "g1/part#0"
+		key, rest, inside = strings.Cut(rest, "/")
+	}
 	for _, g := range s.stretches(v) {
+		if generation > 0 && g.Generation != generation {
+			continue
+		}
 		for _, r := range g.Records {
 			if r.Key != key {
 				continue
@@ -633,7 +704,7 @@ func (s *story) answerAt(v journal.View, path string) string {
 }
 
 func (s *story) stretches(v journal.View) []journal.Stretch {
-	out := []journal.Stretch{{Records: v.Records, Children: v.Children}}
+	out := []journal.Stretch{{Generation: v.Generation, Records: v.Records, Children: v.Children}}
 	for _, p := range v.Past {
 		if p.Continued {
 			out = append(out, p)
@@ -690,9 +761,17 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	if len(req.KeepCompensated) > 0 {
 		s.count["keep compensated"]++
 	}
+	for _, l := range v.Children { // the parent's answer about the child says nothing about the card it gave back itself
+		if c := s.view(string(l.Run)); c.Flow == "interact-cards" && slices.Contains(req.KeepCompensated, l.Record) && slices.ContainsFunc(c.Records, func(r journal.Record) bool { return r.Compensates != "" && r.Status == journal.StatusDone }) {
+			s.count["bare name over a refund"]++
+		}
+	}
 	for _, k := range append(slices.Clone(req.NextKey), req.KeepCompensated...) {
 		if strings.Contains(k, "/") {
 			s.count["inside a child"]++
+		}
+		if strings.Contains(k, "/g1/") {
+			s.count["a generation named"]++
 		}
 	}
 	for _, k := range req.NextKey {
@@ -814,6 +893,7 @@ func (s *story) check() {
 	}
 	s.count["refund"] += len(s.bank.undone)
 	s.count["refunded already"] += s.bank.said
+	s.count["refund by order"] += s.bank.byOrder
 	s.undid(s.view(interactRun), map[string]bool{})
 }
 
@@ -854,13 +934,14 @@ func (s *story) undid(v journal.View, seen map[string]bool) {
 // each effect it has stands, but for those it says it undid.
 func (s *story) stands(v journal.View) {
 	s.Helper()
-	undone := map[string]bool{}
-	for _, r := range v.Records {
-		if r.Compensates != "" && r.Status == journal.StatusDone {
-			undone[r.Compensates] = true
-		}
-	}
 	for _, g := range s.stretches(v) {
+		undone := map[string]bool{}
+		for _, r := range g.Records {
+			// the first generation of again goes on when nobody knows about its refund
+			if r.Compensates != "" && (r.Status == journal.StatusDone || r.Unknown() && v.Flow == "interact-again" && g.Generation == 1) {
+				undone[r.Compensates] = true
+			}
+		}
 		for _, r := range g.Records {
 			if (r.Kind == journal.KindDo || strings.HasPrefix(r.ID, "hold-")) && r.Status == journal.StatusDone && r.Compensates == "" && r.ID != "forward" && !undone[r.Key] && s.bank.wasUndone(s.answer(v, r)) {
 				s.die("%s ended done and holds %s (generation %d), whose effect %s was undone", v.Run, r.Key, g.Generation, s.answer(v, r))
