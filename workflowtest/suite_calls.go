@@ -416,8 +416,9 @@ func callCases(t *testing.T, h Harness) {
 			}}, in)
 		})
 		go func() { _, err := inline(s, fl, "r", "7"); first <- err }()
-		<-entered              // the first worker stands still inside the call, past its lease
-		if s.h.Reopen == nil { // one process holds the store: another pass of the run is refused while the first lives (design question 40)
+		<-entered // the first worker stands still inside the call, past its lease
+		f, forgets := s.store.(interface{ Forget() })
+		if !forgets { // one process holds the store: another pass of the run is refused while the first lives (design question 40)
 			_, err := inline(s, fl, "r", "7")
 			close(release)
 			ferr := <-first
@@ -430,7 +431,7 @@ func callCases(t *testing.T, h Harness) {
 			s.equal("one key, one charge", fmt.Sprint(s.world.distinctKeys("charge 7"), s.world.count("charge 7")), "1 1")
 			return
 		}
-		s.store = s.h.Reopen(s.T, s.store) // the first worker's process is gone, as far as the store can tell
+		f.Forget() // the first worker's process is gone, as far as the store can tell, and its writes reach the store still
 		s.equal("the second worker finishes", done(s, fl, "r", "7"), "charge 7=2")
 		close(release)
 		if err := <-first; !errors.Is(err, journal.ErrLeaseLost) {
