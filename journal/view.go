@@ -66,6 +66,9 @@ type Stretch struct {
 	Attempt    int         `json:"attempt"`
 	Records    []Record    `json:"records"`
 	Children   []ChildLink `json:"children,omitempty"`
+	// Kept are the keys of its effects that a reset kept as they stand after a
+	// compensation ran on them: never given back.
+	Kept []string `json:"kept,omitempty"`
 	// Continued: a ContinueAsNew ended it, and the run has not started again
 	// from its first generation since.
 	Continued bool `json:"continued,omitempty"`

@@ -40,6 +40,9 @@ type PastState struct {
 	Attempt    int         `json:"attempt"`
 	Records    []*Stored   `json:"records"`
 	Children   []ChildLink `json:"children,omitempty"`
+	// Kept are the keys of its effects that a reset kept as they stand after a
+	// compensation ran on them (KeepCompensated): never given back.
+	Kept []string `json:"kept,omitempty"`
 	// Offerable: a ContinueAsNew ended the stretch, and the signals its waits
 	// took are offered again when the run starts again from generation 1.
 	Offerable bool `json:"offerable,omitempty"`

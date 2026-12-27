@@ -83,8 +83,11 @@ func refundKeys(t *testing.T, h Harness) {
 	// declined for good, or nobody knows whether the charge went through); a
 	// later attempt got by with card A, and the parent undid the child by what
 	// it returned. Making that child a new one would charge card B again under a
-	// new key, so the reset asks first.
-	for _, how := range []string{"declined", "unknown"} {
+	// new key, so the reset asks first. So it does when nobody knows whether
+	// the refund of card B went through and the operator kept the charge as
+	// it is, or when the refund went through and the operator keeps the charge
+	// because the customer paid again: neither counts as given back.
+	for _, how := range []string{"declined", "unknown", "kept", "paid again"} {
 		h.run(t, "a child that left a charge standing in an earlier attempt is not made new silently, "+how, func(s *suite) {
 			declined := workflow.Permanent(errors.New("declined"))
 			pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
@@ -118,12 +121,24 @@ func refundKeys(t *testing.T, h Harness) {
 			if how == "declined" {
 				s.world.failNext("receipt", declined, declined)
 				s.world.failNext("refund", nil, declined)
-			} else { // nobody knows whether card B was charged
+			} else if how == "unknown" { // nobody knows whether card B was charged
 				s.world.failNext("receipt", declined)
 				s.world.failNext("charge", nil, errBoom)
+			} else if how == "kept" { // nobody knows whether card B was refunded, and the operator keeps it as it is
+				s.world.failNext("receipt", declined, declined)
+				s.world.failNext("refund", nil, errBoom)
+			} else { // card B was refunded, the customer paid it again by phone, and the operator keeps the charge
+				s.world.failNext("receipt", declined, declined)
 			}
 			stops(s, order, "o", "7", workflow.StatusFailed)
-			s.mustReset("o", journal.ResetRequest{From: "pay#0"})
+			keep := []string(nil)
+			switch how {
+			case "kept":
+				keep = []string{"pay#0"}
+			case "paid again":
+				keep = []string{"pay#0/charge#1"}
+			}
+			s.mustReset("o", journal.ResetRequest{From: "pay#0", KeepCompensated: keep})
 			s.world.failNext("ship", errBoom)
 			stops(s, order, "o", "7", workflow.StatusFailed)
 			_, perr := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "ship#0"}, s.read)

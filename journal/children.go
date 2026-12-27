@@ -95,7 +95,7 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 	if st.plainJob() && st.BodyDefinite { // whatever became of the run since: a reset of its parent cancels it first
 		raise(st, []string{BodyKey(st.Instance)})
 	}
-	st.moveFrom(0, drop, st.Children)
+	st.keep(st.moveFrom(0, drop, st.Children), req.KeepCompensated)
 	st.Children = nil
 	st.offerPast(drop)
 	st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: FromStart, Status: was, Ended: now})

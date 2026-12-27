@@ -202,7 +202,7 @@ func (st *RunState) view() View {
 		}
 	}
 	for _, p := range st.Past {
-		x := Stretch{Instance: p.Instance, Generation: p.Generation, Attempt: p.Attempt, Children: slices.Clone(p.Children), Continued: p.Offerable}
+		x := Stretch{Instance: p.Instance, Generation: p.Generation, Attempt: p.Attempt, Children: slices.Clone(p.Children), Kept: slices.Clone(p.Kept), Continued: p.Offerable}
 		for _, r := range p.Records {
 			rec := r.Record
 			rec.Input = r.Input

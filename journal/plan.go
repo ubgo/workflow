@@ -755,8 +755,9 @@ func leftBehind(read ReadRun, run RunID, at, call, from string) error {
 	}
 	for _, s := range slices.Backward(v.Past) {
 		for _, r := range s.Records {
-			_, undone := undoneBy(r, s.Records, s.Attempt)
-			if r.Kind == KindDo && (r.Status == StatusDone || r.Unknown()) && !r.ReadOnly && r.Compensates == "" && !undone && !later[r.Request] {
+			u, undone := undoneBy(r, s.Records, s.Attempt)
+			given := undone && !u.unknown() && !slices.Contains(s.Kept, r.Key) // a refund nobody knows about, or a charge an operator kept, stands or may
+			if r.Kind == KindDo && (r.Status == StatusDone || r.Unknown()) && !r.ReadOnly && r.Compensates == "" && !given && !later[r.Request] {
 				return fmt.Errorf("%w: child %s (%s) made %s in attempt %d, which stands or may, and nothing says it was given back: no later attempt reached it, and a new child would make it again under a new key: check the provider, and once it is given back or accepted, reset from %s with NextKey(%q), which makes a new child that does everything again", ErrMisuse, at, run, r.Key, s.Attempt, from, call)
 			}
 		}

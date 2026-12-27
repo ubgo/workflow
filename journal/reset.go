@@ -55,7 +55,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 			c.Record.Compensation = marks
 			st.Calls[key] = st.stored(c.Record, c.Input)
 		}
-		st.moveFrom(plan.fromSeq, req.DropSignals, again)
+		st.keep(st.moveFrom(plan.fromSeq, req.DropSignals, again), req.KeepCompensated)
 		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now})
 		st.Attempt++
 		st.Token++
@@ -90,6 +90,24 @@ func (st *RunState) declined(seq int64) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// keep notes in the stretch a reset moved to history which of its effects keep
+// names, by the names keep uses for the run's generations: what stands though
+// a compensation ran on it, which no later Begin may count as given back.
+func (st *RunState) keep(p *PastState, keep []string) {
+	if p == nil || len(keep) == 0 {
+		return
+	}
+	recs := make([]Record, 0, len(p.Records))
+	for _, r := range p.Records {
+		recs = append(recs, r.Record)
+	}
+	for _, u := range undoneAmong(recs, p.Attempt) {
+		if u.kept(keep, place(st.Generation, p.Generation, u.effect.Key)) && !slices.Contains(p.Kept, u.effect.Key) {
+			p.Kept = append(p.Kept, u.effect.Key)
+		}
+	}
 }
 
 // leaving are the identities to raise when every current record goes to
