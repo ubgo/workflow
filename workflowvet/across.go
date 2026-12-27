@@ -112,8 +112,45 @@ func (u *unit) taken(old, now snapshot, places map[string][]payload, tell func(p
 					tell(p, fmt.Sprintf("version %d takes over the runs of version %d (UpgradeFrom) and reads what they saved: %s", d.version, v, takenFix.Replace(what)))
 				})
 			}
+			u.unpaired(d, v, saved, places)
 		}
 	}
+}
+
+// unpaired says which results of a body with UpgradeFrom may be those of a call
+// of version v that taken could not find: an id that is an expression is known
+// by its text only, and one side wrote it another way.
+func (u *unit) unpaired(d *flowDef, v int, saved snapshot, places map[string][]payload) {
+	for _, role := range []string{"result ", "child result "} {
+		mine, theirs := versioned(d)+" "+role, fmt.Sprintf("%s v%d %s", d.name, v, role)
+		var gone []string
+		built := false
+		for _, key := range slices.Sorted(maps.Keys(saved)) {
+			id, ok := strings.CutPrefix(key, theirs)
+			if ok && places[mine+id] == nil && !numberedAgain(saved, key) {
+				gone, built = append(gone, id), built || saved[key].Built
+			}
+		}
+		if len(gone) == 0 {
+			continue
+		}
+		for _, key := range slices.Sorted(maps.Keys(places)) {
+			id, ok := strings.CutPrefix(key, mine)
+			if p := places[key][0]; ok && saved[theirs+id] == nil && (p.built || built) {
+				u.advise(p.pos, fmt.Sprintf("%s: version %d takes over the runs of version %d (UpgradeFrom), which has no call with this id as it is written here, so nothing is checked about it: when it reads what %s saved there, write the id the same way", key, d.version, v, strings.Join(gone, " or ")))
+			}
+		}
+	}
+}
+
+// numberedAgain reports whether a key is a later place of another one's.
+func numberedAgain(s snapshot, key string) bool {
+	i := strings.LastIndexByte(key, '#')
+	if i < 0 || s[key[:i]] == nil {
+		return false
+	}
+	_, err := strconv.Atoi(key[i+1:])
+	return err == nil
 }
 
 // takenFix turns a finding's advice into the one that holds between two

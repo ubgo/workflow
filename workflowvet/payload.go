@@ -19,6 +19,7 @@ type payload struct {
 	// input says the type reaches a call's input, whose saved bytes must not
 	// change: a field added to it needs a tag that leaves its zero out.
 	input bool
+	built bool // its call's id is an expression, and the key holds its text
 }
 
 func versioned(d *flowDef) string { return fmt.Sprintf("%s v%d", d.name, d.version) }
@@ -39,11 +40,18 @@ func (u *unit) payloads() []payload {
 	calls := func(who string, b ast.Node) {
 		reached[b] = true
 		fed := u.feeding(b)
+		built := func(id ast.Expr, from int) { // marks what was listed since
+			_, constant := u.constString(id)
+			for i := range out[from:] {
+				out[from+i].built = !constant
+			}
+		}
 		ast.Inspect(b, func(n ast.Node) bool {
 			c, ok := n.(*ast.CallExpr)
 			if !ok || len(c.Args) < 2 {
 				return true
 			}
+			from := len(out)
 			switch u.saved(c) {
 			case "Do":
 				id := u.idText(c.Args[1])
@@ -58,6 +66,7 @@ func (u *unit) payloads() []payload {
 					add(who, "child result "+id, c.Args[2].Pos(), res, fed[c])
 				}
 			}
+			built(c.Args[1], from)
 			return true
 		})
 	}

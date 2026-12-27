@@ -24,6 +24,10 @@
 //     body with UpgradeFrom reads in another form than the older version
 //     saved it: a call's result, a child's, a signal.
 //
+// Where such a body has a call id that is an expression and is written another
+// way than in the older version, the two calls cannot be paired, and an advice
+// says so.
+//
 // The snapshot sits in each package's directory. -types-update writes it, and
 // refuses a breaking change unless -accept names its key, so every accepted
 // break is in the reviewed diff.

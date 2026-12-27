@@ -27,6 +27,9 @@ type shape struct {
 	Fields map[string]field `json:"fields,omitempty"`
 	// Pointer: its unset value is written as null, not as its type's zero.
 	Pointer bool `json:"pointer,omitempty"`
+	// Built, on a payload of a call: its key holds the text of an id that is an
+	// expression, not the id.
+	Built bool `json:"built,omitempty"`
 }
 
 type field struct {
@@ -365,7 +368,9 @@ func (u *unit) types(dir string, opt Options) error {
 			continue
 		}
 		places[p.key] = append(places[p.key], p)
-		now[numbered(p.key, len(places[p.key]))] = shapeOf(p.typ, nil)
+		s := shapeOf(p.typ, nil)
+		s.Built = p.built
+		now[numbered(p.key, len(places[p.key]))] = s
 	}
 	old, err := readSnapshot(dir)
 	if err != nil {

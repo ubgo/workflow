@@ -129,3 +129,77 @@ func only(t *testing.T, r *release, prefix string) {
 		t.Fatal(err)
 	}
 }
+
+// An id that is an expression is known by its text only, so one written another
+// way has no counterpart in the older version: the check cannot compare what the
+// call saved, and says so. It says nothing of a call that is only gone, or new.
+func TestUpgradeCannotPairABuiltID(t *testing.T) {
+	const old = `
+var F1 = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	id := "charge-" + in
+	_ = id
+	CALL
+	return "", nil
+})
+`
+	const now = `
+var F2 = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+	id, who := "charge-" + in, "charge-" + in
+	_, _ = id, who
+	CALL
+	return "", nil
+}, workflow.Version(2)TAKES)
+`
+	const kid = `
+type Res1 struct { Ref string }
+type Res2 struct { Reference string }
+var kid1 = workflow.Define("kid", func(workflow.Ctx, string) (Res1, error) { return Res1{}, nil })
+var kid2 = workflow.Define("kid2", func(workflow.Ctx, string) (Res2, error) { return Res2{}, nil })
+`
+	do := func(id, res string) string {
+		return "_, _ = workflow.Do(ctx, " + id + ", act[string, " + res + "]{}, in)"
+	}
+	const from, says = ", workflow.UpgradeFrom(1)", "nothing is checked about it"
+	for name, c := range map[string]struct {
+		was, is, takes string
+		says           string
+	}{
+		"renamed":              {do("id", "Res1"), do("who", "Res2"), from, "f v2 result who: "},
+		"now a constant":       {do("id", "Res1"), do(`"charge"`, "Res2"), from, "f v2 result charge: "},
+		"was a constant":       {do(`"charge"`, "Res1"), do("id", "Res2"), from, "f v2 result id: "},
+		"in a Run":             {"_, _ = workflow.Run(ctx, id, func(context.Context) (Res1, error) { return Res1{}, nil })", "_, _ = workflow.Run(ctx, who, func(context.Context) (Res2, error) { return Res2{}, nil })", from, "f v2 result who: "},
+		"in a child":           {"_, _ = workflow.Call(ctx, id, kid1, in)", "_, _ = workflow.Call(ctx, who, kid2, in)", from, "f v2 child result who: "},
+		"both plain constants": {do(`"charge"`, "Res1"), do(`"pay"`, "Res2"), from, ""},
+		"the same text":        {do("id", "Res1"), do("id", "Res1"), from, ""},
+		"gone":                 {do("id", "Res1"), "", from, ""},
+		"new":                  {"", do("who", "Res2"), from, ""},
+		"new beside it":        {do("id", "Res1"), do("id", "Res1") + "\n\t" + do("who", "Res2"), from, ""},
+		"gone beside one":      {do("id", "Res1") + "\n\t" + do(`id+"x"`, "Res1"), do("id", "Res1"), from, ""},
+		"new beside two":       {do("id", "Res1") + "\n\t" + do("id", "Res1"), do("id", "Res1") + "\n\t" + do("id", "Res1") + "\n\t" + do("who", "Res2"), from, ""},
+		"no takeover":          {do("id", "Res1"), do("who", "Res2"), "", ""},
+	} {
+		v1, v2 := kid+rep(old, "CALL", c.was), rep(now, "CALL", c.is, "TAKES", c.takes)
+		look := func(where string, r *release, flows string) {
+			r.write("app.go", app+flows)
+			found, err := Check(Options{Dir: r.dir, Env: alone(), Accept: []string{"f v1 in"}}, ".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, f := range found {
+				if strings.Contains(f.Message, says) {
+					got = append(got, f.Message)
+				}
+			}
+			if c.says == "" && len(got) > 0 || c.says != "" && (len(got) != 1 || !strings.HasPrefix(got[0], c.says)) {
+				t.Errorf("%s, %s: %q, want one about %q", name, where, got, c.says)
+			}
+		}
+		look("beside the old body", newRelease(t), v1+v2)
+		r := newRelease(t)
+		if got := r.check(v1, Options{Update: true}); got != "" {
+			t.Fatalf("setup: %s", got)
+		}
+		look("after the old body went", r, kid+v2)
+	}
+}
