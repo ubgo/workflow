@@ -6,8 +6,10 @@ import (
 )
 
 // MemoryJournal keeps runs in this process: the store of a RunInline that was
-// given none. A second Begin of a running run takes it over, as another
-// worker does after a lease ran out: the first holder's writes are refused.
+// given none. A second pass of RunInline of a running run is refused while
+// the first lives (design question 40); any other Begin of it takes it over,
+// as another worker does after a lease ran out: the first holder's writes are
+// refused.
 type MemoryJournal struct{ *Store }
 
 // NewMemoryJournal returns an empty in-memory journal.

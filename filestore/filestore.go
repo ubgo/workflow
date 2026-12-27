@@ -203,9 +203,11 @@ func (t *table) runDir(id journal.RunID) string {
 	return filepath.Join(t.dir, name)
 }
 
-// hold locks the run for this process, for one Begin. A second Begin here
-// takes the run over from the first, as another worker's would after a stall;
-// an operator's is refused while a pass of this process may be running it.
+// hold locks the run for this process, for one Begin. A second Begin here goes
+// on to the journal, which refuses a second pass of RunInline while the first
+// lives (design question 40) and lets any other take the run over, as another
+// worker's would after a stall; an operator's is refused while a pass of this
+// process may be running it.
 func (t *table) hold(id journal.RunID, operator bool) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
