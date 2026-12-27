@@ -290,7 +290,7 @@ func (p *ResetPlan) compensated(v View, calls []Record, x Record, next map[strin
 			}
 		}
 		if len(refused) > 0 {
-			return p.refuse(refused, calls, v.Attempt)
+			return p.refuse(refused, calls, x, v.Attempt)
 		}
 		if back == nil {
 			break
@@ -333,11 +333,11 @@ func (p *ResetPlan) keepsRun(moved []Record, attempt int) error {
 			continue
 		}
 		if _, undone := undoneBy(r, moved, attempt); undone {
-			why := ""
-			if p.Why != "" {
-				why = " (the point " + p.Why + ")"
+			why, later := "", onlyLater
+			if p.Why != "" { // and would from a later call too
+				why, later = " (the point "+p.Why+")", ""
 			}
-			return fmt.Errorf("%w: KeepCompensated names %s, a Run that a reset from %s runs again%s: %s", ErrMisuse, r.Key, p.From, why, runAgain(r.Key))
+			return fmt.Errorf("%w: KeepCompensated names %s, a Run that a reset from %s runs again%s: %s%s", ErrMisuse, r.Key, p.From, why, runAgain(r.Key), later)
 		}
 	}
 	return nil
@@ -345,13 +345,36 @@ func (p *ResetPlan) keepsRun(moved []Record, attempt int) error {
 
 // runAgain says what becomes of Run effects at or after the reset point.
 func runAgain(keys string) string {
-	return keys + " is a Run, which has a new key in every attempt, so this reset makes it again whatever became of it: only a reset from a later call keeps it"
+	return keys + " is a Run, which has a new key in every attempt, so this reset makes it again whatever became of it"
+}
+
+// onlyLater is the way to keep a Run at or after the reset point, where nothing
+// moves the point back over it.
+const onlyLater = ": only a reset from a later call keeps it"
+
+// movesTo is where the point goes once an operator answered what nobody knows,
+// and what moves it there, "" when it stays.
+func (p *ResetPlan) movesTo(calls []Record, x Record, attempt int) (seq int64, why string) {
+	seq = p.fromSeq
+	if x.Compensates != "" {
+		return seq, ""
+	}
+	for i := 0; i < len(calls) && calls[i].Seq < seq; i++ {
+		e := calls[i]
+		u, undone := undoneBy(e, after(calls, seq), attempt)
+		if undone && !u.unknown() && !p.keep.about(e.Key) {
+			seq, why = e.Seq, strings.Join(u.by(attempt), ", ")+" undid "+e.Key
+			i = -1 // more moves with it, which may move it on
+		}
+	}
+	return seq, why
 }
 
 // refuse says why a reset cannot decide about effects that may have been
 // undone, and gives each way on as a whole request.
-func (p *ResetPlan) refuse(list []undoneEffect, calls []Record, attempt int) error {
+func (p *ResetPlan) refuse(list []undoneEffect, calls []Record, x Record, attempt int) error {
 	var what, keys, keep []string
+	point, moved := p.movesTo(calls, x, attempt)
 	current, asRun := "", false
 	var runs []string // Run effects that run again
 	history := false
@@ -359,7 +382,7 @@ func (p *ResetPlan) refuse(list []undoneEffect, calls []Record, attempt int) err
 	for i, u := range list {
 		what = append(what, strings.Join(u.by(attempt), ", ")+" undid "+u.effect.Key)
 		keys = append(keys, strconv.Quote(u.effect.Key))
-		if u.effect.Kind == KindRun && u.effect.Seq >= p.fromSeq {
+		if u.effect.Kind == KindRun && u.effect.Seq >= point {
 			runs = append(runs, u.effect.Key)
 		} else {
 			keep = append(keep, strconv.Quote(u.effect.Key))
@@ -391,6 +414,11 @@ func (p *ResetPlan) refuse(list []undoneEffect, calls []Record, attempt int) err
 	}
 	if len(runs) > 0 {
 		msg += "; " + runAgain(strings.Join(runs, ", "))
+		if moved != "" {
+			msg += ", since the point moves back over it: " + moved
+		} else {
+			msg += onlyLater
+		}
 	}
 	if history {
 		msg += "; or leave the run queued, so its path makes the compensation again"

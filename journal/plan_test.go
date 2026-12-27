@@ -304,9 +304,36 @@ func TestPlanKeepRun(t *testing.T) {
 		if err := plan("hold#0", "a#0", "hold#0"); !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), "KeepCompensated names hold#0, a Run") {
 			t.Errorf("void %s, at the point: %v", undo, err)
 		}
-		if err := plan("x#0", "hold#0"); !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), "KeepCompensated names hold#0, a Run") || !strings.Contains(err.Error(), "moved from x#0 to a#0") {
+		if err := plan("x#0", "hold#0"); !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), "KeepCompensated names hold#0, a Run") || !strings.Contains(err.Error(), "moved from x#0 to a#0") || strings.Contains(err.Error(), onlyLater) {
 			t.Errorf("void %s, after the point moved: %v", undo, err)
 		}
+	}
+}
+
+// TestPlanMovesTo: one undone effect moves the point back over a compensation of
+// another, which moves it on over the Run.
+func TestPlanMovesTo(t *testing.T) {
+	calls := []Record{rec(1, "a#0", StatusDone), rec(2, "hold#0", StatusDone, kind(KindRun)), rec(3, "b#0", StatusDone), rec(4, "ua#0", StatusDone, undoes("a#0")),
+		rec(5, "x#0", StatusFailed), rec(6, "ub#0", StatusDone, undoes("b#0")), rec(7, "void#0", StatusFailed, undoes("hold#0"))}
+	for keep, offered := range map[string]bool{"": false, "b#0": true} {
+		req := ResetRequest{From: "x#0"}
+		if keep != "" {
+			req.KeepCompensated = []string{keep}
+		}
+		_, err := PlanReset(view(calls...), req, nil)
+		if !errors.Is(err, ErrMisuse) || strings.Contains(err.Error(), "KeepCompensated(\"hold#0\")") != offered || strings.Contains(err.Error(), "ua#0 undid a#0") == offered {
+			t.Errorf("keeping %q: %v", keep, err)
+		}
+	}
+}
+
+// TestPlanRefuseFromACompensation: a reset from a compensating call moves
+// nothing back, so its refusal does not say so.
+func TestPlanRefuseFromACompensation(t *testing.T) {
+	calls := []Record{rec(1, "a#0", StatusDone), rec(2, "ua#0", StatusDone, undoes("a#0")), rec(3, "hold#0", StatusDone, kind(KindRun)), rec(4, "void#0", StatusFailed, undoes("hold#0"))}
+	_, err := PlanReset(view(calls...), ResetRequest{From: "ua#0"}, nil)
+	if !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), onlyLater) || strings.Contains(err.Error(), "moves back") {
+		t.Error(err)
 	}
 }
 

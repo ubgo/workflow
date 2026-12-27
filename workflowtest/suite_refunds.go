@@ -186,6 +186,41 @@ func resetRefunds(t *testing.T, h Harness) {
 		s.equal("holds", s.world.count("hold 7"), 1)
 	})
 
+	h.run(t, "a refusal offers no way that is refused too", func(s *suite) {
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			var charge, hold saga
+			if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
+				return "", err
+			}
+			charge.did(ctx, "refund", s.keyed("refund"), in)
+			if _, err := workflow.Run(ctx, "hold", func(ctx context.Context) (string, error) { return s.world.call(ctx, "hold", in, true) }); err != nil {
+				return "", err
+			}
+			hold.did(ctx, "void", s.keyed("void"), in)
+			if _, err := do(ctx, "courier", s.keyed("courier"), in); err != nil {
+				return "", charge.back(ctx, hold.back(ctx, err)) // it goes on after an undo that failed
+			}
+			return "shipped", nil
+		})
+		s.world.failNext("courier", errBoom)
+		s.world.failNext("void", errBoom)
+		stops(s, fl, "o", "7", workflow.StatusFailed)
+		// the charge was given back, so the point moves to it, and the hold is made again whatever became of it
+		s.refuses("o", journal.ResetRequest{From: "courier#0"}, `reset from hold#0 with NextKey("hold#0")`, "or reset from void#0", "hold#0 is a Run", "refund#0 undid charge#0")
+		if err := s.reset("o", journal.ResetRequest{From: "courier#0"}); strings.Contains(err.Error(), "KeepCompensated") || strings.Contains(err.Error(), "only a reset from a later call") {
+			s.Fatalf("it offers what it refuses: %v", err)
+		}
+		err := s.reset("o", journal.ResetRequest{From: "courier#0", KeepCompensated: []string{"hold#0"}})
+		if !errors.Is(err, workflow.ErrMisuse) || strings.Contains(err.Error(), "only a reset from a later call") {
+			s.Fatalf("no later call keeps it: %v", err)
+		}
+		for _, req := range []journal.ResetRequest{{From: "hold#0", NextKey: []string{"hold#0"}}, {From: "void#0"}} {
+			if _, err := journal.PlanReset(s.view("o"), req, s.read); err != nil {
+				s.Fatalf("%+v: %v", req, err)
+			}
+		}
+	})
+
 	h.run(t, "a Run in a child that starts again is made again, and the plan says so", func(s *suite) {
 		pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
 			var g saga
