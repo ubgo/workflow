@@ -70,9 +70,10 @@ func adopt(tx Tx, st *RunState, req BeginRequest) error {
 func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 	parent, version, drop, now := req.Parent, req.Version, req.DropSignals, req.Now
 	for _, u := range st.view().undone() {
-		if u.unknown() && !names(req.KeepCompensated, u.effect.Key) {
+		name := place(st.Generation, u.generation, u.effect.Key)
+		if u.unknown() && !u.kept(req.KeepCompensated, name) {
 			return fmt.Errorf("%w: child %s holds %s, and nobody knows whether %s undid it: check the provider, and reset the parent from the call that starts the child, with NextKey naming the call when it was undone, or with KeepCompensated naming the call or the effect in it when it was not",
-				ErrUnsettled, st.Run, u.effect.Key, strings.Join(u.by(st.Attempt), ", "))
+				ErrUnsettled, st.Run, name, strings.Join(u.by(st.Attempt), ", "))
 		}
 	}
 	old := st.Parent

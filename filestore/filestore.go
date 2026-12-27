@@ -83,7 +83,7 @@ func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Set
 // Reset starts the run's next attempt and gives the run back.
 func (s *Store) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) error {
 	err := s.Store.Reset(ctx, run, lease, req)
-	if err == nil && req.Parent == "" {
+	if err == nil {
 		s.t.free(run, lease)
 	}
 	return err

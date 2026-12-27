@@ -383,7 +383,7 @@ func JournalSuite(t *testing.T, h Harness) {
 		s.equal("with its new end", strings.Contains(string(kept[0].Output), `"failed"`), false)
 	})
 
-	h.run(t, "a Reset for a parent keeps what the child was, not what its own children made it", func(s *suite) {
+	h.run(t, "a child that starts again keeps what it was, not what its own children made it", func(s *suite) {
 		call := func(b journal.Begun, run, key string) string {
 			if err := s.store.Put(ctx, journal.RunID(run), b.Lease, journal.Record{Key: key, ID: key[:1], Kind: journal.KindCall, Action: "f", Status: journal.StatusWaiting, Attempt: 1}); err != nil {
 				s.Fatal(err)
@@ -398,10 +398,9 @@ func JournalSuite(t *testing.T, h Harness) {
 		grand.Parent = &journal.Parent{Run: "k", Address: call(k, "k", "e#0"), Identity: "i/e"}
 		settle(s, begin(s, grand), journal.Settlement{Run: "g", Status: journal.RunWaiting})
 		settle(s, k, journal.Settlement{Run: "k", Status: journal.RunWaiting})
-		again := journal.ResetRequest{From: journal.FromStart, Parent: call(p, "p", "d#0"), Now: epoch}
-		if err := s.store.Reset(ctx, "k", p.Lease, again); err != nil {
-			s.Fatal(err)
-		}
+		again := req("k")
+		again.Parent = &journal.Parent{Run: "p", Address: call(p, "p", "d#0"), Identity: "i/c"}
+		begin(s, again)
 		s.equal("the grandchild", s.view("g").Status, journal.RunCancelled)
 		s.equal("the attempt before", s.view("k").Attempts[0].Status, journal.RunWaiting)
 	})
@@ -429,7 +428,7 @@ func JournalSuite(t *testing.T, h Harness) {
 
 	storeRules(t, h)
 
-	h.run(t, "a Reset for a parent is done once per parent call", func(s *suite) {
+	h.run(t, "a child starts again once per call of its parent, in the place that call gives it", func(s *suite) {
 		p := begin(s, req("p"))
 		spawn := journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Action: "f", Status: journal.StatusRunning, Attempt: 1}
 		if err := s.store.Put(ctx, "p", p.Lease, spawn); err != nil {
@@ -441,14 +440,34 @@ func JournalSuite(t *testing.T, h Harness) {
 		b := begin(s, kid)
 		settle(s, b, journal.Settlement{Run: "k", Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 		s.equal("the end is at the parent", len(s.view("p").Untaken()), 1)
-		again := journal.ResetRequest{From: journal.FromStart, Parent: at.String()}
-		if err := s.store.Reset(ctx, "k", p.Lease, again); err != nil {
-			s.Fatal(err)
+		same, err := s.store.Begin(ctx, kid)
+		if err != nil || same.Lease.Token != "" {
+			s.Fatalf("the same call again: %+v, %v", same, err)
 		}
 		s.equal("the same call again starts nothing", s.view("k").Attempt, 1)
-		if err := s.store.Reset(ctx, "k", journal.Lease{Token: "stale"}, again); !errors.Is(err, journal.ErrLeaseLost) {
-			s.Fatalf("fenced on the parent: %v", err)
+
+		// the parent's next attempt makes a list of what was one call
+		settle(s, p, journal.Settlement{Run: "p", Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}, Anchor: "c#0"})
+		s.mustReset("p", journal.ResetRequest{From: "c#0"})
+		p = begin(s, req("p"))
+		again := req("k")
+		again.Version = 2
+		again.Parent = &journal.Parent{Run: "p", Address: at.String(), Identity: "i/c"}
+		before := s.dump("k")
+		again.Parent.Address = journal.Address{Instance: p.Instance, Attempt: 1, Key: "d#0"}.String()
+		if _, err := s.store.Begin(ctx, again); !errors.Is(err, journal.ErrLeaseLost) {
+			s.Fatalf("for a call the parent no longer holds: %v", err)
 		}
+		s.equal("a refused start changes nothing", s.dump("k") == before, true)
+		spawn.Kind, spawn.Attempt = journal.KindSpawn, 2
+		if err := s.store.Put(ctx, "p", p.Lease, spawn); err != nil {
+			s.Fatal(err)
+		}
+		*again.Parent = journal.Parent{Run: "p", Address: journal.Address{Instance: p.Instance, Attempt: 2, Key: "c#0"}.String(), Identity: "i/c", Index: 2, Size: 3, Each: true, Counts: true, Detached: true}
+		begin(s, again)
+		k := s.view("k")
+		s.equal("the child's place", *k.Parent, *again.Parent)
+		s.equal("attempt, and the version the call names", fmt.Sprint(k.Attempt, k.Pin, k.Version), "2 2 2")
 	})
 }
 

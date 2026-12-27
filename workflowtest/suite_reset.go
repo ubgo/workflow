@@ -231,6 +231,8 @@ func resetCases(t *testing.T, h Harness) {
 	resetTwice(t, h)
 	resetChildSagas(t, h)
 	resetNames(t, h)
+	refundKeys(t, h)
+	keepNames(t, h)
 	resetRefunds(t, h)
 
 	h.run(t, "ResetFrom on RunInline", func(s *suite) {

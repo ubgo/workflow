@@ -17,9 +17,6 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if err != nil {
 			return err
 		}
-		if req.Parent != "" {
-			return s.resetForParent(tx, st, lease, req)
-		}
 		if !st.leased(lease) {
 			return ErrLeaseLost
 		}
@@ -72,28 +69,6 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 	})
 }
 
-// resetForParent is a Reset with Parent, for a store whose children are
-// started by a write of their own: fenced on the parent, idempotent by the
-// address.
-func (s *Store) resetForParent(tx Tx, st *RunState, lease Lease, req ResetRequest) error {
-	if st.Parent == nil {
-		return fmt.Errorf("%w: run %s was not started by a parent", ErrMisuse, st.Run)
-	}
-	parent, err := find(tx, st.Parent.Run)
-	if err != nil {
-		return err
-	}
-	if !parent.leased(lease) || st.Status == RunRunning {
-		return ErrLeaseLost
-	}
-	if st.Parent.Address == req.Parent {
-		return nil
-	}
-	p := *st.Parent
-	p.Address = req.Parent
-	return startAgain(tx, st, BeginRequest{Parent: &p, Version: st.Pin, DropSignals: req.DropSignals, KeepDone: req.KeepDone, KeepCompensated: req.KeepCompensated, Now: req.Now})
-}
-
 // raise adds one to the decline count of each identity.
 func raise(st *RunState, identities []string) {
 	for _, id := range identities {
@@ -118,16 +93,22 @@ func (st *RunState) declined(seq int64) []string {
 }
 
 // leaving are the identities to raise when every current record goes to
-// history: what was declined, and what a finished compensation undid, which
-// under its old key would come back as undone, but for what keep names.
+// history: what was declined, and, but for what keep names, what a finished
+// compensation undid, which under its old key would come back as undone, with
+// the requests that undid it.
 func (st *RunState) leaving(keep []string) []string {
-	out := st.declined(0)
-	for _, u := range undoneAmong(st.records(), st.Attempt) {
-		if id := u.effect.Request; id != "" && !u.unknown() && !names(keep, u.effect.Key) && !slices.Contains(out, id) {
-			out = append(out, id)
+	out, recs := st.declined(0), st.records()
+	for _, u := range undoneAmong(recs, st.Attempt) {
+		if u.unknown() || u.kept(keep, place(st.Generation, st.Generation, u.effect.Key)) {
+			continue
 		}
+		if u.effect.Request != "" {
+			out = append(out, u.effect.Request)
+		}
+		out = append(out, u.effect.compensatedBy(recs)...)
 	}
-	return out
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // moveFrom moves every record created at or after seq to the history of the

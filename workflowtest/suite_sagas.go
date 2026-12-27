@@ -332,10 +332,10 @@ func resetChildSagas(t *testing.T, h Harness) {
 		s.equal("the charge", s.keys("charge 7"), "1 effects, one key")
 		s.equal("the fee", s.keys("fee 7"), "2 effects, key ~d1")
 	})
-	h.run(t, "KeepCompensated of a call keeps every effect of its child", func(s *suite) {
+	h.run(t, "KeepCompensated of every effect of a child, each by its name", func(s *suite) {
 		s.world.failNext("label 7", errBoom)
 		stops(s, buy(s), "b", "7", workflow.StatusFailed)
-		s.mustReset("b", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}})
+		s.mustReset("b", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0/charge#0", "pay#0/fee#0"}})
 		done(s, buy(s), "b", "7")
 		s.equal("charge and fee", s.keys("charge 7")+", "+s.keys("fee 7"), "1 effects, one key, 1 effects, one key")
 	})
@@ -531,7 +531,7 @@ func (s *suite) pay() workflow.Flow[string, string] {
 // resetNames: what an operator names is the record of the attempt that ends, in
 // whichever child it is, and never what the next attempt puts in its place.
 func resetNames(t *testing.T, h Harness) {
-	h.run(t, "KeepCompensated of a call does not reach the child another request makes at its place", func(s *suite) {
+	h.run(t, "KeepCompensated in a call's child does not reach the child another request makes at its place", func(s *suite) {
 		orders := "A B"
 		fl := workflow.Define("bills", func(ctx workflow.Ctx, in string) (string, error) {
 			list, err := workflow.Run(ctx, "list", func(context.Context) (string, error) { return orders, nil })
@@ -548,7 +548,7 @@ func resetNames(t *testing.T, h Harness) {
 		s.world.failNext("label", errBoom, errBoom)
 		stops(s, fl, "b", "x", workflow.StatusFailed) // A and B charged and refunded
 		orders = "B A"
-		s.mustReset("b", journal.ResetRequest{From: "list#0", KeepCompensated: []string{"pay#0"}}) // A paid by phone
+		s.mustReset("b", journal.ResetRequest{From: "list#0", KeepCompensated: []string{"pay#0/charge#0"}}) // A paid by phone
 		done(s, fl, "b", "x")
 		if s.world.count("charge A") != 1 {
 			s.Errorf("the charge of A, which the operator settled, was made again")

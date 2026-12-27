@@ -61,28 +61,28 @@ func TestPlanCompensated(t *testing.T) {
 		undo []Record
 		req  ResetRequest
 		from string // "" when refused
-		n    int    // counts raised
+		n    int    // counts raised: an effect that was undone, and what undid it
 	}{
 		"nothing undone":                  {nil, ResetRequest{From: "c#0"}, "c#0", 0},
-		"both undone":                     {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusDone, undoes("a#0"))}, ResetRequest{From: "c#0"}, "a#0", 2},
-		"one undone":                      {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "c#0"}, "b#0", 1},
+		"both undone":                     {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusDone, undoes("a#0"))}, ResetRequest{From: "c#0"}, "a#0", 4},
+		"one undone":                      {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "c#0"}, "b#0", 2},
 		"kept on purpose":                 {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "c#0", KeepCompensated: []string{"b#0"}}, "c#0", 0},
 		"undone or not, nobody knows":     {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "c#0"}, "", 0},
 		"one done, one unknown":           {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusRunning, undoes("a#0"))}, ResetRequest{From: "c#0"}, "", 0},
 		"the undo was refused":            {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"), definite)}, ResetRequest{From: "c#0"}, "c#0", 1},
 		"from the compensation":           {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusFailed, undoes("a#0"))}, ResetRequest{From: "ua#0"}, "ua#0", 0},
-		"named, and another undone":       {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusDone, undoes("a#0"))}, ResetRequest{From: "c#0", KeepCompensated: []string{"b#0"}}, "a#0", 1},
+		"named, and another undone":       {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0")), rec(6, "ua#0", StatusDone, undoes("a#0"))}, ResetRequest{From: "c#0", KeepCompensated: []string{"b#0"}}, "a#0", 2},
 		"unknown, and named":              {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "c#0", KeepCompensated: []string{"b#0"}}, "c#0", 0},
 		"moves, and nobody knows":         {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "b#0"}, "", 0},
-		"moves, and it was undone":        {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "b#0", NextKey: []string{"b#0"}}, "b#0", 1},
+		"moves, and it was undone":        {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "b#0", NextKey: []string{"b#0"}}, "b#0", 2},
 		"moves, and it was not":           {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: FromStart, KeepCompensated: []string{"b#0"}}, FromStart, 0},
 		"moves, undone, and settled":      {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: FromStart, KeepCompensated: []string{"b#0"}}, FromStart, 0},
 		"settles nothing":                 {nil, ResetRequest{From: "c#0", KeepCompensated: []string{"b#0"}}, "", 0},
 		"settles no name":                 {nil, ResetRequest{From: "c#0", KeepCompensated: []string{}}, "", 0},
 		"undone in two parts":             {[]Record{rec(5, "u1#0", StatusDone, undoes("b#0")), rec(6, "u2#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "c#0"}, "", 0},
 		"undone and not":                  {[]Record{rec(5, "ub#0", StatusFailed, undoes("b#0"))}, ResetRequest{From: "b#0", NextKey: []string{"b#0"}, KeepCompensated: []string{"b#0"}}, "", 0},
-		"from the effect itself":          {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "b#0"}, "b#0", 1},
-		"NextKey does not count it twice": {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "b#0", NextKey: []string{"b#0"}}, "b#0", 1},
+		"from the effect itself":          {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "b#0"}, "b#0", 2},
+		"NextKey does not count it twice": {[]Record{rec(5, "ub#0", StatusDone, undoes("b#0"))}, ResetRequest{From: "b#0", NextKey: []string{"b#0"}}, "b#0", 2},
 	} {
 		p, err := PlanReset(view(append(append([]Record{}, base...), c.undo...)...), c.req, nil)
 		if c.from == "" {
@@ -133,13 +133,14 @@ func TestRegressUnknownBehindDone(t *testing.T) {
 	}
 }
 
-// TestLeavingRaisesOnce: an effect undone by two calls gets one new key.
+// TestLeavingRaisesOnce: an effect undone by two calls of one request gets one
+// new key, and that request one.
 func TestLeavingRaisesOnce(t *testing.T) {
 	st := &RunState{Calls: map[string]*Stored{}}
 	for _, r := range []Record{rec(1, "a#0", StatusDone), rec(2, "u#0", StatusDone, undoes("a#0")), rec(3, "u#1", StatusDone, undoes("a#0"))} {
 		st.Calls[r.Key] = &Stored{Record: r}
 	}
-	if got := st.leaving(nil); len(got) != 1 {
+	if got := st.leaving(nil); fmt.Sprint(got) != "[i/a~h0#0 i/u~h0#0]" {
 		t.Fatal(got)
 	}
 }
@@ -261,7 +262,7 @@ func TestPlanMarks(t *testing.T) {
 		return PlanReset(v, req, nil)
 	}
 	p, err := plan(done, ResetRequest{From: "c#0"})
-	if err != nil || p.From != "a#0" || fmt.Sprint(p.Raises) != "[i/a~h0#0]" || !strings.Contains(p.Why, "ua#0 of attempt 1 undid a#0") || fmt.Sprint(p.Again[0].CompensatedBy) != "[ua#0 (attempt 1, in history)]" {
+	if err != nil || p.From != "a#0" || fmt.Sprint(p.Raises) != "[i/a~h0#0 i/ua~h0#0]" || !strings.Contains(p.Why, "ua#0 of attempt 1 undid a#0") || fmt.Sprint(p.Again[0].CompensatedBy) != "[ua#0 (attempt 1, in history)]" {
 		t.Errorf("done: %+v, %v", p, err)
 	}
 	_, err = plan(unknown, ResetRequest{From: "c#0"})
@@ -277,11 +278,11 @@ func TestPlanMarks(t *testing.T) {
 }
 
 // TestPlanRunEffect: a Run has a new key at every reset, so NextKey may name
-// one only to say that it was undone.
+// one only to say that it was undone; then what undid it gets a new key too.
 func TestPlanRunEffect(t *testing.T) {
 	for undo, ok := range map[Status]bool{StatusFailed: true, StatusDone: false} {
 		p, err := PlanReset(view(rec(1, "a#0", StatusDone, kind(KindRun)), rec(2, "u#0", undo, undoes("a#0"))), ResetRequest{From: "a#0", NextKey: []string{"a#0"}}, nil)
-		if ok != (err == nil) || len(p.Raises) != 0 {
+		if ok != (err == nil) || ok && fmt.Sprint(p.Raises) != "[i/u~h0#0]" {
 			t.Errorf("undone %s: %v, raises %v", undo, err, p.Raises)
 		}
 	}
@@ -383,5 +384,33 @@ func TestPlanUnsent(t *testing.T) {
 		if p, err := PlanReset(v, ResetRequest{From: "hold#0", NextKey: next}, nil); !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), want) {
 			t.Errorf("NextKey %v: %v, raises %q", next, err, p.Raises)
 		}
+	}
+}
+
+// TestCompensatedBy: what undid an effect gets a new key with it, by the records
+// a reset moves and by the marks on the effect; a request that has a new key in
+// every attempt needs none.
+func TestCompensatedBy(t *testing.T) {
+	mark := func(request string, o Undone) Compensation {
+		return Compensation{By: "u#0", Request: request, Attempt: 1, Outcome: o}
+	}
+	e := rec(1, "a#0", StatusDone)
+	e.Compensation = []Compensation{mark("i/old~h0#0", UndoneDone), mark("i/phone~h0#0", UndoneSettled), mark("hold#0~a3", UndoneDone), mark("i/x~h0#0~a2", UndoneUnknown), mark("i/back~h0#0~call/a", UndoneDone)}
+	moved := []Record{rec(2, "u#0", StatusDone, undoes("a#0")), rec(3, "other#0", StatusDone, undoes("b#0")), rec(4, "run#0", StatusDone, kind(KindRun), undoes("a#0")), rec(5, "no#0", StatusFailed, definite, undoes("a#0"))}
+	if got, want := fmt.Sprint(e.compensatedBy(moved)), "[i/u~h0#0 i/no~h0#0 i/old~h0#0 i/phone~h0#0 i/back~h0#0~call/a]"; got != want {
+		t.Errorf("%s\nwant %s", got, want)
+	}
+}
+
+// TestKeptInside: naming a child, and an effect in it, says two things.
+func TestKeptInside(t *testing.T) {
+	keep := []string{"i/pay", "i/pay/g1/charge#0", "i/other/fee#0", "i/pay"}
+	for id, want := range map[string]string{"i/pay": "[* g1/charge#0]", "i/other": "[fee#0]", "i/none": "[]"} {
+		if got := fmt.Sprint(KeptInside(keep, id)); got != want {
+			t.Errorf("%s: %s, want %s", id, got, want)
+		}
+	}
+	if got := fmt.Sprint(KeptInside([]string{EveryEffect}, "i/pay")); got != "[*]" {
+		t.Errorf("what is said of a child is said of its children: %s", got)
 	}
 }

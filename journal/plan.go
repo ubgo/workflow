@@ -136,15 +136,25 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 		if undone {
 			named[r.Key] = true
 		}
-		if undone && p.settles(p.keep, r.Key) {
-			p.unsafe(r.Key, u.by(v.Attempt))
+		if undone {
+			if kept, _ := p.settles(p.keep, u); kept {
+				p.unsafe(r.Key, u.by(v.Attempt))
+			}
 		}
 		if r.Seq < p.fromSeq {
 			p.Kept = append(p.Kept, r.Key)
 			continue
 		}
-		if r.Kind == KindDo && r.Declined() && r.Request != "" || undone && r.Request != "" && !p.keep.about(r.Key) { // an undone effect made again under its old key would come back as undone
+		if r.Kind == KindDo && r.Declined() && r.Request != "" {
 			raise[r.Request] = true
+		}
+		if undone && !p.keep.about(r.Key) { // made again under its old key it would come back as undone, and what undid it as done already
+			for _, id := range r.compensatedBy(calls) {
+				raise[id] = true
+			}
+			if r.Request != "" {
+				raise[r.Request] = true
+			}
 		}
 	}
 	if err := p.children(v, calls, raise, next, named, req.KeepDone, read); err != nil {
@@ -188,7 +198,7 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 		if !ok || one && r.Kind != KindSpawn {
 			return nil, fmt.Errorf("%w: NextKey names %q, which the run's current attempt has not made", ErrNotFound, k)
 		}
-		if names(req.KeepCompensated, k) {
+		if slices.Contains(req.KeepCompensated, k) {
 			return nil, fmt.Errorf("%w: %s is named by NextKey and by KeepCompensated: it was undone or it was not", ErrMisuse, k)
 		}
 		switch {
@@ -407,7 +417,7 @@ func (p *ResetPlan) repeats(read ReadRun, run RunID, at string) error {
 			if r.Kind == KindCall || r.Kind == KindSpawn {
 				links := stretch.links(r)
 				for _, l := range links {
-					name := at + "/" + r.Key
+					name := at + "/" + place(v.Generation, g.Generation, r.Key)
 					if r.Kind == KindSpawn {
 						name += "/" + shortItem(links, l.Identity)
 					}
@@ -419,7 +429,7 @@ func (p *ResetPlan) repeats(read ReadRun, run RunID, at string) error {
 			}
 			_, undone := undoneBy(r, g.Records, v.Attempt)
 			if r.isEffect() && r.Status == StatusDone && !r.ReadOnly && r.Compensates == "" && !undone {
-				p.Notes = append(p.Notes, fmt.Sprintf("child %s becomes a new one: %s of it is done, and is made again under a new key", at, r.Key))
+				p.Notes = append(p.Notes, fmt.Sprintf("child %s becomes a new one: %s of it is done, and is made again under a new key", at, place(v.Generation, g.Generation, r.Key)))
 			}
 		}
 	}
@@ -456,7 +466,7 @@ func (w *childWalk) enter(r Record, links []ChildLink, l ChildLink, at, ids stri
 		if *rest == "" && a.rest != "" {
 			w.p.passed = append(w.p.passed, ids)
 		}
-		inside = append(inside, answer{a.asked, a.place, *rest})
+		inside = append(inside, answer{asked: a.asked, place: a.place, rest: *rest})
 	}
 	return w.visit(l.Run, at, ids, inside, stays)
 }
@@ -475,39 +485,52 @@ func (w *childWalk) visit(run RunID, at, ids string, keep answers, stays bool) e
 	if err != nil {
 		return err
 	}
+	if keep, err = keep.in(v, at); err != nil {
+		return err
+	}
 	stays = stays || w.keepDone && v.Status == RunDone
-	raised := map[string]bool{}
+	raised := map[string]bool{} // these become new children
 	for _, u := range v.undone() {
-		key := u.effect.Key
+		key := place(v.Generation, u.generation, u.effect.Key)
 		by := strings.Join(u.by(v.Attempt), ", ")
-		switch {
-		case u.generation > 0 && !u.unknown():
-			if !stays {
-				w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s, generation %d: %s was compensated in that generation and runs under a new key", at, u.generation, key))
+		final := u.ended && !u.unknown() // its key was raised when the generation ended, whatever is said of it now
+		settled, named := false, false
+		if !final {
+			settled, named = w.p.settles(keep, u)
+		}
+		if !stays && !settled && !u.unknown() {
+			raised[u.effect.Request] = true
+			for _, id := range u.effect.compensatedBy(v.stretch(u.generation).Records) {
+				raised[id] = true
 			}
-			continue // final: its key was raised when the generation ended
+		}
+		switch {
+		case final:
+			if !stays {
+				w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s, generation %d: %s was compensated in that generation and runs under a new key", at, u.generation, u.effect.Key))
+			}
+			continue
 		case stays:
-		case w.p.settles(keep, key):
+		case settled:
 			w.p.unsafe(at+"/"+key, u.by(v.Attempt))
-			if !keep.all() {
+			if named {
 				w.p.passed = append(w.p.passed, ids+"/"+key)
 			}
 		case u.unknown():
 			return fmt.Errorf("%w: child %s (%s) holds %s, and nobody knows whether %s undid it: check the provider, and reset with NextKey(%q) when it was undone, which makes a new child that does everything again under new keys, or with KeepCompensated(%q) when it was not",
 				ErrMisuse, at, run, key, by, w.call, at+"/"+key)
 		default:
-			raised[u.effect.Request] = true
 			w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s: %s undid %s, which runs under a new key", at, by, key))
 		}
 		w.named[at+"/"+key] = true
-		w.p.settles(keep, key) // said, even where the child stays as it ended
 	}
-	for i, recs := range v.generations() {
+	for i, g := range v.generations() {
 		stretch := v
 		if i > 0 { // an ended generation holds its own links
-			stretch.Children = recs.Children
+			stretch.Children = g.Children
 		}
-		for _, r := range recs.Records {
+		here := slices.DeleteFunc(slices.Clone(keep), func(a answer) bool { return a.rest != "" && a.generation != g.Generation })
+		for _, r := range g.Records {
 			if r.Kind != KindCall && r.Kind != KindSpawn {
 				continue
 			}
@@ -516,7 +539,7 @@ func (w *childWalk) visit(run RunID, at, ids string, keep answers, stays bool) e
 				if raised[l.Identity] {
 					continue
 				}
-				if err := w.enter(r, links, l, at+"/", ids+"/", keep, stays); err != nil {
+				if err := w.enter(r, links, l, at+"/"+place(v.Generation, g.Generation, ""), ids+"/", here, stays); err != nil {
 					return err
 				}
 			}
@@ -528,13 +551,23 @@ func (w *childWalk) visit(run RunID, at, ids string, keep answers, stays bool) e
 // generations are the current stretch, and then every ended generation the run
 // goes through again when it starts from its first.
 func (v View) generations() []Stretch {
-	out := []Stretch{{Records: v.Records, Children: v.Children}}
+	out := []Stretch{{Generation: v.Generation, Records: v.Records, Children: v.Children}}
 	for _, s := range v.Past {
 		if s.Continued {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// stretch is one of the generations.
+func (v View) stretch(generation int) Stretch {
+	for _, g := range v.generations() {
+		if g.Generation == generation {
+			return g
+		}
+	}
+	return Stretch{}
 }
 
 // keepsSomething refuses a KeepCompensated that names nothing that was undone

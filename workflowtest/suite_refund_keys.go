@@ -1,0 +1,153 @@
+package workflowtest
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// refundKeys: a compensation gets a new key with its effect. Every refund here
+// names the order and not the charge, so nothing but its key tells the provider
+// that the second one is another.
+func refundKeys(t *testing.T, h Harness) {
+	const twice, once = "2 effects, key ~d1", "1 effects, one key"
+	again := func(s *suite, refund string) { // charged twice, and refunded as often
+		s.Helper()
+		s.equal("charges", s.keys("charge 7"), twice)
+		s.equal("refunds", s.keys("refund 7"), refund)
+	}
+	fails := func(s *suite) {
+		s.Helper()
+		s.world.failNext("courier", errBoom)
+		stops(s, s.order(), "o", "7", workflow.StatusFailed)
+	}
+
+	h.run(t, "a new charge gets a new refund", func(s *suite) {
+		fails(s)
+		plan, err := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "courier#0"}, s.read)
+		if err != nil || len(plan.Raises) != 2 || plan.Again[2].NewKey != s.record("o", "refund#0").Request+"~d1" {
+			s.Fatalf("the plan raises %v and shows %+v: %v", plan.Raises, plan.Again, err)
+		}
+		s.mustReset("o", journal.ResetRequest{From: "courier#0"})
+		fails(s)
+		again(s, twice)
+	})
+
+	h.run(t, "a refund an earlier reset sent to history gets one too, and only once", func(s *suite) {
+		fails(s)
+		s.mustReset("o", journal.ResetRequest{From: "refund#0"})
+		fails(s) // the same refund again, under its key: the charge it gives back is the same
+		s.equal("refunds", s.keys("refund 7"), once)
+		s.mustReset("o", journal.ResetRequest{From: "refund#0"})
+		s.mustReset("o", journal.ResetRequest{From: journal.FromStart})
+		fails(s)
+		again(s, twice)
+	})
+
+	h.run(t, "NextKey on a charge whose refund nobody knows about", func(s *suite) {
+		s.world.failNext("refund", errBoom)
+		fails(s)
+		s.mustReset("o", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
+		fails(s)
+		k := s.world.keysOf("refund 7")
+		s.equal("charges", s.keys("charge 7"), twice)
+		s.equal("another key", k[1], k[0]+"~d1")
+	})
+
+	h.run(t, "a charge that keeps its key leaves its refund's key as it is", func(s *suite) {
+		s.world.failNext("refund", errBoom)
+		fails(s)
+		s.mustReset("o", journal.ResetRequest{From: "charge#0", KeepCompensated: []string{"charge#0"}})
+		fails(s)
+		s.equal("charges", s.keys("charge 7"), once)
+		s.equal("refunds", s.keys("refund 7"), once)
+	})
+
+	// the other kinds of call that give back, and that charge
+	undo := func(s *suite, ctx workflow.Ctx, how, in string) (err error) {
+		switch how {
+		case "Call":
+			_, err = workflow.Call(ctx, "back", workflow.Define("giveback", func(ctx workflow.Ctx, in string) (string, error) {
+				return do(ctx, "refund", s.keyed("refund"), in)
+			}), in)
+		case "Run":
+			_, err = workflow.Run(ctx, "refund", func(ctx context.Context) (string, error) { return s.world.call(ctx, "refund", in, true) })
+		default:
+			_, err = do(ctx, "refund", s.keyed("refund"), in)
+		}
+		return err
+	}
+	for _, how := range []string{"Call", "Run"} {
+		h.run(t, "a refund made in a "+how, func(s *suite) {
+			fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
+					return "", err
+				}
+				ref, _ := workflow.LastCall(ctx)
+				if _, err := do(ctx, "courier", s.keyed("courier"), in); err != nil {
+					return "", errors.Join(err, undo(s, workflow.Compensating(ctx, ref), how, in))
+				}
+				return "shipped", nil
+			})
+			for range 2 {
+				s.world.failNext("courier", errBoom)
+				stops(s, fl, "o", "7", workflow.StatusFailed)
+				s.mustReset("o", journal.ResetRequest{From: "courier#0"})
+			}
+			again(s, "2 effects, another key")
+		})
+	}
+	h.run(t, "a charge made in a Run, which has a new key at every reset", func(s *suite) {
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := workflow.Run(ctx, "charge", func(ctx context.Context) (string, error) { return s.world.call(ctx, "charge", in, true) }); err != nil {
+				return "", err
+			}
+			ref, _ := workflow.LastCall(ctx)
+			if _, err := do(ctx, "courier", s.keyed("courier"), in); err != nil {
+				return "", errors.Join(err, undo(s, workflow.Compensating(ctx, ref), "Do", in))
+			}
+			return "shipped", nil
+		})
+		for range 2 {
+			s.world.failNext("courier", errBoom)
+			stops(s, fl, "o", "7", workflow.StatusFailed)
+			s.mustReset("o", journal.ResetRequest{From: "courier#0"})
+		}
+		s.equal("charges", s.world.count("charge 7"), 2)
+		s.equal("refunds", s.keys("refund 7"), twice)
+	})
+
+	h.run(t, "in a child that starts again", func(s *suite) {
+		fl := workflow.Define("buy", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "pay", s.pay(), in) })
+		for range 2 {
+			s.world.failNext("label", errBoom)
+			stops(s, fl, "b", "7", workflow.StatusFailed)
+			s.mustReset("b", journal.ResetRequest{From: "pay#0"})
+		}
+		again(s, twice)
+	})
+
+	h.run(t, "in a child whose generation ended after the refund", func(s *suite) {
+		self := workflow.Ref[string, string]("sub")
+		sub := workflow.Define("sub", func(ctx workflow.Ctx, in string) (string, error) {
+			if in == "2" {
+				return do(ctx, "ship", s.keyed("ship"), in)
+			}
+			var g saga
+			if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
+				return "", err
+			}
+			g.did(ctx, "refund", s.keyed("refund"), in)
+			return "", errors.Join(g.back(ctx, nil), self.ContinueAsNew(ctx, "2"))
+		})
+		fl := workflow.Define("top", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "sub", sub, in) })
+		s.world.failNext("ship", errBoom)
+		stops(s, fl, "t", "7", workflow.StatusFailed)
+		s.mustReset("t", journal.ResetRequest{From: "sub#0"})
+		done(s, fl, "t", "7")
+		again(s, twice)
+	})
+}

@@ -30,8 +30,9 @@ type Compensation struct {
 	Outcome Undone `json:"outcome"`
 }
 
-// EveryEffect in a list of effects to keep stands for all of them. It is how a
-// KeepCompensated that names a call alone reaches that call's child.
+// EveryEffect in a list of effects to keep stands for each one that may have
+// been undone, and not for one that was. It is how a KeepCompensated that names
+// a call alone reaches that call's child.
 const EveryEffect = "*"
 
 // isEffect reports whether a call may be compensated.
@@ -75,10 +76,37 @@ func inAttempt(request string, attempt int) string {
 	return request + "~a" + strconv.Itoa(attempt)
 }
 
+// compensatedBy are the identities of the requests that undid effect e, or were
+// to: those of the records among moved, and those its marks name. When e gets a
+// new key they get one too, in the same write, since under the old one a refund
+// that names the order gives back the charge before. One that no count is kept
+// for has a new key by itself: a Run's, in every attempt.
+func (e Record) compensatedBy(moved []Record) []string {
+	var out []string
+	for _, c := range moved {
+		if c.Compensates == e.Key && c.Request != "" {
+			out = append(out, c.Request)
+		}
+	}
+	for _, m := range e.Compensation {
+		if !ofOneAttempt(m.Request) {
+			out = append(out, m.Request)
+		}
+	}
+	return out
+}
+
+// ofOneAttempt reports whether inAttempt made a request.
+func ofOneAttempt(request string) bool {
+	i := strings.LastIndexByte(request, '~')
+	return i >= 0 && strings.HasPrefix(request[i:], "~a")
+}
+
 // undoneEffect is an effect whose compensation state is done or unknown.
 type undoneEffect struct {
 	effect     Record
-	generation int            // the ended generation it is in; 0: the current one
+	generation int            // 0 in the run a reset is asked for, which only ever resets its current one
+	ended      bool           // its generation is an ended one
 	marks      []Compensation // those that are done or unknown
 }
 
@@ -125,15 +153,28 @@ func undoneBy(e Record, moved []Record, attempt int) (undoneEffect, bool) {
 // what matters when it starts again from its first.
 func (v View) undone() []undoneEffect {
 	out := undoneAmong(v.Records, v.Attempt)
+	for i := range out {
+		out[i].generation = v.Generation
+	}
 	for _, s := range v.Past {
 		if s.Continued {
 			for _, u := range undoneAmong(s.Records, s.Attempt) {
-				u.generation = s.Generation
+				u.generation, u.ended = s.Generation, true
 				out = append(out, u)
 			}
 		}
 	}
 	return out
+}
+
+// place is a record's name among those of a child: in one that continued as new
+// each generation numbers its calls from 0, so the name says which, counted
+// from 1 ("g1/charge#0").
+func place(generations, generation int, key string) string {
+	if generations <= 1 {
+		return key
+	}
+	return "g" + strconv.Itoa(generation) + "/" + key
 }
 
 // Uncompensated returns the first current record that a compensation in the
@@ -149,21 +190,24 @@ func Uncompensated(recs []Record) (Record, Compensation, bool) {
 	return Record{}, Compensation{}, false
 }
 
-// names reports whether a list of effects to keep has this one.
-func names(keep []string, key string) bool {
-	return slices.Contains(keep, EveryEffect) || slices.Contains(keep, key)
+// kept reports whether a list a child was given keeps this effect of it. A name
+// of the child alone answers only what nobody knew: an effect that was undone
+// for sure is kept by its own name and nothing else.
+func (u undoneEffect) kept(keep []string, name string) bool {
+	return slices.Contains(keep, name) || u.unknown() && slices.Contains(keep, EveryEffect)
 }
 
 // KeptInside is what a reset passed down about one child, named by its
-// identity: nil when nothing, EveryEffect when all of it was named, else the
-// effects and children inside it.
+// identity: nil when nothing, EveryEffect when the child itself was named, and
+// the effects and children inside it that were.
 func KeptInside(keep []string, identity string) []string {
 	var out []string
 	for _, k := range keep {
+		inside, ok := strings.CutPrefix(k, identity+"/")
 		if k == EveryEffect || k == identity {
-			return []string{EveryEffect}
+			inside, ok = EveryEffect, true
 		}
-		if inside, ok := strings.CutPrefix(k, identity+"/"); ok {
+		if ok && !slices.Contains(out, inside) {
 			out = append(out, inside)
 		}
 	}
@@ -171,11 +215,12 @@ func KeptInside(keep []string, identity string) []string {
 }
 
 // answer is one name of a KeepCompensated, as it reads from the run a plan is
-// looking at: "" for everything in it, else an effect or a path to one.
+// looking at: "" for that run as a whole, else an effect or a path to one.
 type answer struct {
-	asked string
-	place int // in the request's list
-	rest  string
+	asked      string
+	place      int // in the request's list
+	generation int // of the run it reads from, as in an undoneEffect
+	rest       string
 }
 
 type answers []answer
@@ -189,33 +234,84 @@ func answersOf(keep []string) (answers, error) {
 		if k == "" || strings.HasSuffix(k, "/") {
 			return nil, fmt.Errorf("%w: KeepCompensated names %q: want a call, or a path to an effect in its child", ErrMisuse, k)
 		}
-		out = append(out, answer{k, i, k})
+		out = append(out, answer{asked: k, place: i, rest: k})
 	}
 	return out, nil
 }
 
-// about reports whether an answer covers an effect of this run.
+// about reports whether an answer names this effect of the run being reset.
 func (a answers) about(key string) bool {
-	return slices.ContainsFunc(a, func(x answer) bool { return x.rest == "" || x.rest == key })
+	return slices.ContainsFunc(a, func(x answer) bool { return x.rest == key })
 }
 
-// all reports whether an answer covers the whole run.
-func (a answers) all() bool {
-	return slices.ContainsFunc(a, func(x answer) bool { return x.rest == "" })
-}
-
-// settles is about for an effect that was undone, or may have been: it marks
-// the answers as having named something.
-func (p *ResetPlan) settles(keep answers, key string) bool {
+// settles reports whether the answers keep an effect that was undone, or may
+// have been, and whether one names it by itself. It marks those that do as
+// having named something.
+func (p *ResetPlan) settles(keep answers, u undoneEffect) (settled, named bool) {
 	for _, x := range keep {
-		if x.rest == "" || x.rest == key {
+		one := x.rest == u.effect.Key && x.generation == u.generation
+		if one || x.rest == "" && u.unknown() {
 			if p.used == nil {
 				p.used = map[int]bool{}
 			}
 			p.used[x.place] = true
+			settled, named = true, named || one
 		}
 	}
-	return keep.about(key)
+	return settled, named
+}
+
+// in are the answers as they read inside a child, at the path at: each says
+// which generation it means. "g1/charge#0" says so itself; a name without one
+// is refused when calls of several generations have it, since it would answer
+// for a month nobody was asked about.
+func (a answers) in(v View, at string) (answers, error) {
+	out := slices.Clone(a)
+	for i, x := range out {
+		key, more, _ := strings.Cut(x.rest, "/")
+		if n, err := strconv.Atoi(strings.TrimPrefix(key, "g")); err == nil && place(2, n, "") == key+"/" {
+			out[i].generation, out[i].rest = n, more
+			if more == "" { // a generation is not an effect: it names nothing
+				out[i].rest = key
+			}
+			continue
+		}
+		out[i].generation = v.Generation
+		var fits []int
+		for _, g := range v.generations() {
+			if x.rest != "" && v.has(g, key, more) {
+				fits = append(fits, g.Generation)
+			}
+		}
+		slices.Sort(fits)
+		if len(fits) > 1 {
+			var long []string
+			for _, n := range fits {
+				long = append(long, at+"/"+place(v.Generation, n, x.rest))
+			}
+			return nil, fmt.Errorf("%w: KeepCompensated names %q, which fits a call in %d generations of the child: name the one you mean, %s", ErrMisuse, x.asked, len(fits), strings.Join(long, " or "))
+		}
+		if len(fits) == 1 {
+			out[i].generation = fits[0]
+		}
+	}
+	return out, nil
+}
+
+// has reports whether a generation holds the call a name begins with: for a
+// Spawn, the one with that item.
+func (v View) has(g Stretch, key, more string) bool {
+	return slices.ContainsFunc(g.Records, func(r Record) bool {
+		if r.Key != key || !r.isEffect() && r.Kind != KindSpawn {
+			return false
+		}
+		item, _, _ := strings.Cut(more, "/")
+		if r.Kind != KindSpawn || item == "" {
+			return true
+		}
+		v.Children = g.Children
+		return len(matching(v.links(r), item)) > 0
+	})
 }
 
 // into is what is left of an answer inside child l of call r; nil when it is

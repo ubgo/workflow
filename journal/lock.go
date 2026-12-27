@@ -47,14 +47,17 @@ type BeginRequest struct {
 	// Operator takes a lease for a change, not for a pass: a Reset, or a
 	// Settle that cancels the run. A run that does not exist is ErrNotFound.
 	Operator bool
-	// Parent is set for a child run: the call that starts it.
+	// Parent is set for a child run: the call that starts it. For a call made
+	// again this is how the child starts again: its next attempt, from its
+	// start, in the place this call gives it and on Version.
 	Parent *Parent
 	// KeepDone and DropSignals are the choices of the reset that began the
 	// parent's attempt, used when the child is started again.
 	KeepDone, DropSignals bool
 	// KeepCompensated is what that reset's KeepCompensated says about this
 	// child: nil when it did not name the call, EveryEffect when it named the
-	// call alone, else the effects and children inside it (KeptInside).
+	// call alone, and the effects and children inside it that it named
+	// (KeptInside).
 	KeepCompensated []string
 }
 
