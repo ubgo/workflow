@@ -323,9 +323,13 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // made, or of a Spawn, whose children each undo their own work, fails the run
 // with ErrMisuse.
 //
-// Give the undoing call what the effect returned (the charge's id), not only
-// what it was asked for (the order's): its key comes from its input, so a second
-// refund of one order is the first one again to the provider, and is not sent.
+// A Spawn made on it, or on a Ctx derived from it, fails the run with ErrMisuse
+// before anything starts: it is saved as done once its children exist, which
+// says nothing about what they undid. Make each item a Call.
+//
+// When a reset gives the effect a new key because it was undone, the calls that
+// undid it get new keys in the same write, so a refund that names the order and
+// not the charge gives back the new charge too.
 func Compensating(ctx Ctx, c CallRef) Ctx {
 	sc, err := scopeOf(ctx)
 	if err != nil {
@@ -342,4 +346,13 @@ func Compensating(ctx Ctx, c CallRef) Ctx {
 		_ = p.halt(fmt.Errorf("%w: Compensating names %s, a Spawn: compensate inside each child's own saga, or make each item a Call", ErrMisuse, c.key))
 	}
 	return flowCtx{Context: context.WithValue(ctx, compensatesKey{}, c.key), sc: sc}
+}
+
+// compensates is the key of the call that calls made on ctx undo, "" for none.
+func compensates(ctx Ctx) string {
+	if _, ok := scopeIn(ctx); !ok {
+		return ""
+	}
+	key, _ := ctx.Value(compensatesKey{}).(string)
+	return key
 }

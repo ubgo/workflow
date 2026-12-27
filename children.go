@@ -109,7 +109,7 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 		}
 		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindCall, Action: set.identity(child.Name()), Status: journal.StatusRunning, Attempt: p.run.Attempt,
 			Detached: set.detach, Started: now}
-		r.Compensates, _ = ctx.Value(compensatesKey{}).(string)
+		r.Compensates = compensates(ctx)
 		if set.timeout > 0 {
 			r.WakeAt = now.Add(set.timeout)
 		}
@@ -354,6 +354,9 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 	if err := child.Err(); err != nil {
 		return none, misuse(ctx, err)
 	}
+	if undoes := compensates(ctx); undoes != "" { // it would count as done once its children exist, not once they undid anything
+		return none, misuse(ctx, fmt.Errorf("%w: Spawn %s on a Compensating ctx, to undo %s: make each item a Call", ErrMisuse, id, undoes))
+	}
 	canons := make([]json.RawMessage, len(ins))
 	for i, in := range ins {
 		c, err := canonical(in)
@@ -380,7 +383,6 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 		// and a thousand inputs would be read each time.
 		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindSpawn, Action: set.identity(child.Name()), Status: journal.StatusRunning, Attempt: p.run.Attempt,
 			InputFP: m.fp, Detached: set.detach, Started: now}
-		r.Compensates, _ = ctx.Value(compensatesKey{}).(string)
 	}
 	if m.found && r.Status == journal.StatusFailed {
 		return none, p.callError(r)

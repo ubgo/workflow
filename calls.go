@@ -178,7 +178,7 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 	switch {
 	case !m.found:
 		r = journal.Record{Key: m.key, ID: w.id, Kind: w.kind, Action: w.what, Attempt: p.run.Attempt, Keyed: w.keyed, ReadOnly: w.readOnly}
-		r.Compensates, _ = ctx.Value(compensatesKey{}).(string)
+		r.Compensates = compensates(ctx)
 	case r.Status == journal.StatusDone:
 		return savedResult[T](p, r)
 	case r.Status == journal.StatusFailed: // for good: only a reset runs it again
