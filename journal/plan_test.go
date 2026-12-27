@@ -439,6 +439,37 @@ func TestPlanChildSaga(t *testing.T) {
 	}
 }
 
+// TestPlanKeptRunInChild: the answer that a Run effect in a child stands is
+// taken, and the plan says that a child that starts again makes it again. It
+// says nothing of a Do, which keeps its key, or of a child that stays.
+func TestPlanKeptRunInChild(t *testing.T) {
+	v := view(rec(1, "pay#0", StatusDone, kind(KindCall)))
+	v.Children = []ChildLink{{Run: "c", Record: "pay#0", Identity: "i/pay~h0#0~call/kid"}}
+	const again = "[child pay#0: hold#0 is a Run, which has a new key in every attempt, so this reset makes it again whatever the answer]"
+	for name, c := range map[string]struct {
+		effect []func(*Record)
+		undo   Status
+		keep   string
+		done   bool // the child ended done, and KeepDone keeps it
+		want   string
+	}{
+		"by its name":        {[]func(*Record){kind(KindRun)}, StatusFailed, "pay#0/hold#0", false, again},
+		"with the call":      {[]func(*Record){kind(KindRun)}, StatusFailed, "pay#0", false, again},
+		"its refund is done": {[]func(*Record){kind(KindRun)}, StatusDone, "pay#0/hold#0", false, again},
+		"a Do":               {nil, StatusFailed, "pay#0/hold#0", false, "[]"},
+		"a child that stays": {[]func(*Record){kind(KindRun)}, StatusFailed, "pay#0/hold#0", true, "[]"},
+	} {
+		child := view(rec(1, "hold#0", StatusDone, c.effect...), rec(2, "void#0", c.undo, undoes("hold#0")))
+		if c.done {
+			child.Status = RunDone
+		}
+		p, err := PlanReset(v, ResetRequest{From: "pay#0", KeepCompensated: []string{c.keep}, KeepDone: c.done}, func(RunID) (View, error) { return child, nil })
+		if err != nil || fmt.Sprint(p.Notes) != c.want {
+			t.Errorf("%s: %v, %v, want %s", name, p.Notes, err, c.want)
+		}
+	}
+}
+
 // TestPlanOneGeneration: a short name that only one generation has means that one.
 func TestPlanOneGeneration(t *testing.T) {
 	v := view(rec(1, "sub#0", StatusDone, kind(KindCall)))

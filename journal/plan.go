@@ -26,7 +26,8 @@ type ResetPlan struct {
 	// compensating calls: the run goes on as if they stood.
 	Unsafe map[string][]string
 	// Notes are what else an operator should know: effects inside the children
-	// that start again that get a new key.
+	// that start again that get a new key, and a Run in one that is made again
+	// although KeepCompensated names it.
 	Notes []string
 	// Unknown are calls of older attempts whose outcome nobody knows and that
 	// no later attempt reached.
@@ -543,6 +544,9 @@ func (w *childWalk) visit(run RunID, at, ids string, keep answers, stays bool) e
 		case stays:
 		case settled:
 			w.p.unsafe(at+"/"+key, u.by(v.Attempt))
+			if u.effect.Kind == KindRun {
+				w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s: %s is a Run, which has a new key in every attempt, so this reset makes it again whatever the answer", at, key))
+			}
 			if named {
 				w.p.passed = append(w.p.passed, ids+"/"+key)
 			}
