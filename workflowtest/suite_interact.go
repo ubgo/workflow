@@ -561,6 +561,8 @@ func (s *story) recover(v journal.View) {
 	}
 }
 
+var leftStanding = regexp.MustCompile(`which stands or may, and nothing says it was given back.* with NextKey\("([^"]+)"\)`)
+
 var keptRun = regexp.MustCompile(`KeepCompensated names (\S+), a Run`)
 
 var offers = regexp.MustCompile(`(reset (?:from (\S+) )?with )?(NextKey|KeepCompensated)\(([^)]*)\)`)
@@ -582,6 +584,15 @@ func (s *story) decide(v journal.View, req journal.ResetRequest) journal.ResetRe
 		if m := keptRun.FindStringSubmatch(fmt.Sprint(err)); m != nil && !twice[m[1]] {
 			twice[m[1]] = true
 			req.KeepCompensated = slices.DeleteFunc(slices.Clone(req.KeepCompensated), func(k string) bool { return k == m[1] })
+			if len(req.KeepCompensated) == 0 {
+				req.KeepCompensated = nil
+			}
+			continue
+		}
+		if m := leftStanding.FindStringSubmatch(fmt.Sprint(err)); m != nil { // a child an earlier attempt of which left an effect: the person accepts it, and the call makes a new child (design question 37)
+			s.count["left standing"]++
+			req.NextKey = append(slices.Clone(req.NextKey), m[1])
+			req.KeepCompensated = slices.DeleteFunc(slices.Clone(req.KeepCompensated), func(k string) bool { return strings.HasPrefix(k, m[1]+"/") })
 			if len(req.KeepCompensated) == 0 {
 				req.KeepCompensated = nil
 			}

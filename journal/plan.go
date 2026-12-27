@@ -450,6 +450,10 @@ func (p *ResetPlan) children(v View, calls []Record, raise, next, named map[stri
 					if err := p.repeats(read, l.Run, call); err != nil {
 						return err
 					}
+				} else if read != nil {
+					if err := leftBehind(read, l.Run, call, call, p.From); err != nil {
+						return err
+					}
 				}
 				continue
 			}
@@ -606,6 +610,9 @@ func (w *childWalk) visit(run RunID, at, ids string, keep answers, stays bool) e
 			links := stretch.links(r)
 			for _, l := range links {
 				if raised[l.Identity] {
+					if err := leftBehind(w.read, l.Run, at+"/"+r.Key, w.call, w.p.From); err != nil {
+						return err
+					}
 					continue
 				}
 				if err := w.enter(r, links, l, at+"/"+place(v.Generation, g.Generation, ""), ids+"/", here, stays); err != nil {
@@ -726,4 +733,49 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 			}
 		}
 	}
+}
+
+// leftBehind refuses to make a new child of one that made an effect in an
+// earlier attempt which stands or may, and which no later attempt made again
+// (design question 37): the parent undid what the child returned, never what an
+// earlier attempt of it left behind, and the new child would make that effect a
+// second time under a key of its own. It looks at the children of the child
+// too, in every attempt and generation.
+func leftBehind(read ReadRun, run RunID, at, call, from string) error {
+	v, err := read(run)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	later := map[string]bool{}
+	for _, r := range v.Records {
+		later[r.Request] = true
+	}
+	for _, s := range slices.Backward(v.Past) {
+		for _, r := range s.Records {
+			_, undone := undoneBy(r, s.Records, s.Attempt)
+			if r.Kind == KindDo && (r.Status == StatusDone || r.Unknown()) && !r.ReadOnly && r.Compensates == "" && !undone && !later[r.Request] {
+				return fmt.Errorf("%w: child %s (%s) made %s in attempt %d, which stands or may, and nothing says it was given back: no later attempt reached it, and a new child would make it again under a new key: check the provider, and once it is given back or accepted, reset from %s with NextKey(%q), which makes a new child that does everything again", ErrMisuse, at, run, r.Key, s.Attempt, from, call)
+			}
+		}
+		for _, r := range s.Records {
+			later[r.Request] = true
+		}
+	}
+	links := slices.Clone(v.Children)
+	for _, s := range v.Past {
+		links = append(links, s.Children...)
+	}
+	seen := map[RunID]bool{}
+	for _, l := range links {
+		if !seen[l.Run] {
+			seen[l.Run] = true
+			if err := leftBehind(read, l.Run, at+"/"+l.Record, call, from); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

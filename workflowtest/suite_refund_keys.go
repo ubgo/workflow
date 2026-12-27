@@ -3,6 +3,7 @@ package workflowtest
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -76,6 +77,61 @@ func refundKeys(t *testing.T, h Harness) {
 			fails(s)
 			s.equal("charges", s.keys("charge 7"), once)
 			s.equal("refunds", s.keys("refund 7"), twice)
+		})
+	}
+	// An earlier attempt of a child left card B charged (its refund was
+	// declined for good, or nobody knows whether the charge went through); a
+	// later attempt got by with card A, and the parent undid the child by what
+	// it returned. Making that child a new one would charge card B again under a
+	// new key, so the reset asks first.
+	for _, how := range []string{"declined", "unknown"} {
+		h.run(t, "a child that left a charge standing in an earlier attempt is not made new silently, "+how, func(s *suite) {
+			declined := workflow.Permanent(errors.New("declined"))
+			pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+				for _, card := range []string{"A", "B"} {
+					paid, err := do(ctx, "charge", s.keyed("charge"), card)
+					if err != nil {
+						return "", err
+					}
+					ref, _ := workflow.LastCall(ctx)
+					if _, err := do(ctx, "receipt", s.keyed("receipt"), card); err == nil {
+						return paid, nil
+					}
+					if _, err := do(workflow.Compensating(ctx, ref), "refund", s.keyed("refund"), paid); err != nil {
+						return "", err
+					}
+				}
+				return "", errBoom
+			})
+			order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				paid, err := workflow.Call(ctx, "pay", pay, in)
+				if err != nil {
+					return "", err
+				}
+				ref, _ := workflow.LastCall(ctx)
+				if _, err := do(ctx, "ship", s.keyed("ship"), in); err != nil {
+					_, uerr := do(workflow.Compensating(ctx, ref), "back", s.keyed("back"), paid)
+					return "", errors.Join(err, uerr)
+				}
+				return paid, nil
+			})
+			if how == "declined" {
+				s.world.failNext("receipt", declined, declined)
+				s.world.failNext("refund", nil, declined)
+			} else { // nobody knows whether card B was charged
+				s.world.failNext("receipt", declined)
+				s.world.failNext("charge", nil, errBoom)
+			}
+			stops(s, order, "o", "7", workflow.StatusFailed)
+			s.mustReset("o", journal.ResetRequest{From: "pay#0"})
+			s.world.failNext("ship", errBoom)
+			stops(s, order, "o", "7", workflow.StatusFailed)
+			_, perr := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "ship#0"}, s.read)
+			err := s.reset("o", journal.ResetRequest{From: "ship#0"})
+			if !errors.Is(err, workflow.ErrMisuse) || !errors.Is(perr, workflow.ErrMisuse) || !strings.Contains(err.Error(), `NextKey("pay#0")`) {
+				s.Fatalf("a new child would charge card B again: the reset says %v, the plan %v", err, perr)
+			}
+			s.mustReset("o", journal.ResetRequest{From: "ship#0", NextKey: []string{"pay#0"}})
 		})
 	}
 	h.run(t, "a refunded charge in a child that KeepCompensated keeps gets a new refund", func(s *suite) {
