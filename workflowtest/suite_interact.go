@@ -527,6 +527,11 @@ func (s *story) randomReset() {
 			}
 		}
 	}
+	for _, r := range v.Records { // a refund asked for once more, as another request
+		if r.Compensates != "" && r.Request != "" && s.r.IntN(6) == 0 {
+			req.From, req.NextKey = r.Key, []string{r.Key}
+		}
+	}
 	for s.reset(v, req) && s.r.IntN(3) == 0 { // and again, before anything ran
 		v = s.view(interactRun)
 		req = journal.ResetRequest{From: journal.FromStart}
