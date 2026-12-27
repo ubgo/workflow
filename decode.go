@@ -140,6 +140,9 @@ func missingField(m map[string]json.RawMessage, t reflect.Type, path string) str
 	for _, f := range fields {
 		at := strings.TrimPrefix(path+"."+f.name, ".")
 		raw, ok := lookupFold(m, f.name, exact)
+		if ok && f.Tag.Get(requiredTag) == requiredValue && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return at // null reads as zero, which a required field must never be
+		}
 		if !ok {
 			nilAbove := slices.ContainsFunc(f.under, func(p string) bool { return !set[p] })
 			if f.Tag.Get(requiredTag) == requiredValue && !nilAbove {
