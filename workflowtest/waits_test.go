@@ -205,6 +205,7 @@ func randomWaits(s *suite, seed uint64, counts map[string]int) {
 			}
 		case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errDied) || errors.Is(err, journal.ErrLeaseLost):
 			counts["crash"]++
+			s.reopen()
 		default:
 			die("driving: %v", err)
 		}

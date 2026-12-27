@@ -300,6 +300,8 @@ func (s *story) drive(writes int) {
 		s.note("crash", fmt.Sprint(writes))
 		if s.h.Reopen != nil {
 			s.store = s.h.Reopen(s.T, s.store)
+		} else if f, ok := s.store.(interface{ Forget() }); ok { // the process that held the run is gone, and its holds with it
+			f.Forget()
 		}
 	case errors.Is(err, workflow.ErrMisuse) && strings.Contains(err.Error(), "plain job"): // a body that failed before its first call
 		s.note("job resumed", "")

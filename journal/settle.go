@@ -9,6 +9,7 @@ import (
 
 // Settle implements RunLock.
 func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
+	defer s.release(set.Run, lease) // also when the write failed: the pass is over
 	return s.t.Update(ctx, func(tx Tx) error {
 		st, err := find(tx, set.Run)
 		if err != nil {

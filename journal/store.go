@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -14,6 +15,9 @@ import (
 type Store struct {
 	t   Table
 	opt StoreOptions
+
+	mu   sync.Mutex
+	live map[RunID]string // the runs a pass of this process holds, by its lease's token
 }
 
 // StoreOptions are what a Store asks of the code around it.
@@ -32,7 +36,40 @@ func NewStore(t Table, opt StoreOptions) *Store {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
-	return &Store{t: t, opt: opt}
+	return &Store{t: t, opt: opt, live: map[RunID]string{}}
+}
+
+// holds reports whether a pass of this process holds the run.
+func (s *Store) holds(run RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.live[run]
+	return ok
+}
+
+// held notes the lease a pass of this process took.
+func (s *Store) held(run RunID, lease Lease) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.live[run] = lease.Token
+}
+
+// release ends a hold, when the lease is the one this process holds.
+func (s *Store) release(run RunID, lease Lease) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.live[run] == lease.Token {
+		delete(s.live, run)
+	}
+}
+
+// Forget drops what this Store knows of the passes of its process, as a new
+// process knows nothing of them: a run one of them left running is then taken
+// over by the next Begin. A test of a worker that stalls or dies uses it.
+func (s *Store) Forget() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.live)
 }
 
 // find returns a run or ErrNotFound.
@@ -227,6 +264,9 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 				}
 			}
 		}
+		if st.Status == RunRunning && req.Inline && req.Parent == nil && s.holds(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first (design question 40)
+			return fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
+		}
 		if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
 			if err := end(tx, st, RunCancelled, req.Now); err != nil {
 				return err
@@ -258,8 +298,14 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
 			st.BodyStarted = req.Now
 		}
 		b = st.lease(false)
+		if req.Inline {
+			s.held(req.Run, b.Lease) // in the same write as the check above, so two passes of this process never both take it
+		}
 		return nil
 	})
+	if err != nil && b.Lease != (Lease{}) {
+		s.release(req.Run, b.Lease) // the write did not happen
+	}
 	return b, err
 }
 

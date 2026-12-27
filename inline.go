@@ -220,6 +220,7 @@ type stopped struct {
 // drive runs passes of one run until it stops, or waits for something that
 // is not here. by is what its parents leave it.
 func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRequest, by deadline) (stopped, error) {
+	req.Inline = true
 	for {
 		req.Now = r.clock.Now()
 		b, err := r.store.Begin(ctx, req)

@@ -100,6 +100,7 @@ func (s *Store) Close() error {
 		errs = append(errs, h.file.Close())
 		delete(s.t.held, id)
 	}
+	s.Store.Forget()
 	return errors.Join(errs...)
 }
 

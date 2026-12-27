@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -415,7 +416,21 @@ func callCases(t *testing.T, h Harness) {
 			}}, in)
 		})
 		go func() { _, err := inline(s, fl, "r", "7"); first <- err }()
-		<-entered // the first worker stands still inside the call, past its lease
+		<-entered              // the first worker stands still inside the call, past its lease
+		if s.h.Reopen == nil { // one process holds the store: another pass of the run is refused while the first lives (design question 40)
+			_, err := inline(s, fl, "r", "7")
+			close(release)
+			ferr := <-first
+			if !errors.Is(err, journal.ErrLeaseLost) {
+				s.Errorf("a second pass in the process of the first: %v", err)
+			}
+			if ferr != nil {
+				s.Errorf("the first worker: %v", ferr)
+			}
+			s.equal("one key, one charge", fmt.Sprint(s.world.distinctKeys("charge 7"), s.world.count("charge 7")), "1 1")
+			return
+		}
+		s.store = s.h.Reopen(s.T, s.store) // the first worker's process is gone, as far as the store can tell
 		s.equal("the second worker finishes", done(s, fl, "r", "7"), "charge 7=2")
 		close(release)
 		if err := <-first; !errors.Is(err, journal.ErrLeaseLost) {
@@ -423,6 +438,34 @@ func callCases(t *testing.T, h Harness) {
 		}
 		s.equal("requests", fmt.Sprint(s.world.asked("before 7"), s.world.asked("charge 7")), "1 2")
 		s.equal("one key, one charge", fmt.Sprint(s.world.distinctKeys("charge 7"), s.world.count("charge 7")), "1 1")
+	})
+
+	// Two calls of RunInline for one run in one process, the second while the
+	// first is inside a call: the second is refused, so the call never runs
+	// twice and the first finishes (design question 40).
+	h.run(t, "a second pass of a run that a live pass of this process holds is refused", func(s *suite) {
+		entered, release, first := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		var calls atomic.Int32
+		fl := workflow.Define("twice", func(ctx workflow.Ctx, in string) (string, error) {
+			return workflow.Do(ctx, "charge", hook{s.plain("charge"), func() {
+				if calls.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+			}}, in)
+		})
+		go func() { _, err := inline(s, fl, "r", "7"); first <- err }()
+		<-entered
+		_, err := inline(s, fl, "r", "7")
+		close(release)
+		if !errors.Is(err, journal.ErrLeaseLost) {
+			s.Errorf("the second pass: %v", err)
+		}
+		if err := <-first; err != nil {
+			s.Fatalf("the first pass: %v", err)
+		}
+		s.equal("the charge ran", s.world.count("charge 7"), 1)
+		done(s, fl, "r", "7") // then the run is free again
 	})
 
 	h.run(t, "a plain job never touches the journal", func(s *suite) {
@@ -472,5 +515,7 @@ func (s *suite) begin(fl workflow.Definition, run, in string) journal.BeginReque
 func (s *suite) reopen() {
 	if s.h.Reopen != nil {
 		s.store = s.h.Reopen(s.T, s.store)
+	} else if f, ok := s.store.(interface{ Forget() }); ok { // the process that held its runs is gone, and its holds with it
+		f.Forget()
 	}
 }

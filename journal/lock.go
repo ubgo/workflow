@@ -47,6 +47,10 @@ type BeginRequest struct {
 	// Operator takes a lease for a change, not for a pass: a Reset, or a
 	// Settle that cancels the run. A run that does not exist is ErrNotFound.
 	Operator bool
+	// Inline marks a pass of RunInline. While one such pass of this process
+	// holds a run, another is refused with ErrLeaseLost: the second would run
+	// the calls of the first beside it (design question 40).
+	Inline bool
 	// Parent is set for a child run: the call that starts it. For a call made
 	// again this is how the child starts again: its next attempt, from its
 	// start, in the place this call gives it and on Version.
