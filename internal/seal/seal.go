@@ -33,6 +33,9 @@ type Probe struct {
 	// bytes were decoded: the first field that differs, what the action
 	// returned, and what the flow gets.
 	Lossy func(key, field string, live, saved any)
+	// LossyInput is told of a Do whose action gets another input than the flow
+	// gave, since it is decoded from its JSON.
+	LossyInput func(id, field string, live, decoded any)
 	// Unregistered is told of an error the flow asks a failed call for, which
 	// no saved code stands for: the answer is no on every pass.
 	Unregistered func(key, target string)

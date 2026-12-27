@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -93,6 +94,7 @@ type work[T any] struct {
 	keyed    bool
 	readOnly bool
 	run      func(context.Context) (T, error)
+	bind     func(probe *seal.Probe) (func(context.Context) (T, error), error) // a Do's run for one try, with an input of its own
 	retry    RetryPolicy
 	timeout  time.Duration
 }
@@ -114,7 +116,8 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) {
 // a loop; the item goes in the input, which is saved and compared on every
 // pass. A failed try is retried inside the call under its RetryPolicy with the
 // same CallKey, and the body sees the result or the final failure, a
-// *CallError. A worker that dies in the middle leaves the call to run again,
+// *CallError. The action gets a copy of the input, decoded from its JSON on
+// every try: what it changes stays in it. A worker that dies in the middle leaves the call to run again,
 // so an action whose effect must not repeat sends CallKey to its provider.
 func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallOption) (Out, error) {
 	var zero Out
@@ -132,8 +135,26 @@ func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallO
 			fn = func(context.Context, In) (Out, error) { return zero, noDryRun("action " + a.Name()) }
 		}
 	}
-	w.run = func(c context.Context) (Out, error) { return fn(c, in) }
+	w.bind = func(probe *seal.Probe) (func(context.Context) (Out, error), error) {
+		own, err := ownInput(id, canon, in, probe)
+		return func(c context.Context) (Out, error) { return fn(c, own) }, err
+	}
 	return execute(ctx, w)
+}
+
+// ownInput decodes a call's input for one try, so what the action changes in it
+// reaches neither the body nor the next try.
+func ownInput[In any](id string, canon []byte, live In, probe *seal.Probe) (In, error) {
+	var own In
+	if err := json.Unmarshal(canon, &own); err != nil {
+		return own, fmt.Errorf("%w: the input of %s encodes, but its %T cannot be decoded again for the action: %w", ErrMisuse, id, live, undecoded{err})
+	}
+	if probe != nil {
+		if field, lost := seal.Lost(live, own); lost {
+			probe.LossyInput(id, field, live, own)
+		}
+	}
+	return own, nil
 }
 
 // Run runs fn once per run: a small piece of work with no action of its own,
@@ -196,6 +217,11 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 	case r.Reclaims >= p.req.MaxReclaims:
 		r.Tries++
 		return zero, p.fail(r, fmt.Errorf("%w: the call was running at %d crashes of its worker", errAbandoned, r.Reclaims))
+	}
+	if w.bind != nil {
+		if w.run, err = w.bind(seal.ProbeOf(p.base)); err != nil {
+			return zero, p.halt(err)
+		}
 	}
 	if w.canon != nil && r.Canon == nil { // new, or failed before anything was sent
 		err := m.bad

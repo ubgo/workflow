@@ -77,7 +77,8 @@ const replays = 10
 //
 //   - a later pass makes other calls, or the output depends on the order of
 //     the branches;
-//   - a call's result is not the same after it was saved and read back;
+//   - a call's result, or the input a Do gives its action, is not the same
+//     after it was saved and read back: a field outside the JSON is lost;
 //   - a call was made from a goroutine the flow did not start;
 //   - two calls of an action that sends its CallKey have one id and an equal
 //     input, unless AllowEqual names the id: two different items then share
@@ -100,13 +101,20 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	}
 	var mu sync.Mutex
 	var lossy, unknown []string
-	ctx := seal.WithProbe(context.Background(), &seal.Probe{Lossy: func(key, field string, live, saved any) {
+	lose := func(field, what string) {
 		mu.Lock()
 		defer mu.Unlock()
 		if field != "" {
-			field = "field " + field + " of "
+			what = "field " + field + " of " + what
 		}
-		lossy = append(lossy, fmt.Sprintf("%sthe result of %s changes when it is saved: the call returned %+v, the flow gets %+v", field, key, live, saved))
+		if !slices.Contains(lossy, what) { // an input is decoded on every try
+			lossy = append(lossy, what)
+		}
+	}
+	ctx := seal.WithProbe(context.Background(), &seal.Probe{Lossy: func(key, field string, live, saved any) {
+		lose(field, fmt.Sprintf("the result of %s changes when it is saved: the call returned %+v, the flow gets %+v", key, live, saved))
+	}, LossyInput: func(id, field string, live, decoded any) {
+		lose(field, fmt.Sprintf("the input of %s changes when it is saved: the flow gave %+v, the action gets %+v", id, live, decoded))
 	}, Unregistered: func(key, target string) {
 		mu.Lock()
 		defer mu.Unlock()

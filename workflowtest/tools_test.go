@@ -42,6 +42,21 @@ func flow(body func(ctx workflow.Ctx, in string) (string, error), opts ...workfl
 	return workflow.Define("f", body, append(opts, workflow.Accepts(yes))...)
 }
 
+type order struct{ ID, note string }
+
+// keeps fails its first try.
+type keeps struct{}
+
+func (keeps) Name() string { return "keeps" }
+func (keeps) Run(_ context.Context, in order) (string, error) {
+	return in.note, errors.New("no answer")
+}
+
+type fillsID struct{}
+
+func (fillsID) Name() string                                     { return "fills" }
+func (fillsID) Run(_ context.Context, in *order) (string, error) { in.ID = "x1"; return "", nil }
+
 func TestCheck(t *testing.T) {
 	child := workflow.Define("child", func(ctx workflow.Ctx, _ string) (string, error) { return "", workflow.Sleep(ctx, "z", time.Hour) })
 	waits := workflow.Define("waits", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", yes) }, workflow.Accepts(yes))
@@ -100,6 +115,14 @@ func TestCheck(t *testing.T) {
 			})
 			return v.Public, err
 		}), nil, "the result of t#0 changes when it is saved"},
+		"an input that does not survive": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			return workflow.Do(ctx, "a", keeps{}, order{ID: "1", note: "gone"}, workflow.Retry(workflow.RetryPolicy{Attempts: 2}))
+		}), nil, "field note of the input of a changes when it is saved"},
+		"an action that changes its input": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			in := &order{}
+			_, err := workflow.Do(ctx, "a", fillsID{}, in)
+			return in.ID, err
+		}), nil, ""},
 		"a raw goroutine": {flow(func(ctx workflow.Ctx, in string) (string, error) {
 			ch := make(chan string)
 			go func() { v, _ := send(ctx, "a", in); ch <- v }()
