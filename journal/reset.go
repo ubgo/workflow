@@ -99,7 +99,11 @@ func (st *RunState) declined(seq int64) []string {
 func (st *RunState) leaving(keep []string) []string {
 	out, recs := st.declined(0), st.records()
 	for _, u := range undoneAmong(recs, st.Attempt) {
-		if u.unknown() || u.kept(keep, place(st.Generation, st.Generation, u.effect.Key)) {
+		if u.unknown() {
+			continue
+		}
+		if u.kept(keep, place(st.Generation, st.Generation, u.effect.Key)) { // it stands again: its next refund is another request
+			out = append(out, u.effect.compensatedBy(recs)...)
 			continue
 		}
 		if u.effect.Request != "" {

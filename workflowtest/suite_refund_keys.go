@@ -66,6 +66,39 @@ func refundKeys(t *testing.T, h Harness) {
 		s.equal("refunds", s.keys("refund 7"), once)
 	})
 
+	// The charge was refunded, the customer paid again by phone, and the
+	// operator keeps the charge. When the next attempt fails too, its refund
+	// gives back the second payment: another request, under another key.
+	for _, from := range []string{"courier#0", "charge#0"} {
+		h.run(t, "a refunded charge that KeepCompensated keeps gets a new refund, from "+from, func(s *suite) {
+			fails(s)
+			s.mustReset("o", journal.ResetRequest{From: from, KeepCompensated: []string{"charge#0"}})
+			fails(s)
+			s.equal("charges", s.keys("charge 7"), once)
+			s.equal("refunds", s.keys("refund 7"), twice)
+		})
+	}
+	h.run(t, "a refunded charge in a child that KeepCompensated keeps gets a new refund", func(s *suite) {
+		kid := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
+				return "", err
+			}
+			ref, _ := workflow.LastCall(ctx)
+			if _, err := do(ctx, "courier", s.keyed("courier"), in); err != nil {
+				_, uerr := do(workflow.Compensating(ctx, ref), "refund", s.keyed("refund"), in)
+				return "", errors.Join(err, uerr)
+			}
+			return "shipped", nil
+		})
+		fl := workflow.Define("buy", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "pay", kid, in) })
+		s.world.failNext("courier", errBoom, errBoom)
+		stops(s, fl, "b", "7", workflow.StatusFailed)
+		s.mustReset("b", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0/charge#0"}})
+		stops(s, fl, "b", "7", workflow.StatusFailed)
+		s.equal("charges", s.keys("charge 7"), once)
+		s.equal("refunds", s.keys("refund 7"), twice)
+	})
+
 	// the other kinds of call that give back, and that charge
 	undo := func(s *suite, ctx workflow.Ctx, how, in string) (err error) {
 		switch how {

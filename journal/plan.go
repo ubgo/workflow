@@ -142,6 +142,11 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 				p.unsafe(r.Key, u.by(v.Attempt))
 			}
 		}
+		if undone && !u.unknown() && p.keep.about(r.Key) { // given back, and standing again by another way: giving it back once more is another request
+			for _, id := range r.compensatedBy(after(calls, p.fromSeq)) {
+				raise[id] = true
+			}
+		}
 		if r.Seq < p.fromSeq {
 			p.Kept = append(p.Kept, r.Key)
 			continue
@@ -557,9 +562,11 @@ func (w *childWalk) visit(run RunID, at, ids string, keep answers, stays bool) e
 		if !final {
 			settled, named = w.p.settles(keep, u)
 		}
-		if !stays && !settled && !u.unknown() {
-			raised[u.effect.Request] = true
-			for _, id := range u.effect.compensatedBy(v.stretch(u.generation).Records) {
+		if !stays && !u.unknown() {
+			if !settled {
+				raised[u.effect.Request] = true
+			}
+			for _, id := range u.effect.compensatedBy(v.stretch(u.generation).Records) { // a kept effect's next refund is another request too
 				raised[id] = true
 			}
 		}
