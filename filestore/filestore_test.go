@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -33,15 +34,23 @@ func must[T any](t *testing.T) func(T, error) T {
 
 const holdEnv = "FILESTORE_TEST_HOLD"
 
+// holding keeps the holder's store reachable: a store the garbage collector
+// takes closes its lock files with it, and the run is free again.
+var holding *Store
+
 // Another process holds a run: nobody else may take it, anybody may send to
 // it, and when that process is killed the run is free.
 func TestOneProcessPerRun(t *testing.T) {
 	if dir := os.Getenv(holdEnv); dir != "" {
-		must[journal.Begun](t)(Dir(dir).Begin(ctx, begin("r")))
+		holding = Dir(dir)
+		must[journal.Begun](t)(holding.Begin(ctx, begin("r")))
+		runtime.GC() // the store above stays reachable, so its lock stays held
 		if err := os.WriteFile(filepath.Join(dir, "holding"), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		select {} // until it is killed
+		for { // until it is killed: a bare select {} would end the process as a deadlock, and drop the lock
+			time.Sleep(time.Hour)
+		}
 	}
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestOneProcessPerRun$")
