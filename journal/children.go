@@ -160,7 +160,7 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 	}
 	e := ChildEnd{Index: p.Index, Ref: ChildRef{Flow: st.Flow, ID: st.Run, Key: st.Key}, Status: st.Status}
 	if st.Status == RunDone {
-		e.Out, e.RunKey, e.Labels, e.Codec = st.Output, st.Key, st.Labels, st.OutputCodec
+		e.Out, e.RunKey, e.Labels, e.Codec, e.Writer = st.Output, st.Key, st.Labels, st.OutputCodec, st.OutputWriter
 	} else if st.Err != nil {
 		e.Err, e.Code, e.Type = st.Err.Msg, st.Err.Code, st.Err.Type
 		e.Definite = st.saidNo()

@@ -72,7 +72,8 @@ type RunState struct {
 	StartCodec    string            `json:"startCodec,omitempty"`
 	InputCodec    string            `json:"inputCodec,omitempty"`
 	OutputCodec   string            `json:"outputCodec,omitempty"`
-	Input         []byte            `json:"input"` // the current generation's
+	OutputWriter  string            `json:"outputWriter,omitempty"` // the version and Go type that wrote Output
+	Input         []byte            `json:"input"`                  // the current generation's
 	Writer        string            `json:"writer,omitempty"`
 	KeyHash       string            `json:"keyHash"`
 	FirstInstance string            `json:"firstInstance"`

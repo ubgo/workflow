@@ -118,6 +118,7 @@ type Settlement struct {
 	Status RunStatus // done, failed, changed, cancelled, waiting, or queued (a job's next try)
 	Output []byte
 	Codec  string // the name of the codec that wrote Output
+	Writer string // the version and Go type that wrote Output
 	Err    *SavedError
 	Now    time.Time
 	DueAt  time.Time // waiting, queued: when the run is due (zero: on a signal only)

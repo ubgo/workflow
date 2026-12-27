@@ -73,6 +73,7 @@ type PassResult struct {
 	End      PassEnd
 	Output   []byte
 	Codec    string // the name of the codec that wrote Output
+	Writer   string // the version and Go type that wrote Output
 	Err      error
 	Saved    *SavedError // Err as it is saved
 	WakeAt   time.Time   // the earliest timer (zero: a signal only)
@@ -94,7 +95,7 @@ type PassResult struct {
 // Settlement is the store write that ends the pass. Lost and replayed
 // passes settle nothing and give the run back.
 func (r PassResult) Settlement(run RunID, now time.Time) Settlement {
-	s := Settlement{Run: run, Now: now, Output: r.Output, Codec: r.Codec, Err: r.Saved, DueAt: r.WakeAt, Waits: r.Waiting, Anchor: r.Anchor,
+	s := Settlement{Run: run, Now: now, Output: r.Output, Codec: r.Codec, Writer: r.Writer, Err: r.Saved, DueAt: r.WakeAt, Waits: r.Waiting, Anchor: r.Anchor,
 		BodyTries: r.BodyTries, BodySnoozes: r.BodySnoozes, BodyDefinite: r.BodyDefinite, Progress: r.Progress}
 	switch r.End {
 	case PassDone:

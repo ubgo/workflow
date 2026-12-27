@@ -306,6 +306,7 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In, opts ...ContinueOption) er
 func (fl Flow[In, Out]) Pass(ctx context.Context, req journal.PassRequest) journal.PassResult {
 	s := fl.settings()
 	p := newPass(ctx, req, s)
+	p.writer = writerOf[Out](s.name, s.version)
 	switch {
 	case s.bad != nil:
 		return p.refused(s.bad)

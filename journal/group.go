@@ -27,6 +27,7 @@ type ChildEnd struct {
 	RunKey string            `json:"RunKey,omitempty"`
 	Labels map[string]string `json:"Labels,omitempty"`
 	Codec  string            `json:"Codec,omitempty"`
+	Writer string            `json:"Writer,omitempty"` // the child's version and Go type that wrote Out
 }
 
 // GroupEnd is the payload of a group's Done: the counts and every child's

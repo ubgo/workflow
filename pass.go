@@ -34,6 +34,7 @@ type pass struct {
 	run     journal.Begun
 	flow    string
 	version int
+	writer  string // the version and Go type of the body's output
 	retry   RetryPolicy
 	job     RetryPolicy
 	accepts map[string]reflect.Type
@@ -573,7 +574,7 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 		}
 		return fail(journal.PassFailed, err)
 	}
-	out.End, out.Output, out.Codec = journal.PassDone, b, p.codec.Name()
+	out.End, out.Output, out.Codec, out.Writer = journal.PassDone, b, p.codec.Name(), p.writer
 	return out
 }
 

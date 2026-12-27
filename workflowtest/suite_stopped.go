@@ -439,6 +439,31 @@ func stoppedCases(t *testing.T, h Harness) {
 		s.equal("the group", done(s, fl, "p", "x"), "1 failed, 0 cancelled, first failed true")
 	})
 
+	h.run(t, "a child result that does not decode names the version and type that wrote it", func(s *suite) {
+		wrote := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
+			_, err := workflow.Wait(ctx, "w", approve)
+			return in, err
+		}, workflow.Accepts(approve))
+		reads := workflow.Define("kid", func(ctx workflow.Ctx, in string) (int, error) { return 0, nil }, workflow.Accepts(approve))
+		top := func(asInt bool) workflow.Flow[string, string] {
+			return workflow.Define("top", func(ctx workflow.Ctx, in string) (string, error) {
+				if asInt { // a deploy that changed the child's result type
+					n, err := workflow.Call(ctx, "kid", reads, in)
+					return fmt.Sprint(n), err
+				}
+				return workflow.Call(ctx, "kid", wrote, in)
+			})
+		}
+		stops(s, top(false), "p", "x", workflow.StatusWaiting)
+		c := s.child("p", "kid#0")
+		s.mustSend(c, "approve", `"y"`)
+		done(s, wrote, c, "x")
+		err := stops(s, top(true), "p", "x", workflow.StatusChanged, workflow.ErrDecode)
+		if !strings.Contains(err.Error(), "written by kid v1 (string)") {
+			s.Errorf("the writer is not named: %v", err)
+		}
+	})
+
 	h.run(t, "a child pinned to a version its parent no longer names", func(s *suite) {
 		kid := func(v int) workflow.Flow[string, string] {
 			return workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Wait(ctx, "w", approve) }, workflow.Accepts(approve), workflow.Version(v))

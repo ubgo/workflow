@@ -43,7 +43,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
 		st.Err, st.Output, st.Anchor, st.Waits, st.DueAt = set.Err, nil, "", nil, time.Time{}
 		switch status {
 		case RunDone:
-			st.Output, st.OutputCodec = set.Output, set.Codec
+			st.Output, st.OutputCodec, st.OutputWriter = set.Output, set.Codec, set.Writer
 			return end(tx, st, RunDone, set.Now)
 		case RunCancelled:
 			if set.Status == RunFailed { // cancelled while its last try failed: a reset of its parent asks how

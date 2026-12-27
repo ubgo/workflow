@@ -176,7 +176,11 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 				err = decodeSaved(plain, &v)
 			}
 			if err != nil { // before it is taken, so a fixed deploy can take it
-				return zero, p.halt(p.unreadable(err, decodeError("the result of child "+r.Child, "flow "+flow, writerOf[Out](p.flow, p.version), err)))
+				writer := e.Writer
+				if writer == "" {
+					writer = "flow " + flow
+				}
+				return zero, p.halt(p.unreadable(err, decodeError("the result of child "+r.Child, writer, writerOf[Out](p.flow, p.version), err)))
 			}
 			r.Status, r.Definite = journal.StatusDone, true
 			if err := p.sealOutput(&r, plain, 0); err != nil { // the end stays kept, so nothing is done twice for it
