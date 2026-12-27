@@ -156,7 +156,7 @@ func TestCheck(t *testing.T) {
 			if name == "a raw goroutine" && !errors.Is(err, workflow.ErrMisuse) {
 				t.Fatalf("not caught: %v", err)
 			}
-			if got := strings.Join(rec.errs, "\n"); (c.says == "") != (got == "") || !strings.Contains(got, c.says) {
+			if got := strings.Join(rec.errs, "\n"); (c.says == "") != (got == "") || !strings.Contains(got, c.says) || strings.Count(got, "changes when it is saved") > 1 {
 				t.Fatalf("reported %q, want %q", got, c.says)
 			}
 		})

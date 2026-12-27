@@ -66,6 +66,9 @@ func TestUpgradeReadsSavedValues(t *testing.T) {
 			if len(c.says) == 0 && got != "" {
 				t.Errorf("%s, %s: %s", name, where, got)
 			}
+			if strings.Contains(got, fixVersion) {
+				t.Errorf("%s, %s: the version was raised already: %q", name, where, got)
+			}
 			if len(c.says) > 0 && !strings.Contains(got, "takes over the runs of version 1") {
 				t.Errorf("%s, %s: %q does not say why", name, where, got)
 			}
@@ -77,6 +80,15 @@ func TestUpgradeReadsSavedValues(t *testing.T) {
 		}
 		only(t, r, "f v1 ")
 		check("after the old body went", r.check(c.flows, Options{Accept: []string{"f v1 in"}}))
+	}
+}
+
+// UpgradeFrom(2) takes no run of version 1 over, so what version 1 saved is
+// nobody's to read.
+func TestUpgradeFromALaterVersion(t *testing.T) {
+	src := rep(taken, "NEW1", "Reference string", "NEW2", "Ref string", "NEW3", "Ref string", "TAKES", ", workflow.UpgradeFrom(2)", "Version(2)", "Version(3)")
+	if got := newRelease(t).check(src+takenV1, Options{}); got != "" {
+		t.Fatal(got)
 	}
 }
 

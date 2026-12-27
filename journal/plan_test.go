@@ -310,6 +310,18 @@ func TestPlanKeepRun(t *testing.T) {
 	}
 }
 
+// TestPlanNamesOfRuns: a Run nothing undid is refused as any other name is, and
+// the names a refusal offers hold no Run that runs again.
+func TestPlanNamesOfRuns(t *testing.T) {
+	v := view(rec(1, "free#0", StatusDone, kind(KindRun)), rec(2, "hold#0", StatusDone, kind(KindRun)), rec(3, "a#0", StatusDone), rec(4, "ua#0", StatusDone, undoes("a#0")), rec(5, "void#0", StatusDone, undoes("hold#0")))
+	for from, could := range map[string]string{"free#0": ": it can name a#0", "a#0": ""} {
+		_, err := PlanReset(v, ResetRequest{From: from, KeepCompensated: []string{"free#0", "a#0"}}, nil)
+		if !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), `"free#0", which no compensation undid`) || !strings.HasSuffix(err.Error(), could) {
+			t.Errorf("from %s: %v", from, err)
+		}
+	}
+}
+
 // TestPlanItems: one item of a Spawn is named by its hash, shortened or not.
 func TestPlanItems(t *testing.T) {
 	spawn := rec(1, "pay#0", StatusDone, kind(KindSpawn))
@@ -391,6 +403,52 @@ func TestPlanGenerations(t *testing.T) {
 	child.Past[0].Continued = false // it started again since
 	if _, err := PlanReset(v, ResetRequest{From: "pay#0"}, read); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestPlanChildSaga: what undid an effect of a child that starts again becomes a
+// new child too, so nothing is asked about what is inside it. In a child that
+// stays as it ended, nothing gets a new key, and an effect below it may be named.
+func TestPlanChildSaga(t *testing.T) {
+	link := func(call, run string) []ChildLink {
+		return []ChildLink{{Run: RunID(run), Record: call + "#0", Identity: "i/" + call + "~h0#0"}}
+	}
+	top, kid := view(rec(1, "kid#0", StatusDone, kind(KindCall))), view(rec(1, "pay#0", StatusDone), rec(2, "back#0", StatusDone, undoes("pay#0")))
+	top.Children = link("kid", "kid")
+	kid.Status = RunDone
+	below := view(rec(1, "charge#0", StatusDone), rec(2, "undo#0", StatusFailed, undoes("charge#0"))) // nobody knows
+	plan := func(call string, req ResetRequest) error {
+		kid.Records[0].Kind, kid.Records[1].Kind = KindDo, KindDo
+		for i, r := range kid.Records {
+			if r.ID == call {
+				kid.Records[i].Kind = KindCall
+			}
+		}
+		kid.Children = link(call, "below")
+		req.From = "kid#0"
+		_, err := PlanReset(top, req, func(id RunID) (View, error) { return map[RunID]View{"kid": kid, "below": below}[id], nil })
+		return err
+	}
+	for _, call := range []string{"pay", "back"} {
+		if err := plan(call, ResetRequest{}); err != nil {
+			t.Errorf("%s#0 becomes a new child: %v", call, err)
+		}
+	}
+	if err := plan("pay", ResetRequest{KeepDone: true, KeepCompensated: []string{"kid#0/pay#0/charge#0"}}); err != nil {
+		t.Errorf("named below a child that stays: %v", err)
+	}
+}
+
+// TestPlanOneGeneration: a short name that only one generation has means that one.
+func TestPlanOneGeneration(t *testing.T) {
+	v := view(rec(1, "sub#0", StatusDone, kind(KindCall)))
+	v.Children = []ChildLink{{Run: "c", Record: "sub#0", Identity: "i/sub~h0#0~call/kid"}}
+	child := view(rec(1, "other#0", StatusDone))
+	child.Generation = 2
+	child.Past = []Stretch{{Generation: 1, Attempt: 1, Continued: true, Records: []Record{rec(1, "charge#0", StatusDone), rec(2, "undo#0", StatusFailed, undoes("charge#0"))}}}
+	p, err := PlanReset(v, ResetRequest{From: "sub#0", KeepCompensated: []string{"sub#0/charge#0"}}, func(RunID) (View, error) { return child, nil })
+	if err != nil || fmt.Sprint(p.Unsafe) != "map[sub#0/g1/charge#0:[undo#0]]" {
+		t.Errorf("%v, %v", p.Unsafe, err)
 	}
 }
 
