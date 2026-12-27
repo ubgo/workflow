@@ -2,6 +2,7 @@ package workflowtest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -73,6 +74,36 @@ func childCases(t *testing.T, h Harness) {
 		s.equal("output", done(s, fl, "o", "42"), "gave up")
 		s.equal("waited", s.clock.Now().Sub(epoch), time.Hour)
 		s.equal("the child", s.view(s.child("o", "pay#0")).Status, journal.RunCancelled)
+	})
+
+	h.run(t, "a child's end that arrives during the pass, in time, beats a deadline that passes in it", func(s *suite) {
+		child := workflow.Define("asks", func(ctx workflow.Ctx, _ string) (string, error) {
+			return workflow.Wait(ctx, "ok", approve)
+		}, workflow.Accepts(approve))
+		passes := 0
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			if passes++; passes == 2 { // after this pass read its signals
+				kid := s.child("o", "pay#0")
+				c := s.view(kid)
+				s.mustSend(kid, "approve", `"in time"`)
+				at, _ := journal.ParseAddress(c.Parent.Address)
+				end, err := json.Marshal(journal.ChildEnd{Ref: journal.ChildRef{Flow: c.Flow, ID: c.Run, Key: c.Key}, Status: journal.RunDone, Out: []byte(`"in time"`)})
+				if err != nil {
+					return "", err
+				}
+				s.mustSend("o", at.EndSignal(), string(end))
+				s.clock.Advance(2 * time.Hour)
+			}
+			tick := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return do(ctx, "tick", s.keyed("tick"), in, attempts(2)) }) // its backoff ends the first pass long before the deadline
+			out, err := workflow.Call(ctx, "pay", child, in, workflow.Timeout(time.Hour))
+			if errors.Is(err, workflow.ErrTimeout) {
+				return "timeout", nil
+			}
+			_, terr := tick.Get(ctx)
+			return out, errors.Join(err, terr)
+		})
+		s.world.failNext("tick", errBoom)
+		s.equal("output", done(s, fl, "o", "42"), "in time")
 	})
 
 	h.run(t, "Spawn is one record and Done comes once", func(s *suite) {

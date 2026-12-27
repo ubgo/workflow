@@ -269,6 +269,15 @@ func resetChildren(t *testing.T, h Harness) {
 		s.equal("checked once", s.world.asked("check 42"), 1)
 	})
 
+	h.run(t, "a call declined in a child has a new key when the child starts again", func(s *suite) {
+		fl := workflow.Define("buy", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "pay", s.pay(), in) })
+		s.world.failNext("charge", workflow.Permanent(errors.New("declined")))
+		stops(s, fl, "b", "7", workflow.StatusFailed)
+		s.mustReset("b", journal.ResetRequest{From: "pay#0"})
+		done(s, fl, "b", "7")
+		s.equal("the charge", s.keys("charge 7"), "1 effects, key ~d1") // a provider that keeps its answers says no for ever under the old one
+	})
+
 	h.run(t, "another input makes another child", func(s *suite) {
 		amount := "100"
 		job := workflow.Define("charge-job", func(ctx workflow.Ctx, in string) (string, error) { return s.world.call(ctx, "charge", in, true) })

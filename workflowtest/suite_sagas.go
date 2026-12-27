@@ -274,6 +274,44 @@ func resetTwice(t *testing.T, h Harness) {
 		s.equal("output", done(s, ships, "o", "7"), "shipped anyway")
 	})
 
+	h.run(t, "a path that forgets a refund nobody knows about stops the run too", func(s *suite) {
+		s.world.failNext("courier", errBoom)
+		s.world.failNext("refund", errBoom)
+		stops(s, s.order(), "o", "7", workflow.StatusFailed)
+		s.mustReset("o", journal.ResetRequest{From: "refund#0"})
+		ships := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			_, err := do(ctx, "charge", s.keyed("charge"), in)
+			_, _ = do(ctx, "courier", s.keyed("courier"), in)
+			return "shipped anyway", err
+		})
+		stops(s, ships, "o", "7", workflow.StatusChanged, workflow.ErrChanged)
+	})
+
+	h.run(t, "a generation does not end over a refund its path forgot", func(s *suite) {
+		self := workflow.Ref[string, string]("month")
+		month := func(refunds bool) workflow.Flow[string, string] {
+			return workflow.Define("month", func(ctx workflow.Ctx, in string) (string, error) {
+				if in == "2" {
+					return "paid", nil
+				}
+				var g saga
+				if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
+					return "", err
+				}
+				g.did(ctx, "refund", s.keyed("refund"), in)
+				if _, err := do(ctx, "courier", s.keyed("courier"), in); err != nil && refunds {
+					return "", g.back(ctx, err)
+				}
+				return "", self.ContinueAsNew(ctx, "2")
+			})
+		}
+		s.world.failNext("courier", errBoom)
+		stops(s, month(true), "o", "1", workflow.StatusFailed)
+		s.mustReset("o", journal.ResetRequest{From: "refund#0"})
+		stops(s, month(false), "o", "1", workflow.StatusChanged, workflow.ErrChanged)
+		s.equal("generation", s.view("o").Generation, 1)
+	})
+
 	h.run(t, "a Spawn is not compensated", func(s *suite) {
 		kid := workflow.Define("kid", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
 		fl := workflow.Define("fan", func(ctx workflow.Ctx, in string) (string, error) {
@@ -657,6 +695,32 @@ func resetNames(t *testing.T, h Harness) {
 		})
 		s.world.failNext("refund", workflow.Permanent(errors.New("refund declined")))
 		stops(s, fl, "o", "7", workflow.StatusFailed)
+		s.refuses("o", journal.ResetRequest{From: "charge#0"}, "nobody knows whether back#0 undid charge#0")
+	})
+
+	h.run(t, "a refund child that gave a part back in children it spawned is no definite no", func(s *suite) {
+		part := workflow.Define("part", func(ctx workflow.Ctx, in string) (string, error) { return do(ctx, "refund", s.keyed("refund"), in) })
+		giveBack := workflow.Define("giveback", func(ctx workflow.Ctx, in string) (string, error) {
+			g, err := workflow.Spawn(ctx, "parts", part, []string{in + " half", in + " rest"})
+			if err != nil {
+				return "", err
+			}
+			if _, err := workflow.Wait(ctx, "all", g.Done()); err != nil {
+				return "", err
+			}
+			return do(ctx, "close", s.keyed("close"), in)
+		})
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
+				return "", err
+			}
+			ref, _ := workflow.LastCall(ctx)
+			_, err := workflow.Call(workflow.Compensating(ctx, ref), "back", giveBack, in)
+			return "", errors.Join(errBoom, err)
+		})
+		s.world.failNext("close", workflow.Permanent(errors.New("closed already")))
+		stops(s, fl, "o", "7", workflow.StatusFailed)
+		s.equal("given back", s.world.count("refund 7 half"), 1)
 		s.refuses("o", journal.ResetRequest{From: "charge#0"}, "nobody knows whether back#0 undid charge#0")
 	})
 

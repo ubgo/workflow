@@ -94,6 +94,9 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 	}
 	b.asked[key] = req
 	if ans, ok := b.answers[key]; ok {
+		if ans == saidNo { // for good: only another key is another question
+			return "", workflow.Permanent(errors.New(saidNo))
+		}
 		return ans, nil
 	}
 	if a.name == "refund" && b.chaos && b.undone[strings.Split(b.meant(in), "+")[0]] && b.r.IntN(2) == 0 { // another key for what is undone: a no that undid nothing, and says nothing about the first
@@ -104,7 +107,8 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		if a.name == "refund" {
 			return "", errors.New("connection refused")
 		}
-		return "", workflow.Permanent(errors.New("declined"))
+		b.answers[key] = saidNo
+		return "", workflow.Permanent(errors.New(saidNo))
 	}
 	luck := 0
 	if b.chaos {
@@ -115,7 +119,8 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 	}
 	switch {
 	case luck >= 92:
-		return "", workflow.Permanent(errors.New("declined"))
+		b.answers[key] = saidNo
+		return "", workflow.Permanent(errors.New(saidNo))
 	case luck >= 84:
 		return "", errors.New("connection refused")
 	case luck >= 81:
@@ -144,6 +149,9 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 }
 
 const orderPrefix = "order "
+
+// saidNo is the answer of a bank that will not: a key that got it gets it again.
+const saidNo = "declined"
 
 // owed is what a refund asks for: the effect by its id, or the order it was
 // made for, which reads the same when that order is charged again.
