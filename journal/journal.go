@@ -79,7 +79,8 @@ type ResetRequest struct {
 	// as in NextKey, alone or with an effect after it. In a child that continued
 	// as new a name says the generation, counted from 1: "pay#0/g1/charge#0".
 	// A name that fits calls of several generations is ErrMisuse, and so are one
-	// that names no such effect and an empty list that is not nil.
+	// that names no such effect, a Run of this run at or after the reset point,
+	// which has a new key in every attempt, and an empty list that is not nil.
 	KeepCompensated []string
 	// DropSignals leaves the signals that waits at or after From took taken
 	// in the old attempt. Without it they are kept again, in the order the
