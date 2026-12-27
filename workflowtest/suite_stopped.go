@@ -405,4 +405,22 @@ func stoppedCases(t *testing.T, h Harness) {
 		now := s.view("r")
 		s.equal("status and output", fmt.Sprint(now.Status, " ", string(now.Output)), fmt.Sprint(was.Status, " ", string(was.Output)))
 	})
+
+	h.run(t, "a child pinned to a version its parent no longer names", func(s *suite) {
+		kid := func(v int) workflow.Flow[string, string] {
+			return workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Wait(ctx, "w", approve) }, workflow.Accepts(approve), workflow.Version(v))
+		}
+		top := func(v int) workflow.Flow[string, string] {
+			return workflow.Define("top", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "kid", kid(v), in) })
+		}
+		if _, err := inline(s, top(1), "r", "x"); !errors.Is(err, workflow.ErrWaiting) {
+			s.Fatal(err)
+		}
+		if _, err := inline(s, top(2), "r", "x"); !errors.Is(err, journal.ErrPinned) || errors.Is(err, workflow.ErrChanged) {
+			s.Fatalf("the store's refusal: %v", err)
+		}
+		s.equal("records", len(s.view("r").Records), 1)
+		s.mustSend(s.child("r", "kid#0"), "approve", `"yes"`)
+		done(s, top(1), "r", "x")
+	})
 }

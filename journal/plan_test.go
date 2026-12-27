@@ -288,6 +288,28 @@ func TestPlanRunEffect(t *testing.T) {
 	}
 }
 
+// TestPlanKeepRun: a Run at or after the reset point has no key to keep, also
+// where another effect moved the point back over it.
+func TestPlanKeepRun(t *testing.T) {
+	for _, undo := range []Status{StatusFailed, StatusDone} {
+		run, void := rec(2, "hold#0", StatusDone, kind(KindRun)), rec(5, "void#0", undo, undoes("hold#0"))
+		calls := []Record{rec(1, "a#0", StatusDone), run, rec(3, "x#0", StatusFailed), rec(4, "back#0", StatusDone, undoes("a#0")), void}
+		plan := func(from string, keep ...string) error {
+			_, err := PlanReset(view(calls...), ResetRequest{From: from, KeepCompensated: keep}, nil)
+			return err
+		}
+		if err := plan("x#0", "a#0", "hold#0"); err != nil {
+			t.Errorf("void %s, kept before the point: %v", undo, err)
+		}
+		if err := plan("hold#0", "a#0", "hold#0"); !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), "KeepCompensated names hold#0, a Run") {
+			t.Errorf("void %s, at the point: %v", undo, err)
+		}
+		if err := plan("x#0", "hold#0"); !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), "KeepCompensated names hold#0, a Run") || !strings.Contains(err.Error(), "moved from x#0 to a#0") {
+			t.Errorf("void %s, after the point moved: %v", undo, err)
+		}
+	}
+}
+
 // TestPlanItems: one item of a Spawn is named by its hash, shortened or not.
 func TestPlanItems(t *testing.T) {
 	spawn := rec(1, "pay#0", StatusDone, kind(KindSpawn))

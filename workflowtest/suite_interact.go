@@ -543,15 +543,26 @@ func (s *story) decide(v journal.View, req journal.ResetRequest) journal.ResetRe
 				keep = list
 			}
 		}
-		if len(keep) == 0 || len(next) != len(keep) {
+		if len(next) == 0 || len(keep) > 0 && strings.Contains(keep[0], "/") != strings.Contains(err.Error(), "makes a new child") {
 			s.die("a refusal that offers no way on: %v", err)
 		}
-		for i, k := range keep {
-			if !s.bank.wasUndone(s.answerAt(v, k)) {
-				req.KeepCompensated = append(slices.Clone(req.KeepCompensated), k)
-				continue
+		inChild := len(keep) > 0 && strings.Contains(keep[0], "/") // one question: what keeps the effect, and what makes the child again
+		for i, k := range next {
+			effect := k
+			if inChild {
+				effect = keep[0]
 			}
-			req.NextKey = append(slices.Clone(req.NextKey), next[i])
+			switch stands := !s.bank.wasUndone(s.answerAt(v, effect)); {
+			case stands && slices.Contains(keep, effect):
+				req.KeepCompensated = append(slices.Clone(req.KeepCompensated), effect)
+				continue
+			case stands: // a Run that would run again: a later point keeps it, or it is made twice
+				if later := s.following(v, k); later != "" && len(next) == 1 && s.r.IntN(2) == 0 {
+					s.count["run kept"]++
+					return journal.ResetRequest{From: later, KeepCompensated: []string{k}}
+				}
+			}
+			req.NextKey = append(slices.Clone(req.NextKey), k)
 			req.KeepCompensated = slices.DeleteFunc(slices.Clone(req.KeepCompensated), func(k string) bool { return strings.HasPrefix(k, next[i]+"/") })
 			if len(req.KeepCompensated) == 0 {
 				req.KeepCompensated = nil
@@ -563,6 +574,18 @@ func (s *story) decide(v journal.View, req journal.ResetRequest) journal.ResetRe
 	}
 	s.die("an operator who does what each refusal offers never gets a plan: %+v", req)
 	return req
+}
+
+// following is the first call made after this one, "" when there is none.
+func (s *story) following(v journal.View, call string) string {
+	found := false
+	for _, r := range v.Records {
+		if found && r.Kind != journal.KindSignal {
+			return r.Key
+		}
+		found = found || r.Key == call
+	}
+	return ""
 }
 
 // before reports whether a call was made before the reset point.

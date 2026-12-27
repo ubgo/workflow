@@ -133,7 +133,7 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 	named := map[string]bool{} // what KeepCompensated may name
 	for _, r := range calls {
 		u, undone := undoneBy(r, after(calls, p.fromSeq), v.Attempt)
-		if undone {
+		if undone && (r.Kind != KindRun || r.Seq < p.fromSeq) {
 			named[r.Key] = true
 		}
 		if undone {
@@ -273,6 +273,9 @@ func (p *ResetPlan) compensated(v View, calls []Record, x Record, next map[strin
 	}
 	for {
 		moved := after(calls, p.fromSeq)
+		if err := p.keepsRun(moved, v.Attempt); err != nil {
+			return err
+		}
 		var back *undoneEffect
 		var refused []undoneEffect
 		for _, e := range calls {
@@ -321,10 +324,33 @@ func (p *ResetPlan) compensated(v View, calls []Record, x Record, next map[strin
 	return nil
 }
 
+// keepsRun refuses an answer that a Run which this reset runs again stands: a
+// Run has no key that lasts, so nothing could keep it.
+func (p *ResetPlan) keepsRun(moved []Record, attempt int) error {
+	for _, r := range moved {
+		if r.Kind != KindRun || !p.keep.about(r.Key) {
+			continue
+		}
+		if _, undone := undoneBy(r, moved, attempt); undone {
+			why := ""
+			if p.Why != "" {
+				why = " (the point " + p.Why + ")"
+			}
+			return fmt.Errorf("%w: KeepCompensated names %s, a Run that a reset from %s runs again%s: %s", ErrMisuse, r.Key, p.From, why, runAgain(r.Key))
+		}
+	}
+	return nil
+}
+
+// runAgain says what becomes of Run effects at or after the reset point.
+func runAgain(keys string) string {
+	return keys + " is a Run, which has a new key in every attempt, so this reset makes it again whatever became of it: only a reset from a later call keeps it"
+}
+
 // refuse says why a reset cannot decide about effects that may have been
 // undone, and gives each way on as a whole request.
 func (p *ResetPlan) refuse(list []undoneEffect, calls []Record, attempt int) error {
-	var what, keys []string
+	var what, keys, keep []string
 	current, asRun := "", false
 	var runs []string // Run effects that run again
 	history := false
@@ -334,6 +360,8 @@ func (p *ResetPlan) refuse(list []undoneEffect, calls []Record, attempt int) err
 		keys = append(keys, strconv.Quote(u.effect.Key))
 		if u.effect.Kind == KindRun && u.effect.Seq >= p.fromSeq {
 			runs = append(runs, u.effect.Key)
+		} else {
+			keep = append(keep, strconv.Quote(u.effect.Key))
 		}
 		if i == 0 && u.effect.Seq < p.fromSeq {
 			from = u.effect.Key
@@ -350,8 +378,10 @@ func (p *ResetPlan) refuse(list []undoneEffect, calls []Record, attempt int) err
 			}
 		}
 	}
-	names := strings.Join(keys, ", ")
-	msg := fmt.Sprintf("nobody knows whether %s: check the provider, and reset from %s with NextKey(%s) when it was undone, or from %s with KeepCompensated(%s) when it was not", strings.Join(what, ", or "), from, names, p.Requested, names)
+	msg := fmt.Sprintf("nobody knows whether %s: check the provider, and reset from %s with NextKey(%s) when it was undone", strings.Join(what, ", or "), from, strings.Join(keys, ", "))
+	if len(keep) > 0 {
+		msg += fmt.Sprintf(", or from %s with KeepCompensated(%s) when it was not", p.Requested, strings.Join(keep, ", "))
+	}
 	switch {
 	case asRun: // a Run has a new key in every attempt
 		msg += fmt.Sprintf("; or, only when it was not, reset from %s, which makes it again under a new key", current)
@@ -359,7 +389,7 @@ func (p *ResetPlan) refuse(list []undoneEffect, calls []Record, attempt int) err
 		msg += fmt.Sprintf("; or reset from %s so it runs again under its own key", current)
 	}
 	if len(runs) > 0 {
-		msg += fmt.Sprintf("; %s runs again under a new key either way, since a Run keeps none: only a reset from a later call keeps it", strings.Join(runs, ", "))
+		msg += "; " + runAgain(strings.Join(runs, ", "))
 	}
 	if history {
 		msg += "; or leave the run queued, so its path makes the compensation again"

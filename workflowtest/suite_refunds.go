@@ -3,6 +3,7 @@ package workflowtest
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -159,7 +160,7 @@ func resetRefunds(t *testing.T, h Harness) {
 		})
 	})
 
-	h.run(t, "the refusal says that a Run is made again whatever the answer", func(s *suite) {
+	h.run(t, "a Run that runs again cannot be kept", func(s *suite) {
 		fl := workflow.Define("held", func(ctx workflow.Ctx, in string) (string, error) {
 			var g saga
 			if _, err := workflow.Run(ctx, "hold", func(ctx context.Context) (string, error) { return s.world.call(ctx, "hold", in, true) }); err != nil {
@@ -174,7 +175,11 @@ func resetRefunds(t *testing.T, h Harness) {
 		s.world.failNext("courier", errBoom)
 		s.world.failNext("void", errBoom)
 		stops(s, fl, "o", "7", workflow.StatusFailed)
-		s.refuses("o", journal.ResetRequest{From: "hold#0"}, "hold#0 runs again under a new key either way", "only a reset from a later call keeps it")
+		s.refuses("o", journal.ResetRequest{From: "hold#0"}, `NextKey("hold#0")`, "hold#0 is a Run, which has a new key in every attempt", "only a reset from a later call keeps it")
+		if err := s.reset("o", journal.ResetRequest{From: "hold#0"}); strings.Contains(err.Error(), "hold#0 with KeepCompensated") {
+			s.Fatalf("it offers what it refuses: %v", err)
+		}
+		s.refuses("o", journal.ResetRequest{From: "hold#0", KeepCompensated: []string{"hold#0"}}, "KeepCompensated names hold#0", "only a reset from a later call keeps it")
 		s.mustReset("o", journal.ResetRequest{From: "courier#0", KeepCompensated: []string{"hold#0"}})
 		done(s, fl, "o", "7")
 		s.equal("holds", s.world.count("hold 7"), 1)
