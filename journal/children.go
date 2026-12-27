@@ -178,10 +178,17 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 	if parent.open(a) == nil || g == nil || g.Sealed {
 		return nil // the group closed: the end is history, as deliver kept it for ReportEach
 	}
+	from := what("end")
+	if g.From[p.Index] == from {
+		return nil // the first end of an attempt stays: a cancel of a failed child changes the child, never the end it sent
+	}
 	if g.Ends == nil {
 		g.Ends = map[int]ChildEnd{}
 	}
-	g.Ends[p.Index] = e
+	if g.From == nil {
+		g.From = map[int]string{}
+	}
+	g.Ends[p.Index], g.From[p.Index] = e, from
 	if len(g.Ends) < g.Size {
 		return nil
 	}
@@ -398,6 +405,7 @@ func takeBack(tx Tx, st *RunState) (*RunState, error) {
 	}
 	if g != nil {
 		delete(g.Ends, p.Index)
+		delete(g.From, p.Index)
 	}
 	return parent, nil
 }

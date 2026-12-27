@@ -52,6 +52,7 @@ type GroupState struct {
 	Each    bool              `json:"each,omitempty"`
 	Counts  bool              `json:"counts,omitempty"`
 	Ends    map[int]ChildEnd  `json:"ends,omitempty"`
+	From    map[int]string    `json:"from,omitempty"`    // child index: the delivery id of the end kept in Ends
 	Changed map[string]string `json:"changed,omitempty"` // child run id: its first difference
 	Sealed  bool              `json:"sealed,omitempty"`  // Done was sent: every end is taken
 }

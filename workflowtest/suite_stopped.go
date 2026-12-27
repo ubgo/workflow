@@ -406,6 +406,39 @@ func stoppedCases(t *testing.T, h Harness) {
 		s.equal("status and output", fmt.Sprint(now.Status, " ", string(now.Output)), fmt.Sprint(was.Status, " ", string(was.Output)))
 	})
 
+	h.run(t, "a cancel of a failed child keeps the failure in its open group", func(s *suite) {
+		start := workflow.NewSignal[int]("go")
+		kid := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
+			if in == "a" {
+				return do(ctx, "pay", s.plain("pay"), in)
+			}
+			_, err := workflow.Wait(ctx, "w", start)
+			return in, err
+		}, workflow.Accepts(start))
+		fl := workflow.Define("par", func(ctx workflow.Ctx, in string) (string, error) {
+			g, err := workflow.Spawn(ctx, "k", kid, []string{"a", "b"})
+			if err != nil {
+				return "", err
+			}
+			r, err := workflow.Wait(ctx, "all", g.Done())
+			if err != nil {
+				return "", err
+			}
+			c := r.Children[0]
+			return fmt.Sprintf("%d failed, %d cancelled, first %s %t", r.Failed, r.Cancelled, c.Status, strings.Contains(c.Err, errBoom.Error())), nil
+		})
+		s.world.failNext("pay", errBoom)
+		stops(s, fl, "p", "x", workflow.StatusWaiting)
+		runs := map[string]string{}
+		for _, l := range s.view("p").Children {
+			runs[s.input(s.view(string(l.Run)))] = string(l.Run)
+		}
+		s.equal("a", s.view(runs[`"a"`]).Status, workflow.StatusFailed)
+		s.cancel(runs[`"a"`]) // the group is still open: b has not ended
+		s.mustSend(runs[`"b"`], "go", "1")
+		s.equal("the group", done(s, fl, "p", "x"), "1 failed, 0 cancelled, first failed true")
+	})
+
 	h.run(t, "a child pinned to a version its parent no longer names", func(s *suite) {
 		kid := func(v int) workflow.Flow[string, string] {
 			return workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Wait(ctx, "w", approve) }, workflow.Accepts(approve), workflow.Version(v))
