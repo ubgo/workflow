@@ -20,7 +20,9 @@
 //     children are cancelled when the flow ends (accept one with
 //     //workflowvet:cancel-at-close);
 //   - a payload type that changed against workflow.types.json, the snapshot of
-//     the last release, in a way old or new code would misread.
+//     the last release, in a way old or new code would misread, or that a
+//     body with UpgradeFrom reads in another form than the older version
+//     saved it: a call's result, a child's, a signal.
 //
 // The snapshot sits in each package's directory. -types-update writes it, and
 // refuses a breaking change unless -accept names its key, so every accepted

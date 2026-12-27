@@ -386,21 +386,7 @@ func (u *unit) types(dir string, opt Options) error {
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(places)) {
-		at := places[key]
-		var gone []*shape // what the last release had at this key and no place writes as it was
-		for n := 1; old[numbered(key, n)] != nil; n++ {
-			was := old[numbered(key, n)]
-			if i := slices.IndexFunc(at, func(p payload) bool { return len(diff(was, shapeOf(p.typ, nil), "", p.input)) == 0 }); i >= 0 {
-				at = slices.Delete(slices.Clone(at), i, i+1)
-				continue
-			}
-			gone = append(gone, was)
-		}
-		for i, was := range gone[:min(len(gone), len(at))] {
-			for _, w := range diff(was, shapeOf(at[i].typ, nil), "", at[i].input) {
-				tell(at[i], w)
-			}
-		}
+		pair(old.at(key), places[key], tell)
 	}
 	for _, key := range slices.Sorted(maps.Keys(old)) { // a version that is gone, while its runs may not be
 		flow, isInput := strings.CutSuffix(key, " in")
@@ -411,10 +397,39 @@ func (u *unit) types(dir string, opt Options) error {
 		}
 	}
 	u.across(tell)
+	u.taken(old, now, places, tell)
 	if !opt.Update || broken || len(now) == 0 && old == nil {
 		return nil
 	}
 	return now.write(dir)
+}
+
+// at lists what a snapshot holds at a key, one shape for each place that wrote it.
+func (s snapshot) at(key string) []*shape {
+	var out []*shape
+	for n := 1; s[numbered(key, n)] != nil; n++ {
+		out = append(out, s[numbered(key, n)])
+	}
+	return out
+}
+
+// pair compares the older shapes of one payload with the places that write or
+// read it now: a shape some place still has is fine, and the others are
+// compared in order.
+func pair(older []*shape, at []payload, tell func(payload, string)) {
+	var gone []*shape
+	for _, was := range older {
+		if i := slices.IndexFunc(at, func(p payload) bool { return len(diff(was, shapeOf(p.typ, nil), "", p.input)) == 0 }); i >= 0 {
+			at = slices.Delete(slices.Clone(at), i, i+1)
+			continue
+		}
+		gone = append(gone, was)
+	}
+	for i, was := range gone[:min(len(gone), len(at))] {
+		for _, w := range diff(was, shapeOf(at[i].typ, nil), "", at[i].input) {
+			tell(at[i], w)
+		}
+	}
 }
 
 // numbered is the key of the n-th place that writes a payload.
@@ -454,66 +469,4 @@ func hasTypeParam(t types.Type, open []types.Type) bool {
 		}
 	}
 	return false
-}
-
-// across compares the inputs of a flow's versions, where one reads another's
-// bytes: a schedule's tick, a next generation, a run taken over. A field the
-// older version reads and the newer one no longer writes reads as empty.
-func (u *unit) across(tell func(payload, string)) {
-	byName := map[string][]*flowDef{}
-	for _, d := range u.flows {
-		if d.name != "" && !d.ref {
-			byName[d.name] = append(byName[d.name], d)
-		}
-	}
-	scheduled := map[string][]payload{}
-	for _, p := range u.payloads() {
-		if strings.Contains(p.key, " schedule ") {
-			scheduled[p.flow] = append(scheduled[p.flow], p)
-		}
-	}
-	lacks := func(older *flowDef, p payload, why string) {
-		var walk func(was, is *shape, path string)
-		walk = func(was, is *shape, path string) {
-			at := strings.TrimPrefix(path, ".")
-			if at == "" {
-				at = "the value"
-			}
-			if was.Kind != is.Kind && !reads(was, is) {
-				tell(p, fmt.Sprintf("%s is %s in version %d and %s here, so one cannot read the other's (%s): keep its type while version %d has a body", at, was.Kind, older.version, is.Kind, why, older.version))
-				return
-			}
-			if was.Kind != is.Kind {
-				return
-			}
-			if was.Elem != nil && is.Elem != nil {
-				walk(was.Elem, is.Elem, path+"[]")
-			}
-			for _, name := range slices.Sorted(maps.Keys(was.Fields)) {
-				f, sub := is.Fields[name], path+"."+name
-				switch {
-				case f.Type == nil:
-					tell(p, fmt.Sprintf("field %s, which version %d reads, is not in it, so version %d reads it as empty (%s): keep the field while version %d has a body", strings.TrimPrefix(sub, "."), older.version, older.version, why, older.version))
-				case f.Quoted != was.Fields[name].Quoted:
-					tell(p, fmt.Sprintf("field %s has the string option of its json tag in one of this version and version %d, so neither reads the other's (%s)", strings.TrimPrefix(sub, "."), older.version, why))
-				default:
-					walk(was.Fields[name].Type, f.Type, sub)
-				}
-			}
-		}
-		walk(shapeOf(older.in, nil), shapeOf(p.typ, nil), "")
-	}
-	for name, defs := range byName {
-		slices.SortFunc(defs, func(a, b *flowDef) int { return a.version - b.version })
-		for i, older := range defs {
-			for _, newer := range defs[i+1:] {
-				if len(scheduled[name]) > 0 || older.continues || newer.continues || newer.upgrade {
-					lacks(older, payload{key: versioned(newer) + " in", pos: newer.call.Pos(), typ: newer.in}, "one version's bytes reach the other")
-				}
-			}
-			for _, s := range scheduled[name] {
-				lacks(older, s, "a tick runs the current version, which may be the older one")
-			}
-		}
-	}
 }

@@ -36,7 +36,8 @@ type flowDef struct {
 	ref          bool
 	in, out      types.Type
 	body         ast.Node // the function, when it is in this package
-	upgrade      bool     // UpgradeFrom or ContinueFrom
+	upgrade      int      // UpgradeFrom, 0 without it
+	carries      bool     // ContinueFrom
 	jobRetry     bool
 	signals      []signalDef
 	continues    bool // the body calls ContinueAsNew
@@ -322,8 +323,15 @@ func (u *unit) flowOf(c *ast.CallExpr) *flowDef {
 			} else {
 				u.advise(oc.Args[0].Pos(), "the check cannot read this version, so it takes the flow for version 1: give Version a constant")
 			}
-		case "UpgradeFrom", "ContinueFrom":
-			d.upgrade = true
+		case "UpgradeFrom":
+			if n, ok := u.constInt(oc.Args[0]); ok {
+				d.upgrade = n
+			} else {
+				d.upgrade = 1
+				u.advise(oc.Args[0].Pos(), "the check cannot read this version, so it compares with every older one: give UpgradeFrom a constant")
+			}
+		case "ContinueFrom":
+			d.carries = true
 		case "JobRetry":
 			d.jobRetry = true
 		case "Accepts":
