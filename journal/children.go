@@ -12,14 +12,11 @@ import (
 // children, and the place its end lands.
 func link(tx Tx, child *RunState) error {
 	p := child.Parent
-	parent, err := find(tx, p.Run)
+	parent, err := current(tx, p)
 	if err != nil {
 		return err
 	}
-	a, ok := ParseAddress(p.Address)
-	if !ok || parent.open(a) == nil {
-		return fmt.Errorf("%w: the parent's call %s is no longer current", ErrLeaseLost, p.Address)
-	}
+	a, _ := ParseAddress(p.Address)
 	l := ChildLink{Run: child.Run, Record: a.Key, Identity: p.Identity, Detached: p.Detached}
 	if !slices.Contains(parent.Children, l) {
 		parent.Children = append(parent.Children, l)
@@ -33,19 +30,27 @@ func link(tx Tx, child *RunState) error {
 	return nil
 }
 
+// current is the parent, refused when it no longer holds the call that starts
+// the child.
+func current(tx Tx, p *Parent) (*RunState, error) {
+	parent, err := find(tx, p.Run)
+	if err != nil {
+		return nil, err
+	}
+	if a, ok := ParseAddress(p.Address); !ok || parent.open(a) == nil {
+		return nil, fmt.Errorf("%w: the parent's call %s is no longer current", ErrLeaseLost, p.Address)
+	}
+	return parent, nil
+}
+
 // adopt takes a child up for the parent's call that asks for it: as it is
 // when this call started it already, else from its start again.
 func adopt(tx Tx, st *RunState, req BeginRequest) error {
 	if st.Parent != nil && st.Parent.Address == req.Parent.Address {
-		// A table that saves one run at a time may have saved only this one of
-		// the pair before a crash, so the parent's side is made whole here.
-		if err := link(tx, st); err != nil {
-			return err
-		}
-		if st.Status.Stopped() && st.Status != RunChanged {
-			return deliverEnd(tx, st, req.Now) // dropped as a repeat when it arrived
-		}
-		return nil
+		// A table saves both runs or neither, so the parent has the link, and
+		// the end if there is one: only a call it no longer holds is refused.
+		_, err := current(tx, st.Parent)
+		return err
 	}
 	if req.KeepDone && st.Status == RunDone {
 		old := st.Parent

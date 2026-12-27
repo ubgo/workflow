@@ -20,6 +20,9 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
 		if set.Abandon {
 			return st.giveBack(tx, set)
 		}
+		if !slices.Contains(settles, set.Status) { // before the first change
+			return fmt.Errorf("%w: a run cannot settle %q", ErrMisuse, set.Status)
+		}
 		if st.Operator && set.Status != RunCancelled {
 			return fmt.Errorf("%w: an operator's lease ends with a Reset or a cancel, not %s", ErrMisuse, set.Status)
 		}
@@ -69,11 +72,13 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) error {
 			}
 			st.body(set)
 			st.Status, st.DueAt = RunQueued, set.DueAt
-			return nil
 		}
-		return fmt.Errorf("%w: a run cannot settle %q", ErrMisuse, set.Status)
+		return nil
 	})
 }
+
+// settles are the statuses a pass may leave a run in.
+var settles = []RunStatus{RunDone, RunCancelled, RunFailed, RunChanged, RunWaiting, RunQueued}
 
 // giveBack ends a pass that settled nothing: the run is due again, and since
 // nobody died its running calls are not counted as reclaimed. An operator

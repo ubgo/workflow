@@ -190,6 +190,33 @@ func JournalSuite(t *testing.T, h Harness) {
 		}
 	})
 
+	h.run(t, "a Settle with a status nobody defined changes nothing", func(s *suite) {
+		b := begin(s, req("r"))
+		before := s.dump("r")
+		if err := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Status: "bogus", Progress: []byte(`"half"`), Now: epoch}); !errors.Is(err, journal.ErrMisuse) {
+			s.Fatalf("it was taken: %v", err)
+		}
+		s.equal("changed nothing", s.dump("r") == before, true)
+		if err := s.store.Put(ctx, "r", b.Lease, rec("a#0", journal.StatusRunning)); err != nil {
+			s.Fatalf("it took the lease away: %v", err)
+		}
+	})
+
+	h.run(t, "a running child asked to stop whose pass gives it back is cancelled", func(s *suite) {
+		p := begin(s, req("p"))
+		if err := s.store.Put(ctx, "p", p.Lease, journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Status: journal.StatusWaiting, Attempt: 1}); err != nil {
+			s.Fatal(err)
+		}
+		kid := req("k")
+		kid.Parent = &journal.Parent{Run: "p", Address: journal.Address{Instance: p.Instance, Attempt: 1, Key: "c#0"}.String(), Identity: "i/c"}
+		k := begin(s, kid)
+		settle(s, p, journal.Settlement{Run: "p", Status: journal.RunWaiting})
+		s.mustReset("p", journal.ResetRequest{From: "c#0"})
+		s.equal("still held", s.view("k").Status, journal.RunRunning)
+		settle(s, k, journal.Settlement{Run: "k", Abandon: true}) // its key service was down
+		s.equal("the child", s.view("k").Status, journal.RunCancelled)
+	})
+
 	h.run(t, "an operator's lease", func(s *suite) {
 		op := req("r")
 		op.Operator = true
@@ -446,9 +473,14 @@ func JournalSuite(t *testing.T, h Harness) {
 		}
 		s.equal("the same call again starts nothing", s.view("k").Attempt, 1)
 
+		s.equal("nor sends its end twice", len(s.view("p").Untaken()), 1)
+
 		// the parent's next attempt makes a list of what was one call
 		settle(s, p, journal.Settlement{Run: "p", Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}, Anchor: "c#0"})
 		s.mustReset("p", journal.ResetRequest{From: "c#0"})
+		if _, err := s.store.Begin(ctx, kid); !errors.Is(err, journal.ErrLeaseLost) {
+			s.Fatalf("for the call of an attempt that a reset ended: %v", err)
+		}
 		p = begin(s, req("p"))
 		again := req("k")
 		again.Version = 2
