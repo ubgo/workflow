@@ -370,6 +370,34 @@ func TestUndoNeedsNoUndoForAReadOnlyCall(t *testing.T) {
 	}
 }
 
+type noEffect struct{}
+
+func (noEffect) Name() string                                     { return "wait" }
+func (noEffect) NoEffect() bool                                   { return true }
+func (noEffect) Run(_ context.Context, in string) (string, error) { return in, nil }
+
+// A call with no effect (a rate-limit take) needs no undo, even when it ran
+// beside an effect that has one.
+func TestUndoNeedsNoUndoForANoEffectCall(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	fl := workflow.Define("probe", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "wait", noEffect{}, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "charge", charge, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "x", workflow.Store(store), workflow.RunIDOf("probe-2")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := undo.Run(ctx, store, "probe-2", actions(t, charge))
+	if err != nil || len(res.Undone) != 1 {
+		t.Fatalf("undo of a run with a no-effect call: %v %v", res, err)
+	}
+}
+
 // A compensation that may or may not have run leaves its target untold.
 func TestUndoRefusesAnUnknownCompensation(t *testing.T) {
 	ctx := context.Background()

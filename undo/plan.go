@@ -416,13 +416,14 @@ func targetOf(recs []rec, c rec) int {
 }
 
 // requests groups the run's Do effects by the request they made, each group
-// in creation order. A compensating call is never undone, and a read changes
-// nothing to undo.
+// in creation order. A compensating call is never undone, and a read or a
+// call with no effect (a rate-limit take, a health wait) leaves nothing to
+// undo.
 func requests(recs []rec) [][]int {
 	idx := map[string]int{}
 	var out [][]int
 	for i, r := range recs {
-		if r.Kind != journal.KindDo || r.Compensates != "" || r.ReadOnly {
+		if r.Kind != journal.KindDo || r.Compensates != "" || r.ReadOnly || r.NoEffect {
 			continue
 		}
 		id := cmp.Or(r.Request, r.instance+"/"+r.Key+"~a"+strconv.Itoa(r.Attempt))
