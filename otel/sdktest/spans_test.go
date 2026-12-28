@@ -200,7 +200,7 @@ func TestDefaultSpanNames(t *testing.T) {
 		want string
 	}{
 		{workflow.CallInfo{Kind: "do", Action: "charge", Key: "pay#3"}, "workflow.do charge"},
-		{workflow.CallInfo{Kind: "run", Key: "price#12"}, "workflow.run price"},
+		{workflow.CallInfo{Kind: "run", Key: "price-for-order-81#12"}, "workflow.run"},
 		{workflow.CallInfo{Kind: "body", Key: "~body"}, "workflow.body"},
 	} {
 		if got := wfotel.SpanName(c.info); got != c.want {
@@ -230,7 +230,7 @@ func TestParkedBodyIsNotAnError(t *testing.T) {
 	if str(t, body[0], wfotel.AttrCallOutcome) != "unwound" || body[0].Status().Code != codes.Unset || len(body[0].Events()) != 0 {
 		t.Errorf("parked body %v %v", body[0].Attributes(), body[0].Status())
 	}
-	if run := r.named("workflow.run price"); len(run) != 1 || str(t, run[0], wfotel.AttrCallOutcome) != "ok" {
+	if run := r.named("workflow.run"); len(run) != 1 || str(t, run[0], wfotel.AttrCallOutcome) != "ok" {
 		t.Errorf("run spans %v", r.ended())
 	}
 }

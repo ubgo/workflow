@@ -2,6 +2,7 @@ package sdktest
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,5 +124,45 @@ func TestCallDurationOnlyForFinished(t *testing.T) {
 	}
 	if p := data.DataPoints[0]; p.Sum != 1.5 || !has(p.Attributes, []attribute.KeyValue{attribute.String(wfotel.AttrCallAction, "d")}) {
 		t.Errorf("point %+v", p)
+	}
+}
+
+// The histograms are in seconds with bounds in seconds, and the counters
+// have units.
+func TestUnitsAndBuckets(t *testing.T) {
+	r := newRig(t)
+	if _, err := inline(r, context.Background(), doFlow("otel-units", tries()), item{1}); err != nil {
+		t.Fatal(err)
+	}
+	var rm metricdata.ResourceMetrics
+	if err := r.reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		wfotel.MetricTryDuration: "s", wfotel.MetricCallDuration: "s",
+		wfotel.MetricCallRecords: "{record}", wfotel.MetricRunStatus: "{change}", wfotel.MetricRunEnds: "{run}",
+	}
+	seen := 0
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if u, ok := want[m.Name]; ok {
+				seen++
+				if m.Unit != u {
+					t.Errorf("%s unit %q, want %q", m.Name, m.Unit, u)
+				}
+			}
+			h, ok := m.Data.(metricdata.Histogram[float64])
+			if !ok {
+				continue
+			}
+			for _, p := range h.DataPoints {
+				if !slices.Equal(p.Bounds, wfotel.DurationBuckets()) {
+					t.Errorf("%s bounds %v", m.Name, p.Bounds)
+				}
+			}
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("saw %d of %d metrics", seen, len(want))
 	}
 }

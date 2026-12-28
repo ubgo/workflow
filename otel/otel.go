@@ -2,7 +2,6 @@ package otel
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
@@ -48,36 +47,38 @@ func New(opts ...Option) (*Instrumentation, error) {
 	i := &Instrumentation{cfg: c, tracer: c.tp.Tracer(ScopeName)}
 	m := c.mp.Meter(ScopeName)
 	var err error
-	if i.tryDur, err = m.Float64Histogram(MetricTryDuration, metric.WithUnit("s"), metric.WithDescription("How long each try of a call took.")); err != nil {
+	if i.tryDur, err = m.Float64Histogram(MetricTryDuration, metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(DurationBuckets()...), metric.WithDescription("How long each try of a call took.")); err != nil {
 		return nil, fmt.Errorf("otel: %s: %w", MetricTryDuration, err)
 	}
-	if i.records, err = m.Int64Counter(MetricCallRecords, metric.WithDescription("Saved call records that end a try or a call, by status.")); err != nil {
+	if i.records, err = m.Int64Counter(MetricCallRecords, metric.WithUnit("{record}"), metric.WithDescription("Saved call records that end a try or a call, by status.")); err != nil {
 		return nil, fmt.Errorf("otel: %s: %w", MetricCallRecords, err)
 	}
-	if i.callDur, err = m.Float64Histogram(MetricCallDuration, metric.WithUnit("s"), metric.WithDescription("How long a finished call took, from its first try's start.")); err != nil {
+	if i.callDur, err = m.Float64Histogram(MetricCallDuration, metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(DurationBuckets()...), metric.WithDescription("How long a finished call took, from its first try's start.")); err != nil {
 		return nil, fmt.Errorf("otel: %s: %w", MetricCallDuration, err)
 	}
-	if i.runStatus, err = m.Int64Counter(MetricRunStatus, metric.WithDescription("Changes of a run's status.")); err != nil {
+	if i.runStatus, err = m.Int64Counter(MetricRunStatus, metric.WithUnit("{change}"), metric.WithDescription("Changes of a run's status.")); err != nil {
 		return nil, fmt.Errorf("otel: %s: %w", MetricRunStatus, err)
 	}
-	if i.runEnds, err = m.Int64Counter(MetricRunEnds, metric.WithDescription("Runs that stopped, by status.")); err != nil {
+	if i.runEnds, err = m.Int64Counter(MetricRunEnds, metric.WithUnit("{run}"), metric.WithDescription("Runs that stopped, by status.")); err != nil {
 		return nil, fmt.Errorf("otel: %s: %w", MetricRunEnds, err)
 	}
 	return i, nil
 }
 
-// SpanName is the default span name: "workflow.do <action>", "workflow.run
-// <id>" or "workflow.body". It never holds a run id or a call's count.
+// SpanName is the default span name: "workflow.do <action>", "workflow.run"
+// or "workflow.body". It never holds a run id or an author's call id, which
+// can take many values; the call's key is the workflow.call.key attribute.
 func SpanName(c workflow.CallInfo) string {
 	switch c.Kind {
-	case journal.KindBody:
-		return "workflow.body"
 	case journal.KindDo:
 		return "workflow.do " + c.Action
 	}
-	id := c.Key
-	if n := strings.LastIndexByte(id, '#'); n >= 0 {
-		id = id[:n]
-	}
-	return "workflow." + string(c.Kind) + " " + id
+	return "workflow." + string(c.Kind)
+}
+
+// DurationBuckets are the bucket bounds, in seconds, of both duration
+// histograms: 5 ms to an hour. A View in the app's MeterProvider replaces
+// them.
+func DurationBuckets() []float64 {
+	return []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300, 900, 3600}
 }

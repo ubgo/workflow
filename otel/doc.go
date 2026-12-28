@@ -20,8 +20,9 @@
 // the journal runs no try and makes no span. The span is a child of the span
 // the call's ctx holds: inside a body's span on that first pass, inside the
 // caller's span under RunInline, else a new trace. Names are SpanName's
-// ("workflow.do <action>", "workflow.run <id>", "workflow.body") unless
-// WithSpanName sets them.
+// ("workflow.do <action>", "workflow.run", "workflow.body") unless
+// WithSpanName sets them; the call's id is in workflow.call.key, never in a
+// name. The flow's name is on no span: the core's CallInfo does not carry it.
 //
 // Attributes: workflow.run, workflow.call.key, workflow.call.kind,
 // workflow.call.try, workflow.call.action (a Do's), and workflow.call.outcome
@@ -30,12 +31,26 @@
 // to Error. A snooze is not an error, nor is a body that unwound because its
 // pass parked, continued as new or stopped: their status stays unset.
 //
+// What a span cannot know:
+//
+//   - A body whose pass stops on a fault (a lost lease, a store error)
+//     unwinds the same way as one that parks, so its span says unwound with
+//     no error status. The core shows no fault to an Interceptor; the run's
+//     status and the workflow.run.status_changes metric tell the two apart.
+//   - A call with workflow.Timeout ends at the deadline only when its
+//     function heeds ctx. One that ignores ctx runs on, and its span ends
+//     when the function returns, with that longer duration and the outcome
+//     the core gives the try.
+//
 // Labels are never recorded unless asked: WithLabels(keys...) or
 // WithAllLabels records them as workflow.label.<key>, and WithTenant(key)
 // records one label as workflow.tenant. Inputs, outputs and saved errors'
 // payloads are never recorded.
 //
 // # Metrics
+//
+// Both histograms use DurationBuckets, 5 ms to an hour. Counters have the
+// units {record}, {change} and {run}.
 //
 //   - workflow.call.try.duration (histogram, seconds): every try the
 //     Interceptor wraps, with workflow.call.kind, workflow.call.action and
