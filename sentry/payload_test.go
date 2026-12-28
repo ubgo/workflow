@@ -1,7 +1,6 @@
 package sentry_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,84 +14,9 @@ import (
 	sentrygo "github.com/getsentry/sentry-go"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/codec"
-	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sentry"
 )
-
-// pan is a card number whose decoder quotes it when it refuses it, as many
-// hand-written decoders do.
-type pan string
-
-func (p *pan) UnmarshalJSON(b []byte) error { return fmt.Errorf("not a card number: %s", b) }
-
-// checker is an action whose input cannot be decoded again for its try.
-type checker struct{}
-
-func (checker) Name() string                             { return "card.check" }
-func (checker) Run(context.Context, pan) (string, error) { return "ok", nil }
-
-// carding hands its card number to an action, whose input fails to decode
-// and quotes the number.
-var carding = workflow.Define("carding", func(ctx workflow.Ctx, in card) (string, error) {
-	return workflow.Do(ctx, "check", checker{}, pan(in.Number), workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
-})
-
-// TestSealedCodecHidesInput: with a sealing codec, a decode error that quotes
-// the card number never reaches Sentry: the run's event sends no error text,
-// and the try's sends the saved form, which leaves the decode text out.
-func TestSealedCodecHidesInput(t *testing.T) {
-	c, err := codec.Encrypted(codec.JSON(), codec.Keys{
-		Seal: []codec.Key{{ID: "s", Secret: bytes.Repeat([]byte{1}, 32)}},
-		Hash: []codec.Key{{ID: "h", Secret: bytes.Repeat([]byte{2}, 32)}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	var rep *sentry.Reporter
-	eng := engine.New(memory.New(), engine.Poll(10*time.Millisecond), engine.Codec(c), engine.Observe(func(o workflow.Observed) { rep.Observer()(o) }))
-	rep, tr := started(t, sentry.WithTries())
-	w := eng.Worker()
-	if err := w.Register(carding); err != nil {
-		t.Fatal(err)
-	}
-	errc := make(chan error, 1)
-	go func() { errc <- w.Start(ctx) }()
-	h, err := carding.Start(ctx, eng, card{Number: secret})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, runErr := h.Result(ctx)
-	if runErr == nil {
-		t.Fatal("the flow did not fail")
-	}
-	if err := w.Drain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errc; err != nil {
-		t.Fatal(err)
-	}
-	ev := flushed(t, rep, tr)
-	if len(ev) == 0 {
-		t.Fatal("nothing sent")
-	}
-	for _, e := range ev {
-		b, err := json.Marshal(e)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(b), strings.ReplaceAll(secret, "-", "")[:8]) || strings.Contains(string(b), secret) {
-			t.Errorf("%s event carries the card number: %s", e.Tags[sentry.TagWhat], b)
-		}
-		if len(e.Exception) == 0 || e.Exception[len(e.Exception)-1].Value == "" {
-			t.Errorf("%s event without its error", e.Tags[sentry.TagWhat])
-		}
-	}
-}
 
 // TestRunErrorTypeOnly: the text of an error the flow returns itself stays
 // out, the event naming its type; WithErrorText sends it.

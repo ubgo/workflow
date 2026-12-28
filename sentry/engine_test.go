@@ -2,7 +2,6 @@ package sentry_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -11,11 +10,6 @@ import (
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sentry"
 )
-
-// job is a plain job: it fails with no saved call, so only its body tried.
-var job = workflow.Define("mailer", func(ctx workflow.Ctx, in card) (string, error) {
-	return "", errors.New("smtp down")
-})
 
 // runOnEngine starts job on the memory engine with these labels and waits
 // for it to fail, with rep's observer on the engine.

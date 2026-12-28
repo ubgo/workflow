@@ -29,27 +29,15 @@
 //   - A run's event sends no error text: only the failed call's key ("pay#0"),
 //     the error's kind (TypeCall or TypeError) and its codes, since the text
 //     may be the flow's own, a child flow's, an action's or a panic's.
-//     WithErrorText sends it: today the engine and RunInline hand an Observer
-//     the live error, so that text includes a decoder's text that a sealing
-//     codec takes out of what it saves.
+//     WithErrorText sends it, as the host hands it over: RunInline hands
+//     over the error rebuilt from what was saved.
 //
-// The engine may hand an Observer the run's error live (a *workflow.CallError
-// for a failed call) or rebuilt from the journal. Nothing is read from an
-// error's text, which the flow may write to look like anything, so the event
-// is built from what both forms carry. The chain is read once into a fixed
-// list of at most 64 errors, each asked once; a longer one, or one that wraps
-// itself, gives no key, no code and no text. The codes are those the table
-// given to WithErrors finds in the list (the built-in ones only without it),
-// and the saved ones the chain holds (a CallError's Code; SavedCode() of a
-// rebuilt error, once the core offers it) that the table knows: a saved code
-// the table does not know is dropped, since a flow can build a CallError
-// whose Code is the input. The failed call's key comes from a CallError, or
-// a CallKey() method of a rebuilt error, in the core's key form ("<id>#<n>").
-// The rebuilt form carries neither method today, so its event names no call,
-// its kind is TypeError, and it loses a code the table cannot read back:
-// abandoned, and a registered error type whose JSON does not decode. The
-// fingerprint uses neither key nor kind, so both forms of one
-// failure group alike wherever their codes agree.
+// The key, the kind and the codes are the host's (Observed.Call,
+// Observed.FromCall, Observed.Code), which the core reads from the saved
+// error, never from its text, so the live error and its rebuilt form give
+// the same event. A key that is not in the core's form ("<id>#<n>") is
+// neither tagged nor sent, since a flow can build a CallError whose Call is
+// the input. The fingerprint uses neither key nor kind.
 //
 // The run's labels are not sent either, since they can hold tenant or user
 // ids; WithLabels or WithAllLabels opts in, reading them from a LabelSource

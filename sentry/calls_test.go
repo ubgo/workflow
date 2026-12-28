@@ -15,8 +15,6 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/codec"
-	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sentry"
 )
 
@@ -58,36 +56,165 @@ func sealing(t *testing.T) workflow.Codec {
 	return c
 }
 
-// onEngine runs fl with in on the memory engine under opts, with obs as its
-// observer, and returns the run's error from Result.
-func onEngine(t *testing.T, fl workflow.Flow[card, string], in card, obs workflow.Observer, opts ...engine.Option) error {
+// job is a plain job: it fails with no saved call, so only its body tried.
+var job = workflow.Define("mailer", func(ctx workflow.Ctx, in card) (string, error) {
+	return "", errors.New("smtp down")
+})
+
+// spoofKey returns a call error it built itself, with the card in its key.
+var spoofKey = workflow.Define("spoofKey", func(ctx workflow.Ctx, in card) (string, error) {
+	return "", &workflow.CallError{Call: "card " + in.Number + "#0", Message: "declined"}
+})
+
+// pocketing returns a call error it built itself, with the card in its code.
+var pocketing = workflow.Define("pocketing", func(ctx workflow.Ctx, in card) (string, error) {
+	return "", &workflow.CallError{Call: "charge#0", Message: "declined", Code: "pay/" + in.Number}
+})
+
+// revA and revB are registered error types that decode back.
+type revA struct{ N int }
+
+func (e *revA) Error() string { return "rev a" }
+
+type revB struct{ N int }
+
+func (e *revB) Error() string { return "rev b" }
+
+type revAAction struct{}
+
+func (revAAction) Name() string                              { return "card.reva" }
+func (revAAction) Run(context.Context, card) (string, error) { return "", &revA{N: 1} }
+
+type revBAction struct{}
+
+func (revBAction) Name() string                              { return "card.revb" }
+func (revBAction) Run(context.Context, card) (string, error) { return "", &revB{N: 2} }
+
+// joiningTypes fails two calls with two registered error types and returns
+// both errors joined.
+var joiningTypes = workflow.Define("joiningTypes", func(ctx workflow.Ctx, in card) (string, error) {
+	_, a := workflow.Do(ctx, "charge", revAAction{}, in, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+	_, b := workflow.Do(ctx, "refund", revBAction{}, in, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+	return "", errors.Join(a, b)
+})
+
+// bothCase is one fault and the event both forms of it must make.
+type bothCase struct {
+	fl    workflow.Flow[card, string]
+	codes *workflow.ErrorCodes
+	opts  []sentry.Option
+	call  string // the call tag; "" for none
+	kind  string // the exception's type
+	code  string
+}
+
+// bothCases are the faults TestBothForms and TestBothFormsInline run.
+func bothCases() []bothCase {
+	codes := workflow.NewErrorCodes().MustRegister("cards/stolen", errStolen).MustRegister("cards/lost", errLost)
+	if err := workflow.RegisterErrorType[*wrapErr](codes, "cards/wrap"); err != nil {
+		panic(err)
+	}
+	if err := workflow.RegisterErrorType[*revA](codes, "rev/a"); err != nil {
+		panic(err)
+	}
+	if err := workflow.RegisterErrorType[*revB](codes, "rev/b"); err != nil {
+		panic(err)
+	}
+	text := []sentry.Option{sentry.WithErrorText()}
+	return []bothCase{
+		{fl: job, codes: codes, kind: sentry.TypeError},                                               // a flow's own error
+		{fl: panicky, codes: codes, kind: sentry.TypeError},                                           // a flow's panic
+		{fl: spoofing, codes: codes, kind: sentry.TypeError},                                          // a flow's own error that looks like a call's
+		{fl: spoofKey, codes: codes, kind: sentry.TypeCall},                                           // a call error with the card in its key
+		{fl: pocketing, codes: codes, call: "charge", kind: sentry.TypeCall},                          // a call error with the card in its code
+		{fl: coded, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/stolen"},        // a coded call error
+		{fl: wrappingCall, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/stolen"}, // a wrapped call error
+		{fl: wrapping, codes: codes, call: "charge", kind: sentry.TypeCall},                           // a wrapped call error with no code
+		{fl: joining, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/lost+cards/stolen"},
+		{fl: joining32, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/stolen"},
+		{fl: joiningTypes, codes: codes, call: "charge", kind: sentry.TypeCall, code: "rev/a+rev/b"}, // two registered types joined
+		{fl: wrapped, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/wrap"},       // a type whose JSON does not decode back
+		{fl: job, codes: codes, opts: text, kind: sentry.TypeError},
+		{fl: wrappedPlain, codes: codes, opts: text, call: "charge", kind: sentry.TypeCall},
+		{fl: spoofKey, codes: codes, opts: text, kind: sentry.TypeCall},
+	}
+}
+
+// bothInline runs fl inline and returns the run's event made from what
+// RunInline hands its Observer and the one made from the RunError it
+// returns.
+func bothInline(t *testing.T, c bothCase) (live, rebuilt *sentrygo.Event) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	eng := engine.New(memory.New(), append([]engine.Option{engine.Poll(10 * time.Millisecond), engine.Observe(obs)}, opts...)...)
-	w := eng.Worker()
-	for _, f := range []workflow.Definition{fl, refusing} {
-		if err := w.Register(f); err != nil {
-			t.Fatal(err)
+	rep, tr := started(t, c.opts...)
+	_, err := workflow.RunInline(context.Background(), c.fl, card{Number: secret}, workflow.Observe(rep.Observer()), workflow.WithErrors(c.codes))
+	var re *workflow.RunError
+	if !errors.As(err, &re) {
+		t.Fatalf("%s: RunInline returned %T %v", c.fl.Name(), err, err)
+	}
+	for _, e := range flushed(t, rep, tr) {
+		if e.Tags[sentry.TagWhat] == "run" {
+			live = e
 		}
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- w.Start(ctx) }()
-	h, err := fl.Start(ctx, eng, in)
-	if err != nil {
-		t.Fatal(err)
+	if live == nil {
+		t.Fatalf("%s: no run event", c.fl.Name())
 	}
-	_, runErr := h.Result(ctx)
-	if runErr == nil {
-		t.Fatal("the flow did not fail")
+	return live, rebuiltEvent(t, c.fl.Name(), re, c.opts...)
+}
+
+// rebuiltEvent is the run's event made from re, as a host that hands over
+// the RunError's error and fields would make it.
+func rebuiltEvent(t *testing.T, flow string, re *workflow.RunError, opts ...sentry.Option) *sentrygo.Event {
+	t.Helper()
+	rep, tr := started(t, opts...)
+	rep.Observer()(workflow.Observed{Run: "r", Flow: flow, Version: 1, Status: workflow.StatusFailed, Err: re.Err, Call: re.Call, Code: re.Code})
+	return flushed(t, rep, tr)[0]
+}
+
+// sameEvents checks that both forms of c's fault made c's event, the same
+// one, and that neither carries the card or the flow's own text unless
+// WithErrorText asked for it.
+func sameEvents(t *testing.T, c bothCase, live, rebuilt *sentrygo.Event) {
+	t.Helper()
+	name := c.fl.Name()
+	for _, k := range []string{sentry.TagCall, sentry.TagCode, sentry.TagStatus, sentry.TagFlow} {
+		if live.Tags[k] != rebuilt.Tags[k] {
+			t.Errorf("%s: tag %s live %q rebuilt %q", name, k, live.Tags[k], rebuilt.Tags[k])
+		}
 	}
-	if err := w.Drain(ctx); err != nil {
-		t.Fatal(err)
+	if live.Tags[sentry.TagCall] != c.call || live.Tags[sentry.TagCode] != c.code {
+		t.Errorf("%s: call %q code %q, want %q and %q", name, live.Tags[sentry.TagCall], live.Tags[sentry.TagCode], c.call, c.code)
 	}
-	if err := <-errc; err != nil {
-		t.Fatal(err)
+	if a, b := strings.Join(live.Fingerprint, ","), strings.Join(rebuilt.Fingerprint, ","); a != b {
+		t.Errorf("%s: fingerprint live %s rebuilt %s", name, a, b)
 	}
-	return runErr
+	lx, rx := lastException(live), lastException(rebuilt)
+	if lx.Type != rx.Type || lx.Value != rx.Value || lx.Type != c.kind {
+		t.Errorf("%s: exception live %+v rebuilt %+v, want kind %s", name, lx, rx, c.kind)
+	}
+	if len(c.opts) > 0 {
+		return
+	}
+	if c.call != "" && !strings.HasPrefix(lx.Value, c.call+"#0: ") {
+		t.Errorf("%s: exception %q, want the call's key", name, lx.Value)
+	}
+	for _, e := range []*sentrygo.Event{live, rebuilt} {
+		b, _ := json.Marshal(e)
+		if strings.Contains(string(b), secret) || strings.Contains(string(b), "invoice") || strings.Contains(string(b), "smtp") {
+			t.Errorf("%s: the event carries error text: %s", name, b)
+		}
+	}
+}
+
+// TestBothFormsInline: one fault makes the same event whether it comes from
+// what RunInline hands its Observer or from the RunError it returns: the
+// call's key, the code, the status, the exception and the fingerprint. A
+// key or a code a flow built from its input is never sent.
+func TestBothFormsInline(t *testing.T) {
+	for _, c := range bothCases() {
+		live, rebuilt := bothInline(t, c)
+		sameEvents(t, c, live, rebuilt)
+	}
 }
 
 // keeping wraps obs and keeps the last error the host hands over for a run
@@ -109,50 +236,6 @@ func keeping(obs workflow.Observer, flow string) (workflow.Observer, func() erro
 			defer mu.Unlock()
 			return kept
 		}
-}
-
-// wantCall is the call tag an event should carry for err: the call's id when
-// err holds a *workflow.CallError, none otherwise.
-func wantCall(err error, call string) string {
-	var ce *workflow.CallError
-	if errors.As(err, &ce) {
-		return call
-	}
-	return ""
-}
-
-// TestChildTextWithheld: a child's own error or panic text, saved as it is
-// under a sealing codec, never reaches Sentry on the parent's event; the event
-// names the call's key and type. WithErrorText sends it.
-func TestChildTextWithheld(t *testing.T) {
-	for _, number := range []string{secret, "4111-1111-1111-1111" + "1"} {
-		rep, tr := started(t)
-		obs, kept := keeping(rep.Observer(), paying.Name())
-		onEngine(t, paying, card{Number: number}, obs, engine.Codec(sealing(t)))
-		var parent *sentrygo.Event
-		for _, e := range flushed(t, rep, tr) {
-			b, _ := json.Marshal(e)
-			if strings.Contains(string(b), number) {
-				t.Errorf("%s event carries the card number: %s", e.Tags[sentry.TagFlow], b)
-			}
-			if e.Tags[sentry.TagFlow] == "paying" {
-				parent = e
-			}
-		}
-		if parent == nil {
-			t.Fatal("no event for the parent")
-		}
-		if call := wantCall(kept(), "pay"); parent.Tags[sentry.TagCall] != call || call != "" && !strings.HasPrefix(lastException(parent).Value, "pay#0: ") {
-			t.Errorf("parent exception %+v call %q, want %q", lastException(parent), parent.Tags[sentry.TagCall], call)
-		}
-	}
-	rep, tr := started(t, sentry.WithErrorText())
-	onEngine(t, paying, card{Number: "5500"}, rep.Observer())
-	for _, e := range flushed(t, rep, tr) {
-		if e.Tags[sentry.TagFlow] == "paying" && !strings.Contains(e.Exception[len(e.Exception)-1].Value, "card 5500 refused") {
-			t.Errorf("WithErrorText: exception %+v, want the child's text", e.Exception)
-		}
-	}
 }
 
 // spoofing returns an error of its own whose text looks like a failed call's.
@@ -200,95 +283,17 @@ var wrappingCall = workflow.Define("wrappingCall", func(ctx workflow.Ctx, in car
 	return "", fmt.Errorf("charging: %w", err)
 })
 
-// bothForms runs fl on the engine and returns the run's event made from the
-// live error the engine hands over today and the one made from the error
-// rebuilt from the journal, the form Result returns, and the error the
-// engine handed over.
-func bothForms(t *testing.T, fl workflow.Flow[card, string], codes *workflow.ErrorCodes, opts ...sentry.Option) (live, rebuilt *sentrygo.Event, handed error) {
-	t.Helper()
-	opts = append(opts, sentry.WithErrors(codes))
-	rep, tr := started(t, opts...)
-	obs, kept := keeping(rep.Observer(), fl.Name())
-	runErr := onEngine(t, fl, card{Number: secret}, obs, engine.Errors(codes))
-	handed = kept()
-	for _, e := range flushed(t, rep, tr) {
-		if e.Tags[sentry.TagFlow] == fl.Name() && e.Tags[sentry.TagWhat] == "run" {
-			live = e
-		}
-	}
-	var re *workflow.RunError
-	if live == nil || !errors.As(runErr, &re) {
-		t.Fatalf("%s: live event %v, Result %T", fl.Name(), live, runErr)
-	}
-	rep2, tr2 := started(t, opts...)
-	rep2.Observer()(workflow.Observed{Run: "r", Flow: fl.Name(), Version: 1, Status: workflow.StatusFailed, Err: re.Err})
-	return live, flushed(t, rep2, tr2)[0], handed
-}
-
 func lastException(e *sentrygo.Event) sentrygo.Exception { return e.Exception[len(e.Exception)-1] }
 
-// TestBothForms: one fault makes the same event whether the engine hands the
-// run's error over live or rebuilt from the journal, wherever both carry the
-// same facts: the code, the status and the fingerprint always; the call's key
-// only on the live form, since the rebuilt one carries none yet.
-func TestBothForms(t *testing.T) {
-	codes := workflow.NewErrorCodes().MustRegister("cards/stolen", errStolen).MustRegister("cards/lost", errLost)
-	for _, c := range []struct {
-		fl   workflow.Flow[card, string]
-		call string // the live form's call tag; "" for none
-		code string
-	}{
-		{job, "", ""},                                  // a flow's own error
-		{panicky, "", ""},                              // a flow's panic
-		{spoofing, "", ""},                             // a flow's own error that looks like a call's
-		{coded, "charge", "cards/stolen"},              // a coded call error
-		{wrappingCall, "charge", "cards/stolen"},       // a wrapped call error
-		{wrapping, "charge", ""},                       // a wrapped call error with no code
-		{joining, "charge", "cards/lost+cards/stolen"}, // two call errors joined
-		{joining32, "charge", "cards/stolen"},          // 32 call errors joined
-	} {
-		live, rebuilt, handed := bothForms(t, c.fl, codes)
-		name := c.fl.Name()
-		call := wantCall(handed, c.call) // none once the engine hands over the rebuilt form
-		if live.Tags[sentry.TagCall] != call || rebuilt.Tags[sentry.TagCall] != "" {
-			t.Errorf("%s: call live %q rebuilt %q, want %q and none", name, live.Tags[sentry.TagCall], rebuilt.Tags[sentry.TagCall], call)
-		}
-		for _, k := range []string{sentry.TagCode, sentry.TagStatus, sentry.TagFlow} {
-			if live.Tags[k] != rebuilt.Tags[k] {
-				t.Errorf("%s: tag %s live %q rebuilt %q", name, k, live.Tags[k], rebuilt.Tags[k])
-			}
-		}
-		if live.Tags[sentry.TagCode] != c.code {
-			t.Errorf("%s: code %q, want %q", name, live.Tags[sentry.TagCode], c.code)
-		}
-		if a, b := strings.Join(live.Fingerprint, ","), strings.Join(rebuilt.Fingerprint, ","); a != b {
-			t.Errorf("%s: fingerprint live %s rebuilt %s", name, a, b)
-		}
-		lx, rx := lastException(live), lastException(rebuilt)
-		if call == "" && (lx.Type != rx.Type || lx.Value != rx.Value || lx.Type != sentry.TypeError) {
-			t.Errorf("%s: exception live %+v rebuilt %+v, want one of kind error", name, lx, rx)
-		}
-		if call != "" && (lx.Type != sentry.TypeCall || !strings.HasPrefix(lx.Value, call+"#0: ") || rx.Type != sentry.TypeError) {
-			t.Errorf("%s: exception live %+v rebuilt %+v", name, lx, rx)
-		}
-		for _, e := range []*sentrygo.Event{live, rebuilt} {
-			b, _ := json.Marshal(e)
-			if strings.Contains(string(b), secret) || strings.Contains(string(b), "invoice") || strings.Contains(string(b), "smtp") {
-				t.Errorf("%s: the event carries error text: %s", name, b)
-			}
-		}
-	}
-}
-
-// hostile is an app error whose Is panics, or whose Unwrap returns itself.
+// hostile is an app error whose Error panics, or whose Unwrap returns
+// itself.
 type hostile struct{ loop bool }
 
-func (h *hostile) Error() string { return "hostile " + secret }
-func (h *hostile) Is(error) bool {
+func (h *hostile) Error() string {
 	if !h.loop {
-		panic("Is panicked")
+		panic("Error panicked")
 	}
-	return false
+	return "hostile"
 }
 func (h *hostile) Unwrap() error {
 	if h.loop {
@@ -297,28 +302,10 @@ func (h *hostile) Unwrap() error {
 	return nil
 }
 
-// TestBothFormsText: with WithErrorText and no code, the fingerprint hashes
-// the whole message without its call keys, so the live and the rebuilt form
-// of one failure, call keys wrapped inside the flow's own text included, are
-// one issue.
-func TestBothFormsText(t *testing.T) {
-	codes := workflow.NewErrorCodes()
-	for _, fl := range []workflow.Flow[card, string]{job, wrappedPlain} {
-		live, rebuilt, _ := bothForms(t, fl, codes, sentry.WithErrorText())
-		if a, b := strings.Join(live.Fingerprint, ","), strings.Join(rebuilt.Fingerprint, ","); a != b {
-			t.Errorf("%s: fingerprint live %s (%q) rebuilt %s (%q)", fl.Name(), a, lastException(live).Value, b, lastException(rebuilt).Value)
-		}
-		for form, e := range map[string]*sentrygo.Event{"live": live, "rebuilt": rebuilt} {
-			if typ := lastException(e).Type; typ != sentry.TypeError && typ != sentry.TypeCall {
-				t.Errorf("%s %s: exception type %q, want a kind", fl.Name(), form, typ)
-			}
-		}
-	}
-}
-
-// TestHostileError: an error whose Is panics or whose chain never ends
-// neither panics nor hangs the observer, and its event goes out without
-// its text, even with WithErrorText.
+// TestHostileError: with WithErrorText the error is sent as the host hands
+// it over, so one whose Error panics or whose chain never ends neither
+// panics nor hangs the reporter: the first is dropped and logged, the second
+// goes out as far as sentry-go reads it, and the next failure still goes out.
 func TestHostileError(t *testing.T) {
 	for _, h := range []*hostile{{loop: false}, {loop: true}} {
 		rep, tr := started(t, sentry.WithErrorText())
@@ -326,15 +313,16 @@ func TestHostileError(t *testing.T) {
 		go func() {
 			defer close(done)
 			rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: fmt.Errorf("x: %w", h)})
+			rep.Observer()(workflow.Observed{Run: "s", Flow: "f", Status: workflow.StatusFailed, Err: errors.New("plain")})
 		}()
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
 			t.Fatalf("loop %v: the observer hangs", h.loop)
 		}
-		e := flushed(t, rep, tr)[0]
-		if v := lastException(e).Value; strings.Contains(v, secret) {
-			t.Errorf("loop %v: exception %q", h.loop, v)
+		ev := byRun(flushed(t, rep, tr))
+		if ev["s"] == nil || (ev["r"] == nil) == h.loop {
+			t.Errorf("loop %v: events %v", h.loop, ev)
 		}
 	}
 }
@@ -369,75 +357,20 @@ func (f fixedLabels) Info(context.Context, workflow.RunRef) (workflow.RunInfo, e
 	return workflow.RunInfo{Labels: f}, nil
 }
 
-// keyed is a rebuilt error that names its failed call, as the core may offer.
-type keyed struct{}
-
-func (keyed) Error() string   { return "pay#3: card " + secret + " refused" }
-func (keyed) CallKey() string { return "pay#3" }
-
-// deepKeyed names a call and wraps itself, or a fresh error of its kind on
-// every Unwrap.
-type deepKeyed struct {
-	fresh bool
-	depth int
-}
-
-func (d *deepKeyed) Error() string   { return "deep" }
-func (d *deepKeyed) CallKey() string { return "pay#0" }
-func (d *deepKeyed) Unwrap() error {
-	if d.fresh {
-		return &deepKeyed{fresh: true, depth: d.depth + 1}
-	}
-	return d
-}
-
-// TestKeyedEndlessChain: an error that names its call and whose chain never
-// ends is read no further than the limit: the observer returns at once, with
-// no key, no code and no text, even with WithErrorText.
-func TestKeyedEndlessChain(t *testing.T) {
-	for _, fresh := range []bool{false, true} {
-		rep, tr := started(t, sentry.WithErrorText(), sentry.WithErrors(workflow.NewErrorCodes()))
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: &deepKeyed{fresh: fresh}})
-		}()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			t.Fatalf("fresh %v: the observer hangs", fresh)
-		}
-		e := flushed(t, rep, tr)[0]
-		if x := lastException(e); e.Tags[sentry.TagCall] != "" || x.Value == "deep" || x.Type != sentry.TypeError {
-			t.Errorf("fresh %v: call %q exception %+v", fresh, e.Tags[sentry.TagCall], x)
-		}
-	}
-}
-
-// TestCallKeyShape: a CallError the flow builds itself with a Call that is
-// not a call key names no call.
+// TestCallKeyShape: a key that is not in the core's form, as a CallError
+// the flow built itself may hold, is neither tagged nor sent; the run still
+// reads as ended by a call.
 func TestCallKeyShape(t *testing.T) {
 	rep, tr := started(t)
-	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: &workflow.CallError{Call: "card " + secret + "#0", Message: "x"}})
-	rep.Observer()(workflow.Observed{Run: "s", Flow: "f", Status: workflow.StatusFailed, Err: &workflow.CallError{Call: "pay#2", Message: "x"}})
+	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: errors.New("x"), Call: "card " + secret + "#0"})
+	rep.Observer()(workflow.Observed{Run: "s", Flow: "f", Status: workflow.StatusFailed, Err: errors.New("x"), Call: "pay#2"})
 	ev := byRun(flushed(t, rep, tr))
 	b, _ := json.Marshal(ev["r"])
-	if strings.Contains(string(b), secret) || ev["r"].Tags[sentry.TagCall] != "" || lastException(ev["r"]).Type != sentry.TypeError {
+	if strings.Contains(string(b), secret) || ev["r"].Tags[sentry.TagCall] != "" || lastException(ev["r"]).Type != sentry.TypeCall {
 		t.Errorf("a Call of any text was taken as a key: %s", b)
 	}
-	if ev["s"].Tags[sentry.TagCall] != "pay" {
-		t.Errorf("a well-formed key was refused: %v", ev["s"].Tags)
-	}
-}
-
-// TestCallKeyer: a rebuilt error with a CallKey method gets its call's key,
-// never its text.
-func TestCallKeyer(t *testing.T) {
-	rep, tr := started(t)
-	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: keyed{}})
-	e := flushed(t, rep, tr)[0]
-	if x := lastException(e); e.Tags[sentry.TagCall] != "pay" || x.Type != sentry.TypeCall || !strings.HasPrefix(x.Value, "pay#3: ") || strings.Contains(x.Value, secret) {
-		t.Errorf("call %q exception %+v", e.Tags[sentry.TagCall], x)
+	if x := lastException(ev["s"]); ev["s"].Tags[sentry.TagCall] != "pay" || !strings.HasPrefix(x.Value, "pay#2: ") {
+		t.Errorf("a well-formed key was refused: %v %+v", ev["s"].Tags, x)
 	}
 }
 
@@ -471,79 +404,3 @@ func (wrapAction) Run(context.Context, card) (string, error) {
 var wrapped = workflow.Define("wrapped", func(ctx workflow.Ctx, in card) (string, error) {
 	return workflow.Do(ctx, "charge", wrapAction{}, in, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
 })
-
-// savedCoded is a rebuilt error that holds the codes it was saved under, as
-// the core may offer.
-type savedCoded struct{ code string }
-
-func (s savedCoded) Error() string     { return "x" }
-func (s savedCoded) SavedCode() string { return s.code }
-
-// TestSavedCodes: a failed call's code is sent as it was saved, even for an
-// error type whose JSON does not decode back, which a table lookup would
-// lose. A rebuilt error gets it through SavedCode; without it (today's core)
-// the rebuilt form loses it.
-func TestSavedCodes(t *testing.T) {
-	codes := workflow.NewErrorCodes()
-	if err := workflow.RegisterErrorType[*wrapErr](codes, "cards/wrap"); err != nil {
-		t.Fatal(err)
-	}
-	live, rebuilt, handed := bothForms(t, wrapped, codes)
-	if wantCall(handed, "charge") != "" && live.Tags[sentry.TagCode] != "cards/wrap" {
-		t.Errorf("live code %q, want the saved cards/wrap", live.Tags[sentry.TagCode])
-	}
-	if rebuilt.Tags[sentry.TagCode] != live.Tags[sentry.TagCode] {
-		t.Logf("known gap until the core offers SavedCode: rebuilt code %q, live %q", rebuilt.Tags[sentry.TagCode], live.Tags[sentry.TagCode])
-	}
-	rep, tr := started(t, sentry.WithErrors(codes))
-	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: savedCoded{code: "cards/wrap+permanent"}})
-	if got := flushed(t, rep, tr)[0].Tags[sentry.TagCode]; got != "cards/wrap+permanent" {
-		t.Errorf("SavedCode: code %q", got)
-	}
-}
-
-// stateful answers Unwrap with nothing the first time and with an endless
-// chain of fresh errors after, as an Unwrap with state might.
-type stateful struct{ asked bool }
-
-func (s *stateful) Error() string { return "stateful" }
-func (s *stateful) Unwrap() error {
-	if !s.asked {
-		s.asked = true
-		return nil
-	}
-	return &stateful{asked: true}
-}
-
-// TestStatefulUnwrap: the codes are read over the chain as it was first read,
-// so an Unwrap that answers differently later cannot hang the observer.
-func TestStatefulUnwrap(t *testing.T) {
-	rep, tr := started(t, sentry.WithErrors(workflow.NewErrorCodes()))
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: &stateful{}})
-	}()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the observer hangs")
-	}
-	flushed(t, rep, tr)
-}
-
-// TestSharedAndNilCount: an error shared by many branches is read once (nils
-// are not counted either; TestBothForms joins 32 call errors), so a wide
-// chain of few distinct errors is read whole and keeps its codes.
-func TestSharedAndNilCount(t *testing.T) {
-	shared := workflow.Permanent(errors.New("p"))
-	var errs []error
-	for range 100 {
-		errs = append(errs, shared, nil)
-	}
-	rep, tr := started(t)
-	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: errors.Join(errs...)})
-	if got := flushed(t, rep, tr)[0].Tags[sentry.TagCode]; got != "permanent" {
-		t.Errorf("code %q, want permanent", got)
-	}
-}

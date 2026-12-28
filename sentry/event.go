@@ -26,8 +26,8 @@ import (
 // is one issue. Neither the call's key nor the error's kind counts, since the
 // engine may hand over a run's error without them (see the package doc), so
 // both forms of one failure group alike. By default every run error with no
-// code in a flow is one issue; register codes (and pass the table to
-// WithErrors) to split them. Only the hash goes into the fingerprint, which
+// code in a flow is one issue; register codes in the host's table to split
+// them. Only the hash goes into the fingerprint, which
 // the app's scrubbing does not reach. The call's id is left out, since an id
 // built from data would split one failure into many issues; a fingerprint
 // that wants it reads Failure.Call.
