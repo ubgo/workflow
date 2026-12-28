@@ -73,7 +73,7 @@ func newRig(t *testing.T, e enginetest.Engine) *rig {
 	st := e.Open(t, loc)
 	eng := engine.New(st.Backend(), engine.Poll(20*time.Millisecond))
 	w := eng.Worker()
-	if err := w.Register(ship, other, changes); err != nil {
+	if err := w.Register(ship, other, changes, limited); err != nil {
 		t.Fatal(err)
 	}
 	errc := make(chan error, 1)

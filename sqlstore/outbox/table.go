@@ -48,8 +48,10 @@ func table() decl.Table {
 			decl.Keys("id"),
 		},
 		Indexes: []decl.Index{
-			// The relay's claim: pending entries that are due.
-			decl.Ix("status", "due"),
+			// The relay's claim, one flow at a time: the due pending entries
+			// of a flow in claim order, so a claim reads only the rows it
+			// takes, never another flow's or the rest of the backlog.
+			decl.Ix("status", "flow", "due", "seq"),
 			// The read of a claimed batch by its lease token.
 			decl.Ix("lease_token"),
 		},

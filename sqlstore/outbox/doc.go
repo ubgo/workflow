@@ -20,15 +20,24 @@
 // key when Write was given one (outbox.Key), else the entry's ID. A relay
 // that dies after the host started the run, or whose delete fails, sends the
 // entry again; the host answers ErrExists, which counts as delivered, so the
-// flow runs once. A key conflict (the key held by a run with another input)
-// is a failure, retried with backoff.
+// flow runs once. A start the flow's own limit refuses (LimitBy with
+// SkipWhenFull, workflow.ErrSkipped) is done too, not retried: the app
+// calling Start would get the same answer, and a retry would start a run
+// the flow said to skip. A key conflict (the key held by a run with another
+// input) is a failure, retried with backoff.
 //
 // A relay claims a batch under a lease (FOR UPDATE SKIP LOCKED on Postgres,
 // one conditional UPDATE on SQLite), so any number of relays in any number
 // of processes share one table. Each relay claims only the flows it has a
-// Route for. A failing entry is retried with backoff and, after
-// WithMaxAttempts failures, is dead: ListDead reads dead entries and Requeue
-// sends one again. ChangeTrigger renders a row trigger that writes an entry
+// Route for, one flow at a time, first due first, and the claim reads only
+// the rows it takes: entries of other flows and the rest of a backlog are
+// not scanned. Due times and lease ends are the database's clock
+// (clock_timestamp() on Postgres), never a relay's machine clock, so a
+// relay whose clock runs fast cannot take another relay's live batch.
+//
+// A failing entry is retried with backoff and, after WithMaxAttempts
+// failures, is dead: ListDead reads dead entries and Requeue sends one
+// again. ChangeTrigger renders a row trigger that writes an entry
 // for every change of an app table, made by any program.
 //
 // The table, <prefix>outboxes, is created by Migrate under the store's own

@@ -94,8 +94,9 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 // run's key is the same as before. An id that names no dead entry returns
 // workflow.ErrNotFound.
 func (o *Outbox) Requeue(ctx context.Context, id string) error {
-	res, err := o.db.ExecContext(ctx, o.sql("UPDATE {t} SET status = ?, attempts = 0, due = ?, lease_token = NULL, lease_until = 0 WHERE id = ? AND status = ?"),
-		statusPending, o.clk.Now().UnixNano(), id, statusDead)
+	nowSQL, nowArgs := o.nowSQL() // due at once by the database's clock (or WithClock's)
+	args := append(append([]any{statusPending}, nowArgs...), id, statusDead)
+	res, err := o.db.ExecContext(ctx, o.sql("UPDATE {t} SET status = ?, attempts = 0, due = "+nowSQL+", lease_token = NULL, lease_until = 0 WHERE id = ? AND status = ?"), args...)
 	if err != nil {
 		return fmt.Errorf("outbox: requeue %q: %w", id, err)
 	}

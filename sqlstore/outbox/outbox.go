@@ -32,12 +32,18 @@ var nameRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,30}$`)
 // Option configures an Outbox.
 type Option func(*Outbox) error
 
-// WithClock sets the time source of due times, backoff, leases and the
-// relay's poll timer. The default is clock.Real.
+// WithClock makes the outbox read c instead of the database's clock for
+// due times, backoff and lease ends, and drive the relay's poll timer and
+// its own lease count with c. It is for tests that move time by hand (a
+// clock.Fake); every process that shares the table must then share c.
+// Without it the times written and compared are the database's, read in
+// the statement (clock_timestamp() on Postgres), so relays whose machine
+// clocks differ never take each other's live batches, and the relay's
+// timers are the process's.
 func WithClock(c clock.Clock) Option {
 	return func(o *Outbox) error {
 		if c != nil {
-			o.clk = c
+			o.clk, o.fixed = c, c
 		}
 		return nil
 	}
@@ -108,7 +114,8 @@ type Outbox struct {
 	prefix string
 	schema string
 	ids    IDGenerator
-	clk    clock.Clock
+	clk    clock.Clock // the relay's timers and its own lease count
+	fixed  clock.Clock // WithClock: read in place of the database's clock
 	log    *slog.Logger
 }
 

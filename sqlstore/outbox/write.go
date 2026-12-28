@@ -82,10 +82,11 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	if err != nil {
 		return "", err
 	}
-	now := o.clk.Now().UnixNano()
+	// Due now and written now, by the database's clock (or WithClock's).
+	nowSQL, nowArgs := o.nowSQL()
+	args := append([]any{id, fl.Name(), fl.Version(), input, key, runAt, s.queue, s.priority, string(labels), statusPending}, nowArgs...)
 	_, err = tx.ExecContext(ctx, o.sql(`INSERT INTO {t} (id, flow, version, input, run_key, run_at, queue, priority, labels, status,
-		attempts, due, lease_until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?)`),
-		id, fl.Name(), fl.Version(), input, key, runAt, s.queue, s.priority, string(labels), statusPending, now, now)
+		attempts, due, lease_until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, `+nowSQL+`, 0, `+nowSQL+`)`), append(args, nowArgs...)...)
 	if err != nil {
 		return "", fmt.Errorf("outbox: write: %w", err)
 	}

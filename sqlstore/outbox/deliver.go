@@ -4,42 +4,62 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow"
 )
 
-// claimWhere selects the due pending entries of the routed flows whose
-// lease is free (never taken, released, or expired with a dead relay),
-// first written first. in is the flow list's placeholders.
-func claimWhere(in string) string {
-	return "status = ? AND due <= ? AND lease_until < ? AND flow IN (" + in + ") ORDER BY seq LIMIT ?"
+// claimSQL leases up to ? due pending entries of one flow whose lease is
+// free (never taken, released, or expired with a dead relay), first due
+// first, then first written. The index (status, flow, due, seq) serves the
+// filter and the order, so a claim reads only the rows it takes: entries of
+// other flows and the rest of the backlog are never scanned or sorted.
+// Postgres locks the candidates with FOR UPDATE SKIP LOCKED, so concurrent
+// relays pass over each other; SQLite has one writer, so the conditional
+// UPDATE alone is enough.
+func (o *Outbox) claimSQL() string {
+	lock := ""
+	if o.pg() {
+		lock = " FOR UPDATE SKIP LOCKED"
+	}
+	return o.sql("UPDATE {t} SET lease_token = ?, lease_until = ? WHERE id IN (SELECT id FROM {t} " +
+		"WHERE status = ? AND flow = ? AND due <= ? AND lease_until < ? ORDER BY due, seq LIMIT ?" + lock + ")")
 }
 
 // claim leases up to a batch of due entries to this relay and reads them.
-// Postgres locks the candidates with FOR UPDATE SKIP LOCKED, so concurrent
-// relays pass over each other; SQLite, with one writer, claims with one
-// conditional UPDATE.
+// It claims one flow at a time and begins with a different flow at each
+// claim, so a flow with a long backlog does not keep the others waiting.
+// The time is read once, from the database (or WithClock), and the due
+// check, the free-lease check and the lease end all use it.
 func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	o := r.o
-	now := o.clk.Now().UnixNano()
+	now, err := o.now(ctx)
+	if err != nil {
+		return nil, "", err
+	}
 	token := randomID("obx")
 	until := now + int64(r.lease)
-	in := "?" + strings.Repeat(", ?", len(r.flows)-1)
-	args := append(append([]any{statusPending, now, now}, r.flows...), r.batch)
-	if o.pg() {
-		if err := r.claimLocked(ctx, token, until, in, args); err != nil {
-			return nil, "", err
+	first := int(r.turn.Add(1) % uint64(len(r.flows)))
+	left := int64(r.batch)
+	for i := 0; i < len(r.flows) && left > 0; i++ {
+		flow := r.flows[(first+i)%len(r.flows)]
+		res, err := o.db.ExecContext(ctx, o.claimSQL(), token, until, statusPending, flow, now, now, left)
+		if err != nil {
+			return nil, "", fmt.Errorf("outbox: claim: %w", err)
 		}
-	} else if _, err := o.db.ExecContext(ctx, o.sql("UPDATE {t} SET lease_token = ?, lease_until = ? WHERE id IN (SELECT id FROM {t} WHERE "+claimWhere(in)+")"),
-		append([]any{token, until}, args...)...); err != nil {
-		return nil, "", fmt.Errorf("outbox: claim: %w", err)
+		n, err := res.RowsAffected()
+		if err != nil {
+			return nil, "", fmt.Errorf("outbox: claim: rows affected: %w", err)
+		}
+		left -= n
+	}
+	if left == int64(r.batch) {
+		return nil, token, nil
 	}
 	var out []*entry
 	var e entry
-	err := sqlb.Each(ctx, o.db, sqlb.NewQuery(o.sql("SELECT "+entryCols+" FROM {t} WHERE lease_token = ? ORDER BY seq"), []any{token}, e.targets()),
+	err = sqlb.Each(ctx, o.db, sqlb.NewQuery(o.sql("SELECT "+entryCols+" FROM {t} WHERE lease_token = ? ORDER BY due, seq"), []any{token}, e.targets()),
 		func() error { cp := e; out = append(out, &cp); return nil })
 	if err != nil {
 		return nil, "", fmt.Errorf("outbox: read claimed entries: %w", err)
@@ -47,49 +67,27 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	return out, token, nil
 }
 
-// claimLocked is the Postgres claim: lock the candidates, skipping rows
-// another relay holds, then lease them, in one transaction.
-func (r *Relay) claimLocked(ctx context.Context, token string, until int64, in string, args []any) error {
-	o := r.o
-	tx, err := o.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("outbox: begin claim: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }() // after Commit: ErrTxDone
-	var ids []any
-	var id string
-	err = sqlb.Each(ctx, tx, sqlb.NewQuery(o.sql("SELECT id FROM {t} WHERE "+claimWhere(in)+" FOR UPDATE SKIP LOCKED"), args, []any{&id}),
-		func() error { ids = append(ids, id); return nil })
-	if err != nil {
-		return fmt.Errorf("outbox: claim: %w", err)
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	list := "?" + strings.Repeat(", ?", len(ids)-1)
-	if _, err := tx.ExecContext(ctx, o.sql("UPDATE {t} SET lease_token = ?, lease_until = ? WHERE id IN ("+list+")"),
-		append([]any{token, until}, ids...)...); err != nil {
-		return fmt.Errorf("outbox: lease claimed entries: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("outbox: commit claim: %w", err)
-	}
-	return nil
-}
-
-// delivered reports whether a start's error still means the run exists:
-// nil, or ErrExists for the entry's own key (a second delivery). A key
-// conflict (the key held by a run with another input) is not.
+// delivered reports whether a start's error means the entry is done: nil,
+// or ErrExists for the entry's own key (a second delivery), or ErrSkipped.
+// ErrSkipped is the flow's own answer (a LimitBy with SkipWhenFull was full
+// when the start was judged): the app calling Start would get the same
+// answer and no run, so the entry has been relayed exactly as written, and
+// trying it again later would start a run the flow said to skip. A key
+// conflict (the key held by a run with another input) is not delivered.
 func delivered(err error) bool {
-	return err == nil || errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrKeyConflict)
+	return err == nil || errors.Is(err, workflow.ErrSkipped) ||
+		errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrKeyConflict)
 }
 
-// deliver starts each claimed entry in order and returns how many the host
-// took. It stops early, releasing the rest of the batch, when ctx ends or
+// deliver starts each claimed entry in order and returns how many are done
+// (started, found started, or skipped by the flow's SkipWhenFull). It stops early, releasing the rest of the batch, when ctx ends or
 // when the lease could run out during the next start.
-func (r *Relay) deliver(ctx context.Context, batch []*entry, token string) (int, error) {
+//
+// leaseEnd is the batch's lease end on the relay's own clock, counted from
+// before the claim read the time: the relay fences itself by it, a
+// duration, so the database's clock is not needed for it.
+func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, leaseEnd time.Time) (int, error) {
 	o := r.o
-	leaseEnd := o.clk.Now().Add(r.lease)
 	sent := 0
 	for i, e := range batch {
 		if ctx.Err() != nil || o.clk.Now().Add(r.timeout).After(leaseEnd) {
@@ -111,6 +109,9 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string) (int,
 				return sent, ferr
 			}
 			continue
+		}
+		if errors.Is(err, workflow.ErrSkipped) {
+			o.log.Info("outbox: start skipped by the flow's limit", "entry", e.id, "flow", e.flow, "error", err)
 		}
 		if _, err := o.db.ExecContext(context.WithoutCancel(ctx), o.sql("DELETE FROM {t} WHERE id = ? AND lease_token = ?"), e.id, token); err != nil {
 			// The host has the run; the entry is sent again after the lease
@@ -137,9 +138,12 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) e
 	} else {
 		o.log.Warn("outbox: start failed; will retry", "entry", e.id, "flow", e.flow, "attempts", attempts, "error", cause)
 	}
-	due := o.clk.Now().Add(r.backoff(attempts)).UnixNano()
-	_, err := o.db.ExecContext(context.WithoutCancel(ctx), o.sql(`UPDATE {t} SET status = ?, attempts = ?, due = ?, last_err = ?, lease_token = NULL, lease_until = 0
-		WHERE id = ? AND lease_token = ?`), status, attempts, due, cause.Error(), e.id, token)
+	// The backoff counts from the database's time (or WithClock), read in
+	// the statement itself.
+	nowSQL, nowArgs := o.nowSQL()
+	args := append(append([]any{status, attempts}, nowArgs...), int64(r.backoff(attempts)), cause.Error(), e.id, token)
+	_, err := o.db.ExecContext(context.WithoutCancel(ctx), o.sql(`UPDATE {t} SET status = ?, attempts = ?, due = `+nowSQL+` + ?, last_err = ?,
+		lease_token = NULL, lease_until = 0 WHERE id = ? AND lease_token = ?`), args...)
 	if err != nil {
 		return fmt.Errorf("outbox: record failed entry %s: %w", e.id, err)
 	}

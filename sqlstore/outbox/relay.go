@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -124,6 +125,7 @@ type Relay struct {
 	max         time.Duration
 	maxAttempts int
 	onDead      DeadFunc
+	turn        atomic.Uint64 // counts claims: each begins with the next flow
 
 	mu      sync.Mutex
 	started bool
@@ -226,18 +228,21 @@ func (r *Relay) loop(ctx context.Context) {
 	}
 }
 
-// Flush relays every entry due now and returns how many the host took. It
+// Flush relays every entry due now and returns how many are done: started
+// on the host, found already started, or skipped by the flow's
+// SkipWhenFull. It
 // claims a batch at a time until a batch comes back short or delivers
 // nothing. An error is a database failure; a failed start is recorded on
 // the entry and retried later, not returned.
 func (r *Relay) Flush(ctx context.Context) (int, error) {
 	total := 0
 	for {
+		mark := r.o.clk.Now() // before the claim reads the time its lease counts from
 		batch, token, err := r.claim(ctx)
 		if err != nil || len(batch) == 0 {
 			return total, err
 		}
-		n, err := r.deliver(ctx, batch, token)
+		n, err := r.deliver(ctx, batch, token, mark.Add(r.lease))
 		total += n
 		if err != nil || len(batch) < r.batch || n == 0 {
 			return total, err
