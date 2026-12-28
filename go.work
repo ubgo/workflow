@@ -38,4 +38,10 @@ use (
 	// ./cli/e2e is test-only: it proves the command against the real admin
 	// handler, so the command itself stays standard library only.
 	./cli/e2e
+	// ./otel is a separate module: it needs the OpenTelemetry API, which an
+	// app that does not trace never downloads.
+	./otel
+	// ./otel/sdktest is test-only: it proves otel on the OpenTelemetry SDK,
+	// so the SDK stays out of the otel module.
+	./otel/sdktest
 )

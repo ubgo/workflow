@@ -1,0 +1,127 @@
+package sdktest
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+	wfotel "github.com/ubgo/workflow/otel"
+	otelapi "go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+)
+
+func TestEngineMetrics(t *testing.T) {
+	r := newRig(t)
+	fl := workflow.Define("otel-metrics", func(ctx workflow.Ctx, in item) (item, error) {
+		if err := workflow.Sleep(ctx, "nap", 20*time.Millisecond); err != nil {
+			return item{}, err
+		}
+		if err := workflow.Event(ctx, "note", "slept"); err != nil {
+			return item{}, err
+		}
+		return workflow.Run(ctx, "price", func(context.Context) (item, error) { return item{N: 7}, nil })
+	})
+	if _, err := onEngine(r, fl, item{1}); err != nil {
+		t.Fatal(err)
+	}
+	flow := attribute.String(wfotel.AttrFlow, "otel-metrics")
+	status := func(s string) attribute.KeyValue { return attribute.String(wfotel.AttrRunStatus, s) }
+	if n := r.sum(wfotel.MetricRunEnds, flow, status("done")); n != 1 {
+		t.Errorf("done runs %d", n)
+	}
+	if n := r.sum(wfotel.MetricRunEnds, flow); n != 1 {
+		t.Errorf("runs ended %d", n)
+	}
+	if n := r.sum(wfotel.MetricRunStatus, flow, status("running")); n < 2 {
+		t.Errorf("running %d", n)
+	}
+	if n := r.sum(wfotel.MetricRunStatus, flow, status("waiting")); n != 1 {
+		t.Errorf("waiting %d", n)
+	}
+	kind := func(k string) attribute.KeyValue { return attribute.String(wfotel.AttrCallKind, k) }
+	done := attribute.String(wfotel.AttrCallStatus, "done")
+	for _, k := range []string{"run", "sleep"} {
+		if n := r.sum(wfotel.MetricCallRecords, flow, kind(k), done); n != 1 {
+			t.Errorf("%s records %d", k, n)
+		}
+		if n := r.count(wfotel.MetricCallDuration, flow, kind(k), done); n != 1 {
+			t.Errorf("%s durations %d", k, n)
+		}
+	}
+	if n := r.sum(wfotel.MetricCallRecords, kind("event")); n != 0 {
+		t.Errorf("event records %d", n)
+	}
+	if n := r.sum(wfotel.MetricCallRecords, flow); n != 2 {
+		t.Errorf("records %d", n)
+	}
+	for _, m := range []string{wfotel.MetricTryDuration, wfotel.MetricCallRecords, wfotel.MetricCallDuration, wfotel.MetricRunStatus, wfotel.MetricRunEnds} {
+		keys := r.keys(m)
+		if len(keys) == 0 {
+			t.Errorf("%s has no points", m)
+		}
+		for k := range keys {
+			if k == wfotel.AttrRun || k == wfotel.AttrCallKey || k == wfotel.AttrCallTry || strings.HasPrefix(k, wfotel.AttrLabelPrefix) {
+				t.Errorf("%s has attribute %s", m, k)
+			}
+		}
+	}
+}
+
+// Without providers nothing is recorded, and the globals are never read.
+func TestNoGlobals(t *testing.T) {
+	spans, reader := tracetest.NewSpanRecorder(), sdkmetric.NewManualReader()
+	otelapi.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
+	otelapi.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	inst, err := wfotel.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fl := doFlow("otel-globals", tries())
+	if _, err := workflow.RunInline(context.Background(), fl, item{1}, workflow.Intercept(inst.Interceptor()), workflow.Observe(inst.Observer())); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(spans.Ended()); n != 0 {
+		t.Errorf("%d spans on the global provider", n)
+	}
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	for _, sm := range rm.ScopeMetrics {
+		if len(sm.Metrics) > 0 {
+			t.Errorf("metrics on the global provider: %v", sm.Scope.Name)
+		}
+	}
+}
+
+// Only a finished call with both times is timed, whatever a record carries.
+func TestCallDurationOnlyForFinished(t *testing.T) {
+	r := newRig(t)
+	obs := r.inst.Observer()
+	t0 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	for _, rec := range []journal.Record{
+		{Key: "a#0", Kind: journal.KindDo, Action: "a", Status: journal.StatusRetry, Started: t0, Ended: t0.Add(time.Second)},
+		{Key: "b#0", Kind: journal.KindDo, Action: "b", Status: journal.StatusDone, Started: t0.Add(time.Second), Ended: t0},
+		{Key: "c#0", Kind: journal.KindDo, Action: "c", Status: journal.StatusDone, Ended: t0},
+		{Key: "d#0", Kind: journal.KindDo, Action: "d", Status: journal.StatusDone, Started: t0, Ended: t0.Add(1500 * time.Millisecond)},
+	} {
+		obs(workflow.Observed{Run: "r_1", Flow: "direct", Record: rec})
+	}
+	if n := r.sum(wfotel.MetricCallRecords, attribute.String(wfotel.AttrFlow, "direct")); n != 4 {
+		t.Errorf("records %d", n)
+	}
+	data := r.metrics()[wfotel.MetricCallDuration].(metricdata.Histogram[float64])
+	if len(data.DataPoints) != 1 {
+		t.Fatalf("timed %d calls, want only d", len(data.DataPoints))
+	}
+	if p := data.DataPoints[0]; p.Sum != 1.5 || !has(p.Attributes, []attribute.KeyValue{attribute.String(wfotel.AttrCallAction, "d")}) {
+		t.Errorf("point %+v", p)
+	}
+}

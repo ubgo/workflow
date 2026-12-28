@@ -1,0 +1,56 @@
+package otel
+
+import (
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// Option is an option of New.
+type Option func(*config)
+
+type config struct {
+	tp       trace.TracerProvider
+	mp       metric.MeterProvider
+	spanName func(workflow.CallInfo) string
+	keep     func(key string) bool
+	tenant   string
+	clock    clock.Clock
+}
+
+// WithTracerProvider sets where spans go. Without it no span is made: the
+// global provider is never read.
+func WithTracerProvider(tp trace.TracerProvider) Option { return func(c *config) { c.tp = tp } }
+
+// WithMeterProvider sets where metrics go. Without it nothing is measured:
+// the global provider is never read.
+func WithMeterProvider(mp metric.MeterProvider) Option { return func(c *config) { c.mp = mp } }
+
+// WithSpanName names a try's span. Keep the names to a small set: never a run
+// id or a call key.
+func WithSpanName(fn func(workflow.CallInfo) string) Option {
+	return func(c *config) { c.spanName = fn }
+}
+
+// WithLabels records the run labels with these keys on every span, as
+// workflow.label.<key>. Labels are off by default: they can carry customer
+// ids into a trace backend. They never become metric attributes.
+func WithLabels(keys ...string) Option {
+	set := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		set[k] = true
+	}
+	return func(c *config) { c.keep = func(k string) bool { return set[k] } }
+}
+
+// WithAllLabels records every run label on every span.
+func WithAllLabels() Option { return func(c *config) { c.keep = func(string) bool { return true } } }
+
+// WithTenant records the run label named key as workflow.tenant on every
+// span. It is never a metric attribute.
+func WithTenant(key string) Option { return func(c *config) { c.tenant = key } }
+
+// WithClock sets the clock that times a try for MetricTryDuration; spans
+// take their times from the tracer. Default: the real clock.
+func WithClock(clk clock.Clock) Option { return func(c *config) { c.clock = clk } }
