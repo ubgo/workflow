@@ -18,6 +18,9 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 	if w.ID == "" {
 		return fmt.Errorf("%w: sqlrecorder: a run write needs an id", workflow.ErrMisuse)
 	}
+	if err := checkRun(w); err != nil {
+		return err
+	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		old, err := s.lockRun(ctx, tx, w.ID)
 		if err != nil {
@@ -62,8 +65,8 @@ func (s *Store) lockRun(ctx context.Context, tx *sql.Tx, id workflow.RunID) (*re
 // putLabels writes a run's labels, once: they name the run for good.
 func (s *Store) putLabels(ctx context.Context, tx *sql.Tx, id workflow.RunID, labels map[string]string) error {
 	for _, k := range slices.Sorted(maps.Keys(labels)) {
-		if _, err := tx.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("labels")+" (run_id, k, v) VALUES (?, ?, ?)"),
-			string(id), k, labels[k]); err != nil {
+		if _, err := tx.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("labels")+" (run_id, kh, vh, k, v) VALUES (?, ?, ?, ?, ?)"),
+			string(id), digest(k), digest(labels[k]), clean(k), clean(labels[k])); err != nil {
 			return err
 		}
 	}
@@ -79,7 +82,20 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 	if len(calls) == 0 {
 		return nil
 	}
+	for _, w := range calls {
+		w.Run = run
+		if err := checkCall(w); err != nil {
+			return err
+		}
+	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		// calls came back to a trimmed run (it ran again, or was copied
+		// again): a later prune trims them again. The run row is written
+		// first, so every write locks a run before its calls.
+		if _, err := tx.ExecContext(ctx, s.d.bind("UPDATE "+s.table("runs")+" SET trimmed = 0 WHERE id = ? AND trimmed <> 0"),
+			string(run)); err != nil {
+			return err
+		}
 		for _, w := range calls {
 			w.Run = run
 			if err := s.putCall(ctx, tx, w); err != nil {

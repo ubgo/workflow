@@ -28,7 +28,7 @@ func TestNewRefusesNoStore(t *testing.T) {
 }
 
 // The observer copies each status change and each saved record; by default
-// no output is kept, only its size, and event lines are.
+// no output or event line is kept, only its size; Events keeps event lines.
 func TestObserverRecordsRun(t *testing.T) {
 	r := newRig(t, rigOpts{observe: true}, greet)
 	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1", Secret: "pw"})
@@ -48,11 +48,22 @@ func TestObserverRecordsRun(t *testing.T) {
 		t.Fatalf("price %+v (found %v)", price, ok)
 	}
 	note, ok := call(run, "note#0")
-	if !ok || note.Kind != journal.KindEvent || !strings.Contains(string(note.Output), "priced") || !strings.Contains(string(note.Output), "tok-1") {
-		t.Fatalf("note %+v", note)
+	if !ok || note.Kind != journal.KindEvent || note.Output != nil || note.OutputSize == 0 {
+		t.Fatalf("an event line kept by default: %+v", note)
 	}
 	if st := r.rec.Stats(); st.Dropped != 0 || st.Failed != 0 || st.Written == 0 {
 		t.Fatalf("stats %+v", st)
+	}
+
+	ev := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Events(1 << 10)}}, greet)
+	h, err = greet.Start(ev.ctx, ev.eng, order{ID: "o2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev.settle()
+	note, _ = call(ev.run(h.Ref().ID), "note#0")
+	if !strings.Contains(string(note.Output), "priced") || !strings.Contains(string(note.Output), "tok-1") {
+		t.Fatalf("Events did not keep the line: %+v", note)
 	}
 }
 
@@ -63,7 +74,7 @@ func TestRedactAndBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Outputs(1 << 10), recorder.Redact(red)}}, greet)
+	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Outputs(1 << 10), recorder.Events(1 << 10), recorder.Redact(red)}}, greet)
 	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
 	if err != nil {
 		t.Fatal(err)
@@ -131,12 +142,24 @@ func TestObserverNeverBlocksAndReconcileFills(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := r.rec.Stats()
-	if st.Dropped == 0 || r.errs.count(recorder.OpDrop) != int(st.Dropped) {
-		t.Fatalf("stats %+v, drop errors %d", st, r.errs.count(recorder.OpDrop))
+	if st.Dropped == 0 || r.errs.count(recorder.OpDrop) != 0 {
+		t.Fatalf("stats %+v, drop errors told on the engine's goroutine: %d", st, r.errs.count(recorder.OpDrop))
 	}
 	if _, err := r.store.Run(r.ctx, h.Ref().ID); !errors.Is(err, workflow.ErrNotFound) {
 		t.Fatalf("the run is in the history before any write: %v", err)
 	}
+	// the writer tells OnError of the burst, once
+	wctx, wstop := context.WithCancel(r.ctx)
+	wdone := make(chan struct{})
+	go func() { _ = r.rec.Run(wctx); close(wdone) }()
+	if err := r.rec.Flush(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.errs.count(recorder.OpDrop); n != 1 {
+		t.Fatalf("drop errors %d, want one for the burst", n)
+	}
+	wstop()
+	<-wdone
 
 	rc := r.reconciler()
 	rep := r.once(rc)

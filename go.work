@@ -56,4 +56,7 @@ use (
 	// ./recorder/sqlrecorder/sqlitetest is test-only: it runs the store on a
 	// real SQLite file, so the driver stays out of sqlrecorder.
 	./recorder/sqlrecorder/sqlitetest
+	// ./recorder/sqlrecorder/sqltest is test-only: Postgres and MySQL, each
+	// when its DSN is set.
+	./recorder/sqlrecorder/sqltest
 )

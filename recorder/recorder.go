@@ -19,6 +19,7 @@ type Recorder struct {
 	queue   chan item
 	running atomic.Bool
 	dropped atomic.Int64
+	unsaid  atomic.Int64 // drops not yet told to OnError
 	failed  atomic.Int64
 	written atomic.Int64
 }
@@ -45,15 +46,23 @@ func (r *Recorder) Store() Store { return r.store }
 // Observer is the recorder as a workflow.Observer: engine.Observe(rec.Observer())
 // or workflow.Observe for RunInline. It stamps the notice with the
 // recorder's clock and hands it to the writer; when the buffer is full the
-// notice is dropped and counted.
+// notice is dropped and counted, and the writer tells OnError later, so no
+// app code runs on the engine's goroutine.
 func (r *Recorder) Observer() workflow.Observer {
 	return func(o workflow.Observed) {
 		select {
 		case r.queue <- item{o: o, at: r.opt.clock.Now()}:
 		default:
 			r.dropped.Add(1)
-			r.opt.fail(OpDrop, fmt.Errorf("%w: run %s", ErrDropped, o.Run))
+			r.unsaid.Add(1)
 		}
+	}
+}
+
+// tellDrops tells OnError of the notices dropped since it last did.
+func (r *Recorder) tellDrops() {
+	if n := r.unsaid.Swap(0); n > 0 {
+		r.opt.fail(OpDrop, fmt.Errorf("%w (%d notices)", ErrDropped, n))
 	}
 }
 
@@ -70,6 +79,7 @@ func (r *Recorder) Run(ctx context.Context) error {
 			r.handle(ctx, it)
 		case <-ctx.Done():
 			r.drain(context.WithoutCancel(ctx))
+			r.tellDrops()
 			return nil
 		}
 	}
@@ -118,6 +128,7 @@ func (r *Recorder) Stats() Stats {
 
 // handle writes one notice.
 func (r *Recorder) handle(ctx context.Context, it item) {
+	r.tellDrops()
 	if it.flush != nil {
 		close(it.flush)
 		return

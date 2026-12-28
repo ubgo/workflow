@@ -66,6 +66,7 @@ var layers = map[string]layer{
 	"recorder/recordertest":           operations,
 	"recorder/sqlrecorder":            operations,
 	"recorder/sqlrecorder/sqlitetest": repository,
+	"recorder/sqlrecorder/sqltest":    repository,
 }
 
 // layerPrefixes cover the modules whose packages all share one layer.

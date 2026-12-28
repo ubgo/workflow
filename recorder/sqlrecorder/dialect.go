@@ -10,7 +10,7 @@ import (
 type Dialect struct {
 	name      string
 	dollar    bool   // $1 placeholders instead of ?
-	key       string // a column that is part of a key or an index
+	key       string // a column that is part of a key or an index: exact bytes, up to KeyLimit
 	text      string // a long text
 	blob      string // bytes
 	forUpdate string // the suffix that locks the rows a read in a write returns
@@ -21,7 +21,10 @@ type Dialect struct {
 var (
 	SQLite   = Dialect{name: "sqlite", key: "TEXT", text: "TEXT", blob: "BLOB"}
 	Postgres = Dialect{name: "postgres", dollar: true, key: "TEXT", text: "TEXT", blob: "BYTEA", forUpdate: " FOR UPDATE"}
-	MySQL    = Dialect{name: "mysql", key: "VARCHAR(255)", text: "MEDIUMTEXT", blob: "LONGBLOB", forUpdate: " FOR UPDATE", inlineIdx: true}
+	// MySQL keys are VARBINARY: compared byte for byte, never by a
+	// collation that would fold case, and short enough for InnoDB's index
+	// limit with every key of the calls table together.
+	MySQL = Dialect{name: "mysql", key: "VARBINARY(512)", text: "MEDIUMTEXT", blob: "LONGBLOB", forUpdate: " FOR UPDATE", inlineIdx: true}
 )
 
 // Name is the dialect's name.

@@ -142,8 +142,8 @@ func (s *Store) filter(q recorder.Query) ([]string, []any) {
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(q.Labels)) {
-		where = append(where, "EXISTS (SELECT 1 FROM "+s.table("labels")+" l WHERE l.run_id = "+s.table("runs")+".id AND l.k = ? AND l.v = ?)")
-		args = append(args, k, q.Labels[k])
+		where = append(where, "EXISTS (SELECT 1 FROM "+s.table("labels")+" l WHERE l.run_id = "+s.table("runs")+".id AND l.kh = ? AND l.vh = ?)")
+		args = append(args, digest(k), digest(q.Labels[k]))
 	}
 	if !q.From.IsZero() {
 		where, args = append(where, "created >= ?"), append(args, nanos(q.From))

@@ -9,7 +9,7 @@ import (
 // Defaults of a Recorder.
 const (
 	DefaultBuffer = 1024 // notices waiting for the writer
-	DefaultEvents = 4096 // bytes of an event line
+	DefaultEvents = 0    // bytes of an event line: none unless asked
 )
 
 // Option sets up a Recorder.
@@ -43,15 +43,18 @@ func Outputs(max int) Option { return func(o *options) { o.outputs = max } }
 func Inputs(max int) Option { return func(o *options) { o.inputs = max } }
 
 // Events keeps event lines up to max bytes each, after redaction; 0 keeps
-// none. The default is DefaultEvents.
+// none. The default is DefaultEvents: none, since an event's attributes are
+// the app's data and the history is closed by default.
 func Events(max int) Option { return func(o *options) { o.events = max } }
 
 // Redact sets the Redactor every kept body and error message passes first.
 func Redact(r Redactor) Option { return func(o *options) { o.redact = r } }
 
-// OnError is told of every write that failed and every notice dropped. A
-// failed write never fails a run. The default ignores them; Recorder.Stats
-// counts them either way.
+// OnError is told of every write that failed and of notices dropped (as one
+// call per burst, with how many). A failed write never fails a run. It runs
+// on Recorder.Run's or Reconciler.Run's goroutine, never on the engine's, and
+// holds up that writer while it runs, so it should return soon. The default
+// ignores them; Recorder.Stats counts them either way.
 func OnError(f func(op WriteOp, err error)) Option { return func(o *options) { o.onError = f } }
 
 // WriteOp is what failed.
@@ -67,7 +70,7 @@ const (
 )
 
 // ErrDropped is the error OnError gets with OpDrop.
-var ErrDropped = errors.New("recorder: the buffer is full; the notice was dropped")
+var ErrDropped = errors.New("recorder: the buffer was full; notices were dropped")
 
 func newOptions(opts []Option) options {
 	o := options{clock: clock.Real{}, buffer: DefaultBuffer, events: DefaultEvents}

@@ -14,6 +14,7 @@ import (
 // their history elsewhere through Retention.Archive. Its zero value is not
 // usable: call NewMemoryStore.
 type MemoryStore struct {
+	prune sync.Mutex // one Prune at a time
 	mu    sync.Mutex
 	runs  map[workflow.RunID]*Run
 	calls map[workflow.RunID]map[CallIdentity]*Call
@@ -48,6 +49,9 @@ func (s *MemoryStore) PutCalls(_ context.Context, run workflow.RunID, calls []Ca
 	if m == nil {
 		m = map[CallIdentity]*Call{}
 		s.calls[run] = m
+	}
+	if r := s.runs[run]; r != nil && len(calls) > 0 {
+		r.Trimmed = false // calls came back: a later prune trims them again
 	}
 	for _, w := range calls {
 		w = w.Clone()
@@ -135,31 +139,34 @@ func cmpDesc(a, b workflow.RunID) int {
 	return 0
 }
 
-// Prune implements Store.
+// Prune implements Store. Prunes take turns, and each stage checks again,
+// under the lock, that the run is still due, so a run written meanwhile (its
+// calls came back, it ran again) is kept.
 func (s *MemoryStore) Prune(ctx context.Context, now time.Time, ret Retention) (PruneResult, error) {
 	batch, err := ret.BatchSize()
 	if err != nil {
 		return PruneResult{}, err
 	}
-	var res PruneResult
+	s.prune.Lock()
+	defer s.prune.Unlock()
+	res := PruneResult{Orphans: s.orphans(now, ret)}
 	for {
 		trim, drop := s.due(now, ret, batch)
 		if len(trim) == 0 && len(drop) == 0 {
 			return res, nil
 		}
-		s.trim(trim)
-		res.Trimmed += len(trim)
+		res.Trimmed += s.trim(trim, now, ret)
 		if len(drop) == 0 {
 			continue
 		}
 		if ret.Archive != nil {
-			if err := ret.Archive(ctx, s.copies(drop)); err != nil {
+			runs := s.copies(drop)
+			if err := ret.Archive(ctx, runs); err != nil {
 				return res, fmt.Errorf("recorder: archive: %w", err)
 			}
-			res.Archived += len(drop)
+			res.Archived += len(runs)
 		}
-		s.drop(drop)
-		res.Deleted += len(drop)
+		res.Deleted += s.drop(drop, now, ret)
 	}
 }
 
@@ -179,13 +186,21 @@ func (s *MemoryStore) due(now time.Time, ret Retention, batch int) (trim, drop [
 	return trim, drop
 }
 
-func (s *MemoryStore) trim(ids []workflow.RunID) {
+// trim drops the calls of the runs still due for it.
+func (s *MemoryStore) trim(ids []workflow.RunID, now time.Time, ret Retention) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	n := 0
 	for _, id := range ids {
-		delete(s.calls, id)
-		s.runs[id].Trimmed = true
+		if r := s.runs[id]; r != nil {
+			if t, _ := ret.Due(*r, now); t {
+				delete(s.calls, id)
+				r.Trimmed = true
+				n++
+			}
+		}
 	}
+	return n
 }
 
 func (s *MemoryStore) copies(ids []workflow.RunID) []Run {
@@ -193,20 +208,58 @@ func (s *MemoryStore) copies(ids []workflow.RunID) []Run {
 	defer s.mu.Unlock()
 	out := make([]Run, 0, len(ids))
 	for _, id := range ids {
-		r := s.runs[id].Clone()
-		r.Calls = s.callsOf(id)
-		out = append(out, r)
+		if r := s.runs[id]; r != nil {
+			c := r.Clone()
+			c.Calls = s.callsOf(id)
+			out = append(out, c)
+		}
 	}
 	return out
 }
 
-func (s *MemoryStore) drop(ids []workflow.RunID) {
+// drop deletes the runs still due for it.
+func (s *MemoryStore) drop(ids []workflow.RunID, now time.Time, ret Retention) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	n := 0
 	for _, id := range ids {
-		delete(s.runs, id)
-		delete(s.calls, id)
+		if r := s.runs[id]; r != nil {
+			if _, d := ret.Due(*r, now); d {
+				delete(s.runs, id)
+				delete(s.calls, id)
+				n++
+			}
+		}
 	}
+	return n
+}
+
+// orphans deletes calls of runs the store holds no row for, once their
+// latest write is older than the retention's OrphanAge.
+func (s *MemoryStore) orphans(now time.Time, ret Retention) int {
+	age, ok := ret.OrphanAge()
+	if !ok {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for id, m := range s.calls {
+		if _, held := s.runs[id]; held {
+			continue
+		}
+		var latest time.Time
+		for _, c := range m {
+			if c.At.After(latest) {
+				latest = c.At
+			}
+		}
+		if now.Sub(latest) >= age {
+			n += len(m)
+			delete(s.calls, id)
+		}
+	}
+	return n
 }
 
 var _ Store = (*MemoryStore)(nil)

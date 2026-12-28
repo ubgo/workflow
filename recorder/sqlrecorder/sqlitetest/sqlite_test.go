@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -268,5 +269,114 @@ func idle(ctx context.Context, eng *engine.Engine) error {
 			_ = eng.Idle(poke)
 			cancel()
 		}
+	}
+}
+
+// The longest names the engine allows (a 128-byte flow name and call ids, a
+// 255-byte run key) land, and long labels, and labels that differ only in
+// case, are found exactly.
+func TestLongestKeys(t *testing.T) {
+	s, _ := open(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	long := func(c string, n int) string { return strings.Repeat(c, n) }
+	fl := workflow.Define(long("f", 128), func(ctx workflow.Ctx, v in) (int, error) {
+		n, err := workflow.Run(ctx, long("r", 128), func(context.Context) (int, error) { return v.N, nil })
+		if err != nil {
+			return 0, err
+		}
+		return n, workflow.Event(ctx, long("e", 128), "said")
+	})
+	c := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	rec, err := recorder.New(s, recorder.Clock(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(memory.New(memory.WithClock(c)), engine.Clock(c), engine.Observe(rec.Observer()))
+	w := eng.Worker()
+	if err := w.Register(fl); err != nil {
+		t.Fatal(err)
+	}
+	runCtx, stop := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = w.Start(runCtx) }()
+	go func() { defer wg.Done(); _ = rec.Run(runCtx) }()
+	defer func() { stop(); wg.Wait() }()
+	labels := map[string]string{"Tenant": long("v", 2000), "tenant": "lower"}
+	h, err := fl.Start(ctx, eng, in{N: 1}, workflow.Key(long("k", 255)), workflow.Labels(labels))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := idle(ctx, eng); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := rec.Stats(); st.Failed != 0 {
+		t.Fatalf("writes failed: %+v", st)
+	}
+	src, err := recorder.FromEngine(eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := rec.Reconciler(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := rc.Once(ctx); err != nil || rep.Copied != 1 || rep.Failed != 0 {
+		t.Fatalf("reconcile %+v %v", rep, err)
+	}
+	r, err := s.Run(ctx, h.Ref().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	longest := 0
+	for _, c := range r.Calls {
+		longest = max(longest, len(c.Key), len(c.Instance))
+	}
+	if len(r.Calls) != 2 || longest > sqlrecorder.KeyLimit || len(r.Flow) != 128 {
+		t.Fatalf("calls %d, longest key %d, flow %d", len(r.Calls), longest, len(r.Flow))
+	}
+	for k, v := range labels {
+		p, err := s.Runs(ctx, recorder.Query{Labels: map[string]string{k: v}})
+		if err != nil || len(p.Runs) != 1 {
+			t.Fatalf("label %q: %d runs, %v", k, len(p.Runs), err)
+		}
+	}
+	if p, err := s.Runs(ctx, recorder.Query{Labels: map[string]string{"TENANT": "lower"}}); err != nil || len(p.Runs) != 0 {
+		t.Fatalf("a label matched in another case: %d runs, %v", len(p.Runs), err)
+	}
+}
+
+// A key past KeyLimit, or one that is not UTF-8 text, is refused; free text
+// with a NUL byte or invalid UTF-8 is stored cleaned.
+func TestKeysRefusedTextCleaned(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, w := range []recorder.Run{
+		{ID: workflow.RunID(strings.Repeat("x", sqlrecorder.KeyLimit+1)), Status: workflow.StatusRunning, At: at},
+		{ID: "r1", Flow: "f\x00", Status: workflow.StatusRunning, At: at},
+		{ID: "r1", Instance: "\xff", Status: workflow.StatusRunning, At: at},
+	} {
+		if err := s.PutRun(ctx, w); !errors.Is(err, workflow.ErrMisuse) {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+	if err := s.PutCalls(ctx, "r1", []recorder.Call{{Key: strings.Repeat("k", sqlrecorder.KeyLimit+1), At: at}}); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("call key: %v", err)
+	}
+	if err := s.PutRun(ctx, recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusFailed, At: at,
+		Err: &recorder.Error{Msg: "bad\x00byte \xff", Code: "c"}}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Run(ctx, "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Err == nil || r.Err.Msg != "bad\uFFFDbyte \uFFFD" {
+		t.Fatalf("error text %+v", r.Err)
 	}
 }

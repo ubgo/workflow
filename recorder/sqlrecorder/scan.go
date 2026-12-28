@@ -42,22 +42,22 @@ func runArgs(r recorder.Run) ([]any, error) {
 		labels = sql.NullString{String: string(b), Valid: true}
 	}
 	msg, code := errArgs(r.Err)
-	return []any{string(r.ID), r.Flow, r.Key, r.Version, r.Instance, r.Generation, r.Attempt, labels, r.Source, string(r.Status),
-		msg, code, r.Output, r.OutputSize, r.OutputCodec, r.Input, r.InputSize, r.InputCodec, nanos(r.Created), nanos(r.Ended),
-		nanos(r.At), r.Synced, boolInt(r.Trimmed)}, nil
+	return []any{string(r.ID), r.Flow, clean(r.Key), r.Version, r.Instance, r.Generation, r.Attempt, labels, r.Source, string(r.Status),
+		msg, code, r.Output, r.OutputSize, clean(r.OutputCodec), r.Input, r.InputSize, clean(r.InputCodec), nanos(r.Created), nanos(r.Ended),
+		nanos(r.At), clean(r.Synced), boolInt(r.Trimmed)}, nil
 }
 
 func callArgs(c recorder.Call) []any {
 	msg, code := errArgs(c.Err)
-	return []any{string(c.Run), c.Instance, c.Attempt, c.Key, c.ID, string(c.Kind), c.Action, string(c.Status), c.Child, c.Tries,
-		c.Snoozes, c.Output, c.OutputSize, c.OutputCodec, msg, code, nanos(c.Started), nanos(c.Ended), c.Seq, nanos(c.At)}
+	return []any{string(c.Run), c.Instance, c.Attempt, c.Key, clean(c.ID), string(c.Kind), clean(c.Action), string(c.Status), clean(c.Child),
+		c.Tries, c.Snoozes, c.Output, c.OutputSize, clean(c.OutputCodec), msg, code, nanos(c.Started), nanos(c.Ended), c.Seq, nanos(c.At)}
 }
 
 func errArgs(e *recorder.Error) (sql.NullString, sql.NullString) {
 	if e == nil {
 		return sql.NullString{}, sql.NullString{}
 	}
-	return sql.NullString{String: e.Msg, Valid: true}, sql.NullString{String: e.Code, Valid: true}
+	return sql.NullString{String: clean(e.Msg), Valid: true}, sql.NullString{String: clean(e.Code), Valid: true}
 }
 
 func errOf(msg, code sql.NullString) *recorder.Error {

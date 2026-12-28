@@ -89,9 +89,29 @@ func (r Retention) Due(run Run, now time.Time) (trim, drop bool) {
 	return trim, drop
 }
 
+// OrphanAge is how long a store keeps the calls of a run it holds no row
+// for (a run whose status notices were all lost, or that was pruned before
+// late notices came), counted from their latest write (Call.At): the longest
+// Runs age of the retention. ok is false when a rule keeps runs forever, and
+// then such calls are kept too, since their run may be one of its flows.
+func (r Retention) OrphanAge() (age time.Duration, ok bool) {
+	if r.Rule.Runs == 0 {
+		return 0, false
+	}
+	age = r.Rule.Runs
+	for _, rule := range r.PerFlow {
+		if rule.Runs == 0 {
+			return 0, false
+		}
+		age = max(age, rule.Runs)
+	}
+	return age, true
+}
+
 // PruneResult says what a prune did.
 type PruneResult struct {
 	Trimmed  int // runs whose calls were dropped
 	Deleted  int // runs deleted
 	Archived int // runs handed to Archive
+	Orphans  int // calls deleted whose run the store held no row for
 }

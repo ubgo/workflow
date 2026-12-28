@@ -10,6 +10,7 @@ import (
 // Migrate runs the same statements. Every statement is safe to run again.
 func (s *Store) Schema() []string {
 	d, p := s.d, s.prefix
+	k, t, bl := d.key, d.text, d.blob
 	runs := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %sruns (
   id %s NOT NULL PRIMARY KEY,
   flow %s NOT NULL,
@@ -34,7 +35,7 @@ func (s *Store) Schema() []string {
   seen BIGINT NOT NULL,
   synced %s NOT NULL,
   trimmed BIGINT NOT NULL%s
-)`, p, d.key, d.key, d.text, d.key, d.text, d.key, d.key, d.text, d.text, d.blob, d.key, d.blob, d.key, d.text,
+)`, p, k, k, t, k, t, k, k, t, t, bl, t, bl, t, t,
 		s.inline("runs_created", "created, id", "runs_ended", "status, ended", "runs_flow", "flow, created"))
 	calls := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %scalls (
   run_id %s NOT NULL,
@@ -58,26 +59,31 @@ func (s *Store) Schema() []string {
   seq BIGINT NOT NULL,
   seen BIGINT NOT NULL,
   PRIMARY KEY (run_id, instance, attempt, ckey)
-)`, p, d.key, d.key, d.key, d.text, d.key, d.text, d.key, d.text, d.blob, d.key, d.text, d.text)
+)`, p, k, k, k, t, k, t, k, t, bl, t, t, t)
+	// labels are found by digests of their key and value (64 hex digits
+	// each), so a label of any length and case is indexed exactly; k and v
+	// keep the text
 	labels := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %slabels (
   run_id %s NOT NULL,
+  kh %s NOT NULL,
+  vh %s NOT NULL,
   k %s NOT NULL,
   v %s NOT NULL,
-  PRIMARY KEY (run_id, k)%s
-)`, p, d.key, d.key, d.key, s.inline("labels_kv", "k, v"))
+  PRIMARY KEY (run_id, kh)%s
+)`, p, k, k, k, t, t, s.inline("labels_kv", "kh, vh"))
 	archive := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %sarchive (
   id %s NOT NULL PRIMARY KEY,
   flow %s NOT NULL,
   ended BIGINT NOT NULL,
   body %s NOT NULL%s
-)`, p, d.key, d.key, d.blob, s.inline("archive_ended", "ended"))
+)`, p, k, k, bl, s.inline("archive_ended", "ended"))
 	out := []string{runs, calls, labels, archive}
 	if !d.inlineIdx {
 		out = append(out,
 			s.index("runs_created", "runs", "created, id"),
 			s.index("runs_ended", "runs", "status, ended"),
 			s.index("runs_flow", "runs", "flow, created"),
-			s.index("labels_kv", "labels", "k, v"),
+			s.index("labels_kv", "labels", "kh, vh"),
 			s.index("archive_ended", "archive", "ended"))
 	}
 	return out

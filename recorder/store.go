@@ -1,6 +1,7 @@
 package recorder
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -50,9 +51,10 @@ type Store interface {
 // Fields that name the run (Flow, Key, Labels, Source, Created, the input)
 // are filled once and never replaced. The status and what goes with it
 // (Status, Err, Ended, Output, Version, Instance, Generation, Attempt) are
-// taken from the write when it has a status seen no earlier than the row's
-// (At): a stale notice never takes a run back. Synced is set by a write that
-// has one; Trimmed is the store's.
+// taken from the write when it is ahead of the row (Ahead): a stale write
+// never takes a run back, whichever clock stamped it. Synced is set only
+// with a status that landed, so a copy that lost is made again; Trimmed is
+// the store's.
 func MergeRun(old *Run, w Run) Run {
 	if old == nil {
 		w.Trimmed = false
@@ -73,15 +75,16 @@ func MergeRun(old *Run, w Run) Run {
 	if r.InputSize == 0 && w.InputSize > 0 {
 		r.Input, r.InputSize, r.InputCodec = w.Input, w.InputSize, w.InputCodec
 	}
-	if w.Status != "" && !w.At.Before(r.At) {
-		r.Status, r.At, r.Err, r.Ended = w.Status, w.At, w.Err, w.Ended
-		fillInt(&r.Version, w.Version)
-		fill(&r.Instance, w.Instance)
-		fillInt(&r.Generation, w.Generation)
-		fillInt(&r.Attempt, w.Attempt)
-		if w.OutputSize > 0 || w.Status != workflow.StatusDone {
-			r.Output, r.OutputSize, r.OutputCodec = w.Output, w.OutputSize, w.OutputCodec
-		}
+	if w.Status == "" || !Ahead(w, r) {
+		return r
+	}
+	r.Status, r.At, r.Err, r.Ended = w.Status, w.At, w.Err, w.Ended
+	fillInt(&r.Version, w.Version)
+	fill(&r.Instance, w.Instance)
+	fillInt(&r.Generation, w.Generation)
+	fillInt(&r.Attempt, w.Attempt)
+	if w.OutputSize > 0 || w.Status != workflow.StatusDone {
+		r.Output, r.OutputSize, r.OutputCodec = w.Output, w.OutputSize, w.OutputCodec
 	}
 	if w.Synced != "" {
 		r.Synced = w.Synced
@@ -89,23 +92,88 @@ func MergeRun(old *Run, w Run) Run {
 	return r
 }
 
-// MergeCall is how a call write lands on the row a store holds (nil: none).
-// A finished call is never taken back to unfinished; otherwise the write
-// wins when it was seen no earlier than the row (At).
+// Ahead reports whether a status write w is later than the row r's status.
+// Writer clocks are never compared across writers first, since replicas'
+// clocks differ:
+//
+//  1. When both carry the engine's progress (an Attempt, which only writes
+//     read from the journal have), the later (Generation, Attempt) wins.
+//  2. Then the status: an ended run (done, cancelled) is ahead of a stopped
+//     one that may run again (failed, changed), which is ahead of a live one.
+//  3. At an equal status, a write read from the journal wins over a notice.
+//  4. Only between two notices of an equal status does the clock decide
+//     (At), and a tie goes to the write.
+func Ahead(w, r Run) bool {
+	if r.Status == "" {
+		return true
+	}
+	if known(w) && known(r) {
+		if c := cmp.Or(cmp.Compare(w.Generation, r.Generation), cmp.Compare(w.Attempt, r.Attempt)); c != 0 {
+			return c > 0
+		}
+	}
+	if c := cmp.Compare(rank(w.Status), rank(r.Status)); c != 0 {
+		return c > 0
+	}
+	if known(w) {
+		return true
+	}
+	if known(r) {
+		return false
+	}
+	return !w.At.Before(r.At)
+}
+
+// known reports whether a write carries the engine's progress: the
+// Reconciler's do, an Observer's notice does not.
+func known(r Run) bool { return r.Attempt > 0 }
+
+// rank orders run statuses within one attempt.
+func rank(s workflow.RunStatus) int {
+	switch {
+	case s.Ended():
+		return 2
+	case s.Stopped():
+		return 1
+	}
+	return 0
+}
+
+// MergeCall is how a call write lands on the row a store holds (nil: none):
+// the write replaces the row when it is ahead (CallAhead); a row kept learns
+// the write's Seq when it had none.
 func MergeCall(old *Call, w Call) Call {
 	if old == nil {
 		return w
 	}
-	if old.Finished() && !w.Finished() {
-		return *old
-	}
-	if w.At.Before(old.At) && !(w.Finished() && !old.Finished()) {
-		return *old
+	if !CallAhead(w, *old) {
+		r := *old
+		if r.Seq == 0 {
+			r.Seq = w.Seq
+		}
+		return r
 	}
 	if w.Seq == 0 {
 		w.Seq = old.Seq
 	}
 	return w
+}
+
+// CallAhead reports whether a call write w is later than the row r: a
+// finished call over an unfinished one, then more tries and snoozes, then a
+// write read from the journal (it has a Seq) over a notice, and only between
+// two notices the clock (At).
+func CallAhead(w, r Call) bool {
+	if wf, rf := w.Finished(), r.Finished(); wf != rf {
+		return wf
+	}
+	if c := cmp.Compare(w.Tries+w.Snoozes, r.Tries+r.Snoozes); c != 0 {
+		return c > 0
+	}
+	if (w.Seq != 0) != (r.Seq != 0) {
+		return w.Seq != 0
+	}
+	return !w.At.Before(r.At)
 }
 
 // once sets an empty field.
