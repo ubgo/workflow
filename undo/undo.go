@@ -107,10 +107,13 @@ func (s skipOption) undoOpt(c *settings) {
 // Skip names effects the caller dealt with by hand (or that need no undo), so
 // Run neither refuses over them nor undoes them. A name is the call's key as
 // the run page shows it ("charge#0"), and inside a child the parent's call
-// first ("pay#0/charge#0").
+// first ("pay#0/charge#0"). A reset renames calls (the one it moves becomes
+// "a1/charge#0", and the call run again takes "charge#0"), so take names from
+// the latest refusal, never from one before a reset.
 func Skip(keys ...string) Option { return skipOption(keys) }
 
-// Result lists the effects an undo run undid, in the order it undid them.
+// Result lists the effects that stand undone, in the order Run reached them:
+// those this call undid and those an earlier call had undone already.
 type Result struct {
 	Undone []string `json:"undone"`
 }
@@ -199,7 +202,9 @@ type stepInput struct {
 // undoStep undoes one effect as a run of its own, named from the effect
 // alone: a run already done returns its saved result and undoes nothing
 // again, whichever Run call or options reach it; a run that failed is reset
-// from its call, which a keyed Do runs again under the same key.
+// from its call, which a keyed Do runs again under the same key. Two Run
+// calls at once may both reset one failed undo run, so its Undo may run
+// twice under one CallKey: an Undoer must be idempotent by that key.
 func undoStep(ctx context.Context, store journal.InlineStore, a Action, s step) error {
 	in := stepInput{Action: s.Action, Run: s.Run, Effect: s.ID}
 	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, in stepInput) (bool, error) {

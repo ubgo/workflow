@@ -13,6 +13,7 @@ package update
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -84,7 +85,8 @@ func replyID(request string) string { return "reply-" + request }
 // request, so a later reset or resume may still act on it. Replies are read
 // as JSON: on a host whose codec seals payloads (codec.Encrypted), a reply is
 // an ErrDecode error, though the run already acted on the request, so asking
-// again acts on it twice.
+// again acts on it twice. Inside a call, a try that runs again asks the same
+// request and gets its reply; see requestID.
 func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflow.Signal[Request[Q]], q Q, opts ...AskOption) (A, error) {
 	var zero A
 	set := askSettings{poll: DefaultPoll}
@@ -96,24 +98,27 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	if set.poll <= 0 {
 		set.poll = DefaultPoll
 	}
+	id, opts2, err := requestID(ctx, to, sig.Name(), q)
+	if err != nil {
+		return zero, err
+	}
+	want := replyID(id)
 	before, err := h.Export(ctx, to)
 	if err != nil {
 		return zero, err
+	}
+	// A try that runs again finds the reply its first try got.
+	if a, found, err := replyIn[A](before, want); found || err != nil {
+		return a, err
 	}
 	// A stopped run takes no request now, but would act on one kept for a
 	// later reset or resume: so none is sent.
 	if before.Status.Stopped() {
 		return zero, fmt.Errorf("%w: run %s is %s", ErrNoReply, before.Run, before.Status)
 	}
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	if err := workflow.Send(ctx, h, to, sig, Request[Q]{ID: id, Body: q}, opts2...); err != nil {
 		return zero, err
 	}
-	id := hex.EncodeToString(b[:])
-	if err := workflow.Send(ctx, h, to, sig, Request[Q]{ID: id, Body: q}); err != nil {
-		return zero, err
-	}
-	want := replyID(id)
 	t := time.NewTimer(set.poll)
 	defer t.Stop()
 	for {
@@ -195,6 +200,33 @@ func replyIn[A any](v journal.View, want string) (A, bool, error) {
 	return a, false, nil
 }
 
+// requestID names one request. Inside a call it is derived from the call's
+// key, the target run, the signal and the request, and sent as the delivery
+// id, so a try that runs again reaches the same request (and its reply)
+// instead of sending a second one; two equal asks in one call are one
+// request. Outside a call it is random.
+func requestID[Q any](ctx context.Context, to workflow.RunRef, sig string, q Q) (string, []workflow.SendOption, error) {
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", nil, err
+		}
+		return hex.EncodeToString(b[:]), nil, nil
+	}
+	body, err := json.Marshal(q)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: update: the request: %v", workflow.ErrMisuse, err)
+	}
+	h := sha256.New()
+	for _, part := range []string{key, to.Flow, string(to.ID), sig, string(body)} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	id := hex.EncodeToString(h.Sum(nil)[:16])
+	return id, []workflow.SendOption{workflow.DeliveryID("update-" + id)}, nil
+}
+
 // inPast reports whether an attempt of v's generation that a reset ended
 // saved the reply.
 func inPast(v journal.View, want string) bool {
@@ -212,7 +244,8 @@ func inPast(v journal.View, want string) bool {
 }
 
 // Reply answers a request inside the flow: fn runs once, and its result is
-// the reply Ask returns.
+// the reply Ask returns. It must be called in the run that was asked: Ask
+// reads that run's records, never a child's.
 func Reply[Q, A any](ctx workflow.Ctx, r Request[Q], fn func(context.Context, Q) (A, error)) (A, error) {
 	return workflow.Run(ctx, replyID(r.ID), func(c context.Context) (A, error) { return fn(c, r.Body) })
 }

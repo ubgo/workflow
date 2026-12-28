@@ -267,12 +267,27 @@ func TestAskReportsAFailedReplyAndAStoppedRun(t *testing.T) {
 
 // resettingHost resets the run from its start once it has replied and ended,
 // before Ask reads it: the reply then sits in an attempt the reset ended.
-type resettingHost struct{ *host }
+type resettingHost struct {
+	*host
+	reads *int
+}
 
 func (h resettingHost) Export(ctx context.Context, ref workflow.RunRef) (journal.View, error) {
 	v, err := h.store.View(ctx, ref.ID)
-	if err != nil || v.Status != journal.RunDone {
+	if *h.reads++; *h.reads == 1 || err != nil { // the look before the send
 		return v, err
+	}
+	// Every later read waits for the run to end, so Ask never sees the
+	// reply before the reset.
+	for v.Status != journal.RunDone {
+		select {
+		case <-ctx.Done():
+			return v, ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+		if v, err = h.store.View(ctx, ref.ID); err != nil {
+			return v, err
+		}
 	}
 	b, err := h.store.Begin(ctx, journal.BeginRequest{Run: ref.ID, Operator: true, Now: time.Now()})
 	if err != nil {
@@ -291,12 +306,65 @@ func TestAskStopsAtAReplyAResetEnded(t *testing.T) {
 	defer cancel()
 	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte)}
 	done := start(t, h, cart, 1, "cart-1")
-	rh := resettingHost{h}
+	rh := resettingHost{h, new(int)}
 	_, err := update.Ask[int, int](ctx, rh, workflow.RunRef{Flow: "cart", ID: "cart-1"}, add, 3, update.Poll(time.Millisecond))
 	if !errors.Is(err, update.ErrNoReply) {
 		t.Fatalf("a reply in an ended attempt: %v", err)
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// askTwice is an action that asks the same request twice, as a try that runs
+// again would.
+type askTwice struct {
+	h   *host
+	ref workflow.RunRef
+}
+
+func (askTwice) Name() string { return "ask" }
+func (a askTwice) Run(ctx context.Context, q int) ([]int, error) {
+	var got []int
+	for i := range 2 {
+		if i == 1 { // the run has replied; let it end before the second try
+			for {
+				v, err := a.h.store.View(ctx, a.ref.ID)
+				if err != nil {
+					return nil, err
+				}
+				if v.Status.Stopped() {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}
+		r, err := update.Ask[int, int](ctx, a.h, a.ref, add, q, update.Poll(time.Millisecond))
+		if err != nil {
+			return nil, err
+		}
+		got = append(got, r)
+	}
+	return got, nil
+}
+
+// Inside a call, asking again (a try that runs again) reaches the same
+// request and its reply, even once the run has ended: the flow acts on it
+// once and the second try is not told there is no reply.
+func TestAskInACallAsksOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte)}
+	done := start(t, h, cart, 1, "cart-1")
+	ref := workflow.RunRef{Flow: "cart", ID: "cart-1"}
+	caller := workflow.Define("caller", func(ctx workflow.Ctx, q int) ([]int, error) {
+		return workflow.Do(ctx, "ask", askTwice{h, ref}, q)
+	})
+	got, err := workflow.RunInline(ctx, caller, 3, workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("caller-1"))
+	if err != nil || len(got) != 2 || got[0] != 3 || got[1] != 3 {
+		t.Fatalf("asked twice in one call: %v %v, want [3 3]", got, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the cart: %v", err)
 	}
 }
