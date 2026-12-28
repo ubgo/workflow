@@ -24,7 +24,7 @@ import (
 // skewed is the wall clock of a machine set off by d. Its timers are real.
 type skewed struct{ d time.Duration }
 
-func (c skewed) Now() time.Time                         { return time.Now().Add(c.d) }
+func (c skewed) Now() time.Time                       { return time.Now().Add(c.d) }
 func (c skewed) NewTimer(d time.Duration) clock.Timer { return clock.Real{}.NewTimer(d) }
 
 const skewLease = 3 * time.Second
