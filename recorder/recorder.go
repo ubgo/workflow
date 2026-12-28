@@ -146,7 +146,9 @@ func (r *Recorder) handle(ctx context.Context, it item) {
 func (r *Recorder) write(ctx context.Context, it item) (WriteOp, error) {
 	o := it.o
 	if o.Record.Key == "" {
-		return OpRun, r.store.PutRun(ctx, r.runOf(o, it.at))
+		w := r.runOf(o, it.at)
+		w.Wrote = r.opt.clock.Now()
+		return OpRun, r.store.PutRun(ctx, w)
 	}
 	return OpCalls, r.store.PutCalls(ctx, o.Run, []Call{r.opt.call(o.Run, o.Flow, o.Instance, o.Record, it.at)})
 }

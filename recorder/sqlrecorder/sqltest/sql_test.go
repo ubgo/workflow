@@ -170,3 +170,52 @@ func TestConcurrentWriters(t *testing.T) {
 		}
 	})
 }
+
+// A runs table made before the copied column existed gets it from Migrate.
+func TestMigrateUpgradesOldTables(t *testing.T) {
+	for _, e := range engines {
+		t.Run(e.name, func(t *testing.T) {
+			dsn := os.Getenv(e.env)
+			if dsn == "" {
+				t.Skipf("%s is not set", e.env)
+			}
+			db, err := sql.Open(e.driver, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			ctx := context.Background()
+			b := make([]byte, 4)
+			_, _ = rand.Read(b)
+			prefix := "u" + hex.EncodeToString(b) + "_"
+			t.Cleanup(func() {
+				for _, tb := range []string{"runs", "calls", "labels", "archive"} {
+					_, _ = db.Exec("DROP TABLE IF EXISTS " + prefix + tb)
+				}
+			})
+			s, err := sqlrecorder.New(db, e.dialect, sqlrecorder.WithPrefix(prefix))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Migrate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec("ALTER TABLE " + prefix + "runs DROP COLUMN copied"); err != nil {
+				t.Fatal(err)
+			}
+			w := recorder.Run{ID: "r1", Status: workflow.StatusDone, At: at, Copied: at, Wrote: at}
+			if err := s.PutRun(ctx, w); err == nil {
+				t.Fatal("a write to the old table did not fail")
+			}
+			if err := s.Migrate(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutRun(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+			if r, err := s.Run(ctx, "r1"); err != nil || !r.Copied.Equal(at) {
+				t.Fatalf("after the upgrade %+v %v", r, err)
+			}
+		})
+	}
+}

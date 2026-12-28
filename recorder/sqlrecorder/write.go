@@ -32,6 +32,11 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 			return err
 		}
 		if old == nil {
+			// lock the calls written before the run, so an orphan prune
+			// that locks them first is seen through, or waits for this one
+			if err := s.lockCalls(ctx, tx, []workflow.RunID{w.ID}); err != nil {
+				return err
+			}
 			_, err = tx.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("runs")+" ("+runCols+") VALUES ("+marks(24)+")"), args...)
 		} else {
 			_, err = tx.ExecContext(ctx, s.d.bind("UPDATE "+s.table("runs")+" SET flow = ?, rkey = ?, version = ?, instance = ?, "+
@@ -60,6 +65,20 @@ func (s *Store) lockRun(ctx context.Context, tx *sql.Tx, id workflow.RunID) (*re
 		return nil, err
 	}
 	return &r, nil
+}
+
+// lockCalls locks the calls of runs, where the engine locks rows a read
+// returns.
+func (s *Store) lockCalls(ctx context.Context, tx *sql.Tx, ids []workflow.RunID) error {
+	if s.d.forUpdate == "" {
+		return nil // one writer at a time (SQLite)
+	}
+	args, in := idArgs(ids)
+	rows, err := tx.QueryContext(ctx, s.d.bind("SELECT run_id FROM "+s.table("calls")+" WHERE run_id IN ("+in+")"+s.d.forUpdate), args...)
+	if err != nil {
+		return err
+	}
+	return closeRows(rows)
 }
 
 // lockRunID locks a run row, when there is one, without reading it.

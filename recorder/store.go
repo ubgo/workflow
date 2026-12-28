@@ -57,12 +57,11 @@ type Store interface {
 // of the Reconciler copies the run again; Trimmed is the store's.
 func MergeRun(old *Run, w Run) Run {
 	if old == nil {
-		w.Trimmed = false
-		w.Calls = nil
+		w.Trimmed, w.Calls, w.Wrote = false, nil, time.Time{}
 		return w
 	}
 	r := *old
-	r.Calls = nil
+	r.Calls, r.Wrote = nil, time.Time{}
 	once(&r.Flow, w.Flow)
 	once(&r.Key, w.Key)
 	once(&r.Source, w.Source)
@@ -99,6 +98,11 @@ func MergeRun(old *Run, w Run) Run {
 //     whatever the status.
 //  2. A notice never lands over a copy read at or after it (At against the
 //     row's Copied).
+//
+// Neither refusal holds when the row's copy is later than the writer's own
+// clock (Wrote): that copy came from a clock running ahead, and refusing
+// would freeze the row until every other clock caught up. A write without
+// Wrote is refused as above.
 //  3. A notice after the copy the row holds lands: the engine moved on.
 //  4. Between two notices, an ended run (done, cancelled) is ahead of a
 //     stopped one that may run again (failed, changed), which is ahead of a
@@ -116,8 +120,8 @@ func Ahead(w, r Run) bool {
 	case r.Status == "":
 		return true
 	case isCopy(w):
-		return !w.Copied.Before(r.Copied)
-	case !r.Copied.IsZero() && !w.At.After(r.Copied):
+		return !w.Copied.Before(r.Copied) || skewed(r, w)
+	case !r.Copied.IsZero() && !w.At.After(r.Copied) && !skewed(r, w):
 		return false
 	case fromCopy(r):
 		return true
@@ -127,6 +131,9 @@ func Ahead(w, r Run) bool {
 	}
 	return !w.At.Before(r.At)
 }
+
+// skewed reports whether the row's copy is later than the writer's clock.
+func skewed(r, w Run) bool { return !w.Wrote.IsZero() && r.Copied.After(w.Wrote) }
 
 // isCopy reports whether a write is the Reconciler's copy of the engine.
 func isCopy(w Run) bool { return !w.Copied.IsZero() }

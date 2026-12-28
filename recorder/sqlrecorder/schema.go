@@ -107,13 +107,55 @@ func (s *Store) index(name, table, cols string) string {
 	return fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s%s ON %s%s (%s)", s.prefix, name, s.prefix, table, cols)
 }
 
-// Migrate creates the store's tables. It is explicit: New never touches the
-// database.
+// Migrate creates the store's tables, and adds the columns a table made by
+// an earlier version lacks (Upgrades). It is explicit: New never touches
+// the database.
 func (s *Store) Migrate(ctx context.Context) error {
 	for _, stmt := range s.Schema() {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("sqlrecorder: migrate: %w", err)
 		}
 	}
+	for _, u := range s.upgrades() {
+		if s.hasColumn(ctx, u.table, u.column) {
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx, u.stmt); err != nil {
+			return fmt.Errorf("sqlrecorder: migrate: add %s.%s: %w", s.table(u.table), u.column, err)
+		}
+		if !s.hasColumn(ctx, u.table, u.column) {
+			return fmt.Errorf("sqlrecorder: migrate: %s still has no column %s", s.table(u.table), u.column)
+		}
+	}
 	return nil
+}
+
+// upgrade adds a column a table made by an earlier version lacks.
+type upgrade struct{ table, column, stmt string }
+
+func (s *Store) upgrades() []upgrade {
+	return []upgrade{
+		{"runs", "copied", "ALTER TABLE " + s.table("runs") + " ADD COLUMN copied BIGINT NOT NULL DEFAULT 0"},
+	}
+}
+
+// Upgrades is the SQL that adds the columns a table made by an earlier
+// version lacks, for a DBA's pipeline that ran an earlier Schema; Migrate
+// runs each only when its column is missing.
+func (s *Store) Upgrades() []string {
+	var out []string
+	for _, u := range s.upgrades() {
+		out = append(out, u.stmt)
+	}
+	return out
+}
+
+// hasColumn reports whether a table has a column; a read that fails
+// counts as no.
+func (s *Store) hasColumn(ctx context.Context, table, column string) bool {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+column+" FROM "+s.table(table)+" WHERE 1 = 0")
+	if err != nil {
+		return false
+	}
+	return rows.Close() == nil
 }

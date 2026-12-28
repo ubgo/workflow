@@ -122,7 +122,7 @@ func (s *Store) due(ctx context.Context, now time.Time, ret recorder.Retention, 
 // returns how many it deleted.
 func (s *Store) drop(ctx context.Context, ids []workflow.RunID, now time.Time, ret recorder.Retention, res *recorder.PruneResult) (int, error) {
 	var runs []recorder.Run
-	if ret.Archive != nil || s.archiveTable {
+	if ret.Archive != nil {
 		var err error
 		if runs, err = s.load(ctx, ids); err != nil {
 			return 0, err
@@ -133,10 +133,6 @@ func (s *Store) drop(ctx context.Context, ids []workflow.RunID, now time.Time, r
 			return 0, fmt.Errorf("sqlrecorder: archive: %w", err)
 		}
 		res.Archived += len(runs)
-	}
-	byID := make(map[workflow.RunID]recorder.Run, len(runs))
-	for _, r := range runs {
-		byID[r.ID] = r
 	}
 	// once the archive took the batch, it is deleted even if ctx ended, so it
 	// is not handed over again
@@ -156,11 +152,11 @@ func (s *Store) drop(ctx context.Context, ids []workflow.RunID, now time.Time, r
 				continue // written meanwhile: no longer due
 			}
 			if s.archiveTable {
-				a, ok := byID[id]
-				if !ok {
-					continue
+				// the run as it stands under the lock, with its newest calls
+				if r.Calls, err = s.calls(ctx, tx, id); err != nil {
+					return err
 				}
-				if err := s.archive(ctx, tx, a); err != nil {
+				if err := s.archive(ctx, tx, *r); err != nil {
 					return err
 				}
 			}
@@ -247,6 +243,12 @@ func (s *Store) orphans(ctx context.Context, now time.Time, ret recorder.Retenti
 		n := 0
 		err = s.tx(ctx, func(tx *sql.Tx) error {
 			n = 0
+			// lock the calls first: a run row inserted meanwhile locks them
+			// too, so it is either committed before the check below reads
+			// the runs, or inserted after these calls are gone
+			if err := s.lockCalls(ctx, tx, ids); err != nil {
+				return err
+			}
 			args, in := idArgs(ids)
 			// a run row written meanwhile keeps its calls
 			res, err := tx.ExecContext(ctx, s.d.bind("DELETE FROM "+calls+" WHERE run_id IN ("+in+") AND run_id NOT IN (SELECT id FROM "+

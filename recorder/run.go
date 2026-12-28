@@ -51,6 +51,11 @@ type Run struct {
 	// time (MergeRun).
 	Copied time.Time
 
+	// Wrote is the writer's clock when it made the write. MergeRun reads it
+	// to tell a row whose Copied is ahead of the writer's clock (a copy from
+	// a replica whose clock runs fast), and no store keeps it.
+	Wrote time.Time
+
 	// Synced names the engine row the Reconciler last copied in full; ""
 	// when it never did, or when a notice changed the status since.
 	Synced string

@@ -380,3 +380,27 @@ func TestKeysRefusedTextCleaned(t *testing.T) {
 		t.Fatalf("error text %+v", r.Err)
 	}
 }
+
+// A runs table made before the copied column existed gets it from Migrate,
+// and writes work again.
+func TestMigrateUpgradesOldTables(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s, db := open(t)
+	if _, err := db.Exec("ALTER TABLE recorder_runs DROP COLUMN copied"); err != nil {
+		t.Fatal(err)
+	}
+	w := recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Copied: t0, Wrote: t0}
+	if err := s.PutRun(ctx, w); err == nil {
+		t.Fatal("a write to the old table did not fail")
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutRun(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Run(ctx, "r1"); err != nil || !r.Copied.Equal(t0) {
+		t.Fatalf("after the upgrade %+v %v", r, err)
+	}
+}

@@ -35,10 +35,11 @@ const (
 //     engine's status;
 //   - anything else is left alone.
 //
-// With Retain, a run the history holds no full copy of (none at all, or a
-// row a late notice made after a prune) whose end is already past the
+// With Retain, a run the history does not hold, or holds as ended (a row a
+// late notice made after a prune), whose end is already past the
 // retention's age is not copied, so a pruned run is never copied back while
-// the engine still keeps it; the next prune drops such a row.
+// the engine still keeps it; the next prune drops such a row. A row not
+// ended is copied, so a run that ended without a notice is pruned too.
 //
 // It never changes a run on the engine. It shares the Recorder's store,
 // clock, bounds and Redactor, so its copies are kept as the observer's are.
@@ -104,11 +105,12 @@ func (r *Recorder) Reconciler(src Source, opts ...ReconcileOption) (*Reconciler,
 // Report says what one pass did.
 type Report struct {
 	Runs    int  // runs read from the engine
-	Copied  int  // runs copied in full
-	Updated int  // runs whose status was taken from the engine
+	Copied  int  // runs copied in full, the copy landed
+	Updated int  // runs whose status was taken from the engine, the write landed
+	Lost    int  // copies and updates the history kept out for a newer copy (the next pass tries again)
 	Calls   int  // calls written by full copies
 	Failed  int  // runs whose copy failed (the next pass tries again)
-	Expired int  // runs not in the history and already past its retention: not copied
+	Expired int  // runs not in the history, or held ended, and already past its retention: not copied
 	Wrapped bool // the pass read the last page: the next starts at the first
 }
 
@@ -154,7 +156,10 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []engine.RunRow, read
 	for _, row := range rows {
 		rep.Runs++
 		h, known := heads[row.ID]
-		if (!known || h.Synced == "") && rc.retain != nil {
+		// a run the history does not hold, or holds ended (prune drops it),
+		// is not copied once past the retention; any other row is, so the
+		// prune that keeps rows not ended can drop it once it ended
+		if rc.retain != nil && (!known || h.Status.Ended()) {
 			if _, drop := rc.retain.Due(Run{Flow: row.Flow, Status: row.Status, Ended: row.Ended}, readAt); drop {
 				rep.Expired++
 				continue // past the history's retention: it would be pruned at once
@@ -168,18 +173,50 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []engine.RunRow, read
 				errs = append(errs, fmt.Errorf("recorder: copy %s: %w", row.ID, err))
 				continue
 			}
-			rep.Copied++
 			rep.Calls += n
+			fp := Fingerprint(row)
+			ok, err := rc.landed(ctx, row.ID, func(h Head) bool { return h.Synced == fp })
+			if err != nil {
+				rep.Failed++
+				errs = append(errs, fmt.Errorf("recorder: copy %s: %w", row.ID, err))
+				continue
+			}
+			if ok {
+				rep.Copied++
+			} else {
+				rep.Lost++
+			}
 		case !row.Status.Stopped() && (!known || h.Status != row.Status):
 			if err := rc.rec.store.PutRun(ctx, rc.rowRun(row, readAt)); err != nil {
 				rep.Failed++
 				errs = append(errs, fmt.Errorf("recorder: update %s: %w", row.ID, err))
 				continue
 			}
-			rep.Updated++
+			ok, err := rc.landed(ctx, row.ID, func(h Head) bool { return h.Status == row.Status })
+			if err != nil {
+				rep.Failed++
+				errs = append(errs, fmt.Errorf("recorder: update %s: %w", row.ID, err))
+				continue
+			}
+			if ok {
+				rep.Updated++
+			} else {
+				rep.Lost++
+			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// landed reports whether the run's row holds what want looks for, after a
+// write that a newer copy may have kept out.
+func (rc *Reconciler) landed(ctx context.Context, id workflow.RunID, want func(Head) bool) (bool, error) {
+	hs, err := rc.rec.store.Heads(ctx, []workflow.RunID{id})
+	if err != nil {
+		return false, fmt.Errorf("recorder: heads: %w", err)
+	}
+	h, ok := hs[id]
+	return ok && want(h), nil
 }
 
 // Fingerprint names the state of an engine row the Reconciler copied: a row
@@ -193,7 +230,7 @@ func Fingerprint(row engine.RunRow) string {
 func (rc *Reconciler) rowRun(row engine.RunRow, readAt time.Time) Run {
 	o := &rc.rec.opt
 	w := Run{ID: row.ID, Flow: row.Flow, Key: row.Key, Version: row.Pin, Instance: row.Instance, Generation: row.Generation,
-		Attempt: row.Attempt, Labels: row.Labels, Source: row.Source, Status: row.Status, Created: row.Created, Ended: row.Ended, At: readAt, Copied: readAt}
+		Attempt: row.Attempt, Labels: row.Labels, Source: row.Source, Status: row.Status, Created: row.Created, Ended: row.Ended, At: readAt, Copied: readAt, Wrote: o.clock.Now()}
 	if row.Err != nil {
 		w.Err = o.errText(row.Flow, "", row.Err.Msg, row.Err.Code)
 	}
@@ -225,7 +262,7 @@ func (rc *Reconciler) copyRun(ctx context.Context, row engine.RunRow, readAt tim
 		}
 	}
 	w := Run{ID: v.Run, Flow: v.Flow, Key: v.Key, Version: v.Pin, Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt,
-		Labels: v.Labels, Source: row.Source, Status: v.Status, Created: v.Created, Ended: v.Ended, At: readAt, Copied: readAt, Synced: Fingerprint(row),
+		Labels: v.Labels, Source: row.Source, Status: v.Status, Created: v.Created, Ended: v.Ended, At: readAt, Copied: readAt, Wrote: o.clock.Now(), Synced: Fingerprint(row),
 		OutputCodec: v.OutputCodec, InputCodec: v.InputCodec}
 	w.Output, w.OutputSize = o.body(PayloadInfo{Kind: PayloadOutput, Flow: v.Flow, Codec: v.OutputCodec}, v.Output, o.outputs)
 	w.Input, w.InputSize = o.body(PayloadInfo{Kind: PayloadInput, Flow: v.Flow, Codec: v.InputCodec}, v.StartInput, o.inputs)

@@ -619,3 +619,121 @@ func TestInline(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// With Retain, a run the history holds live that ended with no notice (an
+// operator's cancel) is copied once it is past the age, so the prune drops
+// it, and it is not copied back.
+func TestRetainCopiesRunEndedWithoutNotice(t *testing.T) {
+	r := newRig(t, rigOpts{observe: true, noWorker: true})
+	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ret := recorder.Retention{Rule: recorder.Rule{Runs: 24 * time.Hour}}
+	rc := r.reconciler(recorder.Retain(ret))
+	if rep := r.once(rc); rep.Updated != 1 {
+		t.Fatalf("first pass %+v", rep)
+	}
+	if run := r.run(h.Ref().ID); run.Status != workflow.StatusQueued {
+		t.Fatalf("the history %+v", run)
+	}
+	if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
+		t.Fatal(err)
+	}
+	r.c.Advance(25 * time.Hour)
+	if rep := r.once(rc); rep.Copied != 1 || rep.Expired != 0 {
+		t.Fatalf("the pass after the age %+v", rep)
+	}
+	if res, err := r.store.Prune(r.ctx, r.c.Now(), ret); err != nil || res.Deleted != 1 {
+		t.Fatalf("prune %+v %v", res, err)
+	}
+	for range 2 {
+		if rep := r.once(rc); rep.Expired != 1 || rep.Copied != 0 {
+			t.Fatalf("a later pass %+v", rep)
+		}
+	}
+	if _, err := r.store.Run(r.ctx, h.Ref().ID); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("the run is still held: %v", err)
+	}
+}
+
+// keepOut is a store that keeps every copy out, as a newer copy would.
+type keepOut struct{ *recorder.MemoryStore }
+
+func (k keepOut) PutRun(ctx context.Context, w recorder.Run) error {
+	if !w.Copied.IsZero() {
+		return nil
+	}
+	return k.MemoryStore.PutRun(ctx, w)
+}
+
+// A copy or update the store kept out is counted as lost, not as landed.
+func TestReconcileCountsOnlyLanded(t *testing.T) {
+	r := newRig(t, rigOpts{observe: true}, greet)
+	done, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	if _, err := flaky.Start(r.ctx, r.eng, order{ID: "o2"}); err != nil { // no worker runs flaky: it stays queued
+		t.Fatal(err)
+	}
+	rec, err := recorder.New(keepOut{recorder.NewMemoryStore()}, recorder.Clock(r.c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := recorder.FromEngine(r.eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := rec.Reconciler(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := rc.Once(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Copied != 0 || rep.Updated != 0 || rep.Lost != 2 {
+		t.Fatalf("report %+v (done run %s)", rep, done.Ref().ID)
+	}
+}
+
+// A copy from a replica whose clock runs an hour ahead does not freeze the
+// row: this process's notices and copies still land.
+func TestFastClockCopyDoesNotFreeze(t *testing.T) {
+	r := newRig(t, rigOpts{observe: true, noWorker: true})
+	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead := r.c.Now().Add(time.Hour)
+	fast := recorder.Run{ID: h.Ref().ID, Status: workflow.StatusWaiting, At: ahead, Copied: ahead, Wrote: ahead}
+	if err := r.store.PutRun(r.ctx, fast); err != nil {
+		t.Fatal(err)
+	}
+	rc := r.reconciler()
+	if rep := r.once(rc); rep.Updated != 1 || rep.Lost != 0 {
+		t.Fatalf("the status copy %+v", rep)
+	}
+	if run := r.run(h.Ref().ID); run.Status != workflow.StatusQueued {
+		t.Fatalf("the history %+v", run)
+	}
+	if err := r.store.PutRun(r.ctx, fast); err != nil {
+		t.Fatal(err)
+	}
+	r.worker(greet)
+	r.settle()
+	if run := r.run(h.Ref().ID); run.Status != workflow.StatusDone {
+		t.Fatalf("the done notice did not land: %+v", run)
+	}
+	if err := r.store.PutRun(r.ctx, fast); err != nil {
+		t.Fatal(err)
+	}
+	if rep := r.once(rc); rep.Copied != 1 || rep.Lost != 0 {
+		t.Fatalf("the full copy %+v", rep)
+	}
+	if run := r.run(h.Ref().ID); run.Status != workflow.StatusDone || run.Synced == "" {
+		t.Fatalf("the history %+v", run)
+	}
+}

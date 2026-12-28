@@ -140,7 +140,7 @@ func runStaleStatus(t *testing.T, s recorder.Store) {
 
 // copyOf is the reconciler's copy of an engine state, read at at.
 func copyOf(id workflow.RunID, st workflow.RunStatus, gen, attempt int, at time.Time) recorder.Run {
-	w := recorder.Run{ID: id, Status: st, Generation: gen, Attempt: attempt, At: at, Copied: at, Synced: fmt.Sprintf("%s|%d|%d|%d", st, gen, attempt, at.UnixNano())}
+	w := recorder.Run{ID: id, Status: st, Generation: gen, Attempt: attempt, At: at, Copied: at, Wrote: at, Synced: fmt.Sprintf("%s|%d|%d|%d", st, gen, attempt, at.UnixNano())}
 	if st.Stopped() {
 		w.Ended = at
 	}
@@ -179,12 +179,47 @@ func runSkewedClocks(t *testing.T, s recorder.Store) {
 		t.Fatalf("a done copy with no output dropped the kept one: %+v", r)
 	}
 	// a notice from before that copy never lands
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(30 * time.Second)})
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(30 * time.Second), Wrote: t0.Add(2 * time.Minute)})
 	sameAsCopy(t, s, c2, "a notice before the copy")
 	// a copy read earlier than the one the row took never lands, and
 	// leaves the sync mark alone
-	put(t, s, copyOf("r1", workflow.StatusFailed, 1, 1, t0.Add(30*time.Second)))
+	old := copyOf("r1", workflow.StatusFailed, 1, 1, t0.Add(30*time.Second))
+	old.Wrote = t0.Add(2 * time.Minute)
+	put(t, s, old)
 	sameAsCopy(t, s, c2, "an older copy")
+	// nor does a write that says nothing of its clock
+	old.Wrote = time.Time{}
+	put(t, s, old)
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(30 * time.Second)})
+	sameAsCopy(t, s, c2, "writes with no clock")
+	if r := get(t, s, "r1"); !r.Wrote.IsZero() {
+		t.Fatalf("the store kept the writer's clock: %+v", r)
+	}
+
+	// the writer's clock is read by the merge, never kept
+	put(t, s, copyOf("w1", workflow.StatusRunning, 1, 1, t0))
+	put(t, s, copyOf("w1", workflow.StatusDone, 1, 1, t0.Add(time.Second)))
+	if r := get(t, s, "w1"); !r.Wrote.IsZero() {
+		t.Fatalf("the store kept the writer's clock: %+v", r)
+	}
+	put(t, s, copyOf("w2", workflow.StatusRunning, 1, 1, t0))
+	if r := get(t, s, "w2"); !r.Wrote.IsZero() {
+		t.Fatalf("the store kept the first writer's clock: %+v", r)
+	}
+
+	// a copy from a reconciler whose clock runs an hour ahead does not
+	// freeze the row: a copy or a notice written before that time on its
+	// writer's clock still lands
+	fast := copyOf("r2", workflow.StatusRunning, 1, 1, t0.Add(time.Hour))
+	put(t, s, fast)
+	failed := copyOf("r2", workflow.StatusFailed, 1, 1, t0.Add(time.Minute))
+	put(t, s, failed)
+	sameAsCopy(t, s, failed, "a copy after one from a fast clock")
+	put(t, s, copyOf("r3", workflow.StatusFailed, 1, 1, t0.Add(time.Hour)))
+	put(t, s, recorder.Run{ID: "r3", Status: workflow.StatusDone, At: t0.Add(time.Minute), Wrote: t0.Add(time.Minute), Ended: t0})
+	if r := get(t, s, "r3"); r.Status != workflow.StatusDone {
+		t.Fatalf("a notice after a copy from a fast clock did not land: %+v", r)
+	}
 }
 
 // The engine's transitions a notice misses or misorders: the history comes
@@ -196,7 +231,7 @@ func runCopiesConverge(t *testing.T, s recorder.Store) {
 	put(t, s, failed)
 	sameAsCopy(t, s, failed, "failed after a done notice and a reset")
 	// the late done notice of attempt 1 never takes it back
-	put(t, s, recorder.Run{ID: "reset", Status: workflow.StatusDone, At: t0.Add(30 * time.Second), Ended: t0})
+	put(t, s, recorder.Run{ID: "reset", Status: workflow.StatusDone, At: t0.Add(30 * time.Second), Wrote: t0.Add(2 * time.Minute), Ended: t0})
 	sameAsCopy(t, s, failed, "a late done notice of the first attempt")
 
 	// resume of a failed run keeps its generation and attempt: the copy of
@@ -261,8 +296,12 @@ func runCopiesConverge(t *testing.T, s recorder.Store) {
 				for pass := 1; pass <= 3; pass++ {
 					last = copyOf(id, to, 1, 1+pass, at.Add(time.Duration(pass)*time.Minute))
 					put(t, s, last)
-					put(t, s, recorder.Run{ID: id, Status: from, At: last.Copied.Add(-time.Second)})
-					put(t, s, copyOf(id, from, 1, 1, last.Copied.Add(-time.Second)))
+					// a late notice and a slow pass's copy, both read before
+					// that copy and written after it
+					put(t, s, recorder.Run{ID: id, Status: from, At: last.Copied.Add(-time.Second), Wrote: last.Copied.Add(time.Second)})
+					stale := copyOf(id, from, 1, 1, last.Copied.Add(-time.Second))
+					stale.Wrote = last.Copied.Add(time.Second)
+					put(t, s, stale)
 					sameAsCopy(t, s, last, fmt.Sprintf("%s -> %s (copy %v) pass %d", from, to, byCopy, pass))
 				}
 			}
