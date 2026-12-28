@@ -19,12 +19,14 @@ const (
 	tblPauses    = "pauses"
 	tblSchedules = "schedules"
 	tblBuckets   = "buckets"
+	tblGroups    = "groups"
+	tblGroupEnds = "group_ends"
 )
 
 // tables is every table Migrate creates, in order.
 func tables() []decl.Table {
 	return []decl.Table{runsTable(), recordsTable(), metaTable(), flowsTable(), nodesTable(), limitsTable(), runLimitsTable(),
-		pausesTable(), schedulesTable(), bucketsTable()}
+		pausesTable(), schedulesTable(), bucketsTable(), groupsTable(), groupEndsTable()}
 }
 
 // runsTable: one row is one run, from its start to its end. The run's
@@ -306,5 +308,44 @@ func bucketsTable() decl.Table {
 			decl.Col("at", decl.Int),
 		},
 		Key: decl.Keys("key_hash"),
+	}
+}
+
+// groupsTable: one row is one Spawn group whose ends are kept apart from the
+// parent (journal.GroupTx, design 6.13), named by the hash of the Spawn
+// record's address: its size, how many of its children have ended, and
+// whether an end closed it. Its lock orders the ends of the group, so the
+// one end that fills it is the one that sends Done.
+func groupsTable() decl.Table {
+	return decl.Table{
+		Stem: tblGroups,
+		Type: "Group",
+		Cols: []decl.Column{
+			decl.Col("parent", decl.ID),
+			decl.Col("grp_hash", decl.ID),
+			decl.Col("grp", decl.Text),
+			decl.Col("size", decl.Int),
+			decl.Col("ended", decl.Int),
+			decl.Col("closed", decl.Int),
+		},
+		Key: decl.Keys("parent", "grp_hash"),
+	}
+}
+
+// groupEndsTable: one row is one child's end in a group kept apart. The key
+// holds one end per index of a group, so an end counted twice is
+// impossible; src is the delivery id of the child's attempt that sent it.
+func groupEndsTable() decl.Table {
+	return decl.Table{
+		Stem: tblGroupEnds,
+		Type: "GroupEnd",
+		Cols: []decl.Column{
+			decl.Col("parent", decl.ID),
+			decl.Col("grp_hash", decl.ID),
+			decl.Col("idx", decl.Int),
+			decl.Col("src", decl.Text),
+			decl.Col("data", decl.Blob),
+		},
+		Key: decl.Keys("parent", "grp_hash", "idx"),
 	}
 }

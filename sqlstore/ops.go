@@ -330,6 +330,9 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 					return err
 				}
 			}
+			if err := x.pruneGroups(v.id); err != nil {
+				return err
+			}
 			if !v.kept && v.ref.Valid {
 				if err := x.forgetKey(v.id, v.ref.String); err != nil {
 					return err
