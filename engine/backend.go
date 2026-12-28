@@ -1,0 +1,557 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Backend stores and claims runs; every rule of a run's life lives in the
+// engine and the pass (design 6.2). It is the whole interface a new storage
+// technology implements: 15 methods, the 5 of the journal plus 10 for runs.
+// Everything else a backend may do is an optional ability (Lister, Mover,
+// Limiter, Scheduler, ...): an interface of its own that the engine finds by a
+// type assertion, so it can be added later without breaking any backend. The
+// backend conformance suite (engine/backendtest) defines the behaviour.
+type Backend interface {
+	journal.Journal // 5: Snapshot, Put, Reset, Deliver, Input
+
+	// Now is the backend's own clock: now() in SQL. Lease ends and due times
+	// are compared against it, never a node's clock.
+	Now(ctx context.Context) (time.Time, error)
+
+	// Create inserts runs. A (flow, key) that names a run is returned as it
+	// is (Created.Existing) when the key is the author's and the run's start
+	// input matches, and as journal.ErrKeyConflict when it does not. A key
+	// the library made (NewRun.LibraryKey: a child, a derived start, a
+	// schedule tick) holds its own identity, so Create compares no input for
+	// it, and keeps it after its run ends: a Create repeated after a crash
+	// returns the run it made, even one that has ended, and never makes it
+	// twice. A kept key whose run was pruned is returned as pruned with its
+	// kept final status, and nothing is created.
+	//
+	// A NewRun with a Parent whose key names a child that exists is the
+	// child's start again for its parent's call made after the parent's
+	// reset: in the same write the child begins its next attempt from its
+	// start, at the place the NewRun gives it (journal 4.7). With KeepDone a
+	// child that ended done is not started again: its saved end is delivered
+	// to the new record. A child still running is returned as running and is
+	// not taken over (Created.Status says so); the parent's call parks.
+	//
+	// Version 0 pins the run to the flow row's current version, read in the
+	// same write (a Ref start or a schedule tick). Nothing ever replaces the
+	// start input of a run.
+	Create(ctx context.Context, runs ...NewRun) ([]Created, error)
+
+	// Claim takes up to Max due runs of the served flows whose pinned version
+	// the worker has a body for (journal.Takes), and gives each a new lease
+	// valid until Now()+Lease. It never rewrites the pin: Claimed.Body says
+	// which body runs the pass. It takes only runs whose RunRow.KeyHash is in
+	// Holds as "hash:<id>" and every value of whose RunRow.NeedsKey is in
+	// Holds. A run found running with an ended lease counts a reclaim on each
+	// record it left running; one that has a cancel request settles cancelled
+	// without running the body and is not returned. The claim records the
+	// node and the versions it serves on the flow row (at most once per
+	// quarter of LiveWithin); Max 0 claims nothing and only records the node.
+	Claim(ctx context.Context, req ClaimRequest) ([]Claimed, error)
+
+	// Versions counts live runs (not done, not cancelled; failed and changed
+	// count, since they can be resumed) per flow and pinned version, in one
+	// grouped read, with whether a node live within the request's window
+	// serves that version and the due time of its oldest due run.
+	Versions(ctx context.Context) ([]VersionCount, error)
+
+	// Renew extends one pass's lease to Now()+d and reports whether the run
+	// has a cancel request; ErrLeaseLost when another holder has it. The same
+	// write refreshes the claiming node's time on the flow row.
+	Renew(ctx context.Context, run workflow.RunID, lease journal.Lease, d time.Duration) (cancel bool, err error)
+
+	// AcquireForOperator takes a lease on a run that is not running a pass
+	// (queued, waiting, failed, changed, or done for a reset), so an operator
+	// changes it under a lease like a worker would. Journal.Reset ends the
+	// change and the lease in its own write; any other operator change ends
+	// with Settle under that lease. A running run is refused with
+	// ErrLeaseLost, a cancelled one with ErrRunEnded, and a done run whose key
+	// another live run holds now with ErrExists.
+	AcquireForOperator(ctx context.Context, run workflow.RunID) (journal.Lease, error)
+
+	// Settle ends a pass under its lease: done, failed, changed, cancelled,
+	// queued again at a time (a plain job's next try), waiting, a Continue,
+	// or Abandon (given back, due now or at the settlement's DueAt, no reclaim
+	// counted). "Waiting" becomes "due now" when the run's wake flag was set
+	// during the pass. A child's end is delivered to its parent in the same
+	// write (journal 4.7, 4.8). A run asked to cancel while the pass ran
+	// settles cancelled unless it finished done. A run that settles failed,
+	// changed or ended gives back its limit slots in the same write; a run
+	// that parks gives back the slots whose limit has ReleaseWhileWaiting. A
+	// stale lease changes nothing (ErrLeaseLost).
+	Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) error
+
+	// Get reads a run row, by id, or by flow and key (the run that holds the
+	// key now, or the kept key's run).
+	Get(ctx context.Context, ref workflow.RunRef) (RunRow, error)
+
+	// Resume makes a changed or failed run due again as it stands, nothing
+	// moved (a plain job that failed is refused with ErrMisuse). Resuming a
+	// failed child whose end its parent has not taken withdraws that end in
+	// the same write; once the parent took it, ErrMisuse. Resuming a child
+	// makes a parent it marked changed due too, in the same write.
+	Resume(ctx context.Context, id workflow.RunID) error
+
+	// Cancel ends a queued, waiting, failed or changed run at once (cancelled;
+	// its key is free again unless kept). A running run only gets a cancel
+	// request: status, lease and key stay until the pass stops and settles,
+	// or its lease ends and the next claim settles it cancelled without the
+	// body. A repeated Cancel of a running run that has the request returns
+	// nil. A done or cancelled run is refused (ErrRunEnded).
+	Cancel(ctx context.Context, id workflow.RunID) error
+}
+
+// NewRun is a run to create (Backend.Create). The backend stores every field
+// it is given and never changes them; a field whose Capability the backend
+// lacks is never set (the engine refuses the start instead).
+type NewRun struct {
+	ID       workflow.RunID
+	Flow     string
+	Key      string // "": the run is keyed by its own id
+	KeepKey  bool   // the author's key names the run for good, not only while it lives
+	Instance string // the instance id the engine made: the base of every key of the run
+
+	// LibraryKey: the library made Key (a child, a derived start, a tick). It
+	// holds its own identity: Create compares no input and keeps it forever.
+	LibraryKey bool
+
+	Input   []byte // the start input, through the codec: the run's identity
+	InputFP string // its fingerprint, "<scheme>:<hex>"
+	Codec   string // the codec that wrote Input
+	Writer  string // the flow version and Go type that built Input
+	KeyHash string // the hash scheme of every key of the run, fixed here
+	Version int    // the pin; 0: the flow row's current version, read in the write
+	Dry     bool   // a rehearsal
+	Label   string // a rehearsal's name
+	Labels  map[string]string
+	Source  string    // who started it
+	DueAt   time.Time // a delayed start; zero: due now
+	Tick    time.Time // the schedule tick that starts it
+
+	// Signal is a first signal, kept in the same write (WithSignal).
+	Signal *journal.Record
+
+	// A child run: the call that starts it, and the choices of the reset that
+	// began the parent's attempt, used when the child is started again.
+	Parent          *journal.Parent
+	KeepDone        bool
+	DropSignals     bool
+	KeepCompensated []string
+
+	// Reserved: set only on a backend with CapQueue, CapPriority, CapLimits.
+	Queue    string
+	Priority int
+	Limits   []journal.LimitKey
+}
+
+// Created is what Create made or found.
+type Created struct {
+	ID       workflow.RunID
+	Existing bool               // the key named a run already
+	Status   workflow.RunStatus // the run's status after the write
+	Pruned   bool               // a kept key whose run is gone: Status is its kept final status
+}
+
+// ClaimRequest names what a worker can run.
+type ClaimRequest struct {
+	Node  string                // the worker's node id
+	Flows map[string]ServedFlow // by flow name
+	Max   int                   // 0: only record the node
+	Lease time.Duration         // the new leases end at Now()+Lease
+	Holds []string              // "codec:<name>", "seal:<id>", "hash:<id>"
+	// LiveWithin is how recent a node's claim or renewal must be to count as
+	// live (fleet mode, Versions).
+	LiveWithin time.Duration
+	Queues     []string // reserved: set only on a backend with CapQueue
+}
+
+// ServedFlow is what a worker serves of one flow: its bodies.
+type ServedFlow struct {
+	Versions []ServedVersion
+}
+
+// ServedVersion is one body of a flow and its defaults, kept on the flow row
+// per version (a Ref start reads the current version's).
+type ServedVersion struct {
+	Version      int
+	UpgradeFrom  int // 0: none
+	ContinueFrom int // 0: none
+	Queue        string
+	Priority     int
+	Timeout      time.Duration
+	SkipWhenFull bool
+}
+
+// Body is the version of the body in f that runs a run pinned to pin, and
+// false when none does: the same version first, else the lowest version that
+// upgrades from pin.
+func (f ServedFlow) Body(pin int) (int, bool) {
+	best, ok := 0, false
+	for _, v := range f.Versions {
+		if v.Version == pin {
+			return pin, true
+		}
+		if journal.Takes(pin, v.Version, v.UpgradeFrom) && (!ok || v.Version < best) {
+			best, ok = v.Version, true
+		}
+	}
+	return best, ok
+}
+
+// Claimed is a run a worker now holds.
+type Claimed struct {
+	Row   RunRow
+	Lease journal.Lease
+	Body  int           // the version of the body that runs this pass
+	Begun journal.Begun // what the pass is told about its run
+}
+
+// VersionCount is how many live runs of a flow are pinned to one version.
+type VersionCount struct {
+	Flow      string
+	Pin       int
+	Runs      int
+	Served    bool      // a node live within LiveWithin serves this version
+	OldestDue time.Time // the due time of its oldest due run; zero: none due
+}
+
+// RunRow is a run's row.
+type RunRow struct {
+	ID            workflow.RunID
+	Flow          string
+	Key           string // the key it was created with
+	KeepKey       bool
+	LibraryKey    bool
+	Status        workflow.RunStatus
+	Pin           int // the version whose body runs it
+	Version       int // the version the current generation started on
+	PrevPin       int
+	InputFP       string
+	KeyHash       string
+	FirstInstance string
+	Instance      string
+	Generation    int
+	Attempt       int
+	Dry           bool
+	Labels        map[string]string
+	Tick          time.Time
+	DueAt         time.Time // queued or waiting: when it is due; zero: now (queued) or a signal only (waiting)
+	LeaseEnd      time.Time // running: when its lease ends
+	Node          string    // running: the node that holds it
+	CancelAsked   bool
+	BodyTries     int
+	BodyDefinite  bool
+	Declines      map[string]int
+	NeedsKey      []string
+	Waits         []journal.Waiting
+	Parent        *journal.Parent
+	Output        []byte // done
+	OutputCodec   string
+	Err           *journal.SavedError
+	Progress      []byte
+	Records       int // records and kept signals of the current attempt
+	Created       time.Time
+	Ended         time.Time
+	Queue         string
+	Priority      int
+	Source        string
+}
+
+// Lister is the optional ability CapLive names: the replay gate's sample.
+type Lister interface {
+	// Live lists up to n runs of a flow pinned to a version that have not
+	// ended (the runs Versions counts), by run id.
+	Live(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error)
+}
+
+// Mover is the optional ability CapMove names: an operator's Move.
+type Mover interface {
+	// Move pins a run that has not ended to another version: that version's
+	// body runs its next pass. A done or cancelled run is ErrRunEnded.
+	Move(ctx context.Context, id workflow.RunID, version int) error
+}
+
+// Viewer is the optional ability CapView names: a whole run with its
+// history, for Export and the run page.
+type Viewer interface {
+	View(ctx context.Context, id workflow.RunID) (journal.View, error)
+}
+
+// Acquirer is the optional ability CapAcquire names: push dispatch.
+type Acquirer interface {
+	// Acquire claims one named run, as Claim would, in one write; false when
+	// it is not due or not served.
+	Acquire(ctx context.Context, run workflow.RunID, req ClaimRequest) (Claimed, bool, error)
+}
+
+// RunQuery selects runs.
+type RunQuery struct {
+	Flow     string
+	Statuses []workflow.RunStatus
+	Labels   map[string]string
+	After    workflow.RunID // a page starts after this id
+	Limit    int
+}
+
+// RunPage is one page of a query.
+type RunPage struct {
+	Runs []RunRow
+	Next workflow.RunID // "": the last page
+}
+
+// Querier is the optional ability CapQuery names.
+type Querier interface {
+	Query(ctx context.Context, q RunQuery) (RunPage, error)
+	// CancelMatching cancels up to Limit matching runs, each as Cancel does.
+	CancelMatching(ctx context.Context, q RunQuery) (int, error)
+}
+
+// NodeInfo is one worker process.
+type NodeInfo struct {
+	Node  string
+	Flows map[string][]int // the versions it serves, per flow
+	Seen  time.Time
+}
+
+// NodeKeeper is the optional ability CapNodes names.
+type NodeKeeper interface {
+	Heartbeat(ctx context.Context, n NodeInfo) error
+	Nodes(ctx context.Context, within time.Duration) ([]NodeInfo, error)
+}
+
+// FlowVersionOp reads a flow row's versions or changes them.
+type FlowVersionOp struct {
+	Flow    string
+	Change  bool   // false: read only
+	Rev     int64  // the revision a change expects (compare-and-set)
+	Mode    string // "fleet" or "set"
+	Current int
+	Ramp    int // a ramp version; 0: none
+	RampPct int // the share of new runs the ramp takes, 0 to 100
+	By      string
+}
+
+// FlowVersions is a flow row's version setting and its log.
+type FlowVersions struct {
+	Flow    string
+	Mode    string
+	Current int
+	Ramp    int
+	RampPct int
+	Rev     int64
+	Nodes   []NodeInfo
+	Log     []VersionChange
+}
+
+// VersionChange is one entry of a flow's version log.
+type VersionChange struct {
+	At      time.Time
+	By      string
+	Current int
+	Ramp    int
+	RampPct int
+}
+
+// FlowVersioner is the optional ability CapFlowVersions names.
+type FlowVersioner interface {
+	FlowVersion(ctx context.Context, op FlowVersionOp) (FlowVersions, error)
+}
+
+// MoveFilter selects runs of one flow and pin for MoveMatching.
+type MoveFilter struct {
+	Flow      string
+	Pin       int
+	NoRecords bool // only runs that saved nothing yet
+}
+
+// BulkMover is the optional ability CapMoveMatching names.
+type BulkMover interface {
+	MoveMatching(ctx context.Context, f MoveFilter, version, n int) (int, error)
+}
+
+// Limit is a cap a MaxOf function answers: Max(n), Max(0) or NoLimit.
+type Limit struct {
+	n     int
+	none  bool
+	valid bool
+}
+
+// Max admits n runs; 0 admits none. A negative n is not a valid Limit.
+func Max(n int) Limit { return Limit{n: n, valid: n >= 0} }
+
+// NoLimit admits every run.
+var NoLimit = Limit{none: true, valid: true}
+
+// N is the cap and whether there is one.
+func (l Limit) N() (n int, capped bool) { return l.n, !l.none }
+
+// Valid reports whether the Limit may be used.
+func (l Limit) Valid() bool { return l.valid }
+
+// Admission asks a backend to admit one claimed run under its limit keys.
+type Admission struct {
+	Run   workflow.RunID
+	Lease journal.Lease
+	Keys  []journal.LimitKey
+	// Max is the cap read for a key this claim (engine.MaxOf), written to the
+	// key's row before room is checked; a key not in it keeps its stored cap,
+	// or takes its LimitKey.Max on its first admission.
+	Max map[string]Limit
+	// Outside counts holders outside this engine per key (HeldOutside).
+	Outside map[string]int
+}
+
+// Limiter is the optional ability CapLimits names.
+type Limiter interface {
+	// SetLimit stores a key's cap: Max(0) runs none, NoLimit every run.
+	SetLimit(ctx context.Context, key string, l Limit) error
+	// Admit takes a slot of each key for the claimed run, all or none, in one
+	// write under its lease. A run that already holds a key's slot keeps it.
+	// When a key is full it takes none, gives back the slots the run holds
+	// for keys it no longer names, gives the run back queued, and makes it
+	// due when a slot of that key is given back; false.
+	Admit(ctx context.Context, a Admission) (bool, error)
+	// Holding counts the queued and running holders of a key, for
+	// SkipWhenFull at start: failed and changed runs hold nothing.
+	Holding(ctx context.Context, key string) (n int, max Limit, err error)
+}
+
+// PauseTarget names a queue or a flow.
+type PauseTarget struct {
+	Queue string
+	Flow  string
+}
+
+// Pauser is the optional ability CapPause names.
+type Pauser interface {
+	SetPaused(ctx context.Context, t PauseTarget, paused bool) error
+	Paused(ctx context.Context) ([]PauseTarget, error)
+}
+
+// Pruner is the optional ability CapPrune names.
+type Pruner interface {
+	// Prune deletes up to n final runs (done or cancelled) that ended before
+	// the time, with their records; a kept key keeps its row and final
+	// status. It never deletes a child a live run points at.
+	Prune(ctx context.Context, before time.Time, n int) (int, error)
+}
+
+// ScheduleRow is a schedule as the backend keeps it.
+type ScheduleRow struct {
+	Def      workflow.ScheduleDef
+	Hash     string // of the declaration that last wrote it
+	Next     time.Time
+	Paused   bool
+	LastTick time.Time
+	LastRun  workflow.RunID
+}
+
+// Scheduler is the optional ability CapSchedules names.
+type Scheduler interface {
+	// PutSchedule writes a schedule declared by code: under a higher
+	// Revision it replaces the row; under a lower one it writes nothing;
+	// under an equal one with another hash it is ErrMisuse. byOperator
+	// changes spec, input or options and never the revision or the hash.
+	PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error
+	DeleteSchedule(ctx context.Context, flow, name string) error
+	ListSchedules(ctx context.Context) ([]ScheduleRow, error)
+	// FireDue returns schedules due at or before the backend's Now, up to n.
+	FireDue(ctx context.Context, n int) ([]ScheduleRow, error)
+	// Advance moves a schedule's next fire time from prev to next with a
+	// compare-and-set: false when another caller moved it first.
+	Advance(ctx context.Context, flow, name string, prev, next time.Time, tick time.Time, run workflow.RunID) (bool, error)
+	PauseSchedule(ctx context.Context, flow, name string, paused bool) error
+}
+
+// TxBackend is the optional ability CapTx names (SQL backends only).
+type TxBackend interface {
+	StartTx(ctx context.Context, tx *sql.Tx, runs ...NewRun) ([]Created, error)
+	SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) error
+}
+
+// Abilities is an optional interface: a backend that wraps another answers
+// for the abilities of the one it wraps (6.2.1).
+type Abilities interface {
+	Has(c Capability) bool
+}
+
+// Capability names an optional ability of a backend.
+type Capability string
+
+// The abilities, each one optional interface.
+const (
+	CapLive         Capability = "live"          // Lister
+	CapMove         Capability = "move"          // Mover
+	CapView         Capability = "view"          // Viewer
+	CapAcquire      Capability = "acquire"       // Acquirer
+	CapQuery        Capability = "query"         // Querier
+	CapNodes        Capability = "nodes"         // NodeKeeper
+	CapFlowVersions Capability = "flow-versions" // FlowVersioner
+	CapMoveMatching Capability = "move-matching" // BulkMover
+	CapLimits       Capability = "limits"        // Limiter: LimitBy, NewRun.Limits
+	CapPause        Capability = "pause"         // Pauser
+	CapPrune        Capability = "prune"         // Pruner
+	CapSchedules    Capability = "schedules"     // Scheduler
+	CapTx           Capability = "tx"            // TxBackend
+
+	// Reserved for the designed start and claim fields: the backend keeps
+	// NewRun.Queue, Priority and Labels, filters claims by queue and orders
+	// them by priority. Declared through Abilities.
+	CapQueue    Capability = "queue"
+	CapPriority Capability = "priority"
+	CapLabels   Capability = "labels"
+)
+
+// Has reports whether be has the ability c names: a backend with Abilities
+// answers for itself (a wrapper for the one it wraps); any other is judged by
+// a type assertion.
+func Has(be Backend, c Capability) bool {
+	if a, ok := be.(Abilities); ok {
+		return a.Has(c)
+	}
+	return Implements(be, c)
+}
+
+// Implements reports whether be implements the interface c names. A reserved
+// field capability is never implied: it must be declared through Abilities.
+func Implements(be Backend, c Capability) bool {
+	var ok bool
+	switch c {
+	case CapLive:
+		_, ok = be.(Lister)
+	case CapMove:
+		_, ok = be.(Mover)
+	case CapView:
+		_, ok = be.(Viewer)
+	case CapAcquire:
+		_, ok = be.(Acquirer)
+	case CapQuery:
+		_, ok = be.(Querier)
+	case CapNodes:
+		_, ok = be.(NodeKeeper)
+	case CapFlowVersions:
+		_, ok = be.(FlowVersioner)
+	case CapMoveMatching:
+		_, ok = be.(BulkMover)
+	case CapLimits:
+		_, ok = be.(Limiter)
+	case CapPause:
+		_, ok = be.(Pauser)
+	case CapPrune:
+		_, ok = be.(Pruner)
+	case CapSchedules:
+		_, ok = be.(Scheduler)
+	case CapTx:
+		_, ok = be.(TxBackend)
+	}
+	return ok
+}
