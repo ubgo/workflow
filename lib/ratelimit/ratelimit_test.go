@@ -419,7 +419,8 @@ func TestTakeOwnPolicies(t *testing.T) {
 }
 
 // TestWaitIDLimitIsTheCore: Take refuses, before any draw, an id whose wait
-// id would pass the workflow package's limit, and that limit is the core's.
+// id would pass the workflow package's limit, and that limit is the core's;
+// and an id that ends in the reserved ".wait".
 func TestWaitIDLimitIsTheCore(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -441,6 +442,10 @@ func TestWaitIDLimitIsTheCore(t *testing.T) {
 	}
 	if err := take(strings.Repeat("a", 129-len(".wait"))); !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) || store.draws.Load() != 1 {
 		t.Fatalf("an id one byte too long: %v, %d draws; want a permanent ErrMisuse and no draw", err, store.draws.Load())
+	}
+	// The reserved suffix: "a.wait" would meet the wait of a Take named "a".
+	if err := take("a.wait"); !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) || store.draws.Load() != 1 {
+		t.Fatalf("an id ending in .wait: %v, %d draws; want a permanent ErrMisuse and no draw", err, store.draws.Load())
 	}
 	// The core's own limit: 128 bytes pass, 129 fail the run.
 	noop := act("noop", func(_ context.Context, p int) (int, error) { return p, nil })

@@ -127,8 +127,10 @@ func (l *Limit) Take(ctx context.Context, key string, cost float64) error {
 }
 
 // Observe records the level the upstream reported for key, so the next
-// Take decides from the upstream's own count. Call it with each response's
-// rate-limit header.
+// Take counts calls other apps made on the same credential. Call it with
+// each response's rate-limit header. A reading may raise the level but
+// never lowers it (BucketStore.Observe), so it frees no slot already
+// promised.
 // A level that is not a number (a header that did not parse) is refused
 // with workflow.ErrMisuse and changes nothing.
 func (l *Limit) Observe(ctx context.Context, key string, level float64) error {

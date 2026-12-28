@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -123,8 +124,10 @@ func (wait) DryRun(context.Context, waitIn) (struct{}, error) { return struct{}{
 // Limit.TakeOrSnooze: every try draws (a burst snoozes and polls rather than
 // queueing in slot order).
 //
-// The suffix ".wait" is reserved: an id is refused before any draw when
-// id+".wait" is not a valid call id (longer than 128 bytes). A cost below 0,
+// The suffix ".wait" is reserved: an id that ends in ".wait" is refused
+// before any call, so Take(ctx, "a.wait", ...) never meets the wait of
+// Take(ctx, "a", ...), and so is an id for which id+".wait" is not a valid
+// call id (longer than 128 bytes). A cost below 0,
 // NaN or infinite is refused before any call. A cost above Capacity can never
 // fit: it fails the draw's call, drawing nothing, and that failure is saved,
 // so a replay returns it again; a draw saved earlier replays its result even
@@ -137,6 +140,9 @@ func (wait) DryRun(context.Context, waitIn) (struct{}, error) { return struct{}{
 func Take(ctx workflow.Ctx, id string, l *Limit, key string, cost float64) error {
 	if !(cost >= 0) || math.IsInf(cost, 0) { // never valid, whatever the bucket: safe on replay too
 		return workflow.Permanent(fmt.Errorf("%w: ratelimit: cost %v is not a finite number from 0", workflow.ErrMisuse, cost))
+	}
+	if strings.HasSuffix(id, waitSuffix) {
+		return workflow.Permanent(fmt.Errorf("%w: ratelimit: id %.20q... ends in %q, which Take keeps for its wait", workflow.ErrMisuse, id, waitSuffix))
 	}
 	if len(id)+len(waitSuffix) > maxIDLen {
 		return workflow.Permanent(fmt.Errorf("%w: ratelimit: id %.20q... is %d bytes; Take adds %q, and a call id holds at most %d", workflow.ErrMisuse, id, len(id), waitSuffix, maxIDLen))

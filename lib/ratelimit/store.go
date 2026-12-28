@@ -50,13 +50,12 @@ type BucketStore interface {
 	// calls made by other apps on the same credential too. The reading is
 	// clamped to 0..Capacity; it is never NaN (Limit refuses that).
 	//
-	// A reading may raise the level but never lowers it below the
-	// reservations still pending: the new level is the larger of the reading
-	// and the level after the leak. The level holds every reservation not yet
-	// drained, some above Capacity, and the upstream has not seen the calls
-	// still waiting for their slot; a lower reading would free slots already
-	// promised and let a new call run ahead of them. Every store, sqlstore's
-	// included, follows this rule.
+	// A reading may raise the level but never lowers it: the new level is
+	// the larger of the reading and the level after the leak. The level
+	// holds every reservation not yet drained, some above Capacity, and the
+	// upstream has not seen the calls still waiting for their slot; a lower
+	// reading would free slots already promised and let a new call run ahead
+	// of them. Every store, sqlstore's included, follows this rule.
 	//
 	// A store never moves a bucket's time backwards: a now older than the
 	// last one it saw (clocks of two workers apart) leaks nothing.
@@ -121,7 +120,7 @@ func (m *MemoryBuckets) Observe(_ context.Context, key string, spec BucketSpec, 
 		m.buckets = map[string]level{}
 	}
 	b := m.buckets[key]
-	// Never below what is still pending: a reading frees no promised slot.
+	// A reading may raise the level but never lowers it: it frees no promised slot.
 	m.buckets[key] = level{n: max(min(max(n, 0), spec.Capacity), b.drained(spec, now)), at: later(b.at, now)}
 	return nil
 }
