@@ -4,6 +4,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+### Fixed
+
+- `memory`: `RunAll` waits for a step that is executing instead of returning `ErrRunAllStalled` after about half a second. Use case: a test enqueues a job whose step takes a second (it reads a large file, or the machine is busy and the race detector is on) and calls `RunAll` to run everything to its end. `RunAll` counted only attempts started and runs ended as progress, so a step longer than its patience was reported as a stall and the test looked at half-done work, passing on a fast machine and failing on a loaded one; callers had to loop on `RunAll` themselves. A stall is now about half a second in which nothing progressed **and** no step was executing, so a paused run, a rate limit on a fake clock or a held concurrency slot is still reported. **Behaviour to know:** a step that never returns (blocked on a channel, or on a step timeout of a fake clock nobody advances) used to end in `ErrRunAllStalled` and now keeps `RunAll` waiting until its `ctx` ends, so give `ctx` a deadline where a step may block. Tests: `TestRunAllWaitsForARunningStep`, `TestRunAllReportsAStallAfterARunningStep` and `TestRunAllOverABlockedStepEndsWithItsContext`, all failing on v0.2.7.
+
 ## [0.2.7, sqlstore 0.2.17] - 2026-12-19
 
 ### Added
