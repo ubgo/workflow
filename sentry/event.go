@@ -48,16 +48,33 @@ func DefaultFingerprint(f Failure) []string {
 func textOf(err error) string {
 	switch e := err.(type) {
 	case *savedError:
-		return callKeys.ReplaceAllString(e.msg, "$1")
+		return withoutKeys(e.msg)
 	case *withheld:
 		return ""
 	}
-	return callKeys.ReplaceAllString(err.Error(), "$1")
+	return withoutKeys(err.Error())
 }
 
-// callKeys are the call keys in a message, one per call it passed through,
-// wherever the flow's own wrapping put them: "ctx: pay#2: charge#0: declined".
-var callKeys = regexp.MustCompile(`(^|\s)([a-zA-Z0-9._\-:@+=]{1,128}#[0-9]{1,9}: )+`)
+// withoutKeys is msg with every call key taken out, and the ": " after one.
+// Two keys in a row share the character between them, so it repeats until
+// none is left; each pass makes msg shorter, so it ends.
+func withoutKeys(msg string) string {
+	for {
+		out := callKeys.ReplaceAllString(msg, "$1")
+		if out == msg {
+			return out
+		}
+		msg = out
+	}
+}
+
+// callKeys are the call keys in a message wherever they stand: one per call
+// an error passed through ("ctx: pay#2: charge#0: declined"), and the ones
+// the core's texts name ("the last one that failed, step#3;", "at charge#1
+// (do)", "saved call pay#0 was not reached"). A key is an id of the core's
+// characters, at most 128 of them, "#" and the position, with no id
+// character before it.
+var callKeys = regexp.MustCompile(`(^|[^a-zA-Z0-9._\-:@+=])[a-zA-Z0-9._\-:@+=]{1,128}#[0-9]+(: )?`)
 
 // errorKey is a short hash of an error's type and the normalised first line
 // of its message.

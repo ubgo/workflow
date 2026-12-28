@@ -495,7 +495,7 @@ func TestSavedCodes(t *testing.T) {
 	if rebuilt.Tags[sentry.TagCode] != live.Tags[sentry.TagCode] {
 		t.Logf("known gap until the core offers SavedCode: rebuilt code %q, live %q", rebuilt.Tags[sentry.TagCode], live.Tags[sentry.TagCode])
 	}
-	rep, tr := started(t)
+	rep, tr := started(t, sentry.WithErrors(codes))
 	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: savedCoded{code: "cards/wrap+permanent"}})
 	if got := flushed(t, rep, tr)[0].Tags[sentry.TagCode]; got != "cards/wrap+permanent" {
 		t.Errorf("SavedCode: code %q", got)
