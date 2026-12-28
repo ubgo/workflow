@@ -1,6 +1,10 @@
 package otel
 
-import "github.com/ubgo/workflow"
+import (
+	"strings"
+
+	"github.com/ubgo/workflow"
+)
 
 // outcomeOf names how a try ended, from its error in the saved form a hook
 // gets: by its codes, never by its text.
@@ -21,4 +25,11 @@ func savedCode(err error) string {
 		return c.SavedCode()
 	}
 	return ""
+}
+
+// firstLine is an error's first line, for a span's status: a panic's saved
+// text holds its whole stack, which stays in the exception event only.
+func firstLine(err error) string {
+	line, _, _ := strings.Cut(err.Error(), "\n")
+	return line
 }

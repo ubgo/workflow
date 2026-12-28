@@ -17,21 +17,29 @@
 // The Observer makes one span per pass of a run, from the run's status
 // events: it opens when the host shows the run running and ends at the next
 // status the host shows for that run (waiting, queued, done, failed,
-// changed, cancelled, continued). A run that parks and wakes has one span per
-// pass, each the root of its own trace, since a pass may run in another
-// process. The span is named by RunSpanName ("workflow.flow <flow>") unless
-// WithRunSpanName sets it, and carries workflow.run, workflow.flow,
-// workflow.flow.version, workflow.run.generation, workflow.run.attempt and,
-// when it ends, workflow.run.status. A failed or changed run's span records
-// the run's error and sets the span's status to Error, with
-// workflow.error.call (the failed call's key, when a call ended the run) and
-// workflow.error.code (the saved codes), read from the notice's fields; a
-// cancelled run's span is not an error.
+// changed, cancelled, continued). The span is named by RunSpanName
+// ("workflow.flow <flow>") unless WithRunSpanName sets it, and carries
+// workflow.run, workflow.flow, workflow.flow.version, workflow.run.generation,
+// workflow.run.attempt and, when it ends, workflow.run.status. A failed or
+// changed run's span records the run's error and sets the span's status to
+// Error, with workflow.error.call (the failed call's key, when a call ended
+// the run) and workflow.error.code (the saved codes), read from the notice's
+// fields; a cancelled run's span is not an error.
+//
+// One trace per pass, a stated limit: each pass of a run is the root of its
+// own trace, since passes may run in different processes and a span cannot
+// be ended by another one. The trace id is never derived from the run id.
+// Every run span carries the run id (workflow.run) and the generation
+// (workflow.run.generation), so a run's passes are found by searching for
+// them.
 //
 // The Hooks make one span per try of a call that really runs (a Do, a Run),
-// a child of the run's span for this pass, found by CallInfo.Run; with no
+// a child of the run's span for this pass, found by CallInfo.Run. With no
 // run span open in this process (the host was given the Hooks without the
-// Observer) it is a child of the span the call's ctx holds. A result a pass
+// Observer, or the pass's span already ended as lost) the try's span is a
+// new root, never a child of the span the ctx holds: under the engine that
+// is the worker's start span, which would collect every try of every run.
+// Give a host both. A result a pass
 // reads back from the journal runs no try and makes no span, and a job's
 // body has no hook, so its work shows only in the run's span. Names are
 // SpanName's ("workflow.do <action>", "workflow.run") unless WithSpanName
@@ -40,7 +48,9 @@
 // workflow.call.try, workflow.call.action (a Do's), and when the try ends
 // workflow.call.outcome (ok, error or permanent) and, for a failed try,
 // workflow.error.code. A failed try records its error and sets the span's
-// status to Error.
+// status to Error. A span's status holds only the error's first line (a
+// panic's saved text holds its stack); the exception event keeps the whole
+// saved text.
 //
 // Errors are only ever the saved form the host gives: Observed.Err and
 // CallResult.Err are rebuilt from what the journal keeps, so a sealing
@@ -49,14 +59,21 @@
 //
 // What a span cannot know:
 //
-//   - A try that snoozed (workflow.Snooze) reads as an error: the saved form
-//     of a snooze carries no code that tells it apart. Its record is counted
-//     as status snooze in workflow.call.records.
+//   - A try that snoozed (workflow.Snooze) reads as an error until the core
+//     marks a snooze on the try's result: the saved form of a snooze carries
+//     no code that tells it apart, and the outcome is never guessed from the
+//     text. Its record is counted as status snooze in workflow.call.records.
 //   - An action's panic is a failed try like any error.
-//   - A pass whose end the host never shows (it lost its lease, or gave its
-//     run back) leaves its span open until the run's next pass in this
-//     process starts, or until 10,000 run spans are open; then it ends with
-//     no workflow.run.status.
+//   - A pass whose end the host never shows (it gave its run back, lost its
+//     lease, its settle write failed, or RunInline returned on a cancelled
+//     ctx) has no notice to end its span. The span stays open until the
+//     run's next pass starts in this process, until 10,000 run spans are
+//     open (the oldest first), or until Shutdown; it then ends marked
+//     workflow.run.lost, with no workflow.run.status, at the pass's last
+//     activity (its start, or the start or end of its last try), so its
+//     length is what this process saw. When the process stops, call
+//     Shutdown after the hosts stopped and before the TracerProvider shuts
+//     down; a process that dies without it loses those spans.
 //   - A run whose whole-run Timeout passed before a pass began ends with no
 //     pass, so it has no run span; it is still counted.
 //   - A call with workflow.Timeout ends at the deadline only when its

@@ -2,6 +2,7 @@ package otel
 
 import (
 	"context"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -37,33 +38,31 @@ func (i *Instrumentation) Observer() workflow.Observer {
 
 // runSpan opens or ends the span of the run's pass.
 func (i *Instrumentation) runSpan(o workflow.Observed) {
+	now := i.cfg.clock.Now()
 	if o.Status != journal.RunRunning {
 		if span := i.runs.end(o.Run); span != nil {
-			endRun(span, o)
+			endRun(span, o, now)
 		}
 		return
 	}
-	_, span := i.tracer.Start(context.Background(), i.cfg.runSpanName(o), trace.WithAttributes(
+	_, span := i.tracer.Start(context.Background(), i.cfg.runSpanName(o), trace.WithTimestamp(now), trace.WithAttributes(
 		attribute.String(AttrRun, string(o.Run)),
 		attribute.String(AttrFlow, o.Flow),
 		attribute.Int(AttrFlowVersion, o.Version),
 		attribute.Int(AttrRunGeneration, o.Generation),
 		attribute.Int(AttrRunAttempt, o.Attempt),
 	))
-	replaced, evicted := i.runs.start(o.Run, span)
-	// a pass whose end was never shown here: it lost its lease or gave its
-	// run back. Its span ends now, with no status.
-	for _, s := range []trace.Span{replaced, evicted} {
-		if s != nil {
-			s.End()
-		}
+	// a pass whose end was never shown here (its run was given back, its lease
+	// lost, its settle write failed): it ends as lost, at its last activity
+	for _, l := range i.runs.start(o.Run, span, now) {
+		endLost(l)
 	}
 }
 
 // endRun ends a pass's span with the status the host showed. A failed or
 // changed run's span records its error as saved, never the live one, with
 // the failed call's key and the codes.
-func endRun(span trace.Span, o workflow.Observed) {
+func endRun(span trace.Span, o workflow.Observed, now time.Time) {
 	span.SetAttributes(attribute.String(AttrRunStatus, string(o.Status)))
 	if o.Call != "" {
 		span.SetAttributes(attribute.String(AttrErrorCall, o.Call))
@@ -73,9 +72,9 @@ func endRun(span trace.Span, o workflow.Observed) {
 	}
 	if o.Err != nil && (o.Status == journal.RunFailed || o.Status == journal.RunChanged) {
 		span.RecordError(o.Err)
-		span.SetStatus(codes.Error, o.Err.Error())
+		span.SetStatus(codes.Error, firstLine(o.Err))
 	}
-	span.End()
+	span.End(trace.WithTimestamp(now))
 }
 
 // record counts a saved call record that ends a try or a call.

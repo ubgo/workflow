@@ -17,6 +17,7 @@ const (
 	AttrCallOutcome   = "workflow.call.outcome"   // how a try ended: one of the Outcome values
 	AttrCallStatus    = "workflow.call.status"    // a saved record's status: done, failed, retry, snooze
 	AttrRunStatus     = "workflow.run.status"     // a run's status
+	AttrRunLost       = "workflow.run.lost"       // run spans only: true on a pass whose end the host never showed
 	AttrErrorCall     = "workflow.error.call"     // run spans only: the failed call that ended the pass, "charge#0"
 	AttrErrorCode     = "workflow.error.code"     // spans only: the saved error's codes, joined with "+"
 	AttrTenant        = "workflow.tenant"         // call spans only, with WithTenant

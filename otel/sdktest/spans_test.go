@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	wfotel "github.com/ubgo/workflow/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -189,9 +190,9 @@ func TestPermanentFailure(t *testing.T) {
 	}
 }
 
-// Without the Observer no run span is open, so a try's span is a child of
-// the span its ctx holds: under RunInline, the caller's.
-func TestHooksAloneUseTheCtxSpan(t *testing.T) {
+// Without the Observer no run span is open, so a try's span is a new root,
+// never a child of the span its ctx holds (under the engine, the worker's).
+func TestHooksAloneMakeRoots(t *testing.T) {
 	r := newRig(t)
 	ctx, caller := r.tp.Tracer("caller").Start(context.Background(), "caller")
 	if _, err := workflow.RunInline(ctx, doFlow("otel-alone", tries()), item{1}, workflow.Hook(r.inst.Hooks())); err != nil {
@@ -199,8 +200,8 @@ func TestHooksAloneUseTheCtxSpan(t *testing.T) {
 	}
 	caller.End()
 	do := r.named("workflow.do charge")
-	if len(do) != 1 || do[0].Parent().SpanID() != caller.SpanContext().SpanID() {
-		t.Fatalf("the Do's span is not the caller's child: %v", r.ended())
+	if len(do) != 1 || do[0].Parent().IsValid() || do[0].SpanContext().TraceID() == caller.SpanContext().TraceID() {
+		t.Fatalf("the Do's span is not a new root: %v", r.ended())
 	}
 	if len(r.named("workflow.flow otel-alone")) != 0 {
 		t.Error("a run span without the Observer")
@@ -315,12 +316,30 @@ func TestCancelledRunSpan(t *testing.T) {
 	}
 }
 
-// A pass whose end was never shown ends when the run's next pass starts, with
-// no status; an end with no open pass makes no span.
+var t0 = time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+
+// lost reports whether a span ended as a lost pass, with no status, at want.
+func lost(t *testing.T, s sdktrace.ReadOnlySpan, want time.Time) {
+	t.Helper()
+	if str(t, s, wfotel.AttrRunLost) != "true" {
+		t.Errorf("span %q not marked lost: %v", s.Name(), s.Attributes())
+	}
+	if _, has := attr(s, wfotel.AttrRunStatus); has {
+		t.Errorf("a lost pass has a status: %v", s.Attributes())
+	}
+	if !s.EndTime().Equal(want) {
+		t.Errorf("ended at %v, want its last activity %v", s.EndTime(), want)
+	}
+}
+
+// A pass whose end was never shown ends when the run's next pass starts,
+// marked lost at its last activity; an end with no open pass makes no span.
 func TestLostPassEndsAtTheNext(t *testing.T) {
-	r := newRig(t)
+	clk := clock.NewFake(t0)
+	r := newRig(t, wfotel.WithClock(clk))
 	obs := r.inst.Observer()
 	obs(workflow.Observed{Run: "r_x", Flow: "direct", Status: workflow.StatusRunning})
+	clk.Advance(time.Hour)
 	if n := len(r.ended()); n != 0 {
 		t.Fatalf("%d spans ended early", n)
 	}
@@ -329,32 +348,190 @@ func TestLostPassEndsAtTheNext(t *testing.T) {
 	if len(ended) != 1 {
 		t.Fatalf("spans %v", r.ended())
 	}
-	if _, has := attr(ended[0], wfotel.AttrRunStatus); has {
-		t.Errorf("a lost pass has a status: %v", ended[0].Attributes())
+	lost(t, ended[0], t0)
+	if !ended[0].StartTime().Equal(t0) {
+		t.Errorf("started at %v, not by the clock", ended[0].StartTime())
 	}
 	obs(workflow.Observed{Run: "r_x", Flow: "direct", Status: workflow.StatusDone})
 	obs(workflow.Observed{Run: "r_x", Flow: "direct", Status: workflow.StatusDone})
 	obs(workflow.Observed{Run: "r_y", Flow: "direct", Status: workflow.StatusQueued})
-	if n := len(r.named("workflow.flow direct")); n != 2 {
-		t.Errorf("%d run spans, want 2", n)
+	ended = r.named("workflow.flow direct")
+	if len(ended) != 2 {
+		t.Fatalf("%d run spans, want 2", len(ended))
+	}
+	if _, has := attr(ended[1], wfotel.AttrRunLost); has || !ended[1].EndTime().Equal(t0.Add(time.Hour)) {
+		t.Errorf("a shown end %v at %v", ended[1].Attributes(), ended[1].EndTime())
+	}
+}
+
+// A try's start and end move its pass's last activity, so a lost pass ends
+// at its last try's end.
+func TestLastActivityFromTries(t *testing.T) {
+	clk := clock.NewFake(t0)
+	r := newRig(t, wfotel.WithClock(clk))
+	obs, hooks := r.inst.Observer(), r.inst.Hooks()
+	obs(workflow.Observed{Run: "r_a", Flow: "direct", Status: workflow.StatusRunning})
+	clk.Advance(time.Minute)
+	info := workflow.CallInfo{Run: "r_a", Key: "charge#0", Kind: "do", Action: "charge"}
+	ctx := hooks.Before(context.Background(), info)
+	clk.Advance(time.Minute)
+	hooks.After(ctx, info, workflow.CallResult{})
+	clk.Advance(time.Hour)
+	if err := r.inst.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run, do := r.named("workflow.flow direct"), r.named("workflow.do charge")
+	if len(run) != 1 || len(do) != 1 {
+		t.Fatalf("spans %v", r.ended())
+	}
+	lost(t, run[0], t0.Add(2*time.Minute))
+	if !do[0].StartTime().Equal(t0.Add(time.Minute)) || !do[0].EndTime().Equal(t0.Add(2*time.Minute)) || !childOf(do[0], run[0]) {
+		t.Errorf("try span %v to %v", do[0].StartTime(), do[0].EndTime())
+	}
+}
+
+// Shutdown ends every open pass as lost; the Instrumentation goes on working
+// after it, and a pass it ended is not ended again.
+func TestShutdownEndsOpenPasses(t *testing.T) {
+	clk := clock.NewFake(t0)
+	r := newRig(t, wfotel.WithClock(clk))
+	obs := r.inst.Observer()
+	obs(workflow.Observed{Run: "r_1", Flow: "direct", Status: workflow.StatusRunning})
+	clk.Advance(time.Second)
+	obs(workflow.Observed{Run: "r_2", Flow: "direct", Status: workflow.StatusRunning})
+	clk.Advance(time.Hour)
+	if err := r.inst.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ended := r.named("workflow.flow direct")
+	if len(ended) != 2 {
+		t.Fatalf("%d spans ended, want 2", len(ended))
+	}
+	lost(t, ended[0], t0)
+	lost(t, ended[1], t0.Add(time.Second))
+	obs(workflow.Observed{Run: "r_1", Flow: "direct", Status: workflow.StatusDone})
+	obs(workflow.Observed{Run: "r_3", Flow: "direct", Status: workflow.StatusRunning})
+	obs(workflow.Observed{Run: "r_3", Flow: "direct", Status: workflow.StatusDone})
+	if ended = r.named("workflow.flow direct"); len(ended) != 3 || str(t, ended[2], wfotel.AttrRun) != "r_3" {
+		t.Errorf("after Shutdown: %v", r.ended())
 	}
 }
 
 // Past 10,000 open passes the oldest is ended, so lost passes never grow the
-// table without bound.
+// table without bound. A run's new pass is the newest, whatever its run's
+// earlier pass was.
 func TestOpenRunsAreBounded(t *testing.T) {
-	r := newRig(t)
+	clk := clock.NewFake(t0)
+	r := newRig(t, wfotel.WithClock(clk))
 	obs := r.inst.Observer()
 	const max = 10_000
-	for n := range max + 1 {
-		obs(workflow.Observed{Run: workflow.RunID(fmt.Sprintf("r_%05d", n)), Flow: "bounded", Status: workflow.StatusRunning})
+	id := func(n int) workflow.RunID { return workflow.RunID(fmt.Sprintf("r_%05d", n)) }
+	for n := range max - 1 {
+		obs(workflow.Observed{Run: id(n), Flow: "bounded", Status: workflow.StatusRunning})
 	}
+	clk.Advance(time.Minute)
+	obs(workflow.Observed{Run: id(0), Flow: "bounded", Status: workflow.StatusRunning})       // replaces r_00000's pass; the table is not full
+	obs(workflow.Observed{Run: id(max - 1), Flow: "bounded", Status: workflow.StatusRunning}) // now it is
+	obs(workflow.Observed{Run: id(max), Flow: "bounded", Status: workflow.StatusRunning})
 	ended := r.named("workflow.flow bounded")
-	if len(ended) != 1 {
-		t.Fatalf("%d spans ended, want the oldest", len(ended))
+	if len(ended) != 2 {
+		t.Fatalf("%d spans ended, want the replaced one and the oldest", len(ended))
 	}
 	if got := str(t, ended[0], wfotel.AttrRun); got != "r_00000" {
-		t.Errorf("ended %q, not the oldest", got)
+		t.Errorf("replaced %q", got)
+	}
+	if got := str(t, ended[1], wfotel.AttrRun); got != "r_00001" {
+		t.Errorf("evicted %q, not the oldest", got)
+	}
+	lost(t, ended[1], t0)
+}
+
+// A panic's saved text holds its stack: the status keeps its first line, the
+// exception event the whole text.
+func TestPanicStatusFirstLine(t *testing.T) {
+	r := newRig(t)
+	fl := doFlow("otel-dopanic", func(context.Context, item) (item, error) { panic("kaboom") })
+	if _, err := inline(r, context.Background(), fl, item{1}); err == nil {
+		t.Fatal("the run did not fail")
+	}
+	do, run := r.named("workflow.do charge"), r.named("workflow.flow otel-dopanic")
+	if len(do) == 0 || len(run) != 1 {
+		t.Fatalf("spans %v", r.ended())
+	}
+	for _, s := range []sdktrace.ReadOnlySpan{do[0], run[0]} {
+		d := s.Status().Description
+		if s.Status().Code != codes.Error || !strings.Contains(d, "kaboom") || strings.Contains(d, "\n") {
+			t.Errorf("%s status %q", s.Name(), d)
+		}
+		msg := ""
+		for _, e := range s.Events() {
+			for _, kv := range e.Attributes {
+				if kv.Key == "exception.message" {
+					msg = kv.Value.Emit()
+				}
+			}
+		}
+		if !strings.Contains(msg, "\n") || !strings.HasPrefix(msg, d) {
+			t.Errorf("%s exception message %q", s.Name(), msg)
+		}
+	}
+}
+
+// Each generation of a run is its own pass span, found by the run id and
+// told apart by the generation.
+func TestGenerationsOfOneRun(t *testing.T) {
+	r := newRig(t)
+	var fl workflow.Flow[item, item]
+	fl = workflow.Define("otel-gens", func(ctx workflow.Ctx, in item) (item, error) {
+		out, err := workflow.Do(ctx, "charge", act{"charge", tries()}, in)
+		if err != nil || in.N > 1 {
+			return out, err
+		}
+		return item{}, fl.ContinueAsNew(ctx, item{N: 2})
+	})
+	if _, err := inline(r, context.Background(), fl, item{1}); err != nil {
+		t.Fatal(err)
+	}
+	runs, do := r.named("workflow.flow otel-gens"), r.named("workflow.do charge")
+	if len(runs) != 2 || len(do) != 2 {
+		t.Fatalf("spans %v", r.ended())
+	}
+	id := str(t, runs[0], wfotel.AttrRun)
+	if !strings.HasPrefix(id, "r_") || str(t, runs[1], wfotel.AttrRun) != id {
+		t.Errorf("run ids %q and %q", id, str(t, runs[1], wfotel.AttrRun))
+	}
+	for g, s := range runs {
+		if got := str(t, s, wfotel.AttrRunGeneration); got != fmt.Sprint(g+1) {
+			t.Errorf("pass %d generation %q", g, got)
+		}
+		if !childOf(do[g], s) {
+			t.Errorf("generation %d's Do is not its pass's child", g+1)
+		}
+		if s.SpanContext().TraceID() == runs[1-g].SpanContext().TraceID() {
+			t.Error("two passes share a trace")
+		}
+	}
+	if str(t, runs[0], wfotel.AttrRunStatus) != "continued" {
+		t.Errorf("first generation ended %v", runs[0].Attributes())
+	}
+}
+
+func BenchmarkRunStartFull(b *testing.B) {
+	inst, err := wfotel.New()
+	if err != nil {
+		b.Fatal(err)
+	}
+	obs := inst.Observer()
+	for n := range 10_000 {
+		obs(workflow.Observed{Run: workflow.RunID(fmt.Sprintf("r_%05d", n)), Flow: "bench", Status: workflow.StatusRunning})
+	}
+	ids := make([]workflow.RunID, b.N)
+	for n := range ids {
+		ids[n] = workflow.RunID(fmt.Sprintf("r_b%d", n))
+	}
+	b.ResetTimer()
+	for n := range b.N {
+		obs(workflow.Observed{Run: ids[n], Flow: "bench", Status: workflow.StatusRunning})
 	}
 }
 

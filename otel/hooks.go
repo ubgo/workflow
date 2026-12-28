@@ -16,8 +16,8 @@ import (
 // Hooks returns the host's call hooks: one span per try of a call that
 // really runs (a Do, a Run), and one MetricTryDuration sample. Before starts
 // the span as a child of the run's span for this pass (the Observer's, found
-// by CallInfo.Run), or of the span the ctx holds when no run span is open
-// here; After ends it. A saved result that a pass returns runs no try, so it
+// by CallInfo.Run), or as a new root when no run span is open here; After
+// ends it. A saved result that a pass returns runs no try, so it
 // makes no span. Give a host both: engine.Hook(inst.Hooks()) and
 // engine.Observe(inst.Observer()).
 func (i *Instrumentation) Hooks() workflow.Hooks {
@@ -35,12 +35,17 @@ type try struct {
 }
 
 func (i *Instrumentation) before(ctx context.Context, c workflow.CallInfo) context.Context {
-	parent := ctx
-	if sc, ok := i.runs.spanContext(c.Run); ok {
-		parent = trace.ContextWithSpanContext(ctx, sc)
-	}
 	start := i.cfg.clock.Now()
-	ctx, span := i.tracer.Start(parent, i.cfg.spanName(c), trace.WithAttributes(i.callAttrs(c)...))
+	opts := []trace.SpanStartOption{trace.WithTimestamp(start), trace.WithAttributes(i.callAttrs(c)...)}
+	parent := ctx
+	if sc, ok := i.runs.touch(c.Run, start); ok {
+		parent = trace.ContextWithSpanContext(ctx, sc)
+	} else {
+		// no run span open here: a new root, never a child of whatever span
+		// the ctx holds (a worker's start span would collect every try)
+		opts = append(opts, trace.WithNewRoot())
+	}
+	ctx, span := i.tracer.Start(parent, i.cfg.spanName(c), opts...)
 	return context.WithValue(ctx, tryKey{i}, &try{span: span, start: start})
 }
 
@@ -49,6 +54,8 @@ func (i *Instrumentation) after(ctx context.Context, c workflow.CallInfo, r work
 	if !ok {
 		return
 	}
+	end := i.cfg.clock.Now()
+	i.runs.touch(c.Run, end)
 	o := outcomeOf(r.Err)
 	t.span.SetAttributes(attribute.String(AttrCallOutcome, string(o)))
 	if r.Err != nil {
@@ -58,14 +65,14 @@ func (i *Instrumentation) after(ctx context.Context, c workflow.CallInfo, r work
 		// r.Err is the saved form, never the live error: its text is what the
 		// journal keeps, which leaves out what a sealing codec hides.
 		t.span.RecordError(r.Err)
-		t.span.SetStatus(codes.Error, r.Err.Error())
+		t.span.SetStatus(codes.Error, firstLine(r.Err))
 	}
-	t.span.End()
+	t.span.End(trace.WithTimestamp(end))
 	attrs := []attribute.KeyValue{attribute.String(AttrCallKind, string(c.Kind)), attribute.String(AttrCallOutcome, string(o))}
 	if c.Action != "" {
 		attrs = append(attrs, attribute.String(AttrCallAction, c.Action))
 	}
-	i.tryDur.Record(context.WithoutCancel(ctx), i.cfg.clock.Now().Sub(t.start).Seconds(), metric.WithAttributes(attrs...))
+	i.tryDur.Record(context.WithoutCancel(ctx), end.Sub(t.start).Seconds(), metric.WithAttributes(attrs...))
 }
 
 // callAttrs are a try's span attributes: the call, and the labels opted in.

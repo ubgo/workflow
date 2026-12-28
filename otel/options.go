@@ -59,6 +59,7 @@ func WithAllLabels() Option { return func(c *config) { c.keep = func(string) boo
 // try's span. It is never a metric attribute.
 func WithTenant(key string) Option { return func(c *config) { c.tenant = key } }
 
-// WithClock sets the clock that times a try for MetricTryDuration; spans
-// take their times from the tracer. Default: the real clock.
+// WithClock sets the clock that gives every span its start and end, times a
+// try for MetricTryDuration, and keeps a pass's last activity, at which a
+// lost pass's span ends. Default: the real clock.
 func WithClock(clk clock.Clock) Option { return func(c *config) { c.clock = clk } }
