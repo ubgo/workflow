@@ -161,6 +161,9 @@ func (b *Backend) byKey(x *sqlTx, nr engine.NewRun) (engine.Created, bool, error
 	if st == nil {
 		return engine.Created{}, false, notFound(rid)
 	}
+	if free, err := b.endOperatorHold(x, st); err != nil || free {
+		return engine.Created{}, false, err
+	}
 	if !nr.LibraryKey && nr.InputFP != st.StartFP && !bytes.Equal(nr.Input, st.StartInput) {
 		return engine.Created{}, true, fmt.Errorf("%w (run %s)", journal.ErrKeyConflict, rid)
 	}

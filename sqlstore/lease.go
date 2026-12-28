@@ -136,6 +136,9 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 	if st == nil {
 		return notFound(s.Run)
 	}
+	if err := b.operatorLeaseEnded(x, st); err != nil {
+		return err
+	}
 	if s.Now.IsZero() {
 		s.Now = b.s.clock.now()
 	}
@@ -174,4 +177,45 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) error {
 // Cancel implements engine.Backend.
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) error {
 	return b.s.Store.Cancel(ctx, id, b.s.clock.now())
+}
+
+// endOperatorHold frees the key of a done run whose operator lease has
+// ended (design 6.10, "An operator lease ends by itself"): an operator
+// holds a done run's key only while it may still reset the run, so a dead
+// operator never holds it for good. The lease ends as the journal ends
+// one: the token moves on, so the late operator's writes are refused, and
+// the run is no operator's; the transaction's save then writes the row
+// without the key. free reports whether the key is free now.
+func (b *Backend) endOperatorHold(x *sqlTx, st *journal.RunState) (free bool, err error) {
+	m := x.rows[st.Run]
+	if !st.Operator || st.Status != journal.RunDone || m.kept() {
+		return false, nil
+	}
+	now, err := b.s.txNow(x.ctx, x.tx)
+	if err != nil {
+		return false, err
+	}
+	if m.leaseUntil > nanos(now) {
+		return false, nil
+	}
+	st.Operator = false
+	st.Token++
+	m.leaseUntil = 0
+	return true, nil
+}
+
+// operatorLeaseEnded refuses a write under an operator lease whose time is
+// up (design 6.10): the key it held may be another run's by now.
+func (b *Backend) operatorLeaseEnded(x *sqlTx, st *journal.RunState) error {
+	if st == nil || !st.Operator {
+		return nil
+	}
+	now, err := b.s.txNow(x.ctx, x.tx)
+	if err != nil {
+		return err
+	}
+	if x.rows[st.Run].leaseUntil <= nanos(now) {
+		return fmt.Errorf("%w: the operator lease on run %s has ended", journal.ErrLeaseLost, st.Run)
+	}
+	return nil
 }

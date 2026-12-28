@@ -82,6 +82,13 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 // wins its limit slots again at its next claim.
 func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) error {
 	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		st, err := x.Run(run)
+		if err != nil {
+			return err
+		}
+		if err := b.operatorLeaseEnded(x, st); err != nil {
+			return err
+		}
 		if err := b.s.Store.Reset(ctx, run, lease, req); err != nil {
 			return err
 		}
