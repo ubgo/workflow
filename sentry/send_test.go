@@ -2,9 +2,13 @@ package sentry_test
 
 import (
 	"context"
+	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	sentrygo "github.com/getsentry/sentry-go"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -100,5 +104,60 @@ func TestStartEndedSendsNothing(t *testing.T) {
 	}
 	if n, left := len(tr.sent()), sentry.QueueLen(rep); n != 0 || left != 1 {
 		t.Fatalf("sent %d, left %d: want nothing sent and the failure still queued", n, left)
+	}
+}
+
+// TestFlushWaitsForSlowSend: a send Start left running when its ctx ended,
+// in its label read, is waited for by Flush and goes out with its labels.
+func TestFlushWaitsForSlowSend(t *testing.T) {
+	tr := &transport{}
+	rep, err := sentry.New(newHub(t, tr), sentry.WithAllLabels(slowLabels{d: 200 * time.Millisecond}),
+		sentry.WithEvent(func(e *sentrygo.Event, _ sentry.Failure) *sentrygo.Event {
+			time.Sleep(100 * time.Millisecond)
+			return e
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- rep.Start(ctx) }()
+	rep.Observer()(failedRun("r"))
+	waitFor(t, func() bool { return sentry.QueueLen(rep) == 0 })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer fcancel()
+	if !rep.Flush(fctx) {
+		t.Fatal("Flush reported not done")
+	}
+	ev := tr.sent()
+	if len(ev) != 1 || ev[0].Tags[sentry.TagLabelPrefix+"tenant"] != "t1" {
+		t.Fatalf("events %d, want the slow one with its labels", len(ev))
+	}
+}
+
+// panicHandler is a slog handler that panics on every record.
+type panicHandler struct{ slog.Handler }
+
+func (panicHandler) Enabled(context.Context, slog.Level) bool  { return true }
+func (panicHandler) Handle(context.Context, slog.Record) error { panic("logger broke") }
+
+// TestLoggerPanic: a logger that panics while a failed send is logged costs
+// that event only; the process goes on and later events are sent.
+func TestLoggerPanic(t *testing.T) {
+	var calls atomic.Int32
+	rep, tr := started(t, sentry.WithLogger(slog.New(panicHandler{})), sentry.WithEvent(func(e *sentrygo.Event, _ sentry.Failure) *sentrygo.Event {
+		if calls.Add(1) == 1 {
+			panic("event broke")
+		}
+		return e
+	}))
+	rep.Observer()(failedRun("a"))
+	rep.Observer()(failedRun("b"))
+	if n := len(flushed(t, rep, tr)); n != 1 {
+		t.Fatalf("events %d, want the second one", n)
 	}
 }

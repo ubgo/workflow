@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 
 	sentrygo "github.com/getsentry/sentry-go"
@@ -26,6 +27,10 @@ type Reporter struct {
 	cfg     config
 	queue   chan Failure
 	dropped atomic.Int64
+
+	mu   sync.Mutex
+	busy int           // sends in flight, waited for by Flush
+	idle chan struct{} // closed when busy drops to 0
 }
 
 // New returns a Reporter that sends through hub.
@@ -97,12 +102,26 @@ func (r *Reporter) requeue(f Failure) {
 // sendWithin sends f in a goroutine of its own and waits for it until ctx
 // ends, as readLabels does: sentry-go runs the transport and BeforeSend on
 // the sending goroutine, and either may block. A send still running then is
-// left running. It reports whether the send finished.
+// left running, counted in flight for Flush; its label read is bounded by
+// WithLabelTimeout only, not by ctx. It reports whether the send finished.
 func (r *Reporter) sendWithin(ctx context.Context, f Failure) bool {
+	r.mu.Lock()
+	if r.busy == 0 {
+		r.idle = make(chan struct{})
+	}
+	r.busy++
+	r.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
-		defer close(done) // even on runtime.Goexit
-		r.send(ctx, f)
+		defer func() {
+			r.mu.Lock()
+			if r.busy--; r.busy == 0 {
+				close(r.idle)
+			}
+			r.mu.Unlock()
+			close(done) // even on runtime.Goexit
+		}()
+		r.send(context.WithoutCancel(ctx), f)
 	}()
 	select {
 	case <-done:
@@ -112,12 +131,12 @@ func (r *Reporter) sendWithin(ctx context.Context, f Failure) bool {
 	}
 }
 
-// Flush sends the failures queued when it is called, until ctx ends, then
+// Flush sends the failures queued when it is called and waits for every
+// send in flight (one a Start left running included), until ctx ends, then
 // flushes the client. It reports false when ctx ended first; a send still
-// running then (a stuck transport or BeforeSend) is left running. A failure
-// a running Start has already taken is not waited for: on shutdown, end
-// Start's ctx, wait for Start to return, then call Flush with the caller's
-// ctx.
+// running then (a stuck transport or BeforeSend) is left running. On
+// shutdown, end Start's ctx, wait for Start to return, then call Flush with
+// the caller's ctx.
 func (r *Reporter) Flush(ctx context.Context) bool {
 loop:
 	for n := len(r.queue); n > 0 && ctx.Err() == nil; n-- {
@@ -126,6 +145,18 @@ loop:
 			r.sendWithin(ctx, f)
 		default:
 			break loop // a Start took the rest
+		}
+	}
+	r.mu.Lock()
+	idle := r.idle
+	if r.busy == 0 {
+		idle = nil
+	}
+	r.mu.Unlock()
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-ctx.Done():
 		}
 	}
 	if ctx.Err() != nil {

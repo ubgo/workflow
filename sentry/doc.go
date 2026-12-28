@@ -60,7 +60,7 @@
 //
 // The run's labels are not sent by default, since they can hold tenant or user
 // ids; WithLabels or WithAllLabels opts in, reading them from a LabelSource
-// (the engine) when the event is sent, one read at a time under
+// (the engine) when the event is sent, each read bounded by
 // WithLabelTimeout. The default fingerprint groups events by flow, a try's
 // kind and action, a run error's kind, and error code (an error with no code by a hash of what
 // the event sends of it; see DefaultFingerprint), so a failure that keeps
@@ -81,7 +81,8 @@
 // ctx. A label read ends with the sender's ctx at the latest. There is no
 // shutdown timeout of this package's own. Each send runs on a goroutine of
 // its own, so a transport or BeforeSend that blocks is left running when
-// Start's or Flush's ctx ends, and never holds them past it. A hub with no client counts its
+// Start's or Flush's ctx ends, and never holds them past it. Flush waits for
+// sends in flight, one Start left running included, until its ctx ends. A hub with no client counts its
 // failures in Dropped.
 //
 // # Hub

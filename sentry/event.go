@@ -99,6 +99,7 @@ var pointers = regexp.MustCompile(`0x[0-9a-fA-F]+`)
 func (r *Reporter) send(ctx context.Context, f Failure) {
 	defer func() {
 		if p := recover(); p != nil {
+			defer func() { _ = recover() }() // a logger that panics too must not end the process
 			r.cfg.logger.Error("sentry: sending a failure panicked", "run", f.Run, "panic", p)
 		}
 	}()
@@ -200,10 +201,10 @@ func clip(v string) string {
 }
 
 // labels are the run's labels the options let through, read from the
-// LabelSource; none when no option asked for them or the read failed. The
-// reads run one at a time on the sending goroutine, each bounded by
-// WithLabelTimeout, so a stuck source slows sending to one event per timeout
-// and the queue fills and drops; keep the timeout short when that matters.
+// LabelSource; none when no option asked for them or the read failed. Each
+// read runs in its send's goroutine, bounded by WithLabelTimeout; sends left
+// running past a ctx may overlap, so a stuck source can hold several reads at
+// once while Start goes on.
 func (r *Reporter) labels(ctx context.Context, f Failure) map[string]string {
 	c := r.cfg
 	if c.labels == nil || !c.allLabels && len(c.keys) == 0 {

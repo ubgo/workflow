@@ -89,10 +89,10 @@ func WithAllLabels(src LabelSource) Option {
 
 // WithLabelTimeout bounds one label read, 5 seconds by default; a d of zero
 // or less keeps the default. A read that fails or times out sends the event
-// without labels. Reads run one event at a
-// time, so while the source hangs, even one that ignores its ctx, the sender
-// handles one event per timeout; each such read leaves its goroutine behind
-// until the source returns.
+// without labels. Each read runs in its send's goroutine; a send left
+// running past Start's or Flush's ctx keeps its read, so reads may overlap.
+// A source that ignores its ctx leaves each such read's goroutine behind
+// until it returns.
 func WithLabelTimeout(d time.Duration) Option {
 	return func(c *config) {
 		if d > 0 {
@@ -127,10 +127,10 @@ func tagKey(k string) bool { return len(TagLabelPrefix)+len(k) <= 32 && tagChars
 var tagChars = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+$`)
 
 // WithEvent runs fn on each event just before it is sent; fn returns the
-// event to send, or nil to drop it. It runs on the goroutine that sends:
-// Start's, or a Flush's that sends what no Start is there to send, so two
-// calls of fn can run at once and fn must be safe for that. It never runs in
-// the observer.
+// event to send, or nil to drop it. Each send runs on a goroutine of its
+// own, started by Start or Flush, and a send left running past their ctx may
+// overlap the next, so calls of fn can run at once and fn must be safe for
+// that. It never runs in the observer.
 func WithEvent(fn func(*sentrygo.Event, Failure) *sentrygo.Event) Option {
 	return func(c *config) { c.event = fn }
 }
