@@ -20,6 +20,7 @@ func kind(k Kind) func(*Record)       { return func(r *Record) { r.Kind, r.Reque
 func definite(r *Record)              { r.Definite = true }
 func readOnly(r *Record)              { r.ReadOnly = true }
 func keyed(r *Record)                 { r.Keyed = true }
+func noEffect(r *Record)              { r.NoEffect = true }
 func equal(r *Record)                 { r.ID, r.InputFP = "pay", "sha256:same" }
 
 func view(recs ...Record) View {
@@ -30,7 +31,7 @@ func view(recs ...Record) View {
 // operator must know before saying yes.
 func TestPlanReset(t *testing.T) {
 	v := view(rec(1, "a#0", StatusDone, keyed), rec(2, "b#0", StatusFailed, definite, keyed), rec(3, "c#0", StatusDone), rec(4, "d#0", StatusDone, kind(KindRun)), rec(5, "e#0", StatusDone, kind(KindRun), readOnly),
-		rec(6, "w#0", StatusDone, kind(KindWait), func(r *Record) { r.Action, r.Took = "ok T", "~in/ok#0" }), Record{Key: "~in/ok#0", ID: "ok", Kind: KindSignal, Seq: 7}, rec(8, "f#0", StatusRetry, keyed))
+		rec(6, "w#0", StatusDone, kind(KindWait), func(r *Record) { r.Action, r.Took = "ok T", "~in/ok#0" }), Record{Key: "~in/ok#0", ID: "ok", Kind: KindSignal, Seq: 7}, rec(8, "f#0", StatusRetry, keyed), rec(9, "h#0", StatusDone, noEffect))
 	v.Past = []Stretch{{Generation: 1, Attempt: 1, Records: []Record{rec(1, "lost#0", StatusFailed), rec(2, "b#0", StatusFailed)}}}
 	p, err := PlanReset(v, ResetRequest{From: "b#0"}, nil)
 	if err != nil {
@@ -47,6 +48,7 @@ func TestPlanReset(t *testing.T) {
 		"e#0 i/e~a2 after [b#0 c#0 d#0] nokey false unknown false signal ",
 		"w#0  after [b#0 c#0 d#0 e#0] nokey false unknown false signal ~in/ok#0",
 		"f#0 i/f~h0#0 after [b#0 c#0 d#0 e#0 w#0] nokey false unknown true signal ",
+		"h#0 i/h~h0#0 after [b#0 c#0 d#0 e#0 w#0 f#0] nokey false unknown false signal ",
 	} {
 		c := p.Again[i]
 		if got := fmt.Sprintf("%s %s after %v nokey %v unknown %v signal %s", c.Key, c.NewKey, c.DependsOn, c.NoKey, c.Unknown, c.Signal); got != want {
@@ -223,6 +225,7 @@ func TestSaidNo(t *testing.T) {
 		"done, then a no":                       {now: []Record{no}, past: []Record{did}},
 		"a no beside something done":            {now: []Record{no, rec(2, "v#0", StatusDone)}},
 		"a no beside something read":            {now: []Record{no, rec(2, "v#0", StatusDone, readOnly)}, want: true},
+		"a no beside something with no effect":  {now: []Record{no, rec(2, "v#0", StatusDone, noEffect)}, want: true},
 		"unknown in a Run, then a no in one":    {now: []Record{rec(1, "u#0", StatusFailed, kind(KindRun), definite)}, past: []Record{rec(1, "u#0", StatusFailed, kind(KindRun))}},
 		"a job's no":                            {change: func(st *RunState) { st.BodyDefinite = true }, want: true},
 		"a job that failed":                     {},

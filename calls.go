@@ -38,6 +38,14 @@ func isKeyed(a any) bool {
 	return ok && k.Keyed()
 }
 
+// An action that changes nothing outside the run, yet must not run in a
+// rehearsal, says so with a method NoEffect() bool (design 4.2): undo and the
+// reset preview count no effect for it.
+func isNoEffect(a any) bool {
+	n, ok := a.(interface{ NoEffect() bool })
+	return ok && n.NoEffect()
+}
+
 func isReadOnly(a any) bool {
 	r, ok := a.(interface{ ReadOnly() bool })
 	return ok && r.ReadOnly()
@@ -93,6 +101,7 @@ type work[T any] struct {
 	input    []byte // for the run page and undo
 	keyed    bool
 	readOnly bool
+	noEffect bool
 	run      func(context.Context) (T, error)
 	bind     func(probe *seal.Probe) (func(context.Context) (T, error), error) // a Do's run for one try, with an input of its own
 	retry    RetryPolicy
@@ -125,7 +134,7 @@ func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallO
 	if err != nil {
 		return zero, misuse(ctx, err)
 	}
-	w := work[Out]{call: call{id: id, kind: journal.KindDo, what: a.Name(), canon: canon, in: reflect.TypeFor[In]()}, input: canon, keyed: isKeyed(a), readOnly: isReadOnly(a)}
+	w := work[Out]{call: call{id: id, kind: journal.KindDo, what: a.Name(), canon: canon, in: reflect.TypeFor[In]()}, input: canon, keyed: isKeyed(a), readOnly: isReadOnly(a), noEffect: isNoEffect(a)}
 	w.settings(ctx, opts)
 	fn := a.Run
 	if inDryRun(ctx) {
@@ -198,7 +207,7 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 	p, r := m.sc.p, m.rec
 	switch {
 	case !m.found:
-		r = journal.Record{Key: m.key, ID: w.id, Kind: w.kind, Action: w.what, Attempt: p.run.Attempt, Keyed: w.keyed, ReadOnly: w.readOnly}
+		r = journal.Record{Key: m.key, ID: w.id, Kind: w.kind, Action: w.what, Attempt: p.run.Attempt, Keyed: w.keyed, ReadOnly: w.readOnly, NoEffect: w.noEffect}
 		r.Compensates = compensates(ctx)
 	case r.Status == journal.StatusDone:
 		return savedResult[T](p, r)

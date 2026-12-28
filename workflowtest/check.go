@@ -251,8 +251,8 @@ func (s *checkSettings) review(t TB, h History) {
 				t.Logf("workflowtest: %s has %d item(s) equal to an earlier one: put the item's id in the input, or AllowEqual(%q) when it is meant", r.Key, n, r.ID)
 			}
 		}
-		if r.Kind == journal.KindDo && !r.Keyed && !r.ReadOnly {
-			t.Logf("workflowtest: %s (%s) does not say it sends its CallKey (Keyed) or only reads (ReadOnly): a crash or a reset may repeat its effect", r.Key, r.Action)
+		if r.Kind == journal.KindDo && !r.Keyed && !r.ReadOnly && !r.NoEffect {
+			t.Logf("workflowtest: %s (%s) does not say it sends its CallKey (Keyed), only reads (ReadOnly) or has no effect (NoEffect): a crash or a reset may repeat its effect", r.Key, r.Action)
 		}
 		if (r.Kind == journal.KindDo || r.Kind == journal.KindRun) && r.Status == journal.StatusFailed && r.Tries == 1 && !r.Definite {
 			t.Logf("workflowtest: %s failed at its only try: it has no Retry", r.Key)

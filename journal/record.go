@@ -35,6 +35,7 @@ type Record struct {
 	Definite    bool   `json:"definite,omitempty"`    // the last outcome was an answer: a success, or a failure marked Permanent
 	ReadOnly    bool   `json:"readOnly,omitempty"`    // the call only reads
 	Keyed       bool   `json:"keyed,omitempty"`       // a Do whose action sends its CallKey to its provider
+	NoEffect    bool   `json:"noEffect,omitempty"`    // a Do whose action changes nothing outside the run: nothing to undo or repeat
 	Detached    bool   `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
 	Compensates string `json:"compensates,omitempty"` // the key of the call this one undoes
 	// Compensation says what the compensations a reset sent to history did to
@@ -97,3 +98,8 @@ type EventLine struct {
 	Msg   string         `json:"msg"`
 	Attrs map[string]any `json:"attrs,omitempty"`
 }
+
+// noEffect says the call changed nothing outside the run: it only read, or
+// its action says it has no effect. Undo and the reset preview count no
+// effect for it.
+func (r Record) noEffect() bool { return r.ReadOnly || r.NoEffect }

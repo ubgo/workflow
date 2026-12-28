@@ -58,7 +58,7 @@ type PlannedCall struct {
 	Ended     time.Time
 	// NoKey says a finished or unknown effect is sent again with nothing to
 	// dedupe it: an action that does not declare Keyed, or a Run that does
-	// not declare ReadOnly.
+	// not declare ReadOnly, and has an effect (NoEffect).
 	NoKey bool
 	// CompensatedBy are the calls that undid this one, or may have; one an
 	// earlier reset sent to history reads "refund#0 (attempt 1, in history)".
@@ -496,7 +496,7 @@ func (p *ResetPlan) repeats(read ReadRun, run RunID, at string) error {
 				continue
 			}
 			_, undone := undoneBy(r, g.Records, v.Attempt)
-			if r.isEffect() && r.Status == StatusDone && !r.ReadOnly && r.Compensates == "" && !undone {
+			if r.isEffect() && r.Status == StatusDone && !r.noEffect() && r.Compensates == "" && !undone {
 				p.Notes = append(p.Notes, fmt.Sprintf("child %s becomes a new one: %s of it is done, and is made again under a new key", at, place(v.Generation, g.Generation, r.Key)))
 			}
 		}
@@ -690,7 +690,7 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 				n++
 			}
 			c.NewKey = WithDecline(r.Request, n)
-			c.NoKey = !r.Keyed && !r.ReadOnly && (r.Status == StatusDone || c.Unknown)
+			c.NoKey = !r.Keyed && !r.noEffect() && (r.Status == StatusDone || c.Unknown)
 		case KindRun:
 			c.NewKey = v.Instance + "/" + r.ID + "~a" + strconv.Itoa(p.Attempt)
 			c.NoKey = !r.ReadOnly && (r.Status == StatusDone || c.Unknown)
@@ -757,7 +757,7 @@ func leftBehind(read ReadRun, run RunID, at, call, from string) error {
 		for _, r := range s.Records {
 			u, undone := undoneBy(r, s.Records, s.Attempt)
 			given := undone && !u.unknown() && !slices.Contains(s.Kept, r.Key) // a refund nobody knows about, or a charge an operator kept, stands or may
-			if r.Kind == KindDo && (r.Status == StatusDone || r.Unknown()) && !r.ReadOnly && r.Compensates == "" && !given && !later[r.Request] {
+			if r.Kind == KindDo && (r.Status == StatusDone || r.Unknown()) && !r.noEffect() && r.Compensates == "" && !given && !later[r.Request] {
 				return fmt.Errorf("%w: child %s (%s) made %s in attempt %d, which stands or may, and nothing says it was given back: no later attempt reached it, and a new child would make it again under a new key: check the provider, and once it is given back or accepted, reset from %s with NextKey(%q), which makes a new child that does everything again", ErrMisuse, at, run, r.Key, s.Attempt, from, call)
 			}
 		}

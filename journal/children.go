@@ -223,7 +223,7 @@ func (st *RunState) saidNo() bool {
 	}
 	return !slices.ContainsFunc(recs, func(r Record) bool {
 		effect := r.isEffect() || r.Kind == KindSpawn
-		return effect && !r.ReadOnly && !r.Declined() && (r.Status == StatusDone || !no[r.Request])
+		return effect && !r.noEffect() && !r.Declined() && (r.Status == StatusDone || !no[r.Request])
 	})
 }
 
