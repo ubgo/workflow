@@ -47,6 +47,7 @@ type pass struct {
 	body    *callState      // the body as a job's one call
 
 	fault    atomic.Pointer[error]
+	hooked   atomic.Pointer[hookPanic] // host code panicked: nothing more is saved (hook.go)
 	faulted  chan struct{}
 	closed   atomic.Bool
 	inflight atomic.Int32 // calls running now
@@ -86,6 +87,7 @@ func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass
 		recs: map[string]journal.Record{}, counts: map[string]int{}, equal: map[string]int{}, branchIDs: map[string]bool{}, pending: map[string]bool{},
 		reached: map[string]bool{}, owners: map[int64]bool{}, active: 1, moved: time.Now()}
 	p.cond = sync.NewCond(&p.mu)
+	p.guardHost()
 	p.codes, _ = req.Codes.(*ErrorCodes)
 	for _, a := range s.accepts {
 		p.accepts[a.Name] = a.Type
@@ -262,15 +264,10 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 		end.out, end.err = body(root)
 	} else { // so far a job: its whole body is one call
 		info := CallInfo{Run: p.req.Run, Key: journal.FromBody, Kind: journal.KindBody, Try: p.run.BodyTries, Labels: p.run.Labels}
-		entered := false
-		end.err = p.intercept(callCtx{Context: p.base, cs: p.body}, info, func(c context.Context) (err error) {
-			if entered { // a second entry would make every saved call again at the next position, under new keys
-				return Permanent(fmt.Errorf("%w: an Interceptor called next again for the body of run %s: a body runs once in a pass (retry a job with JobRetry)", ErrMisuse, p.req.Run))
-			}
-			entered = true
+		end.err = p.intercept(callCtx{Context: p.base, cs: p.body}, info, p.entry(nil, true, func(c context.Context) (err error) {
 			end.out, err = body(WithValues(root, c))
 			return err
-		})
+		}))
 	}
 	end.returned = true
 }
@@ -419,6 +416,9 @@ func (p *pass) put(r journal.Record) error {
 	if p.closed.Load() {
 		return p.halt(journal.ErrLeaseLost)
 	}
+	if err := p.hostPanicked(); err != nil {
+		return err
+	}
 	if p.req.Replay { // the code needs more than the history holds
 		return p.halt(&journal.ReplayEnd{Key: r.Key, Kind: r.Kind})
 	}
@@ -444,29 +444,9 @@ func (p *pass) put(r journal.Record) error {
 	}
 	if p.req.Observe != nil {
 		r.Canon = nil
-		if err := observed(p.req.Observe, Observed{Run: p.req.Run, Flow: p.flow, Version: p.version, Instance: p.run.Instance, Record: r}); err != nil {
-			return p.halt(err)
-		}
+		p.req.Observe(Observed{Run: p.req.Run, Flow: p.flow, Version: p.version, Instance: p.run.Instance, Record: r})
+		return p.hostPanicked()
 	}
-	return nil
-}
-
-// hookPanic is a panic of a host's Observer during a pass: the pass gives the
-// run back, settling nothing, and RunInline raises the panic again after.
-type hookPanic struct{ v any }
-
-func (h hookPanic) Error() string {
-	return fmt.Sprintf("workflow: a host's Observer panicked: %v", h.v)
-}
-
-// observed runs a host's Observer, its panic made a hookPanic.
-func observed(o Observer, ob Observed) (err error) {
-	defer func() {
-		if v := recover(); v != nil {
-			err = hookPanic{v}
-		}
-	}()
-	o(ob)
 	return nil
 }
 
@@ -532,12 +512,25 @@ func (p *pass) waitOrGrace(done <-chan struct{}) {
 	}
 }
 
-// finish says how the pass ended.
+// finish says how the pass ended. Host code that panics while it does (the
+// codec sealing the output) gives the run back like a panic before it.
 func (p *pass) finish(end bodyEnd) journal.PassResult {
+	out := p.ending(end)
+	if p.hooked.Load() != nil && out.End != journal.PassLost {
+		out = p.ending(end)
+	}
+	return out
+}
+
+func (p *pass) ending(end bodyEnd) journal.PassResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := journal.PassResult{Reached: slices.Clone(p.order), Progress: p.progress}
 	fault := p.fault.Load()
+	if hp := p.hooked.Load(); hp != nil { // host code panicked: the run is given back, whatever the body did
+		var e error = *hp
+		fault = &e
+	}
 	if ie := p.interrupted(); ie != nil && fault == nil && (!end.returned || end.err != nil) {
 		fault = &ie // the body stopped because its ctx did
 	}

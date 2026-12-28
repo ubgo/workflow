@@ -226,9 +226,16 @@ func copyMap[V any](m map[string]V) map[string]V {
 }
 
 // Begin implements RunLock.
-func (s *Store) Begin(ctx context.Context, req BeginRequest) (Begun, error) {
-	var b Begun
-	err := s.t.Update(ctx, func(tx Tx) error {
+func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error) {
+	defer func() {
+		if v := recover(); v != nil { // the host's Tx panicked: never leave the run held by this process
+			if b.Lease != (Lease{}) {
+				s.release(req.Run, b.Lease)
+			}
+			panic(v)
+		}
+	}()
+	err = s.t.Update(ctx, func(tx Tx) error {
 		st, err := tx.Run(req.Run)
 		if err != nil {
 			return err

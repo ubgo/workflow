@@ -204,11 +204,13 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 	if err != nil {
 		return err
 	}
-	if err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, Now: r.clock.Now()}); err != nil {
-		_ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
-		return err
-	}
-	return nil
+	return r.leased(ctx, req.Run, b.Lease, func() error {
+		if err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, Now: r.clock.Now()}); err != nil {
+			_ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
+			return err
+		}
+		return nil
+	})
 }
 
 // stopped is where a driven run stands when nothing here can move it.
@@ -239,13 +241,18 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 			req.Overdue = b.DueAt.After(r.clock.Now()) // the wait ended at a Timeout
 			continue
 		}
-		r.holding(ctx, req.Run, b.Lease, func() { r.status(d, req.Run, b, StatusRunning, nil) })
-		res := r.pass(ctx, d, req, b, by)
-		set := res.Settlement(req.Run, r.clock.Now())
-		if set.Continue != nil {
-			set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
-		}
-		if err := r.store.Settle(context.WithoutCancel(ctx), b.Lease, set); err != nil && res.End != journal.PassLost {
+		var res journal.PassResult
+		var set journal.Settlement
+		err = r.leased(ctx, req.Run, b.Lease, func() error {
+			r.status(d, req.Run, b, StatusRunning, nil)
+			res = r.pass(ctx, d, req, b, by)
+			set = res.Settlement(req.Run, r.clock.Now())
+			if set.Continue != nil {
+				set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
+			}
+			return r.store.Settle(context.WithoutCancel(ctx), b.Lease, set)
+		})
+		if err != nil && res.End != journal.PassLost {
 			return stopped{}, err
 		}
 		if res.End == journal.PassLost {
@@ -350,18 +357,28 @@ func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, s RunStatus
 	r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Status: s, Err: err})
 }
 
-// holding runs fn while the run is leased to this pass and before the pass
-// runs: when fn panics (a host's Observer), the run is given back first, so a
-// host bug never leaves it held by this process.
-func (r *inlineRun) holding(ctx context.Context, run RunID, lease journal.Lease, fn func()) {
-	done := false
+// leased runs fn, which ends with the write that ends lease (a Settle, or a
+// Reset). When fn does not get there (host code panicked: an Observer, the
+// clock, the store) or that write failed, the run is given back first and the
+// panic or error goes on, so host code never leaves a run held (hook.go).
+func (r *inlineRun) leased(ctx context.Context, run RunID, lease journal.Lease, fn func() error) error {
+	ended := false
 	defer func() {
-		if !done {
+		if ended {
+			return
+		}
+		v := recover()
+		func() {
+			defer func() { _ = recover() }() // a store that panicked may panic again: the panic to raise is the first
 			_ = r.store.Settle(context.WithoutCancel(ctx), lease, journal.Settlement{Run: run, Abandon: true})
+		}()
+		if v != nil {
+			panic(v)
 		}
 	}()
-	fn()
-	done = true
+	err := fn()
+	ended = err == nil
+	return err
 }
 
 func (r *inlineRun) emit(o Observed) {
@@ -541,7 +558,9 @@ func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef) err
 	if err != nil {
 		return err
 	}
-	set := journal.Settlement{Run: id, Status: StatusCancelled, Now: r.clock.Now()}
-	set.Abandon = b.Status.Ended()
-	return r.store.Settle(ctx, b.Lease, set)
+	return r.leased(ctx, id, b.Lease, func() error {
+		set := journal.Settlement{Run: id, Status: StatusCancelled, Now: r.clock.Now()}
+		set.Abandon = b.Status.Ended()
+		return r.store.Settle(ctx, b.Lease, set)
+	})
 }

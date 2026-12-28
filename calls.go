@@ -328,13 +328,12 @@ func runTry[T any](c callCtx, sc *scope, w work[T], info CallInfo) (T, error) {
 	}()
 	exec := func(ctx context.Context) (v T, err error) {
 		err = guarded(ctx, func(ctx context.Context) error {
-			return p.intercept(ctx, info, func(ctx context.Context) error {
-				c.cs.again() // each entry of next keys its starts and sends as the first did
+			return p.intercept(ctx, info, p.entry(c.cs, false, func(ctx context.Context) error {
 				return guarded(ctx, func(ctx context.Context) (err error) {
 					v, err = w.run(ctx)
 					return err
 				})
-			})
+			}))
 		})
 		return v, err
 	}

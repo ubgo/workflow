@@ -185,8 +185,9 @@ type callState struct {
 	counts map[string]int
 }
 
-// again starts the count of equal requests over: an Interceptor entered next
-// again, which runs the call as a try does, so it finds what it made before.
+// again starts the count of equal requests over at each entry of an
+// Interceptor's next (hook.go): the entry runs the call as a try does, so it
+// finds what an earlier entry made.
 func (c *callState) again() {
 	c.mu.Lock()
 	c.counts = nil

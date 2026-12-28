@@ -13,7 +13,7 @@ import (
 // The root package stays small. Raising either number is a decision, made in
 // the pull request that needs it.
 const (
-	maxRootFiles = 20
+	maxRootFiles = 21 // hook.go (2026-12-28): the one place host code is called from a pass
 	maxRootNames = 150
 )
 
