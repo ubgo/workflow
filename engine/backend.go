@@ -81,7 +81,10 @@ type Backend interface {
 	// Settle ends a pass under its lease: done, failed, changed, cancelled,
 	// queued again at a time (a plain job's next try), waiting, a Continue,
 	// or Abandon (given back, due now or at the settlement's DueAt, no reclaim
-	// counted). "Waiting" becomes "due now" when the run's wake flag was set
+	// counted). A Continue's Target and ContinueFrom are filled by the backend
+	// from the flow row in the same write: the current or ramp version, and
+	// the ContinueFrom that every live node serving it declares (0 when one
+	// declares none). "Waiting" becomes "due now" when the run's wake flag was set
 	// during the pass. A child's end is delivered to its parent in the same
 	// write (journal 4.7, 4.8). A run asked to cancel while the pass ran
 	// settles cancelled unless it finished done. A run that settles failed,
@@ -398,6 +401,12 @@ func (l Limit) N() (n int, capped bool) { return l.n, !l.none }
 func (l Limit) Valid() bool { return l.valid }
 
 // Admission asks a backend to admit one claimed run under its limit keys.
+// The engine computes Keys under the run's lease, after the claim, from the
+// body that serves its pin and its generation's input (design 6.8): a claim
+// and an Admit are two writes, and a refused Admit gives the run back with no
+// try counted. Keys the library reserved (starting with "~", a schedule's
+// SkipIfRunning slot) are not in Keys: the backend keeps them from
+// NewRun.Limits and admits them with every Admission of the run.
 type Admission struct {
 	Run   workflow.RunID
 	Lease journal.Lease
@@ -421,7 +430,9 @@ type Limiter interface {
 	// due when a slot of that key is given back; false.
 	Admit(ctx context.Context, a Admission) (bool, error)
 	// Holding counts the queued and running holders of a key, for
-	// SkipWhenFull at start: failed and changed runs hold nothing.
+	// SkipWhenFull at start: failed and changed runs hold nothing. max is the
+	// key's stored cap, or the zero Limit (not Valid) when none is stored
+	// yet; the engine then judges by the LimitBy maximum.
 	Holding(ctx context.Context, key string) (n int, max Limit, err error)
 }
 
