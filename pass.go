@@ -444,8 +444,29 @@ func (p *pass) put(r journal.Record) error {
 	}
 	if p.req.Observe != nil {
 		r.Canon = nil
-		p.req.Observe(Observed{Run: p.req.Run, Flow: p.flow, Version: p.version, Instance: p.run.Instance, Record: r})
+		if err := observed(p.req.Observe, Observed{Run: p.req.Run, Flow: p.flow, Version: p.version, Instance: p.run.Instance, Record: r}); err != nil {
+			return p.halt(err)
+		}
 	}
+	return nil
+}
+
+// hookPanic is a panic of a host's Observer during a pass: the pass gives the
+// run back, settling nothing, and RunInline raises the panic again after.
+type hookPanic struct{ v any }
+
+func (h hookPanic) Error() string {
+	return fmt.Sprintf("workflow: a host's Observer panicked: %v", h.v)
+}
+
+// observed runs a host's Observer, its panic made a hookPanic.
+func observed(o Observer, ob Observed) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = hookPanic{v}
+		}
+	}()
+	o(ob)
 	return nil
 }
 
@@ -614,7 +635,7 @@ func faultEnd(err error) journal.PassEnd {
 	switch {
 	case errors.As(err, &ie) && errors.Is(ie.cause, ErrCancelled):
 		return journal.PassCancelled
-	case errors.As(err, &ie), errors.As(err, &se), isGiveBack(err), errors.Is(err, journal.ErrLeaseLost):
+	case errors.As(err, &ie), errors.As(err, &se), isGiveBack(err), errors.Is(err, journal.ErrLeaseLost), errors.As(err, new(hookPanic)):
 		return journal.PassLost // nothing is settled: the run comes back
 	case errors.As(err, &re):
 		return journal.PassReplayed
