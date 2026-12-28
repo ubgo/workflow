@@ -58,6 +58,7 @@ type GroupState struct {
 	From    map[int]string    `json:"from,omitempty"`    // child index: the delivery id of the end kept in Ends
 	Changed map[string]string `json:"changed,omitempty"` // child run id: its first difference
 	Sealed  bool              `json:"sealed,omitempty"`  // Done was sent: every end is taken
+	Apart   string            `json:"apart,omitempty"`   // the address its ends are kept under in a GroupTx; "": here
 }
 
 // RunState is everything a Store keeps about one run.

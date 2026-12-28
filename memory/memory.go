@@ -31,7 +31,8 @@ type Backend struct {
 	limits map[string]*limitRow
 	paused map[engine.PauseTarget]bool
 	sched  map[string]*engine.ScheduleRow
-	store  *journal.Store // over this table; every call holds mu
+	store  *journal.Store        // over this table; every call holds mu
+	groups map[groupID]*groupRow // WithGroupEnds: the groups kept apart; nil: in the parents
 }
 
 // meta is what the backend keeps about a run beside its journal state.
@@ -67,7 +68,11 @@ func New(opts ...Option) *Backend {
 	for _, o := range opts {
 		o(b)
 	}
-	b.store = journal.NewStore(table{b}, journal.StoreOptions{Now: b.clock.Now})
+	var t journal.Table = table{b}
+	if b.groups != nil {
+		t = groupTable{table{b}}
+	}
+	b.store = journal.NewStore(t, journal.StoreOptions{Now: b.clock.Now})
 	return b
 }
 

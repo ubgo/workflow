@@ -2,6 +2,7 @@ package journal
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -23,6 +24,9 @@ func link(tx Tx, child *RunState) error {
 	}
 	if parent.Groups == nil {
 		parent.Groups = map[string]*GroupState{}
+	}
+	if err := openApart(tx, parent, a, p); err != nil {
+		return err
 	}
 	if parent.Groups[a.Key] == nil {
 		parent.Groups[a.Key] = &GroupState{Size: p.Size, Each: p.Each, Counts: p.Counts}
@@ -150,22 +154,21 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 	if p == nil {
 		return nil
 	}
+	a, ok := ParseAddress(p.Address)
+	what := func(kind string) string { return a.deliveryFrom(kind, st.Run, st.Instance, st.Attempt) }
+	if ok {
+		if err := endApart(tx, st, a, st.childEnd(), what("end"), now); !errors.Is(err, errNotApart) {
+			return err
+		}
+	}
 	parent, err := tx.Run(p.Run)
 	if err != nil || parent == nil {
 		return err
 	}
-	a, ok := ParseAddress(p.Address)
 	if !ok {
 		return nil
 	}
-	e := ChildEnd{Index: p.Index, Ref: ChildRef{Flow: st.Flow, ID: st.Run, Key: st.Key}, Status: st.Status}
-	if st.Status == RunDone {
-		e.Out, e.RunKey, e.Labels, e.Codec, e.Writer = st.Output, st.Key, st.Labels, st.OutputCodec, st.OutputWriter
-	} else if st.Err != nil {
-		e.Err, e.Code, e.Type, e.Call = st.Err.Msg, st.Err.Code, st.Err.Type, st.Err.Call
-		e.Definite = st.saidNo()
-	}
-	what := func(kind string) string { return a.deliveryFrom(kind, st.Run, st.Instance, st.Attempt) }
+	e := st.childEnd()
 	if p.Size == 0 {
 		return parent.deliver(Record{ID: a.EndSignal(), Output: mustJSON(e), DeliveryID: what("end"), At: now})
 	}
@@ -175,6 +178,9 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 		}
 	}
 	g := parent.Groups[a.Key]
+	if err := lostApart(g, p); err != nil {
+		return err
+	}
 	if parent.open(a) == nil || g == nil || g.Sealed {
 		return nil // the group closed: the end is history, as deliver kept it for ReportEach
 	}
@@ -198,6 +204,18 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 	}
 	g.Sealed = true
 	return parent.deliver(Record{ID: a.GroupSignal(), Output: mustJSON(GroupOf(ends, g.Counts)), DeliveryID: a.DoneDelivery(), At: now})
+}
+
+// childEnd is how the run ended, as its parent gets it.
+func (st *RunState) childEnd() ChildEnd {
+	e := ChildEnd{Index: st.Parent.Index, Ref: ChildRef{Flow: st.Flow, ID: st.Run, Key: st.Key}, Status: st.Status}
+	if st.Status == RunDone {
+		e.Out, e.RunKey, e.Labels, e.Codec, e.Writer = st.Output, st.Key, st.Labels, st.OutputCodec, st.OutputWriter
+	} else if st.Err != nil {
+		e.Err, e.Code, e.Type, e.Call = st.Err.Msg, st.Err.Code, st.Err.Type, st.Err.Call
+		e.Definite = st.saidNo()
+	}
+	return e
 }
 
 // saidNo reports whether a run failed with a definite no and did nothing else:
@@ -386,6 +404,15 @@ func takeBack(tx Tx, st *RunState) (*RunState, error) {
 		return fmt.Errorf("%w: run %s took the end of child %s at %s: reset the parent from %s instead", ErrMisuse, parent.Run, st.Run, a.Key, a.Key)
 	}
 	g := parent.Groups[a.Key]
+	if handled, closed, err := takeBackApart(tx, g, p); handled {
+		if err != nil {
+			return nil, err
+		}
+		if closed {
+			return nil, refuse()
+		}
+		return parent, nil
+	}
 	signal := a.EndSignal()
 	if p.Size > 0 {
 		signal = a.EndedSignal()

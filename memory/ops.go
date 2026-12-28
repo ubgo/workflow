@@ -148,6 +148,7 @@ func (b *Backend) Prune(_ context.Context, before time.Time, n int) (int, error)
 			delete(b.keys, keyOf(st.Flow, st.Key))
 		}
 		delete(b.runs, id)
+		b.pruneGroups(id)
 		delete(b.meta, id)
 		pruned++
 	}
