@@ -22,8 +22,17 @@ func (w *Worker) Start(ctx context.Context) error {
 	ctx, stop := context.WithCancelCause(ctx)
 	w.mu.Lock()
 	w.stop = stop
+	if w.state.draining { // Drain came before the loop: it found no stop to call
+		stop(errDrained)
+	}
 	w.mu.Unlock()
 	defer stop(nil)
+	defer func() {
+		w.mu.Lock()
+		w.state.ended = true
+		w.mu.Unlock()
+		w.looped.Notify() // an Idle waiting on this worker returns
+	}()
 	for {
 		wake, freed := w.e.wake.C(), w.freed.C()
 		busy := w.step(ctx)
@@ -61,12 +70,19 @@ func (w *Worker) begin(ctx context.Context) error {
 		w.mu.Unlock()
 		return fmt.Errorf("%w: the worker was started already", workflow.ErrMisuse)
 	}
-	w.state.started = true
+	w.state.started, w.state.ended = true, false
 	w.mu.Unlock()
-	if err := w.strandCheck(ctx); err != nil {
-		return err
+	err := w.strandCheck(ctx)
+	if err == nil {
+		err = w.putSchedules(ctx)
 	}
-	return w.putSchedules(ctx)
+	if err != nil { // a refused start may be tried again
+		w.mu.Lock()
+		w.state.started, w.state.ended = false, true
+		w.mu.Unlock()
+		w.looped.Notify()
+	}
+	return err
 }
 
 // step is one turn of the loop: claim what fits the free slots, fire due
@@ -165,6 +181,7 @@ func (w *Worker) Idle(ctx context.Context) error {
 		ch := w.looped.C()
 		w.mu.Lock()
 		quiet := w.state.quiet > from+1 // a step under way when Idle was called may have missed what came just before
+		quiet = quiet || w.state.ended  // a worker whose Start returned has nothing to wait for
 		w.mu.Unlock()
 		if quiet {
 			return nil
@@ -173,6 +190,7 @@ func (w *Worker) Idle(ctx context.Context) error {
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		case <-ch:
+			w.e.wake.Notify() // on a fake clock no poll comes: ask for the next step
 		}
 	}
 }

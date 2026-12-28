@@ -1,0 +1,285 @@
+package engine_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/cron"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+var everyMinute = cron.Spec{Expr: "* * * * *"}
+var hourly = cron.Spec{Expr: "0 * * * *"}
+
+// tickFlow is a flow whose body only saves one call.
+func tickFlow(name string, opts ...workflow.DefineOption) workflow.Flow[in, out] {
+	return workflow.Define(name, func(ctx workflow.Ctx, v in) (out, error) {
+		return workflow.Run(ctx, "work", func(context.Context) (out, error) { return out{N: 1}, nil })
+	}, opts...)
+}
+
+// runsOf lists the runs of a flow.
+func (r *rig) runsOf(flow string) []engine.RunRow {
+	r.t.Helper()
+	p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: flow, Limit: 1000})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return p.Runs
+}
+
+// scheduled starts a worker of eng with fl and the schedules.
+func (r *rig) scheduled(eng *engine.Engine, fl workflow.Definition, ss ...workflow.ScheduleDef) *engine.Worker {
+	r.t.Helper()
+	w := eng.Worker()
+	if err := w.Register(fl); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := w.Schedule(ss...); err != nil {
+		r.t.Fatal(err)
+	}
+	r.run(w)
+	return w
+}
+
+// Two workers on one backend fire each tick once.
+func TestScheduleOncePerTick(t *testing.T) {
+	r := newFakeRig(t)
+	fl := tickFlow("sch-once")
+	s := workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"})
+	eng2 := r.engine()
+	r.scheduled(r.eng, fl, s)
+	r.scheduled(eng2, fl, s)
+	r.idle(eng2)
+	for range 5 {
+		r.fk.Advance(time.Minute)
+		r.idle(r.eng)
+		r.idle(eng2)
+	}
+	runs := r.runsOf("sch-once")
+	ticks := map[time.Time]bool{}
+	for _, run := range runs {
+		if ticks[run.Tick] {
+			t.Fatalf("tick %v started twice", run.Tick)
+		}
+		ticks[run.Tick] = true
+		if run.Status != journal.RunDone {
+			t.Fatalf("tick run %s is %s", run.ID, run.Status)
+		}
+	}
+	if len(runs) != 5 {
+		t.Fatalf("%d runs for 5 ticks", len(runs))
+	}
+}
+
+// The misfire policies over ticks nobody fired in time: the clock jumps
+// from 09:00 to 14:30, so the ticks 10:00 to 14:00 are all late.
+func TestScheduleMisfire(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opt  workflow.ScheduleOption
+		want []int // the hours of the ticks fired
+		jump time.Duration
+	}{
+		{"fire-once", workflow.Misfire(workflow.FireOnce, 0), []int{14}, 0},
+		{"skip", workflow.Misfire(workflow.Skip, 0), nil, 0},
+		{"fire-all", workflow.Misfire(workflow.FireAll, 0), []int{10, 11, 12, 13, 14}, 0},
+		{"fire-all-window", workflow.Misfire(workflow.FireAll, 2*time.Hour), []int{13, 14}, 0},
+		{"fire-once-window", workflow.Misfire(workflow.FireOnce, 10*time.Minute), nil, 0},
+		// 10:00 missed, 11:00 on time: one run, the newest
+		{"fire-once-missed-and-on-time", workflow.Misfire(workflow.FireOnce, 0), []int{11}, 2*time.Hour + 30*time.Second},
+	} {
+		if tc.jump == 0 {
+			tc.jump = 5*time.Hour + 30*time.Minute
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			r := newFakeRig(t)
+			fl := tickFlow("sch-mis")
+			r.scheduled(r.eng, fl, workflow.Schedule(fl, "hourly", hourly, in{ID: "x"}, tc.opt))
+			r.idle(r.eng)
+			r.advance(tc.jump)
+			var got []int
+			for _, run := range r.runsOf("sch-mis") {
+				got = append(got, run.Tick.Hour())
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("fired %v, want %v", got, tc.want)
+			}
+			seen := map[int]bool{}
+			for _, h := range got {
+				seen[h] = true
+			}
+			for _, h := range tc.want {
+				if !seen[h] {
+					t.Fatalf("fired %v, want %v", got, tc.want)
+				}
+			}
+			// the next fire time is past now: nothing fires again
+			r.advance(time.Second)
+			if n := len(r.runsOf("sch-mis")); n != len(tc.want) {
+				t.Fatalf("%d runs after a second more, want %d", n, len(tc.want))
+			}
+		})
+	}
+}
+
+// A paused schedule fires nothing; restarted, its missed ticks follow the
+// misfire policy (FireOnce: one run).
+func TestSchedulePause(t *testing.T) {
+	r := newFakeRig(t)
+	fl := tickFlow("sch-pause")
+	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
+	r.idle(r.eng)
+	if err := r.eng.PauseSchedule(r.ctx, "sch-pause", "beat", true); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(3 * time.Minute)
+	if n := len(r.runsOf("sch-pause")); n != 0 {
+		t.Fatalf("a paused schedule fired %d runs", n)
+	}
+	if err := r.eng.PauseSchedule(r.ctx, "sch-pause", "beat", false); err != nil {
+		t.Fatal(err)
+	}
+	r.idle(r.eng)
+	if n := len(r.runsOf("sch-pause")); n != 1 {
+		t.Fatalf("a restarted schedule fired %d runs, want 1 for its missed ticks", n)
+	}
+}
+
+// SkipIfRunning skips a tick while the run of an earlier one lives.
+func TestScheduleSkipIfRunning(t *testing.T) {
+	r := newFakeRig(t)
+	approve := workflow.NewSignal[string]("approve")
+	fl := workflow.Define("sch-skip", func(ctx workflow.Ctx, v in) (out, error) {
+		_, err := workflow.Wait(ctx, "ok", approve)
+		return out{}, err
+	}, workflow.Accepts(approve))
+	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}, workflow.SkipIfRunning()))
+	r.idle(r.eng)
+	r.advance(time.Minute)
+	first := r.runsOf("sch-skip")
+	if len(first) != 1 || first[0].Status != journal.RunWaiting {
+		t.Fatalf("first tick: %+v", first)
+	}
+	r.advance(time.Minute)
+	if n := len(r.runsOf("sch-skip")); n != 1 {
+		t.Fatalf("%d runs while the first still lives", n)
+	}
+	if err := workflow.Send(r.ctx, r.eng, workflow.RunRef{ID: first[0].ID}, approve, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	r.idle(r.eng)
+	r.advance(time.Minute)
+	if n := len(r.runsOf("sch-skip")); n != 2 {
+		t.Fatalf("%d runs after the first ended, want 2", n)
+	}
+}
+
+// A tick's run is pinned to the flow's current version, never to the build
+// that declared the schedule.
+func TestScheduleTickPinnedToCurrent(t *testing.T) {
+	r := newFakeRig(t)
+	v1 := tickFlow("sch-ver", workflow.Version(1))
+	v2 := tickFlow("sch-ver", workflow.Version(2))
+	w := r.eng.Worker()
+	if err := w.Register(v1, v2); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Schedule(workflow.Schedule(v1, "beat", everyMinute, in{ID: "x"})); err != nil {
+		t.Fatal(err)
+	}
+	r.run(w)
+	r.idle(r.eng)
+	r.advance(time.Minute)
+	if err := r.eng.SetCurrentVersion(r.ctx, "sch-ver", 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(time.Minute)
+	runs := r.runsOf("sch-ver")
+	if len(runs) != 2 {
+		t.Fatalf("%d runs", len(runs))
+	}
+	pins := map[int]bool{}
+	for _, run := range runs {
+		pins[run.Pin] = true
+	}
+	if !pins[1] || !pins[2] {
+		t.Fatalf("pins %v, want the newest (2) first, then the current setting (1)", pins)
+	}
+}
+
+// Code writes a schedule only under a higher revision; an equal revision
+// declared otherwise refuses the start; an operator's change keeps the
+// revision and survives a restart with the same build.
+func TestScheduleRevision(t *testing.T) {
+	r := newFakeRig(t)
+	fl := tickFlow("sch-rev")
+	start := func(s workflow.ScheduleDef) error {
+		w := r.eng.Worker()
+		if err := w.Register(fl); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Schedule(s); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(r.ctx)
+		cancel() // begin runs before the loop sees the ended ctx
+		err := w.Start(ctx)
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
+	}
+	spec := func() string {
+		rows, err := r.eng.Schedules(r.ctx)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("schedules: %v %v", rows, err)
+		}
+		return rows[0].Def.Spec.Expr
+	}
+	if err := start(workflow.Schedule(fl, "s", everyMinute, in{}, workflow.Revision(2))); err != nil {
+		t.Fatal(err)
+	}
+	if err := start(workflow.Schedule(fl, "s", hourly, in{}, workflow.Revision(1))); err != nil || spec() != everyMinute.Expr {
+		t.Fatalf("a lower revision: %v, spec %s", err, spec())
+	}
+	if err := start(workflow.Schedule(fl, "s", hourly, in{}, workflow.Revision(2))); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("an equal revision declared otherwise: %v", err)
+	}
+	if err := r.eng.PutSchedule(r.ctx, workflow.Schedule(fl, "s", cron.Spec{Expr: "*/5 * * * *"}, in{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := start(workflow.Schedule(fl, "s", everyMinute, in{}, workflow.Revision(2))); err != nil || spec() != "*/5 * * * *" {
+		t.Fatalf("restart after an operator's change: %v, spec %s", err, spec())
+	}
+	if err := start(workflow.Schedule(fl, "s", hourly, in{}, workflow.Revision(3))); err != nil || spec() != hourly.Expr {
+		t.Fatalf("a higher revision: %v, spec %s", err, spec())
+	}
+}
+
+// TriggerSchedule starts a tick now; NoScheduler fires nothing.
+func TestScheduleTriggerAndNoScheduler(t *testing.T) {
+	r := newFakeRig(t, engine.NoScheduler())
+	fl := tickFlow("sch-trig")
+	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
+	r.idle(r.eng)
+	r.advance(3 * time.Minute)
+	if n := len(r.runsOf("sch-trig")); n != 0 {
+		t.Fatalf("a NoScheduler worker fired %d runs", n)
+	}
+	ref, err := r.eng.TriggerSchedule(r.ctx, "sch-trig", "beat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.idle(r.eng)
+	if s := r.status(ref); s != journal.RunDone {
+		t.Fatalf("triggered run is %s", s)
+	}
+	if _, err := r.eng.TriggerSchedule(r.ctx, "sch-trig", "nope"); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("trigger of an unknown schedule: %v", err)
+	}
+}

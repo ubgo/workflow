@@ -28,6 +28,7 @@ type Worker struct {
 
 type workerState struct {
 	started, draining bool
+	ended             bool // Start returned
 	running           int
 	steps             uint64 // loop steps done
 	quiet             uint64 // the last step that claimed nothing and fired nothing
