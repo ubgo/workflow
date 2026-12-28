@@ -17,12 +17,18 @@ const (
 	AttrCallOutcome   = "workflow.call.outcome"   // how a try ended: one of the Outcome values
 	AttrCallStatus    = "workflow.call.status"    // a saved record's status: done, failed, retry, snooze
 	AttrRunStatus     = "workflow.run.status"     // a run's status
-	AttrRunLost       = "workflow.run.lost"       // run spans only: true on a pass whose end the host never showed
+	AttrRunLost       = "workflow.run.lost"       // run spans only: true on a pass whose end notice never came
+	AttrRunLeft       = "workflow.run.left"       // run spans only: how the pass ended (Observed.Left): settled, gave back, stopped, lease lost, settle failed
 	AttrErrorCall     = "workflow.error.call"     // run spans only: the failed call that ended the pass, "charge#0"
 	AttrErrorCode     = "workflow.error.code"     // spans only: the saved error's codes, joined with "+"
 	AttrTenant        = "workflow.tenant"         // call spans only, with WithTenant
 	AttrLabelPrefix   = "workflow.label."         // call spans only, with WithLabels or WithAllLabels: workflow.label.<key>
 )
+
+// EventRunStatus is the event a pass's span gets for a status shown during
+// the pass that does not end it (an operator's call, RunInline's continued),
+// with AttrRunStatus.
+const EventRunStatus = "workflow.run.status"
 
 // The metric names.
 const (
@@ -52,4 +58,5 @@ const (
 	OutcomeOK        Outcome = "ok"
 	OutcomeError     Outcome = "error"     // a failed try; the call's retry policy decides what follows
 	OutcomePermanent Outcome = "permanent" // a failure marked workflow.Permanent
+	OutcomeSnooze    Outcome = "snooze"    // workflow.Snooze: tried again later, not an error
 )

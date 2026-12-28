@@ -13,35 +13,48 @@ import (
 )
 
 // Observer returns the host Observer. From the run status events it makes
-// one span per pass of a run: opened when the host shows the run running,
-// ended at the next status it shows for that run (waiting, queued, done,
-// failed, changed, cancelled, continued). It counts run status changes and
-// run ends (MetricRunStatus, MetricRunEnds), and saved call records with the
-// duration of finished calls (MetricCallRecords, MetricCallDuration). A host
-// shows each thing at most once, so after a crash the counts can be short by
-// one; they never count a thing twice. It never blocks.
+// one span per pass of a run: opened on the running notice, ended on the
+// notice that ends the pass (Observed.Left), on time, with the status the
+// pass settled or how it left without one (workflow.run.left). It counts run
+// status changes and run ends (MetricRunStatus, MetricRunEnds), and saved
+// call records with the duration of finished calls (MetricCallRecords,
+// MetricCallDuration). A host shows each thing at most once, so after a crash
+// the counts can be short by one; an end shown twice with no other status
+// between (the same status, generation and attempt) is counted once and ends
+// nothing twice. It never blocks.
 func (i *Instrumentation) Observer() workflow.Observer {
 	return func(o workflow.Observed) {
-		if o.Status != "" {
-			i.runSpan(o)
-			ctx := context.Background()
-			set := metric.WithAttributes(attribute.String(AttrFlow, o.Flow), attribute.String(AttrRunStatus, string(o.Status)))
-			i.runStatus.Add(ctx, 1, set)
-			if o.Status.Stopped() {
-				i.runEnds.Add(ctx, 1, set)
-			}
+		if o.Status == "" && o.Left == "" {
+			i.record(o)
 			return
 		}
-		i.record(o)
+		i.runSpan(o)
+		if o.Status == "" || i.runs.repeat(o) {
+			return
+		}
+		ctx := context.Background()
+		set := metric.WithAttributes(attribute.String(AttrFlow, o.Flow), attribute.String(AttrRunStatus, string(o.Status)))
+		i.runStatus.Add(ctx, 1, set)
+		if o.Status.Stopped() {
+			i.runEnds.Add(ctx, 1, set)
+		}
 	}
 }
 
-// runSpan opens or ends the span of the run's pass.
+// runSpan opens or ends the span of the run's pass. A status shown during a
+// pass without ending it (an operator's call, RunInline's continued) is an
+// event on the pass's span.
 func (i *Instrumentation) runSpan(o workflow.Observed) {
 	now := i.cfg.clock.Now()
-	if o.Status != journal.RunRunning {
+	switch {
+	case o.Left != "":
 		if span := i.runs.end(o.Run); span != nil {
 			endRun(span, o, now)
+		}
+		return
+	case o.Status != journal.RunRunning:
+		if span := i.runs.span(o.Run); span != nil {
+			span.AddEvent(EventRunStatus, trace.WithTimestamp(now), trace.WithAttributes(attribute.String(AttrRunStatus, string(o.Status))))
 		}
 		return
 	}
@@ -52,18 +65,21 @@ func (i *Instrumentation) runSpan(o workflow.Observed) {
 		attribute.Int(AttrRunGeneration, o.Generation),
 		attribute.Int(AttrRunAttempt, o.Attempt),
 	))
-	// a pass whose end was never shown here (its run was given back, its lease
-	// lost, its settle write failed): it ends as lost, at its last activity
+	// the run's earlier pass, whose end notice never came: it ends as lost, at
+	// its last activity
 	for _, l := range i.runs.start(o.Run, span, now) {
 		endLost(l)
 	}
 }
 
-// endRun ends a pass's span with the status the host showed. A failed or
-// changed run's span records its error as saved, never the live one, with
-// the failed call's key and the codes.
+// endRun ends a pass's span on the notice that ends the pass: how it left,
+// and the status it settled. A failed or changed run's span records its error
+// as saved, never the live one, with the failed call's key and the codes.
 func endRun(span trace.Span, o workflow.Observed, now time.Time) {
-	span.SetAttributes(attribute.String(AttrRunStatus, string(o.Status)))
+	span.SetAttributes(attribute.String(AttrRunLeft, string(o.Left)))
+	if o.Status != "" {
+		span.SetAttributes(attribute.String(AttrRunStatus, string(o.Status)))
+	}
 	if o.Call != "" {
 		span.SetAttributes(attribute.String(AttrErrorCall, o.Call))
 	}

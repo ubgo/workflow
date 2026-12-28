@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/journal"
 	wfotel "github.com/ubgo/workflow/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -143,13 +144,33 @@ func TestRetrySpans(t *testing.T) {
 	}
 }
 
-func TestSnoozeRecords(t *testing.T) {
+// A snoozed try is not an error, read from the core's mark, wrapped or not.
+func TestSnoozeIsNotAnError(t *testing.T) {
+	for name, snooze := range map[string]error{
+		"plain":   workflow.Snooze(0),
+		"wrapped": fmt.Errorf("later: %w", workflow.Snooze(0)),
+	} {
+		t.Run(name, func(t *testing.T) { snoozeCase(t, snooze) })
+	}
+}
+
+func snoozeCase(t *testing.T, snooze error) {
 	r := newRig(t)
-	if _, err := inline(r, context.Background(), doFlow("otel-snooze", tries(workflow.Snooze(0))), item{1}); err != nil {
+	if _, err := inline(r, context.Background(), doFlow("otel-snooze", tries(snooze)), item{1}); err != nil {
 		t.Fatal(err)
 	}
-	if do := r.named("workflow.do charge"); len(do) != 2 {
+	do := r.named("workflow.do charge")
+	if len(do) != 2 {
 		t.Fatalf("%d do spans", len(do))
+	}
+	if s := do[0]; str(t, s, wfotel.AttrCallOutcome) != "snooze" || s.Status().Code != codes.Unset || len(s.Events()) != 0 {
+		t.Errorf("snoozed try %v %v %v", s.Attributes(), s.Status(), s.Events())
+	}
+	if _, has := attr(do[0], wfotel.AttrErrorCode); has {
+		t.Errorf("a snooze has %s", wfotel.AttrErrorCode)
+	}
+	if n := r.count(wfotel.MetricTryDuration, attribute.String(wfotel.AttrCallOutcome, "snooze")); n != 1 {
+		t.Errorf("snooze try samples %d", n)
 	}
 	if n := r.sum(wfotel.MetricCallRecords, attribute.String(wfotel.AttrCallStatus, "snooze")); n != 1 {
 		t.Errorf("snooze records %d", n)
@@ -271,6 +292,14 @@ func TestRunSpanPerPass(t *testing.T) {
 		t.Fatalf("%d run spans: %v", len(passes), r.ended())
 	}
 	first, second := passes[0], passes[1]
+	for _, p := range passes {
+		if _, has := attr(p, wfotel.AttrRunLost); has || str(t, p, wfotel.AttrRunLeft) != "settled" {
+			t.Errorf("a pass not ended on its end notice: %v", p.Attributes())
+		}
+	}
+	if !first.EndTime().Before(second.StartTime()) {
+		t.Error("the first pass ended only when the second started")
+	}
 	if str(t, first, wfotel.AttrRunStatus) != "waiting" || first.Status().Code != codes.Unset || len(first.Events()) != 0 {
 		t.Errorf("parked pass %v %v", first.Attributes(), first.Status())
 	}
@@ -309,7 +338,7 @@ func TestCancelledRunSpan(t *testing.T) {
 	r := newRig(t)
 	obs := r.inst.Observer()
 	obs(workflow.Observed{Run: "r_c", Flow: "direct", Status: workflow.StatusRunning})
-	obs(workflow.Observed{Run: "r_c", Flow: "direct", Status: workflow.StatusCancelled, Err: workflow.ErrCancelled, Code: "cancelled"})
+	obs(workflow.Observed{Run: "r_c", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusCancelled, Err: workflow.ErrCancelled, Code: "cancelled"})
 	run := r.named("workflow.flow direct")
 	if len(run) != 1 || str(t, run[0], wfotel.AttrRunStatus) != "cancelled" || run[0].Status().Code != codes.Unset || len(run[0].Events()) != 0 {
 		t.Fatalf("spans %v", r.ended())
@@ -352,9 +381,9 @@ func TestLostPassEndsAtTheNext(t *testing.T) {
 	if !ended[0].StartTime().Equal(t0) {
 		t.Errorf("started at %v, not by the clock", ended[0].StartTime())
 	}
-	obs(workflow.Observed{Run: "r_x", Flow: "direct", Status: workflow.StatusDone})
-	obs(workflow.Observed{Run: "r_x", Flow: "direct", Status: workflow.StatusDone})
-	obs(workflow.Observed{Run: "r_y", Flow: "direct", Status: workflow.StatusQueued})
+	obs(workflow.Observed{Run: "r_x", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
+	obs(workflow.Observed{Run: "r_x", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
+	obs(workflow.Observed{Run: "r_y", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusQueued})
 	ended = r.named("workflow.flow direct")
 	if len(ended) != 2 {
 		t.Fatalf("%d run spans, want 2", len(ended))
@@ -409,9 +438,9 @@ func TestShutdownEndsOpenPasses(t *testing.T) {
 	}
 	lost(t, ended[0], t0)
 	lost(t, ended[1], t0.Add(time.Second))
-	obs(workflow.Observed{Run: "r_1", Flow: "direct", Status: workflow.StatusDone})
+	obs(workflow.Observed{Run: "r_1", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
 	obs(workflow.Observed{Run: "r_3", Flow: "direct", Status: workflow.StatusRunning})
-	obs(workflow.Observed{Run: "r_3", Flow: "direct", Status: workflow.StatusDone})
+	obs(workflow.Observed{Run: "r_3", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
 	if ended = r.named("workflow.flow direct"); len(ended) != 3 || str(t, ended[2], wfotel.AttrRun) != "r_3" {
 		t.Errorf("after Shutdown: %v", r.ended())
 	}
@@ -511,8 +540,92 @@ func TestGenerationsOfOneRun(t *testing.T) {
 			t.Error("two passes share a trace")
 		}
 	}
-	if str(t, runs[0], wfotel.AttrRunStatus) != "continued" {
+	// RunInline shows continued during the first pass; the pass's end notice
+	// then names the status the store holds
+	ev := runs[0].Events()
+	if len(ev) != 1 || ev[0].Name != wfotel.EventRunStatus || len(ev[0].Attributes) != 1 || ev[0].Attributes[0].Value.Emit() != "continued" {
+		t.Errorf("first generation events %v", ev)
+	}
+	if str(t, runs[0], wfotel.AttrRunLeft) != "settled" {
 		t.Errorf("first generation ended %v", runs[0].Attributes())
+	}
+}
+
+// A pass that leaves without settling ends on its end notice, on time, with
+// how it left, no status and no lost mark.
+func TestPassLeftUnsettled(t *testing.T) {
+	clk := clock.NewFake(t0)
+	r := newRig(t, wfotel.WithClock(clk))
+	obs := r.inst.Observer()
+	for _, left := range []journal.PassLeft{journal.PassGaveBack, journal.PassStopped, journal.PassLeaseLost, journal.PassSettleFailed} {
+		run := workflow.RunID("r_" + strings.ReplaceAll(string(left), " ", "_"))
+		obs(workflow.Observed{Run: run, Flow: "left", Status: workflow.StatusRunning})
+		clk.Advance(time.Second)
+		obs(workflow.Observed{Run: run, Flow: "left", Left: left})
+		ended := r.named("workflow.flow left")
+		s := ended[len(ended)-1]
+		if str(t, s, wfotel.AttrRun) != string(run) || str(t, s, wfotel.AttrRunLeft) != string(left) || !s.EndTime().Equal(clk.Now()) {
+			t.Errorf("%s: %v ended %v", left, s.Attributes(), s.EndTime())
+		}
+		for _, k := range []string{wfotel.AttrRunStatus, wfotel.AttrRunLost} {
+			if _, has := attr(s, k); has {
+				t.Errorf("%s: span has %s", left, k)
+			}
+		}
+	}
+	if n := len(r.named("workflow.flow left")); n != 4 {
+		t.Errorf("%d spans, want 4", n)
+	}
+	if n := r.sum(wfotel.MetricRunStatus, attribute.String(wfotel.AttrFlow, "left")); n != 4 {
+		t.Errorf("status changes %d, want the 4 running notices", n)
+	}
+}
+
+// An end shown twice (the engine's rare double cancelled) ends the span once
+// and counts the run end once; an end after another status is counted again.
+func TestDuplicateEnd(t *testing.T) {
+	r := newRig(t)
+	obs := r.inst.Observer()
+	cancelled := workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusCancelled, Err: workflow.ErrCancelled, Code: "cancelled"}
+	obs(workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusRunning})
+	op := cancelled // an operator's cancel during the pass, then the pass's own end, then the end again
+	obs(op)
+	end := cancelled
+	end.Left = journal.PassSettled
+	obs(end)
+	obs(end)
+	run := r.named("workflow.flow dup")
+	if len(run) != 1 || str(t, run[0], wfotel.AttrRunStatus) != "cancelled" {
+		t.Fatalf("spans %v", r.ended())
+	}
+	flow := attribute.String(wfotel.AttrFlow, "dup")
+	if n := r.sum(wfotel.MetricRunEnds, flow); n != 1 {
+		t.Errorf("run ends %d, want 1", n)
+	}
+	if n := r.sum(wfotel.MetricRunStatus, flow, attribute.String(wfotel.AttrRunStatus, "cancelled")); n != 1 {
+		t.Errorf("cancelled changes %d, want 1", n)
+	}
+	// resumed and failed again at the same attempt: a new end
+	failed := workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Left: journal.PassSettled, Status: workflow.StatusFailed}
+	obs(workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusRunning})
+	obs(failed)
+	obs(workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusQueued})
+	obs(workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusRunning})
+	obs(failed)
+	if n := r.sum(wfotel.MetricRunEnds, flow); n != 3 {
+		t.Errorf("run ends %d, want 3", n)
+	}
+	if n := len(r.named("workflow.flow dup")); n != 3 {
+		t.Errorf("%d spans, want 3", n)
+	}
+	// an end that differs in its status or its attempt is not a repeat
+	other := failed
+	other.Status = workflow.StatusCancelled
+	obs(other)
+	other.Attempt = 2
+	obs(other)
+	if n := r.sum(wfotel.MetricRunEnds, flow); n != 5 {
+		t.Errorf("run ends %d, want 5", n)
 	}
 }
 

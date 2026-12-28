@@ -56,9 +56,9 @@ func (i *Instrumentation) after(ctx context.Context, c workflow.CallInfo, r work
 	}
 	end := i.cfg.clock.Now()
 	i.runs.touch(c.Run, end)
-	o := outcomeOf(r.Err)
+	o := outcomeOf(r)
 	t.span.SetAttributes(attribute.String(AttrCallOutcome, string(o)))
-	if r.Err != nil {
+	if r.Err != nil && o != OutcomeSnooze { // a snooze is no failure
 		if code := savedCode(r.Err); code != "" {
 			t.span.SetAttributes(attribute.String(AttrErrorCode, code))
 		}

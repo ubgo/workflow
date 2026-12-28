@@ -15,7 +15,8 @@ import (
 // Instrumentation makes the Hooks and the Observer of one tracer and one
 // meter. The only state it keeps is the span of each run's pass open in this
 // process, which the Observer opens and ends and the Hooks parent their spans
-// from, so one value serves every host of the process.
+// from, and each run's last counted end, to drop a repeated one; both are
+// bounded, and one value serves every host of the process.
 type Instrumentation struct {
 	cfg       config
 	tracer    trace.Tracer

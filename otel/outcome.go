@@ -6,10 +6,13 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// outcomeOf names how a try ended, from its error in the saved form a hook
-// gets: by its codes, never by its text.
-func outcomeOf(err error) Outcome {
+// outcomeOf names how a try ended, from what a hook gets: the core's snooze
+// mark and the saved error's codes, never its text.
+func outcomeOf(r workflow.CallResult) Outcome {
+	err := r.Err
 	switch {
+	case r.Snoozed:
+		return OutcomeSnooze
 	case err == nil:
 		return OutcomeOK
 	case workflow.IsPermanent(err):
