@@ -49,16 +49,18 @@
 // and the answers of a change or a schedule trigger all use it.
 //
 // The promise is narrow: admin never reveals a hidden run's id, input,
-// output or error. That more rows exist than the caller sees is not
-// covered: a list reads at most MaxScan rows a page, so a page may be
-// short, or empty with a next. Every next is the last row read sealed with
-// AES-GCM under WithCursorKey, shown row or hidden, and after accepts only
-// such a cursor: a plain run id is refused like a cursor this server did
-// not make (400), so nobody can probe where hidden runs are by guessing
-// ids. A valid cursor may be sent again; it names only a position its
-// holder was already given. NewHandler requires the key with an Authorize
-// (at least MinCursorKey secret bytes; there is no random default, so
-// replicas behind one address share the key you give them). An
+// output or error, except inside a visible run's own saved history: a
+// changed run's own error text may name a hidden child's id and error,
+// because that text is the visible run's record. That more rows exist than
+// the caller sees is not covered: a list reads at most MaxScan rows a page,
+// so a page may be short, or empty with a next. Every next is the last row
+// read sealed with AES-GCM under WithCursorKey, shown row or hidden, and
+// after accepts only such a cursor: a plain run id is refused like a cursor
+// this server did not make (400), so nobody can probe where hidden runs are
+// by guessing ids. A valid cursor may be sent again; it names only a
+// position its holder was already given. NewHandler requires the key with
+// an Authorize (at least MinCursorKey secret bytes; there is no random
+// default, so replicas behind one address share the key you give them). An
 // operation's error that names a run the caller may not see, in the run id
 // form ("r_" and exactly 32 lowercase hex digits, wherever it appears), is
 // answered with a neutral message and its code.
