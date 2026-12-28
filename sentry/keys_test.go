@@ -1,6 +1,8 @@
 package sentry_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -46,5 +48,44 @@ func TestCoreTextKeys(t *testing.T) {
 				t.Errorf("group %d: fingerprints %s / %s", i, first, fp)
 			}
 		}
+	}
+}
+
+// TestKindInFingerprint: a run error's kind splits issues, so a flow's own
+// timeout and a call's are two; the call's key does not, so two calls, or
+// one call at two positions, failing the same way are one.
+func TestKindInFingerprint(t *testing.T) {
+	rep, tr := started(t)
+	for run, call := range map[string]string{"own": "", "pay": "pay#0", "later": "pay#3", "other": "charge-o42#1"} {
+		rep.Observer()(workflow.Observed{Run: workflow.RunID(run), Flow: "f", Status: workflow.StatusFailed, Err: errors.New("x"), Call: call, Code: "timeout"})
+	}
+	ev := byRun(flushed(t, rep, tr))
+	fp := func(run string) string { return strings.Join(ev[run].Fingerprint, ",") }
+	if fp("own") == fp("pay") {
+		t.Errorf("a flow's own timeout and a call's share %s", fp("own"))
+	}
+	if fp("pay") != fp("later") || fp("pay") != fp("other") {
+		t.Errorf("call keys split the issue: %s / %s / %s", fp("pay"), fp("later"), fp("other"))
+	}
+}
+
+// userKey returns a call error it built itself, with a user's id in a key of
+// the core's form.
+var userKey = workflow.Define("userKey", func(ctx workflow.Ctx, in card) (string, error) {
+	return "", &workflow.CallError{Call: "user@tenant42#0", Message: "declined"}
+})
+
+// TestSpoofKeyNoSpace: a key the flow built itself in the core's form, with a
+// user's id in it, should not be sent. Until the core trusts only the call
+// errors it built, Observed.Call carries it, so this logs the gap.
+func TestSpoofKeyNoSpace(t *testing.T) {
+	rep, tr := started(t)
+	if _, err := workflow.RunInline(context.Background(), userKey, card{Number: secret}, workflow.Observe(rep.Observer())); err == nil {
+		t.Fatal("the flow did not fail")
+	}
+	e := flushed(t, rep, tr)[0]
+	b, _ := json.Marshal(e)
+	if strings.Contains(string(b), "tenant42") {
+		t.Logf("known core gap: a flow-built CallError's key is sent (call tag %q)", e.Tags[sentry.TagCall])
 	}
 }

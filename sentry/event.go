@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -15,28 +16,29 @@ import (
 )
 
 // DefaultFingerprint groups events by what failed, the flow, a try's kind
-// and action, and the error code, so a failure that keeps coming back is one
-// issue whatever the run. A failure with no code is grouped by a short hash
-// of the error text the event sends, if any: a try of a Run, which has no
-// action, by its saved message; a run's error, whose text is sent only with
-// WithErrorText, by its whole message then, wrapping included, as the
-// journal saves it. Call keys ("pay#2: charge#0: "), wherever they stand,
-// are taken out first, so the order a call ran in never splits an issue, and
-// only a message's first line counts, with pointers taken out, so one panic
-// is one issue. Neither the call's key nor the error's kind counts, since the
-// engine may hand over a run's error without them (see the package doc), so
-// both forms of one failure group alike. By default every run error with no
-// code in a flow is one issue; register codes in the host's table to split
-// them. Only the hash goes into the fingerprint, which
-// the app's scrubbing does not reach. The call's id is left out, since an id
-// built from data would split one failure into many issues; a fingerprint
-// that wants it reads Failure.Call.
+// and action, a run error's kind (TypeCall or TypeError, so a flow's own
+// ErrTimeout and a call's timeout are two issues), and the error code, so a
+// failure that keeps coming back is one issue whatever the run. A failure
+// with no code is grouped by a short hash of the error text the event sends,
+// if any: a try of a Run, which has no action, by its saved message; a run's
+// error, whose text is sent only with WithErrorText, by its whole message
+// then, wrapping included, as the journal saves it. Call keys ("pay#2:
+// charge#0: "), wherever they stand, are taken out first, and only a
+// message's first line counts, with pointers taken out, so one panic is one
+// issue. The call's key is left out, here and in the hash: its id can be
+// built from data ("fetch-"+orderID), which would split one failure into an
+// issue per order, and its position ("#2") says only in what order the
+// calls ran, which must not split an issue either; a fingerprint that wants
+// the id reads Failure.Call. By default every run error with no code in a
+// flow is one issue per kind; register codes in the host's table to split
+// them. Only the hash goes into the fingerprint, which the app's scrubbing
+// does not reach.
 func DefaultFingerprint(f Failure) []string {
 	last := f.Code
 	if f.Code == "" && (f.What == WhatRun || f.Action == "") {
 		last = errorKey("", textOf(f.Err))
 	}
-	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, last}
+	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Type, f.Action, last}
 }
 
 // textOf is the message an error is grouped by, without its call keys: a
@@ -202,15 +204,33 @@ func runContext(f Failure) sentrygo.Context {
 	return c
 }
 
-// readLabels reads f's run under the label timeout; a panic in the source is
-// an error, so the event goes out without labels.
-func (c config) readLabels(ctx context.Context, f Failure) (info workflow.RunInfo, err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("sentry: the label source panicked: %v", p)
-		}
-	}()
+// readLabels reads f's run under the label timeout, in a goroutine of its
+// own, so a source that ignores its ctx holds the sender up for the timeout
+// only: the event then goes out without labels, and that goroutine is left
+// until the source returns. A panic in the source is an error too.
+func (c config) readLabels(ctx context.Context, f Failure) (workflow.RunInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.lookup)
 	defer cancel()
-	return c.labels.Info(ctx, workflow.RunRef{Flow: f.Flow, ID: f.Run})
+	type answer struct {
+		info workflow.RunInfo
+		err  error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		a := answer{err: errors.New("sentry: the label source did not return")} // a runtime.Goexit in the source
+		defer func() {
+			if p := recover(); p != nil {
+				a = answer{err: fmt.Errorf("sentry: the label source panicked: %v", p)}
+			}
+			done <- a
+		}()
+		info, err := c.labels.Info(ctx, workflow.RunRef{Flow: f.Flow, ID: f.Run})
+		a = answer{info: info, err: err}
+	}()
+	select {
+	case a := <-done:
+		return a.info, a.err
+	case <-ctx.Done():
+		return workflow.RunInfo{}, fmt.Errorf("sentry: the label source did not answer: %w", ctx.Err())
+	}
 }

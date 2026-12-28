@@ -89,7 +89,9 @@ func WithAllLabels(src LabelSource) Option {
 // WithLabelTimeout bounds one label read, 5 seconds by default; a d of zero
 // or less keeps the default. A read that fails or times out sends the event
 // without labels. Reads run one event at a
-// time, so while the source hangs the sender handles one event per timeout.
+// time, so while the source hangs, even one that ignores its ctx, the sender
+// handles one event per timeout; each such read leaves its goroutine behind
+// until the source returns.
 func WithLabelTimeout(d time.Duration) Option {
 	return func(c *config) {
 		if d > 0 {

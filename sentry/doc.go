@@ -39,11 +39,17 @@
 // neither tagged nor sent, since a flow can build a CallError whose Call is
 // the input. The fingerprint uses neither key nor kind.
 //
-// The run's labels are not sent either, since they can hold tenant or user
+// The run's id is always sent, in the "workflow" context as run_id. An id
+// the library made says nothing, but under RunInline with RunIDOf the id is
+// the author's run key, which may hold a user id or an email. This package
+// does not hash or drop it by default; WithEvent can (delete
+// ev.Contexts[ContextName]["run_id"], or replace it with a hash).
+//
+// The run's labels are not sent by default, since they can hold tenant or user
 // ids; WithLabels or WithAllLabels opts in, reading them from a LabelSource
 // (the engine) when the event is sent, one read at a time under
 // WithLabelTimeout. The default fingerprint groups events by flow, a try's
-// kind and action, and error code (an error with no code by a hash of what
+// kind and action, a run error's kind, and error code (an error with no code by a hash of what
 // the event sends of it; see DefaultFingerprint), so a failure that keeps
 // coming back is one Sentry issue; the call's id is left out of it, since an
 // id built from data would split the issue (WithFingerprint replaces it).

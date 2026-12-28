@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,7 +80,7 @@ func TestTryRecord(t *testing.T) {
 	if e.Tags[sentry.TagAction] != "stripe.charge" || e.Tags[sentry.TagCode] != "payments/declined" || e.Tags[sentry.TagCall] != "charge" {
 		t.Errorf("tags %v", e.Tags)
 	}
-	if got := strings.Join(e.Fingerprint, ","); got != "ubgo-workflow,try,pay,do,stripe.charge,payments/declined" {
+	if got := strings.Join(e.Fingerprint, ","); got != "ubgo-workflow,try,pay,do,,stripe.charge,payments/declined" {
 		t.Errorf("fingerprint %s", got)
 	}
 	for _, v := range e.Tags {
@@ -389,7 +390,7 @@ func TestCodelessTryFingerprint(t *testing.T) {
 	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Record: journal.Record{ID: "a", Kind: journal.KindDo, Action: "mail.send",
 		Status: journal.StatusRetry, Tries: 1, Err: &journal.SavedError{Msg: "boom"}}})
 	ev := flushed(t, rep, tr)
-	if got := strings.Join(ev[0].Fingerprint, ","); got != "ubgo-workflow,try,f,do,mail.send," {
+	if got := strings.Join(ev[0].Fingerprint, ","); got != "ubgo-workflow,try,f,do,,mail.send," {
 		t.Errorf("fingerprint %s", got)
 	}
 }
@@ -600,5 +601,60 @@ func TestFlushAfterDeadline(t *testing.T) {
 	}
 	if n := len(tr.sent()); n != 0 {
 		t.Fatalf("sent %d after the deadline", n)
+	}
+}
+
+// stuckLabels is a LabelSource that ignores its ctx and returns only when
+// release is closed.
+type stuckLabels struct{ release <-chan struct{} }
+
+func (s stuckLabels) Info(context.Context, workflow.RunRef) (workflow.RunInfo, error) {
+	<-s.release
+	return workflow.RunInfo{Labels: map[string]string{"tenant": "t1"}}, nil
+}
+
+// TestLabelSourceNeverReturns: a source that ignores its ctx holds each event
+// up for the label timeout only, and the event goes out without labels.
+func TestLabelSourceNeverReturns(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	rep, tr := started(t, sentry.WithAllLabels(stuckLabels{release: release}), sentry.WithLabelTimeout(50*time.Millisecond))
+	rep.Observer()(failedRun("a"))
+	rep.Observer()(failedRun("b"))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !rep.Flush(ctx) {
+		t.Fatal("the sender is stuck on the label source")
+	}
+	ev := tr.sent()
+	if len(ev) != 2 {
+		t.Fatalf("events: %d, want 2", len(ev))
+	}
+	for _, e := range ev {
+		if e.Tags[sentry.TagLabelPrefix+"tenant"] != "" {
+			t.Errorf("tags %v", e.Tags)
+		}
+	}
+}
+
+// exitLabels is a LabelSource that leaves its goroutine by runtime.Goexit.
+type exitLabels struct{}
+
+func (exitLabels) Info(context.Context, workflow.RunRef) (workflow.RunInfo, error) {
+	runtime.Goexit()
+	return workflow.RunInfo{}, nil
+}
+
+// TestLabelSourceGoexit: a source that leaves by runtime.Goexit counts as a
+// failed read, logged, and the event goes out at once without labels.
+func TestLabelSourceGoexit(t *testing.T) {
+	var log bytes.Buffer
+	rep, tr := started(t, sentry.WithAllLabels(exitLabels{}), sentry.WithLogger(slog.New(slog.NewTextHandler(&log, nil))))
+	rep.Observer()(failedRun("r"))
+	if ev := flushed(t, rep, tr); len(ev) != 1 {
+		t.Fatalf("events %d, want 1", len(ev))
+	}
+	if !strings.Contains(log.String(), "did not return") {
+		t.Errorf("log %q", log.String())
 	}
 }
