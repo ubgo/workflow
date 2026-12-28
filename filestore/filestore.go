@@ -69,8 +69,12 @@ func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Be
 		return journal.Begun{}, err
 	}
 	b, err := s.Store.Begin(ctx, req)
+	if err != nil { // a lease the failed write handed out was never saved: nothing will settle it
+		s.t.began(req.Run, journal.Lease{})
+		return b, err
+	}
 	s.t.began(req.Run, b.Lease)
-	return b, err
+	return b, nil
 }
 
 // Settle ends the pass and gives the run back, also when the write failed: the

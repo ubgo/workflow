@@ -113,6 +113,30 @@ func TestAnUnfinishedWriteHoldsTheStore(t *testing.T) {
 	}
 }
 
+// A Begin whose write fails gives the run's lock file back: nothing will
+// settle the lease it never saved, so another process may run the run, and
+// this one may reset it.
+func TestAFailedBeginGivesTheRunBack(t *testing.T) {
+	dir := t.TempDir()
+	ok := workflow.NewSignal[int]("ok")
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", ok) }, workflow.Accepts(ok))
+	s := Dir(dir)
+	_, _ = workflow.RunInline(ctx, fl, 1, workflow.Store(s), workflow.RunIDOf("order-42")) // parks on ok
+	full := errors.New("disk full")
+	s.t.rename = func(string, string) error { return full }
+	if _, err := workflow.RunInline(ctx, fl, 1, workflow.Store(s), workflow.RunIDOf("order-42")); !errors.Is(err, full) {
+		t.Fatalf("the write did not fail: %v", err)
+	}
+	s.t.rename = os.Rename
+	if h := s.t.held["order-42"]; h != nil {
+		t.Fatalf("the failed Begin kept the run held: %+v", h)
+	}
+	other := Dir(dir)
+	if _, err := workflow.RunInline(ctx, fl, 1, workflow.Store(other), workflow.RunIDOf("order-42")); err != nil && strings.Contains(err.Error(), "another process") {
+		t.Fatalf("another process may not run the run: %v", err)
+	}
+}
+
 func zflow() workflow.Flow[int, int] {
 	ok := workflow.NewSignal[int]("ok")
 	child := workflow.Define("child", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", ok) }, workflow.Accepts(ok))
