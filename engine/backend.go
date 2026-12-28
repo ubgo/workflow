@@ -516,6 +516,7 @@ const (
 	CapPrune        Capability = "prune"         // Pruner
 	CapSchedules    Capability = "schedules"     // Scheduler
 	CapTx           Capability = "tx"            // TxBackend
+	CapNotify       Capability = "notify"        // Notifier
 
 	// Reserved for the designed start and claim fields: the backend keeps
 	// NewRun.Queue, Priority and Labels, filters claims by queue and orders
@@ -566,6 +567,8 @@ func Implements(be Backend, c Capability) bool {
 		_, ok = be.(Scheduler)
 	case CapTx:
 		_, ok = be.(TxBackend)
+	case CapNotify:
+		_, ok = be.(Notifier)
 	}
 	return ok
 }

@@ -108,7 +108,7 @@ func (e *Engine) scheduler() (Scheduler, error) {
 	if !ok || !e.Has(CapSchedules) {
 		return nil, unsupported(CapSchedules)
 	}
-	return sc, nil
+	return boundedScheduler{e: e, sc: sc}, nil
 }
 
 // fireDue starts the runs of due schedule ticks: for each tick, its run
@@ -116,8 +116,8 @@ func (e *Engine) scheduler() (Scheduler, error) {
 // A crash between the two leaves the time where it was; the next caller
 // finds the run made. It returns how many schedules it moved.
 func (w *Worker) fireDue(ctx context.Context) int {
-	sc, ok := w.e.be.(Scheduler)
-	if !ok || !w.e.Has(CapSchedules) {
+	sc, err := w.e.scheduler()
+	if err != nil {
 		return 0
 	}
 	rows, err := sc.FireDue(ctx, fireBatch)
@@ -233,7 +233,8 @@ func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.T
 			return "", err
 		}
 	}
-	cs, err := e.be.Create(ctx, nr)
+	var cs []Created
+	err = e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = e.be.Create(ctx, nr); return err })
 	if err != nil {
 		return "", err
 	}

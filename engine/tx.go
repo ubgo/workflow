@@ -1,0 +1,50 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"github.com/ubgo/workflow"
+)
+
+// StartTx starts a run inside the app's own transaction (CapTx): the run is
+// built as Start builds it, passes the same start interceptors, and is
+// written with the backend's StartTx, so it exists only if tx commits. A
+// start that carries a signal is refused (ErrMisuse): its delivery to a run
+// the key already names would be written outside tx. This engine's workers
+// are woken at once; call Wake after the commit to have the run picked up
+// before the next poll (design 6.2.1).
+func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequest) (workflow.RunRef, error) {
+	ref := workflow.RunRef{Flow: req.Flow}
+	txb, ok := e.be.(TxBackend)
+	if !ok || !e.Has(CapTx) {
+		return ref, unsupported(CapTx)
+	}
+	if tx == nil {
+		return ref, fmt.Errorf("%w: StartTx needs the app's transaction", workflow.ErrMisuse)
+	}
+	if req.Signal != nil {
+		return ref, fmt.Errorf("%w: a start with a signal cannot be written in the app's transaction; start it with Start", workflow.ErrMisuse)
+	}
+	return e.intercepted(ctx, req, func(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+		return e.startWith(ctx, req, func(ctx context.Context, nr NewRun) ([]Created, error) { return txb.StartTx(ctx, tx, nr) })
+	})
+}
+
+// Tx is this engine as a workflow.Host whose starts are written in the app's
+// transaction tx (StartTx), so a typed start works as usual:
+// fl.Start(ctx, eng.Tx(tx), in). Every other method is the engine's own and
+// works outside tx. A start on it fails with ErrUnsupported when the backend
+// has no CapTx.
+func (e *Engine) Tx(tx *sql.Tx) workflow.Host { return txHost{Engine: e, tx: tx} }
+
+// txHost is an Engine whose Start is StartTx.
+type txHost struct {
+	*Engine
+	tx *sql.Tx
+}
+
+func (h txHost) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	return h.Engine.StartTx(ctx, h.tx, req)
+}

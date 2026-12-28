@@ -210,7 +210,8 @@ func (e *Engine) anyBody(flow string) (workflow.Definition, bool) {
 
 // now is the backend's clock.
 func (e *Engine) now(ctx context.Context) (time.Time, error) {
-	t, err := e.be.Now(ctx)
+	var t time.Time
+	err := e.backend(ctx, "Now", func(ctx context.Context) (err error) { t, err = e.be.Now(ctx); return err })
 	if err != nil {
 		return time.Time{}, fmt.Errorf("the backend's clock: %w", err)
 	}

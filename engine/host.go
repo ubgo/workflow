@@ -18,6 +18,12 @@ func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow
 
 // start is Start past the interceptors.
 func (e *Engine) start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	return e.startWith(ctx, req, func(ctx context.Context, nr NewRun) ([]Created, error) { return e.be.Create(ctx, nr) })
+}
+
+// startWith builds the run and writes it with create: the backend's Create,
+// or its StartTx in the app's transaction.
+func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, create func(context.Context, NewRun) ([]Created, error)) (workflow.RunRef, error) {
 	ref := workflow.RunRef{Flow: req.Flow}
 	nr, err := e.newRun(ctx, req)
 	if err != nil {
@@ -30,9 +36,12 @@ func (e *Engine) start(ctx context.Context, req workflow.StartRequest) (workflow
 	if err := e.admitStart(ctx, &nr, keys); err != nil {
 		return ref, err
 	}
-	cs, err := e.be.Create(ctx, nr)
+	cs, err := create(ctx, nr)
 	if err != nil {
 		return ref, err
+	}
+	if len(cs) != 1 {
+		return ref, fmt.Errorf("engine: the backend answered one start with %d runs", len(cs))
 	}
 	e.wake.Notify()
 	c := cs[0]

@@ -83,7 +83,7 @@ func (p *pass) once(ctx context.Context) journal.PassResult {
 // request is what the pass is told.
 func (p *pass) request(now time.Time) journal.PassRequest {
 	o := p.e.opt
-	return journal.PassRequest{Run: p.id, Lease: p.c.Lease, Journal: p.e.be, Begun: p.c.Begun, Now: now, Clock: p.e.be.Now, Grace: o.grace,
+	return journal.PassRequest{Run: p.id, Lease: p.c.Lease, Journal: bounding{p.e}, Begun: p.c.Begun, Now: now, Clock: p.e.now, Grace: o.grace,
 		Codes: codesOf(o.codes), Codec: o.codec, Starter: &starter{e: p.e, parent: p.c.Row}, DryRun: p.c.Begun.Dry,
 		CheckGoroutines: o.checkGoroutines || inTest(), MaxReclaims: o.maxReclaims, Limits: o.history, Observe: p.e.observer(),
 		Intercept: o.intercept}

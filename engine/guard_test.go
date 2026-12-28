@@ -32,12 +32,13 @@ type faulty struct {
 	method string
 	how    misbehaviour
 	hit    atomic.Bool
+	armed  atomic.Bool // faults begin once the worker has started
 }
 
 // fault reports whether this call misbehaves, and does what fails, panics
 // and hangs do.
 func (f *faulty) fault(ctx context.Context, method string) error {
-	if method != f.method || f.how == twice || !f.hit.CompareAndSwap(false, true) {
+	if method != f.method || f.how == twice || !f.armed.Load() || !f.hit.CompareAndSwap(false, true) {
 		return nil
 	}
 	switch f.how {
@@ -69,7 +70,7 @@ func (f *faulty) Settle(ctx context.Context, l journal.Lease, s journal.Settleme
 		return err
 	}
 	err := f.Backend.Settle(ctx, l, s)
-	if f.method == "Settle" && f.how == twice && f.hit.CompareAndSwap(false, true) {
+	if f.method == "Settle" && f.how == twice && f.armed.Load() && f.hit.CompareAndSwap(false, true) {
 		if again := f.Backend.Settle(ctx, l, s); !errors.Is(again, journal.ErrLeaseLost) {
 			return fmt.Errorf("a second settle under one lease was taken: %v", again)
 		}
@@ -97,6 +98,8 @@ func TestBackendMisbehaves(t *testing.T) {
 		{"Renew", []misbehaviour{fails, panics, hangs}},
 		{"Settle", []misbehaviour{fails, panics, hangs, twice}},
 		{"Admit", []misbehaviour{fails, panics, hangs}},
+		{"Put", []misbehaviour{fails, panics, hangs}},
+		{"Now", []misbehaviour{fails, panics, hangs}},
 	}
 	for _, row := range rows {
 		for _, how := range row.hows {
@@ -127,6 +130,8 @@ func misbehave(t *testing.T, method string, how misbehaviour) {
 		})
 	}).LimitBy(1, func(v in) string { return "guard:" + v.ID })
 	r.worker(r.eng, defs(fl))
+	r.idle(r.eng)
+	be.armed.Store(true)
 	for i, id := range []string{"a", "b"} {
 		h, err := fl.Start(r.ctx, r.eng, in{ID: id})
 		if err != nil {

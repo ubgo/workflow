@@ -28,6 +28,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	w.mu.Unlock()
 	defer stop(nil)
+	go w.listen(ctx) // the backend's notifier, when it has one; ends with ctx
 	defer func() {
 		w.mu.Lock()
 		w.state.ended = true

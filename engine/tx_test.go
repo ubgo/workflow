@@ -1,0 +1,165 @@
+package engine_test
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
+)
+
+// nopDriver gives a real *sql.Tx that writes nothing.
+type nopDriver struct{}
+type nopConn struct{}
+type nopTx struct{}
+
+func (nopDriver) Open(string) (driver.Conn, error)  { return nopConn{}, nil }
+func (nopConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("nop: no statements") }
+func (nopConn) Close() error                        { return nil }
+func (nopConn) Begin() (driver.Tx, error)           { return nopTx{}, nil }
+func (nopTx) Commit() error                         { return nil }
+func (nopTx) Rollback() error                       { return nil }
+
+var registerNop sync.Once
+
+func nopTxFor(t *testing.T) *sql.Tx {
+	t.Helper()
+	registerNop.Do(func() { sql.Register("engine-test-nop", nopDriver{}) })
+	db, err := sql.Open("engine-test-nop", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tx.Rollback() })
+	return tx
+}
+
+// txMemory is memory with TxBackend: StartTx records the tx it was given and
+// writes through Create.
+type txMemory struct {
+	*memory.Backend
+	mu  sync.Mutex
+	txs []*sql.Tx
+}
+
+func (m *txMemory) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRun) ([]engine.Created, error) {
+	m.mu.Lock()
+	m.txs = append(m.txs, tx)
+	m.mu.Unlock()
+	return m.Backend.Create(ctx, runs...)
+}
+
+func (m *txMemory) SettleTx(context.Context, *sql.Tx, journal.Lease, journal.Settlement) error {
+	return errors.New("txMemory: SettleTx is not used")
+}
+
+var txFlow = workflow.Define("tx-flow", func(ctx workflow.Ctx, v in) (out, error) {
+	return workflow.Run(ctx, "one", func(context.Context) (out, error) { return out{N: len(v.ID)}, nil })
+})
+
+// TestStartTx: a typed start through eng.Tx(tx) is written by the backend's
+// StartTx with that tx and runs; a key already held answers ErrExists; a
+// start with a signal is refused; a backend without CapTx refuses.
+func TestStartTx(t *testing.T) {
+	r := newRig(t)
+	be := &txMemory{Backend: r.be}
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log))
+	r.worker(r.eng, defs(txFlow))
+	tx := nopTxFor(t)
+	h, err := txFlow.Start(r.ctx, r.eng.Tx(tx), in{ID: "abc"}, workflow.Key("k1"), workflow.KeepKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	be.mu.Lock()
+	got := len(be.txs) == 1 && be.txs[0] == tx
+	be.mu.Unlock()
+	if !got {
+		t.Fatalf("StartTx was not given the app's tx: %v", be.txs)
+	}
+	res, err := h.Result(r.ctx)
+	if err != nil || res.N != 3 {
+		t.Fatalf("result %v, %v", res, err)
+	}
+	if _, err := txFlow.Start(r.ctx, r.eng.Tx(tx), in{ID: "abc"}, workflow.Key("k1"), workflow.KeepKey()); !errors.Is(err, workflow.ErrExists) {
+		t.Fatalf("a held key: %v, want ErrExists", err)
+	}
+	sig := workflow.NewSignal[in]("tx-sig")
+	if _, err := txFlow.Start(r.ctx, r.eng.Tx(tx), in{ID: "x"}, workflow.WithSignal(sig, in{ID: "s"})); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("a start with a signal: %v, want ErrMisuse", err)
+	}
+	if _, err := r.eng.StartTx(r.ctx, nil, workflow.StartRequest{Flow: "tx-flow", Input: []byte(`{}`)}); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("a nil tx: %v, want ErrMisuse", err)
+	}
+	plain := engine.New(memory.New())
+	if _, err := txFlow.Start(r.ctx, plain.Tx(tx), in{ID: "x"}); !errors.Is(err, engine.ErrUnsupported) {
+		t.Fatalf("no CapTx: %v, want ErrUnsupported", err)
+	}
+}
+
+// listening is memory with Notifier: Listen hands out its wake function and
+// fails its first call, so the worker must listen again.
+type listening struct {
+	*memory.Backend
+	calls atomic.Int32
+	wake  atomic.Pointer[func()]
+}
+
+func (l *listening) Listen(ctx context.Context, wake func()) error {
+	if l.calls.Add(1) == 1 {
+		return errors.New("listen: connection dropped")
+	}
+	l.wake.Store(&wake)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// TestNotifierWakes: on a fake clock no poll comes, so a run created behind
+// the engine's back (another process) is claimed only when the backend's
+// notifier wakes the worker; a Listen that fails is called again after one
+// poll.
+func TestNotifierWakes(t *testing.T) {
+	r := newFakeRig(t)
+	be := &listening{Backend: r.be}
+	r.eng = engine.New(be, engine.Poll(time.Second), engine.Log(r.log), engine.Clock(r.fk))
+	if !r.eng.Has(engine.CapNotify) {
+		t.Fatal("CapNotify not found")
+	}
+	r.worker(r.eng, defs(txFlow))
+	r.idle(r.eng)
+	r.eventually("the first Listen", func() bool { return be.calls.Load() >= 1 })
+	r.eventually("Listen again after a poll", func() bool { // the retry waits one poll on the fake clock
+		r.fk.Advance(time.Second)
+		return be.wake.Load() != nil
+	})
+	r.idle(r.eng)
+	time.Sleep(300 * time.Millisecond) // Idle may leave one step behind it: let it end, so the loop sleeps
+	other := engine.New(r.be, engine.Clock(r.fk)) // another process: no shared wake
+	h, err := txFlow.Start(r.ctx, other, in{ID: "ab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if st := r.status(h.Ref()); st != workflow.StatusQueued {
+		t.Fatalf("claimed with no wake: %v; calls %d; log %s", st, be.calls.Load(), r.log.String())
+	}
+	(*be.wake.Load())()
+	r.eventually("the run done after the notifier's wake", func() bool { return r.status(h.Ref()) == workflow.StatusDone })
+}
+
+// Has adds CapTx to what memory declares (memory answers through Abilities).
+func (m *txMemory) Has(c engine.Capability) bool { return c == engine.CapTx || m.Backend.Has(c) }
+
+// Has adds CapNotify to what memory declares.
+func (l *listening) Has(c engine.Capability) bool { return c == engine.CapNotify || l.Backend.Has(c) }

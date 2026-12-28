@@ -22,6 +22,9 @@ func (e *Engine) Features() journal.Features {
 	if e.Has(CapTx) {
 		out = append(out, journal.TxStart)
 	}
+	if e.Has(CapNotify) {
+		out = append(out, journal.InstantWake)
+	}
 	if e.Has(CapView) || e.Has(CapQuery) {
 		out = append(out, journal.RunHistory)
 	}

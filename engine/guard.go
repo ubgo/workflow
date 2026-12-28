@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 )
 
 // The engine's one rule for calls into code it does not own: a host hook
@@ -67,4 +70,68 @@ func (e *Engine) pause(ctx context.Context, d time.Duration) {
 	case <-t.C():
 	case <-ctx.Done():
 	}
+}
+
+// bounding is the Journal a pass is given: each call is bounded by one lease
+// and a panic is its error, so a store that hangs or panics under the
+// contract's pass ends that pass instead of holding its slot for good.
+type bounding struct{ e *Engine }
+
+func (b bounding) Snapshot(ctx context.Context, run journal.RunID) (s journal.Snapshot, err error) {
+	err = b.e.backend(ctx, "Snapshot", func(ctx context.Context) (err error) { s, err = b.e.be.Snapshot(ctx, run); return err })
+	return s, err
+}
+
+func (b bounding) Put(ctx context.Context, run journal.RunID, lease journal.Lease, recs ...journal.Record) error {
+	return b.e.backend(ctx, "Put", func(ctx context.Context) error { return b.e.be.Put(ctx, run, lease, recs...) })
+}
+
+func (b bounding) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) error {
+	return b.e.backend(ctx, "Reset", func(ctx context.Context) error { return b.e.be.Reset(ctx, run, lease, req) })
+}
+
+func (b bounding) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) error {
+	return b.e.backend(ctx, "Deliver", func(ctx context.Context) error { return b.e.be.Deliver(ctx, run, sig) })
+}
+
+func (b bounding) Input(ctx context.Context, run journal.RunID, key string) (in []byte, err error) {
+	err = b.e.backend(ctx, "Input", func(ctx context.Context) (err error) { in, err = b.e.be.Input(ctx, run, key); return err })
+	return in, err
+}
+
+// boundedScheduler is the Scheduler the engine calls: each call is bounded
+// by one lease and a panic is its error.
+type boundedScheduler struct {
+	e  *Engine
+	sc Scheduler
+}
+
+func (b boundedScheduler) PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error {
+	return b.e.backend(ctx, "PutSchedule", func(ctx context.Context) error { return b.sc.PutSchedule(ctx, row, byOperator) })
+}
+
+func (b boundedScheduler) DeleteSchedule(ctx context.Context, flow, name string) error {
+	return b.e.backend(ctx, "DeleteSchedule", func(ctx context.Context) error { return b.sc.DeleteSchedule(ctx, flow, name) })
+}
+
+func (b boundedScheduler) ListSchedules(ctx context.Context) (rows []ScheduleRow, err error) {
+	err = b.e.backend(ctx, "ListSchedules", func(ctx context.Context) (err error) { rows, err = b.sc.ListSchedules(ctx); return err })
+	return rows, err
+}
+
+func (b boundedScheduler) FireDue(ctx context.Context, n int) (rows []ScheduleRow, err error) {
+	err = b.e.backend(ctx, "FireDue", func(ctx context.Context) (err error) { rows, err = b.sc.FireDue(ctx, n); return err })
+	return rows, err
+}
+
+func (b boundedScheduler) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (ok bool, err error) {
+	err = b.e.backend(ctx, "Advance", func(ctx context.Context) (err error) {
+		ok, err = b.sc.Advance(ctx, flow, name, prev, next, tick, run)
+		return err
+	})
+	return ok, err
+}
+
+func (b boundedScheduler) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
+	return b.e.backend(ctx, "PauseSchedule", func(ctx context.Context) error { return b.sc.PauseSchedule(ctx, flow, name, paused) })
 }
