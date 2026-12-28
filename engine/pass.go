@@ -148,7 +148,9 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) {
 	}
 	p.e.wake.Notify()
 	if !set.Abandon {
-		p.emit(journal.Observed{Status: set.Status, Err: res.Err})
+		// the saved form, never res.Err: under a sealing codec the save leaves
+		// out a decoder's text, which may quote the payload
+		p.emit(journal.Observed{Status: set.Status, Err: hostkit.Shown(p.e.opt.codes, set.Status, res.Saved)})
 	}
 }
 

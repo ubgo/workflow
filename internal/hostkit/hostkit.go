@@ -29,6 +29,11 @@ var (
 	// Save is err as the journal keeps it, under a host's *workflow.ErrorCodes
 	// (nil: the built-in codes).
 	Save func(codes any, err error) *journal.SavedError
+	// Shown is the only form of a run's error a host hands to an Observer or
+	// a hook: the error rebuilt from what was saved, so a decoder's text that
+	// the save left out under a sealing codec never reaches host code that
+	// may send it on. nil when nothing was saved.
+	Shown func(codes any, status journal.RunStatus, s *journal.SavedError) error
 	// Settings reads what Define was told that only a host needs.
 	SettingsOf func(def any) Settings
 	// RunTimeout ends a run whose whole-run Timeout passed.

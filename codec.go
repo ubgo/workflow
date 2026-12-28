@@ -378,6 +378,13 @@ func init() {
 		t, _ := codes.(*ErrorCodes)
 		return t.save(err)
 	}
+	hostkit.Shown = func(codes any, status journal.RunStatus, s *journal.SavedError) error {
+		if s == nil {
+			return nil
+		}
+		t, _ := codes.(*ErrorCodes)
+		return endError(t, status, s.Msg, s.Code, s.Type)
+	}
 	hostkit.SettingsOf = func(def any) hostkit.Settings {
 		d, ok := def.(Definition)
 		if !ok {
