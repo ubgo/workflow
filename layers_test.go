@@ -40,6 +40,9 @@ var layers = map[string]layer{
 	"engine/backendtest":          engines,
 	"memory":                      engines,
 	"workflowtest/sqlitetest":     repository,
+	"sqlstore":                    backends,
+	"sqlstore/internal/decl":      backends,
+	"sqlstore/enginetest":         repository,
 	"workflowvet":                 operations,
 	"workflowvet/cmd/workflowvet": operations,
 }
