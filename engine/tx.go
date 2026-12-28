@@ -27,7 +27,7 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 	if req.Signal != nil {
 		return ref, fmt.Errorf("%w: a start with a signal cannot be written in the app's transaction; start it with Start", workflow.ErrMisuse)
 	}
-	return e.intercepted(ctx, req, func(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	return e.intercepted(ctx, req, originOf(ctx, req), func(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
 		return e.startWith(ctx, req, func(ctx context.Context, nr NewRun) ([]Created, error) { return txb.StartTx(ctx, tx, nr) })
 	})
 }
