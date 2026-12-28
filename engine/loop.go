@@ -196,9 +196,12 @@ func (w *Worker) Idle(ctx context.Context) error {
 	w.mu.Lock()
 	from := w.state.steps
 	w.mu.Unlock()
+	// ch is taken before every wake, so a step that ends between the wake and
+	// the wait still closes it: no lost wakeup on a fake clock, where no poll
+	// comes to wake the loop again.
+	ch := w.looped.C()
 	w.e.wake.Notify()
 	for {
-		ch := w.looped.C()
 		w.mu.Lock()
 		quiet := w.state.quiet > from+1 // a step under way when Idle was called may have missed what came just before
 		quiet = quiet || w.state.ended  // a worker whose Start returned has nothing to wait for
@@ -210,6 +213,7 @@ func (w *Worker) Idle(ctx context.Context) error {
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		case <-ch:
+			ch = w.looped.C()
 			w.e.wake.Notify() // on a fake clock no poll comes: ask for the next step
 		}
 	}
