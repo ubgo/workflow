@@ -34,10 +34,11 @@
 // payload are never read: an Observed record carries none of them. Error
 // text is another matter, since an error may quote what it was given:
 //
-//   - A try's event sends the action's error as the journal saved it. A
+//   - A try's event sends no error text: only its call's id and its codes.
+//     WithErrorText sends the action's error as the journal saved it. A
 //     sealing codec takes the library's own decode text out of that, never
 //     what the action wrote, so an action that writes its input into its
-//     error sends that input on its try events.
+//     error then sends that input on its try events.
 //   - A run's event sends no error text: only the failed call's key ("pay#0"),
 //     the error's kind (TypeCall or TypeError) and its codes, since the text
 //     may be the flow's own, a child flow's, an action's or a panic's.
@@ -78,7 +79,9 @@
 // called, until its ctx ends, then flushes the client: shutdown is ending
 // Start's ctx, waiting for Start to return, then Flush with the caller's
 // ctx. A label read ends with the sender's ctx at the latest. There is no
-// shutdown timeout of this package's own. A hub with no client counts its
+// shutdown timeout of this package's own. Each send runs on a goroutine of
+// its own, so a transport or BeforeSend that blocks is left running when
+// Start's or Flush's ctx ends, and never holds them past it. A hub with no client counts its
 // failures in Dropped.
 //
 // # Hub

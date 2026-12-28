@@ -49,12 +49,12 @@ func WithChanged() Option { return func(c *config) { c.changed = true } }
 // retried and a call's last one. A busy flow with retries sends many events.
 func WithTries() Option { return func(c *config) { c.tries = true } }
 
-// WithErrorText sends the text of a run's error: the flow's own, a child
-// flow's, an action's or a panic's, whichever the run ended with. Without it a
-// run's event names only the failed call's key and the error's kind, since the
-// text may quote the input or a payload, and a sealing codec takes only the
-// library's decode text out of what is saved. A try's event always sends the
-// action's error as the journal saved it.
+// WithErrorText sends the text of a run's error (the flow's own, a child
+// flow's, an action's or a panic's, whichever the run ended with) and of a
+// try's (the action's error as the journal saved it). Without it a run's
+// event names only the failed call's key and the error's kind, and a try's
+// only its call's id, since the text may quote the input or a payload, and a
+// sealing codec takes only the library's decode text out of what is saved.
 func WithErrorText() Option { return func(c *config) { c.errorText = true } }
 
 // WithLabels sends the run's labels with these keys as tags

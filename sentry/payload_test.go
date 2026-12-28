@@ -125,7 +125,7 @@ func TestRunWithoutError(t *testing.T) {
 // TestCodelessRunTry: a Run's try has no action, so with no code it is grouped
 // by its saved message, without call keys.
 func TestCodelessRunTry(t *testing.T) {
-	rep, tr := started(t, sentry.WithTries())
+	rep, tr := started(t, sentry.WithTries(), sentry.WithErrorText())
 	try := func(run, msg string) {
 		rep.Observer()(workflow.Observed{Run: workflow.RunID(run), Flow: "f", Record: journal.Record{ID: "x", Kind: journal.KindRun,
 			Status: journal.StatusRetry, Tries: 1, Err: &journal.SavedError{Msg: msg}}})

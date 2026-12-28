@@ -77,9 +77,10 @@ func TestFailedRunInline(t *testing.T) {
 }
 
 // TestTriesInline: WithTries adds one warning event per failed try, the
-// retried ones and the last, before the run's own event.
+// retried ones and the last, before the run's own event; WithErrorText sends
+// the try's text.
 func TestTriesInline(t *testing.T) {
-	rep, tr := started(t, sentry.WithTries())
+	rep, tr := started(t, sentry.WithTries(), sentry.WithErrorText())
 	runInline(t, rep)
 	ev := flushed(t, rep, tr)
 	if len(ev) != 4 {

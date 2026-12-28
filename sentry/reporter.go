@@ -66,23 +66,56 @@ func (r *Reporter) observe(o workflow.Observed) {
 // had no client when the failure came to be sent.
 func (r *Reporter) Dropped() int64 { return r.dropped.Load() }
 
-// Start sends queued failures until ctx ends, then returns nil. A label read
-// ends with ctx at the latest; the send in flight then finishes. What is
-// still queued waits for Flush or the next Start.
+// Start sends queued failures until ctx ends, then returns nil. A send
+// still running when ctx ends (a stuck transport or BeforeSend) is left
+// running. What is still queued waits for Flush or the next Start.
 func (r *Reporter) Start(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case f := <-r.queue:
-			r.send(ctx, f)
+			if ctx.Err() != nil { // both were ready: put it back for a Flush
+				r.requeue(f)
+				return nil
+			}
+			r.sendWithin(ctx, f)
 		}
 	}
 }
 
+// requeue puts f back on the queue, or drops and counts it when the queue
+// is full.
+func (r *Reporter) requeue(f Failure) {
+	select {
+	case r.queue <- f:
+	default:
+		r.dropped.Add(1)
+	}
+}
+
+// sendWithin sends f in a goroutine of its own and waits for it until ctx
+// ends, as readLabels does: sentry-go runs the transport and BeforeSend on
+// the sending goroutine, and either may block. A send still running then is
+// left running. It reports whether the send finished.
+func (r *Reporter) sendWithin(ctx context.Context, f Failure) bool {
+	done := make(chan struct{})
+	go func() {
+		defer close(done) // even on runtime.Goexit
+		r.send(ctx, f)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // Flush sends the failures queued when it is called, until ctx ends, then
-// flushes the client. It reports false when ctx ended first. A failure a
-// running Start has already taken is not waited for: on shutdown, end
+// flushes the client. It reports false when ctx ended first; a send still
+// running then (a stuck transport or BeforeSend) is left running. A failure
+// a running Start has already taken is not waited for: on shutdown, end
 // Start's ctx, wait for Start to return, then call Flush with the caller's
 // ctx.
 func (r *Reporter) Flush(ctx context.Context) bool {
@@ -90,7 +123,7 @@ loop:
 	for n := len(r.queue); n > 0 && ctx.Err() == nil; n-- {
 		select {
 		case f := <-r.queue:
-			r.send(ctx, f)
+			r.sendWithin(ctx, f)
 		default:
 			break loop // a Start took the rest
 		}

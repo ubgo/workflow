@@ -47,14 +47,13 @@ type Failure struct {
 	// and its key (Observed.Call) is in the core's form
 	// (Observed.FromCall), TypeError otherwise. "" for a try.
 	Type string
-	// Err is the error as it is sent. A try's is the journal's saved text,
-	// the action's own error text as it was saved: a sealing codec takes the
-	// library's decode text out of it, never what the action wrote, so an
-	// action that writes its input into its error sends that input on its
-	// try events. A run's error is sent as the failed call's key and its
-	// kind only, never its text, unless WithErrorText is set: the
-	// text may be the flow's own, a child flow's or an action's, and quote
-	// the input.
+	// Err is the error as it is sent: never its text unless WithErrorText
+	// is set, since the text may be the flow's own, a child flow's or an
+	// action's, and quote the input. A run's is sent as the failed call's
+	// key and its kind only, a try's as its call's id. With WithErrorText a
+	// try's is the journal's saved text, the action's own error text as it
+	// was saved: a sealing codec takes the library's decode text out of it,
+	// never what the action wrote.
 	Err error
 	At  time.Time // a try: when it failed, by the host's clock; zero for a run
 }
@@ -64,14 +63,20 @@ type savedError struct{ msg string }
 
 func (e *savedError) Error() string { return e.msg }
 
-// withheld stands for a run's error whose text is not sent: it names the
-// failed call's key, when known, and nothing else.
-type withheld struct{ key, status string }
+// withheld stands for an error whose text is not sent: it names the failed
+// call's key, when known, and nothing else. A try's names its call's id.
+type withheld struct {
+	key, status string
+	try         bool
+}
 
 func (e *withheld) Error() string {
 	const tail = "; its text is not sent (see WithErrorText)"
 	what := "the run stopped " + e.status
-	if e.status == string(workflow.StatusFailed) {
+	switch {
+	case e.try:
+		what = "the try failed"
+	case e.status == string(workflow.StatusFailed):
 		what = "the run failed"
 		if e.key != "" {
 			what = "the call failed"
@@ -127,7 +132,10 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 		return Failure{}, false
 	}
 	f.What, f.Status, f.Call, f.Kind, f.Action, f.Try, f.Code = WhatTry, string(r.Status), r.ID, string(r.Kind), r.Action, r.Tries, r.Err.Code
-	f.Err = &savedError{msg: r.Err.Msg}
+	f.Err = &withheld{key: r.ID, status: f.Status, try: true}
+	if c.errorText {
+		f.Err = &savedError{msg: r.Err.Msg}
+	}
 	switch n := len(r.TryErrs); {
 	case r.Status == journal.StatusFailed && !r.Ended.IsZero():
 		f.At = r.Ended // a failure after the try, a result that would not encode, adds no TryErrs entry

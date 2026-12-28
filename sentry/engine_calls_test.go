@@ -178,7 +178,7 @@ func TestSealedCodecHidesInput(t *testing.T) {
 	defer cancel()
 	var rep *sentry.Reporter
 	eng := engine.New(memory.New(), engine.Poll(10*time.Millisecond), engine.Codec(c), engine.Observe(func(o workflow.Observed) { rep.Observer()(o) }))
-	rep, tr := started(t, sentry.WithTries())
+	rep, tr := started(t, sentry.WithTries(), sentry.WithErrorText())
 	fl := carding(eng)
 	w := eng.Worker()
 	if err := w.Register(fl, issuing); err != nil {
