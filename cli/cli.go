@@ -302,6 +302,9 @@ func printCommandUsage(w io.Writer, opts Options, c command, fs *flag.FlagSet) {
 		if f.Name == "token" || def == "" || def == "false" || def == "0s" || def == "0" || strings.HasSuffix(def, " headers") {
 			def = "" // a token default came from the environment: never print it
 		}
+		if f.Name == "url" && def != "" {
+			def = redactURL(def) // a password in the URL from the environment
+		}
 		if def != "" {
 			def = " (default " + def + ")"
 		}

@@ -87,7 +87,8 @@ type Resource struct {
 	Flow       string                // a run's flow on a run's actions, a schedule's flow, or the flow of a version action
 	Schedule   string                // a schedule's name
 	SetVersion *SetVersion           // ActionSetFlowVersion
-	Before     time.Time             // ActionPruneRuns
+	Before     time.Time             // ActionPruneRuns: runs that ended before it
+	Limit      int                   // ActionPruneRuns: at most this many
 	File       string                // ActionUI
 }
 
@@ -110,7 +111,12 @@ type Auth[P any] struct {
 	// token). An error is anonymous: 401, before the request is read.
 	Identify func(r *http.Request) (P, error)
 	// Authorize allows req by returning nil. An error, or a panic, refuses
-	// it with 403.
+	// it with 403. It is asked before the body is read when the route alone
+	// names the resource (a run's cancel and resume, a schedule's pause,
+	// resume and trigger). When the Resource comes from the body (a filter,
+	// a version, a signal, a pause target, a reset, a prune), the body is
+	// read first, bounded by WithMaxBody, unknown fields refused, and a body
+	// that does not decode is answered 400 and audited without an action.
 	Authorize func(ctx context.Context, req Request[P]) error
 	// Name is how a caller is named in a flow's version log; nil: "admin".
 	Name func(P) string

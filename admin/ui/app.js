@@ -6,8 +6,13 @@
 'use strict';
 
 (function () {
-  // API is the handler's mount point: this page is at <mount>/ui/.
-  const API = location.pathname.replace(/ui\/[^/]*$/, '');
+  // apiBase is the handler's mount point from the page's path, which is
+  // <mount>/ui/ or <mount>/ui/index.html: "/admin", or "" at the root. It
+  // never ends in a slash, since every API path starts with one: a double
+  // slash would be redirected by the server, or read as another host.
+  // ui_path_test.go reads this line: keep it on one line.
+  function apiBase(pathname) { return pathname.replace(/\/ui\/[^/]*$/, ''); }
+  const API = apiBase(location.pathname);
   const STATUSES = ['queued', 'running', 'waiting', 'done', 'failed', 'changed', 'cancelled'];
   const CONFIRM_MS = 3000;
   const main = document.getElementById('main');
@@ -252,6 +257,10 @@
       if (frozen.keepDone) q.set('keep_done', '1');
       if (frozen.dropSignals) q.set('drop_signals', '1');
       const p = await api('GET', '/runs/' + enc(r.id) + '/reset-plan?' + q);
+      // The run as the preview saw it: the server refuses the reset (409)
+      // when the run has moved on since.
+      frozen.attempt = p.run.attempt;
+      frozen.generation = p.run.generation;
       const warn = [];
       const unsafe = Object.entries(p.unsafe || {});
       if (unsafe.length) {

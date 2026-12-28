@@ -64,6 +64,9 @@ func limitOf(n int) int {
 	return n
 }
 
+// MaxPast bounds the ended attempts and generations a run detail shows.
+const MaxPast = 20
+
 // CallPage is the page of a run's calls a detail shows: From is the index
 // of the first call (in the order they were saved), Limit how many;
 // 0: DefaultLimit, at most MaxLimit.
@@ -79,7 +82,9 @@ func (a *Admin) Run(ctx context.Context, id workflow.RunID) (RunDetail, error) {
 }
 
 // RunWith is Run with a page of the run's calls. RunDetail.CallsTotal is
-// how many it has and CallsNext the From of the next page, 0 when none.
+// how many it has and CallsNext the From of the next page, 0 when none. A
+// later page (From > 0) carries the run and that page of calls only: no
+// children, past attempts, events or advice.
 func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (RunDetail, error) {
 	if page.From < 0 {
 		return RunDetail{}, fmt.Errorf("%w: a call page starts at 0 or later", workflow.ErrMisuse)
@@ -99,6 +104,9 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 			return RunDetail{}, err
 		}
 		a.history(&d, v, page)
+	}
+	if page.From > 0 {
+		return d, nil // a later page carries the row and its calls only
 	}
 	if row.Status == workflow.StatusChanged || row.Status == workflow.StatusFailed {
 		vs, err := a.eng.Versions(ctx)
@@ -147,23 +155,32 @@ func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	for _, r := range recs[from:to] {
 		d.Calls = append(d.Calls, a.callOf(r, v.Inputs[r.Key]))
 	}
+	if page.From > 0 {
+		return
+	}
 	for _, r := range v.Untaken() {
 		d.Untaken = append(d.Untaken, r.Key)
 	}
 	for _, at := range v.Attempts {
 		d.Attempts = append(d.Attempts, Attempt{N: at.N, From: at.From, Status: at.Status, Ended: at.Ended})
 	}
-	for _, c := range v.Children {
+	d.ChildrenTotal = len(v.Children)
+	for _, c := range v.Children[:min(len(v.Children), MaxLimit)] {
 		d.Children = append(d.Children, Child{Run: c.Run, Record: c.Record, Detached: c.Detached})
 	}
-	for _, s := range v.Past {
-		p := Past{Attempt: s.Attempt, Generation: s.Generation, Continued: s.Continued, Calls: []Call{}}
-		for _, r := range s.Records {
+	// The newest MaxPast attempts and generations, each with its first
+	// DefaultLimit calls.
+	d.PastTotal = len(v.Past)
+	for _, s := range v.Past[max(0, len(v.Past)-MaxPast):] {
+		p := Past{Attempt: s.Attempt, Generation: s.Generation, Continued: s.Continued, Calls: []Call{}, CallsTotal: len(s.Records)}
+		for _, r := range s.Records[:min(len(s.Records), DefaultLimit)] {
 			p.Calls = append(p.Calls, a.callOf(r, nil))
 		}
 		d.Past = append(d.Past, p)
 	}
-	for _, r := range v.Page {
+	// The newest DefaultLimit events.
+	d.EventsTotal = len(v.Page)
+	for _, r := range v.Page[max(0, len(v.Page)-DefaultLimit):] {
 		d.Events = append(d.Events, a.callOf(r, nil))
 	}
 	if a.opt.payloads {

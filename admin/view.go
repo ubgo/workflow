@@ -95,7 +95,8 @@ type Child struct {
 type Past struct {
 	Attempt    int    `json:"attempt"`
 	Generation int    `json:"generation"`
-	Calls      []Call `json:"calls"`
+	Calls      []Call `json:"calls"` // the first DefaultLimit
+	CallsTotal int    `json:"callsTotal"`
 	Continued  bool   `json:"continued,omitempty"`
 }
 
@@ -108,16 +109,20 @@ type RunDetail struct {
 	Calls   []Call `json:"calls,omitempty"` // one page of the calls, see CallsFrom
 	// CallsTotal is how many calls the run saved, CallsFrom the index of
 	// the first one in Calls, CallsNext the From of the next page (0: none).
-	CallsTotal int             `json:"callsTotal,omitempty"`
-	CallsFrom  int             `json:"callsFrom,omitempty"`
-	CallsNext  int             `json:"callsNext,omitempty"`
-	Untaken    []string        `json:"untaken,omitempty"` // kept signals no wait took yet
-	Attempts   []Attempt       `json:"attempts,omitempty"`
-	Children   []Child         `json:"children,omitempty"`
-	Past       []Past          `json:"past,omitempty"`
-	Events     []Call          `json:"events,omitempty"` // what the library wrote on the run's page
-	Input      json.RawMessage `json:"input,omitempty"`  // only WithPayloads
-	Advice     *Advice         `json:"advice,omitempty"`
+	CallsTotal int       `json:"callsTotal,omitempty"`
+	CallsFrom  int       `json:"callsFrom,omitempty"`
+	CallsNext  int       `json:"callsNext,omitempty"`
+	Untaken    []string  `json:"untaken,omitempty"` // kept signals no wait took yet
+	Attempts   []Attempt `json:"attempts,omitempty"`
+	Children   []Child   `json:"children,omitempty"` // the first MaxLimit, and on the API only those the caller may see
+	Past       []Past    `json:"past,omitempty"`     // the newest MaxPast
+	Events     []Call    `json:"events,omitempty"`   // what the library wrote on the run's page, the newest DefaultLimit
+	// ChildrenTotal, PastTotal and EventsTotal count them all.
+	ChildrenTotal int             `json:"childrenTotal,omitempty"`
+	PastTotal     int             `json:"pastTotal,omitempty"`
+	EventsTotal   int             `json:"eventsTotal,omitempty"`
+	Input         json.RawMessage `json:"input,omitempty"` // only WithPayloads
+	Advice        *Advice         `json:"advice,omitempty"`
 }
 
 // errorOf is a saved error as shown.

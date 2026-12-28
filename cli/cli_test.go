@@ -250,6 +250,9 @@ func TestExitCodes(t *testing.T) {
 	if code, _, _ := runCLI(t, srv, nil, "cancel", "--all", "--flow", "order"); code != ExitError {
 		t.Fatalf("a bulk change with failures: exit %d", code)
 	}
+	if code, out, _ := runCLI(t, srv, nil, "--json", "cancel", "--all", "--flow", "order"); code != ExitError || !strings.Contains(out, `"failed"`) {
+		t.Fatalf("a bulk change with failures under --json: exit %d %s", code, out)
+	}
 	if code, _, _ := runCLI(t, srv, nil, "health"); code != ExitError {
 		t.Fatalf("health not ok: exit %d", code)
 	}

@@ -341,17 +341,21 @@ func oneOrAll(ctx context.Context, e *env, op string, args []string, f *filter, 
 		if err != nil {
 			return err
 		}
-		return e.emit(raw, func() error {
+		if err := e.emit(raw, func() error {
 			if b.DryRun {
 				fprintf(e.out, "dry run: %d runs match, nothing changed\n", b.Matched)
 				return nil
 			}
 			fprintf(e.out, "%d matched, %d changed, %d failed\n", b.Matched, b.Changed, b.Failed)
-			if b.Failed > 0 {
-				return fmt.Errorf("%d runs could not be changed", b.Failed)
-			}
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		// After the output, so --json exits 1 on failures too.
+		if b.Failed > 0 {
+			return fmt.Errorf("%d runs could not be changed", b.Failed)
+		}
+		return nil
 	}
 	if len(args) != 1 {
 		return usagef("%s takes one run id, or --all with a filter", op)
@@ -386,9 +390,11 @@ func resetCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 	from := fs.String("from", "", "the call to start again from: a call key such as charge#0, ~start or ~body")
 	var next, keep multiFlag
 	fs.Var(&next, "next-key", "a call that runs again takes a new key, repeatable")
-	fs.Var(&keep, "keep", "keep this compensated call's undo as done, repeatable")
-	keepDone := fs.Bool("keep-done", false, "keep calls that ended done instead of running them again")
-	drop := fs.Bool("drop-signals", false, "drop the signals the run has not taken yet")
+	fs.Var(&keep, "keep", "an effect settled outside (charge#0, or pay#0 for a call and its child): it keeps its key or its place although a compensation undid it or may have; repeatable")
+	keepDone := fs.Bool("keep-done", false, "for each call or spawn made again, keep each unchanged child that ended done")
+	drop := fs.Bool("drop-signals", false, "leave the signals that waits at or after --from took as taken in the old attempt (without it they are kept again, in their first order)")
+	attempt := fs.Int("attempt", 0, "refuse the reset (409) unless the run is still at this attempt, as its preview showed")
+	generation := fs.Int("generation", 0, "refuse the reset (409) unless the run is still at this generation, as its preview showed")
 	preview := fs.Bool("preview", false, "show what would run again; change nothing")
 	fs.BoolVar(preview, "dry-run", false, "the same as --preview")
 	return func(ctx context.Context, e *env, args []string) error {
@@ -420,6 +426,12 @@ func resetCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 			return e.emit(raw, func() error { return printPlan(e, p) })
 		}
 		body := map[string]any{"from": *from, "keepDone": *keepDone, "dropSignals": *drop}
+		if *attempt > 0 {
+			body["attempt"] = *attempt
+		}
+		if *generation > 0 {
+			body["generation"] = *generation
+		}
 		if len(next) > 0 {
 			body["nextKey"] = multiList(next)
 		}
@@ -433,6 +445,8 @@ func resetCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 // printPlan writes a reset preview.
 func printPlan(e *env, p planJSON) error {
 	fprintf(e.out, "reset from %s (asked %s), attempt %d\n", p.From, p.Requested, p.Attempt)
+	fprintf(e.out, "the run is at attempt %d, generation %d: pass --attempt %d --generation %d to the reset to refuse it if the run moves on\n",
+		p.Run.Attempt, p.Run.Generation, p.Run.Attempt, p.Run.Generation)
 	if p.Why != "" {
 		fprintf(e.out, "why: %s\n", p.Why)
 	}

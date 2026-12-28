@@ -80,8 +80,8 @@ func queryOf(v url.Values) (engine.RunQuery, string) {
 	}
 	for _, l := range v["label"] {
 		k, val, ok := strings.Cut(l, "=")
-		if !ok || k == "" {
-			return q, "a label filter is key=value"
+		if !ok || k == "" || val == "" {
+			return q, "a label filter is key=value, both not empty"
 		}
 		if q.Labels == nil {
 			q.Labels = map[string]string{}
@@ -152,7 +152,39 @@ func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	h.hideOtherRuns(r, &d)
 	writeJSON(w, http.StatusOK, d)
+}
+
+// hideOtherRuns leaves out of a run's detail the child runs the caller may
+// not see (ActionShowRun on the child's own resource), and names no hidden
+// child in the advice.
+func (h *handler[P]) hideOtherRuns(r *http.Request, d *RunDetail) {
+	seen := map[workflow.RunID]bool{}
+	may := func(id workflow.RunID) bool {
+		ok, done := seen[id]
+		if !done {
+			ok = h.may(r, ActionShowRun, h.runResource(r, id))
+			seen[id] = ok
+		}
+		return ok
+	}
+	kept := d.Children[:0]
+	for _, c := range d.Children {
+		if may(c.Run) {
+			kept = append(kept, c)
+		}
+	}
+	d.Children = kept
+	if d.Advice == nil {
+		return
+	}
+	for i, s := range d.Advice.Steps {
+		if s.Run != "" && !may(s.Run) {
+			d.Advice.Steps[i] = Step{Supported: s.Supported, Title: "Fix the child run that stopped as changed",
+				Detail: "A child this run waits on stopped as changed, and you may not see it. Ask someone who may to fix the child: this run wakes by itself when the child is resumed, reset or cancelled."}
+		}
+	}
 }
 
 // resetBody is a reset's options, as the API takes them.
@@ -162,6 +194,10 @@ type resetBody struct {
 	KeepDone        bool     `json:"keepDone,omitempty"`
 	KeepCompensated []string `json:"keepCompensated,omitempty"`
 	DropSignals     bool     `json:"dropSignals,omitempty"`
+	// Attempt and Generation, when set, are where the run was when the
+	// reset was previewed (ResetPlan.Run): a run that moved on is 409.
+	Attempt    int `json:"attempt,omitempty"`
+	Generation int `json:"generation,omitempty"`
 }
 
 func (b resetBody) request() journal.ResetRequest {
@@ -169,7 +205,9 @@ func (b resetBody) request() journal.ResetRequest {
 	if len(b.NextKey) > 0 {
 		req.NextKey = b.NextKey
 	}
-	if len(b.KeepCompensated) > 0 {
+	// An empty list is passed as it came: the journal refuses it, as it
+	// refuses a list that names nothing.
+	if b.KeepCompensated != nil {
 		req.KeepCompensated = b.KeepCompensated
 	}
 	return req
@@ -210,7 +248,7 @@ func (h *handler[P]) resetRun(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r, ActionResetRun, res) {
 		return
 	}
-	if err := h.a.Reset(r.Context(), id, req); err != nil {
+	if err := h.a.ResetAt(r.Context(), id, req, RunAt{Attempt: b.Attempt, Generation: b.Generation}); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -252,12 +290,12 @@ func (h *handler[P]) done(w http.ResponseWriter, r *http.Request, res Resource) 
 func (h *handler[P]) runOp(action Action, op func(ctx context.Context, id workflow.RunID) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := workflow.RunID(r.PathValue("id"))
-		var empty struct{}
-		if !readJSON(w, r, &empty) {
-			return
-		}
 		res := h.runResource(r, id)
 		if !h.authorize(w, r, action, res) {
+			return
+		}
+		var empty struct{}
+		if !readJSON(w, r, &empty) {
 			return
 		}
 		if err := op(r.Context(), id); err != nil {
@@ -329,6 +367,12 @@ func (h *handler[P]) bulk(action Action, op func(ctx context.Context, q engine.R
 		if !h.authorize(w, r, action, Resource{Query: &q, DryRun: b.DryRun}) {
 			return
 		}
+		for k, v := range q.Labels {
+			if k == "" || v == "" {
+				badRequest(w, "a label filter needs a key and a value: an empty one would match every run")
+				return
+			}
+		}
 		for _, s := range q.Statuses {
 			if !knownStatus(s) {
 				badRequest(w, "unknown status "+strconv.Quote(string(s)))
@@ -356,7 +400,7 @@ func (h *handler[P]) prune(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &b) {
 		return
 	}
-	if !h.authorize(w, r, ActionPruneRuns, Resource{Before: b.Before}) {
+	if !h.authorize(w, r, ActionPruneRuns, Resource{Before: b.Before, Limit: b.Limit}) {
 		return
 	}
 	n, err := h.a.Prune(r.Context(), b.Before, b.Limit)
@@ -437,11 +481,11 @@ func (h *handler[P]) schedule(w http.ResponseWriter, r *http.Request) {
 func (h *handler[P]) pauseSchedule(action Action, paused bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		flow, name := r.PathValue("flow"), r.PathValue("name")
-		var empty struct{}
-		if !readJSON(w, r, &empty) {
+		if !h.authorize(w, r, action, Resource{Flow: flow, Schedule: name}) {
 			return
 		}
-		if !h.authorize(w, r, action, Resource{Flow: flow, Schedule: name}) {
+		var empty struct{}
+		if !readJSON(w, r, &empty) {
 			return
 		}
 		if err := h.a.PauseSchedule(r.Context(), flow, name, paused); err != nil {
@@ -454,11 +498,11 @@ func (h *handler[P]) pauseSchedule(action Action, paused bool) http.HandlerFunc 
 
 func (h *handler[P]) triggerSchedule(w http.ResponseWriter, r *http.Request) {
 	flow, name := r.PathValue("flow"), r.PathValue("name")
-	var empty struct{}
-	if !readJSON(w, r, &empty) {
+	if !h.authorize(w, r, ActionTriggerSchedule, Resource{Flow: flow, Schedule: name}) {
 		return
 	}
-	if !h.authorize(w, r, ActionTriggerSchedule, Resource{Flow: flow, Schedule: name}) {
+	var empty struct{}
+	if !readJSON(w, r, &empty) {
 		return
 	}
 	ref, err := h.a.TriggerSchedule(r.Context(), flow, name)

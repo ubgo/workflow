@@ -80,3 +80,14 @@ func TestVersionSetReadFails(t *testing.T) {
 		t.Fatalf("show with a failed read: exit %d", code)
 	}
 }
+
+// Help never prints the password of the URL from the environment.
+func TestHelpRedactsURL(t *testing.T) {
+	u := &url.URL{Scheme: "https", Host: "ops.example", Path: "/admin", User: url.UserPassword("alice", "hunter2")}
+	for _, args := range [][]string{{"help", "runs"}, {"runs", "--help"}} {
+		_, out, _ := runCLI(t, nil, map[string]string{EnvURL: u.String()}, args...)
+		if strings.Contains(out, "hunter2") || strings.Contains(out, "alice") || !strings.Contains(out, "ops.example") {
+			t.Errorf("%q printed %s", args, out)
+		}
+	}
+}

@@ -21,10 +21,11 @@ type Advice struct {
 // step is outside the admin: a deploy); Supported is false when this backend
 // cannot do Op.
 type Step struct {
-	Op        Operation `json:"op,omitempty"`
-	Title     string    `json:"title"`
-	Detail    string    `json:"detail"`
-	Supported bool      `json:"supported"`
+	Op        Operation      `json:"op,omitempty"`
+	Run       workflow.RunID `json:"run,omitempty"` // the run the step is about, when it is another run
+	Title     string         `json:"title"`
+	Detail    string         `json:"detail"`
+	Supported bool           `json:"supported"`
 }
 
 // adviceFor is the advice for a changed or failed run.
@@ -89,6 +90,6 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 // childAdvice is the first step for a run stopped because a child stopped as
 // changed: the child is what needs fixing.
 func childAdvice(child workflow.RunID) Step {
-	return Step{Op: "", Supported: true, Title: "Fix the child run " + string(child),
+	return Step{Op: "", Run: child, Supported: true, Title: "Fix the child run " + string(child),
 		Detail: "A child this run waits on stopped as changed. Fix the child (open it): this run needs nothing and wakes by itself when the child is resumed, reset or cancelled."}
 }

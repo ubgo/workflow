@@ -136,6 +136,16 @@ func noRedirects(hc *http.Client) *http.Client {
 	return &c
 }
 
+// redactURL is s without its user and password; a value that does not
+// parse is not shown at all.
+func redactURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return "(not shown)"
+	}
+	return redact(u)
+}
+
 // redact is u without its user and password, for error text.
 func redact(u *url.URL) string {
 	c := *u

@@ -97,6 +97,10 @@ type plannedJSON struct {
 }
 
 type planJSON struct {
+	Run struct {
+		Attempt    int `json:"attempt"`
+		Generation int `json:"generation"`
+	} `json:"run"`
 	Requested string              `json:"requested"`
 	From      string              `json:"from"`
 	Why       string              `json:"why"`

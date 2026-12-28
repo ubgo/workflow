@@ -42,6 +42,21 @@ func (a *Admin) Resume(ctx context.Context, id workflow.RunID) error {
 // Reset starts the run's next attempt from one call (journal.FromStart for
 // the whole run, journal.FromBody for a plain job).
 func (a *Admin) Reset(ctx context.Context, id workflow.RunID, req journal.ResetRequest) error {
+	return a.ResetAt(ctx, id, req, RunAt{})
+}
+
+// RunAt is the attempt and generation a run was at; zero fields are not
+// checked.
+type RunAt struct {
+	Attempt    int `json:"attempt,omitempty"`
+	Generation int `json:"generation,omitempty"`
+}
+
+// ResetAt is Reset of a run that must still be at the attempt and
+// generation at (as a preview read them): otherwise ErrMovedOn. The check
+// is made just before the reset, not in the reset's own write: a change in
+// between is not caught (the engine's Reset takes no expected attempt).
+func (a *Admin) ResetAt(ctx context.Context, id workflow.RunID, req journal.ResetRequest, at RunAt) error {
 	r, err := ref(id)
 	if err != nil {
 		return err
@@ -49,12 +64,25 @@ func (a *Admin) Reset(ctx context.Context, id workflow.RunID, req journal.ResetR
 	if req.From == "" {
 		return fmt.Errorf("%w: a reset needs the call to start from (or %s)", workflow.ErrMisuse, journal.FromStart)
 	}
+	if at != (RunAt{}) {
+		row, err := a.eng.Get(ctx, r)
+		if err != nil {
+			return err
+		}
+		if at.Attempt != 0 && row.Attempt != at.Attempt || at.Generation != 0 && row.Generation != at.Generation {
+			return fmt.Errorf("%w (now attempt %d, generation %d)", ErrMovedOn, row.Attempt, row.Generation)
+		}
+	}
 	return a.eng.Reset(ctx, r, req)
 }
 
 // ResetPlan is the preview of a reset: what runs again, what stays, and the
 // effects that run again with nothing to dedupe them.
 type ResetPlan struct {
+	// Run is the attempt and generation the run was at when the plan was
+	// read: send it with the reset (ResetAt) so a run that moved on since
+	// is refused.
+	Run       RunAt               `json:"run"`
 	Requested string              `json:"requested"`
 	From      string              `json:"from"`
 	Why       string              `json:"why,omitempty"`
@@ -96,11 +124,15 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 	if req.From == "" {
 		return ResetPlan{}, fmt.Errorf("%w: a reset needs the call to start from (or %s)", workflow.ErrMisuse, journal.FromStart)
 	}
+	row, err := a.eng.Get(ctx, r)
+	if err != nil {
+		return ResetPlan{}, err
+	}
 	p, err := a.eng.PlanReset(ctx, r, req)
 	if err != nil {
 		return ResetPlan{}, err
 	}
-	out := ResetPlan{Requested: p.Requested, From: p.From, Why: p.Why, Attempt: p.Attempt, Kept: p.Kept, Unsafe: p.Unsafe,
+	out := ResetPlan{Run: RunAt{Attempt: row.Attempt, Generation: row.Generation}, Requested: p.Requested, From: p.From, Why: p.Why, Attempt: p.Attempt, Kept: p.Kept, Unsafe: p.Unsafe,
 		Notes: p.Notes, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}}
 	if out.Kept == nil {
 		out.Kept = []string{}
@@ -262,6 +294,9 @@ func (a *Admin) matching(ctx context.Context, q engine.RunQuery) ([]workflow.Run
 	return ids, nil
 }
 
+// MaxPrune bounds how many runs one Prune may delete.
+const MaxPrune = 10000
+
 // Prune deletes up to n final runs (done or cancelled) that ended before the
 // time, with their records.
 func (a *Admin) Prune(ctx context.Context, before time.Time, n int) (int, error) {
@@ -270,6 +305,9 @@ func (a *Admin) Prune(ctx context.Context, before time.Time, n int) (int, error)
 	}
 	if before.IsZero() || n <= 0 {
 		return 0, fmt.Errorf("%w: prune needs a time and a count", workflow.ErrMisuse)
+	}
+	if n > MaxPrune {
+		return 0, fmt.Errorf("%w: prune deletes at most %d runs a call", workflow.ErrMisuse, MaxPrune)
 	}
 	return a.eng.Prune(ctx, before, n)
 }
