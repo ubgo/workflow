@@ -183,7 +183,7 @@ func TestUndoCountsByKey(t *testing.T) {
 	mail := act{name: "mail", book: b}
 	ship := act{name: "ship", book: b, fail: func(string) error {
 		if failing {
-			return workflow.Permanent(errors.New("no courier"))
+			return workflow.Permanent(errors.New("no carrier"))
 		}
 		return nil
 	}}
@@ -240,7 +240,7 @@ func TestUndoSkipsWhatACompensationUndid(t *testing.T) {
 			return "", errors.New("no last call")
 		}
 		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in)
-		return "", errors.Join(err, errors.New("courier gone"))
+		return "", errors.Join(err, errors.New("carrier gone"))
 	})
 	store := journal.NewMemoryJournal()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
@@ -299,18 +299,11 @@ func TestUndoRefusesARehearsal(t *testing.T) {
 	if _, err := undo.Run(ctx, store, "nothing", nil); !errors.Is(err, journal.ErrNotFound) {
 		t.Fatalf("undo of no run: %v", err)
 	}
-	read := readOnly{}
-	fl := workflow.Define("probe", func(ctx workflow.Ctx, in string) (string, error) {
-		return workflow.Do(ctx, "read", read, in)
-	})
-	if _, err := workflow.RunInline(ctx, fl, "x", workflow.Store(store), workflow.RunIDOf("probe-1"), workflow.DryRun()); err != nil {
-		t.Fatal(err)
-	}
 	runs := dryRuns(t, store)
 	if len(runs) != 1 {
 		t.Fatalf("dry runs %v", runs)
 	}
-	if _, err := undo.Run(ctx, store, runs[0], nil); !errors.Is(err, workflow.ErrMisuse) {
+	if _, err := undo.Run(ctx, store, runs[0], nil); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "rehearsal") {
 		t.Fatalf("undo of a rehearsal: %v", err)
 	}
 }
@@ -354,7 +347,159 @@ func TestUndoNeedsNoUndoForAReadOnlyCall(t *testing.T) {
 	}
 }
 
+// A compensation that may or may not have run leaves its target untold.
+func TestUndoRefusesAnUnknownCompensation(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	refund := act{name: "refund", keyed: true, fail: func(string) error { return errors.New("timed out") }}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		ref, ok := workflow.LastCall(ctx)
+		if !ok {
+			return "", errors.New("no last call")
+		}
+		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in)
+		return "", errors.Join(err, errors.New("carrier gone"))
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("the order did not fail")
+	}
+	_, err := undo.Run(ctx, store, "order-1", actions(t, charge))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "charge#0") {
+		t.Fatalf("an unknown compensation: %v", err)
+	}
+	if len(b.list()) != 0 {
+		t.Fatalf("undid %v after a refusal", b.list())
+	}
+}
+
+// A child whose Call a done compensation undid in an old attempt is not
+// undone again; the child a later attempt's Call started is.
+func TestUndoKeepsAChildsCompensationAcrossAttempts(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	failing := true
+	charge := act{name: "charge", keyed: true, book: b}
+	refund := act{name: "refund", keyed: true}
+	ship := act{name: "ship", book: b, fail: func(string) error {
+		if failing {
+			return workflow.Permanent(errors.New("no carrier"))
+		}
+		return nil
+	}}
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "charge", charge, in)
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "pay", pay, in); err != nil {
+			return "", err
+		}
+		if failing {
+			ref, ok := workflow.LastCall(ctx)
+			if !ok {
+				return "", errors.New("no last call")
+			}
+			if _, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in); err != nil {
+				return "", err
+			}
+		}
+		return workflow.Do(ctx, "ship", ship, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("ship did not fail")
+	}
+	failing = false
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"), workflow.ResetFrom(journal.FromStart)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge, ship)); err != nil {
+		t.Fatal(err)
+	}
+	// The reset's Call started a new child, which charged again: that one
+	// charge is undone; the first child's, which the refund undid, is not.
+	charges := 0
+	for _, u := range b.list() {
+		if strings.HasPrefix(u, "charge:") {
+			charges++
+		}
+	}
+	if charges != 1 {
+		t.Fatalf("undid %v: want the second child's charge only", b.list())
+	}
+}
+
+func TestUndoRefusesTwoActionsOfOneName(t *testing.T) {
+	b := &book{}
+	charge := act{name: "charge", book: b}
+	_, err := undo.Run(context.Background(), journal.NewMemoryJournal(), "order-1", actions(t, charge, charge))
+	if !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("two actions named charge: %v", err)
+	}
+}
+
+// A run that has not stopped may still make effects.
+func TestUndoRefusesARunThatHasNotStopped(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", book: b}
+	go_ := workflow.NewSignal[string]("go")
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Wait(ctx, "go", go_)
+	}, workflow.Accepts(go_))
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); !errors.Is(err, workflow.ErrWaiting) {
+		t.Fatalf("the order did not wait: %v", err)
+	}
+	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge)); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "waiting") {
+		t.Fatalf("undo of a waiting run: %v", err)
+	}
+	if len(b.list()) != 0 {
+		t.Fatalf("undid %v", b.list())
+	}
+}
+
 func ExampleRun() {
 	fmt.Println(undo.FlowName)
 	// Output: workflow.undo
+}
+
+// A Call whose compensation may or may not have run leaves its child untold.
+func TestUndoRefusesAChildAnUnknownCompensationReached(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	refund := act{name: "refund", keyed: true, fail: func(string) error { return errors.New("timed out") }}
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "charge", charge, in)
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "pay", pay, in); err != nil {
+			return "", err
+		}
+		ref, ok := workflow.LastCall(ctx)
+		if !ok {
+			return "", errors.New("no last call")
+		}
+		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in)
+		return "", errors.Join(err, errors.New("carrier gone"))
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("the order did not fail")
+	}
+	_, err := undo.Run(ctx, store, "order-1", actions(t, charge))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "pay#0") {
+		t.Fatalf("a child behind an unknown compensation: %v", err)
+	}
+	if len(b.list()) != 0 {
+		t.Fatalf("undid %v after a refusal", b.list())
+	}
 }

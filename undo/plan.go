@@ -42,6 +42,9 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	if v.Dry {
 		return nil, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
 	}
+	if !v.Status.Stopped() {
+		return nil, fmt.Errorf("%w: run %s is %s: it may still make effects; undo a run that ended, failed or changed", workflow.ErrMisuse, target, v.Status)
+	}
 	p := &planner{ctx: ctx, store: store, byName: byName, skip: skip, seen: map[journal.RunID]bool{target: true}}
 	steps, err := p.walk(v, "")
 	if err != nil {
@@ -74,6 +77,7 @@ type rec struct {
 	journal.Record
 	instance string
 	moved    bool // in an old attempt's or ended generation's history
+	stretch  int  // the attempt of the stretch it sits in; 0 when current
 }
 
 // block is a run of steps that sits at one place in the run's order.
@@ -111,21 +115,21 @@ func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
 // order the store created them.
 func records(v journal.View) []rec {
 	var out []rec
-	keep := func(r journal.Record, instance string, moved bool) {
+	keep := func(r journal.Record, instance string, stretch int) {
 		if r.Kind != journal.KindSignal && r.Kind != journal.KindEvent {
-			out = append(out, rec{Record: r, instance: instance, moved: moved})
+			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch})
 		}
 	}
 	for _, s := range v.Past {
 		for _, r := range s.Records {
-			keep(r, s.Instance, true)
+			keep(r, s.Instance, max(s.Attempt, 1))
 		}
 	}
 	for _, r := range v.Records {
 		if r.Input == nil {
 			r.Input = v.Inputs[r.Key]
 		}
-		keep(r, v.Instance, false)
+		keep(r, v.Instance, 0)
 	}
 	slices.SortStableFunc(out, func(a, b rec) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out
@@ -332,15 +336,18 @@ func (p *planner) effect(r rec, path string, s outcome, add func(rec)) {
 func (p *planner) children(v journal.View, prefix string, recs []rec, state map[int]outcome) ([]block, error) {
 	type found struct {
 		link journal.ChildLink
-		at   int // index in recs of the Call or Spawn, -1 when gone
+		at   int   // index in recs of the newest Call or Spawn, -1 when gone
+		all  []int // every Call or Spawn record that reached the run, in any attempt
 	}
 	var order []journal.RunID
 	byRun := map[journal.RunID]found{}
-	look := func(links []journal.ChildLink, instance string) {
+	// look finds each link's Call or Spawn in the stretch that holds the
+	// link: same instance and attempt (stretch 0 is the current one).
+	look := func(links []journal.ChildLink, instance string, stretch int) {
 		for _, l := range links {
 			at := -1
 			for i, r := range recs {
-				if r.Key == l.Record && r.instance == instance && (r.Kind == journal.KindCall || r.Kind == journal.KindSpawn) {
+				if r.Key == l.Record && r.instance == instance && r.stretch == stretch && (r.Kind == journal.KindCall || r.Kind == journal.KindSpawn) {
 					at = i
 				}
 			}
@@ -348,15 +355,21 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 			if !ok {
 				order = append(order, l.Run)
 			}
-			if !ok || at >= 0 && (prev.at < 0 || recs[at].Seq > recs[prev.at].Seq) {
-				byRun[l.Run] = found{link: l, at: at}
+			all := prev.all
+			if at >= 0 {
+				all = append(all, at)
 			}
+			if !ok || at >= 0 && (prev.at < 0 || recs[at].Seq > recs[prev.at].Seq) {
+				prev = found{link: l, at: at}
+			}
+			prev.all = all
+			byRun[l.Run] = prev
 		}
 	}
 	for _, s := range v.Past {
-		look(s.Children, s.Instance)
+		look(s.Children, s.Instance, max(s.Attempt, 1))
 	}
-	look(v.Children, v.Instance)
+	look(v.Children, v.Instance, 0)
 	var out []block
 	for _, run := range order {
 		f := byRun[run]
@@ -372,13 +385,25 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 			if r.Kind == journal.KindSpawn {
 				path += itemOf(f.link.Identity) + "/"
 			}
-			switch state[f.at] {
-			case journal.UndoneDone: // the parent's compensation undid all of it
-				continue
+		}
+		// The child's state is its request's, over the compensations of every
+		// Call or Spawn that reached it, in any attempt: one done compensation
+		// undid all of it; else one unknown leaves it untold.
+		done, unknown := false, false
+		for _, i := range f.all {
+			switch state[i] {
+			case journal.UndoneDone:
+				done = true
 			case journal.UndoneUnknown:
-				p.refuse(prefix+f.link.Record, "its compensation may or may not have undone child run "+string(run))
-				continue
+				unknown = true
 			}
+		}
+		if done {
+			continue
+		}
+		if unknown {
+			p.refuse(prefix+f.link.Record, "its compensation may or may not have undone child run "+string(run))
+			continue
 		}
 		cv, err := p.store.View(p.ctx, run)
 		if errors.Is(err, journal.ErrNotFound) {

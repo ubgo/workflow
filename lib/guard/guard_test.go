@@ -52,4 +52,5 @@ func TestRequireSourceLetsLibraryStartsPass(t *testing.T) {
 func TestRequireSourceRefusesABadAllowList(t *testing.T) {
 	i := guard.RequireSource("webhook", "")
 	refused(t, i, workflow.StartRequest{Flow: "mail", Source: "webhook"})
+	refused(t, i, workflow.StartRequest{Flow: "child", Origin: seal.Library(false)})
 }

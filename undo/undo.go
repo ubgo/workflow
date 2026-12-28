@@ -7,7 +7,11 @@
 // Undo is never automatic. It refuses, and undoes nothing, while any finished
 // Do has no undo action passed, or any Do may have happened with an unknown
 // result, unless Skip names it: a partial rollback is never reported as a
-// success.
+// success. A run that has not stopped (queued, running or waiting) is
+// refused: it may still make effects.
+//
+// Only Do calls are effects: a workflow.Run is code inside the flow, which
+// undo cannot call again. Work with an outside effect belongs in an action.
 package undo
 
 import (
@@ -26,7 +30,10 @@ import (
 var ErrNotCovered = errors.New("undo: effects not covered")
 
 // Undoer is an optional interface of a workflow.Action that can remove what
-// it made. Undo gets the call's input and the result it saved.
+// it made. Undo gets the call's input and the result it saved. It must be
+// safe to run twice: an undo that crashes after the provider acted runs it
+// again, so send workflow.CallKey(ctx) to the provider as its idempotency
+// key.
 type Undoer[In, Out any] interface {
 	CanUndo() bool
 	Undo(ctx context.Context, in In, out Out) error
@@ -119,12 +126,18 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 		if a == nil {
 			continue
 		}
-		if prev, ok := byName[a.Name()]; ok && prev != a {
+		if _, ok := byName[a.Name()]; ok {
 			return Result{}, fmt.Errorf("%w: two undo actions named %q", workflow.ErrMisuse, a.Name())
 		}
 		byName[a.Name()] = a
 	}
-	if _, err := planFor(ctx, store, target, byName, set.skip); err != nil {
+	// Check first, so a refusal starts no undo run; an undo run already
+	// saved resumes from its own saved plan instead.
+	if _, err := store.View(ctx, target+"/undo"); errors.Is(err, journal.ErrNotFound) {
+		if _, err := planFor(ctx, store, target, byName, set.skip); err != nil {
+			return Result{}, err
+		}
+	} else if err != nil {
 		return Result{}, err
 	}
 	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, t workflow.RunID) (Result, error) {

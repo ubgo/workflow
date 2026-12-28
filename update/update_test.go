@@ -217,3 +217,39 @@ func TestAskStopsWhereItCannotFollow(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// grumpy fails its reply to a negative add, and fails without a reply on 0.
+var grumpy = workflow.Define("grumpy", func(ctx workflow.Ctx, _ int) (int, error) {
+	req, err := workflow.Wait(ctx, "add", add)
+	if err != nil {
+		return 0, err
+	}
+	if req.Body == 0 {
+		return 0, errors.New("no reply for zero")
+	}
+	return update.Reply(ctx, req, func(_ context.Context, q int) (int, error) {
+		if q < 0 {
+			return 0, errors.New("negative add")
+		}
+		return q, nil
+	})
+}, workflow.Accepts(add))
+
+func TestAskReportsAFailedReplyAndAStoppedRun(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte)}
+	done := start(t, h, grumpy, 0, "grumpy-1")
+	_, err := update.Ask[int, int](ctx, h, workflow.RunRef{Flow: "grumpy", ID: "grumpy-1"}, add, -1, update.Poll(time.Millisecond))
+	if !errors.Is(err, update.ErrReplyFailed) {
+		t.Fatalf("a failed reply: %v", err)
+	}
+	<-done
+
+	done = start(t, h, grumpy, 0, "grumpy-2")
+	_, err = update.Ask[int, int](ctx, h, workflow.RunRef{Flow: "grumpy", ID: "grumpy-2"}, add, 0, update.Poll(time.Millisecond))
+	if !errors.Is(err, update.ErrNoReply) || ctx.Err() != nil {
+		t.Fatalf("a run that failed without a reply: %v (ctx %v)", err, ctx.Err())
+	}
+	<-done
+}

@@ -39,15 +39,21 @@ type Asker interface {
 }
 
 // allExporter is the optional ability to read every kept generation of a
-// run, newest first: how Ask follows a run that continued as new after it
-// sent the request.
+// run: how Ask follows a run that continued as new after it sent the
+// request. It returns one View per generation, newest first; an ended
+// generation's View holds that generation's final attempt in Records (its
+// older attempts in Past), the current one is what Export returns.
 type allExporter interface {
 	ExportAll(ctx context.Context, ref workflow.RunRef) ([]journal.View, error)
 }
 
-// ErrNoReply: the run ended, or moved on where Ask cannot follow it, without
-// answering the request.
+// ErrNoReply: the run stopped (ended, failed or changed), started again, or
+// moved on where Ask cannot follow it, without answering the request.
 var ErrNoReply = errors.New("update: the run ended without a reply")
+
+// ErrReplyFailed: the flow answered the request with an error. Its message
+// is the saved error's.
+var ErrReplyFailed = errors.New("update: the reply failed")
 
 // AskOption is an option of Ask. It is sealed.
 type AskOption interface{ askOpt(*askSettings) }
@@ -101,6 +107,9 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 		if err != nil {
 			return zero, err
 		}
+		if v.Generation < before.Generation {
+			return zero, fmt.Errorf("%w: run %s started again from generation %d", ErrNoReply, v.Run, v.Generation)
+		}
 		views := []journal.View{v}
 		if v.Generation > before.Generation {
 			all, ok := h.(allExporter)
@@ -119,8 +128,8 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 				return a, err
 			}
 		}
-		if v.Status.Ended() {
-			return zero, ErrNoReply
+		if v.Status.Stopped() {
+			return zero, fmt.Errorf("%w: run %s is %s", ErrNoReply, v.Run, v.Status)
 		}
 		t.Reset(set.poll)
 		select {
@@ -153,7 +162,7 @@ func replyIn[A any](v journal.View, want string) (A, bool, error) {
 			if r.Err != nil {
 				msg = r.Err.Msg
 			}
-			return a, true, fmt.Errorf("update: reply %s failed: %s", want, msg)
+			return a, true, fmt.Errorf("%w: reply %s: %s", ErrReplyFailed, want, msg)
 		}
 	}
 	return a, false, nil

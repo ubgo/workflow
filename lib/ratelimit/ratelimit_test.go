@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,6 +50,51 @@ func TestMemoryBucketsLeak(t *testing.T) {
 	}
 	if w, _ := m.Take(ctx, "shop", spec, 1, t0.Add(time.Second)); w != time.Second {
 		t.Fatalf("after the upstream reported a full bucket: wait %v, want 1s", w)
+	}
+
+	// A worker whose clock is behind leaks nothing twice.
+	var skew ratelimit.MemoryBuckets
+	t1 := t0.Add(10 * time.Second)
+	_, _ = skew.Take(ctx, "k", spec, 2, t1)
+	_, _ = skew.Take(ctx, "k", spec, 0, t0)
+	if w, _ := skew.Take(ctx, "k", spec, 1, t1.Add(500*time.Millisecond)); w != 500*time.Millisecond {
+		t.Fatalf("after a call from a clock behind: wait %v, want 500ms", w)
+	}
+}
+
+func TestObserveRefusesNaN(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(t0)
+	l, _ := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	if err := l.Take(ctx, "k", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Observe(ctx, "k", math.NaN()); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("observe NaN: %v", err)
+	}
+	if err := l.Take(ctx, "k", 1); !errors.Is(err, ratelimit.ErrThrottled) {
+		t.Fatalf("after a refused NaN the bucket is still full: %v", err)
+	}
+}
+
+func TestMemoryBucketsShared(t *testing.T) {
+	ctx := context.Background()
+	spec := ratelimit.BucketSpec{Capacity: 50, LeakPerSecond: 1}
+	var m ratelimit.MemoryBuckets
+	var got atomic.Int32
+	var wg sync.WaitGroup
+	for range 200 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if w, err := m.Take(ctx, "k", spec, 1, t0); err == nil && w == 0 {
+				got.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if got.Load() != 50 {
+		t.Fatalf("%d of 200 calls fit a bucket of 50", got.Load())
 	}
 }
 

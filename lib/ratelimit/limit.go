@@ -112,6 +112,11 @@ func (l *Limit) Take(ctx context.Context, key string, cost float64) error {
 // Observe records the level the upstream reported for key, so the next
 // Take decides from the upstream's own count. Call it with each response's
 // rate-limit header.
+// A level that is not a number (a header that did not parse) is refused
+// with workflow.ErrMisuse and changes nothing.
 func (l *Limit) Observe(ctx context.Context, key string, level float64) error {
+	if math.IsNaN(level) {
+		return fmt.Errorf("%w: ratelimit: observed level %v for key %q", workflow.ErrMisuse, level, key)
+	}
 	return l.store.Observe(ctx, key, l.spec, level, l.clk.Now())
 }

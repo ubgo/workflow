@@ -42,7 +42,11 @@ type BucketStore interface {
 	// Observe sets key's level to what the upstream reported (Shopify's
 	// "32/40" call-limit header, a GraphQL throttle status), so the bucket
 	// follows the upstream's own count, calls made by other apps on the
-	// same credential included. The level is clamped to 0..Capacity.
+	// same credential included. The level is clamped to 0..Capacity; it is
+	// never NaN (Limit refuses that).
+	//
+	// A store never moves a bucket's time backwards: a now older than the
+	// last one it saw (clocks of two workers apart) leaks nothing.
 	Observe(ctx context.Context, key string, spec BucketSpec, level float64, now time.Time) error
 }
 
@@ -73,12 +77,13 @@ func (m *MemoryBuckets) Take(_ context.Context, key string, spec BucketSpec, cos
 	if m.buckets == nil {
 		m.buckets = map[string]level{}
 	}
-	n := m.buckets[key].drained(spec, now)
+	b := m.buckets[key]
+	n, at := b.drained(spec, now), later(b.at, now)
 	if over := n + cost - spec.Capacity; over > 0 {
-		m.buckets[key] = level{n: n, at: now}
+		m.buckets[key] = level{n: n, at: at}
 		return WaitFor(over, spec), nil
 	}
-	m.buckets[key] = level{n: n + cost, at: now}
+	m.buckets[key] = level{n: n + cost, at: at}
 	return 0, nil
 }
 
@@ -89,8 +94,15 @@ func (m *MemoryBuckets) Observe(_ context.Context, key string, spec BucketSpec, 
 	if m.buckets == nil {
 		m.buckets = map[string]level{}
 	}
-	m.buckets[key] = level{n: min(max(n, 0), spec.Capacity), at: now}
+	m.buckets[key] = level{n: min(max(n, 0), spec.Capacity), at: later(m.buckets[key].at, now)}
 	return nil
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // WaitFor is how long spec takes to drain over units, rounded up to the
