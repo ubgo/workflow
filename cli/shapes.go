@@ -32,6 +32,7 @@ type runJSON struct {
 	WaitingFor string            `json:"waitingFor"`
 	Records    int               `json:"records"`
 	Parent     string            `json:"parent"`
+	ChangedBy  string            `json:"changedBy"`
 	Error      *errorJSON        `json:"error"`
 	Created    time.Time         `json:"created"`
 	Ended      time.Time         `json:"ended"`
@@ -64,10 +65,13 @@ type stepJSON struct {
 
 type detailJSON struct {
 	runJSON
-	History  bool       `json:"history"`
-	Calls    []callJSON `json:"calls"`
-	Untaken  []string   `json:"untaken"`
-	Attempts []struct {
+	History    bool       `json:"history"`
+	Calls      []callJSON `json:"calls"`
+	CallsTotal int        `json:"callsTotal"`
+	CallsFrom  int        `json:"callsFrom"`
+	CallsNext  int        `json:"callsNext"`
+	Untaken    []string   `json:"untaken"`
+	Attempts   []struct {
 		N      int    `json:"n"`
 		From   string `json:"from"`
 		Status string `json:"status"`

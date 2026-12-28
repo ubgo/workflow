@@ -55,8 +55,9 @@ func WithLogger(l *slog.Logger) HandlerOption {
 func WithMaxBody(n int64) HandlerOption { return func(c *handlerConfig) { c.maxBody = n } }
 
 // WithAudit sends every write, allowed or refused, to sink: a write refused
-// before its action is known (not JSON, a body that does not decode) has
-// an empty Action and its Method and Path.
+// before its action is known (the API closed, no identity, not JSON, a
+// body that does not decode) has an empty Action and its Method and Path;
+// one refused before Identify answered has a nil Who.
 func WithAudit(sink AuditSink) HandlerOption { return func(c *handlerConfig) { c.audit = sink } }
 
 // WithClock sets the clock of audit entries; nil: the wall clock.
@@ -65,7 +66,7 @@ func WithClock(c clock.Clock) HandlerOption { return func(h *handlerConfig) { h.
 // AuditEntry is one write action as the audit sees it.
 type AuditEntry struct {
 	At       time.Time
-	Who      any // the principal Identify returned
+	Who      any // the principal Identify returned; nil when there is none
 	Method   string
 	Path     string
 	Action   Action // "" when the write was refused before its action was known
@@ -115,6 +116,9 @@ type call[P any] struct {
 	// with http.StripPrefix on a prefix without a trailing slash and was
 	// asked for the prefix itself ("/admin").
 	bare bool
+	// anon is set on a write refused before Identify answered: its audit
+	// entry has a nil Who.
+	anon bool
 }
 
 type callKey[P any] struct{}
@@ -122,16 +126,23 @@ type callKey[P any] struct{}
 // ServeHTTP is the gate: closed without Auth, 401 without an identity, 415
 // for a write that is not JSON; then the routes.
 func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	write := r.Method != http.MethodGet && r.Method != http.MethodHead
 	if h.auth.Identify == nil || h.auth.Authorize == nil {
 		writeError(w, http.StatusForbidden, CodeForbidden, "the admin API is closed: Auth.Identify and Auth.Authorize are not set")
+		if write {
+			h.audit(r, &call[P]{anon: true, err: "the admin API is closed"}, http.StatusForbidden)
+		}
 		return
 	}
 	who, err := h.identify(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, CodeUnauthorized, "authentication required")
+		if write {
+			h.audit(r, &call[P]{anon: true, err: "no identity: " + err.Error()}, http.StatusUnauthorized)
+		}
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	if write {
 		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if r.Method != http.MethodDelete && (err != nil || mt != "application/json") {
 			writeError(w, http.StatusUnsupportedMediaType, CodeMediaType, "writes need Content-Type: application/json")
@@ -151,7 +162,6 @@ func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	h.mux.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), callKey[P]{}, c)))
-	write := r.Method != http.MethodGet && r.Method != http.MethodHead
 	if (c.action != "" && !c.action.ReadOnly()) || (c.action == "" && write) {
 		h.audit(r, c, sw.status)
 	}
@@ -162,7 +172,11 @@ func (h *handler[P]) audit(r *http.Request, c *call[P], status int) {
 	if h.cfg.audit == nil {
 		return
 	}
-	h.cfg.audit(r.Context(), AuditEntry{At: h.cfg.clock.Now(), Who: c.who, Method: r.Method, Path: r.URL.Path,
+	var who any = c.who
+	if c.anon {
+		who = nil
+	}
+	h.cfg.audit(r.Context(), AuditEntry{At: h.cfg.clock.Now(), Who: who, Method: r.Method, Path: r.URL.Path,
 		Action: c.action, Resource: c.res, Allowed: c.allowed, Status: status, Err: c.err})
 }
 

@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/url"
@@ -144,7 +145,8 @@ func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.Handle
 
 func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {
 	id := workflow.RunID(r.PathValue("id"))
-	if !h.authorize(w, r, ActionShowRun, h.runResource(r, id)) {
+	res, ok := h.runResource(w, r, id)
+	if !ok || !h.authorize(w, r, ActionShowRun, res) {
 		return
 	}
 	var page CallPage
@@ -201,7 +203,10 @@ func (h *handler[P]) planReset(w http.ResponseWriter, r *http.Request) {
 	b := resetBody{From: v.Get("from"), NextKey: v["next_key"], KeepCompensated: v["keep"], KeepDone: truthy(v.Get("keep_done")),
 		DropSignals: truthy(v.Get("drop_signals"))}
 	req := b.request()
-	res := h.runResource(r, id)
+	res, ok := h.runResource(w, r, id)
+	if !ok {
+		return
+	}
 	res.Reset = &req
 	if !h.authorize(w, r, ActionPlanReset, res) {
 		return
@@ -224,7 +229,10 @@ func (h *handler[P]) resetRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := b.request()
-	res := h.runResource(r, id)
+	res, ok := h.runResource(w, r, id)
+	if !ok {
+		return
+	}
 	res.Reset = &req
 	if !h.authorize(w, r, ActionResetRun, res) {
 		return
@@ -237,19 +245,35 @@ func (h *handler[P]) resetRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // runResource is the resource of a run's action: its id, flow and labels,
-// so Authorize can scope a caller by flow or label. A run that cannot be
-// read gives the id alone; the action then fails on its own.
-func (h *handler[P]) runResource(r *http.Request, id workflow.RunID) Resource {
+// so Authorize can scope a caller by flow or label. A run that does not
+// exist gives the id alone (the action then fails on its own); any other
+// lookup error is answered here and refuses the request, since a bare
+// resource could pass a rule that refuses by flow or label.
+func (h *handler[P]) runResource(w http.ResponseWriter, r *http.Request, id workflow.RunID) (Resource, bool) {
+	res, err := h.resourceOf(r, id)
+	if err != nil {
+		h.fail(w, r, err)
+		return res, false
+	}
+	return res, true
+}
+
+// resourceOf is runResource without the answer: a run that does not exist
+// gives the id alone, any other lookup error is returned.
+func (h *handler[P]) resourceOf(r *http.Request, id workflow.RunID) (Resource, error) {
 	res := Resource{Run: id}
 	if id == "" {
-		return res
+		return res, nil
 	}
 	row, err := h.a.eng.Get(r.Context(), workflow.RunRef{ID: id})
+	if errors.Is(err, workflow.ErrNotFound) {
+		return res, nil
+	}
 	if err != nil {
-		return res
+		return res, err
 	}
 	res.Flow, res.Labels = row.Flow, maps.Clone(row.Labels)
-	return res
+	return res, nil
 }
 
 // done answers a run's change. The run as it is now is shown only when the
@@ -273,7 +297,10 @@ func (h *handler[P]) done(w http.ResponseWriter, r *http.Request, res Resource) 
 func (h *handler[P]) runOp(action Action, op func(ctx context.Context, id workflow.RunID) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := workflow.RunID(r.PathValue("id"))
-		res := h.runResource(r, id)
+		res, ok := h.runResource(w, r, id)
+		if !ok {
+			return
+		}
 		if !h.authorize(w, r, action, res) {
 			return
 		}
@@ -297,7 +324,10 @@ func (h *handler[P]) moveRun(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &b) {
 		return
 	}
-	res := h.runResource(r, id)
+	res, ok := h.runResource(w, r, id)
+	if !ok {
+		return
+	}
 	res.Version = b.Version
 	if !h.authorize(w, r, ActionMoveRun, res) {
 		return
@@ -319,7 +349,10 @@ func (h *handler[P]) send(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &b) {
 		return
 	}
-	res := h.runResource(r, id)
+	res, ok := h.runResource(w, r, id)
+	if !ok {
+		return
+	}
 	res.Signal = b.Signal
 	if !h.authorize(w, r, ActionSend, res) {
 		return

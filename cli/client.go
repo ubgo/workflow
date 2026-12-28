@@ -173,6 +173,10 @@ func (a *api) do(ctx context.Context, method, path string, body, v any) ([]byte,
 		if err := json.Unmarshal(b, v); err != nil {
 			return nil, fmt.Errorf("admin API answered something that is not its JSON (is --url the admin mount?): %w", err)
 		}
+	} else if !json.Valid(b) {
+		// An answer only printed under --json is still checked: --json
+		// prints JSON or nothing.
+		return nil, errors.New("admin API answered something that is not JSON (is --url the admin mount?)")
 	}
 	return b, nil
 }

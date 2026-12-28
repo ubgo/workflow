@@ -151,10 +151,12 @@ func runPath(id string, rest ...string) string {
 	return p
 }
 
-// emit prints raw when --json is on, else calls table.
+// emit prints raw when --json is on, else calls table. The --json output
+// is the server's JSON with the characters a terminal acts on escaped
+// (jsonSafe); api.do already refused an answer that is not JSON.
 func (e *env) emit(raw []byte, table func() error) error {
 	if e.asJSON {
-		writeRaw(e.out, strings.TrimSpace(string(raw)))
+		writeRaw(e.out, jsonSafe(strings.TrimSpace(string(raw))))
 		return nil
 	}
 	return table()
@@ -248,13 +250,29 @@ func listCmd(path string, withStatus bool) func(*flag.FlagSet) func(context.Cont
 	}
 }
 
-func inspectCmd(*flag.FlagSet) func(context.Context, *env, []string) error {
+func inspectCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
+	from := fs.Int("calls-from", 0, "show the calls from this index (the previous page's more: line)")
+	limit := fs.Int("calls-limit", 0, "show at most this many calls (the server caps it)")
 	return func(ctx context.Context, e *env, args []string) error {
 		if len(args) != 1 {
 			return usagef("inspect takes one run id")
 		}
+		if *from < 0 || *limit < 0 {
+			return usagef("--calls-from and --calls-limit are counts")
+		}
+		q := url.Values{}
+		if *from > 0 {
+			q.Set("calls_from", strconv.Itoa(*from))
+		}
+		if *limit > 0 {
+			q.Set("calls_limit", strconv.Itoa(*limit))
+		}
+		p := runPath(args[0])
+		if len(q) > 0 {
+			p += "?" + q.Encode()
+		}
 		var d detailJSON
-		raw, err := e.api.get(ctx, runPath(args[0]), &d)
+		raw, err := e.api.get(ctx, p, &d)
 		if err != nil {
 			return err
 		}
@@ -274,6 +292,9 @@ func printDetail(e *env, d detailJSON) error {
 	kv.row("key", dash(d.Key))
 	kv.row("waiting for", dash(d.WaitingFor))
 	kv.row("parent", dash(d.Parent))
+	if d.ChangedBy != "" {
+		kv.row("changed by", d.ChangedBy)
+	}
 	kv.row("created", when(d.Created))
 	kv.row("ended", when(d.Ended))
 	for _, k := range sortedKeys(d.Labels) {
@@ -308,7 +329,16 @@ func printDetail(e *env, d detailJSON) error {
 		}
 		t.row(c.Key, c.Kind, c.Status, strconv.Itoa(c.Tries), when(c.Ended), msg)
 	}
-	return t.flush()
+	if err := t.flush(); err != nil {
+		return err
+	}
+	if d.CallsNext > 0 || d.CallsFrom > 0 {
+		fprintf(e.out, "calls %d to %d of %d\n", d.CallsFrom+1, d.CallsFrom+len(d.Calls), d.CallsTotal)
+	}
+	if d.CallsNext > 0 {
+		fprintf(e.out, "more calls: --calls-from %d\n", d.CallsNext)
+	}
+	return nil
 }
 
 // bulkOrOne is cancel: one run by id, or --all over a filter.
@@ -360,8 +390,8 @@ func oneOrAll(ctx context.Context, e *env, op string, args []string, f *filter, 
 	if len(args) != 1 {
 		return usagef("%s takes one run id, or --all with a filter", op)
 	}
-	if f.set() || dry {
-		return usagef("filters and --dry-run go with --all")
+	if f.set() || f.limit != 0 || dry {
+		return usagef("filters, --limit and --dry-run go with --all")
 	}
 	return doneCall(ctx, e, runPath(args[0], op), nil, op)
 }

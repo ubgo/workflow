@@ -43,11 +43,35 @@ func fprintf(w io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(w, forma
 // see fprintf.
 func fprintln(w io.Writer, a ...any) { _, _ = fmt.Fprintln(w, cleanArgs(a)...) }
 
-// writeRaw writes s and a newline unchanged. Two callers use it: the
-// --json output, which is JSON whose encoder already escapes control
-// characters inside strings and which a script reads byte for byte, and
-// table.row, whose cells are already cleaned.
+// writeRaw writes s and a newline unchanged. Its callers clean s first:
+// table.row cleans each cell, and emit passes --json output through
+// jsonSafe.
 func writeRaw(w io.Writer, s string) { _, _ = io.WriteString(w, s+"\n") }
+
+// jsonSafe makes valid JSON safe to print on a terminal and keeps it the
+// same JSON: JSON forbids C0 controls inside strings and allows them
+// between tokens only as space, tab, CR and LF, but it lets DEL and the C1
+// controls (U+0080 to U+009F) through raw, and a terminal acts on them.
+// Those become \u00XX escapes, which a JSON reader decodes to the same
+// characters; a byte that is not UTF-8 becomes \ufffd, the character a
+// JSON reader decodes it to. Outside a string none of them is valid JSON,
+// so the caller checks json.Valid first.
+func jsonSafe(raw string) string {
+	var b strings.Builder
+	for i := 0; i < len(raw); {
+		r, size := utf8.DecodeRuneInString(raw[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			b.WriteString(`\ufffd`)
+		case r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteString(raw[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
 
 // cleanArgs returns a with every text argument cleaned.
 func cleanArgs(a []any) []any {

@@ -186,9 +186,12 @@
       button('Cancel', async () => { await api('POST', '/runs/' + enc(r.id) + '/cancel'); toast('Cancelled'); route(); }, { op: 'cancel', danger: true })));
     if (r.input !== undefined) out.push(el('h2', {}, 'Input'), el('pre', { class: 'json mono' }, JSON.stringify(r.input, null, 2)));
     if (r.output !== undefined) out.push(el('h2', {}, 'Output'), el('pre', { class: 'json mono' }, JSON.stringify(r.output, null, 2)));
+    // The reset panel is made first so the calls pager can add each page it
+    // fetches to the panel's "From" list.
+    const reset = resetPanel(r);
     out.push(el('h2', {}, 'Calls'));
     if (!r.history) out.push(el('p', { class: 'muted' }, 'This backend cannot show a run\'s calls.'));
-    else out.push(callsPager(r));
+    else out.push(callsPager(r, reset.addCalls));
     if (r.untaken && r.untaken.length) out.push(el('p', { class: 'muted' }, 'Signals kept and not taken yet: ' + r.untaken.join(', ')));
     if (r.children && r.children.length) {
       out.push(el('h2', {}, 'Children'), table(['Run', 'Started by'], r.children.map((c) => [runLink(c.run), c.record + (c.detached ? ' (detached)' : '')])));
@@ -197,7 +200,7 @@
       out.push(el('h2', {}, 'Earlier attempts'), table(['Attempt', 'Reset from', 'Status then', 'Ended'], r.attempts.map((a) => [String(a.n), a.from, badge(a.status), time(a.ended)])));
     }
     if (r.events && r.events.length) out.push(el('h2', {}, 'Events'), callsTable(r.events));
-    out.push(resetPanel(r), movePanel(r), sendPanel(r));
+    out.push(reset.el, movePanel(r), sendPanel(r));
     main.replaceChildren(...out);
   }
 
@@ -218,8 +221,8 @@
   }
 
   // callsPager shows the first page of a run's calls and fetches the next
-  // pages on demand.
-  function callsPager(r) {
+  // pages on demand; onMore gets each later page's calls.
+  function callsPager(r, onMore) {
     const box = el('div');
     const show = (calls) => box.append(callsTable(calls));
     show(r.calls || []);
@@ -228,6 +231,7 @@
     const more = button('More calls', async () => {
       const d = await api('GET', '/runs/' + enc(r.id) + '?calls_from=' + next);
       show(d.calls || []);
+      onMore(d.calls || []);
       next = d.callsNext || 0;
       update();
     });
@@ -239,9 +243,18 @@
     return el('div', {}, box, el('div', { class: 'row' }, info, more));
   }
 
+  // resetPanel is the reset form; addCalls adds calls to its "From" list as
+  // the calls pager loads them, so a call on a later page can be picked.
   function resetPanel(r) {
+    const fromOption = (c) => el('option', { value: c.key }, c.key + ' (' + c.kind + ')');
+    const resettable = (calls) => calls.filter((c) => c.kind !== 'signal');
     const from = el('select', {}, el('option', { value: '~start' }, 'the start (~start)'), el('option', { value: '~body' }, 'the body of a plain job (~body)'),
-      (r.calls || []).filter((c) => c.kind !== 'signal').map((c) => el('option', { value: c.key }, c.key + ' (' + c.kind + ')')));
+      resettable(r.calls || []).map(fromOption));
+    const fromNote = el('p', { class: 'muted small' });
+    let loaded = (r.calls || []).length;
+    const noteMore = () => {
+      fromNote.textContent = loaded < (r.callsTotal || 0) ? 'From lists the calls loaded above: load more calls to reset from a later one.' : '';
+    };
     const keepDone = el('input', { type: 'checkbox' });
     const dropSignals = el('input', { type: 'checkbox' });
     const plan = el('div');
@@ -287,8 +300,17 @@
           await api('POST', '/runs/' + enc(r.id) + '/reset', frozen); toast('Reset'); route();
         }, { op: 'reset', danger: true })));
     }, { op: 'plan-reset' });
-    return el('div', { class: 'panel' }, el('h2', {}, 'Reset'),
-      el('div', { class: 'row' }, 'From', from, el('label', {}, keepDone, ' keep done children'), el('label', {}, dropSignals, ' drop taken signals'), preview), plan);
+    const addCalls = (calls) => {
+      loaded += calls.length;
+      from.append(...resettable(calls).map(fromOption));
+      noteMore();
+    };
+    noteMore();
+    return {
+      el: el('div', { class: 'panel' }, el('h2', {}, 'Reset'),
+        el('div', { class: 'row' }, 'From', from, el('label', {}, keepDone, ' keep done children'), el('label', {}, dropSignals, ' drop taken signals'), preview), fromNote, plan),
+      addCalls,
+    };
   }
 
   function movePanel(r) {

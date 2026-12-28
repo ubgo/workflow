@@ -8,7 +8,7 @@ import (
 
 // otherRunsFilter hides, in an answer about one run or one page of runs,
 // the ids of other runs (a parent, a child) the caller may not see: ActionShowRun on that run's own resource, asked silently
-// and once per id. A call's Child is not filtered: it is the child's run
+// and once per id; a run whose lookup fails is hidden. A call's Child is not filtered: it is the child's run
 // key, made from this run's instance and the call's place, not a run id.
 type otherRunsFilter struct {
 	may  func(workflow.RunID) bool
@@ -18,7 +18,10 @@ type otherRunsFilter struct {
 // otherRuns is the filter for r's caller.
 func (h *handler[P]) otherRuns(r *http.Request) *otherRunsFilter {
 	return &otherRunsFilter{
-		may:  func(id workflow.RunID) bool { return h.may(r, ActionShowRun, h.runResource(r, id)) },
+		may: func(id workflow.RunID) bool {
+			res, err := h.resourceOf(r, id)
+			return err == nil && h.may(r, ActionShowRun, res)
+		},
 		seen: map[workflow.RunID]bool{},
 	}
 }
@@ -44,8 +47,30 @@ func (f *otherRunsFilter) id(id workflow.RunID) workflow.RunID {
 	return ""
 }
 
-// run clears a hidden parent.
-func (f *otherRunsFilter) run(r *Run) { r.Parent = f.id(r.Parent) }
+// childStopped is the text shown in place of a changed run's error when
+// the child that stopped it is hidden: the journal's text names the child
+// and carries the child's own error.
+const childStopped = "a child run stopped as changed"
+
+// run clears a hidden parent, and a hidden child that stopped the run as
+// changed together with the error text that names it. An error in the
+// child's form whose child cannot be read is hidden too.
+func (f *otherRunsFilter) run(r *Run) {
+	r.Parent = f.id(r.Parent)
+	if r.Status != workflow.StatusChanged || r.Error == nil {
+		return
+	}
+	child, fromChild := changedByOf(r.Error.Message)
+	if !fromChild {
+		return
+	}
+	if child == "" || !f.shown(child) {
+		r.ChangedBy = ""
+		e := *r.Error
+		e.Message = childStopped
+		r.Error = &e
+	}
+}
 
 // children leaves out hidden children.
 func (f *otherRunsFilter) children(cs []Child) []Child {
