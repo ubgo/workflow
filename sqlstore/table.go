@@ -102,6 +102,7 @@ type rowMeta struct {
 	paused     bool
 	blocked    string // the limit key hash the run waits for; "" none
 	recheck    int64  // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
+	outside    int64  // the HeldOutside count of blocked at the refusal
 	leaseUntil int64
 	holder     string
 	holds      int64 // limit slots held
@@ -307,9 +308,9 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 		blocked, holder, source sql.NullString
 		recheck                 sql.NullInt64
 	)
-	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, recheck_at, lease_until, holder, holds, source, tick, pruned FROM " +
+	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, recheck_at, outside, lease_until, holder, holds, source, tick, pruned FROM " +
 		s.name(tblRuns) + " WHERE id = ?" + x.forUpdate())
-	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &recheck, &m.leaseUntil,
+	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &recheck, &m.outside, &m.leaseUntil,
 		&holder, &m.holds, &source, &m.tick, &pr)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && pr == 1 {
 		return nil, nil, nil
@@ -409,7 +410,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 }
 
 // runCols are the columns writeRow writes, in its order; id is last.
-const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, recheck_at, wake_at, claim_at, due_at, lease_until," +
+const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, recheck_at, outside, wake_at, claim_at, due_at, lease_until," +
 	" token, holder, holds, cancel_asked, parent, source, tick, created_at, ended_at, pruned, state, id"
 
 // writeRow inserts or updates the run row: the blob and the columns
@@ -442,14 +443,14 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 			recheck = m.recheck
 		}
 	} else {
-		m.recheck = 0
+		m.recheck, m.outside = 0, 0
 	}
 	wake := wakeAt(st, m)
 	claim := wake
 	if m.paused {
 		claim = nil
 	} else if m.blocked != "" {
-		full, err := x.full(m.blocked)
+		full, err := x.full(m.blocked, m.outside)
 		if err != nil {
 			return err
 		}
@@ -461,7 +462,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 		x.due = true
 	}
 	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needsOf(st), -m.priority,
-		boolInt(m.paused), blocked, recheck, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
+		boolInt(m.paused), blocked, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
 		nanos(st.Created), nanos(st.Ended), 0, blob, string(st.Run)}
 	if !m.created && sameCols(m.written, cols) {
 		return nil // written by this transaction already, unchanged since

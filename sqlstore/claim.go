@@ -302,7 +302,7 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req eng
 		return engine.Claimed{}, false, err
 	}
 	m := x.rows[id]
-	m.leaseUntil, m.holder, m.blocked, m.recheck = nanos(now.Add(req.Lease)), req.Node, "", 0
+	m.leaseUntil, m.holder, m.blocked, m.recheck, m.outside = nanos(now.Add(req.Lease)), req.Node, "", 0, 0
 	return engine.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg}, true, nil
 }
 

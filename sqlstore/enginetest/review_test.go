@@ -308,3 +308,39 @@ func TestOperatorHoldsAWaitingRun(t *testing.T) {
 		}
 	})
 }
+
+// TestAdmitNeedsARunningRun: a claim that finds a dead holder's cancel
+// request settles the run cancelled and keeps its token. The old lease must
+// not admit it any more, nor bring it back queued.
+func TestAdmitNeedsARunningRun(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx := context.Background()
+		be := e.Open(t, e.Loc(t)).Backend()
+		nr := reviewRun("adm", "sha256")
+		nr.Limits = []journal.LimitKey{{Key: "L", Max: 1}}
+		if _, err := be.Create(ctx, nr); err != nil {
+			t.Fatal(err)
+		}
+		req := reviewClaim("adm", 1)
+		req.Lease = 200 * time.Millisecond
+		cs, err := be.Claim(ctx, req)
+		if err != nil || len(cs) != 1 {
+			t.Fatalf("claim: %d, %v", len(cs), err)
+		}
+		if err := be.Cancel(ctx, nr.ID); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(400 * time.Millisecond)
+		if _, err := be.Claim(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		_, err = be.Admit(ctx, engine.Admission{Run: nr.ID, Lease: cs[0].Lease, Keys: nr.Limits})
+		if !errors.Is(err, journal.ErrLeaseLost) {
+			t.Fatalf("an admission under the dead holder's lease: %v, want ErrLeaseLost", err)
+		}
+		row, err := be.Get(ctx, workflow.RunRef{ID: nr.ID})
+		if err != nil || row.Status != journal.RunCancelled {
+			t.Fatalf("the run is %s (%v), want cancelled", row.Status, err)
+		}
+	})
+}

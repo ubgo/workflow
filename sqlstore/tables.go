@@ -71,6 +71,10 @@ func runsTable() decl.Table {
 			// full (engine.Admission.RecheckAt); NULL when it waits only for
 			// a slot or a new stored cap.
 			decl.Null("recheck_at", decl.Int),
+			// outside: the holders outside this engine (HeldOutside) the
+			// refusal counted on blocked; the key stays full for the run
+			// until its slots held here and these reach the cap.
+			decl.Col("outside", decl.Int),
 			// needs is what a worker must hold to open the run: the key hash
 			// scheme and the keys of NeedsKey, sorted and joined by a
 			// newline; "" for a run any worker opens. The claim skips a

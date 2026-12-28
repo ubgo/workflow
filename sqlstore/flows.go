@@ -127,22 +127,35 @@ func (f *flowRow) live(n nodeRow, now time.Time) bool {
 	return f.liveWithin <= 0 || now.Sub(n.seen) <= f.liveWithin
 }
 
-// fleetVersion is the highest version every live node serves.
+// fleetVersion is the highest version every live node serves: one it has
+// a body of, or a body that upgrades from it (design 4.9 point 7). Zero
+// when the live nodes share none.
 func (f *flowRow) fleetVersion(nodes []nodeRow, now time.Time) int {
-	best, first := 0, true
+	best := 0
 	for _, n := range nodes {
 		if !f.live(n, now) {
 			continue
 		}
-		top := 0
 		for _, v := range n.flow.Versions {
-			top = max(top, v.Version)
-		}
-		if first || top < best {
-			best, first = top, false
+			if v.Version > best && f.everyLiveRuns(nodes, v.Version, now) {
+				best = v.Version
+			}
 		}
 	}
 	return best
+}
+
+// everyLiveRuns reports whether every live node has a body for version v.
+func (f *flowRow) everyLiveRuns(nodes []nodeRow, v int, now time.Time) bool {
+	for _, n := range nodes {
+		if !f.live(n, now) {
+			continue
+		}
+		if _, ok := n.flow.Body(v); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func appendLog(log []engine.VersionChange, c engine.VersionChange) []engine.VersionChange {
