@@ -31,4 +31,11 @@ use (
 	// ./workflowvet is a separate module: it needs golang.org/x/tools, which an
 	// app that only runs flows never downloads.
 	./workflowvet
+	// ./admin and ./cli are operations modules: an app that only runs flows
+	// never downloads them.
+	./admin
+	./cli
+	// ./cli/e2e is test-only: it proves the command against the real admin
+	// handler, so the command itself stays standard library only.
+	./cli/e2e
 )

@@ -1,0 +1,168 @@
+package admin_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/admin"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/memory"
+)
+
+type order struct {
+	ID string `json:"id"`
+}
+
+type receipt struct {
+	OK bool `json:"ok"`
+}
+
+var approve = workflow.NewSignal[bool]("approve")
+
+// orderV1 reserves, then waits for an approval.
+var orderV1 = workflow.Define("order", func(ctx workflow.Ctx, in order) (receipt, error) {
+	if _, err := workflow.Run(ctx, "reserve", func(context.Context) (string, error) { return "secret-reservation-" + in.ID, nil }); err != nil {
+		return receipt{}, err
+	}
+	ok, err := workflow.Wait(ctx, "approval", approve)
+	if err != nil {
+		return receipt{}, err
+	}
+	return receipt{OK: ok}, nil
+}, workflow.Accepts(approve))
+
+// orderEdited is the same version with its first call changed: a run that
+// orderV1 started stops as changed under it.
+var orderEdited = workflow.Define("order", func(ctx workflow.Ctx, in order) (receipt, error) {
+	if err := workflow.Sleep(ctx, "reserve", time.Second); err != nil {
+		return receipt{}, err
+	}
+	ok, err := workflow.Wait(ctx, "approval", approve)
+	if err != nil {
+		return receipt{}, err
+	}
+	return receipt{OK: ok}, nil
+}, workflow.Accepts(approve))
+
+// failing fails on its only call, for good.
+var failing = workflow.Define("charge", func(ctx workflow.Ctx, in order) (receipt, error) {
+	_, err := workflow.Run(ctx, "card", func(context.Context) (string, error) {
+		return "", workflow.Permanent(errors.New("card declined"))
+	})
+	return receipt{}, err
+})
+
+// world is a memory backend on a fake clock, with a worker that runs a body.
+type world struct {
+	t     *testing.T
+	ctx   context.Context
+	clock *clock.Fake
+	be    *memory.Backend
+	eng   *engine.Engine
+	w     *engine.Worker
+	stop  func()
+	// scheds are added to every worker serve starts.
+	scheds []workflow.ScheduleDef
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	fake := clock.NewFake(time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC))
+	wd := &world{t: t, ctx: ctx, clock: fake, be: memory.New(memory.WithClock(fake))}
+	return wd
+}
+
+// serve starts an engine and a worker with the bodies; the one before stops.
+func (wd *world) serve(defs ...workflow.Definition) *engine.Engine {
+	wd.t.Helper()
+	if wd.stop != nil {
+		wd.stop()
+	}
+	eng := engine.New(wd.be, engine.Clock(wd.clock), engine.Node("node-a"))
+	w := eng.Worker()
+	if err := w.Register(defs...); err != nil {
+		wd.t.Fatal(err)
+	}
+	if len(wd.scheds) > 0 {
+		if err := w.Schedule(wd.scheds...); err != nil {
+			wd.t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(wd.ctx)
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	wd.eng, wd.w = eng, w
+	wd.stop = func() {
+		if err := w.Drain(wd.ctx); err != nil {
+			wd.t.Error(err)
+		}
+		cancel()
+		<-done
+	}
+	wd.t.Cleanup(func() {
+		if wd.stop != nil {
+			wd.stop()
+			wd.stop = nil
+		}
+	})
+	return eng
+}
+
+// idle waits until the worker has run everything due.
+func (wd *world) idle() {
+	wd.t.Helper()
+	// Idle is asked again every short while: the engine's Idle can miss the
+	// step it waits for when that step ends between its wake-up call and its
+	// wait, and a fake clock sends no poll to make up for it.
+	for {
+		c, cancel := context.WithTimeout(wd.ctx, 200*time.Millisecond)
+		err := wd.w.Idle(c)
+		cancel()
+		if err == nil {
+			return
+		}
+		if wd.ctx.Err() != nil {
+			wd.t.Fatal(err)
+		}
+	}
+}
+
+// changedRun makes a run that stops as changed: orderV1 starts it and parks
+// it on its approval; then orderEdited is deployed in its place and the
+// approval arrives. It returns the run's id and an Admin over the new engine.
+func changedRun(t *testing.T, opts ...admin.Option) (*world, *admin.Admin, workflow.RunID) {
+	t.Helper()
+	return changedRunIn(t, newWorld(t), opts...)
+}
+
+// changedRunIn is changedRun in a world the caller made.
+func changedRunIn(t *testing.T, wd *world, opts ...admin.Option) (*world, *admin.Admin, workflow.RunID) {
+	t.Helper()
+	eng := wd.serve(orderV1)
+	h, err := orderV1.Start(wd.ctx, eng, order{ID: "o-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd.idle()
+	id := h.Ref().ID
+	wd.serve(orderEdited)
+	a := admin.New(wd.eng, opts...)
+	if err := a.Send(wd.ctx, id, approve.Name(), []byte("true"), ""); err != nil {
+		t.Fatal(err)
+	}
+	wd.idle()
+	row, err := wd.eng.Get(wd.ctx, workflow.RunRef{ID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != workflow.StatusChanged {
+		t.Fatalf("the run is %s, want changed", row.Status)
+	}
+	return wd, a, id
+}

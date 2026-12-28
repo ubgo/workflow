@@ -1,0 +1,274 @@
+package admin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"time"
+
+	"github.com/ubgo/workflow/clock"
+)
+
+// The error codes of the JSON API: {"error":{"code":..., "message":...}}.
+const (
+	CodeForbidden    = "forbidden"
+	CodeUnauthorized = "unauthorized"
+	CodeMediaType    = "media_type"
+	CodeInvalid      = "invalid"
+	CodeNotFound     = "not_found"
+	CodeConflict     = "conflict"
+	CodeUnsupported  = "unsupported"
+	CodeTooLarge     = "too_large"
+	CodeInternal     = "internal"
+)
+
+// DefaultMaxBody bounds a write's JSON body.
+const DefaultMaxBody = 1 << 20
+
+// HandlerOption is an option of NewHandler.
+type HandlerOption func(*handlerConfig)
+
+type handlerConfig struct {
+	log     *slog.Logger
+	maxBody int64
+	audit   AuditSink
+	clock   clock.Clock
+}
+
+// WithLogger sets where the handler logs errors it does not show the
+// client; nil discards them.
+func WithLogger(l *slog.Logger) HandlerOption {
+	return func(c *handlerConfig) {
+		if l == nil {
+			l = slog.New(slog.NewTextHandler(io.Discard, nil))
+		}
+		c.log = l
+	}
+}
+
+// WithMaxBody bounds a write's JSON body; 0: DefaultMaxBody.
+func WithMaxBody(n int64) HandlerOption { return func(c *handlerConfig) { c.maxBody = n } }
+
+// WithAudit sends every write action, allowed or refused, to sink.
+func WithAudit(sink AuditSink) HandlerOption { return func(c *handlerConfig) { c.audit = sink } }
+
+// WithClock sets the clock of audit entries; nil: the wall clock.
+func WithClock(c clock.Clock) HandlerOption { return func(h *handlerConfig) { h.clock = c } }
+
+// AuditEntry is one write action as the audit sees it.
+type AuditEntry struct {
+	At       time.Time
+	Who      any // the principal Identify returned
+	Action   Action
+	Resource Resource
+	Allowed  bool
+	Status   int    // the HTTP status answered
+	Err      string // the operation's error, unredacted: the audit is the server's
+}
+
+// AuditSink receives audit entries. It must not block for long.
+type AuditSink func(ctx context.Context, e AuditEntry)
+
+type handler[P any] struct {
+	a    *Admin
+	auth Auth[P]
+	cfg  handlerConfig
+	mux  *http.ServeMux
+}
+
+// NewHandler serves the JSON API and the UI of a. Mount it under any prefix
+// with http.StripPrefix.
+func NewHandler[P any](a *Admin, auth Auth[P], opts ...HandlerOption) http.Handler {
+	cfg := handlerConfig{maxBody: DefaultMaxBody, clock: clock.Real{}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	if cfg.maxBody <= 0 {
+		cfg.maxBody = DefaultMaxBody
+	}
+	if cfg.clock == nil {
+		cfg.clock = clock.Real{}
+	}
+	h := &handler[P]{a: a, auth: auth, cfg: cfg, mux: http.NewServeMux()}
+	h.routes()
+	return h
+}
+
+// call is one request's state: who, and what Authorize was asked.
+type call[P any] struct {
+	who     P
+	action  Action
+	res     Resource
+	allowed bool
+	status  int
+	err     string
+}
+
+type callKey[P any] struct{}
+
+// ServeHTTP is the gate: closed without Auth, 401 without an identity, 415
+// for a write that is not JSON; then the routes.
+func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.auth.Identify == nil || h.auth.Authorize == nil {
+		writeError(w, http.StatusForbidden, CodeForbidden, "the admin API is closed: Auth.Identify and Auth.Authorize are not set")
+		return
+	}
+	who, err := h.identify(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, CodeUnauthorized, "authentication required")
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if r.Method != http.MethodDelete && (err != nil || mt != "application/json") {
+			writeError(w, http.StatusUnsupportedMediaType, CodeMediaType, "writes need Content-Type: application/json")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, h.cfg.maxBody)
+	}
+	c := &call[P]{who: who}
+	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	h.mux.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), callKey[P]{}, c)))
+	if c.action != "" && !c.action.ReadOnly() && h.cfg.audit != nil {
+		h.cfg.audit(r.Context(), AuditEntry{At: h.cfg.clock.Now(), Who: c.who, Action: c.action, Resource: c.res,
+			Allowed: c.allowed, Status: sw.status, Err: c.err})
+	}
+}
+
+// statusWriter keeps the status a route answered, for the audit.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	if !s.wrote {
+		s.status, s.wrote = code, true
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Write(b []byte) (int, error) {
+	s.wrote = true
+	return s.ResponseWriter.Write(b)
+}
+
+// identify calls Identify; a panic is anonymous.
+func (h *handler[P]) identify(r *http.Request) (who P, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			h.cfg.log.Error("admin: Identify panicked", "panic", fmt.Sprint(p))
+			err = errors.New("admin: Identify panicked")
+		}
+	}()
+	return h.auth.Identify(r)
+}
+
+// authorize asks Authorize; on refusal it answers 403 and returns false.
+func (h *handler[P]) authorize(w http.ResponseWriter, r *http.Request, action Action, res Resource) bool {
+	c, _ := r.Context().Value(callKey[P]{}).(*call[P])
+	if c == nil { // unreachable: the gate sets it
+		writeError(w, http.StatusForbidden, CodeForbidden, "not allowed")
+		return false
+	}
+	c.action, c.res = action, res
+	err := func() (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				h.cfg.log.Error("admin: Authorize panicked", "action", string(action), "panic", fmt.Sprint(p))
+				err = errors.New("admin: Authorize panicked")
+			}
+		}()
+		return h.auth.Authorize(r.Context(), Request[P]{Who: c.who, Action: action, Resource: res, HTTP: r})
+	}()
+	if err != nil {
+		c.err = err.Error()
+		writeError(w, http.StatusForbidden, CodeForbidden, "not allowed: "+string(action))
+		return false
+	}
+	c.allowed = true
+	return true
+}
+
+// by is the caller's name for a version log.
+func (h *handler[P]) by(r *http.Request) string {
+	c, _ := r.Context().Value(callKey[P]{}).(*call[P])
+	if c == nil || h.auth.Name == nil {
+		return "admin"
+	}
+	return h.auth.Name(c.who)
+}
+
+// fail answers an operation's error. Errors the library names are sent with
+// their message, which names only runs, flows, calls and abilities; anything
+// else is logged and answered with a bare 500, so a backend's text never
+// reaches the client.
+func (h *handler[P]) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
+		c.err = err.Error()
+	}
+	status, code := classify(err)
+	if status == http.StatusInternalServerError {
+		h.cfg.log.Error("admin: operation failed", "path", r.URL.Path, "err", err)
+		writeError(w, status, code, "internal error")
+		return
+	}
+	writeError(w, status, code, err.Error())
+}
+
+// badRequest answers a request the handler could not read.
+func badRequest(w http.ResponseWriter, msg string) {
+	writeError(w, http.StatusBadRequest, CodeInvalid, msg)
+}
+
+// writeJSON answers v as JSON.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		status, b = http.StatusInternalServerError, []byte(`{"error":{"code":"internal","message":"internal error"}}`)
+	}
+	hd := w.Header()
+	hd.Set("Content-Type", "application/json")
+	hd.Set("Cache-Control", "no-store")
+	hd.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(b, '\n'))
+}
+
+// apiError is the error body.
+type apiError struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	var e apiError
+	e.Error.Code, e.Error.Message = code, msg
+	writeJSON(w, status, e)
+}
+
+// readJSON decodes a write's body into v; an empty body leaves v as it is.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	switch {
+	case err == nil, errors.Is(err, io.EOF):
+		return true
+	}
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		writeError(w, http.StatusRequestEntityTooLarge, CodeTooLarge, "the body is too large")
+		return false
+	}
+	badRequest(w, "the body is not the JSON this route takes: "+err.Error())
+	return false
+}

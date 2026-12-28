@@ -55,6 +55,10 @@ var layers = map[string]layer{
 	"lib/ratelimit":                libraries,
 	"lib/guard":                    libraries,
 	"engine/libtest":               repository,
+	"admin":                        operations,
+	"cli":                          operations,
+	"cli/cmd/workflow":             operations,
+	"cli/e2e":                      repository,
 }
 
 // layerPrefixes cover the modules whose packages all share one layer.
