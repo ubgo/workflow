@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -146,6 +147,7 @@ func TestRunsAndNames(t *testing.T) {
 func TestDamageIsNamed(t *testing.T) {
 	dir := t.TempDir()
 	s := Dir(dir)
+	must[journal.Begun](t)(s.Begin(ctx, begin("ok"))) // a sound run, which a damaged one never hides (M5 note 11)
 	b := must[journal.Begun](t)(s.Begin(ctx, begin("r")))
 	if err := s.Put(ctx, "r", b.Lease, journal.Record{Key: "a#0", Kind: journal.KindRun}); err != nil {
 		t.Fatal(err)
@@ -159,7 +161,9 @@ func TestDamageIsNamed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "r", indexFile), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Dir(dir).Runs(); err == nil {
-		t.Fatal("a broken run was listed")
+	ids, err := Dir(dir).Runs()
+	var d *DamagedError
+	if !errors.As(err, &d) || len(d.Folders) != 1 || d.Folders[0] != "r" || slices.Contains(ids, "r") || !slices.Contains(ids, "ok") {
+		t.Fatalf("a broken run: %v, listed %v", err, ids)
 	}
 }

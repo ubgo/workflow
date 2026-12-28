@@ -116,6 +116,32 @@ func TestBeforeCannotChangeTheCause(t *testing.T) {
 	}
 }
 
+// A Before may block, as a stepping watcher does while a person answers its
+// prompt (design 4.2, 10.3): the call's Timeout and its retry window start
+// only once the Befores returned (M5 note 13).
+func TestBlockingBeforeCountsAgainstNoClock(t *testing.T) {
+	ck := clock.NewFake(rvT0)
+	n := 0
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) {
+			if n++; n == 1 {
+				return "", errors.New("gateway timeout")
+			}
+			return in, nil
+		}}, "x", workflow.Timeout(40*time.Millisecond), workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Second, Until: 30 * time.Minute}))
+	})
+	h := workflow.Hooks{Before: func(ctx context.Context, c workflow.CallInfo) context.Context {
+		if c.Try == 0 {
+			ck.Advance(time.Hour)             // the person took an hour on the host's clock
+			time.Sleep(60 * time.Millisecond) // and longer than the call's Timeout on the wall
+		}
+		return ctx
+	}}
+	if out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(h), workflow.Clock(ck)); out != "x" || err != nil || n != 2 {
+		t.Fatalf("%q %v after %d tries", out, err, n)
+	}
+}
+
 // After runs once for every try whose Before ran: a failed try that is
 // retried, a snoozed try and the one that succeeds (review 8, I1).
 func TestAfterOncePerTry(t *testing.T) {

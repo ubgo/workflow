@@ -248,13 +248,6 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	var zero T
 	p := sc.p
-	start, err := p.clock()
-	if err != nil {
-		return zero, err
-	}
-	if r.Started.IsZero() {
-		r.Started = start
-	}
 	release, err := p.begin()
 	if err != nil {
 		return zero, err
@@ -288,6 +281,17 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if ie := p.interrupted(); ie != nil || p.fault.Load() != nil { // the pass was stopped, or lost its run, while the Befores ran: nothing runs
 		ended(p.stopCause(ie))
 		return zero, p.halt(ie)
+	}
+	// The call's clocks start once the Befores returned: a Before may block
+	// (a person asked at a prompt, design 4.2), and that time counts against
+	// neither the call's Timeout (runTry starts it) nor its retry window.
+	start, err := p.clock()
+	if err != nil {
+		ended(err)
+		return zero, err
+	}
+	if r.Started.IsZero() {
+		r.Started = start
 	}
 	r.Status, r.WakeAt, r.Definite = journal.StatusRunning, time.Time{}, false
 	if err := p.put(r); err != nil {

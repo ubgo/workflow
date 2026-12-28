@@ -115,7 +115,9 @@ func (s *Store) Close() error {
 	return errors.Join(errs...)
 }
 
-// Runs lists the ids of the runs in the folder, sorted.
+// Runs lists the ids of the runs in the folder, sorted. A run folder whose
+// run.json cannot be read never hides the others: Runs lists every run it can
+// read and returns a *DamagedError naming the folders it could not.
 func (s *Store) Runs() ([]journal.RunID, error) {
 	if _, err := os.Stat(s.t.dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -134,6 +136,8 @@ func (t *table) runs() ([]journal.RunID, error) {
 		return nil, err
 	}
 	var out []journal.RunID
+	var damaged []string
+	var errs []error
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -147,13 +151,31 @@ func (t *table) runs() ([]journal.RunID, error) {
 			err = json.Unmarshal(b, &x)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("filestore: %s: %w", e.Name(), err)
+			damaged = append(damaged, e.Name())
+			errs = append(errs, fmt.Errorf("filestore: %s: %w", e.Name(), err))
+			continue
 		}
 		out = append(out, x.Run)
 	}
 	slices.Sort(out)
+	if len(damaged) > 0 {
+		return out, &DamagedError{Folders: damaged, Err: errors.Join(errs...)}
+	}
 	return out, nil
 }
+
+// DamagedError names the run folders Runs could not read. The ids Runs
+// returned with it are the runs it could read.
+type DamagedError struct {
+	Folders []string // the folder names, as on disk
+	Err     error    // why each could not be read
+}
+
+func (e *DamagedError) Error() string {
+	return fmt.Sprintf("filestore: %d run folders cannot be read (%s): %v", len(e.Folders), strings.Join(e.Folders, ", "), e.Err)
+}
+
+func (e *DamagedError) Unwrap() error { return e.Err }
 
 const (
 	indexFile  = "run.json"
