@@ -1248,7 +1248,7 @@ func TestUndoOfAChildKeepsItsParentsCompensation(t *testing.T) {
 		var res undo.Result
 		if !compensate {
 			// A parent that has not stopped may still compensate it.
-			if _, err := undo.Run(ctx, waitingChild{store, "order-1"}, child, actions(t, charge)); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "parent") || len(b.list()) != 0 {
+			if _, err := undo.Run(ctx, waitingChild{store, "order-1"}, child, actions(t, charge)); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "under run order-1") || len(b.list()) != 0 {
 				t.Fatalf("a child of a waiting parent: %v, book %v", err, b.list())
 			}
 			// A parent that moves while its child is undone stops the undo.
@@ -1270,5 +1270,86 @@ func TestUndoOfAChildKeepsItsParentsCompensation(t *testing.T) {
 		if res, err := undo.Run(ctx, store, child, actions(t, charge)); err != nil || len(b.list()) != 1 {
 			t.Fatalf("a child nothing compensated: %v %v, book %v", res, err, b.list())
 		}
+	}
+}
+
+// An effect undone before an operator's NextKey reset is not undone again
+// by the recovery after it: both plans name it from its first success.
+func TestUndoNeverUndoesTwiceAcrossANextKeyReset(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	timeout := false
+	charge := act{name: "charge", keyed: true, book: b, fail: func(string) error {
+		if timeout {
+			return errors.New("timed out")
+		}
+		return nil
+	}}
+	ship := act{name: "ship", fail: func(string) error { return workflow.Permanent(errors.New("no carrier")) }}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "ship", ship, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("ship did not fail")
+	}
+	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(b.list()) != 1 {
+		t.Fatalf("first undo: %v, book %v", err, b.list())
+	}
+	operatorReset(t, store, "order-1", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
+	timeout = true
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("charge did not time out")
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge), undo.Skip("charge#0"))
+	if err != nil || !slices.Equal(res.Undone, []string{"a1/charge#0"}) || len(b.list()) != 1 {
+		t.Fatalf("after a NextKey reset: %v %v, book %v: want the first refund only", res, err, b.list())
+	}
+}
+
+// A grandchild undone alone keeps the saga link of every run above it.
+func TestUndoOfAGrandchildKeepsItsAncestorsCompensation(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	refund := act{name: "refund", keyed: true}
+	card := workflow.Define("card", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "charge", charge, in)
+	})
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Call(ctx, "card", card, in)
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "pay", pay, in); err != nil {
+			return "", err
+		}
+		ref, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no carrier"))
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("the run did not fail")
+	}
+	v, err := store.View(ctx, "order-1")
+	if err != nil || len(v.Children) != 1 {
+		t.Fatalf("children %v %v", v.Children, err)
+	}
+	pv, err := store.View(ctx, v.Children[0].Run)
+	if err != nil || len(pv.Children) != 1 {
+		t.Fatalf("grandchildren %v %v", pv.Children, err)
+	}
+	res, err := undo.Run(ctx, store, pv.Children[0].Run, actions(t, charge))
+	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "order-1") || len(b.list()) != 0 {
+		t.Fatalf("a grandchild its grandparent compensated: %v %v, book %v", res, err, b.list())
+	}
+	// An ancestor that has not stopped is refused too.
+	if _, err := undo.Run(ctx, waitingChild{store, "order-1"}, v.Children[0].Run, actions(t, charge)); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("under a waiting run: %v", err)
 	}
 }

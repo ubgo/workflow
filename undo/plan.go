@@ -69,31 +69,43 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	return steps, at, nil
 }
 
-// parentAllows refuses a child run whose parent may still act on it or has
-// acted on it: a parent that has not stopped may compensate the Call later,
-// and a compensation of the Call that is done or unknown already undid (or
-// may have undone) the child's effects, so undoing them here would reverse
-// them twice. Undo the parent instead, which knows the saga link. The parent
-// is stamped with the plan, so a parent that moves stops the undo too.
+// parentAllows refuses a child run whose ancestors may still act on it or
+// have acted on it: an ancestor that has not stopped may compensate the
+// Call that leads down to it later, and a compensation of that Call that is
+// done or unknown already undid (or may have undone) everything under it,
+// so undoing it here would reverse it twice. Undo the topmost ancestor
+// instead, which knows the saga link. Every ancestor is stamped with the
+// plan, so one that moves stops the undo too.
 func parentAllows(ctx context.Context, store journal.InlineStore, v journal.View, at stamps) error {
-	if v.Parent == nil {
-		return nil
+	for cur := v; cur.Parent != nil; {
+		pv, err := store.View(ctx, cur.Parent.Run)
+		if errors.Is(err, journal.ErrNotFound) {
+			return fmt.Errorf("%w: run %s is under run %s, which is no longer kept: its compensations cannot be told", ErrNotCovered, v.Run, cur.Parent.Run)
+		}
+		if err != nil {
+			return err
+		}
+		if err := linkAllows(v.Run, cur.Run, pv); err != nil {
+			return err
+		}
+		at[pv.Run] = stampOf(pv)
+		cur = pv
 	}
-	pv, err := store.View(ctx, v.Parent.Run)
-	if errors.Is(err, journal.ErrNotFound) {
-		return fmt.Errorf("%w: run %s is a child of run %s, which is no longer kept: its compensations cannot be told", ErrNotCovered, v.Run, v.Parent.Run)
-	}
-	if err != nil {
-		return err
-	}
+	return nil
+}
+
+// linkAllows checks the link from pv down to its child run child, on the
+// way to target.
+func linkAllows(target, child journal.RunID, pv journal.View) error {
 	if !pv.Status.Stopped() {
-		return fmt.Errorf("%w: run %s is a child of run %s, which is %s and may still compensate it; undo once the parent stopped", workflow.ErrMisuse, v.Run, pv.Run, pv.Status)
+		return fmt.Errorf("%w: run %s is under run %s, which is %s and may still compensate it; undo once it stopped", workflow.ErrMisuse, target, pv.Run, pv.Status)
 	}
 	recs := records(pv)
 	state := compensations(recs)
+	var err error
 	links := func(ls []journal.ChildLink, instance string, stretch int) {
 		for _, l := range ls {
-			if l.Run != v.Run {
+			if l.Run != child {
 				continue
 			}
 			for i, r := range recs {
@@ -102,9 +114,9 @@ func parentAllows(ctx context.Context, store journal.InlineStore, v journal.View
 				}
 				switch {
 				case r.Compensates != "":
-					err = cmp.Or(err, fmt.Errorf("%w: run %s is a compensation its parent %s made at %s: it is never undone", workflow.ErrMisuse, v.Run, pv.Run, r.Key))
+					err = cmp.Or(err, fmt.Errorf("%w: run %s is under a compensation run %s made at %s: it is never undone", workflow.ErrMisuse, target, pv.Run, r.Key))
 				case state[i] != none:
-					err = cmp.Or(err, fmt.Errorf("%w: a compensation in parent run %s of %s, which started run %s, is %s: undo the parent instead, or the child's effects are undone twice", workflow.ErrMisuse, pv.Run, r.Key, v.Run, outcomeName(state[i])))
+					err = cmp.Or(err, fmt.Errorf("%w: a compensation in run %s of %s, above run %s, is %s: undo the topmost run instead, or its effects are undone twice", workflow.ErrMisuse, pv.Run, r.Key, target, outcomeName(state[i])))
 				}
 			}
 		}
@@ -113,11 +125,7 @@ func parentAllows(ctx context.Context, store journal.InlineStore, v journal.View
 		links(st.Children, st.Instance, max(st.Attempt, 1))
 	}
 	links(pv.Children, pv.Instance, 0)
-	if err != nil {
-		return err
-	}
-	at[pv.Run] = stampOf(pv)
-	return nil
+	return err
 }
 
 func outcomeName(o outcome) string {
@@ -486,8 +494,11 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 		// name the other's effect too, so they stay refused.
 		if done == 1 && !slices.ContainsFunc(group, func(i int) bool { return recs[i].Unknown() && !p.skip[path(recs[i])] }) {
 			for _, i := range group {
-				if recs[i].Status == journal.StatusDone {
-					p.effect(recs[i], path(recs[i]), state[i], add)
+				if r := recs[i]; r.Status == journal.StatusDone {
+					// Named as the plan before the reset named it, so an
+					// effect undone then is not undone again.
+					r.effect = keyedEffect(first, r.Seq)
+					p.effect(r, path(r), state[i], add)
 				}
 			}
 			return
@@ -497,11 +508,14 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 	}
 	for _, k := range keys {
 		in := byKey[k]
-		newest := -1
+		newest, oldest := -1, -1
 		s := none
 		for _, i := range in {
 			if recs[i].Status == journal.StatusDone {
 				newest = i
+				if oldest < 0 || recs[i].Seq < recs[oldest].Seq {
+					oldest = i
+				}
 			}
 			switch state[i] {
 			case journal.UndoneUnknown:
@@ -520,11 +534,17 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 			continue
 		}
 		r := recs[newest]
-		// One effect per key, named from what stays fixed: a reset that runs
-		// the call again under the same key reaches the same undo run.
-		r.effect = cmp.Or(first.Request, first.instance+"/"+first.Key) + "\x00" + strconv.Itoa(k)
+		r.effect = keyedEffect(first, recs[oldest].Seq)
 		p.effect(r, path(r), s, add)
 	}
+}
+
+// keyedEffect names one keyed effect from what never changes once it is
+// saved: its request and the order of the first success under its key. A
+// reset that runs the call again under the same key, or a NextKey after
+// which the key index cannot be told, reaches the same undo run.
+func keyedEffect(first rec, seq int64) string {
+	return cmp.Or(first.Request, first.instance+"/"+first.Key) + "\x00@" + strconv.FormatInt(seq, 10)
 }
 
 // effect plans one success, or one try whose outcome is unknown.
