@@ -13,9 +13,10 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// cursorPrefix marks a sealed list cursor: a page that stops on a run the
-// caller may not see carries that run's id sealed, so the next page can
-// start after it without the answer naming it.
+// cursorPrefix marks a sealed list cursor. With an Authorize every next is
+// the last row read, sealed, and only a sealed cursor this server made is
+// accepted: a plain id as after would let a caller probe where hidden runs
+// are (whether a next follows a guessed id).
 const cursorPrefix = "c."
 
 // cursorData binds a sealed cursor to its use.
@@ -51,7 +52,8 @@ func newCursorSealer(key []byte) (*cursorSealer, error) {
 	return &cursorSealer{aead: aead}, nil
 }
 
-// seal is id as an opaque cursor; with no sealer (no Authorize) it is id.
+// seal is id as an opaque cursor; with no sealer (no Authorize, so no list
+// is ever answered) it is id.
 func (c *cursorSealer) seal(id workflow.RunID) (workflow.RunID, error) {
 	if c == nil {
 		return id, nil
@@ -64,12 +66,18 @@ func (c *cursorSealer) seal(id workflow.RunID) (workflow.RunID, error) {
 	return workflow.RunID(cursorPrefix + base64.RawURLEncoding.EncodeToString(out)), nil
 }
 
-// open is the run id a cursor names: a plain id is itself, a sealed one is
-// opened, anything else is errCursor.
+// open is the run id a cursor names: "" is the first page, a sealed cursor
+// this sealer made is opened, and anything else, a plain run id included,
+// is errCursor. With no sealer the value is taken as it is. A valid cursor
+// may be sent again (replayed): it names only a position its holder was
+// already given.
 func (c *cursorSealer) open(s string) (workflow.RunID, error) {
-	rest, sealed := strings.CutPrefix(s, cursorPrefix)
-	if !sealed || c == nil {
+	if c == nil || s == "" {
 		return workflow.RunID(s), nil
+	}
+	rest, sealed := strings.CutPrefix(s, cursorPrefix)
+	if !sealed {
+		return "", errCursor
 	}
 	b, err := base64.RawURLEncoding.DecodeString(rest)
 	n := c.aead.NonceSize()

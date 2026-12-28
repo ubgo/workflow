@@ -334,29 +334,46 @@ func (a *Admin) Prune(ctx context.Context, before time.Time, n int) (int, error)
 	return a.eng.Prune(ctx, before, n)
 }
 
-// MaxPruneCheck bounds the ended runs a checked prune reads to make sure
-// it removes only runs the caller may see.
+// MaxPruneCheck is the default bound on the runs a checked prune may find
+// ended before its time: each one is checked against the caller, and the
+// prune is refused above it (pick an earlier time). Runs that ended after
+// the time do not count. WithPruneBounds changes it.
 const MaxPruneCheck = MaxPrune
 
-// PruneMargin is how far in the past a checked prune's time must be: runs
-// that end after the check have an end time later than that, so the
-// engine's prune cannot reach a run the check did not see (allowing for
-// this much skew between the admin's clock and the backend's).
+// MaxPruneRead is the default bound on the done and cancelled rows a
+// checked prune reads to find the runs that ended before its time; the
+// engine cannot filter by end time, so it reads them all. Above it the
+// prune is refused; WithPruneBounds changes it.
+const MaxPruneRead = 100000
+
+// PruneMargin is how far in the past a checked prune's time must be, by the
+// backend's clock (the one that stamps a run's end): a run that ends after
+// the check ends later than that, so the engine's prune cannot reach a run
+// the check did not see.
 const PruneMargin = time.Minute
 
 // errPruneHidden refuses a prune that would remove a run the caller may
 // not see; it names none.
 var errPruneHidden = errors.New("prune would remove runs you may not see: pick an earlier time, or ask someone who may see them")
 
-// errPruneTooMany refuses a prune whose candidates are too many to check.
-var errPruneTooMany = errors.New("too many ended runs to check before this time: pick an earlier time")
+// errPruneTooMany refuses a checked prune that hit a bound (pruneBounds).
+var errPruneTooMany = errors.New("prune refused")
 
-// pruneChecked is Prune for a caller keep scopes: the engine prunes by time
-// and count, not by run, so every ended run before the time is read first
-// (up to MaxPruneCheck) and the prune is refused, naming none, when any of
-// them is one keep leaves out. A dry run counts the runs it may remove (up
-// to n) and removes nothing. now is the admin's clock.
-func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRun bool, now time.Time, keep func(engine.RunRow) bool) (Bulk, error) {
+// pruneBounds are the bounds of a checked prune (MaxPruneCheck,
+// MaxPruneRead by default).
+type pruneBounds struct {
+	check, read int
+}
+
+// pruneChecked is Prune for a caller keep scopes. The engine prunes by time
+// and count, not by run, so every done or cancelled run is read first and
+// the prune is refused, naming none, when one that ended before the time is
+// a run keep leaves out. A done or cancelled run with no end time is never
+// pruned: the engine would take it at any time, so the prune is refused
+// while one exists. A dry run counts the runs it may remove (up to n) and
+// removes nothing. The time must be at least PruneMargin before the
+// backend's clock.
+func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRun bool, bounds pruneBounds, keep func(engine.RunRow) bool) (Bulk, error) {
 	if err := a.need(OpPrune); err != nil {
 		return Bulk{}, err
 	}
@@ -365,6 +382,10 @@ func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRu
 	}
 	if n > MaxPrune {
 		return Bulk{}, fmt.Errorf("%w: prune deletes at most %d runs a call", workflow.ErrMisuse, MaxPrune)
+	}
+	now, err := a.eng.Backend().Now(ctx)
+	if err != nil {
+		return Bulk{}, err
 	}
 	if before.After(now.Add(-PruneMargin)) {
 		return Bulk{}, fmt.Errorf("%w: prune needs a time at least %s in the past", workflow.ErrMisuse, PruneMargin)
@@ -377,16 +398,21 @@ func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRu
 			return Bulk{}, err
 		}
 		for _, row := range p.Runs {
-			if read++; read > MaxPruneCheck {
-				return Bulk{}, errPruneTooMany
+			if read++; read > bounds.read {
+				return Bulk{}, fmt.Errorf("%w: more than %d ended runs to read; prune them in the process (Admin.Prune) or raise the bound", errPruneTooMany, bounds.read)
 			}
-			if row.Ended.IsZero() || !row.Ended.Before(before) {
+			if row.Ended.IsZero() {
+				return Bulk{}, fmt.Errorf("%w: an ended run has no end time, and the engine would prune it at any time", errPruneTooMany)
+			}
+			if !row.Ended.Before(before) {
 				continue
+			}
+			if matched++; matched > bounds.check {
+				return Bulk{}, fmt.Errorf("%w: more than %d runs ended before this time: pick an earlier time", errPruneTooMany, bounds.check)
 			}
 			if !keep(row) {
 				return Bulk{}, errPruneHidden
 			}
-			matched++
 		}
 		if p.Next == "" || len(p.Runs) == 0 {
 			break

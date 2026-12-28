@@ -48,13 +48,12 @@ func (a *Admin) Runs(ctx context.Context, q engine.RunQuery) (Page, error) {
 // empty with a next), and a bulk action acts on the rows kept so far.
 const MaxScan = 1000
 
-// scanned is what scan read: the rows kept, the last row read, whether it
-// was kept, and whether rows may follow it.
+// scanned is what scan read: the rows kept, the last row read and whether
+// rows may follow it.
 type scanned struct {
-	rows     []engine.RunRow
-	last     workflow.RunID
-	lastKept bool
-	more     bool
+	rows []engine.RunRow
+	last workflow.RunID
+	more bool
 }
 
 // scan reads the runs q matches, after q.After, until want rows are kept
@@ -70,8 +69,8 @@ func (a *Admin) scan(ctx context.Context, q engine.RunQuery, want int, keep func
 		}
 		for i, row := range p.Runs {
 			read++
-			s.last, s.lastKept = row.ID, keep == nil || keep(row)
-			if s.lastKept {
+			s.last = row.ID
+			if keep == nil || keep(row) {
 				s.rows = append(s.rows, row)
 			}
 			if len(s.rows) == want || read >= MaxScan {

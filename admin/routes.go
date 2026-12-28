@@ -151,9 +151,8 @@ func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.Handle
 
 // page reads a page of the runs q matches that the caller may see
 // (visible): a hidden row is left out. Up to MaxScan rows are read; a page
-// may then be short, or empty with a next. Next names the last row read:
-// as its id when that row is shown, sealed when it is hidden, so the
-// answer never names a hidden run.
+// may then be short, or empty with a next. Next is the last row read,
+// always sealed (cursorSealer), so it never names a run, shown or hidden.
 func (h *handler[P]) page(r *http.Request, q engine.RunQuery) (Page, error) {
 	if err := h.a.need(OpRuns); err != nil {
 		return Page{}, err
@@ -166,11 +165,7 @@ func (h *handler[P]) page(r *http.Request, q engine.RunQuery) (Page, error) {
 	for _, row := range s.rows {
 		p.Runs = append(p.Runs, h.a.runOf(row))
 	}
-	switch {
-	case !s.more:
-	case s.lastKept:
-		p.Next = s.last
-	default:
+	if s.more {
 		if p.Next, err = h.cfg.cursor.seal(s.last); err != nil {
 			return Page{}, err
 		}
@@ -489,7 +484,7 @@ func (h *handler[P]) prune(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r, ActionPruneRuns, Resource{Before: b.Before, Limit: b.Limit, DryRun: b.DryRun}) {
 		return
 	}
-	res, err := h.a.pruneChecked(r.Context(), b.Before, b.Limit, b.DryRun, h.cfg.clock.Now(), h.keep(r))
+	res, err := h.a.pruneChecked(r.Context(), b.Before, b.Limit, b.DryRun, h.cfg.prune, h.keep(r))
 	if errors.Is(err, errPruneHidden) {
 		if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
 			c.err = err.Error()

@@ -32,10 +32,23 @@ const notFoundMessage = "no such run"
 // caller may not see; the error code is still sent.
 const hiddenError = "refused, for a reason that names a run you may not see"
 
-// runIDForm is the form of a run id the library makes (journal.NewRunID):
-// "r_" and 32 lowercase hex digits. Only words of this form in an error
-// message are looked up.
-var runIDForm = regexp.MustCompile(`\br_[0-9a-f]{32}\b`)
+// runIDForm finds candidates for a run id the library makes
+// (journal.NewRunID): "r_" and 32 lowercase hex digits, wherever they
+// appear in an error message (after "x_" or inside a word too). runIDsIn
+// keeps those whose hex run is exactly 32 digits long, so a longer hex run
+// is not taken for an id.
+var runIDForm = regexp.MustCompile(`r_[0-9a-f]+`)
+
+// runIDsIn is every run id msg names, in the form runIDForm describes.
+func runIDsIn(msg string) []workflow.RunID {
+	var out []workflow.RunID
+	for _, w := range runIDForm.FindAllString(msg, -1) {
+		if len(w) == len("r_")+32 {
+			out = append(out, workflow.RunID(w))
+		}
+	}
+	return out
+}
 
 // errNoRun is a run that does not exist, or an id the backend does not
 // read.
@@ -81,8 +94,8 @@ func (l *runLinks) shown(id workflow.RunID) bool {
 // names reports whether msg names, in the run id form, a run the caller
 // may not see.
 func (l *runLinks) names(msg string) bool {
-	for _, w := range runIDForm.FindAllString(msg, -1) {
-		if !l.shown(workflow.RunID(w)) {
+	for _, id := range runIDsIn(msg) {
+		if !l.shown(id) {
 			return true
 		}
 	}

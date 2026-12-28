@@ -187,6 +187,7 @@ func TestVisibilityClass(t *testing.T) {
 						t.Errorf("shown %s/%s was not acted on: %s", r.flow, r.team, row.Status)
 					}
 				}
+				checkCursors(t, h, runs)
 				checkPrune(t, wd, eng, h, runs, hiddenIDs, noHidden)
 			})
 		}
@@ -213,8 +214,18 @@ func pageAll(t *testing.T, h http.Handler, path string, limit int, check func(wh
 		for _, r := range pg.Runs {
 			got = append(got, r.ID)
 		}
+		if after != "" { // a cursor may be sent again: same rows
+			var again admin.Page
+			rec := do(t, h, "GET", fmt.Sprintf("%s%slimit=%d&after=%s", path, sep, limit, url.QueryEscape(after)), "")
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &again) != nil || !slices.Equal(pageIDs(again), pageIDs(pg)) {
+				t.Fatalf("%s: a replayed cursor: %d %s", path, rec.Code, rec.Body)
+			}
+		}
 		if pg.Next == "" {
 			return got
+		}
+		if !strings.HasPrefix(string(pg.Next), "c.") {
+			t.Fatalf("%s: next %q is not sealed", path, pg.Next)
 		}
 		after = string(pg.Next)
 	}
@@ -363,5 +374,38 @@ func checkPrune(t *testing.T, wd *world, eng *engine.Engine, h http.Handler, run
 	}
 	if got := ended(true); !slices.Equal(got, hidden) {
 		t.Errorf("hidden ended runs %v after refused prunes, want %v", got, hidden)
+	}
+}
+
+// pageIDs is the ids of a page's rows.
+func pageIDs(p admin.Page) []workflow.RunID {
+	out := make([]workflow.RunID, 0, len(p.Runs))
+	for _, r := range p.Runs {
+		out = append(out, r.ID)
+	}
+	return out
+}
+
+// checkCursors proves after takes only a cursor this server sealed: a plain
+// run id (shown or hidden, real or made up) and a cursor sealed under
+// another key or the empty key all get the same 400, so a guessed id tells
+// nothing.
+func checkCursors(t *testing.T, h http.Handler, runs []visRun) {
+	t.Helper()
+	bad := do(t, h, "GET", "/runs?limit=1&after=c.nonsense", "")
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("a broken cursor: %d %s", bad.Code, bad.Body)
+	}
+	afters := []string{"r_00000000000000000000000000000000", "r_ffffffffffffffffffffffffffffffff"}
+	for _, r := range runs {
+		afters = append(afters, string(r.id), sealWith(t, []byte("not the key, but 32 bytes or more"), string(r.id)), sealWith(t, nil, string(r.id)))
+	}
+	for _, path := range []string{"/runs", "/failures", "/changed"} {
+		for _, after := range afters {
+			rec := do(t, h, "GET", path+"?limit=1&after="+url.QueryEscape(after), "")
+			if rec.Code != http.StatusBadRequest || rec.Body.String() != bad.Body.String() {
+				t.Errorf("%s after %s: %d %s, want %s", path, after, rec.Code, rec.Body, bad.Body)
+			}
+		}
 	}
 }

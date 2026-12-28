@@ -16,6 +16,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
+	"github.com/ubgo/workflow/clock"
 )
 
 // With an Authorize, NewHandler needs a cursor key of at least
@@ -80,8 +81,9 @@ func sealWith(t *testing.T, key []byte, id string) string {
 	return "c." + base64.RawURLEncoding.EncodeToString(out)
 }
 
-// A prune over HTTP needs a time at least PruneMargin in the past, so a run
-// that ends after the visibility check is never pruned with the rest.
+// A prune over HTTP needs a time at least PruneMargin in the past by the
+// backend's clock (not the audit clock), so a run that ends after the
+// visibility check is never pruned with the rest.
 func TestPruneMargin(t *testing.T) {
 	wd := newWorld(t)
 	eng := wd.serve(orderV1)
@@ -89,7 +91,7 @@ func TestPruneMargin(t *testing.T) {
 	h := newHandler(t, a, admin.Auth[user]{
 		Identify:  func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(context.Context, admin.Request[user]) error { return nil },
-	}, admin.WithClock(wd.clock))
+	}, admin.WithClock(clock.NewFake(wd.clock.Now().Add(24*time.Hour)))) // the audit clock, a day ahead: the margin is on the backend's
 	wd.clock.Advance(time.Hour)
 	run, err := orderV1.Start(wd.ctx, eng, order{ID: "late"})
 	if err != nil {
