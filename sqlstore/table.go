@@ -111,7 +111,21 @@ func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
 }
 
 // once is one try of inTx.
+//
+// On SQLite a transaction, once begun, is not cut short by its caller's
+// ctx: the driver stops a statement on a cancel by interrupting the
+// connection, and a connection interrupted inside a write transaction has
+// been seen to keep the database's write lock after it was given back, so
+// every later write waited for the busy timeout and failed. The
+// transaction is short (it waits at most the busy timeout for the lock);
+// a ctx cancelled before it begins still stops it.
 func (s *Store) once(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !s.pg() {
+		ctx = context.WithoutCancel(ctx)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
