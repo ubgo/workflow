@@ -262,6 +262,9 @@ func (p *pass) asJob(what string) (*callState, error) {
 	if p.req.Replay { // the history of a plain job says nothing about what its body asked a host
 		return nil, p.halt(&journal.ReplayEnd{Key: what, Kind: journal.KindBody})
 	}
+	if p.body.dry { // a plain job's body has no dry form: a rehearsal never runs it for real
+		return nil, p.halt(Permanent(fmt.Errorf("%w: %s in the body of a plain job: its body is its one call, which has no dry form", ErrNoDryRun, what)))
+	}
 	return p.body, nil
 }
 

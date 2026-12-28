@@ -293,3 +293,19 @@ func TestInterceptorThatRetriesTheBody(t *testing.T) {
 	}
 }
 
+// A dry run never runs a plain job's body for real: the body has no dry form.
+func TestDryRunOfAPlainJob(t *testing.T) {
+	charged := 0
+	fl := workflow.Define("charge-card", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, ok := workflow.CallKey(ctx); !ok {
+			return "", errors.New("no key")
+		}
+		charged++
+		return "charged", nil
+	})
+	out, err := workflow.RunInline(bg, fl, "x", workflow.DryRun())
+	if charged != 0 || !errors.Is(err, workflow.ErrNoDryRun) {
+		t.Fatalf("a rehearsal charged the card: %q %v, charged %d", out, err, charged)
+	}
+}
+
