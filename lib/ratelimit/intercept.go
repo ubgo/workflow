@@ -27,7 +27,9 @@ func ForAction(action, key string, cost float64) Pick {
 // failure, under the call's retry rules. Each snooze counts toward the
 // workflow package's limit of snoozes per call (100), so a bucket kept full
 // for longer than about 100 of its waits fails the call; size the bucket, or
-// call Wait in the step, when calls may queue that long.
+// call Wait in the step, when calls may queue that long. Such a failure, and
+// a store error, are saved as a try that may have run (undo refuses it and a
+// reset keeps its key), although the call never ran.
 func (l *Limit) Interceptor(pick Pick) workflow.Interceptor {
 	return func(ctx context.Context, c workflow.CallInfo, next func(context.Context) error) error {
 		key, cost, ok := pick(c)

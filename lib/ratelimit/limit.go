@@ -10,8 +10,8 @@
 // for a cost only the input knows (a GraphQL query's cost).
 //
 // The bucket levels live in a BucketStore: MemoryBuckets in this process,
-// or a shared store (sqlstore ships one) so several workers draw from one
-// bucket.
+// or a shared store (design 7.2 plans one in sqlstore) so several workers
+// draw from one bucket.
 package ratelimit
 
 import (

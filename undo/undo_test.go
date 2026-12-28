@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	workflow "github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -41,6 +42,8 @@ type act struct {
 	fail  func(in string) error
 	book  *book
 	runs  *int
+	// undoFail, when set, is the Undo's error.
+	undoFail func() error
 }
 
 func (a act) Name() string { return a.name }
@@ -58,6 +61,11 @@ func (a act) Run(_ context.Context, in string) (string, error) {
 }
 func (a act) CanUndo() bool { return a.book != nil }
 func (a act) Undo(_ context.Context, in, out string) error {
+	if a.undoFail != nil {
+		if err := a.undoFail(); err != nil {
+			return err
+		}
+	}
 	a.book.add(a.name + ":" + in + "=" + out)
 	return nil
 }
@@ -218,7 +226,7 @@ func TestUndoCountsByKey(t *testing.T) {
 	if count["charge"] != 1 || count["mail"] != 2 || count["ship"] != 1 {
 		t.Fatalf("undone %v (%v): want one charge, two mails, one ship", b.list(), res.Undone)
 	}
-	if res.Undone[0] != "ship#0" || res.Undone[len(res.Undone)-1] != "mail#0" {
+	if res.Undone[0] != "ship#0" || res.Undone[len(res.Undone)-1] != "a1/mail#0" {
 		t.Fatalf("order %v: newest first", res.Undone)
 	}
 }
@@ -633,6 +641,124 @@ func TestUndoRefusesPayloadsItCannotOpen(t *testing.T) {
 	}
 	if res, err := undo.Run(ctx, journal.WithCodec(mem, sealed{}), "order-1", actions(t, mail, charge)); err != nil || len(res.Undone) != 2 {
 		t.Fatalf("with the codec: %v %v", res, err)
+	}
+}
+
+// An operator's NextKey leaves no trace in the records: a success and an
+// unknown try of one request can then sit under two keys, so undo refuses
+// rather than let the success cover the try.
+func TestUndoRefusesATryANextKeyMayHaveHidden(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	timeout := false
+	charge := act{name: "charge", keyed: true, book: b, fail: func(string) error {
+		if timeout {
+			return errors.New("timed out")
+		}
+		return nil
+	}}
+	ship := act{name: "ship", fail: func(string) error { return workflow.Permanent(errors.New("no carrier")) }}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "ship", ship, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("ship did not fail")
+	}
+	lease, err := store.Begin(ctx, journal.BeginRequest{Run: "order-1", Operator: true, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Reset(ctx, "order-1", lease.Lease, journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}, Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	timeout = true
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("charge did not time out")
+	}
+	_, err = undo.Run(ctx, store, "order-1", actions(t, charge))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "charge#0") {
+		t.Fatalf("a try under a key nobody can tell: %v", err)
+	}
+	if len(b.list()) != 0 {
+		t.Fatalf("undid %v", b.list())
+	}
+}
+
+// A child a compensating Call started is the compensation itself: undo never
+// reverses it (that would charge the customer again).
+func TestUndoLeavesACompensatingChildAlone(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge, refund := act{name: "charge", keyed: true, book: b}, act{name: "refund", keyed: true, book: b}
+	back := workflow.Define("back", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "refund", refund, in)
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		ref, ok := workflow.LastCall(ctx)
+		if !ok {
+			return "", errors.New("no last call")
+		}
+		_, err := workflow.Call(workflow.Compensating(ctx, ref), "back", back, in)
+		return "", errors.Join(err, errors.New("carrier gone"))
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("the order did not fail")
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge, refund))
+	if err != nil || len(res.Undone) != 0 || len(b.list()) != 0 {
+		t.Fatalf("undone %v (%v), book %v: want nothing", res, err, b.list())
+	}
+}
+
+// An undo run that failed resumes when Run is called again: what it undid
+// stays undone, even after a signal reached the stopped target, and the
+// error carries what was undone.
+func TestUndoResumesAFailedUndoRun(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	down := true
+	charge := act{name: "charge", book: b, undoFail: func() error {
+		if down {
+			return workflow.Permanent(errors.New("provider down"))
+		}
+		return nil
+	}}
+	mail := act{name: "mail", book: b}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Do(ctx, "mail", mail, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("carrier gone"))
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("the order did not fail")
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail))
+	if err == nil || !slices.Equal(res.Undone, []string{"mail#0"}) {
+		t.Fatalf("first undo: %v %v", res, err)
+	}
+	if err := store.Deliver(ctx, "order-1", journal.Record{ID: "late", Output: []byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	down = false
+	res, err = undo.Run(ctx, store, "order-1", actions(t, charge, mail))
+	if err != nil || !slices.Equal(res.Undone, []string{"mail#0", "charge#0"}) {
+		t.Fatalf("resumed undo: %v %v", res, err)
+	}
+	if got := b.list(); len(got) != 2 {
+		t.Fatalf("book %v: want mail and charge undone once each", got)
 	}
 }
 

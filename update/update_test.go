@@ -252,4 +252,15 @@ func TestAskReportsAFailedReplyAndAStoppedRun(t *testing.T) {
 		t.Fatalf("a run that failed without a reply: %v (ctx %v)", err, ctx.Err())
 	}
 	<-done
+
+	// The run has stopped: a new ask sends nothing a later reset would act on.
+	before, err := h.store.View(ctx, "grumpy-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = update.Ask[int, int](ctx, h, workflow.RunRef{Flow: "grumpy", ID: "grumpy-2"}, add, 1, update.Poll(time.Millisecond))
+	after, verr := h.store.View(ctx, "grumpy-2")
+	if !errors.Is(err, update.ErrNoReply) || verr != nil || len(after.Records) != len(before.Records) {
+		t.Fatalf("an ask to a stopped run: %v; records %d then %d (%v)", err, len(before.Records), len(after.Records), verr)
+	}
 }

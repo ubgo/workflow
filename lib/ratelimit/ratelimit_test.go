@@ -180,3 +180,15 @@ func TestInterceptorHoldsCalls(t *testing.T) {
 		t.Fatalf("the run took %v of clock time; three calls through a bucket of one take 2s, and the free calls none", waited)
 	}
 }
+
+// A huge bucket that leaks slowly waits the longest duration, never a
+// negative one that would let a call through.
+func TestWaitForNeverOverflows(t *testing.T) {
+	spec := ratelimit.BucketSpec{Capacity: 1e18, LeakPerSecond: 1e-9}
+	if d := ratelimit.WaitFor(1e18, spec); d <= 0 {
+		t.Fatalf("wait %v", d)
+	}
+	if d := ratelimit.WaitFor(-1, spec); d != 0 {
+		t.Fatalf("wait for nothing over: %v", d)
+	}
+}

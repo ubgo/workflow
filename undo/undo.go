@@ -112,11 +112,16 @@ const FlowName = "workflow.undo"
 // own, so an undo that crashes halfway resumes without undoing anything twice
 // when Run is called again with the same actions and options. The undo run's
 // id is the target's with "/undo-" and a hash of the target's state (its
-// generation, attempt and newest record), the action names and the Skip
-// keys after it: a target that moved on (a reset that made new effects) or
-// other options get an undo run of their own, never the saved result of an
-// earlier one. The actions are passed because no worker is there to know them
-// by name.
+// generation, attempt and newest call record; a signal kept after it stopped
+// does not count), the action names and the Skip keys after it: a target that
+// moved on (a reset that made new effects) or other options get an undo run
+// of their own, never the saved result of an earlier one. The actions are
+// passed because no worker is there to know them by name.
+//
+// An undo run that failed (an undo action failed for good) is resumed when
+// Run is called again with the same actions and options: the undos it
+// finished stay done and the failed one runs again under its own key. On an
+// error, Result.Undone still lists the effects this call saw undone.
 //
 // Effects are counted by key: for an action that declares workflow.Keyed,
 // every success under one key is one effect, undone once with its newest
@@ -155,7 +160,9 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 	} else if err != nil {
 		return Result{}, err
 	}
+	var undone []string // what this call saw undone, kept when the run fails
 	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, t workflow.RunID) (Result, error) {
+		undone = nil
 		steps, err := workflow.Run(ctx, "plan", func(c context.Context) ([]step, error) {
 			steps, err := planFor(c, store, t, byName, set.skip)
 			if errors.Is(err, ErrNotCovered) || errors.Is(err, workflow.ErrMisuse) {
@@ -181,10 +188,40 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 				return res, err
 			}
 			res.Undone = append(res.Undone, s.Path)
+			undone = res.Undone
 		}
 		return res, nil
 	})
-	return workflow.RunInline(ctx, fl, target, workflow.Store(store), workflow.RunIDOf(id))
+	run := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id)}
+	if from, err := failedAt(ctx, store, id); err != nil {
+		return Result{}, err
+	} else if from != "" {
+		run = append(run, workflow.ResetFrom(from))
+	}
+	res, err := workflow.RunInline(ctx, fl, target, run...)
+	if err != nil {
+		return Result{Undone: undone}, err
+	}
+	return res, nil
+}
+
+// failedAt is the call a failed undo run failed at, to resume it from there;
+// "" when the run is new, or did not fail at a call.
+func failedAt(ctx context.Context, store journal.InlineStore, id workflow.RunID) (string, error) {
+	v, err := store.View(ctx, id)
+	if errors.Is(err, journal.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil || v.Status != journal.RunFailed {
+		return "", err
+	}
+	key, seq := "", int64(-1)
+	for _, r := range v.Records {
+		if r.Status == journal.StatusFailed && r.Seq > seq {
+			key, seq = r.Key, r.Seq
+		}
+	}
+	return key, nil
 }
 
 // maxRunKey is the longest run id an author may give (the root's run key
@@ -194,13 +231,8 @@ const maxRunKey = 255
 // undoRunID names the undo run of v with these actions and Skip keys.
 func undoRunID(v journal.View, byName map[string]Action, skip map[string]bool) workflow.RunID {
 	var newest int64
-	for _, r := range v.Records {
+	for _, r := range records(v) { // calls only: a signal kept later is no new effect
 		newest = max(newest, r.Seq)
-	}
-	for _, s := range v.Past {
-		for _, r := range s.Records {
-			newest = max(newest, r.Seq)
-		}
 	}
 	names := slices.Sorted(maps.Keys(byName))
 	skips := slices.Sorted(maps.Keys(skip))

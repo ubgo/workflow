@@ -75,7 +75,11 @@ func Poll(d time.Duration) AskOption { return pollOption(d) }
 func replyID(request string) string { return "reply-" + request }
 
 // Ask sends q to the run and waits for its reply. A reply that fails is
-// returned as an error; a run that ends without one, ErrNoReply.
+// returned as an error; a run that ends without one, ErrNoReply. A run that
+// has already stopped gets no request: Ask returns ErrNoReply at once. A run
+// that stops after the request was sent keeps it, so a later reset or resume
+// may still act on it. Replies are read as JSON: on a host whose codec seals
+// payloads (codec.Encrypted), a reply is an ErrDecode error.
 func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflow.Signal[Request[Q]], q Q, opts ...AskOption) (A, error) {
 	var zero A
 	set := askSettings{poll: DefaultPoll}
@@ -90,6 +94,11 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	before, err := h.Export(ctx, to)
 	if err != nil {
 		return zero, err
+	}
+	// A stopped run takes no request now, but would act on one kept for a
+	// later reset or resume: so none is sent.
+	if before.Status.Stopped() {
+		return zero, fmt.Errorf("%w: run %s is %s", ErrNoReply, before.Run, before.Status)
 	}
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

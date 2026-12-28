@@ -133,6 +133,30 @@ func place(generations, generation int, key string) string {
 	return "g" + strconv.Itoa(generation) + "/" + key
 }
 
+// namer names calls so no two effects share a name: a call of an older
+// attempt of its generation gets "a<n>/" before its key ("a1/mail#0"), since
+// a reset runs the same keys again; one Skip then never covers two.
+type namer struct {
+	gens int
+	last map[int]int // the newest attempt of each generation
+}
+
+func namerOf(v journal.View) namer {
+	n := namer{gens: generations(v), last: map[int]int{v.Generation: max(v.Attempt, 1)}}
+	for _, s := range v.Past {
+		n.last[s.Generation] = max(n.last[s.Generation], s.Attempt, 1)
+	}
+	return n
+}
+
+// name is a call's name; attempt is 0 for the current stretch.
+func (n namer) name(generation, attempt int, key string) string {
+	if attempt > 0 && attempt < n.last[generation] {
+		key = "a" + strconv.Itoa(attempt) + "/" + key
+	}
+	return place(n.gens, generation, key)
+}
+
 // gaps refuses every ended generation the view holds no history for
 // (design 4.7, 4.18): retention pruned it, so its effects cannot be told. A
 // store keeps no history for a generation that made no records either, so
@@ -154,10 +178,10 @@ func (p *planner) gaps(v journal.View, prefix string) {
 // order the store created them.
 func records(v journal.View) []rec {
 	var out []rec
-	gens := generations(v)
+	n := namerOf(v)
 	keep := func(r journal.Record, instance string, stretch, gen int) {
 		if r.Kind != journal.KindSignal && r.Kind != journal.KindEvent {
-			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch, name: place(gens, gen, r.Key)})
+			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch, name: n.name(gen, stretch, r.Key)})
 		}
 	}
 	for _, s := range v.Past {
@@ -315,14 +339,18 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 			j++
 		}
 	}
-	done := 0
+	done, unknown := 0, false
 	for _, i := range group {
 		if recs[i].Status == journal.StatusDone {
 			done++
+		} else if recs[i].Unknown() {
+			unknown = true
 		}
 	}
-	if j != v.Declines[first.Request] && done > 1 {
-		p.refuse(path(first), "succeeded "+strconv.Itoa(done)+" times and the keys they were sent under cannot be told")
+	// The count does not match (an operator's NextKey leaves no trace): a
+	// success covers another try only when both are known to share a key.
+	if j != v.Declines[first.Request] && (done > 1 || done > 0 && unknown) {
+		p.refuse(path(first), "succeeded "+strconv.Itoa(done)+" times, with tries that may have happened, and the keys they were sent under cannot be told")
 		return
 	}
 	for _, k := range keys {
@@ -399,7 +427,7 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 	byRun := map[journal.RunID]found{}
 	// look finds each link's Call or Spawn in the stretch that holds the
 	// link: same instance and attempt (stretch 0 is the current one).
-	gens := generations(v)
+	names := namerOf(v)
 	look := func(links []journal.ChildLink, instance string, stretch, gen int) {
 		for _, l := range links {
 			at := -1
@@ -417,7 +445,7 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 				all = append(all, at)
 			}
 			if !ok || at >= 0 && (prev.at < 0 || recs[at].Seq > recs[prev.at].Seq) {
-				prev = found{link: l, at: at, name: place(gens, gen, l.Record)}
+				prev = found{link: l, at: at, name: names.name(gen, stretch, l.Record)}
 			}
 			prev.all = all
 			byRun[l.Run] = prev
@@ -455,7 +483,10 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 				unknown = true
 			}
 		}
-		if done {
+		// A child a compensating Call or Spawn started is the compensation
+		// itself: never undone (design 4.7).
+		comp := len(f.all) > 0 && !slices.ContainsFunc(f.all, func(i int) bool { return recs[i].Compensates == "" })
+		if done || comp {
 			continue
 		}
 		if unknown {

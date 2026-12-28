@@ -109,5 +109,9 @@ func later(a, b time.Time) time.Time {
 // nanosecond: the wait a store returns when a call is over units too big.
 // A shared store uses it so every store answers alike.
 func WaitFor(over float64, spec BucketSpec) time.Duration {
-	return time.Duration(math.Ceil(over / spec.LeakPerSecond * float64(time.Second)))
+	d := math.Ceil(over / spec.LeakPerSecond * float64(time.Second))
+	if !(d < math.MaxInt64) { // a huge bucket that leaks slowly: never a negative wait
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(max(d, 0))
 }
