@@ -23,7 +23,7 @@ func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Cont
 		pause := time.Duration(iw.rnd.Intn(4)) * time.Millisecond
 		iw.mu.Unlock()
 		if key != "" {
-			iw.enter(key, run, n)
+			iw.enter(ctx, key, run, n)
 		}
 		// The call leaves when its body returns, before the engine sees
 		// the result, or when its ctx ends, whichever comes first.
@@ -60,15 +60,16 @@ func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Cont
 }
 
 // enter counts a run inside a call of key and checks the cap.
-func (iw *invWorld) enter(key string, run workflow.RunID, in int) {
+func (iw *invWorld) enter(ctx context.Context, key string, run workflow.RunID, in int) {
 	iw.mu.Lock()
 	defer iw.mu.Unlock()
 	iw.entered[in] = true
 	iw.running[key][run]++
+	iw.callCtx[run] = ctx
 	if iw.running[key][run] > 1 {
 		iw.errs = append(iw.errs, fmt.Sprintf("run %s runs two calls of key %s at once", run, key))
 	}
-	n := len(iw.running[key])
+	n := iw.inside(key)
 	iw.peak = max(iw.peak, n)
 	if bound, capped := iw.bound(key); capped && n > bound {
 		iw.errs = append(iw.errs, fmt.Sprintf("key %s: %d runs inside a call, the highest cap since its oldest live run is %d", key, n, bound))
@@ -80,7 +81,23 @@ func (iw *invWorld) leave(key string, run workflow.RunID) {
 	defer iw.mu.Unlock()
 	if iw.running[key][run]--; iw.running[key][run] <= 0 {
 		delete(iw.running[key], run)
+		delete(iw.callCtx, run)
 	}
+}
+
+// inside counts the runs inside a call of key whose call ctx is still live.
+// A call whose ctx has ended (a cancel, a fence, a drain) is asked to stop,
+// and the bound holds only for calls that honour their ctx, so it is left
+// out; reading ctx.Err here, rather than waiting for the leave the ctx
+// starts, keeps goroutine timing out of the count. Under mu.
+func (iw *invWorld) inside(key string) int {
+	n := 0
+	for run := range iw.running[key] {
+		if c := iw.callCtx[run]; c == nil || c.Err() == nil {
+			n++
+		}
+	}
+	return n
 }
 
 // bound is the highest cap of key in force since the oldest live run of the

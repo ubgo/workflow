@@ -88,6 +88,7 @@ func Invariants(t *testing.T, h Harness) {
 func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []string) {
 	iw := &invWorld{t: t, be: h.New(t, clock.Real{}), rnd: rand.New(rand.NewSource(seed)), sig: workflow.NewSignal[int]("go"),
 		caps: map[string][]invCap{}, live: map[string]map[int]time.Time{}, running: map[string]map[workflow.RunID]int{},
+		callCtx: map[workflow.RunID]context.Context{},
 		entered: map[int]bool{}, ids: map[int]workflow.RunID{}, waits: map[workflow.RunID]bool{},
 		done: map[workflow.RunID]int{}, outs: map[string]string{}}
 	for _, c := range []engine.Capability{engine.CapLimits, engine.CapQuery} {

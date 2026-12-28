@@ -26,14 +26,15 @@ type invWorld struct {
 
 	mu      sync.Mutex
 	errs    []string
-	caps    map[string][]invCap               // per key: the caps in force over time
-	live    map[string]map[int]time.Time      // per key: started runs not seen final, by N
-	entered map[int]bool                      // runs that have entered a call: they won their slots
-	running map[string]map[workflow.RunID]int // per key: runs inside a call now
-	ids     map[int]workflow.RunID            // N to run
-	waits   map[workflow.RunID]bool           // runs that wait for the signal
-	done    map[workflow.RunID]int            // done notices per run
-	outs    map[string]string                 // run and record key: the saved output
+	caps    map[string][]invCap                // per key: the caps in force over time
+	live    map[string]map[int]time.Time       // per key: started runs not seen final, by N
+	entered map[int]bool                       // runs that have entered a call: they won their slots
+	running map[string]map[workflow.RunID]int  // per key: runs inside a call now
+	callCtx map[workflow.RunID]context.Context // the ctx of a run's call while it is inside one
+	ids     map[int]workflow.RunID             // N to run
+	waits   map[workflow.RunID]bool            // runs that wait for the signal
+	done    map[workflow.RunID]int             // done notices per run
+	outs    map[string]string                  // run and record key: the saved output
 	workers []*invWorker
 	stalls  int
 	peak    int
