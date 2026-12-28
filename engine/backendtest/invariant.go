@@ -103,7 +103,6 @@ type invWorld struct {
 	live    map[string]map[int]time.Time      // per key: started runs not seen final, by N
 	entered map[int]bool                      // runs that have entered a call: they won their slots
 	running map[string]map[workflow.RunID]int // per key: runs inside a call now
-	cancels map[workflow.RunID]bool           // runs a cancel was sent to: they hold no slot from then on
 	ids     map[int]workflow.RunID            // N to run
 	waits   map[workflow.RunID]bool           // runs that wait for the signal
 	done    map[workflow.RunID]int            // done notices per run
@@ -134,7 +133,7 @@ func (iw *invWorld) failf(format string, args ...any) {
 func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []string) {
 	iw := &invWorld{t: t, be: h.New(t, clock.Real{}), rnd: rand.New(rand.NewSource(seed)), sig: workflow.NewSignal[int]("go"),
 		caps: map[string][]invCap{}, live: map[string]map[int]time.Time{}, running: map[string]map[workflow.RunID]int{},
-		entered: map[int]bool{}, cancels: map[workflow.RunID]bool{}, ids: map[int]workflow.RunID{}, waits: map[workflow.RunID]bool{},
+		entered: map[int]bool{}, ids: map[int]workflow.RunID{}, waits: map[workflow.RunID]bool{},
 		done: map[workflow.RunID]int{}, outs: map[string]string{}}
 	for _, c := range []engine.Capability{engine.CapLimits, engine.CapQuery} {
 		if !engine.Has(iw.be, c) {
@@ -218,14 +217,20 @@ func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Cont
 		if key != "" {
 			iw.enter(key, run, n)
 		}
+		// The call leaves when its body returns, before the engine sees
+		// the result, or when its ctx ends, whichever comes first.
+		var once sync.Once
+		leave := func() {
+			if key != "" {
+				once.Do(func() { iw.leave(key, run) })
+			}
+		}
 		left := make(chan struct{})
 		go func() {
 			select {
 			case <-ctx.Done():
+				leave()
 			case <-left:
-			}
-			if key != "" {
-				iw.leave(key, run)
 			}
 		}()
 		if stall {
@@ -236,6 +241,7 @@ func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Cont
 		} else {
 			time.Sleep(pause)
 		}
+		leave()
 		close(left)
 		invSeq.Lock()
 		invSeq.n++
@@ -254,25 +260,11 @@ func (iw *invWorld) enter(key string, run workflow.RunID, in int) {
 	if iw.running[key][run] > 1 {
 		iw.errs = append(iw.errs, fmt.Sprintf("run %s runs two calls of key %s at once", run, key))
 	}
-	n := iw.holding(key)
+	n := len(iw.running[key])
 	iw.peak = max(iw.peak, n)
 	if bound, capped := iw.bound(key); capped && n > bound {
 		iw.errs = append(iw.errs, fmt.Sprintf("key %s: %d runs inside a call, the highest cap since its oldest live run is %d", key, n, bound))
 	}
-}
-
-// holding counts the runs inside a call of key that still hold its slot. A
-// cancelled run holds nothing from the moment the cancel lands, yet its pass
-// may still be inside a call until the engine sees the cancel and ends it, so
-// it is left out. Under mu.
-func (iw *invWorld) holding(key string) int {
-	n := 0
-	for run := range iw.running[key] {
-		if !iw.cancels[run] {
-			n++
-		}
-	}
-	return n
 }
 
 func (iw *invWorld) leave(key string, run workflow.RunID) {
@@ -417,6 +409,23 @@ func (iw *invWorld) start(ctx context.Context, n int) {
 	}
 }
 
+// inCall is, half the time, a run inside a call of a limit key: a cancel
+// then lands while the run holds its slot, which it must keep until it
+// settles.
+func (iw *invWorld) inCall() (workflow.RunID, bool) {
+	iw.mu.Lock()
+	defer iw.mu.Unlock()
+	if iw.rnd.Intn(2) == 0 {
+		return "", false
+	}
+	for _, k := range invKeys {
+		for run := range iw.running[k] {
+			return run, true
+		}
+	}
+	return "", false
+}
+
 // pick is a random started run, or false.
 func (iw *invWorld) pick() (workflow.RunID, bool) {
 	iw.mu.Lock()
@@ -435,10 +444,11 @@ func (iw *invWorld) pick() (workflow.RunID, bool) {
 }
 
 func (iw *invWorld) cancelOne(ctx context.Context) {
-	if id, ok := iw.pick(); ok {
-		iw.mu.Lock()
-		iw.cancels[id] = true
-		iw.mu.Unlock()
+	id, ok := iw.inCall()
+	if !ok {
+		id, ok = iw.pick()
+	}
+	if ok {
 		err := iw.engs[1].Cancel(ctx, workflow.RunRef{ID: id})
 		if err != nil && !errors.Is(err, workflow.ErrRunEnded) && ctx.Err() == nil {
 			iw.failf("cancel %s: %v", id, err)
