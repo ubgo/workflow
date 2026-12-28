@@ -21,6 +21,7 @@ var (
 	ErrNotFound    = errors.New("workflow: not found")
 	ErrRunEnded    = errors.New("workflow: run already ended")
 	ErrMisuse      = errors.New("workflow: misuse")
+	ErrRefused     = errors.New("workflow: a hook refused the call") // a try a Hooks.Before refused
 	ErrUnsupported = errors.New("workflow: the backend does not support this")
 	ErrExists      = errors.New("workflow: a run with this key exists")
 	ErrKeyConflict = fmt.Errorf("%w, started with another input", ErrExists)

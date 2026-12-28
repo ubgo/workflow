@@ -1,8 +1,11 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow/journal"
@@ -11,8 +14,8 @@ import (
 // Host code inside the core (design 4.4, "Host code inside a pass"). This file
 // is the one place a pass runs code the host gave it: the journal, the codec,
 // the clock, the Observer and the Starter are wrapped here once, when the pass
-// is made, and an Interceptor's next is made here; inlineRun.leased guards
-// every lease from Begin to the write that ends it. Whatever that code does:
+// is made, and every Before and After runs here; inlineRun.leased guards every
+// lease from Begin to the write that ends it. Whatever that code does:
 //
 //   - a panic becomes a hookPanic: from then on the pass saves nothing, it
 //     ends lost (the run is given back with every record saved so far kept,
@@ -20,14 +23,13 @@ import (
 //     given back, so the host sees its bug and the run's outcome is unchanged;
 //   - an error keeps the meaning its interface gives it (a store error gives
 //     the run back, a codec error is the codec's, a clock error a store
-//     error);
-//   - a second entry of next runs a body never and a call under the keys of
-//     the first entry, so nothing is made twice under a new key;
+//     error, a Before error refuses the try);
+//   - nothing is entered twice: the core runs each try itself, once, and no
+//     host code gets a next to call;
 //   - a block only holds the run: nothing runs in its place, and the pass's
 //     lease and grace decide what happens to a call it holds up.
 //
-// An Interceptor's own panic is the call's failed try (4.2), under the same
-// key; author code (actions, Run functions, the body) is not host code.
+// Author code (actions, Run functions, the body) is not host code.
 
 // hookPanic is a panic of host code during a pass.
 type hookPanic struct {
@@ -76,8 +78,11 @@ func (p *pass) guardHost() {
 			return t, err
 		}
 	}
-	if o := p.req.Observe; o != nil {
-		p.req.Observe = func(ob Observed) { _ = p.host("an Observer", func() error { o(ob); return nil }) }
+	if o := p.req.Observe; o != nil { // a copy, so an Observer that changes what it got changes nothing saved
+		p.req.Observe = func(ob Observed) {
+			ob.Record = cloneRecord(ob.Record)
+			_ = p.host("an Observer", func() error { o(ob); return nil })
+		}
 	}
 	if s := p.req.Starter; s != nil {
 		h := hostStarter{p, s}
@@ -89,21 +94,81 @@ func (p *pass) guardHost() {
 	}
 }
 
-// entry is what an Interceptor's next runs for one execution: a body is
-// entered once in a pass, and each entry of a call keys its starts and sends
-// as the first entry did.
-func (p *pass) entry(cs *callState, body bool, fn func(context.Context) error) func(context.Context) error {
-	entered := false
-	return func(ctx context.Context) error {
-		if entered && body { // a body entered again would make every saved call again at the next position, under new keys
-			return Permanent(fmt.Errorf("%w: an Interceptor called next again for the body of run %s: a body runs once in a pass (retry a job with JobRetry)", ErrMisuse, p.req.Run))
+// before runs the host's Befores for one try, in order, each with the ctx the
+// one before it returned. It returns the ctx the try runs with and how many
+// Befores ran, whose Afters after must run. An error refuses the try: it
+// matches ErrRefused and the hook's error, so Snooze, RetryAfter and
+// Permanent keep their meaning. A ctx that is not the try's own or derived
+// from it is a misuse: its calls could not find their keys. A panic is the
+// pass's hook panic.
+func (p *pass) before(ctx context.Context, info CallInfo) (context.Context, int, error) {
+	own := ctx.Value(callStateKey{})
+	for i, h := range p.req.Hooks {
+		if h.Before == nil {
+			continue
 		}
-		entered = true
-		if cs != nil {
-			cs.again()
+		var next context.Context
+		var refused error
+		in := info
+		in.Labels = maps.Clone(p.run.Labels)
+		if err := p.host("a Before hook", func() error { next, refused = h.Before(ctx, in); return nil }); err != nil {
+			return ctx, i + 1, err
 		}
-		return fn(ctx)
+		if refused != nil {
+			return ctx, i + 1, fmt.Errorf("%w for %s: %w", ErrRefused, info.Key, refused)
+		}
+		if next == nil {
+			continue
+		}
+		if next.Value(callStateKey{}) != own {
+			return ctx, i + 1, Permanent(fmt.Errorf("%w: a Before hook for %s returned a ctx that is not the one it got or derived from it", ErrMisuse, info.Key))
+		}
+		ctx = next
 	}
+	return ctx, len(p.req.Hooks), nil
+}
+
+// after runs the Afters of the first ran hooks, the last first. Each gets
+// its own copy of the labels; a CallResult holds no slice the journal keeps.
+func (p *pass) after(ctx context.Context, info CallInfo, ran int, res CallResult) {
+	for i := ran - 1; i >= 0; i-- {
+		a := p.req.Hooks[i].After
+		if a == nil {
+			continue
+		}
+		in := info
+		in.Labels = maps.Clone(p.run.Labels)
+		_ = p.host("an After hook", func() error { a(ctx, in, res); return nil })
+	}
+}
+
+// cloneRecord copies every slice, map and pointer of a record, so host code
+// that changes what it got changes nothing the pass keeps.
+func cloneRecord(r journal.Record) journal.Record {
+	r.Compensation = slices.Clone(r.Compensation)
+	r.Beat, r.Canon, r.Input, r.Output = bytes.Clone(r.Beat), bytes.Clone(r.Canon), bytes.Clone(r.Input), bytes.Clone(r.Output)
+	if r.Err != nil {
+		e := cloneSaved(*r.Err)
+		r.Err = &e
+	}
+	if r.TryErrs != nil {
+		errs := make([]journal.SavedError, len(r.TryErrs))
+		for i, e := range r.TryErrs {
+			errs[i] = cloneSaved(e)
+		}
+		r.TryErrs = errs
+	}
+	return r
+}
+
+func cloneSaved(e journal.SavedError) journal.SavedError {
+	e.Type = bytes.Clone(e.Type)
+	if e.End != nil {
+		end := *e.End
+		end.Out, end.Type, end.Labels = bytes.Clone(end.Out), bytes.Clone(end.Type), maps.Clone(end.Labels)
+		e.End = &end
+	}
+	return e
 }
 
 type hostJournal struct {

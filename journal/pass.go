@@ -34,7 +34,7 @@ type PassRequest struct {
 	MaxReclaims     int // how often one call may be found running after a crash; 0: five
 	Limits          Limits
 	Observe         Observer
-	Intercept       []Interceptor // the first outermost
+	Hooks           []Hooks // the first Before outermost; After in reverse
 }
 
 // BranchOrder says how the Go branches of a pass are scheduled.
@@ -185,8 +185,9 @@ type Codes interface {
 	Code(err error) string
 }
 
-// CallInfo describes a call that really runs. It never carries the input, so
-// an Interceptor cannot change what the journal compared.
+// CallInfo describes a try of a call that really runs. It never carries the
+// input, and its Labels are a copy, so a hook cannot change what the journal
+// compared or keeps.
 type CallInfo struct {
 	Run    RunID
 	Key    string // "charge#0"; "~body" for a job's whole-body try
@@ -196,13 +197,31 @@ type CallInfo struct {
 	Labels map[string]string
 }
 
-// Interceptor wraps every real execution of a call: a span, a circuit
-// breaker, a rate limit. It never runs when a pass returns a saved result.
-// What it returns is the call's result, under the call's retry rules: an
-// error it returns without calling next is the call's failure (return
-// workflow.Snooze to hold the call instead). Its ctx carries the call's
-// CallKey, and a panic in it fails the try.
-type Interceptor func(ctx context.Context, c CallInfo, next func(context.Context) error) error
+// Hooks watch every try of a call that really runs, and of a job's body: a
+// span, a log, a metric, a rate limit, a permission check. They never run
+// when a pass returns a saved result, and they never run the call: the core
+// runs each try once itself (design 4.2; the Interceptor, which got a next,
+// was removed on 2026-12-28).
+//
+// Before runs first. It returns the ctx the try runs with: the one it got or
+// one derived from it (a deadline, tracing values); nil keeps it. An error
+// refuses the try: nothing runs, and the try fails with an error that matches
+// ErrRefused and this error, under the call's retry rules (workflow.Snooze
+// holds the call, workflow.Permanent ends it). After watches how the try
+// ended, once it is known; for a try that succeeded, after it is saved. Either
+// may be nil. A panic or a block in either is host code inside a pass (design
+// 4.4): it never makes or loses an effect and never leaves the run held.
+type Hooks struct {
+	Before func(ctx context.Context, c CallInfo) (context.Context, error)
+	After  func(ctx context.Context, c CallInfo, r CallResult)
+}
+
+// CallResult is how a try ended, as After sees it. It holds nothing the
+// journal keeps.
+type CallResult struct {
+	Err    error // nil when the try succeeded; matches ErrRefused when a Before refused it
+	Parked bool  // a body try that parked: its goroutine unwound at a wait or a backoff
+}
 
 // Observed is one thing an Observer sees: a record as it was saved, or a
 // change of the run's status (Status set, Record zero).

@@ -60,7 +60,7 @@ func SaveHistory(dir string) CheckOption {
 	return checkFunc(func(s *checkSettings) { s.saveDir = dir })
 }
 
-// With passes options on to workflow.RunInline: an Interceptor, an Observer.
+// With passes options on to workflow.RunInline: a Hook, an Observer.
 func With(opts ...workflow.InlineOption) CheckOption {
 	return checkFunc(func(s *checkSettings) { s.inline = append(s.inline, opts...) })
 }

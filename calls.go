@@ -268,7 +268,19 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if r.Kind == journal.KindDo {
 		key = journal.WithDecline(r.Request, p.run.Declines[r.Request])
 	}
-	v, terr := runTry(callCtx{Context: ctx, cs: p.callState(key)}, sc, w, CallInfo{Run: p.req.Run, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries, Labels: p.run.Labels})
+	info := CallInfo{Run: p.req.Run, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries}
+	hctx, ran, terr := p.before(callCtx{Context: ctx, cs: p.callState(key)}, info)
+	var res CallResult // what the Afters see, once this try's end is known
+	defer func() { p.after(hctx, info, ran, res) }()
+	if hp := p.hostPanicked(); hp != nil {
+		res.Err = hp
+		return zero, hp
+	}
+	var v T
+	if terr == nil {
+		v, terr = runTry(hctx, sc, w)
+	}
+	res.Err = terr
 	if terr != nil {
 		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping: the record stays running
 			return zero, p.halt(ie)
@@ -278,13 +290,15 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	b, err := encodeResult(v)
 	if err != nil {
 		r.Tries++
-		return zero, p.fail(r, unsavedError{fmt.Errorf("the result: %w", err)})
+		res.Err = unsavedError{fmt.Errorf("the result: %w", err)}
+		return zero, p.fail(r, res.Err)
 	}
 	if err := p.sealOutput(&r, b, w.timeout); err != nil {
+		res.Err = unsealedError(err)
 		if ie := p.interrupted(); ie != nil { // it says nothing: the call runs again under its key
 			return zero, p.halt(ie)
 		}
-		return zero, p.failedTry(sc, r, w.retry, unsealedError(err))
+		return zero, p.failedTry(sc, r, w.retry, res.Err)
 	}
 	end, err := p.clock()
 	if err != nil {
@@ -314,8 +328,8 @@ func (p *pass) sealOutput(r *journal.Record, plain []byte, timeout time.Duration
 	return nil
 }
 
-// runTry runs a call's function, with its deadline, inside the interceptors.
-func runTry[T any](c callCtx, sc *scope, w work[T], info CallInfo) (T, error) {
+// runTry runs a call's function once, with its deadline.
+func runTry[T any](c context.Context, sc *scope, w work[T]) (T, error) {
 	p := sc.p
 	sc.busy.Add(1)
 	defer sc.busy.Add(-1)
@@ -327,13 +341,9 @@ func runTry[T any](c callCtx, sc *scope, w work[T], info CallInfo) (T, error) {
 		p.mu.Unlock()
 	}()
 	exec := func(ctx context.Context) (v T, err error) {
-		err = guarded(ctx, func(ctx context.Context) error {
-			return p.intercept(ctx, info, p.entry(c.cs, false, func(ctx context.Context) error {
-				return guarded(ctx, func(ctx context.Context) (err error) {
-					v, err = w.run(ctx)
-					return err
-				})
-			}))
+		err = guarded(ctx, func(ctx context.Context) (err error) {
+			v, err = w.run(ctx)
+			return err
 		})
 		return v, err
 	}

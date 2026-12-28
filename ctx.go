@@ -185,15 +185,6 @@ type callState struct {
 	counts map[string]int
 }
 
-// again starts the count of equal requests over at each entry of an
-// Interceptor's next (hook.go): the entry runs the call as a try does, so it
-// finds what an earlier entry made.
-func (c *callState) again() {
-	c.mu.Lock()
-	c.counts = nil
-	c.mu.Unlock()
-}
-
 // derive is the key of the next start or send of this call that carries
 // canon: made again with the same content it finds what it made before.
 func (c *callState) derive(ctx context.Context, what, name string, canon []byte) (string, error) {

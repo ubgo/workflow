@@ -19,9 +19,9 @@ import (
 )
 
 // Host code inside a pass (design 4.4, hook.go). Reviews 3 to 5 found one
-// class of bug, case by case: host code (an Interceptor, an Observer, the
-// answers, the codec, the clock, the store) panics, fails, enters twice,
-// re-enters the run or is slow, and the core makes an effect twice under a
+// class of bug, case by case: host code (a hook's Before or After, an
+// Observer, the answers, the codec, the clock, the store) panics, fails,
+// enters twice, re-enters the run or is slow, and the core makes an effect twice under a
 // new key, loses a saved one, or leaves the run held. This test runs one flow
 // with every call kind (Do, Run with a start and a send, Call, Spawn, Wait,
 // a wait for a group, Sleep, the body) under every host-hook point times every
@@ -74,6 +74,9 @@ func hmFlow(l *hmLedger) workflow.Flow[string, string] {
 		return rvAct{effect, func(c context.Context, in string) (string, error) {
 			k, _ := workflow.CallKey(c)
 			l.add(effect+" "+in, k)
+			if f, ok := c.Value(hmKey{}).(*hmFault); ok {
+				f.derived.Add(1)
+			}
 			return in, nil
 		}}
 	}
@@ -119,21 +122,17 @@ var hmEffects = []string{"charge x", "start", "send", "ship a", "ship b", "ship 
 // host call that matches it.
 type hmFault struct {
 	point, target, mis string
-	n                  int64       // for the codec and the clock: fire at the n-th call
-	again              atomic.Bool // an Interceptor's next was entered a second time
-	always             bool        // fire at every match: a body that parks never returns to its Interceptor, so only its last pass can enter it twice
+	n                  int64 // for the codec and the clock: fire at the n-th call
 	fired              atomic.Bool
 	calls              atomic.Int64
-	reentered          error // what a re-entry of the run got
-	reenteredRan       bool
+	derived            atomic.Int64 // tries that ran with the ctx a Before derived
 }
 
 func (f *hmFault) take(match bool) bool {
-	if f.always {
-		return match && (f.fired.Swap(true) || true)
-	}
 	return match && f.fired.CompareAndSwap(false, true)
 }
+
+type hmKey struct{}
 
 func (f *hmFault) nth() bool {
 	return f.calls.Add(1) == f.n && f.fired.CompareAndSwap(false, true)
@@ -295,9 +294,6 @@ func hmDrive(f *hmFault) hmResult {
 			return errHostFault
 		case "twice":
 			_ = next()
-			err := next()
-			f.again.Store(true)
-			return err
 		case "reenter":
 			reenter()
 		case "slow":
@@ -306,21 +302,31 @@ func hmDrive(f *hmFault) hmResult {
 		return next()
 	}
 	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck)}
-	if f.point == "interceptor" {
-		opts = append(opts, workflow.Intercept(func(ctx context.Context, c workflow.CallInfo, next func(context.Context) error) error {
-			match := false
+	if f.point == "before" || f.point == "after" {
+		match := func(c workflow.CallInfo) bool {
 			switch f.target {
 			case "body":
-				match = c.Kind == journal.KindBody && c.Run == "r"
+				return c.Kind == journal.KindBody && c.Run == "r"
 			case "do":
-				match = c.Kind == journal.KindDo && c.Action == "charge"
+				return c.Kind == journal.KindDo && c.Action == "charge"
 			case "run":
-				match = c.Kind == journal.KindRun
+				return c.Kind == journal.KindRun
 			case "child do":
-				match = c.Kind == journal.KindDo && c.Action == "ship"
+				return c.Kind == journal.KindDo && c.Action == "ship"
 			}
-			return misbehave(match, func() error { return next(ctx) })
-		}))
+			return false
+		}
+		h := workflow.Hooks{}
+		if f.point == "before" { // every try runs with a derived ctx, the action checks it got it
+			h.Before = func(ctx context.Context, c workflow.CallInfo) (context.Context, error) {
+				return context.WithValue(ctx, hmKey{}, f), misbehave(match(c), func() error { return nil })
+			}
+		} else {
+			h.After = func(ctx context.Context, c workflow.CallInfo, r workflow.CallResult) {
+				_ = misbehave(match(c), func() error { return nil })
+			}
+		}
+		opts = append(opts, workflow.Hook(h))
 	}
 	if f.point == "observer" {
 		opts = append(opts, workflow.Observe(func(o workflow.Observed) {
@@ -360,7 +366,6 @@ func hmDrive(f *hmFault) hmResult {
 		}
 	}
 	// A clean pass after the end: the run is not held, and its outcome stands.
-	f.always = false
 	res.fired = !f.fired.CompareAndSwap(false, true) // disarm a fault this run never reached
 	res.out, res.err = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck))
 	res.ledger = l.keys
@@ -377,8 +382,11 @@ func hmCount(point string) int64 {
 func TestHostCodeMatrix(t *testing.T) {
 	var cases []*hmFault
 	for _, target := range []string{"body", "do", "run", "child do"} {
-		for _, mis := range []string{"panic", "error", "twice", "slow"} {
-			cases = append(cases, &hmFault{point: "interceptor", target: target, mis: mis, always: target == "body" && mis == "twice"})
+		for _, mis := range []string{"panic", "error", "reenter", "slow"} {
+			cases = append(cases, &hmFault{point: "before", target: target, mis: mis})
+		}
+		for _, mis := range []string{"panic", "reenter", "slow"} {
+			cases = append(cases, &hmFault{point: "after", target: target, mis: mis})
 		}
 	}
 	for _, target := range []string{"do", "run", "call", "spawn", "wait", "sleep", "status"} {
@@ -386,7 +394,7 @@ func TestHostCodeMatrix(t *testing.T) {
 			cases = append(cases, &hmFault{point: "observer", target: target, mis: mis})
 		}
 	}
-	for _, mis := range []string{"panic", "error", "reenter", "slow"} {
+	for _, mis := range []string{"panic", "error", "slow"} { // Answers runs between passes, while the run is not held: driving it is an ordinary second caller (TestAnswersThatDrivesTheRun)
 		cases = append(cases, &hmFault{point: "answers", target: "wait", mis: mis})
 	}
 	for _, target := range []string{"do", "run", "call", "spawn", "wait", "sleep", "snapshot"} {
@@ -447,22 +455,19 @@ func hmCheck(t *testing.T, f *hmFault, res hmResult) {
 	if (f.mis == "reenter") && (res.reenter == nil || res.ranIn) {
 		t.Errorf("a re-entry of the held run was let in: %v, made something: %v", res.reenter, res.ranIn)
 	}
-	// The faults that end the run by design (4.2): a body's next called again
-	// is a misuse; a body's try that the Interceptor failed or panicked in is
-	// the job's failed try, and this flow has no JobRetry. A codec that cannot
+	// The faults that end the run by design (4.4): a Before that refuses a
+	// job's body try fails the job, which has no JobRetry here, with an error
+	// that still matches ErrRefused after the journal. A codec that cannot
 	// write a value fails the call that made it, and one that cannot read a
-	// value stops the run as changed (4.3).
-	if f.point == "interceptor" && f.target == "body" && f.mis == "twice" && !f.again.Load() {
-		t.Skip("the body parked in its first pass, the only one whose whole body an Interceptor sees, so next never came back to be entered again (TestInterceptorThatRetriesTheBody has a body that returns)")
-	}
-	if f.point == "interceptor" && f.target == "body" && f.mis != "slow" {
-		if res.status != workflow.StatusFailed {
-			t.Fatalf("the body's %s ended the run %s (%v)", f.mis, res.status, res.err)
-		}
-		if f.mis == "twice" && !errors.Is(res.err, workflow.ErrMisuse) {
-			t.Fatalf("a second entry of the body failed with %v, not a misuse", res.err)
+	// value stops the run as changed (4.10).
+	if f.point == "before" && f.target == "body" && f.mis == "error" {
+		if res.status != workflow.StatusFailed || !errors.Is(res.err, workflow.ErrRefused) || !errors.Is(res.err, errHostFault) {
+			t.Fatalf("a refused body ended the run %s (%v)", res.status, res.err)
 		}
 		return
+	}
+	if f.point == "before" && f.target != "body" && f.derived.Load() == 0 {
+		t.Errorf("no try ran with the ctx its Before derived")
 	}
 	if f.point == "codec" && f.mis == "error" { // a codec's error is the codec's (4.3): a value it cannot write fails its call, one it cannot read stops the run as changed
 		if res.status != workflow.StatusDone && res.status != workflow.StatusFailed && res.status != workflow.StatusChanged {

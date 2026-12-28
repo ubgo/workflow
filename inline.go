@@ -51,9 +51,10 @@ func Observe(o Observer) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.observers = append(r.observers, o) })
 }
 
-// Intercept wraps every real execution of a call, the first outermost.
-func Intercept(i Interceptor) InlineOption {
-	return inlineFunc(func(r *inlineRun) { r.intercept = append(r.intercept, i) })
+// Hook runs h before and after every real try of a call, and of a job's
+// body; the first Before runs first, its After last.
+func Hook(h Hooks) InlineOption {
+	return inlineFunc(func(r *inlineRun) { r.hooks = append(r.hooks, h) })
 }
 
 // WithErrors gives the run the host's error codes.
@@ -83,7 +84,7 @@ type inlineRun struct {
 	answers   func(context.Context, Waiting) ([]byte, error)
 	clock     clock.Clock
 	observers []Observer
-	intercept []Interceptor
+	hooks     []Hooks
 	codes     *ErrorCodes
 	grace     time.Duration
 	id        RunID
@@ -339,7 +340,7 @@ func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginReq
 	}
 	return d.Pass(base, journal.PassRequest{Run: req.Run, Lease: b.Lease, Journal: r.store, Begun: b, Now: r.clock.Now(),
 		Clock: func(context.Context) (time.Time, error) { return r.clock.Now(), nil }, Grace: r.grace, Codes: r.codes, Codec: r.codec, Starter: r, DryRun: r.dry,
-		CheckGoroutines: inTest(), Observe: r.observe(), Intercept: r.intercept})
+		CheckGoroutines: inTest(), Observe: r.observe(), Hooks: r.hooks})
 }
 
 func (r *inlineRun) observe() Observer {
@@ -447,7 +448,11 @@ func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (b
 		if b, err = sealPayload(ctx, r.codec, viewInfo(v, "", journal.PayloadSignal), b); err != nil {
 			return false, err
 		}
-		return true, r.store.Deliver(ctx, v.Run, journal.Record{ID: w.Signal, Output: b, Codec: r.codec.Name(), Writer: "Answers", At: r.clock.Now()})
+		err = r.store.Deliver(ctx, v.Run, journal.Record{ID: w.Signal, Output: b, Codec: r.codec.Name(), Writer: "Answers", At: r.clock.Now()})
+		if errors.Is(err, ErrRunEnded) { // Answers drove the run to its end itself: read it again
+			return true, nil
+		}
+		return true, err
 	}
 	return false, nil
 }

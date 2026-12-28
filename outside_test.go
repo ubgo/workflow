@@ -20,58 +20,6 @@ import (
 // answerYes answers every wait.
 var answerYes = workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"y"`), nil })
 
-// An interceptor that logs an error and forgets to return it does not make a
-// failed call a done one.
-func TestInterceptorThatLosesAnError(t *testing.T) {
-	bad := func(ctx context.Context, c workflow.CallInfo, next func(context.Context) error) error {
-		_ = next(ctx)
-		return nil
-	}
-	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(context.Context, string) (string, error) { return "", workflow.Permanent(errors.New("declined")) }}, "x")
-	})
-	st := journal.NewMemoryJournal()
-	out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Intercept(bad))
-	v, _ := st.View(bg, "r")
-	if err == nil || v.Records[0].Status != journal.StatusFailed {
-		t.Fatalf("a declined charge: %q %v, saved %s", out, err, v.Records[0].Status)
-	}
-}
-
-func TestInterceptorThatLosesAJobsError(t *testing.T) {
-	bad := func(ctx context.Context, c workflow.CallInfo, next func(context.Context) error) error {
-		_ = next(ctx)
-		return nil
-	}
-	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) { return "", errors.New("smtp down") })
-	out, err := workflow.RunInline(bg, fl, "x", workflow.Intercept(bad))
-	if err == nil {
-		t.Fatalf("a failed job is done: %q", out)
-	}
-}
-
-// One that calls next again is judged by the last answer.
-func TestInterceptorThatRetries(t *testing.T) {
-	twice := func(ctx context.Context, _ workflow.CallInfo, next func(context.Context) error) error {
-		if next(ctx) == nil {
-			return nil
-		}
-		return next(ctx)
-	}
-	n := 0
-	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "a", rvAct{"a", func(context.Context, string) (string, error) {
-			if n++; n == 1 {
-				return "", errors.New("busy")
-			}
-			return "ok", nil
-		}}, "x")
-	})
-	if out, err := workflow.RunInline(bg, fl, "x", workflow.Intercept(twice)); out != "ok" || err != nil {
-		t.Fatalf("%q %v", out, err)
-	}
-}
-
 // A reset after the flow of a Spawn was replaced starts the new flow's children.
 func TestSpawnOfAnotherFlowAfterAReset(t *testing.T) {
 	st := journal.NewMemoryJournal()
@@ -263,33 +211,6 @@ func TestPanicInADeferAfterTheBody(t *testing.T) {
 				t.Fatalf("%q %v", out, err)
 			}
 		})
-	}
-}
-
-// An interceptor that tries the body again never enters a flow's body twice in
-// one pass: the second entry would make every Do again at the next position,
-// under a second key, and charge twice.
-func TestInterceptorThatRetriesTheBody(t *testing.T) {
-	again := func(ctx context.Context, _ workflow.CallInfo, next func(context.Context) error) error {
-		if next(ctx) == nil {
-			return nil
-		}
-		return next(ctx)
-	}
-	var keys []string
-	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		if _, err := workflow.Do(ctx, "charge", rvAct{"charge", func(c context.Context, in string) (string, error) {
-			k, _ := workflow.CallKey(c)
-			keys = append(keys, k)
-			return in, nil
-		}}, "x"); err != nil {
-			return "", err
-		}
-		return workflow.Do(ctx, "ship", rvAct{"ship", func(context.Context, string) (string, error) { return "", workflow.Permanent(errors.New("no courier")) }}, "x")
-	})
-	_, err := workflow.RunInline(bg, fl, "x", workflow.Intercept(again))
-	if len(keys) != 1 || !errors.Is(err, workflow.ErrMisuse) {
-		t.Fatalf("the body ran again: charged under %q, %v", keys, err)
 	}
 }
 

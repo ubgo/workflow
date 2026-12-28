@@ -333,15 +333,17 @@ func outcome[Out any](ref RunRef, o Outcome) (Out, error) {
 	return out, &RunError{Ref: ref, Status: o.Status, Resumable: !o.Status.Ended(), Err: endError(o.Codes, o.Status, o.Error, o.Code, o.Type)}
 }
 
-// Interceptor, CallInfo, Observer and Observed are how a host watches and
-// wraps what a flow does: an Interceptor wraps every call that really runs, an
-// Observer sees every record as it is saved and every change of a run's
-// status. They are the seam's types, so the seam owns their growth.
+// Hooks, CallInfo, CallResult, Observer and Observed are how a host watches
+// what a flow does: Hooks run before and after every try that really runs
+// (Before may derive its ctx or refuse it), an Observer sees every record as
+// it is saved and every change of a run's status. They are the seam's types,
+// so the seam owns their growth.
 type (
-	Interceptor = journal.Interceptor
-	CallInfo    = journal.CallInfo
-	Observer    = journal.Observer
-	Observed    = journal.Observed
+	Hooks      = journal.Hooks
+	CallInfo   = journal.CallInfo
+	CallResult = journal.CallResult
+	Observer   = journal.Observer
+	Observed   = journal.Observed
 )
 
 // StartInterceptor wraps every Start of a host: it may refuse, add labels or a

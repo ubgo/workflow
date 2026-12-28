@@ -260,37 +260,38 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 	sc := newScope(p, p.base, false)
 	sc.owner = p.own()
 	root := flowCtx{Context: p.base, sc: sc}
-	if p.flowCall != "" || p.req.Replay || len(p.req.Intercept) == 0 {
+	if p.flowCall != "" || p.req.Replay || len(p.req.Hooks) == 0 {
 		end.out, end.err = body(root)
-	} else { // so far a job: its whole body is one call
-		info := CallInfo{Run: p.req.Run, Key: journal.FromBody, Kind: journal.KindBody, Try: p.run.BodyTries, Labels: p.run.Labels}
-		end.err = p.intercept(callCtx{Context: p.base, cs: p.body}, info, p.entry(nil, true, func(c context.Context) (err error) {
-			end.out, err = body(WithValues(root, c))
-			return err
-		}))
+	} else { // so far a job: its whole body is one try
+		p.hookedBody(root, body, &end)
 	}
 	end.returned = true
 }
 
-// intercept runs fn inside the host's interceptors, the first outermost.
-func (p *pass) intercept(ctx context.Context, info CallInfo, fn func(context.Context) error) error {
-	called, failed := false, error(nil)
-	next := func(c context.Context) error {
-		called, failed = true, fn(c)
-		return failed
+// hookedBody runs a job's body as one try between the host's hooks. The body
+// runs here, once; After sees whether it parked, failed or panicked.
+func (p *pass) hookedBody(root flowCtx, body func(Ctx) ([]byte, error), end *bodyEnd) {
+	info := CallInfo{Run: p.req.Run, Key: journal.FromBody, Kind: journal.KindBody, Try: p.run.BodyTries}
+	ctx, ran, err := p.before(callCtx{Context: p.base, cs: p.body}, info)
+	var res CallResult
+	finished := false
+	defer func() {
+		if !finished {
+			if v := recover(); v != nil { // as root's own recover would
+				end.err, end.returned, end.panicked = panicError("in the flow's body", v), true, true
+				res.Err = end.err
+			} else { // the goroutine unwound at a park
+				res.Parked = true
+			}
+		}
+		p.after(ctx, info, ran, res)
+	}()
+	if err == nil {
+		end.out, end.err = body(WithValues(root, ctx))
+	} else {
+		end.err = err
 	}
-	for _, i := range slices.Backward(p.req.Intercept) {
-		inner := next
-		next = func(c context.Context) error { return i(c, info, inner) }
-	}
-	err := next(ctx)
-	if err == nil && !called {
-		return Permanent(fmt.Errorf("%w: an Interceptor returned nil for %s without calling next, so the call has no result", ErrMisuse, info.Key))
-	}
-	if err == nil { // an interceptor lost it: a call that failed has no result either
-		return failed
-	}
-	return err
+	res.Err, finished = end.err, true
 }
 
 func panicError(where string, v any) error {

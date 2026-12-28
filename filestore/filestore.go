@@ -68,7 +68,14 @@ func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Be
 	if err := s.t.hold(req.Run, req.Operator); err != nil {
 		return journal.Begun{}, err
 	}
+	returned := false
+	defer func() {
+		if !returned { // the table panicked: the lock file is given up, and the panic goes on
+			s.t.began(req.Run, journal.Lease{})
+		}
+	}()
 	b, err := s.Store.Begin(ctx, req)
+	returned = true
 	if err != nil { // a lease the failed write handed out was never saved: nothing will settle it
 		s.t.began(req.Run, journal.Lease{})
 		return b, err
@@ -424,6 +431,7 @@ func (x *tx) save() error {
 			}
 			if syncDir(x.t.runDir(id)) != nil {
 				x.t.unsynced = x.t.runDir(id) // it is written: the next Update syncs it first, or says why it cannot
+				return nil                    // the old index may come back after a power loss: its record files stay
 			}
 		}
 	}
