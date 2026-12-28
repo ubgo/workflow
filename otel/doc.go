@@ -1,11 +1,11 @@
 // Package otel adds OpenTelemetry tracing and metrics to flows, as one
-// workflow.Interceptor and one workflow.Observer:
+// workflow.Observer and one set of workflow.Hooks:
 //
 //	inst, err := otel.New(otel.WithTracerProvider(tp), otel.WithMeterProvider(mp))
-//	eng := engine.New(be, engine.Intercept(inst.Interceptor()), engine.Observe(inst.Observer()))
+//	eng := engine.New(be, engine.Observe(inst.Observer()), engine.Hook(inst.Hooks()))
 //
-// RunInline takes them as workflow.Intercept(inst.Interceptor()) and
-// workflow.Observe(inst.Observer()).
+// RunInline takes them as workflow.Observe(inst.Observer()) and
+// workflow.Hook(inst.Hooks()).
 //
 // # Providers
 //
@@ -14,47 +14,68 @@
 //
 // # Spans
 //
-// The Interceptor opens one span per try of a call that really runs: a Do, a
-// Run, or a job's whole body (a flow's first pass, until it saves a call that
-// runs or waits, is wrapped as a body too). A result a pass reads back from
-// the journal runs no try and makes no span. The span is a child of the span
-// the call's ctx holds: inside a body's span on that first pass, inside the
-// caller's span under RunInline, else a new trace. Names are SpanName's
-// ("workflow.do <action>", "workflow.run", "workflow.body") unless
-// WithSpanName sets them; the call's id is in workflow.call.key, never in a
-// name. The flow's name is on no span: the core's CallInfo does not carry it.
+// The Observer makes one span per pass of a run, from the run's status
+// events: it opens when the host shows the run running and ends at the next
+// status the host shows for that run (waiting, queued, done, failed,
+// changed, cancelled, continued). A run that parks and wakes has one span per
+// pass, each the root of its own trace, since a pass may run in another
+// process. The span is named by RunSpanName ("workflow.flow <flow>") unless
+// WithRunSpanName sets it, and carries workflow.run, workflow.flow,
+// workflow.flow.version, workflow.run.generation, workflow.run.attempt and,
+// when it ends, workflow.run.status. A failed or changed run's span records
+// the run's error and sets the span's status to Error, with
+// workflow.error.call (the failed call's key, when a call ended the run) and
+// workflow.error.code (the saved codes), read from the notice's fields; a
+// cancelled run's span is not an error.
 //
+// The Hooks make one span per try of a call that really runs (a Do, a Run),
+// a child of the run's span for this pass, found by CallInfo.Run; with no
+// run span open in this process (the host was given the Hooks without the
+// Observer) it is a child of the span the call's ctx holds. A result a pass
+// reads back from the journal runs no try and makes no span, and a job's
+// body has no hook, so its work shows only in the run's span. Names are
+// SpanName's ("workflow.do <action>", "workflow.run") unless WithSpanName
+// sets them; the call's id is in workflow.call.key, never in a name.
 // Attributes: workflow.run, workflow.call.key, workflow.call.kind,
-// workflow.call.try, workflow.call.action (a Do's), and workflow.call.outcome
-// when the try ends: ok, error, permanent, snooze, unwound or panic. An error,
-// a permanent failure and a panic record the error and set the span's status
-// to Error. A snooze is not an error, nor is a body that unwound because its
-// pass parked, continued as new or stopped: their status stays unset.
+// workflow.call.try, workflow.call.action (a Do's), and when the try ends
+// workflow.call.outcome (ok, error or permanent) and, for a failed try,
+// workflow.error.code. A failed try records its error and sets the span's
+// status to Error.
+//
+// Errors are only ever the saved form the host gives: Observed.Err and
+// CallResult.Err are rebuilt from what the journal keeps, so a sealing
+// codec's hidden text never reaches a span. The outcome is read from the
+// saved codes, never from the text.
 //
 // What a span cannot know:
 //
-//   - A body whose pass stops on a fault (a lost lease, a store error)
-//     unwinds the same way as one that parks, so its span says unwound with
-//     no error status. The core shows no fault to an Interceptor; the run's
-//     status and the workflow.run.status_changes metric tell the two apart.
+//   - A try that snoozed (workflow.Snooze) reads as an error: the saved form
+//     of a snooze carries no code that tells it apart. Its record is counted
+//     as status snooze in workflow.call.records.
+//   - An action's panic is a failed try like any error.
+//   - A pass whose end the host never shows (it lost its lease, or gave its
+//     run back) leaves its span open until the run's next pass in this
+//     process starts, or until 10,000 run spans are open; then it ends with
+//     no workflow.run.status.
+//   - A run whose whole-run Timeout passed before a pass began ends with no
+//     pass, so it has no run span; it is still counted.
 //   - A call with workflow.Timeout ends at the deadline only when its
-//     function heeds ctx. One that ignores ctx runs on, and its span ends
-//     when the function returns, with that longer duration and the outcome
-//     the core gives the try.
+//     function heeds ctx; its span ends when the core ends the try.
 //
 // Labels are never recorded unless asked: WithLabels(keys...) or
-// WithAllLabels records them as workflow.label.<key>, and WithTenant(key)
-// records one label as workflow.tenant. Inputs, outputs and saved errors'
-// payloads are never recorded.
+// WithAllLabels records them on a try's span as workflow.label.<key>, and
+// WithTenant(key) records one label as workflow.tenant. A run's span has no
+// labels: a status notice carries none. Inputs, outputs and payloads are
+// never recorded.
 //
 // # Metrics
 //
 // Both histograms use DurationBuckets, 5 ms to an hour. Counters have the
 // units {record}, {change} and {run}.
 //
-//   - workflow.call.try.duration (histogram, seconds): every try the
-//     Interceptor wraps, with workflow.call.kind, workflow.call.action and
-//     workflow.call.outcome.
+//   - workflow.call.try.duration (histogram, seconds): every try the Hooks
+//     watch, from Before to After, with workflow.call.kind,
+//     workflow.call.action and workflow.call.outcome.
 //   - workflow.call.records (counter): every saved record that ends a try or
 //     a call (status done, failed, retry or snooze; never an Event's line or
 //     a kept signal), with workflow.flow, workflow.call.kind,
@@ -71,12 +92,15 @@
 //     or cancelled, with workflow.flow and workflow.run.status. A failed run
 //     that a person resumes and that ends again is counted again.
 //
-// Run ids, call keys and labels never become metric attributes. A host shows
-// an Observer each record and each status change at most once, so a crash
-// can leave a count one short; nothing is counted twice.
+// Run ids, call keys, error codes and labels never become metric
+// attributes. A host shows an Observer each record and each status change at
+// most once, so a crash can leave a count one short; nothing is counted
+// twice.
 //
 // # Trace context from a start to its run
 //
-// A run's spans are not joined to the span that started it: the core has no
-// place yet that carries a trace context from Start to the run's passes.
+// A run's spans are not joined to the span that started it, nor to the
+// caller's span under RunInline: a status notice carries no ctx, and the
+// core has no place yet that carries a trace context from Start to the
+// run's passes.
 package otel

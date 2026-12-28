@@ -11,12 +11,13 @@ import (
 type Option func(*config)
 
 type config struct {
-	tp       trace.TracerProvider
-	mp       metric.MeterProvider
-	spanName func(workflow.CallInfo) string
-	keep     func(key string) bool
-	tenant   string
-	clock    clock.Clock
+	tp          trace.TracerProvider
+	mp          metric.MeterProvider
+	spanName    func(workflow.CallInfo) string
+	runSpanName func(workflow.Observed) string
+	keep        func(key string) bool
+	tenant      string
+	clock       clock.Clock
 }
 
 // WithTracerProvider sets where spans go. Without it no span is made: the
@@ -33,8 +34,15 @@ func WithSpanName(fn func(workflow.CallInfo) string) Option {
 	return func(c *config) { c.spanName = fn }
 }
 
-// WithLabels records the run labels with these keys on every span, as
-// workflow.label.<key>. Labels are off by default: they can carry customer
+// WithRunSpanName names a run's span for one pass. Keep the names to a small
+// set: never a run id.
+func WithRunSpanName(fn func(workflow.Observed) string) Option {
+	return func(c *config) { c.runSpanName = fn }
+}
+
+// WithLabels records the run labels with these keys on every try's span, as
+// workflow.label.<key>. A run's span has none: a status notice carries no
+// labels. Labels are off by default: they can carry customer
 // ids into a trace backend. They never become metric attributes.
 func WithLabels(keys ...string) Option {
 	set := make(map[string]bool, len(keys))
@@ -44,11 +52,11 @@ func WithLabels(keys ...string) Option {
 	return func(c *config) { c.keep = func(k string) bool { return set[k] } }
 }
 
-// WithAllLabels records every run label on every span.
+// WithAllLabels records every run label on every try's span.
 func WithAllLabels() Option { return func(c *config) { c.keep = func(string) bool { return true } } }
 
 // WithTenant records the run label named key as workflow.tenant on every
-// span. It is never a metric attribute.
+// try's span. It is never a metric attribute.
 func WithTenant(key string) Option { return func(c *config) { c.tenant = key } }
 
 // WithClock sets the clock that times a try for MetricTryDuration; spans

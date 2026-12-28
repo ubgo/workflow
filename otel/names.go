@@ -5,23 +5,28 @@ const ScopeName = "github.com/ubgo/workflow/otel"
 
 // The attribute keys of spans and metrics.
 const (
-	AttrRun         = "workflow.run"          // spans only: the run's id
-	AttrFlow        = "workflow.flow"         // metrics of the Observer: the flow's name
-	AttrCallKey     = "workflow.call.key"     // spans only: the call's position, "charge#0"
-	AttrCallKind    = "workflow.call.kind"    // do, run, body; on records also call, spawn, sleep, wait, select
-	AttrCallAction  = "workflow.call.action"  // a Do's action; on records also a wait's signal or a child's flow
-	AttrCallTry     = "workflow.call.try"     // spans only: the try, from 0
-	AttrCallOutcome = "workflow.call.outcome" // how a try ended: one of the Outcome values
-	AttrCallStatus  = "workflow.call.status"  // a saved record's status: done, failed, retry, snooze
-	AttrRunStatus   = "workflow.run.status"   // a run's status
-	AttrTenant      = "workflow.tenant"       // spans only, with WithTenant
-	AttrLabelPrefix = "workflow.label."       // spans only, with WithLabels or WithAllLabels: workflow.label.<key>
+	AttrRun           = "workflow.run"            // spans only: the run's id
+	AttrFlow          = "workflow.flow"           // the flow's name: on run spans and the Observer's metrics
+	AttrFlowVersion   = "workflow.flow.version"   // run spans only: the body's version
+	AttrRunGeneration = "workflow.run.generation" // run spans only: the generation, from 1
+	AttrRunAttempt    = "workflow.run.attempt"    // run spans only: the attempt, from 1
+	AttrCallKey       = "workflow.call.key"       // spans only: the call's position, "charge#0"
+	AttrCallKind      = "workflow.call.kind"      // do, run; on records also call, spawn, sleep, wait, select
+	AttrCallAction    = "workflow.call.action"    // a Do's action; on records also a wait's signal or a child's flow
+	AttrCallTry       = "workflow.call.try"       // spans only: the try, from 0
+	AttrCallOutcome   = "workflow.call.outcome"   // how a try ended: one of the Outcome values
+	AttrCallStatus    = "workflow.call.status"    // a saved record's status: done, failed, retry, snooze
+	AttrRunStatus     = "workflow.run.status"     // a run's status
+	AttrErrorCall     = "workflow.error.call"     // run spans only: the failed call that ended the pass, "charge#0"
+	AttrErrorCode     = "workflow.error.code"     // spans only: the saved error's codes, joined with "+"
+	AttrTenant        = "workflow.tenant"         // call spans only, with WithTenant
+	AttrLabelPrefix   = "workflow.label."         // call spans only, with WithLabels or WithAllLabels: workflow.label.<key>
 )
 
 // The metric names.
 const (
-	// MetricTryDuration is a histogram, in seconds, of every try the
-	// Interceptor wraps, with AttrCallKind, AttrCallAction and AttrCallOutcome.
+	// MetricTryDuration is a histogram, in seconds, of every try the Hooks
+	// watch, with AttrCallKind, AttrCallAction and AttrCallOutcome.
 	MetricTryDuration = "workflow.call.try.duration"
 	// MetricCallRecords counts saved call records that end a try or a call,
 	// with AttrFlow, AttrCallKind, AttrCallAction and AttrCallStatus.
@@ -38,14 +43,12 @@ const (
 	MetricRunEnds = "workflow.runs.ended"
 )
 
-// Outcome is how one try ended, as AttrCallOutcome says it.
+// Outcome is how one try ended, as AttrCallOutcome says it. It is read from
+// the try's error in its saved form, by its codes, never by its text.
 type Outcome string
 
 const (
 	OutcomeOK        Outcome = "ok"
 	OutcomeError     Outcome = "error"     // a failed try; the call's retry policy decides what follows
 	OutcomePermanent Outcome = "permanent" // a failure marked workflow.Permanent
-	OutcomeSnooze    Outcome = "snooze"    // workflow.Snooze: tried again later, not an error
-	OutcomeUnwound   Outcome = "unwound"   // a body's pass parked, continued as new or stopped: not an error
-	OutcomePanic     Outcome = "panic"     // a job's body panicked
 )

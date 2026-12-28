@@ -68,7 +68,7 @@ func TestEngineMetrics(t *testing.T) {
 			t.Errorf("%s has no points", m)
 		}
 		for k := range keys {
-			if k == wfotel.AttrRun || k == wfotel.AttrCallKey || k == wfotel.AttrCallTry || strings.HasPrefix(k, wfotel.AttrLabelPrefix) {
+			if k == wfotel.AttrRun || k == wfotel.AttrCallKey || k == wfotel.AttrCallTry || k == wfotel.AttrRunGeneration || k == wfotel.AttrRunAttempt || k == wfotel.AttrFlowVersion || k == wfotel.AttrErrorCall || k == wfotel.AttrErrorCode || strings.HasPrefix(k, wfotel.AttrLabelPrefix) {
 				t.Errorf("%s has attribute %s", m, k)
 			}
 		}
@@ -85,7 +85,7 @@ func TestNoGlobals(t *testing.T) {
 		t.Fatal(err)
 	}
 	fl := doFlow("otel-globals", tries())
-	if _, err := workflow.RunInline(context.Background(), fl, item{1}, workflow.Intercept(inst.Interceptor()), workflow.Observe(inst.Observer())); err != nil {
+	if _, err := workflow.RunInline(context.Background(), fl, item{1}, workflow.Observe(inst.Observer()), workflow.Hook(inst.Hooks())); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(spans.Ended()); n != 0 {

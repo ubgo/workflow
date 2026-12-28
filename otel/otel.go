@@ -12,11 +12,14 @@ import (
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
-// Instrumentation makes the Interceptor and the Observer of one tracer and
-// one meter. It keeps no state about runs, so one value serves every host.
+// Instrumentation makes the Hooks and the Observer of one tracer and one
+// meter. The only state it keeps is the span of each run's pass open in this
+// process, which the Observer opens and ends and the Hooks parent their spans
+// from, so one value serves every host of the process.
 type Instrumentation struct {
 	cfg       config
 	tracer    trace.Tracer
+	runs      runSpans
 	tryDur    metric.Float64Histogram
 	records   metric.Int64Counter
 	callDur   metric.Float64Histogram
@@ -24,11 +27,12 @@ type Instrumentation struct {
 	runEnds   metric.Int64Counter
 }
 
-// New builds the instrumentation. Give it to a host twice: its Interceptor
-// (engine.Intercept, workflow.Intercept) and its Observer (engine.Observe,
-// workflow.Observe). An error comes only from the meter.
+// New builds the instrumentation. Give it to a host twice: its Hooks
+// (engine.Hook, workflow.Hook) and its Observer (engine.Observe,
+// workflow.Observe). A try's span finds its run's span only when the same
+// host has both. An error comes only from the meter.
 func New(opts ...Option) (*Instrumentation, error) {
-	c := config{spanName: SpanName, clock: clock.Real{}}
+	c := config{spanName: SpanName, runSpanName: RunSpanName, clock: clock.Real{}}
 	for _, o := range opts {
 		o(&c)
 	}
@@ -40,6 +44,9 @@ func New(opts ...Option) (*Instrumentation, error) {
 	}
 	if c.spanName == nil {
 		c.spanName = SpanName
+	}
+	if c.runSpanName == nil {
+		c.runSpanName = RunSpanName
 	}
 	if c.clock == nil {
 		c.clock = clock.Real{}
@@ -65,9 +72,9 @@ func New(opts ...Option) (*Instrumentation, error) {
 	return i, nil
 }
 
-// SpanName is the default span name: "workflow.do <action>", "workflow.run"
-// or "workflow.body". It never holds a run id or an author's call id, which
-// can take many values; the call's key is the workflow.call.key attribute.
+// SpanName is the default name of a try's span: "workflow.do <action>" or
+// "workflow.run". It never holds a run id or an author's call id, which can
+// take many values; the call's key is the workflow.call.key attribute.
 func SpanName(c workflow.CallInfo) string {
 	switch c.Kind {
 	case journal.KindDo:
@@ -75,6 +82,10 @@ func SpanName(c workflow.CallInfo) string {
 	}
 	return "workflow." + string(c.Kind)
 }
+
+// RunSpanName is the default name of a run's span for one pass:
+// "workflow.flow <flow>". The run's id is the workflow.run attribute.
+func RunSpanName(o workflow.Observed) string { return "workflow.flow " + o.Flow }
 
 // DurationBuckets are the bucket bounds, in seconds, of both duration
 // histograms: 5 ms to an hour. A View in the app's MeterProvider replaces

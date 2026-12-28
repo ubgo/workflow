@@ -6,18 +6,24 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
-// Observer returns the host Observer: it counts run status changes and run
-// ends (MetricRunStatus, MetricRunEnds), and saved call records with the
+// Observer returns the host Observer. From the run status events it makes
+// one span per pass of a run: opened when the host shows the run running,
+// ended at the next status it shows for that run (waiting, queued, done,
+// failed, changed, cancelled, continued). It counts run status changes and
+// run ends (MetricRunStatus, MetricRunEnds), and saved call records with the
 // duration of finished calls (MetricCallRecords, MetricCallDuration). A host
 // shows each thing at most once, so after a crash the counts can be short by
 // one; they never count a thing twice. It never blocks.
 func (i *Instrumentation) Observer() workflow.Observer {
 	return func(o workflow.Observed) {
-		ctx := context.Background()
 		if o.Status != "" {
+			i.runSpan(o)
+			ctx := context.Background()
 			set := metric.WithAttributes(attribute.String(AttrFlow, o.Flow), attribute.String(AttrRunStatus, string(o.Status)))
 			i.runStatus.Add(ctx, 1, set)
 			if o.Status.Stopped() {
@@ -25,19 +31,68 @@ func (i *Instrumentation) Observer() workflow.Observer {
 			}
 			return
 		}
-		r := o.Record
-		if !counted(r) {
-			return
+		i.record(o)
+	}
+}
+
+// runSpan opens or ends the span of the run's pass.
+func (i *Instrumentation) runSpan(o workflow.Observed) {
+	if o.Status != journal.RunRunning {
+		if span := i.runs.end(o.Run); span != nil {
+			endRun(span, o)
 		}
-		attrs := []attribute.KeyValue{attribute.String(AttrFlow, o.Flow), attribute.String(AttrCallKind, string(r.Kind)), attribute.String(AttrCallStatus, string(r.Status))}
-		if r.Action != "" {
-			attrs = append(attrs, attribute.String(AttrCallAction, r.Action))
+		return
+	}
+	_, span := i.tracer.Start(context.Background(), i.cfg.runSpanName(o), trace.WithAttributes(
+		attribute.String(AttrRun, string(o.Run)),
+		attribute.String(AttrFlow, o.Flow),
+		attribute.Int(AttrFlowVersion, o.Version),
+		attribute.Int(AttrRunGeneration, o.Generation),
+		attribute.Int(AttrRunAttempt, o.Attempt),
+	))
+	replaced, evicted := i.runs.start(o.Run, span)
+	// a pass whose end was never shown here: it lost its lease or gave its
+	// run back. Its span ends now, with no status.
+	for _, s := range []trace.Span{replaced, evicted} {
+		if s != nil {
+			s.End()
 		}
-		set := metric.WithAttributes(attrs...)
-		i.records.Add(ctx, 1, set)
-		if r.Finished() && !r.Started.IsZero() && !r.Ended.Before(r.Started) {
-			i.callDur.Record(ctx, r.Ended.Sub(r.Started).Seconds(), set)
-		}
+	}
+}
+
+// endRun ends a pass's span with the status the host showed. A failed or
+// changed run's span records its error as saved, never the live one, with
+// the failed call's key and the codes.
+func endRun(span trace.Span, o workflow.Observed) {
+	span.SetAttributes(attribute.String(AttrRunStatus, string(o.Status)))
+	if o.Call != "" {
+		span.SetAttributes(attribute.String(AttrErrorCall, o.Call))
+	}
+	if o.Code != "" {
+		span.SetAttributes(attribute.String(AttrErrorCode, o.Code))
+	}
+	if o.Err != nil && (o.Status == journal.RunFailed || o.Status == journal.RunChanged) {
+		span.RecordError(o.Err)
+		span.SetStatus(codes.Error, o.Err.Error())
+	}
+	span.End()
+}
+
+// record counts a saved call record that ends a try or a call.
+func (i *Instrumentation) record(o workflow.Observed) {
+	r := o.Record
+	if !counted(r) {
+		return
+	}
+	attrs := []attribute.KeyValue{attribute.String(AttrFlow, o.Flow), attribute.String(AttrCallKind, string(r.Kind)), attribute.String(AttrCallStatus, string(r.Status))}
+	if r.Action != "" {
+		attrs = append(attrs, attribute.String(AttrCallAction, r.Action))
+	}
+	ctx := context.Background()
+	set := metric.WithAttributes(attrs...)
+	i.records.Add(ctx, 1, set)
+	if r.Finished() && !r.Started.IsZero() && !r.Ended.Before(r.Started) {
+		i.callDur.Record(ctx, r.Ended.Sub(r.Started).Seconds(), set)
 	}
 }
 

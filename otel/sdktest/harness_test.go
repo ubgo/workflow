@@ -41,7 +41,7 @@ func newRig(t *testing.T, opts ...wfotel.Option) *rig {
 
 // inline runs fl inline under the rig.
 func inline[In, Out any](r *rig, ctx context.Context, fl workflow.Flow[In, Out], in In) (Out, error) {
-	return workflow.RunInline(ctx, fl, in, workflow.Intercept(r.inst.Interceptor()), workflow.Observe(r.inst.Observer()))
+	return workflow.RunInline(ctx, fl, in, workflow.Observe(r.inst.Observer()), workflow.Hook(r.inst.Hooks()))
 }
 
 // onEngine runs one run of fl on the memory engine under the rig and waits
@@ -50,7 +50,7 @@ func onEngine[In, Out any](r *rig, fl workflow.Flow[In, Out], in In, opts ...wor
 	r.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	eng := engine.New(memory.New(), engine.Poll(10*time.Millisecond), engine.Intercept(r.inst.Interceptor()), engine.Observe(r.inst.Observer()))
+	eng := engine.New(memory.New(), engine.Poll(10*time.Millisecond), engine.Observe(r.inst.Observer()), engine.Hook(r.inst.Hooks()))
 	w := eng.Worker()
 	if err := w.Register(fl); err != nil {
 		r.t.Fatal(err)

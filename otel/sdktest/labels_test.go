@@ -9,7 +9,6 @@ import (
 )
 
 func TestLabels(t *testing.T) {
-	job := workflow.Define("otel-labels", func(ctx workflow.Ctx, in item) (item, error) { return in, nil })
 	labels := workflow.Labels(map[string]string{"region": "eu", "customer": "c-9"})
 	for _, c := range []struct {
 		name string
@@ -24,15 +23,15 @@ func TestLabels(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.opts...)
-			if _, err := onEngine(r, job, item{1}, labels); err != nil {
+			if _, err := onEngine(r, doFlow("otel-labels", tries()), item{1}, labels); err != nil {
 				t.Fatal(err)
 			}
-			body := r.named("workflow.body")
-			if len(body) != 1 {
+			do, run := r.named("workflow.do charge"), r.named("workflow.flow otel-labels")
+			if len(do) != 1 || len(run) != 1 {
 				t.Fatalf("spans %v", r.ended())
 			}
 			got := map[string]string{}
-			for _, kv := range body[0].Attributes() {
+			for _, kv := range do[0].Attributes() {
 				if k := string(kv.Key); strings.HasPrefix(k, wfotel.AttrLabelPrefix) || k == wfotel.AttrTenant {
 					got[k] = kv.Value.Emit()
 				}
@@ -45,9 +44,16 @@ func TestLabels(t *testing.T) {
 					t.Errorf("%s = %q, want %q", k, got[k], v)
 				}
 			}
-			for k := range r.keys(wfotel.MetricTryDuration) {
-				if strings.HasPrefix(k, wfotel.AttrLabelPrefix) || k == wfotel.AttrTenant {
-					t.Errorf("metric attribute %s", k)
+			for _, kv := range run[0].Attributes() {
+				if k := string(kv.Key); strings.HasPrefix(k, wfotel.AttrLabelPrefix) || k == wfotel.AttrTenant {
+					t.Errorf("run span attribute %s", k)
+				}
+			}
+			for _, m := range []string{wfotel.MetricTryDuration, wfotel.MetricCallRecords, wfotel.MetricRunStatus} {
+				for k := range r.keys(m) {
+					if strings.HasPrefix(k, wfotel.AttrLabelPrefix) || k == wfotel.AttrTenant {
+						t.Errorf("%s attribute %s", m, k)
+					}
 				}
 			}
 		})
