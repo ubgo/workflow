@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
+	"unicode/utf8"
 )
 
 // stickyWriter wraps the command output and keeps the first write error.
@@ -26,14 +28,93 @@ func (s *stickyWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// fprintf, fprintln and fprint print to an output that Run wrapped in a
+// fprintf and fprintln print to an output that Run wrapped in a
 // stickyWriter (or to stderr, where a failed write has nowhere left to be
 // reported). The stickyWriter keeps a write error and Run reports it once,
 // so the call sites do not check each print.
-func fprintf(w io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
+//
+// Every string, []string, error and fmt.Stringer argument goes through
+// clean first, because those carry text the server sent (run errors,
+// advice, labels, keys) and a terminal acts on the control characters
+// in them. The format string is ours and is printed as written.
+func fprintf(w io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(w, format, cleanArgs(a)...) }
 
-// fprintln is fmt.Fprintln for stickyWriter outputs; see fprintf.
-func fprintln(w io.Writer, a ...any) { _, _ = fmt.Fprintln(w, a...) }
+// fprintln is fmt.Fprintln for stickyWriter outputs, arguments cleaned;
+// see fprintf.
+func fprintln(w io.Writer, a ...any) { _, _ = fmt.Fprintln(w, cleanArgs(a)...) }
 
-// fprint is fmt.Fprint for stickyWriter outputs; see fprintf.
-func fprint(w io.Writer, a ...any) { _, _ = fmt.Fprint(w, a...) }
+// writeRaw writes s and a newline unchanged. Two callers use it: the
+// --json output, which is JSON whose encoder already escapes control
+// characters inside strings and which a script reads byte for byte, and
+// table.row, whose cells are already cleaned.
+func writeRaw(w io.Writer, s string) { _, _ = io.WriteString(w, s+"\n") }
+
+// cleanArgs returns a with every text argument cleaned.
+func cleanArgs(a []any) []any {
+	out := make([]any, len(a))
+	for i, v := range a {
+		switch v := v.(type) {
+		case string:
+			out[i] = clean(v)
+		case []string:
+			c := make([]string, len(v))
+			for j, s := range v {
+				c[j] = clean(s)
+			}
+			out[i] = c
+		case error:
+			out[i] = clean(v.Error())
+		case fmt.Stringer:
+			out[i] = clean(v.String())
+		default:
+			out[i] = v
+		}
+	}
+	return out
+}
+
+// clean makes s safe to print on a terminal: C0 control characters
+// (tab, newline and ESC included), DEL, C1 control characters
+// (U+0080 to U+009F) and bytes that are not UTF-8 are shown as Go
+// escapes (\t, \n, \r, \x1b, \u009b) instead of being sent to the
+// terminal, which would act on them (move the cursor, clear the screen,
+// set the clipboard).
+func clean(s string) string {
+	if !needsClean(s) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, "\\x%02x", s[i])
+		case r == '\t':
+			b.WriteString("\\t")
+		case r == '\n':
+			b.WriteString("\\n")
+		case r == '\r':
+			b.WriteString("\\r")
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, "\\x%02x", r)
+		case r >= 0x80 && r <= 0x9f:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// needsClean reports whether s holds anything clean would change.
+func needsClean(s string) bool {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if (r == utf8.RuneError && size == 1) || r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return true
+		}
+		i += size
+	}
+	return false
+}

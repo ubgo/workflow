@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"time"
 
@@ -252,25 +253,51 @@ func onlyStatuses(in, allowed, def []workflow.RunStatus, op string) ([]workflow.
 
 // each lists up to q.Limit matching runs and, unless it is a dry run, calls
 // do on each. Matched is the runs listed, Changed those do took, Failed the
-// rest (a run that moved on between the list and the call).
+// runs do refused on their own account (a run that moved on between the
+// list and the call: not found, ended, a conflict). Any other error (ctx
+// done, the backend unreachable, an error the library does not name)
+// stops the loop: each returns it with the counts so far, since counting
+// it against every remaining run would report an outage as refusals.
 func (a *Admin) each(ctx context.Context, q engine.RunQuery, dryRun bool, do func(workflow.RunID) error) (Bulk, error) {
 	q.Limit = limitOf(q.Limit)
 	ids, err := a.matching(ctx, q)
 	if err != nil {
 		return Bulk{}, err
 	}
-	b := Bulk{Matched: len(ids), DryRun: dryRun}
 	if dryRun {
-		return b, nil
+		return Bulk{Matched: len(ids), DryRun: true}, nil
 	}
+	return apply(ctx, ids, do)
+}
+
+// apply calls do on each id, counting as each describes.
+func apply(ctx context.Context, ids []workflow.RunID, do func(workflow.RunID) error) (Bulk, error) {
+	b := Bulk{Matched: len(ids)}
 	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return b, err
+		}
 		if err := do(id); err != nil {
+			if !perRun(ctx, err) {
+				return b, err
+			}
 			b.Failed++
 			continue
 		}
 		b.Changed++
 	}
 	return b, nil
+}
+
+// perRun reports whether err refuses one run (it names the run's state or
+// the request) rather than the whole loop: classify maps it to a client
+// error, and ctx is not done.
+func perRun(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	status, _ := classify(err)
+	return status < http.StatusInternalServerError
 }
 
 // matching lists up to q.Limit matching run ids, page by page.

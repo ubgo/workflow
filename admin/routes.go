@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,8 +30,8 @@ func (h *handler[P]) routes() {
 	m.HandleFunc("POST /runs/{id}/resume", h.runOp(ActionResumeRun, h.a.Resume))
 	m.HandleFunc("POST /runs/{id}/move", h.moveRun)
 	m.HandleFunc("POST /runs/{id}/send", h.send)
-	m.HandleFunc("POST /runs/cancel", h.bulk(ActionCancelRuns, h.a.CancelMatching))
-	m.HandleFunc("POST /runs/resume", h.bulk(ActionResumeRuns, h.a.ResumeMatching))
+	m.HandleFunc("POST /runs/cancel", h.bulk(ActionCancelRuns, liveStatuses, h.a.CancelMatching))
+	m.HandleFunc("POST /runs/resume", h.bulk(ActionResumeRuns, resumable, h.a.ResumeMatching))
 	m.HandleFunc("POST /runs/prune", h.prune)
 	m.HandleFunc("GET /pauses", h.pauses)
 	m.HandleFunc("POST /pause", h.pause(ActionPause, h.a.Pause))
@@ -108,12 +109,18 @@ func knownStatus(s workflow.RunStatus) bool {
 	return false
 }
 
-// list serves a page of runs; fixed, when set, replaces the status filter.
+// list serves a page of runs; fixed, when set, replaces the status filter,
+// and a status in the URL is then not read at all (the route ignores it,
+// so it is not refused either).
 func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		q, bad := queryOf(r.URL.Query())
+		v := r.URL.Query()
 		if fixed != nil {
-			q.Statuses = fixed
+			v.Del("status")
+		}
+		q, bad := queryOf(v)
+		if fixed != nil {
+			q.Statuses = slices.Clone(fixed)
 		}
 		if !h.authorize(w, r, action, Resource{Query: &q}) {
 			return
@@ -126,6 +133,10 @@ func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.Handle
 		if err != nil {
 			h.fail(w, r, err)
 			return
+		}
+		f := h.otherRuns(r)
+		for i := range p.Runs {
+			f.run(&p.Runs[i])
 		}
 		writeJSON(w, http.StatusOK, p)
 	}
@@ -152,39 +163,8 @@ func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	h.hideOtherRuns(r, &d)
+	h.otherRuns(r).detail(&d)
 	writeJSON(w, http.StatusOK, d)
-}
-
-// hideOtherRuns leaves out of a run's detail the child runs the caller may
-// not see (ActionShowRun on the child's own resource), and names no hidden
-// child in the advice.
-func (h *handler[P]) hideOtherRuns(r *http.Request, d *RunDetail) {
-	seen := map[workflow.RunID]bool{}
-	may := func(id workflow.RunID) bool {
-		ok, done := seen[id]
-		if !done {
-			ok = h.may(r, ActionShowRun, h.runResource(r, id))
-			seen[id] = ok
-		}
-		return ok
-	}
-	kept := d.Children[:0]
-	for _, c := range d.Children {
-		if may(c.Run) {
-			kept = append(kept, c)
-		}
-	}
-	d.Children = kept
-	if d.Advice == nil {
-		return
-	}
-	for i, s := range d.Advice.Steps {
-		if s.Run != "" && !may(s.Run) {
-			d.Advice.Steps[i] = Step{Supported: s.Supported, Title: "Fix the child run that stopped as changed",
-				Detail: "A child this run waits on stopped as changed, and you may not see it. Ask someone who may to fix the child: this run wakes by itself when the child is resumed, reset or cancelled."}
-		}
-	}
 }
 
 // resetBody is a reset's options, as the API takes them.
@@ -231,6 +211,7 @@ func (h *handler[P]) planReset(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	h.otherRuns(r).plan(&p)
 	writeJSON(w, http.StatusOK, p)
 }
 
@@ -283,7 +264,9 @@ func (h *handler[P]) done(w http.ResponseWriter, r *http.Request, res Resource) 
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "run": h.a.runOf(row)})
+	run := h.a.runOf(row)
+	h.otherRuns(r).run(&run)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "run": run})
 }
 
 // runOp serves a run's change that takes no options.
@@ -357,13 +340,21 @@ type bulkBody struct {
 	DryRun   bool                 `json:"dryRun,omitempty"`
 }
 
-func (h *handler[P]) bulk(action Action, op func(ctx context.Context, q engine.RunQuery, dryRun bool) (Bulk, error)) http.HandlerFunc {
+// bulk serves a bulk action over the runs a filter matches.
+//
+// The query Authorize sees is the one the operation runs: a filter without
+// statuses carries def (the statuses the operation picks then), and the
+// limit is the one the operation applies.
+func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx context.Context, q engine.RunQuery, dryRun bool) (Bulk, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var b bulkBody
 		if !readJSON(w, r, &b) {
 			return
 		}
-		q := engine.RunQuery{Flow: b.Flow, Statuses: b.Statuses, Labels: b.Labels, Limit: b.Limit}
+		q := engine.RunQuery{Flow: b.Flow, Statuses: b.Statuses, Labels: b.Labels, Limit: limitOf(b.Limit)}
+		if len(q.Statuses) == 0 {
+			q.Statuses = slices.Clone(def)
+		}
 		if !h.authorize(w, r, action, Resource{Query: &q, DryRun: b.DryRun}) {
 			return
 		}

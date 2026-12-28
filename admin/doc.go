@@ -12,8 +12,11 @@
 // history saved) carries its error and an Advice: what an operator can do
 // about it, in order.
 //
-// NewHandler serves the JSON API and the UI under any mount point. It is
-// closed by default: while Auth.Identify or Auth.Authorize is nil every path
+// NewHandler serves the JSON API and the UI under any mount point: mount it
+// with http.StripPrefix on the prefix without its trailing slash, for both
+// the prefix and the prefix with a slash (mux.Handle("/admin/",
+// http.StripPrefix("/admin", h)), and the same for "/admin"); GET of the
+// prefix leads to the UI under it. It is closed by default: while Auth.Identify or Auth.Authorize is nil every path
 // answers 403. Writes need Content-Type: application/json. Payloads (inputs,
 // outputs, signal values) are left out unless the Admin was made with
 // WithPayloads, and run labels unless it was made with WithLabels. A run's

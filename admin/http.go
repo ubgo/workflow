@@ -111,6 +111,10 @@ type call[P any] struct {
 	allowed bool
 	status  int
 	err     string
+	// bare is set when the request path was empty: the handler is mounted
+	// with http.StripPrefix on a prefix without a trailing slash and was
+	// asked for the prefix itself ("/admin").
+	bare bool
 }
 
 type callKey[P any] struct{}
@@ -137,6 +141,14 @@ func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, h.cfg.maxBody)
 	}
 	c := &call[P]{who: who}
+	if r.URL.Path == "" {
+		// ServeMux would answer an empty path with a redirect to "/", which
+		// leaves the mount; GET / answers it with a redirect to the UI
+		// under the mount instead (uiRedirect).
+		c.bare = true
+		r = r.Clone(r.Context())
+		r.URL.Path, r.URL.RawPath = "/", ""
+	}
 	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	h.mux.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), callKey[P]{}, c)))
 	write := r.Method != http.MethodGet && r.Method != http.MethodHead
@@ -288,8 +300,20 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
 	switch {
-	case err == nil, errors.Is(err, io.EOF):
-		return true
+	case errors.Is(err, io.EOF):
+		return true // no body: the route's zero options
+	case err == nil:
+		// One JSON value and nothing after it but space: "{} junk" or two
+		// values are refused, not read as the first.
+		more := dec.Decode(&json.RawMessage{})
+		if errors.Is(more, io.EOF) {
+			return true
+		}
+		err = errors.New("more data after the JSON value")
+		var tooBig *http.MaxBytesError
+		if errors.As(more, &tooBig) {
+			err = more
+		}
 	}
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {

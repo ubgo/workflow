@@ -154,7 +154,7 @@ func runPath(id string, rest ...string) string {
 // emit prints raw when --json is on, else calls table.
 func (e *env) emit(raw []byte, table func() error) error {
 	if e.asJSON {
-		fprintln(e.out, strings.TrimSpace(string(raw)))
+		writeRaw(e.out, strings.TrimSpace(string(raw)))
 		return nil
 	}
 	return table()
@@ -296,7 +296,7 @@ func printDetail(e *env, d detailJSON) error {
 		}
 	}
 	if !d.History {
-		fprintln(e.out, "\ncalls: the backend does not show history")
+		fprintf(e.out, "\ncalls: the backend does not show history\n")
 		return nil
 	}
 	fprintln(e.out)

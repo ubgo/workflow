@@ -4,7 +4,9 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
+	"strings"
 )
 
 // uiFiles is the web UI: one page, one style sheet, one script, written for
@@ -32,9 +34,32 @@ func (h *handler[P]) uiRedirect(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r, ActionUI, Resource{File: "index.html"}) {
 		return
 	}
+	loc := "ui/"
+	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil && c.bare {
+		loc = bareUILocation(r.RequestURI)
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Location", "ui/")
+	w.Header().Set("Location", loc)
 	w.WriteHeader(http.StatusFound)
+}
+
+// bareUILocation is the UI's address relative to a request for the mount
+// prefix itself, read from the request line because StripPrefix removed
+// the prefix from the URL: "/ops/admin" gives "./admin/ui/", and
+// "/ops/admin/" (a prefix with its slash stripped) gives "./ui/". "./"
+// keeps a segment with a colon from reading as a scheme. A request line
+// that cannot be read gives "./ui/".
+func bareUILocation(requestURI string) string {
+	u, err := url.ParseRequestURI(requestURI)
+	if err != nil {
+		return "./ui/"
+	}
+	p := u.EscapedPath()
+	seg := p[strings.LastIndex(p, "/")+1:]
+	if seg == "" {
+		return "./ui/"
+	}
+	return "./" + seg + "/ui/"
 }
 
 // uiFile serves one UI file, after Identify and Authorize like every route.

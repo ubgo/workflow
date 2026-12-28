@@ -83,3 +83,27 @@ func TestUIReachesAPI(t *testing.T) {
 		srv.Close()
 	}
 }
+
+// The mount prefix itself, with or without its slash, leads to the UI
+// under the mount, not to the root of the site.
+func TestBareMountReachesUI(t *testing.T) {
+	_, a, _ := changedRun(t)
+	h := admin.NewHandler(a, (&allowAll{}).auth())
+	for _, mount := range []string{"/admin", "/ops/a:b"} {
+		mux := http.NewServeMux()
+		mux.Handle(mount, http.StripPrefix(mount, h))
+		mux.Handle(mount+"/", http.StripPrefix(mount, h))
+		srv := httptest.NewServer(mux)
+		for _, start := range []string{mount, mount + "/"} {
+			res, err := srv.Client().Get(srv.URL + start)
+			if err != nil {
+				t.Fatalf("%s: %v", start, err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusOK || res.Request.URL.Path != mount+"/ui/" || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
+				t.Errorf("%s ended at %s with %d %s", start, res.Request.URL.Path, res.StatusCode, res.Header.Get("Content-Type"))
+			}
+		}
+		srv.Close()
+	}
+}

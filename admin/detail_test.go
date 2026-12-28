@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -17,8 +18,10 @@ var parent = workflow.Define("parent", func(ctx workflow.Ctx, in order) (receipt
 	return workflow.Call(ctx, "sub", orderV1, in)
 })
 
-// A run's detail names only the children the caller may see.
-func TestChildrenHidden(t *testing.T) {
+// An answer about one run names another run (a child, a parent, a child
+// a reset runs again) only when the caller may see
+// that other run.
+func TestOtherRunsHidden(t *testing.T) {
 	wd := newWorld(t)
 	eng := wd.serve(parent, orderV1)
 	h, err := parent.Start(wd.ctx, eng, order{ID: "p-1"})
@@ -28,29 +31,76 @@ func TestChildrenHidden(t *testing.T) {
 	wd.idle()
 	id := h.Ref().ID
 	a := admin.New(eng)
-	only := func(allowChildren bool) admin.RunDetail {
-		hd := admin.NewHandler(a, admin.Auth[user]{
+	// handler lets the caller see only the run named mine, unless all.
+	handler := func(mine workflow.RunID, all bool) http.Handler {
+		return admin.NewHandler(a, admin.Auth[user]{
 			Identify: func(*http.Request) (user, error) { return user{}, nil },
 			Authorize: func(_ context.Context, req admin.Request[user]) error {
-				if req.Resource.Run != "" && req.Resource.Run != id && !allowChildren {
+				if req.Resource.Run != "" && req.Resource.Run != mine && !all {
 					return errors.New("not yours")
 				}
 				return nil
 			},
 		})
-		rec := do(t, hd, "GET", "/runs/"+string(id), "")
-		var d admin.RunDetail
-		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &d) != nil {
-			t.Fatalf("%d %s", rec.Code, rec.Body)
-		}
-		return d
 	}
-	if d := only(true); len(d.Children) != 1 || d.ChildrenTotal != 1 {
+	get := func(hd http.Handler, path string, v any) {
+		t.Helper()
+		rec := do(t, hd, "GET", path, "")
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), v) != nil {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	var d admin.RunDetail
+	get(handler(id, true), "/runs/"+url.PathEscape(string(id)), &d)
+	if len(d.Children) != 1 || d.ChildrenTotal != 1 {
 		t.Fatalf("allowed: children %+v total %d", d.Children, d.ChildrenTotal)
 	}
-	if d := only(false); len(d.Children) != 0 || d.ChildrenTotal != 1 {
+	child := d.Children[0].Run
+	var p admin.ResetPlan
+	get(handler(id, true), "/runs/"+url.PathEscape(string(id))+"/reset-plan?from=~start", &p)
+	if n := planChildren(p); n != 1 {
+		t.Fatalf("allowed plan: %d children %+v", n, p.Again)
+	}
+	d = admin.RunDetail{}
+	get(handler(id, false), "/runs/"+url.PathEscape(string(id)), &d)
+	if len(d.Children) != 0 || d.ChildrenTotal != 1 {
 		t.Fatalf("refused: children %+v total %d", d.Children, d.ChildrenTotal)
 	}
+	p = admin.ResetPlan{}
+	get(handler(id, false), "/runs/"+url.PathEscape(string(id))+"/reset-plan?from=~start", &p)
+	if n := planChildren(p); n != 0 {
+		t.Fatalf("refused plan: %d children %+v", n, p.Again)
+	}
+	// The child's parent: shown when allowed, hidden in its detail, in a
+	// list and in a change's answer when not.
+	d = admin.RunDetail{}
+	get(handler(child, true), "/runs/"+url.PathEscape(string(child)), &d)
+	if d.Parent != id {
+		t.Fatalf("allowed parent %q, want %q", d.Parent, id)
+	}
+	d = admin.RunDetail{}
+	get(handler(child, false), "/runs/"+url.PathEscape(string(child)), &d)
+	if d.Parent != "" {
+		t.Fatalf("detail shows a hidden parent %q", d.Parent)
+	}
+	var pg admin.Page
+	get(handler(child, false), "/runs?flow=order", &pg)
+	if len(pg.Runs) != 1 || pg.Runs[0].ID != child || pg.Runs[0].Parent != "" {
+		t.Fatalf("list %+v", pg.Runs)
+	}
+	rec := do(t, handler(child, false), "POST", "/runs/"+url.PathEscape(string(child))+"/cancel", "{}")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), string(child)) || strings.Contains(rec.Body.String(), string(id)) {
+		t.Fatalf("cancel answer names the hidden parent: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// planChildren counts the children a reset plan names.
+func planChildren(p admin.ResetPlan) int {
+	n := 0
+	for _, c := range p.Again {
+		n += len(c.Children)
+	}
+	return n
 }
 
 // A later page of calls carries only the calls.

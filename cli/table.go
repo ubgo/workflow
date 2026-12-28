@@ -19,13 +19,14 @@ func newTable(w io.Writer, header ...string) *table {
 	return t
 }
 
-// row writes one row; a tab or newline inside a cell is replaced by a
-// space so it cannot break the columns.
+// row writes one row. Each cell goes through clean, so a tab, newline
+// or terminal escape inside a cell is shown escaped and cannot break the
+// columns or reach the terminal; the tabs between cells are ours.
 func (t *table) row(cells ...string) {
 	for i, c := range cells {
-		cells[i] = strings.NewReplacer("\t", " ", "\n", " ", "\r", " ").Replace(c)
+		cells[i] = clean(c)
 	}
-	fprintln(t.tw, strings.Join(cells, "\t"))
+	writeRaw(t.tw, strings.Join(cells, "\t"))
 }
 
 func (t *table) flush() error { return t.tw.Flush() }

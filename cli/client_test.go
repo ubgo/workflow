@@ -58,12 +58,30 @@ func TestURLRedacted(t *testing.T) {
 	u.User = url.UserPassword("alice", "hunter2")
 	ftp := *u
 	ftp.Scheme = "ftp"
-	for _, base := range []string{u.String(), ftp.String()} {
+	tok := *u
+	tok.User = nil
+	tok.RawQuery = "token=qsecret"
+	tok.Fragment = "fsecret"
+	for _, base := range []string{u.String(), ftp.String(), tok.String()} {
 		code, _, errw := runCLI(t, nil, map[string]string{EnvURL: base}, "health")
-		if code == ExitOK || strings.Contains(errw, "hunter2") || strings.Contains(errw, "alice") {
+		if code == ExitOK || leaksURL(errw) {
 			t.Errorf("%d %s", code, errw)
 		}
+		code, _, errw = runCLI(t, nil, nil, "--url", base, "health")
+		if code == ExitOK || leaksURL(errw) {
+			t.Errorf("--url: %d %s", code, errw)
+		}
 	}
+}
+
+// leaksURL reports whether s shows a secret of TestURLRedacted's URLs.
+func leaksURL(s string) bool {
+	for _, secret := range []string{"hunter2", "alice", "qsecret", "fsecret"} {
+		if strings.Contains(s, secret) {
+			return true
+		}
+	}
+	return false
 }
 
 // version set made its change: a failed read after it warns and exits 0.
@@ -83,10 +101,10 @@ func TestVersionSetReadFails(t *testing.T) {
 
 // Help never prints the password of the URL from the environment.
 func TestHelpRedactsURL(t *testing.T) {
-	u := &url.URL{Scheme: "https", Host: "ops.example", Path: "/admin", User: url.UserPassword("alice", "hunter2")}
+	u := &url.URL{Scheme: "https", Host: "ops.example", Path: "/admin", User: url.UserPassword("alice", "hunter2"), RawQuery: "token=qsecret", Fragment: "fsecret"}
 	for _, args := range [][]string{{"help", "runs"}, {"runs", "--help"}} {
 		_, out, _ := runCLI(t, nil, map[string]string{EnvURL: u.String()}, args...)
-		if strings.Contains(out, "hunter2") || strings.Contains(out, "alice") || !strings.Contains(out, "ops.example") {
+		if leaksURL(out) || !strings.Contains(out, "ops.example") {
 			t.Errorf("%q printed %s", args, out)
 		}
 	}

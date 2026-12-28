@@ -146,10 +146,14 @@ func redactURL(s string) string {
 	return redact(u)
 }
 
-// redact is u without its user and password, for error text.
+// redact is u without its user, password, query and fragment, for error
+// and help text: a token passed as ?token=X or #token=X must not be
+// printed any more than one passed as user:password@.
 func redact(u *url.URL) string {
 	c := *u
 	c.User = nil
+	c.RawQuery, c.ForceQuery = "", false
+	c.Fragment, c.RawFragment = "", ""
 	return c.String()
 }
 
