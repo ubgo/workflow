@@ -100,6 +100,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) {
 	if k.lost() {
 		return
 	}
+	stopped := ctx.Err() != nil // the host stops the pass: given back due now
 	ctx = context.WithoutCancel(ctx)
 	now, err := p.e.now(ctx)
 	if err != nil {
@@ -107,7 +108,9 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) {
 		return
 	}
 	set := res.Settlement(p.id, now)
-	if res.End == journal.PassLost && res.GaveBack {
+	if set.Abandon && !stopped && set.DueAt.Before(now.Add(p.e.opt.giveBack)) {
+		// a codec that lacks a key, or a store error that may last: try again
+		// after the give-back delay, never at every poll
 		set.DueAt = now.Add(p.e.opt.giveBack)
 	}
 	p.timeoutDue(&set)

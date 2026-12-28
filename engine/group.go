@@ -87,6 +87,9 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		}
 		nr.Limits = keys
 	}
+	if err := s.e.interceptChild(ctx, &nr, it.Input, workflow.RunRef{Flow: s.parent.Flow, ID: req.Parent}); err != nil {
+		return NewRun{}, err
+	}
 	return nr, nil
 }
 

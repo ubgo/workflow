@@ -1,0 +1,51 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/ubgo/workflow"
+)
+
+// InterceptStart wraps every Start, Call and Spawn of the engine with
+// interceptors, the first outermost (design 6.4): each may refuse, add
+// labels or a source, or pass the request on.
+func InterceptStart(fns ...workflow.StartInterceptor) Option {
+	return optionFunc(func(o *options) { o.startIntercept = append(o.startIntercept, fns...) })
+}
+
+// intercepted runs req through the start interceptors, then last.
+func (e *Engine) intercepted(ctx context.Context, req workflow.StartRequest, last func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+	next := last
+	for i := len(e.opt.startIntercept) - 1; i >= 0; i-- {
+		f, inner := e.opt.startIntercept[i], next
+		next = func(ctx context.Context, r workflow.StartRequest) (workflow.RunRef, error) { return f(ctx, r, inner) }
+	}
+	return next(ctx, req)
+}
+
+// interceptChild passes one child start through the interceptors. The child
+// is created with its group, in one write, so an interceptor sees it as a
+// start whose ref is already known; what it may change is the child's
+// labels, source, queue and priority. A refusal fails the call that starts
+// it.
+func (e *Engine) interceptChild(ctx context.Context, nr *NewRun, input []byte, parent workflow.RunRef) error {
+	if len(e.opt.startIntercept) == 0 {
+		return nil
+	}
+	req := workflow.StartRequest{Flow: nr.Flow, Version: nr.Version, Input: input, Writer: nr.Writer, Key: nr.Key,
+		Queue: nr.Queue, Priority: nr.Priority, Labels: nr.Labels, Source: nr.Source, Parent: parent, Limits: nr.Limits}
+	passed := false
+	_, err := e.intercepted(ctx, req, func(_ context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
+		if err := e.reserved(r); err != nil {
+			return workflow.RunRef{}, err
+		}
+		passed = true
+		nr.Labels, nr.Source, nr.Queue, nr.Priority = r.Labels, r.Source, r.Queue, r.Priority
+		return workflow.RunRef{Flow: nr.Flow, ID: nr.ID}, nil
+	})
+	if err == nil && !passed {
+		err = fmt.Errorf("%w: a StartInterceptor returned without calling next for a child of %s", workflow.ErrMisuse, parent.ID)
+	}
+	return err
+}

@@ -45,6 +45,7 @@ type options struct {
 	startOnly       bool
 	noScheduler     bool
 	keptKeys        time.Duration
+	startIntercept  []workflow.StartInterceptor
 }
 
 // Option is an option of New.

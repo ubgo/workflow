@@ -190,10 +190,20 @@ func dueTicks(r ScheduleRow, now time.Time) ([]time.Time, time.Time, error) {
 			missed = append(missed[:0], t)
 		}
 		if len(missed)+len(onTime) >= fireBatch {
-			return append(missed, onTime...), s.Next(t, loc), nil
+			return pick(r.Def.Misfire, missed, onTime), s.Next(t, loc), nil
 		}
 	}
-	return append(missed, onTime...), t, nil
+	return pick(r.Def.Misfire, missed, onTime), t, nil
+}
+
+// pick is what fires of the ticks found: FireOnce fires one run for all of
+// them, the newest; the others fire every tick they kept.
+func pick(p workflow.MisfirePolicy, missed, onTime []time.Time) []time.Time {
+	all := append(missed, onTime...)
+	if p == workflow.FireOnce && len(all) > 1 {
+		return all[len(all)-1:]
+	}
+	return all
 }
 
 // startTick creates the run of one tick: under the tick's key, kept, pinned

@@ -13,6 +13,11 @@ import (
 // Start implements workflow.Host: it creates the run, or finds the run its
 // key names (ErrExists, with that run's ref).
 func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	return e.intercepted(ctx, req, e.start)
+}
+
+// start is Start past the interceptors.
+func (e *Engine) start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
 	ref := workflow.RunRef{Flow: req.Flow}
 	nr, err := e.newRun(ctx, req)
 	if err != nil {
