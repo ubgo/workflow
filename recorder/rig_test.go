@@ -129,7 +129,7 @@ func newRig(t *testing.T, o rigOpts, defs ...workflow.Definition) *rig {
 // settle waits until the engine is idle and the recorder wrote everything.
 func (r *rig) settle() {
 	r.t.Helper()
-	if err := r.eng.Idle(r.ctx); err != nil {
+	if err := idle(r.ctx, r.eng); err != nil {
 		r.t.Fatal(err)
 	}
 	if err := r.rec.Flush(r.ctx); err != nil {
@@ -189,3 +189,24 @@ func engineNew(be engine.Backend) *engine.Engine { return engine.New(be) }
 type noQuery struct{ *memory.Backend }
 
 func (b noQuery) Has(c engine.Capability) bool { return c != engine.CapQuery && b.Backend.Has(c) }
+
+// idle waits until the engine is idle. Worker.Idle needs two loop steps after
+// it is called but wakes the loop once, so a worker already waiting in its
+// select can run one step and then sleep on the fake clock for good; a second,
+// short Idle call now and then wakes the loop again until the first returns.
+func idle(ctx context.Context, eng *engine.Engine) error {
+	done := make(chan error, 1)
+	go func() { done <- eng.Idle(ctx) }()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-tick.C:
+			poke, cancel := context.WithTimeout(ctx, time.Millisecond)
+			_ = eng.Idle(poke)
+			cancel()
+		}
+	}
+}

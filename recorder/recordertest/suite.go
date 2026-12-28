@@ -78,6 +78,10 @@ func runMerge(t *testing.T, s recorder.Store) {
 	if r.Flow != "order" || r.Key != "k" || r.Source != "api" || r.Labels["a"] != "1" || len(r.Labels) != 1 || !r.Created.Equal(t0.Add(-time.Minute)) {
 		t.Fatalf("names replaced: %+v", r)
 	}
+	// labels that came with a later write are searchable
+	if p, err := s.Runs(context.Background(), recorder.Query{Labels: map[string]string{"a": "1"}}); err != nil || len(p.Runs) != 1 {
+		t.Fatalf("labels of a later write not searchable: %+v %v", p, err)
+	}
 	if r.Status != workflow.StatusDone || string(r.Output) != `{"n":1}` || r.OutputSize != 7 || r.OutputCodec != "json" || string(r.Input) != `{"in":1}` {
 		t.Fatalf("status write lost: %+v", r)
 	}
@@ -311,6 +315,12 @@ func pruneStages(t *testing.T, s recorder.Store) {
 	}
 	if _, err := s.Run(ctx, "old"); !errors.Is(err, workflow.ErrNotFound) {
 		t.Fatalf("old run kept: %v", err)
+	}
+	// a dropped run takes its calls along: one written again under its id
+	// starts empty
+	put(t, s, recorder.Run{ID: "old", Flow: "f", Status: workflow.StatusRunning, At: now})
+	if r := get(t, s, "old"); len(r.Calls) != 0 {
+		t.Fatalf("calls of a dropped run kept: %+v", r.Calls)
 	}
 	for _, id := range []workflow.RunID{"mid", "new"} {
 		if r := get(t, s, id); !r.Trimmed || len(r.Calls) != 0 {
