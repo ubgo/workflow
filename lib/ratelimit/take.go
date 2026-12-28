@@ -9,6 +9,17 @@ import (
 	"github.com/ubgo/workflow"
 )
 
+// waitSuffix names a Take's wait: id+waitSuffix.
+const waitSuffix = ".wait"
+
+// maxIDLen is the workflow package's limit on a call id, in bytes
+// (TestWaitIDLimitIsTheCore pins the two together).
+const maxIDLen = 128
+
+// waitRetry is the wait's own policy: one try, no Until. The wait only
+// snoozes, which spends no try, so it never needs a second one.
+var waitRetry = workflow.RetryPolicy{Attempts: 1}
+
 // drawIn is the saved input of a Take's draw.
 type drawIn struct {
 	Key  string  `json:"key"`
@@ -35,7 +46,10 @@ func (a draw) Run(ctx context.Context, in drawIn) (time.Time, error) {
 }
 
 // NoEffect says a draw leaves nothing to undo or repeat: undo needs no undo
-// action for it, and a reset preview never flags it.
+// action for it, and a reset preview never flags it. A draw does change the
+// shared bucket, yet there is nothing to give back: a reservation is spent by
+// the time it is due, and one made by a run that never calls only slows the
+// others for its slot, the over-count Take's doc names.
 func (draw) NoEffect() bool { return true }
 
 // A rehearsal draws nothing: it makes no limited call either.
@@ -91,21 +105,33 @@ func (wait) DryRun(context.Context, waitIn) (struct{}, error) { return struct{}{
 // is left; each such snooze counts toward the workflow package's limit of 100
 // per call, so keep the two clocks the same.
 //
-// A worker that dies after the draw and before its result is saved draws
-// again when the run is taken back: the bucket over-counts, never
-// under-counts. A store error is a failed try of the draw, under the flow's
-// retry policy. A cost below 0, NaN or infinite is refused before any call;
-// a cost above Capacity can never fit and fails the draw at once. Both are
-// Permanent errors wrapping workflow.ErrMisuse.
+// Both calls carry their own retry policy, never the flow's default, so a
+// flow's Until never cuts a wait short: the draw retries a store error under
+// the Limit's draw policy (WithDrawRetry), and the wait has no Until (it only
+// snoozes, and fails no try).
+//
+// The bucket over-counts, never under-counts: a worker that dies after the
+// draw and before its result is saved draws again when the run is taken
+// back; a run cancelled while it waits keeps its reservation; and a reset to
+// before the Take draws again.
+//
+// The suffix ".wait" is reserved: an id is refused before any draw when
+// id+".wait" is not a valid call id (longer than 128 bytes). A cost below 0,
+// NaN or infinite is refused before any call; a cost above Capacity can never
+// fit and fails the draw at once. Each is a Permanent error wrapping
+// workflow.ErrMisuse.
 func Take(ctx workflow.Ctx, id string, l *Limit, key string, cost float64) error {
 	if !(cost >= 0) || math.IsInf(cost, 0) { // never valid, whatever the bucket: safe on replay too
 		return workflow.Permanent(fmt.Errorf("%w: ratelimit: cost %v is not a finite number from 0", workflow.ErrMisuse, cost))
 	}
-	due, err := workflow.Do(ctx, id, draw{l}, drawIn{Key: key, Cost: cost})
+	if len(id)+len(waitSuffix) > maxIDLen {
+		return workflow.Permanent(fmt.Errorf("%w: ratelimit: id %.20q... is %d bytes; Take adds %q, and a call id holds at most %d", workflow.ErrMisuse, id, len(id), waitSuffix, maxIDLen))
+	}
+	due, err := workflow.Do(ctx, id, draw{l}, drawIn{Key: key, Cost: cost}, workflow.Retry(l.drawRetry))
 	if err != nil {
 		return err
 	}
-	_, err = workflow.Do(ctx, id+".wait", wait{l}, waitIn{Due: due})
+	_, err = workflow.Do(ctx, id+waitSuffix, wait{l}, waitIn{Due: due}, workflow.Retry(waitRetry))
 	return err
 }
 

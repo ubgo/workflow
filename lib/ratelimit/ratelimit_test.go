@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -255,6 +256,7 @@ func TestTakeBurst(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	const n = 200
+	const slack = time.Millisecond
 	spec := ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 50}
 	l, _ := ratelimit.New(nil, spec)
 	var mu sync.Mutex
@@ -298,7 +300,9 @@ func TestTakeBurst(t *testing.T) {
 		if !ok {
 			t.Fatalf("run %d saved no draw: %v", i, ks[i].due)
 		}
-		if ran[i].Before(due) {
+		// Wall times: a due time saved as JSON loses the monotonic reading, and
+		// the wall clock may be slewed by a few microseconds meanwhile.
+		if ran[i].Before(due.Add(-slack)) {
 			t.Fatalf("run %d called at %v, before its slot at %v", i, ran[i], due)
 		}
 		slots = append(slots, slot{due, ran[i], i})
@@ -306,7 +310,8 @@ func TestTakeBurst(t *testing.T) {
 	slices.SortFunc(slots, func(a, b slot) int { return a.due.Compare(b.due) })
 	gap := time.Second / 50
 	for k := 1; k < n; k++ {
-		if d := slots[k].due.Sub(slots[k-1].due); d < gap-time.Microsecond {
+		// Two runs in one slot would be 0 apart; slack only absorbs clock slew.
+		if d := slots[k].due.Sub(slots[k-1].due); d < gap-slack {
 			t.Fatalf("slots %d and %d are %v apart, want %v: two runs share a slot", slots[k-1].i, slots[k].i, d, gap)
 		}
 	}
@@ -348,6 +353,96 @@ func TestTakeInBranches(t *testing.T) {
 	}
 	if len(k.due) != 2 || k.maxSnoozes() > 1 {
 		t.Fatalf("draws %v, waits %v: want one draw per branch, each wait at most one snooze", k.due, k.snoozes)
+	}
+}
+
+// flaky is a BucketStore whose Reserve fails the first fails times.
+type flaky struct {
+	ratelimit.MemoryBuckets
+	fails atomic.Int32
+}
+
+func (f *flaky) Reserve(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
+	if f.fails.Add(-1) >= 0 {
+		return 0, errors.New("store unreachable")
+	}
+	return f.MemoryBuckets.Reserve(ctx, key, spec, cost, now)
+}
+
+// TestTakeOwnPolicies: a flow whose default policy has an Until shorter than
+// the wait still waits its slot out, and a store error is retried under the
+// Limit's draw policy, not the flow's (which here retries nothing).
+func TestTakeOwnPolicies(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	clk := clock.NewFake(t0)
+	l, _ := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 0.1}, ratelimit.WithClock(clk))
+	fl := workflow.Define("crm.until", func(ctx workflow.Ctx, _ int) (int, error) {
+		for _, id := range []string{"first", "second"} {
+			if err := ratelimit.Take(ctx, id, l, "crm", 1); err != nil {
+				return 0, err
+			}
+		}
+		return 1, nil
+	}, workflow.Retry(workflow.RetryPolicy{Attempts: 3, Until: 5 * time.Second}))
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk)); err != nil {
+		t.Fatalf("a 10s slot under a flow whose Until is 5s: %v", err)
+	}
+	if waited := clk.Now().Sub(t0); waited != 10*time.Second {
+		t.Fatalf("waited %v, want the 10s slot", waited)
+	}
+
+	once := func(opts ...ratelimit.Option) error {
+		store := &flaky{}
+		store.fails.Store(1)
+		l, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1}, append(opts, ratelimit.WithClock(clk))...)
+		fl := workflow.Define("crm.flaky", func(ctx workflow.Ctx, _ int) (int, error) {
+			return 1, ratelimit.Take(ctx, "limit", l, "crm", 1)
+		})
+		_, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk))
+		return err
+	}
+	if err := once(); err != nil {
+		t.Fatalf("one store error under the default draw policy: %v", err)
+	}
+	if err := once(ratelimit.WithDrawRetry(workflow.RetryPolicy{Attempts: 1})); err == nil {
+		t.Fatal("one store error under a draw policy of one try: the Take passed")
+	}
+}
+
+// TestWaitIDLimitIsTheCore: Take refuses, before any draw, an id whose wait
+// id would pass the workflow package's limit, and that limit is the core's.
+func TestWaitIDLimitIsTheCore(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := &counting{}
+	l, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1})
+	take := func(id string) error {
+		var got error
+		fl := workflow.Define("crm.ids", func(ctx workflow.Ctx, _ int) (int, error) {
+			got = ratelimit.Take(ctx, id, l, "crm", 0)
+			return 0, nil
+		})
+		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal())); err != nil {
+			return err
+		}
+		return got
+	}
+	if err := take(strings.Repeat("a", 128-len(".wait"))); err != nil || store.draws.Load() != 1 {
+		t.Fatalf("the longest id: %v, %d draws", err, store.draws.Load())
+	}
+	if err := take(strings.Repeat("a", 129-len(".wait"))); !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) || store.draws.Load() != 1 {
+		t.Fatalf("an id one byte too long: %v, %d draws; want a permanent ErrMisuse and no draw", err, store.draws.Load())
+	}
+	// The core's own limit: 128 bytes pass, 129 fail the run.
+	noop := act("noop", func(_ context.Context, p int) (int, error) { return p, nil })
+	for n, ok := range map[int]bool{128: true, 129: false} {
+		fl := workflow.Define("crm.core", func(ctx workflow.Ctx, _ int) (int, error) {
+			return workflow.Do(ctx, strings.Repeat("a", n), noop, 1)
+		})
+		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal())); (err == nil) != ok {
+			t.Fatalf("a core call id of %d bytes: %v; the limit Take checks is no longer the core's", n, err)
+		}
 	}
 }
 

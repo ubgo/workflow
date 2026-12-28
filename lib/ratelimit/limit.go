@@ -30,10 +30,15 @@ var ErrThrottled = errors.New("ratelimit: upstream rate limit reached")
 
 // Limit is a leaky-bucket limit over a BucketStore. Build it with New.
 type Limit struct {
-	store BucketStore
-	spec  BucketSpec
-	clk   clock.Clock
+	store     BucketStore
+	spec      BucketSpec
+	clk       clock.Clock
+	drawRetry workflow.RetryPolicy
 }
+
+// DefaultDrawRetry is how Take's draw retries a store error: three tries,
+// 100ms then 200ms apart.
+var DefaultDrawRetry = workflow.RetryPolicy{Attempts: 3, Initial: 100 * time.Millisecond, Max: time.Second}
 
 // Option changes a Limit.
 type Option interface{ apply(*Limit) }
@@ -52,6 +57,13 @@ func WithClock(c clock.Clock) Option {
 	})
 }
 
+// WithDrawRetry sets how Take's draw retries a store error (DefaultDrawRetry
+// by default). It is the draw's own policy: the flow's default never applies
+// to Take's calls.
+func WithDrawRetry(p workflow.RetryPolicy) Option {
+	return optionFunc(func(l *Limit) { l.drawRetry = p })
+}
+
 // New returns a limit over store with spec. A nil store is a new
 // MemoryBuckets. It refuses a spec that is not positive and finite, with an
 // error wrapping workflow.ErrMisuse.
@@ -62,7 +74,7 @@ func New(store BucketStore, spec BucketSpec, opts ...Option) (*Limit, error) {
 	if store == nil {
 		store = &MemoryBuckets{}
 	}
-	l := &Limit{store: store, spec: spec, clk: clock.Real{}}
+	l := &Limit{store: store, spec: spec, clk: clock.Real{}, drawRetry: DefaultDrawRetry}
 	for _, o := range opts {
 		o.apply(l)
 	}
