@@ -262,7 +262,12 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 		end.out, end.err = body(root)
 	} else { // so far a job: its whole body is one call
 		info := CallInfo{Run: p.req.Run, Key: journal.FromBody, Kind: journal.KindBody, Try: p.run.BodyTries, Labels: p.run.Labels}
+		entered := false
 		end.err = p.intercept(callCtx{Context: p.base, cs: p.body}, info, func(c context.Context) (err error) {
+			if entered { // a second entry would make every saved call again at the next position, under new keys
+				return Permanent(fmt.Errorf("%w: an Interceptor called next again for the body of run %s: a body runs once in a pass (retry a job with JobRetry)", ErrMisuse, p.req.Run))
+			}
+			entered = true
 			end.out, err = body(WithValues(root, c))
 			return err
 		})

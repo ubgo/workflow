@@ -265,3 +265,31 @@ func TestPanicInADeferAfterTheBody(t *testing.T) {
 		})
 	}
 }
+
+// An interceptor that tries the body again never enters a flow's body twice in
+// one pass: the second entry would make every Do again at the next position,
+// under a second key, and charge twice.
+func TestInterceptorThatRetriesTheBody(t *testing.T) {
+	again := func(ctx context.Context, _ workflow.CallInfo, next func(context.Context) error) error {
+		if next(ctx) == nil {
+			return nil
+		}
+		return next(ctx)
+	}
+	var keys []string
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", rvAct{"charge", func(c context.Context, in string) (string, error) {
+			k, _ := workflow.CallKey(c)
+			keys = append(keys, k)
+			return in, nil
+		}}, "x"); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "ship", rvAct{"ship", func(context.Context, string) (string, error) { return "", workflow.Permanent(errors.New("no courier")) }}, "x")
+	})
+	_, err := workflow.RunInline(bg, fl, "x", workflow.Intercept(again))
+	if len(keys) != 1 || !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("the body ran again: charged under %q, %v", keys, err)
+	}
+}
+
