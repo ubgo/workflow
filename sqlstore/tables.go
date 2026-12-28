@@ -18,12 +18,13 @@ const (
 	tblRunLimits = "run_limits"
 	tblPauses    = "pauses"
 	tblSchedules = "schedules"
+	tblBuckets   = "buckets"
 )
 
 // tables is every table Migrate creates, in order.
 func tables() []decl.Table {
 	return []decl.Table{runsTable(), recordsTable(), metaTable(), flowsTable(), nodesTable(), limitsTable(), runLimitsTable(),
-		pausesTable(), schedulesTable()}
+		pausesTable(), schedulesTable(), bucketsTable()}
 }
 
 // runsTable: one row is one run, from its start to its end. The run's
@@ -263,5 +264,22 @@ func schedulesTable() decl.Table {
 		},
 		Key:     decl.Keys("flow", "name"),
 		Indexes: []decl.Index{decl.Ix("next_at")},
+	}
+}
+
+// bucketsTable: one row is one leaky bucket of a rate limit (Buckets): its
+// level and the time it was last drained to. The key is hashed so a key of
+// any length fits the primary key.
+func bucketsTable() decl.Table {
+	return decl.Table{
+		Stem: tblBuckets,
+		Type: "Bucket",
+		Cols: []decl.Column{
+			decl.Col("key_hash", decl.ID),
+			decl.Col("bkey", decl.Text),
+			decl.Col("level", decl.Float),
+			decl.Col("at", decl.Int),
+		},
+		Key: decl.Keys("key_hash"),
 	}
 }

@@ -1,0 +1,125 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+)
+
+// Buckets is a durable store of leaky buckets, shared by every process on
+// the database: the store lib/ratelimit's BucketStore names (design 7,
+// 16.1 M3). Its methods take the bucket's capacity and leak as numbers, so
+// this package does not import the library (a backend never imports a
+// library, design 9.3); an adapter of a few lines turns it into a
+// ratelimit.BucketStore.
+//
+// Each call is one transaction that locks the bucket's row, so a check and
+// its add are one atomic step across processes. A bucket's time never
+// moves backwards: a now older than the row's leaks nothing.
+type Buckets struct{ s *Store }
+
+// Buckets returns the store's bucket store; its table is created by
+// Migrate.
+func (s *Store) Buckets() *Buckets { return &Buckets{s: s} }
+
+func validBucket(capacity, leak float64) error {
+	if !(capacity > 0) || !(leak > 0) || math.IsInf(capacity, 0) || math.IsInf(leak, 0) {
+		return fmt.Errorf("%w: a bucket needs a positive, finite capacity and leak (got %v, %v)", ErrInvalid, capacity, leak)
+	}
+	return nil
+}
+
+// Take adds cost to key's level and returns zero when the level stays at
+// most capacity; otherwise it adds nothing (the leak up to now is still
+// kept) and returns how long the bucket takes to drain the excess, rounded
+// up to the nanosecond.
+func (b *Buckets) Take(ctx context.Context, key string, capacity, leakPerSecond, cost float64, now time.Time) (time.Duration, error) {
+	if err := validBucket(capacity, leakPerSecond); err != nil {
+		return 0, err
+	}
+	if math.IsNaN(cost) {
+		return 0, fmt.Errorf("%w: a bucket cost is not a number", ErrInvalid)
+	}
+	var wait time.Duration
+	err := b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+		wait = 0
+		lv, at, found, err := x.lockBucket(key)
+		if err != nil {
+			return err
+		}
+		n, at := drained(lv, at, leakPerSecond, now), laterTime(at, now)
+		if over := n + cost - capacity; over > 0 {
+			wait = time.Duration(math.Ceil(over / leakPerSecond * float64(time.Second)))
+		} else {
+			n += cost
+		}
+		return x.writeBucket(key, n, at, found)
+	})
+	return wait, err
+}
+
+// Observe sets key's level to what the upstream reported, clamped to
+// 0..capacity.
+func (b *Buckets) Observe(ctx context.Context, key string, capacity, leakPerSecond, level float64, now time.Time) error {
+	if err := validBucket(capacity, leakPerSecond); err != nil {
+		return err
+	}
+	if math.IsNaN(level) {
+		return fmt.Errorf("%w: a bucket level is not a number", ErrInvalid)
+	}
+	return b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+		_, at, found, err := x.lockBucket(key)
+		if err != nil {
+			return err
+		}
+		return x.writeBucket(key, min(max(level, 0), capacity), laterTime(at, now), found)
+	})
+}
+
+// drained is a level at now after leaking since at; a now before at leaks
+// nothing.
+func drained(n float64, at time.Time, leak float64, now time.Time) float64 {
+	if s := now.Sub(at).Seconds(); s > 0 && !at.IsZero() {
+		return max(n-s*leak, 0)
+	}
+	return n
+}
+
+func laterTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// lockBucket reads and locks a bucket row.
+func (x *sqlTx) lockBucket(key string) (level float64, at time.Time, found bool, err error) {
+	s := x.s
+	var ns int64
+	q := s.sql("SELECT level, at FROM " + s.name(tblBuckets) + " WHERE key_hash = ?" + s.forUpdate())
+	err = x.tx.QueryRowContext(x.ctx, q, hashKey(key)).Scan(&level, &ns)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, time.Time{}, false, nil
+	}
+	if err != nil {
+		return 0, time.Time{}, false, err
+	}
+	return level, time.Unix(0, ns).UTC(), true, nil
+}
+
+// writeBucket writes a bucket row. A row two first calls both insert is
+// refused by the key, and the call runs again (inTxKeyed).
+func (x *sqlTx) writeBucket(key string, level float64, at time.Time, found bool) error {
+	s := x.s
+	q := "UPDATE " + s.name(tblBuckets) + " SET level = ?, at = ? WHERE key_hash = ?"
+	args := []any{level, at.UnixNano(), hashKey(key)}
+	if !found {
+		q = "INSERT INTO " + s.name(tblBuckets) + " (level, at, key_hash, bkey) VALUES (?, ?, ?, ?)"
+		args = append(args, key)
+	}
+	_, err := x.tx.ExecContext(x.ctx, s.sql(q), args...)
+	return err
+}

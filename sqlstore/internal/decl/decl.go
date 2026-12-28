@@ -27,6 +27,7 @@ const (
 	Blob                  // payloads and step outputs, any size
 	Text                  // labels (JSON) and error messages, unindexed
 	Int                   // 64-bit integer: Unix nanoseconds, counters, flags
+	Float                 // 64-bit IEEE float: a bucket's level
 )
 
 // Column is one declared column. Serial marks the auto-numbered 64-bit
@@ -89,11 +90,11 @@ type Table struct {
 func Type(engine string, k Kind) string {
 	switch engine {
 	case sqlb.DialectPostgres:
-		return [...]string{ID: "VARCHAR(64)", Name: "VARCHAR(191)", Short: "VARCHAR(16)", Blob: "BYTEA", Text: "TEXT", Int: "BIGINT"}[k]
+		return [...]string{ID: "VARCHAR(64)", Name: "VARCHAR(191)", Short: "VARCHAR(16)", Blob: "BYTEA", Text: "TEXT", Int: "BIGINT", Float: "DOUBLE PRECISION"}[k]
 	case sqlb.DialectMySQL:
-		return [...]string{ID: "varchar(64)", Name: "varchar(191)", Short: "varchar(16)", Blob: "longblob", Text: "longtext", Int: "bigint"}[k]
+		return [...]string{ID: "varchar(64)", Name: "varchar(191)", Short: "varchar(16)", Blob: "longblob", Text: "longtext", Int: "bigint", Float: "double"}[k]
 	}
-	return [...]string{ID: "TEXT", Name: "TEXT", Short: "TEXT", Blob: "BLOB", Text: "TEXT", Int: "INTEGER"}[k]
+	return [...]string{ID: "TEXT", Name: "TEXT", Short: "TEXT", Blob: "BLOB", Text: "TEXT", Int: "INTEGER", Float: "REAL"}[k]
 }
 
 // MySQLTableOptions ends every MySQL CREATE TABLE. utf8mb4_bin: names and
@@ -127,6 +128,8 @@ func (b Builder) spec(c Column, t sqlb.Table) ddl.ColumnSpec {
 			return ddl.Column(sqlb.Col[int64](t, c.Name)).As(pg.BigSerial[int64]())
 		}
 		return nullability(ddl.Column(sqlb.Col[int64](t, c.Name)).As(ddl.RawType[int64](typ)), c.Nullable && !c.Serial)
+	case Float:
+		return nullability(ddl.Column(sqlb.Col[float64](t, c.Name)).As(ddl.RawType[float64](typ)), c.Nullable)
 	case Blob:
 		return nullability(ddl.Column(sqlb.Col[[]byte](t, c.Name)).As(ddl.RawType[[]byte](typ)), c.Nullable)
 	}

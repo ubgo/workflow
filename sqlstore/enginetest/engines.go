@@ -29,7 +29,7 @@ type Engine struct {
 	Name string
 	// Open opens a store at loc: a file path on SQLite, a table prefix on
 	// Postgres. The same loc opens the same tables again.
-	Open func(t testing.TB, loc string) *sqlstore.Store
+	Open func(t testing.TB, loc string, opts ...sqlstore.Option) *sqlstore.Store
 	// Loc is a new place for one test's store; its tables are removed when
 	// the test ends.
 	Loc func(t testing.TB) string
@@ -48,8 +48,8 @@ func Engines() []Engine {
 func SQLite() Engine {
 	return Engine{
 		Name: "sqlite",
-		Open: func(t testing.TB, path string) *sqlstore.Store {
-			s, err := OpenSQLite(path)
+		Open: func(t testing.TB, path string, opts ...sqlstore.Option) *sqlstore.Store {
+			s, err := OpenSQLite(path, opts...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,20 +61,20 @@ func SQLite() Engine {
 }
 
 // OpenSQLite opens and migrates the store in a SQLite file.
-func OpenSQLite(path string) (*sqlstore.Store, error) {
+func OpenSQLite(path string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
-	return migrated(db, sqlite.Dialect{})
+	return migrated(db, sqlite.Dialect{}, opts...)
 }
 
 // Postgres opens stores on the Postgres at dsn, one table prefix each.
 func Postgres(dsn string) Engine {
 	return Engine{
 		Name: "postgres",
-		Open: func(t testing.TB, prefix string) *sqlstore.Store {
-			s, err := OpenPostgres(dsn, prefix)
+		Open: func(t testing.TB, prefix string, opts ...sqlstore.Option) *sqlstore.Store {
+			s, err := OpenPostgres(dsn, prefix, opts...)
 			if err != nil {
 				t.Fatal(err)
 			}
