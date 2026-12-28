@@ -44,4 +44,7 @@ use (
 	// ./otel/sdktest is test-only: it proves otel on the OpenTelemetry SDK,
 	// so the SDK stays out of the otel module.
 	./otel/sdktest
+	// ./sentry is a separate module: it needs sentry-go, which an app that
+	// does not report to Sentry never downloads.
+	./sentry
 )

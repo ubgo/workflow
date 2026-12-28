@@ -1,0 +1,80 @@
+package sentry_test
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	sentrygo "github.com/getsentry/sentry-go"
+
+	"github.com/ubgo/workflow/sentry"
+)
+
+// transport records events instead of sending them; no network. With block
+// set, SendEvent waits until it is closed, as a slow network would.
+type transport struct {
+	mu     sync.Mutex
+	events []*sentrygo.Event
+	block  chan struct{}
+}
+
+func (t *transport) Flush(time.Duration) bool              { return true }
+func (t *transport) FlushWithContext(context.Context) bool { return true }
+func (t *transport) Configure(sentrygo.ClientOptions)      {}
+func (t *transport) Close()                                {}
+func (t *transport) SendEvent(e *sentrygo.Event) {
+	if t.block != nil {
+		<-t.block
+	}
+	t.mu.Lock()
+	t.events = append(t.events, e)
+	t.mu.Unlock()
+}
+
+func (t *transport) sent() []*sentrygo.Event {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]*sentrygo.Event(nil), t.events...)
+}
+
+func newHub(t *testing.T, tr *transport) *sentrygo.Hub {
+	t.Helper()
+	client, err := sentrygo.NewClient(sentrygo.ClientOptions{Dsn: "https://key@sentry.invalid/1", Transport: tr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sentrygo.NewHub(client, sentrygo.NewScope())
+}
+
+// started is a Reporter over a recording transport, with Start running until
+// the test ends.
+func started(t *testing.T, opts ...sentry.Option) (*sentry.Reporter, *transport) {
+	t.Helper()
+	tr := &transport{}
+	rep, err := sentry.New(newHub(t, tr), opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- rep.Start(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	return rep, tr
+}
+
+// flushed flushes rep and returns what was sent.
+func flushed(t *testing.T, rep *sentry.Reporter, tr *transport) []*sentrygo.Event {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if !rep.Flush(ctx) {
+		t.Fatal("flush timed out")
+	}
+	return tr.sent()
+}

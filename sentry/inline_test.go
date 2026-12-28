@@ -1,0 +1,140 @@
+package sentry_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	sentrygo "github.com/getsentry/sentry-go"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/sentry"
+)
+
+type card struct{ Number string }
+
+const secret = "4111-1111-1111-1111"
+
+var errDeclined = errors.New("declined")
+
+// charging fails its one call on every try, three tries in all.
+var charging = workflow.Define("charging", func(ctx workflow.Ctx, in card) (string, error) {
+	return workflow.Run(ctx, "charge", func(context.Context) (string, error) { return "", errDeclined },
+		workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Second}))
+})
+
+func runInline(t *testing.T, rep *sentry.Reporter) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	fake := clock.NewFake(time.Date(2020, 3, 1, 9, 0, 0, 0, time.UTC))
+	if _, err := workflow.RunInline(ctx, charging, card{Number: secret}, workflow.Observe(rep.Observer()), workflow.Clock(fake)); err == nil {
+		t.Fatal("the flow did not fail")
+	}
+}
+
+// TestFailedRunInline: by default a failed run is one event, at error level,
+// with the fixed tags, the run context and the default fingerprint, and the
+// input appears nowhere in it.
+func TestFailedRunInline(t *testing.T) {
+	rep, tr := started(t)
+	runInline(t, rep)
+	ev := flushed(t, rep, tr)
+	if len(ev) != 1 {
+		t.Fatalf("events: %d, want 1 (the failed run only)", len(ev))
+	}
+	e := ev[0]
+	if e.Level != sentrygo.LevelError {
+		t.Errorf("level %q, want error", e.Level)
+	}
+	want := map[string]string{sentry.TagFlow: "charging", sentry.TagVersion: "1", sentry.TagWhat: "run", sentry.TagStatus: "failed", sentry.TagCall: "charge"}
+	for k, v := range want {
+		if e.Tags[k] != v {
+			t.Errorf("tag %s = %q, want %q", k, e.Tags[k], v)
+		}
+	}
+	if id, _ := e.Contexts[sentry.ContextName]["run_id"].(string); id == "" {
+		t.Error("no run_id in the workflow context")
+	}
+	if len(e.Fingerprint) == 0 || e.Fingerprint[0] != "ubgo-workflow" || e.Fingerprint[2] != "charging" || e.Fingerprint[3] != "charge" {
+		t.Errorf("fingerprint %v", e.Fingerprint)
+	}
+	if len(e.Exception) == 0 || !strings.Contains(e.Exception[len(e.Exception)-1].Value, "declined") {
+		t.Errorf("exception %+v does not carry the error", e.Exception)
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), secret) {
+		t.Error("the event carries the input")
+	}
+}
+
+// TestTriesInline: WithTries adds one warning event per failed try, the
+// retried ones and the last, before the run's own event.
+func TestTriesInline(t *testing.T) {
+	rep, tr := started(t, sentry.WithTries())
+	runInline(t, rep)
+	ev := flushed(t, rep, tr)
+	if len(ev) != 4 {
+		t.Fatalf("events: %d, want 3 tries and the run", len(ev))
+	}
+	for i, e := range ev[:3] {
+		if e.Tags[sentry.TagWhat] != "try" || e.Level != sentrygo.LevelWarning || e.Tags[sentry.TagCall] != "charge" {
+			t.Errorf("event %d: what %q level %q call %q", i, e.Tags[sentry.TagWhat], e.Level, e.Tags[sentry.TagCall])
+		}
+		if got := e.Contexts[sentry.ContextName]["try"]; got != i+1 {
+			t.Errorf("event %d: try %v, want %d", i, got, i+1)
+		}
+		status := "retry"
+		if i == 2 {
+			status = "failed"
+		}
+		if e.Tags[sentry.TagStatus] != status {
+			t.Errorf("event %d: status %q, want %q", i, e.Tags[sentry.TagStatus], status)
+		}
+		if len(e.Exception) == 0 || e.Exception[len(e.Exception)-1].Value != "declined" {
+			t.Errorf("event %d: exception %+v, want the try's error", i, e.Exception)
+		}
+		if e.Timestamp.IsZero() || e.Timestamp.Year() != 2020 {
+			t.Errorf("event %d: timestamp %v, want the host clock's", i, e.Timestamp)
+		}
+	}
+	if ev[3].Tags[sentry.TagWhat] != "run" {
+		t.Errorf("last event is a %q, want the run", ev[3].Tags[sentry.TagWhat])
+	}
+}
+
+// TestLevelsAndEvent: WithLevels sets both levels, WithFingerprint replaces
+// the grouping and WithEvent may change or drop an event.
+func TestLevelsAndEvent(t *testing.T) {
+	rep, tr := started(t, sentry.WithTries(),
+		sentry.WithLevels(sentrygo.LevelFatal, sentrygo.LevelInfo),
+		sentry.WithFingerprint(func(f sentry.Failure) []string { return []string{"mine", string(f.What)} }),
+		sentry.WithEvent(func(e *sentrygo.Event, f sentry.Failure) *sentrygo.Event {
+			if f.What == sentry.WhatTry && f.Try == 2 {
+				return nil
+			}
+			e.Tags["seen"] = "yes"
+			return e
+		}))
+	runInline(t, rep)
+	ev := flushed(t, rep, tr)
+	if len(ev) != 3 {
+		t.Fatalf("events: %d, want 3 (the second try dropped)", len(ev))
+	}
+	for _, e := range ev {
+		level := sentrygo.LevelInfo
+		if e.Tags[sentry.TagWhat] == "run" {
+			level = sentrygo.LevelFatal
+		}
+		if e.Level != level || e.Tags["seen"] != "yes" || len(e.Fingerprint) != 2 || e.Fingerprint[0] != "mine" {
+			t.Errorf("event %s: level %q seen %q fingerprint %v", e.Tags[sentry.TagWhat], e.Level, e.Tags["seen"], e.Fingerprint)
+		}
+	}
+}
