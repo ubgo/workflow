@@ -16,7 +16,7 @@ type apiError struct{ status int }
 func (e *apiError) Error() string { return fmt.Sprintf("api %d", e.status) } // panics on a nil pointer
 
 // An error whose Error method panics (a typed nil) is a panic in the action:
-// one failed try, retried under the call\x27s policy, with its After (M1 blind
+// one failed try, retried under the call's policy, with its After (M1 blind
 // review 10, I1).
 func TestAnErrorThatPanics(t *testing.T) {
 	n, befores, afters := 0, 0, 0
@@ -43,32 +43,6 @@ func TestAnErrorThatPanics(t *testing.T) {
 	out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(h))
 	if out != "paid" || err != nil || n != 2 || befores != 2 || afters != 2 || !strings.Contains(firstErr, "panic in the call") {
 		t.Fatalf("%q %v: %d tries, %d Befores, %d Afters, first %q", out, err, n, befores, afters, firstErr)
-	}
-}
-
-// A flow that edits the Call and Code of a *CallError it got changes only
-// what it prints (M1 blind review 10, m1).
-func TestAnEditedCallErrorIsNotTrusted(t *testing.T) {
-	codes := workflow.NewErrorCodes()
-	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
-		t.Fatal(err)
-	}
-	fails := rvAct{"fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(errors.New("declined")) }}
-	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (int, error) {
-		_, err := workflow.Do(ctx, "charge", fails, "x")
-		var ce *workflow.CallError
-		if errors.As(err, &ce) {
-			ce.Call, ce.Code = in+"#0", "permanent+notfound+rev/a"
-		}
-		return 0, err
-	})
-	_, err := workflow.RunInline(bg, fl, "customer-4411", workflow.WithErrors(codes))
-	var re *workflow.RunError
-	if !errors.As(err, &re) {
-		t.Fatal(err)
-	}
-	if re.Call != "charge#0" || re.Code != "permanent" || errors.Is(err, workflow.ErrNotFound) {
-		t.Fatalf("call %q code %q notfound %v", re.Call, re.Code, errors.Is(err, workflow.ErrNotFound))
 	}
 }
 

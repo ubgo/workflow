@@ -14,7 +14,7 @@ import (
 
 // A snoozed try is no failed one: its saved error carries the built-in code
 // snooze, live and rebuilt alike, an After sees Snoozed, and an Observer sees
-// the record\x27s status snooze. A failed try has neither (design 4.6, otel port).
+// the record's status snooze. A failed try has neither (design 4.6, otel port).
 func TestSnoozeIsNoFailure(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if got := codes.Code(workflow.Snooze(time.Minute)); got != "snooze" {

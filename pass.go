@@ -647,7 +647,10 @@ func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
 			out.End, out.WakeAt = journal.PassAgain, at
 			return out
 		}
-		err = fmt.Errorf("workflow: the job snoozed too often (%d times) or past its policy's Until", out.BodySnoozes)
+		err = fmt.Errorf("workflow: the job snoozed %d times, the most a job may", out.BodySnoozes)
+		if out.BodySnoozes < maxSnoozes {
+			err = fmt.Errorf("workflow: the job asked to snooze past its policy's Until after %d snoozes", out.BodySnoozes)
+		}
 		out.End, out.Err, out.Saved = journal.PassFailed, err, p.save(err)
 		return out
 	}
@@ -688,7 +691,7 @@ func wrapsCall(err error, key string) bool {
 	case nil:
 		return false
 	case *CallError:
-		return x.Call == key // what it wraps is a child's, whose keys are its own
+		return x.call == key // what it wraps is a child's, whose keys are its own
 	case interface{ Unwrap() []error }:
 		return slices.ContainsFunc(x.Unwrap(), func(e error) bool { return wrapsCall(e, key) })
 	case interface{ Unwrap() error }:

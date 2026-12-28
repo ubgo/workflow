@@ -237,9 +237,6 @@ const maxChain = 64
 func carriedCodes(err error) []string {
 	var out []string
 	for _, e := range chain(err) {
-		if ce, ok := e.(*CallError); ok && !ce.core {
-			continue // an app's CallError claims nothing
-		}
 		if s, ok := e.(interface{ SavedCode() string }); ok && ours(reflect.TypeOf(e)) {
 			out = append(out, strings.Split(s.SavedCode(), "+")...)
 		}
@@ -274,19 +271,38 @@ func chain(err error) []error {
 // or the key a rebuilt error carries. Never read from the text: a flow's own
 // error may read "invoice#4411: ..." (design 4.6).
 func callKey(err error) string {
-	for _, e := range chain(err) {
-		switch e := e.(type) {
+	n := 0
+	var walk func(e error) string
+	walk = func(e error) string {
+		if e == nil || n == maxChain {
+			return ""
+		}
+		n++
+		switch x := e.(type) {
 		case *CallError:
-			if e.core { // one an app built is the flow's own error, never a call key
-				return e.call
+			if x.call != "" {
+				return x.call
 			}
 		case *savedError:
-			if e.call != "" {
-				return e.call
+			if x.call != "" {
+				return x.call
+			}
+		case *RunError: // another run's end: the keys inside it are that run's (design 4.6)
+			return ""
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			return walk(u.Unwrap())
+		case interface{ Unwrap() []error }:
+			for _, x := range u.Unwrap() {
+				if k := walk(x); k != "" {
+					return k
+				}
 			}
 		}
+		return ""
 	}
-	return ""
+	return walk(err)
 }
 
 // failure is a failed run's call key and codes, read from its error: the one
@@ -376,31 +392,32 @@ func (t *ErrorCodes) save(err error) *journal.SavedError {
 // and on every later one. errors.Is works for the built-in codes and the ones
 // the host registered; the live error's type is seen only inside the action.
 type CallError struct {
-	Call     string // "build#0"
 	Message  string
-	Code     string // the error's codes, joined with "+"
-	Attempts int    // the tries the call made
+	Attempts int // the tries the call made
 
-	table *ErrorCodes
-	typed []byte
-	child *RunError // a Call: how the child ended
-	probe *seal.Probe
-	core  bool   // built by the library from a saved record (design 4.6)
-	call  string // the key and codes the library trusts; Call and Code are display copies a flow may change
-	code  string
+	// call and code are set only where the library builds the error, so an
+	// app can neither build nor edit a trusted one (design 4.6).
+	call, code string
+	table      *ErrorCodes
+	typed      []byte
+	child      *RunError // a Call: how the child ended
+	probe      *seal.Probe
 }
 
+// Call is the failed call's key, "build#0".
+func (e *CallError) Call() string { return e.call }
+
+// Code is the error's codes, joined with "+".
+func (e *CallError) Code() string { return e.code }
+
 // Error names the call and says what went wrong.
-func (e *CallError) Error() string { return e.Call + ": " + e.Message }
+func (e *CallError) Error() string { return e.call + ": " + e.Message }
 
 // SavedCode is the code the call's error was saved under.
 func (e *CallError) SavedCode() string { return e.code }
 
 // Is reports whether the saved codes stand for target.
 func (e *CallError) Is(target error) bool {
-	if !e.core {
-		return false
-	}
 	if e.table.savedIs(e.code, target) {
 		return true
 	}
@@ -470,11 +487,11 @@ func (p *pass) callError(r journal.Record) *CallError {
 
 // callError rebuilds a failed call's error from its record.
 func callError(t *ErrorCodes, r journal.Record) *CallError {
-	e := &CallError{Call: r.Key, Attempts: r.Tries, table: t, core: true, call: r.Key}
+	e := &CallError{Attempts: r.Tries, table: t, call: r.Key}
 	if r.Err == nil {
 		return e
 	}
-	e.Message, e.Code, e.code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Code, r.Err.Type
+	e.Message, e.code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
 	if c := r.Err.End; c != nil {
 		e.child = runError(t, RunRef(c.Ref), c.Status, c.Err, c.Code, c.Type, c.Call)
 	}

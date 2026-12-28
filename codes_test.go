@@ -145,7 +145,7 @@ func TestOneErrorOfTwoTypes(t *testing.T) {
 		}}, "x")
 		var ce *workflow.CallError
 		if errors.As(err, &ce) {
-			rebuilt, saved = codes.Code(err), ce.Code
+			rebuilt, saved = codes.Code(err), ce.Code()
 		}
 		return 0, err
 	})

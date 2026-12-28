@@ -21,8 +21,8 @@ func (f failed) String() string {
 }
 
 // One failure reads the same on the live error, the RunError rebuilt from the
-// journal and the Observer\x27s status notice, through %w wraps, and never from
-// the error\x27s text (design 4.6, M4 sentry review 7).
+// journal and the Observer's status notice, through %w wraps, and never from
+// the error's text (design 4.6, M4 sentry review 7).
 func TestFailureFieldsMatch(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
@@ -46,10 +46,10 @@ func TestFailureFieldsMatch(t *testing.T) {
 			_, b := workflow.Do(ctx, "refund", fails, "x")
 			return errors.Join(a, b)
 		}, failed{"charge#0", "permanent+rev/a", true}},
-		"the flow\x27s own error that reads like a call": {func(workflow.Ctx) error {
+		"the flow's own error that reads like a call": {func(workflow.Ctx) error {
 			return errors.New("invoice#4411: declined")
 		}, failed{"", "", false}},
-		"the flow\x27s own error after a call": {func(ctx workflow.Ctx) error {
+		"the flow's own error after a call": {func(ctx workflow.Ctx) error {
 			if _, err := workflow.Do(ctx, "charge", fails, "x"); err != nil {
 				return workflow.Permanent(errors.New("charge#0: gave up"))
 			}
@@ -66,7 +66,7 @@ func TestFailureFieldsMatch(t *testing.T) {
 				var ce *workflow.CallError
 				live = failed{code: codes.Code(err), fromCall: errors.As(err, &ce)}
 				if live.fromCall {
-					live.call = ce.Call
+					live.call = ce.Call()
 				}
 				return 0, err
 			})
@@ -103,8 +103,8 @@ func TestFailureFieldsMatch(t *testing.T) {
 	}
 }
 
-// A child that a failed call ended keeps that key: the child\x27s RunError under
-// the parent\x27s CallError reads the same as the child\x27s own end.
+// A child that a failed call ended keeps that key: the child's RunError under
+// the parent's CallError reads the same as the child's own end.
 func TestChildFailureFieldsMatch(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
@@ -143,7 +143,7 @@ func TestChildFailureFieldsMatch(t *testing.T) {
 	}
 }
 
-// An abandoned call\x27s code and key are fields too.
+// An abandoned call's code and key are fields too.
 func TestAbandonedFields(t *testing.T) {
 	h := newHost()
 	h.outcome = workflow.Outcome{Status: workflow.StatusFailed, Error: "charge#0: abandoned", Code: "abandoned+permanent", Call: "charge#0", Codes: workflow.NewErrorCodes()}

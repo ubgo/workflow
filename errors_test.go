@@ -71,7 +71,7 @@ func TestCallErrorIsTheSameOnEveryPass(t *testing.T) {
 		var q *quotaError
 		var ce *workflow.CallError
 		seen = append(seen, fmt.Sprintf("%v|%v %v|%v %v %v|%v %v|%v", a, errors.Is(a, errDeclined), workflow.IsPermanent(a), b, errors.As(b, &q) && q.Left == 3, errors.Is(b, errDeclined),
-			c, errors.Is(c, unregistered), errors.As(c, &ce) && ce.Code == ""))
+			c, errors.Is(c, unregistered), errors.As(c, &ce) && ce.Code() == ""))
 		if err := workflow.Sleep(ctx, "z", 0); err != nil {
 			return 0, err
 		}

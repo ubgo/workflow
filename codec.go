@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"crypto/sha256"
+	"encoding"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -192,6 +193,9 @@ func findSecret(v reflect.Value, path string, way trail) (string, bool) {
 	if t := v.Type(); t.Implements(secretType) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(secretType) {
 		return path, true
 	}
+	if marshals(v.Type()) { // it decides what it writes (4.10)
+		return "", false
+	}
 	leave, ok := way.enter(v)
 	if !ok {
 		return "", false
@@ -234,6 +238,26 @@ func savedField(f reflect.StructField) bool {
 	return (f.IsExported() || f.Anonymous) && f.Tag.Get("json") != "-"
 }
 
+// marshals reports whether a type writes its own JSON or text: it decides
+// what is saved, so the secret walk does not go inside it; one that writes a
+// secret it holds is its author's bug (design 4.10, the ent rule).
+func marshals(t reflect.Type) bool {
+	if t.Kind() == reflect.Interface {
+		return false
+	}
+	for _, m := range []reflect.Type{jsonMarshaler, textMarshaler} {
+		if t.Implements(m) || reflect.PointerTo(t).Implements(m) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	jsonMarshaler = reflect.TypeFor[json.Marshaler]()
+	textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()
+)
+
 // noSecret caches the types that can hold no secret, so a value of plain
 // strings and numbers costs one lookup.
 var noSecret sync.Map // reflect.Type: bool
@@ -254,6 +278,9 @@ func typeMayHold(t reflect.Type, seen map[reflect.Type]bool) bool {
 	seen[t] = true
 	if t.Kind() == reflect.Interface || t.Implements(secretType) || reflect.PointerTo(t).Implements(secretType) {
 		return true
+	}
+	if marshals(t) {
+		return false
 	}
 	switch t.Kind() {
 	case reflect.Pointer, reflect.Slice, reflect.Array:

@@ -72,7 +72,7 @@ func callCases(t *testing.T, h Harness) {
 		fl := workflow.Define("once", func(ctx workflow.Ctx, in string) (string, error) {
 			_, err := do(ctx, "pay", s.plain("pay"), in)
 			var ce *workflow.CallError
-			if !errors.As(err, &ce) || ce.Call != "pay#0" || ce.Attempts != 1 || ce.Message != "boom" {
+			if !errors.As(err, &ce) || ce.Call() != "pay#0" || ce.Attempts != 1 || ce.Message != "boom" {
 				s.Errorf("the body got %#v", err)
 			}
 			return "", err
@@ -117,7 +117,7 @@ func callCases(t *testing.T, h Harness) {
 		})
 		err := stops(s, fl, "r", "", workflow.StatusFailed)
 		s.equal("runs", n, 101)
-		s.equal("message", strings.Contains(err.Error(), "snoozed too often"), true)
+		s.equal("message", strings.Contains(err.Error(), "snoozed 100 times, the most a call may"), true)
 	})
 
 	h.run(t, "Until ends tries and snoozes", func(s *suite) {

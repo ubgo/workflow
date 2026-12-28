@@ -8,9 +8,9 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// A CallError an app builds is the flow\x27s own error: its key and codes are
+// A CallError an app builds is the flow's own error: its key and codes are
 // never trusted, on the live error or the rebuilt one, so app text such as an
-// email never reaches RunError.Call, Observed.Call or a child\x27s end (design
+// email never reaches RunError.Call, Observed.Call or a child's end (design
 // 4.6, sentry final review).
 func TestSpoofedCallError(t *testing.T) {
 	codes := workflow.NewErrorCodes()
@@ -19,7 +19,7 @@ func TestSpoofedCallError(t *testing.T) {
 	}
 	const email = "customer-4411" // app text, as an email would be
 	spoof := func(in string) error {
-		return fmt.Errorf("charging: %w", &workflow.CallError{Call: in + "#0", Message: "declined", Code: "permanent+rev/a"})
+		return fmt.Errorf("charging: %w", &workflow.CallError{Message: in + "#0: declined"}) // the most an app can build: no key, no codes
 	}
 	if got := codes.Code(spoof(email)); got != "" {
 		t.Fatalf("the live spoof reads code %q", got)
@@ -51,13 +51,13 @@ func TestSpoofedCallError(t *testing.T) {
 				t.Errorf("parent: call %q", re.Call)
 			}
 			if under == nil {
-				t.Fatal("no child RunError under the parent\x27s call")
+				t.Fatal("no child RunError under the parent's call")
 			}
 			own = under
 		}
 		got := failed{own.Call, own.Code, own.FromCall()}
 		if (got != failed{}) {
-			t.Errorf("%s: the child reads %v, want the flow\x27s own error", fl.Name(), got)
+			t.Errorf("%s: the child reads %v, want the flow's own error", fl.Name(), got)
 		}
 		if len(seen) != 1 || seen[0] != (failed{}) {
 			t.Errorf("%s: observed %v", fl.Name(), seen)

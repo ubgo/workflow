@@ -316,6 +316,16 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	v, terr := runTry(hctx, sc, w)
 	running = false
 	if terr != nil {
+		if d, ok := snoozed(terr); ok { // decided before the After, so it sees what the core saves (4.6)
+			now, err := p.clock()
+			if err != nil {
+				ended(err)
+				return zero, err
+			}
+			if end := snoozeEnd(r, w.retry, now, d); end != nil {
+				terr = end
+			}
+		}
 		ended(terr)
 		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping: the record stays running
 			return zero, p.halt(ie)
@@ -418,6 +428,24 @@ func runTry[T any](c context.Context, sc *scope, w work[T]) (T, error) {
 	}
 }
 
+// snoozeEnd is the call's final failure when a snooze does not fit (it
+// snoozed the most a call may, or would wake past its policy's Until), nil
+// when it does. try decides it before the After runs (4.6).
+func snoozeEnd(r journal.Record, policy RetryPolicy, now time.Time, d time.Duration) error {
+	if r.Snoozes >= maxSnoozes {
+		return snoozeLimit(fmt.Sprintf("the call snoozed %d times, the most a call may", r.Snoozes))
+	}
+	if policy.Until > 0 && !now.Add(d).Before(r.Started.Add(policy.Until)) {
+		return snoozeLimit(fmt.Sprintf("the call asked to snooze past its policy's Until after %d snoozes", r.Snoozes))
+	}
+	return nil
+}
+
+// snoozeLimit is a call's failure for a snooze that does not fit.
+type snoozeLimit string
+
+func (e snoozeLimit) Error() string { return "workflow: " + string(e) }
+
 // errOwnGoroutine is a try whose action ended its goroutine (runtime.Goexit).
 var errOwnGoroutine = errors.New("workflow: the action ended its own goroutine")
 
@@ -441,18 +469,17 @@ func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, terr e
 	if err != nil {
 		return err
 	}
-	if d, ok := snoozed(terr); ok {
-		at := now.Add(d)
-		if r.Snoozes < maxSnoozes && (policy.Until <= 0 || at.Before(r.Started.Add(policy.Until))) {
-			r.Snoozes++
-			r.Status, r.WakeAt = journal.StatusSnooze, at
-			if err := p.put(r); err != nil {
-				return err
-			}
-			return p.park(sc, backoff(r, policy))
-		}
+	if errors.As(terr, new(snoozeLimit)) { // try decided it: the call fails for good
 		r.Tries++
-		return p.fail(r, fmt.Errorf("workflow: the call snoozed too often (%d times) or past its policy's Until", r.Snoozes))
+		return p.fail(r, terr)
+	}
+	if d, ok := snoozed(terr); ok { // try decided it fits
+		r.Snoozes++
+		r.Status, r.WakeAt = journal.StatusSnooze, now.Add(d)
+		if err := p.put(r); err != nil {
+			return err
+		}
+		return p.park(sc, backoff(r, policy))
 	}
 	r.Tries++
 	if r.Started.IsZero() {
