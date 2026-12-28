@@ -37,8 +37,8 @@ const hiddenError = "refused, for a reason that names a run you may not see"
 // message are looked up.
 var runIDForm = regexp.MustCompile(`\br_[0-9a-f]{32}\b`)
 
-// errNoRun is a run that does not exist, or one whose row names no flow
-// (a flow-based rule could not refuse it, so it fails closed).
+// errNoRun is a run that does not exist, or an id the backend does not
+// read.
 var errNoRun = errors.New("admin: no such run")
 
 // runLinks decides, once per run and request, whether an id-linked view
@@ -53,8 +53,8 @@ type runLinks struct {
 func (h *handler[P]) links(r *http.Request, self ...workflow.RunID) *runLinks {
 	l := &runLinks{runs: map[workflow.RunID]bool{}}
 	l.ask = func(id workflow.RunID) bool {
-		res, err := h.resourceOf(r, id)
-		return err == nil && h.may(r, ActionShowRun, res)
+		_, ok := h.shows(r, id)
+		return ok
 	}
 	for _, id := range self {
 		if id != "" {

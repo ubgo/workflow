@@ -31,8 +31,8 @@ func (h *handler[P]) routes() {
 	m.HandleFunc("POST /runs/{id}/resume", h.runOp(ActionResumeRun, h.a.Resume))
 	m.HandleFunc("POST /runs/{id}/move", h.moveRun)
 	m.HandleFunc("POST /runs/{id}/send", h.send)
-	m.HandleFunc("POST /runs/cancel", h.bulk(ActionCancelRuns, liveStatuses, h.a.CancelMatching))
-	m.HandleFunc("POST /runs/resume", h.bulk(ActionResumeRuns, resumable, h.a.ResumeMatching))
+	m.HandleFunc("POST /runs/cancel", h.bulk(ActionCancelRuns, liveStatuses, h.a.cancelMatching))
+	m.HandleFunc("POST /runs/resume", h.bulk(ActionResumeRuns, resumable, h.a.resumeMatching))
 	m.HandleFunc("POST /runs/prune", h.prune)
 	m.HandleFunc("GET /pauses", h.pauses)
 	m.HandleFunc("POST /pause", h.pause(ActionPause, h.a.Pause))
@@ -124,6 +124,11 @@ func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.Handle
 			q.Statuses = slices.Clone(fixed)
 		}
 		q.Limit = limitOf(q.Limit) // Authorize sees the limit Runs applies
+		if after, err := h.cfg.cursor.open(string(q.After)); err != nil && bad == "" {
+			bad = err.Error()
+		} else {
+			q.After = after
+		}
 		if !h.authorize(w, r, action, Resource{Query: &q}) {
 			return
 		}
@@ -131,50 +136,46 @@ func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.Handle
 			badRequest(w, bad)
 			return
 		}
-		p, err := h.shownRuns(r, q)
+		p, err := h.page(r, q)
 		if err != nil {
 			h.fail(w, r, err)
 			return
 		}
-		self := make([]workflow.RunID, len(p.Runs))
-		for i, run := range p.Runs {
-			self[i] = run.ID
+		self := make([]workflow.RunID, 0, len(p.Runs)+1)
+		for _, run := range p.Runs {
+			self = append(self, run.ID)
 		}
-		h.answer(w, r, http.StatusOK, p, self...)
+		h.answer(w, r, http.StatusOK, p, append(self, p.Next)...)
 	}
 }
 
-// maxHiddenPages bounds how many pages in a row a list reads while every
-// row of them is hidden from the caller.
-const maxHiddenPages = 20
-
-// shownRuns reads a page of the runs q matches that the caller may see
-// (ActionShowRun on each row): a hidden row is left out, and Next is the
-// last row shown, so the cursor never names a hidden run. A page whose
-// rows are all hidden is skipped, up to maxHiddenPages; past that the
-// answer ends the list.
-func (h *handler[P]) shownRuns(r *http.Request, q engine.RunQuery) (Page, error) {
-	for range maxHiddenPages {
-		p, err := h.a.Runs(r.Context(), q)
-		if err != nil {
+// page reads a page of the runs q matches that the caller may see
+// (visible): a hidden row is left out. Up to MaxScan rows are read; a page
+// may then be short, or empty with a next. Next names the last row read:
+// as its id when that row is shown, sealed when it is hidden, so the
+// answer never names a hidden run.
+func (h *handler[P]) page(r *http.Request, q engine.RunQuery) (Page, error) {
+	if err := h.a.need(OpRuns); err != nil {
+		return Page{}, err
+	}
+	s, err := h.a.scan(r.Context(), q, limitOf(q.Limit), h.keep(r))
+	if err != nil {
+		return Page{}, err
+	}
+	p := Page{Runs: make([]Run, 0, len(s.rows))}
+	for _, row := range s.rows {
+		p.Runs = append(p.Runs, h.a.runOf(row))
+	}
+	switch {
+	case !s.more:
+	case s.lastKept:
+		p.Next = s.last
+	default:
+		if p.Next, err = h.cfg.cursor.seal(s.last); err != nil {
 			return Page{}, err
 		}
-		kept := make([]Run, 0, len(p.Runs))
-		for _, run := range p.Runs {
-			if run.Flow != "" && h.may(r, ActionShowRun, resourceOfRow(run.ID, run.Flow, run.Labels)) {
-				kept = append(kept, run)
-			}
-		}
-		if len(kept) > 0 || p.Next == "" {
-			out := Page{Runs: kept}
-			if p.Next != "" {
-				out.Next = kept[len(kept)-1].ID
-			}
-			return out, nil
-		}
-		q.After = p.Next
 	}
-	return Page{Runs: []Run{}}, nil
+	return p, nil
 }
 
 func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {
@@ -278,8 +279,8 @@ func (h *handler[P]) resetRun(w http.ResponseWriter, r *http.Request) {
 // action. Any other lookup error is answered here and refuses the request,
 // since a bare resource could pass a rule that refuses by flow or label.
 func (h *handler[P]) runResource(w http.ResponseWriter, r *http.Request, id workflow.RunID, action Action, set ...func(*Resource)) (Resource, bool) {
-	show, err := h.resourceOf(r, id)
-	res := show
+	row, err := h.lookup(r, id)
+	res := resourceOfRow(id, row.Flow, row.Labels)
 	for _, f := range set {
 		f(&res)
 	}
@@ -291,7 +292,7 @@ func (h *handler[P]) runResource(w http.ResponseWriter, r *http.Request, id work
 		h.fail(w, r, err)
 		return res, false
 	}
-	if !h.may(r, ActionShowRun, show) {
+	if !h.visible(r, row) {
 		h.notFound(w, r, action, res, "the caller may not see the run")
 		return res, false
 	}
@@ -302,25 +303,43 @@ func (h *handler[P]) runResource(w http.ResponseWriter, r *http.Request, id work
 	return res, h.authorize(w, r, action, res)
 }
 
-// resourceOf is a run's resource for Authorize. A run that does not exist,
-// an id the backend does not read, and a row that names no flow (pruned or
-// foreign: a flow-based rule could not refuse it) are errNoRun; any other
-// lookup error is returned.
-func (h *handler[P]) resourceOf(r *http.Request, id workflow.RunID) (Resource, error) {
-	res := Resource{Run: id}
+// lookup reads a run's row. A run that does not exist and an id the
+// backend does not read are errNoRun; any other lookup error is returned.
+// Whether the caller may see the row is visible's question.
+func (h *handler[P]) lookup(r *http.Request, id workflow.RunID) (engine.RunRow, error) {
 	if id == "" {
-		return res, errNoRun
+		return engine.RunRow{}, errNoRun
 	}
 	row, err := h.a.eng.Get(r.Context(), workflow.RunRef{ID: id})
 	switch {
 	case errors.Is(err, workflow.ErrNotFound), errors.Is(err, workflow.ErrMisuse):
-		return res, errNoRun
+		return engine.RunRow{}, errNoRun
 	case err != nil:
-		return res, err
-	case row.Flow == "":
-		return res, errNoRun
+		return engine.RunRow{}, err
 	}
-	return resourceOfRow(id, row.Flow, row.Labels), nil
+	return row, nil
+}
+
+// visible is the one check of whether the caller may see a run, built
+// from the engine's row alone (id, flow, labels: never the API view,
+// whose labels depend on WithLabels): ActionShowRun on the run's resource.
+// A row with no flow (pruned or foreign) is never visible, so a rule that
+// scopes by flow fails closed. Single reads, lists, bulk actions,
+// links, a change's answer and a trigger's answer all ask it.
+func (h *handler[P]) visible(r *http.Request, row engine.RunRow) bool {
+	return row.Flow != "" && h.may(r, ActionShowRun, resourceOfRow(row.ID, row.Flow, row.Labels))
+}
+
+// keep is visible as a row filter for scans.
+func (h *handler[P]) keep(r *http.Request) func(engine.RunRow) bool {
+	return func(row engine.RunRow) bool { return h.visible(r, row) }
+}
+
+// shows reports whether the caller may see run id: it exists, names a flow
+// and is visible.
+func (h *handler[P]) shows(r *http.Request, id workflow.RunID) (engine.RunRow, bool) {
+	row, err := h.lookup(r, id)
+	return row, err == nil && h.visible(r, row)
 }
 
 // resourceOfRow is a run's resource from its row's flow and labels.
@@ -329,14 +348,10 @@ func resourceOfRow(id workflow.RunID, flow string, labels map[string]string) Res
 }
 
 // done answers a run's change. The run as it is now is shown only when the
-// caller may also see it (ActionShowRun); otherwise the answer is {ok}.
+// caller may see it (visible); otherwise the answer is {ok}.
 func (h *handler[P]) done(w http.ResponseWriter, r *http.Request, res Resource) {
-	if !h.may(r, ActionShowRun, res) {
-		h.answer(w, r, http.StatusOK, map[string]any{"ok": true})
-		return
-	}
-	row, err := h.a.eng.Get(r.Context(), workflow.RunRef{ID: res.Run})
-	if err != nil {
+	row, ok := h.shows(r, res.Run)
+	if !ok {
 		h.answer(w, r, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
@@ -417,7 +432,7 @@ type bulkBody struct {
 // The query Authorize sees is the one the operation runs: a filter without
 // statuses carries def (the statuses the operation picks then), and the
 // limit is the one the operation applies.
-func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx context.Context, q engine.RunQuery, dryRun bool) (Bulk, error)) http.HandlerFunc {
+func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx context.Context, q engine.RunQuery, dryRun bool, keep func(engine.RunRow) bool) (Bulk, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var b bulkBody
 		if !readJSON(w, r, &b) {
@@ -446,7 +461,7 @@ func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx c
 			badRequest(w, "a bulk action needs a filter: a flow, a status or a label")
 			return
 		}
-		res, err := op(r.Context(), q, b.DryRun)
+		res, err := op(r.Context(), q, b.DryRun, h.keep(r)) // only runs the caller may see, dry or not
 		if err != nil {
 			// The counts so far go with the error: runs before it changed.
 			var done *Bulk
@@ -578,7 +593,11 @@ func (h *handler[P]) triggerSchedule(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	// The run the caller just started is theirs to see.
+	// The new run is named only to a caller who may see it.
+	if _, ok := h.shows(r, ref.ID); !ok {
+		h.answer(w, r, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
 	h.answer(w, r, http.StatusOK, map[string]any{"ok": true, "run": ref.ID}, ref.ID)
 }
 

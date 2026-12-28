@@ -42,7 +42,16 @@
 // 404, on reads and on writes (a write needs ActionShowRun on the run as
 // well as its own action; a caller who may see the run but not act on it
 // gets 403). A run whose row names no flow is treated as not found, so a
-// rule that scopes by flow fails closed. An operation's error that names,
+// rule that scopes by flow fails closed. Whether a caller may see a run is
+// one check, built from the engine's row (id, flow, labels), whether or not
+// WithLabels shows labels: single reads, lists, bulk actions (dry or real:
+// a bulk action counts and acts only on runs the caller may see), links,
+// and the answers of a change or a schedule trigger all use it.
+//
+// A list reads at most MaxScan rows a page, so a page may be short, or
+// empty with a next. A next that would name a run the caller may not see is
+// sealed (AES-GCM under WithCursorKey, or a random key per handler): give
+// every replica behind one address the same key. An operation's error that names,
 // in the run id form ("r_" and 32 hex digits), another run the caller may
 // not see is answered with a neutral message and its code.
 //

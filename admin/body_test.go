@@ -61,10 +61,11 @@ func TestBulkAuthorizeSeesDefaults(t *testing.T) {
 		"/runs/cancel": {workflow.StatusQueued, workflow.StatusRunning, workflow.StatusWaiting},
 		"/runs/resume": {workflow.StatusFailed, workflow.StatusChanged},
 	} {
+		allow.seen = nil
 		if rec := do(t, h, "POST", path, `{"flow":"order","dryRun":true}`); rec.Code != http.StatusOK {
 			t.Fatalf("%s answered %d %s", path, rec.Code, rec.Body)
 		}
-		q := allow.seen[len(allow.seen)-1].Resource.Query
+		q := allow.seen[0].Resource.Query // then a show-run ask per run
 		if q == nil || !slices.Equal(q.Statuses, want) || q.Limit != admin.DefaultLimit {
 			t.Errorf("%s authorized %+v, want statuses %v", path, q, want)
 		}

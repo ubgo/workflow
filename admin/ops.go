@@ -198,6 +198,12 @@ type Bulk struct {
 // since such a run cannot be cancelled and would only take a place in the
 // limit. A dry run counts the same runs the real run would cancel.
 func (a *Admin) CancelMatching(ctx context.Context, q engine.RunQuery, dryRun bool) (Bulk, error) {
+	return a.cancelMatching(ctx, q, dryRun, nil)
+}
+
+// cancelMatching is CancelMatching over the matching runs keep keeps (nil:
+// all); a dry run counts the same runs.
+func (a *Admin) cancelMatching(ctx context.Context, q engine.RunQuery, dryRun bool, keep func(engine.RunRow) bool) (Bulk, error) {
 	if err := a.need(OpCancelMatching); err != nil {
 		return Bulk{}, err
 	}
@@ -206,7 +212,7 @@ func (a *Admin) CancelMatching(ctx context.Context, q engine.RunQuery, dryRun bo
 		return Bulk{}, err
 	}
 	q.Statuses = st
-	return a.each(ctx, q, dryRun, func(id workflow.RunID) error {
+	return a.each(ctx, q, dryRun, keep, func(id workflow.RunID) error {
 		return a.eng.Cancel(ctx, workflow.RunRef{ID: id})
 	})
 }
@@ -215,6 +221,12 @@ func (a *Admin) CancelMatching(ctx context.Context, q engine.RunQuery, dryRun bo
 // matches. A filter without statuses matches both; any other status is
 // refused. A dry run only counts them.
 func (a *Admin) ResumeMatching(ctx context.Context, q engine.RunQuery, dryRun bool) (Bulk, error) {
+	return a.resumeMatching(ctx, q, dryRun, nil)
+}
+
+// resumeMatching is ResumeMatching over the matching runs keep keeps (nil:
+// all); a dry run counts the same runs.
+func (a *Admin) resumeMatching(ctx context.Context, q engine.RunQuery, dryRun bool, keep func(engine.RunRow) bool) (Bulk, error) {
 	if err := a.need(OpResumeMatching); err != nil {
 		return Bulk{}, err
 	}
@@ -223,7 +235,7 @@ func (a *Admin) ResumeMatching(ctx context.Context, q engine.RunQuery, dryRun bo
 		return Bulk{}, err
 	}
 	q.Statuses = st
-	return a.each(ctx, q, dryRun, func(id workflow.RunID) error {
+	return a.each(ctx, q, dryRun, keep, func(id workflow.RunID) error {
 		return a.eng.Resume(ctx, workflow.RunRef{ID: id})
 	})
 }
@@ -258,11 +270,14 @@ func onlyStatuses(in, allowed, def []workflow.RunStatus, op string) ([]workflow.
 // done, the backend unreachable, an error the library does not name)
 // stops the loop: each returns it with the counts so far, since counting
 // it against every remaining run would report an outage as refusals.
-func (a *Admin) each(ctx context.Context, q engine.RunQuery, dryRun bool, do func(workflow.RunID) error) (Bulk, error) {
-	q.Limit = limitOf(q.Limit)
-	ids, err := a.matching(ctx, q)
+func (a *Admin) each(ctx context.Context, q engine.RunQuery, dryRun bool, keep func(engine.RunRow) bool, do func(workflow.RunID) error) (Bulk, error) {
+	s, err := a.scan(ctx, q, limitOf(q.Limit), keep)
 	if err != nil {
 		return Bulk{}, err
+	}
+	ids := make([]workflow.RunID, len(s.rows))
+	for i, row := range s.rows {
+		ids[i] = row.ID
 	}
 	if dryRun {
 		return Bulk{Matched: len(ids), DryRun: true}, nil
@@ -298,27 +313,6 @@ func perRun(ctx context.Context, err error) bool {
 	}
 	status, _ := classify(err)
 	return status < http.StatusInternalServerError
-}
-
-// matching lists up to q.Limit matching run ids, page by page.
-func (a *Admin) matching(ctx context.Context, q engine.RunQuery) ([]workflow.RunID, error) {
-	want := q.Limit
-	var ids []workflow.RunID
-	for len(ids) < want {
-		q.Limit = want - len(ids)
-		p, err := a.eng.Query(ctx, q)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range p.Runs {
-			ids = append(ids, r.ID)
-		}
-		if p.Next == "" || len(p.Runs) == 0 {
-			break
-		}
-		q.After = p.Next
-	}
-	return ids, nil
 }
 
 // MaxPrune bounds how many runs one Prune may delete.

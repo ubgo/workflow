@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -39,6 +40,18 @@ type handlerConfig struct {
 	maxBody int64
 	audit   AuditSink
 	clock   clock.Clock
+	// cursorKey seals list cursors that stop on a hidden run (nil: a
+	// random key per handler); cursor is built from it.
+	cursorKey []byte
+	cursor    *cursorSealer
+}
+
+// WithCursorKey sets the key that seals a list cursor when a page stops on
+// a run the caller may not see. Without it each handler makes a random
+// key, so such a cursor works only on the handler that made it: give every
+// replica behind one address the same key. The key is any secret bytes.
+func WithCursorKey(key []byte) HandlerOption {
+	return func(c *handlerConfig) { c.cursorKey = slices.Clone(key) }
 }
 
 // WithLogger sets where the handler logs errors it does not show the
@@ -100,6 +113,11 @@ func NewHandler[P any](a *Admin, auth Auth[P], opts ...HandlerOption) http.Handl
 	if cfg.clock == nil {
 		cfg.clock = clock.Real{}
 	}
+	sealer, err := newCursorSealer(cfg.cursorKey)
+	if err != nil { // crypto/rand and AES with a 32-byte key do not fail
+		panic("admin: list cursor key: " + err.Error())
+	}
+	cfg.cursor = sealer
 	h := &handler[P]{a: a, auth: auth, cfg: cfg, mux: http.NewServeMux()}
 	h.routes()
 	return h

@@ -28,16 +28,62 @@ func (a *Admin) Runs(ctx context.Context, q engine.RunQuery) (Page, error) {
 	if err := a.need(OpRuns); err != nil {
 		return Page{}, err
 	}
-	q.Limit = limitOf(q.Limit)
-	p, err := a.eng.Query(ctx, q)
+	s, err := a.scan(ctx, q, limitOf(q.Limit), nil)
 	if err != nil {
 		return Page{}, err
 	}
-	out := Page{Runs: make([]Run, 0, len(p.Runs)), Next: p.Next}
-	for _, row := range p.Runs {
+	out := Page{Runs: make([]Run, 0, len(s.rows))}
+	for _, row := range s.rows {
 		out.Runs = append(out.Runs, a.runOf(row))
 	}
+	if s.more {
+		out.Next = s.last
+	}
 	return out, nil
+}
+
+// MaxScan bounds the rows one list or bulk action reads when a filter
+// (the caller's visibility) leaves rows out: past it, a list answers the
+// rows kept so far with a cursor to go on (a page may then be short, or
+// empty with a next), and a bulk action acts on the rows kept so far.
+const MaxScan = 1000
+
+// scanned is what scan read: the rows kept, the last row read, whether it
+// was kept, and whether rows may follow it.
+type scanned struct {
+	rows     []engine.RunRow
+	last     workflow.RunID
+	lastKept bool
+	more     bool
+}
+
+// scan reads the runs q matches, after q.After, until want rows are kept
+// (keep nil keeps every row), MaxScan rows are read, or none are left.
+func (a *Admin) scan(ctx context.Context, q engine.RunQuery, want int, keep func(engine.RunRow) bool) (scanned, error) {
+	var s scanned
+	read := 0
+	for {
+		q.Limit = min(want, MaxScan-read)
+		p, err := a.eng.Query(ctx, q)
+		if err != nil {
+			return s, err
+		}
+		for i, row := range p.Runs {
+			read++
+			s.last, s.lastKept = row.ID, keep == nil || keep(row)
+			if s.lastKept {
+				s.rows = append(s.rows, row)
+			}
+			if len(s.rows) == want || read >= MaxScan {
+				s.more = i < len(p.Runs)-1 || p.Next != ""
+				return s, nil
+			}
+		}
+		if p.Next == "" || len(p.Runs) == 0 {
+			return s, nil
+		}
+		q.After = p.Next
+	}
 }
 
 // Failures reads a page of failed runs.

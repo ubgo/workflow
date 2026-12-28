@@ -208,7 +208,7 @@ func listCmd(path string, withStatus bool) func(*flag.FlagSet) func(context.Cont
 	return func(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 		var f filter
 		f.register(fs, withStatus)
-		after := fs.String("after", "", "start the page after this run id (the previous page's next)")
+		after := fs.String("after", "", "start the page after this cursor (the previous page's next: a run id, or an opaque cursor)")
 		return func(ctx context.Context, e *env, args []string) error {
 			if len(args) != 0 {
 				return usagef("%s takes no arguments", path)
