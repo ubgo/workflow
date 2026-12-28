@@ -1,0 +1,146 @@
+package backendtest
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// fixture is one case's backend, clock and helpers that drive it as the
+// engine would, call by call.
+type fixture struct {
+	t     *testing.T
+	ctx   context.Context
+	be    engine.Backend
+	clk   clock.Clock
+	real  bool
+	lease time.Duration // the lease of every claim
+}
+
+func newFixture(t *testing.T, h Harness) *fixture {
+	t.Helper()
+	be, c := newBackend(t, h)
+	f := &fixture{t: t, ctx: context.Background(), be: be, clk: c, real: h.RealClock, lease: 30 * time.Second}
+	if h.RealClock {
+		f.lease = 400 * time.Millisecond
+	}
+	return f
+}
+
+// need skips the case on a backend without the ability.
+func (f *fixture) need(c engine.Capability) {
+	f.t.Helper()
+	if !engine.Has(f.be, c) {
+		f.t.Skipf("the backend has no %s", c)
+	}
+}
+
+// wait lets d pass on the backend's clock.
+func (f *fixture) wait(d time.Duration) {
+	if fc, ok := f.clk.(*clock.Fake); ok {
+		fc.Advance(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+// newRun is a run of a flow pinned to version 1, keyed when key is not "".
+func newRun(flow, key string) engine.NewRun {
+	return engine.NewRun{ID: journal.NewRunID(), Flow: flow, Key: key, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
+		InputFP: "sha256:" + flow + "/" + key, Codec: "json", KeyHash: "sha256", Version: 1}
+}
+
+// create creates the runs and returns their ids.
+func (f *fixture) create(runs ...engine.NewRun) []workflow.RunID {
+	f.t.Helper()
+	cs, err := f.be.Create(f.ctx, runs...)
+	if err != nil {
+		f.t.Fatalf("create: %v", err)
+	}
+	ids := make([]workflow.RunID, len(cs))
+	for i, c := range cs {
+		ids[i] = c.ID
+	}
+	return ids
+}
+
+// one creates one run of flow and returns its id.
+func (f *fixture) one(flow string) workflow.RunID {
+	f.t.Helper()
+	return f.create(newRun(flow, ""))[0]
+}
+
+// request is a claim of node for version 1 of the flows.
+func (f *fixture) request(node string, max int, flows ...string) engine.ClaimRequest {
+	fl := map[string]engine.ServedFlow{}
+	for _, name := range flows {
+		fl[name] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}}}
+	}
+	return engine.ClaimRequest{Node: node, Flows: fl, Max: max, Lease: f.lease, Holds: []string{"codec:json"}, LiveWithin: time.Minute}
+}
+
+// claim claims up to max runs of the flows.
+func (f *fixture) claim(node string, max int, flows ...string) []engine.Claimed {
+	f.t.Helper()
+	cs, err := f.be.Claim(f.ctx, f.request(node, max, flows...))
+	if err != nil {
+		f.t.Fatalf("claim: %v", err)
+	}
+	return cs
+}
+
+// claimOne claims the one due run of flow, which must be id.
+func (f *fixture) claimOne(flow string, id workflow.RunID) engine.Claimed {
+	f.t.Helper()
+	cs := f.claim("n1", 10, flow)
+	if len(cs) != 1 || cs[0].Row.ID != id {
+		f.t.Fatalf("claim of %s took %d runs, want run %s alone", flow, len(cs), id)
+	}
+	return cs[0]
+}
+
+// settle settles a pass and fails the case on an error.
+func (f *fixture) settle(c engine.Claimed, s journal.Settlement) {
+	f.t.Helper()
+	s.Run = c.Row.ID
+	if err := f.be.Settle(f.ctx, c.Lease, s); err != nil {
+		f.t.Fatalf("settle %s: %v", s.Status, err)
+	}
+}
+
+// get reads a run's row.
+func (f *fixture) get(id workflow.RunID) engine.RunRow {
+	f.t.Helper()
+	r, err := f.be.Get(f.ctx, workflow.RunRef{ID: id})
+	if err != nil {
+		f.t.Fatalf("get %s: %v", id, err)
+	}
+	return r
+}
+
+// status fails the case unless the run is in want.
+func (f *fixture) status(id workflow.RunID, want workflow.RunStatus) {
+	f.t.Helper()
+	if got := f.get(id).Status; got != want {
+		f.t.Fatalf("run %s is %s, want %s", id, got, want)
+	}
+}
+
+// lost fails the case unless err is ErrLeaseLost.
+func (f *fixture) lost(what string, err error) {
+	f.t.Helper()
+	if !errors.Is(err, journal.ErrLeaseLost) {
+		f.t.Fatalf("%s under a stale lease: %v, want ErrLeaseLost", what, err)
+	}
+}
+
+// rec is a record of a Run call at key.
+func rec(key string, s journal.Status) journal.Record {
+	return journal.Record{Key: key, ID: key, Kind: journal.KindRun, Status: s, Attempt: 1}
+}
