@@ -36,15 +36,18 @@
 // The engine may hand an Observer the run's error live (a *workflow.CallError
 // for a failed call) or rebuilt from the journal. Nothing is read from an
 // error's text, which the flow may write to look like anything, so the event
-// is built from what both forms carry: the codes, read through the table
-// given to WithErrors (only the built-in ones without it), and the failed
-// call's key where the error carries it as a fact, in the core's key form
-// ("<id>#<n>"). An error whose chain is longer than 64 errors, or wraps
-// itself, gives no key, no code and no text. The rebuilt form carries
-// no key today, so its event names no call and its kind is TypeError; a
-// rebuilt error with a CallKey() string method gets its key. The fingerprint
-// uses neither, so both forms of one failure group alike. The rebuilt form
-// also loses the code abandoned until the core's saved codes include it.
+// is built from what both forms carry. The chain is read once into a fixed
+// tree of at most 64 distinct errors; a longer one, or one that wraps itself,
+// gives no key, no code and no text. The codes are the saved ones the chain
+// holds (a CallError's Code; SavedCode() of a rebuilt error, once the core
+// offers it) and those the table given to WithErrors finds in the tree (the
+// built-in ones only without it). The failed call's key comes from a
+// CallError, or a CallKey() method of a rebuilt error, in the core's key form
+// ("<id>#<n>"). The rebuilt form carries neither method today, so its event
+// names no call, its kind is TypeError, and it loses a code the table cannot
+// read back: abandoned, and a registered error type whose JSON does not
+// decode. The fingerprint uses neither key nor kind, so both forms of one
+// failure group alike wherever their codes agree.
 //
 // The run's labels are not sent either, since they can hold tenant or user
 // ids; WithLabels or WithAllLabels opts in, reading them from a LabelSource

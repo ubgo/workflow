@@ -59,15 +59,6 @@ func textOf(err error) string {
 // wherever the flow's own wrapping put them: "ctx: pay#2: charge#0: declined".
 var callKeys = regexp.MustCompile(`(^|\s)([a-zA-Z0-9._\-:@+=]{1,128}#[0-9]{1,9}: )+`)
 
-// standIn reports whether err is this package's stand-in for an error.
-func standIn(err error) bool {
-	switch err.(type) {
-	case *savedError, *withheld:
-		return true
-	}
-	return false
-}
-
 // errorKey is a short hash of an error's type and the normalised first line
 // of its message.
 func errorKey(typ, msg string) string {
@@ -100,12 +91,12 @@ func (r *Reporter) send(ctx context.Context, f Failure) {
 		level = r.cfg.tryLevel
 	}
 	ev := client.EventFromException(f.Err, level)
-	if n := len(ev.Exception); n > 0 && standIn(f.Err) {
+	if n := len(ev.Exception); n > 0 {
 		switch {
 		case f.What == WhatTry:
 			ev.Exception[n-1].Type = f.Kind // "do" or "run": the journal keeps no Go type
 		case f.Type != "":
-			ev.Exception[n-1].Type = f.Type // the run error's kind, not the stand-in's type
+			ev.Exception[n-1].Type = f.Type // the run error's kind, in both forms, the text sent or not
 		}
 	}
 	tagged, untagged := splitLabels(r.labels(ctx, f))

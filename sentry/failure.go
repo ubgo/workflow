@@ -1,7 +1,9 @@
 package sentry
 
 import (
+	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -35,9 +37,10 @@ type Failure struct {
 	Kind   string // a try: the call's kind, "do" or "run"
 	Action string // a Do's action name
 	Try    int    // a try: which one, from 1
-	// Code is the error's codes, joined with "+"; "" when none. A run's
-	// error has codes only when it is a failed call's: an error the flow
-	// returns itself reaches the observer without its code.
+	// Code is the error's codes, sorted and joined with "+"; "" when none. A
+	// try's are the ones its record was saved under. A run's are the saved
+	// codes its chain holds (a failed call's), and those the table given to
+	// WithErrors finds in it, an error the flow returned itself included.
 	Code string
 	// Type is a run error's kind: TypeCall when the failed call's key is
 	// known, TypeError otherwise. "" for a try.
@@ -126,37 +129,67 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 // runError reads a run's error for the facts both of its forms carry: the
 // failed call's key, from a *workflow.CallError (the live form) or a
 // CallKey method (the rebuilt form, when the core offers one), and its
-// codes, read the same way for both forms, through the table. Nothing is read
-// from its text, which the flow may have written. The whole chain is walked
-// first, up to maxChain errors; a longer one (one that wraps itself, or
-// makes a new error on every Unwrap) is not read further, nor are its codes,
-// and a panic in the error's methods stops the reading too. whole is false
-// then, and the error is never sent as it is. The first well-formed key
-// found, depth first, is the call's.
+// codes. Nothing is read from its text, which the flow may have written.
+//
+// The chain is read once, into a fixed tree of at most maxChain distinct
+// errors; a longer one, one that wraps itself, or one whose methods panic is
+// not read further. whole is false then: no key, no code, and the error is
+// never sent as it is. Everything after the read looks at the fixed tree, so
+// an Unwrap that answers differently the second time changes nothing. The
+// first well-formed key found, depth first, is the call's.
+//
+// The codes are the saved ones the chain holds, kept as saved: a CallError's
+// Code, and SavedCode() of an error that offers it (the rebuilt form, once
+// the core does). The table (WithErrors) adds what it finds over the fixed
+// tree, the codes of an error the flow returned itself; it is all there is
+// for a rebuilt error without SavedCode, which loses a code saved for an
+// error type whose JSON does not decode back.
 func (c *config) runError(err error) (key, code string, whole bool) {
 	defer func() {
 		if recover() != nil {
 			key, code, whole = "", "", false
 		}
 	}()
-	if !walk(err, func(e error) {
-		if key != "" {
-			return
-		}
-		switch v := e.(type) {
-		case *workflow.CallError:
-			key = v.Call
-		case callKeyer:
-			key = v.CallKey()
-		}
-		if !callKey.MatchString(key) {
-			key = ""
-		}
-	}) {
+	root, ok := readChain(err)
+	if !ok {
 		return "", "", false
 	}
-	return key, c.codes.Code(err), true
+	codes := map[string]bool{}
+	saved := func(code string) {
+		for _, c := range strings.Split(code, "+") {
+			if c != "" {
+				codes[c] = true
+			}
+		}
+	}
+	root.each(func(e error) {
+		k := ""
+		switch v := e.(type) {
+		case *workflow.CallError:
+			k = v.Call
+			saved(v.Code)
+		case callKeyer:
+			k = v.CallKey()
+		}
+		if v, ok := e.(savedCoder); ok {
+			saved(v.SavedCode())
+		}
+		if key == "" && callKey.MatchString(k) {
+			key = k
+		}
+	})
+	saved(c.codes.Code(root))
+	out := make([]string, 0, len(codes))
+	for c := range codes {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return key, strings.Join(out, "+"), true
 }
+
+// savedCoder is an error that holds the codes it was saved under, as a run
+// error rebuilt from the journal may.
+type savedCoder interface{ SavedCode() string }
 
 // callKey is the form of a call's key as the core makes it: an id of the
 // core's letters, digits and "._-:@+=", at most 128 of them, then "#" and
@@ -164,35 +197,111 @@ func (c *config) runError(err error) (key, code string, whole bool) {
 // taken as naming no call.
 var callKey = regexp.MustCompile(`^[a-zA-Z0-9._\-:@+=]{1,128}#[0-9]{1,9}$`)
 
-// maxChain bounds how many errors of one chain this package reads.
+// maxChain bounds how many distinct errors of one chain this package reads.
 const maxChain = 64
 
-// walk calls fn on err and every error it wraps, depth first. It returns
-// false, having stopped, when the chain holds more than maxChain errors,
-// which a chain that wraps itself does.
-func walk(err error, fn func(error)) bool {
-	stack := []error{err}
-	for n := 0; len(stack) > 0; n++ {
-		if n == maxChain {
-			return false
+// node is one error of a chain as it was read: Unwrap gives the children read
+// then, so errors.Is and errors.As over a node see the same finite tree
+// whatever the live errors would answer now. Is and As ask the error's own
+// methods, then compare and assign the error itself, as errors.Is and
+// errors.As do; an Is or As method of the app's that never returns is not
+// bounded.
+type node struct {
+	err  error
+	kids []error // of *node
+}
+
+func (n *node) Error() string   { return n.err.Error() }
+func (n *node) Unwrap() []error { return n.kids }
+
+func (n *node) Is(target error) bool {
+	if t := reflect.TypeOf(n.err); t.Comparable() && reflect.TypeOf(target) == t && n.err == target {
+		return true
+	}
+	if i, ok := n.err.(interface{ Is(error) bool }); ok {
+		return i.Is(target)
+	}
+	return false
+}
+
+func (n *node) As(target any) bool {
+	if v := reflect.ValueOf(target); v.Kind() == reflect.Pointer && !v.IsNil() && reflect.TypeOf(n.err).AssignableTo(v.Type().Elem()) {
+		v.Elem().Set(reflect.ValueOf(n.err))
+		return true
+	}
+	if a, ok := n.err.(interface{ As(any) bool }); ok {
+		return a.As(target)
+	}
+	return false
+}
+
+// each calls fn on every error of the tree once, depth first.
+func (n *node) each(fn func(error)) {
+	seen := map[*node]bool{}
+	var visit func(*node)
+	visit = func(n *node) {
+		if seen[n] {
+			return
 		}
-		e := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if e == nil {
-			continue
-		}
-		fn(e)
-		switch u := e.(type) {
-		case interface{ Unwrap() error }:
-			stack = append(stack, u.Unwrap())
-		case interface{ Unwrap() []error }:
-			errs := u.Unwrap()
-			for i := len(errs) - 1; i >= 0; i-- {
-				stack = append(stack, errs[i])
-			}
+		seen[n] = true
+		fn(n.err)
+		for _, k := range n.kids {
+			visit(k.(*node))
 		}
 	}
-	return true
+	visit(n)
+}
+
+// readChain reads err and every error it wraps into a fixed tree, each
+// distinct error once (nils skipped, an error shared by two branches read
+// once). It reports false when the chain holds more than maxChain distinct
+// errors or an error wraps one of its own ancestors.
+func readChain(err error) (*node, bool) {
+	read := map[error]*node{} // the comparable errors read so far
+	onPath := map[error]bool{}
+	count := 0
+	var visit func(e error) (*node, bool)
+	visit = func(e error) (*node, bool) {
+		comparable := reflect.TypeOf(e).Comparable()
+		if comparable {
+			if onPath[e] {
+				return nil, false // wraps its own ancestor
+			}
+			if n := read[e]; n != nil {
+				return n, true
+			}
+		}
+		if count++; count > maxChain {
+			return nil, false
+		}
+		n := &node{err: e}
+		if comparable {
+			read[e], onPath[e] = n, true
+			defer delete(onPath, e)
+		}
+		var kids []error
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			kids = []error{u.Unwrap()}
+		case interface{ Unwrap() []error }:
+			kids = u.Unwrap()
+		}
+		for _, k := range kids {
+			if k == nil {
+				continue
+			}
+			kn, ok := visit(k)
+			if !ok {
+				return nil, false
+			}
+			n.kids = append(n.kids, kn)
+		}
+		return n, true
+	}
+	if err == nil {
+		return nil, false
+	}
+	return visit(err)
 }
 
 // callID is the id part of a call's key: "build" of "build#0".
