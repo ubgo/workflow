@@ -1,0 +1,136 @@
+package ratelimit_test
+
+import (
+	"context"
+	"errors"
+	"math"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/lib/ratelimit"
+)
+
+type action struct {
+	name string
+	fn   func(context.Context, int) (int, error)
+}
+
+func (a action) Name() string                                 { return a.name }
+func (a action) Run(ctx context.Context, in int) (int, error) { return a.fn(ctx, in) }
+
+func act(name string, fn func(context.Context, int) (int, error)) action { return action{name, fn} }
+
+var t0 = time.Date(2026, 3, 29, 1, 30, 0, 0, time.UTC)
+
+func TestMemoryBucketsLeak(t *testing.T) {
+	ctx := context.Background()
+	spec := ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 1}
+	var m ratelimit.MemoryBuckets
+	for i, want := range []time.Duration{0, 0, time.Second} {
+		if w, err := m.Take(ctx, "shop", spec, 1, t0); err != nil || w != want {
+			t.Fatalf("take %d: wait %v, err %v; want %v", i, w, err, want)
+		}
+	}
+	if w, _ := m.Take(ctx, "other", spec, 1, t0); w != 0 {
+		t.Fatalf("another key waits %v: keys share a bucket", w)
+	}
+	if w, _ := m.Take(ctx, "shop", spec, 1, t0.Add(500*time.Millisecond)); w != 500*time.Millisecond {
+		t.Fatalf("half drained: wait %v, want 500ms", w)
+	}
+	if w, _ := m.Take(ctx, "shop", spec, 1, t0.Add(time.Second)); w != 0 {
+		t.Fatalf("drained by one: wait %v, want 0", w)
+	}
+	if err := m.Observe(ctx, "shop", spec, 9, t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := m.Take(ctx, "shop", spec, 1, t0.Add(time.Second)); w != time.Second {
+		t.Fatalf("after the upstream reported a full bucket: wait %v, want 1s", w)
+	}
+}
+
+func TestNewAndWaitRefuseWhatCanNeverFit(t *testing.T) {
+	for _, s := range []ratelimit.BucketSpec{{}, {Capacity: 1}, {LeakPerSecond: 1}, {Capacity: math.Inf(1), LeakPerSecond: 1}, {Capacity: math.NaN(), LeakPerSecond: 1}} {
+		if _, err := ratelimit.New(nil, s); !errors.Is(err, workflow.ErrMisuse) {
+			t.Fatalf("spec %+v: err %v, want ErrMisuse", s, err)
+		}
+	}
+	l, err := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []float64{-1, 3, math.NaN()} {
+		if _, err := l.Wait(context.Background(), "k", c); !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) {
+			t.Fatalf("cost %v: err %v, want a permanent ErrMisuse", c, err)
+		}
+	}
+}
+
+func TestTakeAndTakeOrSnooze(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(t0)
+	l, _ := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	if err := l.Take(ctx, "k", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Take(ctx, "k", 1); !errors.Is(err, ratelimit.ErrThrottled) {
+		t.Fatalf("a full bucket: err %v, want ErrThrottled", err)
+	}
+	if err := l.TakeOrSnooze(ctx, "k", 1); err == nil || errors.Is(err, ratelimit.ErrThrottled) {
+		t.Fatalf("a full bucket: err %v, want a snooze", err)
+	}
+	clk.Advance(time.Second)
+	if err := l.TakeOrSnooze(ctx, "k", 1); err != nil {
+		t.Fatalf("after the leak: %v", err)
+	}
+}
+
+// TestInterceptorHoldsCalls runs three calls through a bucket that holds
+// one: each waits for the leak, none spends a try (the policy allows one),
+// and the action runs exactly three times.
+func TestInterceptorHoldsCalls(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	clk := clock.NewFake(t0)
+	l, _ := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+
+	var runs, other atomic.Int32
+	page := act("crm.page", func(_ context.Context, p int) (int, error) {
+		runs.Add(1)
+		return p, nil
+	})
+	free := act("crm.free", func(_ context.Context, p int) (int, error) {
+		other.Add(1)
+		return p, nil
+	})
+	fl := workflow.Define("crm.sync", func(ctx workflow.Ctx, pages int) (int, error) {
+		n := 0
+		for p := range pages {
+			v, err := workflow.Do(ctx, "page", page, p, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+			if err != nil {
+				return 0, err
+			}
+			if _, err := workflow.Do(ctx, "free", free, p); err != nil {
+				return 0, err
+			}
+			n += v
+		}
+		return n, nil
+	})
+	got, err := workflow.RunInline(ctx, fl, 3,
+		workflow.Store(journal.NewMemoryJournal()),
+		workflow.Clock(clk),
+		workflow.Intercept(l.Interceptor(ratelimit.ForAction("crm.page", "crm", 1))))
+	if err != nil || got != 3 {
+		t.Fatalf("got %v, err %v; want 3", got, err)
+	}
+	if runs.Load() != 3 || other.Load() != 3 {
+		t.Fatalf("page ran %d times, free %d; want 3 each", runs.Load(), other.Load())
+	}
+	if waited := clk.Now().Sub(t0); waited != 2*time.Second {
+		t.Fatalf("the run took %v of clock time; three calls through a bucket of one take 2s, and the free calls none", waited)
+	}
+}

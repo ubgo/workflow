@@ -9,14 +9,14 @@ toolchain go1.27.4
 // through its own legacy/go.work.
 use (
 	.
-	// ./workflowvet is a separate module: it needs golang.org/x/tools, which an
-	// app that only runs flows never downloads.
-	./workflowvet
+	// ./examples holds the repository's checkers, apart from the library.
+	./examples
+	// ./lib holds the stable libraries (ratelimit, guard), apart from the root
+	// so an app downloads them only when it imports them.
+	./lib
 	// ./workflowtest/sqlitetest is test-only: it proves the contract on a real
 	// SQLite file, so the driver stays out of the root module.
 	./workflowtest/sqlitetest
-	// ./examples holds the repository's checkers, apart from the library.
-	./examples
 	// ./sqlstore is the SQL backend; ./sqlstore/enginetest is its test-only
 	// module, which brings the SQLite and Postgres drivers.
 	./sqlstore
@@ -25,4 +25,7 @@ use (
 	// pgx, which an app on SQLite or another Postgres driver never downloads.
 	./sqlstore/pgnotify
 	./sqlstore/pgxtx
+	// ./workflowvet is a separate module: it needs golang.org/x/tools, which an
+	// app that only runs flows never downloads.
+	./workflowvet
 )

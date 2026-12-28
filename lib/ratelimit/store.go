@@ -1,0 +1,101 @@
+package ratelimit
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sync"
+	"time"
+
+	"github.com/ubgo/workflow"
+)
+
+// BucketSpec is a leaky bucket: it holds at most Capacity units of cost and
+// drains LeakPerSecond units every second. A call of cost c fits when the
+// level plus c is at most Capacity. Shopify's REST limit is Capacity 40,
+// LeakPerSecond 2 with cost 1 per call; its GraphQL limit is cost based
+// (Capacity 1000, LeakPerSecond 50, a cost per query).
+type BucketSpec struct {
+	Capacity      float64
+	LeakPerSecond float64
+}
+
+func (s BucketSpec) validate() error {
+	if !(s.Capacity > 0) || !(s.LeakPerSecond > 0) || math.IsInf(s.Capacity, 0) || math.IsInf(s.LeakPerSecond, 0) {
+		return fmt.Errorf("%w: ratelimit: a bucket needs a positive, finite Capacity and LeakPerSecond (got %v, %v)", workflow.ErrMisuse, s.Capacity, s.LeakPerSecond)
+	}
+	return nil
+}
+
+// BucketStore holds bucket levels per key (one key per credential or shop).
+// MemoryBuckets keeps them in this process; a shared store (sqlstore's)
+// makes every worker draw from one bucket, which an upstream limit per
+// credential needs once more than one process calls it.
+//
+// A store applies the leak itself, from the now it is given, and is safe
+// for concurrent use. Take checks and adds in one atomic step.
+type BucketStore interface {
+	// Take adds cost to key's level and returns zero when it fits;
+	// otherwise it adds nothing and returns how long until it would fit.
+	Take(ctx context.Context, key string, spec BucketSpec, cost float64, now time.Time) (wait time.Duration, err error)
+
+	// Observe sets key's level to what the upstream reported (Shopify's
+	// "32/40" call-limit header, a GraphQL throttle status), so the bucket
+	// follows the upstream's own count, calls made by other apps on the
+	// same credential included. The level is clamped to 0..Capacity.
+	Observe(ctx context.Context, key string, spec BucketSpec, level float64, now time.Time) error
+}
+
+// MemoryBuckets is a BucketStore in this process. The zero value is ready to
+// use.
+type MemoryBuckets struct {
+	mu      sync.Mutex
+	buckets map[string]level
+}
+
+type level struct {
+	n  float64
+	at time.Time
+}
+
+// drained is l at now, after leaking since l.at.
+func (l level) drained(spec BucketSpec, now time.Time) float64 {
+	if s := now.Sub(l.at).Seconds(); s > 0 {
+		return max(l.n-s*spec.LeakPerSecond, 0)
+	}
+	return l.n
+}
+
+// Take implements BucketStore.
+func (m *MemoryBuckets) Take(_ context.Context, key string, spec BucketSpec, cost float64, now time.Time) (time.Duration, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.buckets == nil {
+		m.buckets = map[string]level{}
+	}
+	n := m.buckets[key].drained(spec, now)
+	if over := n + cost - spec.Capacity; over > 0 {
+		m.buckets[key] = level{n: n, at: now}
+		return WaitFor(over, spec), nil
+	}
+	m.buckets[key] = level{n: n + cost, at: now}
+	return 0, nil
+}
+
+// Observe implements BucketStore.
+func (m *MemoryBuckets) Observe(_ context.Context, key string, spec BucketSpec, n float64, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.buckets == nil {
+		m.buckets = map[string]level{}
+	}
+	m.buckets[key] = level{n: min(max(n, 0), spec.Capacity), at: now}
+	return nil
+}
+
+// WaitFor is how long spec takes to drain over units, rounded up to the
+// nanosecond: the wait a store returns when a call is over units too big.
+// A shared store uses it so every store answers alike.
+func WaitFor(over float64, spec BucketSpec) time.Duration {
+	return time.Duration(math.Ceil(over / spec.LeakPerSecond * float64(time.Second)))
+}
