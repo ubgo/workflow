@@ -53,7 +53,7 @@ func WithTries() Option { return func(c *config) { c.tries = true } }
 
 // WithErrorText sends the text of a run's error: the flow's own, a child
 // flow's, an action's or a panic's, whichever the run ended with. Without it a
-// run's event names only the failed call's key and the error's type, since the
+// run's event names only the failed call's key and the error's kind, since the
 // text may quote the input or a payload, and a sealing codec takes only the
 // library's decode text out of what is saved. A try's event always sends the
 // action's error as the journal saved it.

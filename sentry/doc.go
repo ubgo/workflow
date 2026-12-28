@@ -27,13 +27,22 @@
 //     what the action wrote, so an action that writes its input into its
 //     error sends that input on its try events.
 //   - A run's event sends no error text: only the failed call's key ("pay#0"),
-//     the error's type and its codes, since the text may be the flow's own, a
-//     child flow's, an action's or a panic's. WithErrorText sends it.
+//     the error's kind (TypeCall or TypeError) and its codes, since the text
+//     may be the flow's own, a child flow's, an action's or a panic's.
+//     WithErrorText sends it: today the engine and RunInline hand an Observer
+//     the live error, so that text includes a decoder's text that a sealing
+//     codec takes out of what it saves.
 //
 // The engine may hand an Observer the run's error live (a *workflow.CallError
-// for a failed call) or rebuilt from the journal (no Go type, the call's key
-// in front of the saved text); both make the same event, with the app's codes
-// read through WithErrors.
+// for a failed call) or rebuilt from the journal. Nothing is read from an
+// error's text, which the flow may write to look like anything, so the event
+// is built from what both forms carry: the codes, read through the table
+// given to WithErrors (only the built-in ones without it), and the failed
+// call's key where the error carries it as a fact. The rebuilt form carries
+// no key today, so its event names no call and its kind is TypeError; a
+// rebuilt error with a CallKey() string method gets its key. The fingerprint
+// uses neither, so both forms of one failure group alike. The rebuilt form
+// also loses the code abandoned until the core's saved codes include it.
 //
 // The run's labels are not sent either, since they can hold tenant or user
 // ids; WithLabels or WithAllLabels opts in, reading them from a LabelSource

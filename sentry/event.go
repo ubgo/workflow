@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,22 +16,24 @@ import (
 
 // DefaultFingerprint groups events by what failed, the flow, a try's kind
 // and action, and the error code, so a failure that keeps coming back is one
-// issue whatever the run. A failure with no code is grouped by its error as
-// well, through a short hash of what the event sends: a run's error by its
-// type (a failed call's is "*workflow.CallError"), and with WithErrorText by
-// its innermost message too; a try of a Run, which has no action, by its
-// saved message. Call keys ("pay#2: charge#0: ") are taken out first, so the
-// order a call ran in never splits an issue, and only a message's first line
-// counts, with pointers taken out, so one panic is one issue. Only the hash
-// goes into the fingerprint, which the app's scrubbing does not reach. A run
-// error with no code merges with every other one of its type in the flow;
-// register codes (WithErrors tells this package the table) to split them. The
-// call's id is left out, since an id built from data would split one failure
-// into many issues; a fingerprint that wants it reads Failure.Call.
+// issue whatever the run. A failure with no code is grouped by a short hash
+// of the error text the event sends, if any: a try of a Run, which has no
+// action, by its saved message; a run's error, whose text is sent only with
+// WithErrorText, by its innermost message then. Call keys ("pay#2: charge#0: ")
+// are taken out first, so the order a call ran in never splits an issue, and
+// only a message's first line counts, with pointers taken out, so one panic
+// is one issue. Neither the call's key nor the error's kind counts, since the
+// engine may hand over a run's error without them (see the package doc), so
+// both forms of one failure group alike. By default every run error with no
+// code in a flow is one issue; register codes (and pass the table to
+// WithErrors) to split them. Only the hash goes into the fingerprint, which
+// the app's scrubbing does not reach. The call's id is left out, since an id
+// built from data would split one failure into many issues; a fingerprint
+// that wants it reads Failure.Call.
 func DefaultFingerprint(f Failure) []string {
 	last := f.Code
 	if f.Code == "" && (f.What == WhatRun || f.Action == "") {
-		last = errorKey(f.Type, textOf(f.Err))
+		last = errorKey("", textOf(f.Err))
 	}
 	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, last}
 }
@@ -48,8 +49,7 @@ func textOf(err error) string {
 	case *withheld:
 		return ""
 	}
-	_, msg := innermost(err)
-	return callKeys.ReplaceAllString(msg, "")
+	return callKeys.ReplaceAllString(innermost(err), "")
 }
 
 // callKeys are the call keys in front of a saved message, one per call it
@@ -65,34 +65,28 @@ func standIn(err error) bool {
 	return false
 }
 
-// typeName is err's Go type.
-func typeName(err error) string { return reflect.TypeOf(err).String() }
-
-// innermost is the Go type and message of the innermost error of err's
-// chain. A join is followed through its first error.
-func innermost(err error) (typ, msg string) {
-	if err == nil {
-		return "", ""
-	}
-	for {
-		var next error
+// innermost is the message of the innermost error of err's chain, a join
+// followed through its first error, at most maxChain deep.
+func innermost(err error) string {
+	last := err
+	for n := 0; n < maxChain && err != nil; n++ {
+		last = err
 		switch u := err.(type) {
 		case interface{ Unwrap() error }:
-			next = u.Unwrap()
+			err = u.Unwrap()
 		case interface{ Unwrap() []error }:
+			err = nil
 			if errs := u.Unwrap(); len(errs) > 0 {
-				next = errs[0]
+				err = errs[0]
 			}
+		default:
+			err = nil
 		}
-		if next == nil {
-			break
-		}
-		err = next
 	}
-	if ce, ok := err.(*workflow.CallError); ok {
-		return typeName(err), ce.Message
+	if ce, ok := last.(*workflow.CallError); ok {
+		return ce.Message
 	}
-	return typeName(err), err.Error()
+	return last.Error()
 }
 
 // errorKey is a short hash of an error's type and the normalised first line
@@ -132,9 +126,7 @@ func (r *Reporter) send(ctx context.Context, f Failure) {
 		case f.What == WhatTry:
 			ev.Exception[n-1].Type = f.Kind // "do" or "run": the journal keeps no Go type
 		case f.Type != "":
-			ev.Exception[n-1].Type = f.Type // the type the run's error had, not the stand-in's
-		default:
-			ev.Exception[n-1].Type = "error"
+			ev.Exception[n-1].Type = f.Type // the run error's kind, not the stand-in's type
 		}
 	}
 	tagged, untagged := splitLabels(r.labels(ctx, f))

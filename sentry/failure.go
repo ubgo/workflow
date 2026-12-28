@@ -1,9 +1,6 @@
 package sentry
 
 import (
-	"errors"
-	"reflect"
-	"regexp"
 	"strings"
 	"time"
 
@@ -41,17 +38,15 @@ type Failure struct {
 	// error has codes only when it is a failed call's: an error the flow
 	// returns itself reaches the observer without its code.
 	Code string
-	// Type is the Go type of the error the run ended with: a failed call's
-	// is "*workflow.CallError"; otherwise the innermost error's, or "" when
-	// the host hands over the error rebuilt from the journal, which keeps no
-	// Go type. "" for a try, whose error the journal keeps as text only.
+	// Type is a run error's kind: TypeCall when the failed call's key is
+	// known, TypeError otherwise. "" for a try.
 	Type string
 	// Err is the error as it is sent. A try's is the journal's saved text,
 	// the action's own error text as it was saved: a sealing codec takes the
 	// library's decode text out of it, never what the action wrote, so an
 	// action that writes its input into its error sends that input on its
-	// try events. A run's error is sent as the failed call's key and the
-	// error's type only, never its text, unless WithErrorText is set: the
+	// try events. A run's error is sent as the failed call's key and its
+	// kind only, never its text, unless WithErrorText is set: the
 	// text may be the flow's own, a child flow's or an action's, and quote
 	// the input.
 	Err error
@@ -64,19 +59,27 @@ type savedError struct{ msg string }
 func (e *savedError) Error() string { return e.msg }
 
 // withheld stands for a run's error whose text is not sent: it names the
-// failed call's key and the error's type, when known, and nothing else.
-type withheld struct{ key, typ string }
+// failed call's key, when known, and nothing else.
+type withheld struct{ key string }
 
 func (e *withheld) Error() string {
-	what := "the run failed"
-	if e.typ != "" && e.key == "" {
-		what = "the run failed with a " + e.typ + " error"
-	}
 	if e.key != "" {
-		return e.key + ": " + what + "; its text is not sent (see WithErrorText)"
+		return e.key + ": the call failed; its text is not sent (see WithErrorText)"
 	}
-	return "workflow: " + what + "; its text is not sent (see WithErrorText)"
+	return "workflow: the run failed; its text is not sent (see WithErrorText)"
 }
+
+// Kinds of a run's error in Failure.Type. Nothing else is said of its type:
+// the engine may hand the error over rebuilt from the journal, which keeps
+// no Go type, and both forms must make the same event.
+const (
+	TypeCall  = "*workflow.CallError" // a failed call's error, its key known
+	TypeError = "error"               // any other
+)
+
+// callKeyer is an error that names the failed call it stands for, as a run
+// error rebuilt from the journal may.
+type callKeyer interface{ CallKey() string }
 
 // failureOf is what o reports, or false when it reports nothing under these
 // options.
@@ -86,32 +89,17 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 	case o.Status == workflow.StatusFailed || o.Status == workflow.StatusChanged && c.changed:
 		f.What, f.Status = WhatRun, string(o.Status)
 		if o.Err == nil {
-			f.Err = &savedError{msg: "workflow: the run ended " + string(o.Status) + " with no error"}
+			f.Type, f.Err = TypeError, &savedError{msg: "workflow: the run ended " + string(o.Status) + " with no error"}
 			return f, true
 		}
-		key := ""
-		var ce *workflow.CallError
-		switch {
-		case errors.As(o.Err, &ce):
-			// The live error, as RunInline hands it over: the call's key and
-			// codes, never its message, which may be a child's or an
-			// action's text.
-			key, f.Code, f.Type = ce.Call, ce.Code, typeName(ce)
-		case rebuilt(o.Err):
-			// The error rebuilt from the journal, as the engine hands it
-			// over: no Go type, its codes read back through the table, and
-			// the failed call's key in front of the saved text.
-			if m := firstKey.FindStringSubmatch(o.Err.Error()); m != nil {
-				key, f.Type = m[1], callErrorType
-			}
-			f.Code = c.codes.Code(o.Err)
-		default:
-			f.Type, _ = innermost(o.Err)
-			f.Code = c.codes.Code(o.Err)
+		key, code, whole := c.runError(o.Err)
+		f.Code, f.Type = code, TypeError
+		if key != "" {
+			f.Type = TypeCall
 		}
 		f.Call = callID(key)
-		f.Err = &withheld{key: key, typ: f.Type}
-		if c.errorText {
+		f.Err = &withheld{key: key}
+		if c.errorText && whole {
 			f.Err = o.Err
 		}
 		return f, true
@@ -134,22 +122,72 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 	return f, true
 }
 
-// callErrorType is the type a failed call's error has in Failure.Type, live or
-// rebuilt.
-const callErrorType = "*workflow.CallError"
-
-// rebuilt reports whether err is a run's error rebuilt from the journal, the
-// form a host hands an Observer once it no longer passes the live error on.
-// The type is the root package's unexported saved error; a test that runs
-// the engine's Result through the observer fails if it is renamed.
-func rebuilt(err error) bool {
-	t := reflect.TypeOf(err)
-	return t.Kind() == reflect.Pointer && t.Elem().PkgPath() == "github.com/ubgo/workflow" && t.Elem().Name() == "savedError"
+// runError reads a run's error for the facts both of its forms carry: the
+// failed call's key, from a *workflow.CallError (the live form) or a
+// CallKey method (the rebuilt form, when the core offers one), and its
+// codes. Nothing is read from its text, which the flow may have written. A
+// chain longer than maxChain (one that wraps itself) is not read at all, and
+// a panic in the error's methods leaves what was read so far; whole is
+// false then, and the error is never sent as it is.
+func (c *config) runError(err error) (key, code string, whole bool) {
+	defer func() {
+		if recover() != nil {
+			whole = false
+		}
+	}()
+	var ce *workflow.CallError
+	if !walk(err, func(e error) bool {
+		switch v := e.(type) {
+		case *workflow.CallError:
+			ce = v
+			key = v.Call
+		case callKeyer:
+			key = v.CallKey()
+		}
+		return key == ""
+	}) {
+		return "", "", false
+	}
+	if ce != nil {
+		code = ce.Code
+	} else {
+		code = c.codes.Code(err)
+	}
+	return key, code, true
 }
 
-// firstKey is the failed call's key in front of a saved run error:
-// "pay#2" of "pay#2: charge#0: declined".
-var firstKey = regexp.MustCompile(`^(\S+#[0-9]+): `)
+// maxChain bounds how many errors of one chain this package reads.
+const maxChain = 64
+
+// walk calls fn on err and every error it wraps, depth first, until fn
+// returns false. It returns false when the chain holds more than maxChain
+// errors, which a chain that wraps itself does.
+func walk(err error, fn func(error) bool) bool {
+	stack := []error{err}
+	for n := 0; len(stack) > 0; n++ {
+		if n == maxChain {
+			return false
+		}
+		e := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if e == nil {
+			continue
+		}
+		if !fn(e) {
+			return true
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			stack = append(stack, u.Unwrap())
+		case interface{ Unwrap() []error }:
+			errs := u.Unwrap()
+			for i := len(errs) - 1; i >= 0; i-- {
+				stack = append(stack, errs[i])
+			}
+		}
+	}
+	return true
+}
 
 // callID is the id part of a call's key: "build" of "build#0".
 func callID(key string) string {

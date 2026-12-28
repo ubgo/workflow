@@ -109,8 +109,8 @@ func TestRunErrorTypeOnly(t *testing.T) {
 		t.Errorf("the event carries the error's text: %s", b)
 	}
 	x := ev["a"].Exception
-	if len(x) != 1 || x[0].Type != "*errors.errorString" || !strings.Contains(x[0].Value, "*errors.errorString") {
-		t.Errorf("exception %+v, want the innermost type only", x)
+	if len(x) != 1 || x[0].Type != sentry.TypeError || strings.Contains(x[0].Value, "errors") {
+		t.Errorf("exception %+v, want the kind only", x)
 	}
 	if a, b := strings.Join(ev["a"].Fingerprint, ","), strings.Join(ev["b"].Fingerprint, ","); a != b {
 		t.Errorf("one type, two fingerprints: %s / %s", a, b)

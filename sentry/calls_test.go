@@ -89,13 +89,37 @@ func onEngine(t *testing.T, fl workflow.Flow[card, string], in card, obs workflo
 	return runErr
 }
 
+// keeping wraps obs and keeps the last run error the host hands over, so a
+// test knows which form it got: live (a *workflow.CallError in it for a
+// failed call) or rebuilt from the journal, which carries no call key yet.
+func keeping(obs workflow.Observer) (workflow.Observer, *error) {
+	var kept error
+	return func(o workflow.Observed) {
+		if o.Status == workflow.StatusFailed {
+			kept = o.Err
+		}
+		obs(o)
+	}, &kept
+}
+
+// wantCall is the call tag an event should carry for err: the call's id when
+// err holds a *workflow.CallError, none otherwise.
+func wantCall(err error, call string) string {
+	var ce *workflow.CallError
+	if errors.As(err, &ce) {
+		return call
+	}
+	return ""
+}
+
 // TestChildTextWithheld: a child's own error or panic text, saved as it is
 // under a sealing codec, never reaches Sentry on the parent's event; the event
 // names the call's key and type. WithErrorText sends it.
 func TestChildTextWithheld(t *testing.T) {
 	for _, number := range []string{secret, "4111-1111-1111-1111" + "1"} {
 		rep, tr := started(t)
-		onEngine(t, paying, card{Number: number}, rep.Observer(), engine.Codec(sealing(t)))
+		obs, kept := keeping(rep.Observer())
+		onEngine(t, paying, card{Number: number}, obs, engine.Codec(sealing(t)))
 		var parent *sentrygo.Event
 		for _, e := range flushed(t, rep, tr) {
 			b, _ := json.Marshal(e)
@@ -109,8 +133,8 @@ func TestChildTextWithheld(t *testing.T) {
 		if parent == nil {
 			t.Fatal("no event for the parent")
 		}
-		if x := parent.Exception[len(parent.Exception)-1]; !strings.HasPrefix(x.Value, "pay#0: ") || x.Type != "*workflow.CallError" || parent.Tags[sentry.TagCall] != "pay" {
-			t.Errorf("parent exception %+v call %q", x, parent.Tags[sentry.TagCall])
+		if call := wantCall(*kept, "pay"); parent.Tags[sentry.TagCall] != call || call != "" && !strings.HasPrefix(lastException(parent).Value, "pay#0: ") {
+			t.Errorf("parent exception %+v call %q, want %q", lastException(parent), parent.Tags[sentry.TagCall], call)
 		}
 	}
 	rep, tr := started(t, sentry.WithErrorText())
@@ -122,56 +146,132 @@ func TestChildTextWithheld(t *testing.T) {
 	}
 }
 
-// TestRebuiltError: the error the engine rebuilds from the journal, the form
-// an Observer gets once the host hands over only that, makes the same event
-// as the live error: call, code, type and fingerprint. The rebuilt error is
-// the one Result returns.
-func TestRebuiltError(t *testing.T) {
-	codes := workflow.NewErrorCodes().MustRegister("cards/stolen", errStolen)
-	for _, fl := range []workflow.Flow[card, string]{coded, paying} {
-		var live *sentrygo.Event
-		rep, tr := started(t, sentry.WithErrors(codes))
-		runErr := onEngine(t, fl, card{Number: secret}, rep.Observer(), engine.Errors(codes))
-		for _, e := range flushed(t, rep, tr) {
-			if e.Tags[sentry.TagFlow] == fl.Name() {
-				live = e
-			}
-		}
-		if fl.Name() == "coded" && live.Tags[sentry.TagCode] != "cards/stolen" {
-			t.Errorf("live code %q, want the registered one", live.Tags[sentry.TagCode])
-		}
-		var re *workflow.RunError
-		if !errors.As(runErr, &re) {
-			t.Fatalf("%s: Result %T, want a *workflow.RunError", fl.Name(), runErr)
-		}
-		rep2, tr2 := started(t, sentry.WithErrors(codes))
-		rep2.Observer()(workflow.Observed{Run: "r", Flow: fl.Name(), Version: 1, Status: workflow.StatusFailed, Err: re.Err})
-		got := flushed(t, rep2, tr2)[0]
-		for _, k := range []string{sentry.TagCall, sentry.TagCode} {
-			if got.Tags[k] != live.Tags[k] || live.Tags[k] == "" && k == sentry.TagCall {
-				t.Errorf("%s: tag %s rebuilt %q, live %q", fl.Name(), k, got.Tags[k], live.Tags[k])
-			}
-		}
-		gx, lx := got.Exception[len(got.Exception)-1], live.Exception[len(live.Exception)-1]
-		if gx.Type != lx.Type || gx.Value != lx.Value {
-			t.Errorf("%s: exception rebuilt %+v, live %+v", fl.Name(), gx, lx)
-		}
-		if a, b := strings.Join(got.Fingerprint, ","), strings.Join(live.Fingerprint, ","); a != b {
-			t.Errorf("%s: fingerprint rebuilt %s, live %s", fl.Name(), a, b)
+// spoofing returns an error of its own whose text looks like a failed call's.
+var spoofing = workflow.Define("spoofing", func(ctx workflow.Ctx, in card) (string, error) {
+	return "", errors.New("invoice#4411: overdue for " + in.Number)
+})
+
+// wrappingCall wraps its failed call's error in its own text.
+var wrappingCall = workflow.Define("wrappingCall", func(ctx workflow.Ctx, in card) (string, error) {
+	_, err := workflow.Do(ctx, "charge", codedAction{}, in, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+	return "", fmt.Errorf("charging: %w", err)
+})
+
+// bothForms runs fl on the engine and returns the run's event made from the
+// live error the engine hands over today and the one made from the error
+// rebuilt from the journal, the form Result returns, and the error the
+// engine handed over.
+func bothForms(t *testing.T, fl workflow.Flow[card, string], codes *workflow.ErrorCodes) (live, rebuilt *sentrygo.Event, handed error) {
+	t.Helper()
+	rep, tr := started(t, sentry.WithErrors(codes))
+	obs, kept := keeping(rep.Observer())
+	runErr := onEngine(t, fl, card{Number: secret}, obs, engine.Errors(codes))
+	handed = *kept
+	for _, e := range flushed(t, rep, tr) {
+		if e.Tags[sentry.TagFlow] == fl.Name() && e.Tags[sentry.TagWhat] == "run" {
+			live = e
 		}
 	}
-	// A rebuilt error with no call in front: no Go type is known.
-	rep, tr := started(t)
-	runErr := onEngine(t, job, card{Number: secret}, rep.Observer())
 	var re *workflow.RunError
-	errors.As(runErr, &re)
-	rep2, tr2 := started(t)
-	rep2.Observer()(workflow.Observed{Run: "r", Flow: "mailer", Status: workflow.StatusFailed, Err: re.Err})
-	x := flushed(t, rep2, tr2)[0].Exception
-	if x[len(x)-1].Type != "error" || strings.Contains(x[len(x)-1].Value, "smtp") {
-		t.Errorf("rebuilt plain error: %+v", x)
+	if live == nil || !errors.As(runErr, &re) {
+		t.Fatalf("%s: live event %v, Result %T", fl.Name(), live, runErr)
 	}
-	flushed(t, rep, tr)
+	rep2, tr2 := started(t, sentry.WithErrors(codes))
+	rep2.Observer()(workflow.Observed{Run: "r", Flow: fl.Name(), Version: 1, Status: workflow.StatusFailed, Err: re.Err})
+	return live, flushed(t, rep2, tr2)[0], handed
+}
+
+func lastException(e *sentrygo.Event) sentrygo.Exception { return e.Exception[len(e.Exception)-1] }
+
+// TestBothForms: one fault makes the same event whether the engine hands the
+// run's error over live or rebuilt from the journal, wherever both carry the
+// same facts: the code, the status and the fingerprint always; the call's key
+// only on the live form, since the rebuilt one carries none yet.
+func TestBothForms(t *testing.T) {
+	codes := workflow.NewErrorCodes().MustRegister("cards/stolen", errStolen)
+	for _, c := range []struct {
+		fl   workflow.Flow[card, string]
+		call string // the live form's call tag; "" for none
+		code string
+	}{
+		{job, "", ""},                            // a flow's own error
+		{panicky, "", ""},                        // a flow's panic
+		{spoofing, "", ""},                       // a flow's own error that looks like a call's
+		{coded, "charge", "cards/stolen"},        // a coded call error
+		{wrappingCall, "charge", "cards/stolen"}, // a wrapped call error
+		{wrapping, "charge", ""},                 // a wrapped call error with no code
+	} {
+		live, rebuilt, handed := bothForms(t, c.fl, codes)
+		name := c.fl.Name()
+		call := wantCall(handed, c.call) // none once the engine hands over the rebuilt form
+		if live.Tags[sentry.TagCall] != call || rebuilt.Tags[sentry.TagCall] != "" {
+			t.Errorf("%s: call live %q rebuilt %q, want %q and none", name, live.Tags[sentry.TagCall], rebuilt.Tags[sentry.TagCall], call)
+		}
+		for _, k := range []string{sentry.TagCode, sentry.TagStatus, sentry.TagFlow} {
+			if live.Tags[k] != rebuilt.Tags[k] {
+				t.Errorf("%s: tag %s live %q rebuilt %q", name, k, live.Tags[k], rebuilt.Tags[k])
+			}
+		}
+		if live.Tags[sentry.TagCode] != c.code {
+			t.Errorf("%s: code %q, want %q", name, live.Tags[sentry.TagCode], c.code)
+		}
+		if a, b := strings.Join(live.Fingerprint, ","), strings.Join(rebuilt.Fingerprint, ","); a != b {
+			t.Errorf("%s: fingerprint live %s rebuilt %s", name, a, b)
+		}
+		lx, rx := lastException(live), lastException(rebuilt)
+		if call == "" && (lx.Type != rx.Type || lx.Value != rx.Value || lx.Type != sentry.TypeError) {
+			t.Errorf("%s: exception live %+v rebuilt %+v, want one of kind error", name, lx, rx)
+		}
+		if call != "" && (lx.Type != sentry.TypeCall || !strings.HasPrefix(lx.Value, call+"#0: ") || rx.Type != sentry.TypeError) {
+			t.Errorf("%s: exception live %+v rebuilt %+v", name, lx, rx)
+		}
+		for _, e := range []*sentrygo.Event{live, rebuilt} {
+			b, _ := json.Marshal(e)
+			if strings.Contains(string(b), secret) || strings.Contains(string(b), "invoice") || strings.Contains(string(b), "smtp") {
+				t.Errorf("%s: the event carries error text: %s", name, b)
+			}
+		}
+	}
+}
+
+// hostile is an app error whose Is panics, or whose Unwrap returns itself.
+type hostile struct{ loop bool }
+
+func (h *hostile) Error() string { return "hostile " + secret }
+func (h *hostile) Is(error) bool {
+	if !h.loop {
+		panic("Is panicked")
+	}
+	return false
+}
+func (h *hostile) Unwrap() error {
+	if h.loop {
+		return h
+	}
+	return nil
+}
+
+// TestHostileError: an error whose Is panics or whose chain never ends
+// neither panics nor hangs the observer, and its event goes out without
+// its text, even with WithErrorText.
+func TestHostileError(t *testing.T) {
+	for _, h := range []*hostile{{loop: false}, {loop: true}} {
+		rep, tr := started(t, sentry.WithErrorText())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: fmt.Errorf("x: %w", h)})
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("loop %v: the observer hangs", h.loop)
+		}
+		e := flushed(t, rep, tr)[0]
+		if v := lastException(e).Value; strings.Contains(v, secret) {
+			t.Errorf("loop %v: exception %q", h.loop, v)
+		}
+	}
 }
 
 // TestLabelKeys: WithLabels refuses a key Sentry would drop as a tag key;
@@ -202,4 +302,21 @@ type fixedLabels map[string]string
 
 func (f fixedLabels) Info(context.Context, workflow.RunRef) (workflow.RunInfo, error) {
 	return workflow.RunInfo{Labels: f}, nil
+}
+
+// keyed is a rebuilt error that names its failed call, as the core may offer.
+type keyed struct{}
+
+func (keyed) Error() string   { return "pay#3: card " + secret + " refused" }
+func (keyed) CallKey() string { return "pay#3" }
+
+// TestCallKeyer: a rebuilt error with a CallKey method gets its call's key,
+// never its text.
+func TestCallKeyer(t *testing.T) {
+	rep, tr := started(t)
+	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: keyed{}})
+	e := flushed(t, rep, tr)[0]
+	if x := lastException(e); e.Tags[sentry.TagCall] != "pay" || x.Type != sentry.TypeCall || !strings.HasPrefix(x.Value, "pay#3: ") || strings.Contains(x.Value, secret) {
+		t.Errorf("call %q exception %+v", e.Tags[sentry.TagCall], x)
+	}
 }
