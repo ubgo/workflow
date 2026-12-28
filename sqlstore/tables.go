@@ -21,12 +21,13 @@ const (
 	tblBuckets   = "buckets"
 	tblGroups    = "groups"
 	tblGroupEnds = "group_ends"
+	tblLabels    = "run_labels"
 )
 
 // tables is every table Migrate creates, in order.
 func tables() []decl.Table {
 	return []decl.Table{runsTable(), recordsTable(), metaTable(), flowsTable(), nodesTable(), limitsTable(), runLimitsTable(),
-		pausesTable(), schedulesTable(), bucketsTable(), groupsTable(), groupEndsTable()}
+		pausesTable(), schedulesTable(), bucketsTable(), groupsTable(), groupEndsTable(), labelsTable()}
 }
 
 // runsTable: one row is one run, from its start to its end. The run's
@@ -124,22 +125,25 @@ func runsTable() decl.Table {
 			// Get by key after the key is free again.
 			decl.Ix("key_ref"),
 			// The claim: per queue, needs value and flow, claimable runs by
-			// priority, then due time. The claim walks the distinct queues,
+			// priority, pin, then due time. The claim walks the distinct queues,
 			// needs values and ranks of this index one probe each, and the
-			// flows it serves, and reads one range per part, so rows that
+			// flows and pins it serves, and reads one range per part, so rows that
 			// are not due (running under a lease, delayed, ended) or are of a
 			// flow it does not serve are never scanned (C5, 6.9).
-			decl.Ix("queue", "needs", "flow", "rank", "claim_at"),
+			decl.Ix("queue", "needs", "flow", "rank", "pin", "claim_at"),
 			// Versions and Query: runs per flow, status and pin.
 			decl.Ix("flow", "status", "pin"),
 			// A pause of a queue.
 			decl.Ix("queue"),
-			// The runs a limit key's freed slot makes due.
-			decl.Ix("blocked"),
+			// The runs a limit key's freed slot makes due: its first waiters
+			// in the claim's order (wakeBlocked).
+			decl.Ix("blocked", "rank", "wake_at", "id"),
 			// A parent's children.
 			decl.Ix("parent"),
-			// Prune: final runs by end time.
-			decl.Ix("ended_at"),
+			// Prune: final runs by end time, per pruned state and status, so
+			// a prune walks neither the kept keys already pruned nor failed
+			// runs.
+			decl.Ix("pruned", "status", "ended_at"),
 		},
 	}
 }
@@ -350,5 +354,22 @@ func groupEndsTable() decl.Table {
 			decl.Col("data", decl.Blob),
 		},
 		Key: decl.Keys("parent", "grp_hash", "idx"),
+	}
+}
+
+// labelsTable: one row is one label of a run, written when the run is
+// created (labels never change after), so a query by label reads the runs
+// that carry it through the index instead of every run (6.9).
+func labelsTable() decl.Table {
+	return decl.Table{
+		Stem: tblLabels,
+		Type: "RunLabel",
+		Cols: []decl.Column{
+			decl.Col("run", decl.ID),
+			decl.Col("name", decl.Text),
+			decl.Col("value", decl.Text),
+		},
+		Key:     decl.Keys("run", "name"),
+		Indexes: []decl.Index{decl.Ix("name", "value", "run")},
 	}
 }

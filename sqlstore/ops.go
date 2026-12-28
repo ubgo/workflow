@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -107,6 +108,15 @@ func (x *sqlTx) query(q engine.RunQuery) (engine.RunPage, error) {
 			args = append(args, string(st))
 		}
 	}
+	names := make([]string, 0, len(q.Labels))
+	for k := range q.Labels {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names { // through the label index, not a scan of every run
+		where = append(where, "id IN (SELECT run FROM "+s.name(tblLabels)+" WHERE name = ? AND value = ?)")
+		args = append(args, k, q.Labels[k])
+	}
 	chunk := 200
 	if q.Limit > 0 {
 		chunk = q.Limit + 1
@@ -163,16 +173,43 @@ func labelsMatch(have, want map[string]string) bool {
 // reads only those runs. A run that ended between the two is left alone;
 // flow and labels never change, so a found run still matches.
 func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, error) {
+	total := 0
+	for {
+		page := q
+		page.Limit = cancelChunk
+		if q.Limit > 0 {
+			page.Limit = min(cancelChunk, q.Limit-total)
+		}
+		n, next, err := b.cancelPage(ctx, page)
+		total += n
+		if err != nil || next == "" || q.Limit > 0 && total >= q.Limit {
+			return total, err
+		}
+		q.After = next
+	}
+}
+
+// cancelChunk is how many matching runs one transaction of CancelMatching
+// reads and cancels: a cancel of 100,000 runs is 200 short writes, each as
+// Cancel does, not one that holds every row (6.9).
+const cancelChunk = 500
+
+// cancelPage cancels one page of matching runs in one transaction and
+// returns the id the next page starts after ("" after the last).
+func (b *Backend) cancelPage(ctx context.Context, q engine.RunQuery) (int, workflow.RunID, error) {
 	page, err := b.Query(ctx, q) // the scan, outside the write
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	n := 0
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		n = 0
-		now := x.s.clock.now()
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
 		for _, r := range page.Runs {
-			st, err := x.Run(r.ID) // as it is now, under its row's lock
+			st, err := x.lockDown(r.ID) // as it is now, under its row's lock, its subtree first (design 6.5)
 			if err != nil {
 				return err
 			}
@@ -186,7 +223,7 @@ func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, e
 		}
 		return nil
 	})
-	return n, err
+	return n, page.Next, err
 }
 
 // pauseCovers is the condition "a pause row covers the run row r": a
@@ -240,7 +277,11 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 			return err
 		}
 		if paused {
-			_, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblPauses)+" (queue, flow, at) VALUES (?, ?, ?)"), t.Queue, t.Flow, nanos(s.clock.now()))
+			now, err := x.now()
+			if err != nil {
+				return err
+			}
+			_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblPauses)+" (queue, flow, at) VALUES (?, ?, ?)"), t.Queue, t.Flow, nanos(now))
 			if err != nil {
 				return err
 			}
@@ -263,8 +304,18 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 			return err
 		}
 		q = "UPDATE " + r + " SET claim_at = " + s.claimSQL() + " WHERE " + cover
-		_, err := x.tx.ExecContext(x.ctx, s.sql(q), arg)
-		return err
+		res, err := x.tx.ExecContext(x.ctx, s.sql(q), arg)
+		if err != nil {
+			return err
+		}
+		if !paused {
+			// An unpause can make covered runs claimable now: wake the
+			// listeners, as any other write that makes work due does.
+			if n, err := res.RowsAffected(); err != nil || n > 0 {
+				x.due = true
+			}
+		}
+		return nil
 	})
 }
 
@@ -303,37 +354,50 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 		r := s.name(tblRuns)
 		// a child is pointed at by its parent while the parent is live: the
 		// parent column of the child names it
-		q := "SELECT id, keep_key, library, key_ref FROM " + r + " c WHERE status IN ('done', 'cancelled') AND pruned = 0 AND ended_at < ?" +
+		// One read per final status, in end order through the index
+		// (pruned, status, ended_at): rows pruned already (kept keys) and
+		// failed runs are never walked (6.9). The oldest n of both are taken.
+		q := s.sql("SELECT id, keep_key, library, key_ref, ended_at FROM " + r + " c WHERE pruned = 0 AND status = ? AND ended_at < ?" +
 			" AND NOT EXISTS (SELECT 1 FROM " + r + " p WHERE p.id = c.parent AND p.status NOT IN ('done', 'cancelled') AND p.pruned = 0)" +
-			" ORDER BY id LIMIT ?" + s.forUpdate()
-		rows, err := x.tx.QueryContext(x.ctx, s.sql(q), nanos(before), n)
-		if err != nil {
-			return err
-		}
+			" ORDER BY ended_at, id LIMIT ?" + s.forUpdate())
 		type victim struct {
-			id   string
-			kept bool
-			ref  sql.NullString
+			id    string
+			kept  bool
+			ref   sql.NullString
+			ended int64
 		}
 		var vs []victim
-		for rows.Next() {
-			var (
-				v         victim
-				keep, lib int64
-			)
-			if err := rows.Scan(&v.id, &keep, &lib, &v.ref); err != nil {
-				rows.Close()
+		for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
+			rows, err := x.tx.QueryContext(x.ctx, q, string(status), nanos(before), n)
+			if err != nil {
 				return err
 			}
-			v.kept = keep == 1 || lib == 1
-			vs = append(vs, v)
+			for rows.Next() {
+				var (
+					v         victim
+					keep, lib int64
+				)
+				if err := rows.Scan(&v.id, &keep, &lib, &v.ref, &v.ended); err != nil {
+					rows.Close()
+					return err
+				}
+				v.kept = keep == 1 || lib == 1
+				vs = append(vs, v)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
+		slices.SortFunc(vs, func(a, b victim) int {
+			if a.ended != b.ended {
+				return cmp(a.ended, b.ended)
+			}
+			return strings.Compare(a.id, b.id)
+		})
+		vs = vs[:min(n, len(vs))]
 		for _, v := range vs {
-			for _, t := range []string{tblRecords, tblRunLimits} {
+			for _, t := range []string{tblRecords, tblRunLimits, tblLabels} {
 				if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(t)+" WHERE run = ?"), v.id); err != nil {
 					return err
 				}
@@ -359,9 +423,43 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 			}
 			pruned++
 		}
+		if pruned < n {
+			gone, err := x.forgetKeptKeys(n - pruned)
+			if err != nil {
+				return err
+			}
+			pruned += gone
+		}
 		return nil
 	})
 	return pruned, err
+}
+
+// forgetKeptKeys deletes up to n rows of pruned runs whose kept key's
+// window (WithKeptKeys, 90 days by default, as engine.KeptKeys) has passed
+// since the run ended, oldest first: the key is free again and nothing is
+// left of the run, so the rows of kept keys do not grow for ever (4.5, D9).
+func (x *sqlTx) forgetKeptKeys(n int) (int, error) {
+	s := x.s
+	now, err := x.now()
+	if err != nil {
+		return 0, err
+	}
+	r := s.name(tblRuns)
+	q := s.sql("DELETE FROM " + r + " WHERE id IN (SELECT id FROM " + r + " WHERE pruned = 1 AND status = ? AND ended_at < ? ORDER BY ended_at, id LIMIT ?)")
+	gone := 0
+	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
+		if gone >= n {
+			break
+		}
+		res, err := x.tx.ExecContext(x.ctx, q, string(status), nanos(now.Add(-s.keptKeys)), n-gone)
+		if err != nil {
+			return gone, err
+		}
+		k, _ := res.RowsAffected()
+		gone += int(k)
+	}
+	return gone, nil
 }
 
 // forgetKey is the key index's side of pruning a run whose key it does not

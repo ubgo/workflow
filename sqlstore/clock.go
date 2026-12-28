@@ -147,6 +147,22 @@ func (c *dbClock) latest() time.Time {
 // claimable now, judged on latest: the write that made it so notifies.
 func (c *dbClock) dueBy(at int64) bool { return at <= nanos(c.latest()) }
 
+// now is the database's time for this transaction, read at its first
+// call and kept for the rest of it: the one source of every time the store
+// writes (a signal's arrival, a cancel, a resume, a lease end, a pause, a
+// node's last claim, a start's creation; design 6.5, C2).
+// TestStoredTimesComeFromTheTransaction fails on any other source.
+func (x *sqlTx) now() (time.Time, error) {
+	if x.at.IsZero() {
+		t, err := x.s.txNow(x.ctx, x.tx)
+		if err != nil {
+			return time.Time{}, err
+		}
+		x.at = t
+	}
+	return x.at, nil
+}
+
 // txNow is the database's time read inside a transaction, for the writes
 // that set a lease's end or compare due times against it (C2): the claim
 // and the renewal.

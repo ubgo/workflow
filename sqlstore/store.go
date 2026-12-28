@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"time"
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow/clock"
@@ -39,6 +40,8 @@ type Store struct {
 	// at the commit of a write that made a run due.
 	listener Listener
 	notify   bool
+	// keptKeys is how long a pruned run's kept key is kept (WithKeptKeys).
+	keptKeys time.Duration
 	// log hears what the store passes over without failing a call: a
 	// claimed row it cannot read (WithLogger; discarded by default).
 	log *slog.Logger
@@ -54,6 +57,7 @@ type config struct {
 	listener Listener
 	noNotify bool
 	log      *slog.Logger
+	keptKeys time.Duration
 }
 
 // Listener hears a Postgres notification channel and calls wake for each
@@ -110,6 +114,24 @@ func WithLogger(l *slog.Logger) Option {
 	}
 }
 
+// DefaultKeptKeys is how long a kept key names its ended run (design 4.5,
+// D9; engine.KeptKeys has the same default).
+const DefaultKeptKeys = 90 * 24 * time.Hour
+
+// WithKeptKeys sets how long a kept key names its ended run (default
+// DefaultKeptKeys): Prune deletes what is left of the run once that time
+// has passed since it ended, and the key is free again. Give it the same
+// time as the engine's engine.KeptKeys.
+func WithKeptKeys(d time.Duration) Option {
+	return func(c *config) error {
+		if d <= 0 {
+			return fmt.Errorf("%w: a kept-keys window of %s", ErrInvalid, d)
+		}
+		c.keptKeys = d
+		return nil
+	}
+}
+
 // nameRE is what a table prefix and a schema may be: they are written into
 // statements, so nothing that needs quoting is accepted.
 var nameRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,30}$`)
@@ -150,7 +172,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if engine != sqlb.DialectPostgres && engine != sqlb.DialectSQLite {
 		return nil, fmt.Errorf("%w: dialect %s: sqlstore runs on Postgres and SQLite", ErrInvalid, engine)
 	}
-	c := config{prefix: DefaultTablePrefix}
+	c := config{prefix: DefaultTablePrefix, keptKeys: DefaultKeptKeys}
 	for _, o := range opts {
 		if err := o(&c); err != nil {
 			return nil, err
@@ -163,7 +185,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("%w: WithListener is for Postgres", ErrInvalid)
 	}
 	s := &Store{db: db, d: d, engine: engine, prefix: c.prefix, schema: c.schema,
-		listener: c.listener, notify: engine == sqlb.DialectPostgres && !c.noNotify, log: c.log}
+		listener: c.listener, notify: engine == sqlb.DialectPostgres && !c.noNotify, log: c.log, keptKeys: c.keptKeys}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}

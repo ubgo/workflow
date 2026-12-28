@@ -34,6 +34,7 @@ type Backend struct {
 type seenNode struct {
 	at     time.Time
 	served string
+	within time.Duration // the LiveWithin of the claim that wrote it
 }
 
 // Backend returns the store as an engine.Backend.
@@ -82,8 +83,11 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 // wins its limit slots again at its next claim.
 func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) error {
 	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		st, err := x.Run(run)
+		st, err := x.lockDown(run) // the lock order (design 6.5)
 		if err != nil {
+			return err
+		}
+		if err := x.lockParentGroup(st); err != nil {
 			return err
 		}
 		if err := b.operatorLeaseEnded(x, st); err != nil {
@@ -102,10 +106,21 @@ func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.L
 
 // Deliver implements journal.Journal.
 func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) error {
-	if sig.At.IsZero() {
-		sig.At = b.s.clock.now()
-	}
-	return b.s.Store.Deliver(ctx, run, sig)
+	return b.s.Deliver(ctx, run, sig)
+}
+
+// Deliver is journal.Store's Deliver with the signal's arrival time read
+// in the delivery's own transaction (design 6.5), when it has none.
+func (s *Store) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) error {
+	return s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		if sig.At.IsZero() {
+			var err error
+			if sig.At, err = x.now(); err != nil {
+				return err
+			}
+		}
+		return s.Store.Deliver(ctx, run, sig)
+	})
 }
 
 // Input implements journal.Journal.

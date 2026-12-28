@@ -180,11 +180,23 @@ func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
 	return nil
 }
 
+// wakeWithoutCap is how many waiters of a key with no stored cap (or with
+// "no limit") one wake makes claimable; each that ends lets go of nothing,
+// so the next are woken as the ones before them are claimed and end.
+const wakeWithoutCap = 256
+
 // wakeBlocked brings the claim index up to date for the runs waiting for a
-// key whose free slots this write changed (a slot given back or taken, a
-// cap set): claimable while the key has a free slot, out of the index while
-// it is full. A run keeps waiting for its key until a claim takes it, as on
-// the memory backend.
+// key whose free slots this write changed. It rewrites the claim time of
+// the first waiters only, by priority, then due time, then id (the claim's
+// order): as many as the key has free slots plus claimSlack, through the
+// index (blocked, rank, wake_at, id), so a freed slot costs the same with
+// 100,000 waiters as with ten (6.9, C4). Each of them gets the claim time
+// its own columns give (claimSQL): due now while the key has room, the
+// rechecked time while it is full again, which also takes back the waiters
+// an earlier wake made claimable. The rest keep their claim time until a
+// later wake reaches them: a slot freed by a run that ends, or a woken
+// waiter that leaves (cancelled, or written by anything but its claim;
+// writeRow), wakes the next ones.
 func (x *sqlTx) wakeBlocked() error {
 	if len(x.wake) == 0 {
 		return nil
@@ -195,23 +207,43 @@ func (x *sqlTx) wakeBlocked() error {
 	}
 	sort.Strings(keys)
 	s := x.s
-	// Each run's own outside count decides whether the key is full for it.
-	q := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = " + s.claimSQL() + " WHERE blocked = ?")
+	t := s.name(tblRuns)
+	q := s.sql("UPDATE " + t + " SET claim_at = " + s.claimSQL() + " WHERE id IN (SELECT id FROM " + t +
+		" WHERE blocked = ? AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT ?)")
 	for _, k := range keys {
-		full, err := x.full(k, 0)
+		free, err := x.freeSlots(k)
 		if err != nil {
 			return err
 		}
-		res, err := x.tx.ExecContext(x.ctx, q, k)
+		res, err := x.tx.ExecContext(x.ctx, q, k, free+claimSlack)
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n > 0 && !full {
+		if n, _ := res.RowsAffected(); n > 0 && free > 0 {
 			x.due = true // runs waiting for the key may be claimed now
 		}
 	}
 	clear(x.wake)
 	return nil
+}
+
+// freeSlots is how many slots of a key are free here (holders outside this
+// engine aside, which each waiter's claimSQL counts): its cap less the
+// slots held, never below 0; wakeWithoutCap for a key with no stored cap
+// or no limit.
+func (x *sqlTx) freeSlots(hash string) (int64, error) {
+	s := x.s
+	var maxRuns, noLimit, held int64
+	err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT max_runs, no_limit, held FROM "+s.name(tblLimits)+" WHERE key_hash = ?"), hash).Scan(&maxRuns, &noLimit, &held)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return wakeWithoutCap, nil
+	case err != nil:
+		return 0, err
+	case noLimit == 1:
+		return wakeWithoutCap, nil
+	}
+	return max(maxRuns-held, 0), nil
 }
 
 // recheckedSQL is rechecked in SQL: the claim time of a run waiting for a
@@ -282,7 +314,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
 		if ok, err = x.admit(a); err != nil || ok {
 			return err
 		}
-		return b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Now: b.s.clock.now()})
+		return b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true}, nil) // in the claim: the run is locked already
 	})
 	return ok, err
 }

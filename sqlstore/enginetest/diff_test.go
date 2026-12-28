@@ -355,8 +355,23 @@ func (d *diff) step(i int) {
 	case op < 96:
 		before, n := d.clk.Now().Add(-time.Duration(d.rnd.IntN(3))*time.Second), 1+d.rnd.IntN(3)
 		d.note("prune %v %d", before, n)
-		a, ea := d.mem.Prune(ctx, before, n)
-		b, eb := d.sql.Prune(ctx, before, n)
+		// Which n runs one call takes is each backend's own order (memory by
+		// id, sqlstore by end time, design 6.9), so the calls run until each
+		// takes fewer than n: then both pruned the same set, and the totals
+		// and every later read agree.
+		total := func(p func(context.Context, time.Time, int) (int, error)) (int, error) {
+			sum := 0
+			for range 10000 {
+				k, err := p(ctx, before, n)
+				sum += k
+				if err != nil || k < n {
+					return sum, err
+				}
+			}
+			return sum, nil
+		}
+		a, ea := total(d.mem.Prune)
+		b, eb := total(d.sql.Prune)
 		if d.same("prune", ea, eb) {
 			d.eq("prune", a, b)
 		}

@@ -190,7 +190,7 @@ func (b *Backend) serveAll(ctx context.Context, req engine.ClaimRequest) error {
 		if err != nil {
 			return err
 		}
-		b.mark(name, req.Node, string(served))
+		b.mark(name, req.Node, string(served), req.LiveWithin)
 	}
 	return nil
 }
@@ -203,11 +203,16 @@ func (b *Backend) due(flow, node, served string, within time.Duration) bool {
 	return !ok || last.served != served || within <= 0 || time.Since(last.at) >= within/4
 }
 
-func (b *Backend) mark(flow, node, served string) {
+func (b *Backend) mark(flow, node, served string, within time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.seen[flow+"\x00"+node] = seenNode{at: time.Now(), served: served}
+	b.seen[flow+"\x00"+node] = seenNode{at: time.Now(), served: served, within: within}
 }
+
+// renewGap is how often a renewal writes its node's time: a quarter of
+// LiveWithin, as a claim does, and at most once a second (round 3 review
+// M8: once a second whatever LiveWithin was).
+func renewGap(last seenNode) time.Duration { return max(time.Second, last.within/4) }
 
 // serve writes a node's claim on a flow's row and, in fleet mode, moves
 // the current version to the highest one every live node serves.
@@ -216,7 +221,10 @@ func (x *sqlTx) serve(name, node string, f engine.ServedFlow, served string, wit
 	if err != nil {
 		return err
 	}
-	now := x.s.clock.now()
+	now, err := x.now()
+	if err != nil {
+		return err
+	}
 	if within > 0 {
 		row.liveWithin = within
 	}
@@ -270,7 +278,7 @@ func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
 	b.mu.Lock()
 	last, ok := b.seen[flow+"\x00"+node]
 	b.mu.Unlock()
-	if ok && time.Since(last.at) < time.Second {
+	if ok && time.Since(last.at) < renewGap(last) {
 		return nil
 	}
 	s := b.s
@@ -280,7 +288,7 @@ func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
 
 // renewedAt records, after a renewal committed, that its node's time was
 // written; a node this process has not served yet is marked too, so it
-// writes once a second at most.
+// writes once per renewGap at most.
 func (b *Backend) renewedAt(flow, node string) {
 	if node == "" {
 		return
@@ -288,17 +296,20 @@ func (b *Backend) renewedAt(flow, node string) {
 	b.mu.Lock()
 	last, ok := b.seen[flow+"\x00"+node]
 	b.mu.Unlock()
-	if ok && time.Since(last.at) < time.Second {
+	if ok && time.Since(last.at) < renewGap(last) {
 		return
 	}
-	b.mark(flow, node, last.served)
+	b.mark(flow, node, last.served, last.within)
 }
 
 // Versions implements engine.Backend: one grouped read of the live runs,
 // and the node rows.
 func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
 	s := b.s
-	now := s.clock.now()
+	now, err := s.Now(ctx) // a read: the database's time, in its own statement
+	if err != nil {
+		return nil, err
+	}
 	q := s.sql("SELECT flow, pin, COUNT(*), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM " + s.name(tblRuns) +
 		" WHERE status NOT IN ('done', 'cancelled') AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin")
 	rows, err := s.db.QueryContext(ctx, q, nanos(now))
@@ -399,7 +410,10 @@ func (b *Backend) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (eng
 		if err != nil {
 			return err
 		}
-		now := x.s.clock.now()
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
 		if op.Change {
 			if op.Rev != row.rev {
 				return fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
@@ -465,7 +479,10 @@ func (x *sqlTx) continueTarget(st *journal.RunState) (target, from int, err erro
 		return 0, 0, err
 	}
 	row := &flowRow{liveWithin: time.Duration(within)}
-	now := s.clock.now()
+	now, err := x.now()
+	if err != nil {
+		return 0, 0, err
+	}
 	for _, n := range nodes {
 		if !row.live(n, now) {
 			continue

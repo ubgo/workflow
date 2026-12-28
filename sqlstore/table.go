@@ -45,6 +45,8 @@ type sqlTx struct {
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
+	// at is the database's time for this transaction, read once by now.
+	at time.Time
 }
 
 // forUpdate is the row lock of a read for change; a read-only transaction
@@ -94,15 +96,21 @@ func (s *Store) read(ctx context.Context, fn func(ctx context.Context, x *sqlTx)
 // columns the backend keeps beside it, as read, changed by the backend's
 // statements before the save writes them back.
 type rowMeta struct {
-	created    bool
-	keepKey    bool
-	library    bool
-	queue      string
-	priority   int64
-	paused     bool
-	blocked    string // the limit key hash the run waits for; "" none
-	recheck    int64  // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
-	outside    int64  // the HeldOutside count of blocked at the refusal
+	created  bool
+	keepKey  bool
+	library  bool
+	queue    string
+	priority int64
+	paused   bool
+	blocked  string // the limit key hash the run waits for; "" none
+	// wasBlocked is blocked as last read or written: a write that is not a
+	// claim of a run that waited for a key lets the next waiters be woken
+	// (wakeBlocked), since this one may have been among those made
+	// claimable and leaves them now. taken marks the claim's own write.
+	wasBlocked string
+	taken      bool
+	recheck    int64 // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
+	outside    int64 // the HeldOutside count of blocked at the refusal
 	leaseUntil int64
 	holder     string
 	holds      int64 // limit slots held
@@ -334,6 +342,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	m.ended = journal.RunStatus(status).Stopped()
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
+	m.wasBlocked = m.blocked
 	return blob, &m, nil
 }
 
@@ -416,8 +425,14 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 	if err != nil {
 		return err
 	}
+	created := m.created
 	if err := x.writeRow(st, m, blob); err != nil {
 		return err
+	}
+	if created {
+		if err := x.writeLabels(st); err != nil {
+			return err
+		}
 	}
 	if ended := st.Status.Stopped(); !m.created && ended != m.ended {
 		// the run stopped, or a resume or reset made it live again: its limit rows follow
@@ -455,6 +470,9 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	}
 	if m.holder != "" {
 		holder = m.holder
+	}
+	if st.Status.Stopped() { // a stopped run waits for no slot: it leaves the key's waiters
+		m.blocked = ""
 	}
 	var recheck any
 	if m.blocked != "" {
@@ -497,7 +515,10 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	if _, err := x.tx.ExecContext(x.ctx, s.sql(q), cols...); err != nil {
 		return fmt.Errorf("sqlstore: write run %s: %w", st.Run, err)
 	}
-	m.created, m.written = false, cols
+	if m.wasBlocked != "" && !m.taken {
+		x.wake[m.wasBlocked] = true
+	}
+	m.created, m.written, m.wasBlocked, m.taken = false, cols, m.blocked, false
 	return nil
 }
 
@@ -620,6 +641,25 @@ func (x *sqlTx) writeRecords(run journal.RunID, m *rowMeta, recs map[int64]*jour
 			return err
 		}
 		delete(m.recs, rev)
+	}
+	return nil
+}
+
+// writeLabels writes a new run's labels to the label index.
+func (x *sqlTx) writeLabels(st *journal.RunState) error {
+	if len(st.Labels) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(st.Labels))
+	for k := range st.Labels {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	q := x.s.sql("INSERT INTO " + x.s.name(tblLabels) + " (run, name, value) VALUES (?, ?, ?)")
+	for _, k := range names {
+		if _, err := x.tx.ExecContext(x.ctx, q, string(st.Run), k, st.Labels[k]); err != nil {
+			return fmt.Errorf("sqlstore: write label %q of run %s: %w", k, st.Run, err)
+		}
 	}
 	return nil
 }

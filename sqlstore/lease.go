@@ -27,7 +27,7 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 		holder sql.NullString
 	)
 	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		now, err := s.txNow(ctx, x.tx)
+		now, err := x.now()
 		if err != nil {
 			return err
 		}
@@ -75,7 +75,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 		if err != nil {
 			return err
 		}
-		now, err := b.s.txNow(ctx, x.tx) // the database's time, not the estimate (C2)
+		now, err := x.now() // the database's time, not the estimate (C2)
 		if err != nil {
 			return err
 		}
@@ -122,13 +122,28 @@ func (b *Backend) keyFree(x *sqlTx, st *journal.RunState) error {
 
 // Settle implements engine.Backend.
 func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) error {
-	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error { return b.settle(ctx, x, lease, s) })
+	relock := false // set when a first try found the subtree must be locked first
+	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error { return b.settle(ctx, x, lease, s, &relock) })
 }
 
 // settle is Settle inside a transaction: the journal's rule, then the
 // slots a parked run lets go (a run that stopped gives back every slot
 // when the transaction saves).
-func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s journal.Settlement) error {
+//
+// A settle that goes down the tree locks the run's live subtree first (the
+// lock order, design 6.5). Whether it does is known from the settlement,
+// except a cancel asked after the caller looked: then the first try stops
+// before it writes, and the next try locks in order. relock is nil in the
+// app's own transaction, which cannot be run again, and the journal then
+// locks the children after the run; Postgres breaks the rare cycle that
+// makes.
+func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s journal.Settlement, relock *bool) error {
+	down := goesDown(s, relock != nil && *relock)
+	if down {
+		if _, err := x.lockTree(s.Run); err != nil {
+			return err
+		}
+	}
 	st, err := x.Run(s.Run)
 	if err != nil {
 		return err
@@ -136,11 +151,17 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 	if st == nil {
 		return notFound(s.Run)
 	}
+	if !down && st.CancelAsked && len(st.Children) > 0 && relock != nil && x.s.pg() {
+		*relock = true
+		return errRelock
+	}
 	if err := b.operatorLeaseEnded(x, st); err != nil {
 		return err
 	}
 	if s.Now.IsZero() {
-		s.Now = b.s.clock.now()
+		if s.Now, err = x.now(); err != nil {
+			return err
+		}
 	}
 	if s.Continue != nil { // the next generation's target, judged on the flow row as it is now
 		c := *s.Continue
@@ -167,7 +188,18 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 // Resume implements engine.Backend.
 func (b *Backend) Resume(ctx context.Context, id workflow.RunID) error {
 	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		if err := b.s.Store.Resume(ctx, id, b.s.clock.now()); err != nil {
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
+		st, err := x.lockDown(id) // the lock order (design 6.5)
+		if err != nil {
+			return err
+		}
+		if err := x.lockParentGroup(st); err != nil {
+			return err
+		}
+		if err := b.s.Store.Resume(ctx, id, now); err != nil {
 			return err
 		}
 		return x.release(id, false)
@@ -176,7 +208,16 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) error {
 
 // Cancel implements engine.Backend.
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) error {
-	return b.s.Store.Cancel(ctx, id, b.s.clock.now())
+	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
+		if _, err := x.lockDown(id); err != nil { // the lock order (design 6.5)
+			return err
+		}
+		return b.s.Store.Cancel(ctx, id, now)
+	})
 }
 
 // endOperatorHold frees the key of a done run whose operator lease has
@@ -191,7 +232,7 @@ func (b *Backend) endOperatorHold(x *sqlTx, st *journal.RunState) (free bool, er
 	if !st.Operator || st.Status != journal.RunDone || m.kept() {
 		return false, nil
 	}
-	now, err := b.s.txNow(x.ctx, x.tx)
+	now, err := x.now()
 	if err != nil {
 		return false, err
 	}
@@ -210,7 +251,7 @@ func (b *Backend) operatorLeaseEnded(x *sqlTx, st *journal.RunState) error {
 	if st == nil || !st.Operator {
 		return nil
 	}
-	now, err := b.s.txNow(x.ctx, x.tx)
+	now, err := x.now()
 	if err != nil {
 		return err
 	}

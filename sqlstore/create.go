@@ -90,7 +90,10 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engin
 	if err := x.skipWhenFull(nr.Limits); err != nil {
 		return engine.Created{}, err
 	}
-	now := b.s.clock.now()
+	now, err := x.now()
+	if err != nil {
+		return engine.Created{}, err
+	}
 	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
 		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,
 		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated}
@@ -177,8 +180,12 @@ func (b *Backend) startAgain(ctx context.Context, x *sqlTx, id workflow.RunID, n
 	if version == 0 {
 		version = st.Pin
 	}
+	now, err := x.now()
+	if err != nil {
+		return engine.Created{}, err
+	}
 	req := journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
-		Now: b.s.clock.now(), Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated}
+		Now: now, Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated}
 	was := st.Attempt
 	bg, _, err := b.s.Store.Create(ctx, req)
 	if err != nil {
