@@ -261,10 +261,27 @@ func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string) erro
 	return err
 }
 
-// renewed refreshes a node's time on a flow's row after a renewal, at most
-// once a second per flow and node. A failure is not the
-// renewal's: the next claim records the node again.
-func (b *Backend) renewed(ctx context.Context, flow, node string) {
+// renewed refreshes a node's time on a flow's row inside a renewal's
+// write (Renew's contract), at most once a second per flow and node.
+func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
+	if node == "" {
+		return nil
+	}
+	b.mu.Lock()
+	last, ok := b.seen[flow+"\x00"+node]
+	b.mu.Unlock()
+	if ok && time.Since(last.at) < time.Second {
+		return nil
+	}
+	s := b.s
+	_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblNodes)+" SET seen = ? WHERE flow = ? AND node = ?"), nanos(now), flow, node)
+	return err
+}
+
+// renewedAt records, after a renewal committed, that its node's time was
+// written; a node this process has not served yet is marked too, so it
+// writes once a second at most.
+func (b *Backend) renewedAt(flow, node string) {
 	if node == "" {
 		return
 	}
@@ -274,11 +291,7 @@ func (b *Backend) renewed(ctx context.Context, flow, node string) {
 	if ok && time.Since(last.at) < time.Second {
 		return
 	}
-	s := b.s
-	_, err := s.db.ExecContext(ctx, s.sql("UPDATE "+s.name(tblNodes)+" SET seen = ? WHERE flow = ? AND node = ?"), nanos(s.clock.now()), flow, node)
-	if err == nil { // a node this process has not served yet is marked too, so it writes once a second at most
-		b.mark(flow, node, last.served)
-	}
+	b.mark(flow, node, last.served)
 }
 
 // Versions implements engine.Backend: one grouped read of the live runs,

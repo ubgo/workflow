@@ -76,11 +76,13 @@ func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version
 	return moved, err
 }
 
-// Query implements engine.Querier: a page by id. Labels are matched on
-// the loaded state.
+// Query implements engine.Querier: a page by id, read in one snapshot
+// that takes no write lock (on SQLite a write transaction would hold the
+// database's write lock through the whole scan). Labels are matched on the
+// loaded state.
 func (b *Backend) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage, error) {
 	var page engine.RunPage
-	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+	err := b.s.read(ctx, func(_ context.Context, x *sqlTx) error {
 		var err error
 		page, err = x.query(q)
 		return err
@@ -156,19 +158,25 @@ func labelsMatch(have, want map[string]string) bool {
 	return true
 }
 
-// CancelMatching implements engine.Querier: the matching runs, each as
-// Cancel does, in one transaction.
+// CancelMatching implements engine.Querier: the matching runs, found by
+// Query's read, then each cancelled as Cancel does in one transaction that
+// reads only those runs. A run that ended between the two is left alone;
+// flow and labels never change, so a found run still matches.
 func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, error) {
+	page, err := b.Query(ctx, q) // the scan, outside the write
+	if err != nil {
+		return 0, err
+	}
 	n := 0
-	err := b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		n = 0
-		page, err := x.query(q)
-		if err != nil {
-			return err
-		}
 		now := x.s.clock.now()
 		for _, r := range page.Runs {
-			if r.Status.Ended() || r.Status == journal.RunRunning && r.CancelAsked {
+			st, err := x.Run(r.ID) // as it is now, under its row's lock
+			if err != nil {
+				return err
+			}
+			if st == nil || st.Status.Ended() || st.Status == journal.RunRunning && st.CancelAsked {
 				continue
 			}
 			if err := b.s.Store.Cancel(ctx, r.ID, now); err != nil {

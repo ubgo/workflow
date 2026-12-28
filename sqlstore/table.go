@@ -108,6 +108,7 @@ type rowMeta struct {
 	holds      int64 // limit slots held
 	source     string
 	tick       int64
+	ended      bool             // the run had stopped (ended, failed, changed) when its row was read
 	recs       map[int64][]byte // the record rows as read, by rev
 	written    []any            // the columns this transaction last wrote, in runCols order
 }
@@ -271,7 +272,17 @@ func (s *Store) lockWriteBy(ctx context.Context, tx *sql.Tx, deadline time.Time)
 			}()
 		}
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE "+s.name(tblMeta)+" SET n = n + 1 WHERE id = 1")
+	res, err := tx.ExecContext(ctx, "UPDATE "+s.name(tblMeta)+" SET n = n + 1 WHERE id = 1")
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		return err
+	}
+	// No meta row: the tables came from Contribution in the app's own
+	// migration, not from Migrate. The update above already holds the write
+	// lock; the row is made here, once.
+	_, err = tx.ExecContext(ctx, "INSERT INTO "+s.name(tblMeta)+" (id, n) VALUES (1, 1) ON CONFLICT (id) DO NOTHING")
 	return err
 }
 
@@ -308,10 +319,11 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 		blocked, holder, source sql.NullString
 		recheck                 sql.NullInt64
 	)
-	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, recheck_at, outside, lease_until, holder, holds, source, tick, pruned FROM " +
+	var status string
+	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, recheck_at, outside, lease_until, holder, holds, source, tick, pruned, status FROM " +
 		s.name(tblRuns) + " WHERE id = ?" + x.forUpdate())
 	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &recheck, &m.outside, &m.leaseUntil,
-		&holder, &m.holds, &source, &m.tick, &pr)
+		&holder, &m.holds, &source, &m.tick, &pr, &status)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && pr == 1 {
 		return nil, nil, nil
 	}
@@ -319,6 +331,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 		return nil, nil, err
 	}
 	m.priority = -m.priority
+	m.ended = journal.RunStatus(status).Stopped()
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
 	return blob, &m, nil
@@ -405,6 +418,13 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 	}
 	if err := x.writeRow(st, m, blob); err != nil {
 		return err
+	}
+	if ended := st.Status.Stopped(); !m.created && ended != m.ended {
+		// the run stopped, or a resume or reset made it live again: its limit rows follow
+		if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRunLimits)+" SET live = ? WHERE run = ?"), boolInt(!ended), string(st.Run)); err != nil {
+			return err
+		}
+		m.ended = ended
 	}
 	return x.writeRecords(st.Run, m, recs)
 }
@@ -515,6 +535,13 @@ func dueAt(st *journal.RunState) any {
 func wakeAt(st *journal.RunState, m *rowMeta) any {
 	switch {
 	case st.Operator && st.Status == journal.RunQueued:
+		// A queued run an operator holds is claimable at the later of
+		// the lease's end and its own due time: before its due time a
+		// claim's Begin refuses it, so an earlier claim time would only
+		// make a candidate no claim can take (claim review 2, I1).
+		if d := nanos(st.DueAt); !st.DueAt.IsZero() && d > m.leaseUntil {
+			return d
+		}
 		return m.leaseUntil
 	case st.Status == journal.RunQueued:
 		return nanos(st.DueAt)

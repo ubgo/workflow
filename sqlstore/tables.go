@@ -238,7 +238,8 @@ func limitsTable() decl.Table {
 
 // runLimitsTable: one row is one limit key a run names (LimitBy): its
 // declared maximum, whether its slot is free while the run waits, and
-// whether the run holds a slot of it now.
+// whether the run holds a slot of it now, and whether the run is live (not
+// ended), so a key's count never reads the history of its ended runs.
 func runLimitsTable() decl.Table {
 	return decl.Table{
 		Stem: tblRunLimits,
@@ -250,9 +251,10 @@ func runLimitsTable() decl.Table {
 			decl.Col("max_runs", decl.Int),
 			decl.Col("release_waiting", decl.Int),
 			decl.Col("held", decl.Int),
+			decl.Col("live", decl.Int), // 1 while the run has not stopped: SkipWhenFull counts only these
 		},
 		Key:     decl.Keys("run", "key_hash"),
-		Indexes: []decl.Index{decl.Ix("key_hash")},
+		Indexes: []decl.Index{decl.Ix("key_hash", "live")},
 	}
 }
 

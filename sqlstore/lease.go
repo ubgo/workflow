@@ -38,12 +38,15 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 		if errors.Is(err, sql.ErrNoRows) {
 			return b.lost(ctx, x, run)
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return b.renewed(x, now, flow, holder.String) // the node's time, in the same write
 	})
 	if err != nil {
 		return false, err
 	}
-	b.renewed(ctx, flow, holder.String)
+	b.renewedAt(flow, holder.String)
 	return cancel == 1, nil
 }
 
@@ -64,12 +67,18 @@ func (b *Backend) lost(ctx context.Context, x *sqlTx, run workflow.RunID) error 
 // AcquireForOperator implements engine.Backend.
 func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (journal.Lease, error) {
 	var lease journal.Lease
-	err := b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	// Keyed: a reset of a done run takes its key back, and a start of the
+	// same key that commits first makes the insert of the key fail; the
+	// write then runs again and keyFree names the run that won (ErrExists).
+	err := b.s.inTxKeyed(ctx, func(ctx context.Context, x *sqlTx) error {
 		st, err := x.Run(run)
 		if err != nil {
 			return err
 		}
-		now := b.s.clock.now()
+		now, err := b.s.txNow(ctx, x.tx) // the database's time, not the estimate (C2)
+		if err != nil {
+			return err
+		}
 		switch {
 		case st == nil:
 			return notFound(run)

@@ -102,7 +102,7 @@ func (x *sqlTx) lockLimit(key string, set, first engine.Limit) (limitRow, error)
 func (x *sqlTx) nameLimits(run journal.RunID, keys []journal.LimitKey) error {
 	s := x.s
 	for _, k := range keys {
-		_, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblRunLimits)+" (run, key_hash, lkey, max_runs, release_waiting, held) VALUES (?, ?, ?, ?, ?, 0)"),
+		_, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblRunLimits)+" (run, key_hash, lkey, max_runs, release_waiting, held, live) VALUES (?, ?, ?, ?, ?, 0, 1)"),
 			string(run), hashKey(k.Key), k.Key, k.Max, boolInt(k.ReleaseWhileWaiting))
 		if err != nil {
 			return err
@@ -448,10 +448,11 @@ func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 }
 
 // holdingSQL counts the runs that hold a key's slot or are queued or
-// running under it.
+// running under it; the live index keeps the key's ended runs out of the
+// scan.
 func holdingSQL(s *Store) string {
 	return "SELECT COUNT(*) FROM " + s.name(tblRunLimits) + " l JOIN " + s.name(tblRuns) + " r ON r.id = l.run" +
-		" WHERE l.key_hash = ? AND r.status NOT IN ('done', 'cancelled', 'failed', 'changed') AND (l.held = 1 OR r.status IN ('queued', 'running'))"
+		" WHERE l.key_hash = ? AND l.live = 1 AND r.status NOT IN ('done', 'cancelled', 'failed', 'changed') AND (l.held = 1 OR r.status IN ('queued', 'running'))"
 }
 
 // Holding implements engine.Limiter: the runs that name the key and are
