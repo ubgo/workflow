@@ -54,21 +54,35 @@ func (r limitRow) room(outside int) bool {
 func (x *sqlTx) lockLimit(key string, set, first engine.Limit) (limitRow, error) {
 	s := x.s
 	r := limitRow{hash: hashKey(key)}
-	var maxRuns, none int64
+	var (
+		maxRuns, none int64
+		err           error
+	)
 	q := s.sql("SELECT max_runs, no_limit, held FROM " + s.name(tblLimits) + " WHERE key_hash = ?" + s.forUpdate())
-	err := x.tx.QueryRowContext(x.ctx, q, r.hash).Scan(&maxRuns, &none, &r.held)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	for {
+		err = x.tx.QueryRowContext(x.ctx, q, r.hash).Scan(&maxRuns, &none, &r.held)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return r, err
+		}
+		// A key's first row. Two first admissions may both find none: the
+		// insert that loses the race writes nothing, and the loop locks the
+		// winner's row once its transaction ends.
 		if !set.Valid() {
 			set = first
 		}
-		r.max = set
 		n, capped := set.N()
-		_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblLimits)+" (key_hash, lkey, max_runs, no_limit, held) VALUES (?, ?, ?, ?, 0)"),
+		res, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblLimits)+" (key_hash, lkey, max_runs, no_limit, held) VALUES (?, ?, ?, ?, 0) ON CONFLICT (key_hash) DO NOTHING"),
 			r.hash, key, n, boolInt(!capped))
-		return r, err
-	case err != nil:
-		return r, err
+		if err != nil {
+			return r, err
+		}
+		if made, err := res.RowsAffected(); err != nil || made == 1 {
+			r.max = set
+			return r, err
+		}
 	}
 	r.max = engine.Max(int(maxRuns))
 	if none == 1 {
