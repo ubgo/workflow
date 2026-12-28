@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -50,7 +51,10 @@ func (c bodyCtx) Value(key any) any {
 }
 
 // valuesCtx takes its values from another context and everything else, the
-// library's own values included, from the flow's.
+// library's own values included, from the flow's: Deadline, Done and Err are
+// the embedded ctx's, and so is the context package's lookup of its cancel
+// state, which context.Cause and child contexts use, so neither WithValues nor
+// a call hook (4.2) can change a deadline, a cancellation or its cause.
 type valuesCtx struct {
 	context.Context
 	from context.Context
@@ -61,12 +65,24 @@ func (c valuesCtx) Value(key any) any {
 	case journal.FlowMarker, callStateKey, compensatesKey:
 		return c.Context.Value(key)
 	}
-	return c.from.Value(key)
+	v := c.from.Value(key)
+	if v != nil && reflect.TypeOf(v) == cancelState {
+		return c.Context.Value(key)
+	}
+	return v
 }
 
+// cancelState is the type of the context package's cancel state, which a
+// cancelable ctx gives for the package's own key.
+var cancelState = func() reflect.Type {
+	c, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	return reflect.TypeOf(c)
+}()
+
 // WithValues returns a Ctx of the same scope whose values come from from (a
-// span a tracer started, a logger), while its deadline and cancellation stay
-// the Ctx's own.
+// span a tracer started, a logger), while its deadline, cancellation and
+// cancel cause stay the Ctx's own.
 func WithValues(ctx Ctx, from context.Context) Ctx {
 	sc, ok := scopeIn(ctx)
 	if !ok || from == nil {

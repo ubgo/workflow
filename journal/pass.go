@@ -198,32 +198,32 @@ type CallInfo struct {
 }
 
 // Hooks watch every try of a call (Do, Run) that really runs: a span, a log,
-// a metric, a rate limit, a permission check. A job's body has none: run-level
-// spans and reports use the Observer's run status events. They never run when
-// a pass returns a saved result, and they never run the call: the core runs
-// each try once itself (design 4.2; the Interceptor, which got a next, was
-// removed on 2026-12-28, and the body hook after M1 blind review 7).
+// a metric. They are watch-only (design 4.2, M1 blind review 8): a hook never
+// refuses, holds, delays or fails a try, and never changes its deadline or
+// cancellation; a rate limit or a permission check is flow code before the
+// call (lib/ratelimit, lib/guard). A job's body has none: run-level spans and
+// reports use the Observer's run status events. They never run when a pass
+// returns a saved result, and they never run the call: the core runs each try
+// once itself.
 //
-// Before runs first, before the try is marked running. It returns the ctx the
-// try runs with: the one it got or one derived from it (a deadline, tracing
-// values); nil keeps it. An error refuses the try: nothing runs, and the try
-// fails with an error that matches ErrRefused and this error, under the
-// call's retry rules (workflow.Snooze holds the call, workflow.Permanent ends
-// it); a refused try never makes the call a definite no (design 4.8). After
-// watches how the try ended, once its result is saved; a try whose result was
-// not saved gets no After. Either may be nil. A panic or a block in either is
-// host code inside a pass (design 4.4): it never makes or loses an effect and
-// never leaves the run held; an After's panic is recovered and changes
-// nothing.
+// Before runs first, before the try is marked running. The ctx it returns
+// gives values only: the try's ctx takes Value from it (the core's own keys
+// and the context package's cancel lookup stay the core's), while Deadline,
+// Done, Err and the cause stay the core's; nil keeps the ctx. After runs
+// exactly once for every try whose Before ran, the last hook first, when the
+// try ends and before the core saves its end or parks: it watches how the try
+// ended. Either may be nil. A hook's panic is recovered and changes nothing
+// (a Before that panicked leaves the ctx as it got it); the host reports it
+// (RunInline raises the first one once the run is settled).
 type Hooks struct {
-	Before func(ctx context.Context, c CallInfo) (context.Context, error)
+	Before func(ctx context.Context, c CallInfo) context.Context
 	After  func(ctx context.Context, c CallInfo, r CallResult)
 }
 
 // CallResult is how a try ended, as After sees it. It holds nothing the
 // journal keeps.
 type CallResult struct {
-	Err error // nil when the try succeeded; matches ErrRefused when a Before refused it
+	Err error // nil when the try succeeded
 }
 
 // Observed is one thing an Observer sees: a record as it was saved, or a

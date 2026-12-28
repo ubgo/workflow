@@ -316,6 +316,21 @@ func (p *pass) interrupted() error {
 	return interruption{context.Cause(p.base)}
 }
 
+// stopCause is why a try ends without its own answer: the interruption, else
+// the pass's fault, else a park of its goroutine. An After sees it (4.2).
+func (p *pass) stopCause(ie error) error {
+	if ie != nil {
+		return ie
+	}
+	if f := p.fault.Load(); f != nil {
+		return *f
+	}
+	if ie := p.interrupted(); ie != nil {
+		return ie
+	}
+	return errParked
+}
+
 // begin counts a call as in flight, until release, and then asks whether the
 // pass still goes on: one that was stopped, or gives its run back, waits for the
 // calls it counts, so a call is counted before anybody hears of it.

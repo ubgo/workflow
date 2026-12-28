@@ -264,6 +264,7 @@ type hmResult struct {
 	fired   bool
 	reenter error
 	ranIn   bool
+	hooks   [2]int64 // Befores and Afters of the counting hook, which must match: After runs once per try (4.2)
 }
 
 // hmDrive runs the flow to its end under fault f, one RunInline per pass as a
@@ -301,7 +302,12 @@ func hmDrive(f *hmFault) hmResult {
 		}
 		return next()
 	}
-	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck)}
+	var befores, afters atomic.Int64
+	count := workflow.Hooks{
+		Before: func(ctx context.Context, _ workflow.CallInfo) context.Context { befores.Add(1); return ctx },
+		After:  func(context.Context, workflow.CallInfo, workflow.CallResult) { afters.Add(1) },
+	}
+	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck), workflow.Hook(count)}
 	if f.point == "before" || f.point == "after" {
 		match := func(c workflow.CallInfo) bool {
 			switch f.target {
@@ -316,8 +322,9 @@ func hmDrive(f *hmFault) hmResult {
 		}
 		h := workflow.Hooks{}
 		if f.point == "before" { // every try runs with a derived ctx, the action checks it got it
-			h.Before = func(ctx context.Context, c workflow.CallInfo) (context.Context, error) {
-				return context.WithValue(ctx, hmKey{}, f), misbehave(match(c), func() error { return nil })
+			h.Before = func(ctx context.Context, c workflow.CallInfo) context.Context {
+				_ = misbehave(match(c), func() error { return nil })
+				return context.WithValue(ctx, hmKey{}, f)
 			}
 		} else {
 			h.After = func(ctx context.Context, c workflow.CallInfo, r workflow.CallResult) {
@@ -367,6 +374,7 @@ func hmDrive(f *hmFault) hmResult {
 	res.fired = !f.fired.CompareAndSwap(false, true) // disarm a fault this run never reached
 	res.out, res.err = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck))
 	res.ledger = l.keys
+	res.hooks = [2]int64{befores.Load(), afters.Load()}
 	return res
 }
 
@@ -380,7 +388,7 @@ func hmCount(point string) int64 {
 func TestHostCodeMatrix(t *testing.T) {
 	var cases []*hmFault
 	for _, target := range []string{"do", "run", "child do"} { // a job's body has no hook (review 7)
-		for _, mis := range []string{"panic", "error", "reenter", "slow"} {
+		for _, mis := range []string{"panic", "reenter", "slow"} { // a hook has no error to give (review 8)
 			cases = append(cases, &hmFault{point: "before", target: target, mis: mis})
 		}
 		for _, mis := range []string{"panic", "reenter", "slow"} {
@@ -456,6 +464,9 @@ func hmCheck(t *testing.T, f *hmFault, res hmResult) {
 	// The faults that end the run by design: a codec that cannot write a
 	// value fails the call that made it, and one that cannot read a value
 	// stops the run as changed (4.10).
+	if res.hooks[0] != res.hooks[1] {
+		t.Errorf("the counting hook saw %d Befores and %d Afters: After runs once per try", res.hooks[0], res.hooks[1])
+	}
 	if f.point == "before" && f.derived.Load() == 0 {
 		t.Errorf("no try ran with the ctx its Before derived")
 	}

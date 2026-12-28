@@ -52,8 +52,8 @@ func Observe(o Observer) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.observers = append(r.observers, o) })
 }
 
-// Hook runs h before and after every real try of a call, and of a job's
-// body; the first Before runs first, its After last.
+// Hook runs h before and after every real try of a call (Do, Run); the first
+// Before runs first, its After last. Hooks are watch-only (design 4.2).
 func Hook(h Hooks) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.hooks = append(r.hooks, h) })
 }
@@ -86,7 +86,7 @@ type inlineRun struct {
 	clock     clock.Clock
 	observers []Observer
 	hooks     []Hooks
-	afterBug  atomic.Pointer[any] // the first panic of an After, raised once the run is settled
+	hookBug   atomic.Pointer[any] // the first panic of a hook, raised once the run is settled
 	codes     *ErrorCodes
 	grace     time.Duration
 	id        RunID
@@ -135,7 +135,7 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 	req.Resume = r.id != "" && !r.dry
 	r.caller = ctx
 	end, err := r.drive(ctx, fl, req, deadline{})
-	if v := r.afterBug.Load(); v != nil { // the run is settled as it would be without it: the host's bug goes on up
+	if v := r.hookBug.Load(); v != nil { // the run is settled as it would be without it: the host's bug goes on up
 		panic(*v)
 	}
 	ref := RunRef{Flow: fl.Name(), ID: req.Run}
@@ -348,19 +348,27 @@ func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginReq
 		CheckGoroutines: inTest(), Observe: r.observe(), Hooks: r.hooksOf()})
 }
 
-// hooksOf gives a pass the host's hooks, each After wrapped so that its panic
-// is kept for RunInline to raise once the run is settled: the try's result is
-// saved before any After runs, so the panic changes no outcome.
+// hooksOf gives a pass the host's hooks, each wrapped so that its panic is
+// kept for RunInline to raise once the run is settled: hooks are watch-only,
+// so the panic changes no outcome (a Before that panicked leaves the ctx as it
+// got it).
 func (r *inlineRun) hooksOf() []Hooks {
 	hs := slices.Clone(r.hooks)
+	keep := func() {
+		if v := recover(); v != nil {
+			r.hookBug.CompareAndSwap(nil, &v)
+		}
+	}
 	for i, h := range hs {
+		if b := h.Before; b != nil {
+			hs[i].Before = func(ctx context.Context, c CallInfo) context.Context {
+				defer keep()
+				return b(ctx, c)
+			}
+		}
 		if a := h.After; a != nil {
 			hs[i].After = func(ctx context.Context, c CallInfo, res CallResult) {
-				defer func() {
-					if v := recover(); v != nil {
-						r.afterBug.CompareAndSwap(nil, &v)
-					}
-				}()
+				defer keep()
 				a(ctx, c, res)
 			}
 		}
@@ -373,8 +381,10 @@ func (r *inlineRun) observe() Observer {
 		return nil
 	}
 	return func(o Observed) {
-		for _, f := range r.observers {
-			f(o)
+		for _, f := range r.observers { // each its own copy, so one cannot change what the next sees
+			c := o
+			c.Record = cloneRecord(o.Record)
+			f(c)
 		}
 	}
 }

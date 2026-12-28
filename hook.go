@@ -17,14 +17,15 @@ import (
 // is made, and every Before and After runs here; inlineRun.leased guards every
 // lease from Begin to the write that ends it. Whatever that code does:
 //
-//   - a panic becomes a hookPanic (an After's excepted: its try's result is
-//     saved, so after recovers it and the pass goes on): from then on the pass saves nothing, it
+//   - a panic becomes a hookPanic (a hook's excepted: hooks are watch-only,
+//     so before and after recover it and the call goes on as if the hook were
+//     absent; the host reports it): from then on the pass saves nothing, it
 //     ends lost (the run is given back with every record saved so far kept,
 //     settling nothing), and RunInline raises the panic again once the run is
 //     given back, so the host sees its bug and the run's outcome is unchanged;
 //   - an error keeps the meaning its interface gives it (a store error gives
 //     the run back, a codec error is the codec's, a clock error a store
-//     error, a Before error refuses the try);
+//     error; a hook has none);
 //   - nothing is entered twice: the core runs each try itself, once, and no
 //     host code gets a next to call;
 //   - a block only holds the run: nothing runs in its place, and the pass's
@@ -96,46 +97,36 @@ func (p *pass) guardHost() {
 }
 
 // before runs the host's Befores for one try, in order, each with the ctx the
-// one before it returned. It returns the ctx the try runs with and how many
-// Befores ran, whose Afters after must run. An error refuses the try: it
-// matches ErrRefused and the hook's error, so Snooze, RetryAfter and
-// Permanent keep their meaning. A ctx that is not the try's own or derived
-// from it is a misuse: its calls could not find their keys. A panic is the
-// pass's hook panic.
-func (p *pass) before(ctx context.Context, info CallInfo) (context.Context, int, error) {
-	own := ctx.Value(callStateKey{})
-	for i, h := range p.req.Hooks {
+// one before it built. A Before is watch-only (design 4.2): the ctx it returns
+// gives the try values only (valuesCtx, as WithValues does), never a deadline
+// or a cancel, and its
+// panic is recovered and changes nothing; the host reports it (RunInline,
+// inlineRun.hooksOf).
+func (p *pass) before(ctx context.Context, info CallInfo) context.Context {
+	for _, h := range p.req.Hooks {
 		if h.Before == nil {
 			continue
 		}
-		var next context.Context
-		var refused error
 		in := info
 		in.Labels = maps.Clone(p.run.Labels)
-		if err := p.host("a Before hook", func() error { next, refused = h.Before(ctx, in); return nil }); err != nil {
-			return ctx, i + 1, err
+		var next context.Context
+		func() {
+			defer func() { _ = recover() }()
+			next = h.Before(ctx, in)
+		}()
+		if next != nil && next != ctx {
+			ctx = valuesCtx{Context: ctx, from: next}
 		}
-		if refused != nil {
-			return ctx, i + 1, fmt.Errorf("%w for %s: %w", ErrRefused, info.Key, refused)
-		}
-		if next == nil {
-			continue
-		}
-		if next.Value(callStateKey{}) != own {
-			return ctx, i + 1, Permanent(fmt.Errorf("%w: a Before hook for %s returned a ctx that is not the one it got or derived from it", ErrMisuse, info.Key))
-		}
-		ctx = next
 	}
-	return ctx, len(p.req.Hooks), nil
+	return ctx
 }
 
-// after runs the Afters of the first ran hooks, the last first, once the
-// try's result is saved. Each gets its own copy of the labels; a CallResult
-// holds no slice the journal keeps. A panic is recovered here and changes
-// nothing: the result is saved and the pass goes on. Reporting it is the
-// host's (RunInline raises it once the run is settled, inlineRun.hooksOf).
-func (p *pass) after(ctx context.Context, info CallInfo, ran int, res CallResult) {
-	for i := ran - 1; i >= 0; i-- {
+// after runs the host's Afters for one try, the last first, once, when the
+// try ends and before its end is saved or the run parks. Each gets its own
+// copy of the labels; a CallResult holds no slice the journal keeps. A panic
+// is recovered here and changes nothing; the host reports it.
+func (p *pass) after(ctx context.Context, info CallInfo, res CallResult) {
+	for i := len(p.req.Hooks) - 1; i >= 0; i-- {
 		a := p.req.Hooks[i].After
 		if a == nil {
 			continue

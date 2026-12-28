@@ -50,9 +50,6 @@ var (
 	ErrWaiting = errors.New("workflow: the run is waiting")
 	// ErrUnsupported: the backend lacks what a start or an operation needs.
 	ErrUnsupported = journal.ErrUnsupported
-	// ErrRefused: a hook's Before refused the try; the error matches the
-	// hook's error too.
-	ErrRefused = journal.ErrRefused
 )
 
 // The ways to misuse a Ctx, each with its own message.
@@ -75,7 +72,6 @@ const (
 var builtin = map[string]error{
 	codePermanent: errPermanent, "timeout": ErrTimeout, "exists": ErrExists, "keyconflict": ErrKeyConflict, "nodryrun": ErrNoDryRun,
 	"changed": ErrChanged, "misuse": ErrMisuse, "decode": ErrDecode, "secret": ErrSecret, "notfound": ErrNotFound, "cancelled": ErrCancelled,
-	"refused": ErrRefused,
 }
 
 // ErrorCodes is a host's table of error codes: which errors a flow can still
