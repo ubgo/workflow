@@ -36,8 +36,8 @@ func commands() []command {
 		{"move", "RUN VERSION", "pin a run to another served version of its flow", moveCmd},
 		{"send", "RUN SIGNAL [JSON]", "send a signal to a run", sendCmd},
 		{"prune", "--before TIME", "forget ended runs that ended before a time", pruneCmd},
-		{"pause", "--queue Q | --flow F", "pause a queue or a flow", pauseCmd("pause")},
-		{"unpause", "--queue Q | --flow F", "lift the pause on a queue or a flow", pauseCmd("resume")},
+		{"pause", "--queue Q | --flow F | --default", "pause a queue, a flow or the default queue", pauseCmd("pause")},
+		{"unpause", "--queue Q | --flow F | --default", "lift the pause on a queue, a flow or the default queue", pauseCmd("resume")},
 		{"pauses", "", "list the pauses", pausesCmd},
 		{"queues", "", "runs per queue and the oldest due", queuesCmd},
 		{"schedules", "", "list schedules with their next fire", schedulesCmd},
@@ -579,15 +579,19 @@ func pruneCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 	}
 }
 
-// pauseCall posts a pause or its lifting for a queue or a flow.
-func pauseCall(ctx context.Context, e *env, op, queue, flow string) error {
-	raw, err := e.api.do(ctx, http.MethodPost, op, pauseJSON{Queue: queue, Flow: flow}, nil)
+// pauseCall posts a pause or its lifting for a queue, a flow or the
+// default queue.
+func pauseCall(ctx context.Context, e *env, op string, p pauseJSON) error {
+	raw, err := e.api.do(ctx, http.MethodPost, op, p, nil)
 	if err != nil {
 		return err
 	}
-	what, name := "queue "+queue, op
-	if flow != "" {
-		what = "flow " + flow
+	what, name := "queue "+p.Queue, op
+	switch {
+	case p.Flow != "":
+		what = "flow " + p.Flow
+	case p.Default:
+		what = "the default queue"
 	}
 	if op == "resume" {
 		name = "unpause"
@@ -606,11 +610,18 @@ func pauseCmd(op string) func(*flag.FlagSet) func(context.Context, *env, []strin
 	return func(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 		queue := fs.String("queue", "", name+" this queue")
 		flow := fs.String("flow", "", name+" this flow")
+		def := fs.Bool("default", false, name+" the default queue (the queue of runs that name none)")
 		return func(ctx context.Context, e *env, args []string) error {
-			if len(args) != 0 || (*queue == "") == (*flow == "") {
-				return usagef("%s takes exactly one of --queue or --flow", name)
+			n := 0
+			for _, set := range []bool{*queue != "", *flow != "", *def} {
+				if set {
+					n++
+				}
 			}
-			return pauseCall(ctx, e, op, *queue, *flow)
+			if len(args) != 0 || n != 1 {
+				return usagef("%s takes exactly one of --queue, --flow or --default", name)
+			}
+			return pauseCall(ctx, e, op, pauseJSON{Queue: *queue, Flow: *flow, Default: *def})
 		}
 	}
 }
@@ -631,7 +642,11 @@ func pausesCmd(*flag.FlagSet) func(context.Context, *env, []string) error {
 		return e.emit(raw, func() error {
 			t := newTable(e.out, "QUEUE", "FLOW")
 			for _, p := range ps {
-				t.row(dash(p.Queue), dash(p.Flow))
+				q := dash(p.Queue)
+				if p.Default {
+					q = "(default)"
+				}
+				t.row(q, dash(p.Flow))
 			}
 			return t.flush()
 		})

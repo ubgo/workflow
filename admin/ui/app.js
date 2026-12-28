@@ -332,13 +332,15 @@
       }, { op: 'send' })));
   }
 
+  // pauseOf is the pause body of a queue: the default queue has no name.
+  const pauseOf = (q) => (q.name ? { queue: q.name } : { default: true });
+
   async function queuesView() {
     const st = await api('GET', '/queues');
     const rows = st.queues.map((q) => [q.name || '(default)', String(q.queued), String(q.running), String(q.waiting), String(q.failed), String(q.changed),
       time(q.oldestDue), q.paused ? 'paused' : '',
-      !q.name ? el('span', { class: 'muted small', title: 'a pause names a queue; the default queue has no name to pause by' }, 'cannot be paused')
-        : q.paused ? button('Resume', async () => { await api('POST', '/resume', { queue: q.name }); route(); }, { op: 'pause' })
-          : button('Pause', async () => { await api('POST', '/pause', { queue: q.name }); route(); }, { op: 'pause', danger: true })]);
+      q.paused ? button('Resume', async () => { await api('POST', '/resume', pauseOf(q)); route(); }, { op: 'pause' })
+        : button('Pause', async () => { await api('POST', '/pause', pauseOf(q)); route(); }, { op: 'pause', danger: true })]);
     main.replaceChildren(el('h1', {}, 'Queues'),
       table(['Queue', 'Queued', 'Running', 'Waiting', 'Failed', 'Changed', 'Oldest due', 'State', ''], rows),
       st.truncated ? el('p', { class: 'muted small' }, 'Counted the first ' + st.scanned + ' live runs only.') : null);
@@ -378,7 +380,7 @@
     });
     await part('Pauses', async () => {
       const d = await api('GET', '/pauses');
-      return table(['Queue', 'Flow', ''], d.paused.map((p) => [p.queue || '', p.flow || '',
+      return table(['Queue', 'Flow', ''], d.paused.map((p) => [p.default ? '(default)' : p.queue || '', p.flow || '',
         button('Resume', async () => { await api('POST', '/resume', p); route(); }, { op: 'pause' })]));
     });
     await part('Abilities', async () => {

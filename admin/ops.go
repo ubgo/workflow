@@ -47,17 +47,18 @@ func (a *Admin) Reset(ctx context.Context, id workflow.RunID, req journal.ResetR
 	return a.ResetAt(ctx, id, req, RunAt{})
 }
 
-// RunAt is the attempt and generation a run was at; zero fields are not
-// checked.
+// RunAt is the attempt and generation a run was at (engine.RunAt in JSON
+// form); zero fields are not checked.
 type RunAt struct {
 	Attempt    int `json:"attempt,omitempty"`
 	Generation int `json:"generation,omitempty"`
 }
 
 // ResetAt is Reset of a run that must still be at the attempt and
-// generation at (as a preview read them): otherwise ErrMovedOn. The check
-// is made just before the reset, not in the reset's own write: a change in
-// between is not caught (the engine's Reset takes no expected attempt).
+// generation at (as a preview read them; a zero field is not checked):
+// otherwise engine.ErrMovedOn and nothing changes. The engine checks it
+// under the operator lease, so nothing moves the run between the check and
+// the reset's write.
 func (a *Admin) ResetAt(ctx context.Context, id workflow.RunID, req journal.ResetRequest, at RunAt) error {
 	r, err := ref(id)
 	if err != nil {
@@ -66,16 +67,7 @@ func (a *Admin) ResetAt(ctx context.Context, id workflow.RunID, req journal.Rese
 	if req.From == "" {
 		return fmt.Errorf("%w: a reset needs the call to start from (or %s)", workflow.ErrMisuse, journal.FromStart)
 	}
-	if at != (RunAt{}) {
-		row, err := a.eng.Get(ctx, r)
-		if err != nil {
-			return err
-		}
-		if at.Attempt != 0 && row.Attempt != at.Attempt || at.Generation != 0 && row.Generation != at.Generation {
-			return fmt.Errorf("%w (now attempt %d, generation %d)", ErrMovedOn, row.Attempt, row.Generation)
-		}
-	}
-	return a.eng.Reset(ctx, r, req)
+	return a.eng.ResetAt(ctx, r, req, engine.RunAt(at))
 }
 
 // ResetPlan is the preview of a reset: what runs again, what stays, and the
@@ -337,14 +329,9 @@ func (a *Admin) Prune(ctx context.Context, before time.Time, n int) (int, error)
 // MaxPruneCheck is the default bound on the runs a checked prune may find
 // ended before its time: each one is checked against the caller, and the
 // prune is refused above it (pick an earlier time). Runs that ended after
-// the time do not count. WithPruneBounds changes it.
+// the time are never read (engine.RunQuery.EndedBefore). WithPruneBound
+// changes it.
 const MaxPruneCheck = MaxPrune
-
-// MaxPruneRead is the default bound on the done and cancelled rows a
-// checked prune reads to find the runs that ended before its time; the
-// engine cannot filter by end time, so it reads them all. Above it the
-// prune is refused; WithPruneBounds changes it.
-const MaxPruneRead = 100000
 
 // PruneMargin is how far in the past a checked prune's time must be, by the
 // backend's clock (the one that stamps a run's end): a run that ends after
@@ -356,24 +343,21 @@ const PruneMargin = time.Minute
 // not see; it names none.
 var errPruneHidden = errors.New("prune would remove runs you may not see: pick an earlier time, or ask someone who may see them")
 
-// errPruneTooMany refuses a checked prune that hit a bound (pruneBounds).
+// errPruneTooMany refuses a checked prune with more candidates than its
+// bound.
 var errPruneTooMany = errors.New("prune refused")
 
-// pruneBounds are the bounds of a checked prune (MaxPruneCheck,
-// MaxPruneRead by default).
-type pruneBounds struct {
-	check, read int
-}
-
 // pruneChecked is Prune for a caller keep scopes. The engine prunes by time
-// and count, not by run, so every done or cancelled run is read first and
-// the prune is refused, naming none, when one that ended before the time is
-// a run keep leaves out. A done or cancelled run with no end time is never
-// pruned: the engine would take it at any time, so the prune is refused
-// while one exists. A dry run counts the runs it may remove (up to n) and
-// removes nothing. The time must be at least PruneMargin before the
-// backend's clock.
-func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRun bool, bounds pruneBounds, keep func(engine.RunRow) bool) (Bulk, error) {
+// and count, not by run, so the runs the engine may remove (done or
+// cancelled, ended before the time: EndedBefore) are read first, and the
+// prune is refused, naming none, when one is a run keep leaves out. A row
+// the query should not have returned (no end time, or not before the time)
+// means the backend broke the EndedBefore contract: the prune fails closed.
+// A run with no end time is never a candidate and the engine never prunes
+// one. A dry run counts the runs it may remove (up to n) and removes
+// nothing. The time must be at least PruneMargin before the backend's
+// clock.
+func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRun bool, bound int, keep func(engine.RunRow) bool) (Bulk, error) {
 	if err := a.need(OpPrune); err != nil {
 		return Bulk{}, err
 	}
@@ -390,25 +374,19 @@ func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRu
 	if before.After(now.Add(-PruneMargin)) {
 		return Bulk{}, fmt.Errorf("%w: prune needs a time at least %s in the past", workflow.ErrMisuse, PruneMargin)
 	}
-	q := engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusDone, workflow.StatusCancelled}, Limit: MaxLimit}
-	matched, read := 0, 0
+	q := engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusDone, workflow.StatusCancelled}, EndedBefore: before, Limit: MaxLimit}
+	matched := 0
 	for {
 		p, err := a.eng.Query(ctx, q)
 		if err != nil {
 			return Bulk{}, err
 		}
 		for _, row := range p.Runs {
-			if read++; read > bounds.read {
-				return Bulk{}, fmt.Errorf("%w: more than %d ended runs to read; prune them in the process (Admin.Prune) or raise the bound", errPruneTooMany, bounds.read)
+			if row.Ended.IsZero() || !row.Ended.Before(before) {
+				return Bulk{}, fmt.Errorf("admin: the backend returned run %s outside RunQuery.EndedBefore; nothing pruned", row.ID)
 			}
-			if row.Ended.IsZero() {
-				return Bulk{}, fmt.Errorf("%w: an ended run has no end time, and the engine would prune it at any time", errPruneTooMany)
-			}
-			if !row.Ended.Before(before) {
-				continue
-			}
-			if matched++; matched > bounds.check {
-				return Bulk{}, fmt.Errorf("%w: more than %d runs ended before this time: pick an earlier time", errPruneTooMany, bounds.check)
+			if matched++; matched > bound {
+				return Bulk{}, fmt.Errorf("%w: more than %d runs ended before this time: pick an earlier time", errPruneTooMany, bound)
 			}
 			if !keep(row) {
 				return Bulk{}, errPruneHidden

@@ -64,15 +64,20 @@
 // answered with a neutral message and its code.
 //
 // The HTTP prune (with a dry form) is checked and all or nothing: the
-// engine prunes by time only, so the handler reads every done and cancelled
-// run and refuses with 403, naming none, when one that ended before the
-// time is a run the caller may not see. It answers 409 when more than the
-// check bound ended before the time (pick an earlier time), when it would
-// read more than the read bound (WithPruneBounds), or while an ended run
-// has no end time (the engine would prune it at any time, so admin never
-// does). The time must be at least PruneMargin before the backend's clock,
-// so a run that ends after the check is not pruned with them. Admin.Prune,
-// for code in the process, is not scoped.
+// engine prunes by time only, so the handler first reads the runs it may
+// remove (done or cancelled, ended before the time: engine.RunQuery's
+// EndedBefore, so later runs are never read) and refuses with 403, naming
+// none, when one is a run the caller may not see. It answers 409 when more
+// than the bound (WithPruneBound) ended before the time: an earlier time
+// always gets under it. A run with no end time is never a candidate, and
+// the engine never prunes one; a row the query returns outside EndedBefore
+// fails the prune closed. The time must be at least PruneMargin before the
+// backend's clock, so a run that ends after the check is not pruned with
+// them. Admin.Prune, for code in the process, is not scoped.
+//
+// A pause names one of a queue, a flow or the default queue
+// ({"default":true}, the engine's PauseTarget{}); an empty body pauses
+// nothing.
 //
 // Schedules, queue depths, version counts and health are not scoped by run
 // visibility, by design: they name flows and counts, never a run.

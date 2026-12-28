@@ -170,6 +170,8 @@ func TestRequests(t *testing.T) {
 		{[]string{"pause", "--queue", "mail"}, "POST", "/pause", "", `{"queue":"mail"}`, "pause: queue mail"},
 		{[]string{"unpause", "--flow", "order"}, "POST", "/resume", "", `{"flow":"order"}`, "unpause: flow order"},
 		{[]string{"unpause", "--queue", "mail"}, "POST", "/resume", "", `{"queue":"mail"}`, "unpause: queue mail"},
+		{[]string{"pause", "--default"}, "POST", "/pause", "", `{"default":true}`, "pause: the default queue"},
+		{[]string{"unpause", "--default"}, "POST", "/resume", "", `{"default":true}`, "unpause: the default queue"},
 		{[]string{"pauses"}, "GET", "/pauses", "", "", "mail"},
 		{[]string{"queues"}, "GET", "/queues", "", "", "mail"},
 		{[]string{"schedules"}, "GET", "/schedules", "", "", "nightly"},

@@ -3,7 +3,6 @@ package admin
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -34,9 +33,8 @@ type Run struct {
 	WaitingFor  string             `json:"waitingFor,omitempty"`
 	Records     int                `json:"records"`
 	Parent      workflow.RunID     `json:"parent,omitempty"`
-	// ChangedBy is the child run that stopped this run as changed, read
-	// from the error the journal saved ("child <id> stopped as changed:
-	// <the child's error>"): the engine's row does not carry it.
+	// ChangedBy is the child run that stopped this run as changed (the
+	// engine's RunRow.ChangedBy); blank when the caller may not see it.
 	ChangedBy workflow.RunID  `json:"changedBy,omitempty"`
 	Error     *Error          `json:"error,omitempty"`
 	Created   time.Time       `json:"created,omitzero"`
@@ -148,9 +146,7 @@ func (a *Admin) runOf(row engine.RunRow) Run {
 	if row.Parent != nil {
 		r.Parent = row.Parent.Run
 	}
-	if row.Status == workflow.StatusChanged && r.Error != nil {
-		r.ChangedBy, _ = changedByOf(r.Error.Message)
-	}
+	r.ChangedBy = row.ChangedBy
 	if a.opt.labels {
 		r.Labels = row.Labels
 	}
@@ -214,26 +210,4 @@ func waitingFor(ws []journal.Waiting) string {
 		out += s
 	}
 	return out
-}
-
-// childStopPrefix and childStopSep frame the error the journal saves on a
-// run a child stopped as changed: "child <id> stopped as changed: <why>".
-const (
-	childStopPrefix = "child "
-	childStopSep    = " stopped as changed: "
-)
-
-// changedByOf reads the child run from a changed run's error. fromChild is
-// true when the text has the child's form at all, even if no id could be
-// read from it: such a text is hidden when its child cannot be checked.
-func changedByOf(msg string) (child workflow.RunID, fromChild bool) {
-	rest, ok := strings.CutPrefix(msg, childStopPrefix)
-	if !ok {
-		return "", false
-	}
-	id, _, ok := strings.Cut(rest, childStopSep)
-	if !ok || id == "" || strings.ContainsAny(id, " \t\n") {
-		return "", true
-	}
-	return workflow.RunID(id), true
 }

@@ -44,7 +44,7 @@ type handlerConfig struct {
 	// an Authorize, when no list is ever answered).
 	cursorKey []byte
 	cursor    *cursorSealer
-	prune     pruneBounds
+	prune     int // the checked prune's bound (WithPruneBound)
 }
 
 // WithCursorKey sets the key that seals every list cursor. It is required with an Authorize and must
@@ -79,13 +79,10 @@ func WithAudit(sink AuditSink) HandlerOption { return func(c *handlerConfig) { c
 // margin is measured on the backend's clock, not this one.
 func WithClock(c clock.Clock) HandlerOption { return func(h *handlerConfig) { h.clock = c } }
 
-// WithPruneBounds sets the bounds of the checked prune: check is how many
-// runs may have ended before the prune's time (MaxPruneCheck by default),
-// read how many done and cancelled rows it reads to find them
-// (MaxPruneRead). Zero or less keeps the default.
-func WithPruneBounds(check, read int) HandlerOption {
-	return func(h *handlerConfig) { h.prune = pruneBounds{check: check, read: read} }
-}
+// WithPruneBound sets how many runs may have ended before a checked prune's
+// time (MaxPruneCheck by default); above it the prune is refused and an
+// earlier time is asked for. Zero or less keeps the default.
+func WithPruneBound(n int) HandlerOption { return func(h *handlerConfig) { h.prune = n } }
 
 // AuditEntry is one write action as the audit sees it.
 type AuditEntry struct {
@@ -124,11 +121,8 @@ func NewHandler[P any](a *Admin, auth Auth[P], opts ...HandlerOption) (http.Hand
 	if cfg.clock == nil {
 		cfg.clock = clock.Real{}
 	}
-	if cfg.prune.check <= 0 {
-		cfg.prune.check = MaxPruneCheck
-	}
-	if cfg.prune.read <= 0 {
-		cfg.prune.read = MaxPruneRead
+	if cfg.prune <= 0 {
+		cfg.prune = MaxPruneCheck
 	}
 	if auth.Authorize != nil { // without it every route is refused: no cursor is ever made
 		sealer, err := newCursorSealer(cfg.cursorKey)

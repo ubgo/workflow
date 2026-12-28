@@ -517,8 +517,12 @@ func (h *handler[P]) pause(action Action, op func(ctx context.Context, t engine.
 		if !readJSON(w, r, &b) {
 			return
 		}
-		t := engine.PauseTarget{Queue: b.Queue, Flow: b.Flow}
+		t, bad := b.target()
 		if !h.authorize(w, r, action, Resource{Pause: &t}) {
+			return
+		}
+		if bad != nil {
+			badRequest(w, bad.Error())
 			return
 		}
 		if err := op(r.Context(), t); err != nil {

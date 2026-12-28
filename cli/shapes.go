@@ -130,8 +130,9 @@ type bulkJSON struct {
 }
 
 type pauseJSON struct {
-	Queue string `json:"queue,omitempty"`
-	Flow  string `json:"flow,omitempty"`
+	Queue   string `json:"queue,omitempty"`
+	Flow    string `json:"flow,omitempty"`
+	Default bool   `json:"default,omitempty"`
 }
 
 type queuesJSON struct {

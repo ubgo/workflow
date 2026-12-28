@@ -52,14 +52,14 @@ var openAuth = admin.Auth[user]{
 	Authorize: func(context.Context, admin.Request[user]) error { return nil },
 }
 
-// The checked prune never stops for good: runs that ended after the time do
-// not count toward the check bound, however many; when more than the bound
-// ended before it, an earlier time prunes them a share at a time; reading
-// more rows than the read bound is refused (409) and names no run.
+// The checked prune never stops for good: runs that ended after the time are
+// not read (EndedBefore) and do not count toward the bound, however many;
+// when more than the bound ended before it, an earlier time prunes them a
+// share at a time.
 func TestPruneBounds(t *testing.T) {
 	wd := newWorld(t)
 	eng := wd.serve(orderV1)
-	h := newHandler(t, admin.New(eng), openAuth, admin.WithPruneBounds(3, 20))
+	h := newHandler(t, admin.New(eng), openAuth, admin.WithPruneBound(3))
 	early := endRuns(t, wd, eng, "a", 2, time.Minute)
 	wd.clock.Advance(time.Hour)
 	tB := wd.clock.Now()
@@ -91,27 +91,23 @@ func TestPruneBounds(t *testing.T) {
 		t.Fatalf("prune of the rest: %d %s, %d left", code, body, left())
 	}
 
-	// 21 ended rows to read, over the read bound of 20: refused, naming none.
+	// 25 runs ended after tC, many times the bound: a prune before tC reads
+	// none of them and finishes.
 	tC := wd.clock.Now()
-	many := endRuns(t, wd, eng, "c", 21, time.Second)
+	endRuns(t, wd, eng, "c", 25, time.Second)
 	wd.clock.Advance(time.Hour)
 	for _, dry := range []bool{true, false} {
-		code, _, body := pruneAt(t, h, tC, dry)
-		if code != http.StatusConflict || !strings.Contains(body, "more than 20 ended runs to read") {
-			t.Errorf("prune over the read bound (dry %v): %d %s", dry, code, body)
-		}
-		for _, id := range many {
-			if strings.Contains(body, string(id)) {
-				t.Errorf("the refusal names %s", id)
-			}
+		if code, pruned, body := pruneAt(t, h, tC, dry); code != http.StatusOK || pruned != 0 || !strings.Contains(body, `"matched":0`) {
+			t.Errorf("prune before 25 later runs (dry %v): %d %s", dry, code, body)
 		}
 	}
-	if code, _, body := pruneAt(t, newHandler(t, admin.New(eng), openAuth), wd.clock.Now().Add(-admin.PruneMargin), false); code != http.StatusOK {
-		t.Errorf("default bounds: %d %s", code, body)
+	if code, pruned, body := pruneAt(t, newHandler(t, admin.New(eng), openAuth), wd.clock.Now().Add(-admin.PruneMargin), false); code != http.StatusOK || pruned != 25 {
+		t.Errorf("default bound: %d %s", code, body)
 	}
 }
 
-// noEnd is a memory backend whose rows show no end time for one run.
+// noEnd is a memory backend whose query breaks the EndedBefore contract for
+// one run: its row comes back with no end time.
 type noEnd struct {
 	*memory.Backend
 	id workflow.RunID
@@ -128,22 +124,69 @@ func (b noEnd) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage, er
 	return p, err
 }
 
-// A done or cancelled run with no end time is never pruned by admin: the
-// engine would take it whatever the time, so the prune is refused while
-// one exists, before or after the time asked.
-func TestPruneNoEndTime(t *testing.T) {
+// A backend whose query returns a row outside EndedBefore (here a run with
+// no end time) makes the checked prune fail closed: nothing is pruned, and
+// the answer is a bare internal error that names no run.
+func TestPruneBackendContract(t *testing.T) {
 	wd := newWorld(t)
 	eng := wd.serve(orderV1)
-	ids := endRuns(t, wd, eng, "n", 1, time.Hour)
+	ids := endRuns(t, wd, eng, "n", 1, 2*time.Hour)
 	h := newHandler(t, admin.New(engine.New(noEnd{wd.be, ids[0]}, engine.Clock(wd.clock))), openAuth)
-	for _, at := range []time.Time{wd.clock.Now().Add(-2 * time.Hour), wd.clock.Now().Add(-admin.PruneMargin)} {
+	for _, at := range []time.Time{wd.clock.Now().Add(-time.Hour), wd.clock.Now().Add(-admin.PruneMargin)} {
 		for _, dry := range []bool{true, false} {
-			if code, _, body := pruneAt(t, h, at, dry); code != http.StatusConflict || !strings.Contains(body, "no end time") {
+			if code, _, body := pruneAt(t, h, at, dry); code != http.StatusInternalServerError || strings.Contains(body, string(ids[0])) {
 				t.Errorf("prune at %s (dry %v): %d %s", at, dry, code, body)
 			}
 		}
 	}
 	if _, err := eng.Get(wd.ctx, workflow.RunRef{ID: ids[0]}); err != nil {
 		t.Errorf("the run with no end time was pruned: %v", err)
+	}
+}
+
+// The default queue is paused by name over HTTP ({"default":true}, the
+// engine's PauseTarget{}): its runs wait, the pause is listed and the
+// queue shows paused; an empty body, or one naming two targets, pauses
+// nothing.
+func TestPauseDefaultQueue(t *testing.T) {
+	wd := newWorld(t)
+	eng := wd.serve(orderV1)
+	h := newHandler(t, admin.New(eng), openAuth)
+	for _, body := range []string{`{}`, `{"queue":"mail","flow":"order"}`, `{"default":true,"queue":"mail"}`, `{"default":false}`} {
+		if rec := do(t, h, "POST", "/pause", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("pause %s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if ps, _ := eng.Paused(wd.ctx); len(ps) != 0 {
+		t.Fatalf("refused bodies paused %v", ps)
+	}
+	if rec := do(t, h, "POST", "/pause", `{"default":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("pause the default queue: %d %s", rec.Code, rec.Body)
+	}
+	if ps, _ := eng.Paused(wd.ctx); len(ps) != 1 || ps[0] != (engine.PauseTarget{}) {
+		t.Fatalf("paused %v, want the default queue", ps)
+	}
+	run, err := orderV1.Start(wd.ctx, eng, order{ID: "held"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd.idle()
+	if row, _ := eng.Get(wd.ctx, run.Ref()); row.Status != workflow.StatusQueued {
+		t.Errorf("a run on the paused default queue is %s, want queued", row.Status)
+	}
+	if body := do(t, h, "GET", "/pauses", "").Body.String(); !strings.Contains(body, `{"default":true}`) {
+		t.Errorf("pauses: %s", body)
+	}
+	var st admin.QueueStats
+	rec := do(t, h, "GET", "/queues", "")
+	if json.Unmarshal(rec.Body.Bytes(), &st) != nil || len(st.Queues) != 1 || st.Queues[0].Name != "" || !st.Queues[0].Paused {
+		t.Errorf("queues: %s", rec.Body)
+	}
+	if rec := do(t, h, "POST", "/resume", `{"default":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("resume the default queue: %d %s", rec.Code, rec.Body)
+	}
+	wd.idle()
+	if row, _ := eng.Get(wd.ctx, run.Ref()); row.Status == workflow.StatusQueued {
+		t.Errorf("the run still waits after the resume")
 	}
 }
