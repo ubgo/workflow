@@ -17,7 +17,7 @@ import (
 // sqlTx.now (txNow). Each place allowed below says why it stores no time.
 func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 	allowed := map[string]string{
-		"store.go:Open":        "the journal's own clock, read only by journal.Store.Deliver, which Store.Deliver shadows",
+		"store.go:Open":        "the journal's own clock, read only by journal Deliver and Reset when given no time; Store.Deliver and Backend.Reset always give the transaction's",
 		"table.go:writeRow":    "clock.dueBy: whether to notify at commit, never stored",
 		"table.go:lockWriteBy": "a wait deadline for SQLite's write lock, a duration",
 		"flows.go:mark":        "when this process last wrote a node's claim, to throttle the next write; kept in memory",

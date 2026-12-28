@@ -15,11 +15,15 @@ import (
 // parent's group row; then its parent. A child's end already goes that way
 // (the child, its group row, the parent), so only the writes that go down
 // the tree lock ahead: a cancel, a settle that ends the run or continues it
-// as new, a reset, a resume and a begin lock the live subtree before the
-// run, so a cancel of a parent and the end of its child never wait on each
-// other in opposite orders. Rows outside the tree (limit rows and the
-// waiters a freed slot wakes, flow and node rows) are written after the
-// tree's rows. SQLite runs one writer at a time and locks nothing here.
+// as new, a reset and a resume lock the live subtree before the run, so a
+// cancel of a parent and the end of its child never wait on each other in
+// opposite orders. Rows outside the tree (limit rows and the waiters a
+// freed slot wakes, flow and node rows) are written after the tree's rows.
+// Two writes lock the run first and its subtree as the journal reaches it:
+// the claim of a run a dead worker left with a cancel asked, and a child's
+// start again; Postgres breaks the rare cycle and the write runs again (in
+// the app's own transaction, the app runs it again). SQLite runs one writer
+// at a time and locks nothing here.
 
 // errRelock says a settle found, after its run's lock, that it goes down
 // the tree (a cancel was asked after it looked) without the subtree locked

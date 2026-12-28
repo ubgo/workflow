@@ -42,6 +42,9 @@ type Store struct {
 	notify   bool
 	// keptKeys is how long a pruned run's kept key is kept (WithKeptKeys).
 	keptKeys time.Duration
+	// nodeRows is how long a node row is kept after its node's last claim
+	// or renewal (WithNodeRows).
+	nodeRows time.Duration
 	// log hears what the store passes over without failing a call: a
 	// claimed row it cannot read (WithLogger; discarded by default).
 	log *slog.Logger
@@ -58,6 +61,7 @@ type config struct {
 	noNotify bool
 	log      *slog.Logger
 	keptKeys time.Duration
+	nodeRows time.Duration
 }
 
 // Listener hears a Postgres notification channel and calls wake for each
@@ -132,6 +136,26 @@ func WithKeptKeys(d time.Duration) Option {
 	}
 }
 
+// DefaultNodeRows is how long a node row is kept after its node was last
+// seen, by default.
+const DefaultNodeRows = 24 * time.Hour
+
+// WithNodeRows sets how long a flow keeps the row of a node it has not seen
+// (default DefaultNodeRows, 24 hours; never less than four times the flow's
+// LiveWithin). A worker process has a new node id at each start, and no call
+// tells the backend that a node stopped, so without this every restart
+// would add rows that each claim of the flow reads (6.9). A node's row is
+// forgotten when another node first serves the flow after the window.
+func WithNodeRows(d time.Duration) Option {
+	return func(c *config) error {
+		if d <= 0 {
+			return fmt.Errorf("%w: a node-rows window of %s", ErrInvalid, d)
+		}
+		c.nodeRows = d
+		return nil
+	}
+}
+
 // nameRE is what a table prefix and a schema may be: they are written into
 // statements, so nothing that needs quoting is accepted.
 var nameRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,30}$`)
@@ -172,7 +196,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if engine != sqlb.DialectPostgres && engine != sqlb.DialectSQLite {
 		return nil, fmt.Errorf("%w: dialect %s: sqlstore runs on Postgres and SQLite", ErrInvalid, engine)
 	}
-	c := config{prefix: DefaultTablePrefix, keptKeys: DefaultKeptKeys}
+	c := config{prefix: DefaultTablePrefix, keptKeys: DefaultKeptKeys, nodeRows: DefaultNodeRows}
 	for _, o := range opts {
 		if err := o(&c); err != nil {
 			return nil, err
@@ -185,7 +209,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("%w: WithListener is for Postgres", ErrInvalid)
 	}
 	s := &Store{db: db, d: d, engine: engine, prefix: c.prefix, schema: c.schema,
-		listener: c.listener, notify: engine == sqlb.DialectPostgres && !c.noNotify, log: c.log, keptKeys: c.keptKeys}
+		listener: c.listener, notify: engine == sqlb.DialectPostgres && !c.noNotify, log: c.log, keptKeys: c.keptKeys, nodeRows: c.nodeRows}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}

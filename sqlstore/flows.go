@@ -238,7 +238,7 @@ func (x *sqlTx) serve(name, node string, f engine.ServedFlow, served string, wit
 			return err
 		}
 	}
-	if err := x.upsertNode(name, node, now, served); err != nil {
+	if err := x.upsertNode(name, node, now, served, row.liveWithin); err != nil {
 		return err
 	}
 	if row.mode == "fleet" {
@@ -256,13 +256,20 @@ func (x *sqlTx) serve(name, node string, f engine.ServedFlow, served string, wit
 }
 
 // upsertNode writes a node's time and versions on a flow.
-func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string) error {
+func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string, liveWithin time.Duration) error {
 	s := x.s
 	res, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblNodes)+" SET seen = ?, served = ? WHERE flow = ? AND node = ?"), nanos(now), served, flow, node)
 	if err != nil {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	// A new node of the flow: forget the rows of nodes not seen for the
+	// node-rows window, so the rows every claim reads stay the nodes of
+	// that window, not every process that ever served the flow (6.9).
+	keep := max(s.nodeRows, 4*liveWithin)
+	if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblNodes)+" WHERE flow = ? AND seen < ?"), flow, nanos(now.Add(-keep))); err != nil {
 		return err
 	}
 	_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblNodes)+" (flow, node, seen, served) VALUES (?, ?, ?, ?)"), flow, node, nanos(now), served)
@@ -311,7 +318,7 @@ func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
 		return nil, err
 	}
 	q := s.sql("SELECT flow, pin, COUNT(*), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM " + s.name(tblRuns) +
-		" WHERE status NOT IN ('done', 'cancelled') AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin")
+		" WHERE status IN " + unendedStatuses + " AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin")
 	rows, err := s.db.QueryContext(ctx, q, nanos(now))
 	if err != nil {
 		return nil, err
@@ -381,7 +388,7 @@ func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]
 // Live implements engine.Lister.
 func (b *Backend) Live(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
 	s := b.s
-	q := s.sql("SELECT id FROM " + s.name(tblRuns) + " WHERE flow = ? AND pin = ? AND status NOT IN ('done', 'cancelled') AND pruned = 0 ORDER BY id LIMIT ?")
+	q := s.sql("SELECT id FROM " + s.name(tblRuns) + " WHERE flow = ? AND pin = ? AND status IN " + unendedStatuses + " AND pruned = 0 ORDER BY id LIMIT ?")
 	rows, err := s.db.QueryContext(ctx, q, flow, pin, n)
 	if err != nil {
 		return nil, err

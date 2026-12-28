@@ -65,6 +65,11 @@ func runsTable() decl.Table {
 			// paused is 1 while a pause covers the run's queue or flow: the
 			// pause state on the row, so a claim reads no other table (C5).
 			decl.Col("paused", decl.Int),
+			// prune_wait is 1 while a final run waits for its live parent
+			// before Prune may take it: Prune marks it once, and its scan
+			// never reads it again; the parent's end and any write of the
+			// run clear it (6.9). NULL otherwise.
+			decl.Null("prune_wait", decl.Int),
 			// blocked is the limit key hash the run last failed to win a slot
 			// of; the next claim that takes the run clears it. While that key
 			// is full the run is out of the claim index (C4).
@@ -131,19 +136,20 @@ func runsTable() decl.Table {
 			// are not due (running under a lease, delayed, ended) or are of a
 			// flow it does not serve are never scanned (C5, 6.9).
 			decl.Ix("queue", "needs", "flow", "rank", "pin", "claim_at"),
-			// Versions and Query: runs per flow, status and pin.
-			decl.Ix("flow", "status", "pin"),
-			// A pause of a queue.
-			decl.Ix("queue"),
+			// Versions: the runs not ended, per flow and pin, read by status
+			// first so ended runs are never walked.
+			decl.Ix("status", "flow", "pin"),
+			// A pause of a queue: its live runs.
+			decl.Ix("queue", "status"),
 			// The runs a limit key's freed slot makes due: its first waiters
 			// in the claim's order (wakeBlocked).
 			decl.Ix("blocked", "rank", "wake_at", "id"),
 			// A parent's children.
 			decl.Ix("parent"),
 			// Prune: final runs by end time, per pruned state and status, so
-			// a prune walks neither the kept keys already pruned nor failed
-			// runs.
-			decl.Ix("pruned", "status", "ended_at"),
+			// a prune walks neither the kept keys already pruned, nor failed
+			// runs, nor the children that wait for a live parent.
+			decl.Ix("pruned", "status", "prune_wait", "ended_at"),
 		},
 	}
 }

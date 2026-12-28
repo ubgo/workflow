@@ -46,7 +46,7 @@ func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version
 		// a run with records is passed over in Go, so read past it
 		after := ""
 		for moved < n {
-			ids, err := x.strings("SELECT id FROM "+s.name(tblRuns)+" WHERE flow = ? AND pin = ? AND status NOT IN ('done', 'cancelled') AND pruned = 0 AND id > ? ORDER BY id LIMIT ?",
+			ids, err := x.strings("SELECT id FROM "+s.name(tblRuns)+" WHERE flow = ? AND pin = ? AND status IN "+unendedStatuses+" AND pruned = 0 AND id > ? ORDER BY id LIMIT ?",
 				f.Flow, f.Pin, after, n-moved+claimSlack)
 			if err != nil {
 				return err
@@ -273,6 +273,19 @@ func (x *sqlTx) pauseLock(shared bool) error {
 // On Postgres it first takes the pause lock shared, so a SetPaused never
 // runs between this read and the commit that writes the run: it waits, and
 // its UPDATE then sees the run (SQLite serialises every write anyway).
+// unendedStatuses are the statuses of a run that has not ended (not done,
+// not cancelled): the runs Versions counts. Named, not negated, so the read
+// is ranges of the index (status, flow, pin), never a walk of every ended
+// run (6.9).
+var unendedStatuses = "('" + string(journal.RunCreated) + "', '" + string(journal.RunQueued) + "', '" + string(journal.RunRunning) + "', '" +
+	string(journal.RunWaiting) + "', '" + string(journal.RunFailed) + "', '" + string(journal.RunChanged) + "')"
+
+// liveStatuses are the statuses of a run that is not stopped: the runs a
+// pause writes. A stopped run's paused column is stale until it is live
+// again.
+var liveStatuses = "('" + string(journal.RunCreated) + "', '" + string(journal.RunQueued) + "', '" +
+	string(journal.RunRunning) + "', '" + string(journal.RunWaiting) + "')"
+
 func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
 	s := x.s
 	if err := x.pauseLock(true); err != nil {
@@ -318,6 +331,11 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 		default:
 			return nil
 		}
+		// Only live runs are written: a stopped run is never claimed, and one
+		// that a resume or reset makes live again reads its pause afresh
+		// (save), so a pause costs the live runs it covers, not the history
+		// of the queue or flow (6.9).
+		cover += " AND status IN " + liveStatuses
 		r := s.name(tblRuns)
 		q := "UPDATE " + r + " SET paused = CASE WHEN " + s.pauseCovers(r) + " THEN 1 ELSE 0 END WHERE " + cover
 		if _, err := x.tx.ExecContext(x.ctx, s.sql(q), arg); err != nil {
@@ -377,9 +395,13 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 		// One read per final status, in end order through the index
 		// (pruned, status, ended_at): rows pruned already (kept keys) and
 		// failed runs are never walked (6.9). The oldest n of both are taken.
-		q := s.sql("SELECT id, keep_key, library, key_ref, ended_at FROM " + r + " c WHERE pruned = 0 AND status = ? AND ended_at > 0 AND ended_at < ?" +
-			" AND NOT EXISTS (SELECT 1 FROM " + r + " p WHERE p.id = c.parent AND p.status NOT IN ('done', 'cancelled') AND p.pruned = 0)" +
+		// held is 1 for a run whose parent is live (not done or cancelled):
+		// it is marked prune_wait and the scan never reads it again until
+		// the parent ends (6.9; M3 final review, I3).
+		q := s.sql("SELECT id, keep_key, library, key_ref, ended_at, CASE WHEN EXISTS (SELECT 1 FROM " + r + " p WHERE p.id = c.parent AND p.status NOT IN ('done', 'cancelled') AND p.pruned = 0) THEN 1 ELSE 0 END" +
+			" FROM " + r + " c WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ?" +
 			" ORDER BY ended_at, id LIMIT ?" + s.forUpdate())
+		mark := s.sql("UPDATE " + r + " SET prune_wait = 1 WHERE id = ?")
 		type victim struct {
 			id    string
 			kept  bool
@@ -388,25 +410,45 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 		}
 		var vs []victim
 		for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
-			rows, err := x.tx.QueryContext(x.ctx, q, string(status), nanos(before), n)
-			if err != nil {
-				return err
-			}
-			for rows.Next() {
-				var (
-					v         victim
-					keep, lib int64
-				)
-				if err := rows.Scan(&v.id, &keep, &lib, &v.ref, &v.ended); err != nil {
-					rows.Close()
+			for got := 0; got < n; {
+				rows, err := x.tx.QueryContext(x.ctx, q, string(status), nanos(before), n-got)
+				if err != nil {
 					return err
 				}
-				v.kept = keep == 1 || lib == 1
-				vs = append(vs, v)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				return err
+				var (
+					read int
+					held []string
+				)
+				for rows.Next() {
+					var (
+						v               victim
+						keep, lib, hold int64
+					)
+					if err := rows.Scan(&v.id, &keep, &lib, &v.ref, &v.ended, &hold); err != nil {
+						rows.Close()
+						return err
+					}
+					read++
+					if hold == 1 {
+						held = append(held, v.id)
+						continue
+					}
+					v.kept = keep == 1 || lib == 1
+					vs = append(vs, v)
+					got++
+				}
+				rows.Close()
+				if err := rows.Err(); err != nil {
+					return err
+				}
+				for _, id := range held {
+					if _, err := x.tx.ExecContext(x.ctx, mark, id); err != nil {
+						return err
+					}
+				}
+				if len(held) == 0 || read == 0 {
+					break // every run read is taken, or none is left
+				}
 			}
 		}
 		slices.SortFunc(vs, func(a, b victim) int {
@@ -466,7 +508,7 @@ func (x *sqlTx) forgetKeptKeys(n int) (int, error) {
 		return 0, err
 	}
 	r := s.name(tblRuns)
-	q := s.sql("DELETE FROM " + r + " WHERE id IN (SELECT id FROM " + r + " WHERE pruned = 1 AND status = ? AND ended_at > 0 AND ended_at < ? ORDER BY ended_at, id LIMIT ?)")
+	q := s.sql("DELETE FROM " + r + " WHERE id IN (SELECT id FROM " + r + " WHERE pruned = 1 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY ended_at, id LIMIT ?)")
 	gone := 0
 	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
 		if gone >= n {

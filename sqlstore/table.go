@@ -117,6 +117,7 @@ type rowMeta struct {
 	source     string
 	tick       int64
 	ended      bool             // the run had stopped (ended, failed, changed) when its row was read
+	final      bool             // the run had ended (done, cancelled) as last read or written
 	recs       map[int64][]byte // the record rows as read, by rev
 	written    []any            // the columns this transaction last wrote, in runCols order
 }
@@ -340,6 +341,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	}
 	m.priority = -m.priority
 	m.ended = journal.RunStatus(status).Stopped()
+	m.final = journal.RunStatus(status).Ended()
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
 	m.wasBlocked = m.blocked
@@ -426,6 +428,13 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 		return err
 	}
 	created := m.created
+	if !m.created && m.ended && !st.Status.Stopped() {
+		// A resume or reset makes the run live again: a pause skips stopped
+		// runs (SetPaused), so its paused column is read afresh.
+		if m.paused, err = x.pausedFor(st.Flow, m.queue); err != nil {
+			return err
+		}
+	}
 	if err := x.writeRow(st, m, blob); err != nil {
 		return err
 	}
@@ -441,12 +450,21 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 		}
 		m.ended = ended
 	}
+	if final := st.Status.Ended(); final != m.final {
+		if final && !created {
+			// the run ended: its children that waited for it may be pruned
+			if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET prune_wait = NULL WHERE parent = ? AND prune_wait = 1"), string(st.Run)); err != nil {
+				return err
+			}
+		}
+		m.final = final
+	}
 	return x.writeRecords(st.Run, m, recs)
 }
 
 // runCols are the columns writeRow writes, in its order; id is last.
 const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, recheck_at, outside, wake_at, claim_at, due_at, lease_until," +
-	" token, holder, holds, cancel_asked, parent, source, tick, created_at, ended_at, pruned, state, id"
+	" token, holder, holds, cancel_asked, parent, source, tick, created_at, ended_at, pruned, prune_wait, state, id"
 
 // writeRow inserts or updates the run row: the blob and the columns
 // statements select on, written from the state in the same statement.
@@ -501,7 +519,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	}
 	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needsOf(st), -m.priority,
 		boolInt(m.paused), blocked, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
-		nanos(st.Created), nanos(st.Ended), 0, blob, string(st.Run)}
+		nanos(st.Created), nanos(st.Ended), 0, nil, blob, string(st.Run)}
 	if !m.created && sameCols(m.written, cols) {
 		return nil // written by this transaction already, unchanged since
 	}

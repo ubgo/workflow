@@ -93,6 +93,12 @@ func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.L
 		if err := b.operatorLeaseEnded(x, st); err != nil {
 			return err
 		}
+		// The reset carries its commit time (6.5): the attempt's end and the
+		// run's due time are the database's now in this transaction, never
+		// the engine's reading in req.Now.
+		if req.Now, err = x.now(); err != nil {
+			return err
+		}
 		if err := b.s.Store.Reset(ctx, run, lease, req); err != nil {
 			return err
 		}

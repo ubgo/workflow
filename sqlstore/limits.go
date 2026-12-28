@@ -209,7 +209,7 @@ func (x *sqlTx) wakeBlocked() error {
 	s := x.s
 	t := s.name(tblRuns)
 	q := s.sql("UPDATE " + t + " SET claim_at = " + s.claimSQL() + " WHERE id IN (SELECT id FROM " + t +
-		" WHERE blocked = ? AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT ?)")
+		" WHERE blocked = ? AND paused = 0 AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT ?)")
 	for _, k := range keys {
 		free, err := x.freeSlots(k)
 		if err != nil {
