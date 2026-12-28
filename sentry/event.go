@@ -12,14 +12,15 @@ import (
 )
 
 // DefaultFingerprint groups events by what failed, the flow, a try's kind
-// and action, and the error code (or the innermost error's type when there is
-// no code), so a failure that keeps coming back is one issue whatever the run
-// or the error's text. The call's id is left out, since an id built from data
+// and action, and the error code, so a failure that keeps coming back is one
+// issue whatever the run or the error's text. A run's error with no code is
+// grouped by its innermost Go type; a try's error comes from the journal as
+// text only, so a try with no code is grouped by flow, kind and action alone. The call's id is left out, since an id built from data
 // would split one failure into many issues; a fingerprint that wants it reads
 // Failure.Call.
 func DefaultFingerprint(f Failure) []string {
 	kind := f.Code
-	if kind == "" {
+	if kind == "" && f.What == WhatRun {
 		kind = errorType(f.Err)
 	}
 	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, kind}

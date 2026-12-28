@@ -70,7 +70,10 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 	}
 	f.What, f.Status, f.Call, f.Kind, f.Action, f.Try, f.Code = WhatTry, string(r.Status), r.ID, string(r.Kind), r.Action, r.Tries, r.Err.Code
 	f.Err = &savedError{msg: r.Err.Msg}
-	if n := len(r.TryErrs); n > 0 {
+	switch n := len(r.TryErrs); {
+	case r.Status == journal.StatusFailed && !r.Ended.IsZero():
+		f.At = r.Ended // a failure after the try, a result that would not encode, adds no TryErrs entry
+	case n > 0:
 		f.At = r.TryErrs[n-1].At
 	}
 	return f, true

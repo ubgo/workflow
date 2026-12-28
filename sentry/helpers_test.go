@@ -12,11 +12,13 @@ import (
 )
 
 // transport records events instead of sending them; no network. With block
-// set, SendEvent waits until it is closed, as a slow network would.
+// set, SendEvent waits until it is closed, as a slow network would: for every
+// event, or with holdRun set only for that run's.
 type transport struct {
-	mu     sync.Mutex
-	events []*sentrygo.Event
-	block  chan struct{}
+	mu      sync.Mutex
+	events  []*sentrygo.Event
+	block   chan struct{}
+	holdRun string
 }
 
 func (t *transport) Flush(time.Duration) bool              { return true }
@@ -24,7 +26,7 @@ func (t *transport) FlushWithContext(context.Context) bool { return true }
 func (t *transport) Configure(sentrygo.ClientOptions)      {}
 func (t *transport) Close()                                {}
 func (t *transport) SendEvent(e *sentrygo.Event) {
-	if t.block != nil {
+	if t.block != nil && (t.holdRun == "" || e.Contexts["workflow"]["run_id"] == t.holdRun) {
 		<-t.block
 	}
 	t.mu.Lock()

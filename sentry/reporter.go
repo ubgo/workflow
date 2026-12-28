@@ -23,14 +23,17 @@ var ErrStarted = errors.New("sentry: the reporter is already started")
 type Reporter struct {
 	hub     *sentrygo.Hub
 	cfg     config
-	queue   chan Failure
+	queue   chan queued
 	dropped atomic.Int64
 	running atomic.Bool
-	queued  atomic.Int64 // failures put on the queue, ever
+
+	qmu  sync.Mutex // numbers a failure as it is put on the queue, so none is taken before it has its number
+	last int64      // the number of the last failure put on the queue
 
 	mu       sync.Mutex
-	handled  int64         // failures taken off the queue and handed on
-	progress chan struct{} // closed and replaced when handled grows or Start stops
+	done     int64          // every failure numbered up to done is handed on
+	ahead    map[int64]bool // failures handed on past done, by number: several senders finish out of order
+	progress chan struct{}  // closed and replaced when done grows or Start stops
 }
 
 // New returns a Reporter that sends through hub.
@@ -42,7 +45,7 @@ func New(hub *sentrygo.Hub, opts ...Option) (*Reporter, error) {
 	for _, o := range opts {
 		o(&cfg)
 	}
-	return &Reporter{hub: hub, cfg: cfg, queue: make(chan Failure, cfg.queue), progress: make(chan struct{})}, nil
+	return &Reporter{hub: hub, cfg: cfg, queue: make(chan queued, cfg.queue), ahead: map[int64]bool{}, progress: make(chan struct{})}, nil
 }
 
 // Observer is the workflow.Observer to give a host: engine.Observe or
@@ -55,9 +58,11 @@ func (r *Reporter) observe(o workflow.Observed) {
 	if !ok {
 		return
 	}
+	r.qmu.Lock()
+	defer r.qmu.Unlock()
 	select {
-	case r.queue <- f:
-		r.queued.Add(1)
+	case r.queue <- queued{f: f, n: r.last + 1}:
+		r.last++
 	default:
 		r.dropped.Add(1)
 	}
@@ -68,8 +73,9 @@ func (r *Reporter) Dropped() int64 { return r.dropped.Load() }
 
 // Start sends queued failures until ctx ends. Then it sends what is still
 // queued, so a failure queued during shutdown is not lost, and returns nil.
-// Those last sends do not stop for ctx; each label read keeps its own
-// timeout. To bound shutdown, call Flush with a deadline before ending ctx.
+// Sends do not stop for ctx, the one in flight when it ends included; each
+// label read keeps its own timeout. To bound shutdown, call Flush with a
+// deadline before ending ctx.
 func (r *Reporter) Start(ctx context.Context) error {
 	if !r.running.CompareAndSwap(false, true) {
 		return ErrStarted
@@ -78,13 +84,14 @@ func (r *Reporter) Start(ctx context.Context) error {
 		r.running.Store(false)
 		r.wake(0)
 	}()
+	sends := context.WithoutCancel(ctx)
 	for {
 		select {
 		case <-ctx.Done():
-			r.drain(context.WithoutCancel(ctx))
+			r.drain(sends)
 			return nil
-		case f := <-r.queue:
-			r.handle(ctx, f)
+		case q := <-r.queue:
+			r.handle(sends, q)
 		}
 	}
 }
@@ -93,21 +100,21 @@ func (r *Reporter) Start(ctx context.Context) error {
 // then flushes the client. With no Start running it sends them itself, under
 // ctx. It reports false when ctx ended first, and never takes a queue slot.
 func (r *Reporter) Flush(ctx context.Context) bool {
-	target := r.queued.Load()
+	r.qmu.Lock()
+	target := r.last
+	r.qmu.Unlock()
 	for {
 		r.mu.Lock()
-		done, ch := r.handled >= target, r.progress
+		done, ch := r.done >= target, r.progress
 		r.mu.Unlock()
 		if done {
 			break
 		}
 		if !r.running.Load() {
 			r.drain(ctx)
-			if ctx.Err() != nil {
-				return false
-			}
-			continue
 		}
+		// Another Flush or a Start may hold the last items: wait for them
+		// rather than spin. Each handled item closes ch.
 		select {
 		case <-ch:
 		case <-ctx.Done():
@@ -124,24 +131,37 @@ func (r *Reporter) Flush(ctx context.Context) bool {
 func (r *Reporter) drain(ctx context.Context) {
 	for ctx.Err() == nil {
 		select {
-		case f := <-r.queue:
-			r.handle(ctx, f)
+		case q := <-r.queue:
+			r.handle(ctx, q)
 		default:
 			return
 		}
 	}
 }
 
-// handle sends f and counts it as handled.
-func (r *Reporter) handle(ctx context.Context, f Failure) {
-	r.send(ctx, f)
-	r.wake(1)
+// queued is one failure on the queue, with its number.
+type queued struct {
+	f Failure
+	n int64
 }
 
-// wake adds n to handled and tells every waiting Flush.
+// handle sends q and marks it handed on.
+func (r *Reporter) handle(ctx context.Context, q queued) {
+	r.send(ctx, q.f)
+	r.wake(q.n)
+}
+
+// wake marks failure n handed on (0: none), moves done past every failure
+// handed on in a row, and tells every waiting Flush.
 func (r *Reporter) wake(n int64) {
 	r.mu.Lock()
-	r.handled += n
+	if n > 0 {
+		r.ahead[n] = true
+	}
+	for r.ahead[r.done+1] {
+		delete(r.ahead, r.done+1)
+		r.done++
+	}
 	close(r.progress)
 	r.progress = make(chan struct{})
 	r.mu.Unlock()

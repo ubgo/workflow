@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,5 +301,135 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("timed out waiting")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestFlushCountsBeforeTake: a Flush that reports true has sent every
+// failure queued before it, even with many goroutines queueing and
+// flushing at once.
+func TestFlushCountsBeforeTake(t *testing.T) {
+	var seen sync.Map
+	rep, _ := started(t, sentry.WithQueue(1<<16), sentry.WithEvent(func(e *sentrygo.Event, f sentry.Failure) *sentrygo.Event {
+		seen.Store(f.Run, true)
+		return e
+	}))
+	obs := rep.Observer()
+	var misses atomic.Int64
+	var wg sync.WaitGroup
+	for g := range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 3000 {
+				id := workflow.RunID(fmt.Sprintf("%d-%d", g, i))
+				obs(failedRun(string(id)))
+				if rep.Flush(context.Background()) {
+					if _, ok := seen.Load(id); !ok {
+						misses.Add(1)
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if n := misses.Load(); n != 0 {
+		t.Errorf("Flush reported true %d times with its own failure unsent", n)
+	}
+}
+
+// cancelOnRead is a LabelSource that ends Start's ctx while it reads, and
+// answers only under a live ctx.
+type cancelOnRead struct{ cancel context.CancelFunc }
+
+func (s cancelOnRead) Info(ctx context.Context, _ workflow.RunRef) (workflow.RunInfo, error) {
+	s.cancel()
+	if err := ctx.Err(); err != nil {
+		return workflow.RunInfo{}, err
+	}
+	return workflow.RunInfo{Labels: map[string]string{"tenant": "t1"}}, nil
+}
+
+// TestLabelsAtShutdown: the event in flight when Start's ctx ends still
+// reads its labels.
+func TestLabelsAtShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	tr := &transport{}
+	rep, err := sentry.New(newHub(t, tr), sentry.WithAllLabels(cancelOnRead{cancel}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep.Observer()(failedRun("r"))
+	if err := rep.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ev := tr.sent()
+	if len(ev) != 1 || ev[0].Tags[sentry.TagLabelPrefix+"tenant"] != "t1" {
+		t.Fatalf("events %d, tags %v", len(ev), ev)
+	}
+}
+
+// TestTryAtEnded: a call that failed after its try (no TryErrs entry) is
+// timed by the record's end, not by an older try.
+func TestTryAtEnded(t *testing.T) {
+	rep, tr := started(t, sentry.WithTries())
+	ended := time.Date(2021, 5, 1, 12, 0, 0, 0, time.UTC)
+	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Record: journal.Record{ID: "a", Kind: journal.KindRun, Status: journal.StatusFailed, Tries: 2,
+		Ended: ended, Err: &journal.SavedError{Msg: "result would not encode"},
+		TryErrs: []journal.SavedError{{Msg: "first", Try: 1, At: ended.Add(-time.Hour)}}}})
+	ev := flushed(t, rep, tr)
+	if len(ev) != 1 || !ev[0].Timestamp.Equal(ended) {
+		t.Fatalf("timestamp %v, want %v", ev[0].Timestamp, ended)
+	}
+}
+
+// TestCodelessTryFingerprint: tries with no code are grouped by flow, kind
+// and action, with no Go type of this package in the fingerprint.
+func TestCodelessTryFingerprint(t *testing.T) {
+	rep, tr := started(t, sentry.WithTries())
+	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Record: journal.Record{ID: "a", Kind: journal.KindDo, Action: "mail.send",
+		Status: journal.StatusRetry, Tries: 1, Err: &journal.SavedError{Msg: "boom"}}})
+	ev := flushed(t, rep, tr)
+	if got := strings.Join(ev[0].Fingerprint, ","); got != "ubgo-workflow,try,f,do,mail.send," {
+		t.Errorf("fingerprint %s", got)
+	}
+}
+
+// TestFlushOutOfOrder: with two senders, failure 2 can be handed on before
+// failure 1. A Flush that came after failure 1 still waits for it.
+func TestFlushOutOfOrder(t *testing.T) {
+	tr := &transport{block: make(chan struct{}), holdRun: "a"}
+	rep, err := sentry.New(newHub(t, tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rep.Observer()(failedRun("a"))
+	first := make(chan bool, 1)
+	go func() { first <- rep.Flush(ctx) }() // no Start: it sends "a" itself and is held
+	waitFor(t, func() bool { return sentry.QueueLen(rep) == 0 })
+	early := make(chan bool, 1)
+	go func() { early <- rep.Flush(ctx) }() // after "a": must wait for it
+	time.Sleep(50 * time.Millisecond)
+	rep.Observer()(failedRun("b"))
+	short, scancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer scancel()
+	if rep.Flush(short) { // sends "b", then waits for "a" and gives up
+		t.Fatal("a Flush reported done while \"a\" was held")
+	}
+	if n := len(tr.sent()); n != 1 {
+		t.Fatalf("sent %d, want \"b\" alone", n)
+	}
+	select {
+	case <-early:
+		t.Fatal("a Flush returned while the failure queued before it was still held")
+	default:
+	}
+	close(tr.block)
+	if !<-first || !<-early {
+		t.Fatal("a Flush did not finish once sending went on")
+	}
+	if n := len(tr.sent()); n != 2 {
+		t.Fatalf("sent %d, want 2", n)
 	}
 }
