@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/ubgo/workflow"
 )
@@ -33,8 +34,10 @@ func (w *Worker) Start(ctx context.Context) error {
 		w.mu.Unlock()
 		w.looped.Notify() // an Idle waiting on this worker returns
 	}()
+	hk := housekeeping{next: w.e.opt.clock.Now().Add(housekeepEvery), unserved: map[versionKey]bool{}}
 	for {
 		wake, freed := w.e.wake.C(), w.freed.C()
+		w.housekeep(ctx, &hk) // before the step, so Idle's quiet step comes after it
 		busy := w.step(ctx)
 		if ctx.Err() != nil {
 			w.passes.Wait()
@@ -65,6 +68,9 @@ func (w *Worker) begin(ctx context.Context) error {
 	if err := w.needs(); err != nil {
 		return err
 	}
+	if w.e.opt.retention > 0 && !w.e.Has(CapPrune) {
+		return fmt.Errorf("engine: a retention is set: %w", unsupported(CapPrune))
+	}
 	w.mu.Lock()
 	if w.state.started {
 		w.mu.Unlock()
@@ -83,6 +89,65 @@ func (w *Worker) begin(ctx context.Context) error {
 		w.looped.Notify()
 	}
 	return err
+}
+
+// housekeepEvery is how often the loop prunes and looks for unserved runs
+// (design 6.4, "every few minutes").
+const housekeepEvery = 5 * time.Minute
+
+// pruneChunk is how many runs one Prune call deletes; pruneChunks bounds the
+// calls of one round, so a backlog never holds the loop for long: the rest
+// waits for the next round.
+const (
+	pruneChunk  = 500
+	pruneChunks = 20
+)
+
+// housekeeping is the loop's periodic work: when it is next due, on the
+// engine's clock, and the unserved versions already reported.
+type housekeeping struct {
+	next     time.Time
+	unserved map[versionKey]bool
+}
+
+// housekeep prunes and reports unserved runs when a round is due.
+func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
+	now := w.e.opt.clock.Now()
+	if now.Before(hk.next) {
+		return
+	}
+	hk.next = now.Add(housekeepEvery)
+	defer w.e.recovered("housekeeping", nil) // a panic skips the round: the next comes as usual
+	w.prune(ctx)
+	w.reportUnserved(ctx, hk.unserved)
+}
+
+// prune deletes final runs that ended more than the retention ago, by the
+// backend's clock, in chunks (design 6.4); off when no retention is set.
+func (w *Worker) prune(ctx context.Context) {
+	p, ok := w.e.be.(Pruner)
+	if w.e.opt.retention <= 0 || !ok {
+		return
+	}
+	now, err := w.e.now(ctx)
+	if err != nil {
+		w.e.logf(slog.LevelWarn, "prune skipped", "err", err)
+		return
+	}
+	before := now.Add(-w.e.opt.retention)
+	for range pruneChunks {
+		var n int
+		err := w.e.backend(ctx, "Prune", func(ctx context.Context) (err error) { n, err = p.Prune(ctx, before, pruneChunk); return err })
+		if err != nil {
+			if ctx.Err() == nil {
+				w.e.logf(slog.LevelWarn, "prune failed", "err", err)
+			}
+			return
+		}
+		if n < pruneChunk {
+			return
+		}
+	}
 }
 
 // step is one turn of the loop: claim what fits the free slots, fire due

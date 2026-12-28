@@ -45,6 +45,7 @@ type options struct {
 	startOnly       bool
 	noScheduler     bool
 	keptKeys        time.Duration
+	retention       time.Duration
 	startIntercept  []workflow.StartInterceptor
 }
 
@@ -128,6 +129,12 @@ func NoScheduler() Option { return optionFunc(func(o *options) { o.noScheduler =
 // KeptKeys is how long a kept key names its run after the run ended, for a
 // backend that prunes; 0: 90 days.
 func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.keptKeys = d }) }
+
+// Retention is how long a final run (done or cancelled) is kept after it
+// ended; every few minutes the worker loop prunes older ones in chunks, on
+// the engine's clock (design 6.4). 0, the default: never pruned. A worker
+// refuses to start when the backend cannot prune (ErrUnsupported).
+func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }
 
 // New makes an engine over a backend.
 func New(be Backend, opts ...Option) *Engine {

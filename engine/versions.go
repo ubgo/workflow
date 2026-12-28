@@ -70,6 +70,44 @@ func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]VersionCo
 	return out, nil
 }
 
+// versionKey names one pinned version of one flow.
+type versionKey struct {
+	flow string
+	pin  int
+}
+
+// reportUnserved logs the unserved versions (design 4.9 point 5) on a round
+// of the loop: once when a version crosses UnservedAfter, once when it clears.
+// seen holds what the last round reported and is updated in place.
+func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
+	var un []VersionCount
+	err := w.e.backend(ctx, "Versions", func(ctx context.Context) (err error) { un, err = w.e.Unserved(ctx, w.opt.unserved); return err })
+	if err != nil {
+		if ctx.Err() == nil {
+			w.e.logf(slog.LevelWarn, "unserved check failed", "err", err)
+		}
+		return
+	}
+	now := map[versionKey]bool{}
+	for _, v := range un {
+		k := versionKey{v.Flow, v.Pin}
+		now[k] = true
+		if !seen[k] {
+			w.e.logf(slog.LevelError, "unserved runs: due and no live worker serves their version", "flow", v.Flow, "pin", v.Pin,
+				"runs", v.Runs, "oldest_due", v.OldestDue, "metric", "workflow.runs.unserved")
+		}
+	}
+	for k := range seen {
+		if !now[k] {
+			w.e.logf(slog.LevelInfo, "unserved runs cleared", "flow", k.flow, "pin", k.pin)
+			delete(seen, k)
+		}
+	}
+	for k := range now {
+		seen[k] = true
+	}
+}
+
 // newest is the highest version registered here for a flow; 0: none.
 func (e *Engine) newest(flow string) int {
 	e.mu.Lock()
