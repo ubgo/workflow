@@ -18,18 +18,17 @@ import (
 // DefaultFingerprint groups events by what failed, the flow, a try's kind
 // and action, and the error code, so a failure that keeps coming back is one
 // issue whatever the run. A failure with no code is grouped by its error as
-// well, through a short hash: a failed call's by its saved message, with the
-// leading call keys ("build#0: ") taken out, so the order a call ran in
-// never splits an issue; a run's other errors by their Go type alone, or, with
-// WithErrorText, by the type and the innermost error's message. Only the first
-// line of a message counts, with pointers taken out, so one panic is one
-// issue. Only the hash goes into the fingerprint, which the app's scrubbing
-// does not reach. A run error known only by its type merges every failure of
-// that type in a flow; a message that holds ids splits its issue; a code
-// avoids both. A Do's try with no code is grouped by flow, kind and action;
-// a Run's try, which has no action, by its saved message too. The call's id is
-// left out, since an id built from data would split one failure into many
-// issues; a fingerprint that wants it reads Failure.Call.
+// well, through a short hash of what the event sends: a run's error by its
+// type (a failed call's is "*workflow.CallError"), and with WithErrorText by
+// its innermost message too; a try of a Run, which has no action, by its
+// saved message. Call keys ("pay#2: charge#0: ") are taken out first, so the
+// order a call ran in never splits an issue, and only a message's first line
+// counts, with pointers taken out, so one panic is one issue. Only the hash
+// goes into the fingerprint, which the app's scrubbing does not reach. A run
+// error with no code merges with every other one of its type in the flow;
+// register codes (WithErrors tells this package the table) to split them. The
+// call's id is left out, since an id built from data would split one failure
+// into many issues; a fingerprint that wants it reads Failure.Call.
 func DefaultFingerprint(f Failure) []string {
 	last := f.Code
 	if f.Code == "" && (f.What == WhatRun || f.Action == "") {
@@ -38,18 +37,19 @@ func DefaultFingerprint(f Failure) []string {
 	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, last}
 }
 
-// textOf is the message an error is grouped by: a saved one without its call
-// keys, none for a type-only one, and the innermost error's for an error sent
-// as it is.
+// textOf is the message an error is grouped by, without its call keys: a
+// saved one, none for a withheld one, and the innermost error's for an error
+// sent as it is. Only text that is sent is hashed, so a fingerprint never
+// carries a hash of a withheld card number.
 func textOf(err error) string {
 	switch e := err.(type) {
 	case *savedError:
 		return callKeys.ReplaceAllString(e.msg, "")
-	case *typeOnly:
+	case *withheld:
 		return ""
 	}
 	_, msg := innermost(err)
-	return msg
+	return callKeys.ReplaceAllString(msg, "")
 }
 
 // callKeys are the call keys in front of a saved message, one per call it
@@ -59,7 +59,7 @@ var callKeys = regexp.MustCompile(`^(\S+#[0-9]+: )+`)
 // standIn reports whether err is this package's stand-in for an error.
 func standIn(err error) bool {
 	switch err.(type) {
-	case *savedError, *typeOnly:
+	case *savedError, *withheld:
 		return true
 	}
 	return false
@@ -127,11 +127,23 @@ func (r *Reporter) send(ctx context.Context, f Failure) {
 		level = r.cfg.tryLevel
 	}
 	ev := client.EventFromException(f.Err, level)
-	if n := len(ev.Exception); n > 0 && f.Type != "" && standIn(f.Err) {
-		ev.Exception[n-1].Type = f.Type // the type the run's error had, not the stand-in's
+	if n := len(ev.Exception); n > 0 && standIn(f.Err) {
+		switch {
+		case f.What == WhatTry:
+			ev.Exception[n-1].Type = f.Kind // "do" or "run": the journal keeps no Go type
+		case f.Type != "":
+			ev.Exception[n-1].Type = f.Type // the type the run's error had, not the stand-in's
+		default:
+			ev.Exception[n-1].Type = "error"
+		}
 	}
-	ev.Tags = r.tags(ctx, f)
-	ev.Contexts = map[string]sentrygo.Context{ContextName: runContext(f)}
+	tagged, untagged := splitLabels(r.labels(ctx, f))
+	ev.Tags = tags(f, tagged)
+	rc := runContext(f)
+	if len(untagged) > 0 {
+		rc["labels"] = untagged
+	}
+	ev.Contexts = map[string]sentrygo.Context{ContextName: rc}
 	ev.Fingerprint = r.cfg.fingerprint(f)
 	if !f.At.IsZero() {
 		ev.Timestamp = f.At
@@ -144,15 +156,31 @@ func (r *Reporter) send(ctx context.Context, f Failure) {
 	r.hub.Clone().CaptureEvent(ev)
 }
 
-// tags are the fixed tags and the labels the options let through.
-func (r *Reporter) tags(ctx context.Context, f Failure) map[string]string {
+// splitLabels parts labels into those whose key can be a Sentry tag key and
+// the rest, which only WithAllLabels lets through.
+func splitLabels(labels map[string]string) (tagged, untagged map[string]string) {
+	for k, v := range labels {
+		m := &tagged
+		if !tagKey(k) {
+			m = &untagged
+		}
+		if *m == nil {
+			*m = map[string]string{}
+		}
+		(*m)[k] = v
+	}
+	return tagged, untagged
+}
+
+// tags are the fixed tags and the labels that can be tags.
+func tags(f Failure, labels map[string]string) map[string]string {
 	t := map[string]string{TagFlow: f.Flow, TagVersion: strconv.Itoa(f.Version), TagWhat: string(f.What), TagStatus: f.Status}
 	for k, v := range map[string]string{TagCall: f.Call, TagKind: f.Kind, TagAction: f.Action, TagCode: f.Code} {
 		if v != "" {
 			t[k] = v
 		}
 	}
-	for k, v := range r.labels(ctx, f) {
+	for k, v := range labels {
 		t[TagLabelPrefix+k] = v
 	}
 	return t

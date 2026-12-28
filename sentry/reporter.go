@@ -3,6 +3,7 @@ package sentry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 
@@ -44,6 +45,11 @@ func New(hub *sentrygo.Hub, opts ...Option) (*Reporter, error) {
 	cfg := defaults()
 	for _, o := range opts {
 		o(&cfg)
+	}
+	for k := range cfg.keys {
+		if !tagKey(k) {
+			return nil, fmt.Errorf("%w: %q makes the tag %q", ErrLabelKey, k, TagLabelPrefix+k)
+		}
 	}
 	return &Reporter{hub: hub, cfg: cfg, queue: make(chan queued, cfg.queue), ahead: map[int64]bool{}, progress: make(chan struct{})}, nil
 }

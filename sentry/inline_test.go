@@ -64,8 +64,8 @@ func TestFailedRunInline(t *testing.T) {
 	if len(e.Fingerprint) == 0 || e.Fingerprint[0] != "ubgo-workflow" || e.Fingerprint[2] != "charging" || strings.Contains(strings.Join(e.Fingerprint, ","), "#") {
 		t.Errorf("fingerprint %v", e.Fingerprint)
 	}
-	if len(e.Exception) == 0 || !strings.Contains(e.Exception[len(e.Exception)-1].Value, "declined") {
-		t.Errorf("exception %+v does not carry the error", e.Exception)
+	if x := e.Exception[len(e.Exception)-1]; !strings.HasPrefix(x.Value, "charge#0: ") || strings.Contains(x.Value, "declined") || x.Type != "*workflow.CallError" {
+		t.Errorf("exception %+v, want the call's key and type, no text", x)
 	}
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -99,8 +99,8 @@ func TestTriesInline(t *testing.T) {
 		if e.Tags[sentry.TagStatus] != status {
 			t.Errorf("event %d: status %q, want %q", i, e.Tags[sentry.TagStatus], status)
 		}
-		if len(e.Exception) == 0 || e.Exception[len(e.Exception)-1].Value != "declined" {
-			t.Errorf("event %d: exception %+v, want the try's error", i, e.Exception)
+		if x := e.Exception[len(e.Exception)-1]; x.Value != "declined" || x.Type != "run" {
+			t.Errorf("event %d: exception %+v, want the try's error and kind", i, x)
 		}
 		if e.Timestamp.IsZero() || e.Timestamp.Year() != 2020 {
 			t.Errorf("event %d: timestamp %v, want the host clock's", i, e.Timestamp)

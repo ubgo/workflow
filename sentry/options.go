@@ -2,7 +2,9 @@ package sentry
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"regexp"
 	"time"
 
 	sentrygo "github.com/getsentry/sentry-go"
@@ -23,6 +25,7 @@ type config struct {
 	changed     bool
 	tries       bool
 	errorText   bool
+	codes       *workflow.ErrorCodes
 	labels      LabelSource
 	keys        map[string]bool
 	allLabels   bool
@@ -48,16 +51,27 @@ func WithChanged() Option { return func(c *config) { c.changed = true } }
 // retried and a call's last one. A busy flow with retries sends many events.
 func WithTries() Option { return func(c *config) { c.tries = true } }
 
-// WithErrorText sends the text of a run's error that the journal did not
-// save: an error the flow returned itself, or a panic. Without it such an
-// error is sent as its Go type only, since its text may quote the input or
-// a payload, which a sealing codec hides only in the saved form. A failed
-// call's error and a try's are always sent as the journal saved them.
+// WithErrorText sends the text of a run's error: the flow's own, a child
+// flow's, an action's or a panic's, whichever the run ended with. Without it a
+// run's event names only the failed call's key and the error's type, since the
+// text may quote the input or a payload, and a sealing codec takes only the
+// library's decode text out of what is saved. A try's event always sends the
+// action's error as the journal saved it.
 func WithErrorText() Option { return func(c *config) { c.errorText = true } }
+
+// WithErrors reads a run error's codes through t, the table the host was
+// given, so an error the host rebuilt from the journal keeps the app's codes
+// as well as the built-in ones. Without it only the built-in codes of such an
+// error are read; a failed call's live error carries its codes either way.
+func WithErrors(t *workflow.ErrorCodes) Option { return func(c *config) { c.codes = t } }
 
 // WithLabels sends the run's labels with these keys as tags
 // (workflow.label.<key>), read from src when the event is sent. Labels are
-// not sent unless chosen, since they can hold tenant or user ids.
+// not sent unless chosen, since they can hold tenant or user ids. Sentry drops
+// a tag whose key is longer than 32 characters or holds other than letters,
+// digits, '_', '.', ':' and '-', without notice, so New refuses a key that
+// would make such a tag (ErrLabelKey): at most 17 characters after the
+// prefix.
 func WithLabels(src LabelSource, keys ...string) Option {
 	return func(c *config) {
 		c.labels = src
@@ -72,6 +86,9 @@ func WithLabels(src LabelSource, keys ...string) Option {
 
 // WithAllLabels sends every label of the run, read from src. Prefer
 // WithLabels: a label added later is then sent without anyone deciding it.
+// A label whose key cannot be a Sentry tag (see WithLabels) goes into the
+// "workflow" context's "labels" instead, where Sentry shows it but cannot
+// search it.
 func WithAllLabels(src LabelSource) Option {
 	return func(c *config) { c.labels, c.allLabels = src, true }
 }
@@ -103,6 +120,15 @@ func WithFingerprint(fn func(Failure) []string) Option {
 		}
 	}
 }
+
+// ErrLabelKey is New's refusal of a WithLabels key that cannot be a Sentry
+// tag key.
+var ErrLabelKey = errors.New("sentry: a label key that cannot be a Sentry tag key")
+
+// tagKey reports whether k, after TagLabelPrefix, is a tag key Sentry keeps.
+func tagKey(k string) bool { return len(TagLabelPrefix)+len(k) <= 32 && tagChars.MatchString(k) }
+
+var tagChars = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+$`)
 
 // WithEvent runs fn on each event just before it is sent; fn returns the
 // event to send, or nil to drop it. It runs on the goroutine that sends:

@@ -41,8 +41,8 @@ var carding = workflow.Define("carding", func(ctx workflow.Ctx, in card) (string
 })
 
 // TestSealedCodecHidesInput: with a sealing codec, a decode error that quotes
-// the card number reaches Sentry only in the journal's saved form, which
-// leaves the number out, for the run and for its try.
+// the card number never reaches Sentry: the run's event sends no error text,
+// and the try's sends the saved form, which leaves the decode text out.
 func TestSealedCodecHidesInput(t *testing.T) {
 	c, err := codec.Encrypted(codec.JSON(), codec.Keys{
 		Seal: []codec.Key{{ID: "s", Secret: bytes.Repeat([]byte{1}, 32)}},
@@ -94,8 +94,8 @@ func TestSealedCodecHidesInput(t *testing.T) {
 	}
 }
 
-// TestRunErrorTypeOnly: an error the flow returns itself has no saved form,
-// so its text stays out, the event naming its type; WithErrorText sends it.
+// TestRunErrorTypeOnly: the text of an error the flow returns itself stays
+// out, the event naming its type; WithErrorText sends it.
 func TestRunErrorTypeOnly(t *testing.T) {
 	failed := func(rep *sentry.Reporter, run, text string) {
 		rep.Observer()(workflow.Observed{Run: workflow.RunID(run), Flow: "f", Status: workflow.StatusFailed, Err: fmt.Errorf("charging: %w", errors.New(text))})
@@ -160,9 +160,10 @@ var parent = workflow.Define("parent", func(ctx workflow.Ctx, n int) (string, er
 })
 
 // TestCallKeysOutOfFingerprint: two runs of one parent failing the same way
-// through Call, at different call orders, are one issue.
+// through Call, at different call orders, are one issue, also when the
+// fingerprint hashes the text (WithErrorText).
 func TestCallKeysOutOfFingerprint(t *testing.T) {
-	rep, tr := started(t)
+	rep, tr := started(t, sentry.WithErrorText())
 	for _, n := range []int{1, 3} {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_, err := workflow.RunInline(ctx, parent, n, workflow.Observe(rep.Observer()))
@@ -242,8 +243,8 @@ func TestWrappedCallError(t *testing.T) {
 	if strings.Contains(string(b), secret) {
 		t.Errorf("the event carries the flow's text: %s", b)
 	}
-	if x := e.Exception[len(e.Exception)-1]; x.Value != "charge#0: declined" || x.Type != "*workflow.CallError" || e.Tags[sentry.TagCall] != "charge" {
-		t.Errorf("exception %+v call %q, want the call's saved error", x, e.Tags[sentry.TagCall])
+	if x := e.Exception[len(e.Exception)-1]; !strings.HasPrefix(x.Value, "charge#0: ") || x.Type != "*workflow.CallError" || e.Tags[sentry.TagCall] != "charge" {
+		t.Errorf("exception %+v call %q, want the call's key and type", x, e.Tags[sentry.TagCall])
 	}
 }
 
