@@ -13,7 +13,7 @@ const (
 	KindSelect Kind = "select"
 	KindEvent  Kind = "event"
 	KindSignal Kind = "signal" // a kept signal
-	KindBody   Kind = "body"   // never saved: a job's whole-body try, as the Hooks see it
+	KindBody   Kind = "body"   // never saved: a job's whole body, as one try
 )
 
 // Status is where one record is. Runs have their own type, RunStatus, so one

@@ -280,7 +280,9 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			}
 		}
 		again := st.Status == RunQueued // not one that stopped, which goes on over what it saved
-		resumes := req.Resume && (st.Status == RunFailed || st.Status == RunChanged)
+		// A failed plain job has nothing to continue over: its failure stands, and
+		// a reset from FromBody runs it again (M1 blind review 7, I4).
+		resumes := req.Resume && (st.Status == RunFailed && !st.plainJob() || st.Status == RunChanged)
 		if st.Status.Stopped() && !resumes {
 			b = st.begun()
 			return nil
@@ -289,9 +291,6 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			return pinned(st, req)
 		}
 		if resumes {
-			if st.Status == RunFailed && st.plainJob() {
-				return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
-			}
 			if err := resume(tx, st, req.Now); err != nil {
 				return err
 			}

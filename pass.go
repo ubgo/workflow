@@ -260,38 +260,8 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 	sc := newScope(p, p.base, false)
 	sc.owner = p.own()
 	root := flowCtx{Context: p.base, sc: sc}
-	if p.flowCall != "" || p.req.Replay || len(p.req.Hooks) == 0 {
-		end.out, end.err = body(root)
-	} else { // so far a job: its whole body is one try
-		p.hookedBody(root, body, &end)
-	}
+	end.out, end.err = body(root)
 	end.returned = true
-}
-
-// hookedBody runs a job's body as one try between the host's hooks. The body
-// runs here, once; After sees whether it parked, failed or panicked.
-func (p *pass) hookedBody(root flowCtx, body func(Ctx) ([]byte, error), end *bodyEnd) {
-	info := CallInfo{Run: p.req.Run, Key: journal.FromBody, Kind: journal.KindBody, Try: p.run.BodyTries}
-	ctx, ran, err := p.before(callCtx{Context: p.base, cs: p.body}, info)
-	var res CallResult
-	finished := false
-	defer func() {
-		if !finished {
-			if v := recover(); v != nil { // as root's own recover would
-				end.err, end.returned, end.panicked = panicError("in the flow's body", v), true, true
-				res.Err = end.err
-			} else { // the goroutine unwound at a park
-				res.Parked = true
-			}
-		}
-		p.after(ctx, info, ran, res)
-	}()
-	if err == nil {
-		end.out, end.err = body(WithValues(root, ctx))
-	} else {
-		end.err = err
-	}
-	res.Err, finished = end.err, true
 }
 
 func panicError(where string, v any) error {

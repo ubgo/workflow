@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -104,40 +105,186 @@ func TestBeforeThatDerivesTheCtx(t *testing.T) {
 	}
 }
 
-// Afters run in reverse, after the result is saved, and see a body that
-// parked.
+// Afters run in reverse, only once the try's result is saved; a job's body
+// has no hook (review 7).
 func TestAfterSeesHowATryEnded(t *testing.T) {
+	st := journal.NewMemoryJournal()
 	var order []string
-	var body []workflow.CallResult
+	var ends []string
 	hook := func(name string) workflow.Hooks {
 		return workflow.Hooks{
 			Before: func(ctx context.Context, c workflow.CallInfo) (context.Context, error) {
-				order = append(order, "before "+name)
+				order = append(order, "before "+name+" "+c.Key)
 				return ctx, nil
 			},
 			After: func(_ context.Context, c workflow.CallInfo, r workflow.CallResult) {
-				order = append(order, "after "+name)
-				if c.Kind == journal.KindBody && name == "a" {
-					body = append(body, r)
+				order = append(order, "after "+name+" "+c.Key)
+				if name == "a" {
+					v, _ := st.View(bg, "r")
+					for _, rec := range v.Records {
+						if rec.Key == c.Key {
+							ends = append(ends, fmt.Sprintf("%s %s %v", c.Key, rec.Status, r.Err != nil))
+						}
+					}
 				}
 			},
 		}
 	}
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		if err := workflow.Sleep(ctx, "cool", time.Hour); err != nil {
+		if _, err := workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { return in, nil }}, "x"); err != nil {
 			return "", err
 		}
-		return "done", nil
+		_, err := workflow.Do(ctx, "ship", rvAct{"ship", func(context.Context, string) (string, error) { return "", workflow.Permanent(errors.New("no courier")) }}, "x")
+		return "", err
 	})
-	out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(hook("a")), workflow.Hook(hook("b")), workflow.Clock(clock.NewFake(rvT0)))
-	if out != "done" || err != nil {
-		t.Fatalf("%q %v", out, err)
+	_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Hook(hook("a")), workflow.Hook(hook("b")))
+	if err == nil {
+		t.Fatal("the run did not fail")
 	}
-	if got := strings.Join(order, ","); got != "before a,before b,after b,after a" {
+	want := "before a charge#0,before b charge#0,after b charge#0,after a charge#0,before a ship#0,before b ship#0,after b ship#0,after a ship#0"
+	if got := strings.Join(order, ","); got != want {
 		t.Fatalf("order %s", got)
 	}
-	if len(body) != 1 || !body[0].Parked || body[0].Err != nil {
-		t.Fatalf("the body's After saw %+v", body)
+	if got := strings.Join(ends, ","); got != "charge#0 done false,ship#0 failed true" {
+		t.Fatalf("the Afters saw %s", got)
+	}
+}
+
+// A refusal after a try that may have charged leaves the call unknown: a reset
+// sends the charge again under the key it had, never a new one (review 7, B1).
+func TestRefusalAfterAMaybeSentTry(t *testing.T) {
+	for name, refuse := range map[string]func(ctx context.Context) (context.Context, error){
+		"permanent": func(ctx context.Context) (context.Context, error) { return nil, workflow.Permanent(errNoAccess) },
+		"badctx":    func(context.Context) (context.Context, error) { return context.Background(), nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var keys []string
+			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+				return workflow.Do(ctx, "charge", rvAct{"charge", func(c context.Context, in string) (string, error) {
+					k, _ := workflow.CallKey(c)
+					keys = append(keys, k)
+					if len(keys) == 1 {
+						return "", errors.New("gateway timeout") // the charge may have gone through
+					}
+					return in, nil
+				}}, "x", workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Second}))
+			})
+			st, ck := journal.NewMemoryJournal(), clock.NewFake(rvT0)
+			h := workflow.Hooks{Before: func(ctx context.Context, c workflow.CallInfo) (context.Context, error) {
+				if c.Try == 1 {
+					return refuse(ctx)
+				}
+				return ctx, nil
+			}}
+			if _, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck), workflow.Hook(h)); err == nil {
+				t.Fatal("the refused charge did not fail")
+			}
+			v, _ := st.View(bg, "r")
+			if r := v.Records[0]; r.Status != journal.StatusFailed || r.Definite {
+				t.Fatalf("saved %s definite=%v", r.Status, r.Definite)
+			}
+			if out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck), workflow.ResetFrom("charge#0")); out != "x" || err != nil {
+				t.Fatalf("after the reset: %q %v", out, err)
+			}
+			if len(keys) != 2 || keys[0] != keys[1] {
+				t.Fatalf("the charge that may have gone through was sent again under another key: %q", keys)
+			}
+		})
+	}
+}
+
+// A call none of whose tries ran is a definite no: nothing was sent (review
+// 7, m2).
+func TestRefusalOfEveryTryIsDefinite(t *testing.T) {
+	ran := 0
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { ran++; return in, nil }}, "x")
+	})
+	st := journal.NewMemoryJournal()
+	h := workflow.Hooks{Before: func(context.Context, workflow.CallInfo) (context.Context, error) { return nil, errNoAccess }}
+	if _, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Hook(h)); !errors.Is(err, workflow.ErrRefused) {
+		t.Fatalf("%v", err)
+	}
+	v, _ := st.View(bg, "r")
+	if r := v.Records[0]; ran != 0 || r.Status != journal.StatusFailed || !r.Definite {
+		t.Fatalf("ran %d, saved %s definite=%v", ran, r.Status, r.Definite)
+	}
+}
+
+// An After that panics changes no outcome and runs nothing again: the result
+// is saved first, and RunInline raises the panic once the run is settled.
+func TestAfterThatPanics(t *testing.T) {
+	charged := 0
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { charged++; return in, nil }}, "x")
+	})
+	st := journal.NewMemoryJournal()
+	h := workflow.Hooks{After: func(context.Context, workflow.CallInfo, workflow.CallResult) { panic("after bug") }}
+	func() {
+		defer func() {
+			if v := recover(); v != "after bug" {
+				t.Errorf("RunInline raised %v", v)
+			}
+		}()
+		_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Hook(h))
+	}()
+	if v, _ := st.View(bg, "r"); v.Status != journal.RunDone {
+		t.Fatalf("the run is %s", v.Status)
+	}
+	if out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r")); out != "x" || err != nil || charged != 1 {
+		t.Fatalf("%q %v, charged %d times", out, err, charged)
+	}
+}
+
+// A Before that blocks while its pass is stopped holds the run (the pass
+// waits for its calls in flight), and once it returns nothing runs: the pass
+// was stopped. The next pass makes the charge, once (review 7, I2).
+func TestBeforeThatBlocksWhileThePassStops(t *testing.T) {
+	charged := 0
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { charged++; return in, nil }}, "x")
+	})
+	st := journal.NewMemoryJournal()
+	release, entered := make(chan struct{}), make(chan struct{})
+	afters := 0
+	h := workflow.Hooks{
+		Before: func(ctx context.Context, _ workflow.CallInfo) (context.Context, error) {
+			close(entered)
+			<-release
+			return ctx, nil
+		},
+		After: func(context.Context, workflow.CallInfo, workflow.CallResult) { afters++ }, // nothing was saved, so no After
+	}
+	ctx, cancel := context.WithCancel(bg)
+	first := make(chan error, 1)
+	go func() {
+		_, err := workflow.RunInline(ctx, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Hook(h), workflow.Grace(10*time.Millisecond))
+		first <- err
+	}()
+	<-entered
+	cancel()
+	time.Sleep(50 * time.Millisecond) // past the grace: the stopped pass still waits for the Before
+	close(release)
+	if err := <-first; err == nil || charged != 0 || afters != 0 {
+		t.Fatalf("the stopped pass: %v, charged %d times, %d Afters", err, charged, afters)
+	}
+	if out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r")); out != "x" || err != nil || charged != 1 {
+		t.Fatalf("the next pass: %q %v, charged %d times", out, err, charged)
+	}
+}
+
+// A failed plain job read back gives its saved failure, not a misuse (review
+// 7, I4).
+func TestFailedJobReadBack(t *testing.T) {
+	ran := 0
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) { ran++; return "", workflow.Permanent(errNoAccess) })
+	st := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r")); err == nil {
+		t.Fatal("the job did not fail")
+	}
+	_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
+	if err == nil || errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), errNoAccess.Error()) || ran != 1 {
+		t.Fatalf("read back: %v, the body ran %d times", err, ran)
 	}
 }
 

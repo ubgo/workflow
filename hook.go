@@ -17,7 +17,8 @@ import (
 // is made, and every Before and After runs here; inlineRun.leased guards every
 // lease from Begin to the write that ends it. Whatever that code does:
 //
-//   - a panic becomes a hookPanic: from then on the pass saves nothing, it
+//   - a panic becomes a hookPanic (an After's excepted: its try's result is
+//     saved, so after recovers it and the pass goes on): from then on the pass saves nothing, it
 //     ends lost (the run is given back with every record saved so far kept,
 //     settling nothing), and RunInline raises the panic again once the run is
 //     given back, so the host sees its bug and the run's outcome is unchanged;
@@ -128,8 +129,11 @@ func (p *pass) before(ctx context.Context, info CallInfo) (context.Context, int,
 	return ctx, len(p.req.Hooks), nil
 }
 
-// after runs the Afters of the first ran hooks, the last first. Each gets
-// its own copy of the labels; a CallResult holds no slice the journal keeps.
+// after runs the Afters of the first ran hooks, the last first, once the
+// try's result is saved. Each gets its own copy of the labels; a CallResult
+// holds no slice the journal keeps. A panic is recovered here and changes
+// nothing: the result is saved and the pass goes on. Reporting it is the
+// host's (RunInline raises it once the run is settled, inlineRun.hooksOf).
 func (p *pass) after(ctx context.Context, info CallInfo, ran int, res CallResult) {
 	for i := ran - 1; i >= 0; i-- {
 		a := p.req.Hooks[i].After
@@ -138,7 +142,10 @@ func (p *pass) after(ctx context.Context, info CallInfo, ran int, res CallResult
 		}
 		in := info
 		in.Labels = maps.Clone(p.run.Labels)
-		_ = p.host("an After hook", func() error { a(ctx, in, res); return nil })
+		func() {
+			defer func() { _ = recover() }()
+			a(ctx, in, res)
+		}()
 	}
 }
 

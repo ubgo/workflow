@@ -260,45 +260,63 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 		return zero, err
 	}
 	defer release()
-	r.Status, r.WakeAt, r.Definite = journal.StatusRunning, time.Time{}, false
-	if err := p.put(r); err != nil {
-		return zero, err
-	}
 	key := runCallKey(p.run.Instance, r.ID, r.Attempt)
 	if r.Kind == journal.KindDo {
 		key = journal.WithDecline(r.Request, p.run.Declines[r.Request])
 	}
+	// The Befores run before the try is marked running: a refusal, a misuse or
+	// a panic leaves the call as it was (4.2, 4.8).
 	info := CallInfo{Run: p.req.Run, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries}
-	hctx, ran, terr := p.before(callCtx{Context: ctx, cs: p.callState(key)}, info)
-	var res CallResult // what the Afters see, once this try's end is known
-	defer func() { p.after(hctx, info, ran, res) }()
+	hctx, ran, herr := p.before(callCtx{Context: ctx, cs: p.callState(key)}, info)
+	var res CallResult // what the Afters see, once this try's result is saved
+	saved := false
+	defer func() {
+		if saved {
+			p.after(hctx, info, ran, res)
+		}
+	}()
 	if hp := p.hostPanicked(); hp != nil {
-		res.Err = hp
 		return zero, hp
 	}
-	var v T
-	if terr == nil {
-		v, terr = runTry(hctx, sc, w)
+	if ie := p.interrupted(); ie != nil || p.fault.Load() != nil { // the pass was stopped, or lost its run, while the Befores ran: nothing runs
+		return zero, p.halt(ie)
 	}
+	if herr != nil {
+		res.Err = herr
+		err := p.failedTry(sc, r, w.retry, refusal{herr, r.Status == "" || r.Definite})
+		saved = isSaved(err)
+		return zero, err
+	}
+	r.Status, r.WakeAt, r.Definite = journal.StatusRunning, time.Time{}, false
+	if err := p.put(r); err != nil {
+		return zero, err
+	}
+	v, terr := runTry(hctx, sc, w)
 	res.Err = terr
 	if terr != nil {
 		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping: the record stays running
 			return zero, p.halt(ie)
 		}
-		return zero, p.failedTry(sc, r, w.retry, terr)
+		err := p.failedTry(sc, r, w.retry, terr)
+		saved = isSaved(err)
+		return zero, err
 	}
 	b, err := encodeResult(v)
 	if err != nil {
 		r.Tries++
 		res.Err = unsavedError{fmt.Errorf("the result: %w", err)}
-		return zero, p.fail(r, res.Err)
+		err := p.fail(r, res.Err)
+		saved = isSaved(err)
+		return zero, err
 	}
 	if err := p.sealOutput(&r, b, w.timeout); err != nil {
 		res.Err = unsealedError(err)
 		if ie := p.interrupted(); ie != nil { // it says nothing: the call runs again under its key
 			return zero, p.halt(ie)
 		}
-		return zero, p.failedTry(sc, r, w.retry, res.Err)
+		err := p.failedTry(sc, r, w.retry, res.Err)
+		saved = isSaved(err)
+		return zero, err
 	}
 	end, err := p.clock()
 	if err != nil {
@@ -308,6 +326,7 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if err := p.put(r); err != nil {
 		return zero, err
 	}
+	saved = true
 	kept, err := savedResult[T](p, r)
 	if probe := seal.ProbeOf(p.base); probe != nil && err == nil {
 		if field, lost := seal.Lost(v, kept); lost {
@@ -396,6 +415,11 @@ func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, terr e
 	if err != nil {
 		return err
 	}
+	var rf refusal
+	refused := errors.As(terr, &rf)
+	if refused { // the try did not run: what the record says about the outside world stays (4.8)
+		r.Definite = rf.definite
+	}
 	if d, ok := snoozed(terr); ok {
 		at := now.Add(d)
 		if r.Snoozes < maxSnoozes && (policy.Until <= 0 || at.Before(r.Started.Add(policy.Until))) {
@@ -407,13 +431,17 @@ func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, terr e
 			return p.park(sc, backoff(r, policy))
 		}
 		r.Tries++
-		return p.fail(r, fmt.Errorf("workflow: the call snoozed too often (%d times) or past its policy's Until", r.Snoozes))
+		var cause error = fmt.Errorf("workflow: the call snoozed too often (%d times) or past its policy's Until", r.Snoozes)
+		if refused {
+			cause = refusal{cause, rf.definite}
+		}
+		return p.fail(r, cause)
 	}
 	r.Tries++
 	if r.Started.IsZero() {
 		r.Started = now
 	}
-	r.Definite = unsent(terr)
+	r.Definite = declined(terr, false)
 	e := p.save(terr)
 	e.Try, e.At = r.Tries, now
 	r.TryErrs = append(append([]journal.SavedError{}, r.TryErrs...), *e)
@@ -430,6 +458,40 @@ func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, terr e
 	return p.fail(r, terr)
 }
 
+// declined is the one place that decides whether a failed try leaves its call a
+// definite no (4.8, "Only the action's own answer decides"). A try that host
+// code ended before the action ran (a refusal) keeps what the record said;
+// otherwise a try that was never sent is definite, and a call that failed
+// for good is definite when the action marked its answer Permanent.
+func declined(terr error, final bool) bool {
+	var rf refusal
+	if errors.As(terr, &rf) {
+		return rf.definite
+	}
+	if final {
+		return definite(terr)
+	}
+	return unsent(terr)
+}
+
+// refusal is a try that host code ended before the action ran: a Before's
+// refusal or misuse. definite is what the record said before it: true when no
+// try of the call ran.
+type refusal struct {
+	err      error
+	definite bool
+}
+
+func (e refusal) Error() string { return e.err.Error() }
+func (e refusal) Unwrap() error { return e.err }
+
+// isSaved reports whether a failed try's end was saved: it parked for its next
+// try, or it failed for good.
+func isSaved(err error) bool {
+	var ce *CallError
+	return errors.Is(err, errParked) || errors.As(err, &ce)
+}
+
 // fail saves a call's final failure and returns it as every later pass will.
 func (p *pass) fail(r journal.Record, cause error) error {
 	now, err := p.clock()
@@ -437,7 +499,7 @@ func (p *pass) fail(r journal.Record, cause error) error {
 		return err
 	}
 	r.Status, r.WakeAt, r.Ended = journal.StatusFailed, time.Time{}, now
-	r.Definite, r.Err = definite(cause), p.save(cause)
+	r.Definite, r.Err = declined(cause, true), p.save(cause)
 	if err := p.put(r); err != nil {
 		return err
 	}

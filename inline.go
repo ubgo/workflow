@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow/clock"
@@ -85,6 +86,7 @@ type inlineRun struct {
 	clock     clock.Clock
 	observers []Observer
 	hooks     []Hooks
+	afterBug  atomic.Pointer[any] // the first panic of an After, raised once the run is settled
 	codes     *ErrorCodes
 	grace     time.Duration
 	id        RunID
@@ -133,6 +135,9 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 	req.Resume = r.id != "" && !r.dry
 	r.caller = ctx
 	end, err := r.drive(ctx, fl, req, deadline{})
+	if v := r.afterBug.Load(); v != nil { // the run is settled as it would be without it: the host's bug goes on up
+		panic(*v)
+	}
 	ref := RunRef{Flow: fl.Name(), ID: req.Run}
 	switch {
 	case err != nil:
@@ -340,7 +345,27 @@ func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginReq
 	}
 	return d.Pass(base, journal.PassRequest{Run: req.Run, Lease: b.Lease, Journal: r.store, Begun: b, Now: r.clock.Now(),
 		Clock: func(context.Context) (time.Time, error) { return r.clock.Now(), nil }, Grace: r.grace, Codes: r.codes, Codec: r.codec, Starter: r, DryRun: r.dry,
-		CheckGoroutines: inTest(), Observe: r.observe(), Hooks: r.hooks})
+		CheckGoroutines: inTest(), Observe: r.observe(), Hooks: r.hooksOf()})
+}
+
+// hooksOf gives a pass the host's hooks, each After wrapped so that its panic
+// is kept for RunInline to raise once the run is settled: the try's result is
+// saved before any After runs, so the panic changes no outcome.
+func (r *inlineRun) hooksOf() []Hooks {
+	hs := slices.Clone(r.hooks)
+	for i, h := range hs {
+		if a := h.After; a != nil {
+			hs[i].After = func(ctx context.Context, c CallInfo, res CallResult) {
+				defer func() {
+					if v := recover(); v != nil {
+						r.afterBug.CompareAndSwap(nil, &v)
+					}
+				}()
+				a(ctx, c, res)
+			}
+		}
+	}
+	return hs
 }
 
 func (r *inlineRun) observe() Observer {

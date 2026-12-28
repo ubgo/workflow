@@ -38,8 +38,9 @@ type BeginRequest struct {
 	Label       string // a rehearsal's name
 	Labels      map[string]string
 	Now         time.Time // the host's clock
-	// Resume continues a failed or changed run as it stands. A plain job has
-	// nothing to continue over and is refused with ErrMisuse.
+	// Resume continues a failed or changed run as it stands. A failed plain
+	// job has nothing to continue over: its failure stands, and Begin returns
+	// the run as it is (a reset from FromBody runs it again).
 	Resume bool
 	// Overdue takes a plain job between tries although its next one is not
 	// due: a Timeout passed, and only a pass can end the run for it.

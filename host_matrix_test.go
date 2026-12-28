@@ -305,8 +305,6 @@ func hmDrive(f *hmFault) hmResult {
 	if f.point == "before" || f.point == "after" {
 		match := func(c workflow.CallInfo) bool {
 			switch f.target {
-			case "body":
-				return c.Kind == journal.KindBody && c.Run == "r"
 			case "do":
 				return c.Kind == journal.KindDo && c.Action == "charge"
 			case "run":
@@ -381,7 +379,7 @@ func hmCount(point string) int64 {
 
 func TestHostCodeMatrix(t *testing.T) {
 	var cases []*hmFault
-	for _, target := range []string{"body", "do", "run", "child do"} {
+	for _, target := range []string{"do", "run", "child do"} { // a job's body has no hook (review 7)
 		for _, mis := range []string{"panic", "error", "reenter", "slow"} {
 			cases = append(cases, &hmFault{point: "before", target: target, mis: mis})
 		}
@@ -455,18 +453,10 @@ func hmCheck(t *testing.T, f *hmFault, res hmResult) {
 	if (f.mis == "reenter") && (res.reenter == nil || res.ranIn) {
 		t.Errorf("a re-entry of the held run was let in: %v, made something: %v", res.reenter, res.ranIn)
 	}
-	// The faults that end the run by design (4.4): a Before that refuses a
-	// job's body try fails the job, which has no JobRetry here, with an error
-	// that still matches ErrRefused after the journal. A codec that cannot
-	// write a value fails the call that made it, and one that cannot read a
-	// value stops the run as changed (4.10).
-	if f.point == "before" && f.target == "body" && f.mis == "error" {
-		if res.status != workflow.StatusFailed || !errors.Is(res.err, workflow.ErrRefused) || !errors.Is(res.err, errHostFault) {
-			t.Fatalf("a refused body ended the run %s (%v)", res.status, res.err)
-		}
-		return
-	}
-	if f.point == "before" && f.target != "body" && f.derived.Load() == 0 {
+	// The faults that end the run by design: a codec that cannot write a
+	// value fails the call that made it, and one that cannot read a value
+	// stops the run as changed (4.10).
+	if f.point == "before" && f.derived.Load() == 0 {
 		t.Errorf("no try ran with the ctx its Before derived")
 	}
 	if f.point == "codec" && f.mis == "error" { // a codec's error is the codec's (4.3): a value it cannot write fails its call, one it cannot read stops the run as changed
