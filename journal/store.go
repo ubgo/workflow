@@ -289,7 +289,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			return pinned(st, req)
 		}
 		if resumes {
-			if st.Status == RunFailed && st.plainJob() {
+			if st.plainJob() { // failed or changed: a job has no saved call to continue over (4.7)
 				return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
 			}
 			if err := resume(tx, st, req.Now); err != nil {

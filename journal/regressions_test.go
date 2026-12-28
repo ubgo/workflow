@@ -3,6 +3,7 @@ package journal_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,5 +52,26 @@ func TestRegressRefusedBeginKeepsTheCancel(t *testing.T) {
 	must(err)
 	if v.Status != journal.RunCancelled {
 		t.Fatalf("the child was asked to stop and is %s: the refused Begin dropped the request", v.Status)
+	}
+}
+
+// Resume of a plain job is refused whether it failed or changed: it has no
+// saved call to continue over (design 4.7; M1 blind review 9, I2).
+func TestResumeOfAPlainJobIsRefused(t *testing.T) {
+	for _, status := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx, now, st := context.Background(), time.Unix(1000, 0), journal.NewMemoryJournal()
+			b, err := st.Begin(ctx, journal.BeginRequest{Run: "j", Flow: "f", Version: 1, Now: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Settle(ctx, b.Lease, journal.Settlement{Run: "j", Status: status, Err: &journal.SavedError{Msg: "stopped"}, Now: now}); err != nil {
+				t.Fatal(err)
+			}
+			_, err = st.Begin(ctx, journal.BeginRequest{Run: "j", Flow: "f", Version: 1, Now: now, Resume: true})
+			if !errors.Is(err, journal.ErrMisuse) || !strings.Contains(err.Error(), journal.FromBody) {
+				t.Fatalf("resume of a %s plain job: %v", status, err)
+			}
+		})
 	}
 }

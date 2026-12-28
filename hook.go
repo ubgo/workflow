@@ -115,7 +115,7 @@ func (p *pass) before(ctx context.Context, info CallInfo) context.Context {
 			defer func() { _ = recover() }()
 			next = h.Before(ctx, in)
 		}()
-		if next != nil && next != ctx {
+		if next != nil { // never compared with ctx: a ctx type Go cannot compare would panic (M1 blind review 9, m1)
 			ctx = valuesCtx{Context: ctx, from: next}
 		}
 	}

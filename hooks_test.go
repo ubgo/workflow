@@ -359,3 +359,65 @@ func TestAnswersThatDrivesTheRun(t *testing.T) {
 		t.Fatalf("%q %v", out, err)
 	}
 }
+
+// A cancel with a cause that the core makes reaches the action with that
+// cause, whatever ctx a Before returned or WithValues took: one with no cancel
+// state of its own included (M1 blind review 9, I1).
+func TestTheCoreCauseReachesTheAction(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before func(context.Context, workflow.CallInfo) context.Context
+		values bool
+	}{
+		"no hook":                     {nil, false},
+		"a fresh ctx":                 {func(context.Context, workflow.CallInfo) context.Context { return context.Background() }, false},
+		"a ctx without cancel":        {func(ctx context.Context, _ workflow.CallInfo) context.Context { return context.WithoutCancel(ctx) }, false},
+		"WithValues of a fresh ctx":   {nil, true},
+		"a hook that returns its ctx": {func(ctx context.Context, _ workflow.CallInfo) context.Context { return ctx }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cause, derived error
+			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+				if tc.values {
+					ctx = workflow.WithValues(ctx, context.Background())
+				}
+				return workflow.Do(ctx, "charge", rvAct{"charge", func(c context.Context, in string) (string, error) {
+					<-c.Done()
+					d, cancel := context.WithTimeout(c, time.Hour)
+					defer cancel()
+					cause, derived = context.Cause(c), context.Cause(d)
+					return "", c.Err()
+				}}, "x")
+			}, workflow.Timeout(100*time.Millisecond))
+			var opts []workflow.InlineOption
+			if tc.before != nil {
+				opts = append(opts, workflow.Hook(workflow.Hooks{Before: tc.before}))
+			}
+			_, _ = workflow.RunInline(bg, fl, "x", opts...)
+			if !errors.Is(cause, workflow.ErrTimeout) || !errors.Is(derived, workflow.ErrTimeout) {
+				t.Fatalf("the action saw cause %v, a derived ctx %v", cause, derived)
+			}
+		})
+	}
+}
+
+// Two Befores, the first returning a ctx of a type Go cannot compare, leave
+// the call as it is (M1 blind review 9, m1).
+func TestAnUncomparableCtxIsNoPanic(t *testing.T) {
+	ran := 0
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { ran++; return in, nil }}, "x")
+	})
+	first := workflow.Hooks{Before: func(ctx context.Context, _ workflow.CallInfo) context.Context {
+		return mapCtx{Context: ctx, m: map[string]int{"a": 1}}
+	}}
+	second := workflow.Hooks{Before: func(ctx context.Context, _ workflow.CallInfo) context.Context { return ctx }}
+	out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(first), workflow.Hook(second))
+	if out != "x" || err != nil || ran != 1 {
+		t.Fatalf("%q %v, ran %d", out, err, ran)
+	}
+}
+
+type mapCtx struct {
+	context.Context
+	m map[string]int
+}

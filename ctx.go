@@ -65,12 +65,34 @@ func (c valuesCtx) Value(key any) any {
 	case journal.FlowMarker, callStateKey, compensatesKey:
 		return c.Context.Value(key)
 	}
+	if key == cancelKey { // whatever the other ctx says, even nothing (one built on Background or WithoutCancel)
+		return c.Context.Value(key)
+	}
 	v := c.from.Value(key)
 	if v != nil && reflect.TypeOf(v) == cancelState {
 		return c.Context.Value(key)
 	}
 	return v
 }
+
+// cancelKey is the context package's own key for its cancel state, which
+// context.Cause and every child context look up, learned once by watching
+// what context.Cause asks a probe for (M1 blind review 9, I1).
+var cancelKey = func() any {
+	var key any
+	done, cancel := context.WithCancel(context.Background())
+	cancel() // context.Cause asks for the key only of a ctx that ended
+	context.Cause(keyProbe{Context: done, seen: &key})
+	return key
+}()
+
+// keyProbe records the key it is asked for.
+type keyProbe struct {
+	context.Context
+	seen *any
+}
+
+func (p keyProbe) Value(key any) any { *p.seen = key; return nil }
 
 // cancelState is the type of the context package's cancel state, which a
 // cancelable ctx gives for the package's own key.
