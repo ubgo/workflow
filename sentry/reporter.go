@@ -28,8 +28,10 @@ type Reporter struct {
 	queue   chan Failure
 	dropped atomic.Int64
 
+	wake chan struct{} // a token when a failure is queued, for a waiting Start
+
 	mu   sync.Mutex
-	busy int           // sends in flight, waited for by Flush
+	busy int           // failures taken off the queue and not yet sent, waited for by Flush
 	idle chan struct{} // closed when busy drops to 0
 }
 
@@ -47,7 +49,7 @@ func New(hub *sentrygo.Hub, opts ...Option) (*Reporter, error) {
 			return nil, fmt.Errorf("%w: %q makes the tag %q", ErrLabelKey, k, TagLabelPrefix+k)
 		}
 	}
-	return &Reporter{hub: hub, cfg: cfg, queue: make(chan Failure, queueSize)}, nil
+	return &Reporter{hub: hub, cfg: cfg, queue: make(chan Failure, queueSize), wake: make(chan struct{}, 1)}, nil
 }
 
 // Observer is the workflow.Observer to give a host: engine.Observe or
@@ -64,6 +66,11 @@ func (r *Reporter) observe(o workflow.Observed) {
 	case r.queue <- f:
 	default:
 		r.dropped.Add(1)
+		return
+	}
+	select {
+	case r.wake <- struct{}{}:
+	default: // a token is already there
 	}
 }
 
@@ -75,42 +82,43 @@ func (r *Reporter) Dropped() int64 { return r.dropped.Load() }
 // still running when ctx ends (a stuck transport or BeforeSend) is left
 // running. What is still queued waits for Flush or the next Start.
 func (r *Reporter) Start(ctx context.Context) error {
-	for {
+	for ctx.Err() == nil {
+		if f, ok := r.take(); ok {
+			r.sendWithin(ctx, f)
+			continue
+		}
 		select {
 		case <-ctx.Done():
-			return nil
-		case f := <-r.queue:
-			if ctx.Err() != nil { // both were ready: put it back for a Flush
-				r.requeue(f)
-				return nil
-			}
-			r.sendWithin(ctx, f)
+		case <-r.wake:
 		}
 	}
+	return nil
 }
 
-// requeue puts f back on the queue, or drops and counts it when the queue
-// is full.
-func (r *Reporter) requeue(f Failure) {
-	select {
-	case r.queue <- f:
-	default:
-		r.dropped.Add(1)
-	}
-}
-
-// sendWithin sends f in a goroutine of its own and waits for it until ctx
-// ends, as readLabels does: sentry-go runs the transport and BeforeSend on
-// the sending goroutine, and either may block. A send still running then is
-// left running, counted in flight for Flush; its label read is bounded by
-// WithLabelTimeout only, not by ctx. It reports whether the send finished.
-func (r *Reporter) sendWithin(ctx context.Context, f Failure) bool {
+// take takes the next queued failure and counts it in flight under one
+// lock, so a Flush never sees it neither queued nor in flight.
+func (r *Reporter) take() (Failure, bool) {
 	r.mu.Lock()
-	if r.busy == 0 {
-		r.idle = make(chan struct{})
+	defer r.mu.Unlock()
+	select {
+	case f := <-r.queue:
+		if r.busy == 0 {
+			r.idle = make(chan struct{})
+		}
+		r.busy++
+		return f, true
+	default:
+		return Failure{}, false
 	}
-	r.busy++
-	r.mu.Unlock()
+}
+
+// sendWithin sends f, which take counted in flight, in a goroutine of its
+// own and waits for it until ctx ends, as readLabels does: sentry-go runs the
+// transport and BeforeSend on the sending goroutine, and either may block. A
+// send still running then is left running, in flight for Flush; its label
+// read is bounded by WithLabelTimeout only, not by ctx. It reports whether
+// the send finished.
+func (r *Reporter) sendWithin(ctx context.Context, f Failure) bool {
 	done := make(chan struct{})
 	go func() {
 		defer func() {
@@ -138,14 +146,12 @@ func (r *Reporter) sendWithin(ctx context.Context, f Failure) bool {
 // shutdown, end Start's ctx, wait for Start to return, then call Flush with
 // the caller's ctx.
 func (r *Reporter) Flush(ctx context.Context) bool {
-loop:
 	for n := len(r.queue); n > 0 && ctx.Err() == nil; n-- {
-		select {
-		case f := <-r.queue:
-			r.sendWithin(ctx, f)
-		default:
-			break loop // a Start took the rest
+		f, ok := r.take()
+		if !ok {
+			break // a Start took the rest; they are in flight
 		}
+		r.sendWithin(ctx, f)
 	}
 	r.mu.Lock()
 	idle := r.idle

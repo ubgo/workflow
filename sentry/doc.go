@@ -78,7 +78,8 @@
 // sends the events until its ctx ends. Flush sends what is queued when it is
 // called, until its ctx ends, then flushes the client: shutdown is ending
 // Start's ctx, waiting for Start to return, then Flush with the caller's
-// ctx. A label read ends with the sender's ctx at the latest. There is no
+// ctx. A label read is bounded only by WithLabelTimeout, and a send left
+// running keeps its read. There is no
 // shutdown timeout of this package's own. Each send runs on a goroutine of
 // its own, so a transport or BeforeSend that blocks is left running when
 // Start's or Flush's ctx ends, and never holds them past it. Flush waits for

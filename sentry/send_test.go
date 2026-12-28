@@ -161,3 +161,30 @@ func TestLoggerPanic(t *testing.T) {
 		t.Fatalf("events %d, want the second one", n)
 	}
 }
+
+// TestFlushBesideStart: a Flush beside a running Start never returns true
+// before a failure Start took is sent: a taken failure is always counted.
+func TestFlushBesideStart(t *testing.T) {
+	for i := range 500 {
+		tr := &transport{}
+		rep, err := sentry.New(newHub(t, tr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- rep.Start(ctx) }()
+		rep.Observer()(failedRun("r"))
+		fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ok := rep.Flush(fctx)
+		fcancel()
+		n := len(tr.sent())
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if !ok || n != 1 {
+			t.Fatalf("run %d: Flush %v with %d events sent, want true and 1", i, ok, n)
+		}
+	}
+}
