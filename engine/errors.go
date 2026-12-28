@@ -17,6 +17,9 @@ var (
 	// ErrWouldArchive refuses a reset that would move a finished Do to the
 	// history while a finished Do saved before the reset point stays.
 	ErrWouldArchive = errors.New("engine: the reset would archive a finished call that an earlier one depends on")
+	// ErrMovedOn refuses a ResetAt whose run is no longer at the attempt and
+	// generation the caller read: the plan it previewed may not hold.
+	ErrMovedOn = errors.New("engine: the run moved on since it was read")
 )
 
 func unsupported(c Capability) error {

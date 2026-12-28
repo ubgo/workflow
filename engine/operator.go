@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -24,18 +25,42 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 		return err
 	}
 	e.wake.Notify()
+	e.noticeRow(ctx, row, journal.RunQueued)
 	return nil
 }
 
 // Reset starts the run's next attempt from one call, under an operator
 // lease that the reset's own write ends.
 func (e *Engine) Reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) error {
+	return e.reset(ctx, ref, req, nil)
+}
+
+// RunAt is the attempt and generation a run was at when a caller read it;
+// a zero field is not checked.
+type RunAt struct {
+	Attempt    int
+	Generation int
+}
+
+// ResetAt is Reset of a run that must still be at the attempt and generation
+// the caller read (a preview's PlanReset): otherwise ErrMovedOn and nothing
+// changes. The check is made under the operator lease, so no claim, pass or
+// other reset moves the run between the check and the reset's write.
+func (e *Engine) ResetAt(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest, at RunAt) error {
+	return e.reset(ctx, ref, req, &at)
+}
+
+func (e *Engine) reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest, at *RunAt) error {
 	row, err := e.find(ctx, ref)
 	if err != nil {
 		return err
 	}
 	lease, err := e.be.AcquireForOperator(ctx, row.ID)
 	if err != nil {
+		return err
+	}
+	if err := e.stillAt(ctx, row.ID, at); err != nil {
+		e.giveBackOperator(row.ID, lease)
 		return err
 	}
 	if req.Now.IsZero() {
@@ -49,6 +74,23 @@ func (e *Engine) Reset(ctx context.Context, ref workflow.RunRef, req journal.Res
 		return err
 	}
 	e.wake.Notify()
+	e.noticeAfter(ctx, row, journal.RunQueued)
+	return nil
+}
+
+// stillAt reads the run under the operator lease and refuses it when it is
+// no longer where at says.
+func (e *Engine) stillAt(ctx context.Context, id workflow.RunID, at *RunAt) error {
+	if at == nil || *at == (RunAt{}) {
+		return nil
+	}
+	row, err := e.be.Get(ctx, workflow.RunRef{ID: id})
+	if err != nil {
+		return err
+	}
+	if at.Attempt != 0 && row.Attempt != at.Attempt || at.Generation != 0 && row.Generation != at.Generation {
+		return fmt.Errorf("%w: run %s is at attempt %d, generation %d", ErrMovedOn, id, row.Attempt, row.Generation)
+	}
 	return nil
 }
 
@@ -88,6 +130,10 @@ func (e *Engine) setPaused(ctx context.Context, t PauseTarget, paused bool) erro
 	p, ok := e.be.(Pauser)
 	if !ok || !e.Has(CapPause) {
 		return unsupported(CapPause)
+	}
+	if t.Queue != "" && t.Flow != "" {
+		// a backend matches one or the other: both would pause nothing
+		return fmt.Errorf("%w: a pause names a queue or a flow, not both", workflow.ErrMisuse)
 	}
 	if err := p.SetPaused(ctx, t, paused); err != nil {
 		return err

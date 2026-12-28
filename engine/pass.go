@@ -225,16 +225,8 @@ func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
 // emit tells the observers about the run. A panic in an observer is logged
 // and goes no further: the worker lives on (6.4).
 func (p *pass) emit(o journal.Observed) {
-	f := p.e.observer()
-	if f == nil {
-		return
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			p.e.logf(slog.LevelError, "an observer panicked", "run", p.id, "status", o.Status, "panic", r)
-		}
-	}()
-	p.call(f, o)
+	o.Run, o.Flow, o.Version, o.Instance = p.id, p.c.Row.Flow, p.c.Body, p.c.Begun.Instance
+	p.e.notice(o)
 }
 
 // notify tells the observers about the run and lets a panic through, for

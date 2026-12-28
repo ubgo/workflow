@@ -18,7 +18,13 @@ func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow
 
 // start is Start past the interceptors.
 func (e *Engine) start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
-	return e.startWith(ctx, req, func(ctx context.Context, nr NewRun) ([]Created, error) { return e.be.Create(ctx, nr) })
+	return e.startWith(ctx, req, func(ctx context.Context, nr NewRun) ([]Created, error) {
+		cs, err := e.be.Create(ctx, nr)
+		if err == nil {
+			e.noticeCreated([]NewRun{nr}, cs)
+		}
+		return cs, err
+	})
 }
 
 // startWith builds the run and writes it with create: the backend's Create,
@@ -195,6 +201,7 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 		return err
 	}
 	e.wake.Notify()
+	e.noticeCancel(ctx, row)
 	return nil
 }
 

@@ -37,9 +37,15 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		}
 		runs = append(runs, nr)
 	}
-	if err := s.e.backend(ctx, "Create", func(ctx context.Context) error { _, err := s.e.be.Create(ctx, runs...); return err }); err != nil {
+	var cs []Created
+	if err := s.e.backend(ctx, "Create", func(ctx context.Context) error {
+		var err error
+		cs, err = s.e.be.Create(ctx, runs...)
+		return err
+	}); err != nil {
 		return err
 	}
+	s.e.noticeCreated(runs, cs)
 	s.e.wake.Notify()
 	return nil
 }

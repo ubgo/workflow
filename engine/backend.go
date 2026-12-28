@@ -268,6 +268,7 @@ type RunRow struct {
 	Queue         string
 	Priority      int
 	Source        string
+	ChangedBy     workflow.RunID // changed: the child that stopped it, "" when its own code did
 }
 
 // Lister is the optional ability CapLive names: the replay gate's sample.
@@ -304,6 +305,10 @@ type RunQuery struct {
 	Labels   map[string]string
 	After    workflow.RunID // a page starts after this id
 	Limit    int
+	// EndedBefore, when set, keeps only runs whose end time is set and before
+	// it: a run with no end time never matches (admin's checked prune reads
+	// only its candidates).
+	EndedBefore time.Time
 }
 
 // RunPage is one page of a query.
@@ -461,7 +466,8 @@ type Pauser interface {
 type Pruner interface {
 	// Prune deletes up to n final runs (done or cancelled) that ended before
 	// the time, with their records; a kept key keeps its row and final
-	// status. It never deletes a child a live run points at.
+	// status. It never deletes a child a live run points at, nor a run with
+	// no end time (fail-safe: a row whose end is unknown stays).
 	Prune(ctx context.Context, before time.Time, n int) (int, error)
 }
 

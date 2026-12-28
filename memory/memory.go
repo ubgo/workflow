@@ -164,7 +164,7 @@ func (b *Backend) row(st *journal.RunState) engine.RunRow {
 		Attempt: st.Attempt, Dry: st.Dry, Labels: st.Labels, DueAt: st.DueAt, CancelAsked: st.CancelAsked, BodyTries: st.BodyTries,
 		BodyDefinite: st.BodyDefinite, Declines: st.Declines, NeedsKey: st.NeedsKey, Waits: st.Waits, Parent: st.Parent,
 		Output: st.Output, OutputCodec: st.OutputCodec, Err: st.Err, Progress: st.Progress, Records: len(st.Calls) + len(st.Signals),
-		Created: st.Created, Ended: st.Ended}
+		Created: st.Created, Ended: st.Ended, ChangedBy: st.ChangedBy}
 	if m != nil {
 		r.KeepKey, r.LibraryKey, r.Tick, r.Queue, r.Priority, r.Source = m.keepKey, m.library, m.tick, m.queue, m.priority, m.source
 		if st.Status == journal.RunRunning {

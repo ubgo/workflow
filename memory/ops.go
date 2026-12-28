@@ -83,6 +83,9 @@ func matches(st *journal.RunState, q engine.RunQuery) bool {
 	if q.Flow != "" && st.Flow != q.Flow || len(q.Statuses) > 0 && !slices.Contains(q.Statuses, st.Status) {
 		return false
 	}
+	if !q.EndedBefore.IsZero() && (st.Ended.IsZero() || !st.Ended.Before(q.EndedBefore)) {
+		return false
+	}
 	for k, v := range q.Labels {
 		if st.Labels[k] != v {
 			return false
@@ -139,7 +142,7 @@ func (b *Backend) Prune(_ context.Context, before time.Time, n int) (int, error)
 	pruned := 0
 	for _, id := range b.sortedIDs() {
 		st := b.runs[id]
-		if pruned == n || !st.Status.Ended() || !st.Ended.Before(before) || b.pointedAt(id) {
+		if pruned == n || !st.Status.Ended() || st.Ended.IsZero() || !st.Ended.Before(before) || b.pointedAt(id) {
 			continue
 		}
 		if m := b.meta[id]; m.keepKey || m.library {
