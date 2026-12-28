@@ -68,14 +68,16 @@ func (r *Reporter) observe(o workflow.Observed) {
 	}
 }
 
-// Dropped is how many failures were dropped because the queue was full.
+// Dropped is how many failures were dropped: the queue was full, or the hub
+// had no client when the failure came to be sent.
 func (r *Reporter) Dropped() int64 { return r.dropped.Load() }
 
-// Start sends queued failures until ctx ends. Then it sends what is still
-// queued, so a failure queued during shutdown is not lost, and returns nil.
-// Sends do not stop for ctx, the one in flight when it ends included; each
-// label read keeps its own timeout. To bound shutdown, call Flush with a
-// deadline before ending ctx.
+// Start sends queued failures until ctx ends. Then it sends the failures
+// queued before that moment, so none queued during shutdown is lost, and
+// returns nil; a failure queued later stays on the queue for a Flush or the
+// next Start. Sends do not stop for ctx, the one in flight when it ends
+// included; each label read keeps its own timeout. To bound shutdown, call
+// Flush with a deadline before ending ctx.
 func (r *Reporter) Start(ctx context.Context) error {
 	if !r.running.CompareAndSwap(false, true) {
 		return ErrStarted
@@ -88,7 +90,7 @@ func (r *Reporter) Start(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			r.drain(sends)
+			r.drain(sends, r.lastQueued())
 			return nil
 		case q := <-r.queue:
 			r.handle(sends, q)
@@ -100,9 +102,7 @@ func (r *Reporter) Start(ctx context.Context) error {
 // then flushes the client. With no Start running it sends them itself, under
 // ctx. It reports false when ctx ended first, and never takes a queue slot.
 func (r *Reporter) Flush(ctx context.Context) bool {
-	r.qmu.Lock()
-	target := r.last
-	r.qmu.Unlock()
+	target := r.lastQueued()
 	for {
 		r.mu.Lock()
 		done, ch := r.done >= target, r.progress
@@ -111,7 +111,7 @@ func (r *Reporter) Flush(ctx context.Context) bool {
 			break
 		}
 		if !r.running.Load() {
-			r.drain(ctx)
+			r.drain(ctx, target)
 		}
 		// Another Flush or a Start may hold the last items: wait for them
 		// rather than spin. Each handled item closes ch.
@@ -127,12 +127,24 @@ func (r *Reporter) Flush(ctx context.Context) bool {
 	return true
 }
 
-// drain sends what is on the queue now, until it is empty or ctx ends.
-func (r *Reporter) drain(ctx context.Context) {
+// lastQueued is the number of the last failure put on the queue.
+func (r *Reporter) lastQueued() int64 {
+	r.qmu.Lock()
+	defer r.qmu.Unlock()
+	return r.last
+}
+
+// drain sends from the queue until it has sent failure upto or one after it,
+// the queue is empty, or ctx ends: failures queued after the caller's moment
+// never keep it busy.
+func (r *Reporter) drain(ctx context.Context, upto int64) {
 	for ctx.Err() == nil {
 		select {
 		case q := <-r.queue:
 			r.handle(ctx, q)
+			if q.n >= upto {
+				return
+			}
 		default:
 			return
 		}

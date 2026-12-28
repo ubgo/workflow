@@ -2,7 +2,7 @@ package sentry
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"reflect"
 	"strconv"
 
@@ -13,31 +13,47 @@ import (
 
 // DefaultFingerprint groups events by what failed, the flow, a try's kind
 // and action, and the error code, so a failure that keeps coming back is one
-// issue whatever the run or the error's text. A run's error with no code is
-// grouped by its innermost Go type; a try's error comes from the journal as
-// text only, so a try with no code is grouped by flow, kind and action alone. The call's id is left out, since an id built from data
-// would split one failure into many issues; a fingerprint that wants it reads
-// Failure.Call.
+// issue whatever the run. A run's error with no code is grouped by its
+// innermost error, its Go type and its message (a sentinel's message names
+// it; a failed call's is the call's own message, without its key), so two
+// unrelated failures never merge; a message that holds ids splits its issue,
+// which a code avoids. A try's error comes from the journal as text only, so
+// a try with no code is grouped by flow, kind and action alone. The call's id
+// is left out, since an id built from data would split one failure into many
+// issues; a fingerprint that wants it reads Failure.Call.
 func DefaultFingerprint(f Failure) []string {
-	kind := f.Code
-	if kind == "" && f.What == WhatRun {
-		kind = errorType(f.Err)
+	if f.Code == "" && f.What == WhatRun {
+		typ, msg := innermost(f.Err)
+		return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, typ, msg}
 	}
-	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, kind}
+	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, f.Code}
 }
 
-// errorType is the Go type of the innermost error of err's chain.
-func errorType(err error) string {
+// innermost is the Go type and message of the innermost error of err's
+// chain. A join is followed through its first error.
+func innermost(err error) (typ, msg string) {
 	if err == nil {
-		return ""
+		return "", ""
 	}
 	for {
-		next := errors.Unwrap(err)
+		var next error
+		switch u := err.(type) {
+		case interface{ Unwrap() error }:
+			next = u.Unwrap()
+		case interface{ Unwrap() []error }:
+			if errs := u.Unwrap(); len(errs) > 0 {
+				next = errs[0]
+			}
+		}
 		if next == nil {
-			return reflect.TypeOf(err).String()
+			break
 		}
 		err = next
 	}
+	if ce, ok := err.(*workflow.CallError); ok {
+		return reflect.TypeOf(err).String(), ce.Message
+	}
+	return reflect.TypeOf(err).String(), err.Error()
 }
 
 // send builds f's event and hands it to sentry-go. A panic in WithEvent or in
@@ -51,6 +67,7 @@ func (r *Reporter) send(ctx context.Context, f Failure) {
 	}()
 	client := r.hub.Client()
 	if client == nil {
+		r.dropped.Add(1)
 		return
 	}
 	level := r.cfg.runLevel
@@ -96,9 +113,7 @@ func (r *Reporter) labels(ctx context.Context, f Failure) map[string]string {
 	if c.labels == nil || !c.allLabels && len(c.keys) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.lookup)
-	defer cancel()
-	info, err := c.labels.Info(ctx, workflow.RunRef{Flow: f.Flow, ID: f.Run})
+	info, err := c.readLabels(ctx, f)
 	if err != nil {
 		c.logger.Warn("sentry: reading the run's labels failed; sent without them", "run", f.Run, "err", err)
 		return nil
@@ -123,4 +138,17 @@ func runContext(f Failure) sentrygo.Context {
 		c["try"] = f.Try
 	}
 	return c
+}
+
+// readLabels reads f's run under the label timeout; a panic in the source is
+// an error, so the event goes out without labels.
+func (c config) readLabels(ctx context.Context, f Failure) (info workflow.RunInfo, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("sentry: the label source panicked: %v", p)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, c.lookup)
+	defer cancel()
+	return c.labels.Info(ctx, workflow.RunRef{Flow: f.Flow, ID: f.Run})
 }

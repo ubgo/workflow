@@ -24,8 +24,9 @@
 // hold tenant or user ids; WithLabels or WithAllLabels opts in, reading them
 // from a LabelSource (the engine) when the event is sent, one read at a time
 // under WithLabelTimeout. The default fingerprint groups events by flow, a
-// try's kind and action, and error code (or error type), so a failure that
-// keeps coming back is one Sentry issue; the call's id is left out of it,
+// try's kind and action, and error code (a run's error with no code by its
+// innermost error's type and message), so a failure that keeps coming back
+// is one Sentry issue; the call's id is left out of it,
 // since an id built from data would split the issue (WithFingerprint
 // replaces it). WithEvent sees each event last and may change or drop it.
 //
@@ -36,10 +37,13 @@
 // processors and BeforeSend there. So the observer only puts the failure on
 // a bounded queue (WithQueue, 256 by default) and returns; when the queue is
 // full the failure is dropped and counted (Dropped). Start runs the
-// goroutine that builds and sends the events; when its ctx ends it sends what
-// is still queued and returns. Flush waits until every failure queued before
-// it is handed to sentry-go, sending them itself when no Start runs, and then
-// flushes the client: call it with a deadline before the process exits.
+// goroutine that builds and sends the events; when its ctx ends it sends the
+// failures queued until then and returns, and one queued later waits for a
+// Flush or the next Start. Flush waits until every failure queued before it
+// is handed to sentry-go, sending them itself when no Start runs (and none
+// queued after it), and then flushes the client: call it with a deadline
+// before the process exits. A hub with no client counts its failures in
+// Dropped.
 //
 // # Hub
 //

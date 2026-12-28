@@ -433,3 +433,152 @@ func TestFlushOutOfOrder(t *testing.T) {
 		t.Fatalf("sent %d, want 2", n)
 	}
 }
+
+// slowLabels is a LabelSource that takes d per read and answers under a live
+// ctx only; with panics set it panics instead.
+type slowLabels struct {
+	d      time.Duration
+	panics bool
+}
+
+func (s slowLabels) Info(ctx context.Context, _ workflow.RunRef) (workflow.RunInfo, error) {
+	if s.panics {
+		panic("label store broke")
+	}
+	time.Sleep(s.d)
+	if err := ctx.Err(); err != nil {
+		return workflow.RunInfo{}, err
+	}
+	return workflow.RunInfo{Labels: map[string]string{"tenant": "t1"}}, nil
+}
+
+// steady queues failures faster than they are sent until stop is closed.
+func steady(rep *sentry.Reporter, stop <-chan struct{}) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Millisecond):
+				for j := range 5 { // faster than any send, even on a loaded machine
+					rep.Observer()(failedRun(fmt.Sprintf("later-%d-%d", i, j)))
+				}
+			}
+		}
+	}()
+	return done
+}
+
+// TestFlushStopsAtItsTarget: a Flush with no Start sends what was queued
+// before it and returns, while new failures keep coming.
+func TestFlushStopsAtItsTarget(t *testing.T) {
+	tr := &transport{}
+	rep, err := sentry.New(newHub(t, tr), sentry.WithQueue(1<<12), sentry.WithAllLabels(slowLabels{d: 10 * time.Millisecond}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep.Observer()(failedRun("mine"))
+	stop := make(chan struct{})
+	done := steady(rep, stop)
+	defer func() { close(stop); <-done }()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	began := time.Now()
+	if !rep.Flush(ctx) {
+		t.Fatalf("Flush gave up after %v while new failures kept coming", time.Since(began))
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Fatalf("Flush took %v: it kept sending failures queued after it", took)
+	}
+}
+
+// TestStartReturnsUnderLoad: Start returns soon after its ctx ends while new
+// failures keep coming; those wait on the queue.
+func TestStartReturnsUnderLoad(t *testing.T) {
+	tr := &transport{}
+	rep, err := sentry.New(newHub(t, tr), sentry.WithQueue(1<<12), sentry.WithAllLabels(slowLabels{d: 10 * time.Millisecond}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	done := steady(rep, stop)
+	defer func() { close(stop); <-done }()
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- rep.Start(ctx) }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start did not return under a steady load")
+	}
+}
+
+var (
+	errA = errors.New("a went wrong")
+	errB = errors.New("b went wrong")
+)
+
+// TestRunFingerprints: run failures with no code are grouped by the innermost
+// error, so unrelated ones never merge and the same one always does, through
+// wraps and joins.
+func TestRunFingerprints(t *testing.T) {
+	rep, tr := started(t)
+	for i, err := range []error{fmt.Errorf("x: %w", errA), errB, errA, errors.Join(errA, errB)} {
+		rep.Observer()(workflow.Observed{Run: workflow.RunID(fmt.Sprint(i)), Flow: "f", Status: workflow.StatusFailed, Err: err})
+	}
+	ev := flushed(t, rep, tr)
+	if len(ev) != 4 {
+		t.Fatalf("events: %d", len(ev))
+	}
+	fp := func(i int) string { return strings.Join(ev[i].Fingerprint, ",") }
+	if fp(0) == fp(1) {
+		t.Errorf("unrelated failures merged: %s", fp(0))
+	}
+	if fp(0) != fp(2) || fp(0) != fp(3) {
+		t.Errorf("one failure split: %s / %s / %s", fp(0), fp(2), fp(3))
+	}
+}
+
+// TestNoClientCounted: a hub with no client counts what it could not send.
+func TestNoClientCounted(t *testing.T) {
+	rep, err := sentry.New(sentrygo.NewHub(nil, sentrygo.NewScope()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep.Observer()(failedRun("r"))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !rep.Flush(ctx) {
+		t.Fatal("flush")
+	}
+	if d := rep.Dropped(); d != 1 {
+		t.Errorf("dropped %d, want 1", d)
+	}
+}
+
+// TestLabelTimeoutZero: a zero timeout keeps the default, so labels are read.
+func TestLabelTimeoutZero(t *testing.T) {
+	rep, tr := started(t, sentry.WithAllLabels(slowLabels{}), sentry.WithLabelTimeout(0))
+	rep.Observer()(failedRun("r"))
+	ev := flushed(t, rep, tr)
+	if len(ev) != 1 || ev[0].Tags[sentry.TagLabelPrefix+"tenant"] != "t1" {
+		t.Fatalf("events %d, labels missing", len(ev))
+	}
+}
+
+// TestLabelPanic: a label source that panics costs the labels, not the event.
+func TestLabelPanic(t *testing.T) {
+	rep, tr := started(t, sentry.WithAllLabels(slowLabels{panics: true}))
+	rep.Observer()(failedRun("r"))
+	ev := flushed(t, rep, tr)
+	if len(ev) != 1 {
+		t.Fatalf("events %d, want 1 without labels", len(ev))
+	}
+	if _, ok := ev[0].Tags[sentry.TagLabelPrefix+"tenant"]; ok {
+		t.Error("labels from a panicking source")
+	}
+}
