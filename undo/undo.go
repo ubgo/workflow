@@ -141,8 +141,10 @@ const FlowName = "workflow.undo"
 // Run refuses with ErrNotCovered, before undoing anything, a success of an
 // action that is not keyed after a try that failed or whose worker crashed
 // (that try may have made an effect too), and a payload its action cannot
-// open. A target that a reset or resume moves while Run undoes it stops Run
-// with workflow.ErrMisuse: call Run again.
+// open. A target or child that has not stopped is refused with
+// workflow.ErrMisuse, and so is one that a reset or resume moves while Run
+// undoes it, checked before each effect and once more at the end: call Run
+// again.
 func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
 	set := settings{skip: map[string]bool{}}
 	for _, o := range opts {
@@ -166,13 +168,17 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 	}
 	var res Result
 	for _, s := range steps {
-		if err := still(ctx, store, target, at); err != nil {
+		if err := still(ctx, store, at); err != nil {
 			return res, err
 		}
 		if err := undoStep(ctx, store, byName[s.Action], s); err != nil {
 			return res, err
 		}
 		res.Undone = append(res.Undone, s.Path)
+	}
+	// An effect made while the last one was undone is not covered.
+	if err := still(ctx, store, at); err != nil {
+		return res, err
 	}
 	return res, nil
 }

@@ -264,3 +264,39 @@ func TestAskReportsAFailedReplyAndAStoppedRun(t *testing.T) {
 		t.Fatalf("an ask to a stopped run: %v; records %d then %d (%v)", err, len(before.Records), len(after.Records), verr)
 	}
 }
+
+// resettingHost resets the run from its start once it has replied and ended,
+// before Ask reads it: the reply then sits in an attempt the reset ended.
+type resettingHost struct{ *host }
+
+func (h resettingHost) Export(ctx context.Context, ref workflow.RunRef) (journal.View, error) {
+	v, err := h.store.View(ctx, ref.ID)
+	if err != nil || v.Status != journal.RunDone {
+		return v, err
+	}
+	b, err := h.store.Begin(ctx, journal.BeginRequest{Run: ref.ID, Operator: true, Now: time.Now()})
+	if err != nil {
+		return v, err
+	}
+	if err := h.store.Reset(ctx, ref.ID, b.Lease, journal.ResetRequest{From: journal.FromStart, Now: time.Now()}); err != nil {
+		return v, err
+	}
+	return h.store.View(ctx, ref.ID)
+}
+
+// A reply that a reset sent to history ends the wait: the new attempt may
+// never take the request again.
+func TestAskStopsAtAReplyAResetEnded(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte)}
+	done := start(t, h, cart, 1, "cart-1")
+	rh := resettingHost{h}
+	_, err := update.Ask[int, int](ctx, rh, workflow.RunRef{Flow: "cart", ID: "cart-1"}, add, 3, update.Poll(time.Millisecond))
+	if !errors.Is(err, update.ErrNoReply) {
+		t.Fatalf("a reply in an ended attempt: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

@@ -144,6 +144,11 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 			if a, found, err := replyIn[A](g, want); found || err != nil {
 				return a, err
 			}
+			// A reply an attempt saved before a reset ended it is history:
+			// the new attempt may never take the request again.
+			if inPast(g, want) {
+				return zero, fmt.Errorf("%w: run %s answered in an attempt a reset ended", ErrNoReply, g.Run)
+			}
 		}
 		if v.Status.Stopped() {
 			return zero, fmt.Errorf("%w: run %s is %s", ErrNoReply, v.Run, v.Status)
@@ -183,6 +188,22 @@ func replyIn[A any](v journal.View, want string) (A, bool, error) {
 		}
 	}
 	return a, false, nil
+}
+
+// inPast reports whether an attempt of v's generation that a reset ended
+// saved the reply.
+func inPast(v journal.View, want string) bool {
+	for _, st := range v.Past {
+		if st.Generation != v.Generation { // an ended generation, not a reset
+			continue
+		}
+		for _, r := range st.Records {
+			if r.Kind == journal.KindRun && r.ID == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Reply answers a request inside the flow: fn runs once, and its result is

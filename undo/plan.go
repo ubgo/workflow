@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,19 +35,19 @@ type step struct {
 
 // planFor lists target's effects newest first, or refuses with ErrNotCovered
 // naming every effect it cannot cover.
-func planFor(ctx context.Context, store journal.InlineStore, target workflow.RunID, byName map[string]Action, skip map[string]bool) ([]step, stamp, error) {
+func planFor(ctx context.Context, store journal.InlineStore, target workflow.RunID, byName map[string]Action, skip map[string]bool) ([]step, stamps, error) {
 	v, err := store.View(ctx, target)
 	if err != nil {
-		return nil, stamp{}, err
+		return nil, nil, err
 	}
-	at := stampOf(v)
+	at := stamps{target: stampOf(v)}
 	if v.Dry {
 		return nil, at, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
 	}
 	if !v.Status.Stopped() {
 		return nil, at, fmt.Errorf("%w: run %s is %s: it may still make effects; undo a run that ended, failed or changed", workflow.ErrMisuse, target, v.Status)
 	}
-	p := &planner{ctx: ctx, store: store, byName: byName, skip: skip, seen: map[journal.RunID]bool{target: true}}
+	p := &planner{ctx: ctx, store: store, byName: byName, skip: skip, seen: map[journal.RunID]bool{target: true}, at: at}
 	steps, err := p.walk(v, "")
 	if err != nil {
 		return nil, at, err
@@ -65,23 +66,39 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	return steps, at, nil
 }
 
-// stamp is where the target stood when it was planned.
-type stamp struct {
-	status              journal.RunStatus
-	generation, attempt int
+// stamps holds, for the target and every child the plan read, a digest of
+// what the run held then: its status, generation and attempt, and every
+// record's key, status, order and tries. A resume that ends where it began
+// still adds or changes records, so it changes the digest.
+type stamps map[journal.RunID]string
+
+func stampOf(v journal.View) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s|%d|%d|%d|%d\n", v.Status, v.Generation, v.Attempt, len(v.Past), len(v.Children))
+	put := func(rs []journal.Record) {
+		fmt.Fprintf(h, "%d\n", len(rs))
+		for _, r := range rs {
+			fmt.Fprintf(h, "%q|%s|%d|%d|%d|%t\n", r.Key, r.Status, r.Seq, r.Tries, r.Snoozes, r.Definite)
+		}
+	}
+	put(v.Records)
+	for _, s := range v.Past {
+		put(s.Records)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
-func stampOf(v journal.View) stamp { return stamp{v.Status, v.Generation, v.Attempt} }
-
-// still refuses a target that a reset or resume moved since it was planned:
-// the plan may no longer match its effects.
-func still(ctx context.Context, store journal.InlineStore, target workflow.RunID, at stamp) error {
-	v, err := store.View(ctx, target)
-	if err != nil {
-		return err
-	}
-	if now := stampOf(v); now != at {
-		return fmt.Errorf("%w: run %s changed while it was undone (now %s, generation %d, attempt %d); call Run again", workflow.ErrMisuse, target, now.status, now.generation, now.attempt)
+// still refuses when a run the plan read moved since (a reset or resume of
+// the target or of a child): the plan may no longer match its effects.
+func still(ctx context.Context, store journal.InlineStore, at stamps) error {
+	for _, run := range slices.Sorted(maps.Keys(at)) {
+		v, err := store.View(ctx, run)
+		if err != nil {
+			return err
+		}
+		if stampOf(v) != at[run] {
+			return fmt.Errorf("%w: run %s changed while it was undone (now %s, generation %d, attempt %d); call Run again", workflow.ErrMisuse, run, v.Status, v.Generation, v.Attempt)
+		}
 	}
 	return nil
 }
@@ -92,6 +109,7 @@ type planner struct {
 	byName   map[string]Action
 	skip     map[string]bool
 	seen     map[journal.RunID]bool
+	at       stamps
 	problems []string
 }
 
@@ -572,10 +590,14 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 		if err != nil {
 			return nil, err
 		}
-		if cv.Dry || !cv.Status.Stopped() { // a detached or spawned child may still be running
-			p.refuse(path[:len(path)-1], "child run "+string(run)+" is "+string(cv.Status)+": it may still make effects")
+		if !cv.Status.Stopped() { // a detached or spawned child may still be running
+			return nil, fmt.Errorf("%w: child run %s (%s) is %s: it may still make effects; undo once it stopped", workflow.ErrMisuse, run, path[:len(path)-1], cv.Status)
+		}
+		if cv.Dry {
+			p.refuse(path[:len(path)-1], "child run "+string(run)+" is a rehearsal")
 			continue
 		}
+		p.at[run] = stampOf(cv)
 		steps, err := p.walk(cv, path)
 		if err != nil {
 			return nil, err

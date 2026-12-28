@@ -611,8 +611,11 @@ func TestUndoRefusesAChildThatHasNotStopped(t *testing.T) {
 		t.Fatalf("children %v %v", v.Children, err)
 	}
 	_, err = undo.Run(ctx, waitingChild{store, v.Children[0].Run}, "order-1", actions(t, charge))
-	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "pay#0") || !strings.Contains(err.Error(), "waiting") {
+	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "pay#0") || !strings.Contains(err.Error(), "waiting") {
 		t.Fatalf("a waiting child: %v", err)
+	}
+	if _, err = undo.Run(ctx, waitingChild{store, v.Children[0].Run}, "order-1", actions(t, charge), undo.Skip("pay#0", "pay#0/charge#0")); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("a Skip passed over a waiting child: %v", err)
 	}
 	if len(b.list()) != 0 {
 		t.Fatalf("undid %v", b.list())
@@ -1095,5 +1098,116 @@ func TestUndoStopsWhenTheTargetMoves(t *testing.T) {
 	res, err := undo.Run(ctx, store, "order-1", actions(t, mail, charge))
 	if !errors.Is(err, workflow.ErrMisuse) || !slices.Equal(res.Undone, []string{"mail#0"}) || !slices.Equal(b.list(), []string{"mail:o1=mail(o1)"}) {
 		t.Fatalf("a target reset mid-undo: %v %v, book %v", res, err, b.list())
+	}
+}
+
+// resumedOrder fails after charge and mail, and also ships once resumed on
+// changed code. Undoing the effect named by at resumes it.
+func resumedOrder(t *testing.T, at string) (*journal.MemoryJournal, []undo.Action, *book) {
+	t.Helper()
+	ctx := context.Background()
+	b := &book{}
+	store := journal.NewMemoryJournal()
+	changed := false
+	var fl workflow.Flow[string, string]
+	resume := func() error {
+		changed = true
+		if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+			t.Error("the resumed run did not fail")
+		}
+		return nil
+	}
+	ship := act{name: "ship", book: b}
+	mail, charge := act{name: "mail", book: b}, act{name: "charge", book: b}
+	if at == "mail" {
+		mail.undoFail = resume
+	} else {
+		charge.undoFail = resume
+	}
+	fl = workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Do(ctx, "mail", mail, in); err != nil {
+			return "", err
+		}
+		if changed {
+			if _, err := workflow.Do(ctx, "ship", ship, in); err != nil {
+				return "", err
+			}
+		}
+		return "", workflow.Permanent(errors.New("carrier gone"))
+	})
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("the run did not fail")
+	}
+	return store, actions(t, mail, charge, ship), b
+}
+
+// A resume that ends failed again, at the same generation and attempt, still
+// moved the target: undo stops rather than report a rollback that misses
+// what the resume did.
+func TestUndoStopsWhenAResumeAddsAnEffect(t *testing.T) {
+	ctx := context.Background()
+	store, as, _ := resumedOrder(t, "mail")
+	res, err := undo.Run(ctx, store, "order-1", as)
+	if !errors.Is(err, workflow.ErrMisuse) || !slices.Equal(res.Undone, []string{"mail#0"}) {
+		t.Fatalf("a resume between two effects: %v %v", res, err)
+	}
+	// After the last effect too.
+	store, as, b := resumedOrder(t, "charge")
+	res, err = undo.Run(ctx, store, "order-1", as)
+	if !errors.Is(err, workflow.ErrMisuse) || !slices.Equal(res.Undone, []string{"mail#0", "charge#0"}) {
+		t.Fatalf("a resume during the last effect: %v %v", res, err)
+	}
+	if res, err := undo.Run(ctx, store, "order-1", as); err != nil || len(res.Undone) != 3 || !slices.Equal(b.list(), []string{"mail:o1=mail(o1)", "charge:o1=charge(o1)", "ship:o1=ship(o1)"}) {
+		t.Fatalf("called again: %v %v, book %v: want each undone once", res, err, b.list())
+	}
+}
+
+// movingChild adds a record to one child run once moved is set, as a reset
+// or resume of that child alone would.
+type movingChild struct {
+	journal.InlineStore
+	child journal.RunID
+	moved *bool
+}
+
+func (s movingChild) View(ctx context.Context, id journal.RunID) (journal.View, error) {
+	v, err := s.InlineStore.View(ctx, id)
+	if id == s.child && *s.moved {
+		v.Records = append(v.Records, journal.Record{Key: "charge#1", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Seq: 99})
+	}
+	return v, err
+}
+
+// A child that moves while its parent is undone stops the undo too.
+func TestUndoStopsWhenAChildMoves(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	moved := false
+	charge := act{name: "charge", keyed: true, book: b}
+	mail := act{name: "mail", book: b, undoFail: func() error { moved = true; return nil }}
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "charge", charge, in)
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "pay", pay, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "mail", mail, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.View(ctx, "order-1")
+	if err != nil || len(v.Children) != 1 {
+		t.Fatalf("children %v %v", v.Children, err)
+	}
+	child := v.Children[0].Run
+	res, err := undo.Run(ctx, movingChild{store, child, &moved}, "order-1", actions(t, mail, charge))
+	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), string(child)) || !slices.Equal(res.Undone, []string{"mail#0"}) {
+		t.Fatalf("a child moved mid-undo: %v %v", res, err)
 	}
 }
