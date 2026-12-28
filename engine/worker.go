@@ -30,6 +30,7 @@ type workerState struct {
 	started, draining bool
 	ended             bool // Start returned
 	running           int
+	claiming          int    // claims in flight: their runs are not counted in running yet
 	steps             uint64 // loop steps done
 	quiet             uint64 // the last step that claimed nothing and fired nothing
 }

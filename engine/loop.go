@@ -112,6 +112,7 @@ func (w *Worker) claim(ctx context.Context) int {
 	if w.state.draining {
 		free = 0
 	}
+	w.state.claiming++
 	w.mu.Unlock()
 	req := ClaimRequest{Node: w.e.opt.node, Flows: w.served(), Max: max(free, 0), Lease: w.e.opt.lease, Holds: w.holds(),
 		LiveWithin: w.opt.liveWithin}
@@ -132,6 +133,9 @@ func (w *Worker) claim(ctx context.Context) int {
 		w.passes.Add(1)
 		go w.runPass(ctx, c, sent)
 	}
+	w.mu.Lock()
+	w.state.claiming--
+	w.mu.Unlock()
 	return len(cs)
 }
 
@@ -152,20 +156,34 @@ func (w *Worker) Drain(ctx context.Context) error {
 	w.state.draining = true
 	stop := w.stop
 	w.mu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		w.passes.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-ctx.Done():
-	}
+	w.waitPasses(ctx)
 	if stop != nil {
 		stop(errDrained)
 	}
-	w.passes.Wait()
+	w.waitPasses(context.Background())
 	return ctx.Err()
+}
+
+// waitPasses returns once no pass runs and no claim is in flight, or when ctx
+// ends. It reads the counts under the lock rather than waiting on passes: a
+// claim in flight may still add to passes, and a WaitGroup must not gain a
+// pass from zero while someone waits on it.
+func (w *Worker) waitPasses(ctx context.Context) {
+	for {
+		w.mu.Lock()
+		idle := w.state.running == 0 && w.state.claiming == 0
+		freed, looped := w.freed.C(), w.looped.C()
+		w.mu.Unlock()
+		if idle {
+			return
+		}
+		select {
+		case <-freed:
+		case <-looped:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // Idle returns once the worker has run a full step that claimed nothing,
