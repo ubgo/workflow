@@ -100,7 +100,7 @@ func (i *Instrumentation) record(o workflow.Observed) {
 		return
 	}
 	attrs := []attribute.KeyValue{attribute.String(AttrFlow, o.Flow), attribute.String(AttrCallKind, string(r.Kind)), attribute.String(AttrCallStatus, string(r.Status))}
-	if r.Action != "" {
+	if metricAction(r.Kind, r.Action) {
 		attrs = append(attrs, attribute.String(AttrCallAction, r.Action))
 	}
 	ctx := context.Background()
@@ -109,6 +109,15 @@ func (i *Instrumentation) record(o workflow.Observed) {
 	if r.Finished() && !r.Started.IsZero() && !r.Ended.Before(r.Started) {
 		i.callDur.Record(ctx, r.Ended.Sub(r.Started).Seconds(), set)
 	}
+}
+
+// metricAction reports whether a call's action may be a metric attribute. A
+// Wait's or a Select's action is the signal name the author chose, which can
+// be built from data, so it would make a dimension without bound: it is left
+// off every metric. A Do's action and a child's flow are the author's code
+// names, a bounded set.
+func metricAction(k journal.Kind, action string) bool {
+	return action != "" && k != journal.KindWait && k != journal.KindSelect
 }
 
 // counted reports whether a saved record ends a try or a call: an Event's

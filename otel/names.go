@@ -12,7 +12,7 @@ const (
 	AttrRunAttempt    = "workflow.run.attempt"    // run spans only: the attempt, from 1
 	AttrCallKey       = "workflow.call.key"       // spans only: the call's position, "charge#0"
 	AttrCallKind      = "workflow.call.kind"      // do, run; on records also call, spawn, sleep, wait, select
-	AttrCallAction    = "workflow.call.action"    // a Do's action; on records also a wait's signal or a child's flow
+	AttrCallAction    = "workflow.call.action"    // a Do's action; on records also a child's flow (a wait's signal never)
 	AttrCallTry       = "workflow.call.try"       // spans only: the try, from 0
 	AttrCallOutcome   = "workflow.call.outcome"   // how a try ended: one of the Outcome values
 	AttrCallStatus    = "workflow.call.status"    // a saved record's status: done, failed, retry, snooze

@@ -69,7 +69,7 @@ func (i *Instrumentation) after(ctx context.Context, c workflow.CallInfo, r work
 	}
 	t.span.End(trace.WithTimestamp(end))
 	attrs := []attribute.KeyValue{attribute.String(AttrCallKind, string(c.Kind)), attribute.String(AttrCallOutcome, string(o))}
-	if c.Action != "" {
+	if metricAction(c.Kind, c.Action) {
 		attrs = append(attrs, attribute.String(AttrCallAction, c.Action))
 	}
 	i.tryDur.Record(context.WithoutCancel(ctx), end.Sub(t.start).Seconds(), metric.WithAttributes(attrs...))

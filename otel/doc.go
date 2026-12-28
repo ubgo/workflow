@@ -77,6 +77,11 @@
 //     generation and attempt, such as an operator's cancel and then the
 //     pass's own cancelled end) ends the span once and is counted once. The
 //     marks that tell a repeat are kept for the last 10,000 runs.
+//   - Two passes of one run that overlap in one process (a pass whose lease
+//     was lost still running while a new pass of the same run starts) end
+//     each other's spans: a notice does not say which pass it belongs to,
+//     so the run's one open span is the one a notice ends. This holds until
+//     the host gives each pass an identity.
 //   - A run whose whole-run Timeout passed before a pass began ends with no
 //     pass, so it has no run span; it is still counted.
 //   - A call with workflow.Timeout ends at the deadline only when its
@@ -99,21 +104,26 @@
 //   - workflow.call.records (counter): every saved record that ends a try or
 //     a call (status done, failed, retry or snooze; never an Event's line or
 //     a kept signal), with workflow.flow, workflow.call.kind,
-//     workflow.call.action and workflow.call.status.
+//     workflow.call.action (not for a Wait or a Select) and
+//     workflow.call.status.
 //   - workflow.call.duration (histogram, seconds): every finished call (done
 //     or failed), from its first try's start to its end, by the host's
 //     clock, with the attributes of workflow.call.records.
 //   - workflow.run.status_changes (counter): every change of a run's status
 //     the host shows, with workflow.flow and workflow.run.status: the
 //     statuses a pass starts in or ends with (running, waiting, queued,
-//     done, failed, changed, cancelled). RunInline also shows continued when
-//     a generation ends in ContinueAsNew; the engine does not.
+//     done, failed, changed, cancelled). The engine also shows created when
+//     a start writes the run; RunInline also shows continued when a
+//     generation ends in ContinueAsNew, which the engine does not.
 //   - workflow.runs.ended (counter): runs that stopped: done, failed, changed
 //     or cancelled, with workflow.flow and workflow.run.status. A failed run
 //     that a person resumes and that ends again is counted again.
 //
 // Run ids, call keys, error codes and labels never become metric
-// attributes. A host shows an Observer each record and each status change at
+// attributes, nor does a Wait's or a Select's action: that is a signal name
+// the author chose, which can be built from data, so it would make a
+// dimension without bound. A wait has no try span either, so its signal
+// name is recorded nowhere. A host shows an Observer each record and each status change at
 // most once, so a crash can leave a count one short; nothing is counted
 // twice.
 //

@@ -166,3 +166,50 @@ func TestUnitsAndBuckets(t *testing.T) {
 		t.Errorf("saw %d of %d metrics", seen, len(want))
 	}
 }
+
+// A Wait's or a Select's action is a signal name the author chose, maybe
+// built from data: it never becomes a metric attribute. A Do's action and a
+// child's flow still do.
+func TestWaitActionNotOnMetrics(t *testing.T) {
+	r := newRig(t)
+	obs := r.inst.Observer()
+	t0 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	for _, rec := range []journal.Record{
+		{Key: "w#0", Kind: journal.KindWait, Action: "order-42-paid", Status: journal.StatusDone, Started: t0, Ended: t0.Add(time.Second)},
+		{Key: "s#0", Kind: journal.KindSelect, Action: "order-43-paid", Status: journal.StatusDone, Started: t0, Ended: t0.Add(time.Second)},
+		{Key: "d#0", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Started: t0, Ended: t0.Add(time.Second)},
+		{Key: "c#0", Kind: journal.KindSpawn, Action: "child", Status: journal.StatusDone, Started: t0, Ended: t0.Add(time.Second)},
+	} {
+		obs(workflow.Observed{Run: "r_1", Flow: "waits", Record: rec})
+	}
+	want := map[string]string{"wait": "", "select": "", "do": "charge", "spawn": "child"}
+	for _, name := range []string{wfotel.MetricCallRecords, wfotel.MetricCallDuration} {
+		seen := map[string]string{}
+		var sets []attribute.Set
+		switch d := r.metrics()[name].(type) {
+		case metricdata.Sum[int64]:
+			for _, p := range d.DataPoints {
+				sets = append(sets, p.Attributes)
+			}
+		case metricdata.Histogram[float64]:
+			for _, p := range d.DataPoints {
+				sets = append(sets, p.Attributes)
+			}
+		default:
+			t.Fatalf("%s: %T", name, d)
+		}
+		for _, set := range sets {
+			kind, _ := set.Value(wfotel.AttrCallKind)
+			action, _ := set.Value(wfotel.AttrCallAction)
+			seen[kind.AsString()] = action.AsString()
+		}
+		if len(seen) != len(want) {
+			t.Fatalf("%s: kinds %v", name, seen)
+		}
+		for k, a := range want {
+			if seen[k] != a {
+				t.Errorf("%s: %s action %q, want %q", name, k, seen[k], a)
+			}
+		}
+	}
+}
