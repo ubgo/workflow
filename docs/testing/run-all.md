@@ -89,7 +89,7 @@ if err != nil {
 fmt.Printf("after the signal: approve %s, waiting=%d\n", st, rep.Waiting)
 ```
 
-When runs are left that nothing `RunAll` hurries can move, it does not hang: after about half a second without progress ([500 looks](ds:block?id=memory-runallstall-wwfzs6c2) [a millisecond apart](ds:block?id=memory-runallpoll-pb4sk4m5)) it returns its report and an error wrapping [`memory.ErrRunAllStalled`](ds:block?id=memory-errrunallstalled-gd4qrw79). A paused workflow or queue does this ([`TestRunAllReportsAStall`](ds:block?id=memory-testrunallreportsastall-6b4hvsj9)), as does a rate limit or timeout waiting on a fake clock, or a concurrency slot held by a run that waits for an event:
+When runs are left that nothing `RunAll` hurries can move, it does not hang: after about half a second in which nothing progressed and no step was executing ([500 looks](ds:block?id=memory-runallstall-wwfzs6c2) [a millisecond apart](ds:block?id=memory-runallpoll-pb4sk4m5)) it returns its report and an error wrapping [`memory.ErrRunAllStalled`](ds:block?id=memory-errrunallstalled-gd4qrw79). A paused workflow or queue does this ([`TestRunAllReportsAStall`](ds:block?id=memory-testrunallreportsastall-6b4hvsj9)), as does a rate limit waiting on a fake clock, or a concurrency slot held by a run that waits for an event:
 
 <!-- snippet: examples/run-all/main.go#stalled -->
 ```go
@@ -107,6 +107,8 @@ fmt.Printf("paused: stalled=%t succeeded=%d\n", errors.Is(err, memory.ErrRunAllS
 after the signal: approve succeeded, waiting=0
 paused: stalled=true succeeded=0
 ```
+
+A step that is executing is not a stall: `RunAll` waits for it as long as it takes, then goes on with what it enqueued ([`TestRunAllWaitsForARunningStep`](ds:block?id=memory-testrunallwaitsforarunningstep-4ctx3h8t)). A slow step and one that never returns look the same to it, so give `ctx` a deadline when a step may block, on a channel or on a step timeout of a fake clock nobody advances.
 
 If `ctx` ends first, [`RunAll`](ds:block?id=memory-client-runall-zdkrjb96) returns `ctx`'s error and an empty report.
 
@@ -130,6 +132,7 @@ paused: stalled=true succeeded=0
 - **A count from the report can come out short.** On a started client a run that needs nothing `RunAll` hurries can end before the call and is then not counted ([Count only what the report covers](#count-only-what-the-report-covers)). Assert a run's `Status`, not `Succeeded`, after a `Signal`, a `Resume` or an enqueue that starts at once.
 - **A waiting run is a normal end for `RunAll`.** It returns with no error and counts it in [`Waiting`](ds:block?id=memory-runallreport-jfbkhxx2); assert on `Waiting` when the test expects every run to finish.
 - **A stall costs about half a second.** `RunAll` decides a run cannot move after [500 looks](ds:block?id=memory-runallstall-wwfzs6c2) [a millisecond apart](ds:block?id=memory-runallpoll-pb4sk4m5) on the wall clock. A test that expects `ErrRunAllStalled` takes that long.
+- **A step that never returns keeps `RunAll` waiting.** It waits for an executing step until the step ends or `ctx` does; pass a `ctx` with a deadline when a step may block.
 - **It is memory-only.** [`RunAll`](ds:block?id=memory-client-runall-zdkrjb96) is a method of the memory client; there is none on durable drivers; tests against them run real workers and wait for run ends.
 - **It runs what your steps do.** Steps execute for real, side effects included ([`RunAll`](ds:block?id=memory-client-runall-zdkrjb96) only ends the waits between them); it is not a dry run.
 

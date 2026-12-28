@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,6 +67,73 @@ func TestRunAllReportsAStall(t *testing.T) {
 	enqueue(t, c, workflow.Job{Workflow: "held"})
 	if _, err := c.RunAll(context.Background()); !errors.Is(err, memory.ErrRunAllStalled) {
 		t.Fatalf("RunAll with a paused run = %v, want ErrRunAllStalled", err)
+	}
+}
+
+// TestRunAllWaitsForARunningStep pins that a step still executing is not a
+// stall however long it takes: RunAll used to count only attempts started
+// and runs ended as progress, so a step longer than its patience (about
+// half a second, less than a slow step takes under the race detector) came
+// back as ErrRunAllStalled with the work half done. The step here outlasts
+// that patience and then enqueues a job, which RunAll must carry to its end
+// too.
+//
+//ds:def id=memory-testrunallwaitsforarunningstep-4ctx3h8t owner=@khanakia stability=stable
+func TestRunAllWaitsForARunningStep(t *testing.T) {
+	var c *memory.Client
+	var next atomic.Bool
+	long := one("long", func(ctx context.Context, _ []byte) ([]byte, error) {
+		time.Sleep(3 * memory.RunAllPatience)
+		_, err := c.Enqueue(ctx, workflow.Job{Workflow: "next"})
+		return nil, err
+	})
+	after := one("next", func(context.Context, []byte) ([]byte, error) {
+		next.Store(true)
+		return nil, nil
+	})
+	c, _ = newClient(t, []workflow.Workflow{long, after})
+	// Delayed, so it cannot start before RunAll and the counts are exact.
+	enqueue(t, c, workflow.Job{Workflow: "long", RunAt: start.Add(time.Hour)})
+	rep, err := c.RunAll(context.Background())
+	if want := (memory.RunAllReport{Succeeded: 2}); err != nil || rep != want || !next.Load() {
+		t.Fatalf("RunAll over a long step = %+v, %v (next ran: %t), want %+v", rep, err, next.Load(), want)
+	}
+}
+
+// TestRunAllReportsAStallAfterARunningStep pins the other side: a running
+// step only postpones the verdict. Once it has ended, a paused run beside it
+// is still reported as a stall, with the finished step in the report.
+func TestRunAllReportsAStallAfterARunningStep(t *testing.T) {
+	long := one("long", func(context.Context, []byte) ([]byte, error) {
+		time.Sleep(3 * memory.RunAllPatience)
+		return nil, nil
+	})
+	c, _ := newClient(t, []workflow.Workflow{long, one("held", ok)})
+	if err := c.Pause(context.Background(), workflow.PauseTarget{Workflow: "held"}); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(t, c, workflow.Job{Workflow: "held"})
+	enqueue(t, c, workflow.Job{Workflow: "long", RunAt: start.Add(time.Hour)})
+	rep, err := c.RunAll(context.Background())
+	if want := (memory.RunAllReport{Succeeded: 1}); !errors.Is(err, memory.ErrRunAllStalled) || rep != want {
+		t.Fatalf("RunAll = %+v, %v; want %+v with ErrRunAllStalled", rep, err, want)
+	}
+}
+
+// TestRunAllOverABlockedStepEndsWithItsContext pins the bound on a step that
+// never returns: RunAll cannot tell it from a slow one, so it waits until
+// its own ctx ends.
+func TestRunAllOverABlockedStepEndsWithItsContext(t *testing.T) {
+	blocked := one("blocked", func(ctx context.Context, _ []byte) ([]byte, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	c, _ := newClient(t, []workflow.Workflow{blocked})
+	enqueue(t, c, workflow.Job{Workflow: "blocked"})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*memory.RunAllPatience)
+	defer cancel()
+	if _, err := c.RunAll(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RunAll over a blocked step = %v, want its ctx's error", err)
 	}
 }
 
