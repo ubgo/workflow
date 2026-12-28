@@ -125,8 +125,8 @@ func bothCases() []bothCase {
 		{fl: job, codes: codes, kind: sentry.TypeError},                                               // a flow's own error
 		{fl: panicky, codes: codes, kind: sentry.TypeError},                                           // a flow's panic
 		{fl: spoofing, codes: codes, kind: sentry.TypeError},                                          // a flow's own error that looks like a call's
-		{fl: spoofKey, codes: codes, kind: sentry.TypeCall},                                           // a call error with the card in its key
-		{fl: pocketing, codes: codes, call: "charge", kind: sentry.TypeCall},                          // a call error with the card in its code
+		{fl: spoofKey, codes: codes, kind: sentry.TypeError},                                          // a call error the flow built, the card in its key: the flow's own error
+		{fl: pocketing, codes: codes, kind: sentry.TypeError},                                         // a call error the flow built, the card in its code: the flow's own error
 		{fl: coded, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/stolen"},        // a coded call error
 		{fl: wrappingCall, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/stolen"}, // a wrapped call error
 		{fl: wrapping, codes: codes, call: "charge", kind: sentry.TypeCall},                           // a wrapped call error with no code
@@ -136,7 +136,7 @@ func bothCases() []bothCase {
 		{fl: wrapped, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/wrap"},       // a type whose JSON does not decode back
 		{fl: job, codes: codes, opts: text, kind: sentry.TypeError},
 		{fl: wrappedPlain, codes: codes, opts: text, call: "charge", kind: sentry.TypeCall},
-		{fl: spoofKey, codes: codes, opts: text, kind: sentry.TypeCall},
+		{fl: spoofKey, codes: codes, opts: text, kind: sentry.TypeError},
 	}
 }
 

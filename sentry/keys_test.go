@@ -76,8 +76,8 @@ var userKey = workflow.Define("userKey", func(ctx workflow.Ctx, in card) (string
 })
 
 // TestSpoofKeyNoSpace: a key the flow built itself in the core's form, with a
-// user's id in it, should not be sent. Until the core trusts only the call
-// errors it built, Observed.Call carries it, so this logs the gap.
+// user's id in it, is never sent: the core takes only the call errors it
+// built as a failed call's, so the run reads as ended by the flow's own error.
 func TestSpoofKeyNoSpace(t *testing.T) {
 	rep, tr := started(t)
 	if _, err := workflow.RunInline(context.Background(), userKey, card{Number: secret}, workflow.Observe(rep.Observer())); err == nil {
@@ -85,7 +85,7 @@ func TestSpoofKeyNoSpace(t *testing.T) {
 	}
 	e := flushed(t, rep, tr)[0]
 	b, _ := json.Marshal(e)
-	if strings.Contains(string(b), "tenant42") {
-		t.Logf("known core gap: a flow-built CallError's key is sent (call tag %q)", e.Tags[sentry.TagCall])
+	if strings.Contains(string(b), "tenant42") || e.Tags[sentry.TagCall] != "" || lastException(e).Type != sentry.TypeError {
+		t.Errorf("the flow's own key is sent: %s", b)
 	}
 }

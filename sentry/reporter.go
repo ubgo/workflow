@@ -30,6 +30,7 @@ type Reporter struct {
 
 	qmu  sync.Mutex // numbers a failure as it is put on the queue, so none is taken before it has its number
 	last int64      // the number of the last failure put on the queue
+	ends recentEnds // the run ends queued lately, so a notice the host sends twice is sent once
 
 	mu       sync.Mutex
 	done     int64          // every failure numbered up to done is handed on
@@ -66,9 +67,16 @@ func (r *Reporter) observe(o workflow.Observed) {
 	}
 	r.qmu.Lock()
 	defer r.qmu.Unlock()
+	end := endOf(f)
+	if f.What == WhatRun && r.ends.has(end) {
+		return // the host told this end twice
+	}
 	select {
 	case r.queue <- queued{f: f, n: r.last + 1}:
 		r.last++
+		if f.What == WhatRun {
+			r.ends.add(end)
+		}
 	default:
 		r.dropped.Add(1)
 	}
@@ -192,4 +200,44 @@ func (r *Reporter) wake(n int64) {
 	close(r.progress)
 	r.progress = make(chan struct{})
 	r.mu.Unlock()
+}
+
+// maxEnds is how many run ends a Reporter remembers to send each once: a
+// host that tells one end twice tells it again soon after, never thousands
+// of ends later.
+const maxEnds = 4096
+
+// runEnd is one end of one run: the same run, instance, generation, attempt
+// and status are one end, however often the host tells it.
+type runEnd struct {
+	run                 workflow.RunID
+	instance, status    string
+	generation, attempt int
+}
+
+func endOf(f Failure) runEnd {
+	return runEnd{run: f.Run, instance: f.Instance, status: f.Status, generation: f.Generation, attempt: f.Attempt}
+}
+
+// recentEnds is the last maxEnds run ends, oldest forgotten first.
+type recentEnds struct {
+	seen map[runEnd]bool
+	ring []runEnd
+	next int
+}
+
+func (e *recentEnds) has(k runEnd) bool { return e.seen[k] }
+
+func (e *recentEnds) add(k runEnd) {
+	if e.seen == nil {
+		e.seen = map[runEnd]bool{}
+	}
+	if len(e.ring) < maxEnds {
+		e.ring = append(e.ring, k)
+	} else {
+		delete(e.seen, e.ring[e.next])
+		e.ring[e.next] = k
+		e.next = (e.next + 1) % maxEnds
+	}
+	e.seen[k] = true
 }

@@ -104,8 +104,8 @@ func TestNeverBlocks(t *testing.T) {
 	obs := rep.Observer()
 	finished := make(chan struct{})
 	go func() {
-		for range 50 {
-			obs(failedRun("r"))
+		for i := range 50 {
+			obs(failedRun(fmt.Sprint("r", i)))
 		}
 		close(finished)
 	}()
@@ -656,5 +656,35 @@ func TestLabelSourceGoexit(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "did not return") {
 		t.Errorf("log %q", log.String())
+	}
+}
+
+// TestDuplicateEnd: a run end the host tells twice is sent once; a pass end
+// that wrote nothing is no failure; the same run's next attempt, and an end
+// told again after maxEnds others, are sent.
+func TestDuplicateEnd(t *testing.T) {
+	rep, tr := started(t, sentry.WithQueue(5000))
+	end := workflow.Observed{Run: "r", Flow: "f", Instance: "i1", Generation: 1, Attempt: 1, Status: workflow.StatusFailed, Err: errors.New("x"), Left: journal.PassSettled}
+	obs := rep.Observer()
+	obs(end)
+	obs(end)
+	for _, left := range []journal.PassLeft{journal.PassGaveBack, journal.PassStopped, journal.PassLeaseLost, journal.PassSettleFailed} {
+		obs(workflow.Observed{Run: journal.RunID("gone-" + string(left)), Flow: "f", Instance: "i1", Generation: 1, Attempt: 1, Left: left, Status: workflow.StatusFailed, Err: errors.New("x")})
+	}
+	next := end
+	next.Attempt = 2
+	obs(next)
+	if got := len(flushed(t, rep, tr)); got != 2 {
+		t.Fatalf("events %d, want one per attempt", got)
+	}
+	rep2, tr2 := started(t, sentry.WithQueue(5000))
+	obs = rep2.Observer()
+	obs(end)
+	for i := range 4096 {
+		obs(failedRun(fmt.Sprint("other", i)))
+	}
+	obs(end)
+	if got := len(flushed(t, rep2, tr2)); got != 4098 {
+		t.Errorf("events %d, want the forgotten end sent again", got)
 	}
 }

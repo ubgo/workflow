@@ -25,6 +25,10 @@ type Failure struct {
 	Flow     string
 	Version  int
 	Instance string
+	// Generation and Attempt are the run's, from 1; 0 when the host does
+	// not say.
+	Generation int
+	Attempt    int
 	// Status is a run's status (failed, changed) or a try's record status
 	// (retry: another try comes; failed: it was the call's last).
 	Status string
@@ -81,7 +85,10 @@ const (
 // failureOf is what o reports, or false when it reports nothing under these
 // options.
 func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
-	f := Failure{Run: o.Run, Flow: o.Flow, Version: o.Version, Instance: o.Instance}
+	if o.Left != "" && o.Left != journal.PassSettled {
+		return Failure{}, false // a pass that ended without writing an end: no failure
+	}
+	f := Failure{Run: o.Run, Flow: o.Flow, Version: o.Version, Instance: o.Instance, Generation: o.Generation, Attempt: o.Attempt}
 	switch {
 	case o.Status == workflow.StatusFailed || o.Status == workflow.StatusChanged && c.changed:
 		f.What, f.Status = WhatRun, string(o.Status)
