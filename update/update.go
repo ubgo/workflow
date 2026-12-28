@@ -48,7 +48,10 @@ type allExporter interface {
 }
 
 // ErrNoReply: the run stopped (ended, failed or changed), started again, or
-// moved on where Ask cannot follow it, without answering the request.
+// moved on where Ask cannot follow it, without answering the request; or a
+// reset sent its reply to history. In that last case the run may still take
+// the request again and reply anew, so a caller that asks again may have it
+// acted on twice.
 var ErrNoReply = errors.New("update: the run ended without a reply")
 
 // ErrReplyFailed: the flow answered the request with an error. Its message
@@ -144,8 +147,10 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 			if a, found, err := replyIn[A](g, want); found || err != nil {
 				return a, err
 			}
-			// A reply an attempt saved before a reset ended it is history:
-			// the new attempt may never take the request again.
+			// A reply an attempt saved before a reset ended it is history.
+			// The new attempt may take the request again (a reset keeps it
+			// unless it drops signals) and reply anew, so asking again may
+			// act on it twice: the caller decides.
 			if inPast(g, want) {
 				return zero, fmt.Errorf("%w: run %s answered in an attempt a reset ended", ErrNoReply, g.Run)
 			}

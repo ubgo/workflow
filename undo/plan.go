@@ -41,6 +41,9 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		return nil, nil, err
 	}
 	at := stamps{target: stampOf(v)}
+	if err := parentAllows(ctx, store, v, at); err != nil {
+		return nil, at, err
+	}
 	if v.Dry {
 		return nil, at, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
 	}
@@ -64,6 +67,64 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		return nil, at, fmt.Errorf("%w: %s; pass an undo for each, or undo.Skip(keys...) for those dealt with by hand", ErrNotCovered, strings.Join(slices.Compact(p.problems), "; "))
 	}
 	return steps, at, nil
+}
+
+// parentAllows refuses a child run whose parent may still act on it or has
+// acted on it: a parent that has not stopped may compensate the Call later,
+// and a compensation of the Call that is done or unknown already undid (or
+// may have undone) the child's effects, so undoing them here would reverse
+// them twice. Undo the parent instead, which knows the saga link. The parent
+// is stamped with the plan, so a parent that moves stops the undo too.
+func parentAllows(ctx context.Context, store journal.InlineStore, v journal.View, at stamps) error {
+	if v.Parent == nil {
+		return nil
+	}
+	pv, err := store.View(ctx, v.Parent.Run)
+	if errors.Is(err, journal.ErrNotFound) {
+		return fmt.Errorf("%w: run %s is a child of run %s, which is no longer kept: its compensations cannot be told", ErrNotCovered, v.Run, v.Parent.Run)
+	}
+	if err != nil {
+		return err
+	}
+	if !pv.Status.Stopped() {
+		return fmt.Errorf("%w: run %s is a child of run %s, which is %s and may still compensate it; undo once the parent stopped", workflow.ErrMisuse, v.Run, pv.Run, pv.Status)
+	}
+	recs := records(pv)
+	state := compensations(recs)
+	links := func(ls []journal.ChildLink, instance string, stretch int) {
+		for _, l := range ls {
+			if l.Run != v.Run {
+				continue
+			}
+			for i, r := range recs {
+				if r.Key != l.Record || r.instance != instance || r.stretch != stretch || (r.Kind != journal.KindCall && r.Kind != journal.KindSpawn) {
+					continue
+				}
+				switch {
+				case r.Compensates != "":
+					err = cmp.Or(err, fmt.Errorf("%w: run %s is a compensation its parent %s made at %s: it is never undone", workflow.ErrMisuse, v.Run, pv.Run, r.Key))
+				case state[i] != none:
+					err = cmp.Or(err, fmt.Errorf("%w: a compensation in parent run %s of %s, which started run %s, is %s: undo the parent instead, or the child's effects are undone twice", workflow.ErrMisuse, pv.Run, r.Key, v.Run, outcomeName(state[i])))
+				}
+			}
+		}
+	}
+	for _, st := range pv.Past {
+		links(st.Children, st.Instance, max(st.Attempt, 1))
+	}
+	links(pv.Children, pv.Instance, 0)
+	if err != nil {
+		return err
+	}
+	at[pv.Run] = stampOf(pv)
+	return nil
+}
+
+func outcomeName(o outcome) string {
+	if o == journal.UndoneDone {
+		return "done"
+	}
+	return "unknown"
 }
 
 // stamps holds, for the target and every child the plan read, a digest of

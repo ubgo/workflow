@@ -141,7 +141,10 @@ const FlowName = "workflow.undo"
 // Run refuses with ErrNotCovered, before undoing anything, a success of an
 // action that is not keyed after a try that failed or whose worker crashed
 // (that try may have made an effect too), and a payload its action cannot
-// open. A target or child that has not stopped is refused with
+// open. A child run undone alone is refused with workflow.ErrMisuse while
+// its parent has not stopped, or when a compensation in the parent of the
+// Call that started it is done or unknown: undo the parent instead. A target
+// or child that has not stopped is refused with
 // workflow.ErrMisuse, and so is one that a reset or resume moves while Run
 // undoes it, checked before each effect and once more at the end: call Run
 // again.
