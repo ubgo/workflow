@@ -30,7 +30,8 @@ var (
 type SavedError struct {
 	Msg  string    `json:"msg"`
 	Code string    `json:"code,omitempty"` // the error's codes, joined with "+"
-	Type []byte    `json:"type,omitempty"` // a registered error type, encoded as JSON
+	Type []byte    `json:"type,omitempty"` // a registered error type, encoded as JSON with the code it was saved under
+	Call string    `json:"call,omitempty"` // the key of the failed call the error came from, "" for none
 	End  *ChildEnd `json:"end,omitempty"`  // a failed Call: how the child ended
 	Try  int       `json:"try,omitempty"`  // in Record.TryErrs: which try
 	At   time.Time `json:"at,omitzero"`    // in Record.TryErrs: when

@@ -152,7 +152,7 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 		}
 	}
 	if end.Err != nil {
-		o.Error, o.Code, o.Type = end.Err.Msg, end.Err.Code, end.Err.Type
+		o.Error, o.Code, o.Type, o.Call = end.Err.Msg, end.Err.Code, end.Err.Type, end.Err.Call
 	}
 	return outcome[Out](ref, o)
 }

@@ -63,6 +63,7 @@ type Outcome struct {
 	Error  string // when failed, changed or cancelled
 	Code   string // the error's codes, joined with "+"
 	Type   []byte // a registered error type, as JSON
+	Call   string // the key of the failed call the error came from, "" for none
 	Codes  *ErrorCodes
 }
 
@@ -330,7 +331,7 @@ func outcome[Out any](ref RunRef, o Outcome) (Out, error) {
 		}
 		return out, nil
 	}
-	return out, &RunError{Ref: ref, Status: o.Status, Resumable: !o.Status.Ended(), Err: endError(o.Codes, o.Status, o.Error, o.Code, o.Type)}
+	return out, &RunError{Ref: ref, Status: o.Status, Resumable: !o.Status.Ended(), Err: endError(o.Codes, o.Status, o.Error, o.Code, o.Type, o.Call)}
 }
 
 // Hooks, CallInfo, CallResult, Observer and Observed are how a host watches

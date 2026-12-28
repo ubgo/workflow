@@ -72,6 +72,7 @@ const (
 var builtin = map[string]error{
 	codePermanent: errPermanent, "timeout": ErrTimeout, "exists": ErrExists, "keyconflict": ErrKeyConflict, "nodryrun": ErrNoDryRun,
 	"changed": ErrChanged, "misuse": ErrMisuse, "decode": ErrDecode, "secret": ErrSecret, "notfound": ErrNotFound, "cancelled": ErrCancelled,
+	codeAbandoned: errAbandoned,
 }
 
 // ErrorCodes is a host's table of error codes: which errors a flow can still
@@ -150,23 +151,41 @@ func (t *ErrorCodes) Code(err error) string {
 	return code
 }
 
-// encode returns err's codes, and its JSON when its type is registered.
+// Codes lists every code the table reads back, sorted: the built-in ones and
+// the registered sentinels and types.
+func (t *ErrorCodes) Codes() []string {
+	out := slices.Collect(maps.Keys(builtin))
+	if t != nil {
+		t.mu.RLock()
+		out = slices.AppendSeq(slices.AppendSeq(out, maps.Keys(t.codes)), maps.Keys(t.types))
+		t.mu.RUnlock()
+	}
+	slices.Sort(out)
+	return out
+}
+
+// encode returns err's codes, and its JSON when its type is registered. It is
+// the one path every form of an error takes (design 4.6): the code of every
+// built-in, sentinel and type err matches, so a live error and the error
+// rebuilt from its save carry the same codes.
 func (t *ErrorCodes) encode(err error) (string, []byte) {
 	var out []string
 	var typed []byte
+	add := func(code string) {
+		if !slices.Contains(out, code) {
+			out = append(out, code)
+		}
+	}
 	match := func(m map[string]error) {
 		for code, s := range m {
 			if errors.Is(err, s) {
-				out = append(out, code)
+				add(code)
 			}
 		}
 	}
 	match(builtin)
-	if IsPermanent(err) && !slices.Contains(out, codePermanent) {
-		out = append(out, codePermanent)
-	}
-	if errors.Is(err, errAbandoned) {
-		out = append(out, codeAbandoned)
+	if IsPermanent(err) {
+		add(codePermanent)
 	}
 	if t != nil {
 		// An error's own Is and As may ask this table again, so no lock is held
@@ -175,21 +194,77 @@ func (t *ErrorCodes) encode(err error) (string, []byte) {
 		codes, types := maps.Clone(t.codes), maps.Clone(t.types)
 		t.mu.RUnlock()
 		match(codes)
-		for _, code := range slices.Sorted(maps.Keys(types)) { // sorted: of two types that match, always the same one is kept
+		valued := false // only the first type that matched, by code, may keep its value
+		for _, code := range slices.Sorted(maps.Keys(types)) {
 			v := reflect.New(types[code])
-			if typed == nil && errors.As(err, v.Interface()) {
-				if refuseSecret(v.Elem().Interface()) != nil { // the code stays, the value is not saved
-					out = append(out, code)
-					break
-				}
-				if b, jerr := json.Marshal(v.Interface()); jerr == nil {
-					out, typed = append(out, code), b
-				}
+			if !errors.As(err, v.Interface()) {
+				continue
+			}
+			add(code)
+			if valued {
+				continue
+			}
+			valued = true
+			if refuseSecret(v.Elem().Interface()) != nil { // the code stays, the value is not saved
+				continue
+			}
+			if value, jerr := json.Marshal(v.Interface()); jerr == nil {
+				typed, _ = json.Marshal(typedError{Code: code, Value: value})
+			}
+		}
+		// A rebuilt error matches only the type whose value it kept; the other
+		// types it was saved with come from the codes it carries.
+		for _, code := range carriedCodes(err) {
+			if types[code] != nil {
+				add(code)
 			}
 		}
 	}
 	slices.Sort(out)
 	return strings.Join(out, "+"), typed
+}
+
+// typedError is a registered type's value as it is saved: the code names the
+// type, so the value is only ever decoded into that one.
+type typedError struct {
+	Code  string          `json:"code"`
+	Value json.RawMessage `json:"value"`
+}
+
+// maxChain bounds the errors carriedCodes reads, so a chain that wraps itself
+// ends.
+const maxChain = 64
+
+// carriedCodes are the saved codes the rebuilt errors in err's chain carry.
+func carriedCodes(err error) []string {
+	var out []string
+	queue := []error{err}
+	for n := 0; len(queue) > 0 && n < maxChain; n++ {
+		e := queue[0]
+		queue = queue[1:]
+		if e == nil {
+			continue
+		}
+		if s, ok := e.(interface{ SavedCode() string }); ok && ours(reflect.TypeOf(e)) {
+			out = append(out, strings.Split(s.SavedCode(), "+")...)
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			queue = append(queue, u.Unwrap())
+		case interface{ Unwrap() []error }:
+			queue = append(queue, u.Unwrap()...)
+		}
+	}
+	return out
+}
+
+// callKey is the key of the first failed call in err's chain.
+func callKey(err error) string {
+	var ce *CallError
+	if errors.As(err, &ce) {
+		return ce.Call
+	}
+	return ""
 }
 
 var errAbandoned = errors.New("workflow: abandoned")
@@ -227,21 +302,22 @@ func (t *ErrorCodes) savedAs(code string, typed []byte, target any) bool {
 	if want == nil || want.Kind() != reflect.Pointer {
 		return false
 	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	for _, c := range strings.Split(code, "+") {
-		typ := t.types[c]
-		if typ == nil || !typ.AssignableTo(want.Elem()) {
-			continue
-		}
-		v := reflect.New(typ)
-		if json.Unmarshal(typed, v.Interface()) != nil {
-			return false
-		}
-		reflect.ValueOf(target).Elem().Set(v.Elem())
-		return true
+	var saved typedError
+	if json.Unmarshal(typed, &saved) != nil || !slices.Contains(strings.Split(code, "+"), saved.Code) {
+		return false
 	}
-	return false
+	t.mu.RLock()
+	typ := t.types[saved.Code]
+	t.mu.RUnlock()
+	if typ == nil || !typ.AssignableTo(want.Elem()) {
+		return false
+	}
+	v := reflect.New(typ)
+	if json.Unmarshal(saved.Value, v.Interface()) != nil {
+		return false
+	}
+	reflect.ValueOf(target).Elem().Set(v.Elem())
+	return true
 }
 
 // save is err as the journal keeps it.
@@ -249,7 +325,7 @@ func (t *ErrorCodes) save(err error) *journal.SavedError {
 	if err == nil {
 		return nil
 	}
-	s := &journal.SavedError{Msg: err.Error()}
+	s := &journal.SavedError{Msg: err.Error(), Call: callKey(err)}
 	s.Code, s.Type = t.encode(err)
 	return s
 }
@@ -271,6 +347,9 @@ type CallError struct {
 
 // Error names the call and says what went wrong.
 func (e *CallError) Error() string { return e.Call + ": " + e.Message }
+
+// SavedCode is the code the call's error was saved under.
+func (e *CallError) SavedCode() string { return e.Code }
 
 // Is reports whether the saved codes stand for target.
 func (e *CallError) Is(target error) bool {
@@ -349,19 +428,26 @@ func callError(t *ErrorCodes, r journal.Record) *CallError {
 	}
 	e.Message, e.Code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
 	if c := r.Err.End; c != nil {
-		e.child = &RunError{Ref: RunRef(c.Ref), Status: c.Status, Resumable: !c.Status.Ended(), Err: endError(t, c.Status, c.Err, c.Code, c.Type)}
+		e.child = &RunError{Ref: RunRef(c.Ref), Status: c.Status, Resumable: !c.Status.Ended(), Err: endError(t, c.Status, c.Err, c.Code, c.Type, "")}
 	}
 	return e
 }
 
 // savedError is a flow's error rebuilt from saved bytes.
 type savedError struct {
-	msg, code string
-	typed     []byte
-	table     *ErrorCodes
+	msg, code, call string
+	typed           []byte
+	table           *ErrorCodes
 }
 
-func (e *savedError) Error() string        { return e.msg }
+func (e *savedError) Error() string { return e.msg }
+
+// SavedCode is the code the error was saved under.
+func (e *savedError) SavedCode() string { return e.code }
+
+// CallKey is the key of the failed call the error came from, "" for none.
+func (e *savedError) CallKey() string { return e.call }
+
 func (e *savedError) Is(target error) bool { return e.table.savedIs(e.code, target) }
 func (e *savedError) As(target any) bool   { return e.table.savedAs(e.code, e.typed, target) }
 
@@ -374,11 +460,11 @@ func shown(t *ErrorCodes, status RunStatus, s *journal.SavedError) error {
 	if s == nil {
 		return nil
 	}
-	return endError(t, status, s.Msg, s.Code, s.Type)
+	return endError(t, status, s.Msg, s.Code, s.Type, s.Call)
 }
 
 // endError is the error of a run that ended in this status.
-func endError(t *ErrorCodes, status RunStatus, msg, code string, typed []byte) error {
+func endError(t *ErrorCodes, status RunStatus, msg, code string, typed []byte, call string) error {
 	if status == StatusCancelled {
 		if msg == "" {
 			return ErrCancelled
@@ -391,7 +477,7 @@ func endError(t *ErrorCodes, status RunStatus, msg, code string, typed []byte) e
 	if msg == "" {
 		msg = "workflow: run " + string(status)
 	}
-	return &savedError{msg: msg, code: code, typed: typed, table: t}
+	return &savedError{msg: msg, code: code, call: call, typed: typed, table: t}
 }
 
 func joinCode(code, more string) string {
