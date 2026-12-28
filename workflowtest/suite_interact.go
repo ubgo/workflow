@@ -2,6 +2,7 @@ package workflowtest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -915,13 +916,51 @@ func (s *story) check() {
 	s.undid(s.view(interactRun), map[string]bool{})
 }
 
+// sealed holds a record of an encrypted run to its codec: no payload of it
+// is saved in the clear. The end of a child that the journal delivers is the
+// journal's own JSON around the child's saved bytes, so each child's output is
+// held to the codec it names; its error text is saved in plain by design
+// (design 4.6), and the base64 of sealed bytes may spell anything.
+func (s *story) sealed(v journal.View, r journal.Record) {
+	s.Helper()
+	clear := func(b []byte, codec string) bool {
+		return bytes.Contains(b, []byte("round")) && codec != journal.JSONCodec
+	}
+	if _, ok := journal.AddressOf(strings.TrimPrefix(r.Key, "~in/")); ok || isEnd(r.ID) {
+		var g journal.GroupEnd
+		var e journal.ChildEnd
+		ends := []journal.ChildEnd{}
+		if json.Unmarshal(r.Output, &g) == nil && g.Children != nil {
+			ends = g.Children
+		} else if json.Unmarshal(r.Output, &e) == nil {
+			ends = []journal.ChildEnd{e}
+		} else {
+			s.die("%s of %s is not a child's end: %q", r.Key, v.Run, r.Output)
+		}
+		for _, e := range ends {
+			if clear(e.Out, e.Codec) {
+				s.die("%s of %s holds the output of child %s in the clear", r.Key, v.Run, e.Ref.ID)
+			}
+		}
+		return
+	}
+	if clear(r.Output, cmp.Or(r.OutCodec, r.Codec)) || clear(v.Inputs[r.Key], r.Codec) { // a record that names no codec counts as sealed by none
+		s.die("%s of %s is saved in the clear", r.Key, v.Run)
+	}
+}
+
+func isEnd(id string) bool {
+	_, ok := journal.AddressOf(id)
+	return ok
+}
+
 // undid holds every finished compensation of a run and its children to the
 // bank: what it says it undid is undone (the bank is locked).
 func (s *story) undid(v journal.View, seen map[string]bool) {
 	s.Helper()
 	for _, r := range v.Records {
-		if s.vault != nil && (bytes.Contains(r.Output, []byte("round")) || bytes.Contains(v.Inputs[r.Key], []byte("round"))) && r.Codec != journal.JSONCodec {
-			s.die("%s of %s is saved in the clear", r.Key, v.Run)
+		if s.vault != nil {
+			s.sealed(v, r)
 		}
 		if r.ID == "hurry" && r.Status == journal.StatusFailed && r.Err.End == nil {
 			s.count["timed out call"]++
