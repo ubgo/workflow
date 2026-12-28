@@ -1,0 +1,334 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Versions counts the live runs per flow and pinned version (design 4.9
+// point 5): Served is true when a body registered with this engine runs that
+// pin, or a node live within the backend's window serves it. A version with
+// 0 runs is not listed: its body can be deleted.
+func (e *Engine) Versions(ctx context.Context) ([]VersionCount, error) {
+	vs, err := e.be.Versions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range vs {
+		if _, ok := e.body(vs[i].Flow, vs[i].Pin); ok {
+			vs[i].Served = true
+		}
+	}
+	return vs, nil
+}
+
+// Stranded are the live runs of a flow this engine has bodies for, pinned to
+// an older version than its newest body here, that no body here and no live
+// node serves: a body was deleted too early. Each flow is judged on its own.
+func (e *Engine) Stranded(ctx context.Context) ([]VersionCount, error) {
+	vs, err := e.Versions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []VersionCount
+	for _, v := range vs {
+		newest := e.newest(v.Flow)
+		if newest > 0 && v.Pin < newest && v.Runs > 0 && !v.Served {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// Unserved are the version counts whose oldest due run has waited longer
+// than after with no body here and no live node serving it: page someone.
+func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]VersionCount, error) {
+	vs, err := e.Versions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now, err := e.now(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []VersionCount
+	for _, v := range vs {
+		if !v.Served && !v.OldestDue.IsZero() && now.Sub(v.OldestDue) >= after {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// newest is the highest version registered here for a flow; 0: none.
+func (e *Engine) newest(flow string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for v := range e.defs[flow] {
+		n = max(n, v)
+	}
+	return n
+}
+
+// strandCheck warns about stranded runs of the worker's flows and, under
+// StrictStrand, refuses to start (ErrWouldStrand). Unserved due runs are
+// logged too.
+func (w *Worker) strandCheck(ctx context.Context) error {
+	st, err := w.e.Stranded(ctx)
+	if err != nil {
+		return err
+	}
+	mine := w.served()
+	var bad []VersionCount
+	for _, v := range st {
+		if _, ok := mine[v.Flow]; ok {
+			bad = append(bad, v)
+		}
+	}
+	for _, v := range bad {
+		w.e.logf(slog.LevelWarn, "stranded runs: no body serves their version", "flow", v.Flow, "pin", v.Pin, "runs", v.Runs,
+			"metric", "workflow.runs.stranded")
+	}
+	if len(bad) > 0 && w.opt.strict {
+		return fmt.Errorf("%w: flow %s has %d live runs pinned to version %d and no body for it", ErrWouldStrand, bad[0].Flow, bad[0].Runs, bad[0].Pin)
+	}
+	un, err := w.e.Unserved(ctx, w.opt.unserved)
+	if err != nil {
+		return err
+	}
+	for _, v := range un {
+		w.e.logf(slog.LevelError, "unserved runs: due and no live worker serves their version", "flow", v.Flow, "pin", v.Pin,
+			"runs", v.Runs, "oldest_due", v.OldestDue)
+	}
+	return nil
+}
+
+// startStrands refuses a typed start of a version no body here serves, older
+// than the flow's newest body here: a lagging web tier would make stranded
+// runs. An engine with no body of the flow judges nothing.
+func (e *Engine) startStrands(flow string, version int) error {
+	newest := e.newest(flow)
+	if version <= 0 || newest == 0 || version >= newest {
+		return nil
+	}
+	if _, ok := e.body(flow, version); ok {
+		return nil
+	}
+	return fmt.Errorf("%w: flow %s version %d: no body here serves it and version %d is newer", ErrWouldStrand, flow, version, newest)
+}
+
+// Move pins a run that has not ended to another version: that version's
+// body runs its next pass. It refuses a version no body of this engine, and
+// no node live within the last minute, serves (ErrMisuse).
+func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) error {
+	mv, ok := e.be.(Mover)
+	if !ok || !e.Has(CapMove) {
+		return unsupported(CapMove)
+	}
+	row, err := e.find(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if err := e.servedSomewhere(ctx, row.Flow, version); err != nil {
+		return err
+	}
+	if err := mv.Move(ctx, row.ID, version); err != nil {
+		return err
+	}
+	e.wake.Notify()
+	return nil
+}
+
+// MoveMatching moves up to n runs of a flow pinned to one version, as Move
+// does each.
+func (e *Engine) MoveMatching(ctx context.Context, f MoveFilter, version, n int) (int, error) {
+	mv, ok := e.be.(BulkMover)
+	if !ok || !e.Has(CapMoveMatching) {
+		return 0, unsupported(CapMoveMatching)
+	}
+	if err := e.servedSomewhere(ctx, f.Flow, version); err != nil {
+		return 0, err
+	}
+	moved, err := mv.MoveMatching(ctx, f, version, n)
+	if moved > 0 {
+		e.wake.Notify()
+	}
+	return moved, err
+}
+
+// liveNodeWindow is how recent a node's heartbeat must be for Move to count
+// the versions it serves.
+const liveNodeWindow = time.Minute
+
+// servedSomewhere refuses a version that neither a body here nor a live
+// node's heartbeat serves exactly, so a typo never strands a run.
+func (e *Engine) servedSomewhere(ctx context.Context, flow string, version int) error {
+	e.mu.Lock()
+	_, here := e.defs[flow][version]
+	e.mu.Unlock()
+	if here {
+		return nil
+	}
+	nodes, err := e.liveNodes(ctx, flow)
+	if err != nil {
+		return err
+	}
+	for _, n := range nodes {
+		if slices.Contains(n.Flows[flow], version) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: no body of flow %s version %d is registered here or served by a live node", workflow.ErrMisuse, flow, version)
+}
+
+// liveNodes are the nodes seen within liveNodeWindow, from the heartbeat
+// rows, else from the flow row.
+func (e *Engine) liveNodes(ctx context.Context, flow string) ([]NodeInfo, error) {
+	if nk, ok := e.be.(NodeKeeper); ok && e.Has(CapNodes) {
+		return nk.Nodes(ctx, liveNodeWindow)
+	}
+	fv, ok := e.be.(FlowVersioner)
+	if !ok || !e.Has(CapFlowVersions) {
+		return nil, nil
+	}
+	v, err := fv.FlowVersion(ctx, FlowVersionOp{Flow: flow})
+	if err != nil {
+		return nil, err
+	}
+	now, err := e.now(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []NodeInfo
+	for _, n := range v.Nodes {
+		if now.Sub(n.Seen) <= liveNodeWindow {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+// FlowVersions reads a flow's version setting and its log.
+func (e *Engine) FlowVersions(ctx context.Context, flow string) (FlowVersions, error) {
+	return e.flowVersion(ctx, FlowVersionOp{Flow: flow})
+}
+
+// SetCurrentVersion makes v the version Ref starts and ticks are pinned to,
+// in manual mode, with no ramp. by names who changed it, for the log.
+func (e *Engine) SetCurrentVersion(ctx context.Context, flow string, v int, by string) error {
+	return e.changeVersion(ctx, FlowVersionOp{Flow: flow, Mode: "set", Current: v, By: by})
+}
+
+// RampVersion sends pct percent of new Ref starts and ticks to version v,
+// the rest to the current version.
+func (e *Engine) RampVersion(ctx context.Context, flow string, v, pct int, by string) error {
+	if pct < 0 || pct > 100 {
+		return fmt.Errorf("%w: a ramp share is 0 to 100, not %d", workflow.ErrMisuse, pct)
+	}
+	cur, err := e.FlowVersions(ctx, flow)
+	if err != nil {
+		return err
+	}
+	return e.changeVersion(ctx, FlowVersionOp{Flow: flow, Mode: "set", Current: cur.Current, Ramp: v, RampPct: pct, By: by, Rev: cur.Rev})
+}
+
+// FollowFleet makes the current version follow the newest version every
+// live node serves (fleet mode).
+func (e *Engine) FollowFleet(ctx context.Context, flow, by string) error {
+	return e.changeVersion(ctx, FlowVersionOp{Flow: flow, Mode: "fleet", By: by})
+}
+
+// changeVersion writes a version change under the revision it read.
+func (e *Engine) changeVersion(ctx context.Context, op FlowVersionOp) error {
+	if op.Rev == 0 {
+		cur, err := e.FlowVersions(ctx, op.Flow)
+		if err != nil {
+			return err
+		}
+		op.Rev = cur.Rev
+	}
+	op.Change = true
+	_, err := e.flowVersion(ctx, op)
+	return err
+}
+
+func (e *Engine) flowVersion(ctx context.Context, op FlowVersionOp) (FlowVersions, error) {
+	fv, ok := e.be.(FlowVersioner)
+	if !ok || !e.Has(CapFlowVersions) {
+		return FlowVersions{}, unsupported(CapFlowVersions)
+	}
+	return fv.FlowVersion(ctx, op)
+}
+
+// Export reads a run's whole history (its current generation), the form
+// workflowtest.Replay replays.
+func (e *Engine) Export(ctx context.Context, ref workflow.RunRef) (journal.View, error) {
+	vw, ok := e.be.(Viewer)
+	if !ok || !e.Has(CapView) {
+		return journal.View{}, unsupported(CapView)
+	}
+	row, err := e.find(ctx, ref)
+	if err != nil {
+		return journal.View{}, err
+	}
+	return vw.View(ctx, row.ID)
+}
+
+// ExportLive writes, for every live flow version, up to perVersion live
+// runs' histories to dir as JSON files named as workflowtest.WriteHistory names them, for the replay gate. It
+// returns how many it wrote.
+func (e *Engine) ExportLive(ctx context.Context, dir string, perVersion int) (int, error) {
+	ls, ok := e.be.(Lister)
+	if !ok || !e.Has(CapLive) {
+		return 0, unsupported(CapLive)
+	}
+	vs, err := e.be.Versions(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, v := range vs {
+		ids, err := ls.Live(ctx, v.Flow, v.Pin, perVersion)
+		if err != nil {
+			return n, err
+		}
+		for _, id := range ids {
+			if err := e.exportOne(ctx, dir, id); err != nil {
+				return n, err
+			}
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (e *Engine) exportOne(ctx context.Context, dir string, id workflow.RunID) error {
+	h, err := e.Export(ctx, workflow.RunRef{ID: id})
+	if errors.Is(err, workflow.ErrNotFound) { // ended and pruned since the count
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	h.Past, h.Page = nil, nil // a replay never reads older attempts
+	b, err := json.MarshalIndent(h, "", "  ")
+	if err != nil {
+		return err
+	}
+	name := fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, h.Instance) // workflowtest.WriteHistory's name
+	return os.WriteFile(filepath.Join(dir, name), append(b, '\n'), 0o644)
+}

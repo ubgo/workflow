@@ -54,6 +54,9 @@ type StartRequest struct {
 	Signal   *Delivery // the first signal, kept in the same write
 	Parent   RunRef    // the parent of a child run; taken only with a library Origin
 	Origin   seal.Origin
+	// Limits are the limit keys of the input, from the Flow value's LimitBy;
+	// a host that has no body of the flow admits and skips by them.
+	Limits []journal.LimitKey
 }
 
 // Outcome is how a run ended, in bytes.
@@ -157,6 +160,9 @@ func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartO
 		return Handle[Out]{}, err
 	}
 	req := StartRequest{Flow: fl.Name(), Version: fl.Version(), Input: canon, Writer: writerOf[In](fl.Name(), fl.Version()), Queue: fl.settings().queue}
+	if req.Limits, err = fl.LimitKeys(canon); err != nil {
+		return Handle[Out]{}, err
+	}
 	for _, o := range opts {
 		if err := o.startOpt(&req); err != nil {
 			return Handle[Out]{}, err

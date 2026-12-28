@@ -1,0 +1,196 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
+)
+
+// Worker claims runs of the flows registered with it and runs their passes.
+type Worker struct {
+	e      *Engine
+	opt    workerOptions
+	mu     sync.Mutex
+	defs   map[string]map[int]workflow.Definition
+	scheds []workflow.ScheduleDef
+	state  workerState
+	passes sync.WaitGroup
+	freed  *waker // a pass ended, so a slot is free
+	looped *waker // a loop step ended (Idle)
+	stop   context.CancelCauseFunc
+}
+
+type workerState struct {
+	started, draining bool
+	running           int
+	steps             uint64 // loop steps done
+	quiet             uint64 // the last step that claimed nothing and fired nothing
+}
+
+type workerOptions struct {
+	queues      []string
+	slots       int
+	needs       []Capability
+	maxOf       []maxOf
+	outside     func(ctx context.Context, key string) (int, error)
+	liveWithin  time.Duration
+	strict      bool
+	manual      bool
+	unserved    time.Duration
+	holdsExtras []string
+}
+
+type maxOf struct {
+	prefix string
+	fn     func(ctx context.Context, key string) (Limit, error)
+}
+
+// WorkerOption is an option of Engine.Worker.
+type WorkerOption interface{ workerOpt(*workerOptions) }
+
+type workerFunc func(*workerOptions)
+
+func (f workerFunc) workerOpt(o *workerOptions) { f(o) }
+
+// Queues are the queues the worker claims from; none: every queue.
+func Queues(names ...string) WorkerOption {
+	return workerFunc(func(o *workerOptions) { o.queues = append(o.queues, names...) })
+}
+
+// Slots is how many passes the worker runs at once; 0: ten.
+func Slots(n int) WorkerOption { return workerFunc(func(o *workerOptions) { o.slots = n }) }
+
+// Needs makes Register refuse (ErrUnsupported) on a backend without one of
+// the abilities.
+func Needs(caps ...Capability) WorkerOption {
+	return workerFunc(func(o *workerOptions) { o.needs = append(o.needs, caps...) })
+}
+
+// MaxOf reads a limit key's cap at each admission from the app: for each key
+// with the prefix, the answer is written to the key's row before room is
+// checked. An error, or an invalid Limit, keeps the stored cap (the LimitBy
+// maximum on a key's first admission) and is logged.
+func MaxOf(prefix string, fn func(ctx context.Context, key string) (Limit, error)) WorkerOption {
+	return workerFunc(func(o *workerOptions) { o.maxOf = append(o.maxOf, maxOf{prefix: prefix, fn: fn}) })
+}
+
+// HeldOutside counts the slots of a key held outside this engine (live v0.2
+// runs during a move); an error admits nothing under that key.
+func HeldOutside(fn func(ctx context.Context, key string) (int, error)) WorkerOption {
+	return workerFunc(func(o *workerOptions) { o.outside = fn })
+}
+
+// LiveWithin is how long a worker counts as live for its flows after its
+// last claim or renewal; 0: one minute.
+func LiveWithin(d time.Duration) WorkerOption {
+	return workerFunc(func(o *workerOptions) { o.liveWithin = d })
+}
+
+// StrictStrand makes Start refuse (ErrWouldStrand) while live runs of one of
+// the worker's flows are pinned to an older version it has no body for.
+func StrictStrand() WorkerOption { return workerFunc(func(o *workerOptions) { o.strict = true }) }
+
+// ManualVersions makes a flow row this worker creates start in manual mode.
+func ManualVersions() WorkerOption { return workerFunc(func(o *workerOptions) { o.manual = true }) }
+
+// UnservedAfter is how long a due run with no live worker serving its
+// version waits before the worker reports it; 0: five minutes.
+func UnservedAfter(d time.Duration) WorkerOption {
+	return workerFunc(func(o *workerOptions) { o.unserved = d })
+}
+
+// Worker makes a worker on the engine.
+func (e *Engine) Worker(opts ...WorkerOption) *Worker {
+	o := workerOptions{slots: 10, liveWithin: time.Minute, unserved: 5 * time.Minute}
+	for _, op := range opts {
+		op.workerOpt(&o)
+	}
+	w := &Worker{e: e, opt: o, defs: map[string]map[int]workflow.Definition{}, freed: newWaker(), looped: newWaker()}
+	e.mu.Lock()
+	e.workers = append(e.workers, w)
+	e.mu.Unlock()
+	return w
+}
+
+// Register adds flow bodies. A flow may have several versions; each version
+// once. A Ref has no body and is refused.
+func (w *Worker) Register(defs ...workflow.Definition) error {
+	if err := w.needs(); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state.started {
+		return fmt.Errorf("%w: Register after Start", workflow.ErrMisuse)
+	}
+	for _, d := range defs {
+		if err := d.Err(); err != nil {
+			return err
+		}
+		if !hostkit.SettingsOf(d).Body {
+			return fmt.Errorf("%w: %s is a Ref: a worker runs only flows defined in this program", workflow.ErrMisuse, d.Name())
+		}
+		v := max(d.Version(), 1)
+		if _, ok := w.defs[d.Name()][v]; ok {
+			return fmt.Errorf("%w: flow %s version %d is registered twice", workflow.ErrMisuse, d.Name(), v)
+		}
+		if w.defs[d.Name()] == nil {
+			w.defs[d.Name()] = map[int]workflow.Definition{}
+		}
+		w.defs[d.Name()][v] = d
+		w.e.define(d)
+	}
+	return nil
+}
+
+// needs refuses a backend without an ability the worker needs.
+func (w *Worker) needs() error {
+	for _, c := range w.opt.needs {
+		if err := w.e.need(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// served is what this worker declares with each claim.
+func (w *Worker) served() map[string]ServedFlow {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := map[string]ServedFlow{}
+	for name, vs := range w.defs {
+		var f ServedFlow
+		for v, d := range vs {
+			s := hostkit.SettingsOf(d)
+			f.Versions = append(f.Versions, ServedVersion{Version: v, UpgradeFrom: d.UpgradeFrom(), ContinueFrom: d.ContinueFrom(),
+				Queue: s.Queue, Timeout: s.Timeout})
+		}
+		slices.SortFunc(f.Versions, func(a, b ServedVersion) int { return a.Version - b.Version })
+		out[name] = f
+	}
+	return out
+}
+
+// definition is the body of a version this worker registered.
+func (w *Worker) definition(flow string, v int) (workflow.Definition, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	d, ok := w.defs[flow][v]
+	return d, ok
+}
+
+// holds are the keys this worker's codec has, as a claim names them.
+func (w *Worker) holds() []string {
+	c := w.e.opt.codec
+	out := []string{"codec:" + c.Name()}
+	if scheme := hostkit.KeyHashScheme(c); strings.HasPrefix(scheme, "hmac-sha256/") {
+		out = append(out, "hash:"+strings.TrimPrefix(scheme, "hmac-sha256/"))
+	}
+	return append(out, w.opt.holdsExtras...)
+}

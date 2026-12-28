@@ -1,0 +1,181 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
+	"github.com/ubgo/workflow/journal"
+)
+
+// pass is one claimed run on its way through one pass.
+type pass struct {
+	w    *Worker
+	e    *Engine
+	c    Claimed
+	def  workflow.Definition
+	id   workflow.RunID
+	sent time.Time // when the claim that leased it was sent
+}
+
+// runPass runs the pass of one claimed run, and frees its slot.
+func (w *Worker) runPass(ctx context.Context, c Claimed, sent time.Time) {
+	defer w.passEnded()
+	p := &pass{w: w, e: w.e, c: c, id: c.Row.ID, sent: sent}
+	def, ok := w.definition(c.Row.Flow, c.Body)
+	if !ok { // the claim named a body this worker did not declare: give it back
+		p.giveBack(ctx, 0, nil)
+		return
+	}
+	p.def = def
+	p.run(ctx)
+}
+
+// run admits the run under its limits, keeps its lease, runs the pass and
+// settles it.
+func (p *pass) run(ctx context.Context) {
+	k := p.e.keep(ctx, p.id, p.c.Lease, p.sent)
+	defer k.stop()
+	if !p.admit(k) {
+		return
+	}
+	if !p.holding(ctx, func() { p.emit(journal.Observed{Status: journal.RunRunning}) }) {
+		return
+	}
+	res := p.once(k.ctx)
+	p.settle(ctx, k, res)
+}
+
+// once runs one pass under the run's whole-run timeout.
+func (p *pass) once(ctx context.Context) journal.PassResult {
+	now, err := p.e.now(ctx)
+	if err != nil {
+		return journal.PassResult{End: journal.PassLost, Err: err}
+	}
+	limit := hostkit.SettingsOf(p.def).Timeout
+	if limit > 0 {
+		left := p.c.Begun.TimeoutFrom.Add(limit).Sub(now)
+		if left <= 0 {
+			return journal.PassResult{End: journal.PassCancelled, Err: hostkit.RunTimeout, Saved: hostkit.Save(p.e.opt.codes, hostkit.RunTimeout)}
+		}
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		t := p.e.opt.clock.NewTimer(left)
+		defer t.Stop()
+		go func() {
+			select {
+			case <-t.C():
+				cancel(hostkit.RunTimeout)
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return p.def.Pass(ctx, p.request(now))
+}
+
+// request is what the pass is told.
+func (p *pass) request(now time.Time) journal.PassRequest {
+	o := p.e.opt
+	return journal.PassRequest{Run: p.id, Lease: p.c.Lease, Journal: p.e.be, Begun: p.c.Begun, Now: now, Clock: p.e.be.Now, Grace: o.grace,
+		Codes: codesOf(o.codes), Codec: o.codec, Starter: &starter{e: p.e, parent: p.c.Row}, DryRun: p.c.Begun.Dry,
+		CheckGoroutines: o.checkGoroutines || inTest(), MaxReclaims: o.maxReclaims, Limits: o.history, Observe: p.e.observer(),
+		Intercept: o.intercept}
+}
+
+// codesOf keeps a nil table a nil interface.
+func codesOf(t *workflow.ErrorCodes) journal.Codes {
+	if t == nil {
+		return nil
+	}
+	return t
+}
+
+// settle writes how the pass ended. A pass whose lease was lost settles
+// nothing: the run comes back when its lease ends.
+func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) {
+	if k.lost() {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	now, err := p.e.now(ctx)
+	if err != nil {
+		p.e.logf(slog.LevelWarn, "settle: no clock", "run", p.id, "err", err)
+		return
+	}
+	set := res.Settlement(p.id, now)
+	if res.End == journal.PassLost && res.GaveBack {
+		set.DueAt = now.Add(p.e.opt.giveBack)
+	}
+	p.timeoutDue(&set)
+	k.stop()
+	if err := p.e.be.Settle(ctx, p.c.Lease, set); err != nil {
+		if !errors.Is(err, journal.ErrLeaseLost) {
+			p.e.logf(slog.LevelWarn, "settle failed", "run", p.id, "err", err)
+		}
+		return
+	}
+	p.e.wake.Notify()
+	if !set.Abandon {
+		p.emit(journal.Observed{Status: set.Status, Err: res.Err})
+	}
+}
+
+// timeoutDue makes a parked run due at its whole-run timeout, so a claim
+// finds it then and ends it cancelled.
+func (p *pass) timeoutDue(set *journal.Settlement) {
+	limit := hostkit.SettingsOf(p.def).Timeout
+	if limit <= 0 || set.Abandon || (set.Status != journal.RunWaiting && set.Status != journal.RunQueued) || set.Continue != nil {
+		return
+	}
+	end := p.c.Begun.TimeoutFrom.Add(limit)
+	if set.DueAt.IsZero() || end.Before(set.DueAt) {
+		set.DueAt = end
+	}
+}
+
+// giveBack hands the run back unsettled, due after d.
+func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) {
+	ctx = context.WithoutCancel(ctx)
+	now, err := p.e.now(ctx)
+	if err != nil {
+		return
+	}
+	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: needs}
+	if d > 0 {
+		set.DueAt = now.Add(d)
+	}
+	if err := p.e.be.Settle(ctx, p.c.Lease, set); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+		p.e.logf(slog.LevelWarn, "give back failed", "run", p.id, "err", err)
+	}
+}
+
+// holding runs fn while the run is leased and before the pass. When fn
+// panics (a host's Observer), the run is given back first, after the
+// give-back delay so a broken observer does not run it in circles, and the
+// panic is logged: the worker lives on.
+func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
+	defer func() {
+		if ok {
+			return
+		}
+		r := recover()
+		p.giveBack(ctx, p.e.opt.giveBack, nil)
+		p.e.logf(slog.LevelError, "an observer panicked before the pass; the run was given back", "run", p.id, "panic", r)
+	}()
+	fn()
+	return true
+}
+
+// emit tells the observers about the run.
+func (p *pass) emit(o journal.Observed) {
+	f := p.e.observer()
+	if f == nil {
+		return
+	}
+	o.Run, o.Flow, o.Version, o.Instance = p.id, p.c.Row.Flow, p.c.Body, p.c.Begun.Instance
+	f(o)
+}

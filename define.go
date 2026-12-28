@@ -203,6 +203,9 @@ func (fl Flow[In, Out]) Err() error { return fl.settings().bad }
 
 func (fl Flow[In, Out]) definition() flowSettings { return fl.settings() }
 
+// hasBody reports whether the flow has a function: a Ref has none.
+func (fl Flow[In, Out]) hasBody() bool { return fl.d != nil && fl.d.fn != nil }
+
 // Key addresses the run of this flow that holds a key.
 func (fl Flow[In, Out]) Key(key string) RunRef { return RunRef{Flow: fl.Name(), Key: key} }
 

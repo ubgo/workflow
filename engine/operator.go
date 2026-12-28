@@ -1,0 +1,146 @@
+package engine
+
+import (
+	"context"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Get reads a run's row.
+func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (RunRow, error) {
+	return e.find(ctx, ref)
+}
+
+// Resume makes a changed or failed run due again as it stands (design
+// 6.10). A plain job that failed is refused (ErrMisuse): start it again.
+func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
+	row, err := e.find(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if err := e.be.Resume(ctx, row.ID); err != nil {
+		return err
+	}
+	e.wake.Notify()
+	return nil
+}
+
+// Reset starts the run's next attempt from one call, under an operator
+// lease that the reset's own write ends.
+func (e *Engine) Reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) error {
+	row, err := e.find(ctx, ref)
+	if err != nil {
+		return err
+	}
+	lease, err := e.be.AcquireForOperator(ctx, row.ID)
+	if err != nil {
+		return err
+	}
+	if req.Now.IsZero() {
+		if req.Now, err = e.now(ctx); err != nil {
+			e.giveBackOperator(row.ID, lease)
+			return err
+		}
+	}
+	if err := e.be.Reset(ctx, row.ID, lease, req); err != nil {
+		e.giveBackOperator(row.ID, lease)
+		return err
+	}
+	e.wake.Notify()
+	return nil
+}
+
+// giveBackOperator ends an operator lease whose change failed, the run left
+// as it was.
+func (e *Engine) giveBackOperator(run workflow.RunID, lease journal.Lease) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = e.be.Settle(ctx, lease, journal.Settlement{Run: run, Abandon: true})
+}
+
+// PlanReset previews a reset without changing anything: what runs again and
+// which effects have no key.
+func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) (journal.ResetPlan, error) {
+	vw, ok := e.be.(Viewer)
+	if !ok || !e.Has(CapView) {
+		return journal.ResetPlan{}, unsupported(CapView)
+	}
+	row, err := e.find(ctx, ref)
+	if err != nil {
+		return journal.ResetPlan{}, err
+	}
+	v, err := vw.View(ctx, row.ID)
+	if err != nil {
+		return journal.ResetPlan{}, err
+	}
+	return journal.PlanReset(v, req, func(id workflow.RunID) (journal.View, error) { return vw.View(ctx, id) })
+}
+
+// Pause stops claims of a queue or a flow; Unpause lets them go on.
+func (e *Engine) Pause(ctx context.Context, t PauseTarget) error { return e.setPaused(ctx, t, true) }
+
+// Unpause lets claims of a paused queue or flow go on.
+func (e *Engine) Unpause(ctx context.Context, t PauseTarget) error { return e.setPaused(ctx, t, false) }
+
+func (e *Engine) setPaused(ctx context.Context, t PauseTarget, paused bool) error {
+	p, ok := e.be.(Pauser)
+	if !ok || !e.Has(CapPause) {
+		return unsupported(CapPause)
+	}
+	if err := p.SetPaused(ctx, t, paused); err != nil {
+		return err
+	}
+	e.wake.Notify()
+	return nil
+}
+
+// Paused lists the paused queues and flows.
+func (e *Engine) Paused(ctx context.Context) ([]PauseTarget, error) {
+	p, ok := e.be.(Pauser)
+	if !ok || !e.Has(CapPause) {
+		return nil, unsupported(CapPause)
+	}
+	return p.Paused(ctx)
+}
+
+// Query reads a page of runs.
+func (e *Engine) Query(ctx context.Context, q RunQuery) (RunPage, error) {
+	qr, ok := e.be.(Querier)
+	if !ok || !e.Has(CapQuery) {
+		return RunPage{}, unsupported(CapQuery)
+	}
+	return qr.Query(ctx, q)
+}
+
+// CancelMatching cancels up to q.Limit matching runs, each as Cancel does.
+func (e *Engine) CancelMatching(ctx context.Context, q RunQuery) (int, error) {
+	qr, ok := e.be.(Querier)
+	if !ok || !e.Has(CapQuery) {
+		return 0, unsupported(CapQuery)
+	}
+	n, err := qr.CancelMatching(ctx, q)
+	if n > 0 {
+		e.wake.Notify()
+	}
+	return n, err
+}
+
+// Prune deletes up to n final runs that ended before the time.
+func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error) {
+	p, ok := e.be.(Pruner)
+	if !ok || !e.Has(CapPrune) {
+		return 0, unsupported(CapPrune)
+	}
+	return p.Prune(ctx, before, n)
+}
+
+// Nodes lists the worker processes seen within the window.
+func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]NodeInfo, error) {
+	nk, ok := e.be.(NodeKeeper)
+	if !ok || !e.Has(CapNodes) {
+		return nil, unsupported(CapNodes)
+	}
+	return nk.Nodes(ctx, within)
+}

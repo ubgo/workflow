@@ -1,0 +1,193 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Start implements workflow.Host: it creates the run, or finds the run its
+// key names (ErrExists, with that run's ref).
+func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	ref := workflow.RunRef{Flow: req.Flow}
+	nr, err := e.newRun(ctx, req)
+	if err != nil {
+		return ref, err
+	}
+	keys, err := e.startKeys(req)
+	if err != nil {
+		return ref, err
+	}
+	if err := e.admitStart(ctx, &nr, keys); err != nil {
+		return ref, err
+	}
+	cs, err := e.be.Create(ctx, nr)
+	if err != nil {
+		return ref, err
+	}
+	e.wake.Notify()
+	c := cs[0]
+	ref.ID = c.ID
+	if !c.Existing {
+		return ref, nil
+	}
+	if nr.Signal != nil && !c.Pruned { // the signal goes to the run the key names
+		if err := e.be.Deliver(ctx, c.ID, *nr.Signal); err != nil {
+			return ref, err
+		}
+		e.wake.Notify()
+	}
+	if c.Pruned && nr.Signal != nil {
+		return ref, fmt.Errorf("%w: run %s", workflow.ErrRunEnded, c.ID)
+	}
+	return ref, fmt.Errorf("%w: run %s holds the key %q", workflow.ErrExists, c.ID, req.Key)
+}
+
+// newRun is a start as the backend writes it: the input sealed through the
+// codec, its fingerprint and the run's ids.
+func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest) (NewRun, error) {
+	if req.Flow == "" || len(req.Input) == 0 {
+		return NewRun{}, fmt.Errorf("%w: a start needs a flow and an input", workflow.ErrMisuse)
+	}
+	if err := e.reserved(req); err != nil {
+		return NewRun{}, err
+	}
+	if err := e.startStrands(req.Flow, req.Version); err != nil {
+		return NewRun{}, err
+	}
+	if d, ok := e.bodyOrAny(req.Flow, req.Version); ok {
+		if err := d.CheckInput(req.Input); err != nil {
+			return NewRun{}, err
+		}
+	}
+	codec := e.opt.codec
+	nr := NewRun{ID: journal.NewRunID(), Flow: req.Flow, Key: req.Key, KeepKey: req.KeepKey, Instance: journal.NewInstanceID(),
+		LibraryKey: req.Origin.FromLibrary(), Writer: req.Writer, Version: req.Version, Dry: req.Origin.Dry(), Labels: req.Labels,
+		Source: req.Source, DueAt: req.At, Queue: req.Queue, Priority: req.Priority, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec)}
+	scheme, err := e.schemeFor(ctx, req.Flow, req.Key, nr.KeyHash)
+	if err != nil {
+		return NewRun{}, err
+	}
+	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, scheme, req.Input); err != nil {
+		return NewRun{}, err
+	}
+	info := journal.CodecInfo{Run: nr.ID, RunKey: req.Key, Flow: req.Flow, Payload: journal.PayloadInput, Labels: req.Labels}
+	if nr.Input, err = hostkit.Seal(ctx, codec, info, req.Input); err != nil {
+		return NewRun{}, err
+	}
+	if req.Signal != nil {
+		rec, err := e.signalRecord(ctx, req.Flow, journal.CodecInfo{Run: nr.ID, RunKey: req.Key, Flow: req.Flow, Labels: req.Labels}, *req.Signal)
+		if err != nil {
+			return NewRun{}, err
+		}
+		nr.Signal = &rec
+	}
+	return nr, nil
+}
+
+// reserved refuses a start field the backend would drop.
+func (e *Engine) reserved(req workflow.StartRequest) error {
+	switch {
+	case req.Queue != "" && !e.Has(CapQueue):
+		return unsupported(CapQueue)
+	case req.Priority != 0 && !e.Has(CapPriority):
+		return unsupported(CapPriority)
+	case len(req.Labels) > 0 && !e.Has(CapLabels):
+		return unsupported(CapLabels)
+	}
+	return nil
+}
+
+// schemeFor is the hash scheme an input is compared under: the scheme of the
+// run its key names, else this host's.
+func (e *Engine) schemeFor(ctx context.Context, flow, key, own string) (string, error) {
+	if key == "" {
+		return own, nil
+	}
+	row, err := e.be.Get(ctx, workflow.RunRef{Flow: flow, Key: key})
+	switch {
+	case errors.Is(err, workflow.ErrNotFound):
+		return own, nil
+	case err != nil:
+		return "", err
+	case row.InputFP != "":
+		return hostkit.SchemeOf(row.InputFP), nil
+	}
+	return own, nil
+}
+
+// bodyOrAny is the body a version names, else any registered body.
+func (e *Engine) bodyOrAny(flow string, version int) (workflow.Definition, bool) {
+	if version > 0 {
+		if d, ok := e.body(flow, version); ok {
+			return d, true
+		}
+	}
+	return e.anyBody(flow)
+}
+
+// signalRecord is a delivery as the journal keeps it: checked against a body
+// of the flow when one is registered here, then sealed.
+func (e *Engine) signalRecord(ctx context.Context, flow string, info journal.CodecInfo, d workflow.Delivery) (journal.Record, error) {
+	if def, ok := e.anyBody(flow); ok {
+		if err := def.CheckSignal(d.Signal, d.Payload); err != nil {
+			return journal.Record{}, err
+		}
+	}
+	info.Payload = journal.PayloadSignal
+	out, err := hostkit.Seal(ctx, e.opt.codec, info, d.Payload)
+	if err != nil {
+		return journal.Record{}, err
+	}
+	now, err := e.now(ctx)
+	if err != nil {
+		return journal.Record{}, err
+	}
+	return journal.Record{ID: d.Signal, Output: out, Codec: e.opt.codec.Name(), Writer: d.Writer, DeliveryID: d.ID, At: now}, nil
+}
+
+// Deliver implements workflow.Host.
+func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
+	row, err := e.find(ctx, to)
+	if err != nil {
+		return err
+	}
+	rec, err := e.signalRecord(ctx, row.Flow, journal.CodecInfo{Run: row.ID, RunKey: row.Key, Flow: row.Flow, Labels: row.Labels}, d)
+	if err != nil {
+		return err
+	}
+	if err := e.be.Deliver(ctx, row.ID, rec); err != nil {
+		return err
+	}
+	e.wake.Notify()
+	return nil
+}
+
+// Cancel implements workflow.Host. A ref with a key and no id is refused
+// unless the key is kept: a later run may hold it.
+func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
+	row, err := e.find(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if ref.ID == "" && !row.KeepKey && !row.LibraryKey {
+		return fmt.Errorf("%w: cancel by the key %q, which is not kept: a later run may hold it; cancel by the run's id", workflow.ErrMisuse, ref.Key)
+	}
+	if err := e.be.Cancel(ctx, row.ID); err != nil {
+		return err
+	}
+	e.wake.Notify()
+	return nil
+}
+
+// find reads the run a ref names.
+func (e *Engine) find(ctx context.Context, ref workflow.RunRef) (RunRow, error) {
+	if ref.ID == "" && (ref.Flow == "" || ref.Key == "") {
+		return RunRow{}, fmt.Errorf("%w: a ref names a run by its id, or by its flow and key", workflow.ErrMisuse)
+	}
+	return e.be.Get(ctx, ref)
+}

@@ -39,4 +39,5 @@ var (
 type Settings struct {
 	Queue   string
 	Timeout time.Duration
+	Body    bool // false for a Ref: a worker refuses it
 }

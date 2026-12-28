@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -61,7 +62,7 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 			st.DueAt = nr.DueAt
 		}
 		b.meta[nr.ID] = &meta{keepKey: nr.KeepKey, library: nr.LibraryKey, source: nr.Source, tick: nr.Tick, queue: nr.Queue,
-			priority: nr.Priority, limits: nr.Limits}
+			priority: nr.Priority, limits: nr.Limits, reserved: reservedKeys(nr.Limits)}
 		if nr.Signal != nil {
 			if err := b.store.Deliver(ctx, nr.ID, *nr.Signal); err != nil {
 				return engine.Created{}, err
@@ -237,6 +238,11 @@ func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Set
 	if s.Now.IsZero() {
 		s.Now = b.clock.Now()
 	}
+	if s.Continue != nil { // the next generation's target, judged on the flow row as it is now
+		c := *s.Continue
+		c.Target, c.ContinueFrom = b.continueTarget(st)
+		s.Continue = &c
+	}
 	if err := b.store.Settle(ctx, lease, s); err != nil {
 		return err
 	}
@@ -251,4 +257,46 @@ func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Set
 		b.release(s.Run, false)
 	}
 	return nil
+}
+
+// continueTarget is the version the flow row gives a new run with the run's
+// id, and the ContinueFrom every live node serving it declares on its body of
+// that version (0 when one declares none, or no live node serves it).
+func (b *Backend) continueTarget(st *journal.RunState) (target, from int) {
+	row := b.flows[st.Flow]
+	if row == nil {
+		return 0, 0
+	}
+	target = row.current
+	if row.ramp > 0 && rampShare(st.Run) < row.rampPct {
+		target = row.ramp
+	}
+	now := b.clock.Now()
+	for _, n := range row.nodes {
+		if !row.live(n, now) {
+			continue
+		}
+		for _, v := range n.flow.Versions {
+			if v.Version != target {
+				continue
+			}
+			if v.ContinueFrom == 0 {
+				return target, 0
+			}
+			from = max(from, v.ContinueFrom)
+		}
+	}
+	return target, from
+}
+
+// reservedKeys are the library's own slots among a run's keys (a schedule's
+// SkipIfRunning): no body computes them, so the run keeps them for good.
+func reservedKeys(keys []journal.LimitKey) []journal.LimitKey {
+	var out []journal.LimitKey
+	for _, k := range keys {
+		if strings.HasPrefix(k.Key, "~") {
+			out = append(out, k)
+		}
+	}
+	return out
 }

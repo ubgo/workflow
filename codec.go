@@ -384,7 +384,8 @@ func init() {
 			return hostkit.Settings{}
 		}
 		s := d.definition()
-		return hostkit.Settings{Queue: s.queue, Timeout: s.timeout}
+		b, _ := def.(interface{ hasBody() bool })
+		return hostkit.Settings{Queue: s.queue, Timeout: s.timeout, Body: b != nil && b.hasBody()}
 	}
 	hostkit.RunTimeout = errRunTimeout
 }

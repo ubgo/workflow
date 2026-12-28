@@ -63,16 +63,17 @@ func (b *Backend) Admit(_ context.Context, a engine.Admission) (bool, error) {
 		return false, journal.ErrLeaseLost
 	}
 	m := b.meta[a.Run]
-	m.limits = slices.Clone(a.Keys)
+	keys := append(slices.Clone(a.Keys), m.reserved...)
+	m.limits = keys
 	for k := range m.held { // a key the run no longer names is given back
-		if !slices.ContainsFunc(a.Keys, func(l journal.LimitKey) bool { return l.Key == k }) {
+		if !slices.ContainsFunc(keys, func(l journal.LimitKey) bool { return l.Key == k }) {
 			delete(m.held, k)
 		}
 	}
-	for _, k := range a.Keys {
+	for _, k := range keys {
 		b.capFor(k, a.Max)
 	}
-	for _, k := range a.Keys {
+	for _, k := range keys {
 		if m.held[k.Key] {
 			continue
 		}
@@ -86,7 +87,7 @@ func (b *Backend) Admit(_ context.Context, a engine.Admission) (bool, error) {
 	if m.held == nil {
 		m.held = map[string]bool{}
 	}
-	for _, k := range a.Keys {
+	for _, k := range keys {
 		m.held[k.Key] = true
 	}
 	return true, nil
@@ -127,7 +128,7 @@ func (b *Backend) Holding(_ context.Context, key string) (int, engine.Limit, err
 	}
 	row := b.limits[key]
 	if row == nil || !row.set {
-		return n, engine.NoLimit, nil
+		return n, engine.Limit{}, nil // no cap stored yet
 	}
 	return n, row.max, nil
 }

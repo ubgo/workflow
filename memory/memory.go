@@ -45,9 +45,10 @@ type meta struct {
 	queue    string
 	priority int
 	limits   []journal.LimitKey
-	held     map[string]bool // the limit keys whose slot the run holds
-	blocked  string          // a full key it waits for
-	ended    time.Time       // when a key that is not kept was freed
+	reserved []journal.LimitKey // the library's own slots it was created with
+	held     map[string]bool    // the limit keys whose slot the run holds
+	blocked  string             // a full key it waits for
+	ended    time.Time          // when a key that is not kept was freed
 }
 
 // Option sets up a Backend.

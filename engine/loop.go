@@ -1,0 +1,191 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/ubgo/workflow"
+)
+
+// errDrained stops a worker that drained.
+var errDrained = errors.New("engine: the worker drained")
+
+// Start runs the worker until ctx ends or Drain returns: it writes its
+// schedules, then claims and runs passes. A failed claim is logged and tried
+// again at the next poll; it never ends the loop.
+func (w *Worker) Start(ctx context.Context) error {
+	if err := w.begin(ctx); err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	w.mu.Lock()
+	w.stop = stop
+	w.mu.Unlock()
+	defer stop(nil)
+	for {
+		wake, freed := w.e.wake.C(), w.freed.C()
+		busy := w.step(ctx)
+		if ctx.Err() != nil {
+			w.passes.Wait()
+			if errors.Is(context.Cause(ctx), errDrained) {
+				return nil
+			}
+			return context.Cause(ctx)
+		}
+		if busy {
+			continue // a claim that filled its slots may find more due work
+		}
+		t := w.e.opt.clock.NewTimer(w.e.opt.poll)
+		select {
+		case <-ctx.Done():
+		case <-wake:
+		case <-freed:
+		case <-t.C():
+		}
+		t.Stop()
+	}
+}
+
+// begin checks the worker and writes its schedules, once.
+func (w *Worker) begin(ctx context.Context) error {
+	if w.e.opt.startOnly {
+		return fmt.Errorf("%w: a start-only engine runs no worker", workflow.ErrMisuse)
+	}
+	if err := w.needs(); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	if w.state.started {
+		w.mu.Unlock()
+		return fmt.Errorf("%w: the worker was started already", workflow.ErrMisuse)
+	}
+	w.state.started = true
+	w.mu.Unlock()
+	if err := w.strandCheck(ctx); err != nil {
+		return err
+	}
+	return w.putSchedules(ctx)
+}
+
+// step is one turn of the loop: claim what fits the free slots, fire due
+// schedules. It reports whether it found work, so the loop looks again at
+// once.
+func (w *Worker) step(ctx context.Context) bool {
+	n := w.claim(ctx)
+	fired := 0
+	if !w.e.opt.noScheduler {
+		fired = w.fireDue(ctx)
+	}
+	w.mu.Lock()
+	w.state.steps++
+	if n == 0 && fired == 0 && w.state.running == 0 {
+		w.state.quiet = w.state.steps
+	}
+	full := w.state.running >= w.opt.slots
+	w.mu.Unlock()
+	w.looped.Notify()
+	return (n > 0 || fired > 0) && !full
+}
+
+// claim takes due runs for the free slots and starts a pass for each.
+func (w *Worker) claim(ctx context.Context) int {
+	w.mu.Lock()
+	free := w.opt.slots - w.state.running
+	if w.state.draining {
+		free = 0
+	}
+	w.mu.Unlock()
+	req := ClaimRequest{Node: w.e.opt.node, Flows: w.served(), Max: max(free, 0), Lease: w.e.opt.lease, Holds: w.holds(),
+		LiveWithin: w.opt.liveWithin}
+	if len(w.opt.queues) > 0 && w.e.Has(CapQueue) {
+		req.Queues = w.opt.queues
+	}
+	sent := w.e.opt.clock.Now()
+	cs, err := w.e.be.Claim(ctx, req)
+	if err != nil {
+		if ctx.Err() == nil {
+			w.e.logf(slog.LevelWarn, "claim failed", "err", err)
+		}
+	}
+	for _, c := range cs {
+		w.mu.Lock()
+		w.state.running++
+		w.mu.Unlock()
+		w.passes.Add(1)
+		go w.runPass(ctx, c, sent)
+	}
+	return len(cs)
+}
+
+// passEnded frees the pass's slot.
+func (w *Worker) passEnded() {
+	w.mu.Lock()
+	w.state.running--
+	w.mu.Unlock()
+	w.passes.Done()
+	w.freed.Notify()
+}
+
+// Drain stops claiming, lets the running passes finish or park, and returns
+// once they have; Start then returns nil. A pass that ctx interrupts is given
+// back with no try counted.
+func (w *Worker) Drain(ctx context.Context) error {
+	w.mu.Lock()
+	w.state.draining = true
+	stop := w.stop
+	w.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		w.passes.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	if stop != nil {
+		stop(errDrained)
+	}
+	w.passes.Wait()
+	return ctx.Err()
+}
+
+// Idle returns once the worker has run a full step that claimed nothing,
+// fired nothing and had no pass running, after Idle was called: everything
+// due by the backend's clock has run. It is the barrier tests wait on
+// instead of a quiet window.
+func (w *Worker) Idle(ctx context.Context) error {
+	w.mu.Lock()
+	from := w.state.steps
+	w.mu.Unlock()
+	w.e.wake.Notify()
+	for {
+		ch := w.looped.C()
+		w.mu.Lock()
+		quiet := w.state.quiet > from+1 // a step under way when Idle was called may have missed what came just before
+		w.mu.Unlock()
+		if quiet {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-ch:
+		}
+	}
+}
+
+// Idle returns once every worker of the engine is idle (Worker.Idle).
+func (e *Engine) Idle(ctx context.Context) error {
+	e.mu.Lock()
+	ws := append([]*Worker(nil), e.workers...)
+	e.mu.Unlock()
+	for _, w := range ws {
+		if err := w.Idle(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
