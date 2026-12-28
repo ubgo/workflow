@@ -30,7 +30,15 @@ func Open(path string) (*journal.Store, *sql.DB, error) {
 
 // Update implements journal.Table: a transaction that takes SQLite's write
 // lock when it begins, so two processes never read the same run for change.
+// A ctx already done is refused; once begun, the transaction runs to its end
+// on a ctx no cancel reaches. database/sql rolls a transaction back when its
+// ctx ends, and the Exec or Commit after it answers ErrTxDone, not the
+// caller's cancel, and may leave the write lock held.
 func (t table) Update(ctx context.Context, fn func(journal.Tx) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
 	sqlTx, err := t.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
