@@ -63,8 +63,10 @@
 //     or failed), from its first try's start to its end, by the host's
 //     clock, with the attributes of workflow.call.records.
 //   - workflow.run.status_changes (counter): every change of a run's status
-//     the host shows, with workflow.flow and workflow.run.status (queued,
-//     running, waiting, done, failed, changed, cancelled, continued).
+//     the host shows, with workflow.flow and workflow.run.status: the
+//     statuses a pass starts in or ends with (running, waiting, queued,
+//     done, failed, changed, cancelled). RunInline also shows continued when
+//     a generation ends in ContinueAsNew; the engine does not.
 //   - workflow.runs.ended (counter): runs that stopped: done, failed, changed
 //     or cancelled, with workflow.flow and workflow.run.status. A failed run
 //     that a person resumes and that ends again is counted again.
