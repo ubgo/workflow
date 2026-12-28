@@ -1,0 +1,153 @@
+// Package undo undoes what a finished, failed or changed run made: it starts
+// a run of its own that calls the undo of every finished Do of the target, of
+// its old attempts and of every child run its Call and Spawn records started,
+// newest first. It is a library on the root package's exported names and the
+// journal seam, never part of the contract (design 4.7).
+//
+// Undo is never automatic. It refuses, and undoes nothing, while any finished
+// Do has no undo action passed, or any Do may have happened with an unknown
+// result, unless Skip names it: a partial rollback is never reported as a
+// success.
+package undo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// ErrNotCovered: the run has effects undo cannot cover: a finished Do with no
+// undo action passed, a Do that may have happened with an unknown result, a
+// compensation whose outcome is unknown, or a success whose key cannot be
+// told. Nothing was undone.
+var ErrNotCovered = errors.New("undo: effects not covered")
+
+// Undoer is an optional interface of a workflow.Action that can remove what
+// it made. Undo gets the call's input and the result it saved.
+type Undoer[In, Out any] interface {
+	CanUndo() bool
+	Undo(ctx context.Context, in In, out Out) error
+}
+
+// Action is an action the undo run can call by name. Make one with Undoable.
+// It is sealed, so it grows by methods.
+type Action interface {
+	Name() string
+	undo(ctx context.Context, d decoder, in, out []byte) error
+}
+
+type undoable[In, Out any] struct {
+	name string
+	u    Undoer[In, Out]
+}
+
+func (x undoable[In, Out]) Name() string { return x.name }
+
+func (x undoable[In, Out]) undo(ctx context.Context, d decoder, in, out []byte) error {
+	var i In
+	var o Out
+	if err := d.input(ctx, in, &i); err != nil {
+		return err
+	}
+	if err := d.output(ctx, out, &o); err != nil {
+		return err
+	}
+	return x.u.Undo(ctx, i, o)
+}
+
+// Undoable makes the undo Action of a, by a's name. It returns false when a
+// has no undo (no Undoer, or CanUndo false).
+func Undoable[In, Out any](a workflow.Action[In, Out]) (Action, bool) {
+	u, ok := any(a).(Undoer[In, Out])
+	if !ok || !u.CanUndo() {
+		return nil, false
+	}
+	return undoable[In, Out]{name: a.Name(), u: u}, true
+}
+
+// Option is an option of Run. It is sealed: only this package makes one.
+type Option interface{ undoOpt(*settings) }
+
+type settings struct{ skip map[string]bool }
+
+type skipOption []string
+
+func (s skipOption) undoOpt(c *settings) {
+	for _, k := range s {
+		c.skip[k] = true
+	}
+}
+
+// Skip names effects the caller dealt with by hand (or that need no undo), so
+// Run neither refuses over them nor undoes them. A name is the call's key as
+// the run page shows it ("charge#0"), and inside a child the parent's call
+// first ("pay#0/charge#0").
+func Skip(keys ...string) Option { return skipOption(keys) }
+
+// Result lists the effects an undo run undid, in the order it undid them.
+type Result struct {
+	Undone []string `json:"undone"`
+}
+
+// FlowName is the name of the flow an undo runs as. Its run id is the
+// target's with "/undo" after it.
+const FlowName = "workflow.undo"
+
+// Run undoes the effects of target on store, newest first, as a run of its
+// own (its id target + "/undo"), so an undo that crashes halfway resumes
+// without undoing anything twice. The actions are passed because no worker
+// is there to know them by name.
+//
+// Effects are counted by key: for an action that declares workflow.Keyed,
+// every success under one key is one effect, undone once with its newest
+// result; for any other action each success is its own effect. An effect
+// that a done compensation already undid (the saga link) is not undone
+// again, and neither is anything in a child whose Call it undid. A rehearsal
+// (a dry run) is refused with workflow.ErrMisuse: its effects never happened.
+func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
+	set := settings{skip: map[string]bool{}}
+	for _, o := range opts {
+		if o != nil {
+			o.undoOpt(&set)
+		}
+	}
+	byName := map[string]Action{}
+	for _, a := range actions {
+		if a == nil {
+			continue
+		}
+		if prev, ok := byName[a.Name()]; ok && prev != a {
+			return Result{}, fmt.Errorf("%w: two undo actions named %q", workflow.ErrMisuse, a.Name())
+		}
+		byName[a.Name()] = a
+	}
+	if _, err := planFor(ctx, store, target, byName, set.skip); err != nil {
+		return Result{}, err
+	}
+	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, t workflow.RunID) (Result, error) {
+		steps, err := workflow.Run(ctx, "plan", func(c context.Context) ([]step, error) {
+			return planFor(c, store, t, byName, set.skip)
+		})
+		if err != nil {
+			return Result{}, err
+		}
+		var res Result
+		for _, s := range steps {
+			if _, err := workflow.Run(ctx, s.ID, func(c context.Context) (bool, error) {
+				a := byName[s.Action]
+				if a == nil { // the plan was saved by a run given other actions
+					return false, workflow.Permanent(fmt.Errorf("%w: no undo action %q for %s", ErrNotCovered, s.Action, s.Path))
+				}
+				return true, a.undo(c, decoder{store: store, s: s}, s.Input, s.Output)
+			}); err != nil {
+				return res, err
+			}
+			res.Undone = append(res.Undone, s.Path)
+		}
+		return res, nil
+	})
+	return workflow.RunInline(ctx, fl, target, workflow.Store(store), workflow.RunIDOf(target+"/undo"))
+}

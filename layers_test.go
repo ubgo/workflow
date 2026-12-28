@@ -50,6 +50,7 @@ var layers = map[string]layer{
 	"sqlstore/pgxtx":               backends,
 	"workflowvet":                  operations,
 	"workflowvet/cmd/workflowvet":  operations,
+	"undo":                         libraries,
 }
 
 // layerPrefixes cover the modules whose packages all share one layer.

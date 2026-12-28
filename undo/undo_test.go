@@ -1,0 +1,360 @@
+package undo_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/undo"
+)
+
+// book records what the test actions did and undid.
+type book struct {
+	mu     sync.Mutex
+	undone []string
+}
+
+func (b *book) add(s string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.undone = append(b.undone, s)
+}
+
+func (b *book) list() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.undone)
+}
+
+// act is a test action with an undo.
+type act struct {
+	name  string
+	keyed bool
+	fail  func(in string) error
+	book  *book
+	runs  *int
+}
+
+func (a act) Name() string { return a.name }
+func (a act) Keyed() bool  { return a.keyed }
+func (a act) Run(_ context.Context, in string) (string, error) {
+	if a.runs != nil {
+		*a.runs++
+	}
+	if a.fail != nil {
+		if err := a.fail(in); err != nil {
+			return "", err
+		}
+	}
+	return a.name + "(" + in + ")", nil
+}
+func (a act) CanUndo() bool { return a.book != nil }
+func (a act) Undo(_ context.Context, in, out string) error {
+	a.book.add(a.name + ":" + in + "=" + out)
+	return nil
+}
+
+func actions(t *testing.T, as ...act) []undo.Action {
+	t.Helper()
+	var out []undo.Action
+	for _, a := range as {
+		u, ok := undo.Undoable[string, string](a)
+		if !ok {
+			t.Fatalf("%s has no undo", a.name)
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+func TestUndoNewestFirst(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge, mail := act{name: "charge", keyed: true, book: b}, act{name: "mail", book: b}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "mail", mail, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"mail#0", "charge#0"}; !slices.Equal(res.Undone, want) {
+		t.Fatalf("undone %v, want %v", res.Undone, want)
+	}
+	if want := []string{"mail:o1=mail(o1)", "charge:o1=charge(o1)"}; !slices.Equal(b.list(), want) {
+		t.Fatalf("book %v, want %v", b.list(), want)
+	}
+	// The undo is a run: asked again, it returns its saved result and undoes
+	// nothing twice.
+	if res, err = undo.Run(ctx, store, "order-1", actions(t, charge, mail)); err != nil || len(res.Undone) != 2 {
+		t.Fatalf("again: %v %v", res, err)
+	}
+	if len(b.list()) != 2 {
+		t.Fatalf("undone twice: %v", b.list())
+	}
+}
+
+func TestUndoRefusesWhatItCannotCover(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge, mail := act{name: "charge", keyed: true, book: b}, act{name: "mail", book: b}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "mail", mail, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := undo.Run(ctx, store, "order-1", actions(t, charge))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "mail#0") {
+		t.Fatalf("missing undo: %v", err)
+	}
+	if len(b.list()) != 0 {
+		t.Fatalf("a refused undo undid %v", b.list())
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge), undo.Skip("mail#0"))
+	if err != nil || !slices.Equal(res.Undone, []string{"charge#0"}) {
+		t.Fatalf("with Skip: %v %v", res, err)
+	}
+}
+
+func TestUndoRefusesAnUnknownOutcome(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	label := act{name: "label", book: b, fail: func(string) error { return errors.New("timed out") }}
+	declined := act{name: "card", book: b, fail: func(string) error { return workflow.Permanent(errors.New("declined")) }}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "label", label, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("the label did not fail")
+	}
+	_, err := undo.Run(ctx, store, "order-1", actions(t, charge, label))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "label#0") || !strings.Contains(err.Error(), "may have happened") {
+		t.Fatalf("unknown label: %v", err)
+	}
+	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge, label), undo.Skip("label#0")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A definite no did not happen: nothing to refuse over.
+	fl2 := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "card", declined, in)
+	})
+	if _, err := workflow.RunInline(ctx, fl2, "p1", workflow.Store(store), workflow.RunIDOf("pay-1")); err == nil {
+		t.Fatal("the card was not declined")
+	}
+	if res, err := undo.Run(ctx, store, "pay-1", actions(t, charge)); err != nil || !slices.Equal(res.Undone, []string{"charge#0"}) {
+		t.Fatalf("declined: %v %v", res, err)
+	}
+}
+
+// A reset runs a call again: a keyed one under the same key is one effect, an
+// unkeyed one is two.
+func TestUndoCountsByKey(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	failing := true
+	charge := act{name: "charge", keyed: true, book: b}
+	mail := act{name: "mail", book: b}
+	ship := act{name: "ship", book: b, fail: func(string) error {
+		if failing {
+			return workflow.Permanent(errors.New("no courier"))
+		}
+		return nil
+	}}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Do(ctx, "mail", mail, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "ship", ship, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("ship did not fail")
+	}
+	failing = false
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"), workflow.ResetFrom(journal.FromStart)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail, ship))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	for _, u := range b.list() {
+		name, _, _ := strings.Cut(u, ":")
+		count[name]++
+	}
+	if count["charge"] != 1 || count["mail"] != 2 || count["ship"] != 1 {
+		t.Fatalf("undone %v (%v): want one charge, two mails, one ship", b.list(), res.Undone)
+	}
+	if res.Undone[0] != "ship#0" || res.Undone[len(res.Undone)-1] != "mail#0" {
+		t.Fatalf("order %v: newest first", res.Undone)
+	}
+}
+
+// An effect its compensation undid is not undone again, and the compensation
+// needs no undo of its own.
+func TestUndoSkipsWhatACompensationUndid(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge, hold := act{name: "charge", keyed: true, book: b}, act{name: "hold", keyed: true, book: b}
+	refund := act{name: "refund", keyed: true}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "hold", hold, in); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		ref, ok := workflow.LastCall(ctx)
+		if !ok {
+			return "", errors.New("no last call")
+		}
+		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in)
+		return "", errors.Join(err, errors.New("courier gone"))
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("the order did not fail")
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge, hold))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.Undone, []string{"hold#0"}) {
+		t.Fatalf("undone %v, want only hold#0", res.Undone)
+	}
+}
+
+// Undo reaches into the child runs a Call started, at the Call's place.
+func TestUndoCoversChildren(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge, label, mail := act{name: "charge", keyed: true, book: b}, act{name: "label", keyed: true, book: b}, act{name: "mail", book: b}
+	pay := workflow.Define("payment", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "label", label, in)
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "pay", pay, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "mail", mail, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := undo.Run(ctx, store, "order-1", actions(t, mail, charge))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "pay#0/label#0") {
+		t.Fatalf("child effect with no undo: %v", err)
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, mail, charge, label))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"mail#0", "pay#0/label#0", "pay#0/charge#0"}; !slices.Equal(res.Undone, want) {
+		t.Fatalf("undone %v, want %v", res.Undone, want)
+	}
+}
+
+func TestUndoRefusesARehearsal(t *testing.T) {
+	ctx := context.Background()
+	store := journal.NewMemoryJournal()
+	v, err := store.View(ctx, "nothing")
+	if !errors.Is(err, journal.ErrNotFound) {
+		t.Fatalf("view of no run: %v %v", v, err)
+	}
+	if _, err := undo.Run(ctx, store, "nothing", nil); !errors.Is(err, journal.ErrNotFound) {
+		t.Fatalf("undo of no run: %v", err)
+	}
+	read := readOnly{}
+	fl := workflow.Define("probe", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "read", read, in)
+	})
+	if _, err := workflow.RunInline(ctx, fl, "x", workflow.Store(store), workflow.RunIDOf("probe-1"), workflow.DryRun()); err != nil {
+		t.Fatal(err)
+	}
+	runs := dryRuns(t, store)
+	if len(runs) != 1 {
+		t.Fatalf("dry runs %v", runs)
+	}
+	if _, err := undo.Run(ctx, store, runs[0], nil); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("undo of a rehearsal: %v", err)
+	}
+}
+
+type readOnly struct{}
+
+func (readOnly) Name() string                                     { return "read" }
+func (readOnly) ReadOnly() bool                                   { return true }
+func (readOnly) Run(_ context.Context, in string) (string, error) { return in, nil }
+
+// dryRuns finds the rehearsal's run id by its label through the Observer.
+func dryRuns(t *testing.T, store *journal.MemoryJournal) []workflow.RunID {
+	t.Helper()
+	var ids []workflow.RunID
+	fl := workflow.Define("probe", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "read", readOnly{}, in)
+	})
+	_, err := workflow.RunInline(context.Background(), fl, "y", workflow.Store(store), workflow.DryRun(), workflow.Observe(func(o workflow.Observed) {
+		if !slices.Contains(ids, o.Run) {
+			ids = append(ids, o.Run)
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+// Read-only calls need no undo.
+func TestUndoNeedsNoUndoForAReadOnlyCall(t *testing.T) {
+	ctx := context.Background()
+	fl := workflow.Define("probe", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "read", readOnly{}, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "x", workflow.Store(store), workflow.RunIDOf("probe-1")); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := undo.Run(ctx, store, "probe-1", nil); err != nil || len(res.Undone) != 0 {
+		t.Fatalf("%v %v", res, err)
+	}
+}
+
+func ExampleRun() {
+	fmt.Println(undo.FlowName)
+	// Output: workflow.undo
+}

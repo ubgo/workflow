@@ -1,0 +1,411 @@
+package undo
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// step is one effect the undo run undoes: saved by the plan call, so an undo
+// that resumes undoes the same list.
+type step struct {
+	ID       string            `json:"id"`   // the id of the Run that undoes it
+	Path     string            `json:"path"` // "charge#0", "pay#0/charge#0"
+	Action   string            `json:"action"`
+	Run      workflow.RunID    `json:"run"` // the run that made the effect
+	RunKey   string            `json:"runKey,omitempty"`
+	Flow     string            `json:"flow"`
+	Labels   map[string]string `json:"labels,omitempty"`
+	Key      string            `json:"key"`
+	Codec    string            `json:"codec,omitempty"`
+	OutCodec string            `json:"outCodec,omitempty"`
+	Input    []byte            `json:"in,omitempty"`
+	Output   []byte            `json:"out,omitempty"`
+}
+
+// planFor lists target's effects newest first, or refuses with ErrNotCovered
+// naming every effect it cannot cover.
+func planFor(ctx context.Context, store journal.InlineStore, target workflow.RunID, byName map[string]Action, skip map[string]bool) ([]step, error) {
+	v, err := store.View(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	if v.Dry {
+		return nil, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
+	}
+	p := &planner{ctx: ctx, store: store, byName: byName, skip: skip, seen: map[journal.RunID]bool{target: true}}
+	steps, err := p.walk(v, "")
+	if err != nil {
+		return nil, err
+	}
+	if len(p.problems) > 0 {
+		slices.Sort(p.problems)
+		return nil, fmt.Errorf("%w: %s; pass an undo for each, or undo.Skip(keys...) for those dealt with by hand", ErrNotCovered, strings.Join(slices.Compact(p.problems), "; "))
+	}
+	return steps, nil
+}
+
+type planner struct {
+	ctx      context.Context
+	store    journal.InlineStore
+	byName   map[string]Action
+	skip     map[string]bool
+	seen     map[journal.RunID]bool
+	problems []string
+}
+
+func (p *planner) refuse(path, why string) {
+	if !p.skip[path] {
+		p.problems = append(p.problems, path+" ("+why+")")
+	}
+}
+
+// rec is one record of a run with the stretch it sits in.
+type rec struct {
+	journal.Record
+	instance string
+	moved    bool // in an old attempt's or ended generation's history
+}
+
+// block is a run of steps that sits at one place in the run's order.
+type block struct {
+	seq   int64
+	steps []step
+}
+
+// walk plans one run: its own Do effects and, at the place of the Call or
+// Spawn that started them, its children's.
+func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
+	recs := records(v)
+	state := compensations(recs)
+	var blocks []block
+	add := func(r rec) {
+		blocks = append(blocks, block{seq: r.Seq, steps: []step{p.stepOf(v, r, prefix)}})
+	}
+	for _, group := range requests(recs) {
+		p.doEffects(v, prefix, recs, group, state, add)
+	}
+	children, err := p.children(v, prefix, recs, state)
+	if err != nil {
+		return nil, err
+	}
+	blocks = append(blocks, children...)
+	slices.SortStableFunc(blocks, func(a, b block) int { return cmp.Compare(b.seq, a.seq) })
+	var out []step
+	for _, b := range blocks {
+		out = append(out, b.steps...)
+	}
+	return out, nil
+}
+
+// records lists the run's calls in every kept attempt and generation, in the
+// order the store created them.
+func records(v journal.View) []rec {
+	var out []rec
+	keep := func(r journal.Record, instance string, moved bool) {
+		if r.Kind != journal.KindSignal && r.Kind != journal.KindEvent {
+			out = append(out, rec{Record: r, instance: instance, moved: moved})
+		}
+	}
+	for _, s := range v.Past {
+		for _, r := range s.Records {
+			keep(r, s.Instance, true)
+		}
+	}
+	for _, r := range v.Records {
+		if r.Input == nil {
+			r.Input = v.Inputs[r.Key]
+		}
+		keep(r, v.Instance, false)
+	}
+	slices.SortStableFunc(out, func(a, b rec) int { return cmp.Compare(a.Seq, b.Seq) })
+	return out
+}
+
+// outcome of one compensation as undo counts it; "" is none (a definite no,
+// or an operator who said the effect stands).
+type outcome = journal.Undone
+
+const none outcome = ""
+
+// compensations is the compensation state of each record that a compensating
+// call links back to, by its index in recs: unknown when any of its
+// compensating requests may or may not have undone it, else done when any did.
+func compensations(recs []rec) map[int]outcome {
+	type entry struct {
+		out     outcome
+		attempt int // a mark's: the compensating records up to it are in it
+		mark    bool
+	}
+	by := map[int]map[string]*entry{}
+	at := func(i int) map[string]*entry {
+		if by[i] == nil {
+			by[i] = map[string]*entry{}
+		}
+		return by[i]
+	}
+	for i, e := range recs {
+		for _, m := range e.Compensation {
+			o := m.Outcome
+			if o == journal.UndoneSettled {
+				o = none
+			}
+			at(i)[m.Request] = &entry{out: o, attempt: m.Attempt, mark: true}
+		}
+	}
+	for _, c := range recs {
+		if c.Compensates == "" {
+			continue
+		}
+		t := targetOf(recs, c)
+		if t < 0 {
+			continue
+		}
+		req := cmp.Or(c.Request, c.Key+"~a"+strconv.Itoa(c.Attempt))
+		o := none
+		switch {
+		case c.Status == journal.StatusDone:
+			o = journal.UndoneDone
+		case c.Unknown():
+			o = journal.UndoneUnknown
+		}
+		x := at(t)[req]
+		switch {
+		case x == nil:
+			at(t)[req] = &entry{out: o}
+		case x.mark && c.Attempt <= x.attempt: // the mark already holds it
+		case x.out == journal.UndoneDone: // done once is done
+		case o == none && x.out == journal.UndoneUnknown:
+			x.out = none
+		default:
+			x.out = o
+		}
+	}
+	state := map[int]outcome{}
+	for i, reqs := range by {
+		s := none
+		for _, x := range reqs {
+			if x.out == journal.UndoneUnknown {
+				s = journal.UndoneUnknown
+				break
+			}
+			if x.out == journal.UndoneDone {
+				s = journal.UndoneDone
+			}
+		}
+		state[i] = s
+	}
+	return state
+}
+
+// targetOf is the record c compensates: the one with that key that was
+// current when c was created, the newest created before it.
+func targetOf(recs []rec, c rec) int {
+	t := -1
+	for i, r := range recs {
+		if r.Seq >= c.Seq {
+			break
+		}
+		if r.Key == c.Compensates && r.instance == c.instance {
+			t = i
+		}
+	}
+	return t
+}
+
+// requests groups the run's Do effects by the request they made, each group
+// in creation order. A compensating call is never undone, and a read changes
+// nothing to undo.
+func requests(recs []rec) [][]int {
+	idx := map[string]int{}
+	var out [][]int
+	for i, r := range recs {
+		if r.Kind != journal.KindDo || r.Compensates != "" || r.ReadOnly {
+			continue
+		}
+		id := cmp.Or(r.Request, r.instance+"/"+r.Key+"~a"+strconv.Itoa(r.Attempt))
+		n, ok := idx[id]
+		if !ok {
+			n = len(out)
+			idx[id] = n
+			out = append(out, nil)
+		}
+		out[n] = append(out[n], i)
+	}
+	return out
+}
+
+// doEffects plans the effects of one request. A keyed action's successes
+// under one key are one effect; any other action's are one each.
+func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []int, state map[int]outcome, add func(rec)) {
+	first := recs[group[0]]
+	path := func(r rec) string { return prefix + r.Key }
+	keyed := slices.ContainsFunc(group, func(i int) bool { return recs[i].Keyed })
+	if !keyed {
+		for _, i := range group {
+			p.effect(recs[i], path(recs[i]), state[i], add)
+		}
+		return
+	}
+	// The key each try was sent under: a reset raises the decline count after
+	// moving a definite no, or an effect a done compensation undid.
+	byKey := map[int][]int{}
+	var keys []int
+	j := 0
+	for _, i := range group {
+		r := recs[i]
+		if _, ok := byKey[j]; !ok {
+			keys = append(keys, j)
+		}
+		byKey[j] = append(byKey[j], i)
+		if r.moved && (r.Declined() || state[i] == journal.UndoneDone) {
+			j++
+		}
+	}
+	done := 0
+	for _, i := range group {
+		if recs[i].Status == journal.StatusDone {
+			done++
+		}
+	}
+	if j != v.Declines[first.Request] && done > 1 {
+		p.refuse(path(first), "succeeded "+strconv.Itoa(done)+" times and the keys they were sent under cannot be told")
+		return
+	}
+	for _, k := range keys {
+		in := byKey[k]
+		newest := -1
+		s := none
+		for _, i := range in {
+			if recs[i].Status == journal.StatusDone {
+				newest = i
+			}
+			switch state[i] {
+			case journal.UndoneUnknown:
+				s = journal.UndoneUnknown
+			case journal.UndoneDone:
+				if s == none {
+					s = journal.UndoneDone
+				}
+			}
+		}
+		if newest < 0 {
+			last := recs[in[len(in)-1]]
+			if last.Unknown() {
+				p.refuse(path(last), last.Action+", "+string(last.Status)+": may have happened")
+			}
+			continue
+		}
+		p.effect(recs[newest], path(recs[newest]), s, add)
+	}
+}
+
+// effect plans one success, or one try whose outcome is unknown.
+func (p *planner) effect(r rec, path string, s outcome, add func(rec)) {
+	switch {
+	case r.Status != journal.StatusDone:
+		if r.Unknown() {
+			p.refuse(path, r.Action+", "+string(r.Status)+": may have happened")
+		}
+	case s == journal.UndoneDone: // its compensation undid it
+	case s == journal.UndoneUnknown:
+		p.refuse(path, r.Action+": its compensation may or may not have undone it")
+	case p.skip[path]:
+	case p.byName[r.Action] == nil:
+		p.refuse(path, r.Action+", finished, no undo given")
+	default:
+		add(r)
+	}
+}
+
+// children plans each child run a Call or Spawn of this run started, once,
+// at the place of the newest record that started it.
+func (p *planner) children(v journal.View, prefix string, recs []rec, state map[int]outcome) ([]block, error) {
+	type found struct {
+		link journal.ChildLink
+		at   int // index in recs of the Call or Spawn, -1 when gone
+	}
+	var order []journal.RunID
+	byRun := map[journal.RunID]found{}
+	look := func(links []journal.ChildLink, instance string) {
+		for _, l := range links {
+			at := -1
+			for i, r := range recs {
+				if r.Key == l.Record && r.instance == instance && (r.Kind == journal.KindCall || r.Kind == journal.KindSpawn) {
+					at = i
+				}
+			}
+			prev, ok := byRun[l.Run]
+			if !ok {
+				order = append(order, l.Run)
+			}
+			if !ok || at >= 0 && (prev.at < 0 || recs[at].Seq > recs[prev.at].Seq) {
+				byRun[l.Run] = found{link: l, at: at}
+			}
+		}
+	}
+	for _, s := range v.Past {
+		look(s.Children, s.Instance)
+	}
+	look(v.Children, v.Instance)
+	var out []block
+	for _, run := range order {
+		f := byRun[run]
+		if p.seen[run] {
+			continue
+		}
+		p.seen[run] = true
+		path := prefix + f.link.Record + "/"
+		var seq int64
+		if f.at >= 0 {
+			r := recs[f.at]
+			seq = r.Seq
+			if r.Kind == journal.KindSpawn {
+				path += itemOf(f.link.Identity) + "/"
+			}
+			switch state[f.at] {
+			case journal.UndoneDone: // the parent's compensation undid all of it
+				continue
+			case journal.UndoneUnknown:
+				p.refuse(prefix+f.link.Record, "its compensation may or may not have undone child run "+string(run))
+				continue
+			}
+		}
+		cv, err := p.store.View(p.ctx, run)
+		if errors.Is(err, journal.ErrNotFound) {
+			p.refuse(path[:len(path)-1], "child run "+string(run)+" is no longer kept")
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		steps, err := p.walk(cv, path)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, block{seq: seq, steps: steps})
+	}
+	return out, nil
+}
+
+// itemOf is a Spawn child's item key, "<hash>#<n>", from its identity.
+func itemOf(identity string) string { return identity[strings.LastIndexByte(identity, '/')+1:] }
+
+// stepOf is the undo step of one success.
+func (p *planner) stepOf(v journal.View, r rec, prefix string) step {
+	h := sha256.Sum256([]byte(string(v.Run) + "\x00" + r.Key + "\x00" + strconv.FormatInt(r.Seq, 10)))
+	return step{
+		ID: "undo-" + hex.EncodeToString(h[:8]), Path: prefix + r.Key, Action: r.Action,
+		Run: v.Run, RunKey: v.Key, Flow: v.Flow, Labels: v.Labels, Key: r.Key,
+		Codec: r.Codec, OutCodec: r.OutputCodec(), Input: r.Input, Output: r.Output,
+	}
+}
