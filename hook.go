@@ -106,8 +106,8 @@ func (p *pass) guardHost() {
 // one before it built. A Before is watch-only (design 4.2): the ctx it returns
 // gives the try values only (valuesCtx, as WithValues does), never a deadline
 // or a cancel, and its
-// panic is recovered and changes nothing; the host reports it (RunInline,
-// inlineRun.hooksOf).
+// panic is recovered and changes nothing; the host reports it, having
+// wrapped its hooks with watchHooks (RunInline and the engine alike).
 func (p *pass) before(ctx context.Context, info CallInfo) context.Context {
 	for _, h := range p.req.Hooks {
 		if h.Before == nil {
@@ -146,6 +146,38 @@ func (p *pass) after(ctx context.Context, info CallInfo, saved *journal.SavedErr
 			defer func() { _ = recover() }()
 			a(ctx, in, res)
 		}()
+	}
+}
+
+// watchHooks gives a host's hooks to a pass, each wrapped so that its panic
+// is recovered there and handed to report (which hook, the call, the value),
+// then changes nothing: hooks are watch-only (design 4.2), and a Before that
+// panicked leaves the ctx as it got it. RunInline and the engine both wrap
+// their hooks with it (the engine through hostkit.WatchHooks), so a hook's
+// panic is treated the same on both paths. report must not panic.
+func watchHooks(hooks []Hooks, report func(what string, c CallInfo, v any)) []Hooks {
+	hs := slices.Clone(hooks)
+	for i, h := range hs {
+		if b := h.Before; b != nil {
+			hs[i].Before = func(ctx context.Context, c CallInfo) (next context.Context) {
+				defer recovered(report, "Before", c)
+				return b(ctx, c)
+			}
+		}
+		if a := h.After; a != nil {
+			hs[i].After = func(ctx context.Context, c CallInfo, res CallResult) {
+				defer recovered(report, "After", c)
+				a(ctx, c, res)
+			}
+		}
+	}
+	return hs
+}
+
+// recovered hands a hook's panic, if any, to report.
+func recovered(report func(what string, c CallInfo, v any), what string, c CallInfo) {
+	if v := recover(); v != nil {
+		report(what, c, v)
 	}
 }
 

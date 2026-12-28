@@ -374,6 +374,7 @@ func init() {
 		return openPayload(ctx, codecOr(host), name, info, b)
 	}
 	hostkit.GaveBack = isGiveBack
+	hostkit.WatchHooks = watchHooks
 	hostkit.Save = func(codes any, err error) *journal.SavedError {
 		t, _ := codes.(*ErrorCodes)
 		return t.save(err)

@@ -325,27 +325,7 @@ func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginReq
 // so the panic changes no outcome (a Before that panicked leaves the ctx as it
 // got it).
 func (r *inlineRun) hooksOf() []Hooks {
-	hs := slices.Clone(r.hooks)
-	keep := func() {
-		if v := recover(); v != nil {
-			r.hookBug.CompareAndSwap(nil, &v)
-		}
-	}
-	for i, h := range hs {
-		if b := h.Before; b != nil {
-			hs[i].Before = func(ctx context.Context, c CallInfo) context.Context {
-				defer keep()
-				return b(ctx, c)
-			}
-		}
-		if a := h.After; a != nil {
-			hs[i].After = func(ctx context.Context, c CallInfo, res CallResult) {
-				defer keep()
-				a(ctx, c, res)
-			}
-		}
-	}
-	return hs
+	return watchHooks(r.hooks, func(_ string, _ CallInfo, v any) { r.hookBug.CompareAndSwap(nil, &v) })
 }
 
 func (r *inlineRun) observe() Observer {

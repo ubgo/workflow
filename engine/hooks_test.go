@@ -68,7 +68,7 @@ func TestHooksWatchEveryTry(t *testing.T) {
 }
 
 // A hook that panics changes nothing: the try runs once, the run ends done,
-// and the engine logs the panic.
+// and the engine logs each panic once, at Error.
 func TestHookPanicChangesNothing(t *testing.T) {
 	bad := workflow.Hooks{
 		Before: func(context.Context, workflow.CallInfo) context.Context { panic("before bug") },
@@ -86,10 +86,21 @@ func TestHookPanicChangesNothing(t *testing.T) {
 		t.Fatalf("result %+v, %v, %d tries", got, err, n.Load())
 	}
 	for _, s := range []string{"before bug", "after bug"} {
-		if !strings.Contains(r.log.String(), s) {
-			t.Fatalf("log has no %q:\n%s", s, r.log.String())
+		if n := hookPanics(r.log.String(), s); n != 1 {
+			t.Fatalf("%d Error lines for %q, want 1:\n%s", n, s, r.log.String())
 		}
 	}
+}
+
+// hookPanics counts the Error log lines that report a hook's panic with v.
+func hookPanics(log, v string) int {
+	n := 0
+	for _, line := range strings.Split(log, "\n") {
+		if strings.Contains(line, `"level":"ERROR"`) && strings.Contains(line, `"msg":"a hook panicked"`) && strings.Contains(line, `"panic":"`+v+`"`) {
+			n++
+		}
+	}
+	return n
 }
 
 // A run that a failed call ended tells its Observer the call's key and codes

@@ -24,6 +24,9 @@ var (
 	Seal func(ctx context.Context, c journal.Codec, info journal.CodecInfo, plain []byte) ([]byte, error)
 	// Open is the plain JSON of saved bytes, read by the codec named.
 	Open func(ctx context.Context, host journal.Codec, name string, info journal.CodecInfo, b []byte) ([]byte, error)
+	// WatchHooks wraps a host's hooks so that a hook's panic is recovered,
+	// handed to report and changes nothing: the one wrapper RunInline uses.
+	WatchHooks func(hooks []journal.Hooks, report func(what string, c journal.CallInfo, v any)) []journal.Hooks
 	// GaveBack reports a codec error after which a run is given back.
 	GaveBack func(err error) bool
 	// Save is err as the journal keeps it, under a host's *workflow.ErrorCodes
