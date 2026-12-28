@@ -26,7 +26,9 @@
 //
 // Each event carries the error, level LevelError for a run and LevelWarning
 // for a try (WithLevels), the tags in names.go and a "workflow" context with
-// the run id, its instance and the try. The input, the output and every
+// the run id, its instance, generation and attempt, and the try. A tag value
+// has its control characters turned into spaces and is cut to 200 bytes,
+// since Sentry drops a tag with either. The input, the output and every
 // payload are never read: an Observed record carries none of them. Error
 // text is another matter, since an error may quote what it was given:
 //
@@ -40,12 +42,12 @@
 //     WithErrorText sends it, as the host hands it over: RunInline hands
 //     over the error rebuilt from what was saved.
 //
-// The key, the kind and the codes are the host's (Observed.Call,
-// Observed.FromCall, Observed.Code), which the core reads from the saved
-// error, never from its text, so the live error and its rebuilt form give
-// the same event. A key that is not in the core's form ("<id>#<n>") is
-// neither tagged nor sent, and the error's kind is then TypeError, since a flow can build a CallError whose Call is
-// the input. The default fingerprint uses no call key.
+// The key and the codes are the host's (Observed.Call, Observed.Code), which
+// the core reads from the saved error, never from its text, so the live
+// error and its rebuilt form give the same event. A key that is not in the
+// core's form ("<id>#<n>") is neither tagged nor sent, since a flow can build
+// a CallError whose Call is the input. The error's kind follows the checked
+// key: TypeCall when the key is in that form, TypeError otherwise. The default fingerprint uses no call key.
 //
 // The run's id is always sent, in the "workflow" context as run_id. An id
 // the library made says nothing, but under RunInline with RunIDOf the id is
@@ -71,12 +73,14 @@
 // a bounded queue (WithQueue, 256 by default) and returns; when the queue is
 // full the failure is dropped and counted (Dropped). Start runs the
 // goroutine that builds and sends the events; when its ctx ends it sends the
-// failures queued until then and returns, and one queued later waits for a
-// Flush or the next Start. Flush waits until every failure queued before it
-// is handed to sentry-go, sending them itself when no Start runs (and none
-// queued after it), and then flushes the client: call it with a deadline
-// before the process exits. A hub with no client counts its failures in
-// Dropped.
+// failures queued until then for at most WithShutdownDrain (5 seconds by
+// default, label reads included), drops and counts what is left, and
+// returns; one queued later waits for a Flush or the next Start. Flush waits
+// until every failure queued before it is handed to sentry-go, sending them
+// itself when no Start runs (and none queued after it), and then flushes the
+// client. On shutdown, end Start's ctx, wait for Start to return, then call
+// Flush with a deadline so the client sends what it holds. A hub with no
+// client counts its failures in Dropped.
 //
 // # Hub
 //

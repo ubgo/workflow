@@ -142,21 +142,30 @@ type pan string
 
 func (p *pan) UnmarshalJSON(b []byte) error { return fmt.Errorf("not a card number: %s", b) }
 
-// checker is an action whose input cannot be decoded again for its try.
-type checker struct{}
+// issuing returns the card number as a pan, whose decoder refuses it and
+// quotes it.
+var issuing = workflow.Define("issuing", func(ctx workflow.Ctx, in card) (pan, error) { return pan(in.Number), nil })
 
-func (checker) Name() string                             { return "card.check" }
-func (checker) Run(context.Context, pan) (string, error) { return "ok", nil }
+// carding reads issuing's result inside a Run: the read fails to decode, so
+// the Run's try fails with the library's decode error, which quotes the
+// number. eng is the engine it starts issuing on.
+func carding(eng *engine.Engine) workflow.Flow[card, string] {
+	return workflow.Define("carding", func(ctx workflow.Ctx, in card) (string, error) {
+		return workflow.Run(ctx, "fetch", func(c context.Context) (string, error) {
+			h, err := issuing.Start(c, eng, in)
+			if err != nil {
+				return "", err
+			}
+			p, err := h.Result(c)
+			return string(p), err
+		}, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+	})
+}
 
-// carding hands its card number to an action, whose input fails to decode
-// and quotes the number.
-var carding = workflow.Define("carding", func(ctx workflow.Ctx, in card) (string, error) {
-	return workflow.Do(ctx, "check", checker{}, pan(in.Number), workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
-})
-
-// TestSealedCodecHidesInput: with a sealing codec, a decode error that quotes
-// the card number never reaches Sentry: the run's event sends no error text,
-// and the try's sends the saved form, which leaves the decode text out.
+// TestSealedCodecHidesInput: with a sealing codec, a try that fails with a
+// decode error quoting the card number is sent, and the number never reaches
+// Sentry: the try's event sends the saved form, which leaves the decode text
+// out, and the run's event sends no error text.
 func TestSealedCodecHidesInput(t *testing.T) {
 	c, err := codec.Encrypted(codec.JSON(), codec.Keys{
 		Seal: []codec.Key{{ID: "s", Secret: bytes.Repeat([]byte{1}, 32)}},
@@ -170,13 +179,14 @@ func TestSealedCodecHidesInput(t *testing.T) {
 	var rep *sentry.Reporter
 	eng := engine.New(memory.New(), engine.Poll(10*time.Millisecond), engine.Codec(c), engine.Observe(func(o workflow.Observed) { rep.Observer()(o) }))
 	rep, tr := started(t, sentry.WithTries())
+	fl := carding(eng)
 	w := eng.Worker()
-	if err := w.Register(carding); err != nil {
+	if err := w.Register(fl, issuing); err != nil {
 		t.Fatal(err)
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- w.Start(ctx) }()
-	h, err := carding.Start(ctx, eng, card{Number: secret})
+	h, err := fl.Start(ctx, eng, card{Number: secret})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +201,17 @@ func TestSealedCodecHidesInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := flushed(t, rep, tr)
-	if len(ev) == 0 {
-		t.Fatal("nothing sent")
+	tries := 0
+	for _, e := range ev {
+		if e.Tags[sentry.TagWhat] == "try" {
+			tries++
+			if v := lastException(e).Value; !strings.Contains(v, "does not fit the type") {
+				t.Errorf("the try event lost its saved decode error: %q", v)
+			}
+		}
+	}
+	if tries != 1 || len(ev) != 2 {
+		t.Fatalf("events %d with %d try events, want a try event and a run event", len(ev), tries)
 	}
 	for _, e := range ev {
 		b, err := json.Marshal(e)

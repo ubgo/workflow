@@ -66,13 +66,21 @@ func (e *savedError) Error() string { return e.msg }
 
 // withheld stands for a run's error whose text is not sent: it names the
 // failed call's key, when known, and nothing else.
-type withheld struct{ key string }
+type withheld struct{ key, status string }
 
 func (e *withheld) Error() string {
-	if e.key != "" {
-		return e.key + ": the call failed; its text is not sent (see WithErrorText)"
+	const tail = "; its text is not sent (see WithErrorText)"
+	what := "the run stopped " + e.status
+	if e.status == string(workflow.StatusFailed) {
+		what = "the run failed"
+		if e.key != "" {
+			what = "the call failed"
+		}
 	}
-	return "workflow: the run failed; its text is not sent (see WithErrorText)"
+	if e.key != "" {
+		return e.key + ": " + what + tail
+	}
+	return "workflow: " + what + tail
 }
 
 // Kinds of a run's error in Failure.Type. Nothing else is said of its type:
@@ -105,7 +113,7 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 		if key != "" {
 			f.Type = TypeCall // a key not in the core's form says nothing of who ended the run
 		}
-		f.Err = &withheld{key: key}
+		f.Err = &withheld{key: key, status: f.Status}
 		if c.errorText {
 			f.Err = o.Err
 		}

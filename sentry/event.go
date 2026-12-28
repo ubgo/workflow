@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	sentrygo "github.com/getsentry/sentry-go"
@@ -175,8 +176,16 @@ func tags(f Failure, labels map[string]string) map[string]string {
 // without notice.
 const maxTagValue = 200
 
-// clip cuts v to maxTagValue bytes, at the start of a UTF-8 character.
+// clip turns control characters (a newline, a tab) into spaces, since
+// Sentry drops a tag value that holds one, and cuts v to maxTagValue bytes,
+// at the start of a UTF-8 character.
 func clip(v string) string {
+	v = strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return ' '
+		}
+		return c
+	}, v)
 	if len(v) <= maxTagValue {
 		return v
 	}
@@ -217,6 +226,12 @@ func runContext(f Failure) sentrygo.Context {
 	c := sentrygo.Context{"run_id": string(f.Run)}
 	if f.Instance != "" {
 		c["instance"] = f.Instance
+	}
+	if f.Generation > 0 {
+		c["generation"] = f.Generation
+	}
+	if f.Attempt > 0 {
+		c["attempt"] = f.Attempt
 	}
 	if f.Try > 0 {
 		c["try"] = f.Try

@@ -97,16 +97,18 @@ func (r *Reporter) observe(o workflow.Observed) {
 	}
 }
 
-// Dropped is how many failures were dropped: the queue was full, or the hub
-// had no client when the failure came to be sent.
+// Dropped is how many failures were dropped: the queue was full, the hub
+// had no client when the failure came to be sent, or Start's shutdown drain
+// (WithShutdownDrain) ran out of time before sending it.
 func (r *Reporter) Dropped() int64 { return r.dropped.Load() }
 
 // Start sends queued failures until ctx ends. Then it sends the failures
-// queued before that moment, so none queued during shutdown is lost, and
-// returns nil; a failure queued later stays on the queue for a Flush or the
-// next Start. Sends do not stop for ctx, the one in flight when it ends
-// included; each label read keeps its own timeout. To bound shutdown, call
-// Flush with a deadline before ending ctx.
+// queued before that moment for at most the shutdown drain (WithShutdownDrain,
+// 5 seconds by default), and returns nil; a failure queued later stays on the
+// queue for a Flush or the next Start. A label read during the drain ends at
+// its deadline at the latest. What the drain has not sent when its deadline
+// passes is dropped, counted by Dropped and logged once. The send in flight
+// when ctx ends is not stopped.
 func (r *Reporter) Start(ctx context.Context) error {
 	if !r.running.CompareAndSwap(false, true) {
 		return ErrStarted
@@ -125,8 +127,34 @@ func (r *Reporter) Start(ctx context.Context) error {
 				continue
 			}
 		}
-		r.drain(sends, r.lastQueued())
+		r.shutdown(sends)
 		return nil
+	}
+}
+
+// shutdown sends the failures queued before Start's ctx ended, for at most
+// the shutdown drain; what is left when it runs out is dropped and counted.
+func (r *Reporter) shutdown(ctx context.Context) {
+	upto := r.lastQueued()
+	dctx, cancel := context.WithTimeout(ctx, r.cfg.shutdown)
+	defer cancel()
+	if r.drain(dctx, upto) {
+		return
+	}
+	n := 0
+	for left := true; left; {
+		select {
+		case q := <-r.queue:
+			n++
+			r.dropped.Add(1)
+			r.wake(q.n)
+			left = q.n < upto
+		default:
+			left = false
+		}
+	}
+	if n > 0 {
+		r.cfg.logger.Warn("sentry: the shutdown drain ran out of time; failures dropped", "dropped", n, "drain", r.cfg.shutdown)
 	}
 }
 
@@ -174,19 +202,20 @@ func (r *Reporter) lastQueued() int64 {
 
 // drain sends from the queue until it has sent failure upto or one after it,
 // the queue is empty, or ctx ends: failures queued after the caller's moment
-// never keep it busy.
-func (r *Reporter) drain(ctx context.Context, upto int64) {
+// never keep it busy. It reports false when ctx ended first.
+func (r *Reporter) drain(ctx context.Context, upto int64) bool {
 	for ctx.Err() == nil {
 		select {
 		case q := <-r.queue:
 			r.handle(ctx, q)
 			if q.n >= upto {
-				return
+				return true
 			}
 		default:
-			return
+			return true
 		}
 	}
+	return false
 }
 
 // queued is one failure on the queue, with its number.
