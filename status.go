@@ -88,7 +88,15 @@ type RunError struct {
 	// Err is the flow's error with its codes. A cancelled run's matches
 	// ErrCancelled, and ErrTimeout too when its whole-run Timeout ended it.
 	Err error
+	// Call is the key of the failed call that ended the run ("charge#0"), ""
+	// when the flow's own error or a panic did; Code is Err's codes, joined
+	// with "+". Both are read from the saved error, never from its text.
+	Call string
+	Code string
 }
+
+// FromCall reports whether a failed call ended the run.
+func (e *RunError) FromCall() bool { return e.Call != "" }
 
 // Error is the flow's own error text.
 func (e *RunError) Error() string {

@@ -278,7 +278,7 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 			r.emit(Observed{Run: req.Run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Next: v.Instance, Status: journal.RunContinued})
 		}
 		b.Status, b.Output, b.OutputCodec, b.Err, b.Instance, b.Generation, b.Attempt = v.Status, v.Output, v.OutputCodec, v.Err, v.Instance, v.Generation, v.Attempt
-		r.status(d, req.Run, b, v.Status, shown(r.codes, v.Status, v.Err)) // the saved form, never res.Err, which may quote a payload
+		r.status(d, req.Run, b, v.Status, v.Err)
 		if v.Status.Stopped() {
 			return stopped{Begun: b}, nil
 		}
@@ -389,8 +389,10 @@ func (r *inlineRun) observe() Observer {
 	}
 }
 
-func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, s RunStatus, err error) {
-	r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Status: s, Err: err})
+func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, s RunStatus, saved *journal.SavedError) {
+	err := shown(r.codes, s, saved) // the saved form, never the pass's error, which may quote a payload
+	call, code := failure(r.codes, err)
+	r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Status: s, Err: err, Call: call, Code: code})
 }
 
 // leased runs fn, which ends with the write that ends lease (a Settle, or a

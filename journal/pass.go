@@ -239,7 +239,14 @@ type Observed struct {
 	Record     Record // never the input, in any form
 	Status     RunStatus
 	Err        error
+	// With a status: Err's failed-call key ("" when the flow's own error or a
+	// panic ended the run) and its codes, the same as workflow.RunError's.
+	Call string
+	Code string
 }
+
+// FromCall reports whether a failed call ended the run.
+func (o Observed) FromCall() bool { return o.Call != "" }
 
 // Observer sees every record a pass saves and every change of a run's
 // status, at most once each: a crash between the save and the notice loses

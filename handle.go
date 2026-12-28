@@ -331,7 +331,7 @@ func outcome[Out any](ref RunRef, o Outcome) (Out, error) {
 		}
 		return out, nil
 	}
-	return out, &RunError{Ref: ref, Status: o.Status, Resumable: !o.Status.Ended(), Err: endError(o.Codes, o.Status, o.Error, o.Code, o.Type, o.Call)}
+	return out, runError(o.Codes, ref, o.Status, o.Error, o.Code, o.Type, o.Call)
 }
 
 // Hooks, CallInfo, CallResult, Observer and Observed are how a host watches

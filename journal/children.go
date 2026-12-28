@@ -162,7 +162,7 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 	if st.Status == RunDone {
 		e.Out, e.RunKey, e.Labels, e.Codec, e.Writer = st.Output, st.Key, st.Labels, st.OutputCodec, st.OutputWriter
 	} else if st.Err != nil {
-		e.Err, e.Code, e.Type = st.Err.Msg, st.Err.Code, st.Err.Type
+		e.Err, e.Code, e.Type, e.Call = st.Err.Msg, st.Err.Code, st.Err.Type, st.Err.Call
 		e.Definite = st.saidNo()
 	}
 	what := func(kind string) string { return a.deliveryFrom(kind, st.Run, st.Instance, st.Attempt) }

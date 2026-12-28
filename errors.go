@@ -238,33 +238,69 @@ const maxChain = 64
 // carriedCodes are the saved codes the rebuilt errors in err's chain carry.
 func carriedCodes(err error) []string {
 	var out []string
-	queue := []error{err}
-	for n := 0; len(queue) > 0 && n < maxChain; n++ {
-		e := queue[0]
-		queue = queue[1:]
-		if e == nil {
-			continue
-		}
+	for _, e := range chain(err) {
 		if s, ok := e.(interface{ SavedCode() string }); ok && ours(reflect.TypeOf(e)) {
 			out = append(out, strings.Split(s.SavedCode(), "+")...)
-		}
-		switch u := e.(type) {
-		case interface{ Unwrap() error }:
-			queue = append(queue, u.Unwrap())
-		case interface{ Unwrap() []error }:
-			queue = append(queue, u.Unwrap()...)
 		}
 	}
 	return out
 }
 
-// callKey is the key of the first failed call in err's chain.
+// chain is err and the errors it wraps, in the order errors.As reads them
+// (depth first), at most maxChain of them.
+func chain(err error) []error {
+	var out []error
+	var walk func(e error)
+	walk = func(e error) {
+		if e == nil || len(out) == maxChain {
+			return
+		}
+		out = append(out, e)
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			walk(u.Unwrap())
+		case interface{ Unwrap() []error }:
+			for _, x := range u.Unwrap() {
+				walk(x)
+			}
+		}
+	}
+	walk(err)
+	return out
+}
+
+// callKey is the key of the first failed call in err's chain: a *CallError's,
+// or the key a rebuilt error carries. Never read from the text: a flow's own
+// error may read "invoice#4411: ..." (design 4.6).
 func callKey(err error) string {
-	var ce *CallError
-	if errors.As(err, &ce) {
-		return ce.Call
+	for _, e := range chain(err) {
+		switch e := e.(type) {
+		case *CallError:
+			return e.Call
+		case *savedError:
+			if e.call != "" {
+				return e.call
+			}
+		}
 	}
 	return ""
+}
+
+// failure is a failed run's call key and codes, read from its error: the one
+// function RunError, Observed and every host use, so the live error and its
+// rebuilt form give the same answers, through %w wraps and joins (design 4.6).
+func failure(t *ErrorCodes, err error) (call, code string) {
+	if err == nil {
+		return "", ""
+	}
+	return callKey(err), t.Code(err)
+}
+
+// runError is how a run ended, rebuilt from what was saved.
+func runError(t *ErrorCodes, ref RunRef, status RunStatus, msg, code string, typed []byte, call string) *RunError {
+	e := &RunError{Ref: ref, Status: status, Resumable: !status.Ended(), Err: endError(t, status, msg, code, typed, call)}
+	e.Call, e.Code = failure(t, e.Err)
+	return e
 }
 
 var errAbandoned = errors.New("workflow: abandoned")
@@ -428,7 +464,7 @@ func callError(t *ErrorCodes, r journal.Record) *CallError {
 	}
 	e.Message, e.Code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
 	if c := r.Err.End; c != nil {
-		e.child = &RunError{Ref: RunRef(c.Ref), Status: c.Status, Resumable: !c.Status.Ended(), Err: endError(t, c.Status, c.Err, c.Code, c.Type, "")}
+		e.child = runError(t, RunRef(c.Ref), c.Status, c.Err, c.Code, c.Type, c.Call)
 	}
 	return e
 }
