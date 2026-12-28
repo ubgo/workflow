@@ -64,6 +64,9 @@ func newAPI(base string, headers http.Header, hc *http.Client) (*api, error) {
 // JSON. The raw response body is returned on a 2xx answer; any other
 // answer is an *APIError.
 func (a *api) call(ctx context.Context, method, path string, body any) ([]byte, error) {
+	if err := checkSegments(path); err != nil {
+		return nil, err
+	}
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -179,4 +182,17 @@ func (a *api) do(ctx context.Context, method, path string, body, v any) ([]byte,
 		return nil, errors.New("admin API answered something that is not JSON (is --url the admin mount?)")
 	}
 	return b, nil
+}
+
+// checkSegments refuses a path with a "." or ".." segment: a run id, flow
+// or name given as "." or ".." would be resolved away by the URL and call
+// another route (runs/.. is the run list, not a run).
+func checkSegments(path string) error {
+	p, _, _ := strings.Cut(path, "?")
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return usagef("%q is not a run id, flow or name", seg)
+		}
+	}
+	return nil
 }

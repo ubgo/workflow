@@ -62,7 +62,7 @@ func (h *handler[P]) features(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r, ActionFeatures, Resource{}) {
 		return
 	}
-	writeJSON(w, http.StatusOK, h.a.Features())
+	h.answer(w, r, http.StatusOK, h.a.Features())
 }
 
 // queryOf reads a run filter from the URL: flow, status (repeated or comma
@@ -123,6 +123,7 @@ func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.Handle
 		if fixed != nil {
 			q.Statuses = slices.Clone(fixed)
 		}
+		q.Limit = limitOf(q.Limit) // Authorize sees the limit Runs applies
 		if !h.authorize(w, r, action, Resource{Query: &q}) {
 			return
 		}
@@ -135,11 +136,11 @@ func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.Handle
 			h.fail(w, r, err)
 			return
 		}
-		f := h.otherRuns(r)
-		for i := range p.Runs {
-			f.run(&p.Runs[i])
+		self := make([]workflow.RunID, len(p.Runs))
+		for i, run := range p.Runs {
+			self[i] = run.ID
 		}
-		writeJSON(w, http.StatusOK, p)
+		h.answer(w, r, http.StatusOK, p, self...)
 	}
 }
 
@@ -165,8 +166,9 @@ func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	h.otherRuns(r).detail(&d)
-	writeJSON(w, http.StatusOK, d)
+	f := h.otherRuns(r, id)
+	f.detail(&d)
+	writeJSON(w, http.StatusOK, f.clean(d))
 }
 
 // resetBody is a reset's options, as the API takes them.
@@ -216,8 +218,9 @@ func (h *handler[P]) planReset(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	h.otherRuns(r).plan(&p)
-	writeJSON(w, http.StatusOK, p)
+	f := h.otherRuns(r, id)
+	f.plan(&p)
+	writeJSON(w, http.StatusOK, f.clean(p))
 }
 
 func truthy(s string) bool { return s == "1" || s == "true" }
@@ -272,25 +275,27 @@ func (h *handler[P]) resourceOf(r *http.Request, id workflow.RunID) (Resource, e
 	if err != nil {
 		return res, err
 	}
-	res.Flow, res.Labels = row.Flow, maps.Clone(row.Labels)
-	return res, nil
+	return resourceOfRow(id, row.Flow, row.Labels), nil
+}
+
+// resourceOfRow is a run's resource from its row's flow and labels.
+func resourceOfRow(id workflow.RunID, flow string, labels map[string]string) Resource {
+	return Resource{Run: id, Flow: flow, Labels: maps.Clone(labels)}
 }
 
 // done answers a run's change. The run as it is now is shown only when the
 // caller may also see it (ActionShowRun); otherwise the answer is {ok}.
 func (h *handler[P]) done(w http.ResponseWriter, r *http.Request, res Resource) {
 	if !h.may(r, ActionShowRun, res) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		h.answer(w, r, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
 	row, err := h.a.eng.Get(r.Context(), workflow.RunRef{ID: res.Run})
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		h.answer(w, r, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
-	run := h.a.runOf(row)
-	h.otherRuns(r).run(&run)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "run": run})
+	h.answer(w, r, http.StatusOK, map[string]any{"ok": true, "run": h.a.runOf(row)}, res.Run)
 }
 
 // runOp serves a run's change that takes no options.
@@ -409,10 +414,15 @@ func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx c
 		}
 		res, err := op(r.Context(), q, b.DryRun)
 		if err != nil {
-			h.fail(w, r, err)
+			// The counts so far go with the error: runs before it changed.
+			var done *Bulk
+			if res.Changed+res.Failed > 0 {
+				done = &res
+			}
+			h.failWith(w, r, err, done)
 			return
 		}
-		writeJSON(w, http.StatusOK, res)
+		h.answer(w, r, http.StatusOK, res)
 	}
 }
 
@@ -432,7 +442,7 @@ func (h *handler[P]) prune(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"pruned": n})
+	h.answer(w, r, http.StatusOK, map[string]int{"pruned": n})
 }
 
 func (h *handler[P]) pauses(w http.ResponseWriter, r *http.Request) {
@@ -444,7 +454,7 @@ func (h *handler[P]) pauses(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"paused": ps})
+	h.answer(w, r, http.StatusOK, map[string]any{"paused": ps})
 }
 
 func (h *handler[P]) pause(action Action, op func(ctx context.Context, t engine.PauseTarget) error) http.HandlerFunc {
@@ -461,7 +471,7 @@ func (h *handler[P]) pause(action Action, op func(ctx context.Context, t engine.
 			h.fail(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		h.answer(w, r, http.StatusOK, map[string]bool{"ok": true})
 	}
 }
 
@@ -474,7 +484,7 @@ func (h *handler[P]) queues(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, st)
+	h.answer(w, r, http.StatusOK, st)
 }
 
 func (h *handler[P]) schedules(w http.ResponseWriter, r *http.Request) {
@@ -486,7 +496,7 @@ func (h *handler[P]) schedules(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"schedules": s})
+	h.answer(w, r, http.StatusOK, map[string]any{"schedules": s})
 }
 
 func (h *handler[P]) schedule(w http.ResponseWriter, r *http.Request) {
@@ -499,7 +509,7 @@ func (h *handler[P]) schedule(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s)
+	h.answer(w, r, http.StatusOK, s)
 }
 
 func (h *handler[P]) pauseSchedule(action Action, paused bool) http.HandlerFunc {
@@ -516,7 +526,7 @@ func (h *handler[P]) pauseSchedule(action Action, paused bool) http.HandlerFunc 
 			h.fail(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		h.answer(w, r, http.StatusOK, map[string]bool{"ok": true})
 	}
 }
 
@@ -534,7 +544,8 @@ func (h *handler[P]) triggerSchedule(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "run": ref.ID})
+	// The run the caller just started is theirs to see.
+	h.answer(w, r, http.StatusOK, map[string]any{"ok": true, "run": ref.ID}, ref.ID)
 }
 
 func (h *handler[P]) deleteSchedule(w http.ResponseWriter, r *http.Request) {
@@ -546,7 +557,7 @@ func (h *handler[P]) deleteSchedule(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	h.answer(w, r, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (h *handler[P]) nodes(w http.ResponseWriter, r *http.Request) {
@@ -558,7 +569,7 @@ func (h *handler[P]) nodes(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"nodes": ns})
+	h.answer(w, r, http.StatusOK, map[string]any{"nodes": ns})
 }
 
 func (h *handler[P]) versions(w http.ResponseWriter, r *http.Request) {
@@ -570,7 +581,7 @@ func (h *handler[P]) versions(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"versions": vs})
+	h.answer(w, r, http.StatusOK, map[string]any{"versions": vs})
 }
 
 func (h *handler[P]) flowVersion(w http.ResponseWriter, r *http.Request) {
@@ -583,7 +594,7 @@ func (h *handler[P]) flowVersion(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, v)
+	h.answer(w, r, http.StatusOK, v)
 }
 
 func (h *handler[P]) setFlowVersion(w http.ResponseWriter, r *http.Request) {
@@ -599,7 +610,7 @@ func (h *handler[P]) setFlowVersion(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	h.answer(w, r, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (h *handler[P]) health(w http.ResponseWriter, r *http.Request) {
@@ -611,5 +622,5 @@ func (h *handler[P]) health(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, hl)
+	h.answer(w, r, http.StatusOK, hl)
 }

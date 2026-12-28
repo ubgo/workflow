@@ -71,3 +71,18 @@ func TestInspectPagesCalls(t *testing.T) {
 		t.Fatalf("request %+v", s)
 	}
 }
+
+// "." and ".." are refused as ids, flows and names, before any request.
+func TestDotSegmentsRefused(t *testing.T) {
+	f, srv := newFake(t, map[string]answer{})
+	for _, args := range [][]string{
+		{"inspect", ".."}, {"cancel", "."}, {"schedule", "..", "nightly"}, {"schedule", "order", ".", "pause"}, {"version", "show", ".."},
+	} {
+		if code, _, errw := runCLI(t, srv, nil, args...); code != ExitUsage || !strings.Contains(errw, "is not a run id") {
+			t.Errorf("%q: exit %d %s", args, code, errw)
+		}
+	}
+	if len(f.got) != 0 {
+		t.Fatalf("%d requests sent", len(f.got))
+	}
+}

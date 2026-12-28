@@ -26,6 +26,14 @@
 // returns. An error the API does not know is logged and answered with a
 // bare "internal error", so a backend's text never reaches a browser.
 //
+// No answer names a run the caller may not see (ActionShowRun on that run)
+// other than the runs the request itself names or a list returns: a run id
+// field is left blank, a child row is left out, and a text (an error, a
+// note, a delivery id) or a payload that names such a run is replaced by a
+// neutral text or dropped; an operation's error that names one is answered
+// with a neutral message and its code. Every answer goes through one
+// filter, so this holds for texts the library adds later.
+//
 // The UI is one page, one style sheet and one script, embedded and written
 // for this package, served under a strict Content-Security-Policy.
 package admin

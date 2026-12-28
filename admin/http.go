@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 )
 
@@ -259,20 +260,33 @@ func (h *handler[P]) by(r *http.Request) string {
 }
 
 // fail answers an operation's error. Errors the library names are sent with
-// their message, which names only runs, flows, calls and abilities; anything
-// else is logged and answered with a bare 500, so a backend's text never
-// reaches the client.
+// their message, which names runs, flows, calls and abilities: one that
+// names a run the caller may not see (a parent, a child) is replaced by
+// hiddenError, with its code kept. Anything else is logged and answered
+// with a bare 500, so a backend's text never reaches the client.
 func (h *handler[P]) fail(w http.ResponseWriter, r *http.Request, err error) {
+	h.failWith(w, r, err, nil)
+}
+
+// failWith is fail with extra fields in the error body (a bulk action's
+// counts so far).
+func (h *handler[P]) failWith(w http.ResponseWriter, r *http.Request, err error, extra *Bulk) {
 	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
 		c.err = err.Error()
 	}
 	status, code := classify(err)
+	msg := "internal error"
 	if status == http.StatusInternalServerError {
 		h.cfg.log.Error("admin: operation failed", "path", r.URL.Path, "err", err)
-		writeError(w, status, code, "internal error")
-		return
+	} else {
+		msg = err.Error()
+		if h.otherRuns(r, workflow.RunID(r.PathValue("id"))).names(msg) {
+			msg = hiddenError
+		}
 	}
-	writeError(w, status, code, err.Error())
+	var e apiError
+	e.Error.Code, e.Error.Message, e.Bulk = code, msg, extra
+	writeJSON(w, status, e)
 }
 
 // badRequest answers a request the handler could not read.
@@ -294,12 +308,14 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(append(b, '\n'))
 }
 
-// apiError is the error body.
+// apiError is the error body. Bulk is a bulk action's counts up to the
+// error that stopped it.
 type apiError struct {
 	Error struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
+	Bulk *Bulk `json:"bulk,omitempty"`
 }
 
 func writeError(w http.ResponseWriter, status int, code, msg string) {

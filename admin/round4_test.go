@@ -58,10 +58,10 @@ func TestChangedChildErrorHidden(t *testing.T) {
 	var d admin.RunDetail
 	rec := do(t, handler(false), "GET", detail, "")
 	if body := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(body, string(child)) || strings.Contains(body, "no longer matches") ||
-		json.Unmarshal(rec.Body.Bytes(), &d) != nil || d.Error == nil || d.Error.Message != "a child run stopped as changed" {
+		json.Unmarshal(rec.Body.Bytes(), &d) != nil || d.Error == nil || d.Error.Message != "(not shown: it names a run you may not see)" {
 		t.Errorf("detail: %d %s", rec.Code, body)
 	}
-	for _, p := range []string{"/changed", "/runs?flow=parent"} {
+	for _, p := range []string{"/changed?flow=parent", "/runs?flow=parent"} {
 		var pg admin.Page
 		rec := do(t, handler(false), "GET", p, "")
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &pg) != nil {
@@ -73,7 +73,7 @@ func TestChangedChildErrorHidden(t *testing.T) {
 				continue
 			}
 			found = true
-			if r.ChangedBy != "" || r.Error == nil || r.Error.Message != "a child run stopped as changed" {
+			if r.ChangedBy != "" || r.Error == nil || r.Error.Message != "(not shown: it names a run you may not see)" {
 				t.Errorf("%s: parent row %+v %+v", p, r, r.Error)
 			}
 		}
