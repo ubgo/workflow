@@ -903,6 +903,66 @@ func TestUndoNeverUndoesTwiceAcrossCalls(t *testing.T) {
 	}
 }
 
+// Two successes whose keys cannot be told are refused each by its own name:
+// a Skip of one leaves the other refused, never passed over.
+func TestUndoRefusesEachTryWhoseKeyCannotBeTold(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	ship := act{name: "ship", fail: func(string) error { return workflow.Permanent(errors.New("no carrier")) }}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "ship", ship, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("ship did not fail")
+	}
+	operatorReset(t, store, "order-1", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("ship did not fail again")
+	}
+	_, err := undo.Run(ctx, store, "order-1", actions(t, charge))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "a1/charge#0 (") || !strings.Contains(err.Error(), " charge#0 (") {
+		t.Fatalf("both charges: %v", err)
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge), undo.Skip("a1/charge#0"))
+	if !errors.Is(err, undo.ErrNotCovered) || strings.Contains(err.Error(), "a1/charge#0") || !strings.Contains(err.Error(), "charge#0") || len(b.list()) != 0 {
+		t.Fatalf("one skipped: %v %v, book %v", res, err, b.list())
+	}
+}
+
+// A keyed effect undone once is not undone again when a reset runs its call
+// again under the same key: the provider gave back the same charge.
+func TestUndoUndoesAKeyedEffectOnceAcrossResets(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	ship := act{name: "ship", fail: func(string) error { return workflow.Permanent(errors.New("no carrier")) }}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "ship", ship, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("ship did not fail")
+	}
+	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(b.list()) != 1 {
+		t.Fatalf("first undo: %v, book %v", err, b.list())
+	}
+	operatorReset(t, store, "order-1", journal.ResetRequest{From: "charge#0"})
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("ship did not fail again")
+	}
+	if res, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(b.list()) != 1 {
+		t.Fatalf("after a reset under the same key: %v %v, book %v: want one refund", res, err, b.list())
+	}
+}
+
 func ExampleRun() {
 	fmt.Println(undo.FlowName)
 	// Output: workflow.undo

@@ -192,6 +192,14 @@ func TestWaitForNeverOverflows(t *testing.T) {
 	if d := ratelimit.WaitFor(1e18, spec); d <= 0 {
 		t.Fatalf("wait %v", d)
 	}
+	// A full bucket an hour ahead of this worker: the wait saturates.
+	var m ratelimit.MemoryBuckets
+	if err := m.Observe(context.Background(), "k", spec, 1e18, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := m.Take(context.Background(), "k", spec, 1e18, t0); err != nil || d <= 0 {
+		t.Fatalf("a full bucket ahead of this clock: wait %v (%v)", d, err)
+	}
 	if d := ratelimit.WaitFor(-1, spec); d != 0 {
 		t.Fatalf("wait for nothing over: %v", d)
 	}

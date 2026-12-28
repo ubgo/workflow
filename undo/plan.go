@@ -80,6 +80,7 @@ type rec struct {
 	stretch  int    // the attempt of the stretch it sits in; 0 when current
 	name     string // its place as the run page names it: "charge#0", "g2/charge#0"
 	kept     bool   // a reset kept it as it stands (KeepCompensated): no compensation undid it
+	effect   string // a keyed effect's request and key index; "" for one success
 }
 
 // block is a run of steps that sits at one place in the run's order.
@@ -326,8 +327,17 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 	first := recs[group[0]]
 	path := func(r rec) string { return prefix + r.name }
 	keyed := slices.ContainsFunc(group, func(i int) bool { return recs[i].Keyed })
+	// told refuses every try that may be an effect, each by its own name, so
+	// a Skip of one never passes over another.
+	told := func(why string) {
+		for _, i := range group {
+			if r := recs[i]; r.Status == journal.StatusDone || r.Unknown() {
+				p.refuse(path(r), r.Action+", "+string(r.Status)+": "+why)
+			}
+		}
+	}
 	if keyed && slices.ContainsFunc(group, func(i int) bool { return !recs[i].Keyed }) {
-		p.refuse(path(first), first.Action+" was keyed in some tries and not in others: its effects cannot be counted")
+		told("keyed in some tries and not in others, so its effects cannot be counted")
 		return
 	}
 	if !keyed {
@@ -362,7 +372,7 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 	// The count does not match (an operator's NextKey leaves no trace): a
 	// success covers another try only when both are known to share a key.
 	if j != v.Declines[first.Request] && (done > 1 || done > 0 && unknown) {
-		p.refuse(path(first), "succeeded "+strconv.Itoa(done)+" times, with tries that may have happened, and the keys they were sent under cannot be told")
+		told("the keys its tries were sent under cannot be told (a reset gave it a new key)")
 		return
 	}
 	for _, k := range keys {
@@ -389,7 +399,11 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 			}
 			continue
 		}
-		p.effect(recs[newest], path(recs[newest]), s, add)
+		r := recs[newest]
+		// One effect per key, named from what stays fixed: a reset that runs
+		// the call again under the same key reaches the same undo run.
+		r.effect = cmp.Or(first.Request, first.instance+"/"+first.Key) + "\x00" + strconv.Itoa(k)
+		p.effect(r, path(r), s, add)
 	}
 }
 
@@ -531,7 +545,11 @@ func itemOf(identity string) string { return identity[strings.LastIndexByte(iden
 
 // stepOf is the undo step of one success.
 func (p *planner) stepOf(v journal.View, r rec, prefix string) step {
-	h := sha256.Sum256([]byte(string(v.Run) + "\x00" + r.Key + "\x00" + strconv.FormatInt(r.Seq, 10)))
+	id := "s\x00" + r.Key + "\x00" + strconv.FormatInt(r.Seq, 10) // one success
+	if r.effect != "" {
+		id = "k\x00" + r.effect // every success under one key
+	}
+	h := sha256.Sum256([]byte(string(v.Run) + "\x00" + id))
 	return step{
 		ID: "undo-" + hex.EncodeToString(h[:8]), Path: prefix + r.name, Action: r.Action,
 		Run: v.Run, RunKey: v.Key, Flow: v.Flow, Labels: v.Labels, Key: r.Key,

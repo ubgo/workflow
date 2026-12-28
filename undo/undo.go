@@ -157,19 +157,13 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 }
 
 // stepInput is what an undo run of one effect saves as its input: only what
-// never changes for that effect, so a later plan that names it differently
-// (the target was reset since) reaches the same run.
+// never changes for that effect, so a later plan that reaches it again (the
+// target was reset since, or a newer success under the same key came back)
+// reaches the same run. The payloads come from the plan.
 type stepInput struct {
-	Action   string            `json:"action"`
-	Run      workflow.RunID    `json:"run"`
-	RunKey   string            `json:"runKey,omitempty"`
-	Flow     string            `json:"flow"`
-	Labels   map[string]string `json:"labels,omitempty"`
-	Key      string            `json:"key"`
-	Codec    string            `json:"codec,omitempty"`
-	OutCodec string            `json:"outCodec,omitempty"`
-	Input    []byte            `json:"in,omitempty"`
-	Output   []byte            `json:"out,omitempty"`
+	Action string         `json:"action"`
+	Run    workflow.RunID `json:"run"`
+	Effect string         `json:"effect"`
 }
 
 // undoStep undoes one effect as a run of its own, named from the effect
@@ -177,7 +171,7 @@ type stepInput struct {
 // again, whichever Run call or options reach it; a run that failed is reset
 // from its call, which a keyed Do runs again under the same key.
 func undoStep(ctx context.Context, store journal.InlineStore, a Action, s step) error {
-	in := stepInput{Action: s.Action, Run: s.Run, RunKey: s.RunKey, Flow: s.Flow, Labels: s.Labels, Key: s.Key, Codec: s.Codec, OutCodec: s.OutCodec, Input: s.Input, Output: s.Output}
+	in := stepInput{Action: s.Action, Run: s.Run, Effect: s.ID}
 	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, in stepInput) (bool, error) {
 		return workflow.Do(ctx, "undo", stepAction{a: a, store: store, s: s}, in)
 	})
@@ -204,8 +198,8 @@ type stepAction struct {
 
 func (x stepAction) Name() string { return "undo:" + x.s.Action }
 func (stepAction) Keyed() bool    { return true }
-func (x stepAction) Run(ctx context.Context, in stepInput) (bool, error) {
-	return true, x.a.undo(ctx, decoder{store: x.store, s: x.s}, in.Input, in.Output)
+func (x stepAction) Run(ctx context.Context, _ stepInput) (bool, error) {
+	return true, x.a.undo(ctx, decoder{store: x.store, s: x.s}, x.s.Input, x.s.Output)
 }
 
 // failedAt is the call a failed undo run failed at, to resume it from there;

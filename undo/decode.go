@@ -35,8 +35,8 @@ func (d decoder) open(ctx context.Context, name string, what journal.Payload, b 
 	c := journal.CodecOf(d.store)
 	switch {
 	case c != nil && c.Name() == name:
-		if err := c.Unmarshal(ctx, info, b, v); err != nil {
-			return fmt.Errorf("%w: %s of %s: %v", workflow.ErrDecode, what, d.s.Path, err)
+		if err := c.Unmarshal(ctx, info, b, v); err != nil { // nothing was sent: a definite no
+			return workflow.Permanent(fmt.Errorf("%w: %s of %s: %v", workflow.ErrDecode, what, d.s.Path, err))
 		}
 	case name == journal.JSONCodec:
 		if err := json.Unmarshal(b, v); err != nil {
