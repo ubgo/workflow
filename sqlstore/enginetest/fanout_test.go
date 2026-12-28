@@ -1,0 +1,188 @@
+package enginetest_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
+)
+
+// timed records how long each Settle of a child run takes.
+type timed struct {
+	*sqlstore.Backend
+	gate  *atomic.Bool // set once every child runs: only settles after it count
+	mu    sync.Mutex
+	took  []time.Duration
+	first time.Time // the first counted settle's start
+	last  time.Time // the last counted settle's end
+}
+
+func (b *timed) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) error {
+	start := time.Now()
+	err := b.Backend.Settle(ctx, l, s)
+	if b.gate.Load() {
+		end := time.Now()
+		b.mu.Lock()
+		b.took = append(b.took, end.Sub(start))
+		if b.first.IsZero() || start.Before(b.first) {
+			b.first = start
+		}
+		if end.After(b.last) {
+			b.last = end
+		}
+		b.mu.Unlock()
+	}
+	return err
+}
+
+// TestFanOutSettles is the fan-out row of design 13.6 against the pass
+// criterion of 6.13: a parent spawns N children (WFTEST_FANOUT_N, 10,000 by
+// default); every child holds its pass until all N run, then all end at
+// once. Expected: every end reaches the group once, Done is sent exactly
+// once, and the slowest child settle takes under 2 seconds. Postgres only
+// (the criterion is measured there); it runs with WFTEST_MEASURE set.
+func TestFanOutSettles(t *testing.T) {
+	if os.Getenv(envMeasure) == "" {
+		t.Skip(envMeasure + " is not set")
+	}
+	dsn := os.Getenv(enginetest.EnvPostgres)
+	if dsn == "" {
+		t.Skip(enginetest.EnvPostgres + " is not set")
+	}
+	n := 10000
+	if v, err := strconv.Atoi(os.Getenv("WFTEST_FANOUT_N")); err == nil {
+		n = v
+	}
+	const workers = 4
+	e := enginetest.Postgres(dsn)
+	loc := e.Loc(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	var (
+		gate    atomic.Bool
+		running atomic.Int64
+		open    = make(chan struct{})
+		once    sync.Once
+	)
+	kid := workflow.Define("fan-kid", func(ctx workflow.Ctx, i int) (int, error) {
+		return workflow.Run(ctx, "work", func(ctx context.Context) (int, error) {
+			if running.Add(1) == int64(n) {
+				once.Do(func() { gate.Store(true); close(open) })
+			}
+			select {
+			case <-open:
+				return i, nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		})
+	})
+	parent := workflow.Define("fan-parent", func(ctx workflow.Ctx, n int) (int, error) {
+		ins := make([]int, n)
+		for i := range ins {
+			ins[i] = i
+		}
+		g, err := workflow.Spawn(ctx, "kids", kid, ins)
+		if err != nil {
+			return 0, err
+		}
+		res, err := workflow.Wait(ctx, "all", g.Done())
+		if err != nil {
+			return 0, err
+		}
+		seen := make(map[int]bool, len(res.Children))
+		for _, c := range res.Children {
+			if c.Status != workflow.StatusDone || c.Out != c.Index || seen[c.Index] {
+				return 0, errors.New("child " + strconv.Itoa(c.Index) + " ended " + string(c.Status) + " or twice")
+			}
+			seen[c.Index] = true
+		}
+		return len(seen), nil
+	})
+
+	var backs []*timed
+	var first *engine.Engine
+	for i := range workers {
+		s := e.Open(t, loc)
+		s.DB().SetMaxOpenConns(32)
+		b := &timed{Backend: s.Backend(), gate: &gate}
+		backs = append(backs, b)
+		eng := engine.New(b, engine.Lease(time.Minute), engine.Poll(20*time.Millisecond), engine.Node("fan"+strconv.Itoa(i)))
+		if first == nil {
+			first = eng
+		}
+		w := eng.Worker(engine.Slots(n/workers + 100))
+		if err := w.Register(parent, kid); err != nil {
+			t.Fatal(err)
+		}
+		wctx, stop := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- w.Start(wctx) }()
+		t.Cleanup(func() {
+			stop()
+			if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		})
+	}
+	began := time.Now()
+	h, err := parent.Start(ctx, first, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.Result(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != n {
+		t.Fatalf("the parent saw %d children end, want %d", got, n)
+	}
+	snap, err := backs[0].Snapshot(ctx, h.Ref().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dones := 0
+	for _, r := range snap.Records {
+		if strings.HasPrefix(r.ID, "~group/") {
+			dones++
+		}
+	}
+	if dones != 1 {
+		t.Fatalf("the parent's history holds %d Done records, want 1", dones)
+	}
+	var all []time.Duration
+	var from, to time.Time
+	for _, b := range backs {
+		all = append(all, b.took...)
+		if from.IsZero() || (!b.first.IsZero() && b.first.Before(from)) {
+			from = b.first
+		}
+		if b.last.After(to) {
+			to = b.last
+		}
+	}
+	slices.Sort(all)
+	if len(all) < n {
+		t.Fatalf("%d settles counted, want at least %d", len(all), n)
+	}
+	q := func(p float64) time.Duration { return all[int(p*float64(len(all)-1))] }
+	t.Logf("%d children: whole run %s; %d settles from the gate over %s; settle p50 %s, p99 %s, slowest %s",
+		n, time.Since(began).Round(time.Millisecond), len(all), to.Sub(from).Round(time.Millisecond),
+		q(0.5).Round(time.Microsecond), q(0.99).Round(time.Microsecond), all[len(all)-1].Round(time.Microsecond))
+	if slowest := all[len(all)-1]; slowest >= 2*time.Second {
+		t.Fatalf("the slowest settle took %s, the criterion is under 2s", slowest)
+	}
+}
