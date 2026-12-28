@@ -20,7 +20,12 @@
 //     complete. A run still going gets its status from the engine's row.
 //
 // Every write is an upsert merged by MergeRun and MergeCall, so the two
-// halves, several processes and repeated writes land on one copy.
+// halves, several processes and repeated writes land on one copy. A copy is
+// the engine's state when it was read, so a newer copy always lands; notices
+// fill in between copies. Notices carry no attempt and replicas' clocks
+// differ, so a notice can show a state the engine has left, and a slow
+// pass's copy can hide a newer notice, until the next pass: the history
+// converges to the engine rather than freezing on a wrong state.
 //
 // Payloads are closed by default: no input or output is kept unless the app
 // asks (Outputs, Inputs), every kept body passes the Redactor first, and a

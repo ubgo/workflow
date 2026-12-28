@@ -32,11 +32,11 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 			return err
 		}
 		if old == nil {
-			_, err = tx.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("runs")+" ("+runCols+") VALUES ("+marks(23)+")"), args...)
+			_, err = tx.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("runs")+" ("+runCols+") VALUES ("+marks(24)+")"), args...)
 		} else {
 			_, err = tx.ExecContext(ctx, s.d.bind("UPDATE "+s.table("runs")+" SET flow = ?, rkey = ?, version = ?, instance = ?, "+
 				"generation = ?, attempt = ?, labels = ?, source = ?, status = ?, err_msg = ?, err_code = ?, output = ?, output_size = ?, "+
-				"output_codec = ?, input = ?, input_size = ?, input_codec = ?, created = ?, ended = ?, seen = ?, synced = ?, trimmed = ? "+
+				"output_codec = ?, input = ?, input_size = ?, input_codec = ?, created = ?, ended = ?, seen = ?, copied = ?, synced = ?, trimmed = ? "+
 				"WHERE id = ?"), append(args[1:], args[0])...)
 		}
 		if err != nil {
@@ -60,6 +60,16 @@ func (s *Store) lockRun(ctx context.Context, tx *sql.Tx, id workflow.RunID) (*re
 		return nil, err
 	}
 	return &r, nil
+}
+
+// lockRunID locks a run row, when there is one, without reading it.
+func (s *Store) lockRunID(ctx context.Context, tx *sql.Tx, id workflow.RunID) error {
+	var got string
+	err := tx.QueryRowContext(ctx, s.d.bind("SELECT id FROM "+s.table("runs")+" WHERE id = ?"+s.d.forUpdate), string(id)).Scan(&got)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
 }
 
 // putLabels writes a run's labels, once: they name the run for good.
@@ -89,9 +99,13 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 		}
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		// The run row is locked first, as every write does, so a prune
+		// that checks the run under its lock never races these calls.
+		if err := s.lockRunID(ctx, tx, run); err != nil {
+			return err
+		}
 		// calls came back to a trimmed run (it ran again, or was copied
-		// again): a later prune trims them again. The run row is written
-		// first, so every write locks a run before its calls.
+		// again): a later prune trims them again.
 		if _, err := tx.ExecContext(ctx, s.d.bind("UPDATE "+s.table("runs")+" SET trimmed = 0 WHERE id = ? AND trimmed <> 0"),
 			string(run)); err != nil {
 			return err

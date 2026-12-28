@@ -37,7 +37,8 @@ func TestObserverRecordsRun(t *testing.T) {
 	}
 	r.settle()
 	run := r.run(h.Ref().ID)
-	if run.Flow != "greet" || run.Status != workflow.StatusDone || run.Version != 1 || run.Instance == "" || !run.Ended.Equal(t0) || !run.At.Equal(t0) {
+	if run.Flow != "greet" || run.Status != workflow.StatusDone || run.Version != 1 || run.Instance == "" || !run.Ended.Equal(t0) || !run.At.Equal(t0) ||
+		!run.Created.Equal(t0) {
 		t.Fatalf("run %+v", run)
 	}
 	if run.Synced != "" || run.Input != nil || run.Output != nil {
@@ -481,9 +482,106 @@ func TestReconcilerRunAndRetain(t *testing.T) {
 	if _, err := r.store.Run(r.ctx, h.Ref().ID); !errors.Is(err, workflow.ErrNotFound) {
 		t.Fatalf("a pruned run was copied back: %v", err)
 	}
+	// a late notice after the prune makes a row; the run is past the age,
+	// so the pass does not copy it in
+	if err := r.store.PutRun(r.ctx, recorder.Run{ID: h.Ref().ID, Status: workflow.StatusDone, At: r.c.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	advance(time.Minute)
+	if run := r.run(h.Ref().ID); run.Synced != "" || len(run.Calls) != 0 {
+		t.Fatalf("a pruned run was copied into a late notice's row: %+v", run)
+	}
 	stop()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A run the history saw done by a notice, then reset by an operator, waits
+// and then fails in its next attempt: the notices order done over a live or
+// failed run and carry no attempt, so only the copies bring the history to
+// the engine, each once.
+func TestReconcileResetAfterDoneNotice(t *testing.T) {
+	broken.Store(false)
+	t.Cleanup(func() { broken.Store(false) })
+	r := newRig(t, rigOpts{observe: true, noWorker: true})
+	stop := r.worker(flaky)
+	h, err := flaky.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	stop()
+	if run := r.run(h.Ref().ID); run.Status != workflow.StatusDone || run.Attempt != 0 {
+		t.Fatalf("the done notice %+v", run)
+	}
+	broken.Store(true)
+	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "charge#0"}); err != nil {
+		t.Fatal(err)
+	}
+	r.c.Advance(time.Second)
+	rc := r.reconciler()
+	if rep := r.once(rc); rep.Updated != 1 {
+		t.Fatalf("the reset was not taken %+v", rep)
+	}
+	row, err := r.eng.Get(r.ctx, h.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run := r.run(h.Ref().ID); run.Status != row.Status || run.Status.Stopped() || run.Attempt != 2 || run.Output != nil {
+		t.Fatalf("the history shows %+v, the engine %s", run, row.Status)
+	}
+	r.worker(flaky)
+	r.settle()
+	r.c.Advance(time.Second)
+	if rep := r.once(rc); rep.Copied != 1 {
+		t.Fatalf("the failure was not copied %+v", rep)
+	}
+	run := r.run(h.Ref().ID)
+	if run.Status != workflow.StatusFailed || run.Attempt != 2 || run.Err == nil || run.Synced == "" || run.Output != nil {
+		t.Fatalf("after the copy %+v", run)
+	}
+	// the copy landed: the next passes leave it
+	for range 3 {
+		if rep := r.once(rc); rep.Copied != 0 || rep.Updated != 0 {
+			t.Fatalf("a later pass copied again %+v", rep)
+		}
+	}
+}
+
+// Resume keeps a failed run's generation and attempt: the copy of the run
+// waiting to run again lands over the copy of its failure.
+func TestReconcileResumeOfFailed(t *testing.T) {
+	broken.Store(true)
+	t.Cleanup(func() { broken.Store(false) })
+	r := newRig(t, rigOpts{observe: true, noWorker: true})
+	stop := r.worker(flaky)
+	h, err := flaky.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	stop()
+	rc := r.reconciler()
+	r.once(rc)
+	if run := r.run(h.Ref().ID); run.Status != workflow.StatusFailed || run.Err == nil || run.Synced == "" {
+		t.Fatalf("the failure copied %+v", run)
+	}
+	// no worker runs: the resumed run waits, and no notice says so
+	broken.Store(false)
+	if err := r.eng.Resume(r.ctx, h.Ref()); err != nil {
+		t.Fatal(err)
+	}
+	r.c.Advance(time.Second)
+	if rep := r.once(rc); rep.Updated != 1 {
+		t.Fatalf("the resume was not taken %+v", rep)
+	}
+	row, err := r.eng.Get(r.ctx, h.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run := r.run(h.Ref().ID); run.Status != row.Status || run.Status.Stopped() || run.Err != nil || !run.Ended.IsZero() {
+		t.Fatalf("the history shows %+v, the engine %s", run, row.Status)
 	}
 }
 

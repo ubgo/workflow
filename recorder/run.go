@@ -38,15 +38,21 @@ type Run struct {
 	InputSize  int
 	InputCodec string
 
-	Created time.Time // on the engine's clock; zero when only notices were seen
+	Created time.Time // on the engine's clock; the first notice's time until a copy sets it
 	Ended   time.Time // when it stopped (done, cancelled, failed, changed)
 
 	// At is when the status this row holds was seen, on the writer's clock:
 	// the newer status wins (MergeRun).
 	At time.Time
 
+	// Copied is when the engine was read for the copy whose status this row
+	// last took, on the Reconciler's clock; zero when it never took one. A
+	// write with Copied set is a copy: it is the engine's state at that
+	// time (MergeRun).
+	Copied time.Time
+
 	// Synced names the engine row the Reconciler last copied in full; ""
-	// when it never did. A write with "" leaves it.
+	// when it never did, or when a notice changed the status since.
 	Synced string
 
 	// Trimmed: the first stage of retention dropped the run's calls.

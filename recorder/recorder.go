@@ -153,7 +153,7 @@ func (r *Recorder) write(ctx context.Context, it item) (WriteOp, error) {
 
 // runOf is a status notice as a run write.
 func (r *Recorder) runOf(o workflow.Observed, at time.Time) Run {
-	w := Run{ID: o.Run, Flow: o.Flow, Version: o.Version, Instance: o.Instance, Status: o.Status, At: at}
+	w := Run{ID: o.Run, Flow: o.Flow, Version: o.Version, Instance: o.Instance, Status: o.Status, At: at, Created: at}
 	if o.Status == journal.RunContinued && o.Next != "" {
 		w.Instance = o.Next
 	}

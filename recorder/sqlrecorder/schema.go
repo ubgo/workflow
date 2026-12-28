@@ -33,6 +33,7 @@ func (s *Store) Schema() []string {
   created BIGINT NOT NULL,
   ended BIGINT NOT NULL,
   seen BIGINT NOT NULL,
+  copied BIGINT NOT NULL,
   synced %s NOT NULL,
   trimmed BIGINT NOT NULL%s
 )`, p, k, k, t, k, t, k, k, t, t, bl, t, bl, t, t,

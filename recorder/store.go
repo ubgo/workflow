@@ -48,13 +48,13 @@ type Store interface {
 
 // MergeRun is how a run write lands on the row a store holds (nil: none).
 //
-// Fields that name the run (Flow, Key, Labels, Source, Created, the input)
-// are filled once and never replaced. The status and what goes with it
-// (Status, Err, Ended, Output, Version, Instance, Generation, Attempt) are
-// taken from the write when it is ahead of the row (Ahead): a stale write
-// never takes a run back, whichever clock stamped it. Synced is set only
-// with a status that landed, so a copy that lost is made again; Trimmed is
-// the store's.
+// Fields that name the run (Flow, Key, Labels, Source, the input) are filled
+// once and never replaced; Created is filled once and corrected by any copy.
+// The status and what goes with it (Status, Err, Ended, Output, Version,
+// Instance, Generation, Attempt, Copied, Synced) are taken from the write
+// when it is ahead of the row (Ahead). A notice that lands clears Synced and
+// the row's Generation and Attempt, which it does not know, so the next pass
+// of the Reconciler copies the run again; Trimmed is the store's.
 func MergeRun(old *Run, w Run) Run {
 	if old == nil {
 		w.Trimmed = false
@@ -69,7 +69,7 @@ func MergeRun(old *Run, w Run) Run {
 	if r.Labels == nil {
 		r.Labels = w.Labels
 	}
-	if r.Created.IsZero() {
+	if !w.Created.IsZero() && (r.Created.IsZero() || isCopy(w)) {
 		r.Created = w.Created
 	}
 	if r.InputSize == 0 && w.InputSize > 0 {
@@ -79,56 +79,62 @@ func MergeRun(old *Run, w Run) Run {
 		return r
 	}
 	r.Status, r.At, r.Err, r.Ended = w.Status, w.At, w.Err, w.Ended
+	r.Generation, r.Attempt, r.Synced = w.Generation, w.Attempt, w.Synced
 	fillInt(&r.Version, w.Version)
 	fill(&r.Instance, w.Instance)
-	fillInt(&r.Generation, w.Generation)
-	fillInt(&r.Attempt, w.Attempt)
+	if isCopy(w) {
+		r.Copied = w.Copied
+	}
 	if w.OutputSize > 0 || w.Status != workflow.StatusDone {
 		r.Output, r.OutputSize, r.OutputCodec = w.Output, w.OutputSize, w.OutputCodec
-	}
-	if w.Synced != "" {
-		r.Synced = w.Synced
 	}
 	return r
 }
 
-// Ahead reports whether a status write w is later than the row r's status.
-// Writer clocks are never compared across writers first, since replicas'
-// clocks differ:
+// Ahead reports whether a status write w lands on the row r's status, so
+// the history always comes to the engine's state:
 //
-//  1. When both carry the engine's progress (an Attempt, which only writes
-//     read from the journal have), the later (Generation, Attempt) wins.
-//  2. Then the status: an ended run (done, cancelled) is ahead of a stopped
-//     one that may run again (failed, changed), which is ahead of a live one.
-//  3. At an equal status, a write read from the journal wins over a notice.
-//  4. Only between two notices of an equal status does the clock decide
-//     (At), and a tie goes to the write.
+//  1. A copy (Copied set) is the engine's state when it was read: it lands
+//     whenever it was read no earlier than the last copy the row took,
+//     whatever the status.
+//  2. A notice never lands over a copy read at or after it (At against the
+//     row's Copied).
+//  3. A notice after the copy the row holds lands: the engine moved on.
+//  4. Between two notices, an ended run (done, cancelled) is ahead of a
+//     stopped one that may run again (failed, changed), which is ahead of a
+//     live one; at an equal status the clock decides (At), and a tie goes to
+//     the write.
+//
+// Clocks differ across replicas, and notices carry no attempt, so a notice
+// can briefly win where it should not (a late notice of an earlier attempt,
+// a resume that notices never told), and a copy from a slow pass can
+// briefly hide a newer notice. Either way the row no longer matches the
+// engine, so the next pass of the Reconciler copies it again: the history
+// converges to the engine rather than freezing on a wrong state.
 func Ahead(w, r Run) bool {
-	if r.Status == "" {
+	switch {
+	case r.Status == "":
 		return true
-	}
-	if known(w) && known(r) {
-		if c := cmp.Or(cmp.Compare(w.Generation, r.Generation), cmp.Compare(w.Attempt, r.Attempt)); c != 0 {
-			return c > 0
-		}
+	case isCopy(w):
+		return !w.Copied.Before(r.Copied)
+	case !r.Copied.IsZero() && !w.At.After(r.Copied):
+		return false
+	case fromCopy(r):
+		return true
 	}
 	if c := cmp.Compare(rank(w.Status), rank(r.Status)); c != 0 {
 		return c > 0
 	}
-	if known(w) {
-		return true
-	}
-	if known(r) {
-		return false
-	}
 	return !w.At.Before(r.At)
 }
 
-// known reports whether a write carries the engine's progress: the
-// Reconciler's do, an Observer's notice does not.
-func known(r Run) bool { return r.Attempt > 0 }
+// isCopy reports whether a write is the Reconciler's copy of the engine.
+func isCopy(w Run) bool { return !w.Copied.IsZero() }
 
-// rank orders run statuses within one attempt.
+// fromCopy reports whether the row's status is the last copy it took.
+func fromCopy(r Run) bool { return isCopy(r) && r.At.Equal(r.Copied) }
+
+// rank orders run statuses between two notices.
 func rank(s workflow.RunStatus) int {
 	switch {
 	case s.Ended():

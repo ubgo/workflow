@@ -27,7 +27,7 @@ func fromNanos(n int64) time.Time {
 }
 
 const runCols = "id, flow, rkey, version, instance, generation, attempt, labels, source, status, err_msg, err_code, " +
-	"output, output_size, output_codec, input, input_size, input_codec, created, ended, seen, synced, trimmed"
+	"output, output_size, output_codec, input, input_size, input_codec, created, ended, seen, copied, synced, trimmed"
 
 const callCols = "run_id, instance, attempt, ckey, cid, kind, action, status, child, tries, snoozes, output, output_size, " +
 	"output_codec, err_msg, err_code, started, ended, seq, seen"
@@ -44,7 +44,7 @@ func runArgs(r recorder.Run) ([]any, error) {
 	msg, code := errArgs(r.Err)
 	return []any{string(r.ID), r.Flow, clean(r.Key), r.Version, r.Instance, r.Generation, r.Attempt, labels, r.Source, string(r.Status),
 		msg, code, r.Output, r.OutputSize, clean(r.OutputCodec), r.Input, r.InputSize, clean(r.InputCodec), nanos(r.Created), nanos(r.Ended),
-		nanos(r.At), clean(r.Synced), boolInt(r.Trimmed)}, nil
+		nanos(r.At), nanos(r.Copied), clean(r.Synced), boolInt(r.Trimmed)}, nil
 }
 
 func callArgs(c recorder.Call) []any {
@@ -80,9 +80,9 @@ func scanRun(sc scanner) (recorder.Run, error) {
 	var r recorder.Run
 	var id, status string
 	var labels, msg, code sql.NullString
-	var created, ended, seen, trimmed int64
+	var created, ended, seen, copied, trimmed int64
 	err := sc.Scan(&id, &r.Flow, &r.Key, &r.Version, &r.Instance, &r.Generation, &r.Attempt, &labels, &r.Source, &status, &msg, &code,
-		&r.Output, &r.OutputSize, &r.OutputCodec, &r.Input, &r.InputSize, &r.InputCodec, &created, &ended, &seen, &r.Synced, &trimmed)
+		&r.Output, &r.OutputSize, &r.OutputCodec, &r.Input, &r.InputSize, &r.InputCodec, &created, &ended, &seen, &copied, &r.Synced, &trimmed)
 	if err != nil {
 		return r, err
 	}
@@ -93,6 +93,7 @@ func scanRun(sc scanner) (recorder.Run, error) {
 	}
 	r.ID, r.Status, r.Err = workflow.RunID(id), workflow.RunStatus(status), errOf(msg, code)
 	r.Created, r.Ended, r.At, r.Trimmed = fromNanos(created), fromNanos(ended), fromNanos(seen), trimmed != 0
+	r.Copied = fromNanos(copied)
 	r.Output, r.Input = nilIfEmpty(r.Output), nilIfEmpty(r.Input)
 	return r, nil
 }

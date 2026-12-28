@@ -62,6 +62,7 @@ type rig struct {
 	store *recorder.MemoryStore
 	errs  *opErrors
 	wg    sync.WaitGroup
+	w     *engine.Worker // the worker r.worker started last; nil: the engine's
 }
 
 // opErrors collects what OnError was told.
@@ -126,10 +127,31 @@ func newRig(t *testing.T, o rigOpts, defs ...workflow.Definition) *rig {
 	return r
 }
 
+// worker starts a worker for defs; stop stops it and waits for it (the
+// test's end stops it too).
+func (r *rig) worker(defs ...workflow.Definition) (stop func()) {
+	r.t.Helper()
+	w := r.eng.Worker()
+	if err := w.Register(defs...); err != nil {
+		r.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(r.ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); _ = w.Start(ctx) }()
+	r.w = w // the engine keeps a stopped worker in its list, so Engine.Idle would wait on it
+	stopped := sync.OnceFunc(func() { cancel(); <-done })
+	r.t.Cleanup(stopped)
+	return stopped
+}
+
 // settle waits until the engine is idle and the recorder wrote everything.
 func (r *rig) settle() {
 	r.t.Helper()
-	if err := idle(r.ctx, r.eng); err != nil {
+	var target idler = r.eng
+	if r.w != nil {
+		target = r.w
+	}
+	if err := idle(r.ctx, target); err != nil {
 		r.t.Fatal(err)
 	}
 	if err := r.rec.Flush(r.ctx); err != nil {
@@ -190,11 +212,16 @@ type noQuery struct{ *memory.Backend }
 
 func (b noQuery) Has(c engine.Capability) bool { return c != engine.CapQuery && b.Backend.Has(c) }
 
+// idler is an engine or one worker.
+type idler interface {
+	Idle(ctx context.Context) error
+}
+
 // idle waits until the engine is idle. Worker.Idle needs two loop steps after
 // it is called but wakes the loop once, so a worker already waiting in its
 // select can run one step and then sleep on the fake clock for good; a second,
 // short Idle call now and then wakes the loop again until the first returns.
-func idle(ctx context.Context, eng *engine.Engine) error {
+func idle(ctx context.Context, eng idler) error {
 	done := make(chan error, 1)
 	go func() { done <- eng.Idle(ctx) }()
 	tick := time.NewTicker(20 * time.Millisecond)

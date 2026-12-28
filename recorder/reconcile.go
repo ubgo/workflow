@@ -35,9 +35,10 @@ const (
 //     engine's status;
 //   - anything else is left alone.
 //
-// With Retain, a run not in the history whose end is already past the
+// With Retain, a run the history holds no full copy of (none at all, or a
+// row a late notice made after a prune) whose end is already past the
 // retention's age is not copied, so a pruned run is never copied back while
-// the engine still keeps it.
+// the engine still keeps it; the next prune drops such a row.
 //
 // It never changes a run on the engine. It shares the Recorder's store,
 // clock, bounds and Redactor, so its copies are kept as the observer's are.
@@ -153,7 +154,7 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []engine.RunRow, read
 	for _, row := range rows {
 		rep.Runs++
 		h, known := heads[row.ID]
-		if !known && rc.retain != nil {
+		if (!known || h.Synced == "") && rc.retain != nil {
 			if _, drop := rc.retain.Due(Run{Flow: row.Flow, Status: row.Status, Ended: row.Ended}, readAt); drop {
 				rep.Expired++
 				continue // past the history's retention: it would be pruned at once
@@ -192,7 +193,7 @@ func Fingerprint(row engine.RunRow) string {
 func (rc *Reconciler) rowRun(row engine.RunRow, readAt time.Time) Run {
 	o := &rc.rec.opt
 	w := Run{ID: row.ID, Flow: row.Flow, Key: row.Key, Version: row.Pin, Instance: row.Instance, Generation: row.Generation,
-		Attempt: row.Attempt, Labels: row.Labels, Source: row.Source, Status: row.Status, Created: row.Created, Ended: row.Ended, At: readAt}
+		Attempt: row.Attempt, Labels: row.Labels, Source: row.Source, Status: row.Status, Created: row.Created, Ended: row.Ended, At: readAt, Copied: readAt}
 	if row.Err != nil {
 		w.Err = o.errText(row.Flow, "", row.Err.Msg, row.Err.Code)
 	}
@@ -224,7 +225,7 @@ func (rc *Reconciler) copyRun(ctx context.Context, row engine.RunRow, readAt tim
 		}
 	}
 	w := Run{ID: v.Run, Flow: v.Flow, Key: v.Key, Version: v.Pin, Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt,
-		Labels: v.Labels, Source: row.Source, Status: v.Status, Created: v.Created, Ended: v.Ended, At: readAt, Synced: Fingerprint(row),
+		Labels: v.Labels, Source: row.Source, Status: v.Status, Created: v.Created, Ended: v.Ended, At: readAt, Copied: readAt, Synced: Fingerprint(row),
 		OutputCodec: v.OutputCodec, InputCodec: v.InputCodec}
 	w.Output, w.OutputSize = o.body(PayloadInfo{Kind: PayloadOutput, Flow: v.Flow, Codec: v.OutputCodec}, v.Output, o.outputs)
 	w.Input, w.InputSize = o.body(PayloadInfo{Kind: PayloadInput, Flow: v.Flow, Codec: v.InputCodec}, v.StartInput, o.inputs)
