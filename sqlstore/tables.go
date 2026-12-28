@@ -12,20 +12,24 @@ const (
 	tblRuns      = "runs"
 	tblRecords   = "records"
 	tblMeta      = "meta"
+	tblFlows     = "flows"
+	tblNodes     = "flow_nodes"
 	tblLimits    = "limits"
 	tblRunLimits = "run_limits"
 	tblPauses    = "pauses"
+	tblSchedules = "schedules"
 )
 
 // tables is every table Migrate creates, in order.
 func tables() []decl.Table {
-	return []decl.Table{runsTable(), recordsTable(), metaTable(), limitsTable(), runLimitsTable(), pausesTable()}
+	return []decl.Table{runsTable(), recordsTable(), metaTable(), flowsTable(), nodesTable(), limitsTable(), runLimitsTable(),
+		pausesTable(), schedulesTable()}
 }
 
 // runsTable: one row is one run, from its start to its end. The run's
 // journal state (journal.RunState without its records) is the state blob;
 // the columns beside it are what statements select on, written from the
-// state in the same write.
+// state in the same write, and what the backend keeps beside the state.
 func runsTable() decl.Table {
 	return decl.Table{
 		Stem: tblRuns,
@@ -40,32 +44,51 @@ func runsTable() decl.Table {
 			// (live, or kept), NULL otherwise: the unique key below holds a
 			// key exactly that long, whatever its length.
 			decl.Null("key_hash", decl.ID),
-			// keep_key is 1 when the key names the run for good (KeepKey, and
-			// every key the library made), so key_hash stays set after it ends.
+			// key_ref is the same hash whenever the run has a key: the latest
+			// run a key named, after the key is free again.
+			decl.Null("key_ref", decl.ID),
+			// keep_key: the author's key names the run for good (KeepKey);
+			// library: the library made the key. Either keeps key_hash set
+			// after the run ends.
 			decl.Col("keep_key", decl.Int),
+			decl.Col("library", decl.Int),
 			decl.Col("status", decl.Short),
 			decl.Col("pin", decl.Int),
 			decl.Col("queue", decl.Name),
-			decl.Col("priority", decl.Int),
+			// rank is the priority negated, so the claim reads its index in
+			// one direction: a higher priority first, then the oldest due.
+			decl.Col("rank", decl.Int),
 			// paused is 1 while a pause covers the run's queue or flow: the
 			// pause state on the row, so a claim reads no other table (C5).
 			decl.Col("paused", decl.Int),
-			// claim_at is when the run can be claimed: the due time of a
-			// queued run or of a waiting one with a deadline, the lease end of
-			// a running one; NULL when nothing but a person or a signal makes
-			// it due. The claim reads only this column's index (C5).
+			// blocked is the limit key hash the run waits for a slot of; a
+			// slot given back clears it (C4).
+			decl.Null("blocked", decl.ID),
+			// wake_at is when the run's state makes it claimable: the due time
+			// of a queued run or of a waiting one with a deadline, the lease
+			// end of a running one, NULL when only a signal or a person makes
+			// it due. claim_at is wake_at while nothing holds the run back
+			// (paused, blocked), else NULL: the claim reads only its index.
+			decl.Null("wake_at", decl.Int),
 			decl.Null("claim_at", decl.Int),
 			// lease_until is the end of the current lease on the database's
 			// clock (C2); 0 when none.
 			decl.Col("lease_until", decl.Int),
 			// token is the lease token (journal.RunState.Token): every write
-			// under a lease checks it in its statement (C1).
+			// under a lease locks the row and compares it (C1).
 			decl.Col("token", decl.Int),
 			decl.Null("holder", decl.Name),
+			// holds counts the limit slots the run holds (run_limits.held).
+			decl.Col("holds", decl.Int),
 			decl.Col("cancel_asked", decl.Int),
 			decl.Null("parent", decl.ID),
+			decl.Col("source", decl.Text),
+			decl.Col("tick", decl.Int),
 			decl.Col("created_at", decl.Int),
 			decl.Col("ended_at", decl.Int),
+			// pruned: the run was pruned and its key is kept; the state and
+			// the records are gone, the status is its final one.
+			decl.Col("pruned", decl.Int),
 			decl.Col("state", decl.Blob),
 		},
 		Key: decl.Keys("id"),
@@ -74,12 +97,20 @@ func runsTable() decl.Table {
 			decl.Keys("key_hash"),
 		},
 		Indexes: []decl.Index{
-			// The claim: runnable runs of a queue, by priority, then due.
-			decl.Ix("queue", "priority", "claim_at"),
-			// Versions: live runs per flow and pin.
+			// Get by key after the key is free again.
+			decl.Ix("key_ref"),
+			// The claim: claimable runs by priority, then due time.
+			decl.Ix("rank", "claim_at"),
+			// Versions and Query: runs per flow, status and pin.
 			decl.Ix("flow", "status", "pin"),
+			// A pause of a queue.
+			decl.Ix("queue"),
+			// The runs a limit key's freed slot makes due.
+			decl.Ix("blocked"),
 			// A parent's children.
 			decl.Ix("parent"),
+			// Prune: final runs by end time.
+			decl.Ix("ended_at"),
 		},
 	}
 }
@@ -118,10 +149,48 @@ func metaTable() decl.Table {
 	}
 }
 
-// limitsTable: one row is one limit key: its maximum and how many slots
-// runs hold now. The claim and the settle change held in their own
-// statements (C4); the maximum is data (C8), 0 meaning run none and -1 no
-// limit (C13).
+// flowsTable: one row is one flow: its version setting (fleet or set, the
+// current and ramp versions, a revision for compare-and-set), each
+// version's defaults and the log of version changes, both JSON.
+func flowsTable() decl.Table {
+	return decl.Table{
+		Stem: tblFlows,
+		Type: "Flow",
+		Cols: []decl.Column{
+			decl.Col("name", decl.Name),
+			decl.Col("mode", decl.Short),
+			decl.Col("current_v", decl.Int),
+			decl.Col("ramp", decl.Int),
+			decl.Col("ramp_pct", decl.Int),
+			decl.Col("rev", decl.Int),
+			decl.Col("live_within", decl.Int),
+			decl.Col("defaults", decl.Text),
+			decl.Col("vlog", decl.Text),
+		},
+		Key: decl.Keys("name"),
+	}
+}
+
+// nodesTable: one row is one worker process serving one flow: when it last
+// claimed or renewed, and the versions it serves (JSON).
+func nodesTable() decl.Table {
+	return decl.Table{
+		Stem: tblNodes,
+		Type: "FlowNode",
+		Cols: []decl.Column{
+			decl.Col("flow", decl.Name),
+			decl.Col("node", decl.Name),
+			decl.Col("seen", decl.Int),
+			decl.Col("served", decl.Text),
+		},
+		Key: decl.Keys("flow", "node"),
+	}
+}
+
+// limitsTable: one row is one limit key: its cap and how many slots runs
+// hold now. Admission and the writes that give slots back change held in
+// their own statements under the row's lock (C4); the cap is data (C8):
+// max_runs 0 runs none, no_limit 1 every run (C13).
 func limitsTable() decl.Table {
 	return decl.Table{
 		Stem: tblLimits,
@@ -131,17 +200,16 @@ func limitsTable() decl.Table {
 			decl.Col("key_hash", decl.ID),
 			decl.Col("lkey", decl.Text),
 			decl.Col("max_runs", decl.Int),
-			// source says who set max_runs: "set" (SetLimit), "of" (a MaxOf
-			// answer) or "decl" (the LimitBy maximum of the first admission).
-			decl.Col("source", decl.Short),
+			decl.Col("no_limit", decl.Int),
 			decl.Col("held", decl.Int),
 		},
 		Key: decl.Keys("key_hash"),
 	}
 }
 
-// runLimitsTable: one row is one slot a run holds: the settle that gives
-// slots back finds them here.
+// runLimitsTable: one row is one limit key a run names (LimitBy): its
+// declared maximum, whether its slot is free while the run waits, and
+// whether the run holds a slot of it now.
 func runLimitsTable() decl.Table {
 	return decl.Table{
 		Stem: tblRunLimits,
@@ -149,23 +217,51 @@ func runLimitsTable() decl.Table {
 		Cols: []decl.Column{
 			decl.Col("run", decl.ID),
 			decl.Col("key_hash", decl.ID),
+			decl.Col("lkey", decl.Text),
+			decl.Col("max_runs", decl.Int),
+			decl.Col("release_waiting", decl.Int),
+			decl.Col("held", decl.Int),
 		},
 		Key:     decl.Keys("run", "key_hash"),
 		Indexes: []decl.Index{decl.Ix("key_hash")},
 	}
 }
 
-// pausesTable: one row is one paused target, "queue:<name>" or
-// "flow:<name>". A pause also sets the paused column of the runs it covers,
-// in the same write.
+// pausesTable: one row is one paused target, engine.PauseTarget as given:
+// a flow (queue ""), or a queue (flow ""). A pause also sets the paused
+// column of the runs it covers, in the same write.
 func pausesTable() decl.Table {
 	return decl.Table{
 		Stem: tblPauses,
 		Type: "Pause",
 		Cols: []decl.Column{
-			decl.Col("target", decl.Name),
+			decl.Col("queue", decl.Name),
+			decl.Col("flow", decl.Name),
 			decl.Col("at", decl.Int),
 		},
-		Key: decl.Keys("target"),
+		Key: decl.Keys("queue", "flow"),
+	}
+}
+
+// schedulesTable: one row is one schedule of a flow: its declaration
+// (JSON), the hash and revision of the code that last wrote it, the next
+// fire time and the last tick.
+func schedulesTable() decl.Table {
+	return decl.Table{
+		Stem: tblSchedules,
+		Type: "Schedule",
+		Cols: []decl.Column{
+			decl.Col("flow", decl.Name),
+			decl.Col("name", decl.Name),
+			decl.Col("def", decl.Text),
+			decl.Col("hash", decl.Text),
+			decl.Col("revision", decl.Int),
+			decl.Col("next_at", decl.Int),
+			decl.Col("paused", decl.Int),
+			decl.Col("last_tick", decl.Int),
+			decl.Null("last_run", decl.ID),
+		},
+		Key:     decl.Keys("flow", "name"),
+		Indexes: []decl.Index{decl.Ix("next_at")},
 	}
 }

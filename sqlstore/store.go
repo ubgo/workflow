@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	"github.com/ubgo/sqlb"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/internal/decl"
 )
@@ -40,6 +41,17 @@ type Option func(*config) error
 type config struct {
 	prefix string
 	schema string
+	clock  clock.Clock
+}
+
+// WithClock makes the store read c instead of the database's clock. It is
+// for tests that move time by hand (a clock.Fake); every process that
+// shares the database must then share c.
+func WithClock(c clock.Clock) Option {
+	return func(cf *config) error {
+		cf.clock = c
+		return nil
+	}
 }
 
 // nameRE is what a table prefix and a schema may be: they are written into
@@ -93,6 +105,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	}
 	s := &Store{db: db, d: d, engine: engine, prefix: c.prefix, schema: c.schema}
 	s.clock = newDBClock(db, engine)
+	s.clock.fixed = c.clock
 	s.tbl = &table{s: s}
 	s.Store = journal.NewStore(s.tbl, journal.StoreOptions{Now: s.clock.now})
 	return s, nil

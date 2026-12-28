@@ -34,12 +34,30 @@ func retryable(err error) bool {
 	return false
 }
 
+// uniqueViolation reports whether err is a unique key refusing a row: two
+// transactions created a run for one key at once. Run again, the loser
+// finds the winner's run.
+func uniqueViolation(err error) bool {
+	var st interface{ SQLState() string }
+	if errors.As(err, &st) && st.SQLState() == "23505" {
+		return true
+	}
+	var code interface{ Code() int }
+	if errors.As(err, &code) {
+		switch code.Code() {
+		case 2067, 1555: // SQLITE_CONSTRAINT_UNIQUE, SQLITE_CONSTRAINT_PRIMARYKEY
+			return true
+		}
+	}
+	return false
+}
+
 // retry runs fn until it succeeds, fails for another reason, or has been
 // aborted maxTxAttempts times, with a short random pause between runs.
-func retry(ctx context.Context, fn func() error) error {
+func retry(ctx context.Context, again func(error) bool, fn func() error) error {
 	var err error
 	for i := 0; i < maxTxAttempts; i++ {
-		if err = fn(); err == nil || !retryable(err) {
+		if err = fn(); err == nil || !again(err) {
 			return err
 		}
 		d := time.Duration(1+rand.IntN(5<<i)) * time.Millisecond

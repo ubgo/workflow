@@ -1,0 +1,165 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Renew implements engine.Backend: one statement fenced by the lease token
+// sets the lease's end from the database's clock (C1, C2) and reads the
+// cancel request, without reading the run's state.
+func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.Lease, d time.Duration) (bool, error) {
+	token, err := strconv.Atoi(lease.Token)
+	if err != nil || lease.Token == "" {
+		return false, journal.ErrLeaseLost
+	}
+	s := b.s
+	var (
+		cancel int64
+		flow   string
+		holder sql.NullString
+	)
+	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		now, err := s.txNow(ctx, x.tx)
+		if err != nil {
+			return err
+		}
+		end := nanos(now.Add(d))
+		q := s.sql("UPDATE " + s.name(tblRuns) + " SET lease_until = ?, wake_at = ?, claim_at = CASE WHEN paused = 0 AND blocked IS NULL THEN ? END" +
+			" WHERE id = ? AND token = ? AND status = 'running' RETURNING cancel_asked, flow, holder")
+		err = x.tx.QueryRowContext(ctx, q, end, end, end, string(run), token).Scan(&cancel, &flow, &holder)
+		if errors.Is(err, sql.ErrNoRows) {
+			return b.lost(ctx, x, run)
+		}
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	b.renewed(ctx, flow, holder.String)
+	return cancel == 1, nil
+}
+
+// lost is the error of a fenced write that changed no row: the run is not
+// there, or another lease holds it.
+func (b *Backend) lost(ctx context.Context, x *sqlTx, run workflow.RunID) error {
+	var n int
+	s := b.s
+	if err := x.tx.QueryRowContext(ctx, s.sql("SELECT COUNT(*) FROM "+s.name(tblRuns)+" WHERE id = ? AND pruned = 0"), string(run)).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return notFound(run)
+	}
+	return journal.ErrLeaseLost
+}
+
+// AcquireForOperator implements engine.Backend.
+func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (journal.Lease, error) {
+	var lease journal.Lease
+	err := b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		st, err := x.Run(run)
+		if err != nil {
+			return err
+		}
+		now := b.s.clock.now()
+		switch {
+		case st == nil:
+			return notFound(run)
+		case st.Status == journal.RunCancelled:
+			return fmt.Errorf("%w: run %s", journal.ErrRunEnded, run)
+		case st.Status == journal.RunRunning:
+			return fmt.Errorf("%w: run %s is running", journal.ErrLeaseLost, run)
+		case st.Operator && x.rows[run].leaseUntil > nanos(now):
+			return fmt.Errorf("%w: an operator holds run %s", journal.ErrLeaseLost, run)
+		}
+		if st.Status == journal.RunDone && st.Key != "" {
+			if err := b.keyFree(x, st); err != nil {
+				return err
+			}
+		}
+		bg, err := b.s.Store.Begin(ctx, journal.BeginRequest{Run: run, Operator: true, Now: now})
+		if err != nil {
+			return err
+		}
+		x.rows[run].leaseUntil = nanos(now.Add(operatorLease))
+		lease = bg.Lease
+		return nil
+	})
+	return lease, err
+}
+
+// keyFree refuses a done run whose key another run holds now: a reset
+// would make two runs of one key.
+func (b *Backend) keyFree(x *sqlTx, st *journal.RunState) error {
+	s := b.s
+	var id string
+	err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT id FROM "+s.name(tblRuns)+" WHERE key_hash = ? AND id <> ?"), hashKey(st.Flow, st.Key), string(st.Run)).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	}
+	return fmt.Errorf("%w: run %s holds key %q now", journal.ErrExists, id, st.Key)
+}
+
+// Settle implements engine.Backend.
+func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) error {
+	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error { return b.settle(ctx, x, lease, s) })
+}
+
+// settle is Settle inside a transaction: the journal's rule, then the
+// slots a parked run lets go (a run that stopped gives back every slot
+// when the transaction saves).
+func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s journal.Settlement) error {
+	st, err := x.Run(s.Run)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		return notFound(s.Run)
+	}
+	if s.Now.IsZero() {
+		s.Now = b.s.clock.now()
+	}
+	if s.Continue != nil { // the next generation's target, judged on the flow row as it is now
+		c := *s.Continue
+		if c.Target, c.ContinueFrom, err = x.continueTarget(st); err != nil {
+			return err
+		}
+		s.Continue = &c
+	}
+	if err := b.s.Store.Settle(ctx, lease, s); err != nil {
+		return err
+	}
+	x.rows[s.Run].leaseUntil = 0
+	switch {
+	case s.Abandon, s.Continue != nil:
+	case st.Status == journal.RunWaiting || st.Status == journal.RunQueued:
+		return x.release(s.Run, true)
+	}
+	return nil
+}
+
+// Resume implements engine.Backend.
+func (b *Backend) Resume(ctx context.Context, id workflow.RunID) error {
+	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		if err := b.s.Store.Resume(ctx, id, b.s.clock.now()); err != nil {
+			return err
+		}
+		return x.release(id, false)
+	})
+}
+
+// Cancel implements engine.Backend.
+func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) error {
+	return b.s.Store.Cancel(ctx, id, b.s.clock.now())
+}

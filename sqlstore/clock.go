@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/sqlb"
+	"github.com/ubgo/workflow/clock"
 )
 
 // clockResync is how long a reading of the database's clock is trusted:
@@ -23,6 +24,7 @@ const clockResync = time.Minute
 type dbClock struct {
 	db    *sql.DB
 	query string
+	fixed clock.Clock // WithClock: read in place of the database
 
 	mu   sync.Mutex
 	base time.Time // the database's time at the midpoint of the last read
@@ -43,15 +45,6 @@ func nowQuery(engine string) string {
 	return "SELECT CAST((julianday('now') - 2440587.5) * 86400000000.0 AS INTEGER)"
 }
 
-// nowExpr is the database's clock as Unix nanoseconds, for use inside a
-// statement.
-func (s *Store) nowExpr() string {
-	if s.pg() {
-		return "CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000000000 AS BIGINT)"
-	}
-	return "CAST((julianday('now') - 2440587.5) * 86400000000000.0 AS INTEGER)"
-}
-
 // read reads the database's clock once.
 func (c *dbClock) read(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -67,6 +60,9 @@ func (c *dbClock) read(ctx context.Context, q interface {
 // one statement. An error is a store error; the caller never falls back to
 // its own clock (M11).
 func (s *Store) Now(ctx context.Context) (time.Time, error) {
+	if s.clock.fixed != nil {
+		return s.clock.fixed.Now().UTC(), nil
+	}
 	t, err := s.clock.read(ctx, s.db)
 	if err == nil {
 		s.clock.record(t, time.Now(), 0)
@@ -76,6 +72,9 @@ func (s *Store) Now(ctx context.Context) (time.Time, error) {
 
 // sync reads the database's clock when the last reading is stale.
 func (c *dbClock) sync(ctx context.Context) error {
+	if c.fixed != nil {
+		return nil
+	}
 	c.mu.Lock()
 	fresh := !c.at.IsZero() && time.Since(c.at) < clockResync
 	c.mu.Unlock()
@@ -102,10 +101,23 @@ func (c *dbClock) record(t, sent time.Time, half time.Duration) {
 // is the local clock: the store reads the database before its first write
 // (sync), so a write never sees that.
 func (c *dbClock) now() time.Time {
+	if c.fixed != nil {
+		return c.fixed.Now().UTC()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.at.IsZero() {
 		return time.Now().UTC()
 	}
 	return c.base.Add(time.Since(c.at))
+}
+
+// txNow is the database's time read inside a transaction, for the writes
+// that set a lease's end or compare due times against it (C2): the claim
+// and the renewal.
+func (s *Store) txNow(ctx context.Context, tx *sql.Tx) (time.Time, error) {
+	if s.clock.fixed != nil {
+		return s.clock.fixed.Now().UTC(), nil
+	}
+	return s.clock.read(ctx, tx)
 }

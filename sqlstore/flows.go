@@ -1,0 +1,458 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// maxLog is how many version changes a flow row keeps.
+const maxLog = 100
+
+// flowRow is a flow's row as a transaction reads and writes it.
+type flowRow struct {
+	name       string
+	mode       string // "fleet" (the default) or "set"
+	current    int
+	ramp       int
+	rampPct    int
+	rev        int64
+	liveWithin time.Duration
+	defaults   map[int]engine.ServedVersion
+	log        []engine.VersionChange
+	created    bool
+}
+
+// nodeRow is one node's row on a flow.
+type nodeRow struct {
+	node string
+	seen time.Time
+	flow engine.ServedFlow
+}
+
+// lockFlow reads and locks a flow's row, making it when there is none.
+func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
+	s := x.s
+	f := &flowRow{name: name}
+	var (
+		within         int64
+		defaults, vlog string
+	)
+	q := s.sql("SELECT mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog FROM " + s.name(tblFlows) + " WHERE name = ?" + s.forUpdate())
+	err := x.tx.QueryRowContext(x.ctx, q, name).Scan(&f.mode, &f.current, &f.ramp, &f.rampPct, &f.rev, &within, &defaults, &vlog)
+	if errors.Is(err, sql.ErrNoRows) {
+		f.mode, f.defaults, f.created = "fleet", map[int]engine.ServedVersion{}, true
+		return f, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	f.liveWithin = time.Duration(within)
+	if err := json.Unmarshal([]byte(defaults), &f.defaults); err != nil {
+		return nil, fmt.Errorf("sqlstore: flow %s defaults: %w", name, err)
+	}
+	if err := json.Unmarshal([]byte(vlog), &f.log); err != nil {
+		return nil, fmt.Errorf("sqlstore: flow %s version log: %w", name, err)
+	}
+	if f.defaults == nil {
+		f.defaults = map[int]engine.ServedVersion{}
+	}
+	return f, nil
+}
+
+// saveFlow writes a flow's row.
+func (x *sqlTx) saveFlow(f *flowRow) error {
+	s := x.s
+	defaults, err := json.Marshal(f.defaults)
+	if err != nil {
+		return err
+	}
+	vlog, err := json.Marshal(f.log)
+	if err != nil {
+		return err
+	}
+	args := []any{f.mode, f.current, f.ramp, f.rampPct, f.rev, int64(f.liveWithin), string(defaults), string(vlog), f.name}
+	q := "UPDATE " + s.name(tblFlows) + " SET mode = ?, current_v = ?, ramp = ?, ramp_pct = ?, rev = ?, live_within = ?, defaults = ?, vlog = ? WHERE name = ?"
+	if f.created {
+		q = "INSERT INTO " + s.name(tblFlows) + " (mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+		f.created = false
+	}
+	_, err = x.tx.ExecContext(x.ctx, s.sql(q), args...)
+	return err
+}
+
+// nodes reads every node row of a flow.
+func (x *sqlTx) nodes(flow string) ([]nodeRow, error) {
+	s := x.s
+	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT node, seen, served FROM "+s.name(tblNodes)+" WHERE flow = ? ORDER BY node"), flow)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []nodeRow
+	for rows.Next() {
+		n, err := scanNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+func scanNode(sc interface{ Scan(...any) error }) (nodeRow, error) {
+	var (
+		n      nodeRow
+		seen   int64
+		served string
+	)
+	if err := sc.Scan(&n.node, &seen, &served); err != nil {
+		return n, err
+	}
+	n.seen = fromNanos(seen)
+	return n, json.Unmarshal([]byte(served), &n.flow)
+}
+
+// live reports whether a node counts as live on the flow at now.
+func (f *flowRow) live(n nodeRow, now time.Time) bool {
+	return f.liveWithin <= 0 || now.Sub(n.seen) <= f.liveWithin
+}
+
+// fleetVersion is the highest version every live node serves.
+func (f *flowRow) fleetVersion(nodes []nodeRow, now time.Time) int {
+	best, first := 0, true
+	for _, n := range nodes {
+		if !f.live(n, now) {
+			continue
+		}
+		top := 0
+		for _, v := range n.flow.Versions {
+			top = max(top, v.Version)
+		}
+		if first || top < best {
+			best, first = top, false
+		}
+	}
+	return best
+}
+
+func appendLog(log []engine.VersionChange, c engine.VersionChange) []engine.VersionChange {
+	log = append(log, c)
+	if len(log) > maxLog {
+		log = log[len(log)-maxLog:]
+	}
+	return log
+}
+
+// serveAll records the claiming node on each flow's row, skipping a flow
+// this process recorded with the same versions within a quarter of
+// LiveWithin.
+func (b *Backend) serveAll(ctx context.Context, req engine.ClaimRequest) error {
+	names := make([]string, 0, len(req.Flows))
+	for name := range req.Flows {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		f := req.Flows[name]
+		served, err := json.Marshal(f)
+		if err != nil {
+			return err
+		}
+		if !b.due(name, req.Node, string(served), req.LiveWithin) {
+			continue
+		}
+		err = b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+			return x.serve(name, req.Node, f, string(served), req.LiveWithin)
+		})
+		if err != nil {
+			return err
+		}
+		b.mark(name, req.Node, string(served))
+	}
+	return nil
+}
+
+// due reports whether a node's record on a flow is due for a write.
+func (b *Backend) due(flow, node, served string, within time.Duration) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	last, ok := b.seen[flow+"\x00"+node]
+	return !ok || last.served != served || within <= 0 || time.Since(last.at) >= within/4
+}
+
+func (b *Backend) mark(flow, node, served string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.seen[flow+"\x00"+node] = seenNode{at: time.Now(), served: served}
+}
+
+// serve writes a node's claim on a flow's row and, in fleet mode, moves
+// the current version to the highest one every live node serves.
+func (x *sqlTx) serve(name, node string, f engine.ServedFlow, served string, within time.Duration) error {
+	row, err := x.lockFlow(name)
+	if err != nil {
+		return err
+	}
+	now := x.s.clock.now()
+	if within > 0 {
+		row.liveWithin = within
+	}
+	for _, v := range f.Versions {
+		if _, ok := row.defaults[v.Version]; !ok { // a claim never brings back a version's older defaults
+			row.defaults[v.Version] = v
+		}
+	}
+	if row.created {
+		if err := x.saveFlow(row); err != nil {
+			return err
+		}
+	}
+	if err := x.upsertNode(name, node, now, served); err != nil {
+		return err
+	}
+	if row.mode == "fleet" {
+		nodes, err := x.nodes(name)
+		if err != nil {
+			return err
+		}
+		if v := row.fleetVersion(nodes, now); v != 0 && v != row.current {
+			row.current = v
+			row.rev++
+			row.log = appendLog(row.log, engine.VersionChange{At: now, By: "fleet", Current: v})
+		}
+	}
+	return x.saveFlow(row)
+}
+
+// upsertNode writes a node's time and versions on a flow.
+func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string) error {
+	s := x.s
+	res, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblNodes)+" SET seen = ?, served = ? WHERE flow = ? AND node = ?"), nanos(now), served, flow, node)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblNodes)+" (flow, node, seen, served) VALUES (?, ?, ?, ?)"), flow, node, nanos(now), served)
+	return err
+}
+
+// renewed refreshes a node's time on a flow's row after a renewal, at most
+// once per quarter of the flow's LiveWithin. A failure is not the
+// renewal's: the next claim records the node again.
+func (b *Backend) renewed(ctx context.Context, flow, node string) {
+	if node == "" {
+		return
+	}
+	b.mu.Lock()
+	last, ok := b.seen[flow+"\x00"+node]
+	b.mu.Unlock()
+	if ok && time.Since(last.at) < time.Second {
+		return
+	}
+	s := b.s
+	_, err := s.db.ExecContext(ctx, s.sql("UPDATE "+s.name(tblNodes)+" SET seen = ? WHERE flow = ? AND node = ?"), nanos(s.clock.now()), flow, node)
+	if err == nil && ok {
+		b.mark(flow, node, last.served)
+	}
+}
+
+// Versions implements engine.Backend: one grouped read of the live runs,
+// and the node rows.
+func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
+	s := b.s
+	now := s.clock.now()
+	q := s.sql("SELECT flow, pin, COUNT(*), MIN(CASE WHEN wake_at <= ? THEN wake_at END) FROM " + s.name(tblRuns) +
+		" WHERE status NOT IN ('done', 'cancelled') AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin")
+	rows, err := s.db.QueryContext(ctx, q, nanos(now))
+	if err != nil {
+		return nil, err
+	}
+	var out []engine.VersionCount
+	for rows.Next() {
+		var (
+			c      engine.VersionCount
+			oldest sql.NullInt64
+		)
+		if err := rows.Scan(&c.Flow, &c.Pin, &c.Runs, &oldest); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		c.OldestDue = fromNanos(oldest.Int64)
+		out = append(out, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	served, err := b.servedNodes(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		for _, f := range served[out[i].Flow] {
+			if _, ok := f.Body(out[i].Pin); ok {
+				out[i].Served = true
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// servedNodes is what every live node serves, per flow.
+func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]engine.ServedFlow, error) {
+	s := b.s
+	rows, err := s.db.QueryContext(ctx, "SELECT n.node, n.seen, n.served, n.flow, f.live_within FROM "+s.name(tblNodes)+" n JOIN "+
+		s.name(tblFlows)+" f ON f.name = n.flow")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]engine.ServedFlow{}
+	for rows.Next() {
+		var (
+			n            nodeRow
+			seen, within int64
+			served, flow string
+		)
+		if err := rows.Scan(&n.node, &seen, &served, &flow, &within); err != nil {
+			return nil, err
+		}
+		n.seen = fromNanos(seen)
+		if err := json.Unmarshal([]byte(served), &n.flow); err != nil {
+			return nil, err
+		}
+		if (&flowRow{liveWithin: time.Duration(within)}).live(n, now) {
+			out[flow] = append(out[flow], n.flow)
+		}
+	}
+	return out, rows.Err()
+}
+
+// Live implements engine.Lister.
+func (b *Backend) Live(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
+	s := b.s
+	q := s.sql("SELECT id FROM " + s.name(tblRuns) + " WHERE flow = ? AND pin = ? AND status NOT IN ('done', 'cancelled') AND pruned = 0 ORDER BY id LIMIT ?")
+	rows, err := s.db.QueryContext(ctx, q, flow, pin, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []workflow.RunID
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, workflow.RunID(id))
+	}
+	return out, rows.Err()
+}
+
+// FlowVersion implements engine.FlowVersioner.
+func (b *Backend) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (engine.FlowVersions, error) {
+	var out engine.FlowVersions
+	err := b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+		row, err := x.lockFlow(op.Flow)
+		if err != nil {
+			return err
+		}
+		nodes, err := x.nodes(op.Flow)
+		if err != nil {
+			return err
+		}
+		now := x.s.clock.now()
+		if op.Change {
+			if op.Rev != row.rev {
+				return fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
+			}
+			row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
+			row.current = op.Current
+			if op.Mode == "fleet" {
+				row.current = row.fleetVersion(nodes, now)
+			}
+			row.rev++
+			row.log = appendLog(row.log, engine.VersionChange{At: now, By: op.By, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
+		}
+		if op.Change || row.created {
+			if err := x.saveFlow(row); err != nil {
+				return err
+			}
+		}
+		out = versionsOf(row, nodes, now)
+		return nil
+	})
+	return out, err
+}
+
+func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) engine.FlowVersions {
+	out := engine.FlowVersions{Flow: row.name, Mode: row.mode, Current: row.current, Ramp: row.ramp, RampPct: row.rampPct, Rev: row.rev, Log: slices.Clone(row.log)}
+	for _, n := range nodes {
+		if !row.live(n, now) {
+			continue
+		}
+		info := engine.NodeInfo{Node: n.node, Seen: n.seen, Flows: map[string][]int{}}
+		for _, v := range n.flow.Versions {
+			info.Flows[row.name] = append(info.Flows[row.name], v.Version)
+		}
+		out.Nodes = append(out.Nodes, info)
+	}
+	return out
+}
+
+// continueTarget is the version the flow row gives a new run with the
+// run's id, and the ContinueFrom every live node serving it declares on
+// its body of that version (0 when one declares none, or no live node
+// serves it): the memory backend's rule, read in the settle's write.
+func (x *sqlTx) continueTarget(st *journal.RunState) (target, from int, err error) {
+	s := x.s
+	var (
+		cur, ramp, pct int
+		within         int64
+	)
+	q := s.sql("SELECT current_v, ramp, ramp_pct, live_within FROM " + s.name(tblFlows) + " WHERE name = ?")
+	err = x.tx.QueryRowContext(x.ctx, q, st.Flow).Scan(&cur, &ramp, &pct, &within)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	target = cur
+	if ramp > 0 && rampShare(st.Run) < pct {
+		target = ramp
+	}
+	nodes, err := x.nodes(st.Flow)
+	if err != nil {
+		return 0, 0, err
+	}
+	row := &flowRow{liveWithin: time.Duration(within)}
+	now := s.clock.now()
+	for _, n := range nodes {
+		if !row.live(n, now) {
+			continue
+		}
+		for _, v := range n.flow.Versions {
+			if v.Version != target {
+				continue
+			}
+			if v.ContinueFrom == 0 {
+				return target, 0, nil
+			}
+			from = max(from, v.ContinueFrom)
+		}
+	}
+	return target, from, nil
+}

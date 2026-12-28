@@ -1,0 +1,321 @@
+package sqlstore
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Move implements engine.Mover.
+func (b *Backend) Move(ctx context.Context, id workflow.RunID, version int) error {
+	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error { return x.move(id, version) })
+}
+
+func (x *sqlTx) move(id workflow.RunID, version int) error {
+	st, err := x.Run(id)
+	switch {
+	case err != nil:
+		return err
+	case st == nil:
+		return notFound(id)
+	case st.Status.Ended():
+		return fmt.Errorf("%w: run %s", journal.ErrRunEnded, id)
+	}
+	st.Pin = version
+	return nil
+}
+
+// MoveMatching implements engine.BulkMover: up to n runs, by id, in one
+// transaction.
+func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version, n int) (int, error) {
+	if n <= 0 {
+		return 0, nil
+	}
+	moved := 0
+	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+		moved = 0
+		s := x.s
+		// a run with records is passed over in Go, so read past it
+		after := ""
+		for moved < n {
+			ids, err := x.strings("SELECT id FROM "+s.name(tblRuns)+" WHERE flow = ? AND pin = ? AND status NOT IN ('done', 'cancelled') AND pruned = 0 AND id > ? ORDER BY id LIMIT ?",
+				f.Flow, f.Pin, after, n-moved+claimSlack)
+			if err != nil {
+				return err
+			}
+			if len(ids) == 0 {
+				return nil
+			}
+			for _, id := range ids {
+				after = id
+				if moved == n {
+					break
+				}
+				st, err := x.Run(workflow.RunID(id))
+				if err != nil {
+					return err
+				}
+				if st == nil || st.Pin != f.Pin || st.Status.Ended() || f.NoRecords && len(st.Calls) > 0 {
+					continue
+				}
+				if err := x.move(st.Run, version); err != nil {
+					return err
+				}
+				moved++
+			}
+		}
+		return nil
+	})
+	return moved, err
+}
+
+// Query implements engine.Querier: a page by id. Labels are matched on
+// the loaded state.
+func (b *Backend) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage, error) {
+	var page engine.RunPage
+	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+		var err error
+		page, err = x.query(q)
+		return err
+	})
+	return page, err
+}
+
+// query reads a page of matching runs. Rows are read without a lock and
+// in chunks, since labels are matched in Go.
+func (x *sqlTx) query(q engine.RunQuery) (engine.RunPage, error) {
+	s := x.s
+	var page engine.RunPage
+	where := []string{"pruned = 0", "id > ?"}
+	args := []any{string(q.After)}
+	if q.Flow != "" {
+		where = append(where, "flow = ?")
+		args = append(args, q.Flow)
+	}
+	if len(q.Statuses) > 0 {
+		where = append(where, "status IN ("+marks(len(q.Statuses))+")")
+		for _, st := range q.Statuses {
+			args = append(args, string(st))
+		}
+	}
+	chunk := 200
+	if q.Limit > 0 {
+		chunk = q.Limit + 1
+	}
+	after := string(q.After)
+	for {
+		args[0] = after
+		rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT "+rowCols+" FROM "+s.name(tblRuns)+" WHERE "+strings.Join(where, " AND ")+" ORDER BY id LIMIT ?"),
+			append(args, chunk)...)
+		if err != nil {
+			return page, err
+		}
+		var got []engine.RunRow
+		for rows.Next() {
+			r, err := scanRow(rows)
+			if err != nil {
+				rows.Close()
+				return page, err
+			}
+			got = append(got, r)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return page, err
+		}
+		for _, r := range got {
+			after = string(r.ID)
+			if !labelsMatch(r.Labels, q.Labels) {
+				continue
+			}
+			if q.Limit > 0 && len(page.Runs) == q.Limit {
+				page.Next = page.Runs[len(page.Runs)-1].ID
+				return page, nil
+			}
+			page.Runs = append(page.Runs, r)
+		}
+		if len(got) < chunk {
+			return page, nil
+		}
+	}
+}
+
+func labelsMatch(have, want map[string]string) bool {
+	for k, v := range want {
+		if have[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// CancelMatching implements engine.Querier: the matching runs, each as
+// Cancel does, in one transaction.
+func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, error) {
+	n := 0
+	err := b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		n = 0
+		page, err := x.query(q)
+		if err != nil {
+			return err
+		}
+		now := x.s.clock.now()
+		for _, r := range page.Runs {
+			if r.Status.Ended() || r.Status == journal.RunRunning && r.CancelAsked {
+				continue
+			}
+			if err := b.s.Store.Cancel(ctx, r.ID, now); err != nil {
+				return err
+			}
+			n++
+		}
+		return nil
+	})
+	return n, err
+}
+
+// pauseCovers is the condition "a pause row covers the run row r": a
+// flow's pause (queue "") or a queue's (flow "").
+func (s *Store) pauseCovers(r string) string {
+	return "EXISTS (SELECT 1 FROM " + s.name(tblPauses) + " p WHERE (p.queue = '' AND p.flow = " + r + ".flow) OR (p.flow = '' AND p.queue = " + r + ".queue))"
+}
+
+// pausedFor reports whether a pause covers a new run of the flow and queue.
+func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
+	s := x.s
+	var n int
+	q := s.sql("SELECT COUNT(*) FROM " + s.name(tblPauses) + " WHERE (queue = '' AND flow = ?) OR (flow = '' AND queue = ?)")
+	err := x.tx.QueryRowContext(x.ctx, q, flow, queue).Scan(&n)
+	return n > 0, err
+}
+
+// SetPaused implements engine.Pauser: the pause row and the paused column
+// of every run it covers, in one write. A target that names both a queue
+// and a flow is kept and covers no run, as in the memory backend.
+func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bool) error {
+	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+		s := x.s
+		if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblPauses)+" WHERE queue = ? AND flow = ?"), t.Queue, t.Flow); err != nil {
+			return err
+		}
+		if paused {
+			_, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblPauses)+" (queue, flow, at) VALUES (?, ?, ?)"), t.Queue, t.Flow, nanos(s.clock.now()))
+			if err != nil {
+				return err
+			}
+		}
+		var (
+			cover string
+			arg   string
+		)
+		switch {
+		case t.Flow != "" && t.Queue == "":
+			cover, arg = "flow = ?", t.Flow
+		case t.Flow == "":
+			cover, arg = "queue = ?", t.Queue
+		default:
+			return nil
+		}
+		r := s.name(tblRuns)
+		q := "UPDATE " + r + " SET paused = CASE WHEN " + s.pauseCovers(r) + " THEN 1 ELSE 0 END WHERE " + cover
+		if _, err := x.tx.ExecContext(x.ctx, s.sql(q), arg); err != nil {
+			return err
+		}
+		q = "UPDATE " + r + " SET claim_at = CASE WHEN paused = 0 AND blocked IS NULL THEN wake_at END WHERE " + cover
+		_, err := x.tx.ExecContext(x.ctx, s.sql(q), arg)
+		return err
+	})
+}
+
+// Paused implements engine.Pauser.
+func (b *Backend) Paused(ctx context.Context) ([]engine.PauseTarget, error) {
+	s := b.s
+	rows, err := s.db.QueryContext(ctx, "SELECT queue, flow FROM "+s.name(tblPauses))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []engine.PauseTarget
+	for rows.Next() {
+		var t engine.PauseTarget
+		if err := rows.Scan(&t.Queue, &t.Flow); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Flow+"\x00"+out[i].Queue < out[j].Flow+"\x00"+out[j].Queue })
+	return out, rows.Err()
+}
+
+// Prune implements engine.Pruner: up to n final runs that ended before
+// the time, oldest first. A kept key keeps its row, marked pruned, with
+// its final status and nothing else; any other run's rows are deleted. A
+// child a live run points at is kept.
+func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, error) {
+	if n <= 0 {
+		return 0, nil
+	}
+	pruned := 0
+	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+		pruned = 0
+		s := x.s
+		r := s.name(tblRuns)
+		// a child is pointed at by its parent while the parent is live: the
+		// parent column of the child names it
+		q := "SELECT id, keep_key, library FROM " + r + " c WHERE status IN ('done', 'cancelled') AND pruned = 0 AND ended_at < ?" +
+			" AND NOT EXISTS (SELECT 1 FROM " + r + " p WHERE p.id = c.parent AND p.status NOT IN ('done', 'cancelled') AND p.pruned = 0)" +
+			" ORDER BY ended_at, id LIMIT ?" + s.forUpdate()
+		rows, err := x.tx.QueryContext(x.ctx, s.sql(q), nanos(before), n)
+		if err != nil {
+			return err
+		}
+		type victim struct {
+			id   string
+			kept bool
+		}
+		var vs []victim
+		for rows.Next() {
+			var (
+				v         victim
+				keep, lib int64
+			)
+			if err := rows.Scan(&v.id, &keep, &lib); err != nil {
+				rows.Close()
+				return err
+			}
+			v.kept = keep == 1 || lib == 1
+			vs = append(vs, v)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, v := range vs {
+			for _, t := range []string{tblRecords, tblRunLimits} {
+				if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(t)+" WHERE run = ?"), v.id); err != nil {
+					return err
+				}
+			}
+			q := "DELETE FROM " + r + " WHERE id = ?"
+			if v.kept {
+				q = "UPDATE " + r + " SET pruned = 1, state = ?, wake_at = NULL, claim_at = NULL WHERE id = ?"
+			}
+			args := []any{v.id}
+			if v.kept {
+				args = []any{[]byte("{}"), v.id}
+			}
+			if _, err := x.tx.ExecContext(x.ctx, s.sql(q), args...); err != nil {
+				return err
+			}
+			pruned++
+		}
+		return nil
+	})
+	return pruned, err
+}

@@ -1,0 +1,188 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// operatorLease is how long an operator's lease lasts without a write.
+const operatorLease = 5 * time.Minute
+
+// Backend is the Store as an engine.Backend (design 6.2): the journal's
+// rules are journal.Store's over the run tables, written once; this file
+// and its siblings add what a backend owns: the key index, leases on the
+// database's clock, the claim, the flow rows with their nodes and
+// versions, limits, pauses and schedules.
+type Backend struct {
+	s *Store
+
+	mu   sync.Mutex
+	seen map[string]seenNode // flow and node: when this process last recorded the node
+}
+
+// seenNode is what this process last wrote of a node on a flow row.
+type seenNode struct {
+	at     time.Time
+	served string
+}
+
+// Backend returns the store as an engine.Backend.
+func (s *Store) Backend() *Backend {
+	return &Backend{s: s, seen: map[string]seenNode{}}
+}
+
+// Store is the store the backend runs on.
+func (b *Backend) Store() *Store { return b.s }
+
+// Has implements engine.Abilities: every optional ability this package has,
+// and the reserved fields it keeps.
+func (b *Backend) Has(c engine.Capability) bool {
+	switch c {
+	case engine.CapQueue, engine.CapPriority, engine.CapLabels:
+		return true
+	}
+	return engine.Implements(b, c)
+}
+
+// Now implements engine.Backend: the database's clock.
+func (b *Backend) Now(ctx context.Context) (time.Time, error) { return b.s.Now(ctx) }
+
+// Snapshot implements journal.Journal.
+func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
+	return b.s.Store.Snapshot(ctx, run)
+}
+
+// Put implements journal.Journal.
+func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
+	return b.s.Store.Put(ctx, run, lease, recs...)
+}
+
+// Reset implements journal.Journal: it ends the operator lease, and the run
+// wins its limit slots again at its next claim.
+func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) error {
+	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		if err := b.s.Store.Reset(ctx, run, lease, req); err != nil {
+			return err
+		}
+		if err := x.release(run, false); err != nil {
+			return err
+		}
+		x.rows[run].leaseUntil = 0
+		return nil
+	})
+}
+
+// Deliver implements journal.Journal.
+func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) error {
+	if sig.At.IsZero() {
+		sig.At = b.s.clock.now()
+	}
+	return b.s.Store.Deliver(ctx, run, sig)
+}
+
+// Input implements journal.Journal.
+func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) ([]byte, error) {
+	return b.s.Store.Input(ctx, run, key)
+}
+
+// View implements engine.Viewer.
+func (b *Backend) View(ctx context.Context, run workflow.RunID) (journal.View, error) {
+	return b.s.Store.View(ctx, run)
+}
+
+// leased reports whether lease is the run's current one.
+func leased(st *journal.RunState, lease journal.Lease) bool {
+	return lease.Token != "" && strconv.Itoa(st.Token) == lease.Token
+}
+
+// notFound is the error for a run that is not there.
+func notFound(ref any) error { return fmt.Errorf("%w: run %v", journal.ErrNotFound, ref) }
+
+// rowCols are the columns Get, Query and the claim read to build a RunRow.
+const rowCols = "id, flow, run_key, keep_key, library, status, queue, rank, lease_until, holder, source, tick, pruned, state"
+
+// scanRow reads one row of rowCols into a RunRow, from the state blob
+// without its records.
+func scanRow(sc interface{ Scan(...any) error }) (engine.RunRow, error) {
+	var (
+		r                    engine.RunRow
+		id, status           string
+		keep, lib, pr, lease int64
+		tick, prio           int64
+		holder, source       sql.NullString
+		blob                 []byte
+	)
+	if err := sc.Scan(&id, &r.Flow, &r.Key, &keep, &lib, &status, &r.Queue, &prio, &lease, &holder, &source, &tick, &pr, &blob); err != nil {
+		return r, err
+	}
+	r.ID, r.Status = workflow.RunID(id), journal.RunStatus(status)
+	if pr == 1 {
+		return engine.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, Status: r.Status}, nil
+	}
+	var c core
+	if err := json.Unmarshal(blob, &c); err != nil {
+		return r, fmt.Errorf("sqlstore: run %s: %w", id, err)
+	}
+	st := &c.State
+	r = engine.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
+		InputFP: st.StartFP, KeyHash: st.KeyHash, FirstInstance: st.FirstInstance, Instance: st.Instance, Generation: st.Generation,
+		Attempt: st.Attempt, Dry: st.Dry, Labels: st.Labels, DueAt: st.DueAt, CancelAsked: st.CancelAsked, BodyTries: st.BodyTries,
+		BodyDefinite: st.BodyDefinite, Declines: st.Declines, NeedsKey: st.NeedsKey, Waits: st.Waits, Parent: st.Parent,
+		Output: st.Output, OutputCodec: st.OutputCodec, Err: st.Err, Progress: st.Progress, Records: len(c.Calls) + len(c.Signals),
+		Created: st.Created, Ended: st.Ended, Queue: r.Queue, Priority: int(-prio), KeepKey: keep == 1, LibraryKey: lib == 1,
+		Source: source.String, Tick: fromNanos(tick)}
+	if st.Status == journal.RunRunning {
+		r.LeaseEnd, r.Node = fromNanos(lease), holder.String
+	}
+	return r, nil
+}
+
+// Get implements engine.Backend.
+func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+	s := b.s
+	var (
+		q    string
+		args []any
+	)
+	switch {
+	case ref.ID != "":
+		q, args = "SELECT "+rowCols+" FROM "+s.name(tblRuns)+" WHERE id = ?", []any{string(ref.ID)}
+	default:
+		// The run that holds the key now, or the latest run it named.
+		h := hashKey(ref.Flow, ref.Key)
+		q = "SELECT " + rowCols + " FROM " + s.name(tblRuns) + " WHERE key_hash = ? OR key_ref = ?" +
+			" ORDER BY CASE WHEN key_hash = ? THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1"
+		args = []any{h, h, h}
+	}
+	r, err := scanRow(s.db.QueryRowContext(ctx, s.sql(q), args...))
+	if errors.Is(err, sql.ErrNoRows) || err == nil && ref.Flow != "" && r.Flow != ref.Flow {
+		return engine.RunRow{}, notFound(ref)
+	}
+	return r, err
+}
+
+var (
+	_ engine.Backend       = (*Backend)(nil)
+	_ engine.Abilities     = (*Backend)(nil)
+	_ engine.Lister        = (*Backend)(nil)
+	_ engine.Mover         = (*Backend)(nil)
+	_ engine.Viewer        = (*Backend)(nil)
+	_ engine.Limiter       = (*Backend)(nil)
+	_ engine.Scheduler     = (*Backend)(nil)
+	_ engine.Pauser        = (*Backend)(nil)
+	_ engine.Querier       = (*Backend)(nil)
+	_ engine.FlowVersioner = (*Backend)(nil)
+	_ engine.BulkMover     = (*Backend)(nil)
+	_ engine.Pruner        = (*Backend)(nil)
+	_ engine.TxBackend     = (*Backend)(nil)
+)
