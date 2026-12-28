@@ -66,13 +66,14 @@ var (
 const (
 	codePermanent = "permanent"
 	codeAbandoned = "abandoned" // the call was running at every one of MaxReclaims crashes
+	codeSnooze    = "snooze"    // the try returned Snooze: no failure, it runs again later
 )
 
 // builtin are the bare codes every table has.
 var builtin = map[string]error{
 	codePermanent: errPermanent, "timeout": ErrTimeout, "exists": ErrExists, "keyconflict": ErrKeyConflict, "nodryrun": ErrNoDryRun,
 	"changed": ErrChanged, "misuse": ErrMisuse, "decode": ErrDecode, "secret": ErrSecret, "notfound": ErrNotFound, "cancelled": ErrCancelled,
-	codeAbandoned: errAbandoned,
+	codeAbandoned: errAbandoned, codeSnooze: errSnooze,
 }
 
 // ErrorCodes is a host's table of error codes: which errors a flow can still
@@ -304,6 +305,9 @@ func runError(t *ErrorCodes, ref RunRef, status RunStatus, msg, code string, typ
 }
 
 var errAbandoned = errors.New("workflow: abandoned")
+
+// errSnooze is what every Snooze matches, so its saved form keeps the code.
+var errSnooze = errors.New("workflow: snooze")
 
 // savedIs reports whether a saved code stands for target in this table.
 func (t *ErrorCodes) savedIs(code string, target error) bool {

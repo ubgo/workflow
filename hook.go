@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow/journal"
@@ -127,7 +128,9 @@ func (p *pass) before(ctx context.Context, info CallInfo) context.Context {
 // form and no slice the journal keeps. A panic
 // is recovered here and changes nothing; the host reports it.
 func (p *pass) after(ctx context.Context, info CallInfo, err error) {
-	res := CallResult{Err: shown(p.codes, StatusFailed, p.save(err))} // the try's error as it is saved, never the live one (4.2)
+	saved := p.save(err)
+	res := CallResult{Err: shown(p.codes, StatusFailed, saved)}                               // the try's error as it is saved, never the live one (4.2)
+	res.Snoozed = saved != nil && slices.Contains(strings.Split(saved.Code, "+"), codeSnooze) // read from the saved code, so it is what the rebuilt error says
 	for i := len(p.req.Hooks) - 1; i >= 0; i-- {
 		a := p.req.Hooks[i].After
 		if a == nil {

@@ -224,6 +224,9 @@ type Hooks struct {
 // journal keeps.
 type CallResult struct {
 	Err error // nil when the try succeeded
+	// Snoozed: the try returned workflow.Snooze. It runs again later, is not
+	// counted and is no failure; Err then carries the built-in code "snooze".
+	Snoozed bool
 }
 
 // Observed is one thing an Observer sees: a record as it was saved, or a
