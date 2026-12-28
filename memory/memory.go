@@ -49,6 +49,7 @@ type meta struct {
 	held     map[string]bool    // the limit keys whose slot the run holds
 	blocked  string             // a full key it waits for
 	recheck  time.Time          // when a blocked run is claimed again anyway (Admission.RecheckAt)
+	outside  int                // the HeldOutside count of the blocked key at its refusal
 	ended    time.Time          // when a key that is not kept was freed
 }
 

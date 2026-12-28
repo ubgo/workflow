@@ -75,7 +75,7 @@ func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunStat
 		if len(req.Queues) > 0 && !slices.Contains(req.Queues, m.queue) {
 			continue
 		}
-		if m.blocked != "" && b.full(m.blocked) && (m.recheck.IsZero() || now.Before(m.recheck)) {
+		if m.blocked != "" && b.full(m.blocked, m.outside) && (m.recheck.IsZero() || now.Before(m.recheck)) {
 			continue
 		}
 		out = append(out, st)
@@ -140,7 +140,7 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.Cla
 		return engine.Claimed{}, false, err
 	}
 	m := b.meta[st.Run]
-	m.leaseEnd, m.node, m.blocked = now.Add(req.Lease), req.Node, ""
+	m.leaseEnd, m.node, m.blocked, m.outside = now.Add(req.Lease), req.Node, "", 0
 	return engine.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: bg}, true, nil
 }
 
@@ -171,23 +171,35 @@ func (b *Backend) serve(name, node string, f engine.ServedFlow, within time.Dura
 	}
 }
 
-// fleetVersion is the highest version every live node serves.
+// fleetVersion is the highest version every live node serves: one it has
+// a body of, or a body that upgrades from it (4.9 point 7). Zero when the
+// live nodes share none.
 func (row *flowRow) fleetVersion(now time.Time) int {
 	best := 0
-	first := true
 	for _, n := range row.nodes {
 		if !row.live(n, now) {
 			continue
 		}
-		top := 0
 		for _, v := range n.flow.Versions {
-			top = max(top, v.Version)
-		}
-		if first || top < best {
-			best, first = top, false
+			if v.Version > best && row.everyLiveRuns(v.Version, now) {
+				best = v.Version
+			}
 		}
 	}
 	return best
+}
+
+// everyLiveRuns reports whether every live node has a body for version v.
+func (row *flowRow) everyLiveRuns(v int, now time.Time) bool {
+	for _, n := range row.nodes {
+		if !row.live(n, now) {
+			continue
+		}
+		if _, ok := n.flow.Body(v); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (row *flowRow) live(n *nodeRow, now time.Time) bool {

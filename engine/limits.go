@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/internal/hostkit"
@@ -71,22 +72,21 @@ func (e *Engine) startKeys(req workflow.StartRequest) ([]journal.LimitKey, error
 	return nil, nil
 }
 
-// admit wins the run's limit slots under its lease, before its pass. A run
-// with no limits is admitted at once. A run that does not get a slot is
-// given back with no try counted; the backend's claim passes over it until
-// the full key has room.
+// admit wins the run's limit slots under its lease, before its pass. On a
+// backend with the limits ability every run is admitted through Admit, one
+// that names no key too, so a run whose body now names fewer keys gives
+// back the others. A run that does not get a slot is given back with no try
+// counted; the backend's claim passes over it until the full key has room
+// or its RecheckAt passes.
 func (p *pass) admit(k *keeper) bool {
 	keys, err := p.limitKeys(k.ctx)
 	if err != nil {
 		p.refuse(k, err)
 		return false
 	}
-	if len(keys) == 0 && p.c.Row.Tick.IsZero() {
-		return true
-	}
 	lim, ok := p.e.be.(Limiter)
-	if !ok {
-		if len(keys) == 0 {
+	if !ok || !p.e.Has(CapLimits) {
+		if len(keys) == 0 && p.c.Row.Tick.IsZero() {
 			return true
 		}
 		p.e.logf(slog.LevelError, "a run with limits on a backend without the limits ability", "run", p.id)
@@ -94,11 +94,13 @@ func (p *pass) admit(k *keeper) bool {
 		return false
 	}
 	a := Admission{Run: p.id, Lease: p.c.Lease, Keys: keys, Max: p.w.caps(k.ctx, keys)}
-	if p.w.asksMaxOf(keys) { // its answer is read only here: look again after the delay
-		a.RecheckAt = p.e.opt.clock.Now().Add(p.e.opt.giveBack)
-	}
 	if a.Outside, err = p.w.outside(k.ctx, keys); err != nil {
 		p.e.logf(slog.LevelWarn, "HeldOutside failed: nothing admitted under the key", "run", p.id, "err", err)
+		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
+		return false
+	}
+	if a.RecheckAt, err = p.recheckAt(k.ctx, keys, a.Outside); err != nil {
+		p.e.logf(slog.LevelWarn, "admission: no clock", "run", p.id, "err", err)
 		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 		return false
 	}
@@ -117,6 +119,38 @@ func (p *pass) admit(k *keeper) bool {
 	return true
 }
 
+// recheckAt is when the claim looks again at a run refused for a full key
+// though no slot is given back: the give-back delay from now, by the
+// backend's clock, when a MaxOf answer or a HeldOutside count, which the
+// backend's own count never sees, may change; and no later than the end of
+// the run's whole-run timeout. Zero when neither applies.
+func (p *pass) recheckAt(ctx context.Context, keys []journal.LimitKey, outside map[string]int) (time.Time, error) {
+	var at time.Time
+	if p.w.asksMaxOf(keys) || heldOutside(outside) {
+		now, err := p.e.now(ctx)
+		if err != nil {
+			return time.Time{}, err
+		}
+		at = now.Add(p.e.opt.giveBack)
+	}
+	if limit := hostkit.SettingsOf(p.def).Timeout; limit > 0 {
+		if end := p.c.Begun.TimeoutFrom.Add(limit); at.IsZero() || end.Before(at) {
+			at = end
+		}
+	}
+	return at, nil
+}
+
+// heldOutside reports whether HeldOutside counted a holder of a key.
+func heldOutside(outside map[string]int) bool {
+	for _, n := range outside {
+		if n > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // limitKeys are the run's keys, from the input its current generation runs
 // on, by the body that serves its pin.
 func (p *pass) limitKeys(ctx context.Context) ([]journal.LimitKey, error) {
@@ -124,26 +158,38 @@ func (p *pass) limitKeys(ctx context.Context) ([]journal.LimitKey, error) {
 	info := journal.CodecInfo{Run: p.id, RunKey: b.Key, Flow: p.c.Row.Flow, Payload: journal.PayloadInput, Labels: b.Labels}
 	plain, err := hostkit.Open(ctx, p.e.opt.codec, b.Codec, info, b.Input)
 	if err != nil {
-		return nil, err
+		return nil, unopened{err}
 	}
 	return p.def.LimitKeys(plain)
 }
 
-// refuse ends a pass that could not compute the run's limits: an input this
-// host cannot read is given back for another host; a key the flow may not
-// use fails the run.
+// refuse ends a pass that could not compute the run's limits, as the body's
+// own decode would end it (4.9): a pass stopped while the codec ran settles
+// nothing and gives the run back due now; an input this host cannot read
+// now is given back for another host; an input that does not open or
+// decode under the body of the pin is a mismatch of code and history and
+// settles the run changed; a key the flow may not use fails the run.
 func (p *pass) refuse(k *keeper, err error) {
 	var missing *journal.MissingKeyError
 	switch {
+	case k.ctx.Err() != nil:
+		p.giveBack(k.ctx, 0, nil)
 	case errors.As(err, &missing):
 		p.giveBack(k.ctx, p.e.opt.giveBack, []string{missing.Need})
 	case hostkit.GaveBack(err):
 		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
+	case errors.As(err, new(unopened)), errors.Is(err, workflow.ErrDecode):
+		err = fmt.Errorf("%w: %w", workflow.ErrChanged, err)
+		p.settle(k.ctx, k, journal.PassResult{End: journal.PassChanged, Err: err, Saved: hostkit.Save(p.e.opt.codes, err)})
 	default:
-		res := journal.PassResult{End: journal.PassFailed, Err: err, Saved: hostkit.Save(p.e.opt.codes, err)}
-		p.settle(k.ctx, k, res)
+		p.settle(k.ctx, k, journal.PassResult{End: journal.PassFailed, Err: err, Saved: hostkit.Save(p.e.opt.codes, err)})
 	}
 }
+
+// unopened is saved input bytes the codec did not open.
+type unopened struct{ error }
+
+func (u unopened) Unwrap() error { return u.error }
 
 // caps asks MaxOf for each key with its prefix. An error or an invalid
 // Limit leaves the key out, so its stored cap stays.

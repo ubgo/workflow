@@ -42,6 +42,10 @@ func (w *Worker) runPass(ctx context.Context, c Claimed, sent time.Time) {
 func (p *pass) run(ctx context.Context) {
 	k := p.e.keep(ctx, p.id, p.c.Lease, p.sent)
 	defer k.stop()
+	if res, over := p.overdue(k.ctx); over { // before admission: a full key never holds back the timeout
+		p.settle(ctx, k, res)
+		return
+	}
 	if !p.admit(k) {
 		return
 	}
@@ -50,6 +54,24 @@ func (p *pass) run(ctx context.Context) {
 	}
 	res := p.once(k.ctx)
 	p.settle(ctx, k, res)
+}
+
+// overdue is the end of a run whose whole-run timeout has passed, checked
+// before admission and again before the pass, and a pass that cannot read
+// the clock.
+func (p *pass) overdue(ctx context.Context) (journal.PassResult, bool) {
+	limit := hostkit.SettingsOf(p.def).Timeout
+	if limit <= 0 {
+		return journal.PassResult{}, false
+	}
+	now, err := p.e.now(ctx)
+	if err != nil {
+		return journal.PassResult{End: journal.PassLost, Err: err}, true
+	}
+	if p.c.Begun.TimeoutFrom.Add(limit).After(now) {
+		return journal.PassResult{}, false
+	}
+	return journal.PassResult{End: journal.PassCancelled, Err: hostkit.RunTimeout, Saved: hostkit.Save(p.e.opt.codes, hostkit.RunTimeout)}, true
 }
 
 // once runs one pass under the run's whole-run timeout.

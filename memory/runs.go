@@ -49,6 +49,9 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 			return engine.Created{}, err
 		}
 	}
+	if err := b.skipWhenFull(nr.Limits); err != nil {
+		return engine.Created{}, err
+	}
 	now := b.clock.Now()
 	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
 		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,

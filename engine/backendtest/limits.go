@@ -167,7 +167,7 @@ func limitsMaxOf(t *testing.T, h Harness) {
 func limitsHolding(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
-	key := journal.LimitKey{Key: "repo:7", Max: 1, SkipWhenFull: true}
+	key := journal.LimitKey{Key: "repo:7", Max: 1} // not SkipWhenFull: Create would skip the second start
 	var ids []workflow.RunID
 	for range 2 {
 		nr := newRun("hd", "")
