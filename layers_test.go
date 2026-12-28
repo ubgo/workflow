@@ -51,6 +51,7 @@ var layers = map[string]layer{
 	"workflowvet":                  operations,
 	"workflowvet/cmd/workflowvet":  operations,
 	"undo":                         libraries,
+	"update":                       libraries,
 }
 
 // layerPrefixes cover the modules whose packages all share one layer.

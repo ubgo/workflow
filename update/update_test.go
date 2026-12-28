@@ -1,0 +1,219 @@
+package update_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/seal"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/update"
+)
+
+// host is a test double: deliveries go to a RunInline that answers its waits
+// from them, and Export reads its store.
+type host struct {
+	store *journal.MemoryJournal
+	ch    chan []byte
+	// moved makes Deliver return only once the run has left its generation,
+	// so Ask meets a run that continued as new.
+	moved bool
+}
+
+func (*host) Sealed(seal.Token) {}
+func (*host) Start(context.Context, workflow.StartRequest) (workflow.RunRef, error) {
+	return workflow.RunRef{}, workflow.ErrUnsupported
+}
+func (h *host) Deliver(ctx context.Context, ref workflow.RunRef, d workflow.Delivery) error {
+	var gen int
+	if h.moved {
+		v, err := h.store.View(ctx, ref.ID)
+		if err != nil {
+			return err
+		}
+		gen = v.Generation
+	}
+	select {
+	case h.ch <- d.Payload:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	for h.moved {
+		v, err := h.store.View(ctx, ref.ID)
+		if err != nil {
+			return err
+		}
+		if v.Generation > gen {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+	return nil
+}
+func (*host) Wait(context.Context, workflow.RunRef) (workflow.Outcome, error) {
+	return workflow.Outcome{}, workflow.ErrUnsupported
+}
+func (h *host) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInfo, error) {
+	v, err := h.store.View(ctx, ref.ID)
+	return workflow.RunInfo{Ref: ref, Generation: v.Generation, Status: v.Status}, err
+}
+func (*host) Cancel(context.Context, workflow.RunRef) error { return workflow.ErrUnsupported }
+func (h *host) Export(ctx context.Context, ref workflow.RunRef) (journal.View, error) {
+	return h.store.View(ctx, ref.ID)
+}
+
+// answers gives each wait the next delivery.
+func (h *host) answers(ctx context.Context, _ workflow.Waiting) ([]byte, error) {
+	select {
+	case b := <-h.ch:
+		return b, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// allHost also reads the generations a run ended, newest first.
+type allHost struct{ *host }
+
+func (h allHost) ExportAll(ctx context.Context, ref workflow.RunRef) ([]journal.View, error) {
+	v, err := h.store.View(ctx, ref.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := []journal.View{v}
+	for g := v.Generation - 1; g >= 1; g-- {
+		gen := journal.View{Run: v.Run, Generation: g, Status: journal.RunContinued}
+		last := 0
+		for _, s := range v.Past {
+			if s.Generation == g && s.Attempt >= last {
+				last, gen.Records = s.Attempt, s.Records
+			}
+		}
+		out = append(out, gen)
+	}
+	return out, nil
+}
+
+var add = workflow.NewSignal[update.Request[int]]("add")
+
+// cart answers n adds with the running total, then checks out.
+var cart = workflow.Define("cart", func(ctx workflow.Ctx, n int) (int, error) {
+	total := 0
+	for i := range n {
+		req, err := workflow.Wait(ctx, "add-"+string(rune('a'+i)), add)
+		if err != nil {
+			return 0, err
+		}
+		if total, err = update.Reply(ctx, req, func(_ context.Context, q int) (int, error) { return total + q, nil }); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}, workflow.Accepts(add))
+
+// ticket answers one add per generation, then continues as new.
+var ticket workflow.Flow[int, int]
+
+func init() {
+	ticket = workflow.Define("ticket", func(ctx workflow.Ctx, n int) (int, error) {
+		req, err := workflow.Wait(ctx, "add", add)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := update.Reply(ctx, req, func(_ context.Context, q int) (int, error) { return q * 10, nil }); err != nil {
+			return 0, err
+		}
+		if n > 1 {
+			return 0, ticket.ContinueAsNew(ctx, n-1)
+		}
+		return n, nil
+	}, workflow.Accepts(add))
+}
+
+func start[In any](t *testing.T, h *host, fl workflow.Flow[In, int], in In, id workflow.RunID) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		_, err := workflow.RunInline(context.Background(), fl, in, workflow.Store(h.store), workflow.RunIDOf(id), workflow.Answers(h.answers))
+		done <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := h.store.View(context.Background(), id); err == nil {
+			return done
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run never started")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestAskGetsTheReply(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte)}
+	done := start(t, h, cart, 2, "cart-1")
+	ref := workflow.RunRef{Flow: "cart", ID: "cart-1"}
+	for _, c := range []struct{ add, want int }{{3, 3}, {4, 7}} {
+		got, err := update.Ask[int, int](ctx, h, ref, add, c.add, update.Poll(time.Millisecond))
+		if err != nil || got != c.want {
+			t.Fatalf("add %d: %d %v, want %d", c.add, got, err, c.want)
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// The run has ended: a new question gets no reply.
+	go func() { <-h.ch }()
+	if _, err := update.Ask[int, int](ctx, h, ref, add, 1); !errors.Is(err, update.ErrNoReply) {
+		t.Fatalf("ask of an ended run: %v", err)
+	}
+}
+
+// A body that replies and then continues as new in the same pass still gets
+// its reply to the caller, through ExportAll.
+func TestAskFollowsContinueAsNew(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte), moved: true}
+	done := start(t, h, ticket, 2, "ticket-1")
+	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-1"}
+	got, err := update.Ask[int, int](ctx, allHost{h}, ref, add, 5, update.Poll(time.Millisecond))
+	if err != nil || got != 50 {
+		t.Fatalf("first: %d %v", got, err)
+	}
+	h.moved = false // the last generation ends the run
+	got, err = update.Ask[int, int](ctx, allHost{h}, ref, add, 6, update.Poll(time.Millisecond))
+	if err != nil || got != 60 {
+		t.Fatalf("second: %d %v", got, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A host that cannot read ended generations makes Ask stop, never poll on.
+func TestAskStopsWhereItCannotFollow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte), moved: true}
+	done := start(t, h, ticket, 2, "ticket-2")
+	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-2"}
+	if _, err := update.Ask[int, int](ctx, h, ref, add, 5, update.Poll(time.Millisecond)); !errors.Is(err, update.ErrNoReply) {
+		t.Fatalf("got %v, want ErrNoReply", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("Ask polled until its ctx ended")
+	}
+	h.ch <- []byte(`{"id":"x","body":1}`)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
