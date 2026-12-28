@@ -534,7 +534,8 @@ func TestRunFingerprints(t *testing.T) {
 	if len(ev) != 4 {
 		t.Fatalf("events: %d", len(ev))
 	}
-	fp := func(i int) string { return strings.Join(ev[i].Fingerprint, ",") }
+	runs := byRun(ev)
+	fp := func(i int) string { return strings.Join(runs[fmt.Sprint(i)].Fingerprint, ",") }
 	if fp(0) == fp(1) {
 		t.Errorf("unrelated failures merged: %s", fp(0))
 	}
@@ -580,5 +581,23 @@ func TestLabelPanic(t *testing.T) {
 	}
 	if _, ok := ev[0].Tags[sentry.TagLabelPrefix+"tenant"]; ok {
 		t.Error("labels from a panicking source")
+	}
+}
+
+// TestFlushAfterDeadline: a Flush whose ctx has ended sends nothing.
+func TestFlushAfterDeadline(t *testing.T) {
+	tr := &transport{}
+	rep, err := sentry.New(newHub(t, tr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep.Observer()(failedRun("r"))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if rep.Flush(ctx) {
+		t.Fatal("Flush reported done with its ctx ended")
+	}
+	if n := len(tr.sent()); n != 0 {
+		t.Fatalf("sent %d after the deadline", n)
 	}
 }

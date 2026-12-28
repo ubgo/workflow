@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +136,51 @@ func TestLevelsAndEvent(t *testing.T) {
 		}
 		if e.Level != level || e.Tags["seen"] != "yes" || len(e.Fingerprint) != 2 || e.Fingerprint[0] != "mine" {
 			t.Errorf("event %s: level %q seen %q fingerprint %v", e.Tags[sentry.TagWhat], e.Level, e.Tags["seen"], e.Fingerprint)
+		}
+	}
+}
+
+// panicky panics in its body, a nil map write, as deep in its stack as its
+// input is long: one panic, many stacks.
+var panicky = workflow.Define("counter", func(ctx workflow.Ctx, in card) (string, error) {
+	deep(len(in.Number))
+	return "", nil
+})
+
+func deep(n int) {
+	if n > 0 {
+		deep(n - 1)
+		return
+	}
+	var m map[string]int
+	m["x"]++
+}
+
+// pointing panics with a fresh pointer in its message.
+var pointing = workflow.Define("pointing", func(ctx workflow.Ctx, in card) (string, error) {
+	panic(fmt.Sprintf("bad state at %p", new(card)))
+})
+
+// TestPanicFingerprint: one panic, run twice with two stacks, is one
+// issue, and the fingerprint holds a hash, never the panic's text or stack.
+func TestPanicFingerprint(t *testing.T) {
+	for _, fl := range []workflow.Flow[card, string]{panicky, pointing} {
+		rep, tr := started(t)
+		for _, number := range []string{"1", "22"} { // two stacks
+			if _, err := workflow.RunInline(context.Background(), fl, card{Number: number}, workflow.Observe(rep.Observer())); err == nil {
+				t.Fatal("the flow did not fail")
+			}
+		}
+		ev := flushed(t, rep, tr)
+		if len(ev) != 2 {
+			t.Fatalf("%s: events: %d, want 2", fl.Name(), len(ev))
+		}
+		a, b := strings.Join(ev[0].Fingerprint, ","), strings.Join(ev[1].Fingerprint, ",")
+		if a != b {
+			t.Errorf("%s: one panic, two fingerprints:\n%s\n%s", fl.Name(), a, b)
+		}
+		if len(a) > 120 || strings.Contains(a, "panic") || strings.Contains(a, "goroutine") {
+			t.Errorf("%s: the fingerprint carries text: %s", fl.Name(), a)
 		}
 	}
 }

@@ -88,20 +88,29 @@ func (r *Reporter) Start(ctx context.Context) error {
 	}()
 	sends := context.WithoutCancel(ctx)
 	for {
-		select {
-		case <-ctx.Done():
-			r.drain(sends, r.lastQueued())
-			return nil
-		case q := <-r.queue:
-			r.handle(sends, q)
+		if ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+			case q := <-r.queue:
+				r.handle(sends, q)
+				continue
+			}
 		}
+		r.drain(sends, r.lastQueued())
+		return nil
 	}
 }
 
 // Flush waits until every failure queued before it is handed to sentry-go,
 // then flushes the client. With no Start running it sends them itself, under
 // ctx. It reports false when ctx ended first, and never takes a queue slot.
+// A Flush whose ctx has already ended sends nothing; one whose deadline
+// passes while it sends finishes that one event, then returns false. While a
+// Flush and a Start both send, failures may reach Sentry out of order.
 func (r *Reporter) Flush(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	target := r.lastQueued()
 	for {
 		r.mu.Lock()

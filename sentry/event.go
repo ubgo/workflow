@@ -2,9 +2,13 @@ package sentry
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strconv"
+	"strings"
 
 	sentrygo "github.com/getsentry/sentry-go"
 
@@ -14,17 +18,20 @@ import (
 // DefaultFingerprint groups events by what failed, the flow, a try's kind
 // and action, and the error code, so a failure that keeps coming back is one
 // issue whatever the run. A run's error with no code is grouped by its
-// innermost error, its Go type and its message (a sentinel's message names
-// it; a failed call's is the call's own message, without its key), so two
-// unrelated failures never merge; a message that holds ids splits its issue,
-// which a code avoids. A try's error comes from the journal as text only, so
+// innermost error: a hash of its Go type and the first line of its message,
+// with pointers taken out (a sentinel's message names
+// it; a failed call's is the call's own message, without its key; a panic's
+// first line leaves its stack out), so two unrelated failures never merge and
+// one panic is one issue. Only the hash goes into the fingerprint, which the
+// app's scrubbing does not reach. A first line that holds ids splits its
+// issue, which a code avoids. A try's error comes from the journal as text only, so
 // a try with no code is grouped by flow, kind and action alone. The call's id
 // is left out, since an id built from data would split one failure into many
 // issues; a fingerprint that wants it reads Failure.Call.
 func DefaultFingerprint(f Failure) []string {
 	if f.Code == "" && f.What == WhatRun {
 		typ, msg := innermost(f.Err)
-		return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, typ, msg}
+		return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, errorKey(typ, msg)}
 	}
 	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, f.Code}
 }
@@ -55,6 +62,19 @@ func innermost(err error) (typ, msg string) {
 	}
 	return reflect.TypeOf(err).String(), err.Error()
 }
+
+// errorKey is a short hash of an error's type and the normalised first line
+// of its message.
+func errorKey(typ, msg string) string {
+	line, _, _ := strings.Cut(msg, "\n")
+	line = pointers.ReplaceAllString(strings.TrimSpace(line), "0x")
+	sum := sha256.Sum256([]byte(typ + "\x00" + line))
+	return hex.EncodeToString(sum[:8])
+}
+
+// pointers are what differs between two runs of one first line: a panic's
+// stack, with its goroutine numbers, is cut off before.
+var pointers = regexp.MustCompile(`0x[0-9a-fA-F]+`)
 
 // send builds f's event and hands it to sentry-go. A panic in WithEvent or in
 // sentry-go is logged and the failure dropped, so one bad event never stops

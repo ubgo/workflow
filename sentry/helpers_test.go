@@ -61,6 +61,7 @@ func started(t *testing.T, opts ...sentry.Option) (*sentry.Reporter, *transport)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- rep.Start(ctx) }()
+	waitFor(t, func() bool { return sentry.Running(rep) }) // so no Flush sends beside it
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -68,6 +69,16 @@ func started(t *testing.T, opts ...sentry.Option) (*sentry.Reporter, *transport)
 		}
 	})
 	return rep, tr
+}
+
+// byRun is the events by their run id.
+func byRun(ev []*sentrygo.Event) map[string]*sentrygo.Event {
+	m := map[string]*sentrygo.Event{}
+	for _, e := range ev {
+		id, _ := e.Contexts[sentry.ContextName]["run_id"].(string)
+		m[id] = e
+	}
+	return m
 }
 
 // flushed flushes rep and returns what was sent.

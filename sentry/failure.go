@@ -35,9 +35,12 @@ type Failure struct {
 	Kind   string // a try: the call's kind, "do" or "run"
 	Action string // a Do's action name
 	Try    int    // a try: which one, from 1
-	Code   string // the error's codes, joined with "+"; "" when none
-	Err    error
-	At     time.Time // a try: when it failed, by the host's clock; zero for a run
+	// Code is the error's codes, joined with "+"; "" when none. A run's
+	// error has codes only when it is a failed call's: an error the flow
+	// returns itself reaches the observer without its code.
+	Code string
+	Err  error
+	At   time.Time // a try: when it failed, by the host's clock; zero for a run
 }
 
 // savedError is a try's error as the journal saved it.
