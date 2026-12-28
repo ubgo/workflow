@@ -273,7 +273,7 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	ended := func(err error) {
 		if !watched {
 			watched = true
-			p.after(hctx, info, CallResult{Err: err})
+			p.after(hctx, info, err)
 		}
 	}
 	defer func() { // the try unwound past every end below (a store error halted it): its After still runs, once

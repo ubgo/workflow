@@ -365,6 +365,18 @@ func (e *savedError) Error() string        { return e.msg }
 func (e *savedError) Is(target error) bool { return e.table.savedIs(e.code, target) }
 func (e *savedError) As(target any) bool   { return e.table.savedAs(e.code, e.typed, target) }
 
+// shown is the only form of an error a host hands to an Observer or a hook:
+// the error rebuilt from what was saved (codes kept, so errors.Is and
+// ErrorCodes.Code work), never the live error, whose text or fields may quote
+// a payload that the save leaves out (design 4.2). nil when nothing was saved.
+// The engine reaches it through hostkit.Shown.
+func shown(t *ErrorCodes, status RunStatus, s *journal.SavedError) error {
+	if s == nil {
+		return nil
+	}
+	return endError(t, status, s.Msg, s.Code, s.Type)
+}
+
 // endError is the error of a run that ended in this status.
 func endError(t *ErrorCodes, status RunStatus, msg, code string, typed []byte) error {
 	if status == StatusCancelled {

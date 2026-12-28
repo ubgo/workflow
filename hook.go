@@ -123,9 +123,11 @@ func (p *pass) before(ctx context.Context, info CallInfo) context.Context {
 
 // after runs the host's Afters for one try, the last first, once, when the
 // try ends and before its end is saved or the run parks. Each gets its own
-// copy of the labels; a CallResult holds no slice the journal keeps. A panic
+// copy of the labels; a CallResult holds the try's error only in its saved
+// form and no slice the journal keeps. A panic
 // is recovered here and changes nothing; the host reports it.
-func (p *pass) after(ctx context.Context, info CallInfo, res CallResult) {
+func (p *pass) after(ctx context.Context, info CallInfo, err error) {
+	res := CallResult{Err: shown(p.codes, StatusFailed, p.save(err))} // the try's error as it is saved, never the live one (4.2)
 	for i := len(p.req.Hooks) - 1; i >= 0; i-- {
 		a := p.req.Hooks[i].After
 		if a == nil {

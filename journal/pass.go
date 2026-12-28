@@ -229,14 +229,16 @@ type CallResult struct {
 // Observed is one thing an Observer sees: a record as it was saved, or a
 // change of the run's status (Status set, Record zero).
 type Observed struct {
-	Run      RunID
-	Flow     string
-	Version  int
-	Instance string
-	Next     string // with status continued: the next generation's instance id
-	Record   Record // never the input, in any form
-	Status   RunStatus
-	Err      error
+	Run        RunID
+	Flow       string
+	Version    int
+	Instance   string
+	Generation int    // the generation the notice is of, from 1 (ContinueAsNew starts the next)
+	Attempt    int    // the attempt the notice is of, from 1 (a reset starts the next)
+	Next       string // with status continued: the next generation's instance id
+	Record     Record // never the input, in any form
+	Status     RunStatus
+	Err        error
 }
 
 // Observer sees every record a pass saves and every change of a run's
