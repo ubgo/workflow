@@ -350,7 +350,7 @@
     const rows = d.schedules.map((s) => [s.flow, s.name, el('span', { class: 'mono' }, s.expr), s.zone, s.misfire, time(s.next), time(s.lastTick),
       s.lastRun ? runLink(s.lastRun) : '', s.paused ? 'paused' : '',
       el('span', { class: 'row' },
-        button('Run now', async () => { const res = await api('POST', path(s) + '/trigger'); toast('Started ' + res.run); route(); }, { op: 'schedules' }),
+        button('Run now', async () => { await api('POST', path(s) + '/trigger'); toast('Run started'); route(); }, { op: 'schedules' }),
         s.paused ? button('Resume', async () => { await api('POST', path(s) + '/resume'); route(); }, { op: 'schedules' })
           : button('Pause', async () => { await api('POST', path(s) + '/pause'); route(); }, { op: 'schedules', danger: true }))]);
     main.replaceChildren(el('h1', {}, 'Schedules'), table(['Flow', 'Name', 'Spec', 'Zone', 'Misfire', 'Next', 'Last tick', 'Last run', 'State', ''], rows));

@@ -41,7 +41,7 @@ func TestChangedChildLinksHidden(t *testing.T) {
 	}
 	wd.idle()
 	handler := func(all bool) http.Handler {
-		return admin.NewHandler(a, admin.Auth[user]{
+		return newHandler(t, a, admin.Auth[user]{
 			Identify: func(*http.Request) (user, error) { return user{}, nil },
 			Authorize: func(_ context.Context, req admin.Request[user]) error {
 				if req.Resource.Run == child && !all {
@@ -128,7 +128,7 @@ func TestRunLookupFailsSafe(t *testing.T) {
 	run := page.Runs[0].ID
 	var mu sync.Mutex
 	var bare int
-	hd := admin.NewHandler(admin.New(eng), admin.Auth[user]{
+	hd := newHandler(t, admin.New(eng), admin.Auth[user]{
 		Identify: func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(_ context.Context, req admin.Request[user]) error {
 			if req.Resource.Flow == "order" {
@@ -165,8 +165,8 @@ func TestAuditGateRefusals(t *testing.T) {
 	_, a, _ := changedRun(t)
 	var got []admin.AuditEntry
 	sink := func(_ context.Context, e admin.AuditEntry) { got = append(got, e) }
-	closed := admin.NewHandler(a, admin.Auth[user]{}, admin.WithAudit(sink))
-	noID := admin.NewHandler(a, admin.Auth[user]{
+	closed := newHandler(t, a, admin.Auth[user]{}, admin.WithAudit(sink))
+	noID := newHandler(t, a, admin.Auth[user]{
 		Identify:  func(*http.Request) (user, error) { return user{}, errors.New("no cookie") },
 		Authorize: func(context.Context, admin.Request[user]) error { return nil },
 	}, admin.WithAudit(sink))

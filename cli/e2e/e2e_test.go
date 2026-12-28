@@ -82,7 +82,12 @@ func newServer(t *testing.T) *server {
 	// deploys a new body.
 	mux := http.NewServeMux()
 	mux.Handle("/admin/", http.StripPrefix("/admin", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		admin.NewHandler(admin.New(s.eng), auth).ServeHTTP(w, r)
+		hd, err := admin.NewHandler(admin.New(s.eng), auth, admin.WithCursorKey([]byte("e2e cursor key, 32 bytes or more.")))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		hd.ServeHTTP(w, r)
 	})))
 	s.srv = httptest.NewServer(mux)
 	t.Cleanup(s.srv.Close)

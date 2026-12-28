@@ -14,7 +14,7 @@ import (
 // is not.
 func TestBodyOneValue(t *testing.T) {
 	_, a, _ := changedRun(t)
-	h := admin.NewHandler(a, (&allowAll{}).auth())
+	h := newHandler(t, a, (&allowAll{}).auth())
 	for body, want := range map[string]int{
 		`{"queue":"mail"} junk`:             http.StatusBadRequest,
 		`{"queue":"mail"}{"queue":"other"}`: http.StatusBadRequest,
@@ -31,7 +31,7 @@ func TestBodyOneValue(t *testing.T) {
 func TestFixedStatusesIgnoreURL(t *testing.T) {
 	_, a, _ := changedRun(t)
 	allow := &allowAll{}
-	h := admin.NewHandler(a, allow.auth())
+	h := newHandler(t, a, allow.auth())
 	for _, p := range []string{"/changed?status=weird", "/failures?status=weird", "/changed?status=done"} {
 		if rec := do(t, h, "GET", p, ""); rec.Code != http.StatusOK {
 			t.Errorf("%s answered %d %s", p, rec.Code, rec.Body)
@@ -56,7 +56,7 @@ func TestFixedStatusesIgnoreURL(t *testing.T) {
 func TestBulkAuthorizeSeesDefaults(t *testing.T) {
 	_, a, _ := changedRun(t)
 	allow := &allowAll{}
-	h := admin.NewHandler(a, allow.auth())
+	h := newHandler(t, a, allow.auth())
 	for path, want := range map[string][]workflow.RunStatus{
 		"/runs/cancel": {workflow.StatusQueued, workflow.StatusRunning, workflow.StatusWaiting},
 		"/runs/resume": {workflow.StatusFailed, workflow.StatusChanged},

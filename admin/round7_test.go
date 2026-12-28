@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
@@ -79,7 +80,7 @@ func TestVisibilityClass(t *testing.T) {
 					opts = append(opts, admin.WithLabels())
 				}
 				a := admin.New(eng, opts...)
-				h := admin.NewHandler(a, admin.Auth[user]{
+				h := newHandler(t, a, admin.Auth[user]{
 					Identify: func(*http.Request) (user, error) { return user{}, nil },
 					Authorize: func(_ context.Context, req admin.Request[user]) error {
 						if req.Resource.Run != "" && ru.deny(req.Resource, hiddenIDs) {
@@ -87,7 +88,7 @@ func TestVisibilityClass(t *testing.T) {
 						}
 						return nil
 					},
-				})
+				}, admin.WithClock(wd.clock))
 				noHidden := func(what, body string) {
 					t.Helper()
 					for id := range hiddenIDs {
@@ -186,6 +187,7 @@ func TestVisibilityClass(t *testing.T) {
 						t.Errorf("shown %s/%s was not acted on: %s", r.flow, r.team, row.Status)
 					}
 				}
+				checkPrune(t, wd, eng, h, runs, hiddenIDs, noHidden)
 			})
 		}
 	}
@@ -247,8 +249,8 @@ func TestListScanBound(t *testing.T) {
 			return nil
 		},
 	}
-	key := []byte("a test key")
-	h := admin.NewHandler(admin.New(eng), auth, admin.WithCursorKey(key))
+	key := []byte("another test key, 32 bytes or more")
+	h := newHandler(t, admin.New(eng), auth, admin.WithCursorKey(key))
 	var first admin.Page
 	rec := do(t, h, "GET", "/runs?limit=10", "")
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &first) != nil || len(first.Runs) != 0 || first.Next == "" {
@@ -267,11 +269,11 @@ func TestListScanBound(t *testing.T) {
 		t.Fatalf("paged %v, want %s", got, shown)
 	}
 	next := url.QueryEscape(string(first.Next))
-	same := admin.NewHandler(admin.New(eng), auth, admin.WithCursorKey(key))
+	same := newHandler(t, admin.New(eng), auth, admin.WithCursorKey(key))
 	if rec := do(t, same, "GET", "/runs?limit=10&after="+next, ""); rec.Code != http.StatusOK {
 		t.Errorf("another handler with the same key: %d %s", rec.Code, rec.Body)
 	}
-	other := admin.NewHandler(admin.New(eng), auth)
+	other := newHandler(t, admin.New(eng), auth)
 	if rec := do(t, other, "GET", "/runs?limit=10&after="+next, ""); rec.Code != http.StatusBadRequest {
 		t.Errorf("another key: %d %s", rec.Code, rec.Body)
 	}
@@ -285,7 +287,7 @@ func TestTriggerHidesRun(t *testing.T) {
 	wd := scheduledWorld(t)
 	eng := wd.serve(orderV1)
 	wd.idle() // the schedule is saved by the worker
-	h := admin.NewHandler(admin.New(eng), admin.Auth[user]{
+	h := newHandler(t, admin.New(eng), admin.Auth[user]{
 		Identify: func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(_ context.Context, req admin.Request[user]) error {
 			if req.Action == admin.ActionShowRun {
@@ -297,5 +299,69 @@ func TestTriggerHidesRun(t *testing.T) {
 	rec := do(t, h, "POST", "/schedules/order/nightly/trigger", `{}`)
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// checkPrune proves a prune never removes a run the caller may not see.
+// First only shown runs have ended (the bulk cancel ended the shown
+// orders): a dry prune counts them, a real one removes them. Then the
+// hidden runs that can be cancelled end too: a prune, dry or real, is
+// refused without naming any, and removes nothing.
+func checkPrune(t *testing.T, wd *world, eng *engine.Engine, h http.Handler, runs []visRun, hiddenIDs map[workflow.RunID]bool, noHidden func(what, body string)) {
+	t.Helper()
+	wd.idle()
+	ended := func(hidden bool) []workflow.RunID {
+		var out []workflow.RunID
+		for _, r := range runs {
+			row, err := eng.Get(wd.ctx, workflow.RunRef{ID: r.id})
+			if err == nil && hiddenIDs[r.id] == hidden && (row.Status == workflow.StatusDone || row.Status == workflow.StatusCancelled) {
+				out = append(out, r.id)
+			}
+		}
+		return out
+	}
+	prune := func(dry bool) (int, admin.Bulk, string) {
+		wd.clock.Advance(2 * admin.PruneMargin)
+		body := fmt.Sprintf(`{"before":%q,"limit":100,"dryRun":%v}`, wd.clock.Now().Add(-admin.PruneMargin).Format(time.RFC3339Nano), dry)
+		rec := do(t, h, "POST", "/runs/prune", body)
+		noHidden("prune", rec.Body.String())
+		var res struct {
+			Pruned, Matched int
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &res)
+		return rec.Code, admin.Bulk{Matched: res.Matched, Changed: res.Pruned}, rec.Body.String()
+	}
+	shown := ended(false)
+	if len(shown) == 0 || len(ended(true)) != 0 {
+		t.Fatalf("set up: shown ended %v, hidden ended %v", shown, ended(true))
+	}
+	if code, res, body := prune(true); code != http.StatusOK || res.Matched != len(shown) || res.Changed != 0 {
+		t.Errorf("dry prune of shown runs: %d %s, want %d matched", code, body, len(shown))
+	}
+	if code, res, body := prune(false); code != http.StatusOK || res.Changed != len(shown) {
+		t.Errorf("prune of shown runs: %d %s, want %d pruned", code, body, len(shown))
+	}
+	for _, r := range runs {
+		if hiddenIDs[r.id] {
+			_ = eng.Cancel(wd.ctx, workflow.RunRef{ID: r.id}) // a failed run cannot be cancelled: it stays unended
+		}
+	}
+	wd.idle()
+	hidden := ended(true)
+	if len(hidden) == 0 {
+		for _, r := range runs {
+			if hiddenIDs[r.id] && r.flow == "order" {
+				t.Fatalf("the hidden order %s did not end", r.id)
+			}
+		}
+		return // no hidden run could end (by flow: the hidden runs are failed charges)
+	}
+	for _, dry := range []bool{true, false} {
+		if code, _, body := prune(dry); code != http.StatusForbidden {
+			t.Errorf("prune (dry %v) with hidden ended runs: %d %s", dry, code, body)
+		}
+	}
+	if got := ended(true); !slices.Equal(got, hidden) {
+		t.Errorf("hidden ended runs %v after refused prunes, want %v", got, hidden)
 	}
 }

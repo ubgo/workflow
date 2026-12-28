@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -331,4 +332,70 @@ func (a *Admin) Prune(ctx context.Context, before time.Time, n int) (int, error)
 		return 0, fmt.Errorf("%w: prune deletes at most %d runs a call", workflow.ErrMisuse, MaxPrune)
 	}
 	return a.eng.Prune(ctx, before, n)
+}
+
+// MaxPruneCheck bounds the ended runs a checked prune reads to make sure
+// it removes only runs the caller may see.
+const MaxPruneCheck = MaxPrune
+
+// PruneMargin is how far in the past a checked prune's time must be: runs
+// that end after the check have an end time later than that, so the
+// engine's prune cannot reach a run the check did not see (allowing for
+// this much skew between the admin's clock and the backend's).
+const PruneMargin = time.Minute
+
+// errPruneHidden refuses a prune that would remove a run the caller may
+// not see; it names none.
+var errPruneHidden = errors.New("prune would remove runs you may not see: pick an earlier time, or ask someone who may see them")
+
+// errPruneTooMany refuses a prune whose candidates are too many to check.
+var errPruneTooMany = errors.New("too many ended runs to check before this time: pick an earlier time")
+
+// pruneChecked is Prune for a caller keep scopes: the engine prunes by time
+// and count, not by run, so every ended run before the time is read first
+// (up to MaxPruneCheck) and the prune is refused, naming none, when any of
+// them is one keep leaves out. A dry run counts the runs it may remove (up
+// to n) and removes nothing. now is the admin's clock.
+func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRun bool, now time.Time, keep func(engine.RunRow) bool) (Bulk, error) {
+	if err := a.need(OpPrune); err != nil {
+		return Bulk{}, err
+	}
+	if before.IsZero() || n <= 0 {
+		return Bulk{}, fmt.Errorf("%w: prune needs a time and a count", workflow.ErrMisuse)
+	}
+	if n > MaxPrune {
+		return Bulk{}, fmt.Errorf("%w: prune deletes at most %d runs a call", workflow.ErrMisuse, MaxPrune)
+	}
+	if before.After(now.Add(-PruneMargin)) {
+		return Bulk{}, fmt.Errorf("%w: prune needs a time at least %s in the past", workflow.ErrMisuse, PruneMargin)
+	}
+	q := engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusDone, workflow.StatusCancelled}, Limit: MaxLimit}
+	matched, read := 0, 0
+	for {
+		p, err := a.eng.Query(ctx, q)
+		if err != nil {
+			return Bulk{}, err
+		}
+		for _, row := range p.Runs {
+			if read++; read > MaxPruneCheck {
+				return Bulk{}, errPruneTooMany
+			}
+			if row.Ended.IsZero() || !row.Ended.Before(before) {
+				continue
+			}
+			if !keep(row) {
+				return Bulk{}, errPruneHidden
+			}
+			matched++
+		}
+		if p.Next == "" || len(p.Runs) == 0 {
+			break
+		}
+		q.After = p.Next
+	}
+	if dryRun {
+		return Bulk{Matched: min(matched, n), DryRun: true}, nil
+	}
+	pruned, err := a.eng.Prune(ctx, before, n)
+	return Bulk{Matched: min(matched, n), Changed: pruned}, err
 }

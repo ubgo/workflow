@@ -101,7 +101,7 @@ func guardCases(t *testing.T) []guardCase {
 func TestHiddenRunLinks(t *testing.T) {
 	for _, gc := range guardCases(t) {
 		t.Run(gc.name, func(t *testing.T) {
-			h := admin.NewHandler(gc.a, admin.Auth[user]{
+			h := newHandler(t, gc.a, admin.Auth[user]{
 				Identify: func(*http.Request) (user, error) { return user{}, nil },
 				Authorize: func(_ context.Context, req admin.Request[user]) error {
 					if req.Resource.Run == gc.hidden {

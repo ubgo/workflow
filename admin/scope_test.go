@@ -18,7 +18,7 @@ func TestRunScope(t *testing.T) {
 	wd, a, id := changedRun(t)
 	var seen []admin.Request[user]
 	mayShow := false
-	h := admin.NewHandler(a, admin.Auth[user]{
+	h := newHandler(t, a, admin.Auth[user]{
 		Identify: func(*http.Request) (user, error) { return user{Name: "ops"}, nil },
 		Authorize: func(_ context.Context, req admin.Request[user]) error {
 			seen = append(seen, req)
@@ -53,7 +53,7 @@ func TestRunScope(t *testing.T) {
 		t.Fatalf("move resource %+v", r)
 	}
 	wd.idle()
-	allow := admin.NewHandler(a, (&allowAll{}).auth())
+	allow := newHandler(t, a, (&allowAll{}).auth())
 	rec = do(t, allow, "POST", "/runs/"+string(id)+"/cancel", `{}`)
 	var done struct {
 		OK  bool       `json:"ok"`
@@ -73,7 +73,7 @@ func TestLabelsHidden(t *testing.T) {
 			opts = append(opts, admin.WithLabels())
 		}
 		_, a, id := changedRun(t, opts...)
-		h := admin.NewHandler(a, (&allowAll{}).auth())
+		h := newHandler(t, a, (&allowAll{}).auth())
 		var all strings.Builder
 		for _, p := range []string{"/runs?label=team%3Dshop", "/changed", "/runs/" + string(id)} {
 			rec := do(t, h, "GET", p, "")
@@ -95,7 +95,7 @@ func TestLabelsHidden(t *testing.T) {
 // The run detail pages its calls.
 func TestCallsPaged(t *testing.T) {
 	_, a, id := changedRun(t)
-	h := admin.NewHandler(a, (&allowAll{}).auth())
+	h := newHandler(t, a, (&allowAll{}).auth())
 	get := func(q string) admin.RunDetail {
 		rec := do(t, h, "GET", "/runs/"+string(id)+q, "")
 		if rec.Code != http.StatusOK {

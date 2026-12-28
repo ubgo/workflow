@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/ubgo/workflow/admin"
 )
 
 // jsAPIBase is app.js's apiBase, read from the script and run with Go's
@@ -42,7 +40,7 @@ func TestUIReachesAPI(t *testing.T) {
 		}
 	}
 	_, a, _ := changedRun(t)
-	h := admin.NewHandler(a, (&allowAll{}).auth())
+	h := newHandler(t, a, (&allowAll{}).auth())
 	for _, mount := range []string{"/admin", "/ops/workflow", ""} {
 		mux := http.NewServeMux()
 		if mount == "" {
@@ -88,7 +86,7 @@ func TestUIReachesAPI(t *testing.T) {
 // under the mount, not to the root of the site.
 func TestBareMountReachesUI(t *testing.T) {
 	_, a, _ := changedRun(t)
-	h := admin.NewHandler(a, (&allowAll{}).auth())
+	h := newHandler(t, a, (&allowAll{}).auth())
 	for _, mount := range []string{"/admin", "/ops/a:b"} {
 		mux := http.NewServeMux()
 		mux.Handle(mount, http.StripPrefix(mount, h))

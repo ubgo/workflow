@@ -475,23 +475,33 @@ func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx c
 	}
 }
 
+// prune removes ended runs before a time, only when every one of them is a
+// run the caller may see (Admin.pruneChecked); dryRun counts them.
 func (h *handler[P]) prune(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Before time.Time `json:"before"`
 		Limit  int       `json:"limit"`
+		DryRun bool      `json:"dryRun,omitempty"`
 	}
 	if !readJSON(w, r, &b) {
 		return
 	}
-	if !h.authorize(w, r, ActionPruneRuns, Resource{Before: b.Before, Limit: b.Limit}) {
+	if !h.authorize(w, r, ActionPruneRuns, Resource{Before: b.Before, Limit: b.Limit, DryRun: b.DryRun}) {
 		return
 	}
-	n, err := h.a.Prune(r.Context(), b.Before, b.Limit)
+	res, err := h.a.pruneChecked(r.Context(), b.Before, b.Limit, b.DryRun, h.cfg.clock.Now(), h.keep(r))
+	if errors.Is(err, errPruneHidden) {
+		if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
+			c.err = err.Error()
+		}
+		writeError(w, http.StatusForbidden, CodeForbidden, err.Error())
+		return
+	}
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.answer(w, r, http.StatusOK, map[string]int{"pruned": n})
+	h.answer(w, r, http.StatusOK, map[string]any{"pruned": res.Changed, "matched": res.Matched, "dryRun": res.DryRun})
 }
 
 func (h *handler[P]) pauses(w http.ResponseWriter, r *http.Request) {

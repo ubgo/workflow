@@ -28,12 +28,12 @@ func TestScheduleLastRunHidden(t *testing.T) {
 	}
 	a := admin.New(eng)
 	var all struct{ Schedules []admin.Schedule }
-	if err := json.Unmarshal(do(t, admin.NewHandler(a, (&allowAll{}).auth()), "GET", "/schedules", "").Body.Bytes(), &all); err != nil ||
+	if err := json.Unmarshal(do(t, newHandler(t, a, (&allowAll{}).auth()), "GET", "/schedules", "").Body.Bytes(), &all); err != nil ||
 		len(all.Schedules) != 1 || all.Schedules[0].LastRun == "" {
 		t.Fatalf("allowed: %+v %v", all, err)
 	}
 	last := all.Schedules[0].LastRun
-	deny := admin.NewHandler(a, admin.Auth[user]{
+	deny := newHandler(t, a, admin.Auth[user]{
 		Identify: func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(_ context.Context, req admin.Request[user]) error {
 			if req.Resource.Run == last {
@@ -78,7 +78,7 @@ func TestBulkPartialCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := admin.NewHandler(admin.New(eng), (&allowAll{}).auth())
+	h := newHandler(t, admin.New(eng), (&allowAll{}).auth())
 	rec := do(t, h, "POST", "/runs/cancel", `{"flow":"order"}`)
 	var body struct {
 		Error struct{ Code string }
@@ -94,7 +94,7 @@ func TestBulkPartialCounts(t *testing.T) {
 func TestListAuthorizeSeesLimit(t *testing.T) {
 	_, a, _ := changedRun(t)
 	allow := &allowAll{}
-	h := admin.NewHandler(a, allow.auth())
+	h := newHandler(t, a, allow.auth())
 	for path, want := range map[string]int{"/runs?limit=100000": admin.MaxLimit, "/runs": admin.DefaultLimit, "/changed?limit=7": 7} {
 		allow.seen = nil
 		do(t, h, "GET", path, "")
@@ -130,11 +130,11 @@ func TestLookupFailureHides(t *testing.T) {
 	wd.idle()
 	p, c := onlyRun(t, eng, wd, "pfail"), onlyRun(t, eng, wd, "charge")
 	down := engine.New(&getFails{Backend: wd.be, id: c}, engine.Clock(wd.clock))
-	h := admin.NewHandler(admin.New(down, admin.WithPayloads(), admin.WithLabels()), admin.Auth[user]{
+	h := newHandler(t, admin.New(down, admin.WithPayloads(), admin.WithLabels()), admin.Auth[user]{
 		Identify:  func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(context.Context, admin.Request[user]) error { return nil },
 	})
-	up := admin.NewHandler(admin.New(eng, admin.WithPayloads(), admin.WithLabels()), admin.Auth[user]{
+	up := newHandler(t, admin.New(eng, admin.WithPayloads(), admin.WithLabels()), admin.Auth[user]{
 		Identify:  func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(context.Context, admin.Request[user]) error { return nil },
 	})
@@ -170,7 +170,7 @@ func TestListCursorSkipsHidden(t *testing.T) {
 		t.Fatalf("%+v %v", all, err)
 	}
 	hidden := all.Runs[1].ID
-	h := admin.NewHandler(a, admin.Auth[user]{
+	h := newHandler(t, a, admin.Auth[user]{
 		Identify: func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(_ context.Context, req admin.Request[user]) error {
 			if req.Resource.Run == hidden {
@@ -237,7 +237,7 @@ func TestNoFlowFailsClosed(t *testing.T) {
 	}
 	id := onlyRun(t, eng, wd, "order")
 	blank := engine.New(&noFlow{Backend: wd.be, id: id}, engine.Clock(wd.clock))
-	h := admin.NewHandler(admin.New(blank), admin.Auth[user]{
+	h := newHandler(t, admin.New(blank), admin.Auth[user]{
 		Identify: func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(_ context.Context, req admin.Request[user]) error {
 			if req.Resource.Flow == "order" {

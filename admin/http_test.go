@@ -132,7 +132,7 @@ func TestClosedByDefault(t *testing.T) {
 		"no identify":  {Authorize: func(context.Context, admin.Request[user]) error { return nil }},
 	}
 	for name, auth := range cases {
-		h := admin.NewHandler(a, auth)
+		h := newHandler(t, a, auth)
 		for _, r := range append(routesFor(id), route{"GET", "/no/such/route", "", ""}) {
 			rec := do(t, h, r.method, r.path, r.body)
 			if rec.Code != http.StatusForbidden || errCode(t, rec) != admin.CodeForbidden {
@@ -148,23 +148,23 @@ func TestClosedByDefault(t *testing.T) {
 // found (404), exactly as a run that does not exist.
 func TestAuthRefuses(t *testing.T) {
 	_, a, id := changedRun(t)
-	anon := admin.NewHandler(a, admin.Auth[user]{
+	anon := newHandler(t, a, admin.Auth[user]{
 		Identify:  func(*http.Request) (user, error) { return user{}, errors.New("no session") },
 		Authorize: func(context.Context, admin.Request[user]) error { return nil },
 	})
-	panicky := admin.NewHandler(a, admin.Auth[user]{
+	panicky := newHandler(t, a, admin.Auth[user]{
 		Identify:  func(*http.Request) (user, error) { panic("boom") },
 		Authorize: func(context.Context, admin.Request[user]) error { return nil },
 	})
 	var asked []admin.Action
-	deny := admin.NewHandler(a, admin.Auth[user]{
+	deny := newHandler(t, a, admin.Auth[user]{
 		Identify: func(*http.Request) (user, error) { return user{Name: "eve"}, nil },
 		Authorize: func(_ context.Context, req admin.Request[user]) error {
 			asked = append(asked, req.Action)
 			return errors.New("no")
 		},
 	})
-	denyPanic := admin.NewHandler(a, admin.Auth[user]{
+	denyPanic := newHandler(t, a, admin.Auth[user]{
 		Identify:  func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(context.Context, admin.Request[user]) error { panic("boom") },
 	})
@@ -201,7 +201,7 @@ func TestAuthRefuses(t *testing.T) {
 func TestEveryRoute(t *testing.T) {
 	wd, a, id := changedRunIn(t, scheduledWorld(t))
 	allow := &allowAll{}
-	h := admin.NewHandler(a, allow.auth())
+	h := newHandler(t, a, allow.auth())
 	want := map[string]int{"GET /nodes": http.StatusNotImplemented, "GET /": http.StatusFound, "GET /ui": http.StatusFound}
 	// A route about one run first asks whether the caller may see it; a
 	// list asks it of each row; a change asks it again for its answer.
@@ -248,7 +248,7 @@ func TestEveryRoute(t *testing.T) {
 // The changed run's error and advice are in the API's answers.
 func TestChangedInAPI(t *testing.T) {
 	_, a, id := changedRun(t)
-	h := admin.NewHandler(a, (&allowAll{}).auth())
+	h := newHandler(t, a, (&allowAll{}).auth())
 	rec := do(t, h, "GET", "/changed", "")
 	var p admin.Page
 	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil || len(p.Runs) != 1 || p.Runs[0].Error == nil {
@@ -271,7 +271,7 @@ func TestChangedInAPI(t *testing.T) {
 // shape is refused; an unknown filter value is 400.
 func TestRequestChecks(t *testing.T) {
 	_, a, id := changedRun(t)
-	h := admin.NewHandler(a, (&allowAll{}).auth(), admin.WithMaxBody(64))
+	h := newHandler(t, a, (&allowAll{}).auth(), admin.WithMaxBody(64))
 	req := httptest.NewRequest("POST", "/runs/"+string(id)+"/cancel", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "text/plain")
 	rec := httptest.NewRecorder()
@@ -314,7 +314,7 @@ func TestPayloadsHidden(t *testing.T) {
 			t.Fatal(err)
 		}
 		wd.idle()
-		h := admin.NewHandler(a, (&allowAll{}).auth())
+		h := newHandler(t, a, (&allowAll{}).auth())
 		var d admin.RunDetail
 		if err := json.Unmarshal(do(t, h, "GET", "/runs/"+string(id), "").Body.Bytes(), &d); err != nil {
 			t.Fatal(err)
@@ -338,7 +338,7 @@ func TestInternalErrorsHidden(t *testing.T) {
 	wd := newWorld(t)
 	wd.serve(orderV1)
 	var logs bytes.Buffer
-	h := admin.NewHandler(admin.New(engineOver(wd, leaky{wd.be})), (&allowAll{}).auth(),
+	h := newHandler(t, admin.New(engineOver(wd, leaky{wd.be})), (&allowAll{}).auth(),
 		admin.WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
 	rec := do(t, h, "GET", "/runs/r_any", "")
 	if rec.Code != http.StatusInternalServerError || errCode(t, rec) != admin.CodeInternal {
@@ -353,7 +353,7 @@ func TestInternalErrorsHidden(t *testing.T) {
 func TestUnsupported(t *testing.T) {
 	wd := newWorld(t)
 	a := admin.New(engineOver(wd, bare{wd.be}))
-	h := admin.NewHandler(a, (&allowAll{}).auth())
+	h := newHandler(t, a, (&allowAll{}).auth())
 	for _, p := range []string{"/runs", "/changed", "/queues", "/schedules", "/pauses", "/flows/order/version"} {
 		rec := do(t, h, "GET", p, "")
 		if rec.Code != http.StatusNotImplemented || errCode(t, rec) != admin.CodeUnsupported {
@@ -378,10 +378,10 @@ func TestAudit(t *testing.T) {
 	_, a, id := changedRun(t)
 	var got []admin.AuditEntry
 	sink := func(_ context.Context, e admin.AuditEntry) { got = append(got, e) }
-	h := admin.NewHandler(a, (&allowAll{}).auth(), admin.WithAudit(sink))
+	h := newHandler(t, a, (&allowAll{}).auth(), admin.WithAudit(sink))
 	do(t, h, "GET", "/runs", "")
 	do(t, h, "POST", "/runs/"+string(id)+"/move", `{"version":7}`)
-	deny := admin.NewHandler(a, admin.Auth[user]{
+	deny := newHandler(t, a, admin.Auth[user]{
 		Identify:  func(*http.Request) (user, error) { return user{Name: "eve"}, nil },
 		Authorize: func(context.Context, admin.Request[user]) error { return errors.New("no") },
 	}, admin.WithAudit(sink))
@@ -411,7 +411,7 @@ func TestAudit(t *testing.T) {
 // inline script.
 func TestUIHeaders(t *testing.T) {
 	_, a, _ := changedRun(t)
-	h := admin.NewHandler(a, (&allowAll{}).auth())
+	h := newHandler(t, a, (&allowAll{}).auth())
 	rec := do(t, h, "GET", "/ui/", "")
 	csp := rec.Header().Get("Content-Security-Policy")
 	const want = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"

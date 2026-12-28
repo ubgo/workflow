@@ -28,7 +28,7 @@ func bulkWorld(t *testing.T) (*world, http.Handler, []workflow.RunID) {
 		t.Fatal(err)
 	}
 	wd.idle()
-	return wd, admin.NewHandler(a, (&allowAll{}).auth()), ids
+	return wd, newHandler(t, a, (&allowAll{}).auth()), ids
 }
 
 func bulkOf(t *testing.T, h http.Handler, path, body string) admin.Bulk {
@@ -88,7 +88,7 @@ func TestBulkResumeRefusesOtherStatuses(t *testing.T) {
 		t.Fatalf("no failed or changed run, matched %+v", b)
 	}
 	_, a, _ := changedRun(t)
-	h2 := admin.NewHandler(a, (&allowAll{}).auth())
+	h2 := newHandler(t, a, (&allowAll{}).auth())
 	if b := bulkOf(t, h2, "/runs/resume", `{"statuses":["changed"],"dryRun":true}`); b.Matched != 1 {
 		t.Fatalf("changed run, matched %+v", b)
 	}

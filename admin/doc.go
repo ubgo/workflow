@@ -48,12 +48,27 @@
 // a bulk action counts and acts only on runs the caller may see), links,
 // and the answers of a change or a schedule trigger all use it.
 //
-// A list reads at most MaxScan rows a page, so a page may be short, or
-// empty with a next. A next that would name a run the caller may not see is
-// sealed (AES-GCM under WithCursorKey, or a random key per handler): give
-// every replica behind one address the same key. An operation's error that names,
-// in the run id form ("r_" and 32 hex digits), another run the caller may
-// not see is answered with a neutral message and its code.
+// The promise is narrow: admin never reveals a hidden run's id, input,
+// output or error. That more rows exist than the caller sees is not
+// covered: a list reads at most MaxScan rows a page, so a page may be
+// short, or empty with a next, and its next never names a hidden run. A
+// next that would name one is sealed with AES-GCM under WithCursorKey,
+// which NewHandler requires with an Authorize (at least MinCursorKey
+// secret bytes; there is no random default, so replicas behind one address
+// share the key you give them). An operation's error that names, in the run
+// id form ("r_" and 32 hex digits), another run the caller may not see is
+// answered with a neutral message and its code.
+//
+// The HTTP prune (with a dry form) is checked and all or nothing: the
+// engine prunes by time only, so the handler first reads every ended run
+// before the time and refuses with 403, naming none, when the caller may
+// not see one of them, and with 409 when there are more than MaxPruneCheck
+// to read. The time must be at least PruneMargin in the past, so a run that
+// ends after the check is not pruned with them. Admin.Prune, for code in
+// the process, is not scoped.
+//
+// Schedules, queue depths, version counts and health are not scoped by run
+// visibility, by design: they name flows and counts, never a run.
 //
 // The UI is one page, one style sheet and one script, embedded and written
 // for this package, served under a strict Content-Security-Policy.

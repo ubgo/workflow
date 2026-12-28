@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/ubgo/workflow"
@@ -23,19 +24,20 @@ var cursorData = []byte("ubgo/workflow/admin list cursor v1")
 // errCursor is a cursor this handler did not seal (another key, a typo).
 var errCursor = errors.New("the page cursor is not one this server made: start from the first page")
 
-// cursorSealer seals and opens list cursors with AES-GCM under one key.
+// cursorSealer seals and opens list cursors with AES-GCM under one key. A
+// nil sealer leaves cursors plain.
 type cursorSealer struct {
 	aead cipher.AEAD
 }
 
-// newCursorSealer derives the cipher from key (any length; nil: a random
-// key, so cursors work only on this handler).
+// MinCursorKey is the shortest key WithCursorKey accepts.
+const MinCursorKey = 32
+
+// newCursorSealer derives the cipher from key, which must be at least
+// MinCursorKey bytes.
 func newCursorSealer(key []byte) (*cursorSealer, error) {
-	if key == nil {
-		key = make([]byte, 32)
-		if _, err := rand.Read(key); err != nil {
-			return nil, err
-		}
+	if len(key) < MinCursorKey {
+		return nil, fmt.Errorf("%w: admin: WithCursorKey needs a secret key of at least %d bytes, got %d", workflow.ErrMisuse, MinCursorKey, len(key))
 	}
 	sum := sha256.Sum256(key)
 	block, err := aes.NewCipher(sum[:])
@@ -49,8 +51,11 @@ func newCursorSealer(key []byte) (*cursorSealer, error) {
 	return &cursorSealer{aead: aead}, nil
 }
 
-// seal is id as an opaque cursor.
+// seal is id as an opaque cursor; with no sealer (no Authorize) it is id.
 func (c *cursorSealer) seal(id workflow.RunID) (workflow.RunID, error) {
+	if c == nil {
+		return id, nil
+	}
 	nonce := make([]byte, c.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
@@ -63,7 +68,7 @@ func (c *cursorSealer) seal(id workflow.RunID) (workflow.RunID, error) {
 // opened, anything else is errCursor.
 func (c *cursorSealer) open(s string) (workflow.RunID, error) {
 	rest, sealed := strings.CutPrefix(s, cursorPrefix)
-	if !sealed {
+	if !sealed || c == nil {
 		return workflow.RunID(s), nil
 	}
 	b, err := base64.RawURLEncoding.DecodeString(rest)

@@ -33,7 +33,7 @@ func TestOtherRunsHidden(t *testing.T) {
 	a := admin.New(eng)
 	// handler lets the caller see only the run named mine, unless all.
 	handler := func(mine workflow.RunID, all bool) http.Handler {
-		return admin.NewHandler(a, admin.Auth[user]{
+		return newHandler(t, a, admin.Auth[user]{
 			Identify: func(*http.Request) (user, error) { return user{}, nil },
 			Authorize: func(_ context.Context, req admin.Request[user]) error {
 				if req.Resource.Run != "" && req.Resource.Run != mine && !all {
@@ -106,7 +106,7 @@ func planChildren(p admin.ResetPlan) int {
 // A later page of calls carries only the calls.
 func TestLaterPageCallsOnly(t *testing.T) {
 	_, a, id := changedRun(t)
-	h := admin.NewHandler(a, (&allowAll{}).auth())
+	h := newHandler(t, a, (&allowAll{}).auth())
 	var d admin.RunDetail
 	if err := json.Unmarshal(do(t, h, "GET", "/runs/"+string(id)+"?calls_from=1", "").Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestLaterPageCallsOnly(t *testing.T) {
 // run moved on; an empty keepCompensated is refused as the journal does.
 func TestResetChecksPreview(t *testing.T) {
 	_, a, id := changedRun(t)
-	h := admin.NewHandler(a, (&allowAll{}).auth())
+	h := newHandler(t, a, (&allowAll{}).auth())
 	var p admin.ResetPlan
 	if err := json.Unmarshal(do(t, h, "GET", "/runs/"+string(id)+"/reset-plan?from=~start", "").Body.Bytes(), &p); err != nil || p.Run.Attempt < 1 {
 		t.Fatalf("plan %+v %v", p, err)
@@ -147,7 +147,7 @@ func TestResetChecksPreview(t *testing.T) {
 func TestRequestLimits(t *testing.T) {
 	_, a, id := changedRun(t)
 	allow := &allowAll{}
-	h := admin.NewHandler(a, allow.auth())
+	h := newHandler(t, a, allow.auth())
 	for _, c := range []struct{ method, path, body string }{
 		{"POST", "/runs/resume", `{"labels":{"nosuch":""}}`},
 		{"POST", "/runs/cancel", `{"labels":{"team":""}}`},
@@ -161,7 +161,7 @@ func TestRequestLimits(t *testing.T) {
 	if got := allow.seen[len(allow.seen)-1].Resource; got.Limit != 10001 {
 		t.Errorf("prune resource %+v", got)
 	}
-	deny := admin.NewHandler(a, admin.Auth[user]{
+	deny := newHandler(t, a, admin.Auth[user]{
 		Identify:  func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(context.Context, admin.Request[user]) error { return errors.New("no") },
 	})

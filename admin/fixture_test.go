@@ -3,6 +3,7 @@ package admin_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -154,4 +155,18 @@ func changedRunIn(t *testing.T, wd *world, opts ...admin.Option) (*world, *admin
 		t.Fatalf("the run is %s, want changed", row.Status)
 	}
 	return wd, a, id
+}
+
+// testCursorKey seals list cursors in tests.
+var testCursorKey = []byte("test cursor key, 32 bytes or more")
+
+// newHandler is admin.NewHandler with the test cursor key first (an
+// option given here wins); it fails the test when the handler is refused.
+func newHandler(t testing.TB, a *admin.Admin, auth admin.Auth[user], opts ...admin.HandlerOption) http.Handler {
+	t.Helper()
+	h, err := admin.NewHandler(a, auth, append([]admin.HandlerOption{admin.WithCursorKey(testCursorKey)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
 }
