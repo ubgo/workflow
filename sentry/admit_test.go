@@ -17,19 +17,6 @@ import (
 	"github.com/ubgo/workflow/sentry"
 )
 
-// TestUnsettledEndSentEachTime: an end with no settled pass, as a failed
-// admission, is sent every time it is told, even with no queued notice
-// between: another process may have resumed the run.
-func TestUnsettledEndSentEachTime(t *testing.T) {
-	rep, tr := started(t)
-	obs := rep.Observer()
-	obs(notice("r", workflow.StatusFailed, ""))
-	obs(notice("r", workflow.StatusFailed, ""))
-	if got := len(flushed(t, rep, tr)); got != 2 {
-		t.Fatalf("events %d, want 2", got)
-	}
-}
-
 // TestAdmissionFailResumedElsewhere: a run that fails at admission, is
 // resumed by an operator's engine this Reporter does not watch, and fails at
 // admission again is two events. The two engines share one memory backend.

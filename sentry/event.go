@@ -112,6 +112,9 @@ func (r *Reporter) send(ctx context.Context, f Failure) {
 		level = r.cfg.tryLevel
 	}
 	ev := client.EventFromException(f.Err, level)
+	for i := range ev.Exception {
+		ev.Exception[i].Stacktrace = nil // the sender's own stack, with its source lines: it says nothing of the failure
+	}
 	if n := len(ev.Exception); n > 0 {
 		switch {
 		case f.What == WhatTry:

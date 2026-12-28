@@ -1,52 +1,14 @@
 package sentry_test
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sentry"
 )
-
-// TestShutdownDrainBounded: with a label source that never answers, Start
-// returns within its shutdown drain after ctx ends, and every failure it did
-// not send is dropped and counted.
-func TestShutdownDrainBounded(t *testing.T) {
-	release := make(chan struct{})
-	defer close(release)
-	tr := &transport{}
-	rep, err := sentry.New(newHub(t, tr), sentry.WithLabels(stuckLabels{release: release}, "tenant"),
-		sentry.WithLabelTimeout(200*time.Millisecond), sentry.WithShutdownDrain(300*time.Millisecond), sentry.WithQueue(64))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 30 {
-		rep.Observer()(failedRun(fmt.Sprint("r", i)))
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	begun := time.Now()
-	if err := rep.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(begun); took > 1500*time.Millisecond {
-		t.Fatalf("Start ran %v after its ctx ended, want about the 300ms drain", took)
-	}
-	sent, dropped := len(tr.sent()), rep.Dropped()
-	if sent+int(dropped) != 30 || dropped < 25 || sentry.QueueLen(rep) != 0 {
-		t.Fatalf("sent %d, dropped %d, left %d: want 30 in all, most dropped, none left", sent, dropped, sentry.QueueLen(rep))
-	}
-	fctx, fcancel := context.WithTimeout(context.Background(), time.Second)
-	defer fcancel()
-	if !rep.Flush(fctx) {
-		t.Error("a Flush after the drain waited for dropped failures")
-	}
-}
 
 // TestTagControlChars: a tag value's newlines, carriage returns and tabs
 // become spaces, since Sentry drops a tag that holds one.

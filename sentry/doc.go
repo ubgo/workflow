@@ -3,8 +3,9 @@
 //
 //	rep, err := sentry.New(hub)
 //	eng := engine.New(backend, engine.Observe(rep.Observer()))
-//	go rep.Start(ctx)
-//	defer rep.Flush(shutdownCtx)
+//	go rep.Start(ctx)   // sends while the app runs
+//	// on shutdown: end ctx, wait for Start to return, then
+//	rep.Flush(shutdownCtx)
 //
 // RunInline takes the same observer: workflow.Observe(rep.Observer()).
 //
@@ -16,15 +17,16 @@
 // alike. Nothing else is sent: not a cancelled run, not a snoozed call, not a
 // failed Call (the child's own run is reported).
 //
-// A run end the engine settled at the end of a pass, which it may tell
-// twice, is sent once, and again after the run is queued or running anew.
-// Any other end, one with no pass (a failed admission), is sent every time,
-// since another process may have resumed the run unseen. So a rare
-// duplicate event is possible, from overlapping passes or an end with no
-// pass; keying on a pass identity is planned once the engine gives one on
-// Observed. A run event's time is when it is sent: Observed carries no time.
+// It is best effort, as any app's Observer: one event per failure notice the
+// host gives it, built from the notice's fields, and nothing is remembered
+// across notices. A run that fails, is resumed (here or in another process)
+// and fails again is reported twice, and a notice the host tells twice is
+// sent twice; Sentry groups such events into one issue by fingerprint. A
+// pass end that wrote no end (Observed.Left other than PassSettled) is no
+// failure. A run event's time is when it is sent: Observed carries no time.
 //
-// Each event carries the error, level LevelError for a run and LevelWarning
+// Each event carries the error, with no stack trace (the sending
+// goroutine's stack says nothing of the failure), level LevelError for a run and LevelWarning
 // for a try (WithLevels), the tags in names.go and a "workflow" context with
 // the run id, its instance, generation and attempt, and the try. A tag value
 // has its control characters turned into spaces and is cut to 200 bytes,
@@ -70,17 +72,14 @@
 // The observer runs inside a pass and must not block, while sentry-go can:
 // a transport may send on the caller's goroutine, and the client runs event
 // processors and BeforeSend there. So the observer only puts the failure on
-// a bounded queue (WithQueue, 256 by default) and returns; when the queue is
-// full the failure is dropped and counted (Dropped). Start runs the
-// goroutine that builds and sends the events; when its ctx ends it sends the
-// failures queued until then for at most WithShutdownDrain (5 seconds by
-// default, label reads included), drops and counts what is left, and
-// returns; one queued later waits for a Flush or the next Start. Flush waits
-// until every failure queued before it is handed to sentry-go, sending them
-// itself when no Start runs (and none queued after it), and then flushes the
-// client. On shutdown, end Start's ctx, wait for Start to return, then call
-// Flush with a deadline so the client sends what it holds. A hub with no
-// client counts its failures in Dropped.
+// a fixed queue of 256 and returns; when the queue is full the failure is
+// dropped and counted (Dropped). Start runs the goroutine that builds and
+// sends the events until its ctx ends. Flush sends what is queued when it is
+// called, until its ctx ends, then flushes the client: shutdown is ending
+// Start's ctx, waiting for Start to return, then Flush with the caller's
+// ctx. A label read ends with the sender's ctx at the latest. There is no
+// shutdown timeout of this package's own. A hub with no client counts its
+// failures in Dropped.
 //
 // # Hub
 //

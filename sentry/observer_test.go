@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"runtime"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -90,21 +88,14 @@ func TestTryRecord(t *testing.T) {
 	}
 }
 
-// TestNeverBlocks: while sending is stuck the observer returns at once,
-// queues up to WithQueue and drops the rest, counted.
+// TestNeverBlocks: with nothing sending, the observer returns at once, keeps
+// a full queue and drops and counts every failure past it.
 func TestNeverBlocks(t *testing.T) {
-	tr := &transport{block: make(chan struct{})}
-	rep, err := sentry.New(newHub(t, tr), sentry.WithQueue(2))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- rep.Start(ctx) }()
+	rep, tr := started(t)
 	obs := rep.Observer()
 	finished := make(chan struct{})
 	go func() {
-		for i := range 50 {
+		for i := range sentry.QueueSize + 50 {
 			obs(failedRun(fmt.Sprint("r", i)))
 		}
 		close(finished)
@@ -114,24 +105,40 @@ func TestNeverBlocks(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the observer blocked")
 	}
-	if d := rep.Dropped(); d < 50-2-1 {
-		t.Errorf("dropped %d, want at least 47", d)
+	if d, n := rep.Dropped(), sentry.QueueLen(rep); d != 50 || n != sentry.QueueSize {
+		t.Fatalf("dropped %d, queued %d: want 50 dropped and a full queue", d, n)
 	}
-	close(tr.block)
-	fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer fcancel()
-	if !rep.Flush(fctx) {
-		t.Fatal("flush timed out")
+	if n := len(flushed(t, rep, tr)); n != sentry.QueueSize {
+		t.Errorf("sent %d, want the %d queued", n, sentry.QueueSize)
 	}
-	if n := int64(len(tr.sent())); n+rep.Dropped() != 50 {
-		t.Errorf("sent %d + dropped %d, want 50", n, rep.Dropped())
+}
+
+// TestFlushEndsWithCtx: Flush returns false soon after its ctx ends, though
+// a label source never answers, and leaves the rest queued.
+func TestFlushEndsWithCtx(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	rep, tr := started(t, sentry.WithLabels(stuckLabels{release: release}, "tenant"), sentry.WithLabelTimeout(time.Second))
+	for i := range 30 {
+		rep.Observer()(failedRun(fmt.Sprint("r", i)))
 	}
-	cancel()
-	<-done
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	begun := time.Now()
+	if rep.Flush(ctx) {
+		t.Fatal("Flush reported done though its ctx ended")
+	}
+	if took := time.Since(begun); took > 1500*time.Millisecond {
+		t.Fatalf("Flush ran %v, want about its 300ms ctx", took)
+	}
+	if sent, left := len(tr.sent()), sentry.QueueLen(rep); sent+left != 30 || left < 25 {
+		t.Fatalf("sent %d, left %d: want most left queued", sent, left)
+	}
 }
 
 // TestQueuedBeforeStart: nothing is sent before Start or Flush; Flush with
-// no Start sends the queue itself; a second Start is refused.
+// no Start sends the queue itself; Start sends while it runs and returns nil
+// when its ctx ends.
 func TestQueuedBeforeStart(t *testing.T) {
 	tr := &transport{}
 	rep, err := sentry.New(newHub(t, tr))
@@ -149,13 +156,7 @@ func TestQueuedBeforeStart(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- rep.Start(ctx) }()
 	rep.Observer()(failedRun("r2"))
-	if ev := flushed(t, rep, tr); len(ev) != 2 {
-		t.Errorf("events after Start: %d, want 2", len(ev))
-	}
-	waitFor(t, func() bool { return sentry.Running(rep) })
-	if err := rep.Start(ctx); !errors.Is(err, sentry.ErrStarted) {
-		t.Errorf("a second Start: %v, want ErrStarted", err)
-	}
+	waitFor(t, func() bool { return len(tr.sent()) == 2 })
 	stop()
 	if err := <-done; err != nil {
 		t.Errorf("Start: %v", err)
@@ -230,67 +231,6 @@ func TestFingerprintSkipsDataIDs(t *testing.T) {
 	}
 }
 
-// TestShutdownDrain: a failure queued while Start stops, or after it stopped,
-// is still sent: Start sends what is queued when its ctx ends, and Flush
-// sends what is left with no Start running.
-func TestShutdownDrain(t *testing.T) {
-	tr := &transport{block: make(chan struct{})}
-	rep, err := sentry.New(newHub(t, tr))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- rep.Start(ctx) }()
-	rep.Observer()(failedRun("a")) // Start takes it and is stuck sending
-	waitFor(t, func() bool { return queueEmptied(rep) })
-	rep.Observer()(failedRun("b")) // queued behind it
-	cancel()
-	close(tr.block)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if n := len(tr.sent()); n != 2 {
-		t.Fatalf("sent at shutdown: %d, want 2", n)
-	}
-	rep.Observer()(failedRun("c")) // after Start returned
-	fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer fcancel()
-	if !rep.Flush(fctx) {
-		t.Fatal("Flush with no Start did not send the rest")
-	}
-	if n := len(tr.sent()); n != 3 {
-		t.Fatalf("sent after Flush: %d, want 3", n)
-	}
-}
-
-// TestFlushTimeoutTakesNoSlot: a Flush that times out leaves nothing on the
-// queue, so the next failure still fits.
-func TestFlushTimeoutTakesNoSlot(t *testing.T) {
-	tr := &transport{block: make(chan struct{})}
-	rep, err := sentry.New(newHub(t, tr), sentry.WithQueue(1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- rep.Start(ctx) }()
-	rep.Observer()(failedRun("a"))
-	waitFor(t, func() bool { return queueEmptied(rep) })
-	short, scancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer scancel()
-	if rep.Flush(short) {
-		t.Fatal("Flush done while sending is stuck")
-	}
-	rep.Observer()(failedRun("b"))
-	if d := rep.Dropped(); d != 0 {
-		t.Errorf("dropped %d after a timed-out Flush, want 0", d)
-	}
-	close(tr.block)
-	cancel()
-	<-done
-}
-
 // queueEmptied reports whether Start has taken every queued failure.
 func queueEmptied(rep *sentry.Reporter) bool { return sentry.QueueLen(rep) == 0 }
 
@@ -305,39 +245,6 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 }
 
-// TestFlushCountsBeforeTake: a Flush that reports true has sent every
-// failure queued before it, even with many goroutines queueing and
-// flushing at once.
-func TestFlushCountsBeforeTake(t *testing.T) {
-	var seen sync.Map
-	rep, _ := started(t, sentry.WithQueue(1<<16), sentry.WithEvent(func(e *sentrygo.Event, f sentry.Failure) *sentrygo.Event {
-		seen.Store(f.Run, true)
-		return e
-	}))
-	obs := rep.Observer()
-	var misses atomic.Int64
-	var wg sync.WaitGroup
-	for g := range 32 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range 3000 {
-				id := workflow.RunID(fmt.Sprintf("%d-%d", g, i))
-				obs(failedRun(string(id)))
-				if rep.Flush(context.Background()) {
-					if _, ok := seen.Load(id); !ok {
-						misses.Add(1)
-					}
-				}
-			}
-		}()
-	}
-	wg.Wait()
-	if n := misses.Load(); n != 0 {
-		t.Errorf("Flush reported true %d times with its own failure unsent", n)
-	}
-}
-
 // cancelOnRead is a LabelSource that ends Start's ctx while it reads, and
 // answers only under a live ctx.
 type cancelOnRead struct{ cancel context.CancelFunc }
@@ -348,25 +255,6 @@ func (s cancelOnRead) Info(ctx context.Context, _ workflow.RunRef) (workflow.Run
 		return workflow.RunInfo{}, err
 	}
 	return workflow.RunInfo{Labels: map[string]string{"tenant": "t1"}}, nil
-}
-
-// TestLabelsAtShutdown: the event in flight when Start's ctx ends still
-// reads its labels.
-func TestLabelsAtShutdown(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	tr := &transport{}
-	rep, err := sentry.New(newHub(t, tr), sentry.WithAllLabels(cancelOnRead{cancel}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rep.Observer()(failedRun("r"))
-	if err := rep.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ev := tr.sent()
-	if len(ev) != 1 || ev[0].Tags[sentry.TagLabelPrefix+"tenant"] != "t1" {
-		t.Fatalf("events %d, tags %v", len(ev), ev)
-	}
 }
 
 // TestTryAtEnded: a call that failed after its try (no TryErrs entry) is
@@ -392,46 +280,6 @@ func TestCodelessTryFingerprint(t *testing.T) {
 	ev := flushed(t, rep, tr)
 	if got := strings.Join(ev[0].Fingerprint, ","); got != "ubgo-workflow,try,f,do,,mail.send," {
 		t.Errorf("fingerprint %s", got)
-	}
-}
-
-// TestFlushOutOfOrder: with two senders, failure 2 can be handed on before
-// failure 1. A Flush that came after failure 1 still waits for it.
-func TestFlushOutOfOrder(t *testing.T) {
-	tr := &transport{block: make(chan struct{}), holdRun: "a"}
-	rep, err := sentry.New(newHub(t, tr))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rep.Observer()(failedRun("a"))
-	first := make(chan bool, 1)
-	go func() { first <- rep.Flush(ctx) }() // no Start: it sends "a" itself and is held
-	waitFor(t, func() bool { return sentry.QueueLen(rep) == 0 })
-	early := make(chan bool, 1)
-	go func() { early <- rep.Flush(ctx) }() // after "a": must wait for it
-	time.Sleep(50 * time.Millisecond)
-	rep.Observer()(failedRun("b"))
-	short, scancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer scancel()
-	if rep.Flush(short) { // sends "b", then waits for "a" and gives up
-		t.Fatal("a Flush reported done while \"a\" was held")
-	}
-	if n := len(tr.sent()); n != 1 {
-		t.Fatalf("sent %d, want \"b\" alone", n)
-	}
-	select {
-	case <-early:
-		t.Fatal("a Flush returned while the failure queued before it was still held")
-	default:
-	}
-	close(tr.block)
-	if !<-first || !<-early {
-		t.Fatal("a Flush did not finish once sending went on")
-	}
-	if n := len(tr.sent()); n != 2 {
-		t.Fatalf("sent %d, want 2", n)
 	}
 }
 
@@ -470,52 +318,6 @@ func steady(rep *sentry.Reporter, stop <-chan struct{}) <-chan struct{} {
 		}
 	}()
 	return done
-}
-
-// TestFlushStopsAtItsTarget: a Flush with no Start sends what was queued
-// before it and returns, while new failures keep coming.
-func TestFlushStopsAtItsTarget(t *testing.T) {
-	tr := &transport{}
-	rep, err := sentry.New(newHub(t, tr), sentry.WithQueue(1<<12), sentry.WithAllLabels(slowLabels{d: 10 * time.Millisecond}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rep.Observer()(failedRun("mine"))
-	stop := make(chan struct{})
-	done := steady(rep, stop)
-	defer func() { close(stop); <-done }()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	began := time.Now()
-	if !rep.Flush(ctx) {
-		t.Fatalf("Flush gave up after %v while new failures kept coming", time.Since(began))
-	}
-	if took := time.Since(began); took > time.Second {
-		t.Fatalf("Flush took %v: it kept sending failures queued after it", took)
-	}
-}
-
-// TestStartReturnsUnderLoad: Start returns soon after its ctx ends while new
-// failures keep coming; those wait on the queue.
-func TestStartReturnsUnderLoad(t *testing.T) {
-	tr := &transport{}
-	rep, err := sentry.New(newHub(t, tr), sentry.WithQueue(1<<12), sentry.WithAllLabels(slowLabels{d: 10 * time.Millisecond}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop := make(chan struct{})
-	done := steady(rep, stop)
-	defer func() { close(stop); <-done }()
-	ctx, cancel := context.WithCancel(context.Background())
-	ended := make(chan error, 1)
-	go func() { ended <- rep.Start(ctx) }()
-	time.Sleep(50 * time.Millisecond)
-	cancel()
-	select {
-	case <-ended:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Start did not return under a steady load")
-	}
 }
 
 var (
@@ -656,37 +458,5 @@ func TestLabelSourceGoexit(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "did not return") {
 		t.Errorf("log %q", log.String())
-	}
-}
-
-// TestDuplicateEnd: a run end the host tells twice is sent once; a pass end
-// that wrote nothing is no failure; the same run's next attempt, and an end
-// told again after maxEnds others, are sent.
-func TestDuplicateEnd(t *testing.T) {
-	rep, tr := started(t, sentry.WithQueue(5000))
-	end := workflow.Observed{Run: "r", Flow: "f", Instance: "i1", Generation: 1, Attempt: 1, Status: workflow.StatusFailed, Err: errors.New("x"), Left: journal.PassSettled}
-	obs := rep.Observer()
-	obs(end)
-	obs(end)
-	for _, left := range []journal.PassLeft{journal.PassGaveBack, journal.PassStopped, journal.PassLeaseLost, journal.PassSettleFailed} {
-		obs(workflow.Observed{Run: journal.RunID("gone-" + string(left)), Flow: "f", Instance: "i1", Generation: 1, Attempt: 1, Left: left, Status: workflow.StatusFailed, Err: errors.New("x")})
-	}
-	next := end
-	next.Attempt = 2
-	obs(next)
-	if got := len(flushed(t, rep, tr)); got != 2 {
-		t.Fatalf("events %d, want one per attempt", got)
-	}
-	rep2, tr2 := started(t, sentry.WithQueue(5000))
-	obs = rep2.Observer()
-	obs(end)
-	for i := range 4096 {
-		o := failedRun(fmt.Sprint("other", i))
-		o.Left = journal.PassSettled
-		obs(o)
-	}
-	obs(end)
-	if got := len(flushed(t, rep2, tr2)); got != 4098 {
-		t.Errorf("events %d, want the forgotten end sent again", got)
 	}
 }

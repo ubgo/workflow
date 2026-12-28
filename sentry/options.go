@@ -33,14 +33,12 @@ type config struct {
 	tryLevel    sentrygo.Level
 	fingerprint func(Failure) []string
 	event       func(*sentrygo.Event, Failure) *sentrygo.Event
-	queue       int
-	shutdown    time.Duration
 	logger      *slog.Logger
 }
 
 func defaults() config {
 	return config{lookup: 5 * time.Second, runLevel: sentrygo.LevelError, tryLevel: sentrygo.LevelWarning,
-		fingerprint: DefaultFingerprint, queue: 256, shutdown: 5 * time.Second, logger: slog.New(slog.DiscardHandler)}
+		fingerprint: DefaultFingerprint, logger: slog.New(slog.DiscardHandler)}
 }
 
 // WithChanged also reports a run that stops changed: its code no longer fits
@@ -136,22 +134,6 @@ var tagChars = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+$`)
 func WithEvent(fn func(*sentrygo.Event, Failure) *sentrygo.Event) Option {
 	return func(c *config) { c.event = fn }
 }
-
-// WithShutdownDrain sets the longest Start keeps sending after its ctx ends,
-// 5 seconds by default; a d of zero or less keeps the default. A label read
-// then ends at that deadline at the latest. The failures still queued when it
-// passes are dropped, counted by Dropped and logged once through WithLogger.
-func WithShutdownDrain(d time.Duration) Option {
-	return func(c *config) {
-		if d > 0 {
-			c.shutdown = d
-		}
-	}
-}
-
-// WithQueue sets how many failures wait for Start's goroutine (256 by
-// default); one more is dropped and counted by Dropped.
-func WithQueue(n int) Option { return func(c *config) { c.queue = max(n, 1) } }
 
 // WithLogger gets what goes wrong while sending: a label read that failed, a
 // panic in WithEvent. Nil discards, the default.

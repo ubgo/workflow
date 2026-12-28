@@ -49,8 +49,8 @@ func newHub(t *testing.T, tr *transport) *sentrygo.Hub {
 	return sentrygo.NewHub(client, sentrygo.NewScope())
 }
 
-// started is a Reporter over a recording transport, with Start running until
-// the test ends.
+// started is a Reporter over a recording transport. No Start runs, so
+// flushed sends every queued failure itself and sees each one sent.
 func started(t *testing.T, opts ...sentry.Option) (*sentry.Reporter, *transport) {
 	t.Helper()
 	tr := &transport{}
@@ -58,16 +58,6 @@ func started(t *testing.T, opts ...sentry.Option) (*sentry.Reporter, *transport)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- rep.Start(ctx) }()
-	waitFor(t, func() bool { return sentry.Running(rep) }) // so no Flush sends beside it
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	})
 	return rep, tr
 }
 

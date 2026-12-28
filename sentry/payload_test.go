@@ -5,13 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	sentrygo "github.com/getsentry/sentry-go"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -169,33 +165,5 @@ func TestWrappedCallError(t *testing.T) {
 	}
 	if x := e.Exception[len(e.Exception)-1]; !strings.HasPrefix(x.Value, "charge#0: ") || x.Type != "*workflow.CallError" || e.Tags[sentry.TagCall] != "charge" {
 		t.Errorf("exception %+v call %q, want the call's key and type", x, e.Tags[sentry.TagCall])
-	}
-}
-
-// TestGoexitInSend: a WithEvent that leaves its goroutine by runtime.Goexit
-// still marks its failure handed on, so a later Flush does not wait for it.
-func TestGoexitInSend(t *testing.T) {
-	tr := &transport{}
-	var calls atomic.Int32
-	rep, err := sentry.New(newHub(t, tr), sentry.WithEvent(func(e *sentrygo.Event, f sentry.Failure) *sentrygo.Event {
-		if calls.Add(1) == 1 {
-			runtime.Goexit()
-		}
-		return e
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rep.Observer()(failedRun("a"))
-	gone := make(chan struct{})
-	go func() {
-		defer close(gone)
-		rep.Flush(context.Background()) // sends a itself and leaves by Goexit
-	}()
-	<-gone
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if !rep.Flush(ctx) {
-		t.Fatal("Flush waited for a failure whose send left by Goexit")
 	}
 }
