@@ -180,9 +180,9 @@ func (p *pass) refuse(k *keeper, err error) {
 		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 	case errors.As(err, new(unopened)), errors.Is(err, workflow.ErrDecode):
 		err = fmt.Errorf("%w: %w", workflow.ErrChanged, err)
-		p.settle(k.ctx, k, journal.PassResult{End: journal.PassChanged, Err: err, Saved: hostkit.Save(p.e.opt.codes, err)})
+		p.changed(p.settle(k.ctx, k, journal.PassResult{End: journal.PassChanged, Err: err, Saved: hostkit.Save(p.e.opt.codes, err)}))
 	default:
-		p.settle(k.ctx, k, journal.PassResult{End: journal.PassFailed, Err: err, Saved: hostkit.Save(p.e.opt.codes, err)})
+		p.changed(p.settle(k.ctx, k, journal.PassResult{End: journal.PassFailed, Err: err, Saved: hostkit.Save(p.e.opt.codes, err)}))
 	}
 }
 

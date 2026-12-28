@@ -246,6 +246,9 @@ type Observed struct {
 	// panic ended the run) and its codes, the same as workflow.RunError's.
 	Call string
 	Code string
+	// Left is set on the one notice that ends a pass, and only there: what
+	// became of the pass whose running notice came before it (passleft.go).
+	Left PassLeft
 }
 
 // FromCall reports whether a failed call ended the run.

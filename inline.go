@@ -247,38 +247,10 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 			req.Overdue = b.DueAt.After(r.clock.Now()) // the wait ended at a Timeout
 			continue
 		}
-		var res journal.PassResult
-		var set journal.Settlement
-		err = r.leased(ctx, req.Run, b.Lease, func() error {
-			r.status(d, req.Run, b, StatusRunning, nil)
-			res = r.pass(ctx, d, req, b, by)
-			set = res.Settlement(req.Run, r.clock.Now())
-			if set.Continue != nil {
-				set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
-			}
-			return r.store.Settle(context.WithoutCancel(ctx), b.Lease, set)
-		})
-		if err != nil && res.End != journal.PassLost {
-			return stopped{}, err
-		}
-		if res.End == journal.PassLost {
-			if hp, ok := res.Err.(hookPanic); ok { // the run is given back: the host's bug goes on up
-				panic(hp.v)
-			}
-			if ctx.Err() != nil {
-				return stopped{}, causeOf(ctx)
-			}
-			return stopped{}, res.Err
-		}
-		v, err := r.store.View(ctx, req.Run)
+		v, err := r.onePass(ctx, d, req, &b, by)
 		if err != nil {
 			return stopped{}, err
 		}
-		if set.Continue != nil && v.Instance == set.Continue.Instance {
-			r.emit(Observed{Run: req.Run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Next: v.Instance, Status: journal.RunContinued})
-		}
-		b.Status, b.Output, b.OutputCodec, b.Err, b.Instance, b.Generation, b.Attempt = v.Status, v.Output, v.OutputCodec, v.Err, v.Instance, v.Generation, v.Attempt
-		r.status(d, req.Run, b, v.Status, v.Err)
 		if v.Status.Stopped() {
 			return stopped{Begun: b}, nil
 		}
@@ -389,10 +361,106 @@ func (r *inlineRun) observe() Observer {
 	}
 }
 
+// onePass runs one leased pass and sends the one notice that ends it, from
+// one place, whatever way it ends (journal.PassLeft): settled with the run's
+// status as the store now holds it, or the reason it ended without one. On
+// success b holds the run as the pass left it.
+func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.BeginRequest, b *journal.Begun, by deadline) (journal.View, error) {
+	run, at := req.Run, *b
+	end, started := passEnd{left: journal.PassGaveBack}, false
+	defer func() {
+		if !started {
+			return
+		}
+		if v := recover(); v != nil { // the running notice or host code panicked: the run was given back
+			func() {
+				defer func() { _ = recover() }() // an Observer that panics again: the panic to raise is the first
+				r.ended(d, run, at, end)
+			}()
+			panic(v)
+		}
+		r.ended(d, run, at, end)
+	}()
+	var res journal.PassResult
+	var set journal.Settlement
+	err := r.leased(ctx, run, b.Lease, func() error {
+		started = true
+		r.status(d, run, at, StatusRunning, nil)
+		res = r.pass(ctx, d, req, at, by)
+		set = res.Settlement(run, r.clock.Now())
+		if set.Continue != nil {
+			set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
+		}
+		return r.store.Settle(context.WithoutCancel(ctx), b.Lease, set)
+	})
+	if err != nil && res.End != journal.PassLost {
+		end.left = leftBy(err)
+		return journal.View{}, err
+	}
+	if res.End == journal.PassLost {
+		if ctx.Err() != nil {
+			end.left = journal.PassStopped
+		}
+		return journal.View{}, r.lost(ctx, res)
+	}
+	end = passEnd{left: journal.PassSettled, status: set.Status, saved: res.Saved}
+	v, err := r.store.View(ctx, run)
+	if err != nil {
+		return journal.View{}, err
+	}
+	if set.Continue != nil && v.Instance == set.Continue.Instance {
+		r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: at.Instance, Generation: at.Generation, Attempt: at.Attempt, Next: v.Instance, Status: journal.RunContinued})
+	}
+	end.status, end.saved = v.Status, v.Err
+	b.Status, b.Output, b.OutputCodec, b.Err, b.Instance, b.Generation, b.Attempt = v.Status, v.Output, v.OutputCodec, v.Err, v.Instance, v.Generation, v.Attempt
+	at = *b // a settled end names the run as it now is: after a continue, the new generation
+	return v, nil
+}
+
+// leftBy is how a pass whose ending write failed ended.
+func leftBy(err error) journal.PassLeft {
+	if errors.Is(err, journal.ErrLeaseLost) {
+		return journal.PassLeaseLost
+	}
+	return journal.PassSettleFailed
+}
+
+// lost is what a pass that was given back returns: a hook's panic goes on up
+// (the run is given back first), a stopped ctx its cause, else the pass's error.
+func (r *inlineRun) lost(ctx context.Context, res journal.PassResult) error {
+	if hp, ok := res.Err.(hookPanic); ok {
+		panic(hp.v)
+	}
+	if ctx.Err() != nil {
+		return causeOf(ctx)
+	}
+	return res.Err
+}
+
+// passEnd is how a pass ended, for its end notice.
+type passEnd struct {
+	left   journal.PassLeft
+	status RunStatus
+	saved  *journal.SavedError
+}
+
+// ended sends the notice that ends a pass, naming the attempt it ran.
+func (r *inlineRun) ended(d Definition, run RunID, b journal.Begun, end passEnd) {
+	if end.left != journal.PassSettled {
+		r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Left: end.left})
+		return
+	}
+	r.statusLeft(d, run, b, end.status, end.saved, journal.PassSettled)
+}
+
 func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, s RunStatus, saved *journal.SavedError) {
+	r.statusLeft(d, run, b, s, saved, "")
+}
+
+func (r *inlineRun) statusLeft(d Definition, run RunID, b journal.Begun, s RunStatus, saved *journal.SavedError, left journal.PassLeft) {
 	err := shown(r.codes, s, saved) // the saved form, never the pass's error, which may quote a payload
 	call, code := failure(r.codes, err)
-	r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Status: s, Err: err, Call: call, Code: code})
+	r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Status: s, Err: err, Call: call, Code: code, Left: left})
 }
 
 // leased runs fn, which ends with the write that ends lease (a Settle, or a

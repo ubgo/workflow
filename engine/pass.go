@@ -43,17 +43,31 @@ func (p *pass) run(ctx context.Context) {
 	k := p.e.keep(ctx, p.id, p.c.Lease, p.sent)
 	defer k.stop()
 	if res, over := p.overdue(k.ctx); over { // before admission: a full key never holds back the timeout
-		p.settle(ctx, k, res)
+		p.changed(p.settle(ctx, k, res))
 		return
 	}
 	if !p.admit(k) {
 		return
 	}
+	// the one notice that ends the pass, sent once whatever way it ends; a
+	// panic below gives the run back (runPass), and so does an Observer that
+	// panics on the running notice, which some observers may have seen
+	end := journal.Observed{Left: journal.PassGaveBack}
+	defer func() { p.emit(end) }()
 	if !p.holding(ctx, func() { p.notify(journal.Observed{Status: journal.RunRunning}) }) {
 		return
 	}
 	res := p.once(k.ctx)
-	p.settle(ctx, k, res)
+	end = p.settle(ctx, k, res)
+}
+
+// changed tells the observers of a status settled before any pass started (a
+// timeout found first, a refused admission): a status change, not a pass end.
+func (p *pass) changed(o journal.Observed) {
+	if o.Left == journal.PassSettled {
+		o.Left = ""
+		p.emit(o)
+	}
 }
 
 // overdue is the end of a run whose whole-run timeout has passed, checked
@@ -119,18 +133,19 @@ func codesOf(t *workflow.ErrorCodes) journal.Codes {
 	return t
 }
 
-// settle writes how the pass ended. A pass whose lease was lost settles
-// nothing: the run comes back when its lease ends.
-func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) {
+// settle writes how the pass ended and returns the notice that says so. A
+// pass whose lease was lost settles nothing: the run comes back when its
+// lease ends.
+func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) journal.Observed {
 	if k.lost() {
-		return
+		return journal.Observed{Left: journal.PassLeaseLost}
 	}
 	stopped := ctx.Err() != nil // the host stops the pass: given back due now
 	ctx = context.WithoutCancel(ctx)
 	now, err := p.e.now(ctx)
 	if err != nil {
 		p.e.logf(slog.LevelWarn, "settle: no clock", "run", p.id, "err", err)
-		return
+		return journal.Observed{Left: journal.PassSettleFailed}
 	}
 	set := res.Settlement(p.id, now)
 	if set.Abandon && !stopped && set.DueAt.Before(now.Add(p.e.opt.giveBack)) {
@@ -141,19 +156,24 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) {
 	p.timeoutDue(&set)
 	k.stop()
 	if err := p.e.backend(ctx, "Settle", func(ctx context.Context) error { return p.e.be.Settle(ctx, p.c.Lease, set) }); err != nil {
-		if !errors.Is(err, journal.ErrLeaseLost) {
-			p.e.logf(slog.LevelWarn, "settle failed", "run", p.id, "err", err)
+		if errors.Is(err, journal.ErrLeaseLost) {
+			return journal.Observed{Left: journal.PassLeaseLost}
 		}
-		return
+		p.e.logf(slog.LevelWarn, "settle failed", "run", p.id, "err", err)
+		return journal.Observed{Left: journal.PassSettleFailed}
 	}
 	p.e.wake.Notify()
-	if !set.Abandon {
-		// the saved form, never res.Err: under a sealing codec the save leaves
-		// out a decoder's text, which may quote the payload
-		err := hostkit.Shown(p.e.opt.codes, set.Status, res.Saved)
-		call, code := hostkit.Failure(p.e.opt.codes, err)
-		p.emit(journal.Observed{Status: set.Status, Err: err, Call: call, Code: code})
+	switch {
+	case set.Abandon && stopped:
+		return journal.Observed{Left: journal.PassStopped}
+	case set.Abandon:
+		return journal.Observed{Left: journal.PassGaveBack}
 	}
+	// the saved form, never res.Err: under a sealing codec the save leaves
+	// out a decoder's text, which may quote the payload
+	shown := hostkit.Shown(p.e.opt.codes, set.Status, res.Saved)
+	call, code := hostkit.Failure(p.e.opt.codes, shown)
+	return journal.Observed{Left: journal.PassSettled, Status: set.Status, Err: shown, Call: call, Code: code}
 }
 
 // timeoutDue makes a parked run due at its whole-run timeout, so a claim
