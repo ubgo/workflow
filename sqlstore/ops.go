@@ -113,9 +113,25 @@ func (x *sqlTx) query(q engine.RunQuery) (engine.RunPage, error) {
 		names = append(names, k)
 	}
 	sort.Strings(names)
-	for _, k := range names { // through the label index, not a scan of every run
-		where = append(where, "id IN (SELECT run FROM "+s.name(tblLabels)+" WHERE name = ? AND value = ?)")
+	// A query by labels is driven by the label index: the first label's
+	// rows, in run order, joined to their runs, so the read never walks the
+	// runs that lack it (a plain scan by id did, on SQLite; 6.9). Any other
+	// label is one more probe of the index per run found.
+	from, order := s.name(tblRuns), "id"
+	for i, k := range names {
+		if i == 0 {
+			from = s.name(tblLabels) + " l JOIN " + s.name(tblRuns) + " r ON r.id = l.run"
+			order = "l.run"
+			where[1] = "l.run > ?"
+			where = append(where, "l.name = ?", "l.value = ?")
+		} else {
+			where = append(where, "id IN (SELECT run FROM "+s.name(tblLabels)+" WHERE name = ? AND value = ?)")
+		}
 		args = append(args, k, q.Labels[k])
+	}
+	cols := rowCols
+	if len(names) > 0 {
+		cols = "r." + strings.ReplaceAll(rowCols, ", ", ", r.")
 	}
 	chunk := 200
 	if q.Limit > 0 {
@@ -124,7 +140,7 @@ func (x *sqlTx) query(q engine.RunQuery) (engine.RunPage, error) {
 	after := string(q.After)
 	for {
 		args[0] = after
-		rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT "+rowCols+" FROM "+s.name(tblRuns)+" WHERE "+strings.Join(where, " AND ")+" ORDER BY id LIMIT ?"),
+		rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT "+cols+" FROM "+from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+order+" LIMIT ?"),
 			append(args, chunk)...)
 		if err != nil {
 			return page, err

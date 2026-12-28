@@ -22,12 +22,14 @@ type pruneRig struct {
 	clk *clock.Fake
 	s   *sqlstore.Store
 	be  *sqlstore.Backend
+	loc string // where the store is opened
 }
 
 func newPruneRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *pruneRig {
 	clk := clock.NewFake(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
-	s := e.Open(t, e.Loc(t), append([]sqlstore.Option{sqlstore.WithClock(clk)}, opts...)...)
-	return &pruneRig{t: t, ctx: context.Background(), clk: clk, s: s, be: s.Backend()}
+	loc := e.Loc(t)
+	s := e.Open(t, loc, append([]sqlstore.Option{sqlstore.WithClock(clk)}, opts...)...)
+	return &pruneRig{t: t, ctx: context.Background(), clk: clk, s: s, be: s.Backend(), loc: loc}
 }
 
 // done creates a run of key (kept when keep) and settles it done.
@@ -97,8 +99,7 @@ func TestPruneWalksNoKeptRows(t *testing.T) {
 	}
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
-		loc := e.Loc(t)
-		table := runsTable(e, loc)
+		table := runsTable(e, r.loc)
 		tmpl := r.done("tmpl", true)
 		r.clk.Advance(time.Hour)
 		if got := r.prune(10); got != 1 {
