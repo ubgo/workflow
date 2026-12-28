@@ -54,6 +54,7 @@ var layers = map[string]layer{
 	"update":                       libraries,
 	"lib/ratelimit":                libraries,
 	"lib/guard":                    libraries,
+	"engine/libtest":               repository,
 }
 
 // layerPrefixes cover the modules whose packages all share one layer.
@@ -206,7 +207,7 @@ func TestImportRulesCheckTests(t *testing.T) {
 		{"allowance on own files", "", contract, goPackage{Imports: []string{root + "/workflowtest"}}, 1},
 		{"allowance on an external test", "", contract, goPackage{XTestImports: []string{root + "/workflowtest"}}, 0},
 		{"allowance is one pair only", "", contract, goPackage{XTestImports: []string{root + "/engine"}}, 1},
-		{"integration package", "engine/libtest", repository, goPackage{XTestImports: []string{root + "/engine", root + "/memory", root + "/filestore"}}, 0},
+		{"integration package", "engine/libtest", repository, goPackage{XTestImports: []string{root + "/engine", root + "/memory", root + "/update", root + "/lib/guard"}}, 0},
 	} {
 		if bad, _ := violations(c.from, c.a, c.p); len(bad) != c.bad {
 			t.Errorf("%s: %d violations %q, want %d", c.name, len(bad), bad, c.bad)

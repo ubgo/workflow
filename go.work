@@ -9,6 +9,9 @@ toolchain go1.27.4
 // through its own legacy/go.work.
 use (
 	.
+	// ./engine/libtest is test-only: it runs the L4 libraries on the real
+	// engine, which the libraries themselves may not import.
+	./engine/libtest
 	// ./examples holds the repository's checkers, apart from the library.
 	./examples
 	// ./lib holds the stable libraries (ratelimit, guard), apart from the root

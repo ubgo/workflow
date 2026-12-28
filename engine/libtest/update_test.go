@@ -1,4 +1,4 @@
-package update_test
+package libtest_test
 
 import (
 	"context"
@@ -13,6 +13,44 @@ import (
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/update"
 )
+
+// add, cart and ticket are the update package's own test flows, copied here
+// so these tests run the same flows on the engine.
+var add = workflow.NewSignal[update.Request[int]]("add")
+
+// cart answers n adds with the running total, then checks out.
+var cart = workflow.Define("cart", func(ctx workflow.Ctx, n int) (int, error) {
+	total := 0
+	for i := range n {
+		req, err := workflow.Wait(ctx, "add-"+string(rune('a'+i)), add)
+		if err != nil {
+			return 0, err
+		}
+		if total, err = update.Reply(ctx, req, func(_ context.Context, q int) (int, error) { return total + q, nil }); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}, workflow.Accepts(add))
+
+// ticket answers one add per generation, then continues as new.
+var ticket workflow.Flow[int, int]
+
+func init() {
+	ticket = workflow.Define("ticket", func(ctx workflow.Ctx, n int) (int, error) {
+		req, err := workflow.Wait(ctx, "add", add)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := update.Reply(ctx, req, func(_ context.Context, q int) (int, error) { return q * 10, nil }); err != nil {
+			return 0, err
+		}
+		if n > 1 {
+			return 0, ticket.ContinueAsNew(ctx, n-1)
+		}
+		return n, nil
+	}, workflow.Accepts(add))
+}
 
 // engineRig is the real engine on the memory backend, both on one fake clock,
 // with a worker for cart and ticket running until the test ends.

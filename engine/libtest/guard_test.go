@@ -1,4 +1,4 @@
-package guard_test
+package libtest_test
 
 import (
 	"context"
