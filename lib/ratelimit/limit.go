@@ -1,13 +1,12 @@
 // Package ratelimit limits calls to an outside API with a leaky bucket per
 // key, counted by cost the way the upstream counts them.
 //
-// A Limit is used in two ways. As a call interceptor (Limit.Interceptor,
-// given to a host or to workflow.Intercept), it holds a call whose bucket
-// is full with workflow.Snooze: the run waits without spending a try or
-// holding a worker, and the call runs once the bucket has room. A call
-// that returns a saved result never reaches the interceptor, so a replay
-// takes nothing. Inside an action, Take, TakeOrSnooze and Wait do the same
-// for a cost only the input knows (a GraphQL query's cost).
+// A Limit is used in two ways. In flow code, Take before the limited call is
+// a saved call that holds the run with workflow.Snooze while the bucket has
+// no room: the run waits without spending a try or holding a worker, and the
+// limited call runs once the bucket has room. Its result is saved, so a
+// replay takes nothing. Inside an action, Limit.Take, TakeOrSnooze and Wait
+// do the same for a cost only the action knows (a GraphQL query's cost).
 //
 // The bucket levels live in a BucketStore: MemoryBuckets in this process,
 // or a shared store (design 7.2 plans one in sqlstore) so several workers
@@ -75,8 +74,8 @@ func New(store BucketStore, spec BucketSpec, opts ...Option) (*Limit, error) {
 // 0..Capacity can never fit: it is a Permanent error wrapping
 // workflow.ErrMisuse.
 func (l *Limit) Wait(ctx context.Context, key string, cost float64) (time.Duration, error) {
-	if !(cost >= 0 && cost <= l.spec.Capacity) || math.IsNaN(cost) {
-		return 0, workflow.Permanent(fmt.Errorf("%w: ratelimit: cost %v is outside 0..%v", workflow.ErrMisuse, cost, l.spec.Capacity))
+	if err := l.checkCost(cost); err != nil {
+		return 0, err
 	}
 	return l.store.Take(ctx, key, l.spec, cost, l.clk.Now())
 }

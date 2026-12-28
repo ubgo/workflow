@@ -138,10 +138,21 @@ func TestTakeAndTakeOrSnooze(t *testing.T) {
 	}
 }
 
-// TestInterceptorHoldsCalls runs three calls through a bucket that holds
-// one: each waits for the leak, none spends a try (the policy allows one),
-// and the action runs exactly three times.
-func TestInterceptorHoldsCalls(t *testing.T) {
+// counting is a BucketStore that counts the takes that reach it.
+type counting struct {
+	ratelimit.MemoryBuckets
+	takes atomic.Int32
+}
+
+func (c *counting) Take(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
+	c.takes.Add(1)
+	return c.MemoryBuckets.Take(ctx, key, spec, cost, now)
+}
+
+// TestTakeHoldsCalls runs three calls behind a Take on a bucket that holds
+// one: each waits for the leak, none spends a try of the limited call (its
+// policy allows one), and the calls without a Take never wait.
+func TestTakeHoldsCalls(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	clk := clock.NewFake(t0)
@@ -159,6 +170,9 @@ func TestInterceptorHoldsCalls(t *testing.T) {
 	fl := workflow.Define("crm.sync", func(ctx workflow.Ctx, pages int) (int, error) {
 		n := 0
 		for p := range pages {
+			if err := ratelimit.Take(ctx, l, "crm", 1); err != nil {
+				return 0, err
+			}
 			v, err := workflow.Do(ctx, "page", page, p, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
 			if err != nil {
 				return 0, err
@@ -170,10 +184,7 @@ func TestInterceptorHoldsCalls(t *testing.T) {
 		}
 		return n, nil
 	})
-	got, err := workflow.RunInline(ctx, fl, 3,
-		workflow.Store(journal.NewMemoryJournal()),
-		workflow.Clock(clk),
-		workflow.Intercept(l.Interceptor(ratelimit.ForAction("crm.page", "crm", 1))))
+	got, err := workflow.RunInline(ctx, fl, 3, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk))
 	if err != nil || got != 3 {
 		t.Fatalf("got %v, err %v; want 3", got, err)
 	}
@@ -182,6 +193,97 @@ func TestInterceptorHoldsCalls(t *testing.T) {
 	}
 	if waited := clk.Now().Sub(t0); waited != 2*time.Second {
 		t.Fatalf("the run took %v of clock time; three calls through a bucket of one take 2s, and the free calls none", waited)
+	}
+}
+
+// TestTakeIsSaved: a pass that replays a Take draws nothing from the bucket,
+// and its record says it has no effect to undo.
+func TestTakeIsSaved(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	clk := clock.NewFake(t0)
+	store := &counting{}
+	l, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 5, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	var passes atomic.Int32
+	fl := workflow.Define("crm.saved", func(ctx workflow.Ctx, _ int) (int, error) {
+		passes.Add(1)
+		if err := ratelimit.Take(ctx, l, "crm", 1); err != nil {
+			return 0, err
+		}
+		if err := workflow.Sleep(ctx, "nap", time.Minute); err != nil {
+			return 0, err
+		}
+		return 1, nil
+	})
+	var mu sync.Mutex
+	var recs []journal.Record
+	watch := workflow.Observe(func(o workflow.Observed) {
+		mu.Lock()
+		defer mu.Unlock()
+		if o.Record.Action == "ratelimit.take" && o.Record.Status == journal.StatusDone {
+			recs = append(recs, o.Record)
+		}
+	})
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), watch); err != nil {
+		t.Fatal(err)
+	}
+	if passes.Load() < 2 || store.takes.Load() != 1 {
+		t.Fatalf("%d passes drew %d times from the bucket; want one draw over at least two passes", passes.Load(), store.takes.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(recs) != 1 || recs[0].Kind != journal.KindDo || !recs[0].NoEffect {
+		t.Fatalf("take records %+v: want one Do saved done, with no effect", recs)
+	}
+}
+
+// TestTakeInARehearsal: a dry run passes a Take without drawing from the
+// bucket, even a full one.
+func TestTakeInARehearsal(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	clk := clock.NewFake(t0)
+	store := &counting{}
+	l, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	if err := l.Observe(ctx, "crm", 1); err != nil {
+		t.Fatal(err)
+	}
+	fl := workflow.Define("crm.dry", func(ctx workflow.Ctx, _ int) (int, error) {
+		return 1, ratelimit.Take(ctx, l, "crm", 1)
+	})
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.DryRun(), workflow.Clock(clk)); err != nil {
+		t.Fatalf("a rehearsal: %v", err)
+	}
+	if n, waited := store.takes.Load(), clk.Now().Sub(t0); n != 0 || waited != 0 {
+		t.Fatalf("a rehearsal drew %d times and waited %v; want neither", n, waited)
+	}
+}
+
+// TestTakeRefusesWhatCanNeverFit: a cost the bucket can never hold fails at
+// once, with no saved call.
+func TestTakeRefusesWhatCanNeverFit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store := &counting{}
+	l, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 1})
+	for _, c := range []float64{-1, 3, math.NaN(), math.Inf(1)} {
+		var got error
+		saved := 0
+		fl := workflow.Define("crm.big", func(ctx workflow.Ctx, _ int) (int, error) {
+			got = ratelimit.Take(ctx, l, "crm", c)
+			return 0, nil
+		})
+		watch := workflow.Observe(func(o workflow.Observed) {
+			if o.Record.Action == "ratelimit.take" {
+				saved++
+			}
+		})
+		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), watch); err != nil {
+			t.Fatalf("cost %v: the run failed: %v", c, err)
+		}
+		if !errors.Is(got, workflow.ErrMisuse) || !workflow.IsPermanent(got) || saved != 0 || store.takes.Load() != 0 {
+			t.Fatalf("cost %v: err %v, %d saved, %d draws; want a permanent ErrMisuse and no call", c, got, saved, store.takes.Load())
+		}
 	}
 }
 
