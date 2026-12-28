@@ -22,9 +22,11 @@
 // payload are never sent: an Observed record carries none of them and this
 // package reads none. The run's labels are not sent either, since they can
 // hold tenant or user ids; WithLabels or WithAllLabels opts in, reading them
-// from a LabelSource (the engine) when the event is sent. The default
-// fingerprint groups events by flow, call and error code (or error type), so
-// a failure that keeps coming back is one Sentry issue (WithFingerprint
+// from a LabelSource (the engine) when the event is sent, one read at a time
+// under WithLabelTimeout. The default fingerprint groups events by flow, a
+// try's kind and action, and error code (or error type), so a failure that
+// keeps coming back is one Sentry issue; the call's id is left out of it,
+// since an id built from data would split the issue (WithFingerprint
 // replaces it). WithEvent sees each event last and may change or drop it.
 //
 // # It never blocks
@@ -33,11 +35,11 @@
 // a transport may send on the caller's goroutine, and the client runs event
 // processors and BeforeSend there. So the observer only puts the failure on
 // a bounded queue (WithQueue, 256 by default) and returns; when the queue is
-// full the failure is dropped and counted (Dropped). Start runs the one
-// goroutine that builds and sends the events, until its ctx ends. Nothing is
-// sent before Start; failures wait on the queue. Flush waits until every
-// failure queued before it is handed to sentry-go and then flushes the
-// client, so call it before the process exits.
+// full the failure is dropped and counted (Dropped). Start runs the
+// goroutine that builds and sends the events; when its ctx ends it sends what
+// is still queued and returns. Flush waits until every failure queued before
+// it is handed to sentry-go, sending them itself when no Start runs, and then
+// flushes the client: call it with a deadline before the process exits.
 //
 // # Hub
 //

@@ -60,7 +60,7 @@ func TestFailedRunInline(t *testing.T) {
 	if id, _ := e.Contexts[sentry.ContextName]["run_id"].(string); id == "" {
 		t.Error("no run_id in the workflow context")
 	}
-	if len(e.Fingerprint) == 0 || e.Fingerprint[0] != "ubgo-workflow" || e.Fingerprint[2] != "charging" || e.Fingerprint[3] != "charge" {
+	if len(e.Fingerprint) == 0 || e.Fingerprint[0] != "ubgo-workflow" || e.Fingerprint[2] != "charging" || strings.Contains(strings.Join(e.Fingerprint, ","), "charge,") {
 		t.Errorf("fingerprint %v", e.Fingerprint)
 	}
 	if len(e.Exception) == 0 || !strings.Contains(e.Exception[len(e.Exception)-1].Value, "declined") {

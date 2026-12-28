@@ -7,7 +7,8 @@ const (
 	TagVersion     = "workflow.version" // the flow's version
 	TagWhat        = "workflow.what"    // "run" or "try"
 	TagStatus      = "workflow.status"  // a run's: failed or changed; a try's: retry or failed
-	TagCall        = "workflow.call"    // the call's id ("charge"), when one is known
+	TagCall        = "workflow.call"    // the call's id ("charge"), when one is known; as varied as the ids the flow makes
+	TagKind        = "workflow.kind"    // a try's call kind: do or run
 	TagAction      = "workflow.action"  // a Do's action name
 	TagCode        = "workflow.code"    // the error's codes, joined with "+"
 	TagLabelPrefix = "workflow.label."  // a label the options let through: workflow.label.<key>

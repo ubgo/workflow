@@ -28,7 +28,11 @@ type Failure struct {
 	// Status is a run's status (failed, changed) or a try's record status
 	// (retry: another try comes; failed: it was the call's last).
 	Status string
-	Call   string // the call's id ("charge"); for a run, the call its error names, if any
+	// Call is the call's id ("charge"); for a run, the call its error names,
+	// if any. An id built from data ("fetch-"+orderID) makes it high
+	// cardinality, so the default fingerprint leaves it out.
+	Call   string
+	Kind   string // a try: the call's kind, "do" or "run"
 	Action string // a Do's action name
 	Try    int    // a try: which one, from 1
 	Code   string // the error's codes, joined with "+"; "" when none
@@ -64,7 +68,7 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 	if !tried || r.Err == nil || r.Status != journal.StatusRetry && r.Status != journal.StatusFailed {
 		return Failure{}, false
 	}
-	f.What, f.Status, f.Call, f.Action, f.Try, f.Code = WhatTry, string(r.Status), r.ID, r.Action, r.Tries, r.Err.Code
+	f.What, f.Status, f.Call, f.Kind, f.Action, f.Try, f.Code = WhatTry, string(r.Status), r.ID, string(r.Kind), r.Action, r.Tries, r.Err.Code
 	f.Err = &savedError{msg: r.Err.Msg}
 	if n := len(r.TryErrs); n > 0 {
 		f.At = r.TryErrs[n-1].At

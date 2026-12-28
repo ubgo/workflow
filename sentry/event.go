@@ -11,15 +11,18 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// DefaultFingerprint groups events by what failed, flow, call and error code
-// (or the innermost error's type when there is no code), so a failure that
-// keeps coming back is one issue whatever the run or the error's text.
+// DefaultFingerprint groups events by what failed, the flow, a try's kind
+// and action, and the error code (or the innermost error's type when there is
+// no code), so a failure that keeps coming back is one issue whatever the run
+// or the error's text. The call's id is left out, since an id built from data
+// would split one failure into many issues; a fingerprint that wants it reads
+// Failure.Call.
 func DefaultFingerprint(f Failure) []string {
 	kind := f.Code
 	if kind == "" {
 		kind = errorType(f.Err)
 	}
-	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Call, kind}
+	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, kind}
 }
 
 // errorType is the Go type of the innermost error of err's chain.
@@ -71,7 +74,7 @@ func (r *Reporter) send(ctx context.Context, f Failure) {
 // tags are the fixed tags and the labels the options let through.
 func (r *Reporter) tags(ctx context.Context, f Failure) map[string]string {
 	t := map[string]string{TagFlow: f.Flow, TagVersion: strconv.Itoa(f.Version), TagWhat: string(f.What), TagStatus: f.Status}
-	for k, v := range map[string]string{TagCall: f.Call, TagAction: f.Action, TagCode: f.Code} {
+	for k, v := range map[string]string{TagCall: f.Call, TagKind: f.Kind, TagAction: f.Action, TagCode: f.Code} {
 		if v != "" {
 			t[k] = v
 		}
@@ -83,7 +86,10 @@ func (r *Reporter) tags(ctx context.Context, f Failure) map[string]string {
 }
 
 // labels are the run's labels the options let through, read from the
-// LabelSource; none when no option asked for them or the read failed.
+// LabelSource; none when no option asked for them or the read failed. The
+// reads run one at a time on the sending goroutine, each bounded by
+// WithLabelTimeout, so a stuck source slows sending to one event per timeout
+// and the queue fills and drops; keep the timeout short when that matters.
 func (r *Reporter) labels(ctx context.Context, f Failure) map[string]string {
 	c := r.cfg
 	if c.labels == nil || !c.allLabels && len(c.keys) == 0 {

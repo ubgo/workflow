@@ -69,7 +69,8 @@ func WithAllLabels(src LabelSource) Option {
 }
 
 // WithLabelTimeout bounds one label read, 5 seconds by default. A read that
-// fails or times out sends the event without labels.
+// fails or times out sends the event without labels. Reads run one event at a
+// time, so while the source hangs the sender handles one event per timeout.
 func WithLabelTimeout(d time.Duration) Option { return func(c *config) { c.lookup = d } }
 
 // WithLevels sets the level of a run's event and of a try's (LevelError and
