@@ -240,6 +240,9 @@ const maxChain = 64
 func carriedCodes(err error) []string {
 	var out []string
 	for _, e := range chain(err) {
+		if ce, ok := e.(*CallError); ok && !ce.core {
+			continue // an app's CallError claims nothing
+		}
 		if s, ok := e.(interface{ SavedCode() string }); ok && ours(reflect.TypeOf(e)) {
 			out = append(out, strings.Split(s.SavedCode(), "+")...)
 		}
@@ -277,7 +280,9 @@ func callKey(err error) string {
 	for _, e := range chain(err) {
 		switch e := e.(type) {
 		case *CallError:
-			return e.Call
+			if e.core { // one an app built is the flow's own error, never a call key
+				return e.Call
+			}
 		case *savedError:
 			if e.call != "" {
 				return e.call
@@ -383,6 +388,7 @@ type CallError struct {
 	typed []byte
 	child *RunError // a Call: how the child ended
 	probe *seal.Probe
+	core  bool // built by the library from a saved record: only then are Call and Code trusted (design 4.6)
 }
 
 // Error names the call and says what went wrong.
@@ -393,6 +399,9 @@ func (e *CallError) SavedCode() string { return e.Code }
 
 // Is reports whether the saved codes stand for target.
 func (e *CallError) Is(target error) bool {
+	if !e.core {
+		return false
+	}
 	if e.table.savedIs(e.Code, target) {
 		return true
 	}
@@ -462,7 +471,7 @@ func (p *pass) callError(r journal.Record) *CallError {
 
 // callError rebuilds a failed call's error from its record.
 func callError(t *ErrorCodes, r journal.Record) *CallError {
-	e := &CallError{Call: r.Key, Attempts: r.Tries, table: t}
+	e := &CallError{Call: r.Key, Attempts: r.Tries, table: t, core: true}
 	if r.Err == nil {
 		return e
 	}
