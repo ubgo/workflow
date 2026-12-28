@@ -19,7 +19,7 @@ import (
 // that resumes undoes the same list.
 type step struct {
 	ID       string            `json:"id"`   // the id of the Run that undoes it
-	Path     string            `json:"path"` // "charge#0", "pay#0/charge#0"
+	Path     string            `json:"path"` // "charge#0", "pay#0/charge#0", "g2/charge#0"
 	Action   string            `json:"action"`
 	Run      workflow.RunID    `json:"run"` // the run that made the effect
 	RunKey   string            `json:"runKey,omitempty"`
@@ -76,8 +76,9 @@ func (p *planner) refuse(path, why string) {
 type rec struct {
 	journal.Record
 	instance string
-	moved    bool // in an old attempt's or ended generation's history
-	stretch  int  // the attempt of the stretch it sits in; 0 when current
+	moved    bool   // in an old attempt's or ended generation's history
+	stretch  int    // the attempt of the stretch it sits in; 0 when current
+	name     string // its place as the run page names it: "charge#0", "g2/charge#0"
 }
 
 // block is a run of steps that sits at one place in the run's order.
@@ -112,19 +113,39 @@ func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
 	return out, nil
 }
 
+// generations is the highest generation the view knows: the current one, or
+// a later one a reset from an earlier generation moved to history.
+func generations(v journal.View) int {
+	n := v.Generation
+	for _, s := range v.Past {
+		n = max(n, s.Generation)
+	}
+	return n
+}
+
+// place names a call as the run page does: its key, with "g<n>/" in front
+// when the run has more than one generation, since each generation numbers
+// its calls from 0.
+func place(generations, generation int, key string) string {
+	if generations <= 1 {
+		return key
+	}
+	return "g" + strconv.Itoa(generation) + "/" + key
+}
+
 // gaps refuses every ended generation the view holds no history for
 // (design 4.7, 4.18): retention pruned it, so its effects cannot be told. A
 // store keeps no history for a generation that made no records either, so
-// such a generation is refused too until Skip names it ("~g<n>"): undo fails
+// such a generation is refused too until Skip names it ("g<n>"): undo fails
 // closed rather than guess which it was.
 func (p *planner) gaps(v journal.View, prefix string) {
 	kept := map[int]bool{}
 	for _, s := range v.Past {
 		kept[s.Generation] = true
 	}
-	for g := 1; g < v.Generation; g++ {
-		if !kept[g] {
-			p.refuse(prefix+"~g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept: pruned, or it made no records")
+	for g := 1; g <= generations(v); g++ {
+		if g != v.Generation && !kept[g] {
+			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept: pruned, or it made no records")
 		}
 	}
 }
@@ -133,21 +154,22 @@ func (p *planner) gaps(v journal.View, prefix string) {
 // order the store created them.
 func records(v journal.View) []rec {
 	var out []rec
-	keep := func(r journal.Record, instance string, stretch int) {
+	gens := generations(v)
+	keep := func(r journal.Record, instance string, stretch, gen int) {
 		if r.Kind != journal.KindSignal && r.Kind != journal.KindEvent {
-			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch})
+			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch, name: place(gens, gen, r.Key)})
 		}
 	}
 	for _, s := range v.Past {
 		for _, r := range s.Records {
-			keep(r, s.Instance, max(s.Attempt, 1))
+			keep(r, s.Instance, max(s.Attempt, 1), s.Generation)
 		}
 	}
 	for _, r := range v.Records {
 		if r.Input == nil {
 			r.Input = v.Inputs[r.Key]
 		}
-		keep(r, v.Instance, 0)
+		keep(r, v.Instance, 0, v.Generation)
 	}
 	slices.SortStableFunc(out, func(a, b rec) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out
@@ -270,7 +292,7 @@ func requests(recs []rec) [][]int {
 // under one key are one effect; any other action's are one each.
 func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []int, state map[int]outcome, add func(rec)) {
 	first := recs[group[0]]
-	path := func(r rec) string { return prefix + r.Key }
+	path := func(r rec) string { return prefix + r.name }
 	keyed := slices.ContainsFunc(group, func(i int) bool { return recs[i].Keyed })
 	if !keyed {
 		for _, i := range group {
@@ -344,9 +366,24 @@ func (p *planner) effect(r rec, path string, s outcome, add func(rec)) {
 	case p.skip[path]:
 	case p.byName[r.Action] == nil:
 		p.refuse(path, r.Action+", finished, no undo given")
+	case len(r.Input) == 0 || len(r.Output) == 0:
+		p.refuse(path, r.Action+": its saved input or result is no longer kept")
+	case !p.canOpen(r.Codec) || !p.canOpen(r.OutputCodec()):
+		p.refuse(path, r.Action+": its payloads are sealed by a codec this store does not have")
 	default:
 		add(r)
 	}
+}
+
+// canOpen reports whether the undo can open payloads saved with the codec
+// name, as decoder does: checked while planning, so no undo starts that would
+// stop halfway.
+func (p *planner) canOpen(name string) bool {
+	if name == "" || name == journal.JSONCodec {
+		return true
+	}
+	c := journal.CodecOf(p.store)
+	return c != nil && c.Name() == name
 }
 
 // children plans each child run a Call or Spawn of this run started, once,
@@ -354,14 +391,16 @@ func (p *planner) effect(r rec, path string, s outcome, add func(rec)) {
 func (p *planner) children(v journal.View, prefix string, recs []rec, state map[int]outcome) ([]block, error) {
 	type found struct {
 		link journal.ChildLink
-		at   int   // index in recs of the newest Call or Spawn, -1 when gone
-		all  []int // every Call or Spawn record that reached the run, in any attempt
+		at   int    // index in recs of the newest Call or Spawn, -1 when gone
+		all  []int  // every Call or Spawn record that reached the run, in any attempt
+		name string // the newest link's place: "pay#0", "g2/pay#0"
 	}
 	var order []journal.RunID
 	byRun := map[journal.RunID]found{}
 	// look finds each link's Call or Spawn in the stretch that holds the
 	// link: same instance and attempt (stretch 0 is the current one).
-	look := func(links []journal.ChildLink, instance string, stretch int) {
+	gens := generations(v)
+	look := func(links []journal.ChildLink, instance string, stretch, gen int) {
 		for _, l := range links {
 			at := -1
 			for i, r := range recs {
@@ -378,16 +417,16 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 				all = append(all, at)
 			}
 			if !ok || at >= 0 && (prev.at < 0 || recs[at].Seq > recs[prev.at].Seq) {
-				prev = found{link: l, at: at}
+				prev = found{link: l, at: at, name: place(gens, gen, l.Record)}
 			}
 			prev.all = all
 			byRun[l.Run] = prev
 		}
 	}
 	for _, s := range v.Past {
-		look(s.Children, s.Instance, max(s.Attempt, 1))
+		look(s.Children, s.Instance, max(s.Attempt, 1), s.Generation)
 	}
-	look(v.Children, v.Instance, 0)
+	look(v.Children, v.Instance, 0, v.Generation)
 	var out []block
 	for _, run := range order {
 		f := byRun[run]
@@ -395,7 +434,7 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 			continue
 		}
 		p.seen[run] = true
-		path := prefix + f.link.Record + "/"
+		path := prefix + f.name + "/"
 		var seq int64
 		if f.at >= 0 {
 			r := recs[f.at]
@@ -420,7 +459,7 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 			continue
 		}
 		if unknown {
-			p.refuse(prefix+f.link.Record, "its compensation may or may not have undone child run "+string(run))
+			p.refuse(prefix+f.name, "its compensation may or may not have undone child run "+string(run))
 			continue
 		}
 		cv, err := p.store.View(p.ctx, run)
@@ -430,6 +469,10 @@ func (p *planner) children(v journal.View, prefix string, recs []rec, state map[
 		}
 		if err != nil {
 			return nil, err
+		}
+		if cv.Dry || !cv.Status.Stopped() { // a detached or spawned child may still be running
+			p.refuse(path[:len(path)-1], "child run "+string(run)+" is "+string(cv.Status)+": it may still make effects")
+			continue
 		}
 		steps, err := p.walk(cv, path)
 		if err != nil {
@@ -447,7 +490,7 @@ func itemOf(identity string) string { return identity[strings.LastIndexByte(iden
 func (p *planner) stepOf(v journal.View, r rec, prefix string) step {
 	h := sha256.Sum256([]byte(string(v.Run) + "\x00" + r.Key + "\x00" + strconv.FormatInt(r.Seq, 10)))
 	return step{
-		ID: "undo-" + hex.EncodeToString(h[:8]), Path: prefix + r.Key, Action: r.Action,
+		ID: "undo-" + hex.EncodeToString(h[:8]), Path: prefix + r.name, Action: r.Action,
 		Run: v.Run, RunKey: v.Key, Flow: v.Flow, Labels: v.Labels, Key: r.Key,
 		Codec: r.Codec, OutCodec: r.OutputCodec(), Input: r.Input, Output: r.Output,
 	}

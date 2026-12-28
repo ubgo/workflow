@@ -2,9 +2,11 @@ package undo_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -484,14 +486,153 @@ func TestUndoRefusesAGenerationItCannotSee(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := undo.Run(ctx, store, "loop-1", actions(t, charge))
-	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "~g1") {
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "g1 (") {
 		t.Fatalf("a generation with no history: %v", err)
 	}
 	if len(b.list()) != 0 {
 		t.Fatalf("undid %v after a refusal", b.list())
 	}
-	if res, err := undo.Run(ctx, store, "loop-1", actions(t, charge), undo.Skip("~g1")); err != nil || !slices.Equal(res.Undone, []string{"charge#0"}) {
-		t.Fatalf("with ~g1 skipped: %v %v", res, err)
+	if res, err := undo.Run(ctx, store, "loop-1", actions(t, charge), undo.Skip("g1")); err != nil || !slices.Equal(res.Undone, []string{"g2/charge#0"}) {
+		t.Fatalf("with g1 skipped: %v %v", res, err)
+	}
+}
+
+// Each generation numbers its calls from 0, so undo names them as the run
+// page does, "g<n>/charge#0": a Skip of one never skips the other.
+func TestUndoNamesCallsByGeneration(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	var fl workflow.Flow[int, string]
+	fl = workflow.Define("loop", func(ctx workflow.Ctx, n int) (string, error) {
+		out, err := workflow.Do(ctx, "charge", charge, strconv.Itoa(n))
+		if err != nil || n == 1 {
+			return out, err
+		}
+		return "", fl.ContinueAsNew(ctx, n-1)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, 2, workflow.Store(store), workflow.RunIDOf("loop-1")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := undo.Run(ctx, store, "loop-1", nil, undo.Skip("charge#0"))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "g1/charge#0") || !strings.Contains(err.Error(), "g2/charge#0") {
+		t.Fatalf("a Skip of a name no generation has: %v", err)
+	}
+	res, err := undo.Run(ctx, store, "loop-1", actions(t, charge))
+	if err != nil || !slices.Equal(res.Undone, []string{"g2/charge#0", "g1/charge#0"}) || len(b.list()) != 2 {
+		t.Fatalf("undone %v (%v), book %v", res.Undone, err, b.list())
+	}
+}
+
+// An undo run is never reused for other options or a target that moved on.
+func TestUndoRunsAgainForOtherOptionsOrNewEffects(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", book: b}
+	ship := act{name: "ship", fail: func(string) error { return workflow.Permanent(errors.New("no carrier")) }}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "ship", ship, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+		t.Fatal("ship did not fail")
+	}
+	if res, err := undo.Run(ctx, store, "order-1", nil, undo.Skip("charge#0")); err != nil || len(res.Undone) != 0 {
+		t.Fatalf("skip all: %v %v", res, err)
+	}
+	if res, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(res.Undone) != 1 || len(b.list()) != 1 {
+		t.Fatalf("after a skip, with the action: %v %v, book %v", res, err, b.list())
+	}
+	// A reset runs charge again: a new effect, so a new undo run undoes it.
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"), workflow.ResetFrom(journal.FromStart)); err == nil {
+		t.Fatal("ship did not fail again")
+	}
+	if res, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(res.Undone) == 0 || len(b.list()) < 2 {
+		t.Fatalf("after a reset: %v %v, book %v", res, err, b.list())
+	}
+}
+
+// waitingChild reports one child run as still waiting, as a detached child
+// would be.
+type waitingChild struct {
+	journal.InlineStore
+	child journal.RunID
+}
+
+func (s waitingChild) View(ctx context.Context, id journal.RunID) (journal.View, error) {
+	v, err := s.InlineStore.View(ctx, id)
+	if id == s.child {
+		v.Status = journal.RunWaiting
+	}
+	return v, err
+}
+
+func TestUndoRefusesAChildThatHasNotStopped(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "charge", charge, in)
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Call(ctx, "pay", pay, in)
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.View(ctx, "order-1")
+	if err != nil || len(v.Children) != 1 {
+		t.Fatalf("children %v %v", v.Children, err)
+	}
+	_, err = undo.Run(ctx, waitingChild{store, v.Children[0].Run}, "order-1", actions(t, charge))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "pay#0") || !strings.Contains(err.Error(), "waiting") {
+		t.Fatalf("a waiting child: %v", err)
+	}
+	if len(b.list()) != 0 {
+		t.Fatalf("undid %v", b.list())
+	}
+}
+
+// sealed is a codec the undo's store does not have.
+type sealed struct{}
+
+func (sealed) Name() string { return "sealed" }
+func (sealed) Marshal(_ context.Context, _ journal.CodecInfo, v any) ([]byte, error) {
+	return json.Marshal(v)
+}
+func (sealed) Unmarshal(_ context.Context, _ journal.CodecInfo, b []byte, v any) error {
+	return json.Unmarshal(b, v)
+}
+
+// Payloads undo cannot open are refused while planning, before any undo.
+func TestUndoRefusesPayloadsItCannotOpen(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	mail, charge := act{name: "mail", book: b}, act{name: "charge", book: b}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "mail", mail, in)
+	})
+	mem := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(journal.WithCodec(mem, sealed{})), workflow.RunIDOf("order-1")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := undo.Run(ctx, mem, "order-1", actions(t, mail, charge))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "codec") {
+		t.Fatalf("payloads under another codec: %v", err)
+	}
+	if len(b.list()) != 0 {
+		t.Fatalf("undid %v before refusing", b.list())
+	}
+	if res, err := undo.Run(ctx, journal.WithCodec(mem, sealed{}), "order-1", actions(t, mail, charge)); err != nil || len(res.Undone) != 2 {
+		t.Fatalf("with the codec: %v %v", res, err)
 	}
 }
 

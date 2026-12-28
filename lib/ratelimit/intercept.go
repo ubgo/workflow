@@ -24,7 +24,10 @@ func ForAction(action, key string, cost float64) Pick {
 // room it takes the cost and runs the call; without, it returns
 // workflow.Snooze and the call does not run. A cost the bucket can never
 // hold fails the call at once (see Wait); a store error is the try's
-// failure, under the call's retry rules.
+// failure, under the call's retry rules. Each snooze counts toward the
+// workflow package's limit of snoozes per call (100), so a bucket kept full
+// for longer than about 100 of its waits fails the call; size the bucket, or
+// call Wait in the step, when calls may queue that long.
 func (l *Limit) Interceptor(pick Pick) workflow.Interceptor {
 	return func(ctx context.Context, c workflow.CallInfo, next func(context.Context) error) error {
 		key, cost, ok := pick(c)

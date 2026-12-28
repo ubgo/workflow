@@ -16,8 +16,12 @@ package undo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	workflow "github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -32,8 +36,9 @@ var ErrNotCovered = errors.New("undo: effects not covered")
 // Undoer is an optional interface of a workflow.Action that can remove what
 // it made. Undo gets the call's input and the result it saved. It must be
 // safe to run twice: an undo that crashes after the provider acted runs it
-// again, so send workflow.CallKey(ctx) to the provider as its idempotency
-// key.
+// again. workflow.CallKey(ctx) is the same when a crashed undo resumes, so
+// send it to the provider as its idempotency key; an undo run that is reset
+// runs its steps under new keys.
 type Undoer[In, Out any] interface {
 	CanUndo() bool
 	Undo(ctx context.Context, in In, out Out) error
@@ -100,13 +105,18 @@ type Result struct {
 }
 
 // FlowName is the name of the flow an undo runs as. Its run id is the
-// target's with "/undo" after it.
+// target's with "/undo-" and a hash after it (see Run).
 const FlowName = "workflow.undo"
 
 // Run undoes the effects of target on store, newest first, as a run of its
-// own (its id target + "/undo"), so an undo that crashes halfway resumes
-// without undoing anything twice. The actions are passed because no worker
-// is there to know them by name.
+// own, so an undo that crashes halfway resumes without undoing anything twice
+// when Run is called again with the same actions and options. The undo run's
+// id is the target's with "/undo-" and a hash of the target's state (its
+// generation, attempt and newest record), the action names and the Skip
+// keys after it: a target that moved on (a reset that made new effects) or
+// other options get an undo run of their own, never the saved result of an
+// earlier one. The actions are passed because no worker is there to know them
+// by name.
 //
 // Effects are counted by key: for an action that declares workflow.Keyed,
 // every success under one key is one effect, undone once with its newest
@@ -131,9 +141,14 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 		}
 		byName[a.Name()] = a
 	}
+	v, err := store.View(ctx, target)
+	if err != nil {
+		return Result{}, err
+	}
+	id := undoRunID(v, byName, set.skip)
 	// Check first, so a refusal starts no undo run; an undo run already
 	// saved resumes from its own saved plan instead.
-	if _, err := store.View(ctx, target+"/undo"); errors.Is(err, journal.ErrNotFound) {
+	if _, err := store.View(ctx, id); errors.Is(err, journal.ErrNotFound) {
 		if _, err := planFor(ctx, store, target, byName, set.skip); err != nil {
 			return Result{}, err
 		}
@@ -142,19 +157,26 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 	}
 	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, t workflow.RunID) (Result, error) {
 		steps, err := workflow.Run(ctx, "plan", func(c context.Context) ([]step, error) {
-			return planFor(c, store, t, byName, set.skip)
+			steps, err := planFor(c, store, t, byName, set.skip)
+			if errors.Is(err, ErrNotCovered) || errors.Is(err, workflow.ErrMisuse) {
+				err = workflow.Permanent(err) // a refusal; no retry changes it
+			}
+			return steps, err
 		})
 		if err != nil {
 			return Result{}, err
 		}
+		// Every action the saved plan names is here before the first undo, so
+		// the run never stops halfway for want of one.
+		for _, s := range steps {
+			if byName[s.Action] == nil {
+				return Result{}, fmt.Errorf("%w: no undo action %q for %s", ErrNotCovered, s.Action, s.Path)
+			}
+		}
 		var res Result
 		for _, s := range steps {
 			if _, err := workflow.Run(ctx, s.ID, func(c context.Context) (bool, error) {
-				a := byName[s.Action]
-				if a == nil { // the plan was saved by a run given other actions
-					return false, workflow.Permanent(fmt.Errorf("%w: no undo action %q for %s", ErrNotCovered, s.Action, s.Path))
-				}
-				return true, a.undo(c, decoder{store: store, s: s}, s.Input, s.Output)
+				return true, byName[s.Action].undo(c, decoder{store: store, s: s}, s.Input, s.Output)
 			}); err != nil {
 				return res, err
 			}
@@ -162,5 +184,31 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 		}
 		return res, nil
 	})
-	return workflow.RunInline(ctx, fl, target, workflow.Store(store), workflow.RunIDOf(target+"/undo"))
+	return workflow.RunInline(ctx, fl, target, workflow.Store(store), workflow.RunIDOf(id))
+}
+
+// maxRunKey is the longest run id an author may give (the root's run key
+// rule).
+const maxRunKey = 255
+
+// undoRunID names the undo run of v with these actions and Skip keys.
+func undoRunID(v journal.View, byName map[string]Action, skip map[string]bool) workflow.RunID {
+	var newest int64
+	for _, r := range v.Records {
+		newest = max(newest, r.Seq)
+	}
+	for _, s := range v.Past {
+		for _, r := range s.Records {
+			newest = max(newest, r.Seq)
+		}
+	}
+	names := slices.Sorted(maps.Keys(byName))
+	skips := slices.Sorted(maps.Keys(skip))
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%d\x00%d\x00%d\x00%q\x00%q", v.Run, v.Instance, v.Generation, v.Attempt, newest, names, skips)
+	sum := hex.EncodeToString(h.Sum(nil))
+	if id := string(v.Run) + "/undo-" + sum[:16]; len(id) <= maxRunKey {
+		return workflow.RunID(id)
+	}
+	return workflow.RunID("undo-" + sum[:32])
 }
