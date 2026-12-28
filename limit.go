@@ -56,6 +56,17 @@ func (fl Flow[In, Out]) LimitBy(max int, key func(In) string, opts ...LimitOptio
 	return fl
 }
 
+// skipsWhenFull reports whether a limit of the flow has SkipWhenFull: a
+// host reads it as one of the flow's start settings.
+func (fl Flow[In, Out]) skipsWhenFull() bool {
+	for _, l := range fl.limits {
+		if l.skip {
+			return true
+		}
+	}
+	return false
+}
+
 // LimitKeys implements Definition. A key may not start with "~": those are
 // the library's own slots.
 func (fl Flow[In, Out]) LimitKeys(input []byte) ([]journal.LimitKey, error) {

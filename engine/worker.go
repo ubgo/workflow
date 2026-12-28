@@ -171,7 +171,7 @@ func (w *Worker) served() map[string]ServedFlow {
 		for v, d := range vs {
 			s := hostkit.SettingsOf(d)
 			f.Versions = append(f.Versions, ServedVersion{Version: v, UpgradeFrom: d.UpgradeFrom(), ContinueFrom: d.ContinueFrom(),
-				Queue: s.Queue, Timeout: s.Timeout})
+				Queue: s.Queue, Timeout: s.Timeout, SkipWhenFull: s.SkipWhenFull})
 		}
 		slices.SortFunc(f.Versions, func(a, b ServedVersion) int { return a.Version - b.Version })
 		out[name] = f

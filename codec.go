@@ -385,7 +385,8 @@ func init() {
 		}
 		s := d.definition()
 		b, _ := def.(interface{ hasBody() bool })
-		return hostkit.Settings{Queue: s.queue, Timeout: s.timeout, Body: b != nil && b.hasBody()}
+		sk, _ := def.(interface{ skipsWhenFull() bool })
+		return hostkit.Settings{Queue: s.queue, Timeout: s.timeout, Body: b != nil && b.hasBody(), SkipWhenFull: sk != nil && sk.skipsWhenFull()}
 	}
 	hostkit.RunTimeout = errRunTimeout
 }

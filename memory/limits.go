@@ -86,7 +86,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
 			if err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Now: b.clock.Now()}); err != nil {
 				return false, err
 			}
-			m.leaseEnd, m.blocked = time.Time{}, k.Key
+			m.leaseEnd, m.blocked, m.recheck = time.Time{}, k.Key, a.RecheckAt
 			return false, nil
 		}
 	}

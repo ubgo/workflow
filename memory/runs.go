@@ -44,6 +44,11 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 	if err != nil {
 		return engine.Created{}, err
 	}
+	if nr.Version == 0 {
+		if nr, err = b.rowDefaults(nr, version); err != nil {
+			return engine.Created{}, err
+		}
+	}
 	now := b.clock.Now()
 	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
 		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,
@@ -124,12 +129,32 @@ func (b *Backend) pinFor(nr engine.NewRun) (int, error) {
 	}
 	f := b.flows[nr.Flow]
 	if f == nil || f.current == 0 {
-		return 0, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrMisuse, nr.Flow)
+		return 0, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}
 	if f.ramp > 0 && rampShare(nr.ID) < f.rampPct {
 		return f.ramp, nil
 	}
 	return f.current, nil
+}
+
+// rowDefaults gives a run pinned by the flow row (Version 0: a Ref start or
+// a schedule tick) the defaults the row keeps for the version it is pinned
+// to: the default queue and priority when the start names none. A Ref start
+// of a version whose limits SkipWhenFull is refused, since only a host with
+// the body can judge it; a library start (a tick) queues and is admitted at
+// its first claim.
+func (b *Backend) rowDefaults(nr engine.NewRun, version int) (engine.NewRun, error) {
+	d := b.flows[nr.Flow].defaults[version]
+	if d.SkipWhenFull && !nr.LibraryKey {
+		return nr, fmt.Errorf("%w: flow %s limits its starts with SkipWhenFull, which a start without its body cannot judge: start it with its Flow value", journal.ErrUnsupported, nr.Flow)
+	}
+	if nr.Queue == "" {
+		nr.Queue = d.Queue
+	}
+	if nr.Priority == 0 {
+		nr.Priority = d.Priority
+	}
+	return nr, nil
 }
 
 // rampShare is a run's place, 0 to 99, in a ramp: from its id, so the same

@@ -94,6 +94,9 @@ func (p *pass) admit(k *keeper) bool {
 		return false
 	}
 	a := Admission{Run: p.id, Lease: p.c.Lease, Keys: keys, Max: p.w.caps(k.ctx, keys)}
+	if p.w.asksMaxOf(keys) { // its answer is read only here: look again after the delay
+		a.RecheckAt = p.e.opt.clock.Now().Add(p.e.opt.giveBack)
+	}
 	if a.Outside, err = p.w.outside(k.ctx, keys); err != nil {
 		p.e.logf(slog.LevelWarn, "HeldOutside failed: nothing admitted under the key", "run", p.id, "err", err)
 		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
@@ -161,6 +164,18 @@ func (w *Worker) caps(ctx context.Context, keys []journal.LimitKey) map[string]L
 		}
 	}
 	return out
+}
+
+// asksMaxOf reports whether a MaxOf answers for one of the keys.
+func (w *Worker) asksMaxOf(keys []journal.LimitKey) bool {
+	for _, k := range keys {
+		for _, m := range w.opt.maxOf {
+			if strings.HasPrefix(k.Key, m.prefix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // outside asks HeldOutside for each key.

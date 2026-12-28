@@ -418,6 +418,12 @@ type Admission struct {
 	Max map[string]Limit
 	// Outside counts holders outside this engine per key (HeldOutside).
 	Outside map[string]int
+	// RecheckAt: a refused run is passed over by the claim until a slot of
+	// the full key is given back, the key's stored cap changes (SetLimit), or
+	// RecheckAt passes. The engine sets it to now plus the give-back delay
+	// when a MaxOf answers for one of the keys, whose answer is read only at
+	// an admission; zero otherwise.
+	RecheckAt time.Time
 }
 
 // Limiter is the optional ability CapLimits names.

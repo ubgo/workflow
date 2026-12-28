@@ -48,6 +48,7 @@ type meta struct {
 	reserved []journal.LimitKey // the library's own slots it was created with
 	held     map[string]bool    // the limit keys whose slot the run holds
 	blocked  string             // a full key it waits for
+	recheck  time.Time          // when a blocked run is claimed again anyway (Admission.RecheckAt)
 	ended    time.Time          // when a key that is not kept was freed
 }
 

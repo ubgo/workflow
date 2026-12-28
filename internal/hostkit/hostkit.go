@@ -40,4 +40,7 @@ type Settings struct {
 	Queue   string
 	Timeout time.Duration
 	Body    bool // false for a Ref: a worker refuses it
+	// SkipWhenFull: a limit of the flow has it, so a start without the
+	// body (a Ref) cannot be judged and is refused (design 4.2).
+	SkipWhenFull bool
 }

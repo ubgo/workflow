@@ -75,7 +75,7 @@ func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunStat
 		if len(req.Queues) > 0 && !slices.Contains(req.Queues, m.queue) {
 			continue
 		}
-		if m.blocked != "" && b.full(m.blocked) {
+		if m.blocked != "" && b.full(m.blocked) && (m.recheck.IsZero() || now.Before(m.recheck)) {
 			continue
 		}
 		out = append(out, st)
