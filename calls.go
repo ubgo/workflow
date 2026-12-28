@@ -278,8 +278,13 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 			p.after(hctx, info, err)
 		}
 	}
-	defer func() { // the try unwound past every end below (a store error halted it): its After still runs, once
+	running := false // the action is running: if the try unwinds now, the action ended its goroutine
+	defer func() {   // the try unwound past every end below (a store error halted it): its After still runs, once
 		if !watched {
+			if running {
+				ended(errOwnGoroutine)
+				return
+			}
 			ended(p.stopCause(nil))
 		}
 	}()
@@ -307,7 +312,9 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 		ended(err)
 		return zero, err
 	}
+	running = true
 	v, terr := runTry(hctx, sc, w)
+	running = false
 	if terr != nil {
 		ended(terr)
 		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping: the record stays running
@@ -390,7 +397,7 @@ func runTry[T any](c context.Context, sc *scope, w work[T]) (T, error) {
 	}
 	ch := make(chan outcome, 1) // buffered: a late action never blocks on it
 	go func() {
-		o := outcome{err: errors.New("workflow: the action ended its own goroutine")}
+		o := outcome{err: errOwnGoroutine}
 		defer func() { ch <- o }()
 		o.v, o.err = exec(ctx)
 	}()
@@ -411,6 +418,9 @@ func runTry[T any](c context.Context, sc *scope, w work[T]) (T, error) {
 	}
 }
 
+// errOwnGoroutine is a try whose action ended its goroutine (runtime.Goexit).
+var errOwnGoroutine = errors.New("workflow: the action ended its own goroutine")
+
 // guarded turns a panic into the try's error, so one bad reply fails one try
 // and never the worker.
 func guarded(ctx context.Context, fn func(context.Context) error) (err error) {
@@ -419,7 +429,10 @@ func guarded(ctx context.Context, fn func(context.Context) error) (err error) {
 			err = panicError("in the call", v)
 		}
 	}()
-	return fn(ctx)
+	if err = fn(ctx); err != nil {
+		_ = err.Error() // an Error method that panics (a typed nil) is a panic in the action: every later step reads the text (M1 blind review 10, I1)
+	}
+	return err
 }
 
 // failedTry saves a failed try: due again under the policy, or failed.

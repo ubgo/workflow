@@ -661,7 +661,7 @@ func spawnAfterARefusal(t *testing.T, bad int) {
 // TestDefinite: only a mark on the call's own failure is the provider's no.
 func TestDefinite(t *testing.T) {
 	no := Permanent(errors.New("declined"))
-	other := &RunError{Err: &CallError{Message: "no such address", Code: "permanent", core: true}} // as the library builds it
+	other := &RunError{Err: &CallError{Message: "no such address", Code: "permanent", core: true, code: "permanent"}} // as the library builds it
 	if !IsPermanent(other) {
 		t.Fatal("the other run's failure is permanent")
 	}

@@ -202,15 +202,12 @@ func (t *ErrorCodes) encode(err error) (string, []byte) {
 				continue
 			}
 			add(code)
-			if valued {
-				continue
-			}
-			valued = true
-			if refuseSecret(v.Elem().Interface()) != nil { // the code stays, the value is not saved
+			if valued || refuseSecret(v.Elem().Interface()) != nil { // a secret keeps its code only, and the next type may keep its value
 				continue
 			}
 			if value, jerr := json.Marshal(v.Interface()); jerr == nil {
 				typed, _ = json.Marshal(typedError{Code: code, Value: value})
+				valued = true
 			}
 		}
 		// A rebuilt error matches only the type whose value it kept; the other
@@ -281,7 +278,7 @@ func callKey(err error) string {
 		switch e := e.(type) {
 		case *CallError:
 			if e.core { // one an app built is the flow's own error, never a call key
-				return e.Call
+				return e.call
 			}
 		case *savedError:
 			if e.call != "" {
@@ -388,36 +385,38 @@ type CallError struct {
 	typed []byte
 	child *RunError // a Call: how the child ended
 	probe *seal.Probe
-	core  bool // built by the library from a saved record: only then are Call and Code trusted (design 4.6)
+	core  bool   // built by the library from a saved record (design 4.6)
+	call  string // the key and codes the library trusts; Call and Code are display copies a flow may change
+	code  string
 }
 
 // Error names the call and says what went wrong.
 func (e *CallError) Error() string { return e.Call + ": " + e.Message }
 
 // SavedCode is the code the call's error was saved under.
-func (e *CallError) SavedCode() string { return e.Code }
+func (e *CallError) SavedCode() string { return e.code }
 
 // Is reports whether the saved codes stand for target.
 func (e *CallError) Is(target error) bool {
 	if !e.core {
 		return false
 	}
-	if e.table.savedIs(e.Code, target) {
+	if e.table.savedIs(e.code, target) {
 		return true
 	}
 	if e.probe != nil && target != errAbandoned && !e.table.has(target) {
-		e.probe.Unregistered(e.Call, fmt.Sprintf("%q", target))
+		e.probe.Unregistered(e.call, fmt.Sprintf("%q", target))
 	}
 	return false
 }
 
 // As finds an error of a registered type.
 func (e *CallError) As(target any) bool {
-	if e.table.savedAs(e.Code, e.typed, target) {
+	if e.table.savedAs(e.code, e.typed, target) {
 		return true
 	}
 	if t := reflect.TypeOf(target); e.probe != nil && t != nil && t.Kind() == reflect.Pointer && !e.table.hasType(t.Elem()) && !ours(t.Elem()) {
-		e.probe.Unregistered(e.Call, t.Elem().String())
+		e.probe.Unregistered(e.call, t.Elem().String())
 	}
 	return false
 }
@@ -471,11 +470,11 @@ func (p *pass) callError(r journal.Record) *CallError {
 
 // callError rebuilds a failed call's error from its record.
 func callError(t *ErrorCodes, r journal.Record) *CallError {
-	e := &CallError{Call: r.Key, Attempts: r.Tries, table: t, core: true}
+	e := &CallError{Call: r.Key, Attempts: r.Tries, table: t, core: true, call: r.Key}
 	if r.Err == nil {
 		return e
 	}
-	e.Message, e.Code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
+	e.Message, e.Code, e.code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Code, r.Err.Type
 	if c := r.Err.End; c != nil {
 		e.child = runError(t, RunRef(c.Ref), c.Status, c.Err, c.Code, c.Type, c.Call)
 	}
