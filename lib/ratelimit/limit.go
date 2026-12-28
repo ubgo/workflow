@@ -5,8 +5,14 @@
 // reserves the next slot in the bucket in a saved call, then holds the run
 // with workflow.Snooze until that slot is due: the run waits once, without
 // spending a try or holding a worker, and a burst queues in slot order. Its
-// results are saved, so a replay draws nothing. Inside an action, Limit.Take, TakeOrSnooze and Wait
-// do the same for a cost only the action knows (a GraphQL query's cost).
+// results are saved, so a replay draws nothing. Inside an action,
+// Limit.Take, TakeOrSnooze and Wait do the same for a cost only the action
+// knows (a GraphQL query's cost).
+//
+// Take covers one pass of its call site only: the limited call's own
+// retries, and a reset from that call or anything after the Take, keep the
+// saved draw and draw nothing again. A call that is retried or may be reset
+// draws inside its action with Limit.TakeOrSnooze, so every try draws.
 //
 // The bucket levels live in a BucketStore: MemoryBuckets in this process,
 // or a shared store (design 7.2 plans one in sqlstore) so several workers

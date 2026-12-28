@@ -1,4 +1,9 @@
 // Package guard checks starts before a host takes them.
+//
+// RequireSource checks every start but those the library marks: a Call or
+// Spawn child, and a start made inside a call with no Key, which is the
+// app's own flow code with a key the library derives. A start inside a call
+// with its own Key is checked.
 package guard
 
 import (
@@ -18,10 +23,12 @@ var ErrSource = errors.New("guard: start refused for its source")
 // run lands in a runs view without saying who started it. With allowed
 // sources given, the source must also be one of them, so a typo ("webook")
 // is refused where the run is started instead of making a filter value
-// nobody looks for. A start the library makes (a child run, or a start made
-// inside a call with no Key, whose key the library derives) passes: its
-// source is not the caller's to set. A start inside a call with its own Key
-// is the caller's, and is checked.
+// nobody looks for.
+//
+// One exception: a start the library marks passes unchecked. That is a Call
+// or Spawn child, and a start made inside a call with no Key: the start is
+// the app's own flow code, and the library derives its key. A start made
+// inside a call with its own Key is checked like any other.
 //
 // An empty allowed source refuses every start, so a bad allow-list fails on
 // the first start rather than never matching.

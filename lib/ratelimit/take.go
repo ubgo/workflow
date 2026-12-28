@@ -115,11 +115,25 @@ func (wait) DryRun(context.Context, waitIn) (struct{}, error) { return struct{}{
 // back; a run cancelled while it waits keeps its reservation; and a reset to
 // before the Take draws again.
 //
+// Take covers one pass of its call site only. The limited call's own
+// retries, and a reset from the limited call or from anything after the
+// Take, keep the saved draw and wait and draw nothing again: a mass reset
+// after an upstream outage would reach the upstream unthrottled. A call that
+// is retried or may be reset draws inside its action instead, with
+// Limit.TakeOrSnooze: every try draws (a burst snoozes and polls rather than
+// queueing in slot order).
+//
 // The suffix ".wait" is reserved: an id is refused before any draw when
 // id+".wait" is not a valid call id (longer than 128 bytes). A cost below 0,
-// NaN or infinite is refused before any call; a cost above Capacity can never
-// fit and fails the draw at once. Each is a Permanent error wrapping
-// workflow.ErrMisuse.
+// NaN or infinite is refused before any call. A cost above Capacity can never
+// fit: it fails the draw's call, drawing nothing, and that failure is saved,
+// so a replay returns it again; a draw saved earlier replays its result even
+// after Capacity is lowered below its cost. Each is a Permanent error
+// wrapping workflow.ErrMisuse.
+//
+// These refusals are errors Take returns, not a halt of the pass: the core
+// gives a library no way to fail the run whatever the body does. The body
+// must return them, as it returns any error of Take.
 func Take(ctx workflow.Ctx, id string, l *Limit, key string, cost float64) error {
 	if !(cost >= 0) || math.IsInf(cost, 0) { // never valid, whatever the bucket: safe on replay too
 		return workflow.Permanent(fmt.Errorf("%w: ratelimit: cost %v is not a finite number from 0", workflow.ErrMisuse, cost))

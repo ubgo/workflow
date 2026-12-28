@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -141,10 +142,17 @@ func TestTakeAndTakeOrSnooze(t *testing.T) {
 	}
 }
 
-// counting is a BucketStore that counts the draws that reach it.
+// counting is a BucketStore that counts the draws that reach it: Take's
+// reservations in draws, an action's Limit.Take and TakeOrSnooze in takes.
 type counting struct {
 	ratelimit.MemoryBuckets
 	draws atomic.Int32
+	takes atomic.Int32
+}
+
+func (c *counting) Take(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
+	c.takes.Add(1)
+	return c.MemoryBuckets.Take(ctx, key, spec, cost, now)
 }
 
 func (c *counting) Reserve(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
@@ -588,5 +596,138 @@ func TestWaitForNeverOverflows(t *testing.T) {
 	}
 	if d := ratelimit.WaitFor(-1, spec); d != 0 {
 		t.Fatalf("wait for nothing over: %v", d)
+	}
+}
+
+// TestObserveKeepsPendingReservations: a reading below the level never frees
+// a slot already promised. 50 reservations on Capacity 40 leaking 2/s put the
+// 50th slot at +5s; after the upstream reports 1, the 51st is still due after
+// it, at +5.5s, not at once ahead of the 10 queued calls.
+func TestObserveKeepsPendingReservations(t *testing.T) {
+	ctx := context.Background()
+	spec := ratelimit.BucketSpec{Capacity: 40, LeakPerSecond: 2}
+	var m ratelimit.MemoryBuckets
+	var last time.Duration
+	for range 50 {
+		w, err := m.Reserve(ctx, "shop", spec, 1, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = w
+	}
+	if last != 5*time.Second {
+		t.Fatalf("the 50th slot is due in %v, want 5s", last)
+	}
+	if err := m.Observe(ctx, "shop", spec, 1, t0); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := m.Reserve(ctx, "shop", spec, 1, t0); w != 5500*time.Millisecond {
+		t.Fatalf("after a low reading the 51st slot is due in %v, want 5.5s (behind the queued 50)", w)
+	}
+	// A higher reading still raises the level.
+	var up ratelimit.MemoryBuckets
+	if err := up.Observe(ctx, "shop", spec, 40, t0); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := up.Reserve(ctx, "shop", spec, 1, t0); w != 500*time.Millisecond {
+		t.Fatalf("after a full reading: wait %v, want 500ms", w)
+	}
+}
+
+// TestTakeCoversOnePass: a reset from the limited call keeps Take's saved draw
+// and draws nothing again, while TakeOrSnooze inside the action draws on each
+// try, the reset's included.
+func TestTakeCoversOnePass(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, inside := range []bool{false, true} {
+		store := &counting{}
+		l, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 5, LeakPerSecond: 1})
+		var calls atomic.Int32
+		call := act("crm.get", func(ctx context.Context, in int) (int, error) {
+			if inside {
+				if err := l.TakeOrSnooze(ctx, "crm", 1); err != nil {
+					return 0, err
+				}
+			}
+			calls.Add(1)
+			return in, nil
+		})
+		fl := workflow.Define("crm.pass", func(ctx workflow.Ctx, _ int) (int, error) {
+			if !inside {
+				if err := ratelimit.Take(ctx, "limit", l, "crm", 1); err != nil {
+					return 0, err
+				}
+			}
+			return workflow.Do(ctx, "get", call, 1)
+		})
+		st := journal.NewMemoryJournal()
+		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(st), workflow.RunIDOf("r")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(st), workflow.RunIDOf("r"), workflow.ResetFrom("get#0")); err != nil {
+			t.Fatalf("the reset: %v", err)
+		}
+		want := int32(1) // Take: the reset keeps the saved draw
+		if inside {
+			want = 2 // TakeOrSnooze: every try draws
+		}
+		if calls.Load() != 2 || store.draws.Load()+countTakes(store) != want {
+			t.Fatalf("inside %v: %d calls, %d draws; want 2 calls and %d draws", inside, calls.Load(), store.draws.Load()+countTakes(store), want)
+		}
+	}
+}
+
+// countTakes is how many TakeOrSnooze draws reached the store.
+func countTakes(c *counting) int32 { return c.takes.Load() }
+
+// TestTakeCostAboveCapacityIsSaved: a cost the bucket can never hold fails the
+// draw once, drawing nothing, and the replay returns the same saved failure;
+// a draw saved earlier replays its result after Capacity is lowered.
+func TestTakeCostAboveCapacityIsSaved(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	clk := clock.NewFake(t0)
+	store := &counting{}
+	big, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 5, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	small, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	var cur atomic.Pointer[ratelimit.Limit]
+	cur.Store(big)
+	var mu sync.Mutex
+	var got []string
+	fl := workflow.Define("crm.over", func(ctx workflow.Ctx, _ int) (int, error) {
+		if err := ratelimit.Take(ctx, "early", cur.Load(), "crm", 4); err != nil {
+			return 0, err // the earlier draw, made under Capacity 5
+		}
+		cur.Store(small)
+		err := ratelimit.Take(ctx, "over", cur.Load(), "crm", 3)
+		if !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) {
+			return 0, fmt.Errorf("cost 3 on Capacity 2: %v, want a permanent ErrMisuse", err)
+		}
+		mu.Lock()
+		got = append(got, err.Error())
+		mu.Unlock()
+		return 0, workflow.Sleep(ctx, "nap", time.Minute) // a second pass replays both
+	})
+	failed := 0
+	watch := workflow.Observe(func(o workflow.Observed) {
+		if o.Record.Action == "ratelimit.take" && o.Record.Status == journal.StatusFailed {
+			mu.Lock()
+			failed++
+			mu.Unlock()
+		}
+	})
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), watch); err != nil {
+		t.Fatalf("the run: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) < 2 || failed != 1 || store.draws.Load() != 1 {
+		t.Fatalf("%d passes saw the refusal, %d failed draws saved, %d draws; want at least 2 passes, 1 saved failure, 1 draw (the early one)", len(got), failed, store.draws.Load())
+	}
+	for _, e := range got[1:] {
+		if e != got[0] {
+			t.Fatalf("the replay returned %q, the first pass %q", e, got[0])
+		}
 	}
 }

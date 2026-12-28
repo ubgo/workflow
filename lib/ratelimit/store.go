@@ -45,11 +45,18 @@ type BucketStore interface {
 	// one after another get due times in the order they reserved.
 	Reserve(ctx context.Context, key string, spec BucketSpec, cost float64, now time.Time) (wait time.Duration, err error)
 
-	// Observe sets key's level to what the upstream reported (Shopify's
-	// "32/40" call-limit header, a GraphQL throttle status), so the bucket
-	// follows the upstream's own count, calls made by other apps on the
-	// same credential included. The level is clamped to 0..Capacity; it is
-	// never NaN (Limit refuses that).
+	// Observe takes in what the upstream reported for key (Shopify's "32/40"
+	// call-limit header, a GraphQL throttle status), so the bucket counts
+	// calls made by other apps on the same credential too. The reading is
+	// clamped to 0..Capacity; it is never NaN (Limit refuses that).
+	//
+	// A reading may raise the level but never lowers it below the
+	// reservations still pending: the new level is the larger of the reading
+	// and the level after the leak. The level holds every reservation not yet
+	// drained, some above Capacity, and the upstream has not seen the calls
+	// still waiting for their slot; a lower reading would free slots already
+	// promised and let a new call run ahead of them. Every store, sqlstore's
+	// included, follows this rule.
 	//
 	// A store never moves a bucket's time backwards: a now older than the
 	// last one it saw (clocks of two workers apart) leaks nothing.
@@ -113,7 +120,9 @@ func (m *MemoryBuckets) Observe(_ context.Context, key string, spec BucketSpec, 
 	if m.buckets == nil {
 		m.buckets = map[string]level{}
 	}
-	m.buckets[key] = level{n: min(max(n, 0), spec.Capacity), at: later(m.buckets[key].at, now)}
+	b := m.buckets[key]
+	// Never below what is still pending: a reading frees no promised slot.
+	m.buckets[key] = level{n: max(min(max(n, 0), spec.Capacity), b.drained(spec, now)), at: later(b.at, now)}
 	return nil
 }
 
