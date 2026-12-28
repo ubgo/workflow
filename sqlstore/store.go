@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 
 	"github.com/ubgo/sqlb"
@@ -38,6 +39,9 @@ type Store struct {
 	// at the commit of a write that made a run due.
 	listener Listener
 	notify   bool
+	// log hears what the store passes over without failing a call: a
+	// claimed row it cannot read (WithLogger; discarded by default).
+	log *slog.Logger
 }
 
 // Option configures Open.
@@ -49,6 +53,7 @@ type config struct {
 	clock    clock.Clock
 	listener Listener
 	noNotify bool
+	log      *slog.Logger
 }
 
 // Listener hears a Postgres notification channel and calls wake for each
@@ -88,6 +93,19 @@ func WithoutNotify() Option {
 func WithClock(c clock.Clock) Option {
 	return func(cf *config) error {
 		cf.clock = c
+		return nil
+	}
+}
+
+// WithLogger sets where the store logs what it passes over without failing
+// a call: a claimed row whose saved state does not decode (design 6.4).
+// Nothing is logged by default.
+func WithLogger(l *slog.Logger) Option {
+	return func(c *config) error {
+		if l == nil {
+			return fmt.Errorf("%w: a nil logger", ErrInvalid)
+		}
+		c.log = l
 		return nil
 	}
 }
@@ -145,7 +163,10 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("%w: WithListener is for Postgres", ErrInvalid)
 	}
 	s := &Store{db: db, d: d, engine: engine, prefix: c.prefix, schema: c.schema,
-		listener: c.listener, notify: engine == sqlb.DialectPostgres && !c.noNotify}
+		listener: c.listener, notify: engine == sqlb.DialectPostgres && !c.noNotify, log: c.log}
+	if s.log == nil {
+		s.log = slog.New(slog.DiscardHandler)
+	}
 	s.clock = newDBClock(db, engine)
 	s.clock.fixed = c.clock
 	s.tbl = &table{s: s}

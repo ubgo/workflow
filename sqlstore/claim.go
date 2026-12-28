@@ -290,6 +290,10 @@ func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), "
 // request (no lease then).
 func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req engine.ClaimRequest, now time.Time) (engine.Claimed, bool, error) {
 	st, err := x.Run(id)
+	var bad *unreadableError
+	if errors.As(err, &bad) {
+		return engine.Claimed{}, false, b.passOver(x, bad, now)
+	}
 	if err != nil || st == nil || !holds(req.Holds, st) {
 		return engine.Claimed{}, false, err
 	}

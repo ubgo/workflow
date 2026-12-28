@@ -302,7 +302,7 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	}
 	st, err := join(blob, recs)
 	if err != nil {
-		return nil, err
+		return nil, &unreadableError{run: id, err: err}
 	}
 	x.track(id, st, m)
 	return st, nil
@@ -354,7 +354,7 @@ func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta) (map[int64]*journal.St
 		}
 		s := &journal.Stored{}
 		if err := json.Unmarshal(data, s); err != nil {
-			return nil, fmt.Errorf("sqlstore: run %s, record rev %d: %w", id, rev, err)
+			return nil, &unreadableError{run: id, err: fmt.Errorf("record rev %d: %w", rev, err)}
 		}
 		m.recs[rev], out[rev] = data, s
 	}
