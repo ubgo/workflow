@@ -19,7 +19,8 @@ import (
 // issue whatever the run. A failure with no code is grouped by a short hash
 // of the error text the event sends, if any: a try of a Run, which has no
 // action, by its saved message; a run's error, whose text is sent only with
-// WithErrorText, by its innermost message then. Call keys ("pay#2: charge#0: ")
+// WithErrorText, by its whole message then, wrapping included, as the
+// journal saves it. Call keys ("pay#2: charge#0: "), wherever they stand,
 // are taken out first, so the order a call ran in never splits an issue, and
 // only a message's first line counts, with pointers taken out, so one panic
 // is one issue. Neither the call's key nor the error's kind counts, since the
@@ -39,22 +40,24 @@ func DefaultFingerprint(f Failure) []string {
 }
 
 // textOf is the message an error is grouped by, without its call keys: a
-// saved one, none for a withheld one, and the innermost error's for an error
-// sent as it is. Only text that is sent is hashed, so a fingerprint never
+// saved one, none for a withheld one, and the whole text of an error sent as
+// it is, which is what the journal saves of it, so the live and the rebuilt
+// form of one error hash alike (but for a decoder's text that a sealing
+// codec leaves out of the saved form). Only text that is sent is hashed, so a fingerprint never
 // carries a hash of a withheld card number.
 func textOf(err error) string {
 	switch e := err.(type) {
 	case *savedError:
-		return callKeys.ReplaceAllString(e.msg, "")
+		return callKeys.ReplaceAllString(e.msg, "$1")
 	case *withheld:
 		return ""
 	}
-	return callKeys.ReplaceAllString(innermost(err), "")
+	return callKeys.ReplaceAllString(err.Error(), "$1")
 }
 
-// callKeys are the call keys in front of a saved message, one per call it
-// passed through: "pay#2: charge#0: declined".
-var callKeys = regexp.MustCompile(`^(\S+#[0-9]+: )+`)
+// callKeys are the call keys in a message, one per call it passed through,
+// wherever the flow's own wrapping put them: "ctx: pay#2: charge#0: declined".
+var callKeys = regexp.MustCompile(`(^|\s)([a-zA-Z0-9._\-:@+=]{1,128}#[0-9]{1,9}: )+`)
 
 // standIn reports whether err is this package's stand-in for an error.
 func standIn(err error) bool {
@@ -63,30 +66,6 @@ func standIn(err error) bool {
 		return true
 	}
 	return false
-}
-
-// innermost is the message of the innermost error of err's chain, a join
-// followed through its first error, at most maxChain deep.
-func innermost(err error) string {
-	last := err
-	for n := 0; n < maxChain && err != nil; n++ {
-		last = err
-		switch u := err.(type) {
-		case interface{ Unwrap() error }:
-			err = u.Unwrap()
-		case interface{ Unwrap() []error }:
-			err = nil
-			if errs := u.Unwrap(); len(errs) > 0 {
-				err = errs[0]
-			}
-		default:
-			err = nil
-		}
-	}
-	if ce, ok := last.(*workflow.CallError); ok {
-		return ce.Message
-	}
-	return last.Error()
 }
 
 // errorKey is a short hash of an error's type and the normalised first line

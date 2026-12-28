@@ -60,9 +60,11 @@ func WithTries() Option { return func(c *config) { c.tries = true } }
 func WithErrorText() Option { return func(c *config) { c.errorText = true } }
 
 // WithErrors reads a run error's codes through t, the table the host was
-// given, so an error the host rebuilt from the journal keeps the app's codes
-// as well as the built-in ones. Without it only the built-in codes of such an
-// error are read; a failed call's live error carries its codes either way.
+// given, so the app's codes are sent as well as the built-in ones. The codes
+// are read the same way whether the host hands the error over live or rebuilt
+// from the journal, so without it only the built-in codes are sent in both.
+// Codes are read only from an error whose chain was read whole (see
+// Failure.Err).
 func WithErrors(t *workflow.ErrorCodes) Option { return func(c *config) { c.codes = t } }
 
 // WithLabels sends the run's labels with these keys as tags

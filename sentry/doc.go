@@ -38,7 +38,9 @@
 // error's text, which the flow may write to look like anything, so the event
 // is built from what both forms carry: the codes, read through the table
 // given to WithErrors (only the built-in ones without it), and the failed
-// call's key where the error carries it as a fact. The rebuilt form carries
+// call's key where the error carries it as a fact, in the core's key form
+// ("<id>#<n>"). An error whose chain is longer than 64 errors, or wraps
+// itself, gives no key, no code and no text. The rebuilt form carries
 // no key today, so its event names no call and its kind is TypeError; a
 // rebuilt error with a CallKey() string method gets its key. The fingerprint
 // uses neither, so both forms of one failure group alike. The rebuilt form

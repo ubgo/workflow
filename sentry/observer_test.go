@@ -522,25 +522,26 @@ var (
 	errB = errors.New("b went wrong")
 )
 
-// TestRunFingerprints: run failures with no code are grouped by the innermost
-// error, so unrelated ones never merge and the same one always does, through
-// wraps and joins; WithErrorText, since without it only the type counts.
+// TestRunFingerprints: with WithErrorText, run failures with no code are
+// grouped by their whole first line, as the journal saves it: unrelated ones
+// never merge, the same one always does, and a wrap's own text counts.
 func TestRunFingerprints(t *testing.T) {
 	rep, tr := started(t, sentry.WithErrorText())
-	for i, err := range []error{fmt.Errorf("x: %w", errA), errB, errA, errors.Join(errA, errB)} {
+	errs := []error{errA, errB, errA, fmt.Errorf("x: %w", errA), errors.Join(errA, errB)}
+	for i, err := range errs {
 		rep.Observer()(workflow.Observed{Run: workflow.RunID(fmt.Sprint(i)), Flow: "f", Status: workflow.StatusFailed, Err: err})
 	}
 	ev := flushed(t, rep, tr)
-	if len(ev) != 4 {
+	if len(ev) != len(errs) {
 		t.Fatalf("events: %d", len(ev))
 	}
 	runs := byRun(ev)
 	fp := func(i int) string { return strings.Join(runs[fmt.Sprint(i)].Fingerprint, ",") }
-	if fp(0) == fp(1) {
-		t.Errorf("unrelated failures merged: %s", fp(0))
+	if fp(0) == fp(1) || fp(0) == fp(3) {
+		t.Errorf("unrelated failures merged: %s / %s / %s", fp(0), fp(1), fp(3))
 	}
-	if fp(0) != fp(2) || fp(0) != fp(3) {
-		t.Errorf("one failure split: %s / %s / %s", fp(0), fp(2), fp(3))
+	if fp(0) != fp(2) || fp(0) != fp(4) {
+		t.Errorf("one failure split: %s / %s / %s", fp(0), fp(2), fp(4))
 	}
 }
 

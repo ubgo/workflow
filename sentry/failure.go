@@ -1,6 +1,7 @@
 package sentry
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -125,44 +126,51 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 // runError reads a run's error for the facts both of its forms carry: the
 // failed call's key, from a *workflow.CallError (the live form) or a
 // CallKey method (the rebuilt form, when the core offers one), and its
-// codes. Nothing is read from its text, which the flow may have written. A
-// chain longer than maxChain (one that wraps itself) is not read at all, and
-// a panic in the error's methods leaves what was read so far; whole is
-// false then, and the error is never sent as it is.
+// codes, read the same way for both forms, through the table. Nothing is read
+// from its text, which the flow may have written. The whole chain is walked
+// first, up to maxChain errors; a longer one (one that wraps itself, or
+// makes a new error on every Unwrap) is not read further, nor are its codes,
+// and a panic in the error's methods stops the reading too. whole is false
+// then, and the error is never sent as it is. The first well-formed key
+// found, depth first, is the call's.
 func (c *config) runError(err error) (key, code string, whole bool) {
 	defer func() {
 		if recover() != nil {
-			whole = false
+			key, code, whole = "", "", false
 		}
 	}()
-	var ce *workflow.CallError
-	if !walk(err, func(e error) bool {
+	if !walk(err, func(e error) {
+		if key != "" {
+			return
+		}
 		switch v := e.(type) {
 		case *workflow.CallError:
-			ce = v
 			key = v.Call
 		case callKeyer:
 			key = v.CallKey()
 		}
-		return key == ""
+		if !callKey.MatchString(key) {
+			key = ""
+		}
 	}) {
 		return "", "", false
 	}
-	if ce != nil {
-		code = ce.Code
-	} else {
-		code = c.codes.Code(err)
-	}
-	return key, code, true
+	return key, c.codes.Code(err), true
 }
+
+// callKey is the form of a call's key as the core makes it: an id of the
+// core's letters, digits and "._-:@+=", at most 128 of them, then "#" and
+// the position. A CallError the flow built itself with any other Call is
+// taken as naming no call.
+var callKey = regexp.MustCompile(`^[a-zA-Z0-9._\-:@+=]{1,128}#[0-9]{1,9}$`)
 
 // maxChain bounds how many errors of one chain this package reads.
 const maxChain = 64
 
-// walk calls fn on err and every error it wraps, depth first, until fn
-// returns false. It returns false when the chain holds more than maxChain
-// errors, which a chain that wraps itself does.
-func walk(err error, fn func(error) bool) bool {
+// walk calls fn on err and every error it wraps, depth first. It returns
+// false, having stopped, when the chain holds more than maxChain errors,
+// which a chain that wraps itself does.
+func walk(err error, fn func(error)) bool {
 	stack := []error{err}
 	for n := 0; len(stack) > 0; n++ {
 		if n == maxChain {
@@ -173,9 +181,7 @@ func walk(err error, fn func(error) bool) bool {
 		if e == nil {
 			continue
 		}
-		if !fn(e) {
-			return true
-		}
+		fn(e)
 		switch u := e.(type) {
 		case interface{ Unwrap() error }:
 			stack = append(stack, u.Unwrap())
