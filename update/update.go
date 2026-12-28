@@ -123,6 +123,12 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 		if v.Generation > before.Generation {
 			all, ok := h.(allExporter)
 			if !ok {
+				// A request not taken yet moved into the new generation: a
+				// reply already there is returned; Ask waits no longer, since
+				// it cannot tell whether an ended generation answered.
+				if a, found, err := replyIn[A](v, want); found || err != nil {
+					return a, err
+				}
 				return zero, fmt.Errorf("%w: run %s continued as new, and this host cannot read its ended generations", ErrNoReply, v.Run)
 			}
 			if views, err = all.ExportAll(ctx, to); err != nil {

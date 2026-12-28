@@ -60,6 +60,10 @@ func TestMemoryBucketsLeak(t *testing.T) {
 	if w, _ := skew.Take(ctx, "k", spec, 1, t1.Add(500*time.Millisecond)); w != 500*time.Millisecond {
 		t.Fatalf("after a call from a clock behind: wait %v, want 500ms", w)
 	}
+	// A worker whose clock is behind waits from the bucket's time, not its own.
+	if w, _ := skew.Take(ctx, "k", spec, 2, t1.Add(-time.Second)); w != 3*time.Second {
+		t.Fatalf("a clock 1.5s behind: wait %v, want 3s (1.5s to drain, 1.5s to reach the bucket's time)", w)
+	}
 }
 
 func TestObserveRefusesNaN(t *testing.T) {

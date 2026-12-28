@@ -18,7 +18,7 @@ import (
 // step is one effect the undo run undoes: saved by the plan call, so an undo
 // that resumes undoes the same list.
 type step struct {
-	ID       string            `json:"id"`   // the id of the Run that undoes it
+	ID       string            `json:"id"`   // "undo-" and a hash of the effect: its undo run's name
 	Path     string            `json:"path"` // "charge#0", "pay#0/charge#0", "g2/charge#0"
 	Action   string            `json:"action"`
 	Run      workflow.RunID    `json:"run"` // the run that made the effect
@@ -79,6 +79,7 @@ type rec struct {
 	moved    bool   // in an old attempt's or ended generation's history
 	stretch  int    // the attempt of the stretch it sits in; 0 when current
 	name     string // its place as the run page names it: "charge#0", "g2/charge#0"
+	kept     bool   // a reset kept it as it stands (KeepCompensated): no compensation undid it
 }
 
 // block is a run of steps that sits at one place in the run's order.
@@ -179,21 +180,21 @@ func (p *planner) gaps(v journal.View, prefix string) {
 func records(v journal.View) []rec {
 	var out []rec
 	n := namerOf(v)
-	keep := func(r journal.Record, instance string, stretch, gen int) {
+	keep := func(r journal.Record, instance string, stretch, gen int, kept []string) {
 		if r.Kind != journal.KindSignal && r.Kind != journal.KindEvent {
-			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch, name: n.name(gen, stretch, r.Key)})
+			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch, name: n.name(gen, stretch, r.Key), kept: slices.Contains(kept, r.Key)})
 		}
 	}
 	for _, s := range v.Past {
 		for _, r := range s.Records {
-			keep(r, s.Instance, max(s.Attempt, 1), s.Generation)
+			keep(r, s.Instance, max(s.Attempt, 1), s.Generation, s.Kept)
 		}
 	}
 	for _, r := range v.Records {
 		if r.Input == nil {
 			r.Input = v.Inputs[r.Key]
 		}
-		keep(r, v.Instance, 0, v.Generation)
+		keep(r, v.Instance, 0, v.Generation, nil)
 	}
 	slices.SortStableFunc(out, func(a, b rec) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out
@@ -272,6 +273,13 @@ func compensations(recs []rec) map[int]outcome {
 		}
 		state[i] = s
 	}
+	// An effect a reset kept with KeepCompensated stands, whatever its
+	// compensations did (design 4.7), as a settled mark says.
+	for i, r := range recs {
+		if r.kept {
+			delete(state, i)
+		}
+	}
 	return state
 }
 
@@ -318,6 +326,10 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 	first := recs[group[0]]
 	path := func(r rec) string { return prefix + r.name }
 	keyed := slices.ContainsFunc(group, func(i int) bool { return recs[i].Keyed })
+	if keyed && slices.ContainsFunc(group, func(i int) bool { return !recs[i].Keyed }) {
+		p.refuse(path(first), first.Action+" was keyed in some tries and not in others: its effects cannot be counted")
+		return
+	}
 	if !keyed {
 		for _, i := range group {
 			p.effect(recs[i], path(recs[i]), state[i], add)

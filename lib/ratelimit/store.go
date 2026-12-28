@@ -81,7 +81,8 @@ func (m *MemoryBuckets) Take(_ context.Context, key string, spec BucketSpec, cos
 	n, at := b.drained(spec, now), later(b.at, now)
 	if over := n + cost - spec.Capacity; over > 0 {
 		m.buckets[key] = level{n: n, at: at}
-		return WaitFor(over, spec), nil
+		// The bucket's time may be ahead of this worker's clock: wait from it.
+		return WaitFor(over, spec) + max(at.Sub(now), 0), nil
 	}
 	m.buckets[key] = level{n: n + cost, at: at}
 	return 0, nil

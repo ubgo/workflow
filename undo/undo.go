@@ -1,7 +1,7 @@
-// Package undo undoes what a finished, failed or changed run made: it starts
-// a run of its own that calls the undo of every finished Do of the target, of
-// its old attempts and of every child run its Call and Spawn records started,
-// newest first. It is a library on the root package's exported names and the
+// Package undo undoes what a finished, failed or changed run made: it calls
+// the undo of every finished Do of the target, of its old attempts and of
+// every child run its Call and Spawn records started, newest first, each as
+// a run of its own. It is a library on the root package's exported names and the
 // journal seam, never part of the contract (design 4.7).
 //
 // Undo is never automatic. It refuses, and undoes nothing, while any finished
@@ -20,8 +20,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 
 	workflow "github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -35,10 +33,11 @@ var ErrNotCovered = errors.New("undo: effects not covered")
 
 // Undoer is an optional interface of a workflow.Action that can remove what
 // it made. Undo gets the call's input and the result it saved. It must be
-// safe to run twice: an undo that crashes after the provider acted runs it
-// again. workflow.CallKey(ctx) is the same when a crashed undo resumes, so
-// send it to the provider as its idempotency key; an undo run that is reset
-// runs its steps under new keys.
+// safe to run twice: an undo that crashes or fails after the provider acted
+// runs it again. workflow.CallKey(ctx) is the same every time one effect is
+// undone again (after a crash, a failure, or with other options), unless the
+// undo returned a definite no (workflow.Permanent), so send it to the
+// provider as its idempotency key.
 type Undoer[In, Out any] interface {
 	CanUndo() bool
 	Undo(ctx context.Context, in In, out Out) error
@@ -104,24 +103,21 @@ type Result struct {
 	Undone []string `json:"undone"`
 }
 
-// FlowName is the name of the flow an undo runs as. Its run id is the
-// target's with "/undo-" and a hash after it (see Run).
+// FlowName is the name of the flow that undoes one effect. Its run id is the
+// id of the run that made the effect, then "/undo-" and a hash of the
+// effect's key and record ("order-1/undo-3f9a..."), or "undo-" and a longer
+// hash when that is over 255 characters.
 const FlowName = "workflow.undo"
 
-// Run undoes the effects of target on store, newest first, as a run of its
-// own, so an undo that crashes halfway resumes without undoing anything twice
-// when Run is called again with the same actions and options. The undo run's
-// id is the target's with "/undo-" and a hash of the target's state (its
-// generation, attempt and newest call record; a signal kept after it stopped
-// does not count), the action names and the Skip keys after it: a target that
-// moved on (a reset that made new effects) or other options get an undo run
-// of their own, never the saved result of an earlier one. The actions are
-// passed because no worker is there to know them by name.
-//
-// An undo run that failed (an undo action failed for good) is resumed when
-// Run is called again with the same actions and options: the undos it
-// finished stay done and the failed one runs again under its own key. On an
-// error, Result.Undone still lists the effects this call saw undone.
+// Run undoes the effects of target on store, newest first. Each effect is
+// undone by a run of its own, named from the effect alone, so an effect is
+// undone once whatever Run calls reach it: calling Run again after a crash,
+// after an undo that failed, or with other actions or Skip keys undoes only
+// what is not undone yet, and an undo that failed runs again under its own
+// key. Every call plans again from the target as it is now, so effects a
+// reset made since are covered too. On an error, Result.Undone lists the
+// effects undone before it. The actions are passed because no worker is
+// there to know them by name.
 //
 // Effects are counted by key: for an action that declares workflow.Keyed,
 // every success under one key is one effect, undone once with its newest
@@ -146,63 +142,70 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 		}
 		byName[a.Name()] = a
 	}
-	v, err := store.View(ctx, target)
+	steps, err := planFor(ctx, store, target, byName, set.skip)
 	if err != nil {
 		return Result{}, err
 	}
-	id := undoRunID(v, byName, set.skip)
-	// Check first, so a refusal starts no undo run; an undo run already
-	// saved resumes from its own saved plan instead.
-	if _, err := store.View(ctx, id); errors.Is(err, journal.ErrNotFound) {
-		if _, err := planFor(ctx, store, target, byName, set.skip); err != nil {
-			return Result{}, err
+	var res Result
+	for _, s := range steps {
+		if err := undoStep(ctx, store, byName[s.Action], s); err != nil {
+			return res, err
 		}
-	} else if err != nil {
-		return Result{}, err
-	}
-	var undone []string // what this call saw undone, kept when the run fails
-	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, t workflow.RunID) (Result, error) {
-		undone = nil
-		steps, err := workflow.Run(ctx, "plan", func(c context.Context) ([]step, error) {
-			steps, err := planFor(c, store, t, byName, set.skip)
-			if errors.Is(err, ErrNotCovered) || errors.Is(err, workflow.ErrMisuse) {
-				err = workflow.Permanent(err) // a refusal; no retry changes it
-			}
-			return steps, err
-		})
-		if err != nil {
-			return Result{}, err
-		}
-		// Every action the saved plan names is here before the first undo, so
-		// the run never stops halfway for want of one.
-		for _, s := range steps {
-			if byName[s.Action] == nil {
-				return Result{}, fmt.Errorf("%w: no undo action %q for %s", ErrNotCovered, s.Action, s.Path)
-			}
-		}
-		var res Result
-		for _, s := range steps {
-			if _, err := workflow.Run(ctx, s.ID, func(c context.Context) (bool, error) {
-				return true, byName[s.Action].undo(c, decoder{store: store, s: s}, s.Input, s.Output)
-			}); err != nil {
-				return res, err
-			}
-			res.Undone = append(res.Undone, s.Path)
-			undone = res.Undone
-		}
-		return res, nil
-	})
-	run := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id)}
-	if from, err := failedAt(ctx, store, id); err != nil {
-		return Result{}, err
-	} else if from != "" {
-		run = append(run, workflow.ResetFrom(from))
-	}
-	res, err := workflow.RunInline(ctx, fl, target, run...)
-	if err != nil {
-		return Result{Undone: undone}, err
+		res.Undone = append(res.Undone, s.Path)
 	}
 	return res, nil
+}
+
+// stepInput is what an undo run of one effect saves as its input: only what
+// never changes for that effect, so a later plan that names it differently
+// (the target was reset since) reaches the same run.
+type stepInput struct {
+	Action   string            `json:"action"`
+	Run      workflow.RunID    `json:"run"`
+	RunKey   string            `json:"runKey,omitempty"`
+	Flow     string            `json:"flow"`
+	Labels   map[string]string `json:"labels,omitempty"`
+	Key      string            `json:"key"`
+	Codec    string            `json:"codec,omitempty"`
+	OutCodec string            `json:"outCodec,omitempty"`
+	Input    []byte            `json:"in,omitempty"`
+	Output   []byte            `json:"out,omitempty"`
+}
+
+// undoStep undoes one effect as a run of its own, named from the effect
+// alone: a run already done returns its saved result and undoes nothing
+// again, whichever Run call or options reach it; a run that failed is reset
+// from its call, which a keyed Do runs again under the same key.
+func undoStep(ctx context.Context, store journal.InlineStore, a Action, s step) error {
+	in := stepInput{Action: s.Action, Run: s.Run, RunKey: s.RunKey, Flow: s.Flow, Labels: s.Labels, Key: s.Key, Codec: s.Codec, OutCodec: s.OutCodec, Input: s.Input, Output: s.Output}
+	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, in stepInput) (bool, error) {
+		return workflow.Do(ctx, "undo", stepAction{a: a, store: store, s: s}, in)
+	})
+	id := stepRunID(s)
+	opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id)}
+	from, err := failedAt(ctx, store, id)
+	if err != nil {
+		return err
+	}
+	if from != "" {
+		opts = append(opts, workflow.ResetFrom(from))
+	}
+	_, err = workflow.RunInline(ctx, fl, in, opts...)
+	return err
+}
+
+// stepAction calls one effect's undo. It is keyed: a reset of its run sends
+// the same workflow.CallKey to the provider unless the undo said a definite no.
+type stepAction struct {
+	a     Action
+	store journal.InlineStore
+	s     step
+}
+
+func (x stepAction) Name() string { return "undo:" + x.s.Action }
+func (stepAction) Keyed() bool    { return true }
+func (x stepAction) Run(ctx context.Context, in stepInput) (bool, error) {
+	return true, x.a.undo(ctx, decoder{store: x.store, s: x.s}, in.Input, in.Output)
 }
 
 // failedAt is the call a failed undo run failed at, to resume it from there;
@@ -228,19 +231,12 @@ func failedAt(ctx context.Context, store journal.InlineStore, id workflow.RunID)
 // rule).
 const maxRunKey = 255
 
-// undoRunID names the undo run of v with these actions and Skip keys.
-func undoRunID(v journal.View, byName map[string]Action, skip map[string]bool) workflow.RunID {
-	var newest int64
-	for _, r := range records(v) { // calls only: a signal kept later is no new effect
-		newest = max(newest, r.Seq)
-	}
-	names := slices.Sorted(maps.Keys(byName))
-	skips := slices.Sorted(maps.Keys(skip))
-	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%d\x00%d\x00%d\x00%q\x00%q", v.Run, v.Instance, v.Generation, v.Attempt, newest, names, skips)
-	sum := hex.EncodeToString(h.Sum(nil))
-	if id := string(v.Run) + "/undo-" + sum[:16]; len(id) <= maxRunKey {
+// stepRunID names the undo run of one effect: the run that made it, and a
+// hash of that run, the effect's key and its record's place in the store.
+func stepRunID(s step) workflow.RunID {
+	if id := string(s.Run) + "/" + s.ID; len(id) <= maxRunKey {
 		return workflow.RunID(id)
 	}
-	return workflow.RunID("undo-" + sum[:32])
+	h := sha256.Sum256([]byte(string(s.Run) + "\x00" + s.ID))
+	return workflow.RunID("undo-" + hex.EncodeToString(h[:16]))
 }
