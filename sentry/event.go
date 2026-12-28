@@ -17,24 +17,56 @@ import (
 
 // DefaultFingerprint groups events by what failed, the flow, a try's kind
 // and action, and the error code, so a failure that keeps coming back is one
-// issue whatever the run. A run's error with no code is grouped by its
-// innermost error: a hash of its Go type and the first line of its message,
-// with pointers taken out (a sentinel's message names
-// it; a failed call's is the call's own message, without its key; a panic's
-// first line leaves its stack out), so two unrelated failures never merge and
-// one panic is one issue. Only the hash goes into the fingerprint, which the
-// app's scrubbing does not reach. A first line that holds ids splits its
-// issue, which a code avoids. A try's error comes from the journal as text only, so
-// a try with no code is grouped by flow, kind and action alone. The call's id
-// is left out, since an id built from data would split one failure into many
+// issue whatever the run. A failure with no code is grouped by its error as
+// well, through a short hash: a failed call's by its saved message, with the
+// leading call keys ("build#0: ") taken out, so the order a call ran in
+// never splits an issue; a run's other errors by their Go type alone, or, with
+// WithErrorText, by the type and the innermost error's message. Only the first
+// line of a message counts, with pointers taken out, so one panic is one
+// issue. Only the hash goes into the fingerprint, which the app's scrubbing
+// does not reach. A run error known only by its type merges every failure of
+// that type in a flow; a message that holds ids splits its issue; a code
+// avoids both. A Do's try with no code is grouped by flow, kind and action;
+// a Run's try, which has no action, by its saved message too. The call's id is
+// left out, since an id built from data would split one failure into many
 // issues; a fingerprint that wants it reads Failure.Call.
 func DefaultFingerprint(f Failure) []string {
-	if f.Code == "" && f.What == WhatRun {
-		typ, msg := innermost(f.Err)
-		return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, errorKey(typ, msg)}
+	last := f.Code
+	if f.Code == "" && (f.What == WhatRun || f.Action == "") {
+		last = errorKey(f.Type, textOf(f.Err))
 	}
-	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, f.Code}
+	return []string{"ubgo-workflow", string(f.What), f.Flow, f.Kind, f.Action, last}
 }
+
+// textOf is the message an error is grouped by: a saved one without its call
+// keys, none for a type-only one, and the innermost error's for an error sent
+// as it is.
+func textOf(err error) string {
+	switch e := err.(type) {
+	case *savedError:
+		return callKeys.ReplaceAllString(e.msg, "")
+	case *typeOnly:
+		return ""
+	}
+	_, msg := innermost(err)
+	return msg
+}
+
+// callKeys are the call keys in front of a saved message, one per call it
+// passed through: "pay#2: charge#0: declined".
+var callKeys = regexp.MustCompile(`^(\S+#[0-9]+: )+`)
+
+// standIn reports whether err is this package's stand-in for an error.
+func standIn(err error) bool {
+	switch err.(type) {
+	case *savedError, *typeOnly:
+		return true
+	}
+	return false
+}
+
+// typeName is err's Go type.
+func typeName(err error) string { return reflect.TypeOf(err).String() }
 
 // innermost is the Go type and message of the innermost error of err's
 // chain. A join is followed through its first error.
@@ -58,9 +90,9 @@ func innermost(err error) (typ, msg string) {
 		err = next
 	}
 	if ce, ok := err.(*workflow.CallError); ok {
-		return reflect.TypeOf(err).String(), ce.Message
+		return typeName(err), ce.Message
 	}
-	return reflect.TypeOf(err).String(), err.Error()
+	return typeName(err), err.Error()
 }
 
 // errorKey is a short hash of an error's type and the normalised first line
@@ -95,6 +127,9 @@ func (r *Reporter) send(ctx context.Context, f Failure) {
 		level = r.cfg.tryLevel
 	}
 	ev := client.EventFromException(f.Err, level)
+	if n := len(ev.Exception); n > 0 && f.Type != "" && standIn(f.Err) {
+		ev.Exception[n-1].Type = f.Type // the type the run's error had, not the stand-in's
+	}
 	ev.Tags = r.tags(ctx, f)
 	ev.Contexts = map[string]sentrygo.Context{ContextName: runContext(f)}
 	ev.Fingerprint = r.cfg.fingerprint(f)

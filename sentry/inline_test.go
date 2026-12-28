@@ -163,9 +163,10 @@ var pointing = workflow.Define("pointing", func(ctx workflow.Ctx, in card) (stri
 
 // TestPanicFingerprint: one panic, run twice with two stacks, is one
 // issue, and the fingerprint holds a hash, never the panic's text or stack.
+// WithErrorText, since without it a panic is known by its type alone.
 func TestPanicFingerprint(t *testing.T) {
 	for _, fl := range []workflow.Flow[card, string]{panicky, pointing} {
-		rep, tr := started(t)
+		rep, tr := started(t, sentry.WithErrorText())
 		for _, number := range []string{"1", "22"} { // two stacks
 			if _, err := workflow.RunInline(context.Background(), fl, card{Number: number}, workflow.Observe(rep.Observer())); err == nil {
 				t.Fatal("the flow did not fail")

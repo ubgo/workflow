@@ -20,12 +20,16 @@
 // for a try (WithLevels), the tags in names.go and a "workflow" context with
 // the run id, its instance and the try. The input, the output and every
 // payload are never sent: an Observed record carries none of them and this
-// package reads none. The run's labels are not sent either, since they can
+// package reads none. An error's text is sent only in the form the journal
+// saved, where a sealing codec has hidden what it hides: a try's error, a
+// failed call's. An error the flow returned itself, or a panic, has no saved
+// form and its text may quote the input, so it is sent as its Go type only
+// unless WithErrorText opts in. The run's labels are not sent either, since they can
 // hold tenant or user ids; WithLabels or WithAllLabels opts in, reading them
 // from a LabelSource (the engine) when the event is sent, one read at a time
 // under WithLabelTimeout. The default fingerprint groups events by flow, a
-// try's kind and action, and error code (a run's error with no code by its
-// innermost error's type and message), so a failure that keeps coming back
+// try's kind and action, and error code (an error with no code by a hash of
+// its saved message or its type; see DefaultFingerprint), so a failure that keeps coming back
 // is one Sentry issue; the call's id is left out of it,
 // since an id built from data would split the issue (WithFingerprint
 // replaces it). WithEvent sees each event last and may change or drop it.

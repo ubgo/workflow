@@ -22,6 +22,7 @@ type Option func(*config)
 type config struct {
 	changed     bool
 	tries       bool
+	errorText   bool
 	labels      LabelSource
 	keys        map[string]bool
 	allLabels   bool
@@ -46,6 +47,13 @@ func WithChanged() Option { return func(c *config) { c.changed = true } }
 // WithTries also reports every failed try of a Do or a Run: one that is
 // retried and a call's last one. A busy flow with retries sends many events.
 func WithTries() Option { return func(c *config) { c.tries = true } }
+
+// WithErrorText sends the text of a run's error that the journal did not
+// save: an error the flow returned itself, or a panic. Without it such an
+// error is sent as its Go type only, since its text may quote the input or
+// a payload, which a sealing codec hides only in the saved form. A failed
+// call's error and a try's are always sent as the journal saved them.
+func WithErrorText() Option { return func(c *config) { c.errorText = true } }
 
 // WithLabels sends the run's labels with these keys as tags
 // (workflow.label.<key>), read from src when the event is sent. Labels are
@@ -97,7 +105,9 @@ func WithFingerprint(fn func(Failure) []string) Option {
 }
 
 // WithEvent runs fn on each event just before it is sent; fn returns the
-// event to send, or nil to drop it. It runs on Start's goroutine, never in
+// event to send, or nil to drop it. It runs on the goroutine that sends:
+// Start's, or a Flush's that sends what no Start is there to send, so two
+// calls of fn can run at once and fn must be safe for that. It never runs in
 // the observer.
 func WithEvent(fn func(*sentrygo.Event, Failure) *sentrygo.Event) Option {
 	return func(c *config) { c.event = fn }

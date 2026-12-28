@@ -168,8 +168,8 @@ type queued struct {
 
 // handle sends q and marks it handed on.
 func (r *Reporter) handle(ctx context.Context, q queued) {
+	defer r.wake(q.n) // even when the send leaves by runtime.Goexit, so no Flush waits for ever
 	r.send(ctx, q.f)
-	r.wake(q.n)
 }
 
 // wake marks failure n handed on (0: none), moves done past every failure

@@ -524,9 +524,9 @@ var (
 
 // TestRunFingerprints: run failures with no code are grouped by the innermost
 // error, so unrelated ones never merge and the same one always does, through
-// wraps and joins.
+// wraps and joins; WithErrorText, since without it only the type counts.
 func TestRunFingerprints(t *testing.T) {
-	rep, tr := started(t)
+	rep, tr := started(t, sentry.WithErrorText())
 	for i, err := range []error{fmt.Errorf("x: %w", errA), errB, errA, errors.Join(errA, errB)} {
 		rep.Observer()(workflow.Observed{Run: workflow.RunID(fmt.Sprint(i)), Flow: "f", Status: workflow.StatusFailed, Err: err})
 	}

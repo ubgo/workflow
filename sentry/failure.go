@@ -39,14 +39,30 @@ type Failure struct {
 	// error has codes only when it is a failed call's: an error the flow
 	// returns itself reaches the observer without its code.
 	Code string
-	Err  error
-	At   time.Time // a try: when it failed, by the host's clock; zero for a run
+	// Type is the Go type of the error the run ended with: a failed call's
+	// is "*workflow.CallError"; otherwise the innermost error's. "" for a try,
+	// whose error the journal keeps as text only.
+	Type string
+	// Err is the error as it is sent. It is the journal's saved text, which
+	// hides what a sealing codec hides, whenever there is one: a try's error,
+	// or a run's failed call. A run's other errors have no saved form, so Err
+	// names only their type, never their text, unless WithErrorText is set.
+	Err error
+	At  time.Time // a try: when it failed, by the host's clock; zero for a run
 }
 
-// savedError is a try's error as the journal saved it.
+// savedError is an error as the journal saved it: its text may be sent.
 type savedError struct{ msg string }
 
 func (e *savedError) Error() string { return e.msg }
+
+// typeOnly stands for an error whose text may hold payload: it names the
+// type and nothing else.
+type typeOnly struct{ typ string }
+
+func (e *typeOnly) Error() string {
+	return "workflow: the run failed with a " + e.typ + " error (its text is not sent; see WithErrorText)"
+}
 
 // failureOf is what o reports, or false when it reports nothing under these
 // options.
@@ -54,13 +70,22 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 	f := Failure{Run: o.Run, Flow: o.Flow, Version: o.Version, Instance: o.Instance}
 	switch {
 	case o.Status == workflow.StatusFailed || o.Status == workflow.StatusChanged && c.changed:
-		f.What, f.Status, f.Err = WhatRun, string(o.Status), o.Err
-		if f.Err == nil {
-			f.Err = errors.New("workflow: run " + string(o.Run) + " " + string(o.Status))
-		}
+		f.What, f.Status = WhatRun, string(o.Status)
 		var ce *workflow.CallError
-		if errors.As(f.Err, &ce) {
-			f.Call, f.Code = callID(ce.Call), ce.Code
+		switch {
+		case o.Err == nil:
+			f.Err = &savedError{msg: "workflow: the run ended " + string(o.Status) + " with no error"}
+		case errors.As(o.Err, &ce):
+			// Only the call's saved part: what the flow wrapped around it is
+			// the flow's own text, which may quote the input.
+			f.Call, f.Code, f.Type = callID(ce.Call), ce.Code, typeName(ce)
+			f.Err = &savedError{msg: ce.Call + ": " + ce.Message}
+		default:
+			f.Type, _ = innermost(o.Err)
+			f.Err = &typeOnly{typ: f.Type}
+			if c.errorText {
+				f.Err = o.Err
+			}
 		}
 		return f, true
 	case o.Status != "" || !c.tries:
