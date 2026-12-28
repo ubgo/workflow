@@ -27,8 +27,9 @@ type dbClock struct {
 	fixed clock.Clock // WithClock: read in place of the database
 
 	mu   sync.Mutex
-	base time.Time // the database's time at the midpoint of the last read
-	at   time.Time // the local time then, with its monotonic reading
+	base time.Time     // the database's time at the midpoint of the last read, less the margin
+	at   time.Time     // the local time then, with its monotonic reading
+	half time.Duration // half the last read's round trip
 }
 
 func newDBClock(db *sql.DB, engine string) *dbClock {
@@ -63,9 +64,10 @@ func (s *Store) Now(ctx context.Context) (time.Time, error) {
 	if s.clock.fixed != nil {
 		return s.clock.fixed.Now().UTC(), nil
 	}
+	sent := time.Now()
 	t, err := s.clock.read(ctx, s.db)
 	if err == nil {
-		s.clock.record(t, time.Now(), 0)
+		s.clock.record(t, sent, time.Since(sent)/2)
 	}
 	return t, err
 }
@@ -94,7 +96,7 @@ func (c *dbClock) sync(ctx context.Context) error {
 func (c *dbClock) record(t, sent time.Time, half time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.base, c.at = t.Add(-half-clockMargin), sent.Add(half)
+	c.base, c.at, c.half = t.Add(-half-clockMargin), sent.Add(half), half
 }
 
 // clockMargin keeps the estimate behind the database: a reading may have
@@ -120,6 +122,30 @@ func (c *dbClock) now() time.Time {
 	e := time.Since(c.at)
 	return c.base.Add(e - e/1000)
 }
+
+// latest is the latest the database's time can be now: the last reading
+// plus half its round trip, the margin and the time since, run a thousandth
+// faster. now is the earliest. A write judges "due now" on latest, so a run
+// due at a time just read from the database (Backend.Now) counts as due and
+// its notification is sent; judged on now, a write within a millisecond of
+// the reading found it a little in the future and sent none, and the worker
+// waited for its poll. A notification too many costs one empty claim.
+func (c *dbClock) latest() time.Time {
+	if c.fixed != nil {
+		return c.fixed.Now().UTC()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.at.IsZero() {
+		return time.Now().UTC()
+	}
+	e := time.Since(c.at)
+	return c.base.Add(2*(c.half+clockMargin) + e + e/1000)
+}
+
+// dueBy reports whether a run claimable from at (Unix nanoseconds) may be
+// claimable now, judged on latest: the write that made it so notifies.
+func (c *dbClock) dueBy(at int64) bool { return at <= nanos(c.latest()) }
 
 // txNow is the database's time read inside a transaction, for the writes
 // that set a lease's end or compare due times against it (C2): the claim

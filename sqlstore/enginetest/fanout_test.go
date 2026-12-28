@@ -117,7 +117,7 @@ func TestFanOutSettles(t *testing.T) {
 	var first *engine.Engine
 	for i := range workers {
 		s := e.Open(t, loc)
-		s.DB().SetMaxOpenConns(32)
+		s.DB().SetMaxOpenConns(20) // four workers stay under Postgres' default of 100 connections
 		b := &timed{Backend: s.Backend(), gate: &gate}
 		backs = append(backs, b)
 		eng := engine.New(b, engine.Lease(time.Minute), engine.Poll(20*time.Millisecond), engine.Node("fan"+strconv.Itoa(i)))

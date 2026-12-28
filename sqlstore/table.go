@@ -458,7 +458,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 			claim = rechecked(wake, m.recheck)
 		}
 	}
-	if c, ok := claim.(int64); ok && c <= nanos(x.s.clock.now()) {
+	if c, ok := claim.(int64); ok && x.s.clock.dueBy(c) {
 		x.due = true
 	}
 	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needsOf(st), -m.priority,
