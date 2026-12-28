@@ -64,7 +64,9 @@ func WithErrorText() Option { return func(c *config) { c.errorText = true } }
 // a tag whose key is longer than 32 characters or holds other than letters,
 // digits, '_', '.', ':' and '-', without notice, so New refuses a key that
 // would make such a tag (ErrLabelKey): at most 17 characters after the
-// prefix.
+// prefix. It also drops a tag value longer than 200 bytes, so a longer
+// value, of a label or of any other tag, is cut to its first 200 bytes, at
+// the start of a UTF-8 character.
 func WithLabels(src LabelSource, keys ...string) Option {
 	return func(c *config) {
 		c.labels = src

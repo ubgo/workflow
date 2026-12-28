@@ -358,18 +358,18 @@ func (f fixedLabels) Info(context.Context, workflow.RunRef) (workflow.RunInfo, e
 }
 
 // TestCallKeyShape: a key that is not in the core's form, as a CallError
-// the flow built itself may hold, is neither tagged nor sent; the run still
-// reads as ended by a call.
+// the flow built itself may hold, is neither tagged nor sent, and the run
+// reads as ended by the flow's own error.
 func TestCallKeyShape(t *testing.T) {
 	rep, tr := started(t)
 	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: errors.New("x"), Call: "card " + secret + "#0"})
 	rep.Observer()(workflow.Observed{Run: "s", Flow: "f", Status: workflow.StatusFailed, Err: errors.New("x"), Call: "pay#2"})
 	ev := byRun(flushed(t, rep, tr))
 	b, _ := json.Marshal(ev["r"])
-	if strings.Contains(string(b), secret) || ev["r"].Tags[sentry.TagCall] != "" || lastException(ev["r"]).Type != sentry.TypeCall {
+	if strings.Contains(string(b), secret) || ev["r"].Tags[sentry.TagCall] != "" || lastException(ev["r"]).Type != sentry.TypeError {
 		t.Errorf("a Call of any text was taken as a key: %s", b)
 	}
-	if x := lastException(ev["s"]); ev["s"].Tags[sentry.TagCall] != "pay" || !strings.HasPrefix(x.Value, "pay#2: ") {
+	if x := lastException(ev["s"]); ev["s"].Tags[sentry.TagCall] != "pay" || !strings.HasPrefix(x.Value, "pay#2: ") || x.Type != sentry.TypeCall {
 		t.Errorf("a well-formed key was refused: %v %+v", ev["s"].Tags, x)
 	}
 }

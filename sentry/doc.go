@@ -16,6 +16,14 @@
 // alike. Nothing else is sent: not a cancelled run, not a snoozed call, not a
 // failed Call (the child's own run is reported).
 //
+// A run end the engine settled at the end of a pass, which it may tell
+// twice, is sent once, and again after the run is queued or running anew.
+// Any other end, one with no pass (a failed admission), is sent every time,
+// since another process may have resumed the run unseen. So a rare
+// duplicate event is possible, from overlapping passes or an end with no
+// pass; keying on a pass identity is planned once the engine gives one on
+// Observed. A run event's time is when it is sent: Observed carries no time.
+//
 // Each event carries the error, level LevelError for a run and LevelWarning
 // for a try (WithLevels), the tags in names.go and a "workflow" context with
 // the run id, its instance and the try. The input, the output and every
@@ -36,7 +44,7 @@
 // Observed.FromCall, Observed.Code), which the core reads from the saved
 // error, never from its text, so the live error and its rebuilt form give
 // the same event. A key that is not in the core's form ("<id>#<n>") is
-// neither tagged nor sent, since a flow can build a CallError whose Call is
+// neither tagged nor sent, and the error's kind is then TypeError, since a flow can build a CallError whose Call is
 // the input. The default fingerprint uses no call key.
 //
 // The run's id is always sent, in the "workflow" context as run_id. An id

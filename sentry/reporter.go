@@ -10,6 +10,7 @@ import (
 	sentrygo "github.com/getsentry/sentry-go"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 )
 
 // ErrNoHub is New's refusal of a nil hub: this package never falls back to
@@ -76,14 +77,19 @@ func (r *Reporter) observe(o workflow.Observed) {
 	}
 	r.qmu.Lock()
 	defer r.qmu.Unlock()
-	end := endOf(f)
-	if f.What == WhatRun && r.ends.has(end) {
+	// Only an end a pass settled is deduplicated, the one the host is known
+	// to tell twice. Any other end (one with no pass, as a failed admission)
+	// is sent every time: a run it ended may be resumed by another process,
+	// whose queued notice this Reporter never sees, and a duplicate event
+	// costs less than a lost one.
+	end, dedupe := endOf(f), f.What == WhatRun && o.Left == journal.PassSettled
+	if dedupe && r.ends.has(end) {
 		return // the host told this end twice
 	}
 	select {
 	case r.queue <- queued{f: f, n: r.last + 1}:
 		r.last++
-		if f.What == WhatRun {
+		if dedupe {
 			r.ends.add(end)
 		}
 	default:

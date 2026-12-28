@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	sentrygo "github.com/getsentry/sentry-go"
 
@@ -164,7 +165,26 @@ func tags(f Failure, labels map[string]string) map[string]string {
 	for k, v := range labels {
 		t[TagLabelPrefix+k] = v
 	}
+	for k, v := range t {
+		t[k] = clip(v)
+	}
 	return t
+}
+
+// maxTagValue is the longest tag value Sentry keeps: it drops a longer one
+// without notice.
+const maxTagValue = 200
+
+// clip cuts v to maxTagValue bytes, at the start of a UTF-8 character.
+func clip(v string) string {
+	if len(v) <= maxTagValue {
+		return v
+	}
+	n := maxTagValue
+	for n > 0 && !utf8.RuneStart(v[n]) {
+		n--
+	}
+	return v[:n]
 }
 
 // labels are the run's labels the options let through, read from the

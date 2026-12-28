@@ -44,6 +44,7 @@ type Failure struct {
 	// (Observed.Code), the codes of the host's table the error matches.
 	Code string
 	// Type is a run error's kind: TypeCall when a failed call ended the run
+	// and its key (Observed.Call) is in the core's form
 	// (Observed.FromCall), TypeError otherwise. "" for a try.
 	Type string
 	// Err is the error as it is sent. A try's is the journal's saved text,
@@ -101,8 +102,8 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 			key = "" // a key the flow wrote itself, in a CallError it built, may quote anything
 		}
 		f.Code, f.Type, f.Call = o.Code, TypeError, callID(key)
-		if o.FromCall() {
-			f.Type = TypeCall
+		if key != "" {
+			f.Type = TypeCall // a key not in the core's form says nothing of who ended the run
 		}
 		f.Err = &withheld{key: key}
 		if c.errorText {

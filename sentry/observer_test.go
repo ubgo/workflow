@@ -681,7 +681,9 @@ func TestDuplicateEnd(t *testing.T) {
 	obs = rep2.Observer()
 	obs(end)
 	for i := range 4096 {
-		obs(failedRun(fmt.Sprint("other", i)))
+		o := failedRun(fmt.Sprint("other", i))
+		o.Left = journal.PassSettled
+		obs(o)
 	}
 	obs(end)
 	if got := len(flushed(t, rep2, tr2)); got != 4098 {
