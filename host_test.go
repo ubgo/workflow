@@ -264,3 +264,44 @@ func TestHandle(t *testing.T) {
 		t.Fatalf("Final of a changed run: %v", err)
 	}
 }
+
+// An interceptor that calls next again inside a call starts nothing twice:
+// the starts and sends of each entry are keyed as those of a try.
+func TestInterceptorThatRetriesAStart(t *testing.T) {
+	h, entries := newHost(), 0
+	sig := workflow.NewSignal[string]("go")
+	again := func(ctx context.Context, _ workflow.CallInfo, next func(context.Context) error) error {
+		if next(ctx) == nil {
+			return nil
+		}
+		return next(ctx)
+	}
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		return workflow.Run(ctx, "notify", func(ctx context.Context) (int, error) {
+			entries++
+			if _, err := order.Start(ctx, h, 1); err != nil {
+				return 0, err
+			}
+			if err := workflow.Send(ctx, h, order.Key("k"), sig, "a"); err != nil {
+				return 0, err
+			}
+			if entries == 1 {
+				return 0, errors.New("the reply was lost")
+			}
+			return 0, nil
+		})
+	})
+	if _, err := workflow.RunInline(bg, fl, 0, workflow.Intercept(again)); err != nil {
+		t.Fatal(err)
+	}
+	keys, ids := map[string]bool{}, map[string]bool{}
+	for _, s := range h.starts {
+		keys[s.Key] = true
+	}
+	for _, d := range h.deliveries {
+		ids[d.ID] = true
+	}
+	if entries != 2 || len(keys) != 1 || len(ids) != 1 {
+		t.Fatalf("%d entries started under %d keys and sent under %d ids", entries, len(keys), len(ids))
+	}
+}
