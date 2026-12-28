@@ -263,9 +263,9 @@ func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Set
 	if st == nil {
 		return fmt.Errorf("%w: run %s", journal.ErrNotFound, s.Run)
 	}
-	if s.Now.IsZero() {
-		s.Now = b.clock.Now()
-	}
+	// The backend stamps the settle's times at the write (6.2): the engine's
+	// reading in Settlement.Now never decides the end time.
+	s.Now = b.clock.Now()
 	if s.Continue != nil { // the next generation's target, judged on the flow row as it is now
 		c := *s.Continue
 		c.Target, c.ContinueFrom = b.continueTarget(st)
