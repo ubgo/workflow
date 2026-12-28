@@ -89,6 +89,7 @@ type block struct {
 // walk plans one run: its own Do effects and, at the place of the Call or
 // Spawn that started them, its children's.
 func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
+	p.gaps(v, prefix)
 	recs := records(v)
 	state := compensations(recs)
 	var blocks []block
@@ -109,6 +110,23 @@ func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
 		out = append(out, b.steps...)
 	}
 	return out, nil
+}
+
+// gaps refuses every ended generation the view holds no history for
+// (design 4.7, 4.18): retention pruned it, so its effects cannot be told. A
+// store keeps no history for a generation that made no records either, so
+// such a generation is refused too until Skip names it ("~g<n>"): undo fails
+// closed rather than guess which it was.
+func (p *planner) gaps(v journal.View, prefix string) {
+	kept := map[int]bool{}
+	for _, s := range v.Past {
+		kept[s.Generation] = true
+	}
+	for g := 1; g < v.Generation; g++ {
+		if !kept[g] {
+			p.refuse(prefix+"~g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept: pruned, or it made no records")
+		}
+	}
 }
 
 // records lists the run's calls in every kept attempt and generation, in the

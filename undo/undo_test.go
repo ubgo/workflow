@@ -466,6 +466,35 @@ func TestUndoRefusesARunThatHasNotStopped(t *testing.T) {
 	}
 }
 
+// A generation with no kept history may have been pruned: undo refuses it
+// until Skip names it.
+func TestUndoRefusesAGenerationItCannotSee(t *testing.T) {
+	ctx := context.Background()
+	b := &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	var fl workflow.Flow[int, string]
+	fl = workflow.Define("loop", func(ctx workflow.Ctx, n int) (string, error) {
+		if n > 1 { // generation 1 makes no records
+			return "", fl.ContinueAsNew(ctx, n-1)
+		}
+		return workflow.Do(ctx, "charge", charge, "o1")
+	})
+	store := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(ctx, fl, 2, workflow.Store(store), workflow.RunIDOf("loop-1")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := undo.Run(ctx, store, "loop-1", actions(t, charge))
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "~g1") {
+		t.Fatalf("a generation with no history: %v", err)
+	}
+	if len(b.list()) != 0 {
+		t.Fatalf("undid %v after a refusal", b.list())
+	}
+	if res, err := undo.Run(ctx, store, "loop-1", actions(t, charge), undo.Skip("~g1")); err != nil || !slices.Equal(res.Undone, []string{"charge#0"}) {
+		t.Fatalf("with ~g1 skipped: %v %v", res, err)
+	}
+}
+
 func ExampleRun() {
 	fmt.Println(undo.FlowName)
 	// Output: workflow.undo
