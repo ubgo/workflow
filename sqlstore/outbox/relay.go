@@ -1,0 +1,261 @@
+package outbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/ubgo/workflow"
+)
+
+// Relay defaults, each overridable by a RelayOption.
+const (
+	// defaultPoll is how often an idle relay looks for entries written by
+	// other processes, or whose backoff ended.
+	defaultPoll = time.Second
+	// defaultBatch caps the entries one claim takes.
+	defaultBatch = 100
+	// defaultLease is how long a claimed batch stays claimed: a relay that
+	// dies loses its batch to another after at most this long.
+	defaultLease = time.Minute
+	// defaultStartTimeout bounds one start on the host, so a hung call
+	// cannot hold the batch past its lease.
+	defaultStartTimeout = 10 * time.Second
+	// defaultBackoffInitial and defaultBackoffMax space retries of a
+	// failing entry: 1s doubling to 5m.
+	defaultBackoffInitial = time.Second
+	defaultBackoffMax     = 5 * time.Minute
+)
+
+// ErrAlreadyStarted is returned by a second Start of one relay.
+var ErrAlreadyStarted = errors.New("outbox: the relay is already started")
+
+// RelayOption configures a Relay.
+type RelayOption func(*Relay)
+
+// WithPollInterval sets how often an idle relay looks for entries. Values
+// of zero or less are ignored.
+func WithPollInterval(d time.Duration) RelayOption {
+	return func(r *Relay) {
+		if d > 0 {
+			r.poll = d
+		}
+	}
+}
+
+// WithBatchSize sets how many entries one claim takes. Values below 1 are
+// ignored.
+func WithBatchSize(n int) RelayOption {
+	return func(r *Relay) {
+		if n >= 1 {
+			r.batch = n
+		}
+	}
+}
+
+// WithLease sets how long a claimed batch stays claimed. It must exceed the
+// start timeout: NewRelay refuses otherwise. Values of zero or less are
+// ignored.
+func WithLease(d time.Duration) RelayOption {
+	return func(r *Relay) {
+		if d > 0 {
+			r.lease = d
+		}
+	}
+}
+
+// WithStartTimeout bounds one start on the host. Values of zero or less
+// are ignored.
+func WithStartTimeout(d time.Duration) RelayOption {
+	return func(r *Relay) {
+		if d > 0 {
+			r.timeout = d
+		}
+	}
+}
+
+// WithBackoff sets the wait after an entry's n-th failed start: initial
+// doubled n-1 times, at most max. A zero initial retries at once.
+func WithBackoff(initial, max time.Duration) RelayOption {
+	return func(r *Relay) { r.initial, r.max = initial, max }
+}
+
+// WithMaxAttempts makes an entry dead after n failed starts. Zero (the
+// default) retries forever.
+func WithMaxAttempts(n int) RelayOption {
+	return func(r *Relay) {
+		if n >= 0 {
+			r.maxAttempts = n
+		}
+	}
+}
+
+// DeadFunc is told about an entry the moment it goes dead, with the last
+// start error, after the dead status is written. It runs on the relay's
+// goroutine, so slow work belongs elsewhere. ctx is not cancelled by Stop.
+type DeadFunc func(ctx context.Context, e DeadEntry, cause error)
+
+// WithOnDead sets the hook told about each entry that goes dead; ListDead
+// and Requeue are the read and replay side. Without one, dead entries are
+// logged.
+func WithOnDead(fn DeadFunc) RelayOption {
+	return func(r *Relay) {
+		if fn != nil {
+			r.onDead = fn
+		}
+	}
+}
+
+// Relay starts committed outbox entries on a host. Build it with
+// Outbox.NewRelay; nothing runs until Start, and Flush relays once without
+// starting anything.
+type Relay struct {
+	o           *Outbox
+	host        workflow.Host
+	routes      map[string]Route
+	flows       []any // the routed flow names, the claim's IN list
+	poll        time.Duration
+	batch       int
+	lease       time.Duration
+	timeout     time.Duration
+	initial     time.Duration
+	max         time.Duration
+	maxAttempts int
+	onDead      DeadFunc
+
+	mu      sync.Mutex
+	started bool
+	cancel  context.CancelFunc
+	wake    chan struct{} // closed and replaced by Notify
+	done    chan struct{} // closed when the loop exits
+}
+
+// NewRelay returns a relay that starts this outbox's entries of the routed
+// flows on host. Entries of other flows are left for the relays that route
+// them.
+func (o *Outbox) NewRelay(host workflow.Host, routes []Route, opts ...RelayOption) (*Relay, error) {
+	if host == nil || len(routes) == 0 {
+		return nil, fmt.Errorf("%w: NewRelay needs a host and at least one route", ErrInvalid)
+	}
+	r := &Relay{o: o, host: host, routes: map[string]Route{}, poll: defaultPoll, batch: defaultBatch, lease: defaultLease,
+		timeout: defaultStartTimeout, initial: defaultBackoffInitial, max: defaultBackoffMax, wake: make(chan struct{})}
+	for _, rt := range routes {
+		if rt.start == nil {
+			return nil, fmt.Errorf("%w: a route not made by outbox.Target", ErrInvalid)
+		}
+		if rt.err != nil {
+			return nil, rt.err
+		}
+		if _, dup := r.routes[rt.flow]; dup {
+			return nil, fmt.Errorf("%w: two routes for flow %s", ErrInvalid, rt.flow)
+		}
+		r.routes[rt.flow] = rt
+		r.flows = append(r.flows, rt.flow)
+	}
+	for _, opt := range opts {
+		opt(r)
+	}
+	if r.lease <= r.timeout {
+		return nil, fmt.Errorf("%w: the relay lease (%s) must exceed the start timeout (%s)", ErrInvalid, r.lease, r.timeout)
+	}
+	return r, nil
+}
+
+// Start runs the relay loop until ctx ends or Stop is called. It does not
+// block, and it does not migrate.
+func (r *Relay) Start(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.started {
+		return ErrAlreadyStarted
+	}
+	r.started = true
+	ctx, r.cancel = context.WithCancel(ctx)
+	r.done = make(chan struct{})
+	go r.loop(ctx)
+	return nil
+}
+
+// Stop ends the loop and waits for it. Entries claimed but not yet started
+// are released for any relay at once. Safe to call more than once, and
+// before Start.
+func (r *Relay) Stop() {
+	r.mu.Lock()
+	cancel, done := r.cancel, r.done
+	r.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel()
+	<-done
+}
+
+// Notify wakes the loop to relay now rather than at its next poll: call it
+// after committing a transaction that wrote to the outbox. It never blocks.
+func (r *Relay) Notify() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	close(r.wake)
+	r.wake = make(chan struct{})
+}
+
+func (r *Relay) wakeCh() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.wake
+}
+
+func (r *Relay) loop(ctx context.Context) {
+	defer close(r.done)
+	for {
+		wake := r.wakeCh()
+		if _, err := r.Flush(ctx); err != nil && ctx.Err() == nil {
+			r.o.log.Error("outbox: relay pass failed", "error", err)
+		}
+		poll := r.o.clk.NewTimer(r.poll)
+		select {
+		case <-ctx.Done():
+			poll.Stop()
+			return
+		case <-wake:
+		case <-poll.C():
+		}
+		poll.Stop()
+	}
+}
+
+// Flush relays every entry due now and returns how many the host took. It
+// claims a batch at a time until a batch comes back short or delivers
+// nothing. An error is a database failure; a failed start is recorded on
+// the entry and retried later, not returned.
+func (r *Relay) Flush(ctx context.Context) (int, error) {
+	total := 0
+	for {
+		batch, token, err := r.claim(ctx)
+		if err != nil || len(batch) == 0 {
+			return total, err
+		}
+		n, err := r.deliver(ctx, batch, token)
+		total += n
+		if err != nil || len(batch) < r.batch || n == 0 {
+			return total, err
+		}
+	}
+}
+
+// backoff is the wait after the n-th failed start.
+func (r *Relay) backoff(n int64) time.Duration {
+	d := r.initial
+	for i := int64(1); i < n && d > 0; i++ {
+		d *= 2
+		if r.max > 0 && d >= r.max {
+			return r.max
+		}
+	}
+	if r.max > 0 && d > r.max {
+		return r.max
+	}
+	return d
+}

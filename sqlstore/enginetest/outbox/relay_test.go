@@ -1,0 +1,458 @@
+// Package outboxtest proves sqlstore/outbox on real databases, with a real
+// engine on sqlstore as the relay's host: SQLite always, Postgres when
+// WFTEST_PG_DSN is set.
+package outboxtest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ubgo/sqlb"
+	"github.com/ubgo/sqlb/pg"
+	"github.com/ubgo/sqlb/sqlite"
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
+	"github.com/ubgo/workflow/sqlstore/outbox"
+)
+
+type order struct {
+	Test string
+	ID   string
+}
+
+// runs counts the runs of each (test, id): the count is taken inside a
+// saved call, so a pass run again never counts twice.
+var runs sync.Map
+
+func ran(key string) int64 {
+	v, _ := runs.LoadOrStore(key, new(atomic.Int64))
+	return v.(*atomic.Int64).Load()
+}
+
+var ship = workflow.Define("outbox-ship", func(ctx workflow.Ctx, in order) (string, error) {
+	return workflow.Run(ctx, "count", func(context.Context) (string, error) {
+		v, _ := runs.LoadOrStore(in.Test+"/"+in.ID, new(atomic.Int64))
+		v.(*atomic.Int64).Add(1)
+		return in.ID, nil
+	})
+})
+
+// other is a flow no relay in these tests routes, but one.
+var other = workflow.Define("outbox-other", func(ctx workflow.Ctx, in order) (string, error) { return in.ID, nil })
+
+// rig is one test's store, engine, worker and outbox.
+type rig struct {
+	e   enginetest.Engine
+	loc string
+	st  *sqlstore.Store
+	eng *engine.Engine
+	ob  *outbox.Outbox
+	ctx context.Context
+}
+
+func dialect(e enginetest.Engine) sqlb.Dialect {
+	if e.Name == "postgres" {
+		return pg.Dialect{}
+	}
+	return sqlite.Dialect{}
+}
+
+// newRig opens a store, starts a worker on an engine over it and migrates
+// the outbox beside it, under the store's prefix.
+func newRig(t *testing.T, e enginetest.Engine) *rig {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancel)
+	loc := e.Loc(t)
+	st := e.Open(t, loc)
+	eng := engine.New(st.Backend(), engine.Poll(20*time.Millisecond))
+	w := eng.Worker()
+	if err := w.Register(ship, other, changes); err != nil {
+		t.Fatal(err)
+	}
+	errc := make(chan error, 1)
+	wctx, stop := context.WithCancel(ctx)
+	go func() { errc <- w.Start(wctx) }()
+	t.Cleanup(func() {
+		stop()
+		if err := <-errc; err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	})
+	var opts []outbox.Option
+	if e.Name == "postgres" {
+		opts = append(opts, outbox.WithTablePrefix(loc))
+	}
+	ob, err := outbox.New(st.DB(), dialect(e), opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ob.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return &rig{e: e, loc: loc, st: st, eng: eng, ob: ob, ctx: ctx}
+}
+
+// write keeps one start in its own transaction, committed or rolled back.
+func (r *rig) write(t *testing.T, commit bool, fl workflow.Flow[order, string], in order, opts ...outbox.WriteOption) string {
+	tx, err := r.st.DB().BeginTx(r.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := outbox.Write(r.ctx, r.ob, tx, fl, in, opts...)
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if commit {
+		err = tx.Commit()
+	} else {
+		err = tx.Rollback()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// table is the outbox table's name for raw statements.
+func (r *rig) table() string {
+	if r.e.Name == "postgres" {
+		return r.loc + "outboxes"
+	}
+	return sqlstore.DefaultTablePrefix + "outboxes"
+}
+
+// q writes ? as the engine's placeholder.
+func (r *rig) q(s string) string {
+	if r.e.Name != "postgres" {
+		return s
+	}
+	out, n := "", 0
+	for _, c := range s {
+		if c == '?' {
+			n++
+			out += fmt.Sprintf("$%d", n)
+			continue
+		}
+		out += string(c)
+	}
+	return out
+}
+
+func (r *rig) pending(t *testing.T) int {
+	var n int
+	if err := r.st.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+r.table()).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func each(t *testing.T, fn func(t *testing.T, e enginetest.Engine)) {
+	for _, e := range enginetest.Engines() {
+		t.Run(e.Name, func(t *testing.T) { fn(t, e) })
+	}
+}
+
+// TestRelayStartsOnce: a committed start runs once, a rolled-back one
+// never, and an entry delivered again after the run started (a relay that
+// died before its delete) finds the run by its kept key instead of
+// starting another, even after the run has ended.
+func TestRelayStartsOnce(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		test := t.Name()
+		id := r.write(t, true, ship, order{Test: test, ID: "a"})
+		r.write(t, false, ship, order{Test: test, ID: "rolled-back"})
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Keep the row as written, to put it back after the delivery.
+		cols := "id, flow, version, input, run_key, run_at, queue, priority, labels, status, attempts, due, lease_until, created_at"
+		row := make([]any, 14)
+		ptrs := make([]any, 14)
+		for i := range row {
+			ptrs[i] = &row[i]
+		}
+		if err := r.st.DB().QueryRowContext(r.ctx, r.q("SELECT "+cols+" FROM "+r.table()+" WHERE id = ?"), id).Scan(ptrs...); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
+			t.Fatalf("flush: %d, %v; want 1", n, err)
+		}
+		out, err := ship.Attach(r.eng, ship.Key(id)).Result(r.ctx)
+		if err != nil || out != "a" {
+			t.Fatalf("result %q, %v", out, err)
+		}
+		if r.pending(t) != 0 {
+			t.Fatal("a delivered entry is still in the table")
+		}
+		if _, err := r.st.DB().ExecContext(r.ctx, r.q("INSERT INTO "+r.table()+" ("+cols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"), row...); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
+			t.Fatalf("second delivery: %d, %v; want 1 (taken as delivered)", n, err)
+		}
+		if r.pending(t) != 0 {
+			t.Fatal("a delivered entry is still in the table")
+		}
+		// Whichever run holds the key now is done before the count is read,
+		// so a second run would have counted.
+		if _, err := ship.Attach(r.eng, ship.Key(id)).Result(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := ran(test + "/a"); n != 1 {
+			t.Fatalf("the flow ran %d times, want once", n)
+		}
+		if n := ran(test + "/rolled-back"); n != 0 {
+			t.Fatalf("a rolled-back start ran %d times", n)
+		}
+	})
+}
+
+// TestRelayOwnKey: a start written with its own key is relayed under that
+// key, so two entries with one key and one input make one run.
+func TestRelayOwnKey(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		test := t.Name()
+		in := order{Test: test, ID: "k"}
+		r.write(t, true, ship, in, outbox.Key("order-k"), outbox.Labels(map[string]string{"team": "a"}))
+		r.write(t, true, ship, in, outbox.Key("order-k"))
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 2 {
+			t.Fatalf("flush: %d, %v; want 2", n, err)
+		}
+		h := ship.Attach(r.eng, ship.Key("order-k"))
+		if _, err := h.Result(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+		info, err := h.Info(r.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Labels["team"] != "a" {
+			t.Fatalf("labels %v, want team=a", info.Labels)
+		}
+		if n := ran(test + "/k"); n != 1 {
+			t.Fatalf("the flow ran %d times, want once", n)
+		}
+	})
+}
+
+// TestRelayRoutes: a relay claims only the flows it routes; the rest stay
+// for the relays that route them.
+func TestRelayRoutes(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		test := t.Name()
+		r.write(t, true, other, order{Test: test, ID: "o"})
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 0 {
+			t.Fatalf("flush: %d, %v; want 0", n, err)
+		}
+		if r.pending(t) != 1 {
+			t.Fatal("an entry of an unrouted flow was taken")
+		}
+		both, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship), outbox.Target(other)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := both.Flush(r.ctx); err != nil || n != 1 {
+			t.Fatalf("flush with the route: %d, %v; want 1", n, err)
+		}
+		if _, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship), outbox.Target(ship)}); !errors.Is(err, outbox.ErrInvalid) {
+			t.Fatalf("two routes for one flow: %v, want ErrInvalid", err)
+		}
+	})
+}
+
+// TestRelayDead: a start the host refuses (its key held by a run with
+// another input) is retried, goes dead after WithMaxAttempts, is told to
+// the hook and listed, and Requeue makes it pending again.
+func TestRelayDead(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		test := t.Name()
+		r.write(t, true, ship, order{Test: test, ID: "first"}, outbox.Key("shared"))
+		bad := r.write(t, true, ship, order{Test: test, ID: "second"}, outbox.Key("shared"))
+		var told []outbox.DeadEntry
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, outbox.WithMaxAttempts(2), outbox.WithBackoff(0, 0),
+			outbox.WithOnDead(func(_ context.Context, d outbox.DeadEntry, cause error) {
+				if !errors.Is(cause, workflow.ErrKeyConflict) {
+					t.Errorf("cause %v, want ErrKeyConflict", cause)
+				}
+				told = append(told, d)
+			}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
+			t.Fatalf("first flush: %d, %v; want 1", n, err)
+		}
+		if len(told) != 0 {
+			t.Fatal("dead after one failure, with two allowed")
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 0 {
+			t.Fatalf("second flush: %d, %v; want 0", n, err)
+		}
+		if len(told) != 1 || told[0].ID != bad || told[0].Attempts != 2 || told[0].Key != "shared" {
+			t.Fatalf("dead hook told %+v", told)
+		}
+		dead, err := r.ob.ListDead(r.ctx, outbox.DeadQuery{Flow: ship.Name()})
+		if err != nil || len(dead) != 1 || dead[0].ID != bad || string(dead[0].Input) == "" {
+			t.Fatalf("ListDead: %+v, %v", dead, err)
+		}
+		if _, err := r.ob.ListDead(r.ctx, outbox.DeadQuery{After: "nope"}); !errors.Is(err, workflow.ErrNotFound) {
+			t.Fatalf("ListDead after an unknown id: %v, want ErrNotFound", err)
+		}
+		if err := r.ob.Requeue(r.ctx, bad); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.ob.Requeue(r.ctx, bad); !errors.Is(err, workflow.ErrNotFound) {
+			t.Fatalf("requeue of a pending entry: %v, want ErrNotFound", err)
+		}
+		if dead, _ := r.ob.ListDead(r.ctx, outbox.DeadQuery{}); len(dead) != 0 {
+			t.Fatalf("a requeued entry is still listed dead: %+v", dead)
+		}
+		if n := ran(test + "/second"); n != 0 {
+			t.Fatalf("a refused start ran %d times", n)
+		}
+	})
+}
+
+// TestRelaysShare: several relays flushing one table at once start every
+// entry exactly once.
+func TestRelaysShare(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		test := t.Name()
+		const entries, relays = 60, 4
+		for i := range entries {
+			r.write(t, true, ship, order{Test: test, ID: fmt.Sprint(i)})
+		}
+		var wg sync.WaitGroup
+		var total atomic.Int64
+		for range relays {
+			relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, outbox.WithBatchSize(5))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 50 {
+					n, err := relay.Flush(r.ctx)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					total.Add(int64(n))
+					if r.pending(t) == 0 {
+						return
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		if total.Load() != entries || r.pending(t) != 0 {
+			t.Fatalf("relayed %d, %d left; want %d and 0", total.Load(), r.pending(t), entries)
+		}
+		for i := range entries {
+			if _, err := waitRan(r.ctx, test+"/"+fmt.Sprint(i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := range entries {
+			if n := ran(test + "/" + fmt.Sprint(i)); n != 1 {
+				t.Fatalf("entry %d ran %d times, want once", i, n)
+			}
+		}
+	})
+}
+
+// waitRan waits until key has run at least once.
+func waitRan(ctx context.Context, key string) (int64, error) {
+	for {
+		if n := ran(key); n > 0 {
+			return n, nil
+		}
+		select {
+		case <-ctx.Done():
+			return 0, fmt.Errorf("%s never ran: %w", key, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// TestRelayLoop: Start relays without a Flush, Notify wakes it, and Stop
+// ends it.
+func TestRelayLoop(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		test := t.Name()
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, outbox.WithPollInterval(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := relay.Start(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer relay.Stop()
+		if err := relay.Start(r.ctx); !errors.Is(err, outbox.ErrAlreadyStarted) {
+			t.Fatalf("second Start: %v", err)
+		}
+		r.write(t, true, ship, order{Test: test, ID: "n"})
+		relay.Notify()
+		if _, err := waitRan(r.ctx, test+"/n"); err != nil {
+			t.Fatal(err)
+		}
+		relay.Stop()
+		relay.Stop()
+	})
+}
+
+// TestMigrateBeside: the outbox migrates into the store's own ledger under
+// the store's lock, beside the store's rows, and again without change.
+func TestMigrateBeside(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		sc, oc := r.st.MigrateConfig(), r.ob.MigrateConfig()
+		if sc.Ledger.Table != oc.Ledger.Table || sc.Ledger.Schema != oc.Ledger.Schema || sc.Ledger.Lock != oc.Ledger.Lock {
+			t.Fatalf("ledger %+v, store's %+v", oc.Ledger, sc.Ledger)
+		}
+		if err := r.ob.Migrate(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.st.Migrate(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+		var owners int
+		if err := r.st.DB().QueryRowContext(r.ctx, "SELECT COUNT(DISTINCT owner) FROM "+ledger(r)).Scan(&owners); err != nil {
+			t.Fatal(err)
+		}
+		if owners != 2 {
+			t.Fatalf("%d owners in the ledger, want the store's and the outbox's", owners)
+		}
+	})
+}
+
+func ledger(r *rig) string {
+	if r.e.Name == "postgres" {
+		return r.loc + "migrations"
+	}
+	return sqlstore.DefaultTablePrefix + "migrations"
+}

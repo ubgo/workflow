@@ -10,10 +10,12 @@ require (
 	github.com/ubgo/sqlb v0.1.20
 	github.com/ubgo/workflow v0.0.0
 	github.com/ubgo/workflow/sqlstore v0.0.0
+	github.com/ubgo/workflow/sqlstore/pgxtx v0.0.0
 	modernc.org/sqlite v1.39.0
 )
 
 replace (
 	github.com/ubgo/workflow => ../../
 	github.com/ubgo/workflow/sqlstore => ../
+	github.com/ubgo/workflow/sqlstore/pgxtx => ../pgxtx
 )

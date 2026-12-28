@@ -1,0 +1,93 @@
+package outbox
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/ubgo/workflow"
+)
+
+// WriteOption sets a field of the start Write keeps.
+type WriteOption func(*start)
+
+// start is what one entry starts.
+type start struct {
+	key      string
+	at       time.Time
+	queue    string
+	priority int
+	labels   map[string]string
+}
+
+// Key is the run's key. The relayed start always keeps it
+// (workflow.KeepKey), so a second delivery of the entry finds the run
+// instead of starting another one, even after the first has ended. Without
+// Key the entry's ID is the key.
+func Key(k string) WriteOption { return func(s *start) { s.key = k } }
+
+// At is when the run is due (workflow.At). Zero: when relayed.
+func At(t time.Time) WriteOption { return func(s *start) { s.at = t } }
+
+// Queue is the run's queue (workflow.Queue). Empty: the flow's own.
+func Queue(name string) WriteOption { return func(s *start) { s.queue = name } }
+
+// Priority is the run's priority (workflow.Priority).
+func Priority(p int) WriteOption { return func(s *start) { s.priority = p } }
+
+// Labels are the run's labels (workflow.Labels).
+func Labels(m map[string]string) WriteOption { return func(s *start) { s.labels = m } }
+
+// Write keeps a start of fl with input in inside the app's transaction tx
+// and returns the entry's ID. The entry exists only if tx commits; tx must
+// be open on the database the outbox lives in. The input is checked here
+// the way the flow decodes it, so a start the flow can never read is
+// refused before it is kept.
+func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.Flow[In, Out], in In, opts ...WriteOption) (string, error) {
+	if o == nil || tx == nil {
+		return "", fmt.Errorf("%w: outbox.Write needs an outbox and a transaction", ErrInvalid)
+	}
+	if err := fl.Err(); err != nil {
+		return "", err
+	}
+	var s start
+	for _, opt := range opts {
+		opt(&s)
+	}
+	input, err := json.Marshal(in)
+	if err != nil {
+		return "", fmt.Errorf("outbox: encode the input of %s: %w", fl.Name(), err)
+	}
+	if err := fl.CheckInput(input); err != nil {
+		return "", err
+	}
+	if s.labels == nil {
+		s.labels = map[string]string{}
+	}
+	labels, err := json.Marshal(s.labels)
+	if err != nil {
+		return "", fmt.Errorf("outbox: encode labels: %w", err)
+	}
+	var key any // NULL: the entry's ID is the key
+	if s.key != "" {
+		key = s.key
+	}
+	runAt := int64(0)
+	if !s.at.IsZero() {
+		runAt = s.at.UnixNano()
+	}
+	id, err := o.newID()
+	if err != nil {
+		return "", err
+	}
+	now := o.clk.Now().UnixNano()
+	_, err = tx.ExecContext(ctx, o.sql(`INSERT INTO {t} (id, flow, version, input, run_key, run_at, queue, priority, labels, status,
+		attempts, due, lease_until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?)`),
+		id, fl.Name(), fl.Version(), input, key, runAt, s.queue, s.priority, string(labels), statusPending, now, now)
+	if err != nil {
+		return "", fmt.Errorf("outbox: write: %w", err)
+	}
+	return id, nil
+}

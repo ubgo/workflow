@@ -21,4 +21,8 @@ use (
 	// module, which brings the SQLite and Postgres drivers.
 	./sqlstore
 	./sqlstore/enginetest
+	// ./sqlstore/pgnotify and ./sqlstore/pgxtx are separate modules: they need
+	// pgx, which an app on SQLite or another Postgres driver never downloads.
+	./sqlstore/pgnotify
+	./sqlstore/pgxtx
 )
