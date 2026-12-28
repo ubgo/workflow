@@ -39,6 +39,12 @@ type BucketStore interface {
 	// otherwise it adds nothing and returns how long until it would fit.
 	Take(ctx context.Context, key string, spec BucketSpec, cost float64, now time.Time) (wait time.Duration, err error)
 
+	// Reserve adds cost to key's level always, even past Capacity, and
+	// returns how long until the reserved units fit: zero when they fit
+	// now. It is the next slot of a queue (GCRA), so callers that reserve
+	// one after another get due times in the order they reserved.
+	Reserve(ctx context.Context, key string, spec BucketSpec, cost float64, now time.Time) (wait time.Duration, err error)
+
 	// Observe sets key's level to what the upstream reported (Shopify's
 	// "32/40" call-limit header, a GraphQL throttle status), so the bucket
 	// follows the upstream's own count, calls made by other apps on the
@@ -81,15 +87,23 @@ func (m *MemoryBuckets) Take(_ context.Context, key string, spec BucketSpec, cos
 	n, at := b.drained(spec, now), later(b.at, now)
 	if over := n + cost - spec.Capacity; over > 0 {
 		m.buckets[key] = level{n: n, at: at}
-		// The bucket's time may be ahead of this worker's clock: wait from it.
-		w, ahead := WaitFor(over, spec), max(at.Sub(now), 0)
-		if w > time.Duration(math.MaxInt64)-ahead { // never wraps to a negative wait
-			return time.Duration(math.MaxInt64), nil
-		}
-		return w + ahead, nil
+		return waitOver(over, spec, at, now), nil
 	}
 	m.buckets[key] = level{n: n + cost, at: at}
 	return 0, nil
+}
+
+// Reserve implements BucketStore.
+func (m *MemoryBuckets) Reserve(_ context.Context, key string, spec BucketSpec, cost float64, now time.Time) (time.Duration, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.buckets == nil {
+		m.buckets = map[string]level{}
+	}
+	b := m.buckets[key]
+	n, at := b.drained(spec, now), later(b.at, now)
+	m.buckets[key] = level{n: n + cost, at: at}
+	return waitOver(n+cost-spec.Capacity, spec, at, now), nil
 }
 
 // Observe implements BucketStore.
@@ -101,6 +115,21 @@ func (m *MemoryBuckets) Observe(_ context.Context, key string, spec BucketSpec, 
 	}
 	m.buckets[key] = level{n: min(max(n, 0), spec.Capacity), at: later(m.buckets[key].at, now)}
 	return nil
+}
+
+// waitOver is how long until over units have drained from a bucket whose
+// time is at, read by a worker whose clock says now: zero when nothing is
+// over. The bucket's time may be ahead of this worker's clock: it waits from
+// it.
+func waitOver(over float64, spec BucketSpec, at, now time.Time) time.Duration {
+	if !(over > 0) {
+		return 0
+	}
+	w, ahead := WaitFor(over, spec), max(at.Sub(now), 0)
+	if w > time.Duration(math.MaxInt64)-ahead { // never wraps to a negative wait
+		return time.Duration(math.MaxInt64)
+	}
+	return w + ahead
 }
 
 func later(a, b time.Time) time.Time {

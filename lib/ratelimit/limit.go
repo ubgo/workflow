@@ -1,11 +1,11 @@
 // Package ratelimit limits calls to an outside API with a leaky bucket per
 // key, counted by cost the way the upstream counts them.
 //
-// A Limit is used in two ways. In flow code, Take before the limited call is
-// a saved call that holds the run with workflow.Snooze while the bucket has
-// no room: the run waits without spending a try or holding a worker, and the
-// limited call runs once the bucket has room. Its result is saved, so a
-// replay takes nothing. Inside an action, Limit.Take, TakeOrSnooze and Wait
+// A Limit is used in two ways. In flow code, Take before the limited call
+// reserves the next slot in the bucket in a saved call, then holds the run
+// with workflow.Snooze until that slot is due: the run waits once, without
+// spending a try or holding a worker, and a burst queues in slot order. Its
+// results are saved, so a replay draws nothing. Inside an action, Limit.Take, TakeOrSnooze and Wait
 // do the same for a cost only the action knows (a GraphQL query's cost).
 //
 // The bucket levels live in a BucketStore: MemoryBuckets in this process,

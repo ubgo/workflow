@@ -2,8 +2,10 @@ package ratelimit_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -138,20 +140,63 @@ func TestTakeAndTakeOrSnooze(t *testing.T) {
 	}
 }
 
-// counting is a BucketStore that counts the takes that reach it.
+// counting is a BucketStore that counts the draws that reach it.
 type counting struct {
 	ratelimit.MemoryBuckets
-	takes atomic.Int32
+	draws atomic.Int32
 }
 
-func (c *counting) Take(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
-	c.takes.Add(1)
-	return c.MemoryBuckets.Take(ctx, key, spec, cost, now)
+func (c *counting) Reserve(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
+	c.draws.Add(1)
+	return c.MemoryBuckets.Reserve(ctx, key, spec, cost, now)
+}
+
+// takes keeps what one run's Take calls saved: each draw's due time and each
+// wait's snoozes, by call key.
+type takes struct {
+	mu      sync.Mutex
+	due     map[string]time.Time
+	snoozes map[string]int
+	effect  int // done Take records saved without NoEffect
+}
+
+func (k *takes) observe() workflow.InlineOption {
+	k.due, k.snoozes = map[string]time.Time{}, map[string]int{}
+	return workflow.Observe(func(o workflow.Observed) {
+		r := o.Record
+		if r.Status != journal.StatusDone || (r.Action != "ratelimit.take" && r.Action != "ratelimit.wait") {
+			return
+		}
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if !r.NoEffect {
+			k.effect++
+		}
+		if r.Action == "ratelimit.wait" {
+			k.snoozes[r.Key] = r.Snoozes
+			return
+		}
+		var due time.Time
+		if err := json.Unmarshal(r.Output, &due); err == nil {
+			k.due[r.Key] = due
+		}
+	})
+}
+
+// maxSnoozes is the most snoozes any wait made.
+func (k *takes) maxSnoozes() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	n := 0
+	for _, s := range k.snoozes {
+		n = max(n, s)
+	}
+	return n
 }
 
 // TestTakeHoldsCalls runs three calls behind a Take on a bucket that holds
-// one: each waits for the leak, none spends a try of the limited call (its
-// policy allows one), and the calls without a Take never wait.
+// one: each waits once for its slot, none spends a try of the limited call
+// (its policy allows one), and the calls without a Take never wait.
 func TestTakeHoldsCalls(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -170,7 +215,7 @@ func TestTakeHoldsCalls(t *testing.T) {
 	fl := workflow.Define("crm.sync", func(ctx workflow.Ctx, pages int) (int, error) {
 		n := 0
 		for p := range pages {
-			if err := ratelimit.Take(ctx, l, "crm", 1); err != nil {
+			if err := ratelimit.Take(ctx, "page.limit", l, "crm", 1); err != nil {
 				return 0, err
 			}
 			v, err := workflow.Do(ctx, "page", page, p, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
@@ -184,7 +229,8 @@ func TestTakeHoldsCalls(t *testing.T) {
 		}
 		return n, nil
 	})
-	got, err := workflow.RunInline(ctx, fl, 3, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk))
+	var k takes
+	got, err := workflow.RunInline(ctx, fl, 3, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), k.observe())
 	if err != nil || got != 3 {
 		t.Fatalf("got %v, err %v; want 3", got, err)
 	}
@@ -194,10 +240,119 @@ func TestTakeHoldsCalls(t *testing.T) {
 	if waited := clk.Now().Sub(t0); waited != 2*time.Second {
 		t.Fatalf("the run took %v of clock time; three calls through a bucket of one take 2s, and the free calls none", waited)
 	}
+	// One clock for host and bucket: a wait wakes at its due time, so it
+	// snoozes once at most.
+	if n := k.maxSnoozes(); n > 1 || len(k.snoozes) != 3 || k.effect != 0 {
+		t.Fatalf("waits %v snoozed up to %d times, %d records with an effect; want 3 waits, each at most once, none with an effect", k.snoozes, n, k.effect)
+	}
+}
+
+// TestTakeBurst: 200 runs take from a bucket of one that leaks 50 a second,
+// all at once. Each draw reserves its own slot, so every run succeeds, waits
+// once, and its limited call runs no earlier than its slot; the slots are
+// 1/50 s apart, one per run, in the order the runs drew.
+func TestTakeBurst(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	const n = 200
+	spec := ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 50}
+	l, _ := ratelimit.New(nil, spec)
+	var mu sync.Mutex
+	ran := map[int]time.Time{}
+	call := act("crm.call", func(_ context.Context, i int) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		ran[i] = time.Now()
+		return i, nil
+	})
+	fl := workflow.Define("crm.burst", func(ctx workflow.Ctx, i int) (int, error) {
+		if err := ratelimit.Take(ctx, "call.limit", l, "crm", 1); err != nil {
+			return 0, err
+		}
+		return workflow.Do(ctx, "call", call, i)
+	})
+	ks := make([]takes, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = workflow.RunInline(ctx, fl, i, workflow.Store(journal.NewMemoryJournal()), ks[i].observe())
+		}()
+	}
+	wg.Wait()
+	type slot struct {
+		due, ran time.Time
+		i        int
+	}
+	var slots []slot
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatalf("run %d: %v", i, errs[i])
+		}
+		if s := ks[i].maxSnoozes(); s > 1 {
+			t.Fatalf("run %d snoozed %d times; a wait on the bucket's own clock wakes at its slot, so once at most", i, s)
+		}
+		due, ok := ks[i].due["call.limit#0"]
+		if !ok {
+			t.Fatalf("run %d saved no draw: %v", i, ks[i].due)
+		}
+		if ran[i].Before(due) {
+			t.Fatalf("run %d called at %v, before its slot at %v", i, ran[i], due)
+		}
+		slots = append(slots, slot{due, ran[i], i})
+	}
+	slices.SortFunc(slots, func(a, b slot) int { return a.due.Compare(b.due) })
+	gap := time.Second / 50
+	for k := 1; k < n; k++ {
+		if d := slots[k].due.Sub(slots[k-1].due); d < gap-time.Microsecond {
+			t.Fatalf("slots %d and %d are %v apart, want %v: two runs share a slot", slots[k-1].i, slots[k].i, d, gap)
+		}
+	}
+}
+
+// TestTakeInBranches: two workflow.Go branches each take, under their own
+// ids, then make their call; the second waits for its slot.
+func TestTakeInBranches(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	clk := clock.NewFake(t0)
+	l, _ := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	page := act("crm.page", func(_ context.Context, p int) (int, error) { return p, nil })
+	branch := func(name string, p int) func(workflow.Ctx) (int, error) {
+		return func(ctx workflow.Ctx) (int, error) {
+			if err := ratelimit.Take(ctx, name+".limit", l, "crm", 1); err != nil {
+				return 0, err
+			}
+			return workflow.Do(ctx, name, page, p)
+		}
+	}
+	fl := workflow.Define("crm.branches", func(ctx workflow.Ctx, _ int) (int, error) {
+		a := workflow.Go(ctx, branch("a", 1))
+		b := workflow.Go(ctx, branch("b", 2))
+		x, err := a.Get(ctx)
+		if err != nil {
+			return 0, err
+		}
+		y, err := b.Get(ctx)
+		return x + y, err
+	})
+	var k takes
+	got, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), k.observe())
+	if err != nil || got != 3 {
+		t.Fatalf("got %v, err %v; want 3", got, err)
+	}
+	if waited := clk.Now().Sub(t0); waited != time.Second {
+		t.Fatalf("two branches through a bucket of one took %v of clock time, want 1s", waited)
+	}
+	if len(k.due) != 2 || k.maxSnoozes() > 1 {
+		t.Fatalf("draws %v, waits %v: want one draw per branch, each wait at most one snooze", k.due, k.snoozes)
+	}
 }
 
 // TestTakeIsSaved: a pass that replays a Take draws nothing from the bucket,
-// and its record says it has no effect to undo.
+// and both its records say they have no effect to undo.
 func TestTakeIsSaved(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -207,7 +362,7 @@ func TestTakeIsSaved(t *testing.T) {
 	var passes atomic.Int32
 	fl := workflow.Define("crm.saved", func(ctx workflow.Ctx, _ int) (int, error) {
 		passes.Add(1)
-		if err := ratelimit.Take(ctx, l, "crm", 1); err != nil {
+		if err := ratelimit.Take(ctx, "limit", l, "crm", 1); err != nil {
 			return 0, err
 		}
 		if err := workflow.Sleep(ctx, "nap", time.Minute); err != nil {
@@ -215,30 +370,45 @@ func TestTakeIsSaved(t *testing.T) {
 		}
 		return 1, nil
 	})
-	var mu sync.Mutex
-	var recs []journal.Record
-	watch := workflow.Observe(func(o workflow.Observed) {
-		mu.Lock()
-		defer mu.Unlock()
-		if o.Record.Action == "ratelimit.take" && o.Record.Status == journal.StatusDone {
-			recs = append(recs, o.Record)
-		}
-	})
-	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), watch); err != nil {
+	var k takes
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), k.observe()); err != nil {
 		t.Fatal(err)
 	}
-	if passes.Load() < 2 || store.takes.Load() != 1 {
-		t.Fatalf("%d passes drew %d times from the bucket; want one draw over at least two passes", passes.Load(), store.takes.Load())
+	if passes.Load() < 2 || store.draws.Load() != 1 {
+		t.Fatalf("%d passes drew %d times from the bucket; want one draw over at least two passes", passes.Load(), store.draws.Load())
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(recs) != 1 || recs[0].Kind != journal.KindDo || !recs[0].NoEffect {
-		t.Fatalf("take records %+v: want one Do saved done, with no effect", recs)
+	if len(k.due) != 1 || len(k.snoozes) != 1 || k.effect != 0 {
+		t.Fatalf("draws %v, waits %v, %d with an effect: want one of each, saved with no effect", k.due, k.snoozes, k.effect)
+	}
+}
+
+// TestTakeReplayAfterALoweredCapacity: a run that drew a cost the bucket held
+// replays its saved draw after the Capacity is lowered below that cost.
+func TestTakeReplayAfterALoweredCapacity(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	clk := clock.NewFake(t0)
+	big, _ := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 5, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	small, _ := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	var cur atomic.Pointer[ratelimit.Limit]
+	cur.Store(big)
+	fl := workflow.Define("crm.lowered", func(ctx workflow.Ctx, _ int) (int, error) {
+		if err := ratelimit.Take(ctx, "limit", cur.Load(), "crm", 5); err != nil {
+			return 0, err
+		}
+		cur.Store(small) // the app redeploys with a lower Capacity
+		if err := workflow.Sleep(ctx, "nap", time.Minute); err != nil {
+			return 0, err
+		}
+		return 1, nil
+	})
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk)); err != nil {
+		t.Fatalf("the replay after a lowered Capacity: %v", err)
 	}
 }
 
 // TestTakeInARehearsal: a dry run passes a Take without drawing from the
-// bucket, even a full one.
+// bucket or waiting, even on a full one.
 func TestTakeInARehearsal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -249,41 +419,60 @@ func TestTakeInARehearsal(t *testing.T) {
 		t.Fatal(err)
 	}
 	fl := workflow.Define("crm.dry", func(ctx workflow.Ctx, _ int) (int, error) {
-		return 1, ratelimit.Take(ctx, l, "crm", 1)
+		return 1, ratelimit.Take(ctx, "limit", l, "crm", 1)
 	})
 	if _, err := workflow.RunInline(ctx, fl, 0, workflow.DryRun(), workflow.Clock(clk)); err != nil {
 		t.Fatalf("a rehearsal: %v", err)
 	}
-	if n, waited := store.takes.Load(), clk.Now().Sub(t0); n != 0 || waited != 0 {
+	if n, waited := store.draws.Load(), clk.Now().Sub(t0); n != 0 || waited != 0 {
 		t.Fatalf("a rehearsal drew %d times and waited %v; want neither", n, waited)
 	}
 }
 
-// TestTakeRefusesWhatCanNeverFit: a cost the bucket can never hold fails at
-// once, with no saved call.
+// TestTakeRefusesWhatCanNeverFit: a cost that is never valid fails before any
+// call; one above Capacity fails the draw at once, drawing nothing.
 func TestTakeRefusesWhatCanNeverFit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	store := &counting{}
 	l, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 1})
-	for _, c := range []float64{-1, 3, math.NaN(), math.Inf(1)} {
+	for _, c := range []struct {
+		cost  float64
+		saved int
+	}{{-1, 0}, {math.NaN(), 0}, {math.Inf(1), 0}, {3, 1}} {
 		var got error
 		saved := 0
 		fl := workflow.Define("crm.big", func(ctx workflow.Ctx, _ int) (int, error) {
-			got = ratelimit.Take(ctx, l, "crm", c)
+			got = ratelimit.Take(ctx, "limit", l, "crm", c.cost)
 			return 0, nil
 		})
 		watch := workflow.Observe(func(o workflow.Observed) {
-			if o.Record.Action == "ratelimit.take" {
+			if o.Record.Action == "ratelimit.take" && o.Record.Status == journal.StatusFailed {
 				saved++
 			}
 		})
 		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), watch); err != nil {
-			t.Fatalf("cost %v: the run failed: %v", c, err)
+			t.Fatalf("cost %v: the run failed: %v", c.cost, err)
 		}
-		if !errors.Is(got, workflow.ErrMisuse) || !workflow.IsPermanent(got) || saved != 0 || store.takes.Load() != 0 {
-			t.Fatalf("cost %v: err %v, %d saved, %d draws; want a permanent ErrMisuse and no call", c, got, saved, store.takes.Load())
+		if !errors.Is(got, workflow.ErrMisuse) || !workflow.IsPermanent(got) || saved != c.saved || store.draws.Load() != 0 {
+			t.Fatalf("cost %v: err %v, %d failed draws saved, %d draws; want a permanent ErrMisuse, %d saved, no draw", c.cost, got, saved, store.draws.Load(), c.saved)
 		}
+	}
+}
+
+// Reserve queues past Capacity: each reservation waits for the one before.
+func TestMemoryBucketsReserve(t *testing.T) {
+	ctx := context.Background()
+	spec := ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 1}
+	var m ratelimit.MemoryBuckets
+	for i, want := range []time.Duration{0, 0, time.Second, 2 * time.Second, 3 * time.Second} {
+		if w, err := m.Reserve(ctx, "k", spec, 1, t0); err != nil || w != want {
+			t.Fatalf("reserve %d: wait %v, err %v; want %v", i, w, err, want)
+		}
+	}
+	// A plain Take sees the queue: no room until it drains.
+	if w, _ := m.Take(ctx, "k", spec, 1, t0.Add(2*time.Second)); w != 2*time.Second {
+		t.Fatalf("take behind three queued units: wait %v, want 2s", w)
 	}
 }
 

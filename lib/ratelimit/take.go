@@ -4,62 +4,108 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/ubgo/workflow"
 )
 
-// takeID is the call id of every Take. It may repeat in a loop: the key and
-// cost go in the call's input, which is saved and compared on every pass.
-const takeID = "ratelimit"
-
-// takeIn is a Take's saved input.
-type takeIn struct {
+// drawIn is the saved input of a Take's draw.
+type drawIn struct {
 	Key  string  `json:"key"`
 	Cost float64 `json:"cost"`
 }
 
-// take is the action a Take runs: it reserves the cost, or snoozes while the
-// bucket has no room.
-type take struct{ l *Limit }
+// draw reserves the next slot in a bucket and returns when it is due.
+type draw struct{ l *Limit }
 
-func (take) Name() string { return "ratelimit.take" }
+func (draw) Name() string { return "ratelimit.take" }
 
-func (a take) Run(ctx context.Context, in takeIn) (struct{}, error) {
-	return struct{}{}, a.l.TakeOrSnooze(ctx, in.Key, in.Cost)
+func (a draw) Run(ctx context.Context, in drawIn) (time.Time, error) {
+	// Checked here, on the new call only: a saved draw answers from its record,
+	// so a Capacity lowered later never fails a run that drew under the old one.
+	if err := a.l.checkCost(in.Cost); err != nil {
+		return time.Time{}, err
+	}
+	now := a.l.clk.Now()
+	wait, err := a.l.store.Reserve(ctx, in.Key, a.l.spec, in.Cost, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return now.Add(wait), nil
 }
 
-// NoEffect says a take leaves nothing to undo or repeat: undo needs no undo
+// NoEffect says a draw leaves nothing to undo or repeat: undo needs no undo
 // action for it, and a reset preview never flags it.
-func (take) NoEffect() bool { return true }
+func (draw) NoEffect() bool { return true }
 
-// CanDryRun and DryRun let a rehearsal pass a take without drawing from the
-// bucket, since the rehearsal makes no limited call either.
-func (take) CanDryRun() bool { return true }
+// A rehearsal draws nothing: it makes no limited call either.
+func (draw) CanDryRun() bool { return true }
 
-func (take) DryRun(context.Context, takeIn) (struct{}, error) { return struct{}{}, nil }
+func (a draw) DryRun(context.Context, drawIn) (time.Time, error) { return a.l.clk.Now(), nil }
 
-// Take is flow code before a limited call: a saved call that reserves cost in
-// key's bucket, holding the run with workflow.Snooze while the bucket has no
-// room. Call the limited action right after it:
+// waitIn is the saved input of a Take's wait.
+type waitIn struct {
+	Due time.Time `json:"due"`
+}
+
+// wait snoozes until a drawn slot is due.
+type wait struct{ l *Limit }
+
+func (wait) Name() string { return "ratelimit.wait" }
+
+func (a wait) Run(_ context.Context, in waitIn) (struct{}, error) {
+	if d := in.Due.Sub(a.l.clk.Now()); d > 0 {
+		return struct{}{}, workflow.Snooze(d)
+	}
+	return struct{}{}, nil
+}
+
+func (wait) NoEffect() bool { return true }
+
+// A rehearsal does not wait.
+func (wait) CanDryRun() bool { return true }
+
+func (wait) DryRun(context.Context, waitIn) (struct{}, error) { return struct{}{}, nil }
+
+// Take is flow code before a limited call. It makes two saved calls: id draws
+// cost from key's bucket, reserving the next slot at once (the level may go
+// above Capacity, as in GCRA) and saving when that slot is due; id+".wait"
+// then holds the run with workflow.Snooze until the slot is due. Call the
+// limited action right after it:
 //
-//	if err := ratelimit.Take(ctx, shopify, shop, 1); err != nil {
+//	if err := ratelimit.Take(ctx, "order.limit", shopify, shop, 1); err != nil {
 //		return err
 //	}
 //	order, err := workflow.Do(ctx, "order", getOrder, id)
 //
-// A held run waits without spending a try or holding a worker. Its result is
-// saved, so a pass that replays it takes nothing again. It snoozes at most 100
-// times (the workflow package's limit per call) and never past the call's
-// retry window, then fails: size the bucket so a call never queues that long.
-// A store error is a failed try, under the flow's retry policy. A cost outside
-// 0..Capacity can never fit: Take returns a Permanent error wrapping
-// workflow.ErrMisuse and makes no call. The bucket leaks by the Limit's clock
-// (WithClock), so give it the host's clock.
-func Take(ctx workflow.Ctx, l *Limit, key string, cost float64) error {
-	if err := l.checkCost(cost); err != nil {
+// id is the caller's, so it stays unique inside workflow.Go branches (Take
+// works there: it makes only Do calls) and never meets an app's own call; it
+// may repeat in a loop outside a branch, as a Do id may. A burst of runs
+// queues in slot order, each waiting once, without spending a try or holding
+// a worker. Both results are saved, so a pass that replays them draws
+// nothing and waits for nothing more.
+//
+// The wait snoozes once when the host and the Limit read the same clock
+// (WithClock: give it the host's). A host that wakes the run early (its clock
+// ahead of the Limit's, or a wake time it rounds down) snoozes again for what
+// is left; each such snooze counts toward the workflow package's limit of 100
+// per call, so keep the two clocks the same.
+//
+// A worker that dies after the draw and before its result is saved draws
+// again when the run is taken back: the bucket over-counts, never
+// under-counts. A store error is a failed try of the draw, under the flow's
+// retry policy. A cost below 0, NaN or infinite is refused before any call;
+// a cost above Capacity can never fit and fails the draw at once. Both are
+// Permanent errors wrapping workflow.ErrMisuse.
+func Take(ctx workflow.Ctx, id string, l *Limit, key string, cost float64) error {
+	if !(cost >= 0) || math.IsInf(cost, 0) { // never valid, whatever the bucket: safe on replay too
+		return workflow.Permanent(fmt.Errorf("%w: ratelimit: cost %v is not a finite number from 0", workflow.ErrMisuse, cost))
+	}
+	due, err := workflow.Do(ctx, id, draw{l}, drawIn{Key: key, Cost: cost})
+	if err != nil {
 		return err
 	}
-	_, err := workflow.Do(ctx, takeID, take{l}, takeIn{Key: key, Cost: cost})
+	_, err = workflow.Do(ctx, id+".wait", wait{l}, waitIn{Due: due})
 	return err
 }
 
