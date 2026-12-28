@@ -3,6 +3,7 @@ package update_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -367,4 +368,111 @@ func TestAskInACallAsksOnce(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("the cart: %v", err)
 	}
+}
+
+// onceHost drops a delivery whose id it has seen, as the journal does for
+// the whole life of a run.
+type onceHost struct {
+	allHost
+	seen map[string]bool
+}
+
+func (h *onceHost) Deliver(ctx context.Context, ref workflow.RunRef, d workflow.Delivery) error {
+	if d.ID != "" {
+		if h.seen[d.ID] {
+			return nil
+		}
+		h.seen[d.ID] = true
+	}
+	return h.allHost.Deliver(ctx, ref, d)
+}
+
+// askAgain asks once, then asks the same request again (a try that runs
+// again) after the run continued as new.
+type askAgain struct {
+	h   update.Asker
+	ref workflow.RunRef
+}
+
+func (askAgain) Name() string { return "ask" }
+func (a askAgain) Run(ctx context.Context, q int) ([]int, error) {
+	var got []int
+	for range 2 {
+		c, cancel := context.WithTimeout(ctx, 2*time.Second)
+		r, err := update.Ask[int, int](c, a.h, a.ref, add, q, update.Poll(time.Millisecond))
+		cancel()
+		if err != nil {
+			return got, err
+		}
+		got = append(got, r)
+	}
+	return got, nil
+}
+
+// A try that runs again after the run answered and continued as new finds
+// the reply in the ended generation: the request is not sent again (its
+// delivery id would be dropped) and Ask does not wait for a reply that never
+// comes.
+func TestAskInACallFindsAReplyInAnEndedGeneration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte), moved: true}
+	done := start(t, h, ticket, 3, "ticket-3")
+	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-3"}
+	caller := workflow.Define("caller", func(ctx workflow.Ctx, q int) ([]int, error) {
+		return workflow.Do(ctx, "ask", askAgain{&onceHost{allHost{h}, map[string]bool{}}, ref}, q, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+	})
+	got, err := workflow.RunInline(ctx, caller, 5, workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("caller-3"))
+	if err != nil || len(got) != 2 || got[0] != 50 || got[1] != 50 {
+		t.Fatalf("asked again after a continue: %v %v, want [50 50]", got, err)
+	}
+	h.moved = false
+	h.ch <- []byte(`{"id":"x","body":1}`)
+	h.ch <- []byte(`{"id":"y","body":1}`)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Inside a call, a host that cannot read ended generations gets ErrNoReply
+// for a run past its first generation, and no request is sent.
+func TestAskInACallStopsWhereItCannotSeeEndedGenerations(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte), moved: true}
+	done := start(t, h, ticket, 2, "ticket-4")
+	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-4"}
+	if got, err := update.Ask[int, int](ctx, allHost{h}, ref, add, 5, update.Poll(time.Millisecond)); err != nil || got != 50 {
+		t.Fatalf("first: %d %v", got, err)
+	}
+	h.moved = false
+	caller := workflow.Define("caller", func(ctx workflow.Ctx, q int) (int, error) {
+		return workflow.Do(ctx, "ask", askOnce{h, ref}, q, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+	})
+	// The call saves Ask's error as text, so its message is what is checked.
+	if _, err := workflow.RunInline(ctx, caller, 6, workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("caller-4")); err == nil || !strings.Contains(err.Error(), update.ErrNoReply.Error()) {
+		t.Fatalf("got %v, want ErrNoReply", err)
+	}
+	// Nothing was sent: the run still waits for its next request.
+	select {
+	case h.ch <- []byte(`{"id":"x","body":1}`):
+	case <-time.After(2 * time.Second):
+		t.Fatal("the run took a request Ask should not have sent")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// askOnce asks once through a host without ExportAll.
+type askOnce struct {
+	h   *host
+	ref workflow.RunRef
+}
+
+func (askOnce) Name() string { return "ask" }
+func (a askOnce) Run(ctx context.Context, q int) (int, error) {
+	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return update.Ask[int, int](c, a.h, a.ref, add, q, update.Poll(time.Millisecond))
 }

@@ -86,7 +86,9 @@ func replyID(request string) string { return "reply-" + request }
 // as JSON: on a host whose codec seals payloads (codec.Encrypted), a reply is
 // an ErrDecode error, though the run already acted on the request, so asking
 // again acts on it twice. Inside a call, a try that runs again asks the same
-// request and gets its reply; see requestID.
+// request and gets its reply, in whichever generation answered it; see
+// requestID. Inside a call, a run past its first generation on a host that
+// cannot read ended generations gets ErrNoReply without a send.
 func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflow.Signal[Request[Q]], q Q, opts ...AskOption) (A, error) {
 	var zero A
 	set := askSettings{poll: DefaultPoll}
@@ -110,6 +112,26 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	// A try that runs again finds the reply its first try got.
 	if a, found, err := replyIn[A](before, want); found || err != nil {
 		return a, err
+	}
+	// Inside a call the id is derived, so a reply in any generation is this
+	// request's: a try that runs again after the run continued as new finds it
+	// in the generation that answered. The delivery id outlives generations,
+	// so a request sent again would be dropped and never answered; a host that
+	// cannot read ended generations cannot rule that out, so Ask refuses.
+	if len(opts2) > 0 && before.Generation > 1 {
+		all, ok := h.(allExporter)
+		if !ok {
+			return zero, fmt.Errorf("%w: run %s continued as new, and this host cannot read its ended generations for an earlier try's reply", ErrNoReply, before.Run)
+		}
+		views, err := all.ExportAll(ctx, to)
+		if err != nil {
+			return zero, err
+		}
+		for _, g := range views {
+			if a, found, err := replyIn[A](g, want); found || err != nil {
+				return a, err
+			}
+		}
 	}
 	// A stopped run takes no request now, but would act on one kept for a
 	// later reset or resume: so none is sent.
