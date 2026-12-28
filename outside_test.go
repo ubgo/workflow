@@ -309,3 +309,21 @@ func TestDryRunOfAPlainJob(t *testing.T) {
 	}
 }
 
+// A panicking Observer still gives the run back: the next RunInline of it is
+// not told that a pass of this process holds it.
+func TestObserverThatPanics(t *testing.T) {
+	st := journal.NewMemoryJournal()
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return in, nil })
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42"), workflow.Observe(func(o workflow.Observed) {
+			if o.Status == workflow.StatusRunning {
+				panic("observer bug")
+			}
+		}))
+		t.Fatal("the observer's panic was swallowed")
+	}()
+	if out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42")); err != nil || out != "x" {
+		t.Fatalf("the run stays held: %q %v", out, err)
+	}
+}

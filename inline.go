@@ -239,7 +239,7 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 			req.Overdue = b.DueAt.After(r.clock.Now()) // the wait ended at a Timeout
 			continue
 		}
-		r.status(d, req.Run, b, StatusRunning, nil)
+		r.holding(ctx, req.Run, b.Lease, func() { r.status(d, req.Run, b, StatusRunning, nil) })
 		res := r.pass(ctx, d, req, b, by)
 		set := res.Settlement(req.Run, r.clock.Now())
 		if set.Continue != nil {
@@ -345,6 +345,20 @@ func (r *inlineRun) observe() Observer {
 
 func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, s RunStatus, err error) {
 	r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Status: s, Err: err})
+}
+
+// holding runs fn while the run is leased to this pass and before the pass
+// runs: when fn panics (a host's Observer), the run is given back first, so a
+// host bug never leaves it held by this process.
+func (r *inlineRun) holding(ctx context.Context, run RunID, lease journal.Lease, fn func()) {
+	done := false
+	defer func() {
+		if !done {
+			_ = r.store.Settle(context.WithoutCancel(ctx), lease, journal.Settlement{Run: run, Abandon: true})
+		}
+	}()
+	fn()
+	done = true
 }
 
 func (r *inlineRun) emit(o Observed) {
