@@ -1,0 +1,42 @@
+// Package hostkit is how the hosts of this module (the engine) reach the
+// root package's own rules for codecs, fingerprints and saved errors without
+// the root exporting a name for them: the root fills these in when it is
+// loaded. Only packages of this module can import it.
+package hostkit
+
+import (
+	"context"
+	"time"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+var (
+	// JSON is the codec every host has.
+	JSON journal.Codec
+	// KeyHashScheme is the scheme new runs of a host with codec c use.
+	KeyHashScheme func(c journal.Codec) string
+	// SchemeOf is the scheme a fingerprint was made under.
+	SchemeOf func(fp string) string
+	// Fingerprint is "<scheme>:<hex>" of a canonical input.
+	Fingerprint func(ctx context.Context, c journal.Codec, scheme string, canon []byte) (string, error)
+	// Seal passes plain JSON through a codec.
+	Seal func(ctx context.Context, c journal.Codec, info journal.CodecInfo, plain []byte) ([]byte, error)
+	// Open is the plain JSON of saved bytes, read by the codec named.
+	Open func(ctx context.Context, host journal.Codec, name string, info journal.CodecInfo, b []byte) ([]byte, error)
+	// GaveBack reports a codec error after which a run is given back.
+	GaveBack func(err error) bool
+	// Save is err as the journal keeps it, under a host's *workflow.ErrorCodes
+	// (nil: the built-in codes).
+	Save func(codes any, err error) *journal.SavedError
+	// Settings reads what Define was told that only a host needs.
+	SettingsOf func(def any) Settings
+	// RunTimeout ends a run whose whole-run Timeout passed.
+	RunTimeout error
+)
+
+// Settings are the define options a host reads.
+type Settings struct {
+	Queue   string
+	Timeout time.Duration
+}

@@ -1,0 +1,277 @@
+package memory
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// flowRow is what the backend keeps about one flow: the nodes that serve it,
+// its version setting and the defaults of each version.
+type flowRow struct {
+	mode       string // "fleet" (the default) or "set"
+	current    int
+	ramp       int
+	rampPct    int
+	rev        int64
+	nodes      map[string]*nodeRow
+	defaults   map[int]engine.ServedVersion
+	liveWithin time.Duration
+	log        []engine.VersionChange
+}
+
+type nodeRow struct {
+	seen time.Time
+	flow engine.ServedFlow
+}
+
+// maxLog is how many version changes a flow keeps.
+const maxLog = 100
+
+// Claim implements engine.Backend.
+func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.clock.Now()
+	for name, f := range req.Flows {
+		b.serve(name, req.Node, f, req.LiveWithin, now)
+	}
+	if req.Max <= 0 {
+		return nil, nil
+	}
+	var out []engine.Claimed
+	for _, st := range b.due(req, now) {
+		if len(out) == req.Max {
+			break
+		}
+		c, ok, err := b.take(ctx, st, req, now)
+		if err != nil {
+			return out, err
+		}
+		if ok {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// due are the runs a claim may take, by priority, then due time.
+func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunState {
+	var out []*journal.RunState
+	for id, st := range b.runs {
+		f, ok := req.Flows[st.Flow]
+		if !ok || !b.runnable(st, now) || !holds(req.Holds, st) {
+			continue
+		}
+		m := b.meta[id]
+		if _, ok := f.Body(st.Pin); !ok || b.paused[engine.PauseTarget{Flow: st.Flow}] || b.paused[engine.PauseTarget{Queue: m.queue}] {
+			continue
+		}
+		if len(req.Queues) > 0 && !slices.Contains(req.Queues, m.queue) {
+			continue
+		}
+		if m.blocked != "" && b.full(m.blocked) {
+			continue
+		}
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		pi, pj := b.meta[out[i].Run].priority, b.meta[out[j].Run].priority
+		if pi != pj {
+			return pi > pj
+		}
+		if !out[i].DueAt.Equal(out[j].DueAt) {
+			return out[i].DueAt.Before(out[j].DueAt)
+		}
+		return out[i].Run < out[j].Run
+	})
+	return out
+}
+
+// runnable reports whether a claim may take the run now: due, or running
+// under a lease that ended.
+func (b *Backend) runnable(st *journal.RunState, now time.Time) bool {
+	m := b.meta[st.Run]
+	switch st.Status {
+	case journal.RunQueued:
+		return !st.Operator && !st.DueAt.After(now) || st.Operator && !m.leaseEnd.After(now)
+	case journal.RunWaiting:
+		return !st.DueAt.IsZero() && !st.DueAt.After(now)
+	case journal.RunRunning:
+		return !m.leaseEnd.After(now)
+	}
+	return false
+}
+
+// holds reports whether a worker holding these values can work on the run:
+// its key hash scheme and every key it was given back for.
+func holds(have []string, st *journal.RunState) bool {
+	if scheme := st.KeyHash; scheme != "" && scheme != "sha256" {
+		if !slices.Contains(have, "hash:"+scheme[len("hmac-sha256/"):]) {
+			return false
+		}
+	}
+	for _, n := range st.NeedsKey {
+		if !slices.Contains(have, n) {
+			return false
+		}
+	}
+	return true
+}
+
+// take leases one run to the claiming worker.
+func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.ClaimRequest, now time.Time) (engine.Claimed, bool, error) {
+	f := req.Flows[st.Flow]
+	body, _ := f.Body(st.Pin)
+	up := 0
+	for _, v := range f.Versions {
+		if v.Version == body {
+			up = v.UpgradeFrom
+		}
+	}
+	bg, err := b.store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
+		InputFP: st.StartFP, Dry: st.Dry, Now: now})
+	if err != nil || bg.Lease == (journal.Lease{}) {
+		return engine.Claimed{}, false, err
+	}
+	m := b.meta[st.Run]
+	m.leaseEnd, m.node, m.blocked = now.Add(req.Lease), req.Node, ""
+	return engine.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: bg}, true, nil
+}
+
+// serve records a node's claim on a flow's row and, in fleet mode, moves
+// the current version to the highest one every live node serves.
+func (b *Backend) serve(name, node string, f engine.ServedFlow, within time.Duration, now time.Time) {
+	row := b.flows[name]
+	if row == nil {
+		row = &flowRow{mode: "fleet", nodes: map[string]*nodeRow{}, defaults: map[int]engine.ServedVersion{}}
+		b.flows[name] = row
+	}
+	if within > 0 {
+		row.liveWithin = within
+	}
+	row.nodes[node] = &nodeRow{seen: now, flow: f}
+	for _, v := range f.Versions {
+		if _, ok := row.defaults[v.Version]; !ok { // a claim never brings back a version's older defaults
+			row.defaults[v.Version] = v
+		}
+	}
+	if row.mode != "fleet" {
+		return
+	}
+	if v := row.fleetVersion(now); v != 0 && v != row.current {
+		row.current = v
+		row.rev++
+		row.log = appendLog(row.log, engine.VersionChange{At: now, By: "fleet", Current: v})
+	}
+}
+
+// fleetVersion is the highest version every live node serves.
+func (row *flowRow) fleetVersion(now time.Time) int {
+	best := 0
+	first := true
+	for _, n := range row.nodes {
+		if !row.live(n, now) {
+			continue
+		}
+		top := 0
+		for _, v := range n.flow.Versions {
+			top = max(top, v.Version)
+		}
+		if first || top < best {
+			best, first = top, false
+		}
+	}
+	return best
+}
+
+func (row *flowRow) live(n *nodeRow, now time.Time) bool {
+	return row.liveWithin <= 0 || now.Sub(n.seen) <= row.liveWithin
+}
+
+func appendLog(log []engine.VersionChange, c engine.VersionChange) []engine.VersionChange {
+	log = append(log, c)
+	if len(log) > maxLog {
+		log = log[len(log)-maxLog:]
+	}
+	return log
+}
+
+// seen refreshes a node's time on a flow's row (a renewal).
+func (b *Backend) seen(flow, node string) {
+	if row := b.flows[flow]; row != nil {
+		if n := row.nodes[node]; n != nil {
+			n.seen = b.clock.Now()
+		}
+	}
+}
+
+// Versions implements engine.Backend.
+func (b *Backend) Versions(context.Context) ([]engine.VersionCount, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.clock.Now()
+	counts := map[[2]any]*engine.VersionCount{}
+	for _, st := range b.runs {
+		if st.Status.Ended() {
+			continue
+		}
+		k := [2]any{st.Flow, st.Pin}
+		c := counts[k]
+		if c == nil {
+			c = &engine.VersionCount{Flow: st.Flow, Pin: st.Pin, Served: b.served(st.Flow, st.Pin, now)}
+			counts[k] = c
+		}
+		c.Runs++
+		if b.runnable(st, now) && (c.OldestDue.IsZero() || st.DueAt.Before(c.OldestDue)) {
+			c.OldestDue = st.DueAt
+		}
+	}
+	out := make([]engine.VersionCount, 0, len(counts))
+	for _, c := range counts {
+		out = append(out, *c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Flow != out[j].Flow {
+			return out[i].Flow < out[j].Flow
+		}
+		return out[i].Pin < out[j].Pin
+	})
+	return out, nil
+}
+
+// served reports whether a live node has a body for the pin.
+func (b *Backend) served(flow string, pin int, now time.Time) bool {
+	row := b.flows[flow]
+	if row == nil {
+		return false
+	}
+	for _, n := range row.nodes {
+		if _, ok := n.flow.Body(pin); ok && row.live(n, now) {
+			return true
+		}
+	}
+	return false
+}
+
+// Live implements engine.Lister.
+func (b *Backend) Live(_ context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []workflow.RunID
+	for id, st := range b.runs {
+		if st.Flow == flow && st.Pin == pin && !st.Status.Ended() {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out, nil
+}

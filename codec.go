@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -360,4 +361,30 @@ func (w trail) enter(v reflect.Value) (leave func(), ok bool) {
 	}
 	w[s] = true
 	return func() { delete(w, s) }, true
+}
+
+// The host side of the rules above, for the engine of this module.
+func init() {
+	hostkit.JSON = jsonCodec{}
+	hostkit.KeyHashScheme = keyHashScheme
+	hostkit.SchemeOf = schemeOf
+	hostkit.Fingerprint = fingerprint
+	hostkit.Seal = sealPayload
+	hostkit.Open = func(ctx context.Context, host journal.Codec, name string, info journal.CodecInfo, b []byte) ([]byte, error) {
+		return openPayload(ctx, codecOr(host), name, info, b)
+	}
+	hostkit.GaveBack = isGiveBack
+	hostkit.Save = func(codes any, err error) *journal.SavedError {
+		t, _ := codes.(*ErrorCodes)
+		return t.save(err)
+	}
+	hostkit.SettingsOf = func(def any) hostkit.Settings {
+		d, ok := def.(Definition)
+		if !ok {
+			return hostkit.Settings{}
+		}
+		s := d.definition()
+		return hostkit.Settings{Queue: s.queue, Timeout: s.timeout}
+	}
+	hostkit.RunTimeout = errRunTimeout
 }

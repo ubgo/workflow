@@ -1,0 +1,107 @@
+package memory
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+func schedKey(flow, name string) string { return flow + "\x00" + name }
+
+// PutSchedule implements engine.Scheduler.
+func (b *Backend) PutSchedule(_ context.Context, row engine.ScheduleRow, byOperator bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	k := schedKey(row.Def.Flow, row.Def.Name)
+	old := b.sched[k]
+	switch {
+	case old == nil && byOperator:
+		return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, row.Def.Name, row.Def.Flow)
+	case old == nil:
+		r := row
+		b.sched[k] = &r
+	case byOperator: // spec, input and options; never the revision or the hash
+		row.Def.Revision, row.Hash, row.Paused, row.LastTick, row.LastRun = old.Def.Revision, old.Hash, old.Paused, old.LastTick, old.LastRun
+		*old = row
+	case row.Def.Revision > old.Def.Revision:
+		row.Paused, row.LastTick, row.LastRun = old.Paused, old.LastTick, old.LastRun
+		*old = row
+	case row.Def.Revision == old.Def.Revision && row.Hash != old.Hash:
+		return fmt.Errorf("%w: schedule %s of flow %s is declared otherwise under revision %d: raise its Revision", journal.ErrMisuse, row.Def.Name, row.Def.Flow, row.Def.Revision)
+	}
+	return nil
+}
+
+// DeleteSchedule implements engine.Scheduler.
+func (b *Backend) DeleteSchedule(_ context.Context, flow, name string) error {
+	return b.locked(func() error {
+		if b.sched[schedKey(flow, name)] == nil {
+			return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, name, flow)
+		}
+		delete(b.sched, schedKey(flow, name))
+		return nil
+	})
+}
+
+// ListSchedules implements engine.Scheduler.
+func (b *Backend) ListSchedules(context.Context) ([]engine.ScheduleRow, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.schedules(func(*engine.ScheduleRow) bool { return true }, -1), nil
+}
+
+func (b *Backend) schedules(keep func(*engine.ScheduleRow) bool, n int) []engine.ScheduleRow {
+	var out []engine.ScheduleRow
+	for _, r := range b.sched {
+		if keep(r) {
+			out = append(out, *r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return schedKey(out[i].Def.Flow, out[i].Def.Name) < schedKey(out[j].Def.Flow, out[j].Def.Name)
+	})
+	if n >= 0 && len(out) > n {
+		out = out[:n]
+	}
+	return out
+}
+
+// FireDue implements engine.Scheduler.
+func (b *Backend) FireDue(_ context.Context, n int) ([]engine.ScheduleRow, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.clock.Now()
+	return b.schedules(func(r *engine.ScheduleRow) bool { return !r.Paused && !r.Next.IsZero() && !r.Next.After(now) }, n), nil
+}
+
+// Advance implements engine.Scheduler.
+func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.sched[schedKey(flow, name)]
+	if r == nil || !r.Next.Equal(prev) {
+		return false, nil
+	}
+	r.Next = next
+	if !tick.IsZero() {
+		r.LastTick, r.LastRun = tick, run
+	}
+	return true, nil
+}
+
+// PauseSchedule implements engine.Scheduler.
+func (b *Backend) PauseSchedule(_ context.Context, flow, name string, paused bool) error {
+	return b.locked(func() error {
+		r := b.sched[schedKey(flow, name)]
+		if r == nil {
+			return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, name, flow)
+		}
+		r.Paused = paused
+		return nil
+	})
+}

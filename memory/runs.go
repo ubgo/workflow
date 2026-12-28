@@ -1,0 +1,254 @@
+package memory
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// operatorLease is how long an operator's lease lasts without a write.
+const operatorLease = 5 * time.Minute
+
+// Create implements engine.Backend.
+func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Created, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]engine.Created, 0, len(runs))
+	for _, nr := range runs {
+		c, err := b.create(ctx, nr)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// create makes one run, or finds the run its key names.
+func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created, error) {
+	if nr.Key != "" {
+		if c, done, err := b.byKey(nr); done || err != nil {
+			if err == nil && nr.Parent != nil && !c.Pruned { // a child's start again: the store's rule
+				return b.startAgain(ctx, c.ID, nr)
+			}
+			return c, err
+		}
+	}
+	version, err := b.pinFor(nr)
+	if err != nil {
+		return engine.Created{}, err
+	}
+	now := b.clock.Now()
+	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
+		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,
+		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated}
+	bg, existed, err := b.store.Create(ctx, req)
+	if err != nil {
+		return engine.Created{}, err
+	}
+	st := b.runs[nr.ID]
+	if !existed {
+		if nr.Instance != "" {
+			st.FirstInstance, st.Instance = nr.Instance, nr.Instance
+		}
+		st.DueAt = now
+		if nr.DueAt.After(now) {
+			st.DueAt = nr.DueAt
+		}
+		b.meta[nr.ID] = &meta{keepKey: nr.KeepKey, library: nr.LibraryKey, source: nr.Source, tick: nr.Tick, queue: nr.Queue,
+			priority: nr.Priority, limits: nr.Limits}
+		if nr.Signal != nil {
+			if err := b.store.Deliver(ctx, nr.ID, *nr.Signal); err != nil {
+				return engine.Created{}, err
+			}
+		}
+	}
+	if nr.Key != "" {
+		b.keys[keyOf(nr.Flow, nr.Key)] = nr.ID
+	}
+	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status}, nil
+}
+
+// byKey finds the run a key names: done is true when the key names one that
+// still holds it (or a pruned kept key), which the create returns.
+func (b *Backend) byKey(nr engine.NewRun) (engine.Created, bool, error) {
+	id, ok := b.keys[keyOf(nr.Flow, nr.Key)]
+	if !ok {
+		return engine.Created{}, false, nil
+	}
+	st := b.runs[id]
+	if st == nil {
+		return engine.Created{ID: id, Existing: true, Pruned: true, Status: b.pruned[id]}, true, nil
+	}
+	m := b.meta[id]
+	if st.Status.Ended() && !m.keepKey && !m.library {
+		return engine.Created{}, false, nil // the key is free again
+	}
+	if !nr.LibraryKey && nr.InputFP != st.StartFP && !bytes.Equal(nr.Input, st.StartInput) {
+		return engine.Created{}, true, fmt.Errorf("%w (run %s)", journal.ErrKeyConflict, id)
+	}
+	return engine.Created{ID: id, Existing: true, Status: st.Status}, true, nil
+}
+
+// startAgain is a child's create for a parent's call made again.
+func (b *Backend) startAgain(ctx context.Context, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
+	st := b.runs[id]
+	version := nr.Version
+	if version == 0 {
+		version = st.Pin
+	}
+	req := journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
+		Now: b.clock.Now(), Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated}
+	was := st.Attempt
+	bg, _, err := b.store.Create(ctx, req)
+	if err != nil {
+		return engine.Created{}, err
+	}
+	if st.Attempt != was { // started again: it wins its slots again
+		b.release(id, false)
+	}
+	return engine.Created{ID: id, Existing: true, Status: bg.Status}, nil
+}
+
+// pinFor is a new run's pin: its own, or the flow row's current version (or
+// the ramp's, for the share of runs a ramp takes).
+func (b *Backend) pinFor(nr engine.NewRun) (int, error) {
+	if nr.Version > 0 {
+		return nr.Version, nil
+	}
+	f := b.flows[nr.Flow]
+	if f == nil || f.current == 0 {
+		return 0, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrMisuse, nr.Flow)
+	}
+	if f.ramp > 0 && rampShare(nr.ID) < f.rampPct {
+		return f.ramp, nil
+	}
+	return f.current, nil
+}
+
+// rampShare is a run's place, 0 to 99, in a ramp: from its id, so the same
+// run always lands on the same side.
+func rampShare(id workflow.RunID) int {
+	h := uint32(2166136261)
+	for i := 0; i < len(id); i++ {
+		h = (h ^ uint32(id[i])) * 16777619
+	}
+	return int(h % 100)
+}
+
+// Get implements engine.Backend.
+func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	id := ref.ID
+	if id == "" {
+		var ok bool
+		if id, ok = b.keys[keyOf(ref.Flow, ref.Key)]; !ok {
+			return engine.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
+		}
+	}
+	st := b.runs[id]
+	if st == nil || ref.Flow != "" && st.Flow != ref.Flow {
+		if s, ok := b.pruned[id]; ok {
+			return engine.RunRow{ID: id, Flow: ref.Flow, Key: ref.Key, Status: s}, nil
+		}
+		return engine.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
+	}
+	return b.row(st), nil
+}
+
+// Resume implements engine.Backend.
+func (b *Backend) Resume(ctx context.Context, id workflow.RunID) error {
+	return b.locked(func() error {
+		if err := b.store.Resume(ctx, id, b.clock.Now()); err != nil {
+			return err
+		}
+		b.release(id, false)
+		return nil
+	})
+}
+
+// Cancel implements engine.Backend.
+func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) error {
+	return b.locked(func() error { return b.store.Cancel(ctx, id, b.clock.Now()) })
+}
+
+// Renew implements engine.Backend.
+func (b *Backend) Renew(_ context.Context, run workflow.RunID, lease journal.Lease, d time.Duration) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st := b.runs[run]
+	if st == nil {
+		return false, fmt.Errorf("%w: run %s", journal.ErrNotFound, run)
+	}
+	if !leased(st, lease) || st.Status != journal.RunRunning || st.Operator {
+		return false, journal.ErrLeaseLost
+	}
+	m := b.meta[run]
+	m.leaseEnd = b.clock.Now().Add(d)
+	b.seen(st.Flow, m.node)
+	return st.CancelAsked, nil
+}
+
+// AcquireForOperator implements engine.Backend.
+func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (journal.Lease, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st := b.runs[run]
+	switch {
+	case st == nil:
+		return journal.Lease{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, run)
+	case st.Status == journal.RunCancelled:
+		return journal.Lease{}, fmt.Errorf("%w: run %s", journal.ErrRunEnded, run)
+	case st.Status == journal.RunRunning:
+		return journal.Lease{}, fmt.Errorf("%w: run %s is running", journal.ErrLeaseLost, run)
+	case st.Operator && b.meta[run].leaseEnd.After(b.clock.Now()):
+		return journal.Lease{}, fmt.Errorf("%w: an operator holds run %s", journal.ErrLeaseLost, run)
+	}
+	if st.Status == journal.RunDone && st.Key != "" {
+		if id, ok := b.keys[keyOf(st.Flow, st.Key)]; ok && id != run {
+			return journal.Lease{}, fmt.Errorf("%w: run %s holds key %q now", journal.ErrExists, id, st.Key)
+		}
+	}
+	bg, err := b.store.Begin(ctx, journal.BeginRequest{Run: run, Operator: true, Now: b.clock.Now()})
+	if err != nil {
+		return journal.Lease{}, err
+	}
+	b.meta[run].leaseEnd = b.clock.Now().Add(operatorLease)
+	if st.Key != "" {
+		b.keys[keyOf(st.Flow, st.Key)] = run // a reset of a done run holds its key again
+	}
+	return bg.Lease, nil
+}
+
+// Settle implements engine.Backend.
+func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st := b.runs[s.Run]
+	if st == nil {
+		return fmt.Errorf("%w: run %s", journal.ErrNotFound, s.Run)
+	}
+	if s.Now.IsZero() {
+		s.Now = b.clock.Now()
+	}
+	if err := b.store.Settle(ctx, lease, s); err != nil {
+		return err
+	}
+	m := b.meta[s.Run]
+	m.leaseEnd = time.Time{}
+	switch {
+	case s.Abandon:
+	case s.Continue != nil:
+	case st.Status == journal.RunWaiting || st.Status == journal.RunQueued:
+		b.release(s.Run, true)
+	default:
+		b.release(s.Run, false)
+	}
+	return nil
+}
