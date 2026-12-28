@@ -139,6 +139,39 @@ func TestFanOutSettles(t *testing.T) {
 		})
 	}
 	began := time.Now()
+	if os.Getenv("WFTEST_FANOUT_FLAT") != "" {
+		// A yardstick, not the criterion: n runs of their own with no
+		// parent, so no settle waits on a group's lock; what this measures
+		// is how fast the store settles n runs that end at once.
+		var wg sync.WaitGroup
+		for p := range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := p; i < n; i += 8 {
+					if _, err := kid.Start(ctx, first, i); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		for {
+			c := 0
+			for _, b := range backs {
+				b.mu.Lock()
+				c += len(b.took)
+				b.mu.Unlock()
+			}
+			if c >= n || ctx.Err() != nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		reportSettles(t, n, "runs of their own", began, backs)
+		return
+	}
 	h, err := parent.Start(ctx, first, n)
 	if err != nil {
 		t.Fatal(err)
@@ -163,6 +196,15 @@ func TestFanOutSettles(t *testing.T) {
 	if dones != 1 {
 		t.Fatalf("the parent's history holds %d Done records, want 1", dones)
 	}
+	if slowest := reportSettles(t, n, "children", began, backs); slowest >= 2*time.Second {
+		t.Fatalf("the slowest settle took %s, the criterion is under 2s", slowest)
+	}
+}
+
+// reportSettles logs the settle times counted after the gate and returns the
+// slowest.
+func reportSettles(t *testing.T, n int, what string, began time.Time, backs []*timed) time.Duration {
+	t.Helper()
 	var all []time.Duration
 	var from, to time.Time
 	for _, b := range backs {
@@ -179,10 +221,8 @@ func TestFanOutSettles(t *testing.T) {
 		t.Fatalf("%d settles counted, want at least %d", len(all), n)
 	}
 	q := func(p float64) time.Duration { return all[int(p*float64(len(all)-1))] }
-	t.Logf("%d children: whole run %s; %d settles from the gate over %s; settle p50 %s, p99 %s, slowest %s",
-		n, time.Since(began).Round(time.Millisecond), len(all), to.Sub(from).Round(time.Millisecond),
+	t.Logf("%d %s: whole run %s; %d settles from the gate over %s; settle p50 %s, p99 %s, slowest %s",
+		n, what, time.Since(began).Round(time.Millisecond), len(all), to.Sub(from).Round(time.Millisecond),
 		q(0.5).Round(time.Microsecond), q(0.99).Round(time.Microsecond), all[len(all)-1].Round(time.Microsecond))
-	if slowest := all[len(all)-1]; slowest >= 2*time.Second {
-		t.Fatalf("the slowest settle took %s, the criterion is under 2s", slowest)
-	}
+	return all[len(all)-1]
 }
