@@ -26,13 +26,25 @@
 // returns. An error the API does not know is logged and answered with a
 // bare "internal error", so a backend's text never reaches a browser.
 //
-// No answer names a run the caller may not see (ActionShowRun on that run)
-// other than the runs the request itself names or a list returns: a run id
-// field is left blank, a child row is left out, and a text (an error, a
-// note, a delivery id) or a payload that names such a run is replaced by a
-// neutral text or dropped; an operation's error that names one is answered
-// with a neutral message and its code. Every answer goes through one
-// filter, so this holds for texts the library adds later.
+// Runs a caller may not see (ActionShowRun on that run) follow one rule.
+// Authorizing a run authorizes everything recorded in its own history,
+// including what its calls returned: a child's outcome, error, input and
+// output as the parent saved them, its past records, events and delivery
+// ids are shown as recorded. The child's own page and records follow the
+// child's authorization, and so do the views that link to a run by id: the
+// Children list, an Advice step that points at a child, a child's Parent,
+// ChangedBy, a schedule's LastRun and list rows (a hidden run is left out,
+// its id field is blank). If a parent and child need different visibility,
+// the app must not show the parent to people who may not see the child's
+// result.
+//
+// A run the caller may not see and a run that does not exist get the same
+// 404, on reads and on writes (a write needs ActionShowRun on the run as
+// well as its own action; a caller who may see the run but not act on it
+// gets 403). A run whose row names no flow is treated as not found, so a
+// rule that scopes by flow fails closed. An operation's error that names,
+// in the run id form ("r_" and 32 hex digits), another run the caller may
+// not see is answered with a neutral message and its code.
 //
 // The UI is one page, one style sheet and one script, embedded and written
 // for this package, served under a strict Content-Security-Policy.

@@ -261,9 +261,10 @@ func (h *handler[P]) by(r *http.Request) string {
 
 // fail answers an operation's error. Errors the library names are sent with
 // their message, which names runs, flows, calls and abilities: one that
-// names a run the caller may not see (a parent, a child) is replaced by
-// hiddenError, with its code kept. Anything else is logged and answered
-// with a bare 500, so a backend's text never reaches the client.
+// names, in the run id form, a run the caller may not see (another run
+// than the one the request names) is replaced by hiddenError, with its
+// code kept. Anything else is logged and answered with a bare 500, so a
+// backend's text never reaches the client.
 func (h *handler[P]) fail(w http.ResponseWriter, r *http.Request, err error) {
 	h.failWith(w, r, err, nil)
 }
@@ -280,13 +281,29 @@ func (h *handler[P]) failWith(w http.ResponseWriter, r *http.Request, err error,
 		h.cfg.log.Error("admin: operation failed", "path", r.URL.Path, "err", err)
 	} else {
 		msg = err.Error()
-		if h.otherRuns(r, workflow.RunID(r.PathValue("id"))).names(msg) {
+		if h.links(r, workflow.RunID(r.PathValue("id"))).names(msg) {
 			msg = hiddenError
 		}
 	}
 	var e apiError
 	e.Error.Code, e.Error.Message, e.Bulk = code, msg, extra
 	writeJSON(w, status, e)
+}
+
+// notFound answers a run that does not exist or that the caller may not
+// see, alike; why goes to the audit only.
+func (h *handler[P]) notFound(w http.ResponseWriter, r *http.Request, action Action, res Resource, why string) {
+	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
+		c.action, c.res, c.err = action, res, why
+	}
+	writeError(w, http.StatusNotFound, CodeNotFound, notFoundMessage)
+}
+
+// allowed records, for the audit, an action Authorize allowed through may.
+func (h *handler[P]) allowed(r *http.Request, action Action, res Resource) {
+	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
+		c.action, c.res, c.allowed = action, res, true
+	}
 }
 
 // badRequest answers a request the handler could not read.

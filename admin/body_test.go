@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
+	"github.com/ubgo/workflow/engine"
 )
 
 // A write's body is one JSON value: anything after it is refused, space
@@ -36,7 +37,13 @@ func TestFixedStatusesIgnoreURL(t *testing.T) {
 			t.Errorf("%s answered %d %s", p, rec.Code, rec.Body)
 		}
 	}
-	if q := allow.seen[len(allow.seen)-1].Resource.Query; q == nil || !slices.Equal(q.Statuses, []workflow.RunStatus{workflow.StatusChanged}) {
+	var q *engine.RunQuery
+	for _, s := range allow.seen {
+		if s.Action == admin.ActionListChanged {
+			q = s.Resource.Query
+		}
+	}
+	if q == nil || !slices.Equal(q.Statuses, []workflow.RunStatus{workflow.StatusChanged}) {
 		t.Errorf("authorized query %+v", q)
 	}
 	if rec := do(t, h, "GET", "/runs?status=weird", ""); rec.Code != http.StatusBadRequest {

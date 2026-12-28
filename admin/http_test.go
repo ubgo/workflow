@@ -143,7 +143,9 @@ func TestClosedByDefault(t *testing.T) {
 }
 
 // Identify's error or panic is 401 on every route; Authorize's error or
-// panic is 403, and Authorize is asked the route's own action.
+// panic is 403, and Authorize is asked the route's own action. A route about
+// one run first asks whether the caller may see it: refused, the run is not
+// found (404), exactly as a run that does not exist.
 func TestAuthRefuses(t *testing.T) {
 	_, a, id := changedRun(t)
 	anon := admin.NewHandler(a, admin.Auth[user]{
@@ -172,14 +174,18 @@ func TestAuthRefuses(t *testing.T) {
 				t.Errorf("%s: %s %s answered %d", name, r.method, r.path, rec.Code)
 			}
 		}
+		want, first := http.StatusForbidden, r.action
+		if strings.HasPrefix(r.path, "/runs/"+string(id)) {
+			want, first = http.StatusNotFound, admin.ActionShowRun
+		}
 		asked = nil
-		if rec := do(t, deny, r.method, r.path, r.body); rec.Code != http.StatusForbidden {
+		if rec := do(t, deny, r.method, r.path, r.body); rec.Code != want {
 			t.Errorf("denied: %s %s answered %d", r.method, r.path, rec.Code)
 		}
-		if len(asked) != 1 || asked[0] != r.action {
-			t.Errorf("%s %s asked %v, want %s", r.method, r.path, asked, r.action)
+		if len(asked) != 1 || asked[0] != first {
+			t.Errorf("%s %s asked %v, want %s", r.method, r.path, asked, first)
 		}
-		if rec := do(t, denyPanic, r.method, r.path, r.body); rec.Code != http.StatusForbidden {
+		if rec := do(t, denyPanic, r.method, r.path, r.body); rec.Code != want {
 			t.Errorf("authorize panics: %s %s answered %d", r.method, r.path, rec.Code)
 		}
 	}
@@ -197,10 +203,8 @@ func TestEveryRoute(t *testing.T) {
 	allow := &allowAll{}
 	h := admin.NewHandler(a, allow.auth())
 	want := map[string]int{"GET /nodes": http.StatusNotImplemented, "GET /": http.StatusFound, "GET /ui": http.StatusFound}
-	// A change to one run also asks whether the caller may see the run, to
-	// decide whether the answer shows it.
-	alsoShows := map[admin.Action]bool{admin.ActionSend: true, admin.ActionMoveRun: true, admin.ActionResumeRun: true,
-		admin.ActionResetRun: true, admin.ActionCancelRun: true}
+	// A route about one run first asks whether the caller may see it; a
+	// list asks it of each row; a change asks it again for its answer.
 	for _, r := range routesFor(id) {
 		allow.seen = nil
 		rec := do(t, h, r.method, r.path, r.body)
@@ -212,16 +216,21 @@ func TestEveryRoute(t *testing.T) {
 			t.Errorf("%s %s answered %d, want %d: %s", r.method, r.path, rec.Code, code, rec.Body)
 		}
 		wd.idle()
-		n := 1
-		if alsoShows[r.action] {
-			n = 2
+		asked := false
+		for _, s := range allow.seen {
+			asked = asked || s.Action == r.action
+			if s.Action != r.action && s.Action != admin.ActionShowRun {
+				t.Errorf("%s %s asked %s", r.method, r.path, s.Action)
+			}
 		}
-		if len(allow.seen) != n || allow.seen[0].Action != r.action || (n == 2 && allow.seen[1].Action != admin.ActionShowRun) {
+		if !asked {
 			t.Errorf("%s %s asked %+v, want %s", r.method, r.path, allow.seen, r.action)
 			continue
 		}
-		if r.action == admin.ActionShowRun && (allow.seen[0].Resource.Run != id || allow.seen[0].Resource.Flow != "order") {
-			t.Errorf("show run's resource %+v", allow.seen[0].Resource)
+		if strings.HasPrefix(r.path, "/runs/"+string(id)) {
+			if s := allow.seen[0]; s.Action != admin.ActionShowRun || s.Resource.Run != id || s.Resource.Flow != "order" {
+				t.Errorf("%s %s: the first ask %+v", r.method, r.path, s)
+			}
 		}
 	}
 	// Every action is used by a route.
@@ -393,7 +402,7 @@ func TestAudit(t *testing.T) {
 	if got[0].Action != admin.ActionMoveRun || !got[0].Allowed || got[0].Status != http.StatusBadRequest || got[0].Err == "" || got[0].Resource.Version != 7 {
 		t.Errorf("move entry %+v", got[0])
 	}
-	if got[1].Action != admin.ActionCancelRun || got[1].Allowed || got[1].Status != http.StatusForbidden || got[1].Who.(user).Name != "eve" {
+	if got[1].Action != admin.ActionCancelRun || got[1].Allowed || got[1].Status != http.StatusNotFound || got[1].Who.(user).Name != "eve" {
 		t.Errorf("cancel entry %+v", got[1])
 	}
 }

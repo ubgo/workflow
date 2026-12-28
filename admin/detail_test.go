@@ -165,8 +165,10 @@ func TestRequestLimits(t *testing.T) {
 		Identify:  func(*http.Request) (user, error) { return user{}, nil },
 		Authorize: func(context.Context, admin.Request[user]) error { return errors.New("no") },
 	})
-	for _, p := range []string{"/runs/" + string(id) + "/cancel", "/runs/" + string(id) + "/resume", "/schedules/order/nightly/trigger", "/schedules/order/nightly/pause"} {
-		if rec := do(t, deny, "POST", p, `{"not":"read"}`); rec.Code != http.StatusForbidden {
+	// A run the caller may not see is not found; a schedule is refused.
+	for p, want := range map[string]int{"/runs/" + string(id) + "/cancel": http.StatusNotFound, "/runs/" + string(id) + "/resume": http.StatusNotFound,
+		"/schedules/order/nightly/trigger": http.StatusForbidden, "/schedules/order/nightly/pause": http.StatusForbidden} {
+		if rec := do(t, deny, "POST", p, `{"not":"read"}`); rec.Code != want {
 			t.Errorf("%s with a bad body and no right answered %d", p, rec.Code)
 		}
 	}

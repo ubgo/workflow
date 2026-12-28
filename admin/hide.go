@@ -1,138 +1,100 @@
 package admin
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
-	"strings"
+	"regexp"
 
 	"github.com/ubgo/workflow"
 )
 
-// hiddenText replaces, in an answer, a text that names a run the caller
-// may not see: the whole text goes, since the journal's texts about
-// another run (a child's end, its error, a cancel) carry that run's own
-// error and data next to its id.
-const hiddenText = "(not shown: it names a run you may not see)"
+// The rule on runs a caller may not see (ActionShowRun on that run's own
+// resource):
+//
+//   - Authorizing a run authorizes everything recorded in its own
+//     history: its calls (a child's outcome, error, input and output as the
+//     parent saved them), its past records, events and delivery ids. They
+//     are shown as recorded, never searched for other runs.
+//   - The links to another run follow that run's authorization: the
+//     Children list, an Advice step that points at a child, a child's
+//     Parent, the ChangedBy link, a schedule's LastRun, list rows and every
+//     other workflow.RunID field of an answer. A hidden run is left out of a
+//     list, and its id field is blank.
+//   - A run that is hidden and a run that does not exist get the same
+//     answer: 404 with notFoundMessage.
+
+// notFoundMessage answers a run that does not exist and a run the caller
+// may not see alike.
+const notFoundMessage = "no such run"
 
 // hiddenError is an operation's error message when it names a run the
 // caller may not see; the error code is still sent.
 const hiddenError = "refused, for a reason that names a run you may not see"
 
-// otherRunsFilter keeps out of an answer every run the caller may not see
-// (ActionShowRun on that run's own resource, asked silently and once per
-// run), wherever the run shows up: a field that holds a run id, a text
-// that names one (an error, a note, a delivery id, a call's output), or a
-// payload. It is the one place answers go through (handler.answer and
-// handler.fail), so a new field or a new library text is covered without
-// a change here.
-//
-// A run id field (workflow.RunID) is checked as a run: a run that cannot
-// be read is hidden. A text is cut into words of letters, digits, "_" and
-// "-"; a word of at least minIDLen characters with a digit in it is
-// looked up as a run: not found (or not an id the backend reads) means it
-// is no run, any other lookup error hides the text (fail-safe). A call's
-// Child is such a text: it is a run key, made from the run's instance and
-// the call's place, and is shown unless it names a hidden run.
-type otherRunsFilter struct {
-	ask   func(workflow.RunID) (shown bool, isRun bool)
-	runs  map[workflow.RunID]bool // id field: shown
-	words map[string]bool         // text word: shown
+// runIDForm is the form of a run id the library makes (journal.NewRunID):
+// "r_" and 32 lowercase hex digits. Only words of this form in an error
+// message are looked up.
+var runIDForm = regexp.MustCompile(`\br_[0-9a-f]{32}\b`)
+
+// errNoRun is a run that does not exist, or one whose row names no flow
+// (a flow-based rule could not refuse it, so it fails closed).
+var errNoRun = errors.New("admin: no such run")
+
+// runLinks decides, once per run and request, whether an id-linked view
+// may name a run.
+type runLinks struct {
+	ask  func(workflow.RunID) bool
+	runs map[workflow.RunID]bool
 }
 
-// minIDLen is the shortest word a text check looks up as a run id.
-const minIDLen = 8
-
-// otherRuns is the filter for r's caller; the runs in self (the run the
-// request names, the runs a list returns) are shown without asking.
-func (h *handler[P]) otherRuns(r *http.Request, self ...workflow.RunID) *otherRunsFilter {
-	f := &otherRunsFilter{runs: map[workflow.RunID]bool{}, words: map[string]bool{}}
-	f.ask = func(id workflow.RunID) (bool, bool) {
-		row, err := h.a.eng.Get(r.Context(), workflow.RunRef{ID: id})
-		switch {
-		case errors.Is(err, workflow.ErrNotFound), errors.Is(err, workflow.ErrMisuse):
-			return false, false
-		case err != nil:
-			return false, true
-		}
-		return h.may(r, ActionShowRun, resourceOfRow(id, row.Flow, row.Labels)), true
+// links is the filter for r's caller; the runs in self (the run the
+// request names) are shown without asking.
+func (h *handler[P]) links(r *http.Request, self ...workflow.RunID) *runLinks {
+	l := &runLinks{runs: map[workflow.RunID]bool{}}
+	l.ask = func(id workflow.RunID) bool {
+		res, err := h.resourceOf(r, id)
+		return err == nil && h.may(r, ActionShowRun, res)
 	}
 	for _, id := range self {
 		if id != "" {
-			f.runs[id], f.words[string(id)] = true, true
+			l.runs[id] = true
 		}
 	}
-	return f
+	return l
 }
 
 // shown reports whether the caller may see run id ("" is no run). A run
-// that is not found, or cannot be read, is hidden.
-func (f *otherRunsFilter) shown(id workflow.RunID) bool {
+// that is not found, names no flow or cannot be read is hidden.
+func (l *runLinks) shown(id workflow.RunID) bool {
 	if id == "" {
 		return true
 	}
-	ok, done := f.runs[id]
+	ok, done := l.runs[id]
 	if !done {
-		var isRun bool
-		ok, isRun = f.ask(id)
-		if !isRun {
-			ok = false
-		}
-		f.runs[id] = ok
+		ok = l.ask(id)
+		l.runs[id] = ok
 	}
 	return ok
 }
 
-// id is id, or "" when the caller may not see that run.
-func (f *otherRunsFilter) id(id workflow.RunID) workflow.RunID {
-	if f.shown(id) {
-		return id
-	}
-	return ""
-}
-
-// word reports whether a word of a text may be shown: it is no run, or a
-// run the caller may see.
-func (f *otherRunsFilter) word(w string) bool {
-	ok, done := f.words[w]
-	if !done {
-		shown, isRun := f.ask(workflow.RunID(w))
-		ok = shown || !isRun
-		f.words[w] = ok
-	}
-	return ok
-}
-
-// names reports whether s names a run the caller may not see.
-func (f *otherRunsFilter) names(s string) bool {
-	for _, w := range strings.FieldsFunc(s, notIDChar) {
-		if len(w) >= minIDLen && strings.ContainsAny(w, "0123456789") && !f.word(w) {
+// names reports whether msg names, in the run id form, a run the caller
+// may not see.
+func (l *runLinks) names(msg string) bool {
+	for _, w := range runIDForm.FindAllString(msg, -1) {
+		if !l.shown(workflow.RunID(w)) {
 			return true
 		}
 	}
 	return false
 }
 
-// notIDChar splits a text into the words a run id could be.
-func notIDChar(r rune) bool {
-	return !(r == '_' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
-}
-
-// text is s, or hiddenText when it names a hidden run.
-func (f *otherRunsFilter) text(s string) string {
-	if f.names(s) {
-		return hiddenText
-	}
-	return s
-}
-
 // children leaves out hidden children (a list of children names them by
 // row, so a hidden one is dropped rather than shown blank).
-func (f *otherRunsFilter) children(cs []Child) []Child {
+func (l *runLinks) children(cs []Child) []Child {
 	kept := make([]Child, 0, len(cs))
 	for _, c := range cs {
-		if f.shown(c.Run) {
+		if l.shown(c.Run) {
 			kept = append(kept, c)
 		}
 	}
@@ -140,92 +102,82 @@ func (f *otherRunsFilter) children(cs []Child) []Child {
 }
 
 // detail drops hidden children and replaces an advice step about a hidden
-// child with one that names none; clean does the rest.
-func (f *otherRunsFilter) detail(d *RunDetail) {
-	d.Children = f.children(d.Children)
+// child with one that names none; clean blanks the other links.
+func (l *runLinks) detail(d *RunDetail) {
+	d.Children = l.children(d.Children)
 	if d.Advice == nil {
 		return
 	}
 	for i, s := range d.Advice.Steps {
-		if !f.shown(s.Run) {
+		if !l.shown(s.Run) {
 			d.Advice.Steps[i] = Step{Supported: s.Supported, Title: "Fix the child run that stopped as changed",
 				Detail: "A child this run waits on stopped as changed, and you may not see it. Ask someone who may to fix the child: this run wakes by itself when the child is resumed, reset or cancelled."}
 		}
 	}
 }
 
-// plan drops hidden children of the calls a reset runs again; clean does
-// the rest.
-func (f *otherRunsFilter) plan(p *ResetPlan) {
+// plan drops hidden children of the calls a reset runs again.
+func (l *runLinks) plan(p *ResetPlan) {
 	for i := range p.Again {
-		p.Again[i].Children = f.children(p.Again[i].Children)
+		p.Again[i].Children = l.children(p.Again[i].Children)
 	}
 }
 
-var (
-	runIDType = reflect.TypeOf(workflow.RunID(""))
-	rawType   = reflect.TypeOf(json.RawMessage(nil))
-)
+var runIDType = reflect.TypeOf(workflow.RunID(""))
 
-// clean returns a copy of v with every hidden run taken out: a run id
-// field blank, a text naming one replaced by hiddenText, a payload naming
-// one dropped, a map key naming one replaced. v itself is not changed (it
-// may share slices and maps with the backend).
-func (f *otherRunsFilter) clean(v any) any {
+// clean returns a copy of v whose workflow.RunID fields name only runs
+// the caller may see (a hidden one is blank). Texts and payloads are
+// copied as they are: they are the run's own history. v itself is not
+// changed (it may share slices and maps with the backend).
+func (l *runLinks) clean(v any) any {
 	if v == nil {
 		return nil
 	}
 	in := reflect.ValueOf(v)
 	out := reflect.New(in.Type()).Elem()
-	out.Set(f.copy(in))
+	out.Set(l.copy(in))
 	return out.Interface()
 }
 
-// copy is a cleaned deep copy of v.
-func (f *otherRunsFilter) copy(v reflect.Value) reflect.Value {
+// copy is a deep copy of v with hidden run id fields blank.
+func (l *runLinks) copy(v reflect.Value) reflect.Value {
 	switch v.Kind() {
 	case reflect.Pointer:
 		if v.IsNil() {
 			return v
 		}
 		n := reflect.New(v.Type().Elem())
-		n.Elem().Set(f.copy(v.Elem()))
+		n.Elem().Set(l.copy(v.Elem()))
 		return n
 	case reflect.Interface:
 		if v.IsNil() {
 			return v
 		}
 		n := reflect.New(v.Type()).Elem()
-		n.Set(f.copy(v.Elem()))
+		n.Set(l.copy(v.Elem()))
 		return n
 	case reflect.Struct:
 		n := reflect.New(v.Type()).Elem()
 		n.Set(v)
 		for i := range v.NumField() {
 			if n.Field(i).CanSet() {
-				n.Field(i).Set(f.copy(v.Field(i)))
+				n.Field(i).Set(l.copy(v.Field(i)))
 			}
 		}
 		return n
 	case reflect.Slice:
-		if v.IsNil() {
-			return v
-		}
-		if v.Type().Elem().Kind() == reflect.Uint8 {
-			if f.names(string(v.Bytes())) {
-				return reflect.Zero(v.Type())
-			}
+		if v.IsNil() || v.Type().Elem().Kind() == reflect.Uint8 {
 			return v
 		}
 		n := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 		for i := range v.Len() {
-			n.Index(i).Set(f.copy(v.Index(i)))
+			n.Index(i).Set(l.copy(v.Index(i)))
 		}
 		return n
 	case reflect.Array:
 		n := reflect.New(v.Type()).Elem()
 		for i := range v.Len() {
-			n.Index(i).Set(f.copy(v.Index(i)))
+			n.Index(i).Set(l.copy(v.Index(i)))
 		}
 		return n
 	case reflect.Map:
@@ -234,23 +186,20 @@ func (f *otherRunsFilter) copy(v reflect.Value) reflect.Value {
 		}
 		n := reflect.MakeMapWithSize(v.Type(), v.Len())
 		for it := v.MapRange(); it.Next(); {
-			n.SetMapIndex(f.copy(it.Key()), f.copy(it.Value()))
+			n.SetMapIndex(l.copy(it.Key()), l.copy(it.Value()))
 		}
 		return n
 	case reflect.String:
-		n := reflect.New(v.Type()).Elem()
-		if v.Type() == runIDType {
-			n.SetString(string(f.id(workflow.RunID(v.String()))))
-		} else {
-			n.SetString(f.text(v.String()))
+		if v.Type() != runIDType || l.shown(workflow.RunID(v.String())) {
+			return v
 		}
-		return n
+		return reflect.Zero(v.Type())
 	}
 	return v
 }
 
-// answer writes v as JSON with every run the caller may not see taken out
-// (otherRunsFilter.clean); self are runs the request itself names.
+// answer writes v as JSON with every run id field that names a run the
+// caller may not see left blank; self are runs the request itself names.
 func (h *handler[P]) answer(w http.ResponseWriter, r *http.Request, status int, v any, self ...workflow.RunID) {
-	writeJSON(w, status, h.otherRuns(r, self...).clean(v))
+	writeJSON(w, status, h.links(r, self...).clean(v))
 }

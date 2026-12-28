@@ -16,10 +16,11 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
-// A parent stopped by a child that changed names the child and carries
-// the child's error in its own error text; a caller who may not see the
-// child gets a neutral text instead, in the detail and in the lists.
-func TestChangedChildErrorHidden(t *testing.T) {
+// A parent stopped as changed by its child names the child in its own
+// error: that is the parent's history and is shown to whoever may see the
+// parent. The links to the child follow the child: ChangedBy, Children and
+// the child's own list row are left out for a caller who may not see it.
+func TestChangedChildLinksHidden(t *testing.T) {
 	wd := newWorld(t)
 	eng := wd.serve(parent, orderV1)
 	h, err := parent.Start(wd.ctx, eng, order{ID: "p-1"})
@@ -52,33 +53,44 @@ func TestChangedChildErrorHidden(t *testing.T) {
 	}
 	detail := "/runs/" + url.PathEscape(string(id))
 	all := do(t, handler(true), "GET", detail, "").Body.String()
-	if !strings.Contains(all, string(child)) || !strings.Contains(all, "no longer matches") || !strings.Contains(all, `"changedBy":"`+string(child)) {
-		t.Fatalf("allowed: the parent does not name its child: %s", all)
+	if !strings.Contains(all, "no longer matches") || !strings.Contains(all, `"changedBy":"`+string(child)) {
+		t.Fatalf("allowed: the parent does not link its child: %s", all)
 	}
 	var d admin.RunDetail
 	rec := do(t, handler(false), "GET", detail, "")
-	if body := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(body, string(child)) || strings.Contains(body, "no longer matches") ||
-		json.Unmarshal(rec.Body.Bytes(), &d) != nil || d.Error == nil || d.Error.Message != "(not shown: it names a run you may not see)" {
-		t.Errorf("detail: %d %s", rec.Code, body)
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &d) != nil {
+		t.Fatalf("detail: %d %s", rec.Code, rec.Body)
 	}
-	for _, p := range []string{"/changed?flow=parent", "/runs?flow=parent"} {
+	if d.Error == nil || !strings.Contains(d.Error.Message, string(child)) || !strings.Contains(d.Error.Message, "no longer matches") {
+		t.Errorf("the parent's own error is not shown as recorded: %+v", d.Error)
+	}
+	if d.ChangedBy != "" || len(d.Children) != 0 {
+		t.Errorf("links to the hidden child: changedBy %q children %+v", d.ChangedBy, d.Children)
+	}
+	if d.Advice != nil {
+		for _, s := range d.Advice.Steps {
+			if s.Run != "" {
+				t.Errorf("advice links run %s", s.Run)
+			}
+		}
+	}
+	for _, p := range []string{"/changed?flow=parent", "/runs?flow=parent", "/changed", "/runs?flow=order"} {
 		var pg admin.Page
 		rec := do(t, handler(false), "GET", p, "")
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &pg) != nil {
 			t.Fatalf("%s: %d %s", p, rec.Code, rec.Body)
 		}
-		found := false
 		for _, r := range pg.Runs {
-			if r.ID != id {
-				continue
-			}
-			found = true
-			if r.ChangedBy != "" || r.Error == nil || r.Error.Message != "(not shown: it names a run you may not see)" {
-				t.Errorf("%s: parent row %+v %+v", p, r, r.Error)
+			if r.ID == child || r.ChangedBy != "" || pg.Next == child {
+				t.Errorf("%s links the hidden child: %+v next %q", p, r, pg.Next)
 			}
 		}
-		if !found {
-			t.Errorf("%s does not list the parent: %s", p, rec.Body)
+	}
+	for _, path := range []string{"/runs/" + url.PathEscape(string(child)), "/runs/" + url.PathEscape(string(child)) + "/reset-plan?from=~start"} {
+		hidden := do(t, handler(false), "GET", path, "")
+		missing := do(t, handler(false), "GET", "/runs/r_00000000000000000000000000000000", "")
+		if hidden.Code != http.StatusNotFound || hidden.Body.String() != missing.Body.String() {
+			t.Errorf("%s: %d %s, a missing run %s", path, hidden.Code, hidden.Body, missing.Body)
 		}
 	}
 }

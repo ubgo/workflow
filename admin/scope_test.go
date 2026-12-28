@@ -12,30 +12,45 @@ import (
 )
 
 // A run's action carries the run's flow and labels, so Authorize can scope
-// a caller; the answer shows the run only to a caller who may see it.
+// a caller. A caller who may not see the run gets 404 and changes nothing;
+// one who may see it but not act on it gets 403.
 func TestRunScope(t *testing.T) {
 	wd, a, id := changedRun(t)
 	var seen []admin.Request[user]
+	mayShow := false
 	h := admin.NewHandler(a, admin.Auth[user]{
 		Identify: func(*http.Request) (user, error) { return user{Name: "ops"}, nil },
 		Authorize: func(_ context.Context, req admin.Request[user]) error {
 			seen = append(seen, req)
-			if req.Action == admin.ActionShowRun {
-				return errors.New("no reading")
+			if req.Action == admin.ActionShowRun && !mayShow || req.Action == admin.ActionMoveRun {
+				return errors.New("no")
 			}
 			return nil
 		},
 	})
 	rec := do(t, h, "POST", "/runs/"+string(id)+"/move", `{"version":1}`)
-	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
-		t.Fatalf("a caller who may not read the run got %d %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != `{"error":{"code":"not_found","message":"no such run"}}` {
+		t.Fatalf("a caller who may not see the run got %d %s", rec.Code, rec.Body)
 	}
-	if len(seen) != 2 || seen[0].Action != admin.ActionMoveRun || seen[1].Action != admin.ActionShowRun {
+	if len(seen) != 1 || seen[0].Action != admin.ActionShowRun {
 		t.Fatalf("asked %+v", seen)
 	}
-	r := seen[0].Resource
-	if r.Run != id || r.Flow != "order" || r.Labels["team"] != "shop" || r.Version != 1 {
-		t.Fatalf("resource %+v", r)
+	if r := seen[0].Resource; r.Run != id || r.Flow != "order" || r.Labels["team"] != "shop" {
+		t.Fatalf("show resource %+v", r)
+	}
+	missing := do(t, h, "POST", "/runs/r_00000000000000000000000000000000/move", `{"version":1}`)
+	if missing.Code != rec.Code || missing.Body.String() != rec.Body.String() {
+		t.Fatalf("a missing run %d %s, a hidden one %d %s", missing.Code, missing.Body, rec.Code, rec.Body)
+	}
+	mayShow, seen = true, nil
+	if rec := do(t, h, "POST", "/runs/"+string(id)+"/move", `{"version":1}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("a caller who may see but not move the run got %d %s", rec.Code, rec.Body)
+	}
+	if len(seen) != 2 || seen[1].Action != admin.ActionMoveRun {
+		t.Fatalf("asked %+v", seen)
+	}
+	if r := seen[1].Resource; r.Run != id || r.Flow != "order" || r.Labels["team"] != "shop" || r.Version != 1 {
+		t.Fatalf("move resource %+v", r)
 	}
 	wd.idle()
 	allow := admin.NewHandler(a, (&allowAll{}).auth())
