@@ -85,7 +85,7 @@ func (e *Engine) outcomeOf(ctx context.Context, row RunRow) (workflow.Outcome, e
 		o.Output = out
 	}
 	if row.Err != nil {
-		o.Error, o.Code, o.Type = row.Err.Msg, row.Err.Code, row.Err.Type
+		o.Error, o.Code, o.Type, o.Call = row.Err.Msg, row.Err.Code, row.Err.Type, row.Err.Call
 	}
 	return o, nil
 }

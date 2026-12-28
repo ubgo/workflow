@@ -108,7 +108,7 @@ func (p *pass) request(now time.Time) journal.PassRequest {
 	return journal.PassRequest{Run: p.id, Lease: p.c.Lease, Journal: bounding{p.e}, Begun: p.c.Begun, Now: now, Clock: p.e.now, Grace: o.grace,
 		Codes: codesOf(o.codes), Codec: o.codec, Starter: &starter{e: p.e, parent: p.c.Row}, DryRun: p.c.Begun.Dry,
 		CheckGoroutines: o.checkGoroutines || inTest(), MaxReclaims: o.maxReclaims, Limits: o.history, Observe: p.e.observer(),
-		Intercept: o.intercept}
+		Hooks: p.e.hooksOf()}
 }
 
 // codesOf keeps a nil table a nil interface.
@@ -150,7 +150,9 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) {
 	if !set.Abandon {
 		// the saved form, never res.Err: under a sealing codec the save leaves
 		// out a decoder's text, which may quote the payload
-		p.emit(journal.Observed{Status: set.Status, Err: hostkit.Shown(p.e.opt.codes, set.Status, res.Saved)})
+		err := hostkit.Shown(p.e.opt.codes, set.Status, res.Saved)
+		call, code := hostkit.Failure(p.e.opt.codes, err)
+		p.emit(journal.Observed{Status: set.Status, Err: err, Call: call, Code: code})
 	}
 }
 
@@ -225,5 +227,6 @@ func (p *pass) notify(o journal.Observed) {
 
 func (p *pass) call(f func(journal.Observed), o journal.Observed) {
 	o.Run, o.Flow, o.Version, o.Instance = p.id, p.c.Row.Flow, p.c.Body, p.c.Begun.Instance
+	o.Generation, o.Attempt = p.c.Begun.Generation, p.c.Begun.Attempt
 	f(o)
 }

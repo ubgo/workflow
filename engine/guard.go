@@ -12,7 +12,7 @@ import (
 )
 
 // The engine's one rule for calls into code it does not own: a host hook
-// (an Observer, an Interceptor) or a Backend method. Such a call may fail,
+// (an Observer, a StartInterceptor) or a Backend method. Such a call may fail,
 // panic, hang or enter twice; whatever it does, a run's outcome does not
 // change, nothing is created twice and nothing saved is lost. A failure or
 // a panic while a run is held gives the run back after the give-back delay

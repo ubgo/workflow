@@ -34,6 +34,9 @@ var (
 	// the save left out under a sealing codec never reaches host code that
 	// may send it on. nil when nothing was saved.
 	Shown func(codes any, status journal.RunStatus, s *journal.SavedError) error
+	// Failure is the failed-call key and the codes of an error Shown made,
+	// read from its fields, never from its text.
+	Failure func(codes any, err error) (call, code string)
 	// Settings reads what Define was told that only a host needs.
 	SettingsOf func(def any) Settings
 	// RunTimeout ends a run whose whole-run Timeout passed.

@@ -32,7 +32,7 @@ type options struct {
 	codec           journal.Codec
 	codes           *workflow.ErrorCodes
 	observers       []journal.Observer
-	intercept       []journal.Interceptor
+	hooks           []journal.Hooks
 	grace           time.Duration
 	giveBack        time.Duration
 	maxReclaims     int
@@ -76,9 +76,10 @@ func Observe(f workflow.Observer) Option {
 	return optionFunc(func(o *options) { o.observers = append(o.observers, f) })
 }
 
-// Intercept adds an interceptor around every call that really runs.
-func Intercept(f workflow.Interceptor) Option {
-	return optionFunc(func(o *options) { o.intercept = append(o.intercept, f) })
+// Hook adds watch-only hooks around every try of a call that really runs
+// (Do, Run): the first Before runs first, its After last (design 4.2).
+func Hook(h ...workflow.Hooks) Option {
+	return optionFunc(func(o *options) { o.hooks = append(o.hooks, h...) })
 }
 
 // Grace is how long a stopped pass waits for its goroutines; 0: five seconds.
