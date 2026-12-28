@@ -15,25 +15,37 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
-// passLog keeps every status notice an Observer got, per run, in order.
+// passLog keeps every notice an Observer got, per run, in order, and every
+// CallInfo the hooks were given.
 type passLog struct {
-	mu  sync.Mutex
-	by  map[workflow.RunID][]journal.Observed
-	bad func(o journal.Observed) // set: called first, may panic
+	mu    sync.Mutex
+	by    map[workflow.RunID][]journal.Observed
+	calls []journal.CallInfo
+	bad   func(o journal.Observed) // set: called first, may panic
 }
 
 func newPassLog() *passLog { return &passLog{by: map[workflow.RunID][]journal.Observed{}} }
 
 func (l *passLog) observe(o journal.Observed) {
-	if o.Status == "" && o.Left == "" { // a record notice
-		return
-	}
 	l.mu.Lock()
 	l.by[o.Run] = append(l.by[o.Run], o)
 	bad := l.bad
 	l.mu.Unlock()
-	if bad != nil {
+	if bad != nil && (o.Status != "" || o.Left != "") {
 		bad(o)
+	}
+}
+
+// hooks keep every CallInfo a Before and an After got.
+func (l *passLog) hooks() workflow.Hooks {
+	keep := func(c journal.CallInfo) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.calls = append(l.calls, c)
+	}
+	return workflow.Hooks{
+		Before: func(ctx context.Context, c journal.CallInfo) context.Context { keep(c); return ctx },
+		After:  func(_ context.Context, c journal.CallInfo, _ journal.CallResult) { keep(c) },
 	}
 }
 
@@ -43,44 +55,82 @@ type passEnd struct {
 	status journal.RunStatus
 }
 
-// ends checks the rule (every running notice is followed by exactly one
-// notice with Left, before the next running notice of that run, and none
-// is left open) and returns every end seen.
+// passBook follows the passes of one run while ends reads its notices.
+type passBook struct {
+	run   workflow.RunID
+	open  map[string]bool           // a pass id whose running notice came and whose end has not
+	owner map[string]workflow.RunID // every pass id seen, and its run
+}
+
+// ends checks the rule per pass id (a pass's running notice comes first, its
+// records and its end follow, and exactly one notice has Left; two passes of
+// one run may overlap; a notice without a pass id is never a pass's) and that
+// every hook call names a pass of its run, and returns every end seen.
 func (l *passLog) ends(t *testing.T) []passEnd {
+	t.Helper()
+	var all []passEnd
+	for _, e := range l.byPass(t) {
+		all = append(all, e)
+	}
+	return all
+}
+
+// byPass checks the rule as ends does and returns each pass's end by its id.
+func (l *passLog) byPass(t *testing.T) map[string]passEnd {
 	t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var all []passEnd
+	all := map[string]passEnd{}
+	owner := map[string]workflow.RunID{}
 	for run, seen := range l.by {
-		open := false
+		b := passBook{run: run, open: map[string]bool{}, owner: owner}
 		for i, o := range seen {
-			switch {
-			case o.Left != "" && o.Status == journal.RunRunning:
-				t.Errorf("run %s notice %d: a running notice says it left (%s)", run, i, o.Left)
-			case o.Status == journal.RunRunning:
-				if open {
-					t.Errorf("run %s notice %d: a pass started before the last one ended: %v", run, i, seen)
-				}
-				open = true
-			case o.Left != "":
-				if !open {
-					t.Errorf("run %s notice %d: a pass ended (%s) that never started: %v", run, i, o.Left, seen)
-				}
-				open = false
-				e := passEnd{left: o.Left}
-				if o.Left == journal.PassSettled {
-					e.status = o.Status
-				} else if o.Status != "" {
-					t.Errorf("run %s notice %d: an end that settled nothing has status %s", run, i, o.Status)
-				}
-				all = append(all, e)
+			if e, ok := b.see(t, i, o); ok {
+				all[o.Pass] = e
 			}
 		}
-		if open {
-			t.Errorf("run %s: a pass started and never ended: %v", run, seen)
+		for id := range b.open {
+			t.Errorf("run %s: pass %s started and never ended: %v", run, id, seen)
+		}
+	}
+	for _, c := range l.calls {
+		if run, ok := owner[c.Pass]; !ok || run != c.Run {
+			t.Errorf("hook call %s of run %s names pass %q, not a pass of that run", c.Key, c.Run, c.Pass)
 		}
 	}
 	return all
+}
+
+// see checks one notice against the passes seen so far and returns the end
+// it tells, if any.
+func (b passBook) see(t *testing.T, i int, o journal.Observed) (passEnd, bool) {
+	t.Helper()
+	record := o.Status == "" && o.Left == ""
+	switch {
+	case o.Pass == "":
+		if record || o.Left != "" || o.Status == journal.RunRunning {
+			t.Errorf("run %s notice %d: a pass notice without a pass id: %+v", b.run, i, o)
+		}
+	case o.Left != "" && o.Status == journal.RunRunning:
+		t.Errorf("run %s notice %d: a running notice says it left (%s)", b.run, i, o.Left)
+	case o.Status == journal.RunRunning:
+		if _, seen := b.owner[o.Pass]; seen {
+			t.Errorf("run %s notice %d: pass id %s started again (or on another run)", b.run, i, o.Pass)
+		}
+		b.owner[o.Pass], b.open[o.Pass] = b.run, true
+	case !b.open[o.Pass]:
+		t.Errorf("run %s notice %d: pass %s sent %+v outside its running notice and its end", b.run, i, o.Pass, o)
+	case o.Left != "":
+		delete(b.open, o.Pass)
+		e := passEnd{left: o.Left}
+		if o.Left == journal.PassSettled {
+			e.status = o.Status
+		} else if o.Status != "" {
+			t.Errorf("run %s notice %d: an end that settled nothing has status %s", b.run, i, o.Status)
+		}
+		return e, true
+	}
+	return passEnd{}, false
 }
 
 // saw waits until an end like want has been told.
@@ -130,6 +180,7 @@ func TestEveryPassEndsOnce(t *testing.T) {
 			l.ends(t)
 		})
 	}
+	t.Run("overlapping", overlapping)
 }
 
 // wayFlow starts fl on a worker of an engine over be (r.be when nil) and
@@ -139,7 +190,7 @@ func wayStart[In, Out any](r *rig, l *passLog, be engine.Backend, fl workflow.Fl
 	if be == nil {
 		be = r.be
 	}
-	base := []engine.Option{engine.Poll(10 * time.Millisecond), engine.Log(r.log), engine.Observe(l.observe), engine.GiveBackDelay(20 * time.Millisecond)}
+	base := []engine.Option{engine.Poll(10 * time.Millisecond), engine.Log(r.log), engine.Observe(l.observe), engine.Hook(l.hooks()), engine.GiveBackDelay(20 * time.Millisecond)}
 	r.eng = engine.New(be, append(base, opts...)...)
 	r.worker(r.eng, defs(fl))
 	h, err := fl.Start(r.ctx, r.eng, v)
@@ -290,7 +341,7 @@ func hostStopped(r *rig, l *passLog) passEnd {
 			return out{N: 1}, nil
 		})
 	})
-	r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Observe(l.observe), engine.Grace(50*time.Millisecond))
+	r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Observe(l.observe), engine.Hook(l.hooks()), engine.Grace(50*time.Millisecond))
 	w := r.eng.Worker()
 	if err := w.Register(fl); err != nil {
 		r.t.Fatal(err)

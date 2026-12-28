@@ -15,6 +15,7 @@ type FlowMarker struct{}
 // PassRequest is one pass of a flow over its journal, as a host asks for it.
 type PassRequest struct {
 	Run     RunID
+	Pass    string // this pass's id (NewPassID), copied onto its notices and CallInfo; never the lease token
 	Lease   Lease
 	Journal Journal
 	Begun   Begun                                    // what the lease step said about the run
@@ -190,6 +191,7 @@ type Codes interface {
 // compared or keeps.
 type CallInfo struct {
 	Run    RunID
+	Pass   string // the pass the try runs in (PassRequest.Pass)
 	Key    string // "charge#0"
 	Kind   Kind   // KindDo or KindRun
 	Action string // a Do's action name
@@ -232,7 +234,12 @@ type CallResult struct {
 // Observed is one thing an Observer sees: a record as it was saved, or a
 // change of the run's status (Status set, Record zero).
 type Observed struct {
-	Run        RunID
+	Run RunID
+	// Pass is the id of the pass that sent the notice (PassRequest.Pass): its
+	// running notice, its records, its continued notice and its end. It is ""
+	// on a notice no pass sent (a run created, Cancel, Resume, Reset), so a
+	// pass's cancelled end and Cancel's own notice are told apart.
+	Pass       string
 	Flow       string
 	Version    int
 	Instance   string

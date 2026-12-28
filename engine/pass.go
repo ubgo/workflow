@@ -18,13 +18,14 @@ type pass struct {
 	c    Claimed
 	def  workflow.Definition
 	id   workflow.RunID
+	pid  string    // this pass's own id, fresh per claim, on every notice it sends
 	sent time.Time // when the claim that leased it was sent
 }
 
 // runPass runs the pass of one claimed run, and frees its slot.
 func (w *Worker) runPass(ctx context.Context, c Claimed, sent time.Time) {
 	defer w.passEnded()
-	p := &pass{w: w, e: w.e, c: c, id: c.Row.ID, sent: sent}
+	p := &pass{w: w, e: w.e, c: c, id: c.Row.ID, pid: journal.NewPassID(), sent: sent}
 	// a panic that escapes the pass (a Backend method, a host hook the
 	// contract does not catch): give the run back, log it, live on
 	defer w.e.recovered("pass", func() { p.giveBack(ctx, w.e.opt.giveBack, nil) })
@@ -65,8 +66,9 @@ func (p *pass) run(ctx context.Context) {
 // timeout found first, a refused admission): a status change, not a pass end.
 func (p *pass) changed(o journal.Observed) {
 	if o.Left == journal.PassSettled {
-		o.Left = ""
-		p.emit(o)
+		o = p.fill(o)
+		o.Left, o.Pass = "", "" // no pass ran: the notice is from none
+		p.e.notice(o)
 	}
 }
 
@@ -119,7 +121,7 @@ func (p *pass) once(ctx context.Context) journal.PassResult {
 // request is what the pass is told.
 func (p *pass) request(now time.Time) journal.PassRequest {
 	o := p.e.opt
-	return journal.PassRequest{Run: p.id, Lease: p.c.Lease, Journal: bounding{p.e}, Begun: p.c.Begun, Now: now, Clock: p.e.now, Grace: o.grace,
+	return journal.PassRequest{Run: p.id, Pass: p.pid, Lease: p.c.Lease, Journal: bounding{p.e}, Begun: p.c.Begun, Now: now, Clock: p.e.now, Grace: o.grace,
 		Codes: codesOf(o.codes), Codec: o.codec, Starter: &starter{e: p.e, parent: p.c.Row}, DryRun: p.c.Begun.Dry,
 		CheckGoroutines: o.checkGoroutines || inTest(), MaxReclaims: o.maxReclaims, Limits: o.history, Observe: p.e.observer(),
 		Hooks: p.e.hooksOf()}
@@ -225,9 +227,7 @@ func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
 // emit tells the observers about the run. A panic in an observer is logged
 // and goes no further: the worker lives on (6.4).
 func (p *pass) emit(o journal.Observed) {
-	o.Run, o.Flow, o.Version, o.Instance = p.id, p.c.Row.Flow, p.c.Body, p.c.Begun.Instance
-	o.Generation, o.Attempt = p.c.Begun.Generation, p.c.Begun.Attempt
-	p.e.notice(o)
+	p.e.notice(p.fill(o))
 }
 
 // notify tells the observers about the run and lets a panic through, for
@@ -239,7 +239,12 @@ func (p *pass) notify(o journal.Observed) {
 }
 
 func (p *pass) call(f func(journal.Observed), o journal.Observed) {
-	o.Run, o.Flow, o.Version, o.Instance = p.id, p.c.Row.Flow, p.c.Body, p.c.Begun.Instance
+	f(p.fill(o))
+}
+
+// fill names the run, the attempt and this pass on a notice of the pass.
+func (p *pass) fill(o journal.Observed) journal.Observed {
+	o.Run, o.Pass, o.Flow, o.Version, o.Instance = p.id, p.pid, p.c.Row.Flow, p.c.Body, p.c.Begun.Instance
 	o.Generation, o.Attempt = p.c.Begun.Generation, p.c.Begun.Attempt
-	f(o)
+	return o
 }

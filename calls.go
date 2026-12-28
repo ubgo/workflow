@@ -290,7 +290,7 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	// The Befores run before the try is marked running, and the Afters exactly
 	// once when it ends, before its end is saved or the run parks (4.2): hooks
 	// are watch-only, so neither changes what the try does or how it is saved.
-	info := CallInfo{Run: p.req.Run, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries}
+	info := CallInfo{Run: p.req.Run, Pass: p.req.Pass, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries}
 	hctx := p.before(callCtx{Context: ctx, cs: p.callState(key)}, info)
 	watched := false
 	afterSaved := func(saved *journal.SavedError) {

@@ -1,10 +1,12 @@
 package journal
 
-// PassLeft is how a pass ended, on the one notice that ends it. Every running
-// notice of a pass is followed by exactly one notice with Left set, for the
-// same run and attempt; a record notice and a status change made outside a
-// pass (a start, an operator's call, a timeout found before the pass) never
-// have it.
+// PassLeft is how a pass ended, on the one notice that ends it. There is
+// exactly one Left per pass id (Observed.Pass): a pass's running notice is
+// followed by exactly one notice with Left set and the same Pass. Two passes
+// of one run may overlap (a pass whose lease was lost can still be running
+// while another claims the run), so the rule holds per pass id, not per run.
+// A record notice and a status change made outside a pass (a start, an
+// operator's call, a timeout found before the pass) never have it.
 type PassLeft string
 
 const (

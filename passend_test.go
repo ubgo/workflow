@@ -38,14 +38,15 @@ func (l *inlineLog) observe(o workflow.Observed) {
 
 // check holds RunInline to the rule: every running notice is followed by
 // exactly one notice with Left, before the next running notice of the run,
-// and none is left open. It reports whether an end like want was told.
+// and none is left open; each pass has its own id, which its end and every
+// status notice it sends carry. It reports whether an end like want was told.
 func (l *inlineLog) check(t *testing.T, want journal.PassLeft, status journal.RunStatus) {
 	t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	found := false
+	found, ids := false, map[string]bool{}
 	for run, seen := range l.by {
-		open := false
+		open, pass := false, ""
 		for i, o := range seen {
 			switch {
 			case o.Status == journal.RunRunning && o.Left != "":
@@ -55,6 +56,14 @@ func (l *inlineLog) check(t *testing.T, want journal.PassLeft, status journal.Ru
 					t.Errorf("run %s notice %d: a pass started before the last one ended: %v", run, i, seen)
 				}
 				open = true
+				if o.Pass == "" || ids[o.Pass] {
+					t.Errorf("run %s notice %d: pass id %q is empty or not new", run, i, o.Pass)
+				}
+				ids[o.Pass], pass = true, o.Pass
+			case o.Left != "" && o.Pass != pass:
+				t.Errorf("run %s notice %d: pass %s ended under id %q", run, i, pass, o.Pass)
+			case o.Left == "" && o.Pass != "" && (!open || o.Pass != pass):
+				t.Errorf("run %s notice %d: pass id %q on a notice outside that pass: %+v", run, i, o.Pass, o)
 			case o.Left != "":
 				if !open {
 					t.Errorf("run %s notice %d: a pass ended (%s) that never started: %v", run, i, o.Left, seen)

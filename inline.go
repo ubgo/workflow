@@ -290,7 +290,7 @@ func sooner(a, b time.Time) time.Time {
 }
 
 // pass runs one pass, under the run's own deadline and its parents'.
-func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginRequest, b journal.Begun, by deadline) journal.PassResult {
+func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginRequest, b journal.Begun, pid string, by deadline) journal.PassResult {
 	cause := errParentTimeout
 	if limit := d.definition().timeout; limit > 0 {
 		if own := b.TimeoutFrom.Add(limit); by.kill.IsZero() || own.Before(by.kill) {
@@ -315,7 +315,7 @@ func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginReq
 			}
 		}()
 	}
-	return d.Pass(base, journal.PassRequest{Run: req.Run, Lease: b.Lease, Journal: r.store, Begun: b, Now: r.clock.Now(),
+	return d.Pass(base, journal.PassRequest{Run: req.Run, Pass: pid, Lease: b.Lease, Journal: r.store, Begun: b, Now: r.clock.Now(),
 		Clock: func(context.Context) (time.Time, error) { return r.clock.Now(), nil }, Grace: r.grace, Codes: r.codes, Codec: r.codec, Starter: r, DryRun: r.dry,
 		CheckGoroutines: inTest(), Observe: r.observe(), Hooks: r.hooksOf()})
 }
@@ -367,7 +367,8 @@ func (r *inlineRun) observe() Observer {
 // success b holds the run as the pass left it.
 func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.BeginRequest, b *journal.Begun, by deadline) (journal.View, error) {
 	run, at := req.Run, *b
-	end, started := passEnd{left: journal.PassGaveBack}, false
+	pid := journal.NewPassID() // this pass's own id, on every notice it sends
+	end, started := passEnd{pass: pid, left: journal.PassGaveBack}, false
 	defer func() {
 		if !started {
 			return
@@ -385,8 +386,8 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 	var set journal.Settlement
 	err := r.leased(ctx, run, b.Lease, func() error {
 		started = true
-		r.status(d, run, at, StatusRunning, nil)
-		res = r.pass(ctx, d, req, at, by)
+		r.status(d, run, at, pid, StatusRunning, nil)
+		res = r.pass(ctx, d, req, at, pid, by)
 		set = res.Settlement(run, r.clock.Now())
 		if set.Continue != nil {
 			set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
@@ -403,13 +404,13 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 		}
 		return journal.View{}, r.lost(ctx, res)
 	}
-	end = passEnd{left: journal.PassSettled, status: set.Status, saved: res.Saved}
+	end = passEnd{pass: pid, left: journal.PassSettled, status: set.Status, saved: res.Saved}
 	v, err := r.store.View(ctx, run)
 	if err != nil {
 		return journal.View{}, err
 	}
 	if set.Continue != nil && v.Instance == set.Continue.Instance {
-		r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: at.Instance, Generation: at.Generation, Attempt: at.Attempt, Next: v.Instance, Status: journal.RunContinued})
+		r.emit(Observed{Run: run, Pass: pid, Flow: d.Name(), Version: d.Version(), Instance: at.Instance, Generation: at.Generation, Attempt: at.Attempt, Next: v.Instance, Status: journal.RunContinued})
 	}
 	end.status, end.saved = v.Status, v.Err
 	b.Status, b.Output, b.OutputCodec, b.Err, b.Instance, b.Generation, b.Attempt = v.Status, v.Output, v.OutputCodec, v.Err, v.Instance, v.Generation, v.Attempt
@@ -439,6 +440,7 @@ func (r *inlineRun) lost(ctx context.Context, res journal.PassResult) error {
 
 // passEnd is how a pass ended, for its end notice.
 type passEnd struct {
+	pass   string // the pass's id
 	left   journal.PassLeft
 	status RunStatus
 	saved  *journal.SavedError
@@ -447,20 +449,20 @@ type passEnd struct {
 // ended sends the notice that ends a pass, naming the attempt it ran.
 func (r *inlineRun) ended(d Definition, run RunID, b journal.Begun, end passEnd) {
 	if end.left != journal.PassSettled {
-		r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Left: end.left})
+		r.emit(Observed{Run: run, Pass: end.pass, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Left: end.left})
 		return
 	}
-	r.statusLeft(d, run, b, end.status, end.saved, journal.PassSettled)
+	r.statusLeft(d, run, b, end.pass, end.status, end.saved, journal.PassSettled)
 }
 
-func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, s RunStatus, saved *journal.SavedError) {
-	r.statusLeft(d, run, b, s, saved, "")
+func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, pid string, s RunStatus, saved *journal.SavedError) {
+	r.statusLeft(d, run, b, pid, s, saved, "")
 }
 
-func (r *inlineRun) statusLeft(d Definition, run RunID, b journal.Begun, s RunStatus, saved *journal.SavedError, left journal.PassLeft) {
+func (r *inlineRun) statusLeft(d Definition, run RunID, b journal.Begun, pid string, s RunStatus, saved *journal.SavedError, left journal.PassLeft) {
 	err := shown(r.codes, s, saved) // the saved form, never the pass's error, which may quote a payload
 	call, code := failure(r.codes, err)
-	r.emit(Observed{Run: run, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Status: s, Err: err, Call: call, Code: code, Left: left})
+	r.emit(Observed{Run: run, Pass: pid, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Status: s, Err: err, Call: call, Code: code, Left: left})
 }
 
 // leased runs fn, which ends with the write that ends lease (a Settle, or a
