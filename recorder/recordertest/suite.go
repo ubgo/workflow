@@ -1,0 +1,398 @@
+// Package recordertest proves a recorder.Store: run StoreSuite against a
+// fresh store and every rule the Recorder and the Reconciler rely on is
+// checked.
+package recordertest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/recorder"
+)
+
+// StoreSuite runs every store case, each on a store newStore makes.
+func StoreSuite(t *testing.T, newStore func(t *testing.T) recorder.Store) {
+	cases := []struct {
+		name string
+		fn   func(t *testing.T, s recorder.Store)
+	}{
+		{"run-merge", runMerge},
+		{"run-stale-status", runStaleStatus},
+		{"run-not-found", runNotFound},
+		{"calls-merge", callsMerge},
+		{"calls-before-run", callsBeforeRun},
+		{"heads", heads},
+		{"copies", copies},
+		{"query-filters", queryFilters},
+		{"query-pages", queryPages},
+		{"query-refused", queryRefused},
+		{"prune-stages", pruneStages},
+		{"prune-per-flow", prunePerFlow},
+		{"prune-archive", pruneArchive},
+		{"prune-archive-fails", pruneArchiveFails},
+		{"prune-batches", pruneBatches},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { c.fn(t, newStore(t)) })
+	}
+}
+
+var t0 = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+func put(t *testing.T, s recorder.Store, w recorder.Run) {
+	t.Helper()
+	if err := s.PutRun(context.Background(), w); err != nil {
+		t.Fatalf("PutRun %s: %v", w.ID, err)
+	}
+}
+
+func putCalls(t *testing.T, s recorder.Store, run workflow.RunID, calls ...recorder.Call) {
+	t.Helper()
+	if err := s.PutCalls(context.Background(), run, calls); err != nil {
+		t.Fatalf("PutCalls %s: %v", run, err)
+	}
+}
+
+func get(t *testing.T, s recorder.Store, id workflow.RunID) recorder.Run {
+	t.Helper()
+	r, err := s.Run(context.Background(), id)
+	if err != nil {
+		t.Fatalf("Run %s: %v", id, err)
+	}
+	return r
+}
+
+func runMerge(t *testing.T, s recorder.Store) {
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, Version: 1, Instance: "i1", At: t0})
+	put(t, s, recorder.Run{ID: "r1", Flow: "order", Key: "k", Labels: map[string]string{"a": "1"}, Source: "api", Created: t0.Add(-time.Minute),
+		Status: workflow.StatusDone, At: t0.Add(time.Second), Ended: t0.Add(time.Second), Output: []byte(`{"n":1}`), OutputSize: 7,
+		OutputCodec: "json", Input: []byte(`{"in":1}`), InputSize: 8, Generation: 2, Attempt: 3, Synced: "fp1"})
+	// a second writer names the run again: what names it is filled once
+	put(t, s, recorder.Run{ID: "r1", Flow: "other", Key: "k2", Labels: map[string]string{"b": "2"}, Source: "cron", Created: t0})
+	r := get(t, s, "r1")
+	if r.Flow != "order" || r.Key != "k" || r.Source != "api" || r.Labels["a"] != "1" || len(r.Labels) != 1 || !r.Created.Equal(t0.Add(-time.Minute)) {
+		t.Fatalf("names replaced: %+v", r)
+	}
+	if r.Status != workflow.StatusDone || string(r.Output) != `{"n":1}` || r.OutputSize != 7 || r.OutputCodec != "json" || string(r.Input) != `{"in":1}` {
+		t.Fatalf("status write lost: %+v", r)
+	}
+	if r.Version != 1 || r.Instance != "i1" || r.Generation != 2 || r.Attempt != 3 || r.Synced != "fp1" || !r.Ended.Equal(t0.Add(time.Second)) {
+		t.Fatalf("fields: %+v", r)
+	}
+	// a done notice without the output keeps the output the copy had
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0.Add(2 * time.Second)})
+	if r := get(t, s, "r1"); string(r.Output) != `{"n":1}` || r.Synced != "fp1" {
+		t.Fatalf("a done notice dropped the output or the sync mark: %+v", r)
+	}
+	// a reset makes it run again: the old result goes, the error is the new one
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusFailed, Err: &recorder.Error{Msg: "boom", Code: "permanent"}, At: t0.Add(3 * time.Second)})
+	if r := get(t, s, "r1"); r.Status != workflow.StatusFailed || r.Output != nil || r.Err == nil || r.Err.Msg != "boom" || r.Err.Code != "permanent" {
+		t.Fatalf("failed after done: %+v", r)
+	}
+}
+
+func runStaleStatus(t *testing.T, s recorder.Store) {
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0.Add(time.Minute), Ended: t0})
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0})
+	if r := get(t, s, "r1"); r.Status != workflow.StatusDone || !r.At.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("a stale status took the run back: %+v", r)
+	}
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusQueued, At: t0.Add(time.Minute)})
+	if r := get(t, s, "r1"); r.Status != workflow.StatusQueued {
+		t.Fatalf("a status seen at the same time did not win: %+v", r)
+	}
+}
+
+func runNotFound(t *testing.T, s recorder.Store) {
+	if _, err := s.Run(context.Background(), "nope"); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("got %v, want ErrNotFound", err)
+	}
+}
+
+func call(key string, attempt int, st journal.Status, at time.Time) recorder.Call {
+	return recorder.Call{Instance: "i1", Attempt: attempt, Key: key, ID: key, Kind: journal.KindDo, Status: st, At: at}
+}
+
+func callsMerge(t *testing.T, s recorder.Store) {
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0})
+	done := call("a#0", 1, journal.StatusDone, t0)
+	done.Output, done.OutputSize, done.Seq, done.Tries = []byte(`1`), 1, 1, 1
+	done.Err = nil
+	putCalls(t, s, "r1", call("a#0", 1, journal.StatusRunning, t0), done)
+	// a late running notice never takes a finished call back, even when newer
+	putCalls(t, s, "r1", call("a#0", 1, journal.StatusRunning, t0.Add(time.Hour)))
+	// a retry then a newer done; a stale retry after it is ignored
+	putCalls(t, s, "r1", call("b#0", 1, journal.StatusRetry, t0.Add(time.Second)))
+	putCalls(t, s, "r1", call("b#0", 1, journal.StatusRunning, t0))
+	// the same key in the next attempt is another call
+	failed := call("a#0", 2, journal.StatusFailed, t0)
+	failed.Err, failed.Seq = &recorder.Error{Msg: "no", Code: "permanent"}, 3
+	putCalls(t, s, "r1", failed)
+	r := get(t, s, "r1")
+	if len(r.Calls) != 3 {
+		t.Fatalf("calls %d, want 3: %+v", len(r.Calls), r.Calls)
+	}
+	byID := map[recorder.CallIdentity]recorder.Call{}
+	for _, c := range r.Calls {
+		if c.Run != "r1" {
+			t.Fatalf("call run %q", c.Run)
+		}
+		byID[c.Identity()] = c
+	}
+	if c := byID[recorder.CallIdentity{Instance: "i1", Attempt: 1, Key: "a#0"}]; c.Status != journal.StatusDone || string(c.Output) != "1" || c.Seq != 1 {
+		t.Fatalf("finished call taken back: %+v", c)
+	}
+	if c := byID[recorder.CallIdentity{Instance: "i1", Attempt: 1, Key: "b#0"}]; c.Status != journal.StatusRetry {
+		t.Fatalf("stale call write won: %+v", c)
+	}
+	if c := byID[recorder.CallIdentity{Instance: "i1", Attempt: 2, Key: "a#0"}]; c.Err == nil || c.Err.Code != "permanent" {
+		t.Fatalf("second attempt: %+v", c)
+	}
+	if r.Calls[0].Seq != 0 || r.Calls[1].Seq != 1 || r.Calls[2].Seq != 3 {
+		t.Fatalf("calls not in Seq order: %+v", r.Calls)
+	}
+}
+
+func callsBeforeRun(t *testing.T, s recorder.Store) {
+	putCalls(t, s, "r1", call("a#0", 1, journal.StatusDone, t0))
+	if _, err := s.Run(context.Background(), "r1"); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("a run with only calls: %v", err)
+	}
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0})
+	if r := get(t, s, "r1"); len(r.Calls) != 1 {
+		t.Fatalf("calls written before the run were lost: %+v", r.Calls)
+	}
+}
+
+func heads(t *testing.T, s recorder.Store) {
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Synced: "x"})
+	put(t, s, recorder.Run{ID: "r2", Status: workflow.StatusWaiting, At: t0.Add(time.Second)})
+	h, err := s.Heads(context.Background(), []workflow.RunID{"r1", "r2", "r3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h) != 2 || h["r1"].Synced != "x" || h["r1"].Status != workflow.StatusDone || h["r2"].Status != workflow.StatusWaiting ||
+		!h["r2"].At.Equal(t0.Add(time.Second)) {
+		t.Fatalf("heads %+v", h)
+	}
+}
+
+func copies(t *testing.T, s recorder.Store) {
+	in := recorder.Run{ID: "r1", Labels: map[string]string{"a": "1"}, Status: workflow.StatusDone, At: t0, Output: []byte("x"), OutputSize: 1}
+	put(t, s, in)
+	in.Labels["a"], in.Output[0] = "changed", 'y'
+	r := get(t, s, "r1")
+	if r.Labels["a"] != "1" || string(r.Output) != "x" {
+		t.Fatalf("the store kept the caller's maps or slices: %+v", r)
+	}
+	r.Labels["a"], r.Output[0] = "changed", 'y'
+	if r := get(t, s, "r1"); r.Labels["a"] != "1" || string(r.Output) != "x" {
+		t.Fatalf("a read shares the store's state: %+v", r)
+	}
+}
+
+func seed(t *testing.T, s recorder.Store, n int, mk func(i int) recorder.Run) {
+	for i := range n {
+		put(t, s, mk(i))
+	}
+}
+
+func queryFilters(t *testing.T, s recorder.Store) {
+	seed(t, s, 6, func(i int) recorder.Run {
+		r := recorder.Run{ID: workflow.RunID(fmt.Sprintf("r%d", i)), Flow: []string{"a", "b"}[i%2], Created: t0.Add(time.Duration(i) * time.Minute), At: t0,
+			Status: []workflow.RunStatus{workflow.StatusDone, workflow.StatusFailed, workflow.StatusWaiting}[i%3], Source: []string{"api", "cron"}[i/3]}
+		if i < 4 {
+			r.Labels = map[string]string{"tenant": fmt.Sprint(i % 2), "x": "y"}
+		}
+		return r
+	})
+	cases := []struct {
+		q    recorder.Query
+		want []workflow.RunID
+	}{
+		{recorder.Query{}, []workflow.RunID{"r5", "r4", "r3", "r2", "r1", "r0"}},
+		{recorder.Query{Flow: "a"}, []workflow.RunID{"r4", "r2", "r0"}},
+		{recorder.Query{Statuses: []workflow.RunStatus{workflow.StatusDone, workflow.StatusWaiting}}, []workflow.RunID{"r5", "r3", "r2", "r0"}},
+		{recorder.Query{Labels: map[string]string{"tenant": "1", "x": "y"}}, []workflow.RunID{"r3", "r1"}},
+		{recorder.Query{Source: "cron"}, []workflow.RunID{"r5", "r4", "r3"}},
+		{recorder.Query{From: t0.Add(time.Minute), To: t0.Add(3 * time.Minute)}, []workflow.RunID{"r2", "r1"}},
+		{recorder.Query{Flow: "b", Source: "api"}, []workflow.RunID{"r1"}},
+	}
+	for i, c := range cases {
+		p, err := s.Runs(context.Background(), c.q)
+		if err != nil {
+			t.Fatalf("case %d: %v", i, err)
+		}
+		if got := ids(p.Runs); fmt.Sprint(got) != fmt.Sprint(c.want) || p.Next != "" {
+			t.Fatalf("case %d: got %v next %q, want %v", i, got, p.Next, c.want)
+		}
+	}
+}
+
+func ids(runs []recorder.Run) []workflow.RunID {
+	out := make([]workflow.RunID, len(runs))
+	for i, r := range runs {
+		out[i] = r.ID
+		if r.Calls != nil {
+			panic("a listing carries calls")
+		}
+	}
+	return out
+}
+
+func queryPages(t *testing.T, s recorder.Store) {
+	// ties on Created are ordered by id, descending, and a run with no
+	// created time (seen only through notices) is listed last
+	seed(t, s, 7, func(i int) recorder.Run {
+		r := recorder.Run{ID: workflow.RunID(fmt.Sprintf("r%d", i)), Created: t0.Add(time.Duration(i/2) * time.Minute), Status: workflow.StatusDone, At: t0}
+		if i == 6 {
+			r.Created = time.Time{}
+		}
+		return r
+	})
+	putCalls(t, s, "r1", call("a#0", 1, journal.StatusDone, t0))
+	var got []workflow.RunID
+	q := recorder.Query{Limit: 2}
+	for pages := 0; ; pages++ {
+		if pages > 10 {
+			t.Fatal("paging does not end")
+		}
+		p, err := s.Runs(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, ids(p.Runs)...)
+		if p.Next == "" {
+			break
+		}
+		q.Cursor = p.Next
+	}
+	want := []workflow.RunID{"r5", "r4", "r3", "r2", "r1", "r0", "r6"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("pages %v, want %v", got, want)
+	}
+}
+
+func queryRefused(t *testing.T, s recorder.Store) {
+	for i, q := range []recorder.Query{{Limit: -1}, {Limit: recorder.MaxLimit + 1}, {Cursor: "!!"}, {From: t0, To: t0}} {
+		if _, err := s.Runs(context.Background(), q); !errors.Is(err, workflow.ErrMisuse) {
+			t.Fatalf("case %d: got %v, want ErrMisuse", i, err)
+		}
+	}
+}
+
+// ended seeds a run that ended at t0 with one call.
+func ended(t *testing.T, s recorder.Store, id workflow.RunID, flow string, st workflow.RunStatus, endedAt time.Time) {
+	put(t, s, recorder.Run{ID: id, Flow: flow, Status: st, At: endedAt, Ended: endedAt})
+	putCalls(t, s, id, call("a#0", 1, journal.StatusDone, endedAt))
+}
+
+func pruneStages(t *testing.T, s recorder.Store) {
+	ctx := context.Background()
+	ended(t, s, "old", "f", workflow.StatusDone, t0)
+	ended(t, s, "mid", "f", workflow.StatusCancelled, t0.Add(20*time.Hour))
+	ended(t, s, "new", "f", workflow.StatusDone, t0.Add(47*time.Hour))
+	ended(t, s, "failed", "f", workflow.StatusFailed, t0)
+	ended(t, s, "changed", "f", workflow.StatusChanged, t0)
+	put(t, s, recorder.Run{ID: "live", Flow: "f", Status: workflow.StatusWaiting, At: t0})
+	ret := recorder.Retention{Rule: recorder.Rule{Calls: time.Hour, Runs: 40 * time.Hour}}
+	now := t0.Add(48 * time.Hour)
+	res, err := s.Prune(ctx, now, ret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Deleted != 1 || res.Trimmed != 2 || res.Archived != 0 {
+		t.Fatalf("result %+v", res)
+	}
+	if _, err := s.Run(ctx, "old"); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("old run kept: %v", err)
+	}
+	for _, id := range []workflow.RunID{"mid", "new"} {
+		if r := get(t, s, id); !r.Trimmed || len(r.Calls) != 0 {
+			t.Fatalf("%s not trimmed: %+v", id, r)
+		}
+	}
+	for _, id := range []workflow.RunID{"failed", "changed"} {
+		if r := get(t, s, id); r.Trimmed || len(r.Calls) != 1 {
+			t.Fatalf("a %s run was pruned: %+v", id, r)
+		}
+	}
+	// a second prune finds nothing more to do
+	if res, err := s.Prune(ctx, now, ret); err != nil || res != (recorder.PruneResult{}) {
+		t.Fatalf("second prune %+v %v", res, err)
+	}
+	if _, err := s.Prune(ctx, now, recorder.Retention{Rule: recorder.Rule{Runs: -1}}); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("negative age: %v", err)
+	}
+}
+
+func prunePerFlow(t *testing.T, s recorder.Store) {
+	ctx := context.Background()
+	ended(t, s, "a", "audit", workflow.StatusDone, t0)
+	ended(t, s, "b", "other", workflow.StatusDone, t0)
+	ret := recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}, PerFlow: map[string]recorder.Rule{"audit": {}}}
+	if _, err := s.Prune(ctx, t0.Add(48*time.Hour), ret); err != nil {
+		t.Fatal(err)
+	}
+	if r := get(t, s, "a"); r.Trimmed || len(r.Calls) != 1 {
+		t.Fatalf("the per-flow rule did not keep it: %+v", r)
+	}
+	if _, err := s.Run(ctx, "b"); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("the default rule did not apply: %v", err)
+	}
+}
+
+func pruneArchive(t *testing.T, s recorder.Store) {
+	ctx := context.Background()
+	ended(t, s, "a", "f", workflow.StatusDone, t0)
+	ended(t, s, "b", "f", workflow.StatusDone, t0)
+	var got []recorder.Run
+	ret := recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}, Archive: func(_ context.Context, runs []recorder.Run) error {
+		got = append(got, runs...)
+		return nil
+	}}
+	res, err := s.Prune(ctx, t0.Add(2*time.Hour), ret)
+	if err != nil || res.Archived != 2 || res.Deleted != 2 {
+		t.Fatalf("prune %+v %v", res, err)
+	}
+	if len(got) != 2 || len(got[0].Calls) != 1 || len(got[1].Calls) != 1 {
+		t.Fatalf("archive got %+v", got)
+	}
+}
+
+func pruneArchiveFails(t *testing.T, s recorder.Store) {
+	ctx := context.Background()
+	ended(t, s, "a", "f", workflow.StatusDone, t0)
+	boom := errors.New("archive down")
+	ret := recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}, Archive: func(context.Context, []recorder.Run) error { return boom }}
+	if _, err := s.Prune(ctx, t0.Add(2*time.Hour), ret); !errors.Is(err, boom) {
+		t.Fatalf("got %v, want the archive's error", err)
+	}
+	if r := get(t, s, "a"); len(r.Calls) != 1 {
+		t.Fatalf("a run was deleted although its archive failed: %+v", r)
+	}
+}
+
+func pruneBatches(t *testing.T, s recorder.Store) {
+	ctx := context.Background()
+	for i := range 5 {
+		ended(t, s, workflow.RunID(fmt.Sprintf("r%d", i)), "f", workflow.StatusDone, t0)
+	}
+	var sizes []int
+	ret := recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}, Batch: 2, Archive: func(_ context.Context, runs []recorder.Run) error {
+		sizes = append(sizes, len(runs))
+		return nil
+	}}
+	res, err := s.Prune(ctx, t0.Add(2*time.Hour), ret)
+	if err != nil || res.Deleted != 5 {
+		t.Fatalf("prune %+v %v", res, err)
+	}
+	if fmt.Sprint(sizes) != "[2 2 1]" {
+		t.Fatalf("batches %v, want [2 2 1]", sizes)
+	}
+}

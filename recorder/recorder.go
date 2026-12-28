@@ -1,0 +1,166 @@
+package recorder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Recorder turns what an engine observes into Store writes. Its Observer
+// never blocks; Run writes what it buffered. Nothing runs until Run.
+type Recorder struct {
+	store   Store
+	opt     options
+	queue   chan item
+	running atomic.Bool
+	dropped atomic.Int64
+	failed  atomic.Int64
+	written atomic.Int64
+}
+
+// item is one buffered notice, or a flush marker.
+type item struct {
+	o     workflow.Observed
+	at    time.Time
+	flush chan struct{}
+}
+
+// New makes a recorder over a store.
+func New(store Store, opts ...Option) (*Recorder, error) {
+	if store == nil {
+		return nil, fmt.Errorf("%w: recorder: no store", workflow.ErrMisuse)
+	}
+	o := newOptions(opts)
+	return &Recorder{store: store, opt: o, queue: make(chan item, o.buffer)}, nil
+}
+
+// Store is the recorder's store.
+func (r *Recorder) Store() Store { return r.store }
+
+// Observer is the recorder as a workflow.Observer: engine.Observe(rec.Observer())
+// or workflow.Observe for RunInline. It stamps the notice with the
+// recorder's clock and hands it to the writer; when the buffer is full the
+// notice is dropped and counted.
+func (r *Recorder) Observer() workflow.Observer {
+	return func(o workflow.Observed) {
+		select {
+		case r.queue <- item{o: o, at: r.opt.clock.Now()}:
+		default:
+			r.dropped.Add(1)
+			r.opt.fail(OpDrop, fmt.Errorf("%w: run %s", ErrDropped, o.Run))
+		}
+	}
+}
+
+// Run writes buffered notices until ctx ends, then writes what is still
+// buffered and returns nil. One Run at a time: a second returns ErrMisuse.
+func (r *Recorder) Run(ctx context.Context) error {
+	if !r.running.CompareAndSwap(false, true) {
+		return fmt.Errorf("%w: recorder: Run is already running", workflow.ErrMisuse)
+	}
+	defer r.running.Store(false)
+	for {
+		select {
+		case it := <-r.queue:
+			r.handle(ctx, it)
+		case <-ctx.Done():
+			r.drain(context.WithoutCancel(ctx))
+			return nil
+		}
+	}
+}
+
+// drain writes what the buffer holds now.
+func (r *Recorder) drain(ctx context.Context) {
+	for {
+		select {
+		case it := <-r.queue:
+			r.handle(ctx, it)
+		default:
+			return
+		}
+	}
+}
+
+// Flush waits until every notice buffered before it was written (or failed).
+// It needs Run to be running.
+func (r *Recorder) Flush(ctx context.Context) error {
+	done := make(chan struct{})
+	select {
+	case r.queue <- item{flush: done}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Stats counts what the recorder did since it was made.
+type Stats struct {
+	Written int64 // notices written
+	Failed  int64 // notices whose write failed
+	Dropped int64 // notices dropped on a full buffer
+}
+
+// Stats reads the counters.
+func (r *Recorder) Stats() Stats {
+	return Stats{Written: r.written.Load(), Failed: r.failed.Load(), Dropped: r.dropped.Load()}
+}
+
+// handle writes one notice.
+func (r *Recorder) handle(ctx context.Context, it item) {
+	if it.flush != nil {
+		close(it.flush)
+		return
+	}
+	op, err := r.write(ctx, it)
+	if err != nil {
+		r.failed.Add(1)
+		r.opt.fail(op, fmt.Errorf("recorder: run %s: %w", it.o.Run, err))
+		return
+	}
+	r.written.Add(1)
+}
+
+// write turns a notice into one store write.
+func (r *Recorder) write(ctx context.Context, it item) (WriteOp, error) {
+	o := it.o
+	if o.Record.Key == "" {
+		return OpRun, r.store.PutRun(ctx, r.runOf(o, it.at))
+	}
+	return OpCalls, r.store.PutCalls(ctx, o.Run, []Call{r.opt.call(o.Run, o.Flow, o.Instance, o.Record, it.at)})
+}
+
+// runOf is a status notice as a run write.
+func (r *Recorder) runOf(o workflow.Observed, at time.Time) Run {
+	w := Run{ID: o.Run, Flow: o.Flow, Version: o.Version, Instance: o.Instance, Status: o.Status, At: at}
+	if o.Status == journal.RunContinued && o.Next != "" {
+		w.Instance = o.Next
+	}
+	if o.Err != nil {
+		w.Err = r.opt.errText(o.Flow, "", o.Err.Error(), codeOf(o.Err))
+	}
+	if o.Status.Stopped() {
+		w.Ended = at
+	}
+	return w
+}
+
+// codeOf is the journal code of an error the engine hands an observer, when
+// it carries one.
+func codeOf(err error) string {
+	var ce *workflow.CallError
+	if errors.As(err, &ce) {
+		return ce.Code
+	}
+	return ""
+}

@@ -1,0 +1,500 @@
+package recorder_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/recorder"
+	"github.com/ubgo/workflow/recorder/recordertest"
+)
+
+func slogString(k, v string) slog.Attr { return slog.String(k, v) }
+
+func TestMemoryStore(t *testing.T) {
+	recordertest.StoreSuite(t, func(*testing.T) recorder.Store { return recorder.NewMemoryStore() })
+}
+
+func TestNewRefusesNoStore(t *testing.T) {
+	if _, err := recorder.New(nil); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// The observer copies each status change and each saved record; by default
+// no output is kept, only its size, and event lines are.
+func TestObserverRecordsRun(t *testing.T) {
+	r := newRig(t, rigOpts{observe: true}, greet)
+	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1", Secret: "pw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	run := r.run(h.Ref().ID)
+	if run.Flow != "greet" || run.Status != workflow.StatusDone || run.Version != 1 || run.Instance == "" || !run.Ended.Equal(t0) || !run.At.Equal(t0) {
+		t.Fatalf("run %+v", run)
+	}
+	if run.Synced != "" || run.Input != nil || run.Output != nil {
+		t.Fatalf("an observer filled what only a reconcile can: %+v", run)
+	}
+	price, ok := call(run, "price#0")
+	if !ok || price.Kind != journal.KindRun || price.Status != journal.StatusDone || price.Output != nil || price.OutputSize == 0 || price.Instance != run.Instance {
+		t.Fatalf("price %+v (found %v)", price, ok)
+	}
+	note, ok := call(run, "note#0")
+	if !ok || note.Kind != journal.KindEvent || !strings.Contains(string(note.Output), "priced") || !strings.Contains(string(note.Output), "tok-1") {
+		t.Fatalf("note %+v", note)
+	}
+	if st := r.rec.Stats(); st.Dropped != 0 || st.Failed != 0 || st.Written == 0 {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+// Kept bodies pass the Redactor first; one over the bound is dropped with
+// its size kept.
+func TestRedactAndBound(t *testing.T) {
+	red, err := recorder.JSONPaths("secret", "attrs.token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Outputs(1 << 10), recorder.Redact(red)}}, greet)
+	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	run := r.run(h.Ref().ID)
+	price, _ := call(run, "price#0")
+	if string(price.Output) != `{"secret":"[REDACTED]","total":42}` {
+		t.Fatalf("price output %s", price.Output)
+	}
+	note, _ := call(run, "note#0")
+	if strings.Contains(string(note.Output), "tok-1") || !strings.Contains(string(note.Output), recorder.Redacted) {
+		t.Fatalf("event line %s", note.Output)
+	}
+
+	small := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Outputs(5), recorder.Events(0)}}, greet)
+	h, err = greet.Start(small.ctx, small.eng, order{ID: "o2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	small.settle()
+	run = small.run(h.Ref().ID)
+	price, _ = call(run, "price#0")
+	note, _ = call(run, "note#0")
+	if price.Output != nil || price.OutputSize <= 5 || note.Output != nil || note.OutputSize == 0 {
+		t.Fatalf("bounds: price %+v note %+v", price, note)
+	}
+}
+
+func TestJSONPathsRefusesEmptySegment(t *testing.T) {
+	if _, err := recorder.JSONPaths("a..b"); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestJSONPathsShapes(t *testing.T) {
+	red, err := recorder.JSONPaths("users.*.token", "list.1", "deep.a.b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := []byte(`{"users":[{"token":"x","n":1},{"token":"y"}],"list":[1,2,3],"deep":{"a":{"b":5,"c":6}}}`)
+	got := string(red.Redact(recorder.PayloadInfo{}, in))
+	want := `{"deep":{"a":{"b":"[REDACTED]","c":6}},"list":[1,"[REDACTED]",3],"users":[{"n":1,"token":"[REDACTED]"},{"token":"[REDACTED]"}]}`
+	if got != want {
+		t.Fatalf("got %s\nwant %s", got, want)
+	}
+	plain := []byte(`{"z":1, "a":2}`)
+	if got := red.Redact(recorder.PayloadInfo{}, plain); string(got) != string(plain) {
+		t.Fatalf("a body with nothing to redact changed: %s", got)
+	}
+	if got := red.Redact(recorder.PayloadInfo{}, []byte("not json")); string(got) != "not json" {
+		t.Fatalf("a body that is not JSON changed: %s", got)
+	}
+}
+
+// A notice that finds the buffer full is dropped, never blocking the pass;
+// the reconciler then copies the run in full from the engine.
+func TestObserverNeverBlocksAndReconcileFills(t *testing.T) {
+	r := newRig(t, rigOpts{observe: true, noRun: true, rec: []recorder.Option{recorder.Buffer(1)}}, greet)
+	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Result(r.ctx); err != nil { // the pass ended although nothing reads the buffer
+		t.Fatal(err)
+	}
+	st := r.rec.Stats()
+	if st.Dropped == 0 || r.errs.count(recorder.OpDrop) != int(st.Dropped) {
+		t.Fatalf("stats %+v, drop errors %d", st, r.errs.count(recorder.OpDrop))
+	}
+	if _, err := r.store.Run(r.ctx, h.Ref().ID); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("the run is in the history before any write: %v", err)
+	}
+
+	rc := r.reconciler()
+	rep := r.once(rc)
+	if rep.Runs != 1 || rep.Copied != 1 || rep.Calls < 2 || !rep.Wrapped {
+		t.Fatalf("report %+v", rep)
+	}
+	run := r.run(h.Ref().ID)
+	row, err := r.eng.Get(r.ctx, h.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != workflow.StatusDone || run.Synced != recorder.Fingerprint(row) || !run.Created.Equal(row.Created) {
+		t.Fatalf("run %+v", run)
+	}
+	if _, ok := call(run, "price#0"); !ok {
+		t.Fatalf("calls %+v", run.Calls)
+	}
+	if _, ok := call(run, "note#0"); !ok {
+		t.Fatalf("calls %+v", run.Calls)
+	}
+	// nothing changed: the next pass copies nothing
+	if rep := r.once(rc); rep.Copied != 0 || rep.Updated != 0 || rep.Runs != 1 {
+		t.Fatalf("second pass %+v", rep)
+	}
+}
+
+// A process that only starts runs observes nothing, and an operator's cancel
+// sends no notice: the reconciler records both.
+func TestReconcileStartOnlyAndCancel(t *testing.T) {
+	r := newRig(t, rigOpts{observe: true, noWorker: true}, greet)
+	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"}, workflow.Labels(map[string]string{"tenant": "t1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.rec.Flush(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.Run(r.ctx, h.Ref().ID); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("a start sent a notice after all (good news: update this test): %v", err)
+	}
+	rc := r.reconciler()
+	if rep := r.once(rc); rep.Updated != 1 || rep.Copied != 0 {
+		t.Fatalf("report %+v", rep)
+	}
+	run := r.run(h.Ref().ID)
+	if run.Status != workflow.StatusQueued || run.Flow != "greet" || run.Labels["tenant"] != "t1" || run.Created.IsZero() || run.Synced != "" {
+		t.Fatalf("queued run %+v", run)
+	}
+	if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
+		t.Fatal(err)
+	}
+	if rep := r.once(rc); rep.Copied != 1 {
+		t.Fatalf("report after cancel %+v", rep)
+	}
+	if run := r.run(h.Ref().ID); run.Status != workflow.StatusCancelled || run.Synced == "" {
+		t.Fatalf("cancelled run %+v", run)
+	}
+}
+
+// A failed run keeps its error with the journal's code, redacted; a reset
+// after the fix keeps both attempts of the call apart.
+func TestReconcileFailedAndReset(t *testing.T) {
+	broken.Store(true)
+	t.Cleanup(func() { broken.Store(false) })
+	mask := recorder.RedactFunc(func(info recorder.PayloadInfo, b []byte) []byte {
+		if info.Kind != recorder.PayloadError {
+			return b
+		}
+		return []byte(strings.ReplaceAll(string(b), "4242", "****"))
+	})
+	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Redact(mask)}}, flaky)
+	h, err := flaky.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	run := r.run(h.Ref().ID)
+	if run.Status != workflow.StatusFailed || run.Err == nil || strings.Contains(run.Err.Msg, "4242") || !strings.Contains(run.Err.Msg, "****") {
+		t.Fatalf("observed failure %+v err %+v", run, run.Err)
+	}
+	charge, _ := call(run, "charge#0")
+	if charge.Status != journal.StatusFailed || charge.Err == nil || strings.Contains(charge.Err.Msg, "4242") || charge.Err.Code == "" {
+		t.Fatalf("charge %+v err %+v", charge, charge.Err)
+	}
+	rc := r.reconciler()
+	r.once(rc)
+	if run := r.run(h.Ref().ID); run.Err == nil || !strings.Contains(run.Err.Code, "permanent") || strings.Contains(run.Err.Msg, "4242") {
+		t.Fatalf("reconciled failure %+v", run.Err)
+	}
+
+	broken.Store(false)
+	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "charge#0"}); err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	r.once(rc)
+	run = r.run(h.Ref().ID)
+	if run.Status != workflow.StatusDone || run.Err != nil || run.Attempt != 2 {
+		t.Fatalf("after reset %+v", run)
+	}
+	var attempts []string
+	for _, c := range run.Calls {
+		if c.Key == "charge#0" {
+			attempts = append(attempts, string(c.Status))
+		}
+	}
+	if strings.Join(attempts, ",") != "failed,done" {
+		t.Fatalf("charge attempts %v in %+v", attempts, run.Calls)
+	}
+
+	// a history that saw no notice at all gets both attempts from the journal
+	fresh := recorder.NewMemoryStore()
+	rec, err := recorder.New(fresh, recorder.Clock(r.c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := recorder.FromEngine(r.eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frc, err := rec.Reconciler(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := frc.Once(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := fresh.Run(r.ctx, h.Ref().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts = nil
+	for _, c := range copied.Calls {
+		if c.Key == "charge#0" {
+			attempts = append(attempts, fmt.Sprintf("%d:%s", c.Attempt, c.Status))
+		}
+	}
+	if strings.Join(attempts, ",") != "1:failed,2:done" {
+		t.Fatalf("copied attempts %v in %+v", attempts, copied.Calls)
+	}
+}
+
+// Inputs are closed by default and kept only when asked, by the reconciler.
+func TestInputsOptIn(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		var opts []recorder.Option
+		if keep {
+			opts = append(opts, recorder.Inputs(1<<10), recorder.Outputs(1<<10))
+		}
+		r := newRig(t, rigOpts{observe: true, rec: opts}, greet)
+		h, err := greet.Start(r.ctx, r.eng, order{ID: "o1", Secret: "pw"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.settle()
+		r.once(r.reconciler())
+		run := r.run(h.Ref().ID)
+		if run.InputSize == 0 || run.OutputSize == 0 {
+			t.Fatalf("sizes %+v", run)
+		}
+		if keep != (run.Input != nil) || keep != (run.Output != nil) {
+			t.Fatalf("keep %v: input %q output %q", keep, run.Input, run.Output)
+		}
+		if keep && (!strings.Contains(string(run.Input), `"pw"`) || !strings.Contains(string(run.Output), "42")) {
+			t.Fatalf("input %s output %s", run.Input, run.Output)
+		}
+	}
+}
+
+// A pass reads a bounded number of pages and the next goes on from there.
+func TestReconcilePaging(t *testing.T) {
+	r := newRig(t, rigOpts{noWorker: true}, greet)
+	for range 7 {
+		if _, err := greet.Start(r.ctx, r.eng, order{ID: "o"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rc := r.reconciler(recorder.PageSize(2), recorder.Pages(2))
+	if rep := r.once(rc); rep.Runs != 4 || rep.Updated != 4 || rep.Wrapped {
+		t.Fatalf("first %+v", rep)
+	}
+	if rep := r.once(rc); rep.Runs != 3 || rep.Updated != 3 || !rep.Wrapped {
+		t.Fatalf("second %+v", rep)
+	}
+	if rep := r.once(rc); rep.Runs != 4 || rep.Updated != 0 || rep.Wrapped {
+		t.Fatalf("third %+v", rep)
+	}
+	p, err := r.store.Runs(r.ctx, recorder.Query{Flow: "greet", Statuses: []workflow.RunStatus{workflow.StatusQueued}})
+	if err != nil || len(p.Runs) != 7 {
+		t.Fatalf("history %d runs, %v", len(p.Runs), err)
+	}
+}
+
+// A run the observer saw stop but whose copy was never checked is copied
+// once, and a store write that fails is reported and tried again.
+func TestReconcileRetriesFailedWrite(t *testing.T) {
+	r := newRig(t, rigOpts{observe: true}, greet)
+	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	src, err := recorder.FromEngine(r.eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := &failingStore{Store: r.store, fail: true}
+	rec, err := recorder.New(failing, recorder.Clock(r.c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := rec.Reconciler(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := rc.Once(r.ctx)
+	if err == nil || rep.Failed != 1 || rep.Copied != 0 {
+		t.Fatalf("report %+v err %v", rep, err)
+	}
+	if run := r.run(h.Ref().ID); run.Synced != "" {
+		t.Fatalf("marked synced although the copy failed: %+v", run)
+	}
+	failing.fail = false
+	if rep, err := rc.Once(r.ctx); err != nil || rep.Copied != 1 {
+		t.Fatalf("retry %+v %v", rep, err)
+	}
+}
+
+type failingStore struct {
+	recorder.Store
+	fail bool
+}
+
+func (s *failingStore) PutCalls(ctx context.Context, run workflow.RunID, calls []recorder.Call) error {
+	if s.fail {
+		return errors.New("store down")
+	}
+	return s.Store.PutCalls(ctx, run, calls)
+}
+
+// The reconciler needs the query and view abilities.
+func TestFromEngineRefuses(t *testing.T) {
+	r := newRig(t, rigOpts{noWorker: true})
+	bare := engineOnly{r.be}
+	if _, err := recorder.FromEngine(engineNew(bare)); !errors.Is(err, workflow.ErrUnsupported) {
+		t.Fatalf("got %v", err)
+	}
+	// a backend that has the methods but declares the ability off is refused too
+	if _, err := recorder.FromEngine(engineNew(noQuery{r.be})); !errors.Is(err, workflow.ErrUnsupported) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := recorder.FromEngine(nil); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := r.rec.Reconciler(nil); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Run passes on the recorder's clock and prunes with its retention: a run
+// past the retention leaves the history (after the archive took it).
+func TestReconcilerRunAndRetain(t *testing.T) {
+	r := newRig(t, rigOpts{observe: true}, greet)
+	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	archived := make(chan []recorder.Run, 1)
+	rc := r.reconciler(recorder.Every(time.Minute), recorder.Retain(recorder.Retention{
+		Rule: recorder.Rule{Calls: 10 * time.Minute, Runs: time.Hour},
+		Archive: func(_ context.Context, runs []recorder.Run) error {
+			archived <- runs
+			return nil
+		},
+	}))
+	base := r.c.Pending() // the worker's own timers
+	ctx, stop := context.WithCancel(r.ctx)
+	done := make(chan error, 1)
+	go func() { done <- rc.Run(ctx) }()
+	if err := r.c.BlockUntil(r.ctx, base+1); err != nil {
+		t.Fatal(err)
+	}
+	if run := r.run(h.Ref().ID); run.Synced == "" || run.Trimmed {
+		t.Fatalf("after the first pass %+v", run)
+	}
+	if err := rc.Run(ctx); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("a second Run: %v", err)
+	}
+	advance := func(d time.Duration) {
+		t.Helper()
+		r.c.Advance(d)
+		if err := r.c.BlockUntil(r.ctx, base+1); err != nil { // the next pass ran and waits again
+			t.Fatal(err)
+		}
+	}
+	for range 11 {
+		advance(time.Minute)
+	}
+	if run := r.run(h.Ref().ID); !run.Trimmed || len(run.Calls) != 0 {
+		t.Fatalf("calls kept past their age: %+v", run)
+	}
+	for range 50 {
+		advance(time.Minute)
+	}
+	select {
+	case runs := <-archived:
+		if len(runs) != 1 || runs[0].ID != h.Ref().ID {
+			t.Fatalf("archived %+v", runs)
+		}
+	default:
+		t.Fatal("nothing archived")
+	}
+	if _, err := r.store.Run(r.ctx, h.Ref().ID); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("run kept past its age: %v", err)
+	}
+	// the engine still keeps the run: the next pass does not copy it back
+	advance(time.Minute)
+	if _, err := r.store.Run(r.ctx, h.Ref().ID); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("a pruned run was copied back: %v", err)
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// RunInline takes the same observer.
+func TestInline(t *testing.T) {
+	store := recorder.NewMemoryStore()
+	rec, err := recorder.New(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- rec.Run(ctx) }()
+	var runID workflow.RunID
+	obs := rec.Observer()
+	if _, err := workflow.RunInline(ctx, greet, order{ID: "o1"}, workflow.Observe(func(o workflow.Observed) {
+		runID = o.Run
+		obs(o)
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run, err := store.Run(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != workflow.StatusDone || len(run.Calls) != 2 {
+		t.Fatalf("inline run %+v", run)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

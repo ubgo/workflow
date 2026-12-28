@@ -1,0 +1,90 @@
+package recorder
+
+import (
+	"errors"
+
+	"github.com/ubgo/workflow/clock"
+)
+
+// Defaults of a Recorder.
+const (
+	DefaultBuffer = 1024 // notices waiting for the writer
+	DefaultEvents = 4096 // bytes of an event line
+)
+
+// Option sets up a Recorder.
+type Option func(*options)
+
+type options struct {
+	clock   clock.Clock
+	buffer  int
+	outputs int // max bytes of an output kept; 0: none
+	inputs  int // max bytes of an input kept; 0: none
+	events  int
+	redact  Redactor
+	onError func(op WriteOp, err error)
+}
+
+// Clock sets the clock that stamps what the recorder sees; the default is
+// the wall clock.
+func Clock(c clock.Clock) Option { return func(o *options) { o.clock = c } }
+
+// Buffer is how many notices may wait for the writer; a notice that finds it
+// full is dropped and the Reconciler fills the gap. 0 or less: DefaultBuffer.
+func Buffer(n int) Option { return func(o *options) { o.buffer = n } }
+
+// Outputs keeps run results, call results and kept signals up to max bytes
+// each, after redaction. By default none is kept: only its size.
+func Outputs(max int) Option { return func(o *options) { o.outputs = max } }
+
+// Inputs keeps each run's start input up to max bytes, after redaction. By
+// default none is kept. Only the Reconciler reads inputs (from the engine's
+// view of the run); an Observer never sees one.
+func Inputs(max int) Option { return func(o *options) { o.inputs = max } }
+
+// Events keeps event lines up to max bytes each, after redaction; 0 keeps
+// none. The default is DefaultEvents.
+func Events(max int) Option { return func(o *options) { o.events = max } }
+
+// Redact sets the Redactor every kept body and error message passes first.
+func Redact(r Redactor) Option { return func(o *options) { o.redact = r } }
+
+// OnError is told of every write that failed and every notice dropped. A
+// failed write never fails a run. The default ignores them; Recorder.Stats
+// counts them either way.
+func OnError(f func(op WriteOp, err error)) Option { return func(o *options) { o.onError = f } }
+
+// WriteOp is what failed.
+type WriteOp string
+
+// The writes a recorder makes.
+const (
+	OpRun       WriteOp = "run"       // a run write from a notice
+	OpCalls     WriteOp = "calls"     // a call write from a notice
+	OpDrop      WriteOp = "drop"      // a notice found the buffer full
+	OpReconcile WriteOp = "reconcile" // a reconcile pass
+	OpPrune     WriteOp = "prune"     // a retention pass
+)
+
+// ErrDropped is the error OnError gets with OpDrop.
+var ErrDropped = errors.New("recorder: the buffer is full; the notice was dropped")
+
+func newOptions(opts []Option) options {
+	o := options{clock: clock.Real{}, buffer: DefaultBuffer, events: DefaultEvents}
+	for _, f := range opts {
+		f(&o)
+	}
+	if o.buffer <= 0 {
+		o.buffer = DefaultBuffer
+	}
+	if o.clock == nil {
+		o.clock = clock.Real{}
+	}
+	return o
+}
+
+func (o *options) fail(op WriteOp, err error) {
+	if o.onError != nil {
+		o.onError(op, err)
+	}
+}

@@ -1,0 +1,266 @@
+package recorder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Defaults of a Reconciler.
+const (
+	DefaultEvery = 30 * time.Second // between two passes of Run
+	DefaultPage  = 100              // runs read per page
+	DefaultPages = 10               // pages read per pass
+	callChunk    = 500              // calls per PutCalls
+)
+
+// Reconciler fills what the Recorder's observer missed (the observer sees
+// each notice at most once, so a copy that must be complete reads the
+// journal too: design 4.2, D11). Each pass reads the engine's runs a page at
+// a time, going on from where the last pass stopped and starting again at
+// the first page after the last, and for each run:
+//
+//   - a run that stopped (done, cancelled, failed, changed) whose row
+//     changed since it was last copied in full is copied in full from the
+//     engine's view of it: the run, every call of every attempt and
+//     generation the engine keeps, and the lines on its page;
+//   - a run still going whose status in the history differs takes the
+//     engine's status;
+//   - anything else is left alone.
+//
+// With Retain, a run not in the history whose end is already past the
+// retention's age is not copied, so a pruned run is never copied back while
+// the engine still keeps it.
+//
+// It never changes a run on the engine. It shares the Recorder's store,
+// clock, bounds and Redactor, so its copies are kept as the observer's are.
+// A run the engine pruned before any copy was made cannot be filled.
+type Reconciler struct {
+	rec     *Recorder
+	src     Source
+	every   time.Duration
+	page    int
+	pages   int
+	flow    string
+	retain  *Retention
+	mu      sync.Mutex
+	cursor  workflow.RunID
+	running atomic.Bool
+}
+
+// ReconcileOption sets up a Reconciler.
+type ReconcileOption func(*Reconciler)
+
+// Every is the pause between two passes of Run; 0 or less: DefaultEvery.
+func Every(d time.Duration) ReconcileOption { return func(r *Reconciler) { r.every = d } }
+
+// PageSize is how many runs one read takes; 0 or less: DefaultPage.
+func PageSize(n int) ReconcileOption { return func(r *Reconciler) { r.page = n } }
+
+// Pages bounds the pages one pass reads; 0 or less: DefaultPages.
+func Pages(n int) ReconcileOption { return func(r *Reconciler) { r.pages = n } }
+
+// OnlyFlow scopes the reconciler to one flow's runs, for an engine other
+// apps share.
+func OnlyFlow(name string) ReconcileOption { return func(r *Reconciler) { r.flow = name } }
+
+// Retain prunes the store with this retention after each pass of Run.
+func Retain(ret Retention) ReconcileOption { return func(r *Reconciler) { r.retain = &ret } }
+
+// Reconciler makes a reconciler that fills this recorder's store from src.
+func (r *Recorder) Reconciler(src Source, opts ...ReconcileOption) (*Reconciler, error) {
+	if src == nil {
+		return nil, fmt.Errorf("%w: recorder: no source", workflow.ErrMisuse)
+	}
+	rc := &Reconciler{rec: r, src: src}
+	for _, o := range opts {
+		o(rc)
+	}
+	if rc.every <= 0 {
+		rc.every = DefaultEvery
+	}
+	if rc.page <= 0 {
+		rc.page = DefaultPage
+	}
+	if rc.pages <= 0 {
+		rc.pages = DefaultPages
+	}
+	if rc.retain != nil {
+		if _, err := rc.retain.BatchSize(); err != nil {
+			return nil, err
+		}
+	}
+	return rc, nil
+}
+
+// Report says what one pass did.
+type Report struct {
+	Runs    int  // runs read from the engine
+	Copied  int  // runs copied in full
+	Updated int  // runs whose status was taken from the engine
+	Calls   int  // calls written by full copies
+	Failed  int  // runs whose copy failed (the next pass tries again)
+	Expired int  // runs not in the history and already past its retention: not copied
+	Wrapped bool // the pass read the last page: the next starts at the first
+}
+
+// Once runs one pass. A run whose copy fails is counted and the pass goes
+// on; the error returned joins those failures with any read error.
+func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	var rep Report
+	var errs []error
+	for range rc.pages {
+		readAt := rc.rec.opt.clock.Now()
+		p, err := rc.src.Query(ctx, engine.RunQuery{Flow: rc.flow, After: rc.cursor, Limit: rc.page})
+		if err != nil {
+			return rep, errors.Join(append(errs, fmt.Errorf("recorder: query: %w", err))...)
+		}
+		if err := rc.handlePage(ctx, p.Runs, readAt, &rep); err != nil {
+			errs = append(errs, err)
+		}
+		rc.cursor = p.Next
+		if p.Next == "" {
+			rep.Wrapped = true
+			break
+		}
+	}
+	return rep, errors.Join(errs...)
+}
+
+// handlePage compares one page of rows with the history.
+func (rc *Reconciler) handlePage(ctx context.Context, rows []engine.RunRow, readAt time.Time, rep *Report) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]workflow.RunID, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	heads, err := rc.rec.store.Heads(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("recorder: heads: %w", err)
+	}
+	var errs []error
+	for _, row := range rows {
+		rep.Runs++
+		h, known := heads[row.ID]
+		if !known && rc.retain != nil {
+			if _, drop := rc.retain.Due(Run{Flow: row.Flow, Status: row.Status, Ended: row.Ended}, readAt); drop {
+				rep.Expired++
+				continue // past the history's retention: it would be pruned at once
+			}
+		}
+		switch {
+		case row.Status.Stopped() && (!known || h.Synced != Fingerprint(row)):
+			n, err := rc.copyRun(ctx, row, readAt)
+			if err != nil {
+				rep.Failed++
+				errs = append(errs, fmt.Errorf("recorder: copy %s: %w", row.ID, err))
+				continue
+			}
+			rep.Copied++
+			rep.Calls += n
+		case !row.Status.Stopped() && (!known || h.Status != row.Status):
+			if err := rc.rec.store.PutRun(ctx, rc.rowRun(row, readAt)); err != nil {
+				rep.Failed++
+				errs = append(errs, fmt.Errorf("recorder: update %s: %w", row.ID, err))
+				continue
+			}
+			rep.Updated++
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Fingerprint names the state of an engine row the Reconciler copied: a row
+// with another fingerprint changed since.
+func Fingerprint(row engine.RunRow) string {
+	return fmt.Sprintf("%s|%s|%d|%d|%d|%s", row.Status, row.Instance, row.Generation, row.Attempt, row.Records,
+		row.Ended.UTC().Format(time.RFC3339Nano))
+}
+
+// rowRun is an engine row as a status write.
+func (rc *Reconciler) rowRun(row engine.RunRow, readAt time.Time) Run {
+	o := &rc.rec.opt
+	w := Run{ID: row.ID, Flow: row.Flow, Key: row.Key, Version: row.Pin, Instance: row.Instance, Generation: row.Generation,
+		Attempt: row.Attempt, Labels: row.Labels, Source: row.Source, Status: row.Status, Created: row.Created, Ended: row.Ended, At: readAt}
+	if row.Err != nil {
+		w.Err = o.errText(row.Flow, "", row.Err.Msg, row.Err.Code)
+	}
+	return w
+}
+
+// copyRun copies a run in full from the engine's view of it, the calls
+// first, so a run row marked synced always has its calls.
+func (rc *Reconciler) copyRun(ctx context.Context, row engine.RunRow, readAt time.Time) (int, error) {
+	o := &rc.rec.opt
+	v, err := rc.src.View(ctx, row.ID)
+	if err != nil {
+		return 0, err
+	}
+	var calls []Call
+	add := func(instance string, recs []journal.Record) {
+		for _, rec := range recs {
+			calls = append(calls, o.call(v.Run, v.Flow, instance, rec, readAt))
+		}
+	}
+	for _, s := range v.Past {
+		add(s.Instance, s.Records)
+	}
+	add(v.Instance, v.Records)
+	add("", v.Page)
+	for start := 0; start < len(calls); start += callChunk {
+		if err := rc.rec.store.PutCalls(ctx, v.Run, calls[start:min(start+callChunk, len(calls))]); err != nil {
+			return 0, err
+		}
+	}
+	w := Run{ID: v.Run, Flow: v.Flow, Key: v.Key, Version: v.Pin, Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt,
+		Labels: v.Labels, Source: row.Source, Status: v.Status, Created: v.Created, Ended: v.Ended, At: readAt, Synced: Fingerprint(row),
+		OutputCodec: v.OutputCodec, InputCodec: v.InputCodec}
+	w.Output, w.OutputSize = o.body(PayloadInfo{Kind: PayloadOutput, Flow: v.Flow, Codec: v.OutputCodec}, v.Output, o.outputs)
+	w.Input, w.InputSize = o.body(PayloadInfo{Kind: PayloadInput, Flow: v.Flow, Codec: v.InputCodec}, v.StartInput, o.inputs)
+	if v.Err != nil {
+		w.Err = o.errText(v.Flow, "", v.Err.Msg, v.Err.Code)
+	}
+	if err := rc.rec.store.PutRun(ctx, w); err != nil {
+		return 0, err
+	}
+	return len(calls), nil
+}
+
+// Run runs a pass at once and then every interval, on the recorder's clock,
+// until ctx ends; then it returns nil. A failed pass or prune goes to the
+// recorder's OnError and the next pass tries again. One Run at a time: a
+// second returns ErrMisuse.
+func (rc *Reconciler) Run(ctx context.Context) error {
+	if !rc.running.CompareAndSwap(false, true) {
+		return fmt.Errorf("%w: recorder: the reconciler is already running", workflow.ErrMisuse)
+	}
+	defer rc.running.Store(false)
+	for {
+		if _, err := rc.Once(ctx); err != nil && ctx.Err() == nil {
+			rc.rec.opt.fail(OpReconcile, err)
+		}
+		if rc.retain != nil && ctx.Err() == nil {
+			if _, err := rc.rec.store.Prune(ctx, rc.rec.opt.clock.Now(), *rc.retain); err != nil && ctx.Err() == nil {
+				rc.rec.opt.fail(OpPrune, err)
+			}
+		}
+		t := rc.rec.opt.clock.NewTimer(rc.every)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil
+		case <-t.C():
+		}
+	}
+}

@@ -1,0 +1,34 @@
+// Package recorder keeps a run history the app owns (design decision D11).
+//
+// While a run is kept, its journal is its history. The recorder copies that
+// history to long-term storage, so it outlives the engine's retention: one
+// run row per run, and one row per saved call, event and kept signal.
+//
+// It has two halves:
+//
+//   - Recorder.Observer is a workflow.Observer. The engine hands it every
+//     saved record and every change of a run's status, at most once. It
+//     never blocks: a notice goes into a bounded buffer that Recorder.Run
+//     writes to the Store, and a notice that finds the buffer full is
+//     dropped and counted.
+//   - Reconciler fills what the observer missed. A crash between a save and
+//     its notice loses that notice, a full buffer drops one, a process that
+//     only starts runs (engine.StartOnly) runs no pass and sees nothing, and
+//     a cancel by an operator sends no notice. The reconciler reads the
+//     engine's runs (Query) and copies each run that stopped from the
+//     engine's whole view of it (the journal), so a finished run's copy is
+//     complete. A run still going gets its status from the engine's row.
+//
+// Every write is an upsert merged by MergeRun and MergeCall, so the two
+// halves, several processes and repeated writes land on one copy.
+//
+// Payloads are closed by default: no input or output is kept unless the app
+// asks (Outputs, Inputs), every kept body passes the Redactor first, and a
+// body over the bound is dropped with its size kept. Retention prunes in two
+// stages (the calls first, the run row later) and can hand rows to an
+// archive before they are deleted.
+//
+// Bring your own store by implementing Store; recordertest.StoreSuite proves
+// it. MemoryStore is the in-process one; recorder/sqlrecorder keeps the
+// history in a SQL database.
+package recorder

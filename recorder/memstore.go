@@ -1,0 +1,212 @@
+package recorder
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/ubgo/workflow"
+)
+
+// MemoryStore is a Store in this process: for tests, tools and apps that keep
+// their history elsewhere through Retention.Archive. Its zero value is not
+// usable: call NewMemoryStore.
+type MemoryStore struct {
+	mu    sync.Mutex
+	runs  map[workflow.RunID]*Run
+	calls map[workflow.RunID]map[CallIdentity]*Call
+}
+
+// NewMemoryStore returns an empty store.
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{runs: map[workflow.RunID]*Run{}, calls: map[workflow.RunID]map[CallIdentity]*Call{}}
+}
+
+// PutRun implements Store.
+func (s *MemoryStore) PutRun(_ context.Context, w Run) error {
+	if w.ID == "" {
+		return fmt.Errorf("%w: recorder: a run write needs an id", workflow.ErrMisuse)
+	}
+	w = w.Clone()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := MergeRun(s.runs[w.ID], w)
+	s.runs[w.ID] = &r
+	return nil
+}
+
+// PutCalls implements Store.
+func (s *MemoryStore) PutCalls(_ context.Context, run workflow.RunID, calls []Call) error {
+	if run == "" {
+		return fmt.Errorf("%w: recorder: a call write needs a run id", workflow.ErrMisuse)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.calls[run]
+	if m == nil {
+		m = map[CallIdentity]*Call{}
+		s.calls[run] = m
+	}
+	for _, w := range calls {
+		w = w.Clone()
+		w.Run = run
+		id := w.Identity()
+		c := MergeCall(m[id], w)
+		m[id] = &c
+	}
+	return nil
+}
+
+// Heads implements Store.
+func (s *MemoryStore) Heads(_ context.Context, ids []workflow.RunID) (map[workflow.RunID]Head, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[workflow.RunID]Head, len(ids))
+	for _, id := range ids {
+		if r, ok := s.runs[id]; ok {
+			out[id] = Head{Status: r.Status, At: r.At, Synced: r.Synced}
+		}
+	}
+	return out, nil
+}
+
+// Run implements Store.
+func (s *MemoryStore) Run(_ context.Context, id workflow.RunID) (Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[id]
+	if !ok {
+		return Run{}, fmt.Errorf("%w: recorder: run %s", workflow.ErrNotFound, id)
+	}
+	out := r.Clone()
+	out.Calls = s.callsOf(id)
+	return out, nil
+}
+
+// callsOf copies a run's calls, in order. The caller holds mu.
+func (s *MemoryStore) callsOf(id workflow.RunID) []Call {
+	calls := make([]Call, 0, len(s.calls[id]))
+	for _, c := range s.calls[id] {
+		calls = append(calls, c.Clone())
+	}
+	SortCalls(calls)
+	return calls
+}
+
+// Runs implements Store.
+func (s *MemoryStore) Runs(_ context.Context, q Query) (Page, error) {
+	limit, err := q.Check()
+	if err != nil {
+		return Page{}, err
+	}
+	created, after, _ := DecodeCursor(q.Cursor)
+	s.mu.Lock()
+	var all []Run
+	for _, r := range s.runs {
+		if q.Matches(*r) && (q.Cursor == "" || After(*r, created, after)) {
+			all = append(all, r.Clone())
+		}
+	}
+	s.mu.Unlock()
+	slices.SortFunc(all, func(a, b Run) int {
+		if c := b.Created.Compare(a.Created); c != 0 {
+			return c
+		}
+		return cmpDesc(a.ID, b.ID)
+	})
+	var p Page
+	if len(all) > limit {
+		all = all[:limit]
+		p.Next = EncodeCursor(all[limit-1])
+	}
+	p.Runs = all
+	return p, nil
+}
+
+func cmpDesc(a, b workflow.RunID) int {
+	switch {
+	case a > b:
+		return -1
+	case a < b:
+		return 1
+	}
+	return 0
+}
+
+// Prune implements Store.
+func (s *MemoryStore) Prune(ctx context.Context, now time.Time, ret Retention) (PruneResult, error) {
+	batch, err := ret.BatchSize()
+	if err != nil {
+		return PruneResult{}, err
+	}
+	var res PruneResult
+	for {
+		trim, drop := s.due(now, ret, batch)
+		if len(trim) == 0 && len(drop) == 0 {
+			return res, nil
+		}
+		s.trim(trim)
+		res.Trimmed += len(trim)
+		if len(drop) == 0 {
+			continue
+		}
+		if ret.Archive != nil {
+			if err := ret.Archive(ctx, s.copies(drop)); err != nil {
+				return res, fmt.Errorf("recorder: archive: %w", err)
+			}
+			res.Archived += len(drop)
+		}
+		s.drop(drop)
+		res.Deleted += len(drop)
+	}
+}
+
+// due picks up to batch runs of each stage.
+func (s *MemoryStore) due(now time.Time, ret Retention, batch int) (trim, drop []workflow.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, r := range s.runs {
+		t, d := ret.Due(*r, now)
+		if t { // dropping calls in memory needs no batch
+			trim = append(trim, id)
+		}
+		if d && len(drop) < batch {
+			drop = append(drop, id)
+		}
+	}
+	return trim, drop
+}
+
+func (s *MemoryStore) trim(ids []workflow.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		delete(s.calls, id)
+		s.runs[id].Trimmed = true
+	}
+}
+
+func (s *MemoryStore) copies(ids []workflow.RunID) []Run {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Run, 0, len(ids))
+	for _, id := range ids {
+		r := s.runs[id].Clone()
+		r.Calls = s.callsOf(id)
+		out = append(out, r)
+	}
+	return out
+}
+
+func (s *MemoryStore) drop(ids []workflow.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		delete(s.runs, id)
+		delete(s.calls, id)
+	}
+}
+
+var _ Store = (*MemoryStore)(nil)

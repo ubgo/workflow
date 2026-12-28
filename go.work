@@ -47,4 +47,7 @@ use (
 	// ./sentry is a separate module: it needs sentry-go, which an app that
 	// does not report to Sentry never downloads.
 	./sentry
+	// ./recorder is its own module: an app that keeps no run history never
+	// downloads it.
+	./recorder
 )

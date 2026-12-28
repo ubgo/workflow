@@ -1,0 +1,165 @@
+package recorder
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// Run is one run as the history keeps it. As a write (Store.PutRun), a zero
+// field means "not known by this writer"; MergeRun says how it lands.
+type Run struct {
+	ID         workflow.RunID
+	Flow       string
+	Key        string
+	Version    int    // the version whose body runs it (the pin)
+	Instance   string // the current generation's instance id
+	Generation int
+	Attempt    int
+	Labels     map[string]string
+	Source     string // who started it
+	Status     workflow.RunStatus
+	Err        *Error // why it failed, changed or was cancelled
+
+	// Output is the run's result after redaction, nil when not kept
+	// (Outputs); OutputSize is its size before that.
+	Output      []byte
+	OutputSize  int
+	OutputCodec string
+
+	// Input is the run's start input after redaction, nil when not kept
+	// (Inputs); InputSize is its size before that. Only the Reconciler
+	// writes it: an Observer never sees an input.
+	Input      []byte
+	InputSize  int
+	InputCodec string
+
+	Created time.Time // on the engine's clock; zero when only notices were seen
+	Ended   time.Time // when it stopped (done, cancelled, failed, changed)
+
+	// At is when the status this row holds was seen, on the writer's clock:
+	// the newer status wins (MergeRun).
+	At time.Time
+
+	// Synced names the engine row the Reconciler last copied in full; ""
+	// when it never did. A write with "" leaves it.
+	Synced string
+
+	// Trimmed: the first stage of retention dropped the run's calls.
+	Trimmed bool
+
+	// Calls is every call of the run, in Seq order. Store.Run fills it;
+	// listings leave it nil.
+	Calls []Call
+}
+
+// Error is an error as the history keeps it.
+type Error struct {
+	Msg  string
+	Code string // the journal's codes, joined with "+"; "" when not known
+}
+
+// Call is one saved record of a run: a call, an event or a kept signal. It
+// is found by (Run, Instance, Attempt, Key).
+type Call struct {
+	Run      workflow.RunID
+	Instance string // the generation that saved it; "" for a line the library wrote on the run's page
+	Attempt  int    // the run's attempt that made it
+	Key      string // its position, "charge#0"
+	ID       string // the author's id, or a kept signal's name
+	Kind     journal.Kind
+	Action   string
+	Status   journal.Status
+	Child    string // a Call's child run key
+	Tries    int
+	Snoozes  int
+
+	// Output is the call's result, event line or signal after redaction,
+	// nil when not kept; OutputSize is its size before that.
+	Output      []byte
+	OutputSize  int
+	OutputCodec string
+
+	Err     *Error
+	Started time.Time
+	Ended   time.Time
+	Seq     int64 // the engine's order of creation within the run
+
+	// At is when this state of the call was seen, on the writer's clock.
+	At time.Time
+}
+
+// Finished reports whether the call will not run again in its attempt.
+func (c Call) Finished() bool {
+	return c.Status == journal.StatusDone || c.Status == journal.StatusFailed
+}
+
+// Head is what the Reconciler compares with the engine's row.
+type Head struct {
+	Status workflow.RunStatus
+	At     time.Time
+	Synced string
+}
+
+// Clone returns a deep copy.
+func (r Run) Clone() Run {
+	r.Labels = maps.Clone(r.Labels)
+	r.Err = r.Err.clone()
+	r.Output = slices.Clone(r.Output)
+	r.Input = slices.Clone(r.Input)
+	if r.Calls != nil {
+		calls := make([]Call, len(r.Calls))
+		for i, c := range r.Calls {
+			calls[i] = c.Clone()
+		}
+		r.Calls = calls
+	}
+	return r
+}
+
+// Clone returns a deep copy.
+func (c Call) Clone() Call {
+	c.Err = c.Err.clone()
+	c.Output = slices.Clone(c.Output)
+	return c
+}
+
+func (e *Error) clone() *Error {
+	if e == nil {
+		return nil
+	}
+	c := *e
+	return &c
+}
+
+// CallIdentity is a call's identity within its run.
+type CallIdentity struct {
+	Instance string
+	Attempt  int
+	Key      string
+}
+
+// Identity is the call's identity within its run.
+func (c Call) Identity() CallIdentity {
+	return CallIdentity{Instance: c.Instance, Attempt: c.Attempt, Key: c.Key}
+}
+
+// SortCalls orders calls as Store.Run returns them: by Seq, then instance,
+// attempt and key.
+func SortCalls(calls []Call) {
+	slices.SortStableFunc(calls, func(a, b Call) int {
+		switch {
+		case a.Seq != b.Seq:
+			return cmp.Compare(a.Seq, b.Seq)
+		case a.Instance != b.Instance:
+			return cmp.Compare(a.Instance, b.Instance)
+		case a.Attempt != b.Attempt:
+			return cmp.Compare(a.Attempt, b.Attempt)
+		}
+		return cmp.Compare(a.Key, b.Key)
+	})
+}

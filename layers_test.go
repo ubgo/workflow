@@ -62,6 +62,8 @@ var layers = map[string]layer{
 	"otel":                         operations,
 	"otel/sdktest":                 repository,
 	"sentry":                       operations,
+	"recorder":                     operations,
+	"recorder/recordertest":        operations,
 }
 
 // layerPrefixes cover the modules whose packages all share one layer.
