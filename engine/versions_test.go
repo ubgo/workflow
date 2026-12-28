@@ -63,8 +63,12 @@ func count(r *rig, eng *engine.Engine, pin int) engine.VersionCount {
 
 // The version tools on one story: v1 runs wait when the only live worker
 // left has v2.
-func TestVersionTools(t *testing.T) {
-	r := newFakeRig(t)
+// strandedV1 starts three v1 runs and one v2 run on a node that serves both,
+// stops it, and starts a new engine that serves v2 only: the v1 runs are
+// stranded there. It returns that engine, the v1 runs and the stop of the
+// new worker.
+func strandedV1(t *testing.T, r *rig) (*engine.Engine, []workflow.RunRef, func()) {
+	t.Helper()
 	v1, v2 := verFlow(1), verFlow(2)
 	wa := r.eng.Worker()
 	if err := wa.Register(v1, v2); err != nil {
@@ -106,7 +110,6 @@ func TestVersionTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop2 := r.stoppable(w2)
-	defer stop2()
 	r.eventually("the stranded warning", func() bool { return strings.Contains(r.log.String(), "stranded runs") })
 	if c := count(r, eng2, 1); c.Runs != 3 || c.Served {
 		t.Fatalf("v1 count on the new engine %+v, want 3 unserved", c)
@@ -114,6 +117,14 @@ func TestVersionTools(t *testing.T) {
 	if _, err := v1.Start(r.ctx, eng2, in{ID: "e"}); !errors.Is(err, engine.ErrWouldStrand) {
 		t.Fatalf("typed start of an unserved older version: %v, want ErrWouldStrand", err)
 	}
+	return eng2, olds, stop2
+}
+
+func TestVersionTools(t *testing.T) {
+	r := newFakeRig(t)
+	v1 := verFlow(1)
+	eng2, olds, stop2 := strandedV1(t, r)
+	defer stop2()
 
 	// Move: no body and no live node of v1 or v7 is refused; v2 is served here
 	if err := eng2.Move(r.ctx, olds[0], 7); !errors.Is(err, workflow.ErrMisuse) {
