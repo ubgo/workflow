@@ -15,17 +15,9 @@ import (
 func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRun) ([]engine.Created, error) {
 	var out []engine.Created
 	err := b.s.onTx(ctx, tx, func(ctx context.Context, x *sqlTx) error {
-		for _, nr := range runs {
-			c, err := b.create(ctx, x, nr)
-			if err != nil {
-				return err
-			}
-			if err := x.save(); err != nil { // a later run of the call finds this one's key
-				return err
-			}
-			out = append(out, c)
-		}
-		return nil
+		var err error
+		out, err = b.createIn(ctx, x, runs)
+		return err
 	})
 	if err != nil {
 		return nil, err

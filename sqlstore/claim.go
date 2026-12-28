@@ -2,6 +2,8 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -60,33 +62,182 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 }
 
 // candidates reads up to n due runs a claim may take, by priority, then
-// due time, from the claim index: claim_at is NULL for every run that is
-// not due by its state, is paused or waits for a limit slot (C5).
+// due time, from the claim index (queue, needs, rank, claim_at): claim_at is
+// NULL for every run that is not due by its state, is paused or waits for a
+// limit slot (C5). The claim walks the index one part at a time: the
+// queues it serves (all of them, one probe each, when it names none), in
+// each the needs values the worker holds (one probe each; a value it does
+// not hold is never read), in each the ranks (one probe each), and reads
+// one range of due rows per part. A row that is not due (running under a
+// lease, delayed, ended) is never scanned, so a claim costs the same with a
+// million of them as with none (6.9). The parts' rows are merged by rank,
+// due time and id.
 func (b *Backend) candidates(x *sqlTx, req engine.ClaimRequest, now time.Time, n int) ([]workflow.RunID, error) {
 	s := b.s
-	where, args := servedWhere(req)
-	q := "SELECT id FROM " + s.name(tblRuns) + " WHERE claim_at <= ? AND (" + where + ")"
-	args = append([]any{nanos(now)}, args...)
-	if len(req.Queues) > 0 {
-		q += " AND queue IN (" + marks(len(req.Queues)) + ")"
-		for _, qu := range req.Queues {
-			args = append(args, qu)
+	queues := slices.Clone(req.Queues)
+	if len(queues) == 0 {
+		var err error
+		if queues, err = x.distinct("queue", "", nil); err != nil {
+			return nil, err
 		}
 	}
-	q += " ORDER BY rank, claim_at, id LIMIT ?"
-	args = append(args, n)
+	slices.Sort(queues)
+	queues = slices.Compact(queues)
+	where, served := servedWhere(req)
+	lock := ""
 	if s.pg() {
-		q += " FOR UPDATE SKIP LOCKED"
+		lock = " FOR UPDATE SKIP LOCKED"
 	}
-	ids, err := x.strings(q, args...)
-	if err != nil {
-		return nil, err
+	rng := s.sql("SELECT id, claim_at FROM " + s.name(tblRuns) + " WHERE queue = ? AND needs = ? AND rank = ? AND claim_at <= ? AND (" + where +
+		") ORDER BY claim_at, id LIMIT ?" + lock)
+	var got []candidate
+	for _, q := range queues {
+		needs, err := x.distinct("needs", "queue = ?", []any{q})
+		if err != nil {
+			return nil, err
+		}
+		for _, nv := range needs {
+			if !holdsNeeds(req.Holds, nv) {
+				continue
+			}
+			ranks, err := x.distinctInt("rank", "queue = ? AND needs = ?", []any{q, nv})
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range ranks {
+				if better(got, r) >= n { // every later rank of this part comes after n runs already read
+					break
+				}
+				args := append([]any{q, nv, r, nanos(now)}, served...)
+				rows, err := x.tx.QueryContext(x.ctx, rng, append(args, n)...)
+				if err != nil {
+					return nil, err
+				}
+				for rows.Next() {
+					c := candidate{rank: r}
+					if err := rows.Scan(&c.id, &c.at); err != nil {
+						_ = rows.Close()
+						return nil, err
+					}
+					got = append(got, c)
+				}
+				if err := rows.Close(); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
-	out := make([]workflow.RunID, len(ids))
-	for i, id := range ids {
-		out[i] = workflow.RunID(id)
+	slices.SortFunc(got, func(a, b candidate) int {
+		if a.rank != b.rank {
+			return cmp(a.rank, b.rank)
+		}
+		if a.at != b.at {
+			return cmp(a.at, b.at)
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	out := make([]workflow.RunID, 0, min(n, len(got)))
+	for _, c := range got[:min(n, len(got))] {
+		out = append(out, workflow.RunID(c.id))
 	}
 	return out, nil
+}
+
+// candidate is one due row a part of the claim index gave.
+type candidate struct {
+	id   string
+	rank int64
+	at   int64
+}
+
+func cmp(a, b int64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// better counts the rows already read whose rank comes before r.
+func better(got []candidate, r int64) int {
+	n := 0
+	for _, c := range got {
+		if c.rank < r {
+			n++
+		}
+	}
+	return n
+}
+
+// holdsNeeds reports whether a worker holding have opens runs whose needs
+// column is needs (needsOf).
+func holdsNeeds(have []string, needs string) bool {
+	if needs == "" {
+		return true
+	}
+	for _, n := range strings.Split(needs, "\n") {
+		if !slices.Contains(have, n) {
+			return false
+		}
+	}
+	return true
+}
+
+// distinct lists the distinct values of the text column col among the run
+// rows that match cond, in order: one index probe per value (a loose index
+// scan), however many rows each value has.
+func (x *sqlTx) distinct(col, cond string, args []any) ([]string, error) {
+	s := x.s
+	base := "SELECT " + col + " FROM " + s.name(tblRuns) + " WHERE "
+	if cond != "" {
+		base += cond + " AND "
+	}
+	first := s.sql(strings.TrimSuffix(strings.TrimSuffix(base, " AND "), " WHERE ") + " ORDER BY " + col + " LIMIT 1")
+	next := s.sql(base + col + " > ? ORDER BY " + col + " LIMIT 1")
+	var out []string
+	for {
+		var v string
+		var err error
+		if len(out) == 0 {
+			err = x.tx.QueryRowContext(x.ctx, first, args...).Scan(&v)
+		} else {
+			err = x.tx.QueryRowContext(x.ctx, next, append(slices.Clone(args), out[len(out)-1])...).Scan(&v)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+}
+
+// distinctInt is distinct for an integer column.
+func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
+	s := x.s
+	base := "SELECT " + col + " FROM " + s.name(tblRuns) + " WHERE " + cond
+	first := s.sql(base + " ORDER BY " + col + " LIMIT 1")
+	next := s.sql(base + " AND " + col + " > ? ORDER BY " + col + " LIMIT 1")
+	var out []int64
+	for {
+		var v int64
+		var err error
+		if len(out) == 0 {
+			err = x.tx.QueryRowContext(x.ctx, first, args...).Scan(&v)
+		} else {
+			err = x.tx.QueryRowContext(x.ctx, next, append(slices.Clone(args), out[len(out)-1])...).Scan(&v)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
 }
 
 // servedWhere is the condition "a body of this worker runs the run's pin"
@@ -151,7 +302,7 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req eng
 		return engine.Claimed{}, false, err
 	}
 	m := x.rows[id]
-	m.leaseUntil, m.holder, m.blocked = nanos(now.Add(req.Lease)), req.Node, ""
+	m.leaseUntil, m.holder, m.blocked, m.recheck = nanos(now.Add(req.Lease)), req.Node, "", 0
 	return engine.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg}, true, nil
 }
 

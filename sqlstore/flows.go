@@ -249,7 +249,7 @@ func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string) erro
 }
 
 // renewed refreshes a node's time on a flow's row after a renewal, at most
-// once per quarter of the flow's LiveWithin. A failure is not the
+// once a second per flow and node. A failure is not the
 // renewal's: the next claim records the node again.
 func (b *Backend) renewed(ctx context.Context, flow, node string) {
 	if node == "" {
@@ -263,7 +263,7 @@ func (b *Backend) renewed(ctx context.Context, flow, node string) {
 	}
 	s := b.s
 	_, err := s.db.ExecContext(ctx, s.sql("UPDATE "+s.name(tblNodes)+" SET seen = ? WHERE flow = ? AND node = ?"), nanos(s.clock.now()), flow, node)
-	if err == nil && ok {
+	if err == nil { // a node this process has not served yet is marked too, so it writes once a second at most
 		b.mark(flow, node, last.served)
 	}
 }

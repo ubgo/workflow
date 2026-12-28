@@ -70,7 +70,7 @@ func (b *Backend) Now(ctx context.Context) (time.Time, error) { return b.s.Now(c
 
 // Snapshot implements journal.Journal.
 func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
-	return b.s.Store.Snapshot(ctx, run)
+	return b.s.Store.Snapshot(reading(ctx), run)
 }
 
 // Put implements journal.Journal.
@@ -103,12 +103,12 @@ func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.R
 
 // Input implements journal.Journal.
 func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) ([]byte, error) {
-	return b.s.Store.Input(ctx, run, key)
+	return b.s.Store.Input(reading(ctx), run, key)
 }
 
 // View implements engine.Viewer.
 func (b *Backend) View(ctx context.Context, run workflow.RunID) (journal.View, error) {
-	return b.s.Store.View(ctx, run)
+	return b.s.Store.View(reading(ctx), run)
 }
 
 // leased reports whether lease is the run's current one.

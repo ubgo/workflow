@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -18,6 +21,9 @@ type table struct{ s *Store }
 
 // Update implements journal.Table.
 func (t *table) Update(ctx context.Context, fn func(journal.Tx) error) error {
+	if _, in := ctx.Value(txKey{t.s}).(*sqlTx); !in && ctx.Value(readKey{}) != nil {
+		return t.s.read(ctx, func(_ context.Context, x *sqlTx) error { return fn(x) })
+	}
 	return t.s.inTx(ctx, func(_ context.Context, x *sqlTx) error { return fn(x) })
 }
 
@@ -36,6 +42,52 @@ type sqlTx struct {
 	order []journal.RunID
 	wake  map[string]bool // limit keys whose free slots this write changed
 	due   bool            // the write made a run claimable now: notify at commit
+	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
+	// that locks nothing, writes nothing and is rolled back.
+	readOnly bool
+}
+
+// forUpdate is the row lock of a read for change; a read-only transaction
+// locks nothing.
+func (x *sqlTx) forUpdate() string {
+	if x.readOnly {
+		return ""
+	}
+	return x.s.forUpdate()
+}
+
+// readKey marks a ctx whose journal call only reads (Backend.Snapshot,
+// Input, View): its Update runs in a read-only transaction.
+type readKey struct{}
+
+// reading is ctx for a journal call that only reads.
+func reading(ctx context.Context) context.Context { return context.WithValue(ctx, readKey{}, true) }
+
+// read runs fn in a transaction that sees one snapshot of the database
+// (repeatable read on Postgres; a SQLite read transaction is one snapshot),
+// takes no lock, and is rolled back: a read never waits for a writer, never
+// blocks one, and never rewrites a row.
+func (s *Store) read(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var opts *sql.TxOptions
+	if s.pg() {
+		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+	} else {
+		ctx = context.WithoutCancel(ctx) // as once: a SQLite transaction is never cut short
+	}
+	tx, err := s.db.BeginTx(ctx, opts)
+	if err != nil {
+		return err
+	}
+	x := newTx(ctx, s, tx)
+	x.readOnly = true
+	err = fn(ctx, x)
+	if rb := ignoreDone(tx.Rollback()); err == nil {
+		err = rb
+	}
+	return err
 }
 
 // rowMeta is what a transaction knows of a run row beyond the state: the
@@ -49,12 +101,14 @@ type rowMeta struct {
 	priority   int64
 	paused     bool
 	blocked    string // the limit key hash the run waits for; "" none
+	recheck    int64  // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
 	leaseUntil int64
 	holder     string
 	holds      int64 // limit slots held
 	source     string
 	tick       int64
 	recs       map[int64][]byte // the record rows as read, by rev
+	written    []any            // the columns this transaction last wrote, in runCols order
 }
 
 // kept reports whether the run's key names it after it ends.
@@ -121,12 +175,14 @@ func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
 // connection, and a connection interrupted inside a write transaction has
 // been seen to keep the database's write lock after it was given back, so
 // every later write waited for the busy timeout and failed. The
-// transaction is short (it waits at most the busy timeout for the lock);
-// a ctx cancelled before it begins still stops it.
+// transaction is short; a ctx cancelled before it begins still stops it,
+// and its deadline still bounds the wait for the write lock (lockWrite), so
+// a lease renewal never waits past the fence its caller set.
 func (s *Store) once(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	deadline, _ := ctx.Deadline()
 	if !s.pg() {
 		ctx = context.WithoutCancel(ctx)
 	}
@@ -139,7 +195,7 @@ func (s *Store) once(ctx context.Context, fn func(ctx context.Context, x *sqlTx)
 			err = errors.Join(err, ignoreDone(tx.Rollback()))
 		}
 	}()
-	if err := s.lockWrite(ctx, tx); err != nil {
+	if err := s.lockWriteBy(ctx, tx, deadline); err != nil {
 		return err
 	}
 	x := newTx(ctx, s, tx)
@@ -180,10 +236,41 @@ func ignoreDone(err error) error {
 // anything (the meta row), so two transactions never both read and then
 // deadlock upgrading to a write. Postgres locks rows as they are read.
 func (s *Store) lockWrite(ctx context.Context, tx *sql.Tx) error {
+	return s.lockWriteBy(ctx, tx, time.Time{})
+}
+
+// lockWriteBy is lockWrite that waits for the SQLite write lock at most
+// until deadline (none when zero): the busy timeout of the transaction's
+// connection is cut to the time left while it waits, then put back. A wait
+// that reaches the deadline fails with context.DeadlineExceeded.
+func (s *Store) lockWriteBy(ctx context.Context, tx *sql.Tx, deadline time.Time) (err error) {
 	if s.pg() {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE "+s.name(tblMeta)+" SET n = n + 1 WHERE id = 1")
+	if !deadline.IsZero() {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return context.DeadlineExceeded
+		}
+		var was int64
+		if err := tx.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&was); err != nil {
+			return err
+		}
+		if ms := left.Milliseconds() + 1; ms < was {
+			if _, err := tx.ExecContext(ctx, "PRAGMA busy_timeout = "+strconv.FormatInt(ms, 10)); err != nil {
+				return err
+			}
+			defer func() {
+				if _, rerr := tx.ExecContext(ctx, "PRAGMA busy_timeout = "+strconv.FormatInt(was, 10)); rerr != nil {
+					err = errors.Join(err, rerr)
+				}
+				if err != nil && !time.Now().Before(deadline) {
+					err = errors.Join(context.DeadlineExceeded, err)
+				}
+			}()
+		}
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE "+s.name(tblMeta)+" SET n = n + 1 WHERE id = 1")
 	return err
 }
 
@@ -218,10 +305,11 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 		m                       rowMeta
 		keep, lib, paused, pr   int64
 		blocked, holder, source sql.NullString
+		recheck                 sql.NullInt64
 	)
-	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, lease_until, holder, holds, source, tick, pruned FROM " +
-		s.name(tblRuns) + " WHERE id = ?" + s.forUpdate())
-	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &m.leaseUntil,
+	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, recheck_at, lease_until, holder, holds, source, tick, pruned FROM " +
+		s.name(tblRuns) + " WHERE id = ?" + x.forUpdate())
+	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &recheck, &m.leaseUntil,
 		&holder, &m.holds, &source, &m.tick, &pr)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && pr == 1 {
 		return nil, nil, nil
@@ -231,7 +319,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	}
 	m.priority = -m.priority
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
-	m.blocked, m.holder, m.source = blocked.String, holder.String, source.String
+	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
 	return blob, &m, nil
 }
 
@@ -261,6 +349,9 @@ func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta) (map[int64]*journal.St
 
 // Create implements journal.Tx.
 func (x *sqlTx) Create(st *journal.RunState) error {
+	if x.readOnly {
+		return fmt.Errorf("%w: a read creates no run", ErrInvalid)
+	}
 	if x.runs[st.Run] != nil {
 		return fmt.Errorf("sqlstore: run %s created twice", st.Run)
 	}
@@ -278,7 +369,20 @@ func (x *sqlTx) track(id journal.RunID, st *journal.RunState, m *rowMeta) {
 // whichever write stopped it; the runs waiting for those slots are made
 // due last, after every row of the transaction is written.
 func (x *sqlTx) save() error {
-	for _, id := range x.order {
+	if err := x.saveFrom(0); err != nil {
+		return err
+	}
+	return x.wakeBlocked()
+}
+
+// saveFrom writes the runs the transaction read or created from the i-th
+// on: a Create of many runs writes each new run as it goes (a later run of
+// the call finds its key) without writing the earlier ones again.
+func (x *sqlTx) saveFrom(i int) error {
+	if x.readOnly {
+		return fmt.Errorf("%w: a read writes nothing", ErrInvalid)
+	}
+	for _, id := range x.order[i:] {
 		st, m := x.runs[id], x.rows[id]
 		if st.Status.Stopped() && m.holds > 0 {
 			if err := x.release(id, false); err != nil {
@@ -289,7 +393,7 @@ func (x *sqlTx) save() error {
 			return err
 		}
 	}
-	return x.wakeBlocked()
+	return nil
 }
 
 // saveRun writes one run's row and the record rows that changed.
@@ -305,7 +409,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 }
 
 // runCols are the columns writeRow writes, in its order; id is last.
-const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, rank, paused, blocked, wake_at, claim_at, due_at, lease_until," +
+const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, recheck_at, wake_at, claim_at, due_at, lease_until," +
 	" token, holder, holds, cancel_asked, parent, source, tick, created_at, ended_at, pruned, state, id"
 
 // writeRow inserts or updates the run row: the blob and the columns
@@ -331,8 +435,14 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	if m.holder != "" {
 		holder = m.holder
 	}
+	var recheck any
 	if m.blocked != "" {
 		blocked = m.blocked
+		if m.recheck != 0 {
+			recheck = m.recheck
+		}
+	} else {
+		m.recheck = 0
 	}
 	wake := wakeAt(st, m)
 	claim := wake
@@ -344,15 +454,18 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 			return err
 		}
 		if full {
-			claim = nil
+			claim = rechecked(wake, m.recheck)
 		}
 	}
 	if c, ok := claim.(int64); ok && c <= nanos(x.s.clock.now()) {
 		x.due = true
 	}
-	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, -m.priority,
-		boolInt(m.paused), blocked, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
+	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needsOf(st), -m.priority,
+		boolInt(m.paused), blocked, recheck, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
 		nanos(st.Created), nanos(st.Ended), 0, blob, string(st.Run)}
+	if !m.created && sameCols(m.written, cols) {
+		return nil // written by this transaction already, unchanged since
+	}
 	var q string
 	if m.created {
 		q = "INSERT INTO " + s.name(tblRuns) + " (" + runCols + ") VALUES (" + strings.Repeat("?, ", len(cols)-1) + "?)"
@@ -363,8 +476,28 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	if _, err := x.tx.ExecContext(x.ctx, s.sql(q), cols...); err != nil {
 		return fmt.Errorf("sqlstore: write run %s: %w", st.Run, err)
 	}
-	m.created = false
+	m.created, m.written = false, cols
 	return nil
+}
+
+// sameCols reports whether a row's columns equal the ones last written.
+func sameCols(a, b []any) bool {
+	if a == nil || len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, xb := a[i].([]byte)
+		y, yb := b[i].([]byte)
+		switch {
+		case xb || yb:
+			if xb != yb || !bytes.Equal(x, y) {
+				return false
+			}
+		case a[i] != b[i]:
+			return false
+		}
+	}
+	return true
 }
 
 // wakeAt is when the run's state makes it claimable: a queued run's due
@@ -385,15 +518,47 @@ func wakeAt(st *journal.RunState, m *rowMeta) any {
 	case st.Status == journal.RunQueued:
 		return nanos(st.DueAt)
 	case st.Status == journal.RunWaiting:
-		if !st.DueAt.IsZero() {
-			return nanos(st.DueAt)
+		if st.DueAt.IsZero() {
+			return nil
 		}
+		// An operator's lease holds the run like a worker's (6.2,
+		// AcquireForOperator): a deadline that passes under it waits for
+		// the lease to end.
+		if d := nanos(st.DueAt); !st.Operator || m.leaseUntil <= d {
+			return d
+		}
+		return m.leaseUntil
 	case st.Status == journal.RunRunning:
 		if m.leaseUntil > 0 {
 			return m.leaseUntil
 		}
 	}
 	return nil
+}
+
+// rechecked is the claim time of a run waiting for a full key: its wake
+// time, but not before recheck, or never (nil) when it has no recheck time.
+func rechecked(wake any, recheck int64) any {
+	w, ok := wake.(int64)
+	if !ok || recheck == 0 {
+		return nil
+	}
+	return max(w, recheck)
+}
+
+// needsOf is the run's needs column: what a worker must hold to open it
+// (engine.ClaimRequest.Holds), sorted, one per line; "" when nothing.
+func needsOf(st *journal.RunState) string {
+	var out []string
+	if scheme, ok := strings.CutPrefix(st.KeyHash, "hmac-sha256/"); ok {
+		out = append(out, "hash:"+scheme)
+	}
+	out = append(out, st.NeedsKey...)
+	if len(out) == 0 {
+		return ""
+	}
+	slices.Sort(out)
+	return strings.Join(slices.Compact(out), "\n")
 }
 
 // writeRecords inserts the record versions the write made, rewrites one

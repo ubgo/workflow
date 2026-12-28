@@ -94,8 +94,16 @@ func (c *dbClock) sync(ctx context.Context) error {
 func (c *dbClock) record(t, sent time.Time, half time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.base, c.at = t, sent.Add(half)
+	c.base, c.at = t.Add(-half-clockMargin), sent.Add(half)
 }
+
+// clockMargin keeps the estimate behind the database: a reading may have
+// been taken anywhere in its round trip, so the estimate starts half a
+// round trip and a millisecond back, and then runs a thousandth slower
+// than the local clock (more than NTP ever slews it). A run created due
+// now is then due at once for the next claim, which reads the database's
+// own time; the estimate never runs ahead of it.
+const clockMargin = time.Millisecond
 
 // now is the database's time from the last reading. Before any reading it
 // is the local clock: the store reads the database before its first write
@@ -109,7 +117,8 @@ func (c *dbClock) now() time.Time {
 	if c.at.IsZero() {
 		return time.Now().UTC()
 	}
-	return c.base.Add(time.Since(c.at))
+	e := time.Since(c.at)
+	return c.base.Add(e - e/1000)
 }
 
 // txNow is the database's time read inside a transaction, for the writes

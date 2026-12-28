@@ -195,7 +195,7 @@ func (x *sqlTx) wakeBlocked() error {
 	sort.Strings(keys)
 	s := x.s
 	open := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = CASE WHEN paused = 0 THEN wake_at END WHERE blocked = ?")
-	shut := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = NULL WHERE blocked = ? AND claim_at IS NOT NULL")
+	shut := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = CASE WHEN paused = 0 THEN " + recheckedSQL + " END WHERE blocked = ?")
 	for _, k := range keys {
 		full, err := x.full(k)
 		if err != nil {
@@ -215,6 +215,17 @@ func (x *sqlTx) wakeBlocked() error {
 	}
 	clear(x.wake)
 	return nil
+}
+
+// recheckedSQL is rechecked in SQL: the claim time of a run waiting for a
+// full key.
+const recheckedSQL = "CASE WHEN recheck_at IS NULL OR wake_at IS NULL THEN NULL WHEN recheck_at > wake_at THEN recheck_at ELSE wake_at END"
+
+// claimSQL is the claim_at of a run row from its columns: wake_at while
+// nothing holds it back, the rechecked time while it waits for a full key,
+// NULL while it is paused.
+func (s *Store) claimSQL() string {
+	return "CASE WHEN paused = 1 THEN NULL WHEN " + s.notFull() + " THEN wake_at ELSE " + recheckedSQL + " END"
 }
 
 // notFull is the SQL condition that a run is not waiting for a full key,
@@ -316,7 +327,10 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 		// The run waits for this key until a claim takes it again; it is
 		// claimable while the key has a free slot (full only beside holders
 		// outside: due again at once, as on the memory backend).
-		m.blocked = rows[i].hash
+		m.blocked, m.recheck = rows[i].hash, 0
+		if !a.RecheckAt.IsZero() {
+			m.recheck = nanos(a.RecheckAt)
+		}
 		x.wake[rows[i].hash] = true
 		return false, nil
 	}

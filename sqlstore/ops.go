@@ -187,9 +187,32 @@ func (s *Store) pauseCovers(r string) string {
 	return "EXISTS (SELECT 1 FROM " + s.name(tblPauses) + " p WHERE (p.queue = '' AND p.flow = " + r + ".flow) OR (p.flow = '' AND p.queue = " + r + ".queue))"
 }
 
+// pauseLock takes the store's pause lock until the transaction ends, on
+// Postgres: shared by the writes that read the pauses for a new run,
+// exclusive for a write that changes them. Under read committed an UPDATE
+// does not see a row another transaction inserts after it began, so without
+// it a run created while a pause changed kept the old pause state for good.
+func (x *sqlTx) pauseLock(shared bool) error {
+	if !x.s.pg() {
+		return nil
+	}
+	fn := "pg_advisory_xact_lock"
+	if shared {
+		fn += "_shared"
+	}
+	_, err := x.tx.ExecContext(x.ctx, "SELECT "+fn+"(hashtext($1))", x.s.name(tblPauses))
+	return err
+}
+
 // pausedFor reports whether a pause covers a new run of the flow and queue.
+// On Postgres it first takes the pause lock shared, so a SetPaused never
+// runs between this read and the commit that writes the run: it waits, and
+// its UPDATE then sees the run (SQLite serialises every write anyway).
 func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
 	s := x.s
+	if err := x.pauseLock(true); err != nil {
+		return false, err
+	}
 	var n int
 	q := s.sql("SELECT COUNT(*) FROM " + s.name(tblPauses) + " WHERE (queue = '' AND flow = ?) OR (flow = '' AND queue = ?)")
 	err := x.tx.QueryRowContext(x.ctx, q, flow, queue).Scan(&n)
@@ -202,6 +225,9 @@ func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
 func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bool) error {
 	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
 		s := x.s
+		if err := x.pauseLock(false); err != nil {
+			return err
+		}
 		if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblPauses)+" WHERE queue = ? AND flow = ?"), t.Queue, t.Flow); err != nil {
 			return err
 		}
@@ -228,7 +254,7 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 		if _, err := x.tx.ExecContext(x.ctx, s.sql(q), arg); err != nil {
 			return err
 		}
-		q = "UPDATE " + r + " SET claim_at = CASE WHEN paused = 0 AND " + s.notFull() + " THEN wake_at END WHERE " + cover
+		q = "UPDATE " + r + " SET claim_at = " + s.claimSQL() + " WHERE " + cover
 		_, err := x.tx.ExecContext(x.ctx, s.sql(q), arg)
 		return err
 	})

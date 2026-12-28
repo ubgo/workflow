@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -13,26 +14,60 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// createChunk is how many children of one Spawn one transaction writes.
+const createChunk = 500
+
 // Create implements engine.Backend: every run of the call in one
-// transaction, so a crash leaves all of them or none.
+// transaction, so a crash leaves all of them or none; except the children of
+// a Spawn (every run has a Parent), which are written createChunk to a
+// transaction, in index order, so a crash between chunks leaves a prefix the
+// repeated Create finds by key and completes (6.2).
 func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Created, error) {
-	var out []engine.Created
-	err := b.s.inTxKeyed(ctx, func(ctx context.Context, x *sqlTx) error {
-		out = make([]engine.Created, 0, len(runs))
-		for _, nr := range runs {
-			c, err := b.create(ctx, x, nr)
-			if err != nil {
-				return err
-			}
-			if err := x.save(); err != nil { // a later run of the call finds this one's key
-				return err
-			}
-			out = append(out, c)
+	size := len(runs)
+	if size > createChunk && children(runs) {
+		size = createChunk
+	}
+	out := make([]engine.Created, 0, len(runs))
+	for len(runs) > 0 {
+		n := min(size, len(runs))
+		var part []engine.Created
+		err := b.s.inTxKeyed(ctx, func(ctx context.Context, x *sqlTx) error {
+			var err error
+			part, err = b.createIn(ctx, x, runs[:n])
+			return err
+		})
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		out, runs = append(out, part...), runs[n:]
+	}
+	return out, nil
+}
+
+// children reports whether every run is a child (a Spawn's).
+func children(runs []engine.NewRun) bool {
+	for _, nr := range runs {
+		if nr.Parent == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// createIn writes runs in x: each run as it is made, so a later run of the
+// call finds its key, and no earlier row again until x saves at its end.
+func (b *Backend) createIn(ctx context.Context, x *sqlTx, runs []engine.NewRun) ([]engine.Created, error) {
+	out := make([]engine.Created, 0, len(runs))
+	for _, nr := range runs {
+		from := len(x.order)
+		c, err := b.create(ctx, x, nr)
+		if err != nil {
+			return nil, err
+		}
+		if err := x.saveFrom(from); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -48,7 +83,7 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engin
 			return c, err
 		}
 	}
-	version, err := b.pinFor(x, nr)
+	version, nr, err := b.pinFor(x, nr)
 	if err != nil {
 		return engine.Created{}, err
 	}
@@ -152,25 +187,51 @@ func (b *Backend) startAgain(ctx context.Context, x *sqlTx, id workflow.RunID, n
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or
-// the ramp's, for the share of runs a ramp takes), read in the same write.
-func (b *Backend) pinFor(x *sqlTx, nr engine.NewRun) (int, error) {
+// the ramp's, for the share of runs a ramp takes), read in the same write. A
+// run the row pins (Version 0: a Ref start or a schedule tick) also takes
+// the defaults the row keeps for that version: the queue and priority when
+// the start names none. A start that is not the library's own (not a tick)
+// of a version whose limits SkipWhenFull is refused, since only a host with
+// the body can judge it, and so is any Version 0 start of a flow with no
+// current version (ErrUnsupported; the memory backend's rule).
+func (b *Backend) pinFor(x *sqlTx, nr engine.NewRun) (int, engine.NewRun, error) {
 	if nr.Version > 0 {
-		return nr.Version, nil
+		return nr.Version, nr, nil
 	}
 	s := x.s
-	var cur, ramp, pct int
-	q := s.sql("SELECT current_v, ramp, ramp_pct FROM " + s.name(tblFlows) + " WHERE name = ?")
-	err := x.tx.QueryRowContext(x.ctx, q, nr.Flow).Scan(&cur, &ramp, &pct)
+	var (
+		cur, ramp, pct int
+		defaults       sql.NullString
+	)
+	q := s.sql("SELECT current_v, ramp, ramp_pct, defaults FROM " + s.name(tblFlows) + " WHERE name = ?")
+	err := x.tx.QueryRowContext(x.ctx, q, nr.Flow).Scan(&cur, &ramp, &pct, &defaults)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
+		return 0, nr, err
 	}
 	if cur == 0 {
-		return 0, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrMisuse, nr.Flow)
+		return 0, nr, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}
+	version := cur
 	if ramp > 0 && rampShare(nr.ID) < pct {
-		return ramp, nil
+		version = ramp
 	}
-	return cur, nil
+	var ds map[int]engine.ServedVersion
+	if defaults.Valid && defaults.String != "" {
+		if err := json.Unmarshal([]byte(defaults.String), &ds); err != nil {
+			return 0, nr, fmt.Errorf("sqlstore: flow %s defaults: %w", nr.Flow, err)
+		}
+	}
+	d := ds[version]
+	if d.SkipWhenFull && !nr.LibraryKey {
+		return 0, nr, fmt.Errorf("%w: flow %s limits its starts with SkipWhenFull, which a start without its body cannot judge: start it with its Flow value", journal.ErrUnsupported, nr.Flow)
+	}
+	if nr.Queue == "" {
+		nr.Queue = d.Queue
+	}
+	if nr.Priority == 0 {
+		nr.Priority = d.Priority
+	}
+	return version, nr, nil
 }
 
 // rampShare is a run's place, 0 to 99, in a ramp: from its id, so the same

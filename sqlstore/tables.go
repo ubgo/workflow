@@ -66,6 +66,16 @@ func runsTable() decl.Table {
 			// of; the next claim that takes the run clears it. While that key
 			// is full the run is out of the claim index (C4).
 			decl.Null("blocked", decl.ID),
+			// recheck_at: a run refused while its key's cap comes from a
+			// MaxOf is claimable again at this time even while the key is
+			// full (engine.Admission.RecheckAt); NULL when it waits only for
+			// a slot or a new stored cap.
+			decl.Null("recheck_at", decl.Int),
+			// needs is what a worker must hold to open the run: the key hash
+			// scheme and the keys of NeedsKey, sorted and joined by a
+			// newline; "" for a run any worker opens. The claim skips a
+			// needs value the worker does not hold before reading its rows.
+			decl.Col("needs", decl.Text),
 			// wake_at is when the run's state makes it claimable: the due time
 			// of a queued run or of a waiting one with a deadline, the lease
 			// end of a running one, NULL when only a signal or a person makes
@@ -107,8 +117,12 @@ func runsTable() decl.Table {
 		Indexes: []decl.Index{
 			// Get by key after the key is free again.
 			decl.Ix("key_ref"),
-			// The claim: claimable runs by priority, then due time.
-			decl.Ix("rank", "claim_at"),
+			// The claim: per queue and needs value, claimable runs by
+			// priority, then due time. The claim walks the distinct queues,
+			// needs values and ranks of this index one probe each and reads
+			// one range per part, so rows that are not due (running under a
+			// lease, delayed, ended) are never scanned (C5, 6.9).
+			decl.Ix("queue", "needs", "rank", "claim_at"),
 			// Versions and Query: runs per flow, status and pin.
 			decl.Ix("flow", "status", "pin"),
 			// A pause of a queue.
