@@ -1,63 +1,210 @@
 package enginetest_test
 
 import (
+	"bufio"
 	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 var bucketT0 = time.Date(2026, 3, 29, 1, 30, 0, 0, time.UTC)
 
 // TestBucketsLeak is lib/ratelimit's MemoryBuckets case on the SQL store:
-// the same takes, observes and waits, to the nanosecond.
+// the same takes, observes and waits, to the nanosecond, by the store's own
+// clock (here a fake one through WithClock).
 func TestBucketsLeak(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
-		m := e.Open(t, e.Loc(t)).Buckets()
+		fk := clock.NewFake(bucketT0)
+		m := e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()
 		const capacity, leak = 2, 1
 		for i, want := range []time.Duration{0, 0, time.Second} {
-			if w, err := m.Take(ctx, "shop", capacity, leak, 1, bucketT0); err != nil || w != want {
+			if w, err := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); err != nil || w != want {
 				t.Fatalf("take %d: wait %v, err %v; want %v", i, w, err, want)
 			}
 		}
-		if w, _ := m.Take(ctx, "other", capacity, leak, 1, bucketT0); w != 0 {
+		if w, _ := m.Take(ctx, "other", capacity, leak, 1, fk.Now()); w != 0 {
 			t.Fatalf("another key waits %v: keys share a bucket", w)
 		}
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, bucketT0.Add(500*time.Millisecond)); w != 500*time.Millisecond {
+		fk.Advance(500 * time.Millisecond)
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); w != 500*time.Millisecond {
 			t.Fatalf("half drained: wait %v, want 500ms", w)
 		}
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, bucketT0.Add(time.Second)); w != 0 {
+		fk.Advance(500 * time.Millisecond)
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); w != 0 {
 			t.Fatalf("drained by one: wait %v, want 0", w)
 		}
-		if err := m.Observe(ctx, "shop", capacity, leak, 9, bucketT0.Add(time.Second)); err != nil {
+		if err := m.Observe(ctx, "shop", capacity, leak, 9, fk.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, bucketT0.Add(time.Second)); w != time.Second {
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); w != time.Second {
 			t.Fatalf("after the upstream reported a full bucket: wait %v, want 1s", w)
 		}
-		if err := m.Observe(ctx, "shop", capacity, leak, -3, bucketT0.Add(time.Second)); err != nil {
+		if err := m.Observe(ctx, "shop", capacity, leak, -3, fk.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 2, bucketT0.Add(time.Second)); w != 0 {
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 2, fk.Now()); w != 0 {
 			t.Fatalf("after a level below 0 was clamped: wait %v, want 0", w)
 		}
 
-		// A worker whose clock is behind leaks nothing twice.
-		t1 := bucketT0.Add(10 * time.Second)
-		_, _ = m.Take(ctx, "k", capacity, leak, 2, t1)
-		_, _ = m.Take(ctx, "k", capacity, leak, 0, bucketT0)
-		if w, _ := m.Take(ctx, "k", capacity, leak, 1, t1.Add(500*time.Millisecond)); w != 500*time.Millisecond {
-			t.Fatalf("after a call from a clock behind: wait %v, want 500ms", w)
+		// The caller's clock decides nothing: a now an hour ahead leaks
+		// nothing, and one an hour behind takes no leak back.
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now().Add(time.Hour)); w != time.Second {
+			t.Fatalf("a caller an hour ahead: wait %v, want 1s (the store's time leaks)", w)
 		}
-		_ = m.Observe(ctx, "k", capacity, leak, 1.5, bucketT0) // an observe from behind does not move the time back either
-		if w, _ := m.Take(ctx, "k", capacity, leak, 1, t1.Add(500*time.Millisecond)); w != 500*time.Millisecond {
-			t.Fatalf("after an observe from a clock behind: wait %v, want 500ms", w)
+		fk.Advance(time.Second)
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now().Add(-time.Hour)); w != 0 {
+			t.Fatalf("a caller an hour behind: wait %v, want 0", w)
 		}
 	})
+}
+
+// TestBucketsReserve is MemoryBuckets' Reserve case: every reservation is
+// added, past the capacity too, and gets the next slot.
+func TestBucketsReserve(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx := context.Background()
+		fk := clock.NewFake(bucketT0)
+		m := e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()
+		const capacity, leak = 2, 1
+		for i, want := range []time.Duration{0, 0, time.Second, 2 * time.Second, 3 * time.Second} {
+			if w, err := m.Reserve(ctx, "q", capacity, leak, 1, fk.Now()); err != nil || w != want {
+				t.Fatalf("reserve %d: wait %v, err %v; want %v", i, w, err, want)
+			}
+		}
+		// A Take finds the level the reservations left: full for 4 seconds.
+		if w, _ := m.Take(ctx, "q", capacity, leak, 1, fk.Now()); w != 4*time.Second {
+			t.Fatalf("a take behind three reservations past capacity: wait %v, want 4s", w)
+		}
+		fk.Advance(4 * time.Second)
+		if w, _ := m.Reserve(ctx, "q", capacity, leak, 1, fk.Now()); w != 0 {
+			t.Fatalf("after the queue drained: wait %v, want 0", w)
+		}
+		if _, err := m.Reserve(ctx, "q", 0, leak, 1, fk.Now()); err == nil {
+			t.Fatal("a reserve on a bucket of capacity 0 was accepted")
+		}
+	})
+}
+
+const (
+	envReserveChild = "WFTEST_RESERVE_CHILD"
+	envReserveLoc   = "WFTEST_RESERVE_LOC"
+	envReserveDB    = "WFTEST_RESERVE_DB"
+	reservePerChild = 100
+	reserveChildren = 4
+)
+
+// TestBucketsReserveAcrossProcesses: four processes reserve one key at once,
+// 100 each, on a bucket of 50 that leaks one a second, by one fixed clock.
+// Each reservation is a slot of one queue, so the 400 waits are exactly 0
+// fifty times and then 1s, 2s, ... 350s, once each: a lost reservation
+// leaves a gap, a doubled one repeats a wait.
+func TestBucketsReserveAcrossProcesses(t *testing.T) {
+	if os.Getenv(envReserveChild) != "" {
+		reserveChild(t)
+		return
+	}
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		loc := e.Loc(t)
+		e.Open(t, loc) // migrated once, before the children race
+		var (
+			mu    sync.Mutex
+			waits []time.Duration
+			wg    sync.WaitGroup
+			start = make(chan struct{})
+		)
+		for c := range reserveChildren {
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestBucketsReserveAcrossProcesses$", "-test.count=1")
+			cmd.Env = append(os.Environ(), envReserveChild+"=1", envReserveLoc+"="+loc, envReserveDB+"="+e.Name)
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.Stderr = os.Stderr
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if err := cmd.Start(); err != nil {
+					t.Error(err)
+					return
+				}
+				sc := bufio.NewScanner(out)
+				for sc.Scan() {
+					if v, ok := strings.CutPrefix(sc.Text(), "wait "); ok {
+						d, err := time.ParseDuration(v)
+						if err != nil {
+							t.Error(err)
+							continue
+						}
+						mu.Lock()
+						waits = append(waits, d)
+						mu.Unlock()
+					}
+				}
+				if err := cmd.Wait(); err != nil {
+					t.Errorf("child %d: %v", c, err)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if t.Failed() {
+			return
+		}
+		const capacity = 50
+		want := make([]time.Duration, 0, reserveChildren*reservePerChild)
+		for i := range reserveChildren * reservePerChild {
+			want = append(want, time.Duration(max(i+1-capacity, 0))*time.Second)
+		}
+		slices.Sort(waits)
+		if !slices.Equal(waits, want) {
+			t.Fatalf("%d waits from %d processes are not one queue: got %v", len(waits), reserveChildren, waits)
+		}
+	})
+}
+
+// reserveChild is one process of TestBucketsReserveAcrossProcesses.
+func reserveChild(t *testing.T) {
+	loc := os.Getenv(envReserveLoc)
+	fixed := sqlstore.WithClock(clock.NewFake(bucketT0))
+	var (
+		s   *sqlstore.Store
+		err error
+	)
+	if os.Getenv(envReserveDB) == "postgres" {
+		s, err = enginetest.OpenPostgres(os.Getenv(enginetest.EnvPostgres), loc, fixed)
+	} else {
+		s, err = enginetest.OpenSQLite(loc, fixed)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.DB().Close() }()
+	b := s.Buckets()
+	ctx := context.Background()
+	var lines []string
+	for range reservePerChild {
+		w, err := b.Reserve(ctx, "k", 50, 1, 1, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, "wait "+w.String())
+	}
+	fmt.Println(strings.Join(lines, "\n"))
 }
 
 // TestBucketsShared: 200 takes at once from four stores on one database
@@ -66,10 +213,11 @@ func TestBucketsShared(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		loc := e.Loc(t)
-		first := e.Open(t, loc).Buckets()
+		fixed := sqlstore.WithClock(clock.NewFake(bucketT0)) // nothing leaks while they race
+		first := e.Open(t, loc, fixed).Buckets()
 		stores := []interface {
 			Take(context.Context, string, float64, float64, float64, time.Time) (time.Duration, error)
-		}{first, e.Open(t, loc).Buckets(), e.Open(t, loc).Buckets(), e.Open(t, loc).Buckets()}
+		}{first, e.Open(t, loc, fixed).Buckets(), e.Open(t, loc, fixed).Buckets(), e.Open(t, loc, fixed).Buckets()}
 		var got atomic.Int32
 		var wg sync.WaitGroup
 		for i := range 200 {
