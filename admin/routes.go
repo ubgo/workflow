@@ -518,7 +518,14 @@ func (h *handler[P]) pause(action Action, op func(ctx context.Context, t engine.
 			return
 		}
 		t, bad := b.target()
-		if !h.authorize(w, r, action, Resource{Pause: &t}) {
+		// A bad body reaches Authorize with no target: PauseTarget{} means
+		// the default queue, so passing it would name the wrong target to
+		// Authorize and to the audit.
+		res := Resource{Pause: &t}
+		if bad != nil {
+			res.Pause = nil
+		}
+		if !h.authorize(w, r, action, res) {
 			return
 		}
 		if bad != nil {

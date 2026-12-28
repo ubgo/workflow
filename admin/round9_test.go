@@ -190,3 +190,37 @@ func TestPauseDefaultQueue(t *testing.T) {
 		t.Errorf("the run still waits after the resume")
 	}
 }
+
+// A bad pause body reaches Authorize with no target, never with
+// PauseTarget{}, which would name the default queue to Authorize and the
+// audit; a good body names its target.
+func TestPauseBadBodyNoTarget(t *testing.T) {
+	wd := newWorld(t)
+	eng := wd.serve(orderV1)
+	var a allowAll
+	h := newHandler(t, admin.New(eng), a.auth())
+	for _, body := range []string{`{}`, `{"queue":"mail","flow":"order"}`, `{"default":false}`} {
+		if rec := do(t, h, "POST", "/pause", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("pause %s: %d", body, rec.Code)
+		}
+	}
+	if rec := do(t, h, "POST", "/pause", `{"queue":"mail"}`); rec.Code != http.StatusOK {
+		t.Fatalf("pause mail: %d %s", rec.Code, rec.Body)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var got []string
+	for _, req := range a.seen {
+		if req.Action != admin.ActionPause {
+			continue
+		}
+		if req.Resource.Pause == nil {
+			got = append(got, "nil")
+		} else {
+			got = append(got, fmt.Sprintf("%+v", *req.Resource.Pause))
+		}
+	}
+	if len(got) != 4 || got[0] != "nil" || got[1] != "nil" || got[2] != "nil" || got[3] == "nil" {
+		t.Errorf("Authorize saw targets %v, want nil for the three bad bodies and mail last", got)
+	}
+}
