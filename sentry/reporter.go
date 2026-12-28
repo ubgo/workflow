@@ -61,6 +61,15 @@ func New(hub *sentrygo.Hub, opts ...Option) (*Reporter, error) {
 func (r *Reporter) Observer() workflow.Observer { return r.observe }
 
 func (r *Reporter) observe(o workflow.Observed) {
+	if o.Status == workflow.StatusQueued || o.Status == workflow.StatusRunning {
+		// The run goes on (a Resume keeps its instance, generation and
+		// attempt), so its next end is a new one, not the host telling the
+		// last one again.
+		r.qmu.Lock()
+		r.ends.forget(o.Run)
+		r.qmu.Unlock()
+		return
+	}
 	f, ok := r.cfg.failureOf(o)
 	if !ok {
 		return
@@ -219,25 +228,68 @@ func endOf(f Failure) runEnd {
 	return runEnd{run: f.Run, instance: f.Instance, status: f.Status, generation: f.Generation, attempt: f.Attempt}
 }
 
-// recentEnds is the last maxEnds run ends, oldest forgotten first.
+// recentEnds is the last maxEnds run ends, oldest forgotten first, with
+// the ring slots of each run's ends, so a run's ends are forgotten without a
+// walk of the ring when it is queued or running again.
 type recentEnds struct {
-	seen map[runEnd]bool
-	ring []runEnd
-	next int
+	seen  map[runEnd]bool
+	ring  []endSlot
+	next  int
+	byRun map[workflow.RunID][]int // the slots each run's remembered ends are in
+}
+
+// endSlot is one ring slot; a slot whose end was forgotten is not live.
+type endSlot struct {
+	k    runEnd
+	live bool
 }
 
 func (e *recentEnds) has(k runEnd) bool { return e.seen[k] }
 
 func (e *recentEnds) add(k runEnd) {
 	if e.seen == nil {
-		e.seen = map[runEnd]bool{}
+		e.seen, e.byRun = map[runEnd]bool{}, map[workflow.RunID][]int{}
 	}
-	if len(e.ring) < maxEnds {
-		e.ring = append(e.ring, k)
+	slot := len(e.ring)
+	if slot < maxEnds {
+		e.ring = append(e.ring, endSlot{})
 	} else {
-		delete(e.seen, e.ring[e.next])
-		e.ring[e.next] = k
+		slot = e.next
 		e.next = (e.next + 1) % maxEnds
+		if old := e.ring[slot]; old.live {
+			delete(e.seen, old.k)
+			e.unindex(old.k.run, slot)
+		}
 	}
+	e.ring[slot] = endSlot{k: k, live: true}
 	e.seen[k] = true
+	e.byRun[k.run] = append(e.byRun[k.run], slot)
 }
+
+// forget drops every remembered end of run.
+func (e *recentEnds) forget(run workflow.RunID) {
+	for _, slot := range e.byRun[run] {
+		delete(e.seen, e.ring[slot].k)
+		e.ring[slot] = endSlot{}
+	}
+	delete(e.byRun, run)
+}
+
+// unindex takes slot out of run's slots.
+func (e *recentEnds) unindex(run workflow.RunID, slot int) {
+	slots := e.byRun[run]
+	for i, s := range slots {
+		if s == slot {
+			slots = append(slots[:i], slots[i+1:]...)
+			break
+		}
+	}
+	if len(slots) == 0 {
+		delete(e.byRun, run)
+		return
+	}
+	e.byRun[run] = slots
+}
+
+// size is how many ends are remembered and how many runs the index holds.
+func (e *recentEnds) size() (ends, runs int) { return len(e.seen), len(e.byRun) }

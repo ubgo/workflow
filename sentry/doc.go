@@ -37,7 +37,7 @@
 // error, never from its text, so the live error and its rebuilt form give
 // the same event. A key that is not in the core's form ("<id>#<n>") is
 // neither tagged nor sent, since a flow can build a CallError whose Call is
-// the input. The fingerprint uses neither key nor kind.
+// the input. The default fingerprint uses no call key.
 //
 // The run's id is always sent, in the "workflow" context as run_id. An id
 // the library made says nothing, but under RunInline with RunIDOf the id is
