@@ -94,7 +94,8 @@ type Backend interface {
 	Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) error
 
 	// Get reads a run row, by id, or by flow and key (the run that holds the
-	// key now, or the kept key's run).
+	// key now, or the kept key's run). A kept key whose run was pruned reads
+	// as a row with only its id, flow, key and kept final status.
 	Get(ctx context.Context, ref workflow.RunRef) (RunRow, error)
 
 	// Resume makes a changed or failed run due again as it stands, nothing
