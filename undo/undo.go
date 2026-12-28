@@ -48,6 +48,7 @@ type Undoer[In, Out any] interface {
 type Action interface {
 	Name() string
 	undo(ctx context.Context, d decoder, in, out []byte) error
+	check(ctx context.Context, d decoder, in, out []byte) error
 }
 
 type undoable[In, Out any] struct {
@@ -58,15 +59,26 @@ type undoable[In, Out any] struct {
 func (x undoable[In, Out]) Name() string { return x.name }
 
 func (x undoable[In, Out]) undo(ctx context.Context, d decoder, in, out []byte) error {
-	var i In
-	var o Out
-	if err := d.input(ctx, in, &i); err != nil {
-		return err
-	}
-	if err := d.output(ctx, out, &o); err != nil {
+	i, o, err := x.open(ctx, d, in, out)
+	if err != nil {
 		return err
 	}
 	return x.u.Undo(ctx, i, o)
+}
+
+func (x undoable[In, Out]) check(ctx context.Context, d decoder, in, out []byte) error {
+	_, _, err := x.open(ctx, d, in, out)
+	return err
+}
+
+func (x undoable[In, Out]) open(ctx context.Context, d decoder, in, out []byte) (In, Out, error) {
+	var i In
+	var o Out
+	if err := d.input(ctx, in, &i); err != nil {
+		return i, o, err
+	}
+	err := d.output(ctx, out, &o)
+	return i, o, err
 }
 
 // Undoable makes the undo Action of a, by a's name. It returns false when a
@@ -125,6 +137,12 @@ const FlowName = "workflow.undo"
 // that a done compensation already undid (the saga link) is not undone
 // again, and neither is anything in a child whose Call it undid. A rehearsal
 // (a dry run) is refused with workflow.ErrMisuse: its effects never happened.
+//
+// Run refuses with ErrNotCovered, before undoing anything, a success of an
+// action that is not keyed after a try that failed or whose worker crashed
+// (that try may have made an effect too), and a payload its action cannot
+// open. A target that a reset or resume moves while Run undoes it stops Run
+// with workflow.ErrMisuse: call Run again.
 func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
 	set := settings{skip: map[string]bool{}}
 	for _, o := range opts {
@@ -142,12 +160,15 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 		}
 		byName[a.Name()] = a
 	}
-	steps, err := planFor(ctx, store, target, byName, set.skip)
+	steps, at, err := planFor(ctx, store, target, byName, set.skip)
 	if err != nil {
 		return Result{}, err
 	}
 	var res Result
 	for _, s := range steps {
+		if err := still(ctx, store, target, at); err != nil {
+			return res, err
+		}
 		if err := undoStep(ctx, store, byName[s.Action], s); err != nil {
 			return res, err
 		}

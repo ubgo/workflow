@@ -34,27 +34,56 @@ type step struct {
 
 // planFor lists target's effects newest first, or refuses with ErrNotCovered
 // naming every effect it cannot cover.
-func planFor(ctx context.Context, store journal.InlineStore, target workflow.RunID, byName map[string]Action, skip map[string]bool) ([]step, error) {
+func planFor(ctx context.Context, store journal.InlineStore, target workflow.RunID, byName map[string]Action, skip map[string]bool) ([]step, stamp, error) {
 	v, err := store.View(ctx, target)
 	if err != nil {
-		return nil, err
+		return nil, stamp{}, err
 	}
+	at := stampOf(v)
 	if v.Dry {
-		return nil, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
+		return nil, at, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
 	}
 	if !v.Status.Stopped() {
-		return nil, fmt.Errorf("%w: run %s is %s: it may still make effects; undo a run that ended, failed or changed", workflow.ErrMisuse, target, v.Status)
+		return nil, at, fmt.Errorf("%w: run %s is %s: it may still make effects; undo a run that ended, failed or changed", workflow.ErrMisuse, target, v.Status)
 	}
 	p := &planner{ctx: ctx, store: store, byName: byName, skip: skip, seen: map[journal.RunID]bool{target: true}}
 	steps, err := p.walk(v, "")
 	if err != nil {
-		return nil, err
+		return nil, at, err
+	}
+	// Every payload is opened now, so one a codec can no longer read (a
+	// retired key, a changed type) is refused before anything is undone.
+	for _, s := range steps {
+		if err := byName[s.Action].check(ctx, decoder{store, s}, s.Input, s.Output); err != nil {
+			p.refuse(s.Path, s.Action+": its payloads cannot be opened: "+err.Error())
+		}
 	}
 	if len(p.problems) > 0 {
 		slices.Sort(p.problems)
-		return nil, fmt.Errorf("%w: %s; pass an undo for each, or undo.Skip(keys...) for those dealt with by hand", ErrNotCovered, strings.Join(slices.Compact(p.problems), "; "))
+		return nil, at, fmt.Errorf("%w: %s; pass an undo for each, or undo.Skip(keys...) for those dealt with by hand", ErrNotCovered, strings.Join(slices.Compact(p.problems), "; "))
 	}
-	return steps, nil
+	return steps, at, nil
+}
+
+// stamp is where the target stood when it was planned.
+type stamp struct {
+	status              journal.RunStatus
+	generation, attempt int
+}
+
+func stampOf(v journal.View) stamp { return stamp{v.Status, v.Generation, v.Attempt} }
+
+// still refuses a target that a reset or resume moved since it was planned:
+// the plan may no longer match its effects.
+func still(ctx context.Context, store journal.InlineStore, target workflow.RunID, at stamp) error {
+	v, err := store.View(ctx, target)
+	if err != nil {
+		return err
+	}
+	if now := stampOf(v); now != at {
+		return fmt.Errorf("%w: run %s changed while it was undone (now %s, generation %d, attempt %d); call Run again", workflow.ErrMisuse, target, now.status, now.generation, now.attempt)
+	}
+	return nil
 }
 
 type planner struct {
@@ -372,6 +401,18 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 	// The count does not match (an operator's NextKey leaves no trace): a
 	// success covers another try only when both are known to share a key.
 	if j != v.Declines[first.Request] && (done > 1 || done > 0 && unknown) {
+		// The recovery of a NextKey reset: the caller dealt by hand with
+		// every try that may have happened, and one success stands. That
+		// success is its own effect. With two successes, a Skip of one may
+		// name the other's effect too, so they stay refused.
+		if done == 1 && !slices.ContainsFunc(group, func(i int) bool { return recs[i].Unknown() && !p.skip[path(recs[i])] }) {
+			for _, i := range group {
+				if recs[i].Status == journal.StatusDone {
+					p.effect(recs[i], path(recs[i]), state[i], add)
+				}
+			}
+			return
+		}
 		told("the keys its tries were sent under cannot be told (a reset gave it a new key)")
 		return
 	}
@@ -417,6 +458,10 @@ func (p *planner) effect(r rec, path string, s outcome, add func(rec)) {
 	case s == journal.UndoneDone: // its compensation undid it
 	case s == journal.UndoneUnknown:
 		p.refuse(path, r.Action+": its compensation may or may not have undone it")
+	case !r.Keyed && (r.Tries > 1 || len(r.TryErrs) > 0 || r.Reclaims > 0):
+		// A try that failed or whose worker crashed may have made an effect
+		// of its own, and without a key nothing ties it to this success.
+		p.refuse(path, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too")
 	case p.skip[path]:
 	case p.byName[r.Action] == nil:
 		p.refuse(path, r.Action+", finished, no undo given")
