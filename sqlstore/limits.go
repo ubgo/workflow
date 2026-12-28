@@ -165,8 +165,11 @@ func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
 	return nil
 }
 
-// wakeBlocked makes due the runs waiting for a slot of a key that had one
-// given back, or whose cap changed, in key order.
+// wakeBlocked brings the claim index up to date for the runs waiting for a
+// key whose free slots this write changed (a slot given back or taken, a
+// cap set): claimable while the key has a free slot, out of the index while
+// it is full. A run keeps waiting for its key until a claim takes it, as on
+// the memory backend.
 func (x *sqlTx) wakeBlocked() error {
 	if len(x.wake) == 0 {
 		return nil
@@ -177,14 +180,44 @@ func (x *sqlTx) wakeBlocked() error {
 	}
 	sort.Strings(keys)
 	s := x.s
-	q := s.sql("UPDATE " + s.name(tblRuns) + " SET blocked = NULL, claim_at = CASE WHEN paused = 0 THEN wake_at END WHERE blocked = ?")
+	open := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = CASE WHEN paused = 0 THEN wake_at END WHERE blocked = ?")
+	shut := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = NULL WHERE blocked = ? AND claim_at IS NOT NULL")
 	for _, k := range keys {
+		full, err := x.full(k)
+		if err != nil {
+			return err
+		}
+		q := open
+		if full {
+			q = shut
+		}
 		if _, err := x.tx.ExecContext(x.ctx, q, k); err != nil {
 			return err
 		}
 	}
 	clear(x.wake)
 	return nil
+}
+
+// notFull is the SQL condition that a run is not waiting for a full key,
+// for statements over the runs table.
+func (s *Store) notFull() string {
+	return "(blocked IS NULL OR NOT EXISTS (SELECT 1 FROM " + s.name(tblLimits) + " l WHERE l.key_hash = blocked AND l.no_limit = 0 AND l.held >= l.max_runs))"
+}
+
+// full reports whether a key has no free slot: a cap is stored, it is not
+// "no limit", and the slots held reach it.
+func (x *sqlTx) full(hash string) (bool, error) {
+	s := x.s
+	var maxRuns, noLimit, held int64
+	err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT max_runs, no_limit, held FROM "+s.name(tblLimits)+" WHERE key_hash = ?"), hash).Scan(&maxRuns, &noLimit, &held)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return noLimit == 0 && held >= maxRuns, nil
 }
 
 // strings runs a query of one text column.
@@ -234,9 +267,18 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	sort.Slice(keys, func(i, j int) bool { return hashKey(keys[i].Key) < hashKey(keys[j].Key) })
+	// Every cap is written before room is checked, the rows locked in key
+	// hash order so two admissions never wait on each other; room is then
+	// checked in the admission's own order, so the run waits for the first
+	// full key it names, as on the memory backend.
+	order := make([]int, len(keys))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(i, j int) bool { return hashKey(keys[order[i]].Key) < hashKey(keys[order[j]].Key) })
 	rows := make([]limitRow, len(keys))
-	for i, k := range keys { // every cap written before room is checked, in key order
+	for _, i := range order {
+		k := keys[i]
 		set := engine.Limit{}
 		if l, ok := a.Max[k.Key]; ok && l.Valid() {
 			set = l
@@ -250,18 +292,21 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 		if named[rows[i].hash].held || rows[i].room(a.Outside[k.Key]) {
 			continue
 		}
-		if n, _ := rows[i].max.N(); rows[i].held < n { // full only beside holders outside: due again at once, as the memory backend
-			return false, nil
-		}
+		// The run waits for this key until a claim takes it again; it is
+		// claimable while the key has a free slot (full only beside holders
+		// outside: due again at once, as on the memory backend).
 		m.blocked = rows[i].hash
+		x.wake[rows[i].hash] = true
 		return false, nil
 	}
 	s := x.s
+	taken := map[string]bool{}
 	for i := range keys {
 		h := rows[i].hash
-		if named[h].held {
+		if named[h].held || taken[h] { // a key named twice takes one slot
 			continue
 		}
+		taken[h] = true
 		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET held = held + 1 WHERE key_hash = ?"), h); err != nil {
 			return false, err
 		}
@@ -269,6 +314,7 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 			return false, err
 		}
 		m.holds++
+		x.wake[h] = true // the slot taken may fill the key: its waiting runs leave the claim index
 	}
 	return true, nil
 }

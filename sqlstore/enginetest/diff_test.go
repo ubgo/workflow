@@ -1,0 +1,571 @@
+package enginetest_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
+	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
+)
+
+// TestDifferential is the randomised invariant test (C14): random calls of
+// the Backend interface, from several workers' point of view, go to the
+// memory backend and to the SQL backend on one fake clock, and every
+// answer and every run row must be the same on both. The memory backend
+// is the reference: its rules are the design's, written plainly.
+//
+// WFTEST_DIFF_SEEDS sets the number of seeds (default 30), each with
+// WFTEST_DIFF_STEPS calls (default 300).
+func TestDifferential(t *testing.T) {
+	seeds, steps := envInt("WFTEST_DIFF_SEEDS", 30), envInt("WFTEST_DIFF_STEPS", 300)
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		n := seeds
+		if e.Name != "sqlite" {
+			n = max(seeds/3, 1)
+		}
+		for seed := range n {
+			t.Run(strconv.Itoa(seed), func(t *testing.T) {
+				d := newDiff(t, e, uint64(seed))
+				for i := range steps {
+					d.step(i)
+					if t.Failed() {
+						t.Logf("seed %d failed at step %d; the calls:\n%s", seed, i, strings.Join(d.log, "\n"))
+						if os.Getenv("WFTEST_DIFF_DUMP") != "" {
+							d.dump()
+						}
+						return
+					}
+				}
+			})
+		}
+	})
+}
+
+func envInt(name string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
+		return v
+	}
+	return def
+}
+
+type diff struct {
+	t      *testing.T
+	ctx    context.Context
+	rnd    *rand.Rand
+	clk    *clock.Fake
+	mem    *memory.Backend
+	sql    *sqlstore.Backend
+	ids    []workflow.RunID
+	leases map[workflow.RunID]journal.Lease
+	ops    map[workflow.RunID]time.Time // operator leases not given back, and when they end
+	next   int
+	log    []string
+}
+
+func newDiff(t *testing.T, e enginetest.Engine, seed uint64) *diff {
+	clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
+	return &diff{t: t, ctx: context.Background(), rnd: rand.New(rand.NewPCG(seed, 7)), clk: clk, mem: memory.New(memory.WithClock(clk)),
+		sql: e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), leases: map[workflow.RunID]journal.Lease{}, ops: map[workflow.RunID]time.Time{}}
+}
+
+func (d *diff) pick(xs ...string) string { return xs[d.rnd.IntN(len(xs))] }
+
+func (d *diff) anyID() workflow.RunID {
+	if len(d.ids) == 0 || d.rnd.IntN(20) == 0 {
+		return "nope"
+	}
+	return d.ids[d.rnd.IntN(len(d.ids))]
+}
+
+func (d *diff) anyLease() (workflow.RunID, journal.Lease, bool) {
+	if len(d.leases) == 0 {
+		return "", journal.Lease{}, false
+	}
+	ids := make([]workflow.RunID, 0, len(d.leases))
+	for id := range d.leases {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	id := ids[d.rnd.IntN(len(ids))]
+	l := d.leases[id]
+	if d.rnd.IntN(15) == 0 { // a stale token
+		n, _ := strconv.Atoi(l.Token)
+		l.Token = strconv.Itoa(n - 1)
+	}
+	return id, l, true
+}
+
+func (d *diff) limits() []journal.LimitKey {
+	var out []journal.LimitKey
+	if d.rnd.IntN(3) == 0 {
+		out = append(out, journal.LimitKey{Key: d.pick("L1", "L2"), Max: d.rnd.IntN(3), ReleaseWhileWaiting: d.rnd.IntN(2) == 0})
+	}
+	if d.rnd.IntN(8) == 0 {
+		out = append(out, journal.LimitKey{Key: "~sched", Max: 1})
+	}
+	return out
+}
+
+func (d *diff) newRun() engine.NewRun {
+	d.next++
+	id := workflow.RunID(fmt.Sprintf("r%04d", d.next))
+	in := []byte(fmt.Sprintf(`{"n":%d}`, d.rnd.IntN(2)))
+	nr := engine.NewRun{ID: id, Instance: "i" + string(id), Flow: d.pick("a", "b"), Input: in, InputFP: string(in), Codec: "json", Queue: d.pick("", "", "q1"),
+		Priority: d.rnd.IntN(3), Limits: d.limits(), Version: d.rnd.IntN(3)}
+	if d.rnd.IntN(2) == 0 {
+		nr.Key = d.pick("k1", "k2", "k3")
+		nr.KeepKey = d.rnd.IntN(3) == 0
+	}
+	if d.rnd.IntN(3) == 0 {
+		nr.DueAt = d.clk.Now().Add(time.Duration(d.rnd.IntN(4)) * time.Second)
+	}
+	if d.rnd.IntN(5) == 0 {
+		nr.Signal = &journal.Record{ID: "go", DeliveryID: fmt.Sprintf("d%d", d.next), Output: []byte(`1`), Codec: "json"}
+	}
+	return nr
+}
+
+func (d *diff) served() map[string]engine.ServedFlow {
+	out := map[string]engine.ServedFlow{}
+	for _, f := range []string{"a", "b"} {
+		switch d.rnd.IntN(4) {
+		case 0:
+		case 1:
+			out[f] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}}}
+		case 2:
+			out[f] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 2, UpgradeFrom: 1}}}
+		default:
+			out[f] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}, {Version: 2, ContinueFrom: 1}}}
+		}
+	}
+	return out
+}
+
+// step makes one random call on both backends and compares.
+func (d *diff) step(i int) {
+	ctx := d.ctx
+	switch op := d.rnd.IntN(100); {
+	case op < 15:
+		runs := []engine.NewRun{d.newRun()}
+		if d.rnd.IntN(4) == 0 {
+			runs = append(runs, d.newRun())
+		}
+		d.note("create %+v", runs)
+		a, ea := d.mem.Create(ctx, runs...)
+		b, eb := d.sql.Create(ctx, runs...)
+		if d.same("create", ea, eb) && ea == nil {
+			d.eq("create", a, b)
+			for _, c := range a {
+				if !c.Existing {
+					d.ids = append(d.ids, c.ID)
+				}
+			}
+		} else if ea != nil && eb != nil && len(runs) > 1 {
+			// The SQL store writes a batch in one transaction, all or none;
+			// the memory backend keeps the runs before the one that failed.
+			// Check that SQL made none of them, then give it memory's part.
+			for _, nr := range runs {
+				if _, err := d.sql.Get(ctx, workflow.RunRef{ID: nr.ID}); !errors.Is(err, workflow.ErrNotFound) && !d.known(nr.ID) {
+					d.t.Errorf("create: a failed batch left %s in SQL (%v)", nr.ID, err)
+				}
+			}
+			for i, c := range a {
+				if _, err := d.sql.Create(ctx, runs[i]); err != nil {
+					d.t.Errorf("create: resync %s: %v", runs[i].ID, err)
+				}
+				if !c.Existing {
+					d.ids = append(d.ids, c.ID)
+				}
+			}
+		}
+	case op < 32:
+		req := engine.ClaimRequest{Node: d.pick("n1", "n2"), Flows: d.served(), Max: 1 + d.rnd.IntN(3),
+			Lease: time.Duration(1+d.rnd.IntN(4)) * time.Second, LiveWithin: 30 * time.Second}
+		if d.rnd.IntN(4) == 0 {
+			req.Queues = []string{d.pick("", "q1")}
+		}
+		loose := d.reclaims()
+		if loose {
+			req.Max = 1000
+		}
+		d.note("claim %+v (all: %v)", req, loose)
+		a, ea := d.mem.Claim(ctx, req)
+		b, eb := d.sql.Claim(ctx, req)
+		if d.same("claim", ea, eb) && ea == nil {
+			if loose {
+				sortClaims(a)
+				sortClaims(b)
+			}
+			d.eq("claim", claimed(a), claimed(b))
+			for _, c := range a {
+				d.leases[c.Row.ID] = c.Lease
+			}
+		}
+	case op < 47:
+		id, l, ok := d.anyLease()
+		if !ok {
+			return
+		}
+		s := journal.Settlement{Run: id}
+		switch d.rnd.IntN(7) {
+		case 0:
+			s.Status, s.Output, s.Codec = journal.RunDone, []byte(`"ok"`), "json"
+		case 1:
+			s.Status, s.Err = journal.RunFailed, &journal.SavedError{Msg: "boom"}
+		case 2:
+			s.Status = journal.RunWaiting
+			s.Waits = []journal.Waiting{{Kind: journal.KindWait, Key: "w#1", Signal: "go"}}
+			if d.rnd.IntN(2) == 0 {
+				s.DueAt = d.clk.Now().Add(time.Duration(d.rnd.IntN(4)) * time.Second)
+			}
+		case 3:
+			s.Status, s.DueAt = journal.RunQueued, d.clk.Now().Add(time.Duration(d.rnd.IntN(3))*time.Second)
+		case 4:
+			s.Abandon = true
+		case 5:
+			s.Status, s.Continue = journal.RunQueued, &journal.Continue{Input: []byte(`{"n":9}`), Codec: "json", Instance: fmt.Sprintf("c%d", i)}
+		default:
+			s.Status = journal.RunCancelled
+		}
+		d.note("settle %s token %s %+v", id, l.Token, s)
+		ea := d.mem.Settle(ctx, l, s)
+		eb := d.sql.Settle(ctx, l, s)
+		d.same("settle", ea, eb)
+		delete(d.leases, id)
+	case op < 54:
+		id, l, ok := d.anyLease()
+		if !ok {
+			return
+		}
+		dur := time.Duration(1+d.rnd.IntN(4)) * time.Second
+		d.note("renew %s %s %v", id, l.Token, dur)
+		a, ea := d.mem.Renew(ctx, id, l, dur)
+		b, eb := d.sql.Renew(ctx, id, l, dur)
+		if d.same("renew", ea, eb) && ea == nil {
+			d.eq("renew", a, b)
+		}
+	case op < 62:
+		id, l, ok := d.anyLease()
+		if !ok {
+			return
+		}
+		a := engine.Admission{Run: id, Lease: l, Keys: nil}
+		for _, k := range []string{"L1", "L2"} {
+			if d.rnd.IntN(2) == 0 {
+				a.Keys = append(a.Keys, journal.LimitKey{Key: k, Max: d.rnd.IntN(3), ReleaseWhileWaiting: d.rnd.IntN(2) == 0})
+			}
+		}
+		if d.rnd.IntN(4) == 0 {
+			a.Max = map[string]engine.Limit{"L1": engine.Max(d.rnd.IntN(3))}
+		}
+		if d.rnd.IntN(6) == 0 {
+			a.Outside = map[string]int{"L2": 1}
+		}
+		d.note("admit %+v", a)
+		x, ea := d.mem.Admit(ctx, a)
+		y, eb := d.sql.Admit(ctx, a)
+		if d.same("admit", ea, eb) && ea == nil {
+			d.eq("admit", x, y)
+			if !x {
+				delete(d.leases, id) // given back queued
+			}
+		}
+	case op < 68:
+		id := d.anyID()
+		sig := journal.Record{ID: "go", DeliveryID: fmt.Sprintf("s%d", i), Output: []byte(`1`), Codec: "json", At: d.clk.Now()}
+		d.note("deliver %s", id)
+		d.same("deliver", d.mem.Deliver(ctx, id, sig), d.sql.Deliver(ctx, id, sig))
+	case op < 71:
+		id := d.anyID()
+		d.note("cancel %s", id)
+		d.same("cancel", d.mem.Cancel(ctx, id), d.sql.Cancel(ctx, id))
+	case op < 73:
+		id := d.anyID()
+		d.note("resume %s", id)
+		d.same("resume", d.mem.Resume(ctx, id), d.sql.Resume(ctx, id))
+	case op < 85:
+		dur := time.Duration(d.rnd.IntN(2500)) * time.Millisecond
+		d.note("advance %v", dur)
+		d.clk.Advance(dur)
+	case op < 88:
+		tg := engine.PauseTarget{}
+		if d.rnd.IntN(2) == 0 {
+			tg.Flow = d.pick("a", "b")
+		} else {
+			tg.Queue = d.pick("", "q1")
+		}
+		p := d.rnd.IntN(2) == 0
+		d.note("pause %+v %v", tg, p)
+		d.same("pause", d.mem.SetPaused(ctx, tg, p), d.sql.SetPaused(ctx, tg, p))
+		a, ea := d.mem.Paused(ctx)
+		b, eb := d.sql.Paused(ctx)
+		if d.same("paused", ea, eb) {
+			d.eq("paused", a, b)
+		}
+	case op < 90:
+		k, l := d.pick("L1", "L2"), engine.Max(d.rnd.IntN(3))
+		if d.rnd.IntN(4) == 0 {
+			l = engine.NoLimit
+		}
+		d.note("setlimit %s %+v", k, l)
+		d.same("setlimit", d.mem.SetLimit(ctx, k, l), d.sql.SetLimit(ctx, k, l))
+	case op < 92:
+		k := d.pick("L1", "L2", "~sched")
+		a, la, ea := d.mem.Holding(ctx, k)
+		b, lb, eb := d.sql.Holding(ctx, k)
+		if d.same("holding", ea, eb) {
+			d.eq("holding "+k, [2]any{a, fmt.Sprint(la)}, [2]any{b, fmt.Sprint(lb)})
+		}
+	case op < 94:
+		a, ea := d.mem.Versions(ctx)
+		b, eb := d.sql.Versions(ctx)
+		if d.same("versions", ea, eb) {
+			d.eq("versions", a, b)
+		}
+	case op < 95:
+		q := engine.RunQuery{Flow: d.pick("", "a"), Limit: d.rnd.IntN(4)}
+		a, ea := d.mem.Query(ctx, q)
+		b, eb := d.sql.Query(ctx, q)
+		if d.same("query", ea, eb) {
+			d.eq("query", norm(a), norm(b))
+		}
+	case op < 96:
+		before, n := d.clk.Now().Add(-time.Duration(d.rnd.IntN(3))*time.Second), 1+d.rnd.IntN(3)
+		d.note("prune %v %d", before, n)
+		a, ea := d.mem.Prune(ctx, before, n)
+		b, eb := d.sql.Prune(ctx, before, n)
+		if d.same("prune", ea, eb) {
+			d.eq("prune", a, b)
+		}
+	case op < 98:
+		id, v := d.anyID(), 1+d.rnd.IntN(2)
+		d.note("move %s %d", id, v)
+		d.same("move", d.mem.Move(ctx, id, v), d.sql.Move(ctx, id, v))
+	default:
+		id := d.anyID()
+		d.note("operator %s", id)
+		a, ea := d.mem.AcquireForOperator(ctx, id)
+		b, eb := d.sql.AcquireForOperator(ctx, id)
+		if d.same("operator", ea, eb) && ea == nil {
+			d.eq("operator", a, b)
+			d.ops[id] = d.clk.Now().Add(5 * time.Minute)
+			if s := (journal.Settlement{Run: id, Abandon: true}); d.rnd.IntN(2) == 0 {
+				d.same("operator settle", d.mem.Settle(ctx, a, s), d.sql.Settle(ctx, b, s))
+				delete(d.ops, id)
+			}
+		}
+	}
+	d.rows()
+}
+
+// reclaims reports whether a claim now may take a run whose lease ended
+// (a running run, or one an operator held). The memory backend orders such
+// a run by its due time, the SQL claim index by the lease's end (design
+// question in the M3 build notes), so the test then claims every
+// candidate and compares the sets.
+func (d *diff) reclaims() bool {
+	now := d.clk.Now()
+	for id, until := range d.ops {
+		if !until.After(now) {
+			return true
+		}
+		_ = id
+	}
+	page, _ := d.mem.Query(d.ctx, engine.RunQuery{Statuses: []workflow.RunStatus{journal.RunRunning}})
+	for _, r := range page.Runs {
+		if !r.LeaseEnd.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
+func sortClaims(cs []engine.Claimed) {
+	sort.Slice(cs, func(i, j int) bool { return cs[i].Row.ID < cs[j].Row.ID })
+}
+
+func (d *diff) note(f string, args ...any) {
+	d.log = append(d.log, fmt.Sprintf("%v ", d.clk.Now().Format("15:04:05.000"))+fmt.Sprintf(f, args...))
+}
+
+// rows compares every run's row on both backends.
+func (d *diff) rows() {
+	for _, id := range d.ids {
+		a, ea := d.mem.Get(d.ctx, workflow.RunRef{ID: id})
+		b, eb := d.sql.Get(d.ctx, workflow.RunRef{ID: id})
+		if d.same("get "+string(id), ea, eb) && ea == nil {
+			d.eq("row "+string(id), norm(a), norm(b))
+		}
+		if d.t.Failed() {
+			return
+		}
+	}
+	for _, k := range []string{"k1", "k2", "k3"} {
+		for _, f := range []string{"a", "b"} {
+			ref := workflow.RunRef{Flow: f, Key: k}
+			a, ea := d.mem.Get(d.ctx, ref)
+			b, eb := d.sql.Get(d.ctx, ref)
+			if d.same("get "+f+"/"+k, ea, eb) && ea == nil {
+				d.eq("row "+f+"/"+k, norm(a), norm(b))
+			}
+		}
+	}
+}
+
+var sentinels = []error{journal.ErrLeaseLost, journal.ErrNotFound, journal.ErrRunEnded, journal.ErrMisuse, journal.ErrExists,
+	journal.ErrKeyConflict, journal.ErrPinned, journal.ErrUnsupported}
+
+func class(err error) string {
+	if err == nil {
+		return "nil"
+	}
+	var out []string
+	for _, s := range sentinels {
+		if errors.Is(err, s) {
+			out = append(out, s.Error())
+		}
+	}
+	if len(out) == 0 {
+		return "other: " + err.Error()
+	}
+	return strings.Join(out, "|")
+}
+
+// same reports whether both errors are of one class; it fails the test
+// when not.
+func (d *diff) known(id workflow.RunID) bool {
+	for _, x := range d.ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *diff) same(what string, a, b error) bool {
+	d.t.Helper()
+	if ca, cb := class(a), class(b); ca != cb {
+		d.t.Errorf("%s: memory %v (%s), sql %v (%s)", what, a, ca, b, cb)
+		return false
+	}
+	return true
+}
+
+func (d *diff) eq(what string, a, b any) {
+	d.t.Helper()
+	ja, jb := norm(a), norm(b)
+	if !reflect.DeepEqual(ja, jb) {
+		x, _ := json.Marshal(ja)
+		y, _ := json.Marshal(jb)
+		d.t.Errorf("%s differs:\nmemory %s\nsql    %s", what, x, y)
+	}
+}
+
+// claimed is what a claim answers, minus the parts that are the same by
+// construction.
+func claimed(cs []engine.Claimed) []any {
+	out := make([]any, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, map[string]any{"row": norm(c.Row), "lease": c.Lease, "body": c.Body, "begun": norm(c.Begun)})
+	}
+	return out
+}
+
+// norm is v as JSON values with empty ones dropped, so a nil and an empty
+// map, slice or time compare equal.
+func norm(v any) any {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("unmarshalable %T: %v", v, err)
+	}
+	var x any
+	_ = json.Unmarshal(b, &x)
+	return prune(x)
+}
+
+func prune(x any) any {
+	switch v := x.(type) {
+	case map[string]any:
+		for k, e := range v {
+			if e = prune(e); empty(e) {
+				delete(v, k)
+			} else {
+				v[k] = e
+			}
+		}
+		return v
+	case []any:
+		for i := range v {
+			v[i] = prune(v[i])
+		}
+		if len(v) == 0 {
+			return nil
+		}
+		return v
+	}
+	return x
+}
+
+func empty(x any) bool {
+	switch v := x.(type) {
+	case nil:
+		return true
+	case string:
+		return v == "" || v == "0001-01-01T00:00:00Z"
+	case float64:
+		return v == 0
+	case bool:
+		return !v
+	case map[string]any:
+		return len(v) == 0
+	}
+	return false
+}
+
+// dump logs the SQL store's limit tables and run columns, to find where a
+// failing seed's state went apart (WFTEST_DIFF_DUMP=1, SQLite).
+func (d *diff) dump() {
+	db := d.sql.Store().DB()
+	for _, q := range []string{"SELECT * FROM %slimits", "SELECT * FROM %srun_limits", "SELECT id, status, paused, blocked, wake_at, claim_at, due_at, lease_until, token, holds FROM %sruns"} {
+		rows, err := db.QueryContext(d.ctx, fmt.Sprintf(q, sqlstore.DefaultTablePrefix))
+		if err != nil {
+			d.t.Logf("dump: %v", err)
+			continue
+		}
+		cols, _ := rows.Columns()
+		out := []string{strings.Join(cols, " | ")}
+		for rows.Next() {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			_ = rows.Scan(ptrs...)
+			line := make([]string, len(vals))
+			for i, v := range vals {
+				if b, ok := v.([]byte); ok {
+					v = string(b)
+				}
+				line[i] = fmt.Sprint(v)
+			}
+			out = append(out, strings.Join(line, " | "))
+		}
+		rows.Close()
+		d.t.Logf("%s\n%s", q, strings.Join(out, "\n"))
+	}
+}

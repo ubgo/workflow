@@ -32,7 +32,7 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 			return err
 		}
 		end := nanos(now.Add(d))
-		q := s.sql("UPDATE " + s.name(tblRuns) + " SET lease_until = ?, wake_at = ?, claim_at = CASE WHEN paused = 0 AND blocked IS NULL THEN ? END" +
+		q := s.sql("UPDATE " + s.name(tblRuns) + " SET lease_until = ?, wake_at = ?, claim_at = CASE WHEN paused = 0 AND " + s.notFull() + " THEN CAST(? AS BIGINT) END" +
 			" WHERE id = ? AND token = ? AND status = 'running' RETURNING cancel_asked, flow, holder")
 		err = x.tx.QueryRowContext(ctx, q, end, end, end, string(run), token).Scan(&cancel, &flow, &holder)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -138,6 +138,9 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 		s.Continue = &c
 	}
 	if err := b.s.Store.Settle(ctx, lease, s); err != nil {
+		return err
+	}
+	if st, err = x.Run(s.Run); err != nil { // the state the settle wrote
 		return err
 	}
 	x.rows[s.Run].leaseUntil = 0

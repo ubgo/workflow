@@ -62,16 +62,23 @@ func runsTable() decl.Table {
 			// paused is 1 while a pause covers the run's queue or flow: the
 			// pause state on the row, so a claim reads no other table (C5).
 			decl.Col("paused", decl.Int),
-			// blocked is the limit key hash the run waits for a slot of; a
-			// slot given back clears it (C4).
+			// blocked is the limit key hash the run last failed to win a slot
+			// of; the next claim that takes the run clears it. While that key
+			// is full the run is out of the claim index (C4).
 			decl.Null("blocked", decl.ID),
 			// wake_at is when the run's state makes it claimable: the due time
 			// of a queued run or of a waiting one with a deadline, the lease
 			// end of a running one, NULL when only a signal or a person makes
 			// it due. claim_at is wake_at while nothing holds the run back
-			// (paused, blocked), else NULL: the claim reads only its index.
+			// (paused, waiting for a full key), else NULL: the claim reads
+			// only its index.
 			decl.Null("wake_at", decl.Int),
 			decl.Null("claim_at", decl.Int),
+			// due_at is the run's own due time (journal.RunState.DueAt),
+			// NULL when it has none. wake_at says whether a run is due;
+			// due_at is the time Versions reports for it, the same for a run
+			// whose lease ended as for one never claimed.
+			decl.Null("due_at", decl.Int),
 			// lease_until is the end of the current lease on the database's
 			// clock (C2); 0 when none.
 			decl.Col("lease_until", decl.Int),

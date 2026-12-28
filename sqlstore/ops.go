@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
@@ -227,7 +228,7 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 		if _, err := x.tx.ExecContext(x.ctx, s.sql(q), arg); err != nil {
 			return err
 		}
-		q = "UPDATE " + r + " SET claim_at = CASE WHEN paused = 0 AND blocked IS NULL THEN wake_at END WHERE " + cover
+		q = "UPDATE " + r + " SET claim_at = CASE WHEN paused = 0 AND " + s.notFull() + " THEN wake_at END WHERE " + cover
 		_, err := x.tx.ExecContext(x.ctx, s.sql(q), arg)
 		return err
 	})
@@ -268,9 +269,9 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 		r := s.name(tblRuns)
 		// a child is pointed at by its parent while the parent is live: the
 		// parent column of the child names it
-		q := "SELECT id, keep_key, library FROM " + r + " c WHERE status IN ('done', 'cancelled') AND pruned = 0 AND ended_at < ?" +
+		q := "SELECT id, keep_key, library, key_ref FROM " + r + " c WHERE status IN ('done', 'cancelled') AND pruned = 0 AND ended_at < ?" +
 			" AND NOT EXISTS (SELECT 1 FROM " + r + " p WHERE p.id = c.parent AND p.status NOT IN ('done', 'cancelled') AND p.pruned = 0)" +
-			" ORDER BY ended_at, id LIMIT ?" + s.forUpdate()
+			" ORDER BY id LIMIT ?" + s.forUpdate()
 		rows, err := x.tx.QueryContext(x.ctx, s.sql(q), nanos(before), n)
 		if err != nil {
 			return err
@@ -278,6 +279,7 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 		type victim struct {
 			id   string
 			kept bool
+			ref  sql.NullString
 		}
 		var vs []victim
 		for rows.Next() {
@@ -285,7 +287,7 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 				v         victim
 				keep, lib int64
 			)
-			if err := rows.Scan(&v.id, &keep, &lib); err != nil {
+			if err := rows.Scan(&v.id, &keep, &lib, &v.ref); err != nil {
 				rows.Close()
 				return err
 			}
@@ -299,6 +301,11 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 		for _, v := range vs {
 			for _, t := range []string{tblRecords, tblRunLimits} {
 				if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(t)+" WHERE run = ?"), v.id); err != nil {
+					return err
+				}
+			}
+			if !v.kept && v.ref.Valid {
+				if err := x.forgetKey(v.id, v.ref.String); err != nil {
 					return err
 				}
 			}
@@ -318,4 +325,22 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 		return nil
 	})
 	return pruned, err
+}
+
+// forgetKey is the key index's side of pruning a run whose key it does not
+// keep: when the run is the one a Get by its key finds, no run is found by
+// that key any more (the memory backend's rule).
+func (x *sqlTx) forgetKey(id, ref string) error {
+	s := x.s
+	r := s.name(tblRuns)
+	var latest string
+	q := s.sql("SELECT id FROM " + r + " WHERE key_hash = ? OR key_ref = ? ORDER BY CASE WHEN key_hash = ? THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1")
+	if err := x.tx.QueryRowContext(x.ctx, q, ref, ref, ref).Scan(&latest); err != nil {
+		return err
+	}
+	if latest != id {
+		return nil
+	}
+	_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET key_ref = NULL WHERE key_ref = ? AND key_hash IS NULL"), ref)
+	return err
 }

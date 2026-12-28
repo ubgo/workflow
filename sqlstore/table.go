@@ -34,7 +34,7 @@ type sqlTx struct {
 	runs  map[journal.RunID]*journal.RunState
 	rows  map[journal.RunID]*rowMeta
 	order []journal.RunID
-	wake  map[string]bool // limit keys a slot of which was given back
+	wake  map[string]bool // limit keys whose free slots this write changed
 }
 
 // rowMeta is what a transaction knows of a run row beyond the state: the
@@ -272,7 +272,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 }
 
 // runCols are the columns writeRow writes, in its order; id is last.
-const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, rank, paused, blocked, wake_at, claim_at, lease_until," +
+const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, rank, paused, blocked, wake_at, claim_at, due_at, lease_until," +
 	" token, holder, holds, cancel_asked, parent, source, tick, created_at, ended_at, pruned, state, id"
 
 // writeRow inserts or updates the run row: the blob and the columns
@@ -282,7 +282,10 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	var keyHash, keyRef, parent, holder, blocked any
 	if st.Key != "" {
 		keyRef = hashKey(st.Flow, st.Key)
-		if !st.Status.Ended() || m.kept() || st.Operator {
+		// An operator holding a done run (to reset it) keeps its key: a new
+		// run of the key beside the reset would be two runs of one key. A
+		// cancelled run is final, so its key is free.
+		if !st.Status.Ended() || m.kept() || st.Operator && st.Status == journal.RunDone {
 			keyHash = keyRef
 		}
 	}
@@ -292,9 +295,6 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	if st.Status != journal.RunRunning && !st.Operator {
 		m.leaseUntil, m.holder = 0, ""
 	}
-	if st.Status != journal.RunQueued && st.Status != journal.RunRunning {
-		m.blocked = ""
-	}
 	if m.holder != "" {
 		holder = m.holder
 	}
@@ -303,11 +303,19 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	}
 	wake := wakeAt(st, m)
 	claim := wake
-	if m.paused || m.blocked != "" {
+	if m.paused {
 		claim = nil
+	} else if m.blocked != "" {
+		full, err := x.full(m.blocked)
+		if err != nil {
+			return err
+		}
+		if full {
+			claim = nil
+		}
 	}
 	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, -m.priority,
-		boolInt(m.paused), blocked, wake, claim, m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
+		boolInt(m.paused), blocked, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
 		nanos(st.Created), nanos(st.Ended), 0, blob, string(st.Run)}
 	var q string
 	if m.created {
@@ -326,6 +334,14 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 // wakeAt is when the run's state makes it claimable: a queued run's due
 // time (an operator's lease end while one holds it), a waiting run's
 // deadline, a running run's lease end; nil when none of them makes it due.
+// dueAt is the run's own due time for the due_at column, NULL when none.
+func dueAt(st *journal.RunState) any {
+	if st.DueAt.IsZero() {
+		return nil
+	}
+	return nanos(st.DueAt)
+}
+
 func wakeAt(st *journal.RunState, m *rowMeta) any {
 	switch {
 	case st.Operator && st.Status == journal.RunQueued:

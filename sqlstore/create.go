@@ -24,6 +24,9 @@ func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.C
 			if err != nil {
 				return err
 			}
+			if err := x.save(); err != nil { // a later run of the call finds this one's key
+				return err
+			}
 			out = append(out, c)
 		}
 		return nil

@@ -114,6 +114,12 @@ const rowCols = "id, flow, run_key, keep_key, library, status, queue, rank, leas
 // scanRow reads one row of rowCols into a RunRow, from the state blob
 // without its records.
 func scanRow(sc interface{ Scan(...any) error }) (engine.RunRow, error) {
+	r, _, err := scanRowP(sc)
+	return r, err
+}
+
+// scanRowP is scanRow that also says whether the row is a pruned kept key.
+func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 	var (
 		r                    engine.RunRow
 		id, status           string
@@ -123,15 +129,15 @@ func scanRow(sc interface{ Scan(...any) error }) (engine.RunRow, error) {
 		blob                 []byte
 	)
 	if err := sc.Scan(&id, &r.Flow, &r.Key, &keep, &lib, &status, &r.Queue, &prio, &lease, &holder, &source, &tick, &pr, &blob); err != nil {
-		return r, err
+		return r, false, err
 	}
 	r.ID, r.Status = workflow.RunID(id), journal.RunStatus(status)
 	if pr == 1 {
-		return engine.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, Status: r.Status}, nil
+		return engine.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, Status: r.Status}, true, nil
 	}
 	var c core
 	if err := json.Unmarshal(blob, &c); err != nil {
-		return r, fmt.Errorf("sqlstore: run %s: %w", id, err)
+		return r, false, fmt.Errorf("sqlstore: run %s: %w", id, err)
 	}
 	st := &c.State
 	r = engine.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
@@ -144,7 +150,7 @@ func scanRow(sc interface{ Scan(...any) error }) (engine.RunRow, error) {
 	if st.Status == journal.RunRunning {
 		r.LeaseEnd, r.Node = fromNanos(lease), holder.String
 	}
-	return r, nil
+	return r, false, nil
 }
 
 // Get implements engine.Backend.
@@ -164,7 +170,11 @@ func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, 
 			" ORDER BY CASE WHEN key_hash = ? THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1"
 		args = []any{h, h, h}
 	}
-	r, err := scanRow(s.db.QueryRowContext(ctx, s.sql(q), args...))
+	r, pruned, err := scanRowP(s.db.QueryRowContext(ctx, s.sql(q), args...))
+	if err == nil && pruned {
+		// a pruned kept key: its final status, under the names asked for
+		return engine.RunRow{ID: r.ID, Flow: ref.Flow, Key: ref.Key, Status: r.Status}, nil
+	}
 	if errors.Is(err, sql.ErrNoRows) || err == nil && ref.Flow != "" && r.Flow != ref.Flow {
 		return engine.RunRow{}, notFound(ref)
 	}

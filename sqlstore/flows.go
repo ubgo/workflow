@@ -273,7 +273,7 @@ func (b *Backend) renewed(ctx context.Context, flow, node string) {
 func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
 	s := b.s
 	now := s.clock.now()
-	q := s.sql("SELECT flow, pin, COUNT(*), MIN(CASE WHEN wake_at <= ? THEN wake_at END) FROM " + s.name(tblRuns) +
+	q := s.sql("SELECT flow, pin, COUNT(*), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM " + s.name(tblRuns) +
 		" WHERE status NOT IN ('done', 'cancelled') AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin")
 	rows, err := s.db.QueryContext(ctx, q, nanos(now))
 	if err != nil {
