@@ -50,8 +50,19 @@ func (b *Backend) Has(c engine.Capability) bool {
 	switch c {
 	case engine.CapQueue, engine.CapPriority, engine.CapLabels:
 		return true
+	case engine.CapNotify:
+		return b.s.listener != nil
 	}
 	return engine.Implements(b, c)
+}
+
+// Listen implements engine.Notifier with the store's Listener (WithListener)
+// on its wake channel; without one it refuses, and Has(CapNotify) is false.
+func (b *Backend) Listen(ctx context.Context, wake func()) error {
+	if b.s.listener == nil {
+		return fmt.Errorf("%w: no Listener (WithListener)", ErrInvalid)
+	}
+	return b.s.listener.Listen(ctx, b.s.WakeChannel(), wake)
 }
 
 // Now implements engine.Backend: the database's clock.
@@ -184,6 +195,7 @@ func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, 
 var (
 	_ engine.Backend       = (*Backend)(nil)
 	_ engine.Abilities     = (*Backend)(nil)
+	_ engine.Notifier      = (*Backend)(nil)
 	_ engine.Lister        = (*Backend)(nil)
 	_ engine.Mover         = (*Backend)(nil)
 	_ engine.Viewer        = (*Backend)(nil)

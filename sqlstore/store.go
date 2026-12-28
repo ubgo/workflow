@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -33,15 +34,52 @@ type Store struct {
 	schema string
 	clock  *dbClock
 	tbl    *table
+	// listener hears the wake channel (Backend.Listen); notify sends on it
+	// at the commit of a write that made a run due.
+	listener Listener
+	notify   bool
 }
 
 // Option configures Open.
 type Option func(*config) error
 
 type config struct {
-	prefix string
-	schema string
-	clock  clock.Clock
+	prefix   string
+	schema   string
+	clock    clock.Clock
+	listener Listener
+	noNotify bool
+}
+
+// Listener hears a Postgres notification channel and calls wake for each
+// notification until ctx ends; pgnotify.Notifier is one. It is how a
+// worker hears that another process made work due (design 6.2.1, 6.6).
+type Listener interface {
+	Listen(ctx context.Context, channel string, wake func()) error
+}
+
+// WithListener has the backend listen on the store's wake channel with l,
+// so its workers pick up work another process made due at once instead of
+// at their next poll (engine.CapNotify). Postgres only.
+func WithListener(l Listener) Option {
+	return func(c *config) error {
+		if l == nil {
+			return fmt.Errorf("%w: a nil Listener", ErrInvalid)
+		}
+		c.listener = l
+		return nil
+	}
+}
+
+// WithoutNotify stops the store from sending a notification at the commit
+// of a write that made a run due. On Postgres it sends one by default, so
+// a process with workers and a listener hears a start, a signal or an end
+// made by any process; SQLite never sends.
+func WithoutNotify() Option {
+	return func(c *config) error {
+		c.noNotify = true
+		return nil
+	}
 }
 
 // WithClock makes the store read c instead of the database's clock. It is
@@ -103,7 +141,11 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if c.schema != "" && engine != sqlb.DialectPostgres {
 		return nil, fmt.Errorf("%w: WithSchema is for Postgres", ErrInvalid)
 	}
-	s := &Store{db: db, d: d, engine: engine, prefix: c.prefix, schema: c.schema}
+	if c.listener != nil && engine != sqlb.DialectPostgres {
+		return nil, fmt.Errorf("%w: WithListener is for Postgres", ErrInvalid)
+	}
+	s := &Store{db: db, d: d, engine: engine, prefix: c.prefix, schema: c.schema,
+		listener: c.listener, notify: engine == sqlb.DialectPostgres && !c.noNotify}
 	s.clock = newDBClock(db, engine)
 	s.clock.fixed = c.clock
 	s.tbl = &table{s: s}
@@ -113,6 +155,15 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 
 // DB is the database the store was opened on.
 func (s *Store) DB() *sql.DB { return s.db }
+
+// WakeChannel is the Postgres notification channel the store sends on when
+// a write made a run due: one per schema and table prefix.
+func (s *Store) WakeChannel() string {
+	if s.schema != "" {
+		return s.schema + "_" + s.prefix + "wake"
+	}
+	return s.prefix + "wake"
+}
 
 // pg reports whether the store runs on Postgres.
 func (s *Store) pg() bool { return s.engine == sqlb.DialectPostgres }

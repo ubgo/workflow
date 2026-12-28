@@ -35,6 +35,7 @@ type sqlTx struct {
 	rows  map[journal.RunID]*rowMeta
 	order []journal.RunID
 	wake  map[string]bool // limit keys whose free slots this write changed
+	due   bool            // the write made a run claimable now: notify at commit
 }
 
 // rowMeta is what a transaction knows of a run row beyond the state: the
@@ -103,7 +104,10 @@ func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Contex
 	if err := fn(context.WithValue(ctx, txKey{s}, x), x); err != nil {
 		return err
 	}
-	return x.save()
+	if err := x.save(); err != nil {
+		return err
+	}
+	return x.notifyDue()
 }
 
 func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
@@ -145,7 +149,22 @@ func (s *Store) once(ctx context.Context, fn func(ctx context.Context, x *sqlTx)
 	if err := x.save(); err != nil {
 		return err
 	}
+	if err := x.notifyDue(); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// notifyDue sends the store's wake notification when the write made a run
+// claimable now. Postgres holds it until the commit and drops it on a
+// rollback, so a listener never hears of work it cannot see.
+func (x *sqlTx) notifyDue() error {
+	if !x.due || !x.s.notify {
+		return nil
+	}
+	x.due = false
+	_, err := x.tx.ExecContext(x.ctx, "SELECT pg_notify($1, '')", x.s.WakeChannel())
+	return err
 }
 
 // ignoreDone drops the error of a rollback after the driver already ended
@@ -327,6 +346,9 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 		if full {
 			claim = nil
 		}
+	}
+	if c, ok := claim.(int64); ok && c <= nanos(x.s.clock.now()) {
+		x.due = true
 	}
 	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, -m.priority,
 		boolInt(m.paused), blocked, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,

@@ -205,8 +205,12 @@ func (x *sqlTx) wakeBlocked() error {
 		if full {
 			q = shut
 		}
-		if _, err := x.tx.ExecContext(x.ctx, q, k); err != nil {
+		res, err := x.tx.ExecContext(x.ctx, q, k)
+		if err != nil {
 			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 && !full {
+			x.due = true // runs waiting for the key may be claimed now
 		}
 	}
 	clear(x.wake)

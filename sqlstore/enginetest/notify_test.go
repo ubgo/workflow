@@ -1,0 +1,225 @@
+package enginetest_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
+	"github.com/ubgo/workflow/sqlstore/pgnotify"
+)
+
+// slowPoll is far longer than any wait these tests allow, so a run picked up
+// within quick was picked up by a wake-up, never by a poll.
+const (
+	slowPoll = 30 * time.Second
+	quick    = 5 * time.Second
+)
+
+// runWorker starts w until the test ends.
+func runWorker(t *testing.T, ctx context.Context, w *engine.Worker) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	})
+}
+
+// within waits for ch at most quick, measured from since.
+func within(t *testing.T, ch <-chan struct{}, since time.Time, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+		t.Logf("%s after %v", what, time.Since(since).Round(time.Millisecond))
+	case <-time.After(quick):
+		t.Fatalf("%s not within %v under a %v poll: no wake-up reached the worker", what, quick, slowPoll)
+	}
+}
+
+// TestNotifyWakesOtherProcesses (design 6.2.1, 6.6): on Postgres with a
+// Listener, a run started and a signal sent by another process reach a
+// worker whose poll is far away, because the write that made them due also
+// sent a notification. Without a Listener the backend does not claim
+// CapNotify.
+func TestNotifyWakesOtherProcesses(t *testing.T) {
+	dsn := os.Getenv(enginetest.EnvPostgres)
+	if dsn == "" {
+		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
+	}
+	e := enginetest.Postgres(dsn)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	listenDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listenDB.Close() })
+
+	sig := workflow.NewSignal[string]("go")
+	reached, signalled := make(chan struct{}, 1), make(chan string, 1)
+	fl := workflow.Define("notify-wake", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Run(ctx, "reached", func(context.Context) (string, error) {
+			reached <- struct{}{}
+			return "", nil
+		}); err != nil {
+			return "", err
+		}
+		v, err := workflow.Wait(ctx, "go", sig)
+		if err != nil {
+			return "", err
+		}
+		// The run reports what it took here: the writer's Result would wait
+		// for the writer's own poll.
+		return workflow.Run(ctx, "signalled", func(context.Context) (string, error) {
+			signalled <- v
+			return v, nil
+		})
+	}, workflow.Accepts(sig))
+
+	loc := e.Loc(t)
+	a := e.Open(t, loc, sqlstore.WithListener(pgnotify.New(listenDB)))
+	b := e.Open(t, loc) // another process: it only writes
+	if !a.Backend().Has(engine.CapNotify) || b.Backend().Has(engine.CapNotify) {
+		t.Fatalf("CapNotify: with a listener %v, without %v", a.Backend().Has(engine.CapNotify), b.Backend().Has(engine.CapNotify))
+	}
+	engA := engine.New(a.Backend(), engine.Poll(slowPoll), engine.Node("listener"))
+	wA := engA.Worker()
+	if err := wA.Register(fl); err != nil {
+		t.Fatal(err)
+	}
+	engB := engine.New(b.Backend(), engine.Poll(slowPoll), engine.Node("writer"))
+	runWorker(t, ctx, wA)
+	time.Sleep(time.Second) // A's first pass is done and it is listening
+
+	since := time.Now()
+	h, err := fl.Start(ctx, engB, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	within(t, reached, since, "a start from another process")
+
+	// The run is parked on its wait; the signal from B makes it due again.
+	time.Sleep(500 * time.Millisecond)
+	since = time.Now()
+	if err := workflow.Send(ctx, engB, h.Ref(), sig, "on"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case v := <-signalled:
+		t.Logf("a signal from another process after %v", time.Since(since).Round(time.Millisecond))
+		if v != "on" {
+			t.Fatalf("the wait took %q, want %q", v, "on")
+		}
+	case <-time.After(quick):
+		t.Fatalf("a signal from another process not within %v under a %v poll: no wake-up reached the worker", quick, slowPoll)
+	}
+}
+
+// TestStartTx (design 6.2.1): a start written in the app's transaction
+// exists only if the transaction commits; Wake after the commit has it
+// picked up at once; a start that carries a signal is refused.
+func TestStartTx(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		fl := workflow.Define("start-tx", func(ctx workflow.Ctx, in string) (string, error) { return "did " + in, nil })
+		s := e.Open(t, e.Loc(t))
+		eng := engine.New(s.Backend(), engine.Poll(slowPoll), engine.Node("tx"))
+		if !eng.Has(engine.CapTx) {
+			t.Fatal("sqlstore does not claim CapTx")
+		}
+		w := eng.Worker()
+		if err := w.Register(fl); err != nil {
+			t.Fatal(err)
+		}
+		runWorker(t, ctx, w)
+		time.Sleep(500 * time.Millisecond) // the worker's first pass is done
+
+		// Rolled back: no run.
+		tx, err := s.DB().BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gone, err := fl.Start(ctx, eng.Tx(tx), "rolled back")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gone.Info(ctx); !errors.Is(err, workflow.ErrNotFound) {
+			t.Fatalf("a start in a rolled-back transaction: Info gives %v, want ErrNotFound", err)
+		}
+
+		// Committed, then woken: it runs well before the next poll.
+		tx, err = s.DB().BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := fl.Start(ctx, eng.Tx(tx), "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The start woke the worker before the commit; on Postgres its claim
+		// cannot see the run yet. Hold tx past that pass, so only Wake can
+		// bring the worker back before its poll. (On SQLite the claim waits
+		// for the write lock and sees the run once tx commits.)
+		time.Sleep(time.Second)
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		since := time.Now()
+		eng.Wake()
+		finished := make(chan struct{})
+		var out string
+		go func() {
+			out, err = h.Result(ctx)
+			close(finished)
+		}()
+		within(t, finished, since, "a committed start after Wake")
+		if err != nil || out != "did a" {
+			t.Fatalf("%q %v", out, err)
+		}
+
+		// A start with a signal is refused, and leaves tx usable.
+		tx, err = s.DB().BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		_, err = eng.StartTx(ctx, tx, workflow.StartRequest{Flow: "start-tx", Signal: &workflow.Delivery{}})
+		if !errors.Is(err, workflow.ErrMisuse) {
+			t.Fatalf("a start with a signal in the app's transaction: %v, want ErrMisuse", err)
+		}
+	})
+}
+
+// TestListenerOptions: WithListener is refused on SQLite and with a nil
+// listener; a SQLite store never claims CapNotify.
+func TestListenerOptions(t *testing.T) {
+	path := enginetest.SQLite().Loc(t)
+	if _, err := enginetest.OpenSQLite(path, sqlstore.WithListener(pgnotify.New(nil))); !errors.Is(err, sqlstore.ErrInvalid) {
+		t.Fatalf("WithListener on SQLite: %v, want ErrInvalid", err)
+	}
+	if _, err := enginetest.OpenSQLite(path, sqlstore.WithListener(nil)); !errors.Is(err, sqlstore.ErrInvalid) {
+		t.Fatalf("a nil Listener: %v, want ErrInvalid", err)
+	}
+	s := enginetest.SQLite().Open(t, path)
+	if s.Backend().Has(engine.CapNotify) {
+		t.Fatal("a SQLite store claims CapNotify")
+	}
+	if err := s.Backend().Listen(context.Background(), func() {}); !errors.Is(err, sqlstore.ErrInvalid) {
+		t.Fatalf("Listen without a listener: %v, want ErrInvalid", err)
+	}
+}
