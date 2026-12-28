@@ -14,9 +14,23 @@ func InterceptStart(fns ...workflow.StartInterceptor) Option {
 	return optionFunc(func(o *options) { o.startIntercept = append(o.startIntercept, fns...) })
 }
 
-// intercepted runs req through the start interceptors, then last.
+// intercepted runs req through the start interceptors, then last. last is
+// entered once: an interceptor that calls next again gets the first entry's
+// ref and error back, so a re-entry never creates a second run (the first
+// may have been written even when it reported an error).
 func (e *Engine) intercepted(ctx context.Context, req workflow.StartRequest, last func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
-	next := last
+	var (
+		entered bool
+		ref     workflow.RunRef
+		err     error
+	)
+	next := func(ctx context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
+		if !entered {
+			entered = true
+			ref, err = last(ctx, r)
+		}
+		return ref, err
+	}
 	for i := len(e.opt.startIntercept) - 1; i >= 0; i-- {
 		f, inner := e.opt.startIntercept[i], next
 		next = func(ctx context.Context, r workflow.StartRequest) (workflow.RunRef, error) { return f(ctx, r, inner) }
@@ -36,13 +50,17 @@ func (e *Engine) interceptChild(ctx context.Context, nr *NewRun, input []byte, p
 	req := workflow.StartRequest{Flow: nr.Flow, Version: nr.Version, Input: input, Writer: nr.Writer, Key: nr.Key,
 		Queue: nr.Queue, Priority: nr.Priority, Labels: nr.Labels, Source: nr.Source, Parent: parent, Limits: nr.Limits}
 	passed := false
-	_, err := e.intercepted(ctx, req, func(_ context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
-		if err := e.reserved(r); err != nil {
-			return workflow.RunRef{}, err
-		}
-		passed = true
-		nr.Labels, nr.Source, nr.Queue, nr.Priority = r.Labels, r.Source, r.Queue, r.Priority
-		return workflow.RunRef{Flow: nr.Flow, ID: nr.ID}, nil
+	// a panic is the start's error: the pass gives the run back (6.4)
+	err := guard("StartInterceptor", func() error {
+		_, err := e.intercepted(ctx, req, func(_ context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
+			if err := e.reserved(r); err != nil {
+				return workflow.RunRef{}, err
+			}
+			passed = true
+			nr.Labels, nr.Source, nr.Queue, nr.Priority = r.Labels, r.Source, r.Queue, r.Priority
+			return workflow.RunRef{Flow: nr.Flow, ID: nr.ID}, nil
+		})
+		return err
 	})
 	if err == nil && !passed {
 		err = fmt.Errorf("%w: a StartInterceptor returned without calling next for a child of %s", workflow.ErrMisuse, parent.ID)

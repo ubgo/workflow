@@ -99,16 +99,16 @@ func (p *pass) admit(k *keeper) bool {
 		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 		return false
 	}
-	admitted, err := lim.Admit(k.ctx, a)
+	var admitted bool
+	err = p.e.backend(k.ctx, "Admit", func(ctx context.Context) (err error) { admitted, err = lim.Admit(ctx, a); return err })
 	switch {
 	case errors.Is(err, journal.ErrLeaseLost):
 		return false
-	case err != nil:
+	case err != nil: // a store error that may last: due again after the delay
 		p.e.logf(slog.LevelWarn, "admission failed", "run", p.id, "err", err)
-		p.giveBack(k.ctx, 0, nil)
+		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 		return false
-	case !admitted:
-		p.giveBack(k.ctx, 0, nil)
+	case !admitted: // Admit gave the run back itself, in its one write
 		return false
 	}
 	return true

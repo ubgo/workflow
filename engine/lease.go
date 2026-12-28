@@ -47,13 +47,18 @@ func (k *keeper) margin(lease time.Duration) time.Duration {
 	return min(max(minMargin, 2*k.slowest), lease/3)
 }
 
+// loop renews at ok + lease/3 and, after a failed renewal, again every
+// lease/12, never past the fence: a store that refuses at once is not sent a
+// renewal in a tight loop.
 func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok time.Time) {
 	defer close(k.done)
+	defer e.recovered("lease renewal", func() { k.lose(errLeaseFenced) }) // fail closed: stop the pass
 	d := e.opt.lease
+	next := ok.Add(d / 3)
 	for {
 		now := e.opt.clock.Now()
 		fence := ok.Add(d - k.margin(d))
-		wait := min(d/3-now.Sub(ok), fence.Sub(now))
+		wait := min(next.Sub(now), fence.Sub(now))
 		t := e.opt.clock.NewTimer(max(wait, 0))
 		select {
 		case <-k.quit:
@@ -68,33 +73,47 @@ func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok tim
 			k.lose(errLeaseFenced)
 			return
 		}
-		if k.renew(e, run, lease, d, &ok) {
+		done, renewed := k.renew(e, run, lease, d, fence, &ok)
+		if done {
 			return
+		}
+		next = ok.Add(d / 3)
+		if !renewed {
+			next = e.opt.clock.Now().Add(d / 12)
 		}
 	}
 }
 
-// renew sends one renewal. It reports whether the keeper is done: the lease
-// was lost.
-func (k *keeper) renew(e *Engine, run workflow.RunID, lease journal.Lease, d time.Duration, ok *time.Time) bool {
+// renew sends one renewal, bounded by the fence: a call that hangs (a store
+// cut off by the network) is given up when the fence comes, and the pass is
+// fenced, so it stops before the store lets another worker take the run
+// (6.5). It reports whether the keeper is done (the lease was lost or
+// fenced) and whether the renewal succeeded.
+func (k *keeper) renew(e *Engine, run workflow.RunID, lease journal.Lease, d time.Duration, fence time.Time, ok *time.Time) (done, renewed bool) {
 	sent := e.opt.clock.Now()
-	cancel, err := e.be.Renew(k.ctx, run, lease, d)
+	rctx, stop := context.WithTimeout(k.ctx, fence.Sub(sent))
+	var cancel bool
+	err := guard("Renew", func() (err error) { cancel, err = e.be.Renew(rctx, run, lease, d); return err })
+	stop()
 	k.slowest = max(k.slowest, e.opt.clock.Now().Sub(sent))
 	switch {
 	case errors.Is(err, journal.ErrLeaseLost), errors.Is(err, workflow.ErrNotFound):
 		k.lose(journal.ErrLeaseLost)
-		return true
+		return true, false
+	case err != nil && k.ctx.Err() == nil && (errors.Is(rctx.Err(), context.DeadlineExceeded) || !e.opt.clock.Now().Before(fence)):
+		k.lose(errLeaseFenced) // the renewal ran into the fence
+		return true, false
 	case err != nil:
 		if k.ctx.Err() == nil {
 			e.logf(slog.LevelWarn, "lease renewal failed", "run", run, "err", err)
 		}
-		return false
+		return false, false
 	}
 	*ok = sent
 	if cancel {
 		k.cancel(workflow.ErrCancelled) // the pass stops; its settle ends the run cancelled
 	}
-	return false
+	return false, true
 }
 
 // lose fences the pass: it settles nothing.

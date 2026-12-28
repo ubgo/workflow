@@ -88,7 +88,8 @@ func (w *Worker) begin(ctx context.Context) error {
 // step is one turn of the loop: claim what fits the free slots, fire due
 // schedules. It reports whether it found work, so the loop looks again at
 // once.
-func (w *Worker) step(ctx context.Context) bool {
+func (w *Worker) step(ctx context.Context) (found bool) {
+	defer w.e.recovered("loop step", nil) // a panic finds nothing: the loop waits a poll
 	n := w.claim(ctx)
 	fired := 0
 	if !w.e.opt.noScheduler {
@@ -120,7 +121,8 @@ func (w *Worker) claim(ctx context.Context) int {
 		req.Queues = w.opt.queues
 	}
 	sent := w.e.opt.clock.Now()
-	cs, err := w.e.be.Claim(ctx, req)
+	var cs []Claimed
+	err := w.e.backend(ctx, "Claim", func(ctx context.Context) (err error) { cs, err = w.e.be.Claim(ctx, req); return err })
 	if err != nil {
 		if ctx.Err() == nil {
 			w.e.logf(slog.LevelWarn, "claim failed", "err", err)

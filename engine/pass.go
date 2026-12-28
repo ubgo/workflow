@@ -25,6 +25,9 @@ type pass struct {
 func (w *Worker) runPass(ctx context.Context, c Claimed, sent time.Time) {
 	defer w.passEnded()
 	p := &pass{w: w, e: w.e, c: c, id: c.Row.ID, sent: sent}
+	// a panic that escapes the pass (a Backend method, a host hook the
+	// contract does not catch): give the run back, log it, live on
+	defer w.e.recovered("pass", func() { p.giveBack(ctx, w.e.opt.giveBack, nil) })
 	def, ok := w.definition(c.Row.Flow, c.Body)
 	if !ok { // the claim named a body this worker did not declare: give it back
 		p.giveBack(ctx, 0, nil)
@@ -42,7 +45,7 @@ func (p *pass) run(ctx context.Context) {
 	if !p.admit(k) {
 		return
 	}
-	if !p.holding(ctx, func() { p.emit(journal.Observed{Status: journal.RunRunning}) }) {
+	if !p.holding(ctx, func() { p.notify(journal.Observed{Status: journal.RunRunning}) }) {
 		return
 	}
 	res := p.once(k.ctx)
@@ -115,7 +118,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) {
 	}
 	p.timeoutDue(&set)
 	k.stop()
-	if err := p.e.be.Settle(ctx, p.c.Lease, set); err != nil {
+	if err := p.e.backend(ctx, "Settle", func(ctx context.Context) error { return p.e.be.Settle(ctx, p.c.Lease, set) }); err != nil {
 		if !errors.Is(err, journal.ErrLeaseLost) {
 			p.e.logf(slog.LevelWarn, "settle failed", "run", p.id, "err", err)
 		}
@@ -151,7 +154,7 @@ func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) {
 	if d > 0 {
 		set.DueAt = now.Add(d)
 	}
-	if err := p.e.be.Settle(ctx, p.c.Lease, set); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+	if err := p.e.backend(ctx, "Settle", func(ctx context.Context) error { return p.e.be.Settle(ctx, p.c.Lease, set) }); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
 		p.e.logf(slog.LevelWarn, "give back failed", "run", p.id, "err", err)
 	}
 }
@@ -173,12 +176,30 @@ func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
 	return true
 }
 
-// emit tells the observers about the run.
+// emit tells the observers about the run. A panic in an observer is logged
+// and goes no further: the worker lives on (6.4).
 func (p *pass) emit(o journal.Observed) {
 	f := p.e.observer()
 	if f == nil {
 		return
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			p.e.logf(slog.LevelError, "an observer panicked", "run", p.id, "status", o.Status, "panic", r)
+		}
+	}()
+	p.call(f, o)
+}
+
+// notify tells the observers about the run and lets a panic through, for
+// holding to give the run back.
+func (p *pass) notify(o journal.Observed) {
+	if f := p.e.observer(); f != nil {
+		p.call(f, o)
+	}
+}
+
+func (p *pass) call(f func(journal.Observed), o journal.Observed) {
 	o.Run, o.Flow, o.Version, o.Instance = p.id, p.c.Row.Flow, p.c.Body, p.c.Begun.Instance
 	f(o)
 }

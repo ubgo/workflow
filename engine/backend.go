@@ -427,8 +427,10 @@ type Limiter interface {
 	// Admit takes a slot of each key for the claimed run, all or none, in one
 	// write under its lease. A run that already holds a key's slot keeps it.
 	// When a key is full it takes none, gives back the slots the run holds
-	// for keys it no longer names, gives the run back queued, and makes it
-	// due when a slot of that key is given back; false.
+	// for keys it no longer names, and in the same write gives the run back
+	// queued (its lease ends, no try counted) and passes over it at claim
+	// until a slot of that key is given back; false. The engine settles
+	// nothing after a false.
 	Admit(ctx context.Context, a Admission) (bool, error)
 	// Holding counts the queued and running holders of a key, for
 	// SkipWhenFull at start: failed and changed runs hold nothing. max is the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
@@ -55,7 +56,7 @@ func (b *Backend) full(key string) bool {
 }
 
 // Admit implements engine.Limiter.
-func (b *Backend) Admit(_ context.Context, a engine.Admission) (bool, error) {
+func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := b.runs[a.Run]
@@ -80,7 +81,12 @@ func (b *Backend) Admit(_ context.Context, a engine.Admission) (bool, error) {
 		row := b.limits[k.Key]
 		n, capped := row.max.N()
 		if capped && b.holders(k.Key)+a.Outside[k.Key] >= n {
-			m.blocked = k.Key
+			// full: the run goes back queued, no try counted, and the claim
+			// passes over it until a slot of the key is given back
+			if err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Now: b.clock.Now()}); err != nil {
+				return false, err
+			}
+			m.leaseEnd, m.blocked = time.Time{}, k.Key
 			return false, nil
 		}
 	}

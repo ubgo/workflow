@@ -1,6 +1,7 @@
 package backendtest
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -148,7 +149,11 @@ func limitsMaxOf(t *testing.T, h Harness) {
 					admitted++
 					continue
 				}
-				f.settle(c, journal.Settlement{Status: journal.RunFailed}) // out of the way of the next claim
+				// a refused Admit gave the run back in its own write: the
+				// lease is over, and the claim passes the run over
+				if err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunFailed, Now: f.clk.Now()}); !errors.Is(err, journal.ErrLeaseLost) {
+					t.Fatalf("settle after a refused Admit: %v, want ErrLeaseLost", err)
+				}
 			}
 			if admitted != tc.want {
 				t.Fatalf("%d of 4 runs admitted, want %d", admitted, tc.want)
