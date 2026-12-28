@@ -129,9 +129,13 @@ func TestContractImports(t *testing.T) {
 	allowed := map[string][]string{
 		root + "/journal":       nil,
 		root + "/internal/seal": nil,
-		root:                    {root + "/clock", root + "/cron", root + "/journal", root + "/internal/seal"},
+		// hostkit is filled in by the root when it loads, so the engine and
+		// memory reach the codec and saved-error rules without the root
+		// exporting them.
+		root + "/internal/hostkit": {root + "/journal"},
+		root:                       {root + "/clock", root + "/cron", root + "/journal", root + "/internal/seal", root + "/internal/hostkit"},
 	}
-	for _, p := range listPackages(t, true, root, root+"/journal", root+"/internal/seal") {
+	for _, p := range listPackages(t, true, root, root+"/journal", root+"/internal/seal", root+"/internal/hostkit") {
 		for _, imp := range p.Imports {
 			if strings.HasPrefix(imp, root) && !slices.Contains(allowed[p.ImportPath], imp) {
 				t.Errorf("%s imports %s", p.ImportPath, imp)
