@@ -121,7 +121,12 @@ func waitOver(over, leak float64, at, now time.Time) time.Duration {
 }
 
 // Observe sets key's level to what the upstream reported, clamped to
-// 0..capacity.
+// 0..capacity, but never frees a slot already promised (design 7, the
+// ratelimit row): units above capacity are reservations still pending, each
+// due after the ones before it, and they sit on a full bucket, so while the
+// leaked level is above capacity a reading changes nothing. Once it is at
+// most capacity, nothing is pending and the reading sets the level, lower or
+// higher. One transaction that locks the row, on the store's clock.
 func (b *Buckets) Observe(ctx context.Context, key string, capacity, leakPerSecond, level float64, _ time.Time) error {
 	if err := validBucket(capacity, leakPerSecond); err != nil {
 		return err
@@ -130,15 +135,14 @@ func (b *Buckets) Observe(ctx context.Context, key string, capacity, leakPerSeco
 		return fmt.Errorf("%w: a bucket level is not a number", ErrInvalid)
 	}
 	return b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
-		_, at, found, err := x.lockBucket(key)
+		n, at, found, _, err := x.leakedBucket(key, leakPerSecond)
 		if err != nil {
 			return err
 		}
-		now, err := x.now()
-		if err != nil {
-			return err
+		if !(n > capacity) {
+			n = min(max(level, 0), capacity)
 		}
-		return x.writeBucket(key, min(max(level, 0), capacity), laterTime(at, now), found)
+		return x.writeBucket(key, n, at, found)
 	})
 }
 
