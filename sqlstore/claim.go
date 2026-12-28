@@ -351,15 +351,21 @@ func holds(have []string, st *journal.RunState) bool {
 	return true
 }
 
-// rowOf is a run's RunRow from its loaded state.
-func rowOf(st *journal.RunState, m *rowMeta) engine.RunRow {
-	r := engine.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
+// stateRow is the part of a RunRow its journal state holds: the one list
+// of those fields, shared by every read (TestStateRowCarriesEveryField).
+func stateRow(st *journal.RunState, records int) engine.RunRow {
+	return engine.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
 		InputFP: st.StartFP, KeyHash: st.KeyHash, FirstInstance: st.FirstInstance, Instance: st.Instance, Generation: st.Generation,
 		Attempt: st.Attempt, Dry: st.Dry, Labels: st.Labels, DueAt: st.DueAt, CancelAsked: st.CancelAsked, BodyTries: st.BodyTries,
 		BodyDefinite: st.BodyDefinite, Declines: st.Declines, NeedsKey: st.NeedsKey, Waits: st.Waits, Parent: st.Parent,
-		Output: st.Output, OutputCodec: st.OutputCodec, Err: st.Err, Progress: st.Progress, Records: len(st.Calls) + len(st.Signals),
-		Created: st.Created, Ended: st.Ended, KeepKey: m.keepKey, LibraryKey: m.library, Tick: fromNanos(m.tick), Queue: m.queue,
-		Priority: int(m.priority), Source: m.source}
+		Output: st.Output, OutputCodec: st.OutputCodec, Err: st.Err, Progress: st.Progress, Records: records,
+		Created: st.Created, Ended: st.Ended, ChangedBy: st.ChangedBy}
+}
+
+// rowOf is a run's RunRow from its loaded state.
+func rowOf(st *journal.RunState, m *rowMeta) engine.RunRow {
+	r := stateRow(st, len(st.Calls)+len(st.Signals))
+	r.KeepKey, r.LibraryKey, r.Tick, r.Queue, r.Priority, r.Source = m.keepKey, m.library, fromNanos(m.tick), m.queue, int(m.priority), m.source
 	if st.Status == journal.RunRunning {
 		r.LeaseEnd, r.Node = fromNanos(m.leaseUntil), m.holder
 	}

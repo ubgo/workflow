@@ -173,13 +173,9 @@ func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 		return r, false, fmt.Errorf("sqlstore: run %s: %w", id, err)
 	}
 	st := &c.State
-	r = engine.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
-		InputFP: st.StartFP, KeyHash: st.KeyHash, FirstInstance: st.FirstInstance, Instance: st.Instance, Generation: st.Generation,
-		Attempt: st.Attempt, Dry: st.Dry, Labels: st.Labels, DueAt: st.DueAt, CancelAsked: st.CancelAsked, BodyTries: st.BodyTries,
-		BodyDefinite: st.BodyDefinite, Declines: st.Declines, NeedsKey: st.NeedsKey, Waits: st.Waits, Parent: st.Parent,
-		Output: st.Output, OutputCodec: st.OutputCodec, Err: st.Err, Progress: st.Progress, Records: len(c.Calls) + len(c.Signals),
-		Created: st.Created, Ended: st.Ended, Queue: r.Queue, Priority: int(-prio), KeepKey: keep == 1, LibraryKey: lib == 1,
-		Source: source.String, Tick: fromNanos(tick)}
+	queue := r.Queue
+	r = stateRow(st, len(c.Calls)+len(c.Signals))
+	r.Queue, r.Priority, r.KeepKey, r.LibraryKey, r.Source, r.Tick = queue, int(-prio), keep == 1, lib == 1, source.String, fromNanos(tick)
 	if st.Status == journal.RunRunning {
 		r.LeaseEnd, r.Node = fromNanos(lease), holder.String
 	}

@@ -108,6 +108,10 @@ func (x *sqlTx) query(q engine.RunQuery) (engine.RunPage, error) {
 			args = append(args, string(st))
 		}
 	}
+	if !q.EndedBefore.IsZero() { // ended, and before the cut-off (an unended run stores 0)
+		where = append(where, "ended_at > 0", "ended_at < ?")
+		args = append(args, nanos(q.EndedBefore))
+	}
 	names := make([]string, 0, len(q.Labels))
 	for k := range q.Labels {
 		names = append(names, k)
@@ -373,7 +377,7 @@ func (b *Backend) Prune(ctx context.Context, before time.Time, n int) (int, erro
 		// One read per final status, in end order through the index
 		// (pruned, status, ended_at): rows pruned already (kept keys) and
 		// failed runs are never walked (6.9). The oldest n of both are taken.
-		q := s.sql("SELECT id, keep_key, library, key_ref, ended_at FROM " + r + " c WHERE pruned = 0 AND status = ? AND ended_at < ?" +
+		q := s.sql("SELECT id, keep_key, library, key_ref, ended_at FROM " + r + " c WHERE pruned = 0 AND status = ? AND ended_at > 0 AND ended_at < ?" +
 			" AND NOT EXISTS (SELECT 1 FROM " + r + " p WHERE p.id = c.parent AND p.status NOT IN ('done', 'cancelled') AND p.pruned = 0)" +
 			" ORDER BY ended_at, id LIMIT ?" + s.forUpdate())
 		type victim struct {
@@ -462,7 +466,7 @@ func (x *sqlTx) forgetKeptKeys(n int) (int, error) {
 		return 0, err
 	}
 	r := s.name(tblRuns)
-	q := s.sql("DELETE FROM " + r + " WHERE id IN (SELECT id FROM " + r + " WHERE pruned = 1 AND status = ? AND ended_at < ? ORDER BY ended_at, id LIMIT ?)")
+	q := s.sql("DELETE FROM " + r + " WHERE id IN (SELECT id FROM " + r + " WHERE pruned = 1 AND status = ? AND ended_at > 0 AND ended_at < ? ORDER BY ended_at, id LIMIT ?)")
 	gone := 0
 	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
 		if gone >= n {

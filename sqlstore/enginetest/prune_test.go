@@ -129,3 +129,24 @@ func TestPruneWalksNoKeptRows(t *testing.T) {
 		}
 	})
 }
+
+// TestPruneKeepsARunWithNoEndTime: a final run whose stored end time is
+// unknown (0) is never pruned, whatever the cut-off (engine.Pruner: fail
+// safe, a row whose end is unknown stays). An end of 0 sorts before every
+// cut-off, so without the guard it would be the first row taken.
+func TestPruneKeepsARunWithNoEndTime(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newPruneRig(t, e)
+		id := r.done("", false)
+		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+runsTable(e, r.loc)+" SET ended_at = 0 WHERE id = '"+string(id)+"'"); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Advance(1000 * time.Hour)
+		if got := r.prune(10); got != 0 {
+			t.Fatalf("prune took %d runs, want none: run %s has no end time", got, id)
+		}
+		if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: id}); err != nil {
+			t.Fatalf("run %s with no end time is gone: %v", id, err)
+		}
+	})
+}

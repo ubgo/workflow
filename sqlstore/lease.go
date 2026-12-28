@@ -158,10 +158,11 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 	if err := b.operatorLeaseEnded(x, st); err != nil {
 		return err
 	}
-	if s.Now.IsZero() {
-		if s.Now, err = x.now(); err != nil {
-			return err
-		}
+	// The settle carries its commit time (6.2): the end, changed and due times
+	// are the database's now in this transaction; Settlement.Now, the engine's
+	// reading when it built the settlement, never decides them.
+	if s.Now, err = x.now(); err != nil {
+		return err
 	}
 	if s.Continue != nil { // the next generation's target, judged on the flow row as it is now
 		c := *s.Continue
