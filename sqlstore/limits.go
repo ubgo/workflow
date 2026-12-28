@@ -239,10 +239,11 @@ func (x *sqlTx) strings(q string, args ...any) ([]string, error) {
 }
 
 // Admit implements engine.Limiter: all of the run's keys or none, in one
-// transaction under its lease.
+// transaction under its lease. A refused run is given back queued in the
+// same transaction: its lease ends and no try is counted.
 func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
 	var ok bool
-	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+	err := b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		st, err := x.Run(a.Run)
 		if err != nil {
 			return err
@@ -250,8 +251,10 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
 		if st == nil || !leased(st, a.Lease) {
 			return journal.ErrLeaseLost
 		}
-		ok, err = x.admit(a)
-		return err
+		if ok, err = x.admit(a); err != nil || ok {
+			return err
+		}
+		return b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Now: b.s.clock.now()})
 	})
 	return ok, err
 }
