@@ -123,12 +123,13 @@ func runsTable() decl.Table {
 		Indexes: []decl.Index{
 			// Get by key after the key is free again.
 			decl.Ix("key_ref"),
-			// The claim: per queue and needs value, claimable runs by
+			// The claim: per queue, needs value and flow, claimable runs by
 			// priority, then due time. The claim walks the distinct queues,
-			// needs values and ranks of this index one probe each and reads
-			// one range per part, so rows that are not due (running under a
-			// lease, delayed, ended) are never scanned (C5, 6.9).
-			decl.Ix("queue", "needs", "rank", "claim_at"),
+			// needs values and ranks of this index one probe each, and the
+			// flows it serves, and reads one range per part, so rows that
+			// are not due (running under a lease, delayed, ended) or are of a
+			// flow it does not serve are never scanned (C5, 6.9).
+			decl.Ix("queue", "needs", "flow", "rank", "claim_at"),
 			// Versions and Query: runs per flow, status and pin.
 			decl.Ix("flow", "status", "pin"),
 			// A pause of a queue.

@@ -62,15 +62,18 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 }
 
 // candidates reads up to n due runs a claim may take, by priority, then
-// due time, from the claim index (queue, needs, rank, claim_at): claim_at is
-// NULL for every run that is not due by its state, is paused or waits for a
-// limit slot (C5). The claim walks the index one part at a time: the
-// queues it serves (all of them, one probe each, when it names none), in
-// each the needs values the worker holds (one probe each; a value it does
-// not hold is never read), in each the ranks (one probe each), and reads
-// one range of due rows per part. A row that is not due (running under a
-// lease, delayed, ended) is never scanned, so a claim costs the same with a
-// million of them as with none (6.9). The parts' rows are merged by rank,
+// due time, from the claim index (queue, needs, flow, rank, claim_at):
+// claim_at is NULL for every run that is not due by its state, is paused or
+// waits for a limit slot (C5). The claim walks the index one part at a
+// time: the queues it serves (all of them, one probe each, when it names
+// none), in each the needs values the worker holds (one probe each; a value
+// it does not hold is never read), in each the flows it serves (a flow it
+// does not serve is never read), in each the ranks (one probe each), and
+// reads one range of due rows per part. A row that is not due (running
+// under a lease, delayed, ended), or due for a flow this worker does not
+// run, is never scanned, so a claim costs the same with a million of them
+// as with none (6.9). Only a due run of a served flow at a version no body
+// here runs is read and passed over. The parts' rows are merged by rank,
 // due time and id.
 func (b *Backend) candidates(x *sqlTx, req engine.ClaimRequest, now time.Time, n int) ([]workflow.RunID, error) {
 	s := b.s
@@ -83,13 +86,11 @@ func (b *Backend) candidates(x *sqlTx, req engine.ClaimRequest, now time.Time, n
 	}
 	slices.Sort(queues)
 	queues = slices.Compact(queues)
-	where, served := servedWhere(req)
+	flows := servedFlows(req)
 	lock := ""
 	if s.pg() {
 		lock = " FOR UPDATE SKIP LOCKED"
 	}
-	rng := s.sql("SELECT id, claim_at FROM " + s.name(tblRuns) + " WHERE queue = ? AND needs = ? AND rank = ? AND claim_at <= ? AND (" + where +
-		") ORDER BY claim_at, id LIMIT ?" + lock)
 	var got []candidate
 	for _, q := range queues {
 		needs, err := x.distinct("needs", "queue = ?", []any{q})
@@ -100,29 +101,33 @@ func (b *Backend) candidates(x *sqlTx, req engine.ClaimRequest, now time.Time, n
 			if !holdsNeeds(req.Holds, nv) {
 				continue
 			}
-			ranks, err := x.distinctInt("rank", "queue = ? AND needs = ?", []any{q, nv})
-			if err != nil {
-				return nil, err
-			}
-			for _, r := range ranks {
-				if better(got, r) >= n { // every later rank of this part comes after n runs already read
-					break
-				}
-				args := append([]any{q, nv, r, nanos(now)}, served...)
-				rows, err := x.tx.QueryContext(x.ctx, rng, append(args, n)...)
+			for _, f := range flows {
+				ranks, err := x.distinctInt("rank", "queue = ? AND needs = ? AND flow = ?", []any{q, nv, f.name})
 				if err != nil {
 					return nil, err
 				}
-				for rows.Next() {
-					c := candidate{rank: r}
-					if err := rows.Scan(&c.id, &c.at); err != nil {
-						_ = rows.Close()
+				rng := s.sql("SELECT id, claim_at FROM " + s.name(tblRuns) + " WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND claim_at <= ? AND (" +
+					f.pins + ") ORDER BY claim_at, id LIMIT ?" + lock)
+				for _, r := range ranks {
+					if better(got, r) >= n { // every later rank of this part comes after n runs already read
+						break
+					}
+					args := append([]any{q, nv, f.name, r, nanos(now)}, f.args...)
+					rows, err := x.tx.QueryContext(x.ctx, rng, append(args, n)...)
+					if err != nil {
 						return nil, err
 					}
-					got = append(got, c)
-				}
-				if err := rows.Close(); err != nil {
-					return nil, err
+					for rows.Next() {
+						c := candidate{rank: r}
+						if err := rows.Scan(&c.id, &c.at); err != nil {
+							_ = rows.Close()
+							return nil, err
+						}
+						got = append(got, c)
+					}
+					if err := rows.Close(); err != nil {
+						return nil, err
+					}
 				}
 			}
 		}
@@ -240,38 +245,41 @@ func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
 	}
 }
 
-// servedWhere is the condition "a body of this worker runs the run's pin"
-// (engine.ServedFlow.Body, journal.Takes), per flow.
-func servedWhere(req engine.ClaimRequest) (string, []any) {
+// servedFlow is one flow a claim serves and the condition "a body of this
+// worker runs the run's pin" for it (engine.ServedFlow.Body, journal.Takes).
+type servedFlow struct {
+	name string
+	pins string
+	args []any
+}
+
+// servedFlows lists the flows a claim serves, by name, with the pins each
+// runs; a flow with no version is left out.
+func servedFlows(req engine.ClaimRequest) []servedFlow {
 	names := make([]string, 0, len(req.Flows))
 	for name := range req.Flows {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var (
-		parts []string
-		args  []any
-	)
+	var out []servedFlow
 	for _, name := range names {
-		var pins []string
-		fargs := []any{name}
+		var (
+			pins []string
+			args []any
+		)
 		for _, v := range req.Flows[name].Versions {
 			pins = append(pins, "pin = ?")
-			fargs = append(fargs, v.Version)
+			args = append(args, v.Version)
 			if v.UpgradeFrom > 0 {
 				pins = append(pins, "(pin >= ? AND pin < ?)")
-				fargs = append(fargs, v.UpgradeFrom, v.Version)
+				args = append(args, v.UpgradeFrom, v.Version)
 			}
 		}
 		if len(pins) > 0 {
-			parts = append(parts, "(flow = ? AND ("+strings.Join(pins, " OR ")+"))")
-			args = append(args, fargs...)
+			out = append(out, servedFlow{name: name, pins: strings.Join(pins, " OR "), args: args})
 		}
 	}
-	if len(parts) == 0 {
-		return "1 = 0", nil
-	}
-	return strings.Join(parts, " OR "), args
+	return out
 }
 
 // marks is n placeholders.
