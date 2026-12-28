@@ -15,7 +15,7 @@ import (
 func TestStartGuardRefusesBeforeARunExists(t *testing.T) {
 	var ns notices
 	guardOutside := func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
-		if r.Flow != "sg-parent" && !r.Origin.FromLibrary() {
+		if r.Flow != "sg-parent" && !workflow.StartOrigin(ctx).FromLibrary() {
 			return workflow.RunRef{}, errBlocked
 		}
 		return next(ctx, r)

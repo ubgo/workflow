@@ -17,6 +17,7 @@ type host struct {
 	runs       map[string]workflow.StartRequest // by flow and key
 	ids        map[string]workflow.RunID
 	starts     []workflow.StartRequest
+	origins    []seal.Origin // taken as a host takes it, at entry
 	deliveries []workflow.Delivery
 	outcome    workflow.Outcome
 	infos      int
@@ -28,8 +29,8 @@ func newHost() *host {
 
 func (*host) Sealed(seal.Token) {}
 
-func (h *host) Start(_ context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
-	h.starts = append(h.starts, r)
+func (h *host) Start(ctx context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
+	h.starts, h.origins = append(h.starts, r), append(h.origins, seal.TakeStart(ctx, r.Flow, r.Key, r.Input))
 	k := r.Flow + " " + r.Key
 	if old, ok := h.runs[k]; ok && r.Key != "" {
 		ref := workflow.RunRef{Flow: r.Flow, ID: h.ids[k]}
@@ -76,7 +77,7 @@ func TestStartRequest(t *testing.T) {
 	if want := `order v3 42 order-42 true true 5 slow map[a:b] | paid "yes" evt/1 string Paid`; got != want {
 		t.Fatalf("%s\nwant %s", got, want)
 	}
-	if hd.Ref().ID != "r1" || r.Origin.FromLibrary() || r.Writer != "order v3 (int)" {
+	if hd.Ref().ID != "r1" || h.origins[0].FromLibrary() || r.Writer != "order v3 (int)" {
 		t.Fatalf("%+v %q", hd.Ref(), r.Writer)
 	}
 	if _, err := order.Start(bg, h, 42, workflow.Key("order-42"), workflow.Queue("fast")); !errors.Is(err, workflow.ErrExists) || errors.Is(err, workflow.ErrKeyConflict) || h.starts[1].Queue != "fast" {
@@ -172,7 +173,7 @@ func TestStartsAndSendsInsideACall(t *testing.T) {
 	if _, err := workflow.RunInline(bg, fl, 0); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.runs) != 3 || len(h.starts) != 6 || !h.starts[0].KeepKey || !h.starts[0].Origin.FromLibrary() || !strings.Contains(h.starts[0].Key, "/notify~a1/start/order/") {
+	if len(h.runs) != 3 || len(h.starts) != 6 || !h.starts[0].KeepKey || !h.origins[0].FromLibrary() || !strings.Contains(h.starts[0].Key, "/notify~a1/start/order/") {
 		t.Fatalf("%d runs of %d starts, first %+v", len(h.runs), len(h.starts), h.starts[0])
 	}
 	ids := map[string]int{}

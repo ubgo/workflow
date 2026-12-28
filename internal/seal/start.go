@@ -19,9 +19,8 @@ type startMark struct {
 type startKey struct{}
 
 // WithStart marks the next start made with ctx as built by o, for exactly
-// this flow, key and input. A host reads it with TakeStart; the Origin a
-// StartRequest carries is a copy for reading and is never trusted, since any
-// caller can copy one.
+// this flow, key and input. A host reads it with TakeStart once, at entry,
+// and keeps the result: nothing an interceptor does later changes it.
 func WithStart(ctx context.Context, o Origin, flow, key string, input []byte) context.Context {
 	return context.WithValue(ctx, startKey{}, &startMark{origin: o, flow: flow, key: key, input: bytes.Clone(input)})
 }

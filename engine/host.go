@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/internal/hostkit"
+	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -17,8 +18,8 @@ func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow
 }
 
 // start is Start past the interceptors.
-func (e *Engine) start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
-	return e.startWith(ctx, req, func(ctx context.Context, nr NewRun) ([]Created, error) {
+func (e *Engine) start(ctx context.Context, req workflow.StartRequest, origin seal.Origin) (workflow.RunRef, error) {
+	return e.startWith(ctx, req, origin, func(ctx context.Context, nr NewRun) ([]Created, error) {
 		cs, err := e.be.Create(ctx, nr)
 		if err == nil {
 			e.noticeCreated([]NewRun{nr}, cs)
@@ -28,10 +29,10 @@ func (e *Engine) start(ctx context.Context, req workflow.StartRequest) (workflow
 }
 
 // startWith builds the run and writes it with create: the backend's Create,
-// or its StartTx in the app's transaction.
-func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, create func(context.Context, NewRun) ([]Created, error)) (workflow.RunRef, error) {
+// or its StartTx in the app's transaction. origin is the one taken at entry.
+func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origin seal.Origin, create func(context.Context, NewRun) ([]Created, error)) (workflow.RunRef, error) {
 	ref := workflow.RunRef{Flow: req.Flow}
-	nr, err := e.newRun(ctx, req)
+	nr, err := e.newRun(ctx, req, origin)
 	if err != nil {
 		return ref, err
 	}
@@ -68,8 +69,9 @@ func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, creat
 }
 
 // newRun is a start as the backend writes it: the input sealed through the
-// codec, its fingerprint and the run's ids.
-func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest) (NewRun, error) {
+// codec, its fingerprint and the run's ids; origin says whether the library
+// made its key and whether it is a dry run's.
+func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin seal.Origin) (NewRun, error) {
 	if req.Flow == "" || len(req.Input) == 0 {
 		return NewRun{}, fmt.Errorf("%w: a start needs a flow and an input", workflow.ErrMisuse)
 	}
@@ -86,7 +88,7 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest) (NewRun,
 	}
 	codec := e.opt.codec
 	nr := NewRun{ID: journal.NewRunID(), Flow: req.Flow, Key: req.Key, KeepKey: req.KeepKey, Instance: journal.NewInstanceID(),
-		LibraryKey: req.Origin.FromLibrary(), Writer: req.Writer, Version: req.Version, Dry: req.Origin.Dry(), Labels: req.Labels,
+		LibraryKey: origin.FromLibrary(), Writer: req.Writer, Version: req.Version, Dry: origin.Dry(), Labels: req.Labels,
 		Source: req.Source, DueAt: req.At, Queue: req.Queue, Priority: req.Priority, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec)}
 	scheme, err := e.schemeFor(ctx, req.Flow, req.Key, nr.KeyHash)
 	if err != nil {

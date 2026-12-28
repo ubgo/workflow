@@ -3,12 +3,14 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -20,14 +22,14 @@ type originRig struct {
 	eng   *engine.Engine
 }
 
-// requireLibrary refuses a start of flow unless its Origin says the library
+// requireLibrary refuses a start of flow unless its origin says the library
 // made it (lib/guard's RequireSource), and saves every request it sees.
 func (o *originRig) requireLibrary(flow string) workflow.StartInterceptor {
 	return func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
 		o.mu.Lock()
 		o.saved[r.Flow] = r
 		o.mu.Unlock()
-		if r.Flow == flow && !r.Origin.FromLibrary() {
+		if r.Flow == flow && !workflow.StartOrigin(ctx).FromLibrary() {
 			return workflow.RunRef{}, errNotLibrary
 		}
 		return next(ctx, r)
@@ -50,73 +52,6 @@ func newOriginRig(t *testing.T, ctx context.Context, defs []workflow.Definition,
 	}
 	go func() { _ = w.Start(ctx) }()
 	return o
-}
-
-var ogChild = workflow.Define("og-child", func(ctx workflow.Ctx, in order) (receipt, error) { return receipt{Total: 1}, nil })
-
-var ogParent = workflow.Define("og-parent", func(ctx workflow.Ctx, in order) (receipt, error) {
-	return workflow.Call(ctx, "child", ogChild, in)
-})
-
-// A child's request, Origin and all, saved by an interceptor and passed to a
-// direct Start, is a direct start: the Origin a request carries is a copy for
-// reading, and only the host says where a start came from.
-func TestSavedOriginOnDirectStartIsDirect(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	var o *originRig
-	o = newOriginRig(t, ctx, []workflow.Definition{ogParent, ogChild}, func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
-		return o.requireLibrary("og-child")(ctx, r, next)
-	})
-	h, err := ogParent.Start(ctx, o.eng, order{ID: "p"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.Result(ctx); err != nil {
-		t.Fatalf("the child was refused: %v", err)
-	}
-	saved := o.request("og-child")
-	if !saved.Origin.FromLibrary() {
-		t.Fatalf("the child's start was not marked as the library's: %+v", saved)
-	}
-	lib := saved.Origin
-	saved.Key += "-again" // a fresh key, so only the origin decides
-	if _, err := o.eng.Start(ctx, saved); !errors.Is(err, errNotLibrary) {
-		t.Fatalf("a saved origin on a direct start: %v, want the guard's refusal", err)
-	}
-	if got := o.request("og-child"); got.Origin.FromLibrary() {
-		t.Fatalf("the guard read a library origin on a direct start")
-	}
-	plain := engine.New(memory.New(), engine.Poll(10*time.Millisecond))
-	saved.Parent = workflow.RunRef{}
-	ref, err := plain.Start(ctx, saved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row, err := plain.Get(ctx, ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row.LibraryKey {
-		t.Fatalf("a direct start with a copied origin was written with a library key")
-	}
-	// An interceptor that puts the saved origin on a direct start on its way
-	// to next lends it nothing either.
-	lend := func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
-		r.Origin = lib
-		return next(ctx, r)
-	}
-	lent := engine.New(memory.New(), engine.Poll(10*time.Millisecond), engine.InterceptStart(lend))
-	saved.Key += "-lent"
-	if ref, err = lent.Start(ctx, saved); err != nil {
-		t.Fatal(err)
-	}
-	if row, err = lent.Get(ctx, ref); err != nil {
-		t.Fatal(err)
-	}
-	if row.LibraryKey {
-		t.Fatalf("an interceptor lent a library origin to a direct start")
-	}
 }
 
 var ogTarget = workflow.Define("og-target", func(ctx workflow.Ctx, in order) (receipt, error) { return receipt{Total: 2}, nil })
@@ -158,32 +93,112 @@ func TestStartInsideACallIsLibrary(t *testing.T) {
 	}
 }
 
-// An interceptor that changes a library start's key on its way to next
-// starts another run than the library meant, so that run is a direct one.
-func TestChangedKeyLosesTheOrigin(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	var o *originRig
-	starter := ogStarter(func() *engine.Engine { return o.eng })
-	rekey := func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
-		if r.Flow == "og-target" {
-			r.Key = "chosen-by-the-app"
-		}
+type meddledKey struct{}
+
+// meddler is an interceptor that tries every means it has to change the
+// origin of a start of og-target: it hands next a ctx saved from a start of
+// the other origin, wrapped with values and with a forged origin set on it
+// (seal is internal, so only a test can try that), and another request than
+// the one it was handed.
+type meddler struct {
+	mu          sync.Mutex
+	lib, direct context.Context // ctxs saved from a library and a direct start
+	sent        []string        // the keys of the requests it made up
+}
+
+func (m *meddler) intercept(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+	lib := workflow.StartOrigin(ctx).FromLibrary()
+	m.mu.Lock()
+	if lib && m.lib == nil {
+		m.lib = ctx
+	} else if !lib && m.direct == nil {
+		m.direct = ctx
+	}
+	other, forged := m.lib, seal.Library(true)
+	if lib {
+		other, forged = m.direct, seal.Origin{}
+	}
+	m.mu.Unlock()
+	if other == nil || r.Flow != "og-target" {
 		return next(ctx, r)
 	}
-	o = newOriginRig(t, ctx, []workflow.Definition{starter, ogTarget}, rekey)
-	h, err := starter.Start(ctx, o.eng, order{ID: "k"})
+	c := seal.WithOrigin(context.WithValue(context.WithoutCancel(other), meddledKey{}, true), forged)
+	swapped := workflow.StartRequest{Flow: r.Flow, Version: r.Version, Input: r.Input, Writer: r.Writer, Key: r.Key + "-swapped", Queue: r.Queue, Labels: r.Labels}
+	m.mu.Lock()
+	m.sent = append(m.sent, swapped.Key)
+	m.mu.Unlock()
+	return next(c, swapped)
+}
+
+// seenOrigins records the origin each interceptor layer reads, by key.
+type seenOrigins struct {
+	mu   sync.Mutex
+	seen map[string][]seal.Origin
+}
+
+func (s *seenOrigins) intercept(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+	s.mu.Lock()
+	s.seen[r.Key] = append(s.seen[r.Key], workflow.StartOrigin(ctx))
+	s.mu.Unlock()
+	return next(ctx, r)
+}
+
+// TestInterceptorsCannotChangeTheOrigin: whatever an interceptor in the
+// middle or at the end of the chain does to its ctx and request, the later
+// interceptors and the host see the origin the host took at entry, both
+// ways: a direct start stays direct and a library start stays the
+// library's.
+func TestInterceptorsCannotChangeTheOrigin(t *testing.T) {
+	for name, at := range map[string]int{"middle": 1, "last": 2} {
+		t.Run(name, func(t *testing.T) { originHolds(t, at) })
+	}
+}
+
+func originHolds(t *testing.T, at int) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	m, s := &meddler{}, &seenOrigins{seen: map[string][]seal.Origin{}}
+	chain := []workflow.StartInterceptor{s.intercept, s.intercept}
+	chain = append(chain[:at], append([]workflow.StartInterceptor{m.intercept}, chain[at:]...)...)
+	var o *originRig
+	starter := ogStarter(func() *engine.Engine { return o.eng })
+	o = newOriginRig(t, ctx, []workflow.Definition{starter, ogTarget}, chain...)
+	h, err := starter.Start(ctx, o.eng, order{ID: "m"}) // the library start of og-target is meddled with
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.Result(ctx); err != nil {
 		t.Fatal(err)
 	}
-	row, err := o.eng.Get(ctx, workflow.RunRef{Flow: "og-target", Key: "chosen-by-the-app"})
-	if err != nil {
+	if _, err := ogTarget.Start(ctx, o.eng, order{ID: "d"}, workflow.Key("app-key")); err != nil {
 		t.Fatal(err)
 	}
-	if row.LibraryKey {
-		t.Fatalf("a key an interceptor chose was written as the library's")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if want := map[int]int{1: 5, 2: 3}[at]; len(s.seen) != want { // og-starter's start, og-target's two, and the two made up after a middle meddler
+		t.Fatalf("the interceptors saw the keys %v, want %d", s.seen, want)
+	}
+	for key, seen := range s.seen {
+		direct := !strings.Contains(key, "/start/og-target/") // og-starter's own start and the app-key start
+		for i, got := range seen {
+			if got.FromLibrary() == direct || got.Dry() {
+				t.Errorf("an interceptor read %+v for %q (layer %d), want library %v", got, key, i, !direct)
+			}
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.sent) != 2 {
+		t.Fatalf("the meddler made up %v, want a library and a direct start", m.sent)
+	}
+	for _, key := range m.sent {
+		direct := !strings.Contains(key, "/start/og-target/")
+		row, err := o.eng.Get(ctx, workflow.RunRef{Flow: "og-target", Key: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.LibraryKey == direct || row.Dry {
+			t.Errorf("the host wrote %q with a library key %v and dry %v, want library %v", key, row.LibraryKey, row.Dry, !direct)
+		}
 	}
 }

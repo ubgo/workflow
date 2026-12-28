@@ -30,7 +30,7 @@ func TestStartInterceptors(t *testing.T) {
 	parents := map[string]workflow.RunID{}
 	refuse := func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
 		seen[r.Flow]++
-		library[r.Flow], parents[r.Flow] = r.Origin.FromLibrary(), r.Parent.ID
+		library[r.Flow], parents[r.Flow] = workflow.StartOrigin(ctx).FromLibrary(), r.Parent.ID
 		if r.Flow == "smoke-child" {
 			return workflow.RunRef{}, errBlocked
 		}

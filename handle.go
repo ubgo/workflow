@@ -52,8 +52,7 @@ type StartRequest struct {
 	Labels   map[string]string
 	Source   string    // who started it ("webhook", "cli")
 	Signal   *Delivery // the first signal, kept in the same write
-	Parent   RunRef    // the parent of a child run; taken only with a library Origin
-	Origin   seal.Origin
+	Parent   RunRef    // the parent of a child run; taken only from a library start
 	// Limits are the limit keys of the input, from the Flow value's LimitBy;
 	// a host that has no body of the flow admits and skips by them.
 	Limits []journal.LimitKey
@@ -178,8 +177,8 @@ func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartO
 		if req.Key, err = cs.derive(ctx, "start", req.Flow, canon); err != nil {
 			return Handle[Out]{}, err
 		}
-		req.KeepKey, req.Origin = true, seal.Library(false)
-		ctx = seal.WithStart(ctx, req.Origin, req.Flow, req.Key, req.Input) // the host trusts this mark, never req.Origin
+		req.KeepKey = true
+		ctx = seal.WithStart(ctx, seal.Library(false), req.Flow, req.Key, req.Input) // the host takes this mark once, at entry
 	}
 	ref, err := h.Start(ctx, req)
 	if made && errors.Is(err, ErrExists) && !errors.Is(err, ErrKeyConflict) {
@@ -357,3 +356,12 @@ type (
 // StartInterceptor wraps every Start of a host: it may refuse, add labels or a
 // source, or pass the request on. Several run in order.
 type StartInterceptor func(ctx context.Context, req StartRequest, next func(context.Context, StartRequest) (RunRef, error)) (RunRef, error)
+
+// StartOrigin is who built the start a StartInterceptor is handed: its
+// FromLibrary says the library made the start (a child, or a start inside a
+// call), its Dry that the start is a dry run's. The host takes the origin
+// once, when the start enters it, and hands it to every interceptor through
+// ctx; there is no way to set it, and a ctx an interceptor saved or built
+// never changes what the host writes. Outside an interceptor it is the zero
+// origin, an outside caller's.
+func StartOrigin(ctx context.Context) seal.Origin { return seal.OriginOf(ctx) }
