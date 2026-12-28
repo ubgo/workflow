@@ -77,13 +77,14 @@ func (a Action) ReadOnly() bool {
 // the others are zero.
 type Resource struct {
 	Run        workflow.RunID        // a run's actions
+	Labels     map[string]string     // a run's labels on a run's actions (nil when the run was not found)
 	Query      *engine.RunQuery      // the lists and the bulk actions: scope a caller by flow or label here
 	DryRun     bool                  // a bulk action that only counts
 	Reset      *journal.ResetRequest // ActionPlanReset, ActionResetRun
 	Version    int                   // ActionMoveRun
 	Signal     string                // ActionSend
 	Pause      *engine.PauseTarget   // ActionPause, ActionUnpause
-	Flow       string                // a schedule's flow, or the flow of a version action
+	Flow       string                // a run's flow on a run's actions, a schedule's flow, or the flow of a version action
 	Schedule   string                // a schedule's name
 	SetVersion *SetVersion           // ActionSetFlowVersion
 	Before     time.Time             // ActionPruneRuns

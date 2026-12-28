@@ -1,0 +1,113 @@
+package admin_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/ubgo/workflow/admin"
+)
+
+// A run's action carries the run's flow and labels, so Authorize can scope
+// a caller; the answer shows the run only to a caller who may see it.
+func TestRunScope(t *testing.T) {
+	wd, a, id := changedRun(t)
+	var seen []admin.Request[user]
+	h := admin.NewHandler(a, admin.Auth[user]{
+		Identify: func(*http.Request) (user, error) { return user{Name: "ops"}, nil },
+		Authorize: func(_ context.Context, req admin.Request[user]) error {
+			seen = append(seen, req)
+			if req.Action == admin.ActionShowRun {
+				return errors.New("no reading")
+			}
+			return nil
+		},
+	})
+	rec := do(t, h, "POST", "/runs/"+string(id)+"/move", `{"version":1}`)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
+		t.Fatalf("a caller who may not read the run got %d %s", rec.Code, rec.Body)
+	}
+	if len(seen) != 2 || seen[0].Action != admin.ActionMoveRun || seen[1].Action != admin.ActionShowRun {
+		t.Fatalf("asked %+v", seen)
+	}
+	r := seen[0].Resource
+	if r.Run != id || r.Flow != "order" || r.Labels["team"] != "shop" || r.Version != 1 {
+		t.Fatalf("resource %+v", r)
+	}
+	wd.idle()
+	allow := admin.NewHandler(a, (&allowAll{}).auth())
+	rec = do(t, allow, "POST", "/runs/"+string(id)+"/cancel", `{}`)
+	var done struct {
+		OK  bool       `json:"ok"`
+		Run *admin.Run `json:"run"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &done); err != nil || !done.OK || done.Run == nil || done.Run.ID != id {
+		t.Fatalf("a caller who may read it: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Labels stay out of every answer unless the Admin shows them; a label
+// filter still works.
+func TestLabelsHidden(t *testing.T) {
+	for _, show := range []bool{false, true} {
+		var opts []admin.Option
+		if show {
+			opts = append(opts, admin.WithLabels())
+		}
+		_, a, id := changedRun(t, opts...)
+		h := admin.NewHandler(a, (&allowAll{}).auth())
+		var all strings.Builder
+		for _, p := range []string{"/runs?label=team%3Dshop", "/changed", "/runs/" + string(id)} {
+			rec := do(t, h, "GET", p, "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: %d", p, rec.Code)
+			}
+			all.WriteString(rec.Body.String())
+		}
+		if has := strings.Contains(all.String(), `"team":"shop"`); has != show {
+			t.Fatalf("labels shown %v with WithLabels %v: %s", has, show, all.String())
+		}
+		var p admin.Page
+		if err := json.Unmarshal(do(t, h, "GET", "/runs?label=team%3Dshop", "").Body.Bytes(), &p); err != nil || len(p.Runs) != 1 {
+			t.Fatalf("label filter: %v %+v", err, p)
+		}
+	}
+}
+
+// The run detail pages its calls.
+func TestCallsPaged(t *testing.T) {
+	_, a, id := changedRun(t)
+	h := admin.NewHandler(a, (&allowAll{}).auth())
+	get := func(q string) admin.RunDetail {
+		rec := do(t, h, "GET", "/runs/"+string(id)+q, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", q, rec.Code, rec.Body)
+		}
+		var d admin.RunDetail
+		if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	full := get("")
+	if full.CallsTotal < 2 || len(full.Calls) != full.CallsTotal || full.CallsNext != 0 {
+		t.Fatalf("first page: total %d, %d calls, next %d", full.CallsTotal, len(full.Calls), full.CallsNext)
+	}
+	one := get("?calls_limit=1")
+	if len(one.Calls) != 1 || one.CallsNext != 1 || one.Calls[0].Key != full.Calls[0].Key {
+		t.Fatalf("page of one: %+v next %d", one.Calls, one.CallsNext)
+	}
+	two := get("?calls_from=1&calls_limit=1")
+	if len(two.Calls) != 1 || two.CallsFrom != 1 || two.Calls[0].Key != full.Calls[1].Key {
+		t.Fatalf("second page: %+v", two.Calls)
+	}
+	if rec := do(t, h, "GET", "/runs/"+string(id)+"?calls_from=-1", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a negative page answered %d", rec.Code)
+	}
+	if d := get("?calls_from=999"); len(d.Calls) != 0 || d.CallsTotal != full.CallsTotal {
+		t.Fatalf("past the end: %+v", d.Calls)
+	}
+}

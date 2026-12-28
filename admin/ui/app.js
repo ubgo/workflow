@@ -149,7 +149,10 @@
     const rows = page.runs.map((r) => [runLink(r.id), r.flow, badge(r.status), 'v' + r.pin, String(r.attempt), r.waitingFor || '',
       r.error ? el('span', { class: 'err-text' }, r.error.message) : '', time(r.created)]);
     const pager = el('div', { class: 'pager' });
-    if (q.get('after')) pager.append(el('a', { href: '#/' + kind }, 'First page'));
+    if (q.get('after')) {
+      const f = new URLSearchParams(q); f.delete('after');
+      pager.append(el('a', { href: '#/' + kind + (f.toString() ? '?' + f : '') }, 'First page'));
+    }
     if (page.next) {
       const n = new URLSearchParams(q); n.set('after', page.next);
       pager.append(el('a', { href: '#/' + kind + '?' + n }, 'Next page'));
@@ -180,7 +183,7 @@
     if (r.output !== undefined) out.push(el('h2', {}, 'Output'), el('pre', { class: 'json mono' }, JSON.stringify(r.output, null, 2)));
     out.push(el('h2', {}, 'Calls'));
     if (!r.history) out.push(el('p', { class: 'muted' }, 'This backend cannot show a run\'s calls.'));
-    else out.push(callsTable(r.calls || []));
+    else out.push(callsPager(r));
     if (r.untaken && r.untaken.length) out.push(el('p', { class: 'muted' }, 'Signals kept and not taken yet: ' + r.untaken.join(', ')));
     if (r.children && r.children.length) {
       out.push(el('h2', {}, 'Children'), table(['Run', 'Started by'], r.children.map((c) => [runLink(c.run), c.record + (c.detached ? ' (detached)' : '')])));
@@ -209,25 +212,70 @@
         c.error ? el('span', { class: 'err-text' }, c.error.message) : '', time(c.started || c.at), time(c.ended)]));
   }
 
+  // callsPager shows the first page of a run's calls and fetches the next
+  // pages on demand.
+  function callsPager(r) {
+    const box = el('div');
+    const show = (calls) => box.append(callsTable(calls));
+    show(r.calls || []);
+    let next = r.callsNext || 0;
+    const info = el('p', { class: 'muted small' });
+    const more = button('More calls', async () => {
+      const d = await api('GET', '/runs/' + enc(r.id) + '?calls_from=' + next);
+      show(d.calls || []);
+      next = d.callsNext || 0;
+      update();
+    });
+    const update = () => {
+      info.textContent = r.callsTotal ? 'Calls saved: ' + r.callsTotal + '.' : '';
+      more.hidden = !next;
+    };
+    update();
+    return el('div', {}, box, el('div', { class: 'row' }, info, more));
+  }
+
   function resetPanel(r) {
     const from = el('select', {}, el('option', { value: '~start' }, 'the start (~start)'), el('option', { value: '~body' }, 'the body of a plain job (~body)'),
       (r.calls || []).filter((c) => c.kind !== 'signal').map((c) => el('option', { value: c.key }, c.key + ' (' + c.kind + ')')));
     const keepDone = el('input', { type: 'checkbox' });
     const dropSignals = el('input', { type: 'checkbox' });
     const plan = el('div');
-    const body = () => ({ from: from.value, keepDone: keepDone.checked, dropSignals: dropSignals.checked });
+    // The request a preview showed is frozen: Reset now sends exactly it,
+    // and any change to the form drops the preview, so a reset never acts on
+    // options nobody saw the plan of.
+    const clear = () => plan.replaceChildren();
+    for (const f of [from, keepDone, dropSignals]) f.addEventListener('change', clear);
+    const list = (xs) => (xs && xs.length ? xs.join(', ') : '');
     const preview = button('Preview', async () => {
-      const q = new URLSearchParams({ from: from.value });
-      if (keepDone.checked) q.set('keep_done', '1');
-      if (dropSignals.checked) q.set('drop_signals', '1');
+      const frozen = { from: from.value, keepDone: keepDone.checked, dropSignals: dropSignals.checked };
+      const q = new URLSearchParams({ from: frozen.from });
+      if (frozen.keepDone) q.set('keep_done', '1');
+      if (frozen.dropSignals) q.set('drop_signals', '1');
       const p = await api('GET', '/runs/' + enc(r.id) + '/reset-plan?' + q);
+      const warn = [];
+      const unsafe = Object.entries(p.unsafe || {});
+      if (unsafe.length) {
+        warn.push(el('div', { class: 'error-box' }, el('div', { class: 'title' }, 'Kept effects whose compensation goes to history'),
+          el('ul', {}, unsafe.map(([k, by]) => el('li', {}, el('span', { class: 'mono' }, k), ' stays done; compensated by ', el('span', { class: 'mono' }, by.join(', ')))))));
+      }
+      if (p.unknown && p.unknown.length) {
+        warn.push(el('div', { class: 'error-box' }, el('div', { class: 'title' }, 'Calls of older attempts whose outcome nobody knows'),
+          el('div', { class: 'mono' }, p.unknown.join(', '))));
+      }
+      if (p.raises && p.raises.length) {
+        warn.push(el('p', {}, 'Decline count raised for: ', el('span', { class: 'mono' }, p.raises.join(', '))));
+      }
       plan.replaceChildren(
         el('p', {}, 'Starts attempt ' + p.attempt + ' from ' + p.from + (p.why ? ' (' + p.why + ')' : '') + '. Kept: ' + (p.kept.length ? p.kept.join(', ') : 'nothing') + '.'),
-        table(['Runs again', 'Kind', 'Action', 'Status', 'Key it sends', 'No key'], p.again.map((c) => [el('span', { class: 'mono' }, c.key), c.kind, c.action || '', c.status,
-          el('span', { class: 'mono' }, c.newKey || ''), c.noKey ? el('span', { class: 'err-text' }, 'sent again with nothing to dedupe it') : ''])),
+        warn,
+        table(['Runs again', 'Kind', 'Action', 'Status', 'Key it sends', 'Depends on', 'Equal to', 'Compensated by', 'Signal it takes', 'Warning'],
+          p.again.map((c) => [el('span', { class: 'mono' }, c.key), c.kind, c.action || '', c.status + (c.unknown ? ' (outcome unknown)' : ''),
+            el('span', { class: 'mono' }, c.newKey || ''), el('span', { class: 'mono' }, list(c.dependsOn)), el('span', { class: 'mono' }, list(c.equalTo)),
+            el('span', { class: 'mono' }, list(c.compensatedBy)), el('span', { class: 'mono' }, c.signal || ''),
+            c.noKey ? el('span', { class: 'err-text' }, 'sent again with nothing to dedupe it') : ''])),
         (p.notes || []).map((n) => el('p', { class: 'muted small' }, n)),
         el('div', { class: 'row' }, button('Reset now', async () => {
-          await api('POST', '/runs/' + enc(r.id) + '/reset', body()); toast('Reset'); route();
+          await api('POST', '/runs/' + enc(r.id) + '/reset', frozen); toast('Reset'); route();
         }, { op: 'reset', danger: true })));
     }, { op: 'plan-reset' });
     return el('div', { class: 'panel' }, el('h2', {}, 'Reset'),
@@ -257,8 +305,9 @@
     const st = await api('GET', '/queues');
     const rows = st.queues.map((q) => [q.name || '(default)', String(q.queued), String(q.running), String(q.waiting), String(q.failed), String(q.changed),
       time(q.oldestDue), q.paused ? 'paused' : '',
-      q.paused ? button('Resume', async () => { await api('POST', '/resume', { queue: q.name }); route(); }, { op: 'pause' })
-        : button('Pause', async () => { await api('POST', '/pause', { queue: q.name }); route(); }, { op: 'pause', danger: true })]);
+      !q.name ? el('span', { class: 'muted small', title: 'a pause names a queue; the default queue has no name to pause by' }, 'cannot be paused')
+        : q.paused ? button('Resume', async () => { await api('POST', '/resume', { queue: q.name }); route(); }, { op: 'pause' })
+          : button('Pause', async () => { await api('POST', '/pause', { queue: q.name }); route(); }, { op: 'pause', danger: true })]);
     main.replaceChildren(el('h1', {}, 'Queues'),
       table(['Queue', 'Queued', 'Running', 'Waiting', 'Failed', 'Changed', 'Oldest due', 'State', ''], rows),
       st.truncated ? el('p', { class: 'muted small' }, 'Counted the first ' + st.scanned + ' live runs only.') : null);

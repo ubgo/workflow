@@ -104,15 +104,20 @@ type RunDetail struct {
 	Run
 	// History says whether Calls were read: false on a backend without the
 	// view ability, where only the row is known.
-	History  bool            `json:"history"`
-	Calls    []Call          `json:"calls,omitempty"`
-	Untaken  []string        `json:"untaken,omitempty"` // kept signals no wait took yet
-	Attempts []Attempt       `json:"attempts,omitempty"`
-	Children []Child         `json:"children,omitempty"`
-	Past     []Past          `json:"past,omitempty"`
-	Events   []Call          `json:"events,omitempty"` // what the library wrote on the run's page
-	Input    json.RawMessage `json:"input,omitempty"`  // only WithPayloads
-	Advice   *Advice         `json:"advice,omitempty"`
+	History bool   `json:"history"`
+	Calls   []Call `json:"calls,omitempty"` // one page of the calls, see CallsFrom
+	// CallsTotal is how many calls the run saved, CallsFrom the index of
+	// the first one in Calls, CallsNext the From of the next page (0: none).
+	CallsTotal int             `json:"callsTotal,omitempty"`
+	CallsFrom  int             `json:"callsFrom,omitempty"`
+	CallsNext  int             `json:"callsNext,omitempty"`
+	Untaken    []string        `json:"untaken,omitempty"` // kept signals no wait took yet
+	Attempts   []Attempt       `json:"attempts,omitempty"`
+	Children   []Child         `json:"children,omitempty"`
+	Past       []Past          `json:"past,omitempty"`
+	Events     []Call          `json:"events,omitempty"` // what the library wrote on the run's page
+	Input      json.RawMessage `json:"input,omitempty"`  // only WithPayloads
+	Advice     *Advice         `json:"advice,omitempty"`
 }
 
 // errorOf is a saved error as shown.
@@ -126,12 +131,15 @@ func errorOf(e *journal.SavedError) *Error {
 // runOf is a run row as shown.
 func (a *Admin) runOf(row engine.RunRow) Run {
 	r := Run{ID: row.ID, Flow: row.Flow, Key: row.Key, Status: row.Status, Pin: row.Pin, Version: row.Version,
-		Generation: row.Generation, Attempt: row.Attempt, Queue: row.Queue, Priority: row.Priority, Labels: row.Labels,
+		Generation: row.Generation, Attempt: row.Attempt, Queue: row.Queue, Priority: row.Priority,
 		Source: row.Source, Dry: row.Dry, Tick: row.Tick, DueAt: row.DueAt, Node: row.Node, LeaseEnd: row.LeaseEnd,
 		CancelAsked: row.CancelAsked, WaitingFor: waitingFor(row.Waits), Records: row.Records, Error: errorOf(row.Err),
 		Created: row.Created, Ended: row.Ended}
 	if row.Parent != nil {
 		r.Parent = row.Parent.Run
+	}
+	if a.opt.labels {
+		r.Labels = row.Labels
 	}
 	if a.opt.payloads {
 		r.Output = payload(row.Output)

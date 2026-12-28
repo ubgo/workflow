@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -62,8 +63,8 @@ type ResetPlan struct {
 	Kept      []string            `json:"kept"`
 	Unsafe    map[string][]string `json:"unsafe,omitempty"`
 	Notes     []string            `json:"notes,omitempty"`
-	Unknown   []string            `json:"unknown,omitempty"`
-	Raises    []string            `json:"raises,omitempty"`
+	Unknown   []string            `json:"unknown,omitempty"` // calls of older attempts whose outcome nobody knows
+	Raises    []string            `json:"raises,omitempty"`  // identities whose decline count the reset raises
 }
 
 // PlannedCall is one call a reset runs again.
@@ -78,6 +79,7 @@ type PlannedCall struct {
 	NoKey         bool           `json:"noKey,omitempty"` // sent again with nothing to dedupe it
 	CompensatedBy []string       `json:"compensatedBy,omitempty"`
 	EqualTo       []string       `json:"equalTo,omitempty"`
+	Signal        string         `json:"signal,omitempty"` // the kept signal a wait would take now
 	Children      []Child        `json:"children,omitempty"`
 	Ended         time.Time      `json:"ended,omitzero"`
 }
@@ -105,7 +107,7 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 	}
 	for _, c := range p.Again {
 		pc := PlannedCall{Key: c.Key, Kind: c.Kind, Action: c.Action, NewKey: c.NewKey, DependsOn: c.DependsOn, Status: c.Status,
-			Unknown: c.Unknown, NoKey: c.NoKey, CompensatedBy: c.CompensatedBy, EqualTo: c.EqualTo, Ended: c.Ended}
+			Unknown: c.Unknown, NoKey: c.NoKey, CompensatedBy: c.CompensatedBy, EqualTo: c.EqualTo, Signal: c.Signal, Ended: c.Ended}
 		for _, ch := range c.Children {
 			pc.Children = append(pc.Children, Child{Run: ch.Run, Record: ch.Record, Detached: ch.Detached})
 		}
@@ -157,39 +159,70 @@ type Bulk struct {
 	DryRun  bool `json:"dryRun,omitempty"`
 }
 
-// CancelMatching cancels up to q.Limit runs the filter matches. A dry run
-// only counts them.
+// CancelMatching cancels up to q.Limit runs the filter matches. A filter
+// without statuses matches the live runs (queued, running, waiting); a
+// filter may also name changed runs, and refuses a status that has ended,
+// since such a run cannot be cancelled and would only take a place in the
+// limit. A dry run counts the same runs the real run would cancel.
 func (a *Admin) CancelMatching(ctx context.Context, q engine.RunQuery, dryRun bool) (Bulk, error) {
 	if err := a.need(OpCancelMatching); err != nil {
 		return Bulk{}, err
 	}
-	q.Limit = limitOf(q.Limit)
-	if dryRun {
-		n, err := a.count(ctx, q)
-		return Bulk{Matched: n, DryRun: true}, err
+	st, err := onlyStatuses(q.Statuses, cancellable, liveStatuses, "cancel")
+	if err != nil {
+		return Bulk{}, err
 	}
-	n, err := a.eng.CancelMatching(ctx, q)
-	return Bulk{Matched: n, Changed: n}, err
+	q.Statuses = st
+	return a.each(ctx, q, dryRun, func(id workflow.RunID) error {
+		return a.eng.Cancel(ctx, workflow.RunRef{ID: id})
+	})
 }
 
 // ResumeMatching resumes up to q.Limit failed or changed runs the filter
-// matches. Statuses other than failed and changed are dropped from the
-// filter. A dry run only counts them.
+// matches. A filter without statuses matches both; any other status is
+// refused. A dry run only counts them.
 func (a *Admin) ResumeMatching(ctx context.Context, q engine.RunQuery, dryRun bool) (Bulk, error) {
 	if err := a.need(OpResumeMatching); err != nil {
 		return Bulk{}, err
 	}
-	q.Limit = limitOf(q.Limit)
-	var st []workflow.RunStatus
-	for _, s := range q.Statuses {
-		if s == workflow.StatusFailed || s == workflow.StatusChanged {
-			st = append(st, s)
-		}
-	}
-	if len(st) == 0 {
-		st = []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged}
+	st, err := onlyStatuses(q.Statuses, resumable, resumable, "resume")
+	if err != nil {
+		return Bulk{}, err
 	}
 	q.Statuses = st
+	return a.each(ctx, q, dryRun, func(id workflow.RunID) error {
+		return a.eng.Resume(ctx, workflow.RunRef{ID: id})
+	})
+}
+
+var (
+	// liveStatuses are the runs that have not stopped.
+	liveStatuses = []workflow.RunStatus{workflow.StatusQueued, workflow.StatusRunning, workflow.StatusWaiting}
+	// cancellable are the statuses a bulk cancel may name.
+	cancellable = []workflow.RunStatus{workflow.StatusQueued, workflow.StatusRunning, workflow.StatusWaiting, workflow.StatusChanged}
+	// resumable are the statuses a bulk resume may name.
+	resumable = []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged}
+)
+
+// onlyStatuses returns the filter's statuses, or def when it names none,
+// and refuses a status outside allowed.
+func onlyStatuses(in, allowed, def []workflow.RunStatus, op string) ([]workflow.RunStatus, error) {
+	if len(in) == 0 {
+		return slices.Clone(def), nil
+	}
+	for _, s := range in {
+		if !slices.Contains(allowed, s) {
+			return nil, fmt.Errorf("%w: a bulk %s cannot act on %s runs", workflow.ErrMisuse, op, s)
+		}
+	}
+	return in, nil
+}
+
+// each lists up to q.Limit matching runs and, unless it is a dry run, calls
+// do on each. Matched is the runs listed, Changed those do took, Failed the
+// rest (a run that moved on between the list and the call).
+func (a *Admin) each(ctx context.Context, q engine.RunQuery, dryRun bool, do func(workflow.RunID) error) (Bulk, error) {
+	q.Limit = limitOf(q.Limit)
 	ids, err := a.matching(ctx, q)
 	if err != nil {
 		return Bulk{}, err
@@ -199,19 +232,13 @@ func (a *Admin) ResumeMatching(ctx context.Context, q engine.RunQuery, dryRun bo
 		return b, nil
 	}
 	for _, id := range ids {
-		if err := a.eng.Resume(ctx, workflow.RunRef{ID: id}); err != nil {
+		if err := do(id); err != nil {
 			b.Failed++
 			continue
 		}
 		b.Changed++
 	}
 	return b, nil
-}
-
-// count counts up to q.Limit matching runs.
-func (a *Admin) count(ctx context.Context, q engine.RunQuery) (int, error) {
-	ids, err := a.matching(ctx, q)
-	return len(ids), err
 }
 
 // matching lists up to q.Limit matching run ids, page by page.

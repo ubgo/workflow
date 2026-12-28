@@ -16,7 +16,11 @@
 // closed by default: while Auth.Identify or Auth.Authorize is nil every path
 // answers 403. Writes need Content-Type: application/json. Payloads (inputs,
 // outputs, signal values) are left out unless the Admin was made with
-// WithPayloads. An error the API does not know is logged and answered with a
+// WithPayloads, and run labels unless it was made with WithLabels. A run's
+// saved error text is always shown: it is what an operator acts on, and a
+// changed run's error is the account of the change the operator must see
+// to act on it; an application should keep secrets out of the errors it
+// returns. An error the API does not know is logged and answered with a
 // bare "internal error", so a backend's text never reaches a browser.
 //
 // The UI is one page, one style sheet and one script, embedded and written

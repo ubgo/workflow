@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -46,11 +47,14 @@ func newAPI(base string, headers http.Header, hc *http.Client) (*api, error) {
 		return nil, errors.New("no admin URL: pass --url or set " + EnvURL)
 	}
 	u, err := url.Parse(base)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("admin URL %q: want http(s)://host/path", base)
+	if err != nil {
+		return nil, errors.New("the admin URL does not parse: want http(s)://host/path")
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("admin URL %q: want http(s)://host/path", redact(u))
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("admin URL %q: give the mount point without a query or fragment", base)
+		return nil, fmt.Errorf("admin URL %q: give the mount point without a query or fragment", redact(u))
 	}
 	return &api{base: strings.TrimSuffix(base, "/"), headers: headers, hc: hc}, nil
 }
@@ -90,6 +94,12 @@ func (a *api) call(ctx context.Context, method, path string, body any) ([]byte, 
 	}
 	res, err := a.hc.Do(req)
 	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			if u, perr := url.Parse(ue.URL); perr == nil {
+				ue.URL = redact(u)
+			}
+		}
 		return nil, err
 	}
 	// The body is read in full below; a close error after that changes nothing.
@@ -106,9 +116,31 @@ func (a *api) call(ctx context.Context, method, path string, body any) ([]byte, 
 		if json.Unmarshal(b, &eb) == nil && eb.Error.Code != "" {
 			e.Code, e.Message = eb.Error.Code, eb.Error.Message
 		}
+		if res.StatusCode/100 == 3 {
+			e.Message = "the admin API answered with a redirect, which the CLI does not follow (a login page? check --url and --token)"
+		}
 		return nil, e
 	}
+	if mt, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		return nil, errors.New("the admin API answered something that is not JSON (is --url the admin mount?)")
+	}
 	return b, nil
+}
+
+// noRedirects is a copy of hc that never follows a redirect: a redirect
+// (to a login page, or to another host that should not get the caller's
+// headers) is answered as an error, never read as a success.
+func noRedirects(hc *http.Client) *http.Client {
+	c := *hc
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
+}
+
+// redact is u without its user and password, for error text.
+func redact(u *url.URL) string {
+	c := *u
+	c.User = nil
+	return c.String()
 }
 
 // get calls GET path and decodes the answer into v, returning the raw

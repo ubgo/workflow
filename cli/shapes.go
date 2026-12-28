@@ -92,6 +92,8 @@ type plannedJSON struct {
 	Unknown       bool     `json:"unknown"`
 	NoKey         bool     `json:"noKey"`
 	CompensatedBy []string `json:"compensatedBy"`
+	EqualTo       []string `json:"equalTo"`
+	Signal        string   `json:"signal"`
 }
 
 type planJSON struct {

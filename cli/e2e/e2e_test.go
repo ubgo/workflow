@@ -124,18 +124,8 @@ func (s *server) serve(defs ...workflow.Definition) {
 
 func (s *server) idle() {
 	s.t.Helper()
-	// Asked again every short while: the engine's Idle can miss the step it
-	// waits for on a fake clock (see the admin tests' world.idle).
-	for {
-		c, cancel := context.WithTimeout(s.ctx, 200*time.Millisecond)
-		err := s.w.Idle(c)
-		cancel()
-		if err == nil {
-			return
-		}
-		if s.ctx.Err() != nil {
-			s.t.Fatal(err)
-		}
+	if err := s.w.Idle(s.ctx); err != nil {
+		s.t.Fatal(err)
 	}
 }
 
@@ -210,7 +200,7 @@ func TestOperations(t *testing.T) {
 	s.must("cancel: "+run+" is cancelled", "cancel", run)
 	s.must("pause: queue mail", "pause", "--queue", "mail")
 	s.must("mail", "pauses")
-	s.must("resume: queue mail", "resume", "--queue", "mail")
+	s.must("unpause: queue mail", "unpause", "--queue", "mail")
 	s.must("pause: order/nightly", "schedule", "order", "nightly", "pause")
 	s.must("FLOW", "versions")
 	s.must("order: new runs start on version", "version", "show", "order")

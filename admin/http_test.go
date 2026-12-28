@@ -197,7 +197,12 @@ func TestEveryRoute(t *testing.T) {
 	allow := &allowAll{}
 	h := admin.NewHandler(a, allow.auth())
 	want := map[string]int{"GET /nodes": http.StatusNotImplemented, "GET /": http.StatusFound, "GET /ui": http.StatusFound}
+	// A change to one run also asks whether the caller may see the run, to
+	// decide whether the answer shows it.
+	alsoShows := map[admin.Action]bool{admin.ActionSend: true, admin.ActionMoveRun: true, admin.ActionResumeRun: true,
+		admin.ActionResetRun: true, admin.ActionCancelRun: true}
 	for _, r := range routesFor(id) {
+		allow.seen = nil
 		rec := do(t, h, r.method, r.path, r.body)
 		code := want[r.method+" "+r.path]
 		if code == 0 {
@@ -207,17 +212,17 @@ func TestEveryRoute(t *testing.T) {
 			t.Errorf("%s %s answered %d, want %d: %s", r.method, r.path, rec.Code, code, rec.Body)
 		}
 		wd.idle()
-	}
-	if len(allow.seen) != len(routesFor(id)) {
-		t.Fatalf("Authorize was asked %d times for %d routes", len(allow.seen), len(routesFor(id)))
-	}
-	for i, r := range routesFor(id) {
-		if allow.seen[i].Action != r.action {
-			t.Errorf("%s %s asked %s, want %s", r.method, r.path, allow.seen[i].Action, r.action)
+		n := 1
+		if alsoShows[r.action] {
+			n = 2
 		}
-	}
-	if allow.seen[4].Resource.Run != id {
-		t.Errorf("show run's resource %+v", allow.seen[4].Resource)
+		if len(allow.seen) != n || allow.seen[0].Action != r.action || (n == 2 && allow.seen[1].Action != admin.ActionShowRun) {
+			t.Errorf("%s %s asked %+v, want %s", r.method, r.path, allow.seen, r.action)
+			continue
+		}
+		if r.action == admin.ActionShowRun && (allow.seen[0].Resource.Run != id || allow.seen[0].Resource.Flow != "order") {
+			t.Errorf("show run's resource %+v", allow.seen[0].Resource)
+		}
 	}
 	// Every action is used by a route.
 	used := map[admin.Action]bool{}
@@ -372,8 +377,18 @@ func TestAudit(t *testing.T) {
 		Authorize: func(context.Context, admin.Request[user]) error { return errors.New("no") },
 	}, admin.WithAudit(sink))
 	do(t, deny, "POST", "/runs/"+string(id)+"/cancel", `{}`)
-	if len(got) != 2 {
+	do(t, h, "POST", "/runs/"+string(id)+"/move", `{"versio":7}`)
+	req := httptest.NewRequest("POST", "/pause", strings.NewReader(`{"queue":"q"}`))
+	req.Header.Set("Content-Type", "text/plain")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if len(got) != 4 {
 		t.Fatalf("audit %+v", got)
+	}
+	if got[2].Action != "" || got[2].Status != http.StatusBadRequest || got[2].Path != "/runs/"+string(id)+"/move" || got[2].Method != "POST" {
+		t.Errorf("bad body entry %+v", got[2])
+	}
+	if got[3].Action != "" || got[3].Status != http.StatusUnsupportedMediaType || got[3].Path != "/pause" {
+		t.Errorf("not JSON entry %+v", got[3])
 	}
 	if got[0].Action != admin.ActionMoveRun || !got[0].Allowed || got[0].Status != http.StatusBadRequest || got[0].Err == "" || got[0].Resource.Version != 7 {
 		t.Errorf("move entry %+v", got[0])

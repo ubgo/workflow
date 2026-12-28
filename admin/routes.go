@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -132,10 +133,21 @@ func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.Handle
 
 func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {
 	id := workflow.RunID(r.PathValue("id"))
-	if !h.authorize(w, r, ActionShowRun, Resource{Run: id}) {
+	if !h.authorize(w, r, ActionShowRun, h.runResource(r, id)) {
 		return
 	}
-	d, err := h.a.Run(r.Context(), id)
+	var page CallPage
+	for k, dst := range map[string]*int{"calls_from": &page.From, "calls_limit": &page.Limit} {
+		if v := r.URL.Query().Get(k); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				badRequest(w, k+" is not a count")
+				return
+			}
+			*dst = n
+		}
+	}
+	d, err := h.a.RunWith(r.Context(), id, page)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -171,7 +183,9 @@ func (h *handler[P]) planReset(w http.ResponseWriter, r *http.Request) {
 	b := resetBody{From: v.Get("from"), NextKey: v["next_key"], KeepCompensated: v["keep"], KeepDone: truthy(v.Get("keep_done")),
 		DropSignals: truthy(v.Get("drop_signals"))}
 	req := b.request()
-	if !h.authorize(w, r, ActionPlanReset, Resource{Run: id, Reset: &req}) {
+	res := h.runResource(r, id)
+	res.Reset = &req
+	if !h.authorize(w, r, ActionPlanReset, res) {
 		return
 	}
 	p, err := h.a.PlanReset(r.Context(), id, req)
@@ -191,19 +205,42 @@ func (h *handler[P]) resetRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := b.request()
-	if !h.authorize(w, r, ActionResetRun, Resource{Run: id, Reset: &req}) {
+	res := h.runResource(r, id)
+	res.Reset = &req
+	if !h.authorize(w, r, ActionResetRun, res) {
 		return
 	}
 	if err := h.a.Reset(r.Context(), id, req); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.done(w, r, id)
+	h.done(w, r, res)
 }
 
-// done answers a run's change with the run as it is now.
-func (h *handler[P]) done(w http.ResponseWriter, r *http.Request, id workflow.RunID) {
+// runResource is the resource of a run's action: its id, flow and labels,
+// so Authorize can scope a caller by flow or label. A run that cannot be
+// read gives the id alone; the action then fails on its own.
+func (h *handler[P]) runResource(r *http.Request, id workflow.RunID) Resource {
+	res := Resource{Run: id}
+	if id == "" {
+		return res
+	}
 	row, err := h.a.eng.Get(r.Context(), workflow.RunRef{ID: id})
+	if err != nil {
+		return res
+	}
+	res.Flow, res.Labels = row.Flow, maps.Clone(row.Labels)
+	return res
+}
+
+// done answers a run's change. The run as it is now is shown only when the
+// caller may also see it (ActionShowRun); otherwise the answer is {ok}.
+func (h *handler[P]) done(w http.ResponseWriter, r *http.Request, res Resource) {
+	if !h.may(r, ActionShowRun, res) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	row, err := h.a.eng.Get(r.Context(), workflow.RunRef{ID: res.Run})
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
@@ -219,14 +256,15 @@ func (h *handler[P]) runOp(action Action, op func(ctx context.Context, id workfl
 		if !readJSON(w, r, &empty) {
 			return
 		}
-		if !h.authorize(w, r, action, Resource{Run: id}) {
+		res := h.runResource(r, id)
+		if !h.authorize(w, r, action, res) {
 			return
 		}
 		if err := op(r.Context(), id); err != nil {
 			h.fail(w, r, err)
 			return
 		}
-		h.done(w, r, id)
+		h.done(w, r, res)
 	}
 }
 
@@ -238,14 +276,16 @@ func (h *handler[P]) moveRun(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &b) {
 		return
 	}
-	if !h.authorize(w, r, ActionMoveRun, Resource{Run: id, Version: b.Version}) {
+	res := h.runResource(r, id)
+	res.Version = b.Version
+	if !h.authorize(w, r, ActionMoveRun, res) {
 		return
 	}
 	if err := h.a.Move(r.Context(), id, b.Version); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.done(w, r, id)
+	h.done(w, r, res)
 }
 
 func (h *handler[P]) send(w http.ResponseWriter, r *http.Request) {
@@ -258,14 +298,16 @@ func (h *handler[P]) send(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &b) {
 		return
 	}
-	if !h.authorize(w, r, ActionSend, Resource{Run: id, Signal: b.Signal}) {
+	res := h.runResource(r, id)
+	res.Signal = b.Signal
+	if !h.authorize(w, r, ActionSend, res) {
 		return
 	}
 	if err := h.a.Send(r.Context(), id, b.Signal, b.Value, b.DeliveryID); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.done(w, r, id)
+	h.done(w, r, res)
 }
 
 // bulkBody is a bulk action's filter.

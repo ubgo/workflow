@@ -31,12 +31,13 @@ func commands() []command {
 		{"changed", "", "list runs whose code no longer matches their history", listCmd("changed", false)},
 		{"inspect", "RUN", "show one run, its error, what to do, and its calls", inspectCmd},
 		{"cancel", "RUN | --all", "cancel a run, or every run a filter matches", bulkOrOne("cancel")},
-		{"resume", "RUN | --all | --queue Q | --flow F", "resume a changed or failed run (or every one a filter matches), or lift a pause", resumeCmd},
+		{"resume", "RUN | --all", "resume a changed or failed run, or every one a filter matches", bulkOrOne("resume")},
 		{"reset", "RUN --from KEY", "start a run again from a call; --preview shows what would run again", resetCmd},
 		{"move", "RUN VERSION", "pin a run to another served version of its flow", moveCmd},
 		{"send", "RUN SIGNAL [JSON]", "send a signal to a run", sendCmd},
 		{"prune", "--before TIME", "forget ended runs that ended before a time", pruneCmd},
-		{"pause", "--queue Q | --flow F", "pause a queue or a flow", pauseCmd},
+		{"pause", "--queue Q | --flow F", "pause a queue or a flow", pauseCmd("pause")},
+		{"unpause", "--queue Q | --flow F", "lift the pause on a queue or a flow", pauseCmd("resume")},
 		{"pauses", "", "list the pauses", pausesCmd},
 		{"queues", "", "runs per queue and the oldest due", queuesCmd},
 		{"schedules", "", "list schedules with their next fire", schedulesCmd},
@@ -378,26 +379,6 @@ func doneCall(ctx context.Context, e *env, path string, body any, what string) e
 	})
 }
 
-func resumeCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
-	var f filter
-	f.register(fs, true)
-	all := fs.Bool("all", false, "resume every changed or failed run the filter matches")
-	dry := fs.Bool("dry-run", false, "with --all: count the runs, change nothing")
-	queue := fs.String("queue", "", "lift the pause on this queue")
-	return func(ctx context.Context, e *env, args []string) error {
-		if *queue != "" {
-			if len(args) != 0 || *all || f.flow != "" && *queue != "" {
-				return usagef("resume --queue takes nothing else")
-			}
-			return pauseCall(ctx, e, "resume", *queue, "")
-		}
-		if !*all && len(args) == 0 && f.flow != "" {
-			return pauseCall(ctx, e, "resume", "", f.flow)
-		}
-		return oneOrAll(ctx, e, "resume", args, &f, *all, *dry)
-	}
-}
-
 // multiList is a repeated flag's values.
 func multiList(m multiFlag) []string { return append([]string(nil), m...) }
 
@@ -458,6 +439,15 @@ func printPlan(e *env, p planJSON) error {
 	t := newTable(e.out, "RUNS AGAIN", "KIND", "WAS", "NEW KEY", "NOTE")
 	for _, c := range p.Again {
 		var note []string
+		if len(c.DependsOn) > 0 {
+			note = append(note, "depends on "+strings.Join(c.DependsOn, ","))
+		}
+		if len(c.EqualTo) > 0 {
+			note = append(note, "equal to "+strings.Join(c.EqualTo, ","))
+		}
+		if c.Signal != "" {
+			note = append(note, "takes signal "+c.Signal)
+		}
 		if c.Unknown {
 			note = append(note, "outcome unknown")
 		}
@@ -478,8 +468,14 @@ func printPlan(e *env, p planJSON) error {
 	for _, n := range p.Notes {
 		fprintf(e.out, "note: %s\n", n)
 	}
-	for _, r := range p.Raises {
-		fprintf(e.out, "refused: %s\n", r)
+	for _, k := range sortedKeys(p.Unsafe) {
+		fprintf(e.out, "unsafe: %s stays done, its compensation %s goes to history\n", k, strings.Join(p.Unsafe[k], ", "))
+	}
+	if len(p.Unknown) > 0 {
+		fprintf(e.out, "unknown outcome (older attempts): %s\n", strings.Join(p.Unknown, ", "))
+	}
+	if len(p.Raises) > 0 {
+		fprintf(e.out, "decline count raised for: %s\n", strings.Join(p.Raises, ", "))
 	}
 	return nil
 }
@@ -545,21 +541,33 @@ func pauseCall(ctx context.Context, e *env, op, queue, flow string) error {
 	if err != nil {
 		return err
 	}
-	what := "queue " + queue
+	what, name := "queue "+queue, op
 	if flow != "" {
 		what = "flow " + flow
 	}
-	return e.emit(raw, func() error { fprintf(e.out, "%s: %s\n", op, what); return nil })
+	if op == "resume" {
+		name = "unpause"
+	}
+	return e.emit(raw, func() error { fprintf(e.out, "%s: %s\n", name, what); return nil })
 }
 
-func pauseCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
-	queue := fs.String("queue", "", "pause this queue")
-	flow := fs.String("flow", "", "pause this flow")
-	return func(ctx context.Context, e *env, args []string) error {
-		if len(args) != 0 || (*queue == "") == (*flow == "") {
-			return usagef("pause takes exactly one of --queue or --flow")
+// pauseCmd is pause (op "pause") or unpause (op "resume", the API's route
+// for lifting a pause). Each has its own command, so a run filter never
+// reads as a pause target.
+func pauseCmd(op string) func(*flag.FlagSet) func(context.Context, *env, []string) error {
+	name := "pause"
+	if op == "resume" {
+		name = "unpause"
+	}
+	return func(fs *flag.FlagSet) func(context.Context, *env, []string) error {
+		queue := fs.String("queue", "", name+" this queue")
+		flow := fs.String("flow", "", name+" this flow")
+		return func(ctx context.Context, e *env, args []string) error {
+			if len(args) != 0 || (*queue == "") == (*flow == "") {
+				return usagef("%s takes exactly one of --queue or --flow", name)
+			}
+			return pauseCall(ctx, e, op, *queue, *flow)
 		}
-		return pauseCall(ctx, e, "pause", *queue, *flow)
 	}
 }
 
@@ -725,13 +733,7 @@ func nodesCmd(*flag.FlagSet) func(context.Context, *env, []string) error {
 }
 
 // sortedFlowKeys is m's keys in order.
-func sortedFlowKeys(m map[string][]int) []string {
-	s := make(map[string]string, len(m))
-	for k := range m {
-		s[k] = ""
-	}
-	return sortedKeys(s)
-}
+func sortedFlowKeys(m map[string][]int) []string { return sortedKeys(m) }
 
 func versionsCmd(*flag.FlagSet) func(context.Context, *env, []string) error {
 	return func(ctx context.Context, e *env, args []string) error {
@@ -808,10 +810,15 @@ func versionCmd(*flag.FlagSet) func(context.Context, *env, []string) error {
 				return err
 			}
 		}
-		// Show the flow's state after a change too.
+		// Show the flow's state after a change too. The change is made by
+		// then: a failed read only warns, so a script does not retry it.
 		raw, err = e.api.get(ctx, path, &fv)
 		if err != nil {
-			return err
+			if op == "show" {
+				return err
+			}
+			fprintf(e.errw, "version %s: done, but reading the flow back failed: %v\n", op, err)
+			return nil
 		}
 		return e.emit(raw, func() error {
 			fprintf(e.out, "%s: new runs start on version %d (%s)", fv.Flow, fv.Current, fv.Mode)

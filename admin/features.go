@@ -107,6 +107,7 @@ type Features struct {
 	Abilities  []Ability       `json:"abilities"`
 	Operations []OperationInfo `json:"operations"`
 	Payloads   bool            `json:"payloads"` // inputs and outputs are shown
+	Labels     bool            `json:"labels"`   // run labels are shown
 	// Backend is the author-facing summary the engine gives (Engine.Features,
 	// design 8.2): schedules, zones, a transactional start, history.
 	Backend journal.Features `json:"backend"`
@@ -127,7 +128,7 @@ type OperationInfo struct {
 
 // Features lists the backend's abilities and every operation.
 func (a *Admin) Features() Features {
-	f := Features{Payloads: a.opt.payloads, Backend: a.eng.Features()}
+	f := Features{Payloads: a.opt.payloads, Labels: a.opt.labels, Backend: a.eng.Features()}
 	for _, c := range abilities {
 		f.Abilities = append(f.Abilities, Ability{Name: c, Has: a.eng.Has(c)})
 	}

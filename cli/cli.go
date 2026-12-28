@@ -187,7 +187,7 @@ func run(ctx context.Context, args []string, opts Options) error {
 	if hc == nil {
 		hc = &http.Client{Timeout: DefaultTimeout}
 	}
-	a, err := newAPI(g.url, headers, hc)
+	a, err := newAPI(g.url, headers, noRedirects(hc))
 	if err != nil {
 		return usagef("%v", err)
 	}
@@ -226,10 +226,14 @@ func buildHeaders(g global, getenv func(string) string) (http.Header, error) {
 
 // parseInterleaved parses fs over args, allowing flags after positional
 // arguments ("retry r1 --dry-run"), which flag.Parse stops at. "--" ends
-// the flags.
+// the flags. A negative number or a JSON value in an argument's place
+// ("send r1 offer -5") is an argument, not a flag.
 func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
+		for len(args) > 0 && isValue(args[0]) {
+			pos, args = append(pos, args[0]), args[1:]
+		}
 		if err := fs.Parse(args); err != nil {
 			return nil, err
 		}
@@ -243,6 +247,11 @@ func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 		pos = append(pos, args[0])
 		args = args[1:]
 	}
+}
+
+// isValue tells a negative number ("-5", "-0.5") from a flag.
+func isValue(a string) bool {
+	return len(a) > 1 && a[0] == '-' && (a[1] >= '0' && a[1] <= '9' || a[1] == '.')
 }
 
 func usage(w io.Writer, name string) {

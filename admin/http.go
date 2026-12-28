@@ -54,7 +54,9 @@ func WithLogger(l *slog.Logger) HandlerOption {
 // WithMaxBody bounds a write's JSON body; 0: DefaultMaxBody.
 func WithMaxBody(n int64) HandlerOption { return func(c *handlerConfig) { c.maxBody = n } }
 
-// WithAudit sends every write action, allowed or refused, to sink.
+// WithAudit sends every write, allowed or refused, to sink: a write refused
+// before its action is known (not JSON, a body that does not decode) has
+// an empty Action and its Method and Path.
 func WithAudit(sink AuditSink) HandlerOption { return func(c *handlerConfig) { c.audit = sink } }
 
 // WithClock sets the clock of audit entries; nil: the wall clock.
@@ -64,7 +66,9 @@ func WithClock(c clock.Clock) HandlerOption { return func(h *handlerConfig) { h.
 type AuditEntry struct {
 	At       time.Time
 	Who      any // the principal Identify returned
-	Action   Action
+	Method   string
+	Path     string
+	Action   Action // "" when the write was refused before its action was known
 	Resource Resource
 	Allowed  bool
 	Status   int    // the HTTP status answered
@@ -127,6 +131,7 @@ func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if r.Method != http.MethodDelete && (err != nil || mt != "application/json") {
 			writeError(w, http.StatusUnsupportedMediaType, CodeMediaType, "writes need Content-Type: application/json")
+			h.audit(r, &call[P]{who: who, err: "not JSON"}, http.StatusUnsupportedMediaType)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, h.cfg.maxBody)
@@ -134,10 +139,19 @@ func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c := &call[P]{who: who}
 	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	h.mux.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), callKey[P]{}, c)))
-	if c.action != "" && !c.action.ReadOnly() && h.cfg.audit != nil {
-		h.cfg.audit(r.Context(), AuditEntry{At: h.cfg.clock.Now(), Who: c.who, Action: c.action, Resource: c.res,
-			Allowed: c.allowed, Status: sw.status, Err: c.err})
+	write := r.Method != http.MethodGet && r.Method != http.MethodHead
+	if (c.action != "" && !c.action.ReadOnly()) || (c.action == "" && write) {
+		h.audit(r, c, sw.status)
 	}
+}
+
+// audit sends one write to the audit sink, if there is one.
+func (h *handler[P]) audit(r *http.Request, c *call[P], status int) {
+	if h.cfg.audit == nil {
+		return
+	}
+	h.cfg.audit(r.Context(), AuditEntry{At: h.cfg.clock.Now(), Who: c.who, Method: r.Method, Path: r.URL.Path,
+		Action: c.action, Resource: c.res, Allowed: c.allowed, Status: status, Err: c.err})
 }
 
 // statusWriter keeps the status a route answered, for the audit.
@@ -178,15 +192,7 @@ func (h *handler[P]) authorize(w http.ResponseWriter, r *http.Request, action Ac
 		return false
 	}
 	c.action, c.res = action, res
-	err := func() (err error) {
-		defer func() {
-			if p := recover(); p != nil {
-				h.cfg.log.Error("admin: Authorize panicked", "action", string(action), "panic", fmt.Sprint(p))
-				err = errors.New("admin: Authorize panicked")
-			}
-		}()
-		return h.auth.Authorize(r.Context(), Request[P]{Who: c.who, Action: action, Resource: res, HTTP: r})
-	}()
+	err := h.ask(r, c.who, action, res)
 	if err != nil {
 		c.err = err.Error()
 		writeError(w, http.StatusForbidden, CodeForbidden, "not allowed: "+string(action))
@@ -194,6 +200,27 @@ func (h *handler[P]) authorize(w http.ResponseWriter, r *http.Request, action Ac
 	}
 	c.allowed = true
 	return true
+}
+
+// ask runs Authorize, a panic counting as a refusal.
+func (h *handler[P]) ask(r *http.Request, who P, action Action, res Resource) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			h.cfg.log.Error("admin: Authorize panicked", "action", string(action), "panic", fmt.Sprint(p))
+			err = errors.New("admin: Authorize panicked")
+		}
+	}()
+	return h.auth.Authorize(r.Context(), Request[P]{Who: who, Action: action, Resource: res, HTTP: r})
+}
+
+// may asks Authorize about a second action of the same call, one that only
+// decides what the answer shows: a refusal is not written or audited.
+func (h *handler[P]) may(r *http.Request, action Action, res Resource) bool {
+	c, _ := r.Context().Value(callKey[P]{}).(*call[P])
+	if c == nil {
+		return false
+	}
+	return h.ask(r, c.who, action, res) == nil
 }
 
 // by is the caller's name for a version log.

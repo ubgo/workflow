@@ -1,0 +1,95 @@
+package admin_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/admin"
+)
+
+// bulkWorld has an ended run first, then two runs waiting on an approval.
+func bulkWorld(t *testing.T) (*world, http.Handler, []workflow.RunID) {
+	t.Helper()
+	wd := newWorld(t)
+	eng := wd.serve(orderV1)
+	a := admin.New(eng)
+	var ids []workflow.RunID
+	for _, o := range []string{"o-a", "o-b", "o-c"} {
+		h, err := orderV1.Start(wd.ctx, eng, order{ID: o})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, h.Ref().ID)
+	}
+	wd.idle()
+	if err := a.Send(wd.ctx, ids[0], approve.Name(), []byte("true"), ""); err != nil {
+		t.Fatal(err)
+	}
+	wd.idle()
+	return wd, admin.NewHandler(a, (&allowAll{}).auth()), ids
+}
+
+func bulkOf(t *testing.T, h http.Handler, path, body string) admin.Bulk {
+	t.Helper()
+	rec := do(t, h, "POST", path, body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s %s: %d %s", path, body, rec.Code, rec.Body)
+	}
+	var b admin.Bulk
+	if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A bulk cancel matches live runs only, so an ended run never takes a place
+// in the limit; the dry run counts what the real run cancels.
+func TestBulkCancelLiveOnly(t *testing.T) {
+	wd, h, ids := bulkWorld(t)
+	if b := bulkOf(t, h, "/runs/cancel", `{"flow":"order","limit":1,"dryRun":true}`); b.Matched != 1 || !b.DryRun {
+		t.Fatalf("dry run %+v", b)
+	}
+	if b := bulkOf(t, h, "/runs/cancel", `{"flow":"order","limit":1}`); b.Matched != 1 || b.Changed != 1 || b.Failed != 0 {
+		t.Fatalf("cancel %+v", b)
+	}
+	wd.idle()
+	var st []workflow.RunStatus
+	for _, id := range ids {
+		row, err := wd.eng.Get(wd.ctx, workflow.RunRef{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st = append(st, row.Status)
+	}
+	// The ended run stays done; one of the two waiting runs is cancelled.
+	if st[0] != workflow.StatusDone || st[1] == st[2] || (st[1] != workflow.StatusCancelled && st[2] != workflow.StatusCancelled) ||
+		(st[1] != workflow.StatusWaiting && st[2] != workflow.StatusWaiting) {
+		t.Fatalf("statuses %v", st)
+	}
+	for _, body := range []string{`{"flow":"order","statuses":["done"]}`, `{"statuses":["failed"]}`, `{"statuses":["waiting","cancelled"]}`} {
+		if rec := do(t, h, "POST", "/runs/cancel", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("cancel %s answered %d", body, rec.Code)
+		}
+	}
+}
+
+// A bulk resume acts on failed and changed runs only, and refuses a filter
+// that names any other status.
+func TestBulkResumeRefusesOtherStatuses(t *testing.T) {
+	_, h, _ := bulkWorld(t)
+	for _, body := range []string{`{"statuses":["queued"]}`, `{"statuses":["waiting"]}`, `{"statuses":["changed","done"]}`} {
+		if rec := do(t, h, "POST", "/runs/resume", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("resume %s answered %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if b := bulkOf(t, h, "/runs/resume", `{"flow":"order","dryRun":true}`); b.Matched != 0 {
+		t.Fatalf("no failed or changed run, matched %+v", b)
+	}
+	_, a, _ := changedRun(t)
+	h2 := admin.NewHandler(a, (&allowAll{}).auth())
+	if b := bulkOf(t, h2, "/runs/resume", `{"statuses":["changed"],"dryRun":true}`); b.Matched != 1 {
+		t.Fatalf("changed run, matched %+v", b)
+	}
+}

@@ -117,19 +117,8 @@ func (wd *world) serve(defs ...workflow.Definition) *engine.Engine {
 // idle waits until the worker has run everything due.
 func (wd *world) idle() {
 	wd.t.Helper()
-	// Idle is asked again every short while: the engine's Idle can miss the
-	// step it waits for when that step ends between its wake-up call and its
-	// wait, and a fake clock sends no poll to make up for it.
-	for {
-		c, cancel := context.WithTimeout(wd.ctx, 200*time.Millisecond)
-		err := wd.w.Idle(c)
-		cancel()
-		if err == nil {
-			return
-		}
-		if wd.ctx.Err() != nil {
-			wd.t.Fatal(err)
-		}
+	if err := wd.w.Idle(wd.ctx); err != nil {
+		wd.t.Fatal(err)
 	}
 }
 
@@ -145,7 +134,7 @@ func changedRun(t *testing.T, opts ...admin.Option) (*world, *admin.Admin, workf
 func changedRunIn(t *testing.T, wd *world, opts ...admin.Option) (*world, *admin.Admin, workflow.RunID) {
 	t.Helper()
 	eng := wd.serve(orderV1)
-	h, err := orderV1.Start(wd.ctx, eng, order{ID: "o-1"})
+	h, err := orderV1.Start(wd.ctx, eng, order{ID: "o-1"}, workflow.Labels(map[string]string{"team": "shop"}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -64,9 +64,26 @@ func limitOf(n int) int {
 	return n
 }
 
-// Run reads one run with its calls, when the backend can show them, and the
-// advice for a changed or failed run.
+// CallPage is the page of a run's calls a detail shows: From is the index
+// of the first call (in the order they were saved), Limit how many;
+// 0: DefaultLimit, at most MaxLimit.
+type CallPage struct {
+	From  int
+	Limit int
+}
+
+// Run reads one run with the first page of its calls, when the backend can
+// show them, and the advice for a changed or failed run.
 func (a *Admin) Run(ctx context.Context, id workflow.RunID) (RunDetail, error) {
+	return a.RunWith(ctx, id, CallPage{})
+}
+
+// RunWith is Run with a page of the run's calls. RunDetail.CallsTotal is
+// how many it has and CallsNext the From of the next page, 0 when none.
+func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (RunDetail, error) {
+	if page.From < 0 {
+		return RunDetail{}, fmt.Errorf("%w: a call page starts at 0 or later", workflow.ErrMisuse)
+	}
 	if id == "" {
 		return RunDetail{}, fmt.Errorf("%w: a run id is needed", workflow.ErrMisuse)
 	}
@@ -81,7 +98,7 @@ func (a *Admin) Run(ctx context.Context, id workflow.RunID) (RunDetail, error) {
 		if err != nil {
 			return RunDetail{}, err
 		}
-		a.history(&d, v)
+		a.history(&d, v, page)
 	}
 	if row.Status == workflow.StatusChanged || row.Status == workflow.StatusFailed {
 		vs, err := a.eng.Versions(ctx)
@@ -116,11 +133,18 @@ func (a *Admin) changedChild(ctx context.Context, cs []Child) (workflow.RunID, b
 }
 
 // history fills a run's calls, attempts and children from its view.
-func (a *Admin) history(d *RunDetail, v journal.View) {
+func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	d.History = true
 	recs := slices.Clone(v.Records)
 	slices.SortStableFunc(recs, func(x, y journal.Record) int { return int(x.Seq - y.Seq) })
-	for _, r := range recs {
+	d.CallsTotal = len(recs)
+	from := min(page.From, len(recs))
+	to := min(from+limitOf(page.Limit), len(recs))
+	d.CallsFrom = from
+	if to < len(recs) {
+		d.CallsNext = to
+	}
+	for _, r := range recs[from:to] {
 		d.Calls = append(d.Calls, a.callOf(r, v.Inputs[r.Key]))
 	}
 	for _, r := range v.Untaken() {
