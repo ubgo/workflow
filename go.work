@@ -17,4 +17,8 @@ use (
 	./workflowtest/sqlitetest
 	// ./examples holds the repository's checkers, apart from the library.
 	./examples
+	// ./sqlstore is the SQL backend; ./sqlstore/enginetest is its test-only
+	// module, which brings the SQLite and Postgres drivers.
+	./sqlstore
+	./sqlstore/enginetest
 )
