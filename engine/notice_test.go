@@ -66,7 +66,7 @@ func TestStartAndCancelNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := h.Ref().ID
-	if o := ns.first(id, journal.RunCreated); o.Flow != "nt-wait" || o.Instance == "" || ns.count(id, journal.RunCreated) != 1 {
+	if o := ns.first(id, journal.RunCreated); o.Flow != "nt-wait" || o.Instance == "" || o.Generation != 1 || o.Attempt != 1 || ns.count(id, journal.RunCreated) != 1 {
 		t.Fatalf("created notices %d, first %+v", ns.count(id, journal.RunCreated), o)
 	}
 	if _, err := fl.Start(r.ctx, r.eng, in{ID: "a"}, workflow.Key("k")); !errors.Is(err, workflow.ErrExists) {
@@ -82,6 +82,9 @@ func TestStartAndCancelNotices(t *testing.T) {
 	r.idle(r.eng)
 	if n := ns.count(id, journal.RunCancelled); n != 1 {
 		t.Fatalf("cancel of a waiting run made %d cancelled notices, want 1", n)
+	}
+	if o := ns.first(id, journal.RunCancelled); o.Generation != 1 || o.Attempt != 1 || o.Instance == "" {
+		t.Fatalf("the cancel notice does not name its generation and attempt: %+v", o)
 	}
 	if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil && !errors.Is(err, workflow.ErrRunEnded) {
 		t.Fatal(err)

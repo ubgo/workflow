@@ -28,9 +28,11 @@ func (e *Engine) notice(o journal.Observed) {
 // rowNotice is a notice of row's run at status. Its error is the saved form
 // (hostkit.Shown), never a live one.
 func (e *Engine) rowNotice(row RunRow, status workflow.RunStatus) journal.Observed {
-	o := journal.Observed{Run: row.ID, Flow: row.Flow, Version: row.Pin, Instance: row.Instance, Status: status}
+	o := journal.Observed{Run: row.ID, Flow: row.Flow, Version: row.Pin, Instance: row.Instance, Generation: row.Generation,
+		Attempt: row.Attempt, Status: status}
 	if status == row.Status {
 		o.Err = hostkit.Shown(e.opt.codes, status, row.Err)
+		o.Call, o.Code = hostkit.Failure(e.opt.codes, o.Err)
 	}
 	return o
 }
@@ -47,7 +49,8 @@ func (e *Engine) noticeCreated(runs []NewRun, cs []Created) {
 			continue
 		}
 		nr := runs[i]
-		e.notice(journal.Observed{Run: c.ID, Flow: nr.Flow, Version: nr.Version, Instance: nr.Instance, Status: journal.RunCreated})
+		e.notice(journal.Observed{Run: c.ID, Flow: nr.Flow, Version: nr.Version, Instance: nr.Instance, Generation: 1, Attempt: 1,
+			Status: journal.RunCreated})
 	}
 }
 

@@ -226,6 +226,7 @@ func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
 // and goes no further: the worker lives on (6.4).
 func (p *pass) emit(o journal.Observed) {
 	o.Run, o.Flow, o.Version, o.Instance = p.id, p.c.Row.Flow, p.c.Body, p.c.Begun.Instance
+	o.Generation, o.Attempt = p.c.Begun.Generation, p.c.Begun.Attempt
 	p.e.notice(o)
 }
 
