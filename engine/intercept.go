@@ -2,10 +2,16 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/ubgo/workflow"
 )
+
+// errStartPanicked is what a second entry of next gets when the first one
+// panicked.
+var errStartPanicked = errors.New("engine: the start panicked")
 
 // InterceptStart wraps every Start, Call and Spawn of the engine with
 // interceptors, the first outermost (design 6.4): each may refuse, add
@@ -20,15 +26,15 @@ func InterceptStart(fns ...workflow.StartInterceptor) Option {
 // may have been written even when it reported an error).
 func (e *Engine) intercepted(ctx context.Context, req workflow.StartRequest, last func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
 	var (
-		entered bool
-		ref     workflow.RunRef
-		err     error
+		once sync.Once // an interceptor may call next from two goroutines
+		ref  workflow.RunRef
+		err  error
 	)
 	next := func(ctx context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
-		if !entered {
-			entered = true
+		once.Do(func() {
+			err = errStartPanicked // stays when last panics: a re-entry never reads a success
 			ref, err = last(ctx, r)
-		}
+		})
 		return ref, err
 	}
 	for i := len(e.opt.startIntercept) - 1; i >= 0; i-- {

@@ -21,7 +21,8 @@ const minMargin = 5 * time.Second
 // counted on the engine's clock from the moment the last successful renewal
 // was sent, without another success.
 type keeper struct {
-	ctx      context.Context
+	ctx      context.Context // the pass's ctx: cancelled by a cancel request, a lost lease or the fence
+	base     context.Context // the renewals' ctx: never cancelled, so renewals go on until the pass returns
 	cancel   context.CancelCauseFunc
 	quit     chan struct{}
 	done     chan struct{}
@@ -36,7 +37,7 @@ var errLeaseFenced = errors.New("engine: the lease could not be renewed in time"
 // keep starts renewing a lease claimed at sent.
 func (e *Engine) keep(ctx context.Context, run workflow.RunID, lease journal.Lease, sent time.Time) *keeper {
 	kctx, cancel := context.WithCancelCause(ctx)
-	k := &keeper{ctx: kctx, cancel: cancel, quit: make(chan struct{}), done: make(chan struct{})}
+	k := &keeper{ctx: kctx, base: context.WithoutCancel(ctx), cancel: cancel, quit: make(chan struct{}), done: make(chan struct{})}
 	go k.loop(e, run, lease, sent)
 	return k
 }
@@ -61,11 +62,8 @@ func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok tim
 		wait := min(next.Sub(now), fence.Sub(now))
 		t := e.opt.clock.NewTimer(max(wait, 0))
 		select {
-		case <-k.quit:
-			t.Stop()
-			return
-		case <-k.ctx.Done():
-			t.Stop()
+		case <-k.quit: // only the pass's return ends the renewals: a pass that winds
+			t.Stop() // down after a cancel request or a shutdown keeps its lease
 			return
 		case <-t.C():
 		}
@@ -91,7 +89,7 @@ func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok tim
 // fenced) and whether the renewal succeeded.
 func (k *keeper) renew(e *Engine, run workflow.RunID, lease journal.Lease, d time.Duration, fence time.Time, ok *time.Time) (done, renewed bool) {
 	sent := e.opt.clock.Now()
-	rctx, stop := context.WithTimeout(k.ctx, fence.Sub(sent))
+	rctx, stop := context.WithTimeout(k.base, fence.Sub(sent))
 	var cancel bool
 	err := guard("Renew", func() (err error) { cancel, err = e.be.Renew(rctx, run, lease, d); return err })
 	stop()
@@ -100,13 +98,11 @@ func (k *keeper) renew(e *Engine, run workflow.RunID, lease journal.Lease, d tim
 	case errors.Is(err, journal.ErrLeaseLost), errors.Is(err, workflow.ErrNotFound):
 		k.lose(journal.ErrLeaseLost)
 		return true, false
-	case err != nil && k.ctx.Err() == nil && (errors.Is(rctx.Err(), context.DeadlineExceeded) || !e.opt.clock.Now().Before(fence)):
+	case err != nil && (errors.Is(rctx.Err(), context.DeadlineExceeded) || !e.opt.clock.Now().Before(fence)):
 		k.lose(errLeaseFenced) // the renewal ran into the fence
 		return true, false
 	case err != nil:
-		if k.ctx.Err() == nil {
-			e.logf(slog.LevelWarn, "lease renewal failed", "run", run, "err", err)
-		}
+		e.logf(slog.LevelWarn, "lease renewal failed", "run", run, "err", err)
 		return false, false
 	}
 	*ok = sent

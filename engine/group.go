@@ -27,7 +27,7 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 			return err
 		}
 		rec := journal.Record{ID: req.Address.GroupSignal(), Output: []byte(`{"Children":[]}`), DeliveryID: req.Address.DoneDelivery(), At: now}
-		return s.e.be.Deliver(ctx, req.Parent, rec)
+		return s.e.backend(ctx, "Deliver", func(ctx context.Context) error { return s.e.be.Deliver(ctx, req.Parent, rec) })
 	}
 	runs := make([]NewRun, 0, len(req.Items))
 	for i, it := range req.Items {
@@ -37,7 +37,7 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		}
 		runs = append(runs, nr)
 	}
-	if _, err := s.e.be.Create(ctx, runs...); err != nil {
+	if err := s.e.backend(ctx, "Create", func(ctx context.Context) error { _, err := s.e.be.Create(ctx, runs...); return err }); err != nil {
 		return err
 	}
 	s.e.wake.Notify()
@@ -96,14 +96,18 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 // CancelChild implements journal.Starter: a Call's timeout asks its child to
 // stop. A child that is gone or ended has nothing to stop.
 func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef) error {
-	row, err := s.e.be.Get(ctx, workflow.RunRef{Flow: child.Flow, ID: child.ID, Key: child.Key})
+	var row RunRow
+	err := s.e.backend(ctx, "Get", func(ctx context.Context) (err error) {
+		row, err = s.e.be.Get(ctx, workflow.RunRef{Flow: child.Flow, ID: child.ID, Key: child.Key})
+		return err
+	})
 	if errors.Is(err, workflow.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	err = s.e.be.Cancel(ctx, row.ID)
+	err = s.e.backend(ctx, "Cancel", func(ctx context.Context) error { return s.e.be.Cancel(ctx, row.ID) })
 	if errors.Is(err, workflow.ErrRunEnded) {
 		return nil
 	}

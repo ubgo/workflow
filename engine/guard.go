@@ -18,7 +18,7 @@ import (
 // a panic while a run is held gives the run back after the give-back delay
 // and is logged (a panic in a hook the host called itself, such as a
 // StartInterceptor in Start, is raised to that caller); a call that hangs is
-// bounded by the lease; a second entry of an interceptor's next finds the
+// bounded by the lease when it honours its ctx; a second entry of an interceptor's next finds the
 // first's result. Every such call in a worker goroutine goes through guard
 // or bounded.
 
@@ -35,8 +35,11 @@ func guard(what string, fn func() error) (err error) {
 	return fn()
 }
 
-// bounded is ctx cut off one lease from now: a backend call that hangs is
-// given up before the lease it may hold has ended.
+// bounded is ctx cut off one lease from now: a backend call that hangs and
+// honours its ctx is given up within one lease. A call that ignores its ctx
+// is not cut off (the call runs in the caller's goroutine); the lease's own
+// fence still stops the pass it belongs to, and every write it may make late
+// is fenced by its lease token (6.5).
 func (e *Engine) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, e.opt.lease)
 }

@@ -157,7 +157,7 @@ func (e *Engine) fireOne(ctx context.Context, sc Scheduler, r ScheduleRow) (bool
 	var last time.Time
 	var lastRun workflow.RunID
 	for _, t := range ticks {
-		id, err := e.startTick(ctx, r.Def, t)
+		id, _, err := e.startTick(ctx, r.Def, t)
 		if err != nil {
 			return false, err
 		}
@@ -209,37 +209,60 @@ func pick(p workflow.MisfirePolicy, missed, onTime []time.Time) []time.Time {
 // startTick creates the run of one tick: under the tick's key, kept, pinned
 // to the flow's current version (Version 0), its input the row's. A tick of
 // a SkipIfRunning schedule whose slot is held makes no run.
-func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.Time) (workflow.RunID, error) {
+func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.Time) (id workflow.RunID, existing bool, err error) {
 	codec := e.opt.codec
 	key := d.TickKey(t)
 	nr := NewRun{ID: journal.NewRunID(), Flow: d.Flow, Key: key, LibraryKey: true, Instance: journal.NewInstanceID(),
 		Writer: d.Writer, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec), Tick: t, Source: "schedule:" + d.Name,
 		DueAt: t.Add(jitter(key, d.Jitter))}
-	var err error
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, d.Input); err != nil {
-		return "", err
+		return "", false, err
 	}
 	info := journal.CodecInfo{Run: nr.ID, RunKey: key, Flow: d.Flow, Payload: journal.PayloadInput}
 	if nr.Input, err = hostkit.Seal(ctx, codec, info, d.Input); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if d.SkipIfRunning {
 		err := e.admitStart(ctx, &nr, []journal.LimitKey{{Key: d.Slot(), Max: 1, SkipWhenFull: true}})
 		if errors.Is(err, workflow.ErrSkipped) {
-			e.logf(slog.LevelInfo, "schedule tick skipped: an earlier tick still runs", "flow", d.Flow, "schedule", d.Name, "tick", t)
-			return "", nil
+			return e.skippedTick(ctx, d, t, key)
 		}
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	var cs []Created
 	err = e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = e.be.Create(ctx, nr); return err })
+	if d.SkipIfRunning && errors.Is(err, workflow.ErrSkipped) { // lost the slot to another start after the pre-check
+		return e.skippedTick(ctx, d, t, key)
+	}
 	if err != nil {
-		return "", err
+		return "", false, err
+	}
+	if len(cs) != 1 {
+		return "", false, fmt.Errorf("engine: the backend answered one tick with %d runs", len(cs))
 	}
 	e.wake.Notify()
-	return cs[0].ID, nil
+	return cs[0].ID, cs[0].Existing, nil
+}
+
+// skippedTick is a SkipIfRunning tick whose slot is full. The run that holds
+// it may be this tick's own, created before a crash stopped the step ahead of
+// Advance: then that run is the tick's, and Advance records it.
+func (e *Engine) skippedTick(ctx context.Context, d workflow.ScheduleDef, t time.Time, key string) (workflow.RunID, bool, error) {
+	var row RunRow
+	err := e.backend(ctx, "Get", func(ctx context.Context) (err error) {
+		row, err = e.be.Get(ctx, workflow.RunRef{Flow: d.Flow, Key: key})
+		return err
+	})
+	switch {
+	case err == nil:
+		return row.ID, true, nil
+	case !errors.Is(err, workflow.ErrNotFound):
+		return "", false, err
+	}
+	e.logf(slog.LevelInfo, "schedule tick skipped: an earlier tick still runs", "flow", d.Flow, "schedule", d.Name, "tick", t)
+	return "", false, nil
 }
 
 // jitter is a delay below j fixed by the tick's key, so every worker that
@@ -315,9 +338,12 @@ func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workfl
 	}
 	for _, r := range rows {
 		if r.Def.Flow == flow && r.Def.Name == name {
-			id, err := e.startTick(ctx, r.Def, now)
-			if err == nil && id == "" {
+			id, existing, err := e.startTick(ctx, r.Def, now)
+			switch {
+			case err == nil && id == "":
 				err = fmt.Errorf("%w: schedule %s: an earlier tick still runs", workflow.ErrSkipped, name)
+			case err == nil && existing: // a tick at this very instant already started it
+				err = fmt.Errorf("%w: schedule %s: run %s already holds the tick at %v", workflow.ErrExists, name, id, now)
 			}
 			return workflow.RunRef{Flow: flow, ID: id}, err
 		}
