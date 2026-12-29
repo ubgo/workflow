@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/lib/guard"
 	"github.com/ubgo/workflow/memory"
@@ -102,5 +103,34 @@ func TestRequireSourceInsideACall(t *testing.T) {
 	}
 	if !errors.Is(keyed, guard.ErrSource) {
 		t.Errorf("a start inside a call with its own Key and no source: %v; want ErrSource", keyed)
+	}
+}
+
+// TestRequireSourceLetsATickPass: a schedule's tick is the library's start,
+// so the guard lets it pass although its source, the schedule's, is not one
+// of the allowed ones.
+func TestRequireSourceLetsATickPass(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	eng := engine.New(memory.New(), engine.Poll(10*time.Millisecond), engine.InterceptStart(guard.RequireSource("webhook")))
+	w := eng.Worker()
+	if err := w.Register(mail); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Schedule(workflow.Schedule(mail, "yearly", cron.Spec{Expr: "0 0 1 1 *"}, "tick")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	defer func() { cancel(); <-done }()
+	if err := w.Idle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := eng.TriggerSchedule(ctx, mail.Name(), "yearly")
+	if err != nil {
+		t.Fatalf("a schedule's tick: %v; want it to pass", err)
+	}
+	if got, err := mail.Attach(eng, ref).Result(ctx); err != nil || got != "tick" {
+		t.Fatalf("the tick's run: %q, %v", got, err)
 	}
 }
