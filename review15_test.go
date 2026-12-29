@@ -2,9 +2,11 @@ package workflow_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -74,5 +76,36 @@ func TestAnOddTagBesideARequiredField(t *testing.T) {
 	fl := workflow.Define("f", func(c workflow.Ctx, in loose) (loose, error) { return workflow.Do(c, "d", pvEcho[loose](), in) })
 	if out, err := workflow.RunInline(bg, fl, loose{"x"}); err != nil || out.ID != "x" {
 		t.Errorf("%+v %v", out, err)
+	}
+}
+
+// namedCodec is JSON under another name.
+type namedCodec struct{ unsealable }
+
+func (namedCodec) Marshal(_ context.Context, _ workflow.CodecInfo, v any) ([]byte, error) {
+	return json.Marshal(v)
+}
+
+// Under a codec the message for a changed input names a field with an odd tag,
+// under whichever key this Go writes it: the names come from the type.
+func TestAChangedInputNamesAnOddField(t *testing.T) {
+	type in struct {
+		Region string `json:"région’s"`
+		B      int
+	}
+	st := journal.WithCodec(journal.NewMemoryJournal(), namedCodec{})
+	region := "eu"
+	fl := pvBody(func(c workflow.Ctx) (string, error) {
+		if _, err := workflow.Do(c, "d", pvAct[in, string]{func(context.Context, in) (string, error) { return "", nil }}, in{Region: region}); err != nil {
+			return "", err
+		}
+		return "", workflow.Sleep(c, "s", time.Hour)
+	})
+	if r := pvAgain(st, fl); !errors.Is(r.err, workflow.ErrWaiting) {
+		t.Fatal(r.err)
+	}
+	region = "us"
+	if r := pvAgain(st, fl); r.err == nil || !strings.Contains(r.err.Error(), "fields région’s") && !strings.Contains(r.err.Error(), "fields Region") {
+		t.Fatalf("%v", r.err)
 	}
 }

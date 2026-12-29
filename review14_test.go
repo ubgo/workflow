@@ -82,6 +82,78 @@ type (
 	otherOptions struct {
 		Need string `json:"need,omitempty,zzz" workflow:"required"`
 	}
+	caseStrict struct { // Go 1.27 matches the exact key only
+		Need int `json:"need,case:strict" workflow:"required"`
+	}
+	newLetter struct { // a letter Go 1.24 does not know: json writes another key there
+		Need string `json:"ᲊ" workflow:"required"`
+	}
+	latin struct {
+		Need string `json:"größe_ığ-Ж.1" workflow:"required"`
+	}
+	quietBuf  struct{ N int }
+	quietBufs struct { // its methods are not json's
+		quietBuf `json:"buf"`
+		Need     string `workflow:"required"`
+	}
+	quietZero  struct{ N int }
+	quietZeros struct { // json asks IsZero only with omitzero
+		quietZero `json:"zero"`
+		Need      string `workflow:"required"`
+	}
+	dropsZero struct {
+		quietZero `json:"zero,omitzero"`
+		Need      string `workflow:"required"`
+	}
+	quietText struct{ N int }
+	dropsText struct {
+		quietText `json:"M"`
+		Need      string `workflow:"required"`
+	}
+	quietReads struct{ N int }
+	readsToo   struct{ M2 int }
+	dropsReads struct { // two such types beside each other: neither method is the struct's own
+		quietReads `json:"M"`
+		readsToo
+		Need string `workflow:"required"`
+	}
+	needPart struct {
+		Need string `workflow:"required"`
+		B    int
+	}
+	needPointer struct {
+		*needPart
+		Other int
+	}
+	tagL struct {
+		A string `json:"x" workflow:"required"`
+	}
+	tagR struct {
+		B string `json:"x"`
+	}
+	tagBoth struct { // two tagged fields of one name hide each other
+		tagL
+		*tagR // a pointer, so that go vet does not see it
+		Other int
+	}
+	needTwoCases struct {
+		Id string `json:"id" workflow:"required"`
+		ID string `json:"ID"`
+	}
+	needTwoObjects struct {
+		Pay needDeep
+		PAY needDeep
+	}
+	needQuoted struct {
+		Amount int `json:"amount,string" workflow:"required"`
+	}
+	needInside struct {
+		Pay   needDeep
+		Other int
+	}
+	needInsideToo struct {
+		Pay needDeep `workflow:"required"`
+	}
 	ownWay struct { // decodes itself: its fields are never checked
 		A    string `json:"it's"`
 		Need string `workflow:"required"`
@@ -91,6 +163,12 @@ type (
 		F ownWay
 		G ownAround
 		N needDeep
+	}
+
+	otherOwn struct{ X int }
+	flatOwn  struct { // two embedded decoders: json calls neither, and reads their fields
+		ownWay
+		otherOwn
 	}
 
 	// Types that embed or point to each other in a circle.
@@ -119,8 +197,16 @@ type (
 	}
 )
 
+func (quietBuf) MarshalJSONTo(string)           {}
+func (quietBuf) UnmarshalJSONFrom(string)       {}
+func (quietBuf) AppendText(string)              {}
+func (quietZero) IsZero() bool                  { return false }
+func (*quietText) UnmarshalText([]byte) error   { return nil }
+func (*readsToo) UnmarshalJSON([]byte) error    { return nil }
+func (*quietReads) UnmarshalJSON([]byte) error  { return nil }
 func (*quietSelf) MarshalJSON() ([]byte, error) { return []byte(`"R"`), nil }
 func (*ownWay) UnmarshalJSON([]byte) error      { return nil }
+func (*otherOwn) UnmarshalJSON([]byte) error    { return nil }
 func (*ownAround) UnmarshalJSON([]byte) error   { return nil }
 
 // ends fails the test when fn does not end.
@@ -148,8 +234,10 @@ func TestRequiredNeedsPlainTags(t *testing.T) {
 		{oddPaths{}, "oddLeft.oddLeaf.oddPlain.A"}, {oddEmbed{}, "Card"}, {oddEmbedNone{}, "Card"}, {oddQuoted{}, "Card"}, {oddQuiet{}, "quietSelf"},
 		{circleA{}, "circleB.circleA"}, {gen[oddBeside]{}, "A"}, {[]oddBeside{}, "A"}, {[2]*oddBeside{}, "A"}, {map[string][]oddBeside{}, "A"},
 		{struct{ F struct{ G **oddBeside } }{}, "A"},
-		{oddPlain{}, ""}, {struct{ A, B oddPlain }{}, ""}, {needTwice{}, ""}, {needNone{}, ""}, {needBehind{}, ""}, {namedQuiet{}, ""}, {otherOptions{}, ""},
-		{holdsOwn{}, ""}, {circleC{}, ""}, {circleE{}, ""}, {circleF{}, ""}, {"", ""}, {struct{ V any }{}, ""},
+		{oddPlain{}, ""}, {struct{ A, B oddPlain }{}, ""}, {needTwice{}, ""}, {needNone{}, ""}, {needBehind{}, ""}, {namedQuiet{}, ""}, {otherOptions{}, "Need"},
+		{caseStrict{}, "Need"}, {newLetter{}, "Need"}, {latin{}, ""}, {quietBufs{}, ""}, {quietZeros{}, ""}, {dropsZero{}, "quietZero"},
+		{dropsText{}, "quietText"}, {dropsReads{}, "quietReads"},
+		{holdsOwn{}, ""}, {flatOwn{}, "ownWay.A"}, {circleC{}, ""}, {circleE{}, ""}, {circleF{}, ""}, {"", ""}, {struct{ V any }{}, ""},
 		{struct { // side by side, never in one object nor one below the other
 			L []oddPlain
 			N needDeep
@@ -194,11 +282,36 @@ func TestRequiredFollowsJSON(t *testing.T) {
 	check("copies that hide each other", needNone{Other: 1}, false, `{}`)
 	check("behind a nil pointer", needBehind{Other: 1}, false, `{}`, `{"Other":1}`)
 	check("a circle", circleC{Need: "x"}, true, `{}`, `{"Need":"x","Next":[{}]}`, `{"Need":"x","By":{"k":{"By":{},"Next":[{}]}}}`)
+	check("behind a pointer that was set", needPointer{needPart: &needPart{Need: "x"}}, true, `{"B":1}`, `{"B":1,"Other":2}`)
+	check("behind a nil pointer", needPointer{Other: 1}, false, `{}`, `{"Other":1}`)
+	check("two tags of one name", tagBoth{Other: 1}, false, `{}`, `{"Other":1}`)
+	check("one key for two fields", needTwoCases{Id: "x"}, true, `{"Id":"x"}`, `{"ID":"x"}`, `{"id":null,"iD":"x"}`)
+	check("one object for two fields", needTwoObjects{needDeep{"x"}, needDeep{"x"}}, true, `{"pAy":{}}`, `{"pAy":{"Need":"x"}}`)
+	check("one key for each field", needTwoCases{Id: "x"}, false, `{"id":"x"}`, `{"id":"x","ID":"y"}`, `{"id":"x","iD":"y"}`)
+	check("a quoted null", needQuoted{Amount: 1}, true, `{"amount":"null"}`, `{"amount": "null" }`, `{"amount":null}`)
+	check("a quoted number", needQuoted{Amount: 1}, false, `{"amount":"0"}`)
+	check("the word null", needDeep{"null"}, false, `{"Need":"null"}`)
+	check("an object that is not there", needInside{Pay: needDeep{"x"}}, false, `{}`, `{"Other":1}`, `{"Pay":null}`)
+	check("an object that is there", needInside{Pay: needDeep{"x"}}, true, `{"Pay":{}}`)
+	check("a required object", needInsideToo{Pay: needDeep{"x"}}, true, `{}`, `{"Pay":null}`, `{"Pay":{}}`)
 	// An exact key first, then any other case of it, whatever the map's order.
 	for range 50 {
 		check("cases", needDeep{"x"}, false, `{"need":"x"}`, `{"need":null,"NEED":"x"}`, `{"Need":null,"nEED":"x"}`, `{"Need":"x","NEED":null}`)
 		check("cases", needDeep{"x"}, true, `{"need":null,"NEED":null}`)
 		check("nested cases", struct{ F needDeep }{needDeep{"x"}}, false, `{"f":{},"F":{"Need":"x"}}`, `{"F":{},"f":{"Need":"x"}}`)
 		check("nested cases", struct{ F needDeep }{needDeep{"x"}}, true, `{"f":{},"F":{}}`)
+	}
+}
+
+// The message for a field Go 1.27 drops says what helps: such a field has a
+// plain name already.
+func TestAdviceForAnOddTag(t *testing.T) {
+	for _, c := range []struct {
+		v    any
+		want string
+	}{{oddQuiet{}, "take its json name away"}, {caseStrict{}, "no option but omitempty, omitzero and string"}} {
+		if err := plainTags(reflect.TypeOf(c.v)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%T: %v", c.v, err)
+		}
 	}
 }

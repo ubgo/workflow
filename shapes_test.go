@@ -150,6 +150,21 @@ func shapesSource(seed uint64, count int, hasTo bool) []byte {
 			} else {
 				fmt.Fprintf(&b, "func (%s%s) AppendText(b []byte) ([]byte, error) { return append(b, 'R'), nil }\n", star, names[i])
 			}
+		case 6, 7: // read by json only: they decide what Go 1.27 drops, and where the required check stops
+			switch r.IntN(8) {
+			case 0:
+				fmt.Fprintf(&b, "func (*%s) UnmarshalJSON([]byte) error { return nil }\n", names[i])
+			case 1:
+				fmt.Fprintf(&b, "func (*%s) UnmarshalText([]byte) error { return nil }\n", names[i])
+			case 2:
+				if hasTo {
+					fmt.Fprintf(&b, "func (*%s) UnmarshalJSONFrom(*jsontext.Decoder) error { return nil }\n", names[i])
+				}
+			case 3, 4:
+				fmt.Fprintf(&b, "func (%s%s) IsZero() bool { return false }\n", star, names[i])
+			case 5: // another signature: not json's
+				fmt.Fprintf(&b, "func (%s%s) AppendText(string) {}\n", star, names[i])
+			}
 		case 5:
 			if r.IntN(4) == 0 {
 				fmt.Fprintf(&b, "func (%s%s) WorkflowSecret() {}\n", star, names[i])
@@ -183,7 +198,7 @@ func shapesTag(r *rand.Rand, n int, odd bool) string {
 	}
 	tags := []string{"Key", "Need", "N", "M", "Key,omitempty", ",omitempty", "-", "-,", ",omitzero"}
 	if odd && r.IntN(4) == 0 {
-		tags = []string{"it's", "Key🙂", ",embed", "N,embed", "Key,zzz"}
+		tags = []string{"Key,case:strict", "Need,case:ignore", "it's", "Key🙂", ",embed", "N,embed", "Key,zzz"}
 	}
 	return fmt.Sprintf(" `json:\"%s\"`", tags[r.IntN(len(tags))])
 }
@@ -238,7 +253,7 @@ func checkShapes(t *testing.T, seed uint64, types []any) {
 		}
 	}
 	fmt.Printf("shapes: %d hold the secret, %d are clean and accepted, clean and refused: %v\n", leaks, clean, strict)
-	fmt.Printf("shapes: required: %d types refused, %d keys taken away and found missing, %d let in behind an embedded pointer; verdicts %x\n", req.refused, req.missed, req.behind, req.verdicts.Sum64())
+	fmt.Printf("shapes: required: %d types refused, %d keys taken away and found missing, %d let in with the struct around them; verdicts %x\n", req.refused, req.missed, req.behind, req.verdicts.Sum64())
 	if leaks < len(types)/4 || clean < len(types)/4 || req.refused == 0 || req.missed < len(types)/8 {
 		t.Errorf("the types prove little")
 	}
@@ -280,11 +295,11 @@ func (s *shapesRequired) verdict(t *testing.T, typ reflect.Type) {
 					continue
 				}
 				name, _, _ := strings.Cut(tag, ",")
-				unsure = unsure || strings.ContainsAny(tag, "'🙂") || strings.Contains(tag, "embed")
+				unsure = unsure || strings.ContainsAny(tag, "'🙂") || strings.Contains(tag, "embed") || strings.Contains(tag, "case:") || strings.Contains(tag, "zzz")
 				if f.Anonymous && name != "" && !f.IsExported() {
-					for _, m := range []string{"MarshalJSON", "MarshalText", "AppendText", "MarshalJSONTo"} {
-						_, has := reflect.PointerTo(pointed(f.Type)).MethodByName(m)
-						unsure = unsure || has
+					for m, sign := range shapesMethods {
+						x, has := reflect.PointerTo(pointed(f.Type)).MethodByName(m)
+						unsure = unsure || has && strings.HasSuffix(x.Type.String(), sign) && (m != "IsZero" || strings.Contains(tag, "omitzero"))
 					}
 				}
 				if f.Anonymous && pointed(f.Type).Kind() == reflect.Struct && (name == "" || strings.ContainsAny(name, "'🙂")) {
@@ -312,11 +327,25 @@ func (s *shapesRequired) verdict(t *testing.T, typ reflect.Type) {
 	}
 }
 
+// shapesMethods are the methods for which Go 1.27 drops a named embedded struct
+// of an unexported type, and how each one's type ends.
+var shapesMethods = map[string]string{
+	"MarshalJSON": ") ([]uint8, error)", "MarshalText": ") ([]uint8, error)", "AppendText": ", []uint8) ([]uint8, error)", "MarshalJSONTo": ", *jsontext.Encoder) error",
+	"UnmarshalJSON": ", []uint8) error", "UnmarshalText": ", []uint8) error", "UnmarshalJSONFrom": ", *jsontext.Decoder) error", "IsZero": ") bool",
+}
+
 // shapesBelow visits every type a decode of t reaches, once.
 func shapesBelow(t reflect.Type, seen map[reflect.Type]bool, visit func(reflect.Type)) {
 	if seen[t] {
 		return
 	}
+	if t.Kind() != reflect.Pointer && ownDecoder(t) {
+		return
+	}
+	shapesInside(t, seen, visit)
+}
+
+func shapesInside(t reflect.Type, seen map[reflect.Type]bool, visit func(reflect.Type)) {
 	seen[t] = true
 	visit(t)
 	switch t.Kind() {
@@ -325,6 +354,13 @@ func shapesBelow(t reflect.Type, seen map[reflect.Type]bool, visit func(reflect.
 	case reflect.Struct:
 		for i := range t.NumField() {
 			if f := t.Field(i); (f.IsExported() || f.Anonymous && pointed(f.Type).Kind() == reflect.Struct) && f.Tag.Get("json") != "-" {
+				name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+				if in := pointed(f.Type); f.Anonymous && in.Kind() == reflect.Struct && (name == "" || strings.ContainsAny(name, "'🙂")) {
+					if !seen[in] { // json reads its fields itself, whatever methods it has
+						shapesInside(in, seen, visit)
+					}
+					continue
+				}
 				shapesBelow(f.Type, seen, visit)
 			}
 		}
@@ -332,7 +368,7 @@ func shapesBelow(t reflect.Type, seen map[reflect.Type]bool, visit func(reflect.
 }
 
 // check: what json wrote has every required field; without one of them it is
-// refused, unless an embedded pointer may have been nil.
+// refused, unless json then makes no struct with that field zero.
 func (s *shapesRequired) check(t *testing.T, typ reflect.Type, b []byte) {
 	err := checkRequired(b, typ)
 	if plainTags(typ) != nil {
@@ -345,20 +381,17 @@ func (s *shapesRequired) check(t *testing.T, typ reflect.Type, b []byte) {
 		t.Errorf("%s: %v, though json wrote %s", typ, err, b)
 		return
 	}
-	pointers := false
-	shapesBelow(typ, map[reflect.Type]bool{}, func(x reflect.Type) {
-		if x.Kind() == reflect.Struct {
-			for i := range x.NumField() {
-				pointers = pointers || x.Field(i).Anonymous && x.Field(i).Type.Kind() == reflect.Pointer
-			}
-		}
-	})
+	zeros := -1
 	for n := range 6 {
 		var tree any
 		d := json.NewDecoder(bytes.NewReader(b))
 		d.UseNumber()
 		if err := d.Decode(&tree); err != nil {
 			t.Fatal(err)
+		}
+		if zeros < 0 { // the keys in the order they have below: a decode that stops at an error then stops at the same place
+			whole, _ := json.Marshal(tree)
+			zeros = shapesZeros(typ, whole)
 		}
 		if at := n; !shapesTake(tree, &at) {
 			return
@@ -367,12 +400,60 @@ func (s *shapesRequired) check(t *testing.T, typ reflect.Type, b []byte) {
 		switch err := checkRequired(less, typ); {
 		case err != nil:
 			s.missed++
-		case pointers:
+		case shapesZeros(typ, less) <= zeros: // json did not make the struct it sits in: a nil pointer, or a type that reads itself
 			s.behind++
 		default:
 			t.Errorf("%s: a required key is gone and the check does not see it: %s, json wrote %s", typ, less, b)
 		}
 	}
+}
+
+// shapesZeros decodes b as json does and counts the required fields that are
+// zero in the structs the decode made.
+func shapesZeros(typ reflect.Type, b []byte) (n int) {
+	p := reflect.New(typ)
+	_ = unmarshal(b, p.Interface()) // what does not fit is left as it is, the same in every decode of this type
+	var walk, inside func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		if v.Kind() != reflect.Pointer && ownDecoder(v.Type()) {
+			return
+		}
+		inside(v)
+	}
+	inside = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer:
+			if !v.IsNil() {
+				walk(v.Elem())
+			}
+		case reflect.Slice, reflect.Array:
+			for i := range v.Len() {
+				walk(v.Index(i))
+			}
+		case reflect.Map:
+			for it := v.MapRange(); it.Next(); {
+				walk(it.Value())
+			}
+		case reflect.Struct:
+			for i := range v.NumField() {
+				if v.Type().Field(i).Tag.Get(requiredTag) == requiredValue && v.Field(i).IsZero() {
+					n++
+				}
+				f, x := v.Type().Field(i), v.Field(i)
+				if in := pointed(f.Type); f.Anonymous && in.Kind() == reflect.Struct && jsonTag(f).name == "" { // json reads its fields itself
+					if x.Kind() != reflect.Pointer {
+						inside(x)
+					} else if !x.IsNil() {
+						inside(x.Elem())
+					}
+					continue
+				}
+				walk(x)
+			}
+		}
+	}
+	walk(p.Elem())
+	return n
 }
 
 // shapesTake deletes the nth required key of a JSON tree, in a fixed order.
