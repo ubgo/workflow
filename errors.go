@@ -35,6 +35,8 @@ var (
 	ErrRunEnded = journal.ErrRunEnded
 	// ErrPinned: the run was started by another version of the flow, which this
 	// body does not serve: serve it with UpgradeFrom, or keep the old body.
+	// It has no built-in code: a flow recognises it in a saved error only when the
+	// host registers one.
 	ErrPinned = journal.ErrPinned
 	// ErrExists: a run with this key exists. Start returns it with that run's
 	// handle.

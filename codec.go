@@ -197,7 +197,7 @@ var secretType = reflect.TypeFor[secret]()
 // store still keeps a payload for its whole retention.
 func refuseSecret(v any) error {
 	if path, found := findSecret(reflect.ValueOf(v), "", false, trail{}); found {
-		where := fmt.Sprintf("a %T holds one in %s", v, strings.TrimPrefix(path, "."))
+		where := fmt.Sprintf("a %T holds one in %s", v, strings.TrimLeft(path, ". "))
 		if path == "" {
 			where = fmt.Sprintf("a %T is one", v)
 		}
@@ -258,7 +258,7 @@ func findSecret(v reflect.Value, path string, odd bool, way trail) (string, bool
 		}
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			if p, ok := findSecret(it.Key(), path+" key", false, way); ok {
+			if p, ok := findSecret(it.Key(), path+" (a key)", false, way); ok {
 				return p, true
 			}
 			if p, ok := findSecret(it.Value(), path+"[key]", false, way); ok {

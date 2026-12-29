@@ -17,10 +17,11 @@ func TestSecretErrorNamesTheField(t *testing.T) {
 	type inner struct{ Token apiToken }
 	type outer struct{ In []inner }
 	for want, v := range map[string]any{
-		"saved: a workflow_test.inner holds one in Token: ":         inner{"x"},
-		"saved: a workflow_test.outer holds one in In[0].Token: ":   outer{[]inner{{"x"}}},
-		"saved: a []workflow_test.inner holds one in [0].Token: ":   []inner{{"x"}},
-		"saved: a workflow_test.apiToken is one: pass a reference ": apiToken("x"),
+		"saved: a workflow_test.inner holds one in Token: ":              inner{"x"},
+		"saved: a workflow_test.outer holds one in In[0].Token: ":        outer{[]inner{{"x"}}},
+		"saved: a []workflow_test.inner holds one in [0].Token: ":        []inner{{"x"}},
+		"saved: a workflow_test.apiToken is one: pass a reference ":      apiToken("x"),
+		"saved: a map[workflow_test.apiToken]int holds one in (a key): ": map[apiToken]int{"x": 1},
 	} {
 		_, err := workflow.RunInline(bg, workflow.Define("f", func(workflow.Ctx, any) (string, error) { return "", nil }), v)
 		if !errors.Is(err, workflow.ErrSecret) || !strings.Contains(err.Error(), want) {
@@ -65,6 +66,28 @@ func TestADecodeErrorHasOnePrefix(t *testing.T) {
 			!strings.Contains(err.Error(), "history: saved bytes do not decode into this type: the result of ") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// garbled is a store whose child ends do not decode.
+type garbled struct{ journal.InlineStore }
+
+func (g garbled) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
+	s, err := g.InlineStore.Snapshot(ctx, run)
+	for i, r := range s.Records {
+		if _, own := journal.AddressOf(r.ID); own && r.Kind == journal.KindSignal {
+			s.Records[i].Output = []byte(`7`)
+		}
+	}
+	return s, err
+}
+
+func TestAGarbledChildEndHasOnePrefix(t *testing.T) {
+	kid := workflow.Define("kid", func(workflow.Ctx, string) (string, error) { return "ok", nil })
+	fl := workflow.Define("f", func(c workflow.Ctx, _ string) (string, error) { return workflow.Call(c, "k", kid, "x") })
+	_, err := workflow.RunInline(bg, fl, "x", workflow.Store(garbled{journal.NewMemoryJournal()}))
+	if !errors.Is(err, workflow.ErrChanged) || !errors.Is(err, workflow.ErrDecode) || strings.Count(err.Error(), "workflow: ") != 1 || !strings.Contains(err.Error(), "the end of child") {
+		t.Fatal(err)
 	}
 }
 
