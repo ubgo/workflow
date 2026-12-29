@@ -187,7 +187,7 @@ func TestARefundThatWasMadeIsDone(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !reached {
-			d.p.refunds = append(d.p.refunds, payment{ID: "re_hand", Of: "ch_1"})
+			d.p.refunds = append(d.p.refunds, payment{ID: "re_hand", Of: "ch_1", Cents: 4000})
 		}
 		d.clk.Advance(72 * time.Hour)
 		_, err = d.run("", sell, workflow.ResetFrom("refund#0"))
@@ -228,7 +228,7 @@ func TestAStoppedRunLooksFirst(t *testing.T) {
 	d = open(t.Context(), io.Discard, t.TempDir())
 	d.p.faults = []fault{loseReply}
 	_, _ = d.run("", Pay(LateCharge{Charge{p: d.p}}))
-	d.p.refunds = append(d.p.refunds, payment{ID: "re_hand", Of: "ch_1"})
+	d.p.refunds = append(d.p.refunds, payment{ID: "re_hand", Of: "ch_1", Cents: 4000})
 	_, err := d.run("", Pay(LateCharge{Charge{p: d.p}}), workflow.ResetFrom("charge#0"))
 	if err == nil || !strings.Contains(err.Error(), "ch_1 is refunded") || workflow.IsPermanent(err) || d.p.taken() != 1 {
 		t.Fatal("a lamp for a charge that was given back:", err, d.p.taken())
@@ -268,6 +268,29 @@ func TestNoRefundWhenNobodyKnows(t *testing.T) {
 	courier.down = nil
 	if out, err := d.run("", Sell(d.p, courier), workflow.ResetFrom("courier#0")); err != nil || d.p.taken() != 1 {
 		t.Fatal(out, err, d.p.taken())
+	}
+}
+
+// A colleague gave back a part, or the refunds cannot be read: the refund is
+// not done, and only a clear answer makes the refusal a no.
+func TestAPartIsNotTheRefund(t *testing.T) {
+	d := open(t.Context(), io.Discard, "")
+	d.p.charges = []payment{{ID: "ch_1", Order: "o-17", Cents: 4000, Status: "paid"}}
+	d.p.refunds = []payment{{ID: "re_hand", Of: "ch_1", Cents: 1000}}
+	d.p.closed = true
+	give := workflow.Define("give", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "refund", Refund{d.p}, RefundInput{Order: "o-17", Charge: "ch_1", Cents: 4000})
+	})
+	if id, err := workflow.RunInline(t.Context(), give, ""); err == nil || !workflow.IsPermanent(err) {
+		t.Fatal("a part passed for the whole:", id, err)
+	}
+	d.p.blind = errors.New("the list is down")
+	if id, err := workflow.RunInline(t.Context(), give, ""); err == nil || workflow.IsPermanent(err) {
+		t.Fatal("a refusal nobody could check is no clear no:", id, err)
+	}
+	d.p.closed, d.p.blind = false, nil
+	if _, err := workflow.RunInline(t.Context(), give, ""); err != nil || d.p.left("ch_1") != 0 {
+		t.Fatal(err, d.p.refunds)
 	}
 }
 

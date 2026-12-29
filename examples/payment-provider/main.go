@@ -68,7 +68,7 @@ func Sell(p *provider, courier *Courier) workflow.Flow[Order, string] {
 		}
 		if err != nil {
 			_, undo := workflow.Do(workflow.Compensating(ctx, paid), "refund", Refund{p},
-				RefundInput{Order: o.ID, Charge: id}, workflow.Retry(policy))
+				RefundInput{Order: o.ID, Charge: id, Cents: o.Cents}, workflow.Retry(policy))
 			return "", errors.Join(err, undo)
 		}
 		return label, nil

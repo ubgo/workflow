@@ -49,7 +49,7 @@ func (c Charge) find(order, key string) (string, bool, error) {
 		case "paid", "pending":
 			return ch.ID, true, nil // what the lost reply would have said
 		case "declined":
-		default:
+		default: // refunded, bounced, or new to us
 			return "", false, fmt.Errorf("%s is %s: a person must look", ch.ID, ch.Status)
 		}
 	}
@@ -105,6 +105,7 @@ func (c LateCharge) Run(ctx context.Context, in ChargeInput) (string, error) {
 type RefundInput struct {
 	Order  string `json:"order"`
 	Charge string `json:"charge"`
+	Cents  int64  `json:"cents"` // what was paid
 }
 
 type Refund struct{ p *provider }
@@ -116,14 +117,19 @@ func (r Refund) Run(ctx context.Context, in RefundInput) (string, error) {
 	key, _ := workflow.CallKey(ctx)
 	id, err := r.p.createRefund(key, refundParams{Charge: in.Charge})
 	if err != nil {
-		return settle(err, func() (string, bool, error) {
-			for _, re := range r.p.refundsOf(in.Charge) {
-				return re.ID, true, nil
-			}
-			return "", false, nil
-		})
+		return settle(err, func() (string, bool, error) { return r.find(in) })
 	}
 	return id, nil
+}
+
+// find reports whether all of the money is back, whoever sent it.
+func (r Refund) find(in RefundInput) (id string, all bool, err error) {
+	refunds, err := r.p.refundsOf(in.Charge)
+	var back int64
+	for _, re := range refunds {
+		id, back = re.ID, back+re.Cents
+	}
+	return id, back >= in.Cents, err
 }
 
 // snippet:end

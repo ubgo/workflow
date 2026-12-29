@@ -37,33 +37,33 @@ paid 1 time(s), given back 0 time(s)
 # snippet:refund
 no courier, and the reply to the refund is lost
   provider: charge, key charge~h8e6e#0: ch_1
-  provider: refund, key refund~h1ca0#0: the connection broke before the answer came
-  provider: refund, key refund~h1ca0#0: re_1
+  provider: refund, key refund~h1a83#0: the connection broke before the answer came
+  provider: refund, key refund~h1a83#0: re_1
   => courier#0: no driver today
 paid 1 time(s), given back 1 time(s)
 # snippet:end
 no reply to any try of the refund
   provider: charge, key charge~h8e6e#0: ch_1
-  provider: refund, key refund~h1ca0#0: the connection broke before the answer came
-  provider: refund, key refund~h1ca0#0: the connection broke before the answer came
-  provider: refund, key refund~h1ca0#0: the connection broke before the answer came
-  provider: refund, key refund~h1ca0#0: the connection broke before the answer came
-  provider: refund, key refund~h1ca0#0: the connection broke before the answer came
-  provider: refund, key refund~h1ca0#0: the connection broke before the answer came
+  provider: refund, key refund~h1a83#0: the connection broke before the answer came
+  provider: refund, key refund~h1a83#0: the connection broke before the answer came
+  provider: refund, key refund~h1a83#0: the connection broke before the answer came
+  provider: refund, key refund~h1a83#0: the connection broke before the answer came
+  provider: refund, key refund~h1a83#0: the connection broke before the answer came
+  provider: refund, key refund~h1a83#0: the connection broke before the answer came
 # snippet:refund-unknown
   => courier#0: no driver today, and refund#0: the connection broke before the answer came
 reset from the refund
-  provider: refund, key refund~h1ca0#0: re_1
+  provider: refund, key refund~h1a83#0: re_1
   => courier#0: no driver today
 paid 1 time(s), given back 1 time(s)
 # snippet:end
 # snippet:refund-refused
 the provider refuses the refund
   provider: charge, key charge~h8e6e#0: ch_1
-  provider: refund, key refund~h1ca0#0: 400 refund_refused
+  provider: refund, key refund~h1a83#0: 400 refund_refused
   => courier#0: no driver today, and refund#0: 400 refund_refused
 reset from the refund
-  provider: refund, key refund~h1ca0#0~d1: re_1
+  provider: refund, key refund~h1a83#0~d1: re_1
   => courier#0: no driver today
 paid 1 time(s), given back 1 time(s)
 # snippet:end

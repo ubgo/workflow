@@ -71,7 +71,7 @@ func (c Charge) find(order, key string) (string, bool, error) {
 		case "paid", "pending":
 			return ch.ID, true, nil // what the lost reply would have said
 		case "declined":
-		default:
+		default: // refunded, bounced, or new to us
 			return "", false, fmt.Errorf("%s is %s: a person must look", ch.ID, ch.Status)
 		}
 	}
@@ -88,8 +88,8 @@ A whole key looks like this: `i_d4eaf4a31818d8601d3759275f73fb55/charge~h8e6ed48
 
 `find` asks for the charges of the order and takes the one with our key. Do not take any other charge of the order: it may be one you gave back last week. Then it reads the status, and only a declined charge counts as "not there":
 
-- **A pending one was accepted.** A bank transfer can take days. Ask again under a new key, and there are two transfers. The action returns the id, as it does when the first reply arrives. If the goods must wait for the money, let the flow [wait](../concepts/waiting.md) for the provider's word after this call.
-- **A status you do not know is an error, unmarked.** Here that is also `refunded`: somebody gave the money back by hand, and the flow must not go on as if Alice had paid.
+- **A pending one was accepted.** A bank debit can take days. Ask again under a new key, and there are two debits. The action returns the id, as it does when the first reply arrives. That id does not say that the money came: see [Payments that settle later](#payments-that-settle-later).
+- **A status you do not know is an error, unmarked.** Here that is also a refunded charge, or a debit that was accepted and then bounced: the flow must not go on as if Alice had paid. Do not count a bounced one as declined, because its key still brings back the saved success.
 
 A real client also takes `ctx`: pass it on, so that a [Timeout](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) stops the request.
 
@@ -156,7 +156,7 @@ The second try got the saved answer, found no charge, and said `Permanent`. That
 
 You may say `Permanent` here only because two things are true: the request is over, and a charge shows up in the provider's list at once. `Replayed` tells the first; some providers send it as a header. If yours does not, or its list lags behind, return the error unmarked and let a person look. If there is no charge, a reset after the provider forgot the key is a fresh try.
 
-**A key with another body** happens when an action adds something that is not in its input. `statement` is such a thing: a deploy changes the text between two tries. The refusal is about the second request. The first one may have taken the money, or may still be at work, so this is never a clear no, although the provider says 400. If the charge is not there, go back to the old text and reset: the key then brings back its own answer. To avoid it, take the text from the flow's input. Do not copy it from the config into the action's input: then the deploy does not lead to this refusal, but to a new key and a second payment.
+**A key with another body** happens when an action adds something that is not in its input. `statement` is such a thing: a deploy changes the text between two tries. The refusal is about the second request. The first one may have taken the money, or may still be at work, so this is never a clear no, although the provider says 400. If the charge is not there, go back to the old text and reset: the key then brings back its own answer. To avoid it, take the text from the flow's input, and save it with the order: a run accepts only the input it started with, so after the deploy it must be continued with the old text. Do not copy it from the config into the action's input: then the deploy does not lead to this refusal, but to a new key and a second payment.
 
 **The last row is the default.** Unmarked is the safe choice: at worst, you get an old answer again. A wrong `Permanent` leads to a new key, and to a second payment.
 
@@ -280,9 +280,9 @@ monday, reset from the charge
 paid 1 time(s), given back 0 time(s)
 ```
 
-On Monday nothing was charged: the action found Friday's charge by its reference. This costs one more request per try. It does not replace the key, because two requests at the same moment would both find nothing. You may add these lines to an action in use: its name and input stay, so saved runs go on.
+On Monday nothing was charged: the action found Friday's charge by its reference. This costs one more request per try. It does not replace the key, because two requests at the same moment would both find nothing. You may add these lines to an action in use, since its name and input stay, but only if it already sent the key as `Reference`. Older charges have no reference to find.
 
-With an action that does not look, a person must do it. Before you reset a payment that is older than that, **search the provider for the order id**. If there is no charge, reset. If there is one, a reset from the charge takes the money again. If somebody already gave that charge back by hand, do not start this run again. Start a new one with a new id if Alice still wants the lamp.
+With an action that does not look, a person must do it. Before every reset of a payment, **search the provider for the order id**. If there is no charge, reset. If there is one, a reset from the charge after the 24 hours takes the money again. If somebody already gave that charge back by hand, do not start this run again. Start a new one with a new id if Alice still wants the lamp.
 
 ## The refund
 
@@ -294,6 +294,7 @@ The lamp is paid, but no courier has a driver. The money must go back. A refund 
 type RefundInput struct {
 	Order  string `json:"order"`
 	Charge string `json:"charge"`
+	Cents  int64  `json:"cents"` // what was paid
 }
 
 type Refund struct{ p *provider }
@@ -305,18 +306,23 @@ func (r Refund) Run(ctx context.Context, in RefundInput) (string, error) {
 	key, _ := workflow.CallKey(ctx)
 	id, err := r.p.createRefund(key, refundParams{Charge: in.Charge})
 	if err != nil {
-		return settle(err, func() (string, bool, error) {
-			for _, re := range r.p.refundsOf(in.Charge) {
-				return re.ID, true, nil
-			}
-			return "", false, nil
-		})
+		return settle(err, func() (string, bool, error) { return r.find(in) })
 	}
 	return id, nil
 }
+
+// find reports whether all of the money is back, whoever sent it.
+func (r Refund) find(in RefundInput) (id string, all bool, err error) {
+	refunds, err := r.p.refundsOf(in.Charge)
+	var back int64
+	for _, re := range refunds {
+		id, back = re.ID, back+re.Cents
+	}
+	return id, back >= in.Cents, err
+}
 ```
 
-`refundsOf` lists the refunds of a charge. This action gives back the whole charge, so any refund it finds is the one we wanted, also one that a colleague made by hand. So `already_refunded` is good news: `settle` looks, finds the refund, and the call is done.
+`refundsOf` lists the refunds of a charge. This action gives back the whole charge, so it is done when all of the money is back, also when a colleague sent it by hand. A part is not enough: if a colleague gave back 10.00 and the provider then refuses the refund, the call fails, and you still owe the rest. So `already_refunded` is good news: `settle` looks, finds the refund, and the call is done.
 
 In the flow, link the two calls:
 
@@ -338,7 +344,7 @@ func Sell(p *provider, courier *Courier) workflow.Flow[Order, string] {
 		}
 		if err != nil {
 			_, undo := workflow.Do(workflow.Compensating(ctx, paid), "refund", Refund{p},
-				RefundInput{Order: o.ID, Charge: id}, workflow.Retry(policy))
+				RefundInput{Order: o.ID, Charge: id, Cents: o.Cents}, workflow.Retry(policy))
 			return "", errors.Join(err, undo)
 		}
 		return label, nil
@@ -356,8 +362,8 @@ The refund has its own key, so a lost reply is as harmless as before:
 ```text
 no courier, and the reply to the refund is lost
   provider: charge, key charge~h8e6e#0: ch_1
-  provider: refund, key refund~h1ca0#0: the connection broke before the answer came
-  provider: refund, key refund~h1ca0#0: re_1
+  provider: refund, key refund~h1a83#0: the connection broke before the answer came
+  provider: refund, key refund~h1a83#0: re_1
   => courier#0: no driver today
 paid 1 time(s), given back 1 time(s)
 ```
@@ -372,12 +378,12 @@ Here the provider gave no reply to any of the six tries:
 ```text
   => courier#0: no driver today, and refund#0: the connection broke before the answer came
 reset from the refund
-  provider: refund, key refund~h1ca0#0: re_1
+  provider: refund, key refund~h1a83#0: re_1
   => courier#0: no driver today
 paid 1 time(s), given back 1 time(s)
 ```
 
-Alice may have her money or not. Reset the run **from the refund**. It is asked again under its own key, and now there is an answer. This action is safe after the 24 hours too: the provider refuses to give back a whole charge twice, and the action then finds the refund that exists.
+Alice may have her money or not. Reset the run **from the refund**. It is asked again under its own key, and now there is an answer. This action is safe after the 24 hours too, but only because it gives back everything: the provider refuses to give back a whole charge twice, and the action then finds the refund that exists.
 
 The run still ends with the courier's error, because the lamp was not delivered. But the refund is now certain.
 
@@ -387,10 +393,10 @@ The run still ends with the courier's error, because the lamp was not delivered.
 ```text
 the provider refuses the refund
   provider: charge, key charge~h8e6e#0: ch_1
-  provider: refund, key refund~h1ca0#0: 400 refund_refused
+  provider: refund, key refund~h1a83#0: 400 refund_refused
   => courier#0: no driver today, and refund#0: 400 refund_refused
 reset from the refund
-  provider: refund, key refund~h1ca0#0~d1: re_1
+  provider: refund, key refund~h1a83#0~d1: re_1
   => courier#0: no driver today
 paid 1 time(s), given back 1 time(s)
 ```
@@ -398,6 +404,16 @@ paid 1 time(s), given back 1 time(s)
 This is a different case. The provider said no, so **nothing went back, and you owe Alice 40.00**. Asking again changes nothing until a person has removed the cause, for example an empty balance in your account with the provider. Then reset from the refund: after a clear no it goes out under a new key, as a new request.
 
 If the cause cannot be removed, pay Alice another way, and leave this run as it is. The run does not know about your bank transfer, and a reset could send her a lamp that nobody paid for. If she still wants it, start a new run with a new id.
+
+## Payments that settle later
+
+The flow above is for a payment that is certain when the call returns, such as a card. A bank debit is only accepted then, and it can bounce days later. Such a flow [waits](../concepts/waiting.md) for the provider's word before the goods go out, and that adds three rules:
+
+- **The signal carries the charge's id, and the flow compares it** with the id this charge returned. If it names another charge, wait again. After a reset, the word about the old debit is still there. Without the comparison, the goods go out for a debit that has not arrived.
+- **After the word, ask the provider for the charge once more**, in a call of its own, before the goods go out. Somebody may have given the money back while the run waited.
+- **A time limit is not a no.** When [ErrTimeout](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) comes, the debit may still arrive. Return the error, and let a person look. After a bounce, start a new run with a new id.
+
+This page has no tested example of such a flow. Test yours with a debit that bounces, and with a reset after it.
 
 ## Before it goes live
 
@@ -419,8 +435,8 @@ If the cause cannot be removed, pay Alice another way, and leave this run as it 
 - **A second run for the same order.** Its keys are new, so the provider sees new requests. Use the order's id as the run's id, and reset the run you have, unless its charge was given back by hand.
 - **Going on after an unknown charge.** When the charge fails and [IsPermanent](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent) says false, the money may be gone. Return the error, and reset the run later. Do not tell Alice that she was not charged.
 - **A reset from an earlier call that decides the amount.** Say a call `rate#0` reads today's rate, and the charge after it is unknown. A reset from `rate#0` reads another rate, so the charge has another input, a new key, and Alice pays twice. `LateCharge` does not help, because it looks for the new key. Settle the charge first: reset from `charge#0`.
-- **A refund of a part.** The provider may accept two of them. Put the amount and an id of your own in the input, send the key as a reference, and look for that, as `find` does.
-- **A refund that fails later.** Some providers accept a refund and report days later that it did not arrive. Listen to their webhook, and do not count such a refund when you look.
+- **A refund of a part.** The provider may accept two of them. Put the amount and an id of your own in the input, send the key as a reference, and look for that before you ask, as `LateCharge` does. Looking only after an error is not enough here.
+- **A refund that fails later.** Some providers accept a refund and report days later that it did not arrive. Listen to their webhook, and do not count such a refund when you look. The run believes that the money is back, and a reset from the refund gets the saved success as long as the provider remembers the key. So send this money by hand, and do not reset from the charge before Alice really has it: that would charge her again.
 
 ## Next
 

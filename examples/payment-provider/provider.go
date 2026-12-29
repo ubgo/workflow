@@ -21,6 +21,7 @@ type provider struct {
 	refunds []payment
 	faults  []fault // what goes wrong with the next requests, one each
 	closed  bool    // it refuses every refund
+	blind   error   // its answer when it is asked for the refunds
 }
 
 // payment is a charge, or the refund of one.
@@ -29,6 +30,7 @@ type payment struct {
 	Of        string // of a refund: the charge
 	Order     string
 	Reference string
+	Cents     int64
 	Status    string // of a charge: paid, pending, declined or refunded
 }
 
@@ -97,7 +99,7 @@ func (p *provider) createCharge(key string, c chargeParams) (string, error) {
 			status = "pending" // a bank transfer takes days
 		}
 		id := fmt.Sprintf("ch_%d", len(p.charges)+1)
-		p.charges = append(p.charges, payment{ID: id, Order: c.Order, Reference: c.Reference, Status: status})
+		p.charges = append(p.charges, payment{ID: id, Order: c.Order, Reference: c.Reference, Cents: c.Cents, Status: status})
 		if status == "declined" {
 			return "", &apiError{Status: 402, Code: codeDeclined}
 		}
@@ -110,11 +112,12 @@ func (p *provider) createRefund(key string, r refundParams) (string, error) {
 		if p.closed {
 			return "", &apiError{Status: 400, Code: codeRefused}
 		}
-		if len(p.refundsOf(r.Charge)) > 0 {
+		left := p.left(r.Charge)
+		if left == 0 {
 			return "", &apiError{Status: 400, Code: codeAlreadyRefunded}
 		}
 		id := fmt.Sprintf("re_%d", len(p.refunds)+1)
-		p.refunds = append(p.refunds, payment{ID: id, Of: r.Charge})
+		p.refunds = append(p.refunds, payment{ID: id, Of: r.Charge, Cents: left})
 		return id, nil
 	})
 }
@@ -133,7 +136,7 @@ func (p *provider) taken() (n int) {
 func (p *provider) chargesOf(order string) (found []payment, err error) {
 	for _, c := range p.charges {
 		if c.Order == order {
-			if len(p.refundsOf(c.ID)) > 0 {
+			if p.left(c.ID) < c.Cents {
 				c.Status = "refunded"
 			}
 			found = append(found, c)
@@ -142,13 +145,28 @@ func (p *provider) chargesOf(order string) (found []payment, err error) {
 	return found, nil
 }
 
-func (p *provider) refundsOf(charge string) (found []payment) {
+func (p *provider) refundsOf(charge string) (found []payment, err error) {
 	for _, r := range p.refunds {
 		if r.Of == charge {
 			found = append(found, r)
 		}
 	}
-	return found
+	return found, p.blind
+}
+
+// left is what of a charge was not given back.
+func (p *provider) left(charge string) (cents int64) {
+	for _, c := range p.charges {
+		if c.ID == charge {
+			cents += c.Cents
+		}
+	}
+	for _, r := range p.refunds {
+		if r.Of == charge {
+			cents -= r.Cents
+		}
+	}
+	return cents
 }
 
 // once does the work of a key one time, and saves its answer, whatever it is.
