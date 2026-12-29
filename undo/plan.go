@@ -275,11 +275,10 @@ func (n namer) name(generation, attempt int, key string) string {
 	return place(n.gens, generation, key)
 }
 
-// gaps refuses every ended generation the view holds no history for
-// (design 4.7, 4.18): retention pruned it, so its effects cannot be told. A
-// store keeps no history for a generation that made no records either, so
-// such a generation is refused too until Skip names it ("g<n>"): undo fails
-// closed rather than guess which it was.
+// gaps refuses every ended generation the view holds no history for (design
+// 4.7, 4.18): retention pruned it, so its effects cannot be told, and undo
+// fails closed until Skip names it ("g<n>"). A generation that made no records
+// is in the view, with none, and is covered.
 func (p *planner) gaps(v journal.View, prefix string) {
 	kept := map[int]bool{}
 	for _, s := range v.Past {
@@ -287,7 +286,7 @@ func (p *planner) gaps(v journal.View, prefix string) {
 	}
 	for g := 1; g <= generations(v); g++ {
 		if g != v.Generation && !kept[g] {
-			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept: pruned, or it made no records")
+			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept: its effects cannot be told")
 		}
 	}
 }

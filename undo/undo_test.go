@@ -517,8 +517,22 @@ func TestUndoRefusesARunThatHasNotStopped(t *testing.T) {
 	}
 }
 
-// A generation with no kept history may have been pruned: undo refuses it
-// until Skip names it.
+// forgetful is a journal that lost the history of one generation, as
+// retention prunes it.
+type forgetful struct {
+	journal.InlineStore
+	generation int
+}
+
+func (f forgetful) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	v, err := f.InlineStore.View(ctx, run)
+	v.Past = slices.DeleteFunc(slices.Clone(v.Past), func(s journal.Stretch) bool { return s.Generation == f.generation })
+	return v, err
+}
+
+// A generation whose history is gone may have had effects, so undo refuses
+// until a person names it; one that is kept and made no records had none, and
+// is no reason to refuse (design 4.18).
 func TestUndoRefusesAGenerationItCannotSee(t *testing.T) {
 	ctx := context.Background()
 	b := &book{}
@@ -530,19 +544,26 @@ func TestUndoRefusesAGenerationItCannotSee(t *testing.T) {
 		}
 		return workflow.Do(ctx, "charge", charge, "o1")
 	})
-	store := journal.NewMemoryJournal()
-	if _, err := workflow.RunInline(ctx, fl, 2, workflow.Store(store), workflow.RunIDOf("loop-1")); err != nil {
-		t.Fatal(err)
+	run := func(id workflow.RunID) journal.InlineStore {
+		store := journal.NewMemoryJournal()
+		if _, err := workflow.RunInline(ctx, fl, 2, workflow.Store(store), workflow.RunIDOf(id)); err != nil {
+			t.Fatal(err)
+		}
+		return store
 	}
-	_, err := undo.Run(ctx, store, "loop-1", actions(t, charge))
+	lost := forgetful{run("loop-1"), 1}
+	_, err := undo.Run(ctx, lost, "loop-1", actions(t, charge))
 	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "g1 (") {
 		t.Fatalf("a generation with no history: %v", err)
 	}
 	if len(b.list()) != 0 {
 		t.Fatalf("undid %v after a refusal", b.list())
 	}
-	if res, err := undo.Run(ctx, store, "loop-1", actions(t, charge), undo.Skip("g1")); err != nil || !slices.Equal(res.Undone, []string{"g2/charge#0"}) {
+	if res, err := undo.Run(ctx, lost, "loop-1", actions(t, charge), undo.Skip("g1")); err != nil || !slices.Equal(res.Undone, []string{"g2/charge#0"}) {
 		t.Fatalf("with g1 skipped: %v %v", res, err)
+	}
+	if res, err := undo.Run(ctx, run("loop-2"), "loop-2", actions(t, charge)); err != nil || !slices.Equal(res.Undone, []string{"g2/charge#0"}) {
+		t.Fatalf("with g1 kept and empty: %v %v", res, err)
 	}
 }
 
