@@ -40,6 +40,6 @@
 // archive before they are deleted.
 //
 // Bring your own store by implementing Store; recordertest.StoreSuite proves
-// it. MemoryStore is the in-process one; recorder/sqlrecorder keeps the
-// history in a SQL database.
+// it. MemoryStore is the in-process one, for tests, tools and apps that keep
+// their history elsewhere through Retention.Archive.
 package recorder
