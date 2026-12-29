@@ -18,6 +18,11 @@ var (
 	// have been undone and nobody knows. The parent stops as changed.
 	ErrUnsettled = errors.New("workflow: a compensation of a child has no known outcome")
 
+	// ErrStopping: a child still runs the attempt its parent's reset ended, so
+	// StartChildren could not start it again yet. The call parks: the end of
+	// that attempt makes the parent due, and its pass asks again.
+	ErrStopping = errors.New("workflow: a child still runs its old attempt")
+
 	ErrNotFound    = errors.New("workflow: not found")
 	ErrRunEnded    = errors.New("workflow: run already ended")
 	ErrMisuse      = errors.New("workflow: misuse")

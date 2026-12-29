@@ -23,7 +23,7 @@ func (f *fixture) pruner() engine.Pruner {
 func (f *fixture) prune(n int) int {
 	f.t.Helper()
 	now, _ := f.be.Now(f.ctx)
-	got, err := f.pruner().Prune(f.ctx, now, n)
+	got, err := f.pruner().Prune(f.ctx, engine.PruneRequest{Before: now, N: n})
 	if err != nil {
 		f.t.Fatal(err)
 	}

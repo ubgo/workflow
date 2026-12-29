@@ -10,7 +10,8 @@ import (
 // queued as Begin would create it, or, for a child whose parent's call is
 // made again (req.Parent names another record than the one that started
 // it), the child's start again in the same write, unless the child is
-// running: then it is returned as it is and the parent's call parks. The
+// running: then Begun.Stopping says so, the parent's call parks, and the write
+// that ends the child's old attempt makes the parent due to ask again. The
 // Begun has no lease. existed says the run was there.
 func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed bool, err error) {
 	b.Changes, err = s.change(ctx, func(tx Tx) error {
@@ -30,12 +31,20 @@ func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed 
 			return err
 		}
 		moved := req.Parent != nil && (st.Parent == nil || st.Parent.Address != req.Parent.Address)
-		if req.Parent != nil && !(moved && st.Status == RunRunning) {
+		stopping := moved && st.Status == RunRunning
+		switch {
+		case stopping:
+			if _, err := current(tx, req.Parent); err != nil {
+				return err
+			}
+			st.waitFor(req.Parent)
+		case req.Parent != nil:
 			if err := adopt(tx, st, req); err != nil {
 				return err
 			}
 		}
 		b = st.begun()
+		b.Stopping = stopping
 		return nil
 	})
 	return b, existed, err

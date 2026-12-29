@@ -174,6 +174,9 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 		// after the give-back delay, never at every poll
 		set.DueAt = now.Add(p.e.opt.giveBack)
 	}
+	if set.Abandon && !stopped && res.Err != nil {
+		p.e.logf(slog.LevelWarn, "the pass gave the run back", "run", p.id, "flow", p.c.Row.Flow, "due", set.DueAt, "err", p.e.saved(res.Err).Msg)
+	}
 	p.timeoutDue(&set)
 	k.stop()
 	var cs []journal.Change

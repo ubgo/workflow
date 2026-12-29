@@ -86,6 +86,47 @@ func TestCancelledHoweverThePassEnds(t *testing.T) {
 				close(goOn)
 			}
 			ns.want(r, h.Ref().ID, journal.RunCreated, journal.RunRunning, journal.RunCancelled)
+			if end := ns.first(h.Ref().ID, journal.RunCancelled); end.Left != journal.PassSettled || end.Pass == "" {
+				t.Errorf("the cancelled notice is not the pass's own end: %+v", end)
+			}
+		})
+	}
+}
+
+// The same for a pass that asks for another try: a plain job's, which goes
+// back to queued, and a call's, which parks the run until its backoff ends.
+func TestCancelledThoughThePassWantsARetry(t *testing.T) {
+	entered, goOn := map[string]chan struct{}{}, map[string]chan struct{}{}
+	for _, mode := range []string{"job", "call"} {
+		entered[mode], goOn[mode] = make(chan struct{}, 9), make(chan struct{})
+	}
+	work := func(ctx context.Context, mode string) (out, error) {
+		entered[mode] <- struct{}{}
+		<-goOn[mode]
+		return out{}, errors.New("upstream down")
+	}
+	policy := workflow.RetryPolicy{Attempts: 5, Initial: time.Hour}
+	flows := map[string]workflow.Flow[in, out]{
+		"job": workflow.Define("ch-job", func(ctx workflow.Ctx, v in) (out, error) { return work(ctx, "job") }, workflow.Retry(policy)),
+		"call": workflow.Define("ch-call", func(ctx workflow.Ctx, v in) (out, error) {
+			return workflow.Run(ctx, "try", func(ctx context.Context) (out, error) { return work(ctx, "call") }, workflow.Retry(policy))
+		}),
+	}
+	for mode, fl := range flows {
+		t.Run(mode, func(t *testing.T) {
+			var ns notices
+			r := newRig(t, engine.Observe(ns.observe))
+			r.worker(r.eng, defs(fl))
+			h, err := fl.Start(r.ctx, r.eng, in{ID: "a"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-entered[mode]
+			if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
+				t.Fatal(err)
+			}
+			close(goOn[mode])
+			ns.want(r, h.Ref().ID, journal.RunCreated, journal.RunRunning, journal.RunCancelled)
 		})
 	}
 }

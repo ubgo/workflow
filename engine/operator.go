@@ -197,7 +197,11 @@ func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error
 	if !ok || !e.Has(CapPrune) {
 		return 0, unsupported(CapPrune)
 	}
-	return p.Prune(ctx, before, n)
+	now, err := e.now(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return p.Prune(ctx, PruneRequest{Before: before, KeysBefore: e.keysBefore(now), N: n})
 }
 
 // Nodes lists the worker processes seen within the window.
@@ -207,4 +211,12 @@ func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]NodeInfo, e
 		return nil, unsupported(CapNodes)
 	}
 	return nk.Nodes(ctx, within)
+}
+
+// keysBefore is when a run must have ended for a prune to forget its kept key.
+func (e *Engine) keysBefore(now time.Time) time.Time {
+	if e.opt.keptKeys <= 0 {
+		return time.Time{}
+	}
+	return now.Add(-e.opt.keptKeys)
 }

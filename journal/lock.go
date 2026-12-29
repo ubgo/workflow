@@ -79,6 +79,7 @@ type Parent struct {
 
 // Begun is what a pass is told about its run.
 type Begun struct {
+	Stopping        bool     // Store.Create: the child still runs the attempt a reset of its parent ended
 	Changes         []Change // the status changes the write committed, but for the run it leased or created
 	Lease           Lease    // empty when the run had stopped, or is not due
 	Status          RunStatus

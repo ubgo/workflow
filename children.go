@@ -129,7 +129,7 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 	}
 	req := p.spawnRequest(r, child, set, []journal.SpawnItem{{Key: r.Child, Identity: r.Request, Input: canon}}, writerOf[In](child.Name(), child.Version()))
 	req.Call, req.Until = true, r.WakeAt
-	if err := p.startChildren(&r, req); err != nil {
+	if err := p.startChildren(&r, req); err != nil && !errors.Is(err, journal.ErrStopping) { // a child still stopping is awaited as a started one: the record stays running, so the next pass asks again
 		return zero, err
 	}
 	return awaitChild[Out](m.sc, r, child.Name(), set)
@@ -238,6 +238,7 @@ func (p *pass) spawnRequest(r journal.Record, child journal.Child, set childSett
 // startChildren starts the children of a record still running, which is safe
 // to repeat, and marks a Call's record as waiting. For a saved one it lets a
 // host that runs children in this process run the ones that have not ended.
+// ErrStopping: a child still runs its old attempt; nothing was halted.
 func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error {
 	if p.req.Starter == nil {
 		return p.halt(fmt.Errorf("%w: %s %s on a host that starts no children", ErrUnsupported, r.Kind, r.ID))
@@ -255,6 +256,9 @@ func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error 
 	if err != nil {
 		if ie := p.interrupted(); ie != nil {
 			return p.halt(ie)
+		}
+		if errors.Is(err, journal.ErrStopping) {
+			return err
 		}
 		if errors.Is(err, journal.ErrUnsettled) { // nobody started it, and no path of this code may act on that
 			return p.halt(fmt.Errorf("%w: %s: %w", ErrChanged, r.Key, err))
@@ -417,7 +421,10 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 		return g, nil
 	}
 	req := p.spawnRequest(r, child, set, items, writerOf[In](child.Name(), child.Version()))
-	if err := p.startChildren(&r, req); err != nil {
+	switch err := p.startChildren(&r, req); {
+	case errors.Is(err, journal.ErrStopping):
+		return none, p.park(m.sc, journal.Waiting{Kind: journal.KindSpawn, Key: r.Key})
+	case err != nil:
 		return none, err
 	}
 	if err := p.refreshSignals(); err != nil {

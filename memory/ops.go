@@ -142,13 +142,13 @@ func (b *Backend) Paused(context.Context) ([]engine.PauseTarget, error) {
 }
 
 // Prune implements engine.Pruner. A kept key keeps its final status.
-func (b *Backend) Prune(_ context.Context, before time.Time, n int) (int, error) {
+func (b *Backend) Prune(_ context.Context, req engine.PruneRequest) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	pruned := 0
+	pruned, before, n := 0, req.Before, req.N
 	for _, id := range b.sortedIDs() {
 		st := b.runs[id]
-		if pruned == n || !st.Status.Ended() || st.Ended.IsZero() || !st.Ended.Before(before) || b.pointedAt(id) {
+		if pruned == n || !st.Status.Ended() || st.Ended.IsZero() || !st.Ended.Before(before) || b.needed(st, before) {
 			continue
 		}
 		if m := b.meta[id]; m.keepKey || m.library {
@@ -164,20 +164,15 @@ func (b *Backend) Prune(_ context.Context, before time.Time, n int) (int, error)
 	return pruned, nil
 }
 
-// pointedAt reports whether a run that is not final holds a record that
-// points at the child.
-func (b *Backend) pointedAt(child workflow.RunID) bool {
-	for _, st := range b.runs {
-		if st.Status.Ended() {
-			continue
-		}
-		for _, c := range st.Children {
-			if c.Run == child {
-				return true
-			}
-		}
+// needed reports whether a child's parent may still ask for it: the parent
+// exists and is live, or ended at or after the cut-off, so it is not pruned
+// before its child.
+func (b *Backend) needed(st *journal.RunState, before time.Time) bool {
+	if st.Parent == nil {
+		return false
 	}
-	return false
+	p := b.runs[st.Parent.Run]
+	return p != nil && (!p.Status.Ended() || p.Ended.IsZero() || !p.Ended.Before(before))
 }
 
 // FlowVersion implements engine.FlowVersioner.
@@ -186,7 +181,7 @@ func (b *Backend) FlowVersion(_ context.Context, op engine.FlowVersionOp) (engin
 	defer b.mu.Unlock()
 	row := b.flows[op.Flow]
 	if row == nil {
-		row = &flowRow{mode: "fleet", nodes: map[string]*nodeRow{}, defaults: map[int]engine.ServedVersion{}}
+		row = &flowRow{mode: "fleet", nodes: map[string]*nodeRow{}, defaults: map[int]engine.ServedVersion{}, since: map[int]time.Time{}}
 		b.flows[op.Flow] = row
 	}
 	if op.Change {
@@ -200,7 +195,7 @@ func (b *Backend) FlowVersion(_ context.Context, op engine.FlowVersionOp) (engin
 			row.current = op.Current
 		}
 		row.rev++
-		row.log = appendLog(row.log, engine.VersionChange{At: b.clock.Now(), By: op.By, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
+		row.log = appendLog(row.log, engine.VersionChange{At: b.clock.Now(), By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
 	}
 	return b.versionsOf(op.Flow, row), nil
 }

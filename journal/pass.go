@@ -133,6 +133,10 @@ type Waiting struct {
 // Starter starts the children of a Call or Spawn. A request made again (a
 // crash between starting them and saving the call) finds the children it
 // started and starts none twice.
+//
+// An error is the store's: the parent is given back and asks again. A child
+// that will never start is no error but a failed end the parent gets as any
+// child's end (Store.EndUnstarted), and ErrStopping one that cannot start yet.
 type Starter interface {
 	StartChildren(ctx context.Context, req SpawnRequest) error
 	// CancelChild asks a child to stop: its Call timed out.

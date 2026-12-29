@@ -19,9 +19,13 @@ func (b *Backend) PutSchedule(_ context.Context, row engine.ScheduleRow, byOpera
 	defer b.mu.Unlock()
 	k := schedKey(row.Def.Flow, row.Def.Name)
 	old := b.sched[k]
+	if old != nil && !old.Next.IsZero() && !old.Next.After(b.clock.Now()) {
+		row.Next = old.Next // due: the tick is still to fire, or to be passed over by its misfire policy
+	}
 	switch {
-	case old == nil && byOperator:
-		return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, row.Def.Name, row.Def.Flow)
+	case old == nil && byOperator: // below every revision code may declare
+		row.Def.Revision, row.Hash = 0, ""
+		b.sched[k] = &row
 	case old == nil:
 		r := row
 		b.sched[k] = &r

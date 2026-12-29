@@ -160,6 +160,12 @@ type NewRun struct {
 	KeepDone        bool
 	DropSignals     bool
 	KeepCompensated []string
+	// Refused: this child will never start (a start interceptor's no, an
+	// ability the backend lacks, an input its flow refuses). Create makes no
+	// run: it gives the parent's call a failed end with this error, in the
+	// same write as the other children (design 6.2.3). When the call had
+	// started the child already, Refused is ignored and the child returned.
+	Refused *journal.SavedError
 
 	// Reserved: set only on a backend with CapQueue, CapPriority, CapLimits.
 	Queue    string
@@ -173,12 +179,16 @@ type Created struct {
 	Existing bool               // the key named a run already
 	Status   workflow.RunStatus // the run's status after the write
 	Pruned   bool               // a kept key whose run is gone: Status is its kept final status
+	Stopping bool               // a child asked for again still runs its old attempt: ask again when the parent is due
 	Changes  []journal.Change   // of runs that existed: a child started again, its children, its parent
 }
 
 // ClaimRequest names what a worker can run.
 type ClaimRequest struct {
 	Node  string                // the worker's node id
+	// Manual makes a flow row this claim creates start in manual mode
+	// (ManualVersions); a row that exists keeps its mode.
+	Manual bool
 	Flows map[string]ServedFlow // by flow name
 	Max   int                   // 0: only record the node
 	Lease time.Duration         // the new leases end at Now()+Lease
@@ -192,6 +202,10 @@ type ClaimRequest struct {
 // ServedFlow is what a worker serves of one flow: its bodies.
 type ServedFlow struct {
 	Versions []ServedVersion
+	// Since is when the worker started, by the backend's clock: it orders
+	// builds, so the defaults a version keeps on the flow row are those of
+	// the worker that started last, never replaced by an older one's.
+	Since time.Time
 }
 
 // ServedVersion is one body of a flow and its defaults, kept on the flow row
@@ -360,6 +374,7 @@ type FlowVersionOp struct {
 	Ramp    int // a ramp version; 0: none
 	RampPct int // the share of new runs the ramp takes, 0 to 100
 	By      string
+	Reason  string // the operator's, kept in the log
 }
 
 // FlowVersions is a flow row's version setting and its log.
@@ -378,6 +393,7 @@ type FlowVersions struct {
 type VersionChange struct {
 	At      time.Time
 	By      string
+	Reason  string
 	Current int
 	Ramp    int
 	RampPct int
@@ -479,11 +495,23 @@ type Pauser interface {
 
 // Pruner is the optional ability CapPrune names.
 type Pruner interface {
-	// Prune deletes up to n final runs (done or cancelled) that ended before
-	// the time, with their records; a kept key keeps its row and final
-	// status. It never deletes a child a live run points at, nor a run with
-	// no end time (fail-safe: a row whose end is unknown stays).
-	Prune(ctx context.Context, before time.Time, n int) (int, error)
+	// Prune deletes up to N final runs (done or cancelled) that ended before
+	// Before, with their records; a kept key keeps its row, its final status
+	// and its input's fingerprint, until KeysBefore. It never deletes a run
+	// with no end time (fail-safe: a row whose end is unknown stays), nor a
+	// child while its parent exists and is live or ended at or after Before,
+	// whichever generation or attempt of the parent started it: a parent that
+	// is reset would find its child gone.
+	Prune(ctx context.Context, req PruneRequest) (int, error)
+}
+
+// PruneRequest says what one Prune may delete.
+type PruneRequest struct {
+	Before time.Time // runs that ended before it
+	// KeysBefore forgets the kept keys of pruned runs that ended before it
+	// (KeptKeys); zero: none.
+	KeysBefore time.Time
+	N          int // how many runs at most
 }
 
 // ScheduleRow is a schedule as the backend keeps it.
@@ -501,7 +529,11 @@ type Scheduler interface {
 	// PutSchedule writes a schedule declared by code: under a higher
 	// Revision it replaces the row; under a lower one it writes nothing;
 	// under an equal one with another hash it is ErrMisuse. byOperator
-	// changes spec, input or options and never the revision or the hash.
+	// changes spec, input or options and never the revision or the hash; of
+	// an unknown name it inserts the row, at revision 0, which any code that
+	// declares the name later replaces. A row whose next fire time is due at
+	// the write keeps it, so a tick missed while a deploy was under way still
+	// follows the misfire policy.
 	PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error
 	DeleteSchedule(ctx context.Context, flow, name string) error
 	ListSchedules(ctx context.Context) ([]ScheduleRow, error)

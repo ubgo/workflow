@@ -80,7 +80,11 @@ func (w *Worker) begin(ctx context.Context) error {
 	}
 	w.state.started, w.state.ended = true, false
 	w.mu.Unlock()
-	err := w.strandCheck(ctx)
+	since, err := w.e.now(ctx)
+	if err == nil {
+		w.since = since
+		err = w.strandCheck(ctx)
+	}
 	if err == nil {
 		err = w.putSchedules(ctx)
 	}
@@ -138,11 +142,12 @@ func (w *Worker) prune(ctx context.Context) {
 		return
 	}
 	before := now.Add(-w.e.opt.retention)
+	req := PruneRequest{Before: before, KeysBefore: w.e.keysBefore(now), N: pruneChunk}
 	ctx, cancel := w.e.bounded(ctx) // the round, not each call: a slow store never holds up claims and ticks for long
 	defer cancel()
 	for range pruneChunks {
 		var n int
-		err := w.e.backend(ctx, "Prune", func(ctx context.Context) (err error) { n, err = p.Prune(ctx, before, pruneChunk); return err })
+		err := w.e.backend(ctx, "Prune", func(ctx context.Context) (err error) { n, err = p.Prune(ctx, req); return err })
 		if err != nil {
 			if ctx.Err() == nil {
 				w.e.logf(slog.LevelWarn, "prune failed", "err", err)
@@ -190,7 +195,7 @@ func (w *Worker) claim(ctx context.Context) int {
 		w.state.claiming--
 		w.mu.Unlock()
 	}()
-	req := ClaimRequest{Node: w.node, Flows: w.served(), Max: max(free, 0), Lease: w.e.opt.lease, Holds: w.holds(),
+	req := ClaimRequest{Node: w.node, Manual: w.opt.manual, Flows: w.served(), Max: max(free, 0), Lease: w.e.opt.lease, Holds: w.holds(),
 		LiveWithin: w.opt.liveWithin}
 	if len(w.opt.queues) > 0 && w.e.Has(CapQueue) {
 		req.Queues = w.opt.queues

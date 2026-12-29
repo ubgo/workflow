@@ -33,12 +33,17 @@ func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.C
 // create makes one run, or finds the run its key names.
 func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created, error) {
 	if nr.Key != "" {
-		if c, done, err := b.byKey(nr); done || err != nil {
-			if err == nil && nr.Parent != nil && !c.Pruned { // a child's start again: the store's rule
-				return b.startAgain(ctx, c.ID, nr)
-			}
+		c, done, err := b.byKey(nr)
+		if err != nil || done && nr.Parent == nil {
 			return c, err
 		}
+		if done && (nr.Refused == nil || !c.Pruned && b.startedFor(c.ID, nr.Parent)) {
+			return b.childAgain(ctx, c, nr)
+		}
+	}
+	if nr.Refused != nil {
+		cs, err := b.store.EndUnstarted(ctx, journal.Unstarted{Flow: nr.Flow, Key: nr.Key, Err: nr.Refused}, nr.Parent, b.clock.Now())
+		return engine.Created{Status: journal.RunFailed, Existing: true, Changes: cs}, err
 	}
 	version, err := b.pinFor(nr)
 	if err != nil {
@@ -104,6 +109,24 @@ func (b *Backend) byKey(nr engine.NewRun) (engine.Created, bool, error) {
 	return engine.Created{ID: id, Existing: true, Status: st.Status}, true, nil
 }
 
+// startedFor reports whether the run was started by this very call.
+func (b *Backend) startedFor(id workflow.RunID, p *journal.Parent) bool {
+	st := b.runs[id]
+	return st != nil && st.Parent != nil && st.Parent.Address == p.Address
+}
+
+// childAgain is the create of a child whose key names a run: one that was
+// pruned gives the parent's call a failed end, any other starts again by the
+// store's rule.
+func (b *Backend) childAgain(ctx context.Context, c engine.Created, nr engine.NewRun) (engine.Created, error) {
+	if !c.Pruned {
+		return b.startAgain(ctx, c.ID, nr)
+	}
+	var err error
+	c.Changes, err = b.store.EndUnstarted(ctx, journal.Pruned(nr.Flow, nr.Key, c.ID, c.Status), nr.Parent, b.clock.Now())
+	return c, err
+}
+
 // startAgain is a child's create for a parent's call made again.
 func (b *Backend) startAgain(ctx context.Context, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
 	st := b.runs[id]
@@ -121,7 +144,7 @@ func (b *Backend) startAgain(ctx context.Context, id workflow.RunID, nr engine.N
 	if st.Attempt != was { // started again: it wins its slots again
 		b.release(id, false)
 	}
-	return engine.Created{ID: id, Existing: true, Status: bg.Status, Changes: bg.Changes}, nil
+	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Changes: bg.Changes}, nil
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or

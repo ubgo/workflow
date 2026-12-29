@@ -49,7 +49,19 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 	}
 	s.e.noticeCreated(runs, cs)
 	s.e.wake.Notify()
+	for _, c := range cs {
+		if c.Stopping {
+			return fmt.Errorf("%w: run %s", journal.ErrStopping, c.ID)
+		}
+	}
 	return nil
+}
+
+// refuses reports whether an interceptor's error is its no to a child, which
+// then never starts: a panic, a stopped pass and an interceptor that broke its
+// contract (ErrMisuse) are not.
+func refuses(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && !errors.Is(err, errPanicked) && !errors.Is(err, workflow.ErrMisuse)
 }
 
 // child is one child as the backend writes it.
@@ -59,11 +71,9 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		size = 0
 	}
 	version := 0
-	if d, ok := req.Child.(workflow.Definition); ok {
+	d, defined := req.Child.(workflow.Definition)
+	if defined {
 		version = d.Version() // 0 for a Ref defined without Version: the flow's current version
-		if err := d.CheckInput(it.Input); err != nil {
-			return NewRun{}, err
-		}
 	}
 	codec := s.e.opt.codec
 	nr := NewRun{ID: journal.NewRunID(), Flow: req.Child.Name(), Key: it.Key, Instance: journal.NewInstanceID(), LibraryKey: true,
@@ -81,18 +91,18 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, it.Input); err != nil {
 		return NewRun{}, err
 	}
-	if d, ok := req.Child.(workflow.Definition); ok {
-		keys, err := limitKeysOf(d, it.Input)
-		if err != nil {
-			return NewRun{}, err
+	if defined {
+		if err := s.checkChild(&nr, d, it.Input); err != nil {
+			nr.Refused = s.e.saved(err) // the child's own flow says no, a misuse of it included
+			return nr, nil
 		}
-		if len(keys) > 0 && !s.e.Has(CapLimits) {
-			return NewRun{}, unsupported(CapLimits)
-		}
-		nr.Limits = keys
 	}
 	if err := s.e.interceptChild(ctx, &nr, it.Input, workflow.RunRef{Flow: s.parent.Flow, ID: req.Parent}); err != nil {
-		return NewRun{}, err
+		if !refuses(ctx, err) {
+			return NewRun{}, err
+		}
+		nr.Refused = s.e.saved(err)
+		return nr, nil
 	}
 	// sealed last: a codec may pick its key by the labels the interceptors settled
 	info := journal.CodecInfo{Run: nr.ID, RunKey: it.Key, Flow: nr.Flow, Payload: journal.PayloadInput, Labels: nr.Labels}
@@ -100,6 +110,23 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		return NewRun{}, err
 	}
 	return nr, nil
+}
+
+// checkChild holds a child to its flow: its input decodes, and its limit keys
+// are set. A full limit makes the child queue whatever SkipWhenFull says: a
+// parent that starts a child wants it done (design 6.2.3).
+func (s *starter) checkChild(nr *NewRun, d workflow.Definition, input []byte) error {
+	if err := d.CheckInput(input); err != nil {
+		return err
+	}
+	keys, err := limitKeysOf(d, input)
+	if err != nil {
+		return err
+	}
+	for i := range keys {
+		keys[i].SkipWhenFull = false
+	}
+	return s.e.limitStart(nr, keys)
 }
 
 // CancelChild implements journal.Starter: a Call's timeout asks its child to

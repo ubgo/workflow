@@ -22,6 +22,13 @@ func link(tx Tx, child *RunState) error {
 	if !slices.Contains(parent.Children, l) {
 		parent.Children = append(parent.Children, l)
 	}
+	return openGroup(tx, parent, p)
+}
+
+// openGroup makes the place in the parent where the ends of the call's
+// children land.
+func openGroup(tx Tx, parent *RunState, p *Parent) error {
+	a, _ := ParseAddress(p.Address)
 	if parent.Groups == nil {
 		parent.Groups = map[string]*GroupState{}
 	}
@@ -209,6 +216,9 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 // childEnd is how the run ended, as its parent gets it.
 func (st *RunState) childEnd() ChildEnd {
 	e := ChildEnd{Index: st.Parent.Index, Ref: ChildRef{Flow: st.Flow, ID: st.Run, Key: st.Key}, Status: st.Status}
+	if st.unstarted {
+		e.Ref.ID = ""
+	}
 	if st.Status == RunDone {
 		e.Out, e.RunKey, e.Labels, e.Codec, e.Writer = st.Output, st.Key, st.Labels, st.OutputCodec, st.OutputWriter
 	} else if st.Err != nil {

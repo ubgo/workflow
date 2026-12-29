@@ -133,6 +133,9 @@ func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
 			return err
 		}
 	}
+	if err := stoppedFor(tx, st, now); err != nil {
+		return err
+	}
 	return deliverEnd(tx, st, now)
 }
 

@@ -15,7 +15,8 @@ import (
 // Worker claims runs of the flows registered with it and runs their passes.
 type Worker struct {
 	e      *Engine
-	node   string // the engine's node; of its second worker "<node>/2", and so on
+	since  time.Time // when Start began, by the backend's clock
+	node   string    // the engine's node; of its second worker "<node>/2", and so on
 	opt    workerOptions
 	mu     sync.Mutex
 	defs   map[string]map[int]workflow.Definition
@@ -173,7 +174,7 @@ func (w *Worker) served() map[string]ServedFlow {
 	defer w.mu.Unlock()
 	out := map[string]ServedFlow{}
 	for name, vs := range w.defs {
-		var f ServedFlow
+		f := ServedFlow{Since: w.since}
 		for v, d := range vs {
 			s := hostkit.SettingsOf(d)
 			f.Versions = append(f.Versions, ServedVersion{Version: v, UpgradeFrom: d.UpgradeFrom(), ContinueFrom: d.ContinueFrom(),

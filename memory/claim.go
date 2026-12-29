@@ -21,6 +21,7 @@ type flowRow struct {
 	rev        int64
 	nodes      map[string]*nodeRow
 	defaults   map[int]engine.ServedVersion
+	since      map[int]time.Time // when the worker whose defaults a version keeps started
 	liveWithin time.Duration
 	log        []engine.VersionChange
 }
@@ -39,7 +40,7 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 	defer b.mu.Unlock()
 	now := b.clock.Now()
 	for name, f := range req.Flows {
-		b.serve(name, req.Node, f, req.LiveWithin, now)
+		b.serve(name, f, req, now)
 	}
 	if req.Max <= 0 {
 		return nil, nil, nil
@@ -148,22 +149,27 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.Cla
 
 // serve records a node's claim on a flow's row and, in fleet mode, moves
 // the current version to the highest one every live node serves.
-func (b *Backend) serve(name, node string, f engine.ServedFlow, within time.Duration, now time.Time) {
+func (b *Backend) serve(name string, f engine.ServedFlow, req engine.ClaimRequest, now time.Time) {
 	row := b.flows[name]
 	if row == nil {
-		row = &flowRow{mode: "fleet", nodes: map[string]*nodeRow{}, defaults: map[int]engine.ServedVersion{}}
+		mode := "fleet"
+		if req.Manual {
+			mode = "set"
+		}
+		row = &flowRow{mode: mode, nodes: map[string]*nodeRow{}, defaults: map[int]engine.ServedVersion{}, since: map[int]time.Time{}}
 		b.flows[name] = row
 	}
-	if within > 0 {
-		row.liveWithin = within
+	if req.LiveWithin > 0 {
+		row.liveWithin = req.LiveWithin
 	}
-	row.nodes[node] = &nodeRow{seen: now, flow: f}
+	row.nodes[req.Node] = &nodeRow{seen: now, flow: f}
 	for _, v := range f.Versions {
-		if _, ok := row.defaults[v.Version]; !ok { // a claim never brings back a version's older defaults
+		if at, ok := row.since[v.Version]; !ok || f.Since.After(at) { // a claim never brings back a version's older defaults
 			row.defaults[v.Version] = v
+			row.since[v.Version] = f.Since
 		}
 	}
-	if row.mode != "fleet" {
+	if row.mode != "fleet" && row.current != 0 { // a row born in manual mode still gets its first current version
 		return
 	}
 	if v := row.fleetVersion(now); v != 0 && v != row.current {
