@@ -82,8 +82,9 @@ type RunAttempt struct {
 type RunError struct {
 	Ref    RunRef
 	Status RunStatus // failed, changed, cancelled, or waiting (RunInline only)
-	// Resumable reports that the run has not ended: an operator may resume or
-	// reset it.
+	// Resumable is true for a failed or changed run: it has not ended, and waits
+	// for an operator to resume or reset it. A waiting run (RunInline only) has
+	// not ended either, but needs no operator: run it again.
 	Resumable bool
 	// Err is the flow's error with its codes. A cancelled run's matches
 	// ErrCancelled, and ErrTimeout too when its whole-run Timeout ended it.

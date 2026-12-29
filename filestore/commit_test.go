@@ -1,3 +1,5 @@
+//go:build unix
+
 package filestore
 
 import (
