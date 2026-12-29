@@ -25,6 +25,11 @@ func (e *Engine) notice(o journal.Observed) {
 	f(o)
 }
 
+// saved is err as the journal keeps it under this host's codes and codec.
+func (e *Engine) saved(err error) *journal.SavedError {
+	return hostkit.Save(e.opt.codes, e.opt.codec, err)
+}
+
 // rowNotice is a notice of row's run at status. Its error is the saved form
 // (hostkit.Shown), never a live one.
 func (e *Engine) rowNotice(row RunRow, status workflow.RunStatus) journal.Observed {

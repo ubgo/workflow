@@ -17,8 +17,14 @@ import (
 // An Observer sees errors only in their saved form. Under a sealing codec a
 // decoder's failure quotes the payload; the save leaves that text out, and so
 // must every notice an Observer gets, since an Observer may send it on (an
-// error reporter).
+// error reporter). The stored row holds the same text, whether the decode
+// failed in the pass or before it, at the admission of a flow with a limit.
 func TestObserverSeesNoPayloadText(t *testing.T) {
+	t.Run("in the pass", func(t *testing.T) { payloadTextStaysIn(t, false) })
+	t.Run("at admission", func(t *testing.T) { payloadTextStaysIn(t, true) })
+}
+
+func payloadTextStaysIn(t *testing.T, limited bool) {
 	const secret = "12 May 1980"
 	key := func(id string, b byte) codec.Key {
 		return codec.Key{ID: id, Secret: []byte(strings.Repeat(string(b), 32))}
@@ -39,6 +45,9 @@ func TestObserverSeesNoPayloadText(t *testing.T) {
 	type now struct{ Born time.Time }
 	started := workflow.Define("sec", func(ctx workflow.Ctx, in was) (int, error) { return 1, nil })
 	runs := workflow.Define("sec", func(ctx workflow.Ctx, in now) (int, error) { return 1, nil })
+	if limited {
+		runs = runs.LimitBy(1, func(now) string { return "k" })
+	}
 	r.worker(r.eng, []workflow.Definition{runs})
 	h, err := started.Start(r.ctx, r.engine(engine.Codec(c)), was{Born: secret}) // an engine that has not registered runs
 	if err != nil {
@@ -49,6 +58,13 @@ func TestObserverSeesNoPayloadText(t *testing.T) {
 		return s == journal.RunChanged || s == journal.RunFailed
 	})
 	r.idle(r.eng)
+	row, err := r.eng.Get(r.ctx, h.Ref())
+	if err != nil || row.Err == nil {
+		t.Fatalf("the row keeps no error: %+v, %v", row.Err, err)
+	}
+	if strings.Contains(row.Err.Msg, secret) {
+		t.Errorf("the payload was saved in plain: %s", row.Err.Msg)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	withErr := 0

@@ -155,10 +155,14 @@ func (p *pass) openAs(codec string, info CodecInfo, b []byte, v any) error {
 
 // save is err as the journal keeps it. An error text is saved in plain, so
 // where payloads are encrypted it quotes none that did not decode.
-func (p *pass) save(err error) *journal.SavedError {
-	s := p.codes.save(err)
+func (p *pass) save(err error) *journal.SavedError { return saveUnder(p.codes, p.codec, err) }
+
+// saveUnder is save for a host with codec c: the one place an error becomes
+// what the journal keeps, for a pass and for the engine alike.
+func saveUnder(codes *ErrorCodes, c journal.Codec, err error) *journal.SavedError {
+	s := codes.save(err)
 	var u undecoded
-	if s != nil && p.codec.Name() != journal.JSONCodec && errors.As(err, &u) {
+	if s != nil && c.Name() != journal.JSONCodec && errors.As(err, &u) {
 		s.Msg = strings.ReplaceAll(s.Msg, u.Error(), u.discreet())
 	}
 	return s

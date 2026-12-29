@@ -87,7 +87,7 @@ func (p *pass) overdue(ctx context.Context) (journal.PassResult, bool) {
 	if p.c.Begun.TimeoutFrom.Add(limit).After(now) {
 		return journal.PassResult{}, false
 	}
-	return journal.PassResult{End: journal.PassCancelled, Err: hostkit.RunTimeout, Saved: hostkit.Save(p.e.opt.codes, hostkit.RunTimeout)}, true
+	return journal.PassResult{End: journal.PassCancelled, Err: hostkit.RunTimeout, Saved: p.e.saved(hostkit.RunTimeout)}, true
 }
 
 // once runs one pass under the run's whole-run timeout.
@@ -100,7 +100,7 @@ func (p *pass) once(ctx context.Context) journal.PassResult {
 	if limit > 0 {
 		left := p.c.Begun.TimeoutFrom.Add(limit).Sub(now)
 		if left <= 0 {
-			return journal.PassResult{End: journal.PassCancelled, Err: hostkit.RunTimeout, Saved: hostkit.Save(p.e.opt.codes, hostkit.RunTimeout)}
+			return journal.PassResult{End: journal.PassCancelled, Err: hostkit.RunTimeout, Saved: p.e.saved(hostkit.RunTimeout)}
 		}
 		var cancel context.CancelCauseFunc
 		ctx, cancel = context.WithCancelCause(ctx)
