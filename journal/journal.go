@@ -89,6 +89,10 @@ type ResetRequest struct {
 	DropSignals bool
 	// Now is the host's clock, as in a Begin; zero: the store's own.
 	Now time.Time
+	// Inline marks a reset by RunInline, whose passes end with their process: a
+	// child the reset stops that still reads as running has a dead worker, and
+	// ends at once.
+	Inline bool
 }
 
 // InlineStore is what RunInline needs: a journal that also owns its runs.

@@ -79,6 +79,9 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 		}
 		return c, nil
 	}
+	if bg.Stopping && !existed { // a new child waits for the one it replaces: no run was made
+		return created("", bg), nil
+	}
 	st := b.runs[nr.ID]
 	if !existed {
 		if nr.Instance != "" {
@@ -130,7 +133,7 @@ func created(id workflow.RunID, bg journal.Begun) engine.Created {
 	if bg.Unstarted {
 		id = ""
 	}
-	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: clone(bg.Changes)}
+	return engine.Created{ID: id, Existing: id != "" || bg.Unstarted, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: clone(bg.Changes)}
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or

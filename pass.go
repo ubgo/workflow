@@ -528,7 +528,10 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out.Began = p.began
-	out.BodyUnsure = p.began && p.flowCall == "" && !p.body.read.Load()
+	if p.began && p.flowCall == "" { // a plain job's: exactly one of the two, however the pass ended
+		out.BodyKeyed = p.body.read.Load()
+		out.BodyUnsure = !out.BodyKeyed
+	}
 	return out
 }
 
@@ -671,7 +674,7 @@ func faultEnd(err error) journal.PassEnd {
 // jobFailed applies JobRetry to a body that saved nothing that runs or waits.
 // The body's error is read only under contained, after the store's clock.
 func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
-	out.BodyTries, out.BodySnoozes, out.BodyKeyed = p.run.BodyTries, p.run.BodySnoozes, p.body.read.Load()
+	out.BodyTries, out.BodySnoozes = p.run.BodyTries, p.run.BodySnoozes
 	now, cerr := p.req.Now, error(nil)
 	if p.req.Clock != nil && !p.req.Replay {
 		now, cerr = p.req.Clock(p.store)

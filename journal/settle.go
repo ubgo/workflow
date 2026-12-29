@@ -10,6 +10,9 @@ import (
 // Settle implements RunLock.
 func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Change, error) {
 	defer s.release(set.Run, lease) // also when the write failed: the pass is over
+	if set.Now.IsZero() {
+		set.Now = s.opt.Now()
+	}
 	return s.change(ctx, func(tx Tx) error {
 		st, err := find(tx, set.Run)
 		if err != nil {
@@ -35,6 +38,9 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		}
 		st.NeedsKey = nil
 		st.Token++ // late writes of this pass are refused from here on
+		if !st.Operator {
+			st.LastPass = set.Now
+		}
 		st.Operator = false
 		if set.Progress != nil {
 			st.Progress = set.Progress
@@ -64,7 +70,9 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 			return markParent(tx, st, set.Now)
 		case RunWaiting:
 			if child, why := st.changedChild(set.Waits); child != "" {
-				st.stopFor(child, why, set.Now)
+				if err := st.stopFor(tx, child, why, set.Now); err != nil {
+					return err
+				}
 				return markParent(tx, st, set.Now)
 			}
 			st.Status, st.DueAt, st.Waits = RunWaiting, set.DueAt, set.Waits
@@ -95,7 +103,9 @@ func (st *RunState) giveBack(tx Tx, set Settlement) error {
 		st.Operator = false
 		return nil
 	}
+	st.LastPass = set.Now
 	st.BodyUnsure = st.BodyUnsure || set.BodyUnsure
+	st.BodyCut = st.BodyCut || set.BodyUnsure || set.BodyKeyed // either says that a plain job's body began
 	if st.CancelAsked {
 		st.Err = nil
 		return end(tx, st, RunCancelled, set.Now)
@@ -115,6 +125,7 @@ func (st *RunState) giveBack(tx Tx, set Settlement) error {
 // body saves how a plain job's try ended.
 func (st *RunState) body(set Settlement) {
 	st.BodyTries, st.BodySnoozes, st.BodyDefinite = set.BodyTries, set.BodySnoozes, set.BodyDefinite
+	st.BodyCut = false
 	if set.BodyErr != nil {
 		st.BodyErrs = append(st.BodyErrs, *set.BodyErr)
 		if n := len(st.BodyErrs); n > MaxTryErrs {
@@ -161,7 +172,7 @@ func cancelRun(tx Tx, st *RunState, now time.Time, over bool) error {
 		st.Err = nil
 	}
 	if st.Status == RunRunning {
-		st.died()
+		st.died(now)
 	}
 	st.Token++
 	return end(tx, st, RunCancelled, now)
@@ -230,5 +241,5 @@ func (st *RunState) fresh(now time.Time) {
 	st.Held, st.NeedsKey = false, nil
 	st.Output, st.Err, st.Anchor, st.Ended, st.ChangedBy = nil, nil, "", time.Time{}, ""
 	st.BodyTries, st.BodySnoozes, st.BodyReclaims, st.BodyDefinite, st.BodyStarted = 0, 0, 0, false, time.Time{}
-	st.BodyKeyed, st.BodyUnsure, st.BodyNew, st.Refused = false, false, false, false
+	st.BodyKeyed, st.BodyUnsure, st.BodyNew, st.BodyCut, st.Refused = false, false, false, false, false
 }

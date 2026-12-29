@@ -609,6 +609,7 @@ func (s *story) decide(v journal.View, req journal.ResetRequest, paid keptStory)
 	first := req
 	twice := map[string]bool{} // a Run that must run again although it stands, for another answer's sake
 	for range 40 {
+		req.Inline = true
 		_, err := journal.PlanReset(v, req, s.read)
 		if paid.unsay(err, &req) {
 			continue
@@ -711,7 +712,13 @@ func (s *story) answerAt(v journal.View, path string) string {
 	if _, err := fmt.Sscanf(key+" ", "g%d ", &generation); err == nil && inside { // "g1/part#0"
 		key, rest, inside = strings.Cut(rest, "/")
 	}
-	for _, g := range s.stretches(v) {
+	parts := s.stretches(v)
+	for _, p := range slices.Backward(v.Past) { // a call only an earlier attempt made, which the next one may make again
+		if !p.Continued && p.Instance == v.Instance {
+			parts = append(parts, p)
+		}
+	}
+	for _, g := range parts {
 		if generation > 0 && g.Generation != generation {
 			continue
 		}
@@ -777,7 +784,7 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 		s.die("an operator's lease: %v", berr)
 	}
 	before := fmt.Sprint(v.Attempt, v.Status, len(v.Records))
-	req.Now = s.clock.Now()
+	req.Now, req.Inline = s.clock.Now(), true
 	_, err := s.store.Reset(ctx, v.Run, b.Lease, req)
 	if err != nil {
 		if _, serr := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true}); serr != nil {
@@ -819,10 +826,7 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	for _, k := range req.NextKey {
 		s.count["next key"]++
 		key, item, _ := strings.Cut(k, "/")
-		for _, r := range v.Records {
-			if r.Key != key {
-				continue
-			}
+		for _, r := range callsNamed(v, key) {
 			if r.Kind == journal.KindDo {
 				s.bank.allow(r.Request)
 			}
@@ -834,6 +838,21 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 		}
 	}
 	return true
+}
+
+// callsNamed is the call an operator names: of the run's current attempt, or,
+// when that one has not made it, of the newest attempt of its generation that did.
+func callsNamed(v journal.View, key string) []journal.Record {
+	named := func(r journal.Record) bool { return r.Key == key }
+	if i := slices.IndexFunc(v.Records, named); i >= 0 {
+		return v.Records[i : i+1]
+	}
+	for _, p := range slices.Backward(v.Past) {
+		if i := slices.IndexFunc(p.Records, named); i >= 0 && p.Instance == v.Instance {
+			return p.Records[i : i+1]
+		}
+	}
+	return nil
 }
 
 // allowIn notes that every request in a child, and in its own children, gets a

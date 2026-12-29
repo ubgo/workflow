@@ -58,7 +58,7 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 	if err := r.do(c); err != nil {
 		return nil, err
 	}
-	if !c.b.Unstarted {
+	if !c.b.Unstarted && c.st != nil { // nil: a new child waits for the one it replaces
 		stopping := c.b.Stopping
 		c.b = c.st.begun()
 		c.b.Stopping = stopping
@@ -125,10 +125,16 @@ func (c *childStart) again() error {
 	if err := c.asked(); err != nil {
 		return err
 	}
+	if wait, err := c.judge(); wait || err != nil {
+		return err
+	}
 	if c.req.Version == 0 { // a refused start whose call names no version waits for none
 		c.req.Version = c.st.Pin
 	}
 	if err := startAgain(c.tx, c.st, c.req); err != nil {
+		return err
+	}
+	if err := c.tell(c.req.Now); err != nil {
 		return err
 	}
 	if c.req.Refused == nil {
@@ -146,8 +152,13 @@ func (c *childStart) create() (err error) {
 	if err := c.asked(); err != nil {
 		return err
 	}
-	c.st, err = create(c.tx, c.req)
-	return err
+	if wait, err := c.judge(); wait || err != nil {
+		return err
+	}
+	if c.st, err = create(c.tx, c.req); err != nil {
+		return err
+	}
+	return c.tell(c.req.Now)
 }
 
 // asked settles what only a start that runs a body asks for: that the input

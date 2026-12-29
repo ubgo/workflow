@@ -1,0 +1,285 @@
+package engine_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// A plan of a reset is a forecast: a run may go on between it and the call that
+// is made again. These are the questions only the write that makes the new child
+// can ask (design 4.7), and an operator who follows its words to the letter.
+
+var offers = regexp.MustCompile(`reset run (\S+) from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(?:KeepCompensated\(([^)]*)\))?(?: and )?(KeepDoneChildren\(\))?(?: and )?(DropTakenSignals\(\))?`)
+
+type offer struct {
+	run journal.RunID
+	req journal.ResetRequest
+}
+
+// offered are the whole requests a stop writes out.
+func offered(msg string) (out []offer) {
+	names := func(s string) (out []string) {
+		for _, q := range strings.Split(s, ", ") {
+			if q != "" {
+				out = append(out, strings.Trim(q, `"`))
+			}
+		}
+		return out
+	}
+	for _, m := range offers.FindAllStringSubmatch(msg, -1) {
+		out = append(out, offer{journal.RunID(m[1]), journal.ResetRequest{From: m[2], NextKey: names(m[3]), KeepCompensated: names(m[4]), KeepDone: m[5] != "", DropSignals: m[6] != ""}})
+	}
+	return out
+}
+
+// asks waits until a run stopped with a question, and returns its words.
+func (r *rig) asks(ref workflow.RunRef) string {
+	r.t.Helper()
+	var v journal.View
+	r.eventually("the stop of "+string(ref.ID), func() bool {
+		var err error
+		if v, err = r.eng.Export(r.ctx, ref); err != nil {
+			r.t.Fatal(err)
+		}
+		return v.Status == journal.RunChanged
+	})
+	if v.Err == nil || !strings.Contains(v.Err.Code, journal.CodeUnsettled) {
+		r.t.Fatalf("run %s stopped with %+v, want a question", ref.ID, v.Err)
+	}
+	return v.Err.Msg
+}
+
+func (c *keyedCard) keys() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.charges)
+}
+
+// The operator resets the order while the payment's pass still runs. The plan
+// finds nothing to ask about; the pass then gives back what its payment charged
+// last, and stops. The start again would make a new payment child although what
+// its first attempt charged stands.
+func TestAChildThatWentOnAfterTheReset(t *testing.T) {
+	r := newRig(t)
+	card, back := &keyedCard{charges: map[string]int{}}, &keyedCard{charges: map[string]int{}}
+	var phase, armed atomic.Int32
+	var ref workflow.RunRef
+	var resetErr error
+	fails := func(when int32) func(context.Context) (out, error) {
+		return func(context.Context) (out, error) {
+			if phase.Load() == when {
+				return out{}, workflow.Permanent(errors.New("no"))
+			}
+			return out{}, nil
+		}
+	}
+	charge := workflow.Define("jd-charge", func(ctx workflow.Ctx, v in) (out, error) {
+		q, err := workflow.Run(ctx, "quote", func(context.Context) (string, error) { return fmt.Sprint(90 + 10*(phase.Load()%2)), nil }, workflow.ReadOnly())
+		if err != nil {
+			return out{}, err
+		}
+		o, err := workflow.Do(ctx, "card", card, in{ID: q})
+		if err != nil {
+			return out{}, err
+		}
+		_, err = workflow.Run(ctx, "label", fails(0), workflow.ReadOnly())
+		return o, err
+	})
+	pay := workflow.Define("jd-pay", func(ctx workflow.Ctx, v in) (out, error) {
+		o, err := workflow.Call(ctx, "charge", charge, v)
+		if err != nil {
+			return out{}, err
+		}
+		paid, _ := workflow.LastCall(ctx)
+		if _, err = workflow.Run(ctx, "courier", func(ctx context.Context) (out, error) {
+			if phase.Load() == 1 && armed.CompareAndSwap(0, 1) {
+				resetErr = r.eng.Reset(r.ctx, ref, journal.ResetRequest{From: "pay#0"})
+			}
+			return fails(1)(ctx)
+		}, workflow.ReadOnly()); err != nil {
+			_, _ = workflow.Do(workflow.Compensating(ctx, paid), "back", back, in{ID: "x"})
+			phase.Store(2)
+			return out{}, err
+		}
+		return o, nil
+	})
+	order := workflow.Define("jd-order", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Call(ctx, "pay", pay, v) })
+	r.worker(r.eng, defs(charge, pay, order))
+	h, err := order.Start(r.ctx, r.eng, in{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref = h.Ref()
+	_, _ = h.Result(r.ctx)
+	phase.Store(1)
+	if err := r.eng.Reset(r.ctx, ref, journal.ResetRequest{From: "pay#0"}); err != nil {
+		t.Fatal(err)
+	}
+	said := r.asks(ref)
+	if resetErr != nil || card.keys() != 2 {
+		t.Fatalf("the reset during the pass: %v; %d charges", resetErr, card.keys())
+	}
+	if !strings.Contains(said, "pay#0/charge#0") || !strings.Contains(said, "made card#0 in attempt 1") {
+		t.Errorf("it does not name the charge: %s", said)
+	}
+	all := offered(said)
+	if len(all) != 1 || all[0].run != ref.ID {
+		t.Fatalf("the ways on: %+v\n%s", all, said)
+	}
+	if err := r.eng.Reset(r.ctx, ref, all[0].req); err != nil {
+		t.Fatalf("its own way on: %v\n%s", err, said)
+	}
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := card.keys(); n != 3 {
+		t.Errorf("%d charges, want the third that the operator said yes to", n)
+	}
+}
+
+// A new child waits for the one it replaces, and asks about what that one did
+// until it stopped. The run that asks was reset alone, so its own caller, which
+// waits for it, stops too and offers a way on of its own.
+func TestANewChildWaitsForTheOldOne(t *testing.T) {
+	for i, who := range []string{"the child", "its caller"} {
+		t.Run(who, func(t *testing.T) {
+			ns := &notices{}
+			r := newRig(t, engine.Observe(ns.observe))
+			card := &keyedCard{charges: map[string]int{}}
+			entered, release := make(chan struct{}, 8), make(chan struct{})
+			job := workflow.Define("jd-job", func(ctx workflow.Ctx, v in) (out, error) {
+				k, _ := workflow.CallKey(ctx)
+				entered <- struct{}{}
+				hold(t, release)
+				card.mu.Lock()
+				defer card.mu.Unlock()
+				card.charges[k]++
+				return out{N: 1}, nil
+			})
+			kid := workflow.Define("jd-kid", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Call(ctx, "job", job, v) })
+			top := workflow.Define("jd-top", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Call(ctx, "kid", kid, v) })
+			r.worker(r.eng, defs(job, kid, top))
+			h, err := top.Start(r.ctx, r.eng, in{ID: "o1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			recv(t, entered, "the job")
+			v, err := r.eng.Export(r.ctx, h.Ref())
+			if err != nil || len(v.Children) != 1 {
+				t.Fatal(v.Children, err)
+			}
+			child := workflow.RunRef{Flow: "jd-kid", ID: v.Children[0].Run}
+			r.eventually("the child waits", func() bool { return r.status(child) == workflow.StatusWaiting })
+			req := journal.ResetRequest{From: "job#0", NextKey: []string{"job#0"}}
+			plan, err := r.eng.PlanReset(r.ctx, child, req)
+			if err != nil || !strings.Contains(strings.Join(plan.Notes, "\n"), "is asked to stop") {
+				t.Fatalf("the plan: %q, %v", plan.Notes, err)
+			}
+			if err := r.eng.Reset(r.ctx, child, req); err != nil {
+				t.Fatal(err)
+			}
+			r.eventually("the call parks on the old job", func() bool {
+				row, err := r.eng.Get(r.ctx, child)
+				return err == nil && row.Status == journal.RunWaiting
+			})
+			if page, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "jd-job"}); err != nil || len(page.Runs) != 1 {
+				t.Fatalf("%d jobs while the first still runs, want 1 (%v)", len(page.Runs), err)
+			}
+			close(release)
+			if all := offered(r.asks(child)); len(all) != 1 || all[0].run != child.ID {
+				t.Fatalf("the child's ways on: %+v", all)
+			}
+			said := r.asks(h.Ref())
+			all := offered(said)
+			if len(all) != 2 || all[0].run != child.ID || all[1].run != h.Ref().ID || fmt.Sprint(all[1].req.NextKey) != "[kid#0]" {
+				t.Fatalf("the caller's ways on: %+v\n%s", all, said)
+			}
+			of := map[journal.RunID]workflow.RunRef{child.ID: child, h.Ref().ID: h.Ref()}
+			if err := r.eng.Reset(r.ctx, of[all[i].run], all[i].req); err != nil {
+				t.Fatalf("a way on: %v\n%s", err, said)
+			}
+			if _, err := h.Result(r.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if n := ns.count("", journal.RunCreated); n > 0 {
+				t.Errorf("%d notices of a run that nobody made", n)
+			}
+			if card.keys() != 2 {
+				t.Errorf("charges %v, want the first and the one said yes to", card.charges)
+			}
+		})
+	}
+}
+
+// Prune keeps the children of a run that lives, so a run that is reset again and
+// again beside it is never asked about a child that "is gone".
+func TestPruneMakesNoFalseAlarm(t *testing.T) {
+	r := newRig(t)
+	card := &keyedCard{charges: map[string]int{}}
+	var tries atomic.Int32
+	pay := workflow.Define("pr-pay", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Do(ctx, "charge", card, v) })
+	order := workflow.Define("pr-order", func(ctx workflow.Ctx, v in) (out, error) {
+		if _, err := workflow.Call(ctx, "pay", pay, v); err != nil {
+			return out{}, err
+		}
+		g, err := workflow.Spawn(ctx, "more", pay, []in{{ID: "a"}, {ID: "b"}})
+		if err != nil {
+			return out{}, err
+		}
+		if _, err := workflow.Wait(ctx, "all", g.Done()); err != nil {
+			return out{}, err
+		}
+		return workflow.Run(ctx, "ship", func(context.Context) (out, error) {
+			if tries.Add(1) < 6 {
+				return out{}, workflow.Permanent(errors.New("no courier"))
+			}
+			return out{}, nil
+		}, workflow.ReadOnly())
+	})
+	r.worker(r.eng, defs(pay, order))
+	old, err := pay.Start(r.ctx, r.eng, in{ID: "old"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	h, err := order.Start(r.ctx, r.eng, in{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pruned := 0
+	for i := range 6 {
+		_, err := h.Result(r.ctx)
+		if err == nil {
+			break
+		}
+		n, perr := r.eng.Prune(r.ctx, time.Now().Add(time.Hour), 100)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		if pruned += n; i == 0 {
+			if v, err := r.eng.Export(r.ctx, h.Ref()); err != nil || len(v.Children) != 3 {
+				t.Fatalf("the order has children %v (%v)", v.Children, err)
+			}
+		}
+		from := []string{"pay#0", journal.FromStart, "more#0"}[i%3]
+		if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: from}); err != nil {
+			t.Fatalf("reset %d from %s, after a prune: %v", i, from, err)
+		}
+	}
+	if s := r.status(h.Ref()); s != workflow.StatusDone || card.keys() != 4 {
+		t.Errorf("the order is %s with %d charges, want it done with 4", s, card.keys())
+	}
+	t.Logf("%d runs pruned", pruned)
+}

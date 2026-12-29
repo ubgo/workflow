@@ -45,9 +45,9 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 	}
 	s.e.noticeCreated(runs, cs)
 	s.e.wake.Notify()
-	for _, c := range cs {
+	for i, c := range cs {
 		if c.Stopping {
-			return fmt.Errorf("%w: run %s", journal.ErrStopping, c.ID)
+			return fmt.Errorf("%w: child %s", journal.ErrStopping, runs[i].Key)
 		}
 	}
 	return nil

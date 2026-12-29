@@ -343,7 +343,180 @@ func TestReviewAcceptedNameThrownAway(t *testing.T) {
 	}
 }
 
-var firstOffer = regexp.MustCompile(`reset from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(?:KeepCompensated\(([^)]*)\))?`)
+// The month's own saga gave back what the payment's last attempt charged,
+// and the month then continued as new. What an earlier attempt of the payment
+// charged stands. Starting again from month 1 makes a new payment child: the
+// guard must ask, as it does when the month did not continue.
+func TestReviewGuardOverAGenerationsSaga(t *testing.T) {
+	for _, continues := range []bool{false, true} {
+		t.Run(fmt.Sprint("continues ", continues), func(t *testing.T) {
+			z := newScripted(t)
+			charge := z.payment()
+			var self workflow.Flow[string, string]
+			pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
+				if v == "2" {
+					_, err := z.step(ctx, "month2")
+					return "", err
+				}
+				price, err := workflow.Call(ctx, "charge", charge, v)
+				if err != nil {
+					return "", err
+				}
+				ref, _ := workflow.LastCall(ctx)
+				if _, err := z.step(ctx, "courier"); err != nil {
+					if _, err := z.do(workflow.Compensating(ctx, ref), "back", price); err != nil {
+						return "", err
+					}
+					if continues {
+						return "", self.ContinueAsNew(ctx, "2")
+					}
+					return "", err
+				}
+				return price, nil
+			})
+			self = pay
+			order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) { return workflow.Call(ctx, "pay", pay, v) })
+			z.script("quote", "90", "100", "90")
+			z.script("label", "no") // attempt 1 charged 90 and failed
+			z.script("courier", "no")
+			z.script("month2", "no")
+			_, _ = z.run(order)
+			if err := z.reset(journal.ResetRequest{From: "pay#0"}); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = z.run(order) // charges 100, gives 100 back
+			p, perr := z.plan(journal.ResetRequest{From: "pay#0"})
+			err := z.reset(journal.ResetRequest{From: "pay#0"})
+			if err != nil {
+				return
+			}
+			out, _ := z.run(order)
+			if z.count("card 90") > 1 {
+				t.Errorf("nobody asked, and 90 is charged %d times, given back 0 times; order %q; plan %v notes %q\n%s", z.count("card 90"), out, perr, p.Notes, z.dump())
+			}
+		})
+	}
+}
+
+// A call names every run ever made for it, a Call's child for another input
+// too. The order kept its done payment child (KeepDoneChildren), then asked for
+// another amount, then for the first one again.
+func TestReviewCallOfAnEarlierInput(t *testing.T) {
+	for _, detour := range []bool{false, true} {
+		t.Run(fmt.Sprint("by another input ", detour), func(t *testing.T) {
+			z := newScripted(t)
+			charge := z.payment()
+			pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
+				price, err := workflow.Call(ctx, "charge", charge, v)
+				if err != nil {
+					return "", err
+				}
+				ref, _ := workflow.LastCall(ctx)
+				if _, err := z.step(ctx, "courier"); err != nil {
+					_, err := z.do(workflow.Compensating(ctx, ref), "back", price)
+					return "not shipped", err
+				}
+				return "shipped", nil
+			})
+			order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) {
+				cart, err := z.step(ctx, "cart")
+				if err != nil {
+					return "", err
+				}
+				if _, err := workflow.Call(ctx, "pay", pay, cart); err != nil {
+					return "", err
+				}
+				return z.step(ctx, "close")
+			})
+			z.script("quote", "90", "100")
+			z.script("label", "no")
+			z.script("courier", "no")
+			z.script("close", "no", "no")
+			must := func(req journal.ResetRequest) {
+				t.Helper()
+				if err := z.reset(req); err != nil {
+					t.Fatalf("%v\n%s", err, z.dump())
+				}
+			}
+			z.script("cart", "A", "A")
+			_, _ = z.run(order) // cart A: 90 charged, label fails
+			must(journal.ResetRequest{From: "cart#0"})
+			_, _ = z.run(order) // cart A: 100 charged and given back; pay is done; the order fails after it
+			if detour {
+				z.script("cart", "B")
+				z.script("quote", "50")
+				must(journal.ResetRequest{From: "cart#0", KeepDone: true})
+				_, _ = z.run(order) // cart B
+			}
+			z.script("cart", "A")
+			z.script("quote", "90")
+			p, _ := z.plan(journal.ResetRequest{From: "cart#0"})
+			if err := z.reset(journal.ResetRequest{From: "cart#0"}); err != nil {
+				return
+			}
+			_, _ = z.run(order)
+			if z.count("card 90") > 1 {
+				t.Errorf("nobody asked, and 90 is charged %d times; notes %q\n%s", z.count("card 90"), p.Notes, z.dump())
+			}
+		})
+	}
+}
+
+// Two resets in a row before a worker took the run. The first keeps the done
+// payment child, so the guard has nothing to ask; the second does not keep it,
+// and its plan sees no call at all.
+func TestReviewTwoResetsForgetTheGuard(t *testing.T) {
+	for _, two := range []bool{false, true} {
+		t.Run(fmt.Sprint("two resets ", two), func(t *testing.T) {
+			z := newScripted(t)
+			charge := z.payment()
+			pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
+				price, err := workflow.Call(ctx, "charge", charge, v)
+				if err != nil {
+					return "", err
+				}
+				ref, _ := workflow.LastCall(ctx)
+				if _, err := z.step(ctx, "courier"); err != nil {
+					_, err := z.do(workflow.Compensating(ctx, ref), "back", price)
+					return "not shipped", err
+				}
+				return "shipped", nil
+			})
+			order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) {
+				if _, err := workflow.Call(ctx, "pay", pay, v); err != nil {
+					return "", err
+				}
+				return z.step(ctx, "close")
+			})
+			z.script("quote", "90", "100", "90")
+			z.script("label", "no")
+			z.script("courier", "no")
+			z.script("close", "no")
+			_, _ = z.run(order) // 90 charged, label fails
+			if err := z.reset(journal.ResetRequest{From: "pay#0"}); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = z.run(order) // 100 charged and given back, pay is done, the order fails after it
+			from := "pay#0"
+			if two {
+				if err := z.reset(journal.ResetRequest{From: from, KeepDone: true}); err != nil {
+					t.Fatal(err)
+				}
+				from = journal.FromBody
+			}
+			p, _ := z.plan(journal.ResetRequest{From: from})
+			if err := z.reset(journal.ResetRequest{From: from}); err != nil {
+				return
+			}
+			_, _ = z.run(order)
+			if z.count("card 90") > 1 {
+				t.Errorf("nobody asked, and 90 is charged %d times; again %v notes %q\n%s", z.count("card 90"), p.Again, p.Notes, z.dump())
+			}
+		})
+	}
+}
+
+var firstOffer = regexp.MustCompile(`reset (?:run \S+ )?from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(?:KeepCompensated\(([^)]*)\))?(?: and )?(KeepDoneChildren\(\))?(?: and )?(DropTakenSignals\(\))?`)
 
 // wayOn is the first whole request a refusal writes out, for an operator who does
 // what it says and thinks no further.
@@ -361,5 +534,5 @@ func wayOn(t *testing.T, refusal error) journal.ResetRequest {
 		}
 		return out
 	}
-	return journal.ResetRequest{From: m[1], NextKey: names(m[2]), KeepCompensated: names(m[3])}
+	return journal.ResetRequest{From: m[1], NextKey: names(m[2]), KeepCompensated: names(m[3]), KeepDone: m[4] != "", DropSignals: m[5] != ""}
 }

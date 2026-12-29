@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Undone is what is known of one compensation that a reset sent to history.
@@ -34,6 +35,9 @@ type Compensation struct {
 	// was given back and stands again: the write that sends the effect or the
 	// compensation to history pays it.
 	Was Undone `json:"was,omitempty"`
+	// Started is when the compensation was first made: it speaks for no run that
+	// ended later (stands.go).
+	Started time.Time `json:"started,omitzero"`
 }
 
 // isEffect reports whether a call may be compensated.
@@ -49,7 +53,7 @@ func (e Record) marks(moved []Record, attempt int) []Compensation {
 		if c.Compensates != e.Key || !e.isEffect() {
 			continue
 		}
-		x := Compensation{By: c.Key, Request: c.asks(), Attempt: attempt, Outcome: UndoneDone}
+		x := Compensation{By: c.Key, Request: c.asks(), Attempt: attempt, Outcome: UndoneDone, Started: c.Started}
 		if c.Unknown() {
 			x.Outcome = UndoneUnknown
 		}

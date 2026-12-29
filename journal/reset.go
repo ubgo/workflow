@@ -24,13 +24,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if st.Status == RunCancelled {
 			return fmt.Errorf("%w: run %s was cancelled: start a new run", ErrRunEnded, run)
 		}
-		plan, err := PlanReset(st.view(), req, func(id RunID) (View, error) {
-			child, err := find(tx, id)
-			if err != nil {
-				return View{}, err
-			}
-			return child.view(), nil
-		})
+		plan, err := PlanReset(st.view(), req, readerOf(tx))
 		if err != nil {
 			return err
 		}
@@ -56,6 +50,24 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if err := cancelChildren(tx, st, st.Instance, again, true, "cancelled: its call runs again", now); err != nil {
 			return err
 		}
+		if req.Inline {
+			if err := s.endDead(tx, again, now); err != nil {
+				return err
+			}
+		}
+		for _, id := range plan.stop { // a detached run below a child that NextKey replaces
+			below, err := find(tx, id)
+			if err != nil {
+				return err
+			}
+			if err := cancelRun(tx, below, now, false); err != nil {
+				return err
+			}
+			st.note(now, fmt.Sprintf("run %s cancelled: the child it belongs to becomes a new one", id))
+		}
+		if err := st.accept(readerOf(tx), plan.accept); err != nil {
+			return err
+		}
 		st.Children = kept
 		for key, marks := range plan.marks {
 			c := st.Calls[key]
@@ -75,6 +87,30 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		}
 		return nil
 	})
+}
+
+// endDead ends the runs of links, and those below them, that were asked to stop
+// and that no pass of this process holds: for a host whose passes end with their
+// process.
+func (s *Store) endDead(tx Tx, links []ChildLink, now time.Time) error {
+	for _, l := range links {
+		st, err := tx.Run(l.Run)
+		if err != nil {
+			return err
+		}
+		if st == nil {
+			continue
+		}
+		if st.Status == RunRunning && st.CancelAsked && !s.holds(st.Run) {
+			if err := cancelRun(tx, st, now, true); err != nil {
+				return err
+			}
+		}
+		if err := s.endDead(tx, st.Children, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // raise adds one to the decline count of each identity, once however often it

@@ -28,6 +28,8 @@ var claimFaults = []fault{
 	{"a pass is told its run saved nothing", []string{"claim/begun-says-where-the-run-is"}, always(on{claimed: func(c *engine.Claimed) { c.Begun.Count = 0 }})},
 	{"a pass is told its job never tried", []string{"claim/begun-says-where-the-run-is"}, always(on{claimed: func(c *engine.Claimed) { c.Begun.BodyTries = 0 }})},
 	{"a dead worker's job counts no reclaim", []string{"claim/job-reclaims"}, always(on{claimed: func(c *engine.Claimed) { c.Begun.BodyReclaims = 0 }})},
+	{"a pass is not told how its job's last try ended", []string{"claim/job-reclaims"}, always(on{claimed: func(c *engine.Claimed) { c.Begun.BodyErr = nil }})},
+	{"a pass is not told that its job was cut off", []string{"claim/job-reclaims"}, always(on{claimed: func(c *engine.Claimed) { c.Begun.BodyCut = false }})},
 	{"a dead worker's call counts no reclaim", []string{"claim/stalled-lease"}, always(on{snapshot: func(s *journal.Snapshot) {
 		for i := range s.Records {
 			s.Records[i].Reclaims = 0

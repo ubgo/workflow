@@ -13,7 +13,7 @@ import (
 // till is a random life of an order that pays through a child, with a
 // provider that knows a charge by its key alone. The child charges in a saved
 // call or in its body, in one generation or two; the order may give the charge
-// back; starts are refused, passes crash, the child's run may be lost, and an
+// back; starts are refused, passes crash, and an
 // operator resets, with a new key only where the library asks for one. Never
 // may two charges for one order stand, or an order be paid by a charge that
 // was given back, unless a reset said so (NextKey).
@@ -26,8 +26,7 @@ type till struct {
 	months   int  // generations of the child, one charge each
 	charged  map[string]bool
 	returned map[string]bool
-	accepted map[string]bool // a reset with NextKey took them as they are
-	lost     map[string]RunID
+	accepted map[string]bool    // a reset with NextKey took them as they are
 	made     map[RunID][]string // the keys a child's attempt sent
 	attempt  map[RunID]int
 	log      []string
@@ -170,15 +169,18 @@ func (w *till) order(calm bool) {
 			Parent: &Parent{Run: "p", Address: at.String(), Identity: "kid"}}
 		if k := w.runs[id]; k != nil && k.Status == RunRunning {
 			req.LeaseOver = true
-		} else if k == nil && w.lost[key] != "" {
-			req.Pruned = &PrunedChild{Run: w.lost[key], Status: RunDone}
 		}
 		if !calm && w.r.Intn(3) == 0 {
 			req.Refused = &SavedError{Msg: "refused"}
 		}
 		b, _, err := w.st.Create(bg, req)
+		if errors.Is(err, ErrUnsettled) {
+			w.l("order a%d asks for %s: %v", s.Attempt, key, err)
+			w.settle("p", l, Settlement{Status: RunChanged, Err: &SavedError{Msg: err.Error()}})
+			return
+		}
 		w.no(err)
-		w.l("order a%d asks for %s, refused %v, gone %v: %s, unstarted %v", s.Attempt, key, req.Refused != nil, req.Pruned != nil, b.Status, b.Unstarted)
+		w.l("order a%d asks for %s, refused %v: %s, unstarted %v", s.Attempt, key, req.Refused != nil, b.Status, b.Unstarted)
 		if w.r.Intn(6) == 0 {
 			return // the pass dies here
 		}
@@ -208,7 +210,7 @@ func (w *till) order(calm bool) {
 		for _, k := range w.made[end.Ref.ID] {
 			w.returned[k] = w.charged[k]
 		}
-		put(Record{Key: "void#0", ID: "void", Kind: KindDo, Request: "void", Keyed: true, Compensates: "c#0", Status: StatusDone, Definite: true})
+		put(Record{Key: "void#0", ID: "void", Kind: KindDo, Request: "void", Keyed: true, Compensates: "c#0", Status: StatusDone, Definite: true, Started: w.now})
 		w.l("order compensates %s child", end.Status)
 	}
 	w.settle("p", l, Settlement{Status: RunFailed, Anchor: "c#0", Err: &SavedError{Msg: "no courier"}})
@@ -247,7 +249,7 @@ func TestOneChargePerOrder(t *testing.T) {
 		r := rand.New(rand.NewSource(seed))
 		m := &memTable{runs: map[RunID]*RunState{}}
 		w := &till{t: t, r: r, st: NewStore(m, StoreOptions{}), runs: m.runs, job: r.Intn(2) == 0, months: 1 + r.Intn(2), charged: map[string]bool{}, returned: map[string]bool{},
-			accepted: map[string]bool{}, lost: map[string]RunID{}, made: map[RunID][]string{}, attempt: map[RunID]int{}, now: time.Unix(1000, 0)}
+			accepted: map[string]bool{}, made: map[RunID][]string{}, attempt: map[RunID]int{}, now: time.Unix(1000, 0)}
 		w.l("seed %d, job %v, %d months", seed, w.job, w.months)
 		w.no(newParent(w.st))
 		kids := func() (out []RunID) {
@@ -275,12 +277,6 @@ func TestOneChargePerOrder(t *testing.T) {
 				if k := w.runs[ks[r.Intn(len(ks))]]; k.Status != RunRunning && !k.Status.Ended() {
 					_, err := w.st.Cancel(bg, k.Run, w.now, false)
 					w.no(err)
-				}
-			case x == 19 && len(ks) > 0 && r.Intn(3) == 0:
-				if k := w.runs[ks[r.Intn(len(ks))]]; k.Status.Ended() {
-					delete(w.runs, k.Run)
-					w.lost[k.Key] = k.Run
-					w.l("lost %s", k.Run)
 				}
 			}
 			w.check()

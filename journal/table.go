@@ -130,10 +130,13 @@ type RunState struct {
 	BodyDefinite  bool                   `json:"bodyDefinite,omitempty"`
 	BodyKeyed     bool                   `json:"bodyKeyed,omitempty"`  // a pass that settled read the body's key
 	BodyUnsure    bool                   `json:"bodyUnsure,omitempty"` // a try of a plain job's body that never read its key may have acted: no later answer settles it
+	BodyCut       bool                   `json:"bodyCut,omitempty"`    // a plain job's last try began, or may have, and nobody saved how it ended
 	Refused       bool                   `json:"refused,omitempty"`    // failed: its parent's call asked again and the start was refused, so no body ran
 	BodyStarted   time.Time              `json:"bodyStarted,omitzero"`
 	BodyNew       bool                   `json:"bodyNew,omitempty"` // the pass that holds the run set BodyStarted, so it can take it back
 	BodyErrs      []SavedError           `json:"bodyErrs,omitempty"`
+	LastPass      time.Time              `json:"lastPass,omitzero"`  // when its last pass ended, or its worker was found dead: it did nothing since
+	Accepted      map[RunID]string       `json:"accepted,omitempty"` // replaced child: what stood of it when an operator said to make it again (judge.go)
 	Declines      map[string]int         `json:"declines,omitempty"`
 	KeepDone      bool                   `json:"keepDone,omitempty"`
 	DropSignals   bool                   `json:"dropSignals,omitempty"`

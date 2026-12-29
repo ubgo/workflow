@@ -57,7 +57,8 @@ type send struct {
 	outcome  string // done, no, unknown
 	acted    bool
 	returned bool   // given back, by the order, by the payment itself or by a person
-	own      int    // the attempt of the payment that gave it back itself: its result says nothing of it
+	own      int    // the attempt of the payment that tried to give it back itself: its result says nothing of it
+	ownLost  bool   // and got no answer
 	told     bool   // a plan said that it is made again with no key to dedupe it
 	name     string // the call of the payment that made it, as KeepCompensated takes it
 }
@@ -137,12 +138,13 @@ func (m *money) ownBack(key, charge string) error {
 		}
 	case m.r.Intn(6) == 0:
 		m.l("  the payment gives card A back: the reply was lost, not refunded")
+		s.own, s.ownLost = m.payTry, true
 		return errLost
 	default:
 		m.l("  the payment gives card A back: done")
 		s.returned, m.backs[key] = true, true
 	}
-	s.own = m.payTry
+	s.own, s.ownLost = m.payTry, false
 	return nil
 }
 
@@ -318,10 +320,17 @@ func callKey(ctx context.Context) string { k, _ := workflow.CallKey(ctx); return
 // one charged may stand by now, unless a plan told a person that it would be made
 // again with nothing to dedupe it.
 func (m *money) checkNew(id workflow.RunID) {
+	// A charge with no key whose child runs again once its input came back after
+	// another one: no plan knows which input a call will have, so nobody is told.
+	cameBack := func(s *send) bool {
+		return !m.cardKeyed && slices.ContainsFunc(m.sends, func(x *send) bool {
+			return x.key == s.key && x.run == s.run && x.try > s.try && slices.ContainsFunc(m.sends, func(y *send) bool {
+				return y.run == s.run && y.key != s.key && s.try < y.try && y.try < x.try
+			})
+		})
+	}
 	for _, s := range m.sends {
-		// a second reset before anything ran has no call to plan over, so it tells nobody
-		again := func(x *send) bool { return x.key == s.key && x.run == s.run && x.try > s.try }
-		if s.acted && !s.returned && !s.told && !(!m.cardKeyed && slices.ContainsFunc(m.sends, again)) {
+		if s.acted && !s.returned && !s.told && !cameBack(s) {
 			m.fault("charge", "payment %s starts while a charge of %s in attempt %d stands", id, s.run, s.try)
 		}
 	}
@@ -347,11 +356,17 @@ func (m *money) reset(req journal.ResetRequest) error {
 	}
 	m.l("reset from %s next %v kept %v: %v", req.From, req.NextKey, req.KeepCompensated, err)
 	for _, s := range m.sends {
-		s.told = s.told || err == nil && !m.cardKeyed && s.acted && s.run == m.payRun && s.try == m.payTry && slices.ContainsFunc(plan.Notes, func(n string) bool {
+		s.told = s.told || err == nil && !m.cardKeyed && s.acted && s.run == m.payRun && !m.sentAfter(s) && slices.ContainsFunc(plan.Notes, func(n string) bool {
 			return strings.Contains(n, "with no key a provider could match") || strings.Contains(n, "never read its key")
 		})
 	}
 	return err
+}
+
+// sentAfter reports whether a later attempt of the payment sent anything: a plan
+// speaks of the newest attempt that did.
+func (m *money) sentAfter(s *send) bool {
+	return slices.ContainsFunc(m.sends, func(x *send) bool { return x.run == s.run && x.try > s.try })
 }
 
 func (m *money) view(id workflow.RunID) journal.View {
@@ -497,7 +512,7 @@ func (m *money) operate(first bool) bool {
 // that was done or got no answer, which the last one did not reach: a body
 // reaches an older one only when it ends done (design 4.7).
 func (m *money) mayStand() bool {
-	if slices.ContainsFunc(m.last(), func(s *send) bool { return s.own > 0 && !s.returned }) { // card A, paid by phone
+	if slices.ContainsFunc(m.last(), func(s *send) bool { return s.own > 0 && (!s.returned || s.ownLost) }) { // card A, paid by phone, or nobody knows
 		return true
 	}
 	return slices.ContainsFunc(m.sends, func(s *send) bool {

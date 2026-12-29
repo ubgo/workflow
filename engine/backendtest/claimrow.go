@@ -83,6 +83,32 @@ func claimReclaimsJob(t *testing.T, h Harness) {
 	if c = f.claimOne("rj", id); c.Begun.BodyReclaims != 1 {
 		t.Fatalf("a job whose lease ended counts %d reclaims, want 1", c.Begun.BodyReclaims)
 	}
+	// How the last try ended goes with the claim: it is all a late job says of
+	// itself (design 4.6, Until).
+	last := func(when string, cut bool, msg string) {
+		t.Helper()
+		got := ""
+		if c.Begun.BodyErr != nil {
+			got = c.Begun.BodyErr.Msg
+		}
+		if c.Begun.BodyCut != cut || got != msg {
+			t.Fatalf("%s: cut off %v, last error %q; want %v, %q", when, c.Begun.BodyCut, got, cut, msg)
+		}
+	}
+	last("its worker died", true, "")
+	f.settle(c, journal.Settlement{Status: journal.RunQueued, DueAt: f.now(), BodyTries: 1, BodyErr: &journal.SavedError{Msg: "no"}})
+	c = f.claimOne("rj", id)
+	last("a try ended", false, "no")
+	f.settle(c, journal.Settlement{Abandon: true, Unbegun: true})
+	c = f.claimOne("rj", id)
+	last("given back before its body began", false, "no")
+	f.settle(c, journal.Settlement{Abandon: true, BodyKeyed: true})
+	c = f.claimOne("rj", id)
+	last("given back in its body, which read its key", true, "no")
+	f.settle(c, journal.Settlement{Status: journal.RunQueued, DueAt: f.now(), BodyTries: 2, BodyErr: &journal.SavedError{Msg: "nor now"}})
+	f.settle(f.claimOne("rj", id), journal.Settlement{Abandon: true, BodyUnsure: true})
+	c = f.claimOne("rj", id)
+	last("given back in its body, which did not", true, "nor now")
 }
 
 // claimUpgrade: a run goes to a worker that has a body of its version, or one

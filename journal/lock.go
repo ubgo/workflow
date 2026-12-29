@@ -113,8 +113,10 @@ type Begun struct {
 	BodySnoozes   int
 	BodyReclaims  int
 	BodyStarted   time.Time
-	TimeoutFrom   time.Time // what a whole-run timeout counts from
-	Key           string    // the run's own key, fixed for its whole life
+	BodyErr       *SavedError // how the job's last try that ended ended, a snooze too; nil: none did
+	BodyCut       bool        // a try of the job's body began after that one, and nobody saved how it ended
+	TimeoutFrom   time.Time   // what a whole-run timeout counts from
+	Key           string      // the run's own key, fixed for its whole life
 	KeepDone      bool
 	DropSignals   bool
 	Output        []byte // when done
@@ -138,7 +140,7 @@ type Settlement struct {
 	// outcome was a definite failure, and the failed try's error.
 	BodyTries, BodySnoozes int
 	BodyDefinite           bool
-	BodyKeyed              bool // the body read its key, so its provider can match a repeat
+	BodyKeyed              bool // the body read its key, so its provider can match a repeat; with Abandon, only that it began (BodyCut)
 	// BodyUnsure: a plain job's body began in this pass and never read its key.
 	// Unless this settle says how it ended, no later try can.
 	BodyUnsure bool

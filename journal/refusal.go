@@ -40,13 +40,28 @@ func (p *ResetPlan) naming(next, keep []string) string {
 	if len(keep) > 0 {
 		out = append(out, "KeepCompensated("+quoted(keep)+")")
 	}
+	if p.req.KeepDone {
+		out = append(out, "KeepDoneChildren()")
+	}
+	if p.req.DropSignals {
+		out = append(out, "DropTakenSignals()")
+	}
 	return strings.Join(out, " and ")
 }
 
 // refusal is the reset's error for the questions about its children, nil when
-// there is none. It asks them all at once and answers them in one request:
-// followed one by one, each answer would drop the one before.
+// there is none.
 func (p *ResetPlan) refusal() error {
+	if len(p.asks) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrMisuse, p.wayOn(""))
+}
+
+// wayOn asks all the questions at once and answers them in one request: followed
+// one by one, each answer would drop the one before. run is the run to reset, ""
+// for the one the reader is resetting.
+func (p *ResetPlan) wayOn(run RunID) string {
 	what := map[questionKind][]string{}
 	var next, keep, sure []string // sure: the calls that only NextKey answers
 	for _, q := range p.asks {
@@ -57,9 +72,6 @@ func (p *ResetPlan) refusal() error {
 		} else {
 			keep = union(keep, []string{q.keep})
 		}
-	}
-	if len(p.asks) == 0 {
-		return nil
 	}
 	keep = slices.DeleteFunc(keep, func(k string) bool { // a call that becomes a new child keeps nothing
 		return slices.ContainsFunc(sure, func(n string) bool { return k == n || strings.HasPrefix(k, n+"/") })
@@ -75,7 +87,11 @@ func (p *ResetPlan) refusal() error {
 	if len(what[askLive]) > 0 {
 		out = append(out, say(askLive)+" may still act, and what it does then no compensation gave back: cancel it or wait until it ends")
 	}
-	on := fmt.Sprintf("reset from %s with %s", p.From, p.naming(next, nil))
+	which := ""
+	if run != "" {
+		which = "run " + string(run) + " "
+	}
+	on := fmt.Sprintf("reset %sfrom %s with %s", which, p.From, p.naming(next, nil))
 	const does = ", which makes a new child that does everything again"
 	switch {
 	case len(what[askLeft]) > 0:
@@ -83,16 +99,16 @@ func (p *ResetPlan) refusal() error {
 	case len(what[askUndone]) > 0:
 		on = ", and " + on + " when it was undone" + does + " under new keys"
 	default:
-		on = ", or " + on + does
+		on = ", or " + on + ", which asks it to stop and makes a new child that does everything again"
 	}
 	if len(keep) > 0 {
 		on += ", or with " + p.naming(sure, keep) + " when it was not"
 	}
-	return fmt.Errorf("%w: %s%s", ErrMisuse, strings.Join(out, "; and "), on)
+	return strings.Join(out, "; and ") + on
 }
 
 // union is a, then what of b it lacks.
-func union(a, b []string) []string {
+func union[T comparable](a, b []T) []T {
 	out := slices.Clone(a)
 	for _, x := range b {
 		if !slices.Contains(out, x) {
@@ -109,34 +125,4 @@ func quoted(names []string) string {
 		out[i] = strconv.Quote(n)
 	}
 	return strings.Join(out, ", ")
-}
-
-// leftBehind asks about a child that would become a new one while something it
-// did stands or may and no compensation speaks for it (design question 37): the
-// parent undid what the child returned, never what an earlier attempt of it left
-// behind, and the new child would make that a second time under a key of its own.
-// A Run does not count, since every attempt makes it again, nor what a later
-// attempt reached. call is what NextKey names.
-func leftBehind(read ReadRun, run RunID, at, call string) (asks []question, err error) {
-	err = standings(read, run, at, true, func(s standing) error {
-		where := fmt.Sprintf("child %s (%s)", s.At, s.Run)
-		q := question{kind: askLeft, next: call}
-		switch {
-		case s.Gone:
-			q.what = where + " is gone, so nobody can say what it made"
-		case s.Live:
-			q.kind, q.what = askLive, where
-		case s.Spoken, s.Reached, s.Record.Kind == KindRun:
-			return nil
-		case s.Pruned:
-			q.what = fmt.Sprintf("%s did something in generation %d, which was pruned", where, s.Generation)
-		case s.Body():
-			q.what = fmt.Sprintf("the body of %s ran in attempt %d and saved no call", where, s.Attempt)
-		default:
-			q.what = fmt.Sprintf("%s made %s in attempt %d", where, place(s.Of, s.Generation, s.Record.Key), s.Attempt)
-		}
-		asks = append(asks, q)
-		return nil
-	})
-	return asks, err
 }

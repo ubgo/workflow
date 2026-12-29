@@ -23,6 +23,7 @@ type pass struct {
 	sent time.Time        // when the claim that leased it was sent
 	ran  bool             // a body began that no later answer speaks for (Settlement.BodyUnsure)
 	went bool             // a body began (Settlement.Unbegun)
+	read bool             // it is a plain job's and read its key (Settlement.BodyKeyed)
 }
 
 // runPass runs the pass of one claimed run, and frees its slot.
@@ -66,7 +67,7 @@ func (p *pass) run(ctx context.Context) {
 	}
 	p.ran, p.went = true, true // until the pass says otherwise
 	res := p.once(k.ctx)
-	p.ran, p.went = res.BodyUnsure, res.Began
+	p.ran, p.went, p.read = res.BodyUnsure, res.Began, res.BodyKeyed
 	end = p.settle(ctx, k, res)
 }
 
@@ -251,7 +252,7 @@ func (p *pass) handBack(ctx context.Context, d time.Duration, needs []string) []
 	if err != nil {
 		return nil
 	}
-	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: needs, BodyUnsure: p.ran, Unbegun: !p.went}
+	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: needs, BodyUnsure: p.ran, BodyKeyed: p.read, Unbegun: !p.went}
 	if d > 0 {
 		set.DueAt = now.Add(d)
 	}

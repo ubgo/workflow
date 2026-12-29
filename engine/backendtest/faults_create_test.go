@@ -136,6 +136,16 @@ func fullNow(ctx context.Context, b *memory.Backend, runs []engine.NewRun) error
 }
 
 var childFaults = []fault{
+	{"a new child that waits for the old one is answered as made", []string{"child/a-new-one-waits-for-the-old-one"}, always(on{created: func(c *engine.Created) {
+		if c.ID == "" {
+			c.Stopping = false
+		}
+	}})},
+	{"a new child that waits for the old one names a run", []string{"child/a-new-one-waits-for-the-old-one"}, always(on{created: func(c *engine.Created) {
+		if c.ID == "" && c.Stopping {
+			c.ID = "r_none"
+		}
+	}})},
 	{"a call made again finds its child as it ended", []string{"child/started-again-by-its-call"}, newRun(func(r *engine.NewRun) { r.KeepDone = true })},
 	{"a row does not say who called the run", []string{"child/started-again-by-its-call"}, row(func(r *engine.RunRow) { r.Parent = nil })},
 	{"KeepDone is ignored", []string{"child/kept-done-delivers-its-end"}, newRun(func(r *engine.NewRun) { r.KeepDone = false })},

@@ -37,6 +37,9 @@ type View struct {
 	Progress      []byte            `json:"progress,omitempty"`
 	Created       time.Time         `json:"created,omitzero"`
 	Ended         time.Time         `json:"ended,omitzero"`
+	LastPass      time.Time         `json:"lastPass,omitzero"` // when its last pass ended: it did nothing since
+	CancelAsked   bool              `json:"cancelAsked,omitempty"`
+	Accepted      map[RunID]string  `json:"accepted,omitempty"`   // see RunState
 	TimeoutFrom   time.Time         `json:"timeoutFrom,omitzero"` // what a whole-run timeout counts from
 	BodyTries     int               `json:"bodyTries,omitempty"`
 	BodyDefinite  bool              `json:"bodyDefinite,omitempty"` // the body's last try failed with a definite no

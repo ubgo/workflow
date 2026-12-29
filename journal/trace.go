@@ -1,5 +1,7 @@
 package journal
 
+import "time"
+
 // A body that did its work outside any saved call leaves a trace in the
 // history (design 4.7, "What may stand"): the key it ran under and how it
 // ended, kept with the stretch its attempt or generation became.
@@ -48,4 +50,9 @@ func (s Stretch) Trace() BodyEnd {
 
 // died notes a pass whose worker died: nobody knows what a plain job's body
 // did in it, nor whether it read its key.
-func (st *RunState) died() { st.BodyUnsure = st.BodyUnsure || st.plainJob() }
+func (st *RunState) died(now time.Time) {
+	st.LastPass = now // it may have acted until now
+	if st.plainJob() {
+		st.BodyUnsure, st.BodyCut = true, true
+	}
+}

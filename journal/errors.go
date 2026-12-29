@@ -14,9 +14,10 @@ var (
 	// ErrPinned: the run is pinned to a version this body does not run.
 	ErrPinned = errors.New("workflow: the run is pinned to another version of this flow")
 
-	// ErrUnsettled: a child cannot start again, since one of its effects may
-	// have been undone and nobody knows. The parent stops as changed.
-	ErrUnsettled = errors.New("workflow: a compensation of a child has no known outcome")
+	// ErrUnsettled: a child is not made again, since only an operator can say
+	// what becomes of something it did, or may have done. Nothing was started, and
+	// the parent stops as changed.
+	ErrUnsettled = errors.New("workflow: a child cannot be made again before an operator said what became of it")
 
 	// ErrStopping: a child still runs the attempt its parent's reset ended, so
 	// StartChildren could not start it again yet. The call parks: the end of
@@ -31,6 +32,10 @@ var (
 	ErrExists      = errors.New("workflow: a run with this key exists")
 	ErrKeyConflict = fmt.Errorf("%w, started with another input", ErrExists)
 )
+
+// CodeUnsettled is the code ErrUnsettled is saved under in a run's error: an
+// operator has to answer something before the run goes on.
+const CodeUnsettled = "unsettled"
 
 // SavedError is an error as the journal keeps it.
 type SavedError struct {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -29,10 +30,13 @@ type StoreOptions struct {
 	// the run is alive (the file store takes a lock file first), so an
 	// operator may take a run its dead worker left running.
 	Exclusive bool
+
+	stamps bool // Now was given: the runs' ends are read from it too, not from the host's clock
 }
 
 // NewStore returns the store that keeps its runs in t.
 func NewStore(t Table, opt StoreOptions) *Store {
+	opt.stamps = opt.Now != nil
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
@@ -132,7 +136,8 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 		}
 		for _, r := range recs {
 			input := r.Input
-			if old := st.Calls[r.Key]; old != nil {
+			old := st.Calls[r.Key]
+			if old != nil {
 				r.Seq, r.Compensation = old.Record.Seq, old.Record.Compensation
 				if input == nil {
 					input = old.Input
@@ -140,6 +145,12 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 			} else {
 				st.Seq++
 				r.Seq, r.Compensation = st.Seq, nil
+			}
+			if r.Compensates != "" && s.opt.stamps { // compared with when runs ended, which is read from the same clock
+				r.Started = s.opt.Now()
+				if old != nil {
+					r.Started = old.Record.Started
+				}
 			}
 			st.Calls[r.Key] = st.stored(r, input)
 		}
@@ -189,7 +200,7 @@ func (st *RunState) view() View {
 		Version: st.Version, PrevPin: st.PrevPin, Instance: st.Instance, FirstInstance: st.FirstInstance, Generation: st.Generation,
 		Attempt: st.Attempt, Attempts: slices.Clone(st.Attempts), KeyHash: st.KeyHash, StartInput: st.StartInput, StartFP: st.StartFP, Input: st.Input, InputCodec: st.InputCodec, OutputCodec: st.OutputCodec,
 		Writer: st.Writer, Output: st.Output, Err: st.Err, Anchor: st.Anchor, DueAt: st.DueAt, NeedsKey: slices.Clone(st.NeedsKey), Waits: slices.Clone(st.Waits),
-		Progress: st.Progress, Created: st.Created, Ended: st.Ended, TimeoutFrom: st.TimeoutFrom, BodyTries: st.BodyTries, BodyDefinite: st.BodyDefinite, BodyErrs: slices.Clone(st.BodyErrs),
+		Progress: st.Progress, Created: st.Created, Ended: st.Ended, LastPass: st.LastPass, CancelAsked: st.CancelAsked, Accepted: maps.Clone(st.Accepted), TimeoutFrom: st.TimeoutFrom, BodyTries: st.BodyTries, BodyDefinite: st.BodyDefinite, BodyErrs: slices.Clone(st.BodyErrs),
 		Declines: copyMap(st.Declines), Children: slices.Clone(st.Children), Records: st.records(), Inputs: map[string][]byte{},
 		Page: slices.Clone(st.Page)}
 	if st.Parent != nil {
@@ -255,7 +266,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 				return fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", ErrLeaseLost, st.Run)
 			}
 			if st.Status == RunRunning { // no pass of this process has it: its worker is dead
-				st.died()
+				st.died(req.Now)
 			}
 			b = st.lease(true)
 			return nil
@@ -270,7 +281,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 				if err != nil {
 					return err
 				}
-				if c.b.Unstarted {
+				if c.b.Unstarted || c.b.Stopping {
 					b = c.b
 					return nil
 				}
@@ -281,7 +292,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			return fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
 		}
 		if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
-			st.died()
+			st.died(req.Now)
 			if err := end(tx, st, RunCancelled, req.Now); err != nil {
 				return err
 			}
@@ -304,7 +315,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			b = st.begun()
 			return nil
 		}
-		st.reclaim(again)
+		st.reclaim(again, req.Now)
 		if st.BodyNew = st.BodyStarted.IsZero(); st.BodyNew {
 			st.BodyStarted = req.Now
 		}
@@ -366,7 +377,12 @@ func (st *RunState) lease(operator bool) Begun {
 }
 
 func (st *RunState) begun() Begun {
-	return Begun{Status: st.Status, DueAt: st.DueAt, Count: len(st.Calls) + len(st.Signals), Declines: copyMap(st.Declines), Instance: st.Instance,
+	var last *SavedError
+	if n := len(st.BodyErrs); n > 0 && st.BodyTries+st.BodySnoozes > 0 { // of this attempt: the errors outlive a reset
+		e := st.BodyErrs[n-1]
+		last = &e
+	}
+	return Begun{BodyErr: last, BodyCut: st.BodyCut, Status: st.Status, DueAt: st.DueAt, Count: len(st.Calls) + len(st.Signals), Declines: copyMap(st.Declines), Instance: st.Instance,
 		FirstInstance: st.FirstInstance, Generation: st.Generation, Attempt: st.Attempt, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
 		KeyHash: st.KeyHash, Input: st.Input, Codec: st.InputCodec, Writer: st.Writer, OutputCodec: st.OutputCodec, Dry: st.Dry, Labels: copyMap(st.Labels), BodyTries: st.BodyTries,
 		BodySnoozes: st.BodySnoozes, BodyReclaims: st.BodyReclaims, BodyStarted: st.BodyStarted, TimeoutFrom: st.TimeoutFrom,
@@ -375,7 +391,7 @@ func (st *RunState) begun() Begun {
 
 // reclaim counts what a dead holder left running, and clears the events of a
 // job's earlier try: the next try writes its own.
-func (st *RunState) reclaim(again bool) {
+func (st *RunState) reclaim(again bool, now time.Time) {
 	crashed := st.Status == RunRunning
 	if crashed {
 		for k, c := range st.Calls {
@@ -391,7 +407,7 @@ func (st *RunState) reclaim(again bool) {
 	}
 	if crashed {
 		st.BodyReclaims++
-		st.died()
+		st.died(now)
 	}
 	if len(st.Calls) > 0 && (crashed || again) {
 		var moved []*Stored

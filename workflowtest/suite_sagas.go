@@ -105,7 +105,9 @@ func resetTwice(t *testing.T, h Harness) {
 			stops(s, s.order(), "o", "7", workflow.StatusFailed)
 			s.mustReset("o", journal.ResetRequest{From: "refund#0"})
 			s.equal("a reset from a compensation does not move", s.view("o").Attempts[0].From, "refund#0")
-			s.equal("the mark", s.record("o", "charge#0").Compensation[0], journal.Compensation{By: "refund#0", Request: s.record("o", "charge#0").Compensation[0].Request, Attempt: 1, Outcome: journal.UndoneDone})
+			mark := s.record("o", "charge#0").Compensation[0]
+			s.equal("the mark", mark, journal.Compensation{By: "refund#0", Request: mark.Request, Attempt: 1, Outcome: journal.UndoneDone, Started: mark.Started})
+			s.equal("it says when the refund was first made", mark.Started.IsZero(), false)
 			s.mustReset("o", journal.ResetRequest{From: from})
 			if from != journal.FromStart {
 				s.equal("moved", s.view("o").Attempts[1].From, "charge#0")

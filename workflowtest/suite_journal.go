@@ -162,6 +162,10 @@ func JournalSuite(t *testing.T, h Harness) {
 		s.reopen()
 		got := s.record("r", "f#0")
 		full.Seq = got.Seq
+		if got.Started.IsZero() {
+			s.Error("a compensating call was saved with no start")
+		}
+		full.Started = got.Started // a store with a clock of its own stamps a compensating call
 		s.equal("record", mustJSON(s.T, got), mustJSON(s.T, full))
 	})
 

@@ -21,6 +21,7 @@ func kind(k Kind) func(*Record)       { return func(r *Record) { r.Kind, r.Reque
 func definite(r *Record)              { r.Definite = true }
 func readOnly(r *Record)              { r.ReadOnly = true }
 func keyed(r *Record)                 { r.Keyed = true }
+func unkeyed(r *Record)               { r.InputFP = "unkeyed" } // for TestPlanKeptRunInChild
 func noEffect(r *Record)              { r.NoEffect = true }
 func equal(r *Record)                 { r.ID, r.InputFP = "pay", "sha256:same" }
 
@@ -203,7 +204,7 @@ func TestMarks(t *testing.T) {
 		"two requests":             {[]Compensation{was(UndoneDone)}, []Record{rec(5, "v#0", StatusFailed, undoes("a#0"))}, "[{u#0 i/u~h0#0 1 done} {v#0 i/v~h0#0 2 unknown}]"},
 		"another effect's":         {nil, []Record{rec(5, "u#0", StatusDone, undoes("b#0"))}, "[]"},
 	} {
-		if got := strings.ReplaceAll(fmt.Sprint(rec(1, "a#0", StatusDone, marked(c.mark...)).marks(c.undo, 2)), " }", "}"); got != c.want {
+		if got := showMarks(rec(1, "a#0", StatusDone, marked(c.mark...)).marks(c.undo, 2)); strings.ReplaceAll(got, "{}", "") != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
 	}
@@ -279,7 +280,7 @@ func TestPlanMarks(t *testing.T) {
 	if p, err = plan(settled, ResetRequest{From: "c#0"}); err != nil || p.From != "c#0" || p.marks != nil {
 		t.Errorf("settled: %+v, %v", p, err)
 	}
-	if p, err = plan(unknown, ResetRequest{From: "c#0", KeepCompensated: []string{"a#0"}}); err != nil || fmt.Sprint(p.marks) != "map[a#0:[{ua#0 i/ua~h0#0 1 settled }]]" {
+	if p, err = plan(unknown, ResetRequest{From: "c#0", KeepCompensated: []string{"a#0"}}); err != nil || len(p.marks) != 1 || showMarks(p.marks["a#0"]) != "[{ua#0 i/ua~h0#0 1 settled}]" {
 		t.Errorf("kept: %+v, %v", p, err)
 	}
 }
@@ -441,7 +442,8 @@ func TestPlanGenerations(t *testing.T) {
 }
 
 // TestPlanChildSaga: what undid an effect of a child that starts again becomes a
-// new child too, so nothing is asked about what is inside it. In a child that
+// new child too, and nothing is asked about what is inside it. An effect the child
+// tried to give back itself is asked about, whatever undid the child. In a child that
 // stays as it ended, nothing gets a new key, and an effect below it may be named.
 func TestPlanChildSaga(t *testing.T) {
 	link := func(call, run string) []ChildLink {
@@ -463,10 +465,11 @@ func TestPlanChildSaga(t *testing.T) {
 		_, err := PlanReset(top, req, func(id RunID) (View, error) { return map[RunID]View{"kid": kid, "below": below}[id], nil })
 		return err
 	}
-	for _, call := range []string{"pay", "back"} {
-		if err := plan(call, ResetRequest{}); err != nil {
-			t.Errorf("%s#0 becomes a new child: %v", call, err)
-		}
+	if err := plan("back", ResetRequest{}); err != nil {
+		t.Errorf("a refund becomes a new child: %v", err)
+	}
+	if err := plan("pay", ResetRequest{}); err == nil || !strings.Contains(err.Error(), "child kid#0/pay#0 (below) made charge#0") {
+		t.Errorf("a payment that may have given itself back becomes a new child: %v", err)
 	}
 	if err := plan("pay", ResetRequest{KeepDone: true, KeepCompensated: []string{"kid#0/pay#0/charge#0"}}); err != nil {
 		t.Errorf("named below a child that stays: %v", err)
@@ -491,11 +494,12 @@ func TestPlanKeptRunInChild(t *testing.T) {
 		"with the call":      {[]func(*Record){kind(KindRun)}, StatusFailed, "pay#0", false, again},
 		"its refund is done": {[]func(*Record){kind(KindRun)}, StatusDone, "pay#0/hold#0", false, again},
 		"a Do":               {nil, StatusFailed, "pay#0/hold#0", false, "[]"},
+		"a Do with no key":   {[]func(*Record){unkeyed}, StatusDone, "pay#0/hold#0", false, "[child pay#0: hold#0 is done, and is made again with no key a provider could match]"},
 		"a child that stays": {[]func(*Record){kind(KindRun)}, StatusFailed, "pay#0/hold#0", true, "[]"},
 	} {
 		child := view(rec(1, "hold#0", StatusDone, c.effect...), rec(2, "void#0", c.undo, undoes("hold#0")))
 		for i := range child.Records {
-			child.Records[i].Keyed = child.Records[i].Kind == KindDo
+			child.Records[i].Keyed = child.Records[i].Kind == KindDo && child.Records[i].InputFP != "unkeyed"
 		}
 		if c.done {
 			child.Status = RunDone
@@ -548,4 +552,13 @@ func TestCompensatedBy(t *testing.T) {
 	if got, want := fmt.Sprint(e.compensatedBy(moved)), "[i/u~h0#0 i/no~h0#0 i/old~h0#0 i/phone~h0#0 i/back~h0#0~call/a]"; got != want {
 		t.Errorf("%s\nwant %s", got, want)
 	}
+}
+
+// showMarks are marks as they were asked and answered.
+func showMarks(ms []Compensation) string {
+	var out []string
+	for _, m := range ms {
+		out = append(out, strings.TrimRight(fmt.Sprintf("%s %s %d %s %s", m.By, m.Request, m.Attempt, m.Outcome, m.Was), " "))
+	}
+	return "[{" + strings.Join(out, "} {") + "}]"
 }

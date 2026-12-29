@@ -98,7 +98,16 @@ func storeRules(t *testing.T, h Harness) {
 		s.equal("in order", v.BodyErrs[0].Msg+" "+v.BodyErrs[1].Msg, "first second")
 		s.equal("nobody died", s.start("r", nil).BodyReclaims, 0)
 		s.reopen()
-		s.equal("one died", s.start("r", nil).BodyReclaims, 1)
+		b = s.start("r", nil)
+		s.equal("one died", b.BodyReclaims, 1)
+		s.equal("cut off, after an error", fmt.Sprint(b.BodyCut, " ", b.BodyErr.Msg), "true second")
+		s.settle("r", b, journal.Settlement{Status: journal.RunFailed, BodyTries: 2, BodyErr: &journal.SavedError{Msg: "third"}})
+		s.mustReset("r", journal.ResetRequest{From: journal.FromBody})
+		b = s.start("r", nil)
+		s.equal("a new attempt has no last try", !b.BodyCut && b.BodyErr == nil, true)
+		s.settle("r", b, journal.Settlement{Abandon: true, BodyUnsure: true})
+		s.mustReset("r", journal.ResetRequest{From: journal.FromBody})
+		s.equal("nor one that was cut off", s.start("r", nil).BodyCut, false)
 	})
 
 	run("a done run stays done although a cancel was asked", func(s host) {

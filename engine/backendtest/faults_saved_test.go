@@ -47,6 +47,11 @@ var savedFaults = []fault{
 		})
 	}})},
 	{"a refund owed a new key keeps its old one", []string{"saved/what-an-operator-settled-owes-a-new-key"}, row(func(r *engine.RunRow) { r.Declines = nil })},
+	{"a run forgets when it last acted", []string{"saved/a-refund-made-while-the-child-still-acted"}, always(on{view: func(v *journal.View) { v.LastPass = time.Time{} }})},
+	{"a refund forgets when it was made", []string{"saved/a-refund-made-while-the-child-still-acted"}, always(on{view: func(v *journal.View) {
+		eachRecord(v, func(r *journal.Record) { r.Started = time.Time{} })
+	}})},
+	{"a yes to a second charge is forgotten", []string{"child/a-new-one-asks-what-stands-of-the-old-one"}, always(on{view: func(v *journal.View) { v.Accepted = nil }})},
 	{"a claim answers the first dead run only", []string{"saved/a-claim-answers-every-dead-run"}, func(b *memory.Backend) on {
 		return on{claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 			cs, ch, err := b.Claim(ctx, r)

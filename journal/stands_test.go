@@ -204,7 +204,7 @@ func (c standCase) answers(t *testing.T) standAnswers {
 			}
 		}
 		if compensated {
-			v.Records = append(v.Records, Record{Key: "void#0", ID: "void", Kind: KindDo, Request: "void", Keyed: true, Compensates: "c#0", Status: StatusDone, Definite: true, Attempt: v.Attempt, Seq: 1 << 30})
+			v.Records = append(v.Records, Record{Key: "void#0", ID: "void", Kind: KindDo, Request: "void", Keyed: true, Compensates: "c#0", Status: StatusDone, Definite: true, Attempt: v.Attempt, Seq: 1 << 30, Started: w.now})
 		}
 		return PlanReset(v, req, read)
 	}

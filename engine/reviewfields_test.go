@@ -3,7 +3,9 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"regexp"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -313,5 +315,78 @@ func TestAGiveBackSaysWhetherTheBodyBegan(t *testing.T) {
 				t.Errorf("%s; its body began %v, and what may stand is %+v", v.Status, began, v.Stands())
 			}
 		})
+	}
+}
+
+// The operator says "the refund did not happen" while a try of it is in
+// flight: nobody has that answer yet, so the word is refused, with a way on that
+// works to the letter.
+func TestReviewAnswerWhileTheRefundIsInFlight(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		t.Run(fmt.Sprint("cancelled ", cancel), func(t *testing.T) { answerInFlight(t, cancel) })
+	}
+}
+
+func answerInFlight(t *testing.T, cancel bool) {
+	r := newRig(t)
+	card := &keyedCard{charges: map[string]int{}}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var refunded, phase, shipped atomic.Int32
+	slow := workflow.Define("rv-pay", func(ctx workflow.Ctx, v in) (out, error) {
+		if _, err := workflow.Do(ctx, "charge", card, v); err != nil {
+			return out{}, err
+		}
+		if phase.Load() == 1 {
+			return out{N: 100}, nil // the address is right now
+		}
+		ref, _ := workflow.LastCall(ctx)
+		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", slowRefund{func() (out, error) {
+			close(entered)
+			hold(t, release)
+			refunded.Add(1)
+			return out{}, errors.New("reply lost")
+		}}, v)
+		return out{}, err
+	})
+	order := workflow.Define("rv-order", func(ctx workflow.Ctx, v in) (out, error) {
+		if _, err := workflow.Call(ctx, "pay", slow, v, workflow.Timeout(50*time.Millisecond)); err != nil {
+			return out{}, err
+		}
+		return workflow.Run(ctx, "ship", func(context.Context) (out, error) { shipped.Add(1); return out{}, nil })
+	})
+	r.worker(r.eng, defs(slow, order))
+	h, err := order.Start(r.ctx, r.eng, in{ID: "o"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recv(t, entered, "the refund")
+	_, err = h.Result(r.ctx)
+	t.Logf("the order: %v", err)
+	phase.Store(1)
+	req := journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0/charge#0"}} // the provider shows no refund
+	err = r.eng.Reset(r.ctx, h.Ref(), req)
+	if !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("an answer about a refund that is still under way: %v", err)
+	}
+	m := regexp.MustCompile(`run (\S+) still works on giving it back: wait for that run to end, or cancel it, then reset again`).FindStringSubmatch(err.Error())
+	if m == nil {
+		t.Fatalf("no way on in %q", err)
+	}
+	pay := workflow.RunRef{Flow: "rv-pay", ID: workflow.RunID(m[1])}
+	if cancel {
+		if err := r.eng.Cancel(r.ctx, pay); err != nil && !errors.Is(err, workflow.ErrRunEnded) {
+			t.Fatal(err)
+		}
+	}
+	close(release)
+	r.eventually("the refund's run ends", func() bool { return r.status(pay).Ended() })
+	if err := r.eng.Reset(r.ctx, h.Ref(), req); err != nil { // word for word: the same request again
+		t.Fatalf("after that run ended: %v", err)
+	}
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if shipped.Load() != 1 || len(card.charges) != 1 {
+		t.Errorf("shipped %d times on charges %v, want the operator's word taken once the refund had ended", shipped.Load(), card.charges)
 	}
 }

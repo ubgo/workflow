@@ -38,7 +38,7 @@ func (e *Engine) noticeCreated(runs []NewRun, cs []Created) {
 	}
 	for i, c := range cs {
 		e.noticeChanges(c.Changes, "")
-		if c.Existing {
+		if c.Existing || c.ID == "" {
 			continue
 		}
 		nr := runs[i]

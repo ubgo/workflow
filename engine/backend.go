@@ -227,7 +227,10 @@ type Created struct {
 	Existing bool               // the key named a run already
 	Status   workflow.RunStatus // the run's status after the write
 	Pruned   bool               // a kept key whose run is gone: Status is its kept final status
-	Stopping bool               // work of the child's old attempt still runs: ask again when the parent is due
+	// Stopping: work of the child's old attempt still runs, or, with no ID, of a
+	// child that this one would replace: no run was made. Ask again when the
+	// parent is due.
+	Stopping bool
 	// Unstarted: a child that is not started, for good (refused, or its run
 	// pruned): no run, and the parent's call has its failed end.
 	Unstarted bool

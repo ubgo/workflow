@@ -1,0 +1,387 @@
+package journal
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// This file asks what an operator must say before a child is made again (design
+// 4.7, "The write that makes a new child judges the child it replaces"). The plan
+// of a reset and the write that starts a child ask the same questions here, of
+// the same facts; the write wins, since it comes last.
+
+// madeRun is a run a call had: the call as it was then.
+type madeRun struct {
+	run  RunID
+	call Record
+	part Stretch
+}
+
+// made are the runs the run's calls ever had under one child identity, the
+// newest first.
+func (v View) made(identity string) []madeRun {
+	var out []madeRun
+	for _, s := range v.stretches() {
+		for _, l := range slices.Backward(s.Children) {
+			if l.Identity == identity && !slices.ContainsFunc(out, func(m madeRun) bool { return m.run == l.Run }) {
+				out = append(out, madeRun{l.Run, s.record(l.Record), s})
+			}
+		}
+	}
+	return out
+}
+
+// childCalls are the calls of a stretch that have children, and those an earlier
+// attempt of its generation made and it has not, whose next attempt may.
+func (v View) childCalls(s Stretch) []Record {
+	var out []Record
+	for _, x := range v.stretches() {
+		if x.Instance != s.Instance || x.Attempt > s.Attempt {
+			continue
+		}
+		for _, r := range x.Records {
+			if (r.Kind == KindCall || r.Kind == KindSpawn) && (x.Attempt == s.Attempt || !slices.ContainsFunc(s.Records, func(o Record) bool { return o.Key == r.Key }) &&
+				!slices.ContainsFunc(out, func(o Record) bool { return o.Key == r.Key })) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// asksOf reports whether an item of a Spawn is one to ask about: one the newest
+// attempt with that call had, or, while it is still starting its items, the one
+// before it. An item only an older list had is told of, and asked about when it
+// comes back.
+func (v View) asksOf(r Record, identity string) bool {
+	if r.Kind != KindSpawn {
+		return true
+	}
+	for _, s := range v.stretches() {
+		if s.Instance != v.Instance || !slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == r.Key }) {
+			continue
+		}
+		if slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == r.Key && l.Identity == identity }) {
+			return true
+		}
+		if s.Attempt != r.Attempt || r.Finished() {
+			return false
+		}
+	}
+	return false
+}
+
+// replace asks about every run a call had under an identity, for a new child in
+// their place. A yes given for one holds while nothing of it changed.
+func (w *childWalk) replace(parent View, identity, at string) error {
+	for _, m := range parent.made(identity) {
+		above := m.call.word(m.part)
+		if m.call.Compensates != "" { // what its last attempt did belongs to the effect it undid
+			above = word{said: true, always: true}
+		}
+		asks, waits, err := leftBehind(w.read, m.run, at, w.call, above, !w.write)
+		if err != nil {
+			return err
+		}
+		w.p.waits = union(w.p.waits, waits)
+		if yes := parent.Accepted[m.run]; yes != "" && len(asks) > 0 {
+			if now, err := standsNow(w.read, m.run); err != nil {
+				return err
+			} else if now == yes {
+				continue
+			}
+		}
+		w.p.asks = append(w.p.asks, asks...)
+	}
+	return nil
+}
+
+// leftBehind asks about a child that would become a new one while something it
+// did stands or may and no word speaks for it: the new child would make that a
+// second time under a key of its own. A Run does not count, since every attempt
+// makes it again, nor what a later attempt reached. A run that was asked to stop
+// is waited for. call is what NextKey names; stops says that the child is asked
+// to stop before the call is made again.
+func leftBehind(read ReadRun, run RunID, at, call string, above word, stops bool) (asks []question, waits []RunID, err error) {
+	err = standings(read, run, at, above, stops, func(s Standing) error {
+		where := fmt.Sprintf("child %s (%s)", s.Path, s.Run)
+		q := question{kind: askLeft, next: call}
+		switch {
+		case s.Gone:
+			q.what = where + " is gone, so nobody can say what it made"
+		case s.Live && s.Stopping:
+			waits = append(waits, s.Run)
+			return nil
+		case s.Live:
+			q.kind, q.what = askLive, where
+		case s.Word == UndoneDone, s.Reached, s.Record.Kind == KindRun:
+			return nil
+		case s.Pruned:
+			q.what = fmt.Sprintf("%s did something in generation %d, which was pruned", where, s.Generation)
+		case s.Body():
+			q.what = fmt.Sprintf("the body of %s ran in attempt %d and saved no call", where, s.Attempt)
+		default:
+			q.what = fmt.Sprintf("%s made %s in attempt %d", where, place(s.Generations, s.Generation, s.Record.Key), s.Attempt)
+		}
+		asks = append(asks, q)
+		return nil
+	})
+	return asks, waits, err
+}
+
+// standsNow is a digest of all that stands of a run and of those below it, ""
+// while one of them may still act: nobody can say yes to what it does next.
+func standsNow(read ReadRun, run RunID) (string, error) {
+	h, live := sha256.New(), false
+	err := Standings(read, run, func(s Standing) error {
+		live = live || s.Live
+		_, err := fmt.Fprintf(h, "%s %v %d %d %q %q %v %v %v %v\n", s.Run, s.Gone, s.Generation, s.Attempt, s.Record.Key, s.Record.Request, s.Done, s.GivenBack, s.Reached, s.Pruned)
+		return err
+	})
+	if err != nil || live {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16]), nil
+}
+
+// accept saves an operator's yes to making again what stands of the runs that
+// NextKey replaces.
+func (st *RunState) accept(read ReadRun, runs []RunID) error {
+	for _, id := range runs {
+		yes, err := standsNow(read, id)
+		if err != nil {
+			return err
+		}
+		if yes == "" {
+			delete(st.Accepted, id)
+			continue
+		}
+		if st.Accepted == nil {
+			st.Accepted = map[RunID]string{}
+		}
+		st.Accepted[id] = yes
+	}
+	return nil
+}
+
+// repeats notes what stands or may in the children that NextKey makes a new one
+// of, and in the runs below them: the new child makes it a second time, under a
+// key of its own.
+func (p *ResetPlan) repeats(v View, read ReadRun, identity, at string) error {
+	for _, m := range v.made(identity) {
+		p.accept = append(p.accept, m.run)
+		if yes := v.Accepted[m.run]; yes != "" {
+			if now, err := standsNow(read, m.run); err != nil {
+				return err
+			} else if now == yes { // said before
+				continue
+			}
+		}
+		told := map[string]bool{}
+		if err := standings(read, m.run, at, m.call.word(m.part), true, func(s Standing) error {
+			say := func(what string, a ...any) {
+				p.Notes = append(p.Notes, fmt.Sprintf("child %s becomes a new one: %s", s.Path, fmt.Sprintf(what, a...)))
+			}
+			what := "what its body did"
+			if !s.Body() {
+				what = place(s.Generations, s.Generation, s.Record.Key)
+			}
+			switch id := string(s.Run) + "/" + cmp.Or(s.Record.Request, what); {
+			case s.Gone:
+				say("its run %s is gone, so what it made may be made again under a new key", s.Run)
+			case s.Live:
+				if !s.Stopping {
+					p.stop = append(p.stop, s.Run)
+				}
+				say("its run %s may still act and is asked to stop. Your yes does not cover what it does until then: the call waits for it, and asks again if more stands", s.Run)
+			case s.Pruned:
+				say("its generation %d was pruned, and what it did is made again under a new key", s.Generation)
+			case s.Word == UndoneDone || told[id]:
+			default:
+				told[id] = true
+				if s.Done {
+					say("%s of it is done, and is made again under a new key", what)
+				} else {
+					say("nobody knows whether %s of it happened, and it is made again under a new key", what)
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// otherInput says what stands of the child a call had in the newest attempt that
+// made it, when that child was for another input than identity's: "" when nothing
+// does. Another input is another request, so nobody is asked (owner, 2026-12-26).
+func (v View) otherInput(read ReadRun, call, identity string) (attempt int, run RunID, left string, err error) {
+	for _, s := range v.stretches() {
+		i := slices.IndexFunc(s.Children, func(l ChildLink) bool { return l.Record == call })
+		if s.Instance != v.Instance || i < 0 {
+			continue
+		}
+		l := s.Children[i]
+		if l.Identity == identity {
+			return 0, "", "", nil
+		}
+		left, err = whatStands(read, l.Run, s.record(call).word(s))
+		return s.Attempt, l.Run, left, err
+	}
+	return 0, "", "", nil
+}
+
+// whatStands names the first few things that stand of a run and those below it.
+func whatStands(read ReadRun, run RunID, above word) (string, error) {
+	var out []string
+	err := standings(read, run, "", above, true, func(s Standing) error {
+		name := place(s.Generations, s.Generation, s.Record.Key)
+		if s.Path != "" {
+			name = s.Path + "/" + name
+		}
+		switch {
+		case s.Gone, s.Live, s.Word == UndoneDone, s.Reached:
+			return nil
+		case s.Pruned:
+			name = fmt.Sprintf("generation %d, which was pruned,", s.Generation)
+		case s.Body():
+			name = "the work of its body"
+		}
+		how := " stands"
+		if !s.Done {
+			how = " may stand"
+		}
+		out = append(out, name+how)
+		return nil
+	})
+	if n := len(out) - 3; n > 0 {
+		out = append(out[:3], fmt.Sprintf("%d more", n))
+	}
+	return strings.Join(out, ", "), err
+}
+
+// judge asks about the child in the write that starts it. When a run must stop
+// first the parent waits for it (Begun.Stopping, and true); when an operator must
+// say something nothing starts, and the parent stops as changed.
+func (c *childStart) judge() (wait bool, err error) {
+	id := c.req.Parent.Identity
+	if c.st == nil && c.parent.Declines[id] == 0 { // it replaces nothing
+		return false, nil
+	}
+	a, _ := ParseAddress(c.req.Parent.Address)
+	read := readerOf(c.tx)
+	ask := func(name string) (*ResetPlan, error) {
+		p := &ResetPlan{}
+		w := childWalk{p: p, read: read, call: name, named: map[string]bool{}, write: true}
+		if c.st == nil {
+			return p, w.replace(c.parent.view(), id, name)
+		}
+		w.over = c.st.Run
+		return p, w.visit(View{Declines: c.parent.Declines}, ChildLink{Run: c.st.Run, Record: a.Key, Identity: id}, name, nil, false)
+	}
+	p, err := ask(a.Key)
+	if err != nil {
+		return false, err
+	}
+	for _, run := range p.waits {
+		st, err := find(c.tx, run)
+		if err != nil {
+			return false, err
+		}
+		if !slices.Contains(st.AskedBy, c.parent.Run) {
+			st.AskedBy = append(st.AskedBy, c.parent.Run)
+		}
+		if c.req.Inline && st.Status == RunRunning { // such a pass ends with its process: its worker is dead, and no other ends the run
+			if err := cancelRun(c.tx, st, c.req.Now, true); err != nil {
+				return false, err
+			}
+		}
+	}
+	if len(p.waits) > 0 {
+		c.b.Stopping = true
+		return true, nil
+	}
+	if len(p.asks) == 0 {
+		return false, nil
+	}
+	v := c.parent.view()
+	if c.req.Parent.Size > 0 {
+		call := v.part(v.Generation, v.Attempt).record(a.Key)
+		if p, err = ask(a.Key + "/" + shortItem(v.links(call), id)); err != nil {
+			return false, err
+		}
+	}
+	all, err := PlanReset(v, ResetRequest{From: a.Key, KeepDone: c.parent.KeepDone, DropSignals: c.parent.DropSignals}, read)
+	if err != nil && !errors.Is(err, ErrMisuse) {
+		return false, err
+	}
+	for _, q := range p.asks {
+		if !slices.Contains(all.asks, q) {
+			all.asks = append(all.asks, q)
+		}
+	}
+	return false, fmt.Errorf("%w: %s", ErrUnsettled, all.wayOn(c.parent.Run))
+}
+
+// instead is the request that makes a new child in place of one the run waits
+// on: whatever that child asks, its parent can have everything in it made again.
+func (st *RunState) instead(tx Tx, child RunID) (string, error) {
+	v := st.view()
+	i := slices.IndexFunc(v.Children, func(l ChildLink) bool { return l.Run == child })
+	if i < 0 {
+		return "", nil
+	}
+	l := v.Children[i]
+	call := v.stretches()[0].record(l.Record)
+	name := l.Record
+	if call.Kind == KindSpawn {
+		name += "/" + shortItem(v.links(call), l.Identity)
+	}
+	req := ResetRequest{From: l.Record, NextKey: []string{name}, KeepDone: st.KeepDone, DropSignals: st.DropSignals}
+	p, err := PlanReset(v, req, readerOf(tx))
+	switch {
+	case len(p.asks) > 0: // its other calls have questions of their own
+		return "; or, for the parent: " + p.wayOn(st.Run), nil
+	case errors.Is(err, ErrMisuse):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys", st.Run, p.From, p.naming(nil, nil)), nil
+}
+
+// tell writes on both pages that the call was made with another input than
+// before, when something of the child it had then stands.
+func (c *childStart) tell(now time.Time) error {
+	a, _ := ParseAddress(c.req.Parent.Address)
+	if c.req.Parent.Size > 0 || !slices.ContainsFunc(c.parent.Past, func(p *PastState) bool { return p.Instance == a.Instance }) {
+		return nil
+	}
+	v := c.parent.view()
+	v.Children = nil // but for this start
+	attempt, run, left, err := v.otherInput(readerOf(c.tx), a.Key, c.req.Parent.Identity)
+	if err != nil || left == "" {
+		return err
+	}
+	c.st.note(now, fmt.Sprintf("made with another input than in attempt %d of run %s, whose child %s stays as it is: %s", attempt, c.parent.Run, run, left))
+	c.parent.note(now, fmt.Sprintf("%s was made with another input than in attempt %d, whose child %s stays as it is: %s", a.Key, attempt, run, left))
+	return nil
+}
+
+// readerOf reads runs in a write.
+func readerOf(tx Tx) ReadRun {
+	return func(id RunID) (View, error) {
+		st, err := find(tx, id)
+		if err != nil {
+			return View{}, err
+		}
+		return st.view(), nil
+	}
+}

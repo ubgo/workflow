@@ -73,7 +73,7 @@ const (
 var builtin = map[string]error{
 	codePermanent: errPermanent, "timeout": ErrTimeout, "exists": ErrExists, "keyconflict": ErrKeyConflict, "nodryrun": ErrNoDryRun,
 	"changed": ErrChanged, "misuse": ErrMisuse, "decode": ErrDecode, "secret": ErrSecret, "notfound": ErrNotFound, "cancelled": ErrCancelled,
-	codeAbandoned: errAbandoned, codeSnooze: errSnooze,
+	codeAbandoned: errAbandoned, codeSnooze: errSnooze, journal.CodeUnsettled: journal.ErrUnsettled,
 }
 
 // ErrorCodes is a host's table of error codes: which errors a flow can still

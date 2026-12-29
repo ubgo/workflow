@@ -85,22 +85,22 @@ func TestStandingsBelow(t *testing.T) {
 			"kid": {Run: "kid", Status: status, Attempt: 1, Generation: 1, Records: []Record{does("a#0", "i/a")}},
 		}
 		var got []string
-		err := standings(func(id RunID) (View, error) { return runs[id], nil }, "top", "top", false, func(s standing) error {
+		err := standings(func(id RunID) (View, error) { return runs[id], nil }, "top", "top", word{}, false, func(s Standing) error {
 			if s.Live {
 				got = append(got, fmt.Sprint(s.Run, " live"))
 			} else {
-				got = append(got, fmt.Sprint(s.At, " ", s.Record.Key, " spoken ", s.Spoken))
+				got = append(got, fmt.Sprint(s.Path, " ", s.Record.Key, " spoken ", s.Word == UndoneDone))
 			}
 			return nil
 		})
-		if s, want := strings.Join(got, ", "), live+"top/k#0 a#0 spoken true"; err != nil || s != want {
+		if s, want := strings.Join(got, ", "), live+"top/k#0 a#0 spoken "+fmt.Sprint(status != RunRunning); err != nil || s != want {
 			t.Errorf("below a compensated call, %s: %q, %v; want %q", status, s, err, want)
 		}
 	}
 }
 
-// TestReplacedChildIsPast: a child the call would no longer start was judged by
-// the reset that replaced it; the next plan neither enters nor refuses it.
+// TestReplacedChildIsPast: an operator's yes to making again what stands of a
+// child holds for the next plans too, for as long as nothing of it changed.
 func TestReplacedChildIsPast(t *testing.T) {
 	paid := does("a#0", "kid/a", func(r *Record) { r.Attempt = 1 })
 	kid := View{Run: "k", Key: "id", Status: RunFailed, Generation: 1, Attempt: 2, Past: []Stretch{{Attempt: 1, Generation: 1, Records: []Record{paid}}}}
@@ -108,10 +108,30 @@ func TestReplacedChildIsPast(t *testing.T) {
 	void := does("u#0", "p/u", undoes("c#0"), func(r *Record) { r.Seq = 2 })
 	for name, c := range map[string]struct {
 		declines map[string]int
+		yes      bool
+		more     bool // it did more after the yes
 		refused  bool
-	}{"the child that would start": {nil, true}, "one that was replaced": {map[string]int{"id": 1}, false}} {
+	}{
+		"the child that would start":           {nil, false, false, true},
+		"one that was replaced unasked":        {map[string]int{"id": 1}, false, false, true},
+		"one that was replaced":                {map[string]int{"id": 1}, true, false, false},
+		"one that did more after it was asked": {map[string]int{"id": 1}, true, true, true},
+	} {
 		p := View{Run: "p", Status: RunFailed, Generation: 1, Attempt: 2, Declines: c.declines, Records: []Record{call, void}, Children: []ChildLink{{Run: "k", Record: "c#0", Identity: "id"}}}
-		_, err := PlanReset(p, ResetRequest{From: "c#0"}, func(RunID) (View, error) { return kid, nil })
+		kid := kid
+		read := func(RunID) (View, error) { return kid, nil }
+		if c.yes {
+			now, err := standsNow(read, "k")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Accepted = map[RunID]string{"k": now}
+		}
+		if c.more {
+			kid.Past = append(kid.Past[:1:1], Stretch{Attempt: 2, Generation: 1, Records: []Record{does("b#0", "kid/b", func(r *Record) { r.Attempt = 2 })}})
+			kid.Attempt = 3
+		}
+		_, err := PlanReset(p, ResetRequest{From: "c#0"}, read)
 		if got := errors.Is(err, ErrMisuse); got != c.refused || err != nil && !got {
 			t.Errorf("%s: %v, want refused %v", name, err, c.refused)
 		}

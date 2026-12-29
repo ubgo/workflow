@@ -62,19 +62,8 @@ func current(tx Tx, p *Parent) (*RunState, error) {
 // parent's call made again: generation 1, the first instance id, the start
 // input, and every signal the ending attempt had, taken or not, in the order
 // the store first kept them (with drop, only the untaken ones).
-//
-// An effect of the child that may have been undone starts nothing: only a
-// person who asks the provider can say which key it runs under. The reset that
-// brought the parent here refused that; it became so since.
 func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 	parent, version, drop, now := req.Parent, req.Version, req.DropSignals, req.Now
-	for _, u := range st.view().undone() {
-		name := place(st.Generation, u.generation, u.effect.Key)
-		if u.unknown() {
-			return fmt.Errorf("%w: child %s holds %s, and nobody knows whether %s undid it: check the provider, and reset the parent from the call that starts the child, with NextKey naming the call when it was undone, or with KeepCompensated naming the call or the effect in it when it was not",
-				ErrUnsettled, st.Run, name, strings.Join(u.by(st.Attempt), ", "))
-		}
-	}
 	old := st.Parent
 	st.Parent = parent
 	if err := link(tx, st); err != nil {
@@ -94,7 +83,7 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 		}
 	}
 	if st.Status == RunRunning { // its worker is dead
-		st.died()
+		st.died(now)
 	}
 	raises := st.leaving()
 	for _, p := range st.Past { // what an operator's word about an ended generation owes
@@ -292,7 +281,9 @@ func markParent(tx Tx, st *RunState, now time.Time) error {
 	}
 	if parent.Status == RunWaiting {
 		if child, text := parent.changedChild(parent.Waits); child != "" {
-			parent.stopFor(child, text, now)
+			if err := parent.stopFor(tx, child, text, now); err != nil {
+				return err
+			}
 			return markParent(tx, parent, now)
 		}
 	}
@@ -326,10 +317,22 @@ func (st *RunState) changedChild(waits []Waiting) (RunID, string) {
 	return "", ""
 }
 
-// stopFor stops the run as changed because of a child it waits on.
-func (st *RunState) stopFor(child RunID, why string, now time.Time) {
+// stopFor stops the run as changed because of a child it waits on. When the
+// child has a question only an operator answers, this run has an answer of its
+// own: a new child in that one's place.
+func (st *RunState) stopFor(tx Tx, child RunID, why string, now time.Time) error {
 	st.Status, st.ChangedAt, st.ChangedBy, st.Waits, st.DueAt = RunChanged, now, child, nil, time.Time{}
 	st.Err = &SavedError{Msg: "child " + string(child) + " stopped as changed: " + why, Code: "changed"}
+	c, err := tx.Run(child)
+	if err != nil || c == nil || c.Err == nil || !slices.Contains(strings.Split(c.Err.Code, "+"), CodeUnsettled) {
+		return err
+	}
+	on, err := st.instead(tx, child)
+	if err != nil {
+		return err
+	}
+	st.Err.Msg, st.Err.Code = st.Err.Msg+on, "changed+"+CodeUnsettled
+	return nil
 }
 
 // unmark clears a child's changed mark and makes the parent it stopped due:

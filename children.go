@@ -48,7 +48,9 @@ func (detachOption) childOpt(s *childSettings) { s.detach = true }
 func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 
 // Detach lets the children run on when the parent is cancelled or ends done.
-// Without it each child still live then gets a cancel request.
+// Without it each child still live then gets a cancel request. It is about the
+// parent's end only: a reset of the call that made the child, or NextKey on a
+// call above it, asks a detached child to stop too.
 func Detach() DetachOption { return detachOption{} }
 
 // identity is what a Call or Spawn of a flow is saved as: the flow's name and
