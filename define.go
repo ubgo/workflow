@@ -141,6 +141,15 @@ func Ref[In, Out any](name string, opts ...DefineOption) Flow[In, Out] {
 		o.defineOpt(&d.flowSettings)
 	}
 	d.check()
+	types := []reflect.Type{reflect.TypeFor[In](), reflect.TypeFor[Out]()}
+	for _, a := range d.accepts {
+		types = append(types, a.Type)
+	}
+	for _, t := range types {
+		if err := plainTags(t); err != nil {
+			d.refuse(fmt.Errorf("flow %s: %w", name, err))
+		}
+	}
 	return Flow[In, Out]{d: d}
 }
 

@@ -129,6 +129,9 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) {
 // so an action whose effect must not repeat sends CallKey to its provider.
 func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallOption) (Out, error) {
 	var zero Out
+	if err := callTypes(id, reflect.TypeFor[In](), reflect.TypeFor[Out]()); err != nil {
+		return zero, misuse(ctx, err)
+	}
 	canon, err := canonical(in)
 	if err != nil {
 		return zero, misuse(ctx, err)
@@ -170,12 +173,27 @@ func ownInput[In any](id string, canon []byte, live In, probe *seal.Probe) (In, 
 // input to compare, so its id is unique in a generation. An effect that must
 // be deduped across resets belongs in a Do.
 func Run[T any](ctx Ctx, id string, fn func(ctx context.Context) (T, error), opts ...CallOption) (T, error) {
+	if err := callTypes(id, reflect.TypeFor[T]()); err != nil {
+		var zero T
+		return zero, misuse(ctx, err)
+	}
 	w := work[T]{call: call{id: id, kind: journal.KindRun}, run: fn}
 	w.settings(ctx, opts)
 	if inDryRun(ctx) && !w.readOnly {
 		w.run = func(context.Context) (T, error) { var zero T; return zero, noDryRun("run " + id) }
 	}
 	return execute(ctx, w)
+}
+
+// callTypes refuses a call one of whose types cannot be checked for its
+// required fields (plainTags), before a record is written.
+func callTypes(id string, types ...reflect.Type) error {
+	for _, t := range types {
+		if err := plainTags(t); err != nil {
+			return fmt.Errorf("call %s: %w", id, err)
+		}
+	}
+	return nil
 }
 
 func inDryRun(ctx Ctx) bool {
