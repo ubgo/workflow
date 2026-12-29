@@ -225,6 +225,28 @@ func TestALateRetryWithNoSavedErrorSaysSo(t *testing.T) {
 	}
 }
 
+// An error without words still has its code: the failure matches it.
+func TestALateErrorWithoutWordsKeepsItsCode(t *testing.T) {
+	silent := errors.New("")
+	codes := workflow.NewErrorCodes().MustRegister("shop/silent", silent)
+	for _, job := range []bool{false, true} {
+		l, st, clk := &late{reply: func() (string, error) { return "", silent }}, journal.NewMemoryJournal(), clock.NewFake(time.Now())
+		ctx, cancel := context.WithCancel(bg)
+		opts := []workflow.InlineOption{workflow.RunIDOf("r"), workflow.Clock(clk), workflow.WithErrors(codes), workflow.Store(st)}
+		saved := workflow.Observe(func(o workflow.Observed) {
+			if o.Record.Status == journal.StatusRetry || job && o.Status == workflow.StatusQueued {
+				cancel()
+			}
+		})
+		_, _ = workflow.RunInline(ctx, l.flow(job), "42", append(opts, saved)...)
+		clk.Advance(72 * time.Hour)
+		_, err := workflow.RunInline(bg, l.flow(job), "42", opts...)
+		if !errors.Is(err, silent) || workflow.IsPermanent(err) || len(l.keys) != 1 {
+			t.Fatalf("job %v: %d tries, %v", job, len(l.keys), err)
+		}
+	}
+}
+
 type noErrs struct{ journal.InlineStore }
 
 func (s noErrs) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {

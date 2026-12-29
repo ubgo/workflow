@@ -172,7 +172,7 @@ func (t *ErrorCodes) late(what string, cut bool, last *journal.SavedError) *jour
 	case snoozeCode(last):
 		return t.save(snoozeLimit(fmt.Sprintf("the %s's snooze ended past its policy's Until", what)))
 	}
-	if last == nil || last.Msg == "" { // no store of ours keeps one like that
+	if last == nil || last.Msg == "" && last.Code == "" && last.Type == nil && last.End == nil { // it says nothing
 		return t.save(fmt.Errorf("workflow: no other try of the %s may start past its policy's Until, and nobody saved why the last one failed", what))
 	}
 	return last
