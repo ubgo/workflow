@@ -193,10 +193,10 @@ type NewRun struct {
 	DropSignals     bool
 	KeepCompensated []string
 	// Refused: this child will never start (a start interceptor's no, an
-	// ability the backend lacks, an input its flow refuses). Create makes no
-	// run: it gives the parent's call a failed end with this error, in the
-	// same write as the other children (design 6.2.3). When the call had
-	// started the child already, Refused is ignored and the child returned.
+	// ability the backend lacks, an input its flow refuses). What that comes
+	// to is journal.Store's decision (Store.Create, design 6.2.3): the backend
+	// hands it over in BeginRequest.Refused, as it hands over that a kept
+	// key's run was pruned (BeginRequest.Pruned), and judges nothing itself.
 	Refused *journal.SavedError
 
 	// Reserved: set only on a backend with CapQueue, CapPriority, CapLimits.
@@ -211,8 +211,11 @@ type Created struct {
 	Existing bool               // the key named a run already
 	Status   workflow.RunStatus // the run's status after the write
 	Pruned   bool               // a kept key whose run is gone: Status is its kept final status
-	Stopping bool               // a child asked for again still runs its old attempt: ask again when the parent is due
-	Changes  []journal.Change   // of runs that existed: a child started again, its children, its parent
+	Stopping bool               // work of the child's old attempt still runs: ask again when the parent is due
+	// Unstarted: a child that is not started, for good (refused, or its run
+	// pruned): no run, and the parent's call has its failed end.
+	Unstarted bool
+	Changes   []journal.Change // of runs that existed: a child started again, its children, its parent
 }
 
 // ClaimRequest names what a worker can run.
@@ -391,7 +394,10 @@ type Querier interface {
 type NodeInfo struct {
 	Node  string
 	Flows map[string][]int // the versions it serves, per flow
-	Seen  time.Time
+	// Bodies are the same versions as the node declared them in its claims
+	// (ServedFlow.Versions), so what each upgrades from is known.
+	Bodies map[string][]ServedVersion
+	Seen   time.Time
 }
 
 // NodeKeeper is the optional ability CapNodes names.
@@ -575,8 +581,9 @@ type Scheduler interface {
 	// Revision it replaces the row; under a lower one it writes nothing;
 	// under an equal one with another hash it is ErrMisuse. byOperator
 	// changes spec, input or options and never the revision or the hash; of
-	// an unknown name it inserts the row, at revision 0, which any code that
-	// declares the name later replaces. A row whose next fire time is due at
+	// an unknown name it inserts the row, at revision 0 and with no Hash,
+	// which any code that declares the name later replaces, revision 0
+	// included. A row whose next fire time is due at
 	// the write keeps it, so a tick missed while a deploy was under way still
 	// follows the misfire policy.
 	PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error

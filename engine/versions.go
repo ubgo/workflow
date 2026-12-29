@@ -230,6 +230,31 @@ func (e *Engine) servedSomewhere(ctx context.Context, flow string, version int) 
 	return fmt.Errorf("%w: no body of flow %s version %d is registered here or served by a live node", workflow.ErrMisuse, flow, version)
 }
 
+// runnable refuses a version that no body here and no live node can run: a
+// body of that version, or one that upgrades from it (4.9 point 7).
+func (e *Engine) runnable(ctx context.Context, flow string, version int) error {
+	e.mu.Lock()
+	for v, d := range e.defs[flow] {
+		if journal.Takes(version, v, d.UpgradeFrom()) {
+			e.mu.Unlock()
+			return nil
+		}
+	}
+	e.mu.Unlock()
+	if fv, ok := e.be.(FlowVersioner); ok && e.Has(CapFlowVersions) {
+		cur, err := fv.FlowVersion(ctx, FlowVersionOp{Flow: flow})
+		if err != nil {
+			return err
+		}
+		for _, n := range cur.Nodes {
+			if _, ok := (ServedFlow{Versions: n.Bodies[flow]}).Body(version); ok {
+				return nil
+			}
+		}
+	}
+	return e.servedSomewhere(ctx, flow, version)
+}
+
 // liveNodes are the nodes seen within liveNodeWindow, from the heartbeat
 // rows, else from the flow row.
 func (e *Engine) liveNodes(ctx context.Context, flow string) ([]NodeInfo, error) {
@@ -290,7 +315,7 @@ func Force() VersionOption { return func(c *versionChange) { c.force = true } }
 // in manual mode, with no ramp. by names who changed it, for the log. A
 // version no live worker serves is refused (ErrMisuse) unless Force.
 func (e *Engine) SetCurrentVersion(ctx context.Context, flow string, v int, by string, opts ...VersionOption) error {
-	return e.changeVersion(ctx, flow, v, opts, func(FlowVersions) FlowVersionOp {
+	return e.changeVersion(ctx, flow, asked(v), opts, func(FlowVersions) FlowVersionOp {
 		return FlowVersionOp{Mode: "set", Current: v, By: by}
 	})
 }
@@ -302,7 +327,7 @@ func (e *Engine) RampVersion(ctx context.Context, flow string, v, pct int, by st
 	if pct < 0 || pct > 100 {
 		return fmt.Errorf("%w: a ramp share is 0 to 100, not %d", workflow.ErrMisuse, pct)
 	}
-	served := v
+	served := asked(v)
 	if pct == 0 { // ending a ramp sends nothing to v
 		served = 0
 	}
@@ -317,6 +342,14 @@ func (e *Engine) FollowFleet(ctx context.Context, flow, by string, opts ...Versi
 	return e.changeVersion(ctx, flow, 0, opts, func(FlowVersions) FlowVersionOp { return FlowVersionOp{Mode: "fleet", By: by} })
 }
 
+// asked is v as a version to check: one below 1 is no version, and -1 says so.
+func asked(v int) int {
+	if v < 1 {
+		return -1
+	}
+	return v
+}
+
 // changeVersion makes one change of a flow's version setting under the
 // revision it read, or the one the caller expects. served is the version new
 // runs would be pinned to; 0: none to check.
@@ -325,12 +358,15 @@ func (e *Engine) changeVersion(ctx context.Context, flow string, served int, opt
 	for _, o := range opts {
 		o(&c)
 	}
+	if served < 0 {
+		return fmt.Errorf("%w: versions of flow %s count from 1", workflow.ErrMisuse, flow)
+	}
 	cur, err := e.FlowVersions(ctx, flow)
 	if err != nil {
 		return err
 	}
 	if served != 0 && !c.force {
-		if err := e.servedSomewhere(ctx, flow, served); err != nil {
+		if err := e.runnable(ctx, flow, served); err != nil {
 			return err
 		}
 	}

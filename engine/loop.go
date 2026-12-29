@@ -165,6 +165,9 @@ func (w *Worker) prune(ctx context.Context) {
 // once.
 func (w *Worker) step(ctx context.Context) (found bool) {
 	defer w.e.recovered("loop step", nil) // a panic finds nothing: the loop waits a poll
+	w.mu.Lock()
+	idle := w.state.running == 0 // before the claim: a pass that ends after it may have made work due that the claim did not see
+	w.mu.Unlock()
 	n := w.claim(ctx)
 	fired := 0
 	if !w.e.opt.noScheduler {
@@ -172,7 +175,7 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 	}
 	w.mu.Lock()
 	w.state.steps++
-	if n == 0 && fired == 0 && w.state.running == 0 {
+	if n == 0 && fired == 0 && idle {
 		w.state.quiet = w.state.steps
 	}
 	full := w.state.running >= w.opt.slots

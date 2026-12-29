@@ -26,6 +26,7 @@ type Backend struct {
 	meta   map[workflow.RunID]*meta
 	keys   map[string]workflow.RunID    // flow and key: the run that holds the key
 	pruned map[workflow.RunID]prunedRun // the kept keys' runs that are gone
+	lent   map[string]workflow.RunID    // by key: a run an operator holds, whose key it has only while that lease lasts
 	flows  map[string]*flowRow
 	limits map[string]*limitRow
 	paused map[engine.PauseTarget]bool
@@ -65,7 +66,7 @@ func WithClock(c clock.Clock) Option { return func(b *Backend) { b.clock = c } }
 // New returns an empty backend.
 func New(opts ...Option) *Backend {
 	b := &Backend{clock: clock.Real{}, runs: map[workflow.RunID]*journal.RunState{}, meta: map[workflow.RunID]*meta{},
-		keys: map[string]workflow.RunID{}, pruned: map[workflow.RunID]prunedRun{}, flows: map[string]*flowRow{},
+		keys: map[string]workflow.RunID{}, pruned: map[workflow.RunID]prunedRun{}, lent: map[string]workflow.RunID{}, flows: map[string]*flowRow{},
 		limits: map[string]*limitRow{}, paused: map[engine.PauseTarget]bool{}, sched: map[string]*engine.ScheduleRow{}, touched: map[workflow.RunID]bool{}}
 	for _, o := range opts {
 		o(b)
@@ -116,6 +117,9 @@ func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.L
 		}
 		b.release(run, false)
 		b.meta[run].leaseEnd = time.Time{}
+		if st := b.runs[run]; st.Key != "" { // a done run takes its key back for good
+			b.keys[keyOf(st.Flow, st.Key)] = run
+		}
 		return nil
 	})
 	return clone(cs), err

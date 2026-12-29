@@ -40,7 +40,14 @@ func keyOf(flow, key string) string { return flow + "\x00" + key }
 // run that has not ended, a done run an operator holds for a reset, and the
 // run of a key kept for good, ended or pruned.
 func (b *Backend) holder(flow, key string) (workflow.RunID, bool) {
-	id, ok := b.keys[keyOf(flow, key)]
+	k := keyOf(flow, key)
+	if id, ok := b.lent[k]; ok {
+		if st := b.runs[id]; st != nil && b.operatorHolds(st) {
+			return id, true
+		}
+		delete(b.lent, k) // the lease ended: the key is as it was
+	}
+	id, ok := b.keys[k]
 	if !ok {
 		return "", false
 	}
@@ -49,7 +56,7 @@ func (b *Backend) holder(flow, key string) (workflow.RunID, bool) {
 		return id, true // pruned: only a kept key still names it
 	}
 	m := b.meta[id]
-	return id, !st.Status.Ended() || m.keepKey || m.library || st.Status == journal.RunDone && b.operatorHolds(st)
+	return id, !st.Status.Ended() || m.keepKey || m.library
 }
 
 // byKey finds the run that holds a new run's key: done is true when one

@@ -7,46 +7,37 @@ import (
 )
 
 // Create makes a run without taking it, for an engine's backend: a new run
-// queued as Begin would create it, or, for a child whose parent's call is
-// made again (req.Parent names another record than the one that started
-// it), the child's start again in the same write, unless the child is
-// running: then Begun.Stopping says so, the parent's call parks, and the write
-// that ends the child's old attempt makes the parent due to ask again. The
-// Begun has no lease. existed says the run was there.
+// queued as Begin would create it, or what the start of a child comes to
+// (childstart.go): Begun.Stopping, Begun.Unstarted, or the child, new, started
+// again or as it was. The Begun has no lease. existed says the run was there.
 func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed bool, err error) {
-	b.Changes, err = s.change(ctx, func(tx Tx) error {
+	changes, err := s.change(ctx, func(tx Tx) error {
 		st, err := tx.Run(req.Run)
 		if err != nil {
 			return err
 		}
-		if st == nil {
-			if st, err = create(tx, req); err != nil {
+		existed = st != nil
+		if existed {
+			if err := st.same(req); err != nil {
 				return err
 			}
-			b = st.begun()
-			return nil
 		}
-		existed = true
-		if err := st.same(req); err != nil {
+		if req.Parent != nil {
+			c, err := startChild(tx, st, req, false)
+			if err == nil {
+				b = c.b
+			}
 			return err
 		}
-		moved := req.Parent != nil && (st.Parent == nil || st.Parent.Address != req.Parent.Address)
-		stopping := moved && st.Status == RunRunning
-		switch {
-		case stopping:
-			if _, err := current(tx, req.Parent); err != nil {
-				return err
-			}
-			st.waitFor(req.Parent)
-		case req.Parent != nil:
-			if err := adopt(tx, st, req); err != nil {
+		if !existed {
+			if st, err = create(tx, req); err != nil {
 				return err
 			}
 		}
 		b = st.begun()
-		b.Stopping = stopping
 		return nil
 	})
+	b.Changes = changes
 	return b, existed, err
 }
 

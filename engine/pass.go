@@ -57,6 +57,9 @@ func (p *pass) run(ctx context.Context) {
 	end := journal.Observed{Left: journal.PassGaveBack}
 	defer func() { p.emit(end); p.others() }()
 	if !p.holding(ctx, func() { p.notify(journal.Observed{Status: journal.RunRunning}) }) {
+		if c, ok := journal.Of(p.then, p.id); ok && c.Status == journal.RunCancelled {
+			end = p.settled(c) // asked to cancel meanwhile: the give-back ended it, as in settle
+		}
 		return
 	}
 	res := p.once(k.ctx)
@@ -234,10 +237,15 @@ func (p *pass) timeoutDue(set *journal.Settlement) {
 
 // giveBack hands the run back unsettled, due after d.
 func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) {
+	p.gaveBack(p.handBack(ctx, d, needs))
+}
+
+// handBack is giveBack's write: it answers what it changed and tells nobody.
+func (p *pass) handBack(ctx context.Context, d time.Duration, needs []string) []journal.Change {
 	ctx = context.WithoutCancel(ctx)
 	now, err := p.e.now(ctx)
 	if err != nil {
-		return
+		return nil
 	}
 	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: needs}
 	if d > 0 {
@@ -246,10 +254,12 @@ func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) {
 	var cs []journal.Change
 	err = p.e.backend(ctx, "Settle", func(ctx context.Context) (err error) { cs, err = p.e.be.Settle(ctx, p.c.Lease, set); return err })
 	if err == nil {
-		p.gaveBack(cs)
-	} else if !errors.Is(err, journal.ErrLeaseLost) {
+		return cs
+	}
+	if !errors.Is(err, journal.ErrLeaseLost) {
 		p.e.logf(slog.LevelWarn, "give back failed", "run", p.id, "err", err)
 	}
+	return nil
 }
 
 // holding runs fn while the run is leased and before the pass. When fn
@@ -262,7 +272,7 @@ func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
 			return
 		}
 		r := recover()
-		p.giveBack(ctx, p.e.opt.giveBack, nil)
+		p.then = p.handBack(ctx, p.e.opt.giveBack, nil) // told after the pass's end
 		p.e.logf(slog.LevelError, "an observer panicked before the pass; the run was given back", "run", p.id, "panic", r)
 	}()
 	fn()

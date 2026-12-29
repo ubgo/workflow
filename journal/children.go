@@ -54,27 +54,6 @@ func current(tx Tx, p *Parent) (*RunState, error) {
 	return parent, nil
 }
 
-// adopt takes a child up for the parent's call that asks for it: as it is
-// when this call started it already, else from its start again.
-func adopt(tx Tx, st *RunState, req BeginRequest) error {
-	if st.Parent != nil && st.Parent.Address == req.Parent.Address {
-		// A table saves both runs or neither, so the parent has the link, and
-		// the end if there is one: only a call it no longer holds is refused.
-		_, err := current(tx, st.Parent)
-		return err
-	}
-	if req.KeepDone && st.Status == RunDone {
-		old := st.Parent
-		st.Parent = req.Parent
-		if err := link(tx, st); err != nil {
-			st.Parent = old
-			return err
-		}
-		return deliverEnd(tx, st, req.Now)
-	}
-	return startAgain(tx, st, req)
-}
-
 // startAgain begins the next attempt of a child from its start, for a
 // parent's call made again: generation 1, the first instance id, the start
 // input, and every signal the ending attempt had, taken or not, in the order
@@ -215,15 +194,16 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 
 // childEnd is how the run ended, as its parent gets it.
 func (st *RunState) childEnd() ChildEnd {
-	e := ChildEnd{Index: st.Parent.Index, Ref: ChildRef{Flow: st.Flow, ID: st.Run, Key: st.Key}, Status: st.Status}
-	if st.unstarted {
-		e.Ref.ID = ""
-	}
+	e := ChildEnd{Index: st.Parent.Index, Ref: ChildRef{Flow: st.Flow, ID: st.ref(), Key: st.Key}, Status: st.Status}
 	if st.Status == RunDone {
 		e.Out, e.RunKey, e.Labels, e.Codec, e.Writer = st.Output, st.Key, st.Labels, st.OutputCodec, st.OutputWriter
 	} else if st.Err != nil {
 		e.Err, e.Code, e.Type, e.Call = st.Err.Msg, st.Err.Code, st.Err.Type, st.Err.Call
-		e.Definite = st.saidNo()
+		if st.stub != nil {
+			e.Definite = st.stub.definite
+		} else {
+			e.Definite = st.saidNo()
+		}
 	}
 	return e
 }
@@ -239,6 +219,12 @@ func (st *RunState) saidNo() bool {
 	if c := st.Calls[st.Anchor]; !st.plainJob() && (c == nil || !c.Record.Declined()) || st.plainJob() && !st.BodyDefinite {
 		return false
 	}
+	return !st.effectsStand()
+}
+
+// effectsStand reports whether an effect of the run, in any attempt or
+// generation, is done, or unknown with no later answer that settles it.
+func (st *RunState) effectsStand() bool {
 	recs := st.records()
 	no := map[string]bool{} // the requests whose last answer was no, under the only key they had: it settles what was unknown, and nothing that was done
 	for _, r := range recs {
@@ -249,7 +235,7 @@ func (st *RunState) saidNo() bool {
 			recs = append(recs, s.Record)
 		}
 	}
-	return !slices.ContainsFunc(recs, func(r Record) bool {
+	return slices.ContainsFunc(recs, func(r Record) bool {
 		effect := r.isEffect() || r.Kind == KindSpawn
 		return effect && !r.noEffect() && !r.Declined() && (r.Status == StatusDone || !no[r.Request])
 	})

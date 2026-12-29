@@ -88,7 +88,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 	}
 	b.meta[run].leaseEnd = b.clock.Now().Add(operatorLease)
 	if st.Key != "" {
-		b.keys[keyOf(st.Flow, st.Key)] = run // a reset of a done run holds its key again
+		b.lent[keyOf(st.Flow, st.Key)] = run // held for the reset, which takes the key for good
 	}
 	return bg.Lease, nil
 }

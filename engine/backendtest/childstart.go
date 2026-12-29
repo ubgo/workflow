@@ -137,6 +137,12 @@ func manualRow(t *testing.T, h Harness) {
 	if v := claim("man", 2, true); v.Current != 1 {
 		t.Errorf("a claim moved a manual row to version %d", v.Current)
 	}
+	if v, err := f.be.(engine.FlowVersioner).FlowVersion(f.ctx, engine.FlowVersionOp{Flow: "read"}); err != nil || v.Mode != "fleet" {
+		t.Errorf("a read of a flow with no row: %+v, %v", v, err)
+	}
+	if v := claim("read", 1, true); v.Mode != "set" {
+		t.Errorf("a read made the row, so Manual came too late: %+v", v)
+	}
 	claim("auto", 1, false)
 	if v := claim("auto", 2, true); v.Mode != "fleet" || v.Current != 2 {
 		t.Errorf("Manual changed a row that exists: %+v", v)

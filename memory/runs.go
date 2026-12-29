@@ -32,20 +32,27 @@ func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.C
 	return out, nil
 }
 
-// create makes one run, or finds the run its key names.
+// create makes one run, or finds the run its key names. What the start of a
+// child comes to is the journal's decision alone (design 6.2.3).
 func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created, error) {
+	var pruned *journal.PrunedChild
 	if nr.Key != "" {
 		c, done, err := b.byKey(nr)
-		if err != nil || done && nr.Parent == nil {
+		switch {
+		case err != nil || done && nr.Parent == nil:
 			return c, err
-		}
-		if done && (nr.Refused == nil || !c.Pruned && b.startedFor(c.ID, nr.Parent)) {
-			return b.childAgain(ctx, c, nr)
+		case done && !c.Pruned:
+			return b.childAgain(ctx, c.ID, nr)
+		case done:
+			pruned = &journal.PrunedChild{Run: c.ID, Status: c.Status}
 		}
 	}
-	if nr.Refused != nil {
-		cs, err := b.store.EndUnstarted(ctx, journal.Unstarted{Flow: nr.Flow, Key: nr.Key, Err: nr.Refused}, nr.Parent, b.clock.Now())
-		return engine.Created{Status: journal.RunFailed, Existing: true, Changes: cs}, err
+	if nr.Parent != nil && (pruned != nil || nr.Refused != nil) { // no run will be made: it needs no version, limits or defaults
+		c, err := b.child(ctx, journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Now: b.clock.Now(), Parent: nr.Parent, Refused: nr.Refused, Pruned: pruned})
+		if err == nil && pruned != nil {
+			c.ID, c.Status, c.Pruned = pruned.Run, pruned.Status, true
+		}
+		return c, err
 	}
 	version, err := b.pinFor(nr)
 	if err != nil {
@@ -66,6 +73,9 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 	bg, existed, err := b.store.Create(ctx, req)
 	if err != nil {
 		return engine.Created{}, err
+	}
+	if bg.Unstarted {
+		return created(nr.ID, bg), nil
 	}
 	st := b.runs[nr.ID]
 	if !existed {
@@ -94,42 +104,38 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: clone(bg.Changes)}, nil
 }
 
-// startedFor reports whether the run was started by this very call.
-func (b *Backend) startedFor(id workflow.RunID, p *journal.Parent) bool {
-	st := b.runs[id]
-	return st != nil && st.Parent != nil && st.Parent.Address == p.Address
-}
-
-// childAgain is the create of a child whose key names a run: one that was
-// pruned gives the parent's call a failed end, any other starts again by the
-// store's rule.
-func (b *Backend) childAgain(ctx context.Context, c engine.Created, nr engine.NewRun) (engine.Created, error) {
-	if !c.Pruned {
-		return b.startAgain(ctx, c.ID, nr)
-	}
-	var err error
-	c.Changes, err = b.store.EndUnstarted(ctx, journal.Pruned(nr.Flow, nr.Key, c.ID, c.Status), nr.Parent, b.clock.Now())
-	return c, err
-}
-
-// startAgain is a child's create for a parent's call made again.
-func (b *Backend) startAgain(ctx context.Context, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
+// childAgain is the create of a child whose key names the run id.
+func (b *Backend) childAgain(ctx context.Context, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
 	st := b.runs[id]
 	version := nr.Version
 	if version == 0 {
 		version = st.Pin
 	}
-	req := journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
-		Now: b.clock.Now(), Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated}
 	was := st.Attempt
+	c, err := b.child(ctx, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
+		Now: b.clock.Now(), Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated, Refused: nr.Refused})
+	if err == nil && st.Attempt != was { // started again: it wins its slots again
+		b.release(id, false)
+	}
+	return c, err
+}
+
+// child hands the start of a child that makes no new run to the journal.
+func (b *Backend) child(ctx context.Context, req journal.BeginRequest) (engine.Created, error) {
 	bg, _, err := b.store.Create(ctx, req)
 	if err != nil {
 		return engine.Created{}, err
 	}
-	if st.Attempt != was { // started again: it wins its slots again
-		b.release(id, false)
+	return created(req.Run, bg), nil
+}
+
+// created is what Create answers of a run that existed, or of a child that is
+// not started, which no run stands for.
+func created(id workflow.RunID, bg journal.Begun) engine.Created {
+	if bg.Unstarted {
+		id = ""
 	}
-	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Changes: clone(bg.Changes)}, nil
+	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: clone(bg.Changes)}
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or
@@ -185,7 +191,10 @@ func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (engine.RunRow, er
 	id := ref.ID
 	if id == "" {
 		var ok bool
-		if id, ok = b.keys[keyOf(ref.Flow, ref.Key)]; !ok {
+		if id, ok = b.holder(ref.Flow, ref.Key); !ok { // free: the last run it named
+			id, ok = b.keys[keyOf(ref.Flow, ref.Key)]
+		}
+		if !ok {
 			return engine.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
 		}
 	}

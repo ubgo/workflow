@@ -125,8 +125,8 @@ type RunState struct {
 	Groups          map[string]*GroupState `json:"groups,omitempty"`    // by the key of the Call or Spawn record
 	Children        []ChildLink            `json:"children,omitempty"`
 	Parent          *Parent                `json:"parent,omitempty"`
-	AskedBy         RunID                  `json:"askedBy,omitempty"` // running, and a parent's call made again waits for this attempt to end
-	unstarted       bool                   // no run: only the end of a child that was never started (unstarted.go)
+	AskedBy         []RunID                `json:"askedBy,omitempty"` // running, and these runs' calls wait for this attempt to end (childstart.go)
+	stub            *stub                  // no run: only the end of a child that is not started (childstart.go)
 	Calls           map[string]*Stored     `json:"calls,omitempty"` // the current records, by key
 	Signals         []*Stored              `json:"signals,omitempty"`
 	Past            []*PastState           `json:"past,omitempty"`

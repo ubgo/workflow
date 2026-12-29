@@ -70,7 +70,7 @@ func schedulesAdvance(t *testing.T, h Harness) {
 }
 
 // schedulesByOperator: an operator's put of an unknown name makes the row,
-// below every revision, so code that declares the name later replaces it.
+// below every declaration, revision 0 too, so code that declares the name later replaces it.
 func schedulesByOperator(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc, next := f.scheduler(), f.now().Add(time.Hour)
@@ -78,8 +78,8 @@ func schedulesByOperator(t *testing.T, h Harness) {
 	if r := f.schedule(); r.Def.Revision != 0 || r.Def.Spec.Expr != "0 5 * * *" {
 		t.Fatalf("the row: revision %d, %q", r.Def.Revision, r.Def.Spec.Expr)
 	}
-	f.no("code declares it", sc.PutSchedule(f.ctx, schedRow(1, "0 2 * * *", "h1", next), false))
-	if r := f.schedule(); r.Def.Revision != 1 || r.Def.Spec.Expr != "0 2 * * *" || r.Hash != "h1" {
+	f.no("code declares it", sc.PutSchedule(f.ctx, schedRow(0, "0 2 * * *", "h1", next), false))
+	if r := f.schedule(); r.Def.Revision != 0 || r.Def.Spec.Expr != "0 2 * * *" || r.Hash != "h1" {
 		t.Fatalf("code did not replace the operator's row: %+v", r)
 	}
 }

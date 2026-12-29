@@ -79,6 +79,17 @@ var startFaults = []fault{
 			return b.Create(ctx, runs...)
 		}}
 	}},
+	{"a reset's kept children start again", []string{"child/every-pair-of-the-start-table"}, newRun(func(nr *engine.NewRun) { nr.KeepDone = false })},
+	{"a lifted refusal starts the child", []string{"child/every-pair-of-the-start-table"}, func(b *memory.Backend) on {
+		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+			cs, err := b.Create(ctx, runs...)
+			if err == nil && runs[0].Refused == nil && cs[0].Unstarted && !cs[0].Pruned {
+				cs[0].Unstarted = false
+			}
+			return cs, err
+		}}
+	}},
+	{"a refused start ends the child only", []string{"child/refused-over-an-idle-old-run-ends-it"}, changes(func(cs []journal.Change) []journal.Change { return cs[:min(1, len(cs))] })},
 	{"a stopping child is said to be started", []string{"child/still-stopping-wakes-the-parent-to-ask-again"}, always(on{created: func(c *engine.Created) { c.Stopping = false }})},
 	{"a claim ignores Manual", []string{"versions/manual-row-keeps-its-version"}, always(on{request: func(r *engine.ClaimRequest) { r.Manual = false }})},
 	{"an older build brings back its defaults", []string{"versions/defaults-are-the-latest-builds"}, func(*memory.Backend) on {

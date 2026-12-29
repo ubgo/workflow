@@ -24,7 +24,7 @@ func (b *Backend) PutSchedule(_ context.Context, row engine.ScheduleRow, byOpera
 		row.Next = old.Next // due: the tick is still to fire, or to be passed over by its misfire policy
 	}
 	switch {
-	case old == nil && byOperator: // below every revision code may declare
+	case old == nil && byOperator: // no hash: code never declared it
 		row.Def.Revision, row.Hash = 0, ""
 		b.sched[k] = &row
 	case old == nil:
@@ -33,7 +33,7 @@ func (b *Backend) PutSchedule(_ context.Context, row engine.ScheduleRow, byOpera
 	case byOperator: // spec, input and options; never the revision or the hash
 		row.Def.Revision, row.Hash, row.Paused, row.LastTick, row.LastRun = old.Def.Revision, old.Hash, old.Paused, old.LastTick, old.LastRun
 		*old = row
-	case row.Def.Revision > old.Def.Revision:
+	case row.Def.Revision > old.Def.Revision || old.Hash == "": // an operator's row is below every declaration
 		row.Paused, row.LastTick, row.LastRun = old.Paused, old.LastTick, old.LastRun
 		*old = row
 	case row.Def.Revision == old.Def.Revision && row.Hash != old.Hash:

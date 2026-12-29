@@ -185,6 +185,9 @@ func (b *Backend) FlowVersion(_ context.Context, op engine.FlowVersionOp) (engin
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	row := b.flows[op.Flow]
+	if row == nil && !op.Change { // a read stores nothing: the first claim makes the row, in the mode it asks for
+		return engine.FlowVersions{Flow: op.Flow, Mode: "fleet"}, nil
+	}
 	if row == nil {
 		row = &flowRow{mode: "fleet", nodes: map[string]*nodeRow{}, defaults: map[int]engine.ServedVersion{}, since: map[int]time.Time{}}
 		b.flows[op.Flow] = row
@@ -212,7 +215,7 @@ func (b *Backend) versionsOf(flow string, row *flowRow) engine.FlowVersions {
 		if !row.live(n, now) {
 			continue
 		}
-		info := engine.NodeInfo{Node: id, Seen: n.seen, Flows: map[string][]int{}}
+		info := engine.NodeInfo{Node: id, Seen: n.seen, Flows: map[string][]int{}, Bodies: map[string][]engine.ServedVersion{flow: clone(n.flow.Versions)}}
 		for _, v := range n.flow.Versions {
 			info.Flows[flow] = append(info.Flows[flow], v.Version)
 		}

@@ -210,13 +210,14 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 	if err != nil {
 		return err
 	}
+	r.tell(b.Changes, "")
 	return r.leased(ctx, req.Run, b.Lease, func() error {
 		changes, err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, Now: r.clock.Now()})
 		if err != nil {
 			_, _ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
 			return err
 		}
-		r.tell(changes, req.Run)
+		r.tell(changes, "")
 		return nil
 	})
 }
@@ -237,6 +238,7 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 		if err != nil {
 			return stopped{}, err
 		}
+		r.tell(b.Changes, "") // the run itself is in it when the Begin ended it: no pass will say so
 		req.Resume, req.Overdue = false, false
 		if b.Lease == (journal.Lease{}) {
 			if b.Status != StatusQueued {
@@ -351,6 +353,7 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 	run, at := req.Run, *b
 	pid := journal.NewPassID() // this pass's own id, on every notice it sends
 	end, started := passEnd{pass: pid, left: journal.PassGaveBack}, false
+	var changes []journal.Change
 	defer func() {
 		if !started {
 			return
@@ -359,15 +362,15 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 			func() {
 				defer func() { _ = recover() }() // an Observer that panics again: the panic to raise is the first
 				r.ended(d, run, at, end)
+				r.tell(changes, run)
 			}()
 			panic(v)
 		}
 		r.ended(d, run, at, end)
+		r.tell(changes, run) // what its write changed of other runs: after its own end
 	}()
 	var res journal.PassResult
 	var set journal.Settlement
-	var changes []journal.Change
-	defer func() { r.tell(changes, run) }() // after the pass's own end
 	err := r.leased(ctx, run, b.Lease, func() error {
 		started = true
 		r.status(d, run, at, pid, StatusRunning, nil)

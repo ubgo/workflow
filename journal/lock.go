@@ -63,6 +63,10 @@ type BeginRequest struct {
 	// call alone, and the effects and children inside it that it named
 	// (KeptInside).
 	KeepCompensated []string
+	// Refused, with Parent: this child will never start, and why; Pruned: its
+	// key's run is gone. Both only count where 6.2.3's table reaches them.
+	Refused *SavedError
+	Pruned  *PrunedChild
 }
 
 // Parent is the call that started a run.
@@ -79,7 +83,8 @@ type Parent struct {
 
 // Begun is what a pass is told about its run.
 type Begun struct {
-	Stopping        bool     // Store.Create: the child still runs the attempt a reset of its parent ended
+	Stopping        bool     // Store.Create: work of the child's old attempt still runs; the parent asks again when it ended
+	Unstarted       bool     // no run was started: the parent's call has a failed end (Refused, Pruned)
 	Changes         []Change // the status changes the write committed, but for the run it leased or created
 	Lease           Lease    // empty when the run had stopped, or is not due
 	Status          RunStatus

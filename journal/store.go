@@ -243,7 +243,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 		switch {
 		case st == nil && req.Operator:
 			return fmt.Errorf("%w: run %s", ErrNotFound, req.Run)
-		case st == nil:
+		case st == nil && req.Parent == nil:
 			if st, err = create(tx, req); err != nil {
 				return err
 			}
@@ -262,13 +262,21 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			b = st.lease(true)
 			return nil
 		default:
-			if err := st.same(req); err != nil {
-				return err
-			}
-			if req.Parent != nil {
-				if err := adopt(tx, st, req); err != nil {
+			if st != nil {
+				if err := st.same(req); err != nil {
 					return err
 				}
+			}
+			if req.Parent != nil {
+				c, err := startChild(tx, st, req, true)
+				if err != nil {
+					return err
+				}
+				if c.b.Unstarted {
+					b = c.b
+					return nil
+				}
+				st = c.st
 			}
 		}
 		if st.Status == RunRunning && req.Inline && req.Parent == nil && s.holds(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first (design question 40)
