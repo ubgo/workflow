@@ -1,4 +1,4 @@
-package workflow_test
+package memory_test
 
 import (
 	"context"
@@ -92,5 +92,42 @@ func TestInlineTellsWhatItsBeginChanged(t *testing.T) {
 	}
 	if n != 2 { // kid's detached one, cancelled when kid started again, and par's own when par ended
 		t.Errorf("%d cancelled notices of the grand children, want 2", n)
+	}
+}
+
+// A run asked to cancel while its pass runs, whose pass is then given back
+// (its Observer panics on the running notice), ends cancelled by that write:
+// the pass's own end says so, once.
+func TestInlineCancelledByAGiveBackIsThePassEnd(t *testing.T) {
+	be := memory.New()
+	var got []workflow.Observed
+	fl := workflow.Define("gb", func(ctx workflow.Ctx, v int) (int, error) { return v, nil })
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the Observer's panic did not reach the caller")
+			}
+		}()
+		_, _ = workflow.RunInline(context.Background(), fl, 1, workflow.Store(be.Inline()), workflow.RunIDOf("r1"), workflow.Observe(func(o workflow.Observed) {
+			got = append(got, o)
+			if o.Status == workflow.StatusRunning {
+				if _, err := be.Cancel(context.Background(), "r1"); err != nil {
+					t.Error(err)
+				}
+				panic("observer bug")
+			}
+		}))
+	}()
+	ends := 0
+	for _, o := range got {
+		if o.Status == workflow.StatusCancelled || o.Left != "" {
+			ends++
+			if o.Status != workflow.StatusCancelled || o.Left == "" || o.Pass == "" {
+				t.Errorf("the end %+v, want the pass's own, cancelled", o)
+			}
+		}
+	}
+	if ends != 1 {
+		t.Errorf("%d ends told, want 1: %+v", ends, got)
 	}
 }
