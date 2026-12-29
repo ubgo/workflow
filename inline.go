@@ -66,14 +66,22 @@ func WithErrors(t *ErrorCodes) InlineOption { return inlineFunc(func(r *inlineRu
 func Grace(d time.Duration) InlineOption { return inlineFunc(func(r *inlineRun) { r.grace = d }) }
 
 // RunIDOf names the run. With the id of a saved run it continues that run as
-// it stands, given the same input; a corrected input is a new run
+// it stands, given the same input; one that failed, at a call, before any or as
+// a plain job, answers with that failure. A corrected input is a new run
 // (ErrKeyConflict). The id follows the run key rules, or is one the library
 // made.
 func RunIDOf(id RunID) InlineOption { return inlineFunc(func(r *inlineRun) { r.id = id }) }
 
 // ResetFrom starts the next attempt of the run RunIDOf names from one of its
 // calls ("charge#0"), from "~start", or from "~body" for a plain job: what
-// came before stays, and everything from there runs again under its old keys.
+// came before stays, and everything from there runs again. A Do with the same
+// input sends its old key, unless it was declined; a Run sends a new one, and a
+// call without a key is simply made again. journal.PlanReset shows which, before
+// the reset.
+//
+// Once something of the run was given back, or may have been (a charge and its
+// refund), a reset that would go back over it changes nothing and returns ErrMisuse, a
+// *journal.ForwardError whose Ways say how to go on.
 func ResetFrom(key string) InlineOption { return inlineFunc(func(r *inlineRun) { r.reset = key }) }
 
 // NextKey gives the named calls of a ResetFrom a new key, so what they did is
@@ -142,7 +150,9 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 			return zero, err
 		}
 	}
-	req.Resume = r.id != "" && !r.dry
+	if req.Resume, err = r.resumes(ctx, fl, req.Run); err != nil {
+		return zero, err
+	}
 	r.caller = ctx
 	end, err := r.drive(ctx, fl, req, deadline{})
 	if v := r.hookBug.Load(); v != nil { // the run is settled as it would be without it: the host's bug goes on up
@@ -165,6 +175,22 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 		o.Error, o.Code, o.Type, o.Call = end.Err.Msg, end.Err.Code, end.Err.Type, end.Err.Call
 	}
 	return outcome[Out](ref, o)
+}
+
+// resumes reports whether a failed or changed run goes on over what it saved. A
+// plain job that failed saved nothing to go on over: it answers with why it
+// failed (4.7), but to a body of its version only; another one is refused by
+// the store.
+func (r *inlineRun) resumes(ctx context.Context, d Definition, run RunID) (bool, error) {
+	if r.id == "" || r.dry {
+		return false, nil
+	}
+	v, err := r.store.View(ctx, run)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	failedJob := v.Status == StatusFailed && !slices.ContainsFunc(v.Records, journal.Record.RunsOrWaits)
+	return err == nil && !(failedJob && journal.Takes(v.Pin, max(d.Version(), 1), d.UpgradeFrom())), err
 }
 
 // request is the first Begin of the run.
