@@ -68,7 +68,8 @@ func TestJSONPathsRepeatedKeys(t *testing.T) {
 		`{"card":{"n":"4242","n":"1"}}`:              `{"card":{"n":"[REDACTED]"}}`,
 		`[{"a":[{"b":1,"b":2}]}]`:                    `[{"a":[{"b":2}]}]`,
 		`{"a": {"b": 1}, "c": [{"b": 1}, {"b": 2}]}`: `{"a": {"b": 1}, "c": [{"b": 1}, {"b": 2}]}`,
-		`"text"`: `"text"`,
+		`"text"`:                     `"text"`,
+		`{"big": 1e999, "s": "a<b"}`: `{"big": 1e999, "s": "a<b"}`,
 	} {
 		if got := string(red.Redact(PayloadInfo{}, []byte(body))); got != want {
 			t.Errorf("%s: got %s, want %s", body, got, want)

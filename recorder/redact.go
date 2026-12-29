@@ -105,7 +105,9 @@ func (jp jsonPaths) Redact(_ PayloadInfo, body []byte) []byte {
 	}
 	// of two equal keys v holds the last alone, so a value under the first
 	// was never looked at: the body is written again without it
-	if !changed && !repeatsKey(json.NewDecoder(bytes.NewReader(body))) {
+	again := json.NewDecoder(bytes.NewReader(body))
+	again.UseNumber() // else a number no float64 holds is an error
+	if !changed && !repeatsKey(again) {
 		return body
 	}
 	out, err := json.Marshal(v)
