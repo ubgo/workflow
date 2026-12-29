@@ -185,14 +185,14 @@ type Created struct {
 
 // ClaimRequest names what a worker can run.
 type ClaimRequest struct {
-	Node  string                // the worker's node id
+	Node string // the worker's node id
 	// Manual makes a flow row this claim creates start in manual mode
 	// (ManualVersions); a row that exists keeps its mode.
 	Manual bool
-	Flows map[string]ServedFlow // by flow name
-	Max   int                   // 0: only record the node
-	Lease time.Duration         // the new leases end at Now()+Lease
-	Holds []string              // "codec:<name>", "seal:<id>", "hash:<id>"
+	Flows  map[string]ServedFlow // by flow name
+	Max    int                   // 0: only record the node
+	Lease  time.Duration         // the new leases end at Now()+Lease
+	Holds  []string              // "codec:<name>", "seal:<id>", "hash:<id>"
 	// LiveWithin is how recent a node's claim or renewal must be to count as
 	// live (fleet mode, Versions).
 	LiveWithin time.Duration

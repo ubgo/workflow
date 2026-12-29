@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -100,7 +101,8 @@ func History(records int, bytes int64) Option {
 }
 
 // Log sends the engine's own log lines (claim errors, stranded runs, a
-// failed renewal) to w as JSON; nil discards them.
+// failed renewal) to w as JSON; without it they go to stderr, and nil
+// discards them.
 func Log(w io.Writer) Option {
 	return optionFunc(func(o *options) {
 		if w == nil {
@@ -141,7 +143,7 @@ func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.
 // New makes an engine over a backend.
 func New(be Backend, opts ...Option) *Engine {
 	o := options{clock: clock.Real{}, codec: hostkit.JSON, poll: time.Second, lease: 30 * time.Second, giveBack: 30 * time.Second,
-		keptKeys: 90 * 24 * time.Hour, log: slog.New(slog.NewJSONHandler(io.Discard, nil))}
+		keptKeys: 90 * 24 * time.Hour, log: slog.New(slog.NewJSONHandler(os.Stderr, nil))}
 	for _, op := range opts {
 		op.engineOpt(&o)
 	}

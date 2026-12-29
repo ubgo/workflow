@@ -262,42 +262,84 @@ func (e *Engine) FlowVersions(ctx context.Context, flow string) (FlowVersions, e
 	return e.flowVersion(ctx, FlowVersionOp{Flow: flow})
 }
 
+// VersionOption is an option of SetCurrentVersion, RampVersion and FollowFleet.
+type VersionOption func(*versionChange)
+
+type versionChange struct {
+	reason   string
+	force    bool
+	expect   int64
+	expected bool
+}
+
+// Reason is kept in the version log beside who made the change.
+func Reason(s string) VersionOption { return func(c *versionChange) { c.reason = s } }
+
+// Expect makes the change only while the flow's setting is still at the
+// revision the caller read (FlowVersions.Rev), else ErrLeaseLost: two
+// operators never overwrite each other unseen.
+func Expect(rev int64) VersionOption {
+	return func(c *versionChange) { c.expect, c.expected = rev, true }
+}
+
+// Force allows a version no live worker serves: starts pinned to it wait for
+// a worker that does.
+func Force() VersionOption { return func(c *versionChange) { c.force = true } }
+
 // SetCurrentVersion makes v the version Ref starts and ticks are pinned to,
-// in manual mode, with no ramp. by names who changed it, for the log.
-func (e *Engine) SetCurrentVersion(ctx context.Context, flow string, v int, by string) error {
-	return e.changeVersion(ctx, FlowVersionOp{Flow: flow, Mode: "set", Current: v, By: by})
+// in manual mode, with no ramp. by names who changed it, for the log. A
+// version no live worker serves is refused (ErrMisuse) unless Force.
+func (e *Engine) SetCurrentVersion(ctx context.Context, flow string, v int, by string, opts ...VersionOption) error {
+	return e.changeVersion(ctx, flow, v, opts, func(FlowVersions) FlowVersionOp {
+		return FlowVersionOp{Mode: "set", Current: v, By: by}
+	})
 }
 
 // RampVersion sends pct percent of new Ref starts and ticks to version v,
-// the rest to the current version.
-func (e *Engine) RampVersion(ctx context.Context, flow string, v, pct int, by string) error {
+// the rest to the current version; 0 ends the ramp. A version no live worker
+// serves is refused (ErrMisuse) unless Force.
+func (e *Engine) RampVersion(ctx context.Context, flow string, v, pct int, by string, opts ...VersionOption) error {
 	if pct < 0 || pct > 100 {
 		return fmt.Errorf("%w: a ramp share is 0 to 100, not %d", workflow.ErrMisuse, pct)
+	}
+	served := v
+	if pct == 0 { // ending a ramp sends nothing to v
+		served = 0
+	}
+	return e.changeVersion(ctx, flow, served, opts, func(cur FlowVersions) FlowVersionOp {
+		return FlowVersionOp{Mode: "set", Current: cur.Current, Ramp: v, RampPct: pct, By: by}
+	})
+}
+
+// FollowFleet makes the current version follow the newest version every
+// live node serves (fleet mode).
+func (e *Engine) FollowFleet(ctx context.Context, flow, by string, opts ...VersionOption) error {
+	return e.changeVersion(ctx, flow, 0, opts, func(FlowVersions) FlowVersionOp { return FlowVersionOp{Mode: "fleet", By: by} })
+}
+
+// changeVersion makes one change of a flow's version setting under the
+// revision it read, or the one the caller expects. served is the version new
+// runs would be pinned to; 0: none to check.
+func (e *Engine) changeVersion(ctx context.Context, flow string, served int, opts []VersionOption, change func(FlowVersions) FlowVersionOp) error {
+	var c versionChange
+	for _, o := range opts {
+		o(&c)
 	}
 	cur, err := e.FlowVersions(ctx, flow)
 	if err != nil {
 		return err
 	}
-	return e.changeVersion(ctx, FlowVersionOp{Flow: flow, Mode: "set", Current: cur.Current, Ramp: v, RampPct: pct, By: by, Rev: cur.Rev})
-}
-
-// FollowFleet makes the current version follow the newest version every
-// live node serves (fleet mode).
-func (e *Engine) FollowFleet(ctx context.Context, flow, by string) error {
-	return e.changeVersion(ctx, FlowVersionOp{Flow: flow, Mode: "fleet", By: by})
-}
-
-// changeVersion writes a version change under the revision it read.
-func (e *Engine) changeVersion(ctx context.Context, op FlowVersionOp) error {
-	if op.Rev == 0 {
-		cur, err := e.FlowVersions(ctx, op.Flow)
-		if err != nil {
+	if served != 0 && !c.force {
+		if err := e.servedSomewhere(ctx, flow, served); err != nil {
 			return err
 		}
-		op.Rev = cur.Rev
 	}
-	op.Change = true
-	_, err := e.flowVersion(ctx, op)
+	op := change(cur)
+	op.Flow, op.Change, op.Rev, op.Reason = flow, true, cur.Rev, c.reason
+	if c.expected {
+		op.Rev = c.expect
+	}
+	_, err = e.flowVersion(ctx, op)
 	return err
 }
 

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -43,6 +44,9 @@ func (w *Worker) Schedule(defs ...workflow.ScheduleDef) error {
 	for _, d := range defs {
 		if err := d.Err(); err != nil {
 			return err
+		}
+		if slices.ContainsFunc(w.scheds, func(o workflow.ScheduleDef) bool { return o.Flow == d.Flow && o.Name == d.Name }) {
+			return fmt.Errorf("%w: schedule %s of flow %s is declared twice", workflow.ErrMisuse, d.Name, d.Flow)
 		}
 		w.scheds = append(w.scheds, d)
 	}
@@ -404,6 +408,7 @@ func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workfl
 	}
 	for _, r := range rows {
 		if r.Def.Flow == flow && r.Def.Name == name {
+			r.Def.Jitter = 0 // now, not somewhere in the spread
 			id, existing, err := e.startTick(ctx, r.Def, now)
 			var refused *tickRefusal
 			if errors.As(err, &refused) {
