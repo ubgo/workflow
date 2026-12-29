@@ -161,7 +161,7 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 		d.Advice = adviceFor(d, vs, a.Features())
 		if row.Status == workflow.StatusChanged {
 			if child, ok := a.changedChild(ctx, d.Children); ok {
-				d.Advice.Steps = append([]Step{childAdvice(child)}, d.Advice.Steps...)
+				d.Advice.Steps = append([]Step{childAdvice(child, d.unsettled())}, d.Advice.Steps...)
 			}
 		}
 	}

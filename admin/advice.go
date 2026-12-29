@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
 )
 
 // Advice is what an operator can do about a changed or failed run, in the
@@ -70,8 +71,12 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 		}
 		return a
 	}
-	switch d.Status {
-	case workflow.StatusChanged:
+	switch {
+	case d.unsettled():
+		a.Summary = "This run has to make a child again, and what the child did before stands, or may: doing it again could charge someone twice. The code is not at fault, and nothing was made again. An operator has to say what became of it."
+		a.Steps = append(a.Steps, step(OpReset, "Check what the error names, then reset with the answer it writes out",
+			"The run's error names each effect in question, and the reset to make: from which call, and which calls take a new key (NextKey) or are kept (KeepCompensated). A plain resume or reset stops at the same question while nothing about that child changed."), cancel)
+	case d.Status == workflow.StatusChanged:
 		a.Summary = fmt.Sprintf("The code deployed for flow %s version %d no longer makes the calls this run saved, so the run stopped at the first difference. Nothing after it ran, and nothing ran twice. A change to the calls a flow makes needs a new Version, with the old body kept for the runs that started on it.", d.Flow, d.Pin)
 		a.Steps = append(a.Steps, step("", "Deploy the old body again",
 			fmt.Sprintf("Put the body that started this run back as version %d of %s, beside the new code under a higher Version. Then resume this run: the old body finishes it.", d.Pin, d.Flow)))
@@ -82,7 +87,7 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 		}
 		a.Steps = append(a.Steps, step(OpMove, "Move it to a version that fits", moveDetail))
 		a.Steps = append(a.Steps, reset, cancel)
-	case workflow.StatusFailed:
+	case d.Status == workflow.StatusFailed:
 		a.Summary = "The run's code returned an error it did not handle. The run has not ended: it waits for an operator."
 		a.Steps = append(a.Steps, step(OpResume, "Fix the cause, then resume it",
 			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again."))
@@ -92,6 +97,12 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 		a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a resumed run waits until one does.", d.Pin, d.Flow)
 	}
 	return a
+}
+
+// unsettled reports whether the run stopped with a question about a child it
+// has to make again, or because a child of it did.
+func (d RunDetail) unsettled() bool {
+	return d.Status == workflow.StatusChanged && d.Error != nil && slices.Contains(strings.Split(d.Error.Code, "+"), journal.CodeUnsettled)
 }
 
 // job is the advice for a plain job: it saved no call to go on over, so it is
@@ -118,7 +129,11 @@ func (a *Advice) job(d RunDetail, served []string, step func(op Operation, title
 
 // childAdvice is the first step for a run stopped because a child stopped as
 // changed: the child is what needs fixing.
-func childAdvice(child workflow.RunID) Step {
+func childAdvice(child workflow.RunID, unsettled bool) Step {
+	if unsettled {
+		return Step{Op: "", Run: child, Supported: true, Title: "Answer it on the child run " + string(child),
+			Detail: "The question is about a child of that run. Open it and answer it there: this run then needs nothing and wakes by itself. Or answer it here, for everything in that child at once."}
+	}
 	return Step{Op: "", Run: child, Supported: true, Title: "Fix the child run " + string(child),
 		Detail: "A child this run waits on stopped as changed. Fix the child (open it): this run needs nothing and wakes by itself when the child is resumed, reset or cancelled."}
 }
