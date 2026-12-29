@@ -15,8 +15,9 @@ import (
 
 // Hooks returns the host's call hooks: one span per try of a call that
 // really runs (a Do, a Run), and one MetricTryDuration sample. Before starts
-// the span as a child of the run's span for this pass (the Observer's, found
-// by CallInfo.Run), or as a new root when no run span is open here; After
+// the span as a child of the run's span for the try's own pass (the Observer's,
+// found by CallInfo.Pass), or as a new root when that pass has no span open
+// here, never under another pass of the run; After
 // ends it. A saved result that a pass returns runs no try, so it
 // makes no span. Give a host both: engine.Hook(inst.Hooks()) and
 // engine.Observe(inst.Observer()).
@@ -38,10 +39,10 @@ func (i *Instrumentation) before(ctx context.Context, c workflow.CallInfo) conte
 	start := i.cfg.clock.Now()
 	opts := []trace.SpanStartOption{trace.WithTimestamp(start), trace.WithAttributes(i.callAttrs(c)...)}
 	parent := ctx
-	if sc, ok := i.runs.touch(c.Run, start); ok {
+	if sc, ok := i.runs.touch(c.Pass, start); ok {
 		parent = trace.ContextWithSpanContext(ctx, sc)
 	} else {
-		// no run span open here: a new root, never a child of whatever span
+		// no span open here for this pass: a new root, never a child of whatever span
 		// the ctx holds (a worker's start span would collect every try)
 		opts = append(opts, trace.WithNewRoot())
 	}
@@ -55,7 +56,7 @@ func (i *Instrumentation) after(ctx context.Context, c workflow.CallInfo, r work
 		return
 	}
 	end := i.cfg.clock.Now()
-	i.runs.touch(c.Run, end)
+	i.runs.touch(c.Pass, end)
 	o := outcomeOf(r)
 	t.span.SetAttributes(attribute.String(AttrCallOutcome, string(o)))
 	if r.Err != nil && o != OutcomeSnooze { // a snooze is no failure

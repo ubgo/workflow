@@ -13,15 +13,14 @@ import (
 )
 
 // Observer returns the host Observer. From the run status events it makes
-// one span per pass of a run: opened on the running notice, ended on the
-// notice that ends the pass (Observed.Left), on time, with the status the
-// pass settled or how it left without one (workflow.run.left). It counts run
-// status changes and run ends (MetricRunStatus, MetricRunEnds), and saved
+// one span per pass of a run, kept by Observed.Pass: opened on the pass's
+// running notice, ended on the one notice that ends that pass
+// (Observed.Left), on time, with the status the pass settled or how it left
+// without one (workflow.run.left). It counts run status changes and run ends (MetricRunStatus, MetricRunEnds), and saved
 // call records with the duration of finished calls (MetricCallRecords,
 // MetricCallDuration). A host shows each thing at most once, so after a crash
-// the counts can be short by one; an end shown twice with no other status
-// between (the same status, generation and attempt) is counted once and ends
-// nothing twice. It never blocks.
+// the counts can be short by one, and no notice is counted twice. It never
+// blocks.
 func (i *Instrumentation) Observer() workflow.Observer {
 	return func(o workflow.Observed) {
 		if o.Status == "" && o.Left == "" {
@@ -29,7 +28,7 @@ func (i *Instrumentation) Observer() workflow.Observer {
 			return
 		}
 		i.runSpan(o)
-		if o.Status == "" || i.runs.repeat(o) {
+		if o.Status == "" {
 			return
 		}
 		ctx := context.Background()
@@ -41,19 +40,23 @@ func (i *Instrumentation) Observer() workflow.Observer {
 	}
 }
 
-// runSpan opens or ends the span of the run's pass. A status shown during a
-// pass without ending it (an operator's call, RunInline's continued) is an
-// event on the pass's span.
+// runSpan opens or ends the span of the notice's pass. A status a pass shows
+// without ending (RunInline's continued) is an event on its span. A notice no
+// pass sent (a run created, an operator's call) has no pass id and touches no
+// span: which of the run's passes it met, if any, is not known.
 func (i *Instrumentation) runSpan(o workflow.Observed) {
+	if o.Pass == "" {
+		return
+	}
 	now := i.cfg.clock.Now()
 	switch {
 	case o.Left != "":
-		if span := i.runs.end(o.Run); span != nil {
+		if span := i.runs.end(o.Pass); span != nil {
 			endRun(span, o, now)
 		}
 		return
 	case o.Status != journal.RunRunning:
-		if span := i.runs.span(o.Run); span != nil {
+		if span := i.runs.span(o.Pass); span != nil {
 			span.AddEvent(EventRunStatus, trace.WithTimestamp(now), trace.WithAttributes(attribute.String(AttrRunStatus, string(o.Status))))
 		}
 		return
@@ -65,9 +68,8 @@ func (i *Instrumentation) runSpan(o workflow.Observed) {
 		attribute.Int(AttrRunGeneration, o.Generation),
 		attribute.Int(AttrRunAttempt, o.Attempt),
 	))
-	// the run's earlier pass, whose end notice never came: it ends as lost, at
-	// its last activity
-	for _, l := range i.runs.start(o.Run, span, now) {
+	// a pass pushed out of the full table: it ends as lost, at its last activity
+	for _, l := range i.runs.start(o.Pass, span, now) {
 		endLost(l)
 	}
 }

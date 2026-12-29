@@ -177,6 +177,26 @@ func snoozeCase(t *testing.T, snooze error) {
 	}
 }
 
+// A snooze past the call's limit fails the call before the After runs, so the
+// try is an error like any other, not a snooze.
+func TestSnoozePastItsLimitIsAnError(t *testing.T) {
+	r := newRig(t)
+	fl := doFlow("otel-oversnooze", tries(workflow.Snooze(time.Hour)), workflow.Retry(workflow.RetryPolicy{Attempts: 3, Until: time.Minute}))
+	if _, err := inline(r, context.Background(), fl, item{1}); err == nil {
+		t.Fatal("the run did not fail")
+	}
+	do := r.named("workflow.do charge")
+	if len(do) != 1 || str(t, do[0], wfotel.AttrCallOutcome) != "error" || do[0].Status().Code != codes.Error || !strings.Contains(do[0].Status().Description, "Until") {
+		t.Fatalf("spans %v", r.ended())
+	}
+	if n := r.count(wfotel.MetricTryDuration, attribute.String(wfotel.AttrCallOutcome, "snooze")); n != 0 {
+		t.Errorf("snooze try samples %d", n)
+	}
+	if n := r.sum(wfotel.MetricCallRecords, attribute.String(wfotel.AttrCallStatus, "failed")); n != 1 {
+		t.Errorf("failed records %d", n)
+	}
+}
+
 func TestPermanentFailure(t *testing.T) {
 	r := newRig(t)
 	_, err := inline(r, context.Background(), doFlow("otel-perm", tries(workflow.Permanent(errors.New("declined")))), item{1})
@@ -337,8 +357,8 @@ func TestFailedRunSpan(t *testing.T) {
 func TestCancelledRunSpan(t *testing.T) {
 	r := newRig(t)
 	obs := r.inst.Observer()
-	obs(workflow.Observed{Run: "r_c", Flow: "direct", Status: workflow.StatusRunning})
-	obs(workflow.Observed{Run: "r_c", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusCancelled, Err: workflow.ErrCancelled, Code: "cancelled"})
+	obs(workflow.Observed{Run: "r_c", Pass: "p_c", Flow: "direct", Status: workflow.StatusRunning})
+	obs(workflow.Observed{Run: "r_c", Pass: "p_c", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusCancelled, Err: workflow.ErrCancelled, Code: "cancelled"})
 	run := r.named("workflow.flow direct")
 	if len(run) != 1 || str(t, run[0], wfotel.AttrRunStatus) != "cancelled" || run[0].Status().Code != codes.Unset || len(run[0].Events()) != 0 {
 		t.Fatalf("spans %v", r.ended())
@@ -361,35 +381,38 @@ func lost(t *testing.T, s sdktrace.ReadOnlySpan, want time.Time) {
 	}
 }
 
-// A pass whose end was never shown ends when the run's next pass starts,
-// marked lost at its last activity; an end with no open pass makes no span.
-func TestLostPassEndsAtTheNext(t *testing.T) {
+// The run's next pass does not end a pass whose end was not shown: the two may
+// overlap. The lost one ends at Shutdown, at its last activity; an end of a
+// pass with no open span makes no span.
+func TestNextPassLeavesALostOneOpen(t *testing.T) {
 	clk := clock.NewFake(t0)
 	r := newRig(t, wfotel.WithClock(clk))
 	obs := r.inst.Observer()
-	obs(workflow.Observed{Run: "r_x", Flow: "direct", Status: workflow.StatusRunning})
+	obs(workflow.Observed{Run: "r_x", Pass: "p_lost", Flow: "direct", Status: workflow.StatusRunning})
 	clk.Advance(time.Hour)
+	obs(workflow.Observed{Run: "r_x", Pass: "p_next", Flow: "direct", Status: workflow.StatusRunning})
 	if n := len(r.ended()); n != 0 {
 		t.Fatalf("%d spans ended early", n)
 	}
-	obs(workflow.Observed{Run: "r_x", Flow: "direct", Status: workflow.StatusRunning})
+	obs(workflow.Observed{Run: "r_x", Pass: "p_next", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
+	obs(workflow.Observed{Run: "r_x", Pass: "p_next", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
+	obs(workflow.Observed{Run: "r_y", Pass: "p_y", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusQueued})
 	ended := r.named("workflow.flow direct")
 	if len(ended) != 1 {
-		t.Fatalf("spans %v", r.ended())
+		t.Fatalf("%d run spans, want 1", len(ended))
 	}
-	lost(t, ended[0], t0)
-	if !ended[0].StartTime().Equal(t0) {
-		t.Errorf("started at %v, not by the clock", ended[0].StartTime())
+	if _, has := attr(ended[0], wfotel.AttrRunLost); has || !ended[0].EndTime().Equal(t0.Add(time.Hour)) {
+		t.Errorf("a shown end %v at %v", ended[0].Attributes(), ended[0].EndTime())
 	}
-	obs(workflow.Observed{Run: "r_x", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
-	obs(workflow.Observed{Run: "r_x", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
-	obs(workflow.Observed{Run: "r_y", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusQueued})
-	ended = r.named("workflow.flow direct")
-	if len(ended) != 2 {
-		t.Fatalf("%d run spans, want 2", len(ended))
+	if err := r.inst.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	if _, has := attr(ended[1], wfotel.AttrRunLost); has || !ended[1].EndTime().Equal(t0.Add(time.Hour)) {
-		t.Errorf("a shown end %v at %v", ended[1].Attributes(), ended[1].EndTime())
+	if ended = r.named("workflow.flow direct"); len(ended) != 2 {
+		t.Fatalf("%d run spans after Shutdown, want 2", len(ended))
+	}
+	lost(t, ended[1], t0)
+	if !ended[1].StartTime().Equal(t0) {
+		t.Errorf("started at %v, not by the clock", ended[1].StartTime())
 	}
 }
 
@@ -399,9 +422,9 @@ func TestLastActivityFromTries(t *testing.T) {
 	clk := clock.NewFake(t0)
 	r := newRig(t, wfotel.WithClock(clk))
 	obs, hooks := r.inst.Observer(), r.inst.Hooks()
-	obs(workflow.Observed{Run: "r_a", Flow: "direct", Status: workflow.StatusRunning})
+	obs(workflow.Observed{Run: "r_a", Pass: "p_a", Flow: "direct", Status: workflow.StatusRunning})
 	clk.Advance(time.Minute)
-	info := workflow.CallInfo{Run: "r_a", Key: "charge#0", Kind: "do", Action: "charge"}
+	info := workflow.CallInfo{Run: "r_a", Pass: "p_a", Key: "charge#0", Kind: "do", Action: "charge"}
 	ctx := hooks.Before(context.Background(), info)
 	clk.Advance(time.Minute)
 	hooks.After(ctx, info, workflow.CallResult{})
@@ -425,9 +448,9 @@ func TestShutdownEndsOpenPasses(t *testing.T) {
 	clk := clock.NewFake(t0)
 	r := newRig(t, wfotel.WithClock(clk))
 	obs := r.inst.Observer()
-	obs(workflow.Observed{Run: "r_1", Flow: "direct", Status: workflow.StatusRunning})
+	obs(workflow.Observed{Run: "r_1", Pass: "p_1", Flow: "direct", Status: workflow.StatusRunning})
 	clk.Advance(time.Second)
-	obs(workflow.Observed{Run: "r_2", Flow: "direct", Status: workflow.StatusRunning})
+	obs(workflow.Observed{Run: "r_2", Pass: "p_2", Flow: "direct", Status: workflow.StatusRunning})
 	clk.Advance(time.Hour)
 	if err := r.inst.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
@@ -438,41 +461,44 @@ func TestShutdownEndsOpenPasses(t *testing.T) {
 	}
 	lost(t, ended[0], t0)
 	lost(t, ended[1], t0.Add(time.Second))
-	obs(workflow.Observed{Run: "r_1", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
-	obs(workflow.Observed{Run: "r_3", Flow: "direct", Status: workflow.StatusRunning})
-	obs(workflow.Observed{Run: "r_3", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
+	obs(workflow.Observed{Run: "r_1", Pass: "p_1", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
+	obs(workflow.Observed{Run: "r_3", Pass: "p_3", Flow: "direct", Status: workflow.StatusRunning})
+	obs(workflow.Observed{Run: "r_3", Pass: "p_3", Flow: "direct", Left: journal.PassSettled, Status: workflow.StatusDone})
 	if ended = r.named("workflow.flow direct"); len(ended) != 3 || str(t, ended[2], wfotel.AttrRun) != "r_3" {
 		t.Errorf("after Shutdown: %v", r.ended())
 	}
 }
 
 // Past 10,000 open passes the oldest is ended, so lost passes never grow the
-// table without bound. A run's new pass is the newest, whatever its run's
-// earlier pass was.
+// table without bound, whichever run it is of.
 func TestOpenRunsAreBounded(t *testing.T) {
 	clk := clock.NewFake(t0)
 	r := newRig(t, wfotel.WithClock(clk))
 	obs := r.inst.Observer()
 	const max = 10_000
 	id := func(n int) workflow.RunID { return workflow.RunID(fmt.Sprintf("r_%05d", n)) }
-	for n := range max - 1 {
-		obs(workflow.Observed{Run: id(n), Flow: "bounded", Status: workflow.StatusRunning})
+	start := func(run workflow.RunID, pass string) {
+		obs(workflow.Observed{Run: run, Pass: pass, Flow: "bounded", Status: workflow.StatusRunning})
+	}
+	for n := range max {
+		start(id(n), fmt.Sprintf("p_%05d", n))
+	}
+	if n := len(r.ended()); n != 0 {
+		t.Fatalf("%d spans ended before the table was full", n)
 	}
 	clk.Advance(time.Minute)
-	obs(workflow.Observed{Run: id(0), Flow: "bounded", Status: workflow.StatusRunning})       // replaces r_00000's pass; the table is not full
-	obs(workflow.Observed{Run: id(max - 1), Flow: "bounded", Status: workflow.StatusRunning}) // now it is
-	obs(workflow.Observed{Run: id(max), Flow: "bounded", Status: workflow.StatusRunning})
+	start(id(0), "p_second") // r_00000's second pass: the oldest, its first, goes
+	start(id(max), "p_last")
 	ended := r.named("workflow.flow bounded")
 	if len(ended) != 2 {
-		t.Fatalf("%d spans ended, want the replaced one and the oldest", len(ended))
+		t.Fatalf("%d spans ended, want the two oldest", len(ended))
 	}
-	if got := str(t, ended[0], wfotel.AttrRun); got != "r_00000" {
-		t.Errorf("replaced %q", got)
+	for n, s := range ended {
+		if got := str(t, s, wfotel.AttrRun); got != string(id(n)) {
+			t.Errorf("evicted %q, not the oldest", got)
+		}
+		lost(t, s, t0)
 	}
-	if got := str(t, ended[1], wfotel.AttrRun); got != "r_00001" {
-		t.Errorf("evicted %q, not the oldest", got)
-	}
-	lost(t, ended[1], t0)
 }
 
 // A panic's saved text holds its stack: the status keeps its first line, the
@@ -559,9 +585,9 @@ func TestPassLeftUnsettled(t *testing.T) {
 	obs := r.inst.Observer()
 	for _, left := range []journal.PassLeft{journal.PassGaveBack, journal.PassStopped, journal.PassLeaseLost, journal.PassSettleFailed} {
 		run := workflow.RunID("r_" + strings.ReplaceAll(string(left), " ", "_"))
-		obs(workflow.Observed{Run: run, Flow: "left", Status: workflow.StatusRunning})
+		obs(workflow.Observed{Run: run, Pass: "p_" + string(run), Flow: "left", Status: workflow.StatusRunning})
 		clk.Advance(time.Second)
-		obs(workflow.Observed{Run: run, Flow: "left", Left: left})
+		obs(workflow.Observed{Run: run, Pass: "p_" + string(run), Flow: "left", Left: left})
 		ended := r.named("workflow.flow left")
 		s := ended[len(ended)-1]
 		if str(t, s, wfotel.AttrRun) != string(run) || str(t, s, wfotel.AttrRunLeft) != string(left) || !s.EndTime().Equal(clk.Now()) {
@@ -581,51 +607,30 @@ func TestPassLeftUnsettled(t *testing.T) {
 	}
 }
 
-// An end shown twice (the engine's rare double cancelled) ends the span once
-// and counts the run end once; an end after another status is counted again.
-func TestDuplicateEnd(t *testing.T) {
+// Every end a host shows is counted: a run cancelled by an operator has no
+// pass and no span, and a run that fails, is resumed and fails again at the
+// same attempt ended twice, in two spans.
+func TestRunEndsAreCounted(t *testing.T) {
 	r := newRig(t)
 	obs := r.inst.Observer()
-	cancelled := workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusCancelled, Err: workflow.ErrCancelled, Code: "cancelled"}
-	obs(workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusRunning})
-	op := cancelled // an operator's cancel during the pass, then the pass's own end, then the end again
-	obs(op)
-	end := cancelled
-	end.Left = journal.PassSettled
-	obs(end)
-	obs(end)
-	run := r.named("workflow.flow dup")
-	if len(run) != 1 || str(t, run[0], wfotel.AttrRunStatus) != "cancelled" {
-		t.Fatalf("spans %v", r.ended())
+	notice := func(run workflow.RunID, pass string, s workflow.RunStatus, left journal.PassLeft) {
+		obs(workflow.Observed{Run: run, Pass: pass, Flow: "ends", Generation: 1, Attempt: 1, Status: s, Left: left})
 	}
-	flow := attribute.String(wfotel.AttrFlow, "dup")
-	if n := r.sum(wfotel.MetricRunEnds, flow); n != 1 {
-		t.Errorf("run ends %d, want 1", n)
+	notice("r_c", "", workflow.StatusCancelled, "")
+	flow := attribute.String(wfotel.AttrFlow, "ends")
+	if n := r.sum(wfotel.MetricRunEnds, flow); n != 1 || len(r.ended()) != 0 {
+		t.Errorf("an operator's cancel: %d run ends and %d spans, want 1 and none", n, len(r.ended()))
 	}
-	if n := r.sum(wfotel.MetricRunStatus, flow, attribute.String(wfotel.AttrRunStatus, "cancelled")); n != 1 {
-		t.Errorf("cancelled changes %d, want 1", n)
+	for _, pass := range []string{"p_1", "p_2"} {
+		notice("r_f", pass, workflow.StatusRunning, "")
+		notice("r_f", pass, workflow.StatusFailed, journal.PassSettled)
+		notice("r_f", "", workflow.StatusQueued, "") // resumed
 	}
-	// resumed and failed again at the same attempt: a new end
-	failed := workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Left: journal.PassSettled, Status: workflow.StatusFailed}
-	obs(workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusRunning})
-	obs(failed)
-	obs(workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusQueued})
-	obs(workflow.Observed{Run: "r_d", Flow: "dup", Generation: 1, Attempt: 1, Status: workflow.StatusRunning})
-	obs(failed)
-	if n := r.sum(wfotel.MetricRunEnds, flow); n != 3 {
-		t.Errorf("run ends %d, want 3", n)
+	if n := r.sum(wfotel.MetricRunEnds, flow, attribute.String(wfotel.AttrRunStatus, "failed")); n != 2 {
+		t.Errorf("failed runs %d, want 2", n)
 	}
-	if n := len(r.named("workflow.flow dup")); n != 3 {
-		t.Errorf("%d spans, want 3", n)
-	}
-	// an end that differs in its status or its attempt is not a repeat
-	other := failed
-	other.Status = workflow.StatusCancelled
-	obs(other)
-	other.Attempt = 2
-	obs(other)
-	if n := r.sum(wfotel.MetricRunEnds, flow); n != 5 {
-		t.Errorf("run ends %d, want 5", n)
+	if n := len(r.named("workflow.flow ends")); n != 2 {
+		t.Errorf("%d spans, want 2", n)
 	}
 }
 
@@ -636,7 +641,7 @@ func BenchmarkRunStartFull(b *testing.B) {
 	}
 	obs := inst.Observer()
 	for n := range 10_000 {
-		obs(workflow.Observed{Run: workflow.RunID(fmt.Sprintf("r_%05d", n)), Flow: "bench", Status: workflow.StatusRunning})
+		obs(workflow.Observed{Run: "r", Pass: fmt.Sprintf("p_%05d", n), Flow: "bench", Status: workflow.StatusRunning})
 	}
 	ids := make([]workflow.RunID, b.N)
 	for n := range ids {
@@ -644,7 +649,7 @@ func BenchmarkRunStartFull(b *testing.B) {
 	}
 	b.ResetTimer()
 	for n := range b.N {
-		obs(workflow.Observed{Run: ids[n], Flow: "bench", Status: workflow.StatusRunning})
+		obs(workflow.Observed{Run: ids[n], Pass: string(ids[n]), Flow: "bench", Status: workflow.StatusRunning})
 	}
 }
 

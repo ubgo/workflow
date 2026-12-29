@@ -6,180 +6,117 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ubgo/workflow"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
 
-// maxOpenRuns is a floor: the most runs each of the Instrumentation's two
-// tables keeps (open pass spans, and runs whose end was counted). A pass's
-// span ends on the notice that ends the pass (Observed.Left); one whose
+// maxOpen is a floor: the most open pass spans the Instrumentation keeps. A
+// pass's span ends on the notice that ends the pass (Observed.Left); one whose
 // notice never comes (the process died, or an Observer before this one
 // panicked) stays open, and past this many the oldest is ended as lost, so a
 // long-lived process never grows without bound.
-const maxOpenRuns = 10_000
+const maxOpen = 10_000
 
-// lru is a table by run id, in a list ordered by when each entry was put, so
-// the oldest is found and dropped at once. Its lock is runSpans'.
-type lru[V any] struct {
-	order list.List // of *entry[V], oldest first
-	byRun map[workflow.RunID]*list.Element
-}
-
-type entry[V any] struct {
-	run workflow.RunID
-	v   V
-}
-
-// put keeps v as run's entry, the newest. It returns the entry it replaced
-// and the oldest entry when the table was full.
-func (t *lru[V]) put(run workflow.RunID, v V) (out []V) {
-	if t.byRun == nil {
-		t.byRun = map[workflow.RunID]*list.Element{}
-	}
-	if old, ok := t.take(run); ok {
-		out = append(out, old)
-	}
-	if len(t.byRun) >= maxOpenRuns {
-		out = append(out, t.remove(t.order.Front()))
-	}
-	t.byRun[run] = t.order.PushBack(&entry[V]{run: run, v: v})
-	return out
-}
-
-// get is run's entry.
-func (t *lru[V]) get(run workflow.RunID) (V, bool) {
-	e, ok := t.byRun[run]
-	if !ok {
-		var zero V
-		return zero, false
-	}
-	return e.Value.(*entry[V]).v, true
-}
-
-// take removes run's entry and returns it.
-func (t *lru[V]) take(run workflow.RunID) (V, bool) {
-	e, ok := t.byRun[run]
-	if !ok {
-		var zero V
-		return zero, false
-	}
-	return t.remove(e), true
-}
-
-func (t *lru[V]) remove(e *list.Element) V {
-	en := t.order.Remove(e).(*entry[V])
-	delete(t.byRun, en.run)
-	return en.v
-}
-
-// drain removes every entry, oldest first.
-func (t *lru[V]) drain() []V {
-	out := make([]V, 0, len(t.byRun))
-	for e := t.order.Front(); e != nil; e = t.order.Front() {
-		out = append(out, t.remove(e))
-	}
-	return out
-}
-
-// openRun is the span of one run's pass in this process.
-type openRun struct {
+// openPass is the span of one pass in this process.
+type openPass struct {
+	pass string
 	span trace.Span
 	last time.Time // the pass's last activity: its start, or a try's start or end
 }
 
-// endMark is how a run's last counted end was shown, to drop a notice that
-// repeats it.
-type endMark struct {
-	status     workflow.RunStatus
-	generation int
-	attempt    int
-}
-
-// runSpans are the run spans open in this process (a run has at most one
-// pass at a time), and the run ends counted since each run's last status
-// that was not an end.
+// runSpans are the run spans open in this process, by pass id: two passes of
+// one run may overlap (one whose lease was lost runs on while another claims
+// the run), so the run's id never names a span. They are listed in the order
+// they opened, so the oldest is found and dropped at once.
+//
+// A pass id no span is open for ("", which a notice no pass sent carries, a
+// pass whose running notice was never seen, or one already ended) finds
+// nothing: no other pass's span is ever used in its place.
 type runSpans struct {
-	mu    sync.Mutex
-	open  lru[*openRun]
-	ended lru[endMark]
+	mu     sync.Mutex
+	order  list.List // of *openPass, oldest first
+	byPass map[string]*list.Element
 }
 
-// start keeps span as the run's open span, opened at now. It returns the
-// span it replaced (the run's earlier pass, whose end was never shown) and
-// the oldest span when the table is full, for the caller to end as lost.
-func (r *runSpans) start(run workflow.RunID, span trace.Span, now time.Time) []*openRun {
+// start keeps span as the pass's open span, opened at now. It returns the
+// oldest span when the table is full, for the caller to end as lost (and the
+// span it replaced, should a host show one pass's start twice).
+func (r *runSpans) start(pass string, span trace.Span, now time.Time) (out []*openPass) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.open.put(run, &openRun{span: span, last: now})
+	if r.byPass == nil {
+		r.byPass = map[string]*list.Element{}
+	}
+	if e, ok := r.byPass[pass]; ok {
+		out = append(out, r.remove(e))
+	}
+	if len(r.byPass) >= maxOpen {
+		out = append(out, r.remove(r.order.Front()))
+	}
+	r.byPass[pass] = r.order.PushBack(&openPass{pass: pass, span: span, last: now})
+	return out
 }
 
-// end takes the run's open span out of the table, nil when none is open.
-func (r *runSpans) end(run workflow.RunID) trace.Span {
+// remove takes e out of the table; the caller holds the lock.
+func (r *runSpans) remove(e *list.Element) *openPass {
+	o := r.order.Remove(e).(*openPass)
+	delete(r.byPass, o.pass)
+	return o
+}
+
+// end takes the pass's open span out of the table, nil when none is open.
+func (r *runSpans) end(pass string) trace.Span {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	o, ok := r.open.take(run)
+	e, ok := r.byPass[pass]
 	if !ok {
 		return nil
 	}
-	return o.span
+	return r.remove(e).span
 }
 
-// span is the run's open span, nil when none is open.
-func (r *runSpans) span(run workflow.RunID) trace.Span {
+// span is the pass's open span, nil when none is open.
+func (r *runSpans) span(pass string) trace.Span {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	o, ok := r.open.get(run)
+	e, ok := r.byPass[pass]
 	if !ok {
 		return nil
 	}
-	return o.span
+	return e.Value.(*openPass).span
 }
 
-// touch is the run's open span, for a try's span to be its child, with its
+// touch is the pass's open span, for a try's span to be its child, with its
 // last activity moved to now.
-func (r *runSpans) touch(run workflow.RunID, now time.Time) (trace.SpanContext, bool) {
+func (r *runSpans) touch(pass string, now time.Time) (trace.SpanContext, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	o, ok := r.open.get(run)
+	e, ok := r.byPass[pass]
 	if !ok {
 		return trace.SpanContext{}, false
 	}
+	o := e.Value.(*openPass)
 	if now.After(o.last) {
 		o.last = now
 	}
 	return o.span.SpanContext(), true
 }
 
-// repeat reports whether a status notice repeats the end last counted for
-// its run, with no other status between; it keeps an end as the mark and
-// clears the mark on any other status.
-func (r *runSpans) repeat(o workflow.Observed) bool {
+// drain takes every open span out of the table, oldest first.
+func (r *runSpans) drain() []*openPass {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !o.Status.Stopped() {
-		r.ended.take(o.Run)
-		return false
+	out := make([]*openPass, 0, len(r.byPass))
+	for e := r.order.Front(); e != nil; e = r.order.Front() {
+		out = append(out, r.remove(e))
 	}
-	m := endMark{o.Status, o.Generation, o.Attempt}
-	if last, ok := r.ended.get(o.Run); ok && last == m {
-		return true
-	}
-	r.ended.put(o.Run, m)
-	return false
-}
-
-// drain takes every open span out of the table.
-func (r *runSpans) drain() []*openRun {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.open.drain()
+	return out
 }
 
 // endLost ends a pass's span whose end the host never showed: marked lost,
 // with no status, at the pass's last activity, so its length is what this
 // process saw of the pass and not the time until it was noticed.
-func endLost(o *openRun) {
+func endLost(o *openPass) {
 	o.span.SetAttributes(attribute.Bool(AttrRunLost, true))
 	o.span.End(trace.WithTimestamp(o.last))
 }

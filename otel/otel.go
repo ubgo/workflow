@@ -13,10 +13,9 @@ import (
 )
 
 // Instrumentation makes the Hooks and the Observer of one tracer and one
-// meter. The only state it keeps is the span of each run's pass open in this
+// meter. The only state it keeps is the span of each pass open in this
 // process, which the Observer opens and ends and the Hooks parent their spans
-// from, and each run's last counted end, to drop a repeated one; both are
-// bounded, and one value serves every host of the process.
+// from; it is bounded, and one value serves every host of the process.
 type Instrumentation struct {
 	cfg       config
 	tracer    trace.Tracer
@@ -30,7 +29,7 @@ type Instrumentation struct {
 
 // New builds the instrumentation. Give it to a host twice: its Hooks
 // (engine.Hook, workflow.Hook) and its Observer (engine.Observe,
-// workflow.Observe). A try's span finds its run's span only when the same
+// workflow.Observe). A try's span finds its pass's span only when the same
 // host has both. An error comes only from the meter.
 func New(opts ...Option) (*Instrumentation, error) {
 	c := config{spanName: SpanName, runSpanName: RunSpanName, clock: clock.Real{}}

@@ -25,9 +25,8 @@ const (
 	AttrLabelPrefix   = "workflow.label."         // call spans only, with WithLabels or WithAllLabels: workflow.label.<key>
 )
 
-// EventRunStatus is the event a pass's span gets for a status shown during
-// the pass that does not end it (an operator's call, RunInline's continued),
-// with AttrRunStatus.
+// EventRunStatus is the event a pass's span gets for a status the pass shows
+// without ending (RunInline's continued), with AttrRunStatus.
 const EventRunStatus = "workflow.run.status"
 
 // The metric names.
