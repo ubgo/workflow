@@ -203,4 +203,5 @@
 /legacy/examples/worker-wakeup/worker-wakeup
 /legacy/examples/workflow-json/workflow-json
 /legacy/scripts/admin-screenshots/admin-screenshots
+/bench/bench
 # END build output

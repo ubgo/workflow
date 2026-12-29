@@ -75,9 +75,22 @@ tasks:
       - task: bin:check
       - task: vet
       - task: test
+      - task: bench:check
       - task: gomin
       - task: docs:wrap
       - task: docs:words
+
+  bench:
+    desc: Run the benchmark of sqlstore against River on one Postgres (BENCH_PG_DSN or BENCH_PG_DSN_FILE), Markdown rows on stdout; never part of check
+    cmds: ['{{.LOCK}} sh bench/run.sh']
+
+  # bench is its own module outside go.work (it imports River and the
+  # database drivers), so vet and test do not reach it.
+  bench:check:
+    desc: Vet the benchmark and run each of its scenarios small, on SQLite
+    dir: bench
+    env: { GOWORK: 'off' }
+    cmds: ['go vet ./...', 'go test -count=1 ./...']
 
   legacy:build:
     desc: Compile the v0.2 library kept in legacy/ (never released, never part of check)
