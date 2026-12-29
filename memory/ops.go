@@ -95,20 +95,26 @@ func matches(st *journal.RunState, q engine.RunQuery) bool {
 }
 
 // CancelMatching implements engine.Querier.
-func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, error) {
+func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	n := 0
+	n, limit := 0, q.Limit
+	q.Limit = 0 // the limit counts the runs it cancels, not the ones it passes over
+	var changes []journal.Change
 	for _, r := range b.query(q).Runs {
+		if limit > 0 && n == limit {
+			break
+		}
 		if r.Status.Ended() || r.Status == journal.RunRunning && r.CancelAsked {
 			continue
 		}
-		if _, err := b.store.Cancel(ctx, r.ID, b.clock.Now()); err != nil {
-			return n, err
+		cs, err := b.store.Cancel(ctx, r.ID, b.clock.Now())
+		if err != nil {
+			return n, changes, err
 		}
-		n++
+		n, changes = n+1, append(changes, cs...)
 	}
-	return n, nil
+	return n, changes, nil
 }
 
 // SetPaused implements engine.Pauser.

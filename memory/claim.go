@@ -34,7 +34,7 @@ type nodeRow struct {
 const maxLog = 100
 
 // Claim implements engine.Backend.
-func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, error) {
+func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
@@ -42,22 +42,24 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 		b.serve(name, req.Node, f, req.LiveWithin, now)
 	}
 	if req.Max <= 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var out []engine.Claimed
+	var changes []journal.Change
 	for _, st := range b.due(req, now) {
 		if len(out) == req.Max {
 			break
 		}
 		c, ok, err := b.take(ctx, st, req, now)
 		if err != nil {
-			return out, err
+			return out, changes, err
 		}
 		if ok {
 			out = append(out, c)
 		}
+		changes = append(changes, c.Begun.Changes...)
 	}
-	return out, nil
+	return out, changes, nil
 }
 
 // due are the runs a claim may take, by priority, then due time.
@@ -136,8 +138,8 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.Cla
 	}
 	bg, err := b.store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
-	if err != nil || bg.Lease == (journal.Lease{}) {
-		return engine.Claimed{}, false, err
+	if err != nil || bg.Lease == (journal.Lease{}) { // refused, or ended by the claim itself: its changes say so
+		return engine.Claimed{Begun: bg}, false, err
 	}
 	m := b.meta[st.Run]
 	m.leaseEnd, m.node, m.blocked, m.outside = now.Add(req.Lease), req.Node, "", 0

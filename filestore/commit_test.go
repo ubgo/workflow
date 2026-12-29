@@ -21,11 +21,11 @@ func TestSeveralRunsAreOneWrite(t *testing.T) {
 	ok := workflow.NewSignal[int]("ok")
 	child := workflow.Define("child", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", ok) }, workflow.Accepts(ok))
 	parent := workflow.Define("parent", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "c", child, 1) })
-	for name, write := range map[string]func(s *Store, lease journal.Lease) error{
-		"reset": func(s *Store, l journal.Lease) error {
+	for name, write := range map[string]func(s *Store, lease journal.Lease) ([]journal.Change, error){
+		"reset": func(s *Store, l journal.Lease) ([]journal.Change, error) {
 			return s.Reset(ctx, "p", l, journal.ResetRequest{From: "c#0"})
 		},
-		"cancel": func(s *Store, l journal.Lease) error {
+		"cancel": func(s *Store, l journal.Lease) ([]journal.Change, error) {
 			return s.Settle(ctx, l, journal.Settlement{Run: "p", Status: journal.RunCancelled, Now: time.Now()})
 		},
 	} {
@@ -51,7 +51,7 @@ func TestSeveralRunsAreOneWrite(t *testing.T) {
 				}
 				return os.Rename(from, to)
 			}
-			err = write(s, b.Lease)
+			_, err = write(s, b.Lease)
 			if cerr := s.Close(); cerr != nil {
 				t.Fatal(cerr)
 			}
@@ -167,7 +167,7 @@ func TestRegressErrorButApplied(t *testing.T) {
 		}
 		return err
 	}
-	err = s.Reset(ctx, "p", b.Lease, journal.ResetRequest{From: "c#0"})
+	_, err = s.Reset(ctx, "p", b.Lease, journal.ResetRequest{From: "c#0"})
 	_ = os.Chmod(dir, 0o755)
 	s.t.rename = os.Rename
 	v, verr := s.View(ctx, "p")
@@ -198,7 +198,8 @@ func TestRegressOneRunUnsynced(t *testing.T) {
 		return err
 	}
 	send := func() error {
-		return s.Deliver(ctx, "p", journal.Record{ID: "other", Output: []byte("1"), At: time.Now()})
+		_, err := s.Deliver(ctx, "p", journal.Record{ID: "other", Output: []byte("1"), At: time.Now()})
+		return err
 	}
 	err := send()
 	s.t.rename = os.Rename

@@ -56,7 +56,10 @@ type Backend interface {
 	// without running the body and is not returned. The claim records the
 	// node and the versions it serves on the flow row (at most once per
 	// quarter of LiveWithin); Max 0 claims nothing and only records the node.
-	Claim(ctx context.Context, req ClaimRequest) ([]Claimed, error)
+	//
+	// It answers the runs it ended itself, a run whose worker died before it
+	// saw its cancel request, and what their end changed (design 6.2.2).
+	Claim(ctx context.Context, req ClaimRequest) ([]Claimed, []journal.Change, error)
 
 	// Versions counts live runs (not done, not cancelled; failed and changed
 	// count, since they can be resumed) per flow and pinned version, in one
@@ -91,7 +94,11 @@ type Backend interface {
 	// changed or ended gives back its limit slots in the same write; a run
 	// that parks gives back the slots whose limit has ReleaseWhileWaiting. A
 	// stale lease changes nothing (ErrLeaseLost).
-	Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) error
+	//
+	// It answers every run whose status the write changed, this one with the
+	// status it wrote, which a cancel request, a signal or a changed child
+	// may make another than the one asked for (design 6.2.2).
+	Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) ([]journal.Change, error)
 
 	// Get reads a run row, by id, or by flow and key (the run that holds the
 	// key now, or the kept key's run). A kept key whose run was pruned reads
@@ -103,7 +110,7 @@ type Backend interface {
 	// failed child whose end its parent has not taken withdraws that end in
 	// the same write; once the parent took it, ErrMisuse. Resuming a child
 	// makes a parent it marked changed due too, in the same write.
-	Resume(ctx context.Context, id workflow.RunID) error
+	Resume(ctx context.Context, id workflow.RunID) ([]journal.Change, error)
 
 	// Cancel ends a queued, waiting, failed or changed run at once (cancelled;
 	// its key is free again unless kept). A running run only gets a cancel
@@ -112,12 +119,9 @@ type Backend interface {
 	// body. A repeated Cancel of a running run that has the request returns
 	// nil. A done or cancelled run is refused (ErrRunEnded).
 	//
-	// ended is true only when this call's own committed write ended the run;
-	// false when it left, or found, a cancel request on a running run, and
-	// false with any error. The caller that gets true sends the one cancelled
-	// notice. A backend that runs its transaction again decides it anew on
-	// each try.
-	Cancel(ctx context.Context, id workflow.RunID) (ended bool, err error)
+	// The answer holds the run as cancelled only when this call's own write
+	// ended it, and every other run that end changed (design 6.2.2).
+	Cancel(ctx context.Context, id workflow.RunID) ([]journal.Change, error)
 }
 
 // NewRun is a run to create (Backend.Create). The backend stores every field
@@ -169,6 +173,7 @@ type Created struct {
 	Existing bool               // the key named a run already
 	Status   workflow.RunStatus // the run's status after the write
 	Pruned   bool               // a kept key whose run is gone: Status is its kept final status
+	Changes  []journal.Change   // of runs that existed: a child started again, its children, its parent
 }
 
 // ClaimRequest names what a worker can run.
@@ -301,7 +306,7 @@ type Viewer interface {
 type Acquirer interface {
 	// Acquire claims one named run, as Claim would, in one write; false when
 	// it is not due or not served.
-	Acquire(ctx context.Context, run workflow.RunID, req ClaimRequest) (Claimed, bool, error)
+	Acquire(ctx context.Context, run workflow.RunID, req ClaimRequest) (Claimed, bool, []journal.Change, error)
 }
 
 // RunQuery selects runs.
@@ -327,7 +332,9 @@ type RunPage struct {
 type Querier interface {
 	Query(ctx context.Context, q RunQuery) (RunPage, error)
 	// CancelMatching cancels up to Limit matching runs, each as Cancel does.
-	CancelMatching(ctx context.Context, q RunQuery) (int, error)
+	// It answers how many runs it cancelled and the status changes of that
+	// one chunk; 0 means nothing is left to cancel.
+	CancelMatching(ctx context.Context, q RunQuery) (int, []journal.Change, error)
 }
 
 // NodeInfo is one worker process.
@@ -448,7 +455,9 @@ type Limiter interface {
 	// queued (its lease ends, no try counted) and passes over it at claim
 	// until a slot of that key is given back; false. The engine settles
 	// nothing after a false.
-	Admit(ctx context.Context, a Admission) (bool, error)
+	// It answers the status changes of that write: a refused run that was
+	// asked to cancel ends there.
+	Admit(ctx context.Context, a Admission) (bool, []journal.Change, error)
 	// Holding counts the queued and running holders of a key: failed and
 	// changed runs hold nothing. max is the key's stored cap, or the zero
 	// Limit (not Valid) when none is stored yet. It is a reading for an
@@ -507,7 +516,8 @@ type Scheduler interface {
 // TxBackend is the optional ability CapTx names (SQL backends only).
 type TxBackend interface {
 	StartTx(ctx context.Context, tx *sql.Tx, runs ...NewRun) ([]Created, error)
-	SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) error
+	// The changes both answer are not committed yet: the engine announces none.
+	SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) ([]journal.Change, error)
 }
 
 // Abilities is an optional interface: a backend that wraps another answers

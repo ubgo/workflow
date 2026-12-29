@@ -46,16 +46,16 @@ func (f *childFaulty) Create(ctx context.Context, nr ...engine.NewRun) ([]engine
 	return f.Backend.Create(ctx, nr...)
 }
 
-func (f *childFaulty) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) error {
+func (f *childFaulty) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) ([]journal.Change, error) {
 	if err := f.fault(ctx, "Deliver"); err != nil {
-		return err
+		return nil, err
 	}
 	return f.Backend.Deliver(ctx, run, sig)
 }
 
-func (f *childFaulty) Cancel(ctx context.Context, run journal.RunID) (bool, error) {
+func (f *childFaulty) Cancel(ctx context.Context, run journal.RunID) ([]journal.Change, error) {
 	if err := f.fault(ctx, "Cancel"); err != nil {
-		return false, err
+		return nil, err
 	}
 	return f.Backend.Cancel(ctx, run)
 }

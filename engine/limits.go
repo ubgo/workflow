@@ -87,7 +87,8 @@ func (p *pass) admit(k *keeper) bool {
 		return false
 	}
 	var admitted bool
-	err = p.e.backend(k.ctx, "Admit", func(ctx context.Context) (err error) { admitted, err = lim.Admit(ctx, a); return err })
+	var cs []journal.Change
+	err = p.e.backend(k.ctx, "Admit", func(ctx context.Context) (err error) { admitted, cs, err = lim.Admit(ctx, a); return err })
 	switch {
 	case errors.Is(err, journal.ErrLeaseLost):
 		return false
@@ -95,6 +96,7 @@ func (p *pass) admit(k *keeper) bool {
 		p.notAdmitted(k, "admission failed", err)
 		return false
 	case !admitted: // Admit gave the run back itself, in its one write
+		p.gaveBack(cs)
 		return false
 	}
 	return true

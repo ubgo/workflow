@@ -115,25 +115,28 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 
 // Reset implements journal.Journal: it ends the operator lease, and the run
 // wins its limit slots again at its next claim.
-func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) error {
-	return b.locked(func() error {
-		if err := b.store.Reset(ctx, run, lease, req); err != nil {
+func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) (cs []journal.Change, err error) {
+	err = b.locked(func() error {
+		if cs, err = b.store.Reset(ctx, run, lease, req); err != nil {
 			return err
 		}
 		b.release(run, false)
 		b.meta[run].leaseEnd = time.Time{}
 		return nil
 	})
+	return cs, err
 }
 
 // Deliver implements journal.Journal.
-func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) error {
-	return b.locked(func() error {
+func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) (cs []journal.Change, err error) {
+	err = b.locked(func() error {
 		if sig.At.IsZero() {
 			sig.At = b.clock.Now()
 		}
-		return b.store.Deliver(ctx, run, sig)
+		cs, err = b.store.Deliver(ctx, run, sig)
+		return err
 	})
+	return cs, err
 }
 
 // Input implements journal.Journal.

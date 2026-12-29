@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"log/slog"
 
 	"github.com/ubgo/workflow"
@@ -30,18 +29,6 @@ func (e *Engine) saved(err error) *journal.SavedError {
 	return hostkit.Save(e.opt.codes, e.opt.codec, err)
 }
 
-// rowNotice is a notice of row's run at status. Its error is the saved form
-// (hostkit.Shown), never a live one.
-func (e *Engine) rowNotice(row RunRow, status workflow.RunStatus) journal.Observed {
-	o := journal.Observed{Run: row.ID, Flow: row.Flow, Version: row.Pin, Instance: row.Instance, Generation: row.Generation,
-		Attempt: row.Attempt, Status: status}
-	if status == row.Status {
-		o.Err = hostkit.Shown(e.opt.codes, status, row.Err)
-		o.Call, o.Code = hostkit.Failure(e.opt.codes, o.Err)
-	}
-	return o
-}
-
 // noticeCreated tells the observers about each run a Create wrote; a run
 // the key already named was not created, and gets none. Version 0 is the
 // flow's current version, as the write read it.
@@ -50,6 +37,7 @@ func (e *Engine) noticeCreated(runs []NewRun, cs []Created) {
 		return
 	}
 	for i, c := range cs {
+		e.noticeChanges(c.Changes, "")
 		if c.Existing {
 			continue
 		}
@@ -59,31 +47,24 @@ func (e *Engine) noticeCreated(runs []NewRun, cs []Created) {
 	}
 }
 
-// noticeRow tells the observers that an operator's write set the run's
-// status, with the run as it was read before the write (a resume keeps the
-// instance and the version).
-func (e *Engine) noticeRow(_ context.Context, before RunRow, status workflow.RunStatus) {
-	if e.observer() == nil {
-		return
-	}
-	e.notice(e.rowNotice(before, status))
+// changeNotice is the notice of one status change a write answered.
+func (e *Engine) changeNotice(c journal.Change) journal.Observed {
+	o := journal.Observed{Run: c.Run, Flow: c.Flow, Version: c.Version, Instance: c.Instance, Generation: c.Generation, Attempt: c.Attempt, Status: c.Status}
+	o.Err = hostkit.Shown(e.opt.codes, c.Status, c.Err)
+	o.Call, o.Code = hostkit.Failure(e.opt.codes, o.Err)
+	return o
 }
 
-// noticeAfter is noticeRow with the run read again after the write, for a
-// reset, which may change its instance and version, and a cancel, whose run
-// may have moved since the read before it; that read stands in when the read
-// after fails.
-func (e *Engine) noticeAfter(ctx context.Context, before RunRow, status workflow.RunStatus) {
+// noticeChanges tells the observers of each status change a committed write
+// answered (design 6.2.2), but own's: the run whose pass made the write,
+// which tells it itself. It is called after the write returned.
+func (e *Engine) noticeChanges(cs []journal.Change, own workflow.RunID) {
 	if e.observer() == nil {
 		return
 	}
-	row := before
-	_ = e.backend(ctx, "Get", func(ctx context.Context) error {
-		r, err := e.be.Get(ctx, workflow.RunRef{ID: before.ID})
-		if err == nil {
-			row = r
+	for _, c := range cs {
+		if c.Run != own {
+			e.notice(e.changeNotice(c))
 		}
-		return err
-	})
-	e.notice(e.rowNotice(row, status))
+	}
 }

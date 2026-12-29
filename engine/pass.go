@@ -18,8 +18,9 @@ type pass struct {
 	c    Claimed
 	def  workflow.Definition
 	id   workflow.RunID
-	pid  string    // this pass's own id, fresh per claim, on every notice it sends
-	sent time.Time // when the claim that leased it was sent
+	then []journal.Change // what its settle changed of other runs: told after its own end
+	pid  string           // this pass's own id, fresh per claim, on every notice it sends
+	sent time.Time        // when the claim that leased it was sent
 }
 
 // runPass runs the pass of one claimed run, and frees its slot.
@@ -54,7 +55,7 @@ func (p *pass) run(ctx context.Context) {
 	// panic below gives the run back (runPass), and so does an Observer that
 	// panics on the running notice, which some observers may have seen
 	end := journal.Observed{Left: journal.PassGaveBack}
-	defer func() { p.emit(end) }()
+	defer func() { p.emit(end); p.others() }()
 	if !p.holding(ctx, func() { p.notify(journal.Observed{Status: journal.RunRunning}) }) {
 		return
 	}
@@ -70,6 +71,24 @@ func (p *pass) changed(o journal.Observed) {
 		o.Left, o.Pass = "", "" // no pass ran: the notice is from none
 		p.e.notice(o)
 	}
+	p.others()
+}
+
+// others tells the observers of the other runs the pass's settle changed.
+func (p *pass) others() {
+	p.e.noticeChanges(p.then, p.id)
+	p.then = nil
+}
+
+// gaveBack tells what a write that gave the run back changed. The run itself
+// being due again is no news: the pass's end says so, or no pass had started.
+// That it ended cancelled instead is.
+func (p *pass) gaveBack(cs []journal.Change) {
+	own := p.id
+	if c, ok := journal.Of(cs, p.id); ok && c.Status == journal.RunCancelled {
+		own = ""
+	}
+	p.e.noticeChanges(cs, own)
 }
 
 // overdue is the end of a run whose whole-run timeout has passed, checked
@@ -157,7 +176,8 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 	}
 	p.timeoutDue(&set)
 	k.stop()
-	if err := p.e.backend(ctx, "Settle", func(ctx context.Context) error { return p.e.be.Settle(ctx, p.c.Lease, set) }); err != nil {
+	var cs []journal.Change
+	if err := p.e.backend(ctx, "Settle", func(ctx context.Context) (err error) { cs, err = p.e.be.Settle(ctx, p.c.Lease, set); return err }); err != nil {
 		if errors.Is(err, journal.ErrLeaseLost) {
 			return journal.Observed{Left: journal.PassLeaseLost}
 		}
@@ -165,17 +185,35 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 		return journal.Observed{Left: journal.PassSettleFailed}
 	}
 	p.e.wake.Notify()
+	p.then = cs
+	wrote, ok := journal.Of(cs, p.id)
 	switch {
+	case set.Abandon && ok && wrote.Status == journal.RunCancelled: // asked to cancel meanwhile: the give-back ended it
 	case set.Abandon && stopped:
 		return journal.Observed{Left: journal.PassStopped}
 	case set.Abandon:
 		return journal.Observed{Left: journal.PassGaveBack}
+	case !ok: // a backend that answers nothing: what the pass asked for
+		wrote = journal.Change{Run: p.id, Status: set.Status, Err: res.Saved}
+	}
+	return p.settled(wrote)
+}
+
+// settled is the notice that ends a pass whose settle wrote c: the status the
+// store wrote, which a cancel request, a signal or a changed child may have
+// made another than the pass asked for. A continue sends its own notice
+// first, and the end then names the new generation.
+func (p *pass) settled(c journal.Change) journal.Observed {
+	end := journal.Observed{Left: journal.PassSettled, Status: c.Status}
+	if c.Next != "" {
+		p.emit(journal.Observed{Status: journal.RunContinued, Next: c.Next})
+		end.Instance, end.Generation = c.Next, c.Generation+1
 	}
 	// the saved form, never res.Err: under a sealing codec the save leaves
 	// out a decoder's text, which may quote the payload
-	shown := hostkit.Shown(p.e.opt.codes, set.Status, res.Saved)
-	call, code := hostkit.Failure(p.e.opt.codes, shown)
-	return journal.Observed{Left: journal.PassSettled, Status: set.Status, Err: shown, Call: call, Code: code}
+	end.Err = hostkit.Shown(p.e.opt.codes, c.Status, c.Err)
+	end.Call, end.Code = hostkit.Failure(p.e.opt.codes, end.Err)
+	return end
 }
 
 // timeoutDue makes a parked run due at its whole-run timeout, so a claim
@@ -202,7 +240,11 @@ func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) {
 	if d > 0 {
 		set.DueAt = now.Add(d)
 	}
-	if err := p.e.backend(ctx, "Settle", func(ctx context.Context) error { return p.e.be.Settle(ctx, p.c.Lease, set) }); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+	var cs []journal.Change
+	err = p.e.backend(ctx, "Settle", func(ctx context.Context) (err error) { cs, err = p.e.be.Settle(ctx, p.c.Lease, set); return err })
+	if err == nil {
+		p.gaveBack(cs)
+	} else if !errors.Is(err, journal.ErrLeaseLost) {
 		p.e.logf(slog.LevelWarn, "give back failed", "run", p.id, "err", err)
 	}
 }
@@ -244,7 +286,9 @@ func (p *pass) call(f func(journal.Observed), o journal.Observed) {
 
 // fill names the run, the attempt and this pass on a notice of the pass.
 func (p *pass) fill(o journal.Observed) journal.Observed {
-	o.Run, o.Pass, o.Flow, o.Version, o.Instance = p.id, p.pid, p.c.Row.Flow, p.c.Body, p.c.Begun.Instance
-	o.Generation, o.Attempt = p.c.Begun.Generation, p.c.Begun.Attempt
+	o.Run, o.Pass, o.Flow, o.Version, o.Attempt = p.id, p.pid, p.c.Row.Flow, p.c.Body, p.c.Begun.Attempt
+	if o.Instance == "" { // a continue's end names the new generation
+		o.Instance, o.Generation = p.c.Begun.Instance, p.c.Begun.Generation
+	}
 	return o
 }

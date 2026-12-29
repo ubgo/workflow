@@ -235,7 +235,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			panic(v)
 		}
 	}()
-	err = s.t.Update(ctx, func(tx Tx) error {
+	changes, err := s.change(ctx, func(tx Tx) error {
 		st, err := tx.Run(req.Run)
 		if err != nil {
 			return err
@@ -313,6 +313,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 	if err != nil && b.Lease != (Lease{}) {
 		s.release(req.Run, b.Lease) // the write did not happen
 	}
+	b.Changes = changes
 	return b, err
 }
 
@@ -398,8 +399,8 @@ func (st *RunState) reclaim(again bool) {
 }
 
 // Deliver implements Journal.
-func (s *Store) Deliver(ctx context.Context, run RunID, sig Record) error {
-	return s.t.Update(ctx, func(tx Tx) error {
+func (s *Store) Deliver(ctx context.Context, run RunID, sig Record) ([]Change, error) {
+	return s.change(ctx, func(tx Tx) error {
 		st, err := find(tx, run)
 		if err != nil {
 			return err

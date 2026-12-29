@@ -92,9 +92,9 @@ type inlineSettleFault struct {
 	hit atomic.Bool
 }
 
-func (f *inlineSettleFault) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) error {
+func (f *inlineSettleFault) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	if f.hit.CompareAndSwap(false, true) {
-		return f.err
+		return nil, f.err
 	}
 	return f.InlineStore.Settle(ctx, l, s)
 }

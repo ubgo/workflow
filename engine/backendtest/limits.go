@@ -31,7 +31,7 @@ func (f *fixture) limiter() engine.Limiter {
 // admit asks for the claimed run's slots under the keys.
 func (f *fixture) admit(c engine.Claimed, max map[string]engine.Limit, keys ...journal.LimitKey) bool {
 	f.t.Helper()
-	ok, err := f.limiter().Admit(f.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: keys, Max: max})
+	ok, _, err := f.limiter().Admit(f.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: keys, Max: max})
 	if err != nil {
 		f.t.Fatalf("admit %s: %v", c.Row.ID, err)
 	}
@@ -55,20 +55,20 @@ func limitsConcurrent(t *testing.T, h Harness) {
 		go func() {
 			defer wg.Done()
 			for idle := 0; idle < 200 && done.Load() < runs; {
-				cs, err := f.be.Claim(f.ctx, f.request(fmt.Sprintf("w%d", i), 1, "lim"))
+				cs, _, err := f.be.Claim(f.ctx, f.request(fmt.Sprintf("w%d", i), 1, "lim"))
 				if err != nil || len(cs) == 0 {
 					idle++
 					time.Sleep(time.Millisecond)
 					continue
 				}
 				c := cs[0]
-				ok, err := lim.Admit(f.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{key}})
+				ok, _, err := lim.Admit(f.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{key}})
 				if err != nil {
 					t.Error(err)
 					return
 				}
 				if !ok { // given back, as the engine does, no try counted
-					_ = f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true})
+					_, _ = f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true})
 					continue
 				}
 				n := holding.Add(1)
@@ -76,7 +76,7 @@ func limitsConcurrent(t *testing.T, h Harness) {
 				}
 				time.Sleep(100 * time.Microsecond)
 				holding.Add(-1) // before the settle gives the slot back
-				if err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
+				if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
 					t.Error(err)
 					return
 				}
@@ -151,7 +151,7 @@ func limitsMaxOf(t *testing.T, h Harness) {
 				}
 				// a refused Admit gave the run back in its own write: the
 				// lease is over, and the claim passes the run over
-				if err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunFailed, Now: f.clk.Now()}); !errors.Is(err, journal.ErrLeaseLost) {
+				if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunFailed, Now: f.clk.Now()}); !errors.Is(err, journal.ErrLeaseLost) {
 					t.Fatalf("settle after a refused Admit: %v, want ErrLeaseLost", err)
 				}
 			}

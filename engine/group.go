@@ -28,7 +28,8 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 			return err
 		}
 		rec := journal.Record{ID: req.Address.GroupSignal(), Output: []byte(`{"Children":[]}`), DeliveryID: req.Address.DoneDelivery(), At: now}
-		return s.e.backend(ctx, "Deliver", func(ctx context.Context) error { return s.e.be.Deliver(ctx, req.Parent, rec) })
+		_, err = bounding{s.e}.Deliver(ctx, req.Parent, rec)
+		return err
 	}
 	runs := make([]NewRun, 0, len(req.Items))
 	for i, it := range req.Items {
@@ -115,7 +116,7 @@ func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef) error
 	if err != nil {
 		return err
 	}
-	err = s.e.backend(ctx, "Cancel", func(ctx context.Context) error { _, err := s.e.be.Cancel(ctx, row.ID); return err })
+	_, err = s.e.write(ctx, "Cancel", func(ctx context.Context) ([]journal.Change, error) { return s.e.be.Cancel(ctx, row.ID) })
 	if errors.Is(err, workflow.ErrRunEnded) {
 		return nil
 	}

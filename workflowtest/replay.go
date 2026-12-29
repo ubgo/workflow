@@ -277,11 +277,13 @@ func (f frozen) Put(context.Context, journal.RunID, journal.Lease, ...journal.Re
 	return errFrozen
 }
 
-func (f frozen) Reset(context.Context, journal.RunID, journal.Lease, journal.ResetRequest) error {
-	return errFrozen
+func (f frozen) Reset(context.Context, journal.RunID, journal.Lease, journal.ResetRequest) ([]journal.Change, error) {
+	return nil, errFrozen
 }
 
-func (f frozen) Deliver(context.Context, journal.RunID, journal.Record) error { return errFrozen }
+func (f frozen) Deliver(context.Context, journal.RunID, journal.Record) ([]journal.Change, error) {
+	return nil, errFrozen
+}
 
 func (f frozen) Input(_ context.Context, _ journal.RunID, key string) ([]byte, error) {
 	if b, ok := f.h.Inputs[key]; ok {

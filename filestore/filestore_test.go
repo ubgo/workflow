@@ -73,7 +73,7 @@ func TestOneProcessPerRun(t *testing.T) {
 	if _, err := s.Begin(ctx, begin("r")); !errors.Is(err, journal.ErrLeaseLost) || !strings.Contains(err.Error(), "another process") {
 		t.Fatalf("a run another process holds: %v", err)
 	}
-	if err := s.Deliver(ctx, "r", journal.Record{ID: "go", Output: []byte("1")}); err != nil {
+	if _, err := s.Deliver(ctx, "r", journal.Record{ID: "go", Output: []byte("1")}); err != nil {
 		t.Fatalf("a signal to it: %v", err)
 	}
 	if err := cmd.Process.Kill(); err != nil {

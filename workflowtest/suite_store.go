@@ -38,7 +38,7 @@ func (s host) start(run string, parent *journal.Parent) journal.Begun {
 func (s host) settle(run string, b journal.Begun, set journal.Settlement) {
 	s.Helper()
 	set.Run, set.Now = journal.RunID(run), s.clock.Now()
-	if err := s.store.Settle(s.ctx, b.Lease, set); err != nil {
+	if _, err := s.store.Settle(s.ctx, b.Lease, set); err != nil {
 		s.Fatalf("settle %s: %v", run, err)
 	}
 }

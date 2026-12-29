@@ -19,6 +19,9 @@ func init() {
 	register("resume/failed-and-changed-only", resumeRules)
 }
 
+// only drops the status changes a write answered.
+func only(_ []journal.Change, err error) error { return err }
+
 // is fails the case unless err matches want.
 func (f *fixture) is(what string, err, want error) {
 	f.t.Helper()
@@ -106,12 +109,13 @@ func cancelRunning(t *testing.T, h Harness) {
 // call's own write ended the run, and false with any error.
 func (f *fixture) cancel(what string, id workflow.RunID, ended bool, want error) {
 	f.t.Helper()
-	got, err := f.be.Cancel(f.ctx, id)
+	cs, err := f.be.Cancel(f.ctx, id)
+	c, got := journal.Of(cs, id)
 	if !errors.Is(err, want) {
 		f.t.Fatalf("cancel of %s: %v, want %v", what, err, want)
 	}
-	if got != ended {
-		f.t.Fatalf("cancel of %s answered ended %v, want %v", what, got, ended)
+	if got != ended || got && c.Status != journal.RunCancelled {
+		f.t.Fatalf("cancel of %s answered %+v; ended by it: want %v", what, cs, ended)
 	}
 }
 
@@ -188,7 +192,7 @@ func resumeRules(t *testing.T, h Harness) {
 			t.Fatal(err)
 		}
 		f.settle(c, journal.Settlement{Status: s})
-		if err := f.be.Resume(f.ctx, id); err != nil {
+		if _, err := f.be.Resume(f.ctx, id); err != nil {
 			t.Fatalf("resume of a %s run: %v", s, err)
 		}
 		f.status(id, journal.RunQueued)
@@ -200,10 +204,10 @@ func resumeRules(t *testing.T, h Harness) {
 	}
 	job := f.one("rs")
 	f.settle(f.claimOne("rs", job), journal.Settlement{Status: journal.RunFailed})
-	f.is("resume of a failed plain job", f.be.Resume(f.ctx, job), journal.ErrMisuse)
+	f.is("resume of a failed plain job", only(f.be.Resume(f.ctx, job)), journal.ErrMisuse)
 	queued := f.one("rs-queued")
-	f.is("resume of a queued run", f.be.Resume(f.ctx, queued), journal.ErrMisuse)
+	f.is("resume of a queued run", only(f.be.Resume(f.ctx, queued)), journal.ErrMisuse)
 	done := f.one("rs")
 	f.settle(f.claimOne("rs", done), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	f.is("resume of a done run", f.be.Resume(f.ctx, done), journal.ErrRunEnded)
+	f.is("resume of a done run", only(f.be.Resume(f.ctx, done)), journal.ErrRunEnded)
 }

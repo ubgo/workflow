@@ -419,7 +419,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			if !errors.Is(r.err, workflow.ErrWaiting) {
 				t.Fatal(r.err)
 			}
-			if err := r.st.Deliver(bg, "r", journal.Record{ID: "s", Output: b, Codec: journal.JSONCodec, At: time.Now().Add(-time.Second)}); err != nil {
+			if _, err := r.st.Deliver(bg, "r", journal.Record{ID: "s", Output: b, Codec: journal.JSONCodec, At: time.Now().Add(-time.Second)}); err != nil {
 				t.Fatal(err)
 			}
 			pvAgain(r.st, fl).ends(t, journal.RunChanged, workflow.ErrChanged)

@@ -309,7 +309,7 @@ func TestParkedBodyLeavesASlowBranch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := st.Deliver(bg, "r", journal.Record{ID: "s", Output: []byte(`"x"`)}); err != nil {
+	if _, err := st.Deliver(bg, "r", journal.Record{ID: "s", Output: []byte(`"x"`)}); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := workflow.RunInline(bg, fl, 0, opts...); err != nil || out != 1 {
@@ -413,7 +413,7 @@ func TestStallStopsTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocked.Store(false)
-	if err := st.Deliver(bg, "r", journal.Record{ID: "s", Output: []byte(`"x"`)}); err != nil {
+	if _, err := st.Deliver(bg, "r", journal.Record{ID: "s", Output: []byte(`"x"`)}); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := workflow.RunInline(bg, fl, 0, opts...); err != nil || out != 1 {

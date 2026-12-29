@@ -350,9 +350,9 @@ func (d *doomed) Begin(ctx context.Context, req journal.BeginRequest) (journal.B
 	return d.InlineStore.Begin(ctx, req)
 }
 
-func (d *doomed) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) error {
+func (d *doomed) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	if d.dead() {
-		return errDied
+		return nil, errDied
 	}
 	return d.InlineStore.Settle(ctx, l, s)
 }
@@ -363,7 +363,7 @@ func (s *story) send() {
 	if s.sent > 0 && s.r.IntN(3) == 0 {
 		n = 1 + s.r.IntN(s.sent)
 	}
-	err := s.store.Deliver(context.Background(), interactRun, s.signal(interactRun, "n", fmt.Sprint(n), fmt.Sprintf("d%d", n)))
+	_, err := s.store.Deliver(context.Background(), interactRun, s.signal(interactRun, "n", fmt.Sprint(n), fmt.Sprintf("d%d", n)))
 	if err == nil {
 		s.sent = max(s.sent, n)
 		s.note("signal", fmt.Sprint(n))
@@ -373,7 +373,7 @@ func (s *story) send() {
 }
 
 func (s *story) sendTo(child string) {
-	err := s.store.Deliver(context.Background(), journal.RunID(child), s.signal(child, "n", "1", ""))
+	_, err := s.store.Deliver(context.Background(), journal.RunID(child), s.signal(child, "n", "1", ""))
 	if err != nil && !errors.Is(err, journal.ErrRunEnded) {
 		s.die("send to a child: %v", err)
 	}
@@ -394,7 +394,7 @@ func (s *story) signal(run, name, payload, delivery string) journal.Record {
 
 // halt asks the run to stop what it runs in a child, as a cancel button does.
 func (s *story) halt() {
-	err := s.store.Deliver(context.Background(), interactRun, s.signal(interactRun, "halt", `"asked"`, ""))
+	_, err := s.store.Deliver(context.Background(), interactRun, s.signal(interactRun, "halt", `"asked"`, ""))
 	if err == nil {
 		s.note("halt", "")
 	} else if !errors.Is(err, journal.ErrRunEnded) && !errors.Is(err, journal.ErrNotFound) {
@@ -406,7 +406,7 @@ func (s *story) halt() {
 func (s *story) stopChild(key, delivery string) error {
 	for _, l := range s.view(interactRun).Children {
 		if c := s.view(string(l.Run)); c.Key == key {
-			err := s.store.Deliver(context.Background(), l.Run, s.signal(string(l.Run), "halt", `"forwarded"`, delivery))
+			_, err := s.store.Deliver(context.Background(), l.Run, s.signal(string(l.Run), "halt", `"forwarded"`, delivery))
 			if errors.Is(err, journal.ErrRunEnded) {
 				return nil
 			}
@@ -756,9 +756,9 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	}
 	before := fmt.Sprint(v.Attempt, v.Status, len(v.Records))
 	req.Now = s.clock.Now()
-	err := s.store.Reset(ctx, v.Run, b.Lease, req)
+	_, err := s.store.Reset(ctx, v.Run, b.Lease, req)
 	if err != nil {
-		if serr := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true}); serr != nil {
+		if _, serr := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true}); serr != nil {
 			s.die("giving the run back: %v", serr)
 		}
 		if !errors.Is(err, journal.ErrMisuse) && !errors.Is(err, journal.ErrNotFound) && !errors.Is(err, journal.ErrRunEnded) {

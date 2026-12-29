@@ -21,14 +21,14 @@ type tokens struct {
 	seen []string
 }
 
-func (b *tokens) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, error) {
-	cs, err := b.Backend.Claim(ctx, req)
+func (b *tokens) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+	cs, changes, err := b.Backend.Claim(ctx, req)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, c := range cs {
 		b.seen = append(b.seen, c.Lease.Token)
 	}
-	return cs, err
+	return cs, changes, err
 }
 
 // overlapping runs two passes of one run in one process at once: pass A

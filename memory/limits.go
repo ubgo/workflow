@@ -58,12 +58,12 @@ func (b *Backend) full(key string, outside int) bool {
 }
 
 // Admit implements engine.Limiter.
-func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
+func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := b.runs[a.Run]
 	if st == nil || !leased(st, a.Lease) {
-		return false, journal.ErrLeaseLost
+		return false, nil, journal.ErrLeaseLost
 	}
 	m := b.meta[a.Run]
 	keys := append(slices.Clone(a.Keys), m.reserved...)
@@ -85,11 +85,12 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
 		if capped && b.holders(k.Key)+a.Outside[k.Key] >= n {
 			// full: the run goes back queued, no try counted, and the claim
 			// passes over it until a slot of the key is given back
-			if err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Now: b.clock.Now()}); err != nil {
-				return false, err
+			cs, err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Now: b.clock.Now()})
+			if err != nil {
+				return false, nil, err
 			}
 			m.leaseEnd, m.blocked, m.recheck, m.outside = time.Time{}, k.Key, a.RecheckAt, a.Outside[k.Key]
-			return false, nil
+			return false, cs, nil
 		}
 	}
 	if m.held == nil {
@@ -98,7 +99,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
 	for _, k := range keys {
 		m.held[k.Key] = true
 	}
-	return true, nil
+	return true, nil, nil
 }
 
 // capFor writes a key's cap before room is checked: the MaxOf answer, else

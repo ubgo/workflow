@@ -13,7 +13,7 @@ import (
 // running: then it is returned as it is and the parent's call parks. The
 // Begun has no lease. existed says the run was there.
 func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed bool, err error) {
-	err = s.t.Update(ctx, func(tx Tx) error {
+	b.Changes, err = s.change(ctx, func(tx Tx) error {
 		st, err := tx.Run(req.Run)
 		if err != nil {
 			return err
@@ -43,10 +43,8 @@ func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed 
 
 // Cancel is Backend.Cancel's rule: a run no pass holds ends cancelled at
 // once, a running one gets a cancel request, and an ended one is refused.
-// ended is true only when this call's own committed write ended the run.
-func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time) (ended bool, err error) {
-	err = s.t.Update(ctx, func(tx Tx) error {
-		ended = false // a table may run this again: only the committed try counts
+func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time) ([]Change, error) {
+	return s.change(ctx, func(tx Tx) error {
 		st, err := find(tx, run)
 		if err != nil {
 			return err
@@ -54,16 +52,14 @@ func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time) (ended boo
 		if st.Status.Ended() {
 			return fmt.Errorf("%w: run %s is %s", ErrRunEnded, run, st.Status)
 		}
-		ended, err = cancelRun(tx, st, now)
-		return err
+		return cancelRun(tx, st, now)
 	})
-	return ended && err == nil, err
 }
 
 // Resume is Backend.Resume's rule: a failed or changed run is due again as
 // it stands. A failed plain job, or a run in any other status, is ErrMisuse.
-func (s *Store) Resume(ctx context.Context, run RunID, now time.Time) error {
-	return s.t.Update(ctx, func(tx Tx) error {
+func (s *Store) Resume(ctx context.Context, run RunID, now time.Time) ([]Change, error) {
+	return s.change(ctx, func(tx Tx) error {
 		st, err := find(tx, run)
 		if err != nil {
 			return err

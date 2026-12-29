@@ -18,12 +18,12 @@ func init() {
 // does.
 func (f *fixture) refuse(c engine.Claimed, key journal.LimitKey, max engine.Limit, at time.Time) {
 	f.t.Helper()
-	ok, err := f.limiter().Admit(f.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{key},
+	ok, _, err := f.limiter().Admit(f.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{key},
 		Max: map[string]engine.Limit{key.Key: max}, RecheckAt: at})
 	if err != nil || ok {
 		f.t.Fatalf("admit under %+v: %v, %v; want refused", max, ok, err)
 	}
-	if err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+	if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
 		f.t.Fatalf("give back: %v", err)
 	}
 }

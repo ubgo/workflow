@@ -158,9 +158,9 @@ type settleFault struct {
 	hit atomic.Bool
 }
 
-func (f *settleFault) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) error {
+func (f *settleFault) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	if f.err != nil && f.hit.CompareAndSwap(false, true) {
-		return f.err
+		return nil, f.err
 	}
 	return f.Backend.Settle(ctx, l, s)
 }

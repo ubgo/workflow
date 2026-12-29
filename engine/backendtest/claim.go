@@ -23,7 +23,7 @@ func claimStaleLease(t *testing.T, h Harness) {
 	c := f.claimOne("c", id)
 	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 	f.lost("Put", f.be.Put(f.ctx, id, c.Lease, rec("late#0", journal.StatusDone)))
-	f.lost("Settle", f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Status: journal.RunFailed}))
+	f.lost("Settle", only(f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Status: journal.RunFailed})))
 	f.status(id, journal.RunDone)
 	if s, err := f.be.Snapshot(f.ctx, id); err != nil || len(s.Records) != 0 {
 		t.Fatalf("snapshot after stale writes: %d records, %v", len(s.Records), err)
@@ -46,7 +46,7 @@ func claimRace(t *testing.T, h Harness) {
 			defer wg.Done()
 			node := fmt.Sprintf("n%d", i)
 			for {
-				cs, err := f.be.Claim(f.ctx, f.request(node, 3, "race"))
+				cs, _, err := f.be.Claim(f.ctx, f.request(node, 3, "race"))
 				if err != nil {
 					t.Error(err)
 					return
@@ -87,7 +87,7 @@ func claimStalled(t *testing.T, h Harness) {
 	f.wait(f.lease + f.lease/4)
 	b := f.claimOne("s", id)
 	f.lost("Put", f.be.Put(f.ctx, id, a.Lease, rec("charge#0", journal.StatusDone)))
-	f.lost("Settle", f.be.Settle(f.ctx, a.Lease, journal.Settlement{Run: id, Status: journal.RunDone}))
+	f.lost("Settle", only(f.be.Settle(f.ctx, a.Lease, journal.Settlement{Run: id, Status: journal.RunDone})))
 	s, err := f.be.Snapshot(f.ctx, id)
 	if err != nil {
 		t.Fatal(err)

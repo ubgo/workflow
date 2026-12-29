@@ -41,7 +41,7 @@ type Driver struct{ f *fixture }
 
 // Deliver delivers a signal to the run through the case's backend.
 func (d Driver) Deliver(run workflow.RunID, name string) error {
-	return d.f.be.Deliver(d.f.ctx, run, journal.Record{ID: name, Output: []byte(`true`), DeliveryID: "race-" + name})
+	return only(d.f.be.Deliver(d.f.ctx, run, journal.Record{ID: name, Output: []byte(`true`), DeliveryID: "race-" + name}))
 }
 
 func signalRace(t *testing.T, h Harness) {
@@ -63,7 +63,7 @@ func signalQuiet(t *testing.T, h Harness) {
 	if cs := f.claim("n1", 10, "sig"); len(cs) != 0 {
 		t.Fatalf("a run waiting on a signal was claimed")
 	}
-	if err := f.be.Deliver(f.ctx, id, journal.Record{ID: "ok", Output: []byte(`true`)}); err != nil {
+	if _, err := f.be.Deliver(f.ctx, id, journal.Record{ID: "ok", Output: []byte(`true`)}); err != nil {
 		t.Fatal(err)
 	}
 	f.claimOne("sig", id)

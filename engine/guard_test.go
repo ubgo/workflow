@@ -51,9 +51,9 @@ func (f *faulty) fault(ctx context.Context, method string) error {
 	return fmt.Errorf("%s: store unreachable", method)
 }
 
-func (f *faulty) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, error) {
+func (f *faulty) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 	if err := f.fault(ctx, "Claim"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return f.Backend.Claim(ctx, req)
 }
@@ -65,22 +65,22 @@ func (f *faulty) Renew(ctx context.Context, run workflow.RunID, l journal.Lease,
 	return f.Backend.Renew(ctx, run, l, d)
 }
 
-func (f *faulty) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) error {
+func (f *faulty) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	if err := f.fault(ctx, "Settle"); err != nil {
-		return err
+		return nil, err
 	}
-	err := f.Backend.Settle(ctx, l, s)
+	cs, err := f.Backend.Settle(ctx, l, s)
 	if f.method == "Settle" && f.how == twice && f.armed.Load() && f.hit.CompareAndSwap(false, true) {
-		if again := f.Backend.Settle(ctx, l, s); !errors.Is(again, journal.ErrLeaseLost) {
-			return fmt.Errorf("a second settle under one lease was taken: %v", again)
+		if _, again := f.Backend.Settle(ctx, l, s); !errors.Is(again, journal.ErrLeaseLost) {
+			return nil, fmt.Errorf("a second settle under one lease was taken: %v", again)
 		}
 	}
-	return err
+	return cs, err
 }
 
-func (f *faulty) Admit(ctx context.Context, a engine.Admission) (bool, error) {
+func (f *faulty) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
 	if err := f.fault(ctx, "Admit"); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	return f.Backend.Admit(ctx, a)
 }

@@ -171,13 +171,13 @@ func (m mortal) Begin(ctx context.Context, req journal.BeginRequest) (journal.Be
 	return m.InlineStore.Begin(ctx, req)
 }
 
-func (m mortal) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) error {
+func (m mortal) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	m.r.point()
 	defer m.r.point()
 	return m.InlineStore.Settle(ctx, l, s)
 }
 
-func (m mortal) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) error {
+func (m mortal) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) ([]journal.Change, error) {
 	defer m.r.point()
 	return m.InlineStore.Deliver(ctx, run, sig)
 }

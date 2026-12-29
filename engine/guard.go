@@ -51,6 +51,17 @@ func (e *Engine) backend(ctx context.Context, what string, fn func(context.Conte
 	return guard(what, func() error { return fn(bctx) })
 }
 
+// write is backend for a call that may change statuses: it tells the
+// observers of each change once the call has returned.
+func (e *Engine) write(ctx context.Context, what string, fn func(context.Context) ([]journal.Change, error)) (cs []journal.Change, err error) {
+	err = e.backend(ctx, what, func(ctx context.Context) (err error) { cs, err = fn(ctx); return err })
+	if err != nil {
+		return nil, err // a commit nobody can be sure of tells nothing
+	}
+	e.noticeChanges(cs, "")
+	return cs, nil
+}
+
 // recovered ends a worker goroutine that panicked: it logs the panic, runs
 // then (a give-back, a fence) and lets the worker live on.
 func (e *Engine) recovered(what string, then func()) {
@@ -89,12 +100,12 @@ func (b bounding) Put(ctx context.Context, run journal.RunID, lease journal.Leas
 	return b.e.backend(ctx, "Put", func(ctx context.Context) error { return b.e.be.Put(ctx, run, lease, recs...) })
 }
 
-func (b bounding) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) error {
-	return b.e.backend(ctx, "Reset", func(ctx context.Context) error { return b.e.be.Reset(ctx, run, lease, req) })
+func (b bounding) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
+	return b.e.write(ctx, "Reset", func(ctx context.Context) ([]journal.Change, error) { return b.e.be.Reset(ctx, run, lease, req) })
 }
 
-func (b bounding) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) error {
-	return b.e.backend(ctx, "Deliver", func(ctx context.Context) error { return b.e.be.Deliver(ctx, run, sig) })
+func (b bounding) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) ([]journal.Change, error) {
+	return b.e.write(ctx, "Deliver", func(ctx context.Context) ([]journal.Change, error) { return b.e.be.Deliver(ctx, run, sig) })
 }
 
 func (b bounding) Input(ctx context.Context, run journal.RunID, key string) (in []byte, err error) {

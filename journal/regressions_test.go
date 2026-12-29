@@ -24,12 +24,14 @@ func TestRegressRefusedBeginKeepsTheCancel(t *testing.T) {
 		return st.Begin(ctx, journal.BeginRequest{Run: "k", Flow: "kid", Version: 1, Now: now, Parent: &journal.Parent{Run: "p", Address: address, Identity: "k"}})
 	}
 	settle := func(run journal.RunID, l journal.Lease) error {
-		return st.Settle(ctx, l, journal.Settlement{Run: run, Status: journal.RunWaiting, Now: now})
+		_, err := st.Settle(ctx, l, journal.Settlement{Run: run, Status: journal.RunWaiting, Now: now})
+		return err
 	}
 	reset := func() {
 		b, err := st.Begin(ctx, journal.BeginRequest{Run: "p", Operator: true, Now: now})
 		must(err)
-		must(st.Reset(ctx, "p", b.Lease, journal.ResetRequest{From: "c#0", Now: now}))
+		_, err = st.Reset(ctx, "p", b.Lease, journal.ResetRequest{From: "c#0", Now: now})
+		must(err)
 	}
 	pass := func() string {
 		b, err := st.Begin(ctx, journal.BeginRequest{Run: "p", Flow: "f", Version: 1, Now: now})
@@ -65,7 +67,7 @@ func TestResumeOfAPlainJobIsRefused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := st.Settle(ctx, b.Lease, journal.Settlement{Run: "j", Status: status, Err: &journal.SavedError{Msg: "stopped"}, Now: now}); err != nil {
+			if _, err := st.Settle(ctx, b.Lease, journal.Settlement{Run: "j", Status: status, Err: &journal.SavedError{Msg: "stopped"}, Now: now}); err != nil {
 				t.Fatal(err)
 			}
 			_, err = st.Begin(ctx, journal.BeginRequest{Run: "j", Flow: "f", Version: 1, Now: now, Resume: true})

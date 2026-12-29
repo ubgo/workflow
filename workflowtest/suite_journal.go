@@ -35,7 +35,7 @@ func JournalSuite(t *testing.T, h Harness) {
 	settle := func(s *suite, b journal.Begun, set journal.Settlement) {
 		s.Helper()
 		set.Now = epoch
-		if err := s.store.Settle(ctx, b.Lease, set); err != nil {
+		if _, err := s.store.Settle(ctx, b.Lease, set); err != nil {
 			s.Fatalf("settle: %v", err)
 		}
 	}
@@ -77,10 +77,10 @@ func JournalSuite(t *testing.T, h Harness) {
 		if err := s.store.Put(ctx, "r", old.Lease, rec("a#0", journal.StatusDone)); !errors.Is(err, journal.ErrLeaseLost) {
 			s.Fatalf("a stale put: %v", err)
 		}
-		if err := s.store.Settle(ctx, old.Lease, journal.Settlement{Run: "r", Status: journal.RunDone}); !errors.Is(err, journal.ErrLeaseLost) {
+		if _, err := s.store.Settle(ctx, old.Lease, journal.Settlement{Run: "r", Status: journal.RunDone}); !errors.Is(err, journal.ErrLeaseLost) {
 			s.Fatalf("a stale settle: %v", err)
 		}
-		if err := s.store.Reset(ctx, "r", old.Lease, journal.ResetRequest{From: journal.FromStart}); !errors.Is(err, journal.ErrLeaseLost) {
+		if _, err := s.store.Reset(ctx, "r", old.Lease, journal.ResetRequest{From: journal.FromStart}); !errors.Is(err, journal.ErrLeaseLost) {
 			s.Fatalf("a stale reset: %v", err)
 		}
 		if err := s.store.Put(ctx, "r", journal.Lease{}, rec("a#0", journal.StatusDone)); !errors.Is(err, journal.ErrLeaseLost) {
@@ -153,7 +153,7 @@ func JournalSuite(t *testing.T, h Harness) {
 			Definite: true, ReadOnly: true, Keyed: true, NoEffect: true, Detached: true, Compensates: "a#0", Beat: []byte("beat"), Reclaims: 2, Codec: "json", InputFP: "sha256:00", Canon: []byte(`{"a":1}`),
 			Output: []byte("7"), Err: &journal.SavedError{Msg: "m", Code: "a+b", Type: []byte("{}"), End: &journal.ChildEnd{Index: 1, Status: journal.RunFailed}, Try: 1, At: at}, Tries: 3,
 			TryErrs: []journal.SavedError{{Msg: "x", Try: 1, At: at}}, Snoozes: 4, WakeAt: at, Reached: at, Took: "~in/x#0", DeliveryID: "d", Writer: "w", Offered: true, At: at, Started: at, Ended: at}
-		if err := s.store.Deliver(ctx, "r", journal.Record{ID: "x", At: epoch}); err != nil {
+		if _, err := s.store.Deliver(ctx, "r", journal.Record{ID: "x", At: epoch}); err != nil {
 			s.Fatal(err)
 		}
 		if err := s.store.Put(ctx, "r", b.Lease, full); err != nil {
@@ -193,7 +193,7 @@ func JournalSuite(t *testing.T, h Harness) {
 	h.run(t, "a Settle with a status nobody defined changes nothing", func(s *suite) {
 		b := begin(s, req("r"))
 		before := s.dump("r")
-		if err := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Status: "bogus", Progress: []byte(`"half"`), Now: epoch}); !errors.Is(err, journal.ErrMisuse) {
+		if _, err := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Status: "bogus", Progress: []byte(`"half"`), Now: epoch}); !errors.Is(err, journal.ErrMisuse) {
 			s.Fatalf("it was taken: %v", err)
 		}
 		s.equal("changed nothing", s.dump("r") == before, true)
@@ -230,13 +230,13 @@ func JournalSuite(t *testing.T, h Harness) {
 		settle(s, b, journal.Settlement{Run: "r", Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 		o := begin(s, op)
 		s.equal("the status stays", s.view("r").Status, journal.RunFailed)
-		if err := s.store.Settle(ctx, o.Lease, journal.Settlement{Run: "r", Status: journal.RunDone}); !errors.Is(err, journal.ErrMisuse) {
+		if _, err := s.store.Settle(ctx, o.Lease, journal.Settlement{Run: "r", Status: journal.RunDone}); !errors.Is(err, journal.ErrMisuse) {
 			s.Fatalf("an operator settled a run done: %v", err)
 		}
-		if err := s.store.Reset(ctx, "r", o.Lease, journal.ResetRequest{From: "a#0"}); err != nil {
+		if _, err := s.store.Reset(ctx, "r", o.Lease, journal.ResetRequest{From: "a#0"}); err != nil {
 			s.Fatal(err)
 		}
-		if err := s.store.Reset(ctx, "r", o.Lease, journal.ResetRequest{From: journal.FromStart}); !errors.Is(err, journal.ErrLeaseLost) {
+		if _, err := s.store.Reset(ctx, "r", o.Lease, journal.ResetRequest{From: journal.FromStart}); !errors.Is(err, journal.ErrLeaseLost) {
 			s.Fatalf("a reset ends its lease: %v", err)
 		}
 		v := s.view("r")

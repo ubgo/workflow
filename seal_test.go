@@ -38,12 +38,12 @@ func (w *watched) Put(ctx context.Context, run journal.RunID, l journal.Lease, r
 	return w.InlineStore.Put(ctx, run, l, recs...)
 }
 
-func (w *watched) Reset(ctx context.Context, run journal.RunID, l journal.Lease, req journal.ResetRequest) error {
+func (w *watched) Reset(ctx context.Context, run journal.RunID, l journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
 	w.keep(run, req)
 	return w.InlineStore.Reset(ctx, run, l, req)
 }
 
-func (w *watched) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) error {
+func (w *watched) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) ([]journal.Change, error) {
 	w.keep(run, sig)
 	return w.InlineStore.Deliver(ctx, run, sig)
 }
@@ -53,7 +53,7 @@ func (w *watched) Begin(ctx context.Context, req journal.BeginRequest) (journal.
 	return w.InlineStore.Begin(ctx, req)
 }
 
-func (w *watched) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) error {
+func (w *watched) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	w.keep(s.Run, s)
 	return w.InlineStore.Settle(ctx, l, s)
 }

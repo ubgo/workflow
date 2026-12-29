@@ -151,7 +151,7 @@ func (s *suite) send(run, signal, payload string, delivery ...string) error {
 	if len(delivery) > 0 {
 		r.DeliveryID = delivery[0]
 	}
-	return s.store.Deliver(context.Background(), journal.RunID(run), r)
+	return only(s.store.Deliver(context.Background(), journal.RunID(run), r))
 }
 
 func (s *suite) mustSend(run, signal, payload string, delivery ...string) {
@@ -161,6 +161,9 @@ func (s *suite) mustSend(run, signal, payload string, delivery ...string) {
 	}
 }
 
+// only drops the status changes a write answered.
+func only(_ []journal.Change, err error) error { return err }
+
 // reset is an operator's reset of a run.
 func (s *suite) reset(run string, req journal.ResetRequest) error {
 	ctx, id := context.Background(), journal.RunID(run)
@@ -169,8 +172,8 @@ func (s *suite) reset(run string, req journal.ResetRequest) error {
 		return err
 	}
 	req.Now = s.clock.Now()
-	if err := s.store.Reset(ctx, id, b.Lease, req); err != nil {
-		return errors.Join(err, s.store.Settle(ctx, b.Lease, journal.Settlement{Run: id, Abandon: true}))
+	if _, err := s.store.Reset(ctx, id, b.Lease, req); err != nil {
+		return errors.Join(err, only(s.store.Settle(ctx, b.Lease, journal.Settlement{Run: id, Abandon: true})))
 	}
 	return nil
 }
@@ -188,7 +191,7 @@ func (s *suite) cancel(run string) {
 	ctx, id := context.Background(), journal.RunID(run)
 	b, err := s.store.Begin(ctx, journal.BeginRequest{Run: id, Operator: true, Now: s.clock.Now()})
 	if err == nil {
-		err = s.store.Settle(ctx, b.Lease, journal.Settlement{Run: id, Status: journal.RunCancelled, Now: s.clock.Now()})
+		_, err = s.store.Settle(ctx, b.Lease, journal.Settlement{Run: id, Status: journal.RunCancelled, Now: s.clock.Now()})
 	}
 	if err != nil {
 		s.Fatalf("cancel of %s: %v", run, err)

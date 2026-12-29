@@ -23,8 +23,9 @@ func (s inlineStore) Begin(ctx context.Context, req journal.BeginRequest) (bg jo
 }
 
 // Settle implements journal.RunLock.
-func (s inlineStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) error {
-	return s.locked(func() error { return s.store.Settle(ctx, lease, set) })
+func (s inlineStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) (cs []journal.Change, err error) {
+	err = s.locked(func() error { cs, err = s.store.Settle(ctx, lease, set); return err })
+	return cs, err
 }
 
 // Forget drops the holds of passes run inline in this process, as a new

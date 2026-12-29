@@ -72,7 +72,7 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 		b.meta[nr.ID] = &meta{keepKey: nr.KeepKey, library: nr.LibraryKey, source: nr.Source, tick: nr.Tick, queue: nr.Queue,
 			priority: nr.Priority, limits: nr.Limits, reserved: reservedKeys(nr.Limits)}
 		if nr.Signal != nil {
-			if err := b.store.Deliver(ctx, nr.ID, *nr.Signal); err != nil {
+			if _, err := b.store.Deliver(ctx, nr.ID, *nr.Signal); err != nil {
 				return engine.Created{}, err
 			}
 		}
@@ -80,7 +80,7 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 	if nr.Key != "" {
 		b.keys[keyOf(nr.Flow, nr.Key)] = nr.ID
 	}
-	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status}, nil
+	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: bg.Changes}, nil
 }
 
 // byKey finds the run a key names: done is true when the key names one that
@@ -121,7 +121,7 @@ func (b *Backend) startAgain(ctx context.Context, id workflow.RunID, nr engine.N
 	if st.Attempt != was { // started again: it wins its slots again
 		b.release(id, false)
 	}
-	return engine.Created{ID: id, Existing: true, Status: bg.Status}, nil
+	return engine.Created{ID: id, Existing: true, Status: bg.Status, Changes: bg.Changes}, nil
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or
@@ -192,20 +192,21 @@ func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (engine.RunRow, er
 }
 
 // Resume implements engine.Backend.
-func (b *Backend) Resume(ctx context.Context, id workflow.RunID) error {
-	return b.locked(func() error {
-		if err := b.store.Resume(ctx, id, b.clock.Now()); err != nil {
+func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
+	err = b.locked(func() error {
+		if cs, err = b.store.Resume(ctx, id, b.clock.Now()); err != nil {
 			return err
 		}
 		b.release(id, false)
 		return nil
 	})
+	return cs, err
 }
 
 // Cancel implements engine.Backend.
-func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (ended bool, err error) {
-	err = b.locked(func() error { ended, err = b.store.Cancel(ctx, id, b.clock.Now()); return err })
-	return ended, err
+func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
+	err = b.locked(func() error { cs, err = b.store.Cancel(ctx, id, b.clock.Now()); return err })
+	return cs, err
 }
 
 // Renew implements engine.Backend.
@@ -257,12 +258,12 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 }
 
 // Settle implements engine.Backend.
-func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) error {
+func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := b.runs[s.Run]
 	if st == nil {
-		return fmt.Errorf("%w: run %s", journal.ErrNotFound, s.Run)
+		return nil, fmt.Errorf("%w: run %s", journal.ErrNotFound, s.Run)
 	}
 	// The backend stamps the settle's times at the write (6.2): the engine's
 	// reading in Settlement.Now never decides the end time.
@@ -272,8 +273,9 @@ func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Set
 		c.Target, c.ContinueFrom = b.continueTarget(st)
 		s.Continue = &c
 	}
-	if err := b.store.Settle(ctx, lease, s); err != nil {
-		return err
+	cs, err := b.store.Settle(ctx, lease, s)
+	if err != nil {
+		return nil, err
 	}
 	m := b.meta[s.Run]
 	m.leaseEnd = time.Time{}
@@ -285,7 +287,7 @@ func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Set
 	default:
 		b.release(s.Run, false)
 	}
-	return nil
+	return cs, nil
 }
 
 // continueTarget is the version the flow row gives a new run with the run's

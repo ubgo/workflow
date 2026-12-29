@@ -86,18 +86,18 @@ func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Be
 
 // Settle ends the pass and gives the run back, also when the write failed: the
 // lease keeps a late write of this pass out whoever takes the run next.
-func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) error {
+func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) ([]journal.Change, error) {
 	defer s.t.free(set.Run, lease)
 	return s.Store.Settle(ctx, lease, set)
 }
 
 // Reset starts the run's next attempt and gives the run back.
-func (s *Store) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) error {
-	err := s.Store.Reset(ctx, run, lease, req)
+func (s *Store) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
+	changes, err := s.Store.Reset(ctx, run, lease, req)
 	if err == nil {
 		s.t.free(run, lease)
 	}
-	return err
+	return changes, err
 }
 
 // Close gives back every run this store still holds, as the end of the process

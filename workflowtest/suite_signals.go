@@ -92,7 +92,7 @@ func signalCases(t *testing.T, h Harness) {
 			s.Fatal(err)
 		}
 		set := journal.Settlement{Run: "r", Status: journal.RunWaiting, DueAt: rec.WakeAt, Now: epoch}
-		if err := s.store.Settle(context.Background(), b.Lease, set); err != nil {
+		if _, err := s.store.Settle(context.Background(), b.Lease, set); err != nil {
 			s.Fatal(err)
 		}
 		s.clock.Advance(time.Hour)
@@ -109,7 +109,7 @@ func signalCases(t *testing.T, h Harness) {
 		}
 		rec := journal.Record{Key: "ok#0", ID: "ok", Kind: journal.KindWait, Action: "approve", Status: journal.StatusWaiting, Attempt: 1, WakeAt: epoch.Add(time.Hour), Reached: epoch}
 		if err := errors.Join(s.store.Put(context.Background(), "r", b.Lease, rec),
-			s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Status: journal.RunWaiting, DueAt: rec.WakeAt, Now: epoch})); err != nil {
+			only(s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Status: journal.RunWaiting, DueAt: rec.WakeAt, Now: epoch}))); err != nil {
 			s.Fatal(err)
 		}
 		s.clock.Advance(59 * time.Minute)
@@ -136,7 +136,7 @@ func signalCases(t *testing.T, h Harness) {
 			s.Fatal(err)
 		}
 		rec := journal.Record{Key: "ok#0", ID: "ok", Kind: journal.KindWait, Action: "approve", Status: journal.StatusWaiting, Attempt: 1, WakeAt: epoch.Add(time.Hour), Reached: epoch}
-		if err := errors.Join(s.store.Put(context.Background(), "r", b.Lease, rec), s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Abandon: true})); err != nil {
+		if err := errors.Join(s.store.Put(context.Background(), "r", b.Lease, rec), only(s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Abandon: true}))); err != nil {
 			s.Fatal(err)
 		}
 		passes = 1
@@ -159,7 +159,7 @@ func signalCases(t *testing.T, h Harness) {
 			s.Fatal(err)
 		}
 		s.mustSend("r", "approve", `"january"`) // kept before the wait is reached
-		if err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Abandon: true}); err != nil {
+		if _, err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Abandon: true}); err != nil {
 			s.Fatal(err)
 		}
 		s.equal("output", done(s, fl, "r", ""), "january")
@@ -195,7 +195,7 @@ func signalCases(t *testing.T, h Harness) {
 		}
 		s.mustSend("r", "reject", `"r"`) // the same instant: the store's order decides, not the cases'
 		s.mustSend("r", "approve", `"a"`)
-		if err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Abandon: true}); err != nil {
+		if _, err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Abandon: true}); err != nil {
 			s.Fatal(err)
 		}
 		s.equal("output", done(s, fl, "r", ""), "no r=1")

@@ -136,10 +136,10 @@ func generationCases(t *testing.T, h Harness) {
 			s.Fatal(err)
 		}
 		set := journal.Settlement{Run: "t", Status: journal.RunQueued, Now: epoch, Continue: &journal.Continue{Input: []byte(`{}`), Instance: "i_2"}}
-		if err := s.store.Settle(context.Background(), b.Lease, set); err != nil {
+		if _, err := s.store.Settle(context.Background(), b.Lease, set); err != nil {
 			s.Fatal(err)
 		}
-		if err := s.store.Settle(context.Background(), b.Lease, set); err == nil {
+		if _, err := s.store.Settle(context.Background(), b.Lease, set); err == nil {
 			s.Fatal("a second settle of one pass was accepted")
 		}
 		s.equal("generation", s.view("t").Generation, 2)

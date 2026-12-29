@@ -398,7 +398,7 @@ func stoppedCases(t *testing.T, h Harness) {
 		was := s.view("r")
 		b, err := s.store.Begin(context.Background(), journal.BeginRequest{Run: "r", Operator: true, Now: s.clock.Now()})
 		if err == nil {
-			if err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Status: journal.RunCancelled, Now: s.clock.Now()}); !errors.Is(err, workflow.ErrRunEnded) {
+			if _, err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Status: journal.RunCancelled, Now: s.clock.Now()}); !errors.Is(err, workflow.ErrRunEnded) {
 				s.Errorf("the cancel: %v", err)
 			}
 		}

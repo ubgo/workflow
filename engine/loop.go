@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 )
 
 // errDrained stops a worker that drained.
@@ -196,11 +197,15 @@ func (w *Worker) claim(ctx context.Context) int {
 	}
 	sent := w.e.opt.clock.Now()
 	var cs []Claimed
-	err := w.e.backend(ctx, "Claim", func(ctx context.Context) (err error) { cs, err = w.e.be.Claim(ctx, req); return err })
+	var ended []journal.Change
+	err := w.e.backend(ctx, "Claim", func(ctx context.Context) (err error) { cs, ended, err = w.e.be.Claim(ctx, req); return err })
 	if err != nil {
 		if ctx.Err() == nil {
 			w.e.logf(slog.LevelWarn, "claim failed", "err", err)
 		}
+	}
+	if err == nil {
+		w.e.noticeChanges(ended, "")
 	}
 	for _, c := range cs {
 		w.mu.Lock()

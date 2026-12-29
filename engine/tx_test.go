@@ -61,8 +61,8 @@ func (m *txMemory) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRu
 	return m.Backend.Create(ctx, runs...)
 }
 
-func (m *txMemory) SettleTx(context.Context, *sql.Tx, journal.Lease, journal.Settlement) error {
-	return errors.New("txMemory: SettleTx is not used")
+func (m *txMemory) SettleTx(context.Context, *sql.Tx, journal.Lease, journal.Settlement) ([]journal.Change, error) {
+	return nil, errors.New("txMemory: SettleTx is not used")
 }
 
 var txFlow = workflow.Define("tx-flow", func(ctx workflow.Ctx, v in) (out, error) {

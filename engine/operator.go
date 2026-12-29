@@ -21,11 +21,12 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 	if err != nil {
 		return err
 	}
-	if err := e.be.Resume(ctx, row.ID); err != nil {
+	cs, err := e.be.Resume(ctx, row.ID)
+	if err != nil {
 		return err
 	}
 	e.wake.Notify()
-	e.noticeRow(ctx, row, journal.RunQueued)
+	e.noticeChanges(cs, "")
 	return nil
 }
 
@@ -69,12 +70,13 @@ func (e *Engine) reset(ctx context.Context, ref workflow.RunRef, req journal.Res
 			return err
 		}
 	}
-	if err := e.be.Reset(ctx, row.ID, lease, req); err != nil {
+	cs, err := e.be.Reset(ctx, row.ID, lease, req)
+	if err != nil {
 		e.giveBackOperator(row.ID, lease)
 		return err
 	}
 	e.wake.Notify()
-	e.noticeAfter(ctx, row, journal.RunQueued)
+	e.noticeChanges(cs, "")
 	return nil
 }
 
@@ -99,7 +101,7 @@ func (e *Engine) stillAt(ctx context.Context, id workflow.RunID, at *RunAt) erro
 func (e *Engine) giveBackOperator(run workflow.RunID, lease journal.Lease) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = e.be.Settle(ctx, lease, journal.Settlement{Run: run, Abandon: true})
+	_, _ = e.be.Settle(ctx, lease, journal.Settlement{Run: run, Abandon: true})
 }
 
 // PlanReset previews a reset without changing anything: what runs again and
@@ -160,17 +162,33 @@ func (e *Engine) Query(ctx context.Context, q RunQuery) (RunPage, error) {
 	return qr.Query(ctx, q)
 }
 
-// CancelMatching cancels up to q.Limit matching runs, each as Cancel does.
+// cancelChunk is how many runs one CancelMatching of the backend cancels.
+const cancelChunk = 500
+
+// CancelMatching cancels up to q.Limit matching runs (0: every one), each as
+// Cancel does, chunk by chunk, and tells the observers after each chunk.
 func (e *Engine) CancelMatching(ctx context.Context, q RunQuery) (int, error) {
 	qr, ok := e.be.(Querier)
 	if !ok || !e.Has(CapQuery) {
 		return 0, unsupported(CapQuery)
 	}
-	n, err := qr.CancelMatching(ctx, q)
-	if n > 0 {
-		e.wake.Notify()
+	total, limit := 0, q.Limit
+	for limit <= 0 || total < limit {
+		q.Limit = cancelChunk
+		if limit > 0 {
+			q.Limit = min(cancelChunk, limit-total)
+		}
+		n, cs, err := qr.CancelMatching(ctx, q)
+		total += n
+		if n > 0 {
+			e.wake.Notify()
+			e.noticeChanges(cs, "")
+		}
+		if err != nil || n == 0 {
+			return total, err
+		}
 	}
-	return n, err
+	return total, nil
 }
 
 // Prune deletes up to n final runs that ended before the time.

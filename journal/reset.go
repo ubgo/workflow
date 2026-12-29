@@ -7,12 +7,12 @@ import (
 )
 
 // Reset implements Journal.
-func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequest) error {
+func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequest) ([]Change, error) {
 	if req.Now.IsZero() {
 		req.Now = s.opt.Now()
 	}
 	now := req.Now
-	return s.t.Update(ctx, func(tx Tx) error {
+	return s.change(ctx, func(tx Tx) error {
 		st, err := find(tx, run)
 		if err != nil {
 			return err

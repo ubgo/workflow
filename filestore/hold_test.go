@@ -37,7 +37,7 @@ func TestBeginThatPanicsGivesTheLockBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the run is still held after a Begin that panicked: %v", err)
 	}
-	if err := other.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Abandon: true, Now: time.Now()}); err != nil {
+	if _, err := other.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Abandon: true, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -22,7 +22,7 @@ func (f *fixture) claimWith(flow string, edit func(*engine.ClaimRequest)) []engi
 	f.t.Helper()
 	req := f.request("n1", 10, flow)
 	edit(&req)
-	cs, err := f.be.Claim(f.ctx, req)
+	cs, _, err := f.be.Claim(f.ctx, req)
 	if err != nil {
 		f.t.Fatalf("claim: %v", err)
 	}
@@ -53,7 +53,7 @@ func claimHolds(t *testing.T, h Harness) {
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("a worker holding hash:k1 took %v, want %s", ids(cs), id)
 	}
-	if err := f.be.Settle(f.ctx, cs[0].Lease, journal.Settlement{Run: id, Abandon: true, NeedsKey: []string{"seal:s1"}}); err != nil {
+	if _, err := f.be.Settle(f.ctx, cs[0].Lease, journal.Settlement{Run: id, Abandon: true, NeedsKey: []string{"seal:s1"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.get(id).NeedsKey; !slices.Contains(got, "seal:s1") {

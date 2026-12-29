@@ -30,8 +30,8 @@ func (b *raced) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, er
 	return row, err
 }
 
-func (b *raced) Cancel(ctx context.Context, id workflow.RunID) (bool, error) {
-	ended, err := b.Backend.Cancel(ctx, id)
+func (b *raced) Cancel(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+	cs, err := b.Backend.Cancel(ctx, id)
 	for b.settled && err == nil && ctx.Err() == nil {
 		row, gerr := b.Backend.Get(ctx, workflow.RunRef{ID: id})
 		if gerr != nil || row.Status == journal.RunCancelled {
@@ -39,7 +39,7 @@ func (b *raced) Cancel(ctx context.Context, id workflow.RunID) (bool, error) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	return ended, err
+	return cs, err
 }
 
 // One cancelled run sends one cancelled notice, from whichever write ended

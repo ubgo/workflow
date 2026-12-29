@@ -31,7 +31,7 @@ func limitsRefusedWaits(t *testing.T, h Harness) {
 	}
 	// The engine gives a refused run back; a backend whose Admit already
 	// queued it has ended the lease, which is the same end.
-	err := f.be.Settle(f.ctx, wc.Lease, journal.Settlement{Run: waiter, Abandon: true})
+	_, err := f.be.Settle(f.ctx, wc.Lease, journal.Settlement{Run: waiter, Abandon: true})
 	if err != nil && !errors.Is(err, journal.ErrLeaseLost) {
 		t.Fatalf("give back after a refused admit: %v", err)
 	}

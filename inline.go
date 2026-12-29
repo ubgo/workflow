@@ -211,10 +211,12 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 		return err
 	}
 	return r.leased(ctx, req.Run, b.Lease, func() error {
-		if err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, Now: r.clock.Now()}); err != nil {
-			_ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
+		changes, err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, Now: r.clock.Now()})
+		if err != nil {
+			_, _ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
 			return err
 		}
+		r.tell(changes, req.Run)
 		return nil
 	})
 }
@@ -364,6 +366,8 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 	}()
 	var res journal.PassResult
 	var set journal.Settlement
+	var changes []journal.Change
+	defer func() { r.tell(changes, run) }() // after the pass's own end
 	err := r.leased(ctx, run, b.Lease, func() error {
 		started = true
 		r.status(d, run, at, pid, StatusRunning, nil)
@@ -372,7 +376,9 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 		if set.Continue != nil {
 			set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
 		}
-		return r.store.Settle(context.WithoutCancel(ctx), b.Lease, set)
+		var err error
+		changes, err = r.store.Settle(context.WithoutCancel(ctx), b.Lease, set)
+		return err
 	})
 	if err != nil && res.End != journal.PassLost {
 		end.left = leftBy(err)
@@ -396,6 +402,19 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 	b.Status, b.Output, b.OutputCodec, b.Err, b.Instance, b.Generation, b.Attempt = v.Status, v.Output, v.OutputCodec, v.Err, v.Instance, v.Generation, v.Attempt
 	at = *b // a settled end names the run as it now is: after a continue, the new generation
 	return v, nil
+}
+
+// tell sends one notice for each run a write changed (design 6.2.2) but own,
+// which its pass tells itself.
+func (r *inlineRun) tell(changes []journal.Change, own RunID) {
+	for _, c := range changes {
+		if c.Run == own {
+			continue
+		}
+		err := shown(r.codes, c.Status, c.Err)
+		call, code := failure(r.codes, err)
+		r.emit(Observed{Run: c.Run, Flow: c.Flow, Version: c.Version, Instance: c.Instance, Generation: c.Generation, Attempt: c.Attempt, Status: c.Status, Err: err, Call: call, Code: code})
+	}
 }
 
 // leftBy is how a pass whose ending write failed ended.
@@ -458,7 +477,7 @@ func (r *inlineRun) leased(ctx context.Context, run RunID, lease journal.Lease, 
 		v := recover()
 		func() {
 			defer func() { _ = recover() }() // a store that panicked may panic again: the panic to raise is the first
-			_ = r.store.Settle(context.WithoutCancel(ctx), lease, journal.Settlement{Run: run, Abandon: true})
+			_, _ = r.store.Settle(context.WithoutCancel(ctx), lease, journal.Settlement{Run: run, Abandon: true})
 		}()
 		if v != nil {
 			panic(v)
@@ -535,7 +554,7 @@ func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (b
 		if b, err = sealPayload(ctx, r.codec, viewInfo(v, "", journal.PayloadSignal), b); err != nil {
 			return false, err
 		}
-		err = r.store.Deliver(ctx, v.Run, journal.Record{ID: w.Signal, Output: b, Codec: r.codec.Name(), Writer: "Answers", At: r.clock.Now()})
+		_, err = r.store.Deliver(ctx, v.Run, journal.Record{ID: w.Signal, Output: b, Codec: r.codec.Name(), Writer: "Answers", At: r.clock.Now()})
 		if errors.Is(err, ErrRunEnded) { // Answers drove the run to its end itself: read it again
 			return true, nil
 		}
@@ -606,7 +625,8 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 		return fmt.Errorf("%w: child %s is not a flow", ErrMisuse, req.Child.Name())
 	}
 	if len(req.Items) == 0 {
-		return r.store.Deliver(ctx, req.Parent, journal.Record{ID: req.Address.GroupSignal(), Output: []byte(`{"Children":[]}`), DeliveryID: req.Address.DoneDelivery(), At: r.clock.Now()})
+		_, err := r.store.Deliver(ctx, req.Parent, journal.Record{ID: req.Address.GroupSignal(), Output: []byte(`{"Children":[]}`), DeliveryID: req.Address.DoneDelivery(), At: r.clock.Now()})
+		return err
 	}
 	by, _ := ctx.Value(deadlineKey{}).(deadline)
 	by.wait, by.kill = sooner(by.wait, req.Until), sooner(by.kill, req.Until)
@@ -653,6 +673,8 @@ func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef) err
 	return r.leased(ctx, id, b.Lease, func() error {
 		set := journal.Settlement{Run: id, Status: StatusCancelled, Now: r.clock.Now()}
 		set.Abandon = b.Status.Ended()
-		return r.store.Settle(ctx, b.Lease, set)
+		changes, err := r.store.Settle(ctx, b.Lease, set)
+		r.tell(changes, "")
+		return err
 	})
 }

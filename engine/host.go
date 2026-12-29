@@ -57,9 +57,11 @@ func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origi
 		return ref, nil
 	}
 	if nr.Signal != nil && !c.Pruned { // the signal goes to the run the key names
-		if err := e.be.Deliver(ctx, c.ID, *nr.Signal); err != nil {
+		cs, err := e.be.Deliver(ctx, c.ID, *nr.Signal)
+		if err != nil {
 			return ref, err
 		}
+		e.noticeChanges(cs, "")
 		e.wake.Notify()
 	}
 	if c.Pruned && nr.Signal != nil {
@@ -182,10 +184,12 @@ func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Del
 	if err != nil {
 		return err
 	}
-	if err := e.be.Deliver(ctx, row.ID, rec); err != nil {
+	cs, err := e.be.Deliver(ctx, row.ID, rec)
+	if err != nil {
 		return err
 	}
 	e.wake.Notify()
+	e.noticeChanges(cs, "")
 	return nil
 }
 
@@ -199,14 +203,12 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 	if ref.ID == "" && !row.KeepKey && !row.LibraryKey {
 		return fmt.Errorf("%w: cancel by the key %q, which is not kept: a later run may hold it; cancel by the run's id", workflow.ErrMisuse, ref.Key)
 	}
-	ended, err := e.be.Cancel(ctx, row.ID)
+	cs, err := e.be.Cancel(ctx, row.ID)
 	if err != nil {
 		return err
 	}
 	e.wake.Notify()
-	if ended { // else its pass ends it, and sends the notice
-		e.noticeAfter(ctx, row, journal.RunCancelled)
-	}
+	e.noticeChanges(cs, "") // none for a run its pass holds: that pass ends it and says so
 	return nil
 }
 

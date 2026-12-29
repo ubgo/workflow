@@ -220,7 +220,7 @@ func TestInputNamesTheCodecThatSealedIt(t *testing.T) {
 		}
 		pass := func(b journal.Begun) {
 			res := fl.Pass(ctx, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: s.store, Begun: b, Codec: journal.CodecOf(s.store), Now: s.clock.Now()})
-			if err := s.store.Settle(ctx, b.Lease, res.Settlement("r", s.clock.Now())); err != nil {
+			if _, err := s.store.Settle(ctx, b.Lease, res.Settlement("r", s.clock.Now())); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -360,7 +360,7 @@ func TestAPayloadThatDoesNotOpenSaysSo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := mem.Deliver(context.Background(), "r", journal.Record{ID: "go", Output: b, Codec: testCodec(t, "k1").Name(), At: s.clock.Now()}); err != nil {
+		if _, err := mem.Deliver(context.Background(), "r", journal.Record{ID: "go", Output: b, Codec: testCodec(t, "k1").Name(), At: s.clock.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		_, _ = inline(s, fl, "r", "1")

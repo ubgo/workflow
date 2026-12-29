@@ -40,7 +40,7 @@ func journalDeliverRepeat(t *testing.T, h Harness) {
 	id := f.one("j")
 	sig := journal.Record{ID: "approve", Output: []byte(`true`), DeliveryID: "d-1"}
 	for range 3 {
-		if err := f.be.Deliver(f.ctx, id, sig); err != nil {
+		if _, err := f.be.Deliver(f.ctx, id, sig); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -58,7 +58,7 @@ func journalDeliverEnded(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.one("j")
 	f.settle(f.claimOne("j", id), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	err := f.be.Deliver(f.ctx, id, journal.Record{ID: "late", Output: []byte(`1`)})
+	_, err := f.be.Deliver(f.ctx, id, journal.Record{ID: "late", Output: []byte(`1`)})
 	if !errors.Is(err, journal.ErrRunEnded) {
 		t.Fatalf("deliver to a done run: %v, want ErrRunEnded", err)
 	}

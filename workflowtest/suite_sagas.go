@@ -463,7 +463,7 @@ func resetChildSagas(t *testing.T, h Harness) {
 		if err := s.store.Put(ctx, v.Run, b.Lease, journal.Record{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Status: journal.StatusRunning, Attempt: v.Attempt, Request: "x", Compensates: "charge#0"}); err != nil {
 			s.Fatal(err)
 		}
-		if err := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true, Now: s.clock.Now()}); err != nil {
+		if _, err := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true, Now: s.clock.Now()}); err != nil {
 			s.Fatal(err)
 		}
 		before := s.dump(string(v.Run))

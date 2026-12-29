@@ -189,25 +189,26 @@ type generations struct {
 	ended []History
 }
 
-func (g *generations) Settle(ctx context.Context, l journal.Lease, set journal.Settlement) error {
+func (g *generations) Settle(ctx context.Context, l journal.Lease, set journal.Settlement) ([]journal.Change, error) {
 	if set.Run != g.run || set.Continue == nil {
 		return g.InlineStore.Settle(ctx, l, set)
 	}
 	h, err := g.View(ctx, set.Run)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := g.InlineStore.Settle(ctx, l, set); err != nil {
-		return err
+	changes, err := g.InlineStore.Settle(ctx, l, set)
+	if err != nil {
+		return nil, err
 	}
 	after, err := g.View(ctx, set.Run)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	h.Page = after.Page[min(len(h.Page), len(after.Page)):] // what its end did
 	h.Status, h.Output, h.OutputCodec = journal.RunContinued, set.Continue.Input, set.Continue.Codec
 	g.ended = append(g.ended, h)
-	return nil
+	return changes, nil
 }
 
 type orderOption journal.BranchOrder

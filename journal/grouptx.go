@@ -51,6 +51,9 @@ var errNotApart = errors.New("journal: the group's ends live in the parent")
 
 // apart reports whether a child's group may keep its ends apart.
 func apart(tx Tx, p *Parent) (GroupTx, bool) {
+	if w, watched := tx.(*watchTx); watched {
+		tx = w.Tx // the abilities are the table's own
+	}
 	gt, ok := tx.(GroupTx)
 	return gt, ok && p.Size > 0 && !p.Each
 }

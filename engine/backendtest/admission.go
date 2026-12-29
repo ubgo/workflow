@@ -36,12 +36,12 @@ func limitsOutside(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, err := f.limiter().Admit(f.ctx, engine.Admission{Run: id, Lease: c.Lease, Keys: []journal.LimitKey{key},
+	ok, _, err := f.limiter().Admit(f.ctx, engine.Admission{Run: id, Lease: c.Lease, Keys: []journal.LimitKey{key},
 		Outside: map[string]int{key.Key: 1}, RecheckAt: now.Add(10 * time.Second)})
 	if err != nil || ok {
 		t.Fatalf("admit under a key one outside holder fills: %v, %v; want refused", ok, err)
 	}
-	if err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+	if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
 		t.Fatalf("give back: %v", err)
 	}
 	for range 3 {
@@ -51,7 +51,7 @@ func limitsOutside(t *testing.T, h Harness) {
 	}
 	f.wait(11 * time.Second)
 	again := f.claimOne("lo", id)
-	ok, err = f.limiter().Admit(f.ctx, engine.Admission{Run: id, Lease: again.Lease, Keys: []journal.LimitKey{key}, Outside: map[string]int{key.Key: 0}})
+	ok, _, err = f.limiter().Admit(f.ctx, engine.Admission{Run: id, Lease: again.Lease, Keys: []journal.LimitKey{key}, Outside: map[string]int{key.Key: 0}})
 	if err != nil || !ok {
 		t.Fatalf("admit once the outside holder is gone: %v, %v; want admitted", ok, err)
 	}
@@ -83,7 +83,7 @@ func limitsFewerKeys(t *testing.T, h Harness) {
 			if f.admit(c, nil, key) {
 				t.Fatal("a second run was admitted while the first holds the key of 1")
 			}
-			if err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: waiter, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+			if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: waiter, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
 				t.Fatalf("give back: %v", err)
 			}
 		}

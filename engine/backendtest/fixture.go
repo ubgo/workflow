@@ -88,7 +88,7 @@ func (f *fixture) request(node string, max int, flows ...string) engine.ClaimReq
 // claim claims up to max runs of the flows.
 func (f *fixture) claim(node string, max int, flows ...string) []engine.Claimed {
 	f.t.Helper()
-	cs, err := f.be.Claim(f.ctx, f.request(node, max, flows...))
+	cs, _, err := f.be.Claim(f.ctx, f.request(node, max, flows...))
 	if err != nil {
 		f.t.Fatalf("claim: %v", err)
 	}
@@ -109,7 +109,7 @@ func (f *fixture) claimOne(flow string, id workflow.RunID) engine.Claimed {
 func (f *fixture) settle(c engine.Claimed, s journal.Settlement) {
 	f.t.Helper()
 	s.Run = c.Row.ID
-	if err := f.be.Settle(f.ctx, c.Lease, s); err != nil {
+	if _, err := f.be.Settle(f.ctx, c.Lease, s); err != nil {
 		f.t.Fatalf("settle %s: %v", s.Status, err)
 	}
 }

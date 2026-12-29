@@ -224,12 +224,14 @@ func (h hostJournal) Put(ctx context.Context, run RunID, lease journal.Lease, re
 	return h.p.host("the journal's Put", func() error { return h.j.Put(ctx, run, lease, recs...) })
 }
 
-func (h hostJournal) Reset(ctx context.Context, run RunID, lease journal.Lease, req journal.ResetRequest) error {
-	return h.p.host("the journal's Reset", func() error { return h.j.Reset(ctx, run, lease, req) })
+func (h hostJournal) Reset(ctx context.Context, run RunID, lease journal.Lease, req journal.ResetRequest) (cs []journal.Change, err error) {
+	err = h.p.host("the journal's Reset", func() (e error) { cs, e = h.j.Reset(ctx, run, lease, req); return e })
+	return cs, err
 }
 
-func (h hostJournal) Deliver(ctx context.Context, run RunID, sig journal.Record) error {
-	return h.p.host("the journal's Deliver", func() error { return h.j.Deliver(ctx, run, sig) })
+func (h hostJournal) Deliver(ctx context.Context, run RunID, sig journal.Record) (cs []journal.Change, err error) {
+	err = h.p.host("the journal's Deliver", func() (e error) { cs, e = h.j.Deliver(ctx, run, sig); return e })
+	return cs, err
 }
 
 func (h hostJournal) Input(ctx context.Context, run RunID, key string) (b []byte, err error) {

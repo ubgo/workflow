@@ -157,7 +157,7 @@ func passOnce(t *testing.T, st *journal.MemoryJournal, fl Definition, in any, c 
 		t.Fatal(err)
 	}
 	res := fl.Pass(ctx, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Codec: c})
-	if err := st.Settle(ctx, b.Lease, res.Settlement("r", b.TimeoutFrom)); err != nil {
+	if _, err := st.Settle(ctx, b.Lease, res.Settlement("r", b.TimeoutFrom)); err != nil {
 		t.Fatal(err)
 	}
 	return res
@@ -190,7 +190,7 @@ func TestCodecCoversEveryPayload(t *testing.T) {
 		t.Fatalf("%s: %v", res.End, res.Err)
 	}
 	pay, _ := c.Marshal(ctx, CodecInfo{Run: "r"}, "topsecret-signal")
-	if err := st.Deliver(ctx, "r", journal.Record{ID: "go", Output: pay, Codec: c.Name()}); err != nil {
+	if _, err := st.Deliver(ctx, "r", journal.Record{ID: "go", Output: pay, Codec: c.Name()}); err != nil {
 		t.Fatal(err)
 	}
 	c.hash = "k2" // the hash key rotates while the run waits: it still matches
@@ -445,7 +445,7 @@ func TestCodecCannotRead(t *testing.T) {
 			}
 			v, _ := st.View(ctx, "r")
 			b, _ := c.Marshal(ctx, viewInfo(v, "", journal.PayloadSignal), "x")
-			if err := st.Deliver(ctx, "r", journal.Record{ID: "go", Output: b, Codec: "xor"}); err != nil {
+			if _, err := st.Deliver(ctx, "r", journal.Record{ID: "go", Output: b, Codec: "xor"}); err != nil {
 				t.Fatal(err)
 			}
 			// The pass itself: RunInline of a host with no hash key stops before it.
@@ -463,7 +463,7 @@ func TestCodecCannotRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			res := fl.Pass(host, journal.PassRequest{Run: "r", Lease: b2.Lease, Journal: st, Begun: b2, Codec: codec})
-			if err := st.Settle(ctx, b2.Lease, res.Settlement("r", time.Now())); err != nil {
+			if _, err := st.Settle(ctx, b2.Lease, res.Settlement("r", time.Now())); err != nil {
 				t.Fatal(err)
 			}
 			v, _ = st.View(ctx, "r")
@@ -538,7 +538,7 @@ func TestCodecOfAChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Abandon: true}); err != nil {
+	if _, err := st.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Abandon: true}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := RunInline(ctx, fl, 1, Store(journal.WithCodec(st, c)), RunIDOf("r"))
@@ -586,7 +586,7 @@ func TestCodecOfAChildStartedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := v.Children[0].Run
-	if err := st.Deliver(ctx, child, journal.Record{ID: "go", Output: []byte("1")}); err != nil {
+	if _, err := st.Deliver(ctx, child, journal.Record{ID: "go", Output: []byte("1")}); err != nil {
 		t.Fatal(err)
 	}
 	host := Store(journal.WithCodec(st, c))
@@ -601,7 +601,7 @@ func TestCodecOfAChildStartedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Reset(ctx, "r", b.Lease, journal.ResetRequest{From: "one#0"}); err != nil {
+	if _, err := st.Reset(ctx, "r", b.Lease, journal.ResetRequest{From: "one#0"}); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := RunInline(ctx, fl, 1, host, RunIDOf("r")); err != nil || out != 101 {

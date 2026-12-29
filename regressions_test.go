@@ -105,13 +105,13 @@ func TestRegressFilestoreRace(t *testing.T) {
 		}
 		done := make(chan journal.Begun)
 		go func() { x, _ := a.Begin(bg, req); done <- x }()
-		_ = a.Settle(bg, b1.Lease, journal.Settlement{Run: req.Run, Status: journal.RunWaiting})
+		_, _ = a.Settle(bg, b1.Lease, journal.Settlement{Run: req.Run, Status: journal.RunWaiting})
 		b2 := <-done
 		if b2.Lease != (journal.Lease{}) {
 			if x, err := b.Begin(bg, req); err == nil {
 				t.Fatalf("round %d: two processes hold run %s: leases %v and %v", i, req.Run, b2.Lease, x.Lease)
 			}
-			_ = a.Settle(bg, b2.Lease, journal.Settlement{Run: req.Run, Status: journal.RunWaiting})
+			_, _ = a.Settle(bg, b2.Lease, journal.Settlement{Run: req.Run, Status: journal.RunWaiting})
 		}
 	}
 }
@@ -429,8 +429,8 @@ func TestRegressReplayUnacceptedSignal(t *testing.T) {
 	ok := workflow.NewSignal[int]("ok")
 	fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", ok) }, workflow.Accepts(ok))
 	_, _ = workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r"))
-	_ = st.Deliver(bg, "r", journal.Record{ID: "other", Output: []byte("1")})
-	_ = st.Deliver(bg, "r", journal.Record{ID: "ok", Output: []byte("1")})
+	_, _ = st.Deliver(bg, "r", journal.Record{ID: "other", Output: []byte("1")})
+	_, _ = st.Deliver(bg, "r", journal.Record{ID: "ok", Output: []byte("1")})
 	if _, err := workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r")); err != nil {
 		t.Fatal(err)
 	}
@@ -679,9 +679,9 @@ func TestRegressReplayReadsOnlyLiveSignals(t *testing.T) {
 		run := func() { _, _ = workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r")) }
 		run()
 		if c.done {
-			_ = st.Deliver(bg, "r", journal.Record{ID: "ok", Output: []byte("1")})
+			_, _ = st.Deliver(bg, "r", journal.Record{ID: "ok", Output: []byte("1")})
 		}
-		_ = st.Deliver(bg, "r", journal.Record{ID: c.signal, Output: []byte(c.payload)})
+		_, _ = st.Deliver(bg, "r", journal.Record{ID: c.signal, Output: []byte(c.payload)})
 		if c.done {
 			run()
 		}
@@ -758,7 +758,7 @@ func TestRegressTwoProcesses(t *testing.T) {
 	_, _ = workflow.RunInline(ctx, parent, 1, workflow.Store(mine), workflow.RunIDOf("p"))
 	v, _ := mine.View(ctx, "p")
 	kid := v.Children[0].Run
-	if err := mine.Deliver(ctx, kid, journal.Record{ID: "ok", Output: []byte("1")}); err != nil {
+	if _, err := mine.Deliver(ctx, kid, journal.Record{ID: "ok", Output: []byte("1")}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := workflow.RunInline(ctx, child, 1, workflow.Store(mine), workflow.RunIDOf(kid)) // fails: its end is kept for the parent
@@ -767,7 +767,7 @@ func TestRegressTwoProcesses(t *testing.T) {
 	_, err = workflow.RunInline(ctx, parent, 1, workflow.RunIDOf("p"), workflow.Store(&takes{mine, func() {
 		b, err := other.Begin(ctx, journal.BeginRequest{Run: kid, Operator: true, Now: time.Now()})
 		if err == nil {
-			err = other.Reset(ctx, kid, b.Lease, journal.ResetRequest{From: "a#0"})
+			_, err = other.Reset(ctx, kid, b.Lease, journal.ResetRequest{From: "a#0"})
 		}
 		reset = err
 	}}))

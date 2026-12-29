@@ -20,14 +20,15 @@ type Journal interface {
 
 	// Reset starts the next attempt of the run from one call, in one write
 	// that also ends the operator lease it runs under (see ResetRequest). An
-	// error means nothing changed.
-	Reset(ctx context.Context, run RunID, lease Lease, req ResetRequest) error
+	// error means nothing changed. It answers the status changes it committed.
+	Reset(ctx context.Context, run RunID, lease Lease, req ResetRequest) ([]Change, error)
 
 	// Deliver keeps a signal (Record.ID its name, Output its payload) and, in
 	// the same write, wakes the run: a waiting run becomes due, a running one
 	// is due again when it parks. A delivery id the run already has keeps
-	// nothing and returns nil. It needs no lease: anyone may send.
-	Deliver(ctx context.Context, run RunID, sig Record) error
+	// nothing and returns nil. It needs no lease: anyone may send. It answers
+	// the status changes it committed.
+	Deliver(ctx context.Context, run RunID, sig Record) ([]Change, error)
 
 	// Input reads one record's saved input (the run page, undo, the message
 	// of a mismatch).

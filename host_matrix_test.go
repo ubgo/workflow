@@ -239,10 +239,10 @@ func (s hmStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.B
 	return s.InlineStore.Begin(ctx, req)
 }
 
-func (s hmStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) error {
+func (s hmStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) ([]journal.Change, error) {
 	if set.Run == "r" && !set.Abandon {
 		if err := s.misbehave(s.f.target == "settle", func() error { return nil }); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	return s.InlineStore.Settle(ctx, lease, set)

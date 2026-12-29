@@ -19,7 +19,7 @@ type RunLock interface {
 
 	// Settle ends what Begin began and gives the run back. A stale lease
 	// changes nothing (ErrLeaseLost).
-	Settle(ctx context.Context, lease Lease, s Settlement) error
+	Settle(ctx context.Context, lease Lease, s Settlement) ([]Change, error)
 }
 
 // BeginRequest is one Begin. Fields may be added; see Schemer.
@@ -79,7 +79,8 @@ type Parent struct {
 
 // Begun is what a pass is told about its run.
 type Begun struct {
-	Lease           Lease // empty when the run had stopped, or is not due
+	Changes         []Change // the status changes the write committed, but for the run it leased or created
+	Lease           Lease    // empty when the run had stopped, or is not due
 	Status          RunStatus
 	DueAt           time.Time // queued: when the next try is due
 	Count           int       // records and kept signals; 0: the pass never reads the journal
