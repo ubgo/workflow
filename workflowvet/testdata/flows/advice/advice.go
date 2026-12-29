@@ -2,9 +2,14 @@ package advice
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"log"
+	"log/slog"
 	"math/rand"
+	"net/http"
 	"os"
+	"os/exec"
 	"sync"
 	"time"
 
@@ -73,7 +78,17 @@ func defers(ctx workflow.Ctx, _ string) (string, error) {
 	defer func() {
 		notify(ctx) // want "a side effect in a defer"
 		_, _ = workflow.Run(ctx, "bye", one)
+		log.Println("bye") // want "a side effect in a defer"
+		slog.Info("bye")   // want "a side effect in a defer"
+		fmt.Println("bye") // want "a side effect in a defer"
 	}()
+	defer http.Get("https://example.com") // want "a side effect in a defer"
+	defer new(http.Client).Do(nil)        // want "a side effect in a defer"
+	defer new(sql.DB).Exec("DELETE")      // want "a side effect in a defer"
+	defer exec.Command("true").Run()      // want "a side effect in a defer"
+	defer new(sql.Tx).Rollback()
+	defer os.Remove("scratch")
+	defer http.Header{}.Get("X")
 	var mu sync.Mutex
 	mu.Lock() // want "mu stays locked if the run pauses"
 	_, err := workflow.Run(ctx, "a", one)

@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/ast/astutil"
@@ -329,6 +330,7 @@ func (u *unit) kept() {
 // defers finds side effects in a defer, which runs on every park, and locks
 // held over a saved call.
 func (u *unit) defers(body ast.Node) {
+	pauses := u.makesCall(body) // a plain job never pauses, so its defers run once
 	u.flowCode(body, func(n ast.Node, _ []ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.DeferStmt:
@@ -340,7 +342,8 @@ func (u *unit) defers(body ast.Node) {
 				if u.callee(c) != "" {
 					return false // a saved call in a defer runs once
 				}
-				if sig, ok := types.Unalias(u.info.TypeOf(c.Fun)).(*types.Signature); ok && sig.Params().Len() > 0 && isStdContext(sig.Params().At(0).Type()) {
+				sig, ok := types.Unalias(u.info.TypeOf(c.Fun)).(*types.Signature)
+				if ok && sig.Params().Len() > 0 && isStdContext(sig.Params().At(0).Type()) || pauses && hasEffect(typeutil.StaticCallee(u.info, c)) {
 					u.advise(c.Pos(), "a side effect in a defer runs every time the run pauses: make it a saved call, which runs once")
 				}
 				return true
@@ -353,6 +356,32 @@ func (u *unit) defers(body ast.Node) {
 		}
 		return true
 	})
+}
+
+// effects are the functions and methods of the standard library that do
+// something outside the program and take no context: whole packages, or by the
+// start of the name. What releases a thing the pass took (Close, Rollback,
+// os.Remove) is not among them.
+var effects = map[string][]string{
+	"net/smtp":     {""},
+	"net/http":     {"Get", "Head", "Post", "Do"},
+	"log":          {"Print", "Output", "Fatal", "Panic"},
+	"log/slog":     {"Debug", "Info", "Warn", "Error"},
+	"fmt":          {"Print"},
+	"database/sql": {"Exec"},
+	"os/exec":      {"Run", "Start", "Output", "CombinedOutput"},
+}
+
+func hasEffect(f *types.Func) bool {
+	if f == nil || f.Pkg() == nil {
+		return false
+	}
+	if f.Pkg().Path() == "net/http" { // Header.Get and Request.PostFormValue do nothing outside
+		if r := f.Signature().Recv(); r != nil && !strings.HasSuffix(r.Type().String(), "net/http.Client") {
+			return false
+		}
+	}
+	return slices.ContainsFunc(effects[f.Pkg().Path()], func(start string) bool { return strings.HasPrefix(f.Name(), start) })
 }
 
 func (u *unit) locks(list []ast.Stmt) {

@@ -7,7 +7,11 @@
 // on the clock, a random number, a map's order or an environment variable; a
 // saved call from a goroutine the flow did not start; a branch that uses its
 // parent's Ctx; a Ctx kept past its pass; a side effect in a defer; a lock
-// held across a saved call; an id that names a place in a list.
+// held across a saved call; an id that names a place in a list. In a defer it
+// sees a function that takes a context, and of the standard library an HTTP
+// request, a mail, a log line, a print, a database statement and a program
+// that is run; not a side effect behind a function of the app's own that takes
+// no context.
 //
 // It does not see the keys of a map collected into a slice and used unsorted.
 //

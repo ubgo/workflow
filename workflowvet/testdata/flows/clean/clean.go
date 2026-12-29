@@ -3,6 +3,7 @@ package clean
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -31,3 +32,9 @@ var Remind = workflow.Define("remind", func(ctx workflow.Ctx, people []string) (
 	_, err := workflow.Wait(ctx, "paid", paid, workflow.Timeout(48*time.Hour))
 	return len(people), err
 }, workflow.Accepts(paid))
+
+// A plain job makes no saved call, so it never pauses and its defers run once.
+var Report = workflow.Define("report", func(ctx workflow.Ctx, day string) (string, error) {
+	defer log.Println("report done")
+	return "report of " + day, nil
+})
