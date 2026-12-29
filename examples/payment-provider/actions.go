@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/ubgo/workflow"
 )
@@ -37,12 +38,19 @@ func (c Charge) Run(ctx context.Context, in ChargeInput) (string, error) {
 	return id, nil
 }
 
-// find looks for the charge that this very request made and that took money.
+// find looks for the charge that this very request made.
 func (c Charge) find(order, key string) (string, bool, error) {
 	charges, err := c.p.chargesOf(order)
 	for _, ch := range charges {
-		if ch.Reference == key && ch.Paid {
-			return ch.ID, true, nil
+		if ch.Reference != key {
+			continue // another request's
+		}
+		switch ch.Status {
+		case "paid", "pending":
+			return ch.ID, true, nil // what the lost reply would have said
+		case "declined":
+		default:
+			return "", false, fmt.Errorf("%s is %s: a person must look", ch.ID, ch.Status)
 		}
 	}
 	return "", false, err
@@ -65,8 +73,10 @@ func settle(err error, look func() (id string, found bool, err error)) (string, 
 	switch {
 	case lookErr == nil && found:
 		return id, nil // it was done
-	case lookErr != nil, api.Code == codeAlreadyRefunded, api.Code == codeKeyReused:
-		return "", err // could not look, or an earlier request may still be at work
+	case lookErr != nil:
+		return "", errors.Join(err, lookErr) // could not look, or not understood
+	case api.Code == codeAlreadyRefunded, api.Code == codeKeyReused:
+		return "", err // an earlier request may still be at work
 	case api.Replayed, api.Status == 400, api.Status == 402:
 		return "", workflow.Permanent(err) // a clear no: this request is over, and did nothing
 	}

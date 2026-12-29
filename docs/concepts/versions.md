@@ -132,7 +132,7 @@ Look at the second try. Before a run goes on, its saved calls must match what th
 A run that stopped this way has the status `changed`, and its error is [`ErrChanged`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). It is not lost. Its history is as it was, and signals that arrive are kept. The message names the first difference. You have three ways on:
 
 - **Fix the code and run it again.** Bring the old body back, or ship one with `UpgradeFrom` and a branch, as on Wednesday above. This is nearly always right.
-- **Reset it** from a call before the difference, with a body that serves its version. A reset never changes the version, not even one from the start: the run stays on the path of its old version. Read [Recovery](recovery.md) first.
+- **Reset it** from a call before the difference, with a body that serves its version. A reset never changes the version, not even one from the start: the run stays on the path of its old version. If the message says that a call was saved with another input, look first at what that call did: from a reset it goes out with a new key, and a payment that was made is made again. Read [Recovery](recovery.md) first.
 - **Cancel it** and start a new run. This is the only way onto the new path.
 
 ## Which changes need a new version

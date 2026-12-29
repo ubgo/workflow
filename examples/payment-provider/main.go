@@ -63,6 +63,9 @@ func Sell(p *provider, courier *Courier) workflow.Flow[Order, string] {
 		paid, _ := workflow.LastCall(ctx)
 
 		label, err := workflow.Do(ctx, "courier", courier, o.ID)
+		if err != nil && !workflow.IsPermanent(err) {
+			return "", err // nobody knows: the parcel may be on its way
+		}
 		if err != nil {
 			_, undo := workflow.Do(workflow.Compensating(ctx, paid), "refund", Refund{p},
 				RefundInput{Order: o.ID, Charge: id}, workflow.Retry(policy))
@@ -107,8 +110,10 @@ func (d *desk) total() {
 	fmt.Fprintf(d.w, "paid %d time(s), given back %d time(s)\n", d.p.taken(), len(d.p.refunds))
 }
 
+// noDriver is a clear no: the courier booked nothing.
+var noDriver = workflow.Permanent(errors.New("no driver today"))
+
 func stories() []func(*desk) {
-	noDriver := errors.New("no driver today")
 	return []func(*desk){
 		func(d *desk) {
 			d.p.faults = []fault{loseReply}

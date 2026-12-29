@@ -33,7 +33,7 @@ A failed try is repeated inside the call, with the same input and the same [Call
 | `Initial` | the first delay; it doubles each time. 0: try again at once |
 | `Max` | the longest delay. 0: no limit |
 | `Jitter` | 0.2 moves each delay by up to 20% either way, so that many runs do not return together |
-| `Until` | no try starts this long after the first one |
+| `Until` | after a failed try, no other one is planned this long after the first. A run that was stopped meanwhile still makes the try that was planned, however late |
 | `DelayFor` | a function that chooses the delay for an error: `true` uses its delay, `false` the normal one |
 
 With `Until` alone, there is no limit on the number of tries before the deadline. With `Attempts` and `Until`, whichever ends first counts. `DelayFor` chooses a delay only; it cannot stop the retries.

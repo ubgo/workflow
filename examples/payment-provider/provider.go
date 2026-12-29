@@ -29,7 +29,7 @@ type payment struct {
 	Of        string // of a refund: the charge
 	Order     string
 	Reference string
-	Paid      bool // of a charge: false for one that was declined
+	Status    string // of a charge: paid, pending, declined or refunded
 }
 
 // answer is what the provider keeps for a key.
@@ -89,10 +89,16 @@ type refundParams struct {
 
 func (p *provider) createCharge(key string, c chargeParams) (string, error) {
 	return p.once(key, "charge", fmt.Sprintf("%+v", c), func() (string, *apiError) {
-		paid := c.Card != "card_empty"
+		status := "paid"
+		switch c.Card {
+		case "card_empty":
+			status = "declined"
+		case "bank_alice":
+			status = "pending" // a bank transfer takes days
+		}
 		id := fmt.Sprintf("ch_%d", len(p.charges)+1)
-		p.charges = append(p.charges, payment{ID: id, Order: c.Order, Reference: c.Reference, Paid: paid})
-		if !paid {
+		p.charges = append(p.charges, payment{ID: id, Order: c.Order, Reference: c.Reference, Status: status})
+		if status == "declined" {
 			return "", &apiError{Status: 402, Code: codeDeclined}
 		}
 		return id, nil
@@ -116,7 +122,7 @@ func (p *provider) createRefund(key string, r refundParams) (string, error) {
 // taken is how often the customer paid.
 func (p *provider) taken() (n int) {
 	for _, c := range p.charges {
-		if c.Paid {
+		if c.Status != "declined" {
 			n++
 		}
 	}
@@ -127,6 +133,9 @@ func (p *provider) taken() (n int) {
 func (p *provider) chargesOf(order string) (found []payment, err error) {
 	for _, c := range p.charges {
 		if c.Order == order {
+			if len(p.refundsOf(c.ID)) > 0 {
+				c.Status = "refunded"
+			}
 			found = append(found, c)
 		}
 	}

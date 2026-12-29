@@ -252,6 +252,7 @@ reset from the charge
 - **`Permanent` on a lost connection.** The next key is new, and the customer may pay twice.
 - **An undo with no link.** A later reset keeps an effect that is gone.
 - **A reset from the start to be safe.** It runs the most calls again. Start from the call that failed.
+- **An undo after an unknown failure.** A courier whose reply was lost may be on its way, and the refund would make its parcel a present. Where that matters, undo only when [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent)`(err)` says that nothing was done, and otherwise return the error. [The payment guide](../guides/payment-provider.md#the-refund) shows it.
 - **An undo that fails.** The money is still owed. Give refunds a generous `Retry`, and join the errors as above, so the message shows both.
 
 ## Next

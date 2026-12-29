@@ -157,7 +157,7 @@ func TestTheSameKeyWithAnotherBody(t *testing.T) {
 // one, also when the provider breaks: the key tells them apart.
 func TestANewChargeAfterARefund(t *testing.T) {
 	d := open(t.Context(), io.Discard, t.TempDir())
-	courier := &Courier{errors.New("no driver today")}
+	courier := &Courier{noDriver}
 	sell := Sell(d.p, courier)
 	_, _ = d.run("", sell)
 	courier.down = nil
@@ -176,7 +176,7 @@ func TestANewChargeAfterARefund(t *testing.T) {
 func TestARefundThatWasMadeIsDone(t *testing.T) {
 	for _, reached := range []bool{true, false} {
 		d := open(t.Context(), io.Discard, t.TempDir())
-		sell := Sell(d.p, &Courier{errors.New("no driver today")})
+		sell := Sell(d.p, &Courier{noDriver})
 		first := loseReply
 		if !reached {
 			first = failBefore
@@ -201,7 +201,7 @@ func TestARefundThatWasMadeIsDone(t *testing.T) {
 // did the work: it is no refusal.
 func TestALateNoIsNotBelieved(t *testing.T) {
 	d := open(t.Context(), io.Discard, t.TempDir())
-	sell := Sell(d.p, &Courier{errors.New("no driver today")})
+	sell := Sell(d.p, &Courier{noDriver})
 	d.p.faults = []fault{fine, loseReply, loseReply, loseReply, loseReply, loseReply, loseReply}
 	_, _ = d.run("", sell)
 	d.clk.Advance(72 * time.Hour)
@@ -211,8 +211,68 @@ func TestALateNoIsNotBelieved(t *testing.T) {
 	}
 }
 
+// A run that was stopped tries again by itself when it goes on, however late.
+func TestAStoppedRunLooksFirst(t *testing.T) {
+	d := open(t.Context(), io.Discard, t.TempDir())
+	d.p.faults = []fault{loseReply}
+	ctx, stop := context.WithCancel(t.Context())
+	d.ctx = ctx
+	_, _ = d.run("", Pay(stops{LateCharge{Charge{p: d.p}}, stop}, workflow.Retry(policy)))
+	d.ctx = t.Context()
+	d.clk.Advance(72 * time.Hour)
+	if id, err := d.run("", Pay(LateCharge{Charge{p: d.p}}, workflow.Retry(policy))); id != "ch_1" || d.p.taken() != 1 {
+		t.Fatal(id, err, d.p.taken())
+	}
+
+	// The same, but a person gave the money back meanwhile.
+	d = open(t.Context(), io.Discard, t.TempDir())
+	d.p.faults = []fault{loseReply}
+	_, _ = d.run("", Pay(LateCharge{Charge{p: d.p}}))
+	d.p.refunds = append(d.p.refunds, payment{ID: "re_hand", Of: "ch_1"})
+	_, err := d.run("", Pay(LateCharge{Charge{p: d.p}}), workflow.ResetFrom("charge#0"))
+	if err == nil || !strings.Contains(err.Error(), "ch_1 is refunded") || workflow.IsPermanent(err) || d.p.taken() != 1 {
+		t.Fatal("a lamp for a charge that was given back:", err, d.p.taken())
+	}
+}
+
+// stops ends the process after the first try.
+type stops struct {
+	LateCharge
+	stop func()
+}
+
+func (s stops) Run(ctx context.Context, in ChargeInput) (string, error) {
+	defer s.stop()
+	return s.LateCharge.Run(ctx, in)
+}
+
+// A transfer that is on its way is not a no: the reset must not send another.
+func TestAPendingPaymentIsNoRefusal(t *testing.T) {
+	d := open(t.Context(), io.Discard, "")
+	d.p.faults = []fault{failAfter}
+	o := alice
+	o.Card = "bank_alice"
+	id, err := workflow.RunInline(t.Context(), Pay(Charge{p: d.p}, workflow.Retry(policy)), o, workflow.Clock(d.clk))
+	if id != "ch_1" || err != nil || d.p.taken() != 1 {
+		t.Fatal(id, err, d.p.taken())
+	}
+}
+
+// The courier's reply is lost, so the parcel may be on its way: no refund.
+func TestNoRefundWhenNobodyKnows(t *testing.T) {
+	d := open(t.Context(), io.Discard, t.TempDir())
+	courier := &Courier{errors.New("the connection broke")}
+	if _, err := d.run("", Sell(d.p, courier)); err == nil || len(d.p.refunds) != 0 {
+		t.Fatal(err, d.p.refunds)
+	}
+	courier.down = nil
+	if out, err := d.run("", Sell(d.p, courier), workflow.ResetFrom("courier#0")); err != nil || d.p.taken() != 1 {
+		t.Fatal(out, err, d.p.taken())
+	}
+}
+
 func TestCheck(t *testing.T) {
-	for _, down := range []error{nil, errors.New("no driver today")} {
+	for _, down := range []error{nil, noDriver} {
 		d := open(t.Context(), io.Discard, "")
 		out, err := workflowtest.Check(t, Sell(d.p, &Courier{down}), alice)
 		if (err == nil) != (down == nil) || d.p.taken() != 1 || len(d.p.refunds) != map[bool]int{true: 0, false: 1}[down == nil] {

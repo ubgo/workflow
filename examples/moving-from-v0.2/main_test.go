@@ -105,3 +105,26 @@ func TestDifferences(t *testing.T) {
 		}
 	}
 }
+
+// OrTell tells the desk once when a call in the body has failed for good, and
+// a whole-run Timeout ends the run without it.
+func TestOrTell(t *testing.T) {
+	var out bytes.Buffer
+	s := &Shop{w: &out, busy: map[string]int{"courier": 9}}
+	ship := Step[string, string]{name: "shop.ship", run: func(ctx context.Context, o string) (string, error) { return s.Ship(ctx, o, "ch_1") }}
+	fl := workflow.Define("ship", OrTell(s, func(ctx workflow.Ctx, o string) (string, error) {
+		return workflow.Do(ctx, "ship", ship, o)
+	}), workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
+	_, err := workflowtest.Check(t, fl, "o-1")
+	if want := "  courier is busy\n  courier is busy\n  courier is busy\n  mail to desk@example.com: this went wrong: ship#0: courier is busy\n"; err == nil || out.String() != want {
+		t.Fatalf("%v\n%s", err, &out)
+	}
+
+	out.Reset()
+	slow := workflow.Define("slow", OrTell(s, func(ctx workflow.Ctx, o string) (string, error) {
+		return "", workflow.Sleep(ctx, "week", 7*24*time.Hour)
+	}), workflow.Timeout(time.Hour))
+	if _, err := workflow.RunInline(t.Context(), slow, "o-1", workflow.Clock(clock.NewFake(time.Now()))); !errors.Is(err, workflow.ErrCancelled) || out.Len() != 0 {
+		t.Fatalf("%v\n%s", err, &out)
+	}
+}

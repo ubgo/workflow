@@ -30,15 +30,15 @@ func Welcome(s *Shop) workflow.Flow[Customer, string] {
 
 // snippet:step
 // Step makes an action of a step function written for v0.2.
-type Step[In any] struct {
+type Step[In, Out any] struct {
 	name  string
 	keyed bool // run sends workflow.CallKey to its provider
-	run   func(ctx context.Context, in In) (string, error)
+	run   func(ctx context.Context, in In) (Out, error)
 }
 
-func (s Step[In]) Name() string                                   { return s.name }
-func (s Step[In]) Keyed() bool                                    { return s.keyed }
-func (s Step[In]) Run(ctx context.Context, in In) (string, error) { return s.run(ctx, in) }
+func (s Step[In, Out]) Name() string                                { return s.name }
+func (s Step[In, Out]) Keyed() bool                                 { return s.keyed }
+func (s Step[In, Out]) Run(ctx context.Context, in In) (Out, error) { return s.run(ctx, in) }
 
 // snippet:end
 
@@ -54,11 +54,11 @@ type Paid struct {
 }
 
 func Checkout(s *Shop) workflow.Flow[Order, string] {
-	charge := Step[Order]{name: "shop.charge", keyed: true, run: func(ctx context.Context, o Order) (string, error) {
+	charge := Step[Order, string]{name: "shop.charge", keyed: true, run: func(ctx context.Context, o Order) (string, error) {
 		key, _ := workflow.CallKey(ctx)
 		return s.Charge(ctx, key, o.Cents)
 	}}
-	ship := Step[Paid]{name: "shop.ship", run: func(ctx context.Context, p Paid) (string, error) {
+	ship := Step[Paid, string]{name: "shop.ship", run: func(ctx context.Context, p Paid) (string, error) {
 		return s.Ship(ctx, p.Order, p.Charge)
 	}}
 	return workflow.Define("checkout", func(ctx workflow.Ctx, o Order) (string, error) {
@@ -68,6 +68,25 @@ func Checkout(s *Shop) workflow.Flow[Order, string] {
 		}
 		return workflow.Do(ctx, "ship", ship, Paid{Order: o.ID, Charge: id})
 	}, workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Minute, Max: time.Minute}))
+}
+
+// snippet:end
+
+// snippet:handler
+// OrTell gives a flow's body what OnFailure was in v0.2: one place for the
+// failure of any call in it. The run still ends as failed.
+func OrTell[In any](s *Shop, body func(workflow.Ctx, In) (string, error)) func(workflow.Ctx, In) (string, error) {
+	tell := Step[string, string]{name: "shop.tell-desk", run: func(ctx context.Context, text string) (string, error) {
+		return s.Mail(ctx, "desk@example.com", text)
+	}}
+	return func(ctx workflow.Ctx, in In) (string, error) {
+		out, err := body(ctx, in)
+		if err != nil {
+			_, untold := workflow.Do(ctx, "tell", tell, "this went wrong: "+err.Error())
+			return "", errors.Join(err, untold)
+		}
+		return out, nil
+	}
 }
 
 // snippet:end
@@ -86,11 +105,11 @@ type Decision struct {
 var Decided = workflow.NewSignal[Decision]("refund.decided")
 
 func Refund(s *Shop) workflow.Flow[RefundRequest, string] {
-	pay := Step[RefundRequest]{name: "shop.payback", keyed: true, run: func(ctx context.Context, r RefundRequest) (string, error) {
+	pay := Step[RefundRequest, string]{name: "shop.payback", keyed: true, run: func(ctx context.Context, r RefundRequest) (string, error) {
 		key, _ := workflow.CallKey(ctx)
 		return s.PayBack(ctx, key, r.Cents)
 	}}
-	tell := Step[string]{name: "shop.tell-desk", run: func(ctx context.Context, text string) (string, error) {
+	tell := Step[string, string]{name: "shop.tell-desk", run: func(ctx context.Context, text string) (string, error) {
 		return s.Mail(ctx, "desk@example.com", text)
 	}}
 	return workflow.Define("refund", func(ctx workflow.Ctx, r RefundRequest) (string, error) {
