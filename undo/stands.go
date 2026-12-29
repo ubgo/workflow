@@ -1,41 +1,34 @@
 package undo
 
-import (
-	"slices"
+import "github.com/ubgo/workflow/journal"
 
-	"github.com/ubgo/workflow/journal"
-)
+// What of a run stands or may stand is journal.View.Stands's to say (design
+// 4.7, "What may stand"); undo asks it for the work it has no action for.
 
-// bodies names every body of the run, in any kept attempt and generation,
-// whose work is in no saved call and stands or may stand (design 4.7, "What
-// may stand"): a plain job, or a flow that worked in its body. It is the one
-// place undo asks that. An unknown one is settled by nothing: the view does
-// not say whether the body read its key, by which a later no could speak for
-// it.
-func bodies(v journal.View) (names []string) {
+// standsWhere names what stands or may stand in v, in any kept attempt and
+// generation, that is wanted, as the run page names it: key is a stand's call,
+// or its body.
+func standsWhere(v journal.View, wanted func(journal.Stand) bool, key func(journal.Stand) string) (names []string) {
 	n := namerOf(v)
-	add := func(generation, attempt int, end journal.BodyEnd) {
-		if end == journal.BodyDone || end == journal.BodyUnknown {
-			names = append(names, n.name(generation, attempt, journal.FromBody))
+	for _, s := range v.Stands() {
+		if wanted(s) {
+			names = append(names, n.name(s.Generation, max(s.Attempt, 1), key(s)))
 		}
-	}
-	for _, s := range v.Past {
-		add(s.Generation, max(s.Attempt, 1), s.Trace())
-	}
-	if !slices.ContainsFunc(v.Records, journal.Record.RunsOrWaits) {
-		add(v.Generation, 0, v.BodyEnd)
 	}
 	return names
 }
 
-// passedRuns names the Runs whose work stands or may stand: a Run has no undo
-// by its definition, so undo passes over it and says so.
-func passedRuns(recs []rec, state map[int]outcome) (names []string) {
-	for i, r := range recs {
-		if r.Kind == journal.KindRun && !r.ReadOnly && !r.NoEffect && r.Compensates == "" && state[i] != journal.UndoneDone &&
-			(r.Status == journal.StatusDone || r.Unknown()) {
-			names = append(names, r.name)
-		}
-	}
-	return names
+// bodies names every body whose work is in no saved call: a plain job, or a
+// flow that worked in its body.
+func bodies(v journal.View) []string {
+	return standsWhere(v, journal.Stand.Body, func(journal.Stand) string { return journal.FromBody })
+}
+
+// passedRuns names the Runs: a Run has no undo by its definition, so undo
+// passes over it and says so. One that is a compensation, or that one gave
+// back, is not named.
+func passedRuns(v journal.View) []string {
+	return standsWhere(v, func(s journal.Stand) bool {
+		return s.Record.Kind == journal.KindRun && s.Record.Compensates == "" && !s.GivenBack
+	}, func(s journal.Stand) string { return s.Record.Key })
 }

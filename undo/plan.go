@@ -210,7 +210,6 @@ type rec struct {
 	moved    bool   // in an old attempt's or ended generation's history
 	stretch  int    // the attempt of the stretch it sits in; 0 when current
 	name     string // its place as the run page names it: "charge#0", "g2/charge#0"
-	kept     bool   // a reset kept it as it stands (KeepCompensated): no compensation undid it
 	effect   string // a keyed effect's request and key index; "" for one success
 }
 
@@ -229,7 +228,7 @@ func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
 	for _, name := range bodies(v) {
 		p.refuse(prefix+name, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call")
 	}
-	for _, name := range passedRuns(recs, state) {
+	for _, name := range passedRuns(v) {
 		if !p.skip[prefix+name] {
 			p.passed = append(p.passed, prefix+name)
 		}
@@ -328,21 +327,21 @@ func (p *planner) gaps(v journal.View, prefix string) {
 func records(v journal.View) []rec {
 	var out []rec
 	n := namerOf(v)
-	keep := func(r journal.Record, instance string, stretch, gen int, kept []string) {
+	keep := func(r journal.Record, instance string, stretch, gen int) {
 		if r.Kind != journal.KindSignal && r.Kind != journal.KindEvent {
-			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch, name: n.name(gen, stretch, r.Key), kept: slices.Contains(kept, r.Key)})
+			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch, name: n.name(gen, stretch, r.Key)})
 		}
 	}
 	for _, s := range v.Past {
 		for _, r := range s.Records {
-			keep(r, s.Instance, max(s.Attempt, 1), s.Generation, s.Kept)
+			keep(r, s.Instance, max(s.Attempt, 1), s.Generation)
 		}
 	}
 	for _, r := range v.Records {
 		if r.Input == nil {
 			r.Input = v.Inputs[r.Key]
 		}
-		keep(r, v.Instance, 0, v.Generation, nil)
+		keep(r, v.Instance, 0, v.Generation)
 	}
 	slices.SortStableFunc(out, func(a, b rec) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out
@@ -360,8 +359,9 @@ const none outcome = ""
 func compensations(recs []rec) map[int]outcome {
 	type entry struct {
 		out     outcome
-		attempt int // a mark's: the compensating records up to it are in it
+		attempt int // a mark's: that of the compensating record it is about
 		mark    bool
+		was     outcome // what an operator settled: the mark holds while the record of its attempt says so
 	}
 	by := map[int]map[string]*entry{}
 	at := func(i int) map[string]*entry {
@@ -376,7 +376,7 @@ func compensations(recs []rec) map[int]outcome {
 			if o == journal.UndoneSettled {
 				o = none
 			}
-			at(i)[m.Request] = &entry{out: o, attempt: m.Attempt, mark: true}
+			at(i)[m.Request] = &entry{out: o, attempt: m.Attempt, mark: true, was: m.Was}
 		}
 	}
 	for _, c := range recs {
@@ -399,7 +399,8 @@ func compensations(recs []rec) map[int]outcome {
 		switch {
 		case x == nil:
 			at(t)[req] = &entry{out: o}
-		case x.mark && c.Attempt <= x.attempt: // the mark already holds it
+		case x.mark && c.Attempt < x.attempt: // the mark is of a newer answer
+		case x.mark && c.Attempt == x.attempt && x.was != none && x.was == o: // an operator settled this very answer
 		case x.out == journal.UndoneDone: // done once is done
 		case o == none && x.out == journal.UndoneUnknown:
 			x.out = none
@@ -420,13 +421,6 @@ func compensations(recs []rec) map[int]outcome {
 			}
 		}
 		state[i] = s
-	}
-	// An effect a reset kept with KeepCompensated stands, whatever its
-	// compensations did (design 4.7), as a settled mark says.
-	for i, r := range recs {
-		if r.kept {
-			delete(state, i)
-		}
 	}
 	return state
 }
@@ -589,7 +583,7 @@ func (p *planner) effect(r rec, path string, s outcome, add func(rec)) {
 	case s == journal.UndoneDone: // its compensation undid it
 	case s == journal.UndoneUnknown:
 		p.refuse(path, r.Action+": its compensation may or may not have undone it")
-	case !r.Keyed && (r.Tries > 1 || len(r.TryErrs) > 0 || r.Reclaims > 0):
+	case !r.Keyed && (r.Unsure || r.Tries > 1 || len(r.TryErrs) > 0 || r.Reclaims > 0):
 		// A try that failed or whose worker crashed may have made an effect
 		// of its own, and without a key nothing ties it to this success.
 		p.refuse(path, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too")

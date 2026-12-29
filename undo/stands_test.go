@@ -286,3 +286,46 @@ func TestPlainJobRanAgain(t *testing.T) {
 		t.Fatalf("got %v, want a refusal: the run moved", err)
 	}
 }
+
+// doubted is a store whose one call says that an earlier try of it may have
+// acted (Record.Unsure), with nothing else left to tell.
+type doubted struct {
+	journal.InlineStore
+	status journal.Status
+}
+
+func (s doubted) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	v, err := s.InlineStore.View(ctx, run)
+	v.Records = slices.Clone(v.Records)
+	for i := range v.Records {
+		r := &v.Records[i]
+		r.Status, r.Definite, r.Unsure, r.Tries, r.TryErrs = s.status, true, true, 1, nil
+	}
+	return v, err
+}
+
+// A call without a key of which an earlier try may have acted is refused
+// until Skip names it, though its last answer was a success, which counts for
+// one effect only, or a no.
+func TestAnUnsureCallIsRefused(t *testing.T) {
+	ctx := context.Background()
+	for _, status := range []journal.Status{journal.StatusDone, journal.StatusFailed} {
+		t.Run(string(status), func(t *testing.T) {
+			b := &book{}
+			mail := act{name: "mail", book: b}
+			mem := journal.NewMemoryJournal()
+			fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "mail", mail, in) })
+			if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(mem), workflow.RunIDOf("r")); err != nil {
+				t.Fatal(err)
+			}
+			store := doubted{mem, status}
+			var nc *undo.NotCoveredError
+			if _, err := undo.Run(ctx, store, "r", actions(t, mail)); !errors.As(err, &nc) || !slices.Equal(nc.Keys, []string{"mail#0"}) || len(b.list()) != 0 {
+				t.Fatalf("got %v, undone %v", err, b.list())
+			}
+			if res, err := undo.Run(ctx, store, "r", actions(t, mail), undo.Skip("mail#0")); err != nil || len(res.Undone) != 0 {
+				t.Fatalf("skipped: %+v %v", res, err)
+			}
+		})
+	}
+}
