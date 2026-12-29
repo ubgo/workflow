@@ -48,9 +48,9 @@ func (i *Instrumentation) status(o workflow.Observed) {
 }
 
 // runSpan opens or ends the span of the notice's pass. A status a pass shows
-// without ending (RunInline's continued) is an event on its span. A notice no
-// pass sent (a run created, an operator's call) has no pass id and never gets
-// here: which of the run's passes it met, if any, is not known.
+// without ending (continued, for ContinueAsNew) is an event on its span. A
+// notice no pass sent (a run created, an operator's call, a change another
+// run's write made) has no pass id and never gets here: which of the run's passes it met, if any, is not known.
 func (i *Instrumentation) runSpan(o workflow.Observed) {
 	now := i.now()
 	switch {

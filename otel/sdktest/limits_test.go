@@ -29,10 +29,8 @@ func (r *rig) statusOf(flow, status string) int64 {
 	return r.sum(wfotel.MetricRunStatus, attribute.String(wfotel.AttrFlow, flow), attribute.String(wfotel.AttrRunStatus, status))
 }
 
-// The limits doc.go states of the run counters, as the engine is today: when
-// one of these fails, the engine shows more than it did and doc.go changes
-// with it.
-func TestRunCounterLimits(t *testing.T) {
+// What the run counters count beside a run's own passes, as doc.go states it.
+func TestRunCounters(t *testing.T) {
 	setup := func(t *testing.T) (context.Context, *rig, *clock.Fake, *engine.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		t.Cleanup(cancel)
@@ -83,11 +81,11 @@ func TestRunCounterLimits(t *testing.T) {
 		if err != nil || len(q.Runs) != 1 || q.Runs[0].Status != workflow.StatusCancelled {
 			t.Fatalf("the child is not cancelled: %v %v", q.Runs, err)
 		}
-		if p, c := r.endsOf("lim-parent", "cancelled"), r.endsOf("lim-child", "cancelled"); p != 1 || c != 0 {
-			t.Errorf("cancelled ends: parent %d, child %d; doc.go says 1 and 0", p, c)
+		if p, c := r.endsOf("lim-parent", "cancelled"), r.endsOf("lim-child", "cancelled"); p != 1 || c != 1 {
+			t.Errorf("cancelled ends: parent %d, child %d; want 1 and 1", p, c)
 		}
 		if n := r.statusOf("lim-child", "created"); n != 1 {
-			t.Errorf("created children %d; doc.go says a Call's child is shown", n)
+			t.Errorf("created children %d, want 1", n)
 		}
 	})
 	t.Run("CancelMatching", func(t *testing.T) {
@@ -102,8 +100,8 @@ func TestRunCounterLimits(t *testing.T) {
 		if n, err := eng.CancelMatching(ctx, engine.RunQuery{Flow: "lim-match", Limit: 10}); n != 1 || err != nil {
 			t.Fatalf("cancelled %d, %v", n, err)
 		}
-		if n := r.endsOf("lim-match", "cancelled"); n != 0 {
-			t.Errorf("cancelled ends %d; doc.go says none is shown", n)
+		if n := r.endsOf("lim-match", "cancelled"); n != 1 {
+			t.Errorf("cancelled ends %d, want 1", n)
 		}
 	})
 	t.Run("failed, then cancelled", func(t *testing.T) {
@@ -142,8 +140,12 @@ func TestRunCounterLimits(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if n := r.statusOf("lim-tick", "created"); n != 0 {
-			t.Errorf("created %d; doc.go says a tick shows none", n)
+		q, err := eng.Query(ctx, engine.RunQuery{Flow: "lim-tick"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := r.statusOf("lim-tick", "created"); n == 0 || n != int64(len(q.Runs)) {
+			t.Errorf("created %d, want one for each of %d ticks", n, len(q.Runs))
 		}
 	})
 }

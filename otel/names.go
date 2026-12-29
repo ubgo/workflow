@@ -26,7 +26,7 @@ const (
 )
 
 // EventRunStatus is the event a pass's span gets for a status the pass shows
-// without ending (RunInline's continued), with AttrRunStatus.
+// without ending (continued, for ContinueAsNew), with AttrRunStatus.
 const EventRunStatus = "workflow.run.status"
 
 // The metric names.
@@ -42,12 +42,12 @@ const (
 	// attributes of MetricCallRecords.
 	MetricCallDuration = "workflow.call.duration"
 	// MetricRunStatus counts every change of a run's status, with AttrFlow and
-	// AttrRunStatus: the changes the host shows (see the package doc for the
-	// ones it does not).
+	// AttrRunStatus, whoever made it (see the package doc for the few changes
+	// no host shows).
 	MetricRunStatus = "workflow.run.status_changes"
-	// MetricRunEnds counts runs that stopped (done, failed, changed or
-	// cancelled), with AttrFlow and AttrRunStatus: the ends the host shows (see
-	// the package doc for the ones it does not).
+	// MetricRunEnds counts how often a run stopped (done, failed, changed or
+	// cancelled), with AttrFlow and AttrRunStatus. One run can stop more than
+	// once: failed and then cancelled, or again after a resume or a reset.
 	MetricRunEnds = "workflow.runs.ended"
 )
 

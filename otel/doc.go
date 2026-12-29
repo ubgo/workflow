@@ -35,10 +35,13 @@
 // carries workflow.run, workflow.flow, workflow.flow.version,
 // workflow.run.generation, workflow.run.attempt and, when it ends,
 // workflow.run.left (settled, gave back, stopped, lease lost, settle failed)
-// and, for a settled pass, workflow.run.status. A status a pass shows without
-// ending (RunInline's continued) is a workflow.run.status event on its span. A
-// notice no pass sent (a run created, an operator's cancel, resume or reset)
-// has no pass id: it is counted and touches no span. A failed or
+// and, for a settled pass, workflow.run.status. workflow.run.status is what the
+// store wrote, which a cancel meanwhile may have made another than the pass
+// asked for. A status a pass shows without ending (continued, for
+// ContinueAsNew) is a workflow.run.status event on its span. A notice no pass
+// sent (a run created, an operator's call, a change another run's write made,
+// such as a child cancelled with its parent) has no pass id: it is counted
+// and touches no span. A failed or
 // changed run's span records the run's error and sets the span's status to
 // Error, with workflow.error.call (the failed call's key, when a call ended
 // the run) and workflow.error.code (the saved codes), read from the notice's
@@ -131,41 +134,45 @@
 //     or failed), from its first try's start to its end, by the host's
 //     clock, with the attributes of workflow.call.records.
 //   - workflow.run.status_changes (counter): every change of a run's status
-//     the host shows, with workflow.flow and workflow.run.status: the
-//     statuses a pass starts in or ends with (running, waiting, queued,
-//     done, failed, changed, cancelled). The engine also shows created when
-//     Start, a Call or a Spawn writes the run, but not for a start in the
-//     app's transaction (Engine.StartTx, Engine.Tx) or a schedule's tick, so
-//     created counts fewer runs than exist; RunInline also shows continued
-//     when a generation ends in ContinueAsNew, which the engine does not.
-//   - workflow.runs.ended (counter): runs that stopped: done, failed, changed
-//     or cancelled, with workflow.flow and workflow.run.status. A failed run
-//     that a person resumes and that ends again is counted again, and so is a
-//     failed or changed run that is cancelled later: it counts once as failed
-//     and once as cancelled.
+//     the host shows, with workflow.flow and workflow.run.status: running
+//     when a pass starts, the status its settle wrote (waiting, queued, done,
+//     failed, changed, cancelled), continued when a generation ends in
+//     ContinueAsNew (queued follows, for the next one), and each change made
+//     without a pass of the run: an operator's cancel, resume or reset, a
+//     child cancelled with its parent, a parent woken or stopped by its child,
+//     a run a signal wakes or a claim ends. The engine also shows created when
+//     it writes a run (a start, a child, a schedule's tick); RunInline does
+//     not.
+//   - workflow.runs.ended (counter): how often a run stopped: done, failed,
+//     changed or cancelled, with workflow.flow and workflow.run.status, by its
+//     own pass or by another write, each once.
 //
-// Neither run counter sees an end the host shows nobody: a child that is not
-// running and is cancelled with its parent (the parent ended, was cancelled,
-// was reset or continued as new, or its Call timed out), and every such run
-// Engine.CancelMatching cancels.
+// The run counters count changes, not runs, so workflow.runs.ended can be more
+// than the runs there are:
 //
-// A run cancelled while a pass runs it is the engine's other limit today: the
-// store ends the run cancelled, but the pass's end notice names the status the
-// pass asked for, not the one the store wrote. When the pass itself saw the
-// cancel, the two agree and the end is counted. When it parked or failed
-// first, its span and workflow.run.status_changes say waiting, queued or
-// failed (and workflow.runs.ended counts a failed end, not a cancelled one).
-// When it gave the run back, the notice has no status, and when its worker
-// died, the claim that ends the run sends none: no end is counted. For exact
-// totals read the engine's runs, not these counters.
+//   - A failed or changed run that is cancelled later counts twice, once for
+//     each. That needs no person: a parent that ends done or cancelled cancels
+//     its failed children too (unless they are detached), so a child whose
+//     failure the parent handled counts as failed and then as cancelled.
+//   - A run that is resumed or reset, or a child started again by its parent's
+//     reset, counts again each time it stops.
+//
+// And they can miss some:
+//
+//   - A start in the app's transaction (Engine.StartTx, Engine.Tx) shows no
+//     created, since it may still roll back; the run shows from running on.
+//   - A change is shown after its write committed, so a process that dies in
+//     between, or a store error that leaves it unknown whether the write
+//     committed, loses it.
+//
+// For exact totals read the engine's runs, not these counters.
 //
 // Run ids, call keys, error codes and labels never become metric
 // attributes, nor does a Wait's or a Select's action: that is a signal name
 // the author chose, which can be built from data, so it would make a
 // dimension without bound. A wait has no try span either, so its signal
 // name is recorded nowhere. A host shows an Observer each record and each
-// status change at most once, so a crash can leave a count one short; no
-// notice is counted twice.
+// status change at most once, and no notice is counted twice.
 //
 // # Trace context from a start to its run
 //
