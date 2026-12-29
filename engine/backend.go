@@ -111,7 +111,13 @@ type Backend interface {
 	// or its lease ends and the next claim settles it cancelled without the
 	// body. A repeated Cancel of a running run that has the request returns
 	// nil. A done or cancelled run is refused (ErrRunEnded).
-	Cancel(ctx context.Context, id workflow.RunID) error
+	//
+	// ended is true only when this call's own committed write ended the run;
+	// false when it left, or found, a cancel request on a running run, and
+	// false with any error. The caller that gets true sends the one cancelled
+	// notice. A backend that runs its transaction again decides it anew on
+	// each try.
+	Cancel(ctx context.Context, id workflow.RunID) (ended bool, err error)
 }
 
 // NewRun is a run to create (Backend.Create). The backend stores every field

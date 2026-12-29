@@ -12,49 +12,49 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
-// lateGet stands for a run a worker holds while a Cancel reads it. With
-// stale set, its next Get reads the run as queued, as if the claim came after
-// the read. With slow at 2, the Get after next waits until the pass has ended
-// the run, as if the pass ended it before the Cancel read it again.
-type lateGet struct {
+// raced puts a worker's work inside one Engine.Cancel: between runs after the
+// Cancel's read of the run and before its write, and when settled is set the
+// write returns only once the run is cancelled.
+type raced struct {
 	*memory.Backend
-	stale atomic.Bool
-	slow  atomic.Int32
+	armed   atomic.Bool
+	between func()
+	settled bool
 }
 
-func (b *lateGet) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (b *raced) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
 	row, err := b.Backend.Get(ctx, ref)
-	switch {
-	case err != nil:
-	case b.stale.CompareAndSwap(true, false):
-		row.Status = journal.RunQueued
-	case b.slow.CompareAndSwap(2, 1):
-	case b.slow.CompareAndSwap(1, 0):
-		for row.Status != journal.RunCancelled && ctx.Err() == nil {
-			time.Sleep(5 * time.Millisecond)
-			row, err = b.Backend.Get(ctx, ref)
-		}
+	if b.armed.CompareAndSwap(true, false) && b.between != nil {
+		b.between()
 	}
 	return row, err
 }
 
-// A cancel that reaches a run its pass holds only asks: the pass ends it and
-// sends the one cancelled notice, both when the Cancel read the run as queued
-// before a worker claimed it and when the pass ended it before the Cancel
-// read it again.
-func TestCancelOfAClaimedRunNoticesOnce(t *testing.T) {
-	cases := map[string]func(*lateGet){
-		"claimed after the read":  func(b *lateGet) { b.stale.Store(true) },
-		"ended before the reread": func(b *lateGet) { b.slow.Store(2) },
+func (b *raced) Cancel(ctx context.Context, id workflow.RunID) (bool, error) {
+	ended, err := b.Backend.Cancel(ctx, id)
+	for b.settled && err == nil && ctx.Err() == nil {
+		row, gerr := b.Backend.Get(ctx, workflow.RunRef{ID: id})
+		if gerr != nil || row.Status == journal.RunCancelled {
+			break
+		}
+		time.Sleep(time.Millisecond)
 	}
-	for name, arm := range cases {
-		t.Run(name, func(t *testing.T) { cancelHeldRun(t, arm) })
-	}
+	return ended, err
 }
 
-func cancelHeldRun(t *testing.T, arm func(*lateGet)) {
+// One cancelled run sends one cancelled notice, from whichever write ended
+// it: the pass's when a worker claimed the run between the Cancel's read and
+// its write, even when that pass ended the run before the Cancel returned,
+// and the Cancel's own when no pass held the run.
+func TestCancelNoticesOnce(t *testing.T) {
+	t.Run("claimed between the read and the write", func(t *testing.T) { cancelNotices(t, true, true) })
+	t.Run("running before the read", func(t *testing.T) { cancelNotices(t, true, false) })
+	t.Run("queued", func(t *testing.T) { cancelNotices(t, false, false) })
+}
+
+func cancelNotices(t *testing.T, byPass, claimInside bool) {
 	var ns notices
-	be := &lateGet{Backend: memory.New()}
+	be := &raced{Backend: memory.New(), settled: byPass}
 	r := newRig(t)
 	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Lease(time.Second), engine.Log(r.log), engine.Observe(ns.observe))
 	entered := make(chan struct{})
@@ -65,19 +65,33 @@ func cancelHeldRun(t *testing.T, arm func(*lateGet)) {
 			return out{}, ctx.Err()
 		})
 	})
-	r.worker(r.eng, defs(fl))
 	h, err := fl.Start(r.ctx, r.eng, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-entered
-	arm(be)
+	id := h.Ref().ID
+	claim := func() {
+		r.worker(r.eng, defs(fl))
+		<-entered
+	}
+	switch {
+	case claimInside:
+		be.between = claim
+	case byPass:
+		claim()
+	}
+	be.armed.Store(true)
 	if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
 		t.Fatal(err)
 	}
-	r.eventually("the run cancelled", func() bool { return ns.count(h.Ref().ID, journal.RunCancelled) >= 1 })
-	r.idle(r.eng)
-	if n := ns.count(h.Ref().ID, journal.RunCancelled); n != 1 {
-		t.Fatalf("%d cancelled notices, want the pass's one", n)
+	r.eventually("the cancelled notice", func() bool { return ns.count(id, journal.RunCancelled) >= 1 })
+	if byPass {
+		r.idle(r.eng)
+	}
+	if n := ns.count(id, journal.RunCancelled); n != 1 {
+		t.Fatalf("%d cancelled notices, want one", n)
+	}
+	if got := ns.first(id, journal.RunCancelled).Pass != ""; got != byPass {
+		t.Fatalf("the notice came from the pass: %v, want %v", got, byPass)
 	}
 }

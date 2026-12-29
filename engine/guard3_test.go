@@ -53,9 +53,9 @@ func (f *childFaulty) Deliver(ctx context.Context, run journal.RunID, sig journa
 	return f.Backend.Deliver(ctx, run, sig)
 }
 
-func (f *childFaulty) Cancel(ctx context.Context, run journal.RunID) error {
+func (f *childFaulty) Cancel(ctx context.Context, run journal.RunID) (bool, error) {
 	if err := f.fault(ctx, "Cancel"); err != nil {
-		return err
+		return false, err
 	}
 	return f.Backend.Cancel(ctx, run)
 }

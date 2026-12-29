@@ -199,11 +199,14 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 	if ref.ID == "" && !row.KeepKey && !row.LibraryKey {
 		return fmt.Errorf("%w: cancel by the key %q, which is not kept: a later run may hold it; cancel by the run's id", workflow.ErrMisuse, ref.Key)
 	}
-	if err := e.be.Cancel(ctx, row.ID); err != nil {
+	ended, err := e.be.Cancel(ctx, row.ID)
+	if err != nil {
 		return err
 	}
 	e.wake.Notify()
-	e.noticeCancel(ctx, row)
+	if ended { // else its pass ends it, and sends the notice
+		e.noticeAfter(ctx, row, journal.RunCancelled)
+	}
 	return nil
 }
 

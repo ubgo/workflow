@@ -203,8 +203,9 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) error {
 }
 
 // Cancel implements engine.Backend.
-func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) error {
-	return b.locked(func() error { return b.store.Cancel(ctx, id, b.clock.Now()) })
+func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (ended bool, err error) {
+	err = b.locked(func() error { ended, err = b.store.Cancel(ctx, id, b.clock.Now()); return err })
+	return ended, err
 }
 
 // Renew implements engine.Backend.

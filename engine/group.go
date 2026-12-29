@@ -113,7 +113,7 @@ func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef) error
 	if err != nil {
 		return err
 	}
-	err = s.e.backend(ctx, "Cancel", func(ctx context.Context) error { return s.e.be.Cancel(ctx, row.ID) })
+	err = s.e.backend(ctx, "Cancel", func(ctx context.Context) error { _, err := s.e.be.Cancel(ctx, row.ID); return err })
 	if errors.Is(err, workflow.ErrRunEnded) {
 		return nil
 	}

@@ -43,8 +43,10 @@ func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed 
 
 // Cancel is Backend.Cancel's rule: a run no pass holds ends cancelled at
 // once, a running one gets a cancel request, and an ended one is refused.
-func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time) error {
-	return s.t.Update(ctx, func(tx Tx) error {
+// ended is true only when this call's own committed write ended the run.
+func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time) (ended bool, err error) {
+	err = s.t.Update(ctx, func(tx Tx) error {
+		ended = false // a table may run this again: only the committed try counts
 		st, err := find(tx, run)
 		if err != nil {
 			return err
@@ -52,8 +54,10 @@ func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time) error {
 		if st.Status.Ended() {
 			return fmt.Errorf("%w: run %s is %s", ErrRunEnded, run, st.Status)
 		}
-		return cancelRun(tx, st, now)
+		ended, err = cancelRun(tx, st, now)
+		return err
 	})
+	return ended && err == nil, err
 }
 
 // Resume is Backend.Resume's rule: a failed or changed run is due again as

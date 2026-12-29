@@ -103,7 +103,7 @@ func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, e
 		if r.Status.Ended() || r.Status == journal.RunRunning && r.CancelAsked {
 			continue
 		}
-		if err := b.store.Cancel(ctx, r.ID, b.clock.Now()); err != nil {
+		if _, err := b.store.Cancel(ctx, r.ID, b.clock.Now()); err != nil {
 			return n, err
 		}
 		n++

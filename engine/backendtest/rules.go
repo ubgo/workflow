@@ -13,7 +13,7 @@ func init() {
 	register("create/existing-or-key-conflict", createExisting)
 	register("create/library-key-holds-its-identity", createLibraryKey)
 	register("cancel/running-is-a-request", cancelRunning)
-	register("cancel/failed-and-changed-end-at-once", cancelFailedChanged)
+	register("cancel/idle-runs-end-at-once", cancelIdle)
 	register("cancel/claim-after-lost-lease-settles-cancelled", cancelAfterLostLease)
 	register("operator/acquire-refusals", operatorRefusals)
 	register("resume/failed-and-changed-only", resumeRules)
@@ -81,9 +81,7 @@ func cancelRunning(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(newRun("cr", "job-1"))[0]
 	c := f.claimOne("cr", id)
-	if err := f.be.Cancel(f.ctx, id); err != nil {
-		t.Fatalf("cancel of a running run: %v", err)
-	}
+	f.cancel("a running run", id, false, nil)
 	r := f.get(id)
 	if r.Status != journal.RunRunning || !r.CancelAsked {
 		t.Fatalf("after the request: %s, asked %v; want running, asked", r.Status, r.CancelAsked)
@@ -95,27 +93,40 @@ func cancelRunning(t *testing.T, h Harness) {
 	if err != nil || !asked {
 		t.Fatalf("renew: asked %v, %v; want the request reported", asked, err)
 	}
-	if err := f.be.Cancel(f.ctx, id); err != nil {
-		t.Fatalf("a repeated cancel: %v, want nil", err)
-	}
+	f.cancel("a running run that has the request", id, false, nil)
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting})
 	f.status(id, journal.RunCancelled)
-	f.is("cancel of a cancelled run", f.be.Cancel(f.ctx, id), journal.ErrRunEnded)
+	f.cancel("a cancelled run", id, false, journal.ErrRunEnded)
 	done := f.one("cr")
 	f.settle(f.claimOne("cr", done), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	f.is("cancel of a done run", f.be.Cancel(f.ctx, done), journal.ErrRunEnded)
+	f.cancel("a done run", done, false, journal.ErrRunEnded)
 }
 
-// cancelFailedChanged: a failed and a changed run end cancelled at once.
-func cancelFailedChanged(t *testing.T, h Harness) {
+// cancel cancels a run and checks the answer: ended is true only when this
+// call's own write ended the run, and false with any error.
+func (f *fixture) cancel(what string, id workflow.RunID, ended bool, want error) {
+	f.t.Helper()
+	got, err := f.be.Cancel(f.ctx, id)
+	if !errors.Is(err, want) {
+		f.t.Fatalf("cancel of %s: %v, want %v", what, err, want)
+	}
+	if got != ended {
+		f.t.Fatalf("cancel of %s answered ended %v, want %v", what, got, ended)
+	}
+}
+
+// cancelIdle: a queued, waiting, failed or changed run ends cancelled at
+// once, by the cancel's own write.
+func cancelIdle(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	for _, s := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
+	queued := f.one("cf")
+	f.cancel("a queued run", queued, true, nil)
+	f.status(queued, journal.RunCancelled)
+	for _, s := range []journal.RunStatus{journal.RunWaiting, journal.RunFailed, journal.RunChanged} {
 		id := f.one("cf")
 		f.settle(f.claimOne("cf", id), journal.Settlement{Status: s})
 		f.status(id, s)
-		if err := f.be.Cancel(f.ctx, id); err != nil {
-			t.Fatalf("cancel of a %s run: %v", s, err)
-		}
+		f.cancel("a "+string(s)+" run", id, true, nil)
 		f.status(id, journal.RunCancelled)
 	}
 }
@@ -127,9 +138,7 @@ func cancelAfterLostLease(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.one("cl")
 	f.claimOne("cl", id)
-	if err := f.be.Cancel(f.ctx, id); err != nil {
-		t.Fatal(err)
-	}
+	f.cancel("a running run", id, false, nil)
 	f.wait(f.lease + f.lease/4)
 	if cs := f.claim("n2", 10, "cl"); len(cs) != 0 {
 		t.Fatalf("the claim returned %d runs, want none: the cancelled run must not run", len(cs))
@@ -149,9 +158,7 @@ func operatorRefusals(t *testing.T, h Harness) {
 	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 
 	gone := f.one("op")
-	if err := f.be.Cancel(f.ctx, gone); err != nil {
-		t.Fatal(err)
-	}
+	f.cancel("a queued run", gone, true, nil)
 	_, err = f.be.AcquireForOperator(f.ctx, gone)
 	f.is("acquire of a cancelled run", err, journal.ErrRunEnded)
 

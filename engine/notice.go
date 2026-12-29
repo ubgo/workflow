@@ -65,8 +65,9 @@ func (e *Engine) noticeRow(_ context.Context, before RunRow, status workflow.Run
 }
 
 // noticeAfter is noticeRow with the run read again after the write, for a
-// reset, which may change its instance and version; the read before stands
-// in when the read fails.
+// reset, which may change its instance and version, and a cancel, whose run
+// may have moved since the read before it; that read stands in when the read
+// after fails.
 func (e *Engine) noticeAfter(ctx context.Context, before RunRow, status workflow.RunStatus) {
 	if e.observer() == nil {
 		return
@@ -80,25 +81,4 @@ func (e *Engine) noticeAfter(ctx context.Context, before RunRow, status workflow
 		return err
 	})
 	e.notice(e.rowNotice(row, status))
-}
-
-// noticeCancel tells the observers of a cancel that ended the run in its own
-// write. A running run only gets the request: its pass ends it and sends the
-// notice. A run that had ended already gets none. A run a worker claims
-// between the Cancel's read and its write, and whose pass ends it before the
-// read below, gets two notices: the backend's Cancel does not say which write
-// ended the run (build notes).
-func (e *Engine) noticeCancel(ctx context.Context, before RunRow) {
-	if e.observer() == nil || before.Status == journal.RunRunning || before.Status.Ended() {
-		return
-	}
-	var row RunRow
-	if err := e.backend(ctx, "Get", func(ctx context.Context) error {
-		var err error
-		row, err = e.be.Get(ctx, workflow.RunRef{ID: before.ID})
-		return err
-	}); err != nil || row.Status != journal.RunCancelled {
-		return // claimed in between: the pass that ends it sends the notice
-	}
-	e.notice(e.rowNotice(row, journal.RunCancelled))
 }

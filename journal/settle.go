@@ -137,20 +137,20 @@ func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
 }
 
 // cancelRun is a cancel request: a run no pass holds ends at once, a running
-// one stops at its next chance.
-func cancelRun(tx Tx, st *RunState, now time.Time) error {
+// one stops at its next chance. ended says that this write ended it.
+func cancelRun(tx Tx, st *RunState, now time.Time) (ended bool, err error) {
 	switch {
 	case st.Status.Ended():
-		return nil
+		return false, nil
 	case st.Status == RunRunning:
 		st.CancelAsked = true
-		return nil
+		return false, nil
 	}
 	if st.Status != RunFailed { // why it failed stays on its page
 		st.Err = nil
 	}
 	st.Token++
-	return end(tx, st, RunCancelled, now)
+	return true, end(tx, st, RunCancelled, now)
 }
 
 // cancelChildren asks each live child of links to stop. all includes the
@@ -167,7 +167,7 @@ func cancelChildren(tx Tx, st *RunState, links []ChildLink, all bool, why string
 		if child == nil || child.Status.Ended() || !child.startedBy(st, l.Record) {
 			continue
 		}
-		if err := cancelRun(tx, child, now); err != nil {
+		if _, err := cancelRun(tx, child, now); err != nil {
 			return err
 		}
 		st.note(now, fmt.Sprintf("child %s %s", l.Run, why))
