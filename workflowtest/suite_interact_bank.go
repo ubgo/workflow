@@ -31,6 +31,7 @@ type bank struct {
 	flaky   bool           // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
 	hasty   bool           // refunds are tried once
 	byOrder int            // refunds that named the order
+	outside outside        // what was paid another way
 	broken  string
 	stop    func(childKey, delivery string) error
 }
@@ -38,7 +39,7 @@ type bank struct {
 func (b *bank) calm() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.chaos = false
+	b.chaos, b.outside.trouble = false, false
 }
 
 type bankAction struct {
@@ -72,7 +73,7 @@ func (b *bank) print(ctx workflow.Ctx, id string) error {
 func (b *bank) unlucky() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.chaos && b.r.IntN(3) == 0
+	return b.chaos && b.r.IntN(3) == 0 || b.inTrouble()
 }
 
 func (b *bank) outOfPaper() bool {
@@ -103,6 +104,10 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		b.said++
 		return "", workflow.Permanent(errors.New("refunded already"))
 	}
+	if a.name != "refund" && b.inTrouble() {
+		b.answers[key] = saidNo
+		return "", workflow.Permanent(errors.New(saidNo))
+	}
 	if b.chaos && b.flaky && b.r.IntN(3) == 0 {
 		if a.name == "refund" {
 			return "", errors.New("connection refused")
@@ -130,12 +135,13 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 	}
 	id := fmt.Sprintf("e%d", len(b.effects)+len(b.undone)+1)
 	if a.name == "refund" {
-		if strings.HasPrefix(in, orderPrefix) {
+		byOrder := strings.HasPrefix(in, orderPrefix)
+		if byOrder {
 			b.byOrder++
 		}
 		in = b.meant(in)
 		for _, e := range strings.Split(in, "+") {
-			b.undone[e] = true
+			b.giveBack(e, byOrder)
 		}
 		id = "refunded " + in
 	} else {
@@ -168,8 +174,12 @@ func (b *bank) owed(name, order, id string) string {
 // stand now, or every one it had when none does (the bank is locked).
 func (b *bank) meant(in string) string {
 	order, ok := strings.CutPrefix(in, orderPrefix)
-	if !ok {
-		return in
+	if !ok { // each of these, or what was paid in its place
+		ids := strings.Split(in, "+")
+		for i, id := range ids {
+			ids[i] = b.now(id)
+		}
+		return strings.Join(ids, "+")
 	}
 	var live, all []string
 	for id, req := range b.effects {
@@ -192,7 +202,7 @@ func (b *bank) wasUndone(id string) bool {
 	id, _, _ = strings.Cut(id, "+") // a child's effects are undone together
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.undone[id]
+	return b.gone(id)
 }
 
 // allow notes that an operator gave new keys to the requests made under keys
@@ -201,7 +211,7 @@ func (b *bank) allow(prefix string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for key, id := range b.answers {
-		if req, ok := b.effects[id]; ok && strings.HasPrefix(key, prefix) && !b.undone[id] {
+		if req, ok := b.effects[id]; ok && strings.HasPrefix(key, prefix) && !b.gone(id) {
 			b.extra[req]++
 		}
 	}
