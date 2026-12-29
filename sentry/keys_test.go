@@ -69,15 +69,16 @@ func TestKindInFingerprint(t *testing.T) {
 	}
 }
 
-// userKey returns a call error it built itself, with a user's id in a key of
-// the core's form.
+// userKey returns an error of its own that reads as a failed call's, with a
+// user's id in a key of the core's form.
 var userKey = workflow.Define("userKey", func(ctx workflow.Ctx, in card) (string, error) {
-	return "", &workflow.CallError{Call: "user@tenant42#0", Message: "declined"}
+	return "", errors.New("user@tenant42#0: declined")
 })
 
-// TestSpoofKeyNoSpace: a key the flow built itself in the core's form, with a
-// user's id in it, is never sent: the core takes only the call errors it
-// built as a failed call's, so the run reads as ended by the flow's own error.
+// TestSpoofKeyNoSpace: text the flow wrote in the form of the core's key, with
+// a user's id in it, is never sent: a key comes only from a call error the
+// core built, never from text, so the run reads as ended by the flow's own
+// error.
 func TestSpoofKeyNoSpace(t *testing.T) {
 	rep, tr := started(t)
 	if _, err := workflow.RunInline(context.Background(), userKey, card{Number: secret}, workflow.Observe(rep.Observer())); err == nil {

@@ -89,8 +89,8 @@ func (e *withheld) Error() string {
 }
 
 // Kinds of a run's error in Failure.Type. Nothing else is said of its type:
-// the host may hand the error over rebuilt from the journal, which keeps no
-// Go type, and both forms must make the same event.
+// the host hands the error over rebuilt from what the journal saved, which
+// keeps no Go type.
 const (
 	TypeCall  = "*workflow.CallError" // a failed call ended the run
 	TypeError = "error"               // the flow's own error or a panic did
@@ -112,7 +112,7 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 		}
 		key := o.Call
 		if !callKey.MatchString(key) {
-			key = "" // a key the flow wrote itself, in a CallError it built, may quote anything
+			key = "" // not a key the core made: it may quote anything
 		}
 		f.Code, f.Type, f.Call = o.Code, TypeError, callID(key)
 		if key != "" {
@@ -147,9 +147,9 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 
 // callKey is the form of a call's key as the core makes it: an id of the
 // core's letters, digits and "._-:@+=", at most 128 of them, then "#" and
-// the position. Observed.Call is whatever Call the error held, and a flow
-// can build a CallError with any text there, so any other form is taken as
-// naming no call: it is neither tagged nor sent.
+// the position. The hosts fill Observed.Call only with a key the core made,
+// but it is a plain field any caller of the observer can fill, so any other
+// form is taken as naming no call: it is neither tagged nor sent.
 var callKey = regexp.MustCompile(`^[a-zA-Z0-9._\-:@+=]{1,128}#[0-9]{1,9}$`)
 
 // callID is the id part of a call's key: "build" of "build#0".

@@ -12,5 +12,5 @@ const (
 	TagAction      = "workflow.action"  // a Do's action name
 	TagCode        = "workflow.code"    // the error's codes, joined with "+"
 	TagLabelPrefix = "workflow.label."  // a label the options let through: workflow.label.<key>
-	ContextName    = "workflow"         // the per-run detail: run_id, instance, try
+	ContextName    = "workflow"         // the per-run detail: run_id, instance, generation, attempt, try
 )

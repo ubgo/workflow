@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -61,14 +60,10 @@ var job = workflow.Define("mailer", func(ctx workflow.Ctx, in card) (string, err
 	return "", errors.New("smtp down")
 })
 
-// spoofKey returns a call error it built itself, with the card in its key.
+// spoofKey returns an error of its own that reads as a failed call's, with
+// the card where the key stands.
 var spoofKey = workflow.Define("spoofKey", func(ctx workflow.Ctx, in card) (string, error) {
-	return "", &workflow.CallError{Call: "card " + in.Number + "#0", Message: "declined"}
-})
-
-// pocketing returns a call error it built itself, with the card in its code.
-var pocketing = workflow.Define("pocketing", func(ctx workflow.Ctx, in card) (string, error) {
-	return "", &workflow.CallError{Call: "charge#0", Message: "declined", Code: "pay/" + in.Number}
+	return "", errors.New("card " + in.Number + "#0: declined")
 })
 
 // revA and revB are registered error types that decode back.
@@ -125,8 +120,7 @@ func bothCases() []bothCase {
 		{fl: job, codes: codes, kind: sentry.TypeError},                                               // a flow's own error
 		{fl: panicky, codes: codes, kind: sentry.TypeError},                                           // a flow's panic
 		{fl: spoofing, codes: codes, kind: sentry.TypeError},                                          // a flow's own error that looks like a call's
-		{fl: spoofKey, codes: codes, kind: sentry.TypeError},                                          // a call error the flow built, the card in its key: the flow's own error
-		{fl: pocketing, codes: codes, kind: sentry.TypeError},                                         // a call error the flow built, the card in its code: the flow's own error
+		{fl: spoofKey, codes: codes, kind: sentry.TypeError},                                          // the same, with the card where the key stands
 		{fl: coded, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/stolen"},        // a coded call error
 		{fl: wrappingCall, codes: codes, call: "charge", kind: sentry.TypeCall, code: "cards/stolen"}, // a wrapped call error
 		{fl: wrapping, codes: codes, call: "charge", kind: sentry.TypeCall},                           // a wrapped call error with no code
@@ -208,34 +202,13 @@ func sameEvents(t *testing.T, c bothCase, live, rebuilt *sentrygo.Event) {
 
 // TestBothFormsInline: one fault makes the same event whether it comes from
 // what RunInline hands its Observer or from the RunError it returns: the
-// call's key, the code, the status, the exception and the fingerprint. A
-// key or a code a flow built from its input is never sent.
+// call's key, the code, the status, the exception and the fingerprint. Text
+// that reads as a call's key, built from the input, is never sent.
 func TestBothFormsInline(t *testing.T) {
 	for _, c := range bothCases() {
 		live, rebuilt := bothInline(t, c)
 		sameEvents(t, c, live, rebuilt)
 	}
-}
-
-// keeping wraps obs and keeps the last error the host hands over for a run
-// of flow that failed, so a
-// test knows which form it got: live (a *workflow.CallError in it for a
-// failed call) or rebuilt from the journal, which carries no call key yet.
-func keeping(obs workflow.Observer, flow string) (workflow.Observer, func() error) {
-	var mu sync.Mutex
-	var kept error
-	return func(o workflow.Observed) {
-			if o.Status == workflow.StatusFailed && o.Flow == flow {
-				mu.Lock()
-				kept = o.Err
-				mu.Unlock()
-			}
-			obs(o)
-		}, func() error {
-			mu.Lock()
-			defer mu.Unlock()
-			return kept
-		}
 }
 
 // spoofing returns an error of its own whose text looks like a failed call's.
@@ -357,9 +330,9 @@ func (f fixedLabels) Info(context.Context, workflow.RunRef) (workflow.RunInfo, e
 	return workflow.RunInfo{Labels: f}, nil
 }
 
-// TestCallKeyShape: a key that is not in the core's form, as a CallError
-// the flow built itself may hold, is neither tagged nor sent, and the run
-// reads as ended by the flow's own error.
+// TestCallKeyShape: an Observed.Call that is not in the core's form, which no
+// host here sends but any caller of the observer can, is neither tagged nor
+// sent, and the run reads as ended by the flow's own error.
 func TestCallKeyShape(t *testing.T) {
 	rep, tr := started(t)
 	rep.Observer()(workflow.Observed{Run: "r", Flow: "f", Status: workflow.StatusFailed, Err: errors.New("x"), Call: "card " + secret + "#0"})

@@ -14,8 +14,9 @@
 // By default, one event per run that stops failed. WithChanged adds one per
 // run that stops changed (the code no longer fits its history), and WithTries
 // one per failed try of a Do or a Run, a retried try and a call's last one
-// alike. Nothing else is sent: not a cancelled run, not a snoozed call, not a
-// failed Call (the child's own run is reported).
+// alike. Nothing else is sent: not a cancelled run, not a snoozed call (one
+// that snoozed past its limit has failed and is a failed try), not a failed
+// Call (the child's own run is reported).
 //
 // It is best effort, as any app's Observer: one event per failure notice the
 // host gives it, built from the notice's fields, and nothing is remembered
@@ -42,15 +43,18 @@
 //   - A run's event sends no error text: only the failed call's key ("pay#0"),
 //     the error's kind (TypeCall or TypeError) and its codes, since the text
 //     may be the flow's own, a child flow's, an action's or a panic's.
-//     WithErrorText sends it, as the host hands it over: RunInline hands
-//     over the error rebuilt from what was saved.
+//     WithErrorText sends it, as the host hands it over: the engine and
+//     RunInline both hand over the error rebuilt from what was saved, never
+//     the live one.
 //
 // The key and the codes are the host's (Observed.Call, Observed.Code), which
-// the core reads from the saved error, never from its text, so the live
-// error and its rebuilt form give the same event. A key that is not in the
-// core's form ("<id>#<n>") is neither tagged nor sent, since a flow can build
-// a CallError whose Call is the input. The error's kind follows the checked
-// key: TypeCall when the key is in that form, TypeError otherwise. The default fingerprint uses no call key.
+// the core takes from the call error it built itself, never from an error's
+// text: a flow's own error that reads "invoice#4411: overdue" names no call,
+// and no app can build a CallError with a key or a code. A key that is not in
+// the core's form ("<id>#<n>") is neither tagged nor sent all the same, since
+// Observed.Call is a plain field any caller of the observer can fill. The
+// error's kind follows the checked key: TypeCall when the key is in that
+// form, TypeError otherwise. The default fingerprint uses no call key.
 //
 // The run's id is always sent, in the "workflow" context as run_id. An id
 // the library made says nothing, but under RunInline with RunIDOf the id is

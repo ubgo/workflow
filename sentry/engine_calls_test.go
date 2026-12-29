@@ -87,13 +87,11 @@ func TestChildTextWithheld(t *testing.T) {
 
 // bothForms runs fl on the engine and returns the run's event made from what
 // the engine hands its Observer and the one made from the RunError Result
-// returns, rebuilt from the journal, and the error the engine handed over.
-func bothForms(t *testing.T, fl workflow.Flow[card, string], codes *workflow.ErrorCodes, opts ...sentry.Option) (live, rebuilt *sentrygo.Event, handed error) {
+// returns.
+func bothForms(t *testing.T, fl workflow.Flow[card, string], codes *workflow.ErrorCodes, opts ...sentry.Option) (live, rebuilt *sentrygo.Event) {
 	t.Helper()
 	rep, tr := started(t, opts...)
-	obs, kept := keeping(rep.Observer(), fl.Name())
-	runErr := onEngine(t, fl, card{Number: secret}, obs, engine.Errors(codes))
-	handed = kept()
+	runErr := onEngine(t, fl, card{Number: secret}, rep.Observer(), engine.Errors(codes))
 	for _, e := range flushed(t, rep, tr) {
 		if e.Tags[sentry.TagFlow] == fl.Name() && e.Tags[sentry.TagWhat] == "run" {
 			live = e
@@ -103,7 +101,7 @@ func bothForms(t *testing.T, fl workflow.Flow[card, string], codes *workflow.Err
 	if live == nil || !errors.As(runErr, &re) {
 		t.Fatalf("%s: live event %v, Result %T", fl.Name(), live, runErr)
 	}
-	return live, rebuiltEvent(t, fl.Name(), re, opts...), handed
+	return live, rebuiltEvent(t, fl.Name(), re, opts...)
 }
 
 // TestBothForms: one fault makes the same event whether it comes from what
@@ -112,19 +110,19 @@ func bothForms(t *testing.T, fl workflow.Flow[card, string], codes *workflow.Err
 // fingerprint. The cases are bothCases, run inline by TestBothFormsInline.
 func TestBothForms(t *testing.T) {
 	for _, c := range bothCases() {
-		live, rebuilt, _ := bothForms(t, c.fl, c.codes, c.opts...)
+		live, rebuilt := bothForms(t, c.fl, c.codes, c.opts...)
 		sameEvents(t, c, live, rebuilt)
 	}
 }
 
 // TestBothFormsText: with WithErrorText and no code, the fingerprint hashes
-// the whole message without its call keys, so the live and the rebuilt form
-// of one failure, call keys wrapped inside the flow's own text included, are
-// one issue.
+// the whole message without its call keys, so what
+// the engine hands its Observer and the RunError Result returns, call keys
+// wrapped inside the flow's own text included, are one issue.
 func TestBothFormsText(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	for _, fl := range []workflow.Flow[card, string]{job, wrappedPlain} {
-		live, rebuilt, _ := bothForms(t, fl, codes, sentry.WithErrorText())
+		live, rebuilt := bothForms(t, fl, codes, sentry.WithErrorText())
 		if a, b := strings.Join(live.Fingerprint, ","), strings.Join(rebuilt.Fingerprint, ","); a != b {
 			t.Errorf("%s: fingerprint live %s (%q) rebuilt %s (%q)", fl.Name(), a, lastException(live).Value, b, lastException(rebuilt).Value)
 		}

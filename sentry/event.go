@@ -45,10 +45,9 @@ func DefaultFingerprint(f Failure) []string {
 
 // textOf is the message an error is grouped by, without its call keys: a
 // saved one, none for a withheld one, and the whole text of an error sent as
-// it is, which is what the journal saves of it, so the live and the rebuilt
-// form of one error hash alike (but for a decoder's text that a sealing
-// codec leaves out of the saved form). Only text that is sent is hashed, so a fingerprint never
-// carries a hash of a withheld card number.
+// the host hands it over, which is what the journal saved of it. Only text
+// that is sent is hashed, so a fingerprint never carries a hash of a withheld
+// card number.
 func textOf(err error) string {
 	switch e := err.(type) {
 	case *savedError:
