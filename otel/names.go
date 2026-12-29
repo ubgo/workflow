@@ -47,7 +47,8 @@ const (
 	MetricRunStatus = "workflow.run.status_changes"
 	// MetricRunEnds counts how often a run stopped (done, failed, changed or
 	// cancelled), with AttrFlow and AttrRunStatus. One run can stop more than
-	// once: failed and then cancelled, or again after a resume or a reset.
+	// once: failed and then cancelled, or again after a resume or a reset, so
+	// read it by status, not summed over every status.
 	MetricRunEnds = "workflow.runs.ended"
 )
 

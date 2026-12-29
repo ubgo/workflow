@@ -147,13 +147,15 @@
 //     changed or cancelled, with workflow.flow and workflow.run.status, by its
 //     own pass or by another write, each once.
 //
-// The run counters count changes, not runs, so workflow.runs.ended can be more
-// than the runs there are:
+// The run counters count changes, not runs, so read workflow.runs.ended by
+// workflow.run.status, never as one sum over every status: the sum can be more
+// than the runs there are.
 //
 //   - A failed or changed run that is cancelled later counts twice, once for
 //     each. That needs no person: a parent that ends done or cancelled cancels
-//     its failed children too (unless they are detached), so a child whose
-//     failure the parent handled counts as failed and then as cancelled.
+//     its failed children too (unless they are detached), since a failed run
+//     is still live: it can be resumed. So a child whose failure the parent
+//     handled counts under both, failed and then cancelled.
 //   - A run that is resumed or reset, or a child started again by its parent's
 //     reset, counts again each time it stops.
 //
