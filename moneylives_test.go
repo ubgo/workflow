@@ -22,8 +22,10 @@ import (
 // charge sits in the child, in a child of it, in one below that, as a Do or as
 // a plain job; the price changes between attempts; the child may continue as
 // new; the card and the refund declare a key or not; tries lose their replies;
-// and an operator resets, saying more (NextKey, KeepCompensated) only when the
-// library asks. The provider here knows what really happened.
+// the customer pays a refunded charge another way, and the operator says that it
+// stands; and an operator resets, once or twice in a row, saying more (NextKey,
+// KeepCompensated) only when the library asks. The provider here knows what
+// really happened.
 type money struct {
 	r     *rand.Rand
 	st    *journal.MemoryJournal
@@ -42,6 +44,7 @@ type money struct {
 	payRun  workflow.RunID  // the payment child that runs now, or ran last
 	payTry  int             // its attempt
 	backTry int             // tries of the refund in this attempt
+	backOK  bool            // the refund of this attempt was answered done
 }
 
 // send is one charge asked of the provider.
@@ -120,6 +123,7 @@ func (m *money) giveBack(key string) error {
 	switch {
 	case m.backKeyed && m.backs[key]:
 		m.l("  refund: the stored answer")
+		m.backOK = true
 		return nil
 	case !open && m.backTry > 1:
 		m.l("  refund: already refunded")
@@ -140,6 +144,7 @@ func (m *money) giveBack(key string) error {
 		return errLost
 	}
 	m.l("  refund: done")
+	m.backOK = true
 	return nil
 }
 
@@ -245,9 +250,7 @@ func (m *money) order() workflow.Flow[string, string] {
 		}
 		undo := workflow.Compensating(ctx, ref)
 		switch m.refundBy {
-		case "do": // one try: whether a no after a lost reply settles the call itself is an open question
-			_, _ = workflow.Do(undo, "back", back, v)
-		case "keyed do":
+		case "do":
 			_, _ = workflow.Do(undo, "back", back, v, workflow.Retry(twice))
 		case "child":
 			_, _ = workflow.Call(undo, "back", backDo, v)
@@ -292,8 +295,31 @@ func (m *money) reset(req journal.ResetRequest) error {
 	return err
 }
 
-// operate resets the order, and answers what the library asks.
-func (m *money) operate() bool {
+// paidByPhone is a customer who pays a refunded charge another way, and the
+// operator who says so: the charge stands, and its next refund is another
+// request, or the provider answers it from its store and gives nothing back.
+func (m *money) paidByPhone(from string) bool {
+	last := m.last()
+	if !m.backOK || len(last) == 0 || m.r.Intn(3) > 0 {
+		return false
+	}
+	m.l("the customer pays by phone")
+	for _, s := range last {
+		s.returned = false
+	}
+	if m.reset(journal.ResetRequest{From: from, KeepCompensated: []string{"pay#0"}}) == nil {
+		m.count["paid by phone"]++
+		return true
+	}
+	for _, s := range last { // it cannot be kept: he gets it back
+		s.returned = true
+	}
+	return false
+}
+
+// operate resets the order, and answers what the library asks; first says that
+// the order ran since the last reset.
+func (m *money) operate(first bool) bool {
 	from := []string{"pay#0", "courier#0"}[m.r.Intn(2)]
 	v, err := m.st.View(bg, "o")
 	if err != nil {
@@ -302,6 +328,12 @@ func (m *money) operate() bool {
 	}
 	if !slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Key == from }) {
 		from = "pay#0"
+	}
+	if len(v.Records) == 0 {
+		from = journal.FromBody
+	}
+	if first && m.paidByPhone(from) {
+		return true
 	}
 	if err = m.reset(journal.ResetRequest{From: from}); err == nil {
 		return true
@@ -350,17 +382,20 @@ func (m *money) live() {
 	m.shape, m.months = pick(m.r, "do", "child", "job", "deep"), 1+m.r.Intn(2)
 	m.cardKeyed, m.backKeyed, m.voidsFailed = m.r.Intn(3) > 0, m.r.Intn(2) == 0, m.r.Intn(2) == 0
 	m.refundBy = pick(m.r, "do", "child", "job")
-	if m.refundBy == "do" && m.backKeyed {
-		m.refundBy = "keyed do"
-	}
 	m.l("seed %d: the charge is made by %s, keyed %v, %d months; the refund by %s, keyed %v, of a failed payment too %v", m.seed, m.shape, m.cardKeyed, m.months, m.refundBy, m.backKeyed, m.voidsFailed)
 	fl := m.order()
 	for range 7 {
-		m.backTry = 0
+		m.backTry, m.backOK = 0, false
 		_, err := workflow.RunInline(bg, fl, "x", workflow.Store(m.st), workflow.RunIDOf("o"))
 		m.l("order ends: %v", err)
-		if !m.operate() {
+		if !m.operate(true) {
 			return
+		}
+		if m.r.Intn(3) == 0 { // and once more, before a worker took it up
+			m.count["two resets in a row"]++
+			if !m.operate(false) {
+				return
+			}
 		}
 	}
 }
@@ -372,9 +407,16 @@ func TestMoneyLives(t *testing.T) {
 		n = v
 	}
 	bad, count := map[string]string{}, map[string]int{}
-	for seed := range n {
+	from, _ := strconv.ParseInt(os.Getenv("WF_LIVES_FROM"), 10, 64) // so that several processes share many lives
+	for seed := from; seed < from+n; seed++ {
 		m := &money{r: rand.New(rand.NewSource(seed)), st: journal.NewMemoryJournal(), seed: seed, bad: bad, count: count, backs: map[string]bool{}}
 		m.live()
+	}
+	for _, story := range []string{"paid by phone", "two resets in a row"} {
+		if n >= 100 && count[story] == 0 {
+			t.Errorf("no life had %q, so nothing was proven about it", story)
+		}
+		t.Logf("%s: %d", story, count[story])
 	}
 	for _, kind := range slices.Sorted(maps.Keys(bad)) {
 		t.Errorf("%s, %d times: %s", kind, count[kind], bad[kind])

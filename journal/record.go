@@ -30,12 +30,16 @@ type Record struct {
 	// Request is the identity the call's decline count is kept under: a Do's
 	// "<instance>/<id>~h<h>#<k>", or a Call child's key without its own
 	// decline suffix. "" where no count is kept.
-	Request     string `json:"request,omitempty"`
-	Child       string `json:"child,omitempty"`       // a Call's child run key
-	Definite    bool   `json:"definite,omitempty"`    // the last outcome was an answer: a success, or a failure marked Permanent
+	Request  string `json:"request,omitempty"`
+	Child    string `json:"child,omitempty"`    // a Call's child run key
+	Definite bool   `json:"definite,omitempty"` // the last outcome was an answer: a success, or a failure marked Permanent
+	// Unsure: an earlier try of a call that sends no key may have acted. No
+	// later answer settles that, so until the call is done it is unknown,
+	// whatever Definite says, and a done one may have acted twice.
+	Unsure      bool   `json:"unsure,omitempty"`
 	ReadOnly    bool   `json:"readOnly,omitempty"`    // the call only reads
 	Keyed       bool   `json:"keyed,omitempty"`       // a Do whose action sends its CallKey to its provider
-	NoEffect    bool   `json:"noEffect,omitempty"`    // a Do whose action changes nothing outside the run: nothing to undo or repeat
+	NoEffect    bool   `json:"noEffect,omitempty"`    // a Do whose action changes nothing outside the run, or a Call whose child told that nothing of it stands: nothing to undo or repeat
 	Detached    bool   `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
 	Compensates string `json:"compensates,omitempty"` // the key of the call this one undoes
 	// Compensation says what the compensations a reset sent to history did to
@@ -79,18 +83,18 @@ func (r Record) Finished() bool { return r.Status == StatusDone || r.Status == S
 func (r Record) RunsOrWaits() bool { return r.Kind != KindEvent && r.Kind != KindSignal }
 
 // Unknown reports whether the call's effect may or may not have happened: it
-// started and has no definite answer.
+// started and has no definite answer, or had a try that no answer settles.
 func (r Record) Unknown() bool {
 	switch r.Kind {
 	case KindDo, KindRun, KindCall, KindSpawn:
-		return r.Status != StatusDone && !r.Definite
+		return r.Status != StatusDone && (!r.Definite || r.Unsure)
 	}
 	return false
 }
 
-// Declined reports whether the last outcome was a definite no, after which a
-// call made again needs a new key.
-func (r Record) Declined() bool { return r.Status == StatusFailed && r.Definite }
+// Declined reports whether the call ended on a definite no that speaks for all
+// its tries, after which a call made again needs a new key.
+func (r Record) Declined() bool { return r.Status == StatusFailed && r.Definite && !r.Unsure }
 
 // EventLine is an Event's saved line, and the form of the lines the library
 // writes on a run's page.

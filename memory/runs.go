@@ -66,7 +66,7 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 	now := b.clock.Now()
 	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
 		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,
-		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated,
+		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
 		ParentLease: nr.ParentLease, Refused: nr.Refused, Unfit: nr.Unfit, Pruned: pruned, PinNow: pin}
 	bg, existed, err := b.store.Create(ctx, req)
 	if err != nil {
@@ -110,8 +110,9 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 func (b *Backend) childAgain(ctx context.Context, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
 	st := b.runs[id]
 	was := st.Attempt
+	nr.ID = id // the run that starts: its place in a ramp is its own, never that of the id the engine made for a new one
 	bg, _, err := b.store.Create(ctx, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: nr.Version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
-		Now: b.clock.Now(), Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated,
+		Now: b.clock.Now(), Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
 		ParentLease: nr.ParentLease, LeaseOver: b.leaseOver(id), Refused: nr.Refused, Unfit: nr.Unfit, PinNow: func() (int, error) { return b.pinFor(nr) }})
 	if err != nil {
 		return engine.Created{}, err

@@ -649,10 +649,7 @@ func resetNames(t *testing.T, h Harness) {
 		s.mustReset("t", journal.ResetRequest{From: "~start"})
 		stops(s, top, "t", "x", workflow.StatusFailed) // the second child: nobody knows
 		s.mustReset("t", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}})
-		s.mustReset("t", journal.ResetRequest{From: journal.FromBody}) // drops the answer before anybody used it
-		stops(s, top, "t", "x", workflow.StatusChanged)
-		s.refuses("t", journal.ResetRequest{From: "pay#0"}, `KeepCompensated("pay#0/charge#0")`)
-		s.mustReset("t", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0/charge#0"}})
+		s.mustReset("t", journal.ResetRequest{From: journal.FromBody}) // the answer about the second child holds
 		done(s, top, "t", "x")
 		s.equal("a charge of each child", s.keys("charge A"), "2 effects, another key")
 	})

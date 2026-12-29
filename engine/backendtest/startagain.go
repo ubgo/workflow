@@ -16,6 +16,8 @@ func init() {
 	register("child/signals-taken-are-offered-again", againSignals)
 	register("child/unknown-compensation-needs-an-answer", againUnsettled)
 	register("child/pruned-starts-nothing", againPruned)
+	register("child/started-again-keeps-its-side-of-a-ramp", againRamp)
+	register("child/dead-and-cancelled-ends-at-any-claim", deadEnds)
 }
 
 // callAgain makes the family's call again in the pass c.
@@ -124,9 +126,85 @@ func againSignals(t *testing.T, h Harness) {
 	}
 }
 
+// againRamp: a child of a call with Version 0 lands on the same side of a ramp
+// however often it is started again: the share is of its own id, never of one
+// the engine made for a run that is not started.
+func againRamp(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.versioner()
+	f.claimAs("n1", "child", 0, engine.ServedVersion{Version: 1}, engine.ServedVersion{Version: 2})
+	f.change(engine.FlowVersionOp{Flow: "child", Mode: "set", Current: 1, Ramp: 2, RampPct: 50, By: "alice"})
+	current := func(nr *engine.NewRun) { nr.Version = 0 }
+	fam := f.family(current)
+	first := f.get(fam.child).Pin
+	for n := range 12 { // by chance only one time in 4096
+		c := f.again(fam)
+		if _, err := f.callAgain(c, current); err != nil {
+			t.Fatalf("the call made again: %v", err)
+		}
+		if pin := f.get(fam.child).Pin; pin != first {
+			t.Fatalf("start %d of the child pinned version %d, want %d as before", n+2, pin, first)
+		}
+		f.park(c, "pay#0", "kid")
+	}
+}
+
+// deadEnds: a run that was asked to cancel and whose worker died ends at the
+// next claim of any worker, one that has no body for it or no free slot
+// included, and also when its flow is paused: else the parent that waits for it
+// to stop would wait for ever.
+func deadEnds(t *testing.T, h Harness) {
+	serves := func(flow string, version, max int) func(*engine.ClaimRequest) {
+		return func(r *engine.ClaimRequest) {
+			r.Max, r.Flows = max, map[string]engine.ServedFlow{flow: {Versions: []engine.ServedVersion{{Version: version}}}}
+		}
+	}
+	for name, change := range map[string]func(*engine.ClaimRequest){
+		"serves another version": serves("child", 2, 10), "serves another flow": serves("other", 1, 10),
+		"has no free slot": serves("child", 1, 0), "finds the flow paused": nil,
+	} {
+		f := newExpiring(t, h)
+		req := f.request("n2", 10, "child")
+		if change != nil {
+			change(&req)
+		} else {
+			p, ok := f.be.(engine.Pauser)
+			if !ok {
+				continue
+			}
+			f.no("pause", p.SetPaused(f.ctx, engine.PauseTarget{Flow: "child"}, true))
+			f.no("unpause", p.SetPaused(f.ctx, engine.PauseTarget{Flow: "child"}, false))
+		}
+		fam := f.family(nil)
+		old := f.claimOne("child", fam.child)
+		c := f.again(fam)
+		if cr, err := f.callAgain(c, nil); err != nil || !cr.Stopping {
+			t.Fatalf("%s: the call made again while its child runs: %+v, %v; want it stopping", name, cr, err)
+		}
+		f.park(c, "pay#0", "kid")
+		f.status(fam.parent, journal.RunWaiting)
+		if change == nil {
+			f.no("pause", f.be.(engine.Pauser).SetPaused(f.ctx, engine.PauseTarget{Flow: "child"}, true))
+		}
+		f.wait(f.lease + f.lease/4)
+		cs, changed, err := f.be.Claim(f.ctx, req)
+		if err != nil || len(cs) != 0 {
+			t.Fatalf("a claim that %s: %v, %v; want no run", name, ids(cs), err)
+		}
+		f.status(fam.child, journal.RunCancelled)
+		f.status(fam.parent, journal.RunQueued) // it asks again now
+		if got, ok := journal.Of(changed, fam.child); !ok || got.Status != journal.RunCancelled {
+			t.Fatalf("a claim that %s answered %+v, want the child cancelled", name, changed)
+		}
+		f.lost("Settle", only(f.be.Settle(f.ctx, old.Lease, journal.Settlement{Run: fam.child, Status: journal.RunDone})))
+	}
+}
+
 // againUnsettled: a child holding an effect whose compensation nobody knows
-// the outcome of is not started again (ErrUnsettled, nothing changed) until
-// the parent's reset says the effect stands: NewRun.KeepCompensated.
+// the outcome of is not started again (ErrUnsettled, nothing changed) until a
+// reset of the parent says the effect stands, which is saved on the effect and
+// holds over a second reset that says nothing. Here the compensation was made
+// after the first reset, by a pass the reset had only asked to stop.
 func againUnsettled(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
@@ -135,19 +213,24 @@ func againUnsettled(t *testing.T, h Harness) {
 		Request: kid.Row.Instance + "/charge~h1#0"}
 	refund := journal.Record{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Action: "refund", Status: journal.StatusFailed, Attempt: 1, Keyed: true,
 		Request: kid.Row.Instance + "/refund~h1#0", Compensates: "charge#0"}
-	f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, charge, refund))
+	f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, charge))
+	c := f.again(fam)
+	f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, refund))
 	f.settle(kid, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "refund timed out"}, Anchor: "refund#0"})
-	f.no("reset the parent", only(f.be.Reset(f.ctx, fam.parent, f.operator(fam.parent), journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}})))
-	c := f.claimOne("parent", fam.parent)
-	f.putCall(c, "pay#0", "child", "kid")
 	_, err := f.callAgain(c, nil)
 	f.is("the call made again over an unknown refund", err, journal.ErrUnsettled)
 	if r := f.get(fam.child); r.Attempt != 1 {
 		t.Fatalf("the refused start left the child at attempt %d, want 1", r.Attempt)
 	}
-	cr, err := f.callAgain(c, func(nr *engine.NewRun) { nr.KeepCompensated = []string{journal.EveryEffect} })
+	f.settle(c, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "unsettled"}})
+	for _, req := range []journal.ResetRequest{{From: "pay#0", KeepCompensated: []string{"pay#0"}}, {From: journal.FromBody}} {
+		f.no("reset the parent", only(f.be.Reset(f.ctx, fam.parent, f.operator(fam.parent), req)))
+	}
+	c = f.claimOne("parent", fam.parent)
+	f.putCall(c, "pay#0", "child", "kid")
+	cr, err := f.callAgain(c, nil)
 	if err != nil || cr.Status != journal.RunQueued {
-		t.Fatalf("the call made again with KeepCompensated: %+v, %v; want the child queued", cr, err)
+		t.Fatalf("the call made again over a settled effect: %+v, %v; want the child queued", cr, err)
 	}
 }
 

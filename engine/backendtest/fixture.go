@@ -35,10 +35,15 @@ func newFixture(t *testing.T, h Harness) *fixture {
 func newExpiring(t *testing.T, h Harness) *fixture {
 	t.Helper()
 	f := newFixture(t, h)
+	f.expiring()
+	return f
+}
+
+// expiring gives the claims from here on newExpiring's lease.
+func (f *fixture) expiring() {
 	if f.real {
 		f.lease = 1500 * time.Millisecond
 	}
-	return f
 }
 
 // fake skips the case on a backend that reads its own clock: it jumps past

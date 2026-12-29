@@ -71,6 +71,7 @@ type pass struct {
 	bytes     int64     // of saved results
 	seq       int64     // of the latest record, as this pass counts them
 	flowCall  string    // the first call that made the body a flow
+	began     bool      // the body was started
 	jobUse    string    // what the body did as a job's one call
 	parked    int
 	abandoned bool // branches were left blocked on plain Go after the body parked
@@ -215,6 +216,7 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	defer stop()
 	res := make(chan bodyEnd, 1)
 	done := make(chan struct{})
+	p.began = true
 	go p.root(body, res, done)
 	p.waitOrGrace(done)
 	var end bodyEnd
@@ -523,6 +525,9 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 	if _, said := out.Err.(hookPanic); p.hooked.Load() != nil && !said {
 		out = p.ending(end)
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out.BodyUnsure = p.began && p.flowCall == "" && !p.body.read.Load()
 	return out
 }
 

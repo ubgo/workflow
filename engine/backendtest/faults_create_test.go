@@ -139,11 +139,16 @@ var childFaults = []fault{
 	{"a call made again finds its child as it ended", []string{"child/started-again-by-its-call"}, newRun(func(r *engine.NewRun) { r.KeepDone = true })},
 	{"a row does not say who called the run", []string{"child/started-again-by-its-call"}, row(func(r *engine.RunRow) { r.Parent = nil })},
 	{"KeepDone is ignored", []string{"child/kept-done-delivers-its-end"}, newRun(func(r *engine.NewRun) { r.KeepDone = false })},
+	{"a child started again draws its side of a ramp anew", []string{"child/started-again-keeps-its-side-of-a-ramp"}, func(*memory.Backend) on {
+		n := 0
+		return on{newRun: func(r *engine.NewRun) {
+			if r.Parent != nil && r.Version == 0 {
+				r.Version, n = 1+n%2, n+1
+			}
+		}}
+	}},
 	{"DropSignals is ignored", []string{"child/signals-taken-are-offered-again"}, newRun(func(r *engine.NewRun) { r.DropSignals = false })},
 	{"a child started again loses the signals it took", []string{"child/signals-taken-are-offered-again"}, newRun(func(r *engine.NewRun) { r.DropSignals = true })},
-	{"KeepCompensated is ignored", []string{"child/unknown-compensation-needs-an-answer"}, newRun(func(r *engine.NewRun) { r.KeepCompensated = nil })},
-	{"an unknown compensation is taken as kept", []string{"child/unknown-compensation-needs-an-answer"},
-		newRun(func(r *engine.NewRun) { r.KeepCompensated = []string{journal.EveryEffect} })},
 	{"a running child is said to be queued", []string{"child/still-running-is-not-taken-over"}, always(on{created: func(c *engine.Created) {
 		if c.Status == journal.RunRunning {
 			c.Status = journal.RunQueued

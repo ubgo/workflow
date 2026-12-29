@@ -143,7 +143,7 @@ func TestLeavingRaisesOnce(t *testing.T) {
 	for _, r := range []Record{rec(1, "a#0", StatusDone), rec(2, "u#0", StatusDone, undoes("a#0")), rec(3, "u#1", StatusDone, undoes("a#0"))} {
 		st.Calls[r.Key] = &Stored{Record: r}
 	}
-	if got := st.leaving(nil); fmt.Sprint(got) != "[i/a~h0#0 i/u~h0#0]" {
+	if got := st.leaving(); fmt.Sprint(got) != "[i/a~h0#0 i/u~h0#0]" {
 		t.Fatal(got)
 	}
 }
@@ -203,7 +203,7 @@ func TestMarks(t *testing.T) {
 		"two requests":             {[]Compensation{was(UndoneDone)}, []Record{rec(5, "v#0", StatusFailed, undoes("a#0"))}, "[{u#0 i/u~h0#0 1 done} {v#0 i/v~h0#0 2 unknown}]"},
 		"another effect's":         {nil, []Record{rec(5, "u#0", StatusDone, undoes("b#0"))}, "[]"},
 	} {
-		if got := fmt.Sprint(rec(1, "a#0", StatusDone, marked(c.mark...)).marks(c.undo, 2)); got != c.want {
+		if got := strings.ReplaceAll(fmt.Sprint(rec(1, "a#0", StatusDone, marked(c.mark...)).marks(c.undo, 2)), " }", "}"); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
 	}
@@ -234,7 +234,7 @@ func TestSaidNo(t *testing.T) {
 		"a job that failed":                     {},
 		"never begun":                           {change: func(st *RunState) { st.BodyStarted = time.Time{} }, want: true},
 		"a job's no after a generation's work":  {past: []Record{did}, change: func(st *RunState) { st.BodyDefinite = true }},
-		"a job's no after an attempt that did":  {change: func(st *RunState) { st.BodyDefinite, st.Attempts = true, []AttemptEnd{{Status: RunDone}} }},
+		"a job's no after an attempt that did":  {change: func(st *RunState) { st.BodyDefinite, st.Past = true, []*PastState{{BodyEnd: BodyDone}} }},
 		"a job's no after one that did not end": {change: func(st *RunState) { st.BodyDefinite, st.Attempts = true, []AttemptEnd{{Status: RunFailed}} }, want: true},
 		"cancelled":                             {now: []Record{no}, change: func(st *RunState) { st.Status = RunCancelled }},
 	} {
@@ -251,7 +251,7 @@ func TestSaidNo(t *testing.T) {
 		if c.change != nil {
 			c.change(st)
 		}
-		if got := st.saidNo(); got != c.want {
+		if got := st.saidNo(len(st.view().Stands()) == 0); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
@@ -279,7 +279,7 @@ func TestPlanMarks(t *testing.T) {
 	if p, err = plan(settled, ResetRequest{From: "c#0"}); err != nil || p.From != "c#0" || p.marks != nil {
 		t.Errorf("settled: %+v, %v", p, err)
 	}
-	if p, err = plan(unknown, ResetRequest{From: "c#0", KeepCompensated: []string{"a#0"}}); err != nil || fmt.Sprint(p.marks) != "map[a#0:[{ua#0 i/ua~h0#0 1 settled}]]" {
+	if p, err = plan(unknown, ResetRequest{From: "c#0", KeepCompensated: []string{"a#0"}}); err != nil || fmt.Sprint(p.marks) != "map[a#0:[{ua#0 i/ua~h0#0 1 settled }]]" {
 		t.Errorf("kept: %+v, %v", p, err)
 	}
 }
@@ -403,8 +403,8 @@ func TestPlanItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(KeptInside(p.passed, "i/pay/spawn/9f3a22#0"), KeptInside(p.passed, "i/pay/spawn/9f3a11#0")); got != "[charge#0] []" {
-		t.Errorf("passed down: %s", got)
+	if got := fmt.Sprint(p.stands); got != "[{c1 1 charge#0}]" {
+		t.Errorf("saved on: %s", got)
 	}
 	if _, err := PlanReset(v, ResetRequest{From: "x#0"}, nil); err != nil { // the children stay
 		t.Errorf("after the children: %v", err)
@@ -544,18 +544,5 @@ func TestCompensatedBy(t *testing.T) {
 	moved := []Record{rec(2, "u#0", StatusDone, undoes("a#0")), rec(3, "other#0", StatusDone, undoes("b#0")), rec(4, "run#0", StatusDone, kind(KindRun), undoes("a#0")), rec(5, "no#0", StatusFailed, definite, undoes("a#0"))}
 	if got, want := fmt.Sprint(e.compensatedBy(moved)), "[i/u~h0#0 i/no~h0#0 i/old~h0#0 i/phone~h0#0 i/back~h0#0~call/a]"; got != want {
 		t.Errorf("%s\nwant %s", got, want)
-	}
-}
-
-// TestKeptInside: naming a child, and an effect in it, says two things.
-func TestKeptInside(t *testing.T) {
-	keep := []string{"i/pay", "i/pay/g1/charge#0", "i/other/fee#0", "i/pay"}
-	for id, want := range map[string]string{"i/pay": "[* g1/charge#0]", "i/other": "[fee#0]", "i/none": "[]"} {
-		if got := fmt.Sprint(KeptInside(keep, id)); got != want {
-			t.Errorf("%s: %s, want %s", id, got, want)
-		}
-	}
-	if got := fmt.Sprint(KeptInside([]string{EveryEffect}, "i/pay")); got != "[*]" {
-		t.Errorf("what is said of a child is said of its children: %s", got)
 	}
 }

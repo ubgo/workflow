@@ -71,11 +71,17 @@ type Backend interface {
 	// and never a run that is not due, or that an operator holds: when an
 	// operator's lease ends by itself the run is as it was, its due time
 	// included. It takes them by priority, then due time. A run found running
-	// with an ended lease counts a reclaim on each record it left running; one
-	// that has a cancel request settles cancelled without running the body and
-	// is not returned. The claim records the node and the versions it serves on
-	// the flow row (at most once per quarter of LiveWithin); Max 0 claims
-	// nothing and only records the node.
+	// with an ended lease counts a reclaim on each record it left running. The
+	// claim records the node and the versions it serves on the flow row (at most
+	// once per quarter of LiveWithin); Max 0 hands out nothing.
+	//
+	// First, every claim, Max 0 included, ends the runs it finds running with an
+	// ended lease and a cancel request: they settle cancelled without a body, as
+	// Cancel would end them now. Nothing about the worker or the run is asked
+	// for it, neither flow, version, queue, key nor pause, since no such worker
+	// may ever come back and a parent may wait for the end. They are not
+	// returned and do not count against Max. A backend may bound how many it
+	// ends in one claim.
 	//
 	// It answers the runs it ended itself, a run whose worker died before it
 	// saw its cancel request, and what their end changed (design 6.2.2).
@@ -193,10 +199,9 @@ type NewRun struct {
 
 	// A child run: the call that starts it, and the choices of the reset that
 	// began the parent's attempt, used when the child is started again.
-	Parent          *journal.Parent
-	KeepDone        bool
-	DropSignals     bool
-	KeepCompensated []string
+	Parent      *journal.Parent
+	KeepDone    bool
+	DropSignals bool
 	// ParentLease is the lease of the parent's pass that starts this child: a
 	// start is a write of that pass, and a late one is ErrLeaseLost.
 	ParentLease journal.Lease

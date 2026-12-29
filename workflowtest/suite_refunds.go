@@ -157,6 +157,8 @@ func resetRefunds(t *testing.T, h Harness) {
 		s.equal("the plan's error", err, error(nil))
 		s.equal("notes", plan.Notes, []string{
 			"child mid#0 becomes a new one: deposit#0 of it is done, and is made again under a new key",
+			"child mid#0/pay#0 becomes a new one: charge#0 of it is done, and is made again under a new key",
+			"child mid#0/pay#0 becomes a new one: nobody knows whether label#0 of it happened, and it is made again under a new key",
 			"child mid#0/sub#0 becomes a new one: fee#0 of it is done, and is made again under a new key",
 		})
 	})

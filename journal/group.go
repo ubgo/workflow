@@ -24,6 +24,9 @@ type ChildEnd struct {
 	// Definite: a failed child whose failure was a definite no, and that left
 	// nothing done behind it.
 	Definite bool `json:"Definite,omitempty"`
+	// NoEffect: nothing the child or a run below it did stands or may, however
+	// it ended: it only read.
+	NoEffect bool `json:"NoEffect,omitempty"`
 	// What Out is opened with: the child's own key, labels and codec.
 	RunKey string            `json:"RunKey,omitempty"`
 	Labels map[string]string `json:"Labels,omitempty"`

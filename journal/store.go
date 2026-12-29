@@ -197,6 +197,7 @@ func (st *RunState) view() View {
 		v.Parent = &p
 	}
 	v.BodyKey, v.BodyEnd = st.ran(false)
+	v.BodyKeyed = st.BodyKeyed && !st.BodyUnsure
 	for k, c := range st.Calls {
 		if c.Input != nil {
 			v.Inputs[k] = c.Input
@@ -277,6 +278,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			return fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
 		}
 		if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
+			st.died()
 			if err := end(tx, st, RunCancelled, req.Now); err != nil {
 				return err
 			}
@@ -368,7 +370,7 @@ func (st *RunState) begun() Begun {
 		FirstInstance: st.FirstInstance, Generation: st.Generation, Attempt: st.Attempt, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
 		KeyHash: st.KeyHash, Input: st.Input, Codec: st.InputCodec, Writer: st.Writer, OutputCodec: st.OutputCodec, Dry: st.Dry, Labels: copyMap(st.Labels), BodyTries: st.BodyTries,
 		BodySnoozes: st.BodySnoozes, BodyReclaims: st.BodyReclaims, BodyStarted: st.BodyStarted, TimeoutFrom: st.TimeoutFrom,
-		Key: st.Key, KeepDone: st.KeepDone, KeepCompensated: slices.Clone(st.KeepCompensated), DropSignals: st.DropSignals, Output: st.Output, Err: st.Err}
+		Key: st.Key, KeepDone: st.KeepDone, DropSignals: st.DropSignals, Output: st.Output, Err: st.Err}
 }
 
 // reclaim counts what a dead holder left running, and clears the events of a
@@ -389,6 +391,7 @@ func (st *RunState) reclaim(again bool) {
 	}
 	if crashed {
 		st.BodyReclaims++
+		st.died()
 	}
 	if len(st.Calls) > 0 && (crashed || again) {
 		var moved []*Stored

@@ -1,7 +1,5 @@
 package journal
 
-import "slices"
-
 // A body that did its work outside any saved call leaves a trace in the
 // history (design 4.7, "What may stand"): the key it ran under and how it
 // ended, kept with the stretch its attempt or generation became.
@@ -25,7 +23,7 @@ func (st *RunState) ran(going bool) (key string, end BodyEnd) {
 	switch {
 	case going || st.Status == RunDone:
 		return key, BodyDone
-	case st.BodyDefinite:
+	case st.BodyDefinite && !st.BodyUnsure:
 		return key, BodyNo
 	}
 	return key, BodyUnknown
@@ -44,21 +42,6 @@ func (s Stretch) Trace() BodyEnd {
 	return s.BodyEnd
 }
 
-// tracesStand reports whether an earlier body's work stands or may. One that
-// was done always does. One with no known outcome does unless it read its key
-// and a later body said a definite no under that very key.
-func (st *RunState) tracesStand() bool {
-	no := map[string]bool{}
-	if key, end := st.ran(false); end == BodyNo {
-		no[key] = true
-	}
-	for _, p := range slices.Backward(st.Past) {
-		if !p.Called && (p.BodyEnd == BodyDone || p.BodyEnd == BodyUnknown && !(p.BodyKeyed && no[p.BodyKey])) {
-			return true
-		}
-		if p.BodyEnd == BodyNo {
-			no[p.BodyKey] = true
-		}
-	}
-	return false
-}
+// died notes a pass whose worker died: nobody knows what a plain job's body
+// did in it, nor whether it read its key.
+func (st *RunState) died() { st.BodyUnsure = st.BodyUnsure || st.plainJob() }

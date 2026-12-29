@@ -361,6 +361,7 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	if r.Started.IsZero() {
 		r.Started = start
 	}
+	r.Unsure = r.Unsure || mayHaveActed(r)
 	r.Status, r.WakeAt, r.Definite = journal.StatusRunning, time.Time{}, false
 	if err := p.put(r); err != nil {
 		ended(err)
@@ -410,6 +411,21 @@ func (p *pass) sealOutput(r *journal.Record, plain []byte, timeout time.Duration
 	}
 	r.OutCodec = p.codec.Name()
 	return nil
+}
+
+// mayHaveActed reports whether the last try of a call, which now runs again, may
+// have had its effect with no key a later answer can be matched by (design 4.7,
+// "What may stand"): it was running when its worker died or stopped, it
+// snoozed, or it failed with no definite no.
+func mayHaveActed(r journal.Record) bool {
+	if r.Keyed || r.ReadOnly || r.NoEffect {
+		return false
+	}
+	switch r.Status {
+	case journal.StatusRunning, journal.StatusSnooze:
+		return true
+	}
+	return r.Status == journal.StatusRetry && !r.Definite
 }
 
 // runTry runs a call's function once, with its deadline.

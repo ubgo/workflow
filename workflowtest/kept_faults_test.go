@@ -10,7 +10,7 @@ import (
 )
 
 // The three faults that the story of suite_interact_kept.go found. Each test
-// fails until its fault is fixed; InteractOpenEnv goes when they are.
+// failed before its fault was fixed.
 
 // shop is a parent that pays through a child, which refunds its own charge when
 // the label fails, and ships.
@@ -46,8 +46,8 @@ func (s *suite) shop() workflow.Flow[string, string] {
 
 // The child refunded its charge, the customer paid by phone, and the operator
 // says that the charge stands. Before a worker took the run up he resets it
-// once more, from an earlier call. That reset forgets the answer, its plan says
-// nothing, and the name is refused: the child charges a second time.
+// once more, from an earlier call. That reset forgot the answer, its plan said
+// nothing, and the name was refused: the child charged a second time.
 func TestKeptAnswerOutlivesASecondReset(t *testing.T) {
 	onMemory(t, func(s *suite) {
 		fl := s.shop()
@@ -85,9 +85,9 @@ func TestKeptChargeWithAnUnknownRefundToo(t *testing.T) {
 
 // The child gave back card A and paid with card B; the parent refunded B, so its
 // reset makes a new child. The run is given back after it saved that call and
-// before it started the new child, since a service it needs is down. The next plan takes the old child for the one that
-// starts again: it accepts that card A stands, and the new child charges it once
-// more.
+// before it started the new child, since a service it needs is down. The next
+// plan took the old child for the one that starts again: it accepted that card A
+// stands, and the new child charged it once more.
 func TestKeptAnswerAboutAReplacedChild(t *testing.T) {
 	onMemory(t, func(s *suite) {
 		pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {

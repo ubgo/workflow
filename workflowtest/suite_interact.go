@@ -127,14 +127,13 @@ type story struct {
 	vault    *vault // nil while payloads are JSON
 	log      []string
 
-	kept     *rand.Rand          // see suite_interact_kept.go
-	proved   map[string]bool     // the refunds that were seen done at the bank
-	unheard  map[string]refunded // what was paid another way and a child is still to be told
-	payments int                 // made another way, when the flow last ran for one
+	kept     *rand.Rand      // see suite_interact_kept.go
+	proved   map[string]bool // the refunds that were seen done at the bank
+	payments int             // made another way, when the flow last ran for one
 }
 
 func newStory(t *testing.T, h Harness, seed uint64) *story {
-	s := &story{T: t, r: rand.New(rand.NewPCG(seed, 1)), h: h, store: h.New(t), clock: clock.NewFake(epoch), count: map[string]int{}, kept: newKept(seed), proved: map[string]bool{}, unheard: map[string]refunded{}}
+	s := &story{T: t, r: rand.New(rand.NewPCG(seed, 1)), h: h, store: h.New(t), clock: clock.NewFake(epoch), count: map[string]int{}, kept: newKept(seed), proved: map[string]bool{}}
 	s.bank = &bank{r: rand.New(rand.NewPCG(seed, 2)), answers: map[string]string{}, asked: map[string]string{}, effects: map[string]string{}, undone: map[string]bool{}, extra: map[string]int{}, outside: newOutside(), chaos: true, price: 100, hasty: s.r.IntN(2) == 0}
 	s.bank.stop = s.stopChild
 	if s.r.IntN(2) == 0 {
@@ -574,7 +573,7 @@ func (s *story) recover(v journal.View) {
 	}
 }
 
-var leftStanding = regexp.MustCompile(`which stands or may, and nothing says it was given back.* with NextKey\("([^"]+)"\)`)
+var leftStanding = regexp.MustCompile(`(?:which stands or may, and nothing says it was given back|may still act, and what it does then no compensation gave back).* with NextKey\("([^"]+)"\)`)
 
 var keptRun = regexp.MustCompile(`KeepCompensated names (\S+), a Run`)
 

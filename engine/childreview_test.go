@@ -208,7 +208,7 @@ func TestReviewUnknownTryThenNo(t *testing.T) {
 			for _, rc := range snap.Records {
 				t.Logf("record %s status=%v definite=%v compensates=%q", rc.Key, rc.Status, rc.Definite, rc.Compensates)
 				if strings.HasPrefix(rc.Key, "refund") {
-					definite.Store(rc.Definite)
+					definite.Store(rc.Declined())
 				}
 			}
 			ok.Store(true)

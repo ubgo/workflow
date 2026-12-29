@@ -28,12 +28,13 @@ type Compensation struct {
 	Request string `json:"request"`
 	Attempt int    `json:"attempt"` // the attempt whose history holds it
 	Outcome Undone `json:"outcome"`
+	// Was is what an operator settled, done or unknown, while the compensation
+	// is still where it was: the entry holds for as long as that one, of this
+	// Attempt, says the same. Done also owes Request a new key, since the effect
+	// was given back and stands again: the write that sends the effect or the
+	// compensation to history pays it.
+	Was Undone `json:"was,omitempty"`
 }
-
-// EveryEffect in a list of effects to keep stands for each one that may have
-// been undone, and not for one that was. It is how a KeepCompensated that names
-// a call alone reaches that call's child.
-const EveryEffect = "*"
 
 // isEffect reports whether a call may be compensated.
 func (r Record) isEffect() bool { return r.Kind == KindDo || r.Kind == KindRun || r.Kind == KindCall }
@@ -48,19 +49,17 @@ func (e Record) marks(moved []Record, attempt int) []Compensation {
 		if c.Compensates != e.Key || !e.isEffect() {
 			continue
 		}
-		x := Compensation{By: c.Key, Request: c.Request, Attempt: attempt, Outcome: UndoneDone}
-		if x.Request == "" {
-			x.Request = inAttempt(c.Key, c.Attempt)
-		}
+		x := Compensation{By: c.Key, Request: c.asks(), Attempt: attempt, Outcome: UndoneDone}
 		if c.Unknown() {
 			x.Outcome = UndoneUnknown
 		}
 		i := slices.IndexFunc(out, func(o Compensation) bool { return o.Request == x.Request })
 		switch {
-		case c.Status != StatusDone && c.Definite:
+		case c.Status != StatusDone && !c.Unknown():
 			if i >= 0 && out[i].Outcome == UndoneUnknown {
 				out = slices.Delete(out, i, i+1)
 			}
+		case i >= 0 && out[i].Was == x.Outcome && out[i].Attempt == c.Attempt: // an operator settled this very answer
 		case i >= 0 && out[i].Outcome == UndoneDone && x.Outcome == UndoneUnknown: // it did it once, whatever became of asking again
 		case i >= 0:
 			out[i] = x
@@ -69,6 +68,71 @@ func (e Record) marks(moved []Record, attempt int) []Compensation {
 		}
 	}
 	return out
+}
+
+// asks is what a compensation asked for: its request, or for a Run, which has
+// none, its key in its attempt.
+func (r Record) asks() string {
+	if r.Request == "" {
+		return inAttempt(r.Key, r.Attempt)
+	}
+	return r.Request
+}
+
+// settled are the entries of effect e, a record among recs, once an operator
+// said that it stands, whatever its compensations among recs and its marks did.
+func (e Record) settled(recs []Record, attempt int) []Compensation {
+	out := e.marks(recs, attempt)
+	for i, m := range out {
+		if m.Outcome == UndoneSettled {
+			continue
+		}
+		out[i].Outcome, out[i].Was = UndoneSettled, m.Outcome
+		if c := e.undoneIn(recs, m.Request); c != nil {
+			out[i].Attempt = c.Attempt
+		}
+	}
+	return out
+}
+
+// undoneIn is the record among recs that made a compensating request of e.
+func (e Record) undoneIn(recs []Record, request string) *Record {
+	i := slices.IndexFunc(recs, func(c Record) bool { return c.Compensates == e.Key && c.asks() == request })
+	if i < 0 {
+		return nil
+	}
+	return &recs[i]
+}
+
+// owes are the requests that settled entries of e owe a new key.
+func (e Record) owes() []string {
+	return doneAmong(e.Compensation, func(m Compensation) Undone { return m.Was })
+}
+
+// doneAmong are the requests, one that needs no new key left out, of the
+// entries that say done.
+func doneAmong(marks []Compensation, says func(Compensation) Undone) []string {
+	var out []string
+	for _, m := range marks {
+		if says(m) == UndoneDone && !ofOneAttempt(m.Request) {
+			out = append(out, m.Request)
+		}
+	}
+	return out
+}
+
+// standsSettled reports whether effect e, a record among recs, stands because an
+// operator said so, and which compensations that is about.
+func (e Record) standsSettled(recs []Record, attempt int) (by []string, ok bool) {
+	if _, undone := undoneBy(e, recs, attempt); undone {
+		return nil, false
+	}
+	for _, m := range e.Compensation {
+		if m.Outcome == UndoneSettled {
+			by = append(by, m.By)
+		}
+	}
+	return by, len(by) > 0
 }
 
 // inAttempt is a request whose key no other attempt sends.
@@ -108,6 +172,13 @@ type undoneEffect struct {
 	generation int            // 0 in the run a reset is asked for, which only ever resets its current one
 	ended      bool           // its generation is an ended one
 	marks      []Compensation // those that are done or unknown
+}
+
+// refunds are the requests that undid the effect and are done: when it stands
+// again all the same, its next compensation is another request. One that nobody
+// knows about keeps its key, whatever the others did.
+func (u undoneEffect) refunds() []string {
+	return doneAmong(u.marks, func(m Compensation) Undone { return m.Outcome })
 }
 
 // unknown reports the state: one compensation nobody knows about is enough,
@@ -190,30 +261,6 @@ func Uncompensated(recs []Record) (Record, Compensation, bool) {
 	return Record{}, Compensation{}, false
 }
 
-// kept reports whether a list a child was given keeps this effect of it. A name
-// of the child alone answers only what nobody knew: an effect that was undone
-// for sure is kept by its own name and nothing else.
-func (u undoneEffect) kept(keep []string, name string) bool {
-	return slices.Contains(keep, name) || u.unknown() && slices.Contains(keep, EveryEffect)
-}
-
-// KeptInside is what a reset passed down about one child, named by its
-// identity: nil when nothing, EveryEffect when the child itself was named, and
-// the effects and children inside it that were.
-func KeptInside(keep []string, identity string) []string {
-	var out []string
-	for _, k := range keep {
-		inside, ok := strings.CutPrefix(k, identity+"/")
-		if k == EveryEffect || k == identity {
-			inside, ok = EveryEffect, true
-		}
-		if ok && !slices.Contains(out, inside) {
-			out = append(out, inside)
-		}
-	}
-	return out
-}
-
 // answer is one name of a KeepCompensated, as it reads from the run a plan is
 // looking at: "" for that run as a whole, else an effect or a path to one.
 type answer struct {
@@ -245,20 +292,18 @@ func (a answers) about(key string) bool {
 }
 
 // settles reports whether the answers keep an effect that was undone, or may
-// have been, and whether one names it by itself. It marks those that do as
-// having named something.
-func (p *ResetPlan) settles(keep answers, u undoneEffect) (settled, named bool) {
+// have been. It marks those that do as having named something.
+func (p *ResetPlan) settles(keep answers, u undoneEffect) (settled bool) {
 	for _, x := range keep {
-		one := x.rest == u.effect.Key && x.generation == u.generation
-		if one || x.rest == "" && u.unknown() {
+		if x.rest == u.effect.Key && x.generation == u.generation || x.rest == "" && u.unknown() {
 			if p.used == nil {
 				p.used = map[int]bool{}
 			}
 			p.used[x.place] = true
-			settled, named = true, named || one
+			settled = true
 		}
 	}
-	return settled, named
+	return settled
 }
 
 // in are the answers as they read inside a child, at the path at: each says
@@ -309,8 +354,7 @@ func (v View) has(g Stretch, key, more string) bool {
 		if r.Kind != KindSpawn || item == "" {
 			return true
 		}
-		v.Children = g.Children
-		return len(matching(v.links(r), item)) > 0
+		return len(matching(v.as(g).links(r), item)) > 0
 	})
 }
 

@@ -44,6 +44,7 @@ type View struct {
 	Declines      map[string]int    `json:"declines,omitempty"`
 	BodyKey       string            `json:"bodyKey,omitempty"` // the body of the current attempt, as in a Stretch
 	BodyEnd       BodyEnd           `json:"bodyEnd,omitempty"`
+	BodyKeyed     bool              `json:"bodyKeyed,omitempty"`
 	Parent        *Parent           `json:"parent,omitempty"`
 	Children      []ChildLink       `json:"children,omitempty"`
 	Records       []Record          `json:"records"`          // the current attempt's, and the kept signals
@@ -68,18 +69,19 @@ type Stretch struct {
 	Attempt    int         `json:"attempt"`
 	Records    []Record    `json:"records"`
 	Children   []ChildLink `json:"children,omitempty"`
-	// Kept are the keys of its effects that a reset kept as they stand after a
-	// compensation ran on them: never given back.
-	Kept []string `json:"kept,omitempty"`
 	// Continued: a ContinueAsNew ended it, and the run has not started again
 	// from its first generation since.
 	Continued bool `json:"continued,omitempty"`
 	// The body that ran in it: its key ("" when no worker began it), how it
-	// ended, and whether it saved a call that runs or waits. A body that saved
-	// none did its work, if any, in no record (Trace).
-	BodyKey string  `json:"bodyKey,omitempty"`
-	BodyEnd BodyEnd `json:"bodyEnd,omitempty"`
-	Called  bool    `json:"called,omitempty"`
+	// ended, whether each try of it that may have acted read the key, so that a
+	// later no under it settles them, and whether it saved a call that runs or
+	// waits. A body that saved none did its work, if any, in no record (Trace).
+	BodyKey   string  `json:"bodyKey,omitempty"`
+	BodyEnd   BodyEnd `json:"bodyEnd,omitempty"`
+	BodyKeyed bool    `json:"bodyKeyed,omitempty"`
+	Called    bool    `json:"called,omitempty"`
+	// Declines are the counts, above 0, its requests ran under.
+	Declines map[string]int `json:"declines,omitempty"`
 	// Pruned is all that is left of a generation whose Records and Children
 	// were pruned: a reader that must see its effects refuses, and never takes
 	// the empty lists for "it did nothing" (design 4.18).

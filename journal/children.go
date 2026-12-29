@@ -70,7 +70,7 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 	parent, version, drop, now := req.Parent, req.Version, req.DropSignals, req.Now
 	for _, u := range st.view().undone() {
 		name := place(st.Generation, u.generation, u.effect.Key)
-		if u.unknown() && !u.kept(req.KeepCompensated, name) {
+		if u.unknown() {
 			return fmt.Errorf("%w: child %s holds %s, and nobody knows whether %s undid it: check the provider, and reset the parent from the call that starts the child, with NextKey naming the call when it was undone, or with KeepCompensated naming the call or the effect in it when it was not",
 				ErrUnsettled, st.Run, name, strings.Join(u.by(st.Attempt), ", "))
 		}
@@ -93,11 +93,14 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 			}
 		}
 	}
-	raises := st.leaving(req.KeepCompensated)
-	if st.plainJob() && st.BodyDefinite { // whatever became of the run since: a reset of its parent cancels it first
+	if st.Status == RunRunning { // its worker is dead
+		st.died()
+	}
+	raises := st.leaving()
+	if st.plainJob() && st.BodyDefinite && !st.BodyUnsure { // whatever became of the run since: a reset of its parent cancels it first
 		raises = append(raises, BodyKey(st.Instance))
 	}
-	st.keep(st.moveFrom(0, drop, false, st.Children, now), req.KeepCompensated)
+	st.moveFrom(0, drop, false, st.Children, now)
 	raise(st, raises) // the history says under which counts it ran
 	st.Children = nil
 	st.offerPast(drop)
@@ -108,7 +111,7 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 	st.Generation, st.Instance, st.Input, st.Writer = 1, st.FirstInstance, st.StartInput, st.StartWriter
 	st.InputCodec = st.StartCodec
 	st.Pin, st.Version, st.PrevPin = version, version, 0
-	st.KeepDone, st.KeepCompensated, st.DropSignals, st.CancelAsked, st.TimeoutFrom = req.KeepDone, req.KeepCompensated, drop, false, now
+	st.KeepDone, st.DropSignals, st.CancelAsked, st.TimeoutFrom = req.KeepDone, drop, false, now
 	st.fresh(now)
 	return nil
 }
@@ -208,6 +211,9 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 // childEnd is how the run ended, as its parent gets it.
 func (st *RunState) childEnd() ChildEnd {
 	e := ChildEnd{Index: st.Parent.Index, Ref: ChildRef{Flow: st.Flow, ID: st.ref(), Key: st.Key}, Status: st.Status}
+	if st.stub == nil {
+		e.NoEffect = len(st.view().Stands()) == 0
+	}
 	if st.Status == RunDone {
 		e.Out, e.RunKey, e.Labels, e.Codec, e.Writer = st.Output, st.Key, st.Labels, st.OutputCodec, st.OutputWriter
 		return e
@@ -218,7 +224,7 @@ func (st *RunState) childEnd() ChildEnd {
 	if st.stub != nil {
 		e.Definite = st.stub.definite
 	} else {
-		e.Definite = st.saidNo()
+		e.Definite = st.saidNo(e.NoEffect)
 	}
 	return e
 }
@@ -226,54 +232,21 @@ func (st *RunState) childEnd() ChildEnd {
 // saidNo reports whether a child that ended without a result is a definite no
 // (design 4.7): its last attempt ended on one, was refused before it began, or
 // was cancelled before its worker began a pass, and nothing any attempt or
-// generation of it did stands or may. A run below it is judged by the record
-// of the call that started it: a Call's answer was judged the same way when
-// it came, and a Spawn that started children counts as done.
-func (st *RunState) saidNo() bool {
-	if slices.ContainsFunc(st.Attempts, func(a AttemptEnd) bool { return a.Status == RunDone }) {
-		return false
-	}
+// generation of it did stands or may (View.Stands). A run below it is judged by
+// the record of the call that started it: a Call's answer was judged the same
+// way when it came, and a Spawn that started children counts as done.
+func (st *RunState) saidNo(nothing bool) bool {
 	no := st.Refused || st.BodyStarted.IsZero()
 	switch c := st.Calls[st.Anchor]; {
 	case no:
 	case st.Status != RunFailed:
 		return false
 	case st.plainJob():
-		no = st.BodyDefinite
+		no = st.BodyDefinite && !st.BodyUnsure
 	default:
 		no = c != nil && c.Record.Declined()
 	}
-	return no && !st.effectsStand() && !st.tracesStand()
-}
-
-// effectsStand reports whether an effect of the run, in any attempt or
-// generation, is done, or unknown with no later definite no under the very
-// same key. A provider matches two tries by their key alone, so a try that
-// carried none is settled by nothing.
-func (st *RunState) effectsStand() bool {
-	no := map[string]bool{} // the keys whose last answer was no
-	stands := func(recs []Record, declines map[string]int) bool {
-		key := func(r Record) string { return WithDecline(r.Request, declines[r.Request]) }
-		for _, r := range recs {
-			if r.Request != "" && r.Declined() {
-				no[key(r)] = true
-			}
-		}
-		return slices.ContainsFunc(recs, func(r Record) bool {
-			effect := r.isEffect() || r.Kind == KindSpawn
-			settled := (r.Keyed || r.Kind == KindCall) && no[key(r)]
-			return effect && !r.noEffect() && !r.Declined() && (r.Status == StatusDone || !settled)
-		})
-	}
-	if stands(st.records(), st.Declines) {
-		return true
-	}
-	for _, p := range slices.Backward(st.Past) { // the newest first: only a later no settles
-		if stands(p.stretch().Records, p.Declines) {
-			return true
-		}
-	}
-	return false
+	return no && nothing
 }
 
 func mustJSON(v any) []byte {

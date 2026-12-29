@@ -38,6 +38,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		}
 		status := set.Status
 		st.BodyKeyed = st.BodyKeyed || set.BodyKeyed
+		st.BodyUnsure = st.BodyUnsure || set.BodyUnsure && !(set.Status == RunFailed && set.BodyDefinite)
 		if st.CancelAsked && status != RunDone {
 			status = RunCancelled
 		}
@@ -91,6 +92,7 @@ func (st *RunState) giveBack(tx Tx, set Settlement) error {
 		st.Operator = false
 		return nil
 	}
+	st.BodyUnsure = st.BodyUnsure || set.BodyUnsure
 	if st.CancelAsked {
 		st.Err = nil
 		return end(tx, st, RunCancelled, set.Now)
@@ -155,6 +157,9 @@ func cancelRun(tx Tx, st *RunState, now time.Time, over bool) error {
 	if st.Status != RunFailed { // why it failed stays on its page
 		st.Err = nil
 	}
+	if st.Status == RunRunning {
+		st.died()
+	}
 	st.Token++
 	return end(tx, st, RunCancelled, now)
 }
@@ -200,7 +205,7 @@ func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
 	if err := cancelChildren(tx, st, st.Instance, st.Children, false, "cancelled with its generation", now); err != nil {
 		return err
 	}
-	raises := st.leaving(nil)
+	raises := st.leaving()
 	st.moveFrom(0, true, true, st.Children, now).Offerable = true
 	raise(st, raises)
 	st.Children = nil
@@ -222,5 +227,5 @@ func (st *RunState) fresh(now time.Time) {
 	st.Held, st.NeedsKey = false, nil
 	st.Output, st.Err, st.Anchor, st.Ended, st.ChangedBy = nil, nil, "", time.Time{}, ""
 	st.BodyTries, st.BodySnoozes, st.BodyReclaims, st.BodyDefinite, st.BodyStarted = 0, 0, 0, false, time.Time{}
-	st.BodyKeyed, st.Refused = false, false
+	st.BodyKeyed, st.BodyUnsure, st.Refused = false, false, false
 }

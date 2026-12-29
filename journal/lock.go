@@ -58,11 +58,6 @@ type BeginRequest struct {
 	// KeepDone and DropSignals are the choices of the reset that began the
 	// parent's attempt, used when the child is started again.
 	KeepDone, DropSignals bool
-	// KeepCompensated is what that reset's KeepCompensated says about this
-	// child: nil when it did not name the call, EveryEffect when it named the
-	// call alone, and the effects and children inside it that it named
-	// (KeptInside).
-	KeepCompensated []string
 	// The rest is of a start with Parent, and counts where 6.2.3's table
 	// reaches it. ParentLease is the lease of the parent's pass that makes the
 	// start; LeaseOver: the child is running and its lease has run out; Refused:
@@ -92,40 +87,39 @@ type Parent struct {
 
 // Begun is what a pass is told about its run.
 type Begun struct {
-	Stopping        bool     // Store.Create: work of the child's old attempt still runs; the parent asks again when it ended
-	Unstarted       bool     // no run was started: the parent's call has a failed end (Refused, Pruned)
-	Changes         []Change // the status changes the write committed, but for the run it leased or created
-	Lease           Lease    // empty when the run had stopped, or is not due
-	Status          RunStatus
-	DueAt           time.Time // queued: when the next try is due
-	Count           int       // records and kept signals; 0: the pass never reads the journal
-	Declines        map[string]int
-	Instance        string
-	FirstInstance   string
-	Generation      int
-	Attempt         int
-	Pin             int
-	Version         int // the version the current generation started on
-	PrevPin         int
-	KeyHash         string
-	Input           []byte // the current generation's
-	Codec           string // Input's
-	Writer          string
-	Dry             bool
-	Labels          map[string]string
-	Tick            time.Time
-	BodyTries       int
-	BodySnoozes     int
-	BodyReclaims    int
-	BodyStarted     time.Time
-	TimeoutFrom     time.Time // what a whole-run timeout counts from
-	Key             string    // the run's own key, fixed for its whole life
-	KeepDone        bool
-	DropSignals     bool
-	KeepCompensated []string
-	Output          []byte // when done
-	OutputCodec     string
-	Err             *SavedError
+	Stopping      bool     // Store.Create: work of the child's old attempt still runs; the parent asks again when it ended
+	Unstarted     bool     // no run was started: the parent's call has a failed end (Refused, Pruned)
+	Changes       []Change // the status changes the write committed, but for the run it leased or created
+	Lease         Lease    // empty when the run had stopped, or is not due
+	Status        RunStatus
+	DueAt         time.Time // queued: when the next try is due
+	Count         int       // records and kept signals; 0: the pass never reads the journal
+	Declines      map[string]int
+	Instance      string
+	FirstInstance string
+	Generation    int
+	Attempt       int
+	Pin           int
+	Version       int // the version the current generation started on
+	PrevPin       int
+	KeyHash       string
+	Input         []byte // the current generation's
+	Codec         string // Input's
+	Writer        string
+	Dry           bool
+	Labels        map[string]string
+	Tick          time.Time
+	BodyTries     int
+	BodySnoozes   int
+	BodyReclaims  int
+	BodyStarted   time.Time
+	TimeoutFrom   time.Time // what a whole-run timeout counts from
+	Key           string    // the run's own key, fixed for its whole life
+	KeepDone      bool
+	DropSignals   bool
+	Output        []byte // when done
+	OutputCodec   string
+	Err           *SavedError
 }
 
 // Settlement ends a pass, or an operator's lease.
@@ -145,8 +139,11 @@ type Settlement struct {
 	BodyTries, BodySnoozes int
 	BodyDefinite           bool
 	BodyKeyed              bool // the body read its key, so its provider can match a repeat
-	BodyErr                *SavedError
-	Progress               []byte
+	// BodyUnsure: a plain job's body began in this pass and never read its key.
+	// Unless this settle says how it ended, no later try can.
+	BodyUnsure bool
+	BodyErr    *SavedError
+	Progress   []byte
 	// Continue ends the generation and starts the next one.
 	Continue *Continue
 	// Abandon gives the run back and settles nothing: the pass's host stopped

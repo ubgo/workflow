@@ -211,7 +211,7 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 		return err
 	}
 	told := b.Changes
-	err = r.leased(ctx, req.Run, b.Lease, nil, func() error {
+	err = r.leased(ctx, req.Run, b.Lease, nil, nil, func() error {
 		changes, err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, Now: r.clock.Now()})
 		if err != nil {
 			_, _ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
@@ -348,11 +348,14 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 		r.tellAll(t.notices(r.codes))
 	}()
 	var res journal.PassResult
-	err := r.leased(ctx, run, b.Lease, &t.changes, func() error {
+	ran := false
+	err := r.leased(ctx, run, b.Lease, &ran, &t.changes, func() error {
 		r.tell(b.Changes) // what the Begin changed: under the guard, so a panic in an Observer gives the run back
 		t.started = true
 		r.emit(t.of(StatusRunning, nil, r.codes))
+		ran = true // until the pass says otherwise
 		res = r.pass(ctx, d, req, *b, t.pass, by)
+		ran = res.BodyUnsure
 		set := res.Settlement(run, r.clock.Now())
 		if set.Continue != nil {
 			set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
@@ -405,8 +408,9 @@ func (r *inlineRun) lost(ctx context.Context, res journal.PassResult) error {
 // Reset). When fn does not get there (host code panicked: an Observer, the
 // clock, the store) or that write failed, the run is given back first and the
 // panic or error goes on, so host code never leaves a run held (hook.go). gave,
-// when not nil, gets what that give-back changed.
-func (r *inlineRun) leased(ctx context.Context, run RunID, lease journal.Lease, gave *[]journal.Change, fn func() error) error {
+// when not nil, gets what that give-back changed, and ran says whether a body
+// began that no later answer speaks for (Settlement.BodyUnsure).
+func (r *inlineRun) leased(ctx context.Context, run RunID, lease journal.Lease, ran *bool, gave *[]journal.Change, fn func() error) error {
 	ended := false
 	defer func() {
 		if ended {
@@ -415,7 +419,7 @@ func (r *inlineRun) leased(ctx context.Context, run RunID, lease journal.Lease, 
 		v := recover()
 		func() {
 			defer func() { _ = recover() }() // a store that panicked may panic again: the panic to raise is the first
-			cs, err := r.store.Settle(context.WithoutCancel(ctx), lease, journal.Settlement{Run: run, Abandon: true})
+			cs, err := r.store.Settle(context.WithoutCancel(ctx), lease, journal.Settlement{Run: run, Abandon: true, BodyUnsure: ran != nil && *ran})
 			if err == nil && gave != nil {
 				*gave = cs
 			}
@@ -575,7 +579,7 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 		}
 		begin := journal.BeginRequest{Run: inlineChildID(req.Child.Name(), it.Key), Key: it.Key, Dry: r.dry, Input: it.Input, Writer: req.Writer, Labels: req.ParentTags,
 			ParentLease: req.Lease, LeaseOver: true, // its passes end with this process, so one it finds running is dead
-			KeepDone: req.KeepDone, KeepCompensated: it.KeepCompensated, DropSignals: req.DropTaken,
+			KeepDone: req.KeepDone, DropSignals: req.DropTaken,
 			Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size, Each: req.Each, Counts: req.Counts, Detached: req.Detached}}
 		if err := r.complete(ctx, &begin, d); err != nil {
 			return err
@@ -607,7 +611,7 @@ func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef) err
 		return err
 	}
 	told := b.Changes
-	err = r.leased(ctx, id, b.Lease, nil, func() error {
+	err = r.leased(ctx, id, b.Lease, nil, nil, func() error {
 		set := journal.Settlement{Run: id, Status: StatusCancelled, Now: r.clock.Now()}
 		set.Abandon = b.Status.Ended()
 		changes, err := r.store.Settle(ctx, b.Lease, set)

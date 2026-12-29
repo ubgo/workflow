@@ -42,11 +42,11 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 	for name, f := range req.Flows {
 		b.serve(name, f, req, now)
 	}
-	if req.Max <= 0 {
-		return nil, nil, nil
+	changes, err := b.endDead(ctx, now)
+	if err != nil || req.Max <= 0 {
+		return nil, clone(changes), err
 	}
 	var out []engine.Claimed
-	var changes []journal.Change
 	for _, st := range b.due(req, now) {
 		if len(out) == req.Max {
 			break
@@ -61,6 +61,31 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 		changes = append(changes, c.Begun.Changes...)
 	}
 	return out, clone(changes), nil
+}
+
+// endDead ends every run that was asked to cancel and whose worker died before
+// it saw that. It needs no body, so any claim does it, whatever the worker
+// serves and whatever is paused: a parent may wait for the end.
+func (b *Backend) endDead(ctx context.Context, now time.Time) ([]journal.Change, error) {
+	var dead []journal.RunID
+	for id, st := range b.runs {
+		if st.CancelAsked && b.leaseOver(id) {
+			dead = append(dead, id)
+		}
+	}
+	slices.Sort(dead)
+	var changes []journal.Change
+	for _, id := range dead {
+		if !b.leaseOver(id) { // an end before it ended this one
+			continue
+		}
+		cs, err := b.store.Cancel(ctx, id, now, true)
+		if err != nil {
+			return changes, err
+		}
+		changes = append(changes, cs...)
+	}
+	return changes, nil
 }
 
 // due are the runs a claim may take, by priority, then due time.

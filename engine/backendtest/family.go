@@ -21,7 +21,7 @@ func (f *fixture) callTo(c engine.Claimed, key, flow, childKey string, edit func
 func (f *fixture) putCall(c engine.Claimed, key, flow, childKey string) {
 	f.t.Helper()
 	f.no("put the call", f.be.Put(f.ctx, c.Row.ID, c.Lease, journal.Record{Key: key, ID: journal.SignalName(key), Kind: journal.KindCall,
-		Action: flow, Child: childKey, Status: journal.StatusWaiting, Attempt: c.Row.Attempt}))
+		Action: flow, Request: childKey, Child: childKey, Status: journal.StatusWaiting, Attempt: c.Row.Attempt}))
 }
 
 // child is the run a Call at key of the pass c starts.

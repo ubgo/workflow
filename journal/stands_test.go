@@ -3,7 +3,6 @@ package journal
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -46,7 +45,7 @@ func (c standCase) exists() bool {
 	return true
 }
 
-// answers are what the design says; "" where it does not settle it.
+// answers are what the design says.
 type standAnswers struct{ definite, guard, notes string }
 
 func (c standCase) design() standAnswers {
@@ -54,11 +53,8 @@ func (c standCase) design() standAnswers {
 	stands := c.kind != "read-only" && (c.state == "done" || c.state == "unknown" || c.state == "live" ||
 		c.state == "unknown, then no" && !strings.HasPrefix(c.kind, "keyed"))
 	a := standAnswers{definite: yes(!stands), guard: yes(stands && c.kind != "run" && c.place == "earlier"), notes: yes(stands)}
-	if c.kind == "run" && c.state == "unknown, then no" { // a Run declares no key, and may send its CallKey: 4.7 speaks of actions and bodies
-		a.definite, a.notes = "", ""
-	}
-	if c.state == "live" && c.place != "earlier" { // the compensation speaks for the last attempt, yet the run below may still act
-		a.guard = ""
+	if c.state == "live" { // no compensation speaks for a run that may still act
+		a.guard = "yes"
 	}
 	return a
 }
@@ -76,7 +72,7 @@ func (w effects) act(id RunID) (Lease, string) {
 	l := w.work(id)
 	if w.c.job() {
 		if w.c.state == "unknown, then no" { // a try of JobRetry
-			w.settle(id, l, Settlement{Status: RunQueued, BodyTries: 1, BodyKeyed: w.c.kind == "keyed job", Err: &SavedError{Msg: "lost"}})
+			w.settle(id, l, Settlement{Status: RunQueued, BodyTries: 1, BodyKeyed: w.c.kind == "keyed job", BodyUnsure: w.c.kind == "job", Err: &SavedError{Msg: "lost"}})
 			l = w.work(id)
 		}
 		return l, ""
@@ -97,7 +93,7 @@ func (w effects) act(id RunID) (Lease, string) {
 	case "unknown, then no":
 		r.Status, r.TryErrs = StatusRunning, []SavedError{lost}
 		w.no(w.st.Put(bg, id, l, r))
-		r.Status, r.Definite, r.Tries, r.Err = StatusFailed, true, 2, &SavedError{Msg: "no"}
+		r.Status, r.Definite, r.Unsure, r.Tries, r.Err = StatusFailed, true, !r.Keyed && !r.ReadOnly, 2, &SavedError{Msg: "no"}
 		r.TryErrs = append(r.TryErrs, *r.Err)
 	case "live":
 		r.Status = StatusRunning
@@ -110,7 +106,7 @@ func (w effects) act(id RunID) (Lease, string) {
 func (w effects) end(id RunID, l Lease, anchor string) {
 	set := Settlement{Status: RunFailed, Anchor: anchor, Err: &SavedError{Msg: "e"}}
 	if anchor == "" {
-		set.BodyKeyed, set.BodyDefinite = w.c.kind == "keyed job", w.c.state != "unknown"
+		set.BodyKeyed, set.BodyUnsure, set.BodyDefinite = w.c.kind == "keyed job", w.c.kind == "job", w.c.state != "unknown"
 	}
 	if w.c.state == "done" {
 		set.Status, set.Err, set.Anchor, set.Output, set.Codec = RunDone, nil, "", []byte("1"), JSONCodec
@@ -145,6 +141,7 @@ func (w effects) below(l Lease) {
 			if e.Status != RunDone {
 				r.Status, r.Definite = StatusFailed, e.Definite
 			}
+			r.NoEffect = e.NoEffect
 		}
 	}
 	w.no(w.st.Put(bg, "k", l, r))
@@ -223,7 +220,6 @@ func (c standCase) answers(t *testing.T) standAnswers {
 }
 
 func TestWhatStands(t *testing.T) {
-	var open []string
 	wrong, asked := map[string]int{}, 0
 	for _, kind := range effectKinds {
 		for _, state := range effectStates {
@@ -236,10 +232,7 @@ func TestWhatStands(t *testing.T) {
 					got, want := c.answers(t), c.design()
 					for _, x := range []struct{ reader, got, want string }{{"definite no", got.definite, want.definite}, {"guard refuses", got.guard, want.guard}, {"NextKey names it", got.notes, want.notes}} {
 						asked++
-						switch {
-						case x.want == "":
-							open = append(open, fmt.Sprintf("%s, %s: the code says %s", c, x.reader, x.got))
-						case x.got != x.want:
+						if x.got != x.want {
 							wrong[x.reader]++
 							t.Errorf("%s: %s: %s, the design says %s", c, x.reader, x.got, x.want)
 						}
@@ -248,5 +241,5 @@ func TestWhatStands(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d answers, wrong: %v\nnot settled by the design:\n%s", asked, wrong, strings.Join(open, "\n"))
+	t.Logf("%d answers, wrong: %v", asked, wrong)
 }

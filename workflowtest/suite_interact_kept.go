@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,20 +16,6 @@ import (
 // with KeepCompensated. If the run then fails again, its refund gives back that
 // second payment, so it must reach the bank as a new request: the answer to the
 // first refund is about money that went back long ago.
-
-// InteractOpenEnv lets this story run into the three faults of the library that
-// it found and that are open (kept_faults_test.go shows each by itself). Without
-// it the operator goes round them, and only them, and counts each time:
-//
-//   - a second reset forgets what the first one was told about an effect of a
-//     child ("answer forgotten");
-//   - one refund of an effect is done and nobody knows about another, asked for
-//     under another key ("not told: another refund unknown");
-//   - a call was saved again under a new key, and its new child never started:
-//     the plan takes the old child for it ("not told: a child that was replaced").
-const InteractOpenEnv = "WORKFLOWTEST_INTERACT_OPEN_FAULTS"
-
-var tellOpenFaults = os.Getenv(InteractOpenEnv) != ""
 
 // outside are the payments a customer made another way. Each is an effect of
 // its own at the bank, for the same request as the refunded one whose place it
@@ -111,37 +96,31 @@ type refunded struct {
 	call string        // the call of the run that is or holds it
 	ids  []string      // the effects at the bank
 	run  journal.RunID // the child that holds it, "" for the run itself
-	n    int           // that child's attempt
-	told journal.RunID // the run whose reset was told that it stands
-	// unsure says that nobody knows about another refund of it, one that was
-	// asked for before under another key.
-	unsure bool
 }
 
-// undoneState reports whether a finished compensation undid an effect, and
-// whether nobody knows about another one.
-func undoneState(v journal.View, e journal.Record) (done, unsure bool) {
-	last := map[string]journal.Undone{} // by request: a newer outcome replaces an older one
+// wasRefunded reports whether a finished compensation undid an effect, and
+// nobody said since that it stands.
+func wasRefunded(v journal.View, e journal.Record) bool {
+	last := map[string]journal.Compensation{} // by request: a newer outcome replaces an older one
 	for _, m := range e.Compensation {
-		last[m.Request] = m.Outcome
+		last[m.Request] = m
 	}
 	for _, c := range v.Records {
-		if c.Compensates != e.Key {
+		if c.Compensates != e.Key || c.Status != journal.StatusDone {
 			continue
 		}
-		switch req := cmp.Or(c.Request, c.Key); {
-		case c.Status == journal.StatusDone:
-			last[req] = journal.UndoneDone
-		case c.Unknown() && last[req] != journal.UndoneDone:
-			last[req] = journal.UndoneUnknown
-		case !c.Unknown() && last[req] == journal.UndoneUnknown:
-			delete(last, req)
+		req := cmp.Or(c.Request, fmt.Sprintf("%s~a%d", c.Key, c.Attempt))
+		if m := last[req]; m.Was == journal.UndoneDone && m.Attempt == c.Attempt {
+			continue // the operator's word is about this refund
+		}
+		last[req] = journal.Compensation{Outcome: journal.UndoneDone}
+	}
+	for _, m := range last {
+		if m.Outcome == journal.UndoneDone {
+			return true
 		}
 	}
-	for _, o := range last {
-		done, unsure = done || o == journal.UndoneDone, unsure || o == journal.UndoneUnknown
-	}
-	return done, unsure
+	return false
 }
 
 // refundedIn are the refunded effects of a run and of its children, at any
@@ -150,8 +129,8 @@ func undoneState(v journal.View, e journal.Record) (done, unsure bool) {
 func (s *story) refundedIn(v journal.View) []refunded {
 	var out []refunded
 	for _, r := range v.Records {
-		if done, unsure := undoneState(v, r); done && r.Output != nil {
-			out = append(out, refunded{name: r.Key, call: r.Key, ids: strings.Split(s.answer(v, r), "+"), unsure: unsure})
+		if r.Output != nil && wasRefunded(v, r) {
+			out = append(out, refunded{name: r.Key, call: r.Key, ids: strings.Split(s.answer(v, r), "+")})
 		}
 		if r.Kind != journal.KindCall && r.Kind != journal.KindSpawn {
 			continue
@@ -167,16 +146,12 @@ func (s *story) refundedIn(v journal.View) []refunded {
 				at += itemName(l) + "/"
 			}
 			c := s.view(string(l.Run))
-			if c.Key != journal.WithDecline(l.Identity, v.Declines[l.Identity]) && !slices.Contains(v.Children, l) && !tellOpenFaults { // the call was made again under a new key and its process died before it started the new child
-				s.count["not told: a child that was replaced"]++
-				continue
-			}
 			if c.Generation > 1 {
 				at += fmt.Sprintf("g%d/", c.Generation)
 			}
 			for _, x := range s.refundedIn(c) {
 				if x.run == "" {
-					x.run, x.n = l.Run, c.Attempt
+					x.run = l.Run
 				}
 				x.name, x.call = at+x.name, r.Key
 				out = append(out, x)
@@ -193,8 +168,8 @@ type keptStory struct {
 }
 
 // paysAgain begins the story, now and then: the customer paid a refunded effect
-// another way, so the operator says that it stands. What was paid so before,
-// and what no child has heard of yet, is said again at every reset.
+// another way, so the operator says that it stands. He says it once: a later
+// reset that says nothing changes nothing about it.
 func (s *story) paysAgain(v journal.View, req *journal.ResetRequest) keptStory {
 	k := keptStory{all: s.refundedIn(v)}
 	s.bank.mu.Lock()
@@ -202,10 +177,6 @@ func (s *story) paysAgain(v journal.View, req *journal.ResetRequest) keptStory {
 	begin := len(req.NextKey) == 0 && s.kept.IntN(3) == 0
 	for _, x := range k.all {
 		again := begin && s.kept.IntN(2) == 0
-		if again && x.unsure && !tellOpenFaults {
-			s.count["not told: another refund unknown"]++
-			again = false
-		}
 		if again || !slices.ContainsFunc(x.ids, s.bank.gone) {
 			k.names = append(k.names, x.name)
 		}
@@ -246,14 +217,9 @@ func (s *story) paid(v journal.View, req journal.ResetRequest, k keptStory) {
 	for _, r := range s.view(string(v.Run)).Records {
 		stays[r.Key] = true
 	}
-	attempt := map[journal.RunID]int{}
-	for id := range s.unheard {
-		attempt[s.unheard[id].run] = s.view(string(s.unheard[id].run)).Attempt
-	}
 	s.bank.mu.Lock()
 	defer s.bank.mu.Unlock()
 	kept := map[string]bool{}
-	s.forgotten(v.Run, k, attempt)
 	for _, x := range k.all {
 		if !slices.Contains(req.KeepCompensated, x.name) {
 			continue
@@ -266,10 +232,6 @@ func (s *story) paid(v journal.View, req journal.ResetRequest, k keptStory) {
 		}
 		for _, id := range x.ids {
 			kept[id] = true
-			if x.run != "" {
-				x.told = v.Run
-				s.unheard[id] = x
-			}
 			if s.bank.gone(id) {
 				s.bank.payOutside(id, how)
 				s.note("paid another way", id+", "+x.name+" "+how)
@@ -283,29 +245,6 @@ func (s *story) paid(v journal.View, req journal.ResetRequest, k keptStory) {
 				s.bank.undone[s.bank.now(id)] = true
 				s.note("paid back by hand", id+", "+x.name)
 			}
-		}
-	}
-}
-
-// forgotten gives back what was paid in place of a child's effect where the
-// child never heard of it: a second reset, before the child started again,
-// drops what the first one passed down, shows nothing of it and takes no name
-// for it, so the child makes the effect again under a new key. That is a fault
-// of the library, shown by TestKeptAnswerOutlivesASecondReset; without this the
-// story ends in "2 live effects".
-func (s *story) forgotten(run journal.RunID, k keptStory, attempt map[journal.RunID]int) {
-	for id, x := range s.unheard {
-		if attempt[x.run] != x.n {
-			delete(s.unheard, id)
-			continue
-		}
-		if x.told != run || slices.ContainsFunc(k.all, func(y refunded) bool { return slices.Contains(y.ids, id) }) {
-			continue
-		}
-		delete(s.unheard, id)
-		if s.bank.repaid(id) && !tellOpenFaults {
-			s.bank.undone[s.bank.now(id)] = true
-			s.note("answer forgotten", id+", "+x.name)
 		}
 	}
 }

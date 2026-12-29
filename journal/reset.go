@@ -37,6 +37,13 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if _, err := takeBack(tx, st); err != nil {
 			return err
 		}
+		for _, a := range plan.stands { // before a cancel ends a child, so its end is judged with it
+			child, err := find(tx, a.run)
+			if err != nil {
+				return err
+			}
+			child.settleEffect(a.generation, a.key)
+		}
 		was := st.Status // a child's end, delivered by its cancel, may change it
 		var again, kept []ChildLink
 		for _, l := range st.Children {
@@ -55,13 +62,13 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 			c.Record.Compensation = marks
 			st.Calls[key] = st.stored(c.Record, c.Input)
 		}
-		st.keep(st.moveFrom(plan.fromSeq, req.DropSignals, false, again, now), req.KeepCompensated)
+		st.moveFrom(plan.fromSeq, req.DropSignals, false, again, now)
 		raise(st, plan.Raises) // the history says under which counts it ran
 		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now})
 		st.Attempt++
 		st.Token++
 		st.Operator, st.CancelAsked = false, false
-		st.KeepDone, st.KeepCompensated, st.DropSignals, st.TimeoutFrom = req.KeepDone, plan.passed, req.DropSignals, now
+		st.KeepDone, st.DropSignals, st.TimeoutFrom = req.KeepDone, req.DropSignals, now
 		st.fresh(now)
 		if was == RunChanged {
 			return unmark(tx, st, now)
@@ -93,36 +100,43 @@ func (st *RunState) declined(seq int64) []string {
 	return out
 }
 
-// keep notes in the stretch a reset moved to history which of its effects keep
-// names, by the names keep uses for the run's generations: what stands though
-// a compensation ran on it, which no later Begin may count as given back.
-func (st *RunState) keep(p *PastState, keep []string) {
-	if p == nil || len(keep) == 0 {
+// settleEffect saves an operator's word that an effect of the run stands: on the
+// effect itself, where it holds over any number of resets of the run's parents,
+// until a compensation of it says something else.
+func (st *RunState) settleEffect(generation int, key string) {
+	if generation == st.Generation {
+		if c := st.Calls[key]; c != nil {
+			r := c.Record
+			r.Compensation = r.settled(st.records(), st.Attempt)
+			st.Calls[key] = st.stored(r, c.Input)
+		}
 		return
 	}
-	recs := make([]Record, 0, len(p.Records))
-	for _, r := range p.Records {
-		recs = append(recs, r.Record)
-	}
-	for _, u := range undoneAmong(recs, p.Attempt) {
-		if u.kept(keep, place(st.Generation, p.Generation, u.effect.Key)) && !slices.Contains(p.Kept, u.effect.Key) {
-			p.Kept = append(p.Kept, u.effect.Key)
+	for _, p := range st.Past {
+		if !p.Offerable || p.Generation != generation {
+			continue
+		}
+		recs := p.stretch().Records
+		for i, c := range p.Records {
+			if r := c.Record; r.Key == key {
+				r.Compensation = r.settled(recs, p.Attempt)
+				p.Records[i] = st.stored(r, c.Input)
+			}
 		}
 	}
 }
 
 // leaving are the identities to raise when every current record goes to
-// history: what was declined, and, but for what keep names, what a finished
-// compensation undid, which under its old key would come back as undone, with
-// the requests that undid it.
-func (st *RunState) leaving(keep []string) []string {
+// history: what was declined, what a finished compensation undid, which under
+// its old key would come back as undone, with the requests that undid it, and
+// what an operator's word that an effect stands still owes.
+func (st *RunState) leaving() []string {
 	out, recs := st.declined(0), st.records()
+	for _, r := range recs {
+		out = append(out, r.owes()...)
+	}
 	for _, u := range undoneAmong(recs, st.Attempt) {
 		if u.unknown() {
-			continue
-		}
-		if u.kept(keep, place(st.Generation, st.Generation, u.effect.Key)) { // it stands again: its next refund is another request
-			out = append(out, u.effect.compensatedBy(recs)...)
 			continue
 		}
 		if u.effect.Request != "" {
@@ -178,7 +192,7 @@ func (st *RunState) moveFrom(seq int64, drop, going bool, children []ChildLink, 
 	p := st.past(moved, children)
 	p.Declines = st.declinesOf(moved)
 	if key, end := st.ran(going); end != "" {
-		p.BodyKey, p.BodyEnd, p.BodyKeyed, p.Called = key, end, st.BodyKeyed, called
+		p.BodyKey, p.BodyEnd, p.BodyKeyed, p.Called = key, end, st.BodyKeyed && !st.BodyUnsure, called
 		if len(moved)+len(children) == 0 { // the body is all there is to keep
 			st.Past = append(st.Past, p)
 		}
