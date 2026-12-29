@@ -22,10 +22,8 @@ import (
 // on each other in opposite orders. Rows outside the tree (limit rows and the waiters a
 // freed slot wakes, flow and node rows) are written after the tree's rows.
 // A child start that finds the child there locks the child's live subtree and
-// the child before the parent too (lockChildren). One write locks the run
-// first and its subtree as the journal reaches it: the claim of a run a dead
-// worker left with a cancel asked; Postgres breaks the rare cycle and the
-// write runs again (in the app's own transaction, the app runs it again).
+// the child before the parent too (lockChildren). A reset also locks the ended
+// children it asks about (planReads).
 // A prune never waits for a run (presence). SQLite runs one writer at a
 // time and locks nothing here.
 
@@ -42,11 +40,12 @@ const lockChunk = 500
 // through every live run but a running one, whose cancel is only a
 // request; root is walked even when it runs, since its own end cancels its
 // children. It reports whether root has live children.
-func (x *sqlTx) lockTree(root journal.RunID) (bool, error) { return x.lockTrees(root) }
+func (x *sqlTx) lockTree(root journal.RunID) (bool, error) { return x.lockTrees(nil, root) }
 
 // lockTrees is lockTree of several roots, level by level, so it takes one
-// order with a lock of the tree they are all in.
-func (x *sqlTx) lockTrees(roots ...journal.RunID) (bool, error) {
+// order with a lock of the tree they are all in. asked are runs below them to
+// lock as well though they ended, each at its depth.
+func (x *sqlTx) lockTrees(asked []journal.RunID, roots ...journal.RunID) (bool, error) {
 	s := x.s
 	if !s.pg() || x.readOnly || len(roots) == 0 {
 		return false, nil
@@ -60,6 +59,10 @@ func (x *sqlTx) lockTrees(roots ...journal.RunID) (bool, error) {
 	levels := map[int][]string{0: top}
 	walked := map[int][]string{0: top} // the runs whose children the walk read
 	deepest := 0
+	below, err := x.byParent(asked)
+	if err != nil {
+		return false, err
+	}
 	for len(walked[deepest]) > 0 {
 		var ids, down []string
 		err := x.eachChild(walked[deepest], func(id, status string) {
@@ -74,6 +77,14 @@ func (x *sqlTx) lockTrees(roots ...journal.RunID) (bool, error) {
 		})
 		if err != nil {
 			return false, err
+		}
+		for _, p := range walked[deepest] {
+			for _, id := range below[p] {
+				if !seen[id] {
+					seen[id] = true
+					ids, down = append(ids, id), append(down, id)
+				}
+			}
 		}
 		if len(ids) == 0 {
 			break
@@ -99,6 +110,33 @@ func (x *sqlTx) lockTrees(roots ...journal.RunID) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// byParent is each of the runs under the run it is a child of.
+func (x *sqlTx) byParent(ids []journal.RunID) (map[string][]string, error) {
+	out := map[string][]string{}
+	for part := range slices.Chunk(ids, lockChunk) {
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = string(id)
+		}
+		rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT id, parent FROM "+x.s.name(tblRuns)+" WHERE id IN ("+marks(len(part))+") AND parent IS NOT NULL"), args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, parent string
+			if err := rows.Scan(&id, &parent); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out[parent] = append(out[parent], id)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // eachChild calls fn with every live child of parents. It is one statement
@@ -192,16 +230,16 @@ func (x *sqlTx) lockChildren(runs []engine.NewRun) error {
 	for i, id := range kids {
 		roots[i] = journal.RunID(id)
 	}
-	if _, err := x.lockTrees(roots...); err != nil {
+	if _, err := x.lockTrees(nil, roots...); err != nil {
 		return err
 	}
 	return x.lockIDs("SELECT id FROM "+x.s.name(tblRuns)+" WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), kids)
 }
 
 // lockDown locks root's subtree, then root, in the lock order, and returns
-// root as it is now (nil when there is none).
-func (x *sqlTx) lockDown(root journal.RunID) (*journal.RunState, error) {
-	if _, err := x.lockTree(root); err != nil {
+// root as it is now (nil when there is none). asked: see lockTrees.
+func (x *sqlTx) lockDown(root journal.RunID, asked ...journal.RunID) (*journal.RunState, error) {
+	if _, err := x.lockTrees(asked, root); err != nil {
 		return nil, err
 	}
 	return x.Run(root)

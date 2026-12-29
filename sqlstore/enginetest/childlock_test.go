@@ -3,6 +3,7 @@ package enginetest_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strconv"
 	"sync"
@@ -195,5 +196,94 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 	time.Sleep(statsLag)
 	if got := countDeadlocks(t, ctx, s.DB()) - before; got != 0 {
 		t.Fatalf("%d deadlocks in %d rounds of a child start racing the ends below the child: the writes do not take one lock order", got, rounds)
+	}
+}
+
+// TestResetTakesOneLockOrder (Postgres; design 4.7, 6.5): an operator resets a
+// parent, whose plan reads its 20 ended children, while each child is reset by
+// itself, which takes its end back from the parent. The parent's reset locks the
+// children it asks about before the parent, as they lock, and no write is
+// aborted for a deadlock.
+func TestResetTakesOneLockOrder(t *testing.T) {
+	dsn := os.Getenv(enginetest.EnvPostgres)
+	if dsn == "" {
+		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	e := enginetest.Postgres(dsn)
+	s := e.Open(t, e.Loc(t))
+	be := s.Backend()
+	const rounds, kids = 16, 20
+	settle := func(c engine.Claimed, s journal.Settlement) {
+		t.Helper()
+		s.Run = c.Row.ID
+		if _, err := be.Settle(ctx, c.Lease, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(statsLag)
+	before := countDeadlocks(t, ctx, s.DB())
+	for r := range rounds {
+		p := planRun()
+		if _, err := be.Create(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		pc := claimID(t, ctx, be, p.ID)[p.ID]
+		putChildCall(t, ctx, be, pc, "many#0", journal.KindSpawn)
+		var runs []engine.NewRun
+		var ids []workflow.RunID
+		for i := range kids {
+			nr := childRun(pc, "many#0", string(p.ID)+"/"+strconv.Itoa(i), kids, i)
+			runs, ids = append(runs, nr), append(ids, nr.ID)
+		}
+		if _, err := be.Create(ctx, runs...); err != nil {
+			t.Fatal(err)
+		}
+		got := claimID(t, ctx, be, ids...)
+		for _, id := range ids {
+			settle(got[id], doneSettle) // done: a failed one counts as live, and is locked for that
+		}
+		settle(pc, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
+		var resets []func() error
+		for _, id := range append(ids, p.ID) {
+			lease, err := be.AcquireForOperator(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			from := journal.FromBody
+			if id == p.ID {
+				from = journal.FromStart
+			}
+			resets = append(resets, func() error {
+				_, err := be.Reset(ctx, id, lease, journal.ResetRequest{From: from, Now: time.Now()})
+				if id != p.ID && (errors.Is(err, journal.ErrMisuse) || errors.Is(err, journal.ErrRunEnded) || errors.Is(err, journal.ErrLeaseLost)) {
+					return nil // whose end the parent took, or that the parent's reset cancelled: refused, after both were locked
+				}
+				return err
+			})
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, reset := range resets {
+			wg.Go(func() {
+				<-start
+				if err := reset(); err != nil {
+					t.Errorf("round %d: %v", r, err)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+		if _, _, err := be.CancelMatching(ctx, engine.RunQuery{Flow: "plan"}); err != nil {
+			t.Fatal(err)
+		}
+		if t.Failed() {
+			return
+		}
+	}
+	time.Sleep(statsLag)
+	if got := countDeadlocks(t, ctx, s.DB()) - before; got != 0 {
+		t.Fatalf("%d deadlocks in %d rounds of a reset racing the resets of its children: the writes do not take one lock order", got, rounds)
 	}
 }

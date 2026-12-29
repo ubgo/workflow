@@ -110,7 +110,7 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engin
 	}
 	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
 		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,
-		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated,
+		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
 		ParentLease: nr.ParentLease, Refused: nr.Refused, Unfit: nr.Unfit, Pruned: pruned, PinNow: pin}
 	bg, existed, err := b.s.Store.Create(ctx, req)
 	if err != nil {
@@ -207,13 +207,14 @@ func (b *Backend) byKey(x *sqlTx, nr engine.NewRun) (engine.Created, bool, error
 // childAgain is the create of a child whose key names the run id.
 func (b *Backend) childAgain(ctx context.Context, x *sqlTx, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
 	st := x.runs[id]
+	nr.ID = id // its place in a ramp is its own, never that of the id the engine made for a new run
 	now, err := x.now()
 	if err != nil {
 		return engine.Created{}, err
 	}
 	was := st.Attempt
 	bg, _, err := b.s.Store.Create(ctx, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: nr.Version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
-		Now: now, Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated,
+		Now: now, Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
 		ParentLease: nr.ParentLease, LeaseOver: x.leaseOver(id, now), Refused: nr.Refused, Unfit: nr.Unfit,
 		PinNow: func() (int, error) { v, _, err := b.pinFor(x, nr); return v, err }})
 	if err != nil {
