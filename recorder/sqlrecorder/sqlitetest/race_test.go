@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
@@ -215,5 +217,105 @@ func TestMigrateLeavesAWriterAlone(t *testing.T) {
 	defer cancel()
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A Migrate cancelled as it takes the write lock, with it or before, does not keep it: the next
+// writer has it at once. An in-memory database, which lives in its one
+// connection, keeps its rows.
+func TestCancelledMigrateLeavesNoLock(t *testing.T) {
+	for name, c := range map[string]struct {
+		dsn   string
+		never bool // the transaction did not begin
+	}{
+		"file": {filepath.Join(t.TempDir(), "history.db"), false}, "memory": {":memory:", false}, "memory, not begun": {":memory:", true},
+	} {
+		dsn, never := c.dsn, c.never
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			c := &lateConnector{Drv: &sqlite.Driver{}, DSN: dsn, Word: "BEGIN IMMEDIATE", Never: never}
+			db := sql.OpenDB(c)
+			db.SetMaxOpenConns(1)
+			t.Cleanup(func() { db.Close() })
+			if _, err := db.Exec("CREATE TABLE kept (n INTEGER); INSERT INTO kept VALUES (1)"); err != nil {
+				t.Fatal(err)
+			}
+			s, err := sqlrecorder.New(db, sqlrecorder.SQLite)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Migrate(ctx); !errors.Is(err, context.Canceled) || !c.Hit() {
+				t.Fatalf("got %v, want the driver's error", err)
+			}
+			if name == "file" {
+				other, err := sql.Open("sqlite", dsn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer other.Close()
+				if _, err := other.Exec("INSERT INTO kept VALUES (2)"); err != nil {
+					t.Fatalf("another process cannot write: %v", err)
+				}
+			}
+			var n int
+			if err := db.QueryRow("SELECT COUNT(*) FROM kept").Scan(&n); err != nil || n == 0 {
+				t.Fatalf("%d rows left (%v)", n, err)
+			}
+			if err := s.Migrate(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Whenever its ctx ends, no call of the store leaves the database locked.
+func TestCancelledCallsLeaveNoLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(2000)&_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	s, err := sqlrecorder.New(db, sqlrecorder.SQLite, sqlrecorder.WithRetries(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(3000)") // a rollback may still be under way
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	call := []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusDone, At: at}}
+	run := recorder.Run{ID: "a", Status: workflow.StatusRunning, At: at}
+	for i := range 600 {
+		if i%3 == 0 {
+			var n int // the read makes it see the schema as it is now
+			_ = other.QueryRow("SELECT COUNT(*) FROM sqlite_master").Scan(&n)
+			if _, err := other.Exec("ALTER TABLE recorder_runs DROP COLUMN copied"); err != nil {
+				t.Fatalf("round %d: the database is left locked: %v", i, err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(i)*2*time.Microsecond)
+		switch i % 3 {
+		case 0:
+			_ = s.Migrate(ctx)
+			if err := s.Migrate(context.Background()); err != nil {
+				t.Fatalf("round %d: %v", i, err)
+			}
+		case 1:
+			_ = s.PutRun(ctx, run)
+			_ = s.PutCalls(ctx, "a", call)
+		case 2:
+			_, _ = s.Run(ctx, "a")
+			_, _ = s.Runs(ctx, recorder.Query{})
+		}
+		cancel()
+	}
+	if _, err := other.Exec("DELETE FROM recorder_runs"); err != nil {
+		t.Fatalf("the database is left locked: %v", err)
 	}
 }

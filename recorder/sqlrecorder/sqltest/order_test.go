@@ -2,6 +2,9 @@ package sqltest
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,5 +114,79 @@ func TestRunLocksBeforeItsCalls(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
+	})
+}
+
+// readCommitted is how the store writes: on MySQL, no lock on a gap.
+var readCommitted = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+
+// An orphan prune deletes the calls it locked and waits for no other: not
+// for a call another write is inserting, which may be waiting for one of
+// these.
+func TestOrphanPruneWaitsForNoNewCall(t *testing.T) {
+	eachRig(t, func(t *testing.T, s rig) {
+		ctx := context.Background()
+		s.call(t, "ghost", "a#0", at)
+		s.call(t, "ghost", "b#0", at)
+		held, err := s.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = held.Rollback() }()
+		if _, err := held.Exec("SELECT ckey FROM " + s.prefix + "calls WHERE run_id = 'ghost' AND instance = 'i' AND attempt = 1 AND ckey = 'b#0' FOR UPDATE"); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { _, err := s.Prune(ctx, pruneAt, dropAfterHour); done <- err }()
+		time.Sleep(400 * time.Millisecond) // it holds a#0, and waits for b#0
+		writer, err := s.db.BeginTx(ctx, readCommitted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = writer.Rollback() }()
+		if _, err := writer.Exec(s.addCall("ghost", "Z#0", "1")); err != nil { // sorts before a#0
+			t.Fatal(err)
+		}
+		_ = held.Rollback()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("the prune waits for a call that is being inserted")
+			_ = writer.Rollback()
+			<-done
+		}
+	})
+}
+
+// A run whose newer call is being written keeps its older ones, though that
+// write has not committed when the prune looks.
+func TestOrphanPruneWaitsForACallWrite(t *testing.T) {
+	eachRig(t, func(t *testing.T, s rig) {
+		ctx := context.Background()
+		s.call(t, "ghost", "z#0", at)
+		held, err := s.db.BeginTx(ctx, readCommitted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = held.Rollback() }()
+		if _, err := held.Exec(strings.Replace(s.addCall("ghost", "n#0", "1"), "'a#0'", "'z#0'", 1)); err != nil {
+			t.Fatal(err)
+		}
+		wrote, pruned := make(chan error, 1), make(chan error, 1)
+		go func() { // inserts b#0, then waits for n#0
+			wrote <- s.PutCalls(ctx, "ghost", []recorder.Call{{Instance: "i", Attempt: 1, Key: "b#0", Status: journal.StatusDone, At: pruneAt},
+				{Instance: "i", Attempt: 1, Key: "n#0", Status: journal.StatusDone, At: pruneAt}})
+		}()
+		time.Sleep(400 * time.Millisecond)
+		go func() { _, err := s.Prune(ctx, pruneAt, dropAfterHour); pruned <- err }()
+		time.Sleep(400 * time.Millisecond)
+		_ = held.Rollback()
+		if err := errors.Join(<-wrote, <-pruned); err != nil {
+			t.Fatal(err)
+		}
+		s.keptGhost(t, recorder.PruneResult{}, 3)
 	})
 }

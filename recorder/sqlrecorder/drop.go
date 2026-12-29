@@ -47,7 +47,7 @@ func (s *Store) drop(ctx context.Context, ids []workflow.RunID, now time.Time, r
 			if _, d := ret.Due(*r, now); !d {
 				continue // written meanwhile: no longer due
 			}
-			if err := s.lockCalls(ctx, tx, []workflow.RunID{id}); err != nil {
+			if _, err := s.lockCalls(ctx, tx, id); err != nil {
 				return err
 			}
 			if s.archiveTable || ret.Archive != nil {
@@ -101,7 +101,7 @@ func (s *Store) trim(ctx context.Context, ids []workflow.RunID, now time.Time, r
 			if t, _ := ret.Due(*r, now); !t {
 				continue
 			}
-			if err := s.lockCalls(ctx, tx, []workflow.RunID{id}); err != nil {
+			if _, err := s.lockCalls(ctx, tx, id); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, s.d.bind("DELETE FROM "+s.table("calls")+" WHERE run_id = ?"), string(id)); err != nil {

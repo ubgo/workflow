@@ -3,10 +3,13 @@ package sqltest
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/recorder"
 	"github.com/ubgo/workflow/recorder/sqlrecorder"
 )
 
@@ -146,6 +149,108 @@ func TestMigrateEndsOnADeadConnection(t *testing.T) {
 			}
 		case <-time.After(15 * time.Second):
 			t.Fatal("Migrate still hangs")
+		}
+	})
+}
+
+// An upgrade, a call write and an orphan prune over the same run all end:
+// the prune holds the calls, the write waits for them, the upgrade of runs
+// waits for the write, and the prune still has to read runs. MySQL finds no
+// such deadlock by itself.
+func TestMigrateBesideAPruneAndAWrite(t *testing.T) {
+	eachRig(t, func(t *testing.T, s rig) {
+		ctx := context.Background()
+		s.call(t, "ghost", "a#0", at)
+		s.call(t, "ghost", "b#0", at)
+		s.exec(t, "ALTER TABLE "+s.prefix+"runs DROP COLUMN copied")
+		held, err := s.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = held.Rollback() }()
+		if _, err := held.Exec("SELECT ckey FROM " + s.prefix + "calls WHERE run_id = 'ghost' AND instance = 'i' AND attempt = 1 AND ckey = 'b#0' FOR UPDATE"); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 3)
+		for _, fn := range []func() error{
+			func() error { _, err := s.Prune(ctx, pruneAt, dropAfterHour); return err },
+			func() error {
+				return s.PutCalls(ctx, "ghost", []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusDone, At: at}})
+			},
+			func() error { return s.Migrate(ctx) },
+		} {
+			go func() { done <- fn() }()
+			time.Sleep(300 * time.Millisecond)
+		}
+		start := time.Now()
+		_ = held.Rollback()
+		for range 3 {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+		if took := time.Since(start); took > 10*time.Second {
+			t.Fatalf("they ended after %s", took)
+		}
+	})
+}
+
+// Every write on MySQL has the metadata lock to change every table before it waits
+// for a row, so it never comes to a table behind an ALTER while it holds one.
+func TestWritesOpenEveryTableFirst(t *testing.T) {
+	for name, w := range writes {
+		t.Run(name, func(t *testing.T) {
+			eachRig(t, func(t *testing.T, s rig) {
+				if s.dialect.Name() != "mysql" {
+					t.Skip("Postgres finds a deadlock over any locks")
+				}
+				s.ended(t, "a", at)
+				s.call(t, "ghost", "a#0", at)
+				var n int
+				look := func() error {
+					done := make(chan error, 1)
+					go func() { done <- w(s) }()
+					time.Sleep(300 * time.Millisecond)
+					// the tables of each session but the one that holds the rows
+					err := s.db.QueryRow("SELECT COUNT(DISTINCT m.object_name) FROM performance_schema.metadata_locks m " +
+						"WHERE m.object_type = 'TABLE' AND m.lock_status = 'GRANTED' AND m.lock_type = 'SHARED_WRITE' AND m.object_name LIKE '" + s.prefix + "%' AND m.owner_thread_id IN " +
+						"(SELECT thread_id FROM performance_schema.data_locks WHERE lock_status = 'WAITING' AND object_name LIKE '" + s.prefix + "%')").Scan(&n)
+					if werr := <-done; err == nil {
+						err = werr
+					}
+					return err
+				}
+				s.while(t, "SELECT r.id FROM "+s.prefix+"runs r, "+s.prefix+"calls c FOR UPDATE", look, "")
+				if n != 4 {
+					t.Fatalf("it had %d tables when it waited for its first row, want 4", n)
+				}
+			})
+		})
+	}
+}
+
+// A replica's Migrate that fails just as it got MySQL's lock does not keep
+// it in a connection of the pool.
+func TestFailedMigrateLeavesNoLock(t *testing.T) {
+	eachRig(t, func(t *testing.T, s rig) {
+		if s.dialect.Name() != "mysql" {
+			t.Skip("the lock is a transaction's elsewhere")
+		}
+		s.exec(t, "ALTER TABLE "+s.prefix+"runs DROP COLUMN copied")
+		c := &lateConnector{Drv: s.db.Driver(), DSN: dsnOf("mysql") + "&interpolateParams=true", Word: "GET_LOCK"}
+		db := sql.OpenDB(c)
+		defer db.Close()
+		far, err := sqlrecorder.New(db, s.dialect, sqlrecorder.WithPrefix(s.prefix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := far.Migrate(context.Background()); !errors.Is(err, context.Canceled) || !c.Hit() {
+			t.Fatalf("got %v, want the driver's error", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatalf("the next replica: %v", err)
 		}
 	})
 }

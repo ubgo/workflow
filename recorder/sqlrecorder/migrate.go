@@ -107,6 +107,11 @@ func (s *Store) Upgrades() []string {
 
 // has reports whether a catalog query finds a row.
 func (s *Store) has(ctx context.Context, c *sql.Conn, query string, args ...any) (bool, error) {
+	if s.d.name == SQLite.name {
+		// a read of the local file, not cancelled: modernc.org/sqlite before
+		// v1.40.1 leaves the statement open then, and with it a lock
+		ctx = context.WithoutCancel(ctx)
+	}
 	var one int
 	err := c.QueryRowContext(ctx, s.d.bind(query), args...).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {

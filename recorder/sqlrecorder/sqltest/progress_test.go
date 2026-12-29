@@ -30,6 +30,7 @@ func TestWriteTimeoutCountsFromProgress(t *testing.T) {
 	}{
 		"dropping": {rig.lockRun, prune(dropAfterHour)},
 		"trimming": {rig.lockRun, prune(trimAfterHour)},
+		"orphans":  {func(r rig, id string) string { return r.lockCalls("ghost-" + id) }, prune(dropAfterHour)},
 		"calls": {func(r rig, id string) string {
 			return "SELECT ckey FROM " + r.prefix + "calls WHERE run_id = 'ghost' AND instance = 'i' AND attempt = 1 AND ckey = '" + id + "#0' FOR UPDATE"
 		}, func(s *sqlrecorder.Store) error {
@@ -50,6 +51,7 @@ func TestWriteTimeoutCountsFromProgress(t *testing.T) {
 				for i, id := range ids {
 					r.ended(t, workflow.RunID(id), at.Add(time.Duration(i))) // pruned in this order
 					r.call(t, "ghost", id+"#0", at)
+					r.call(t, workflow.RunID("ghost-"+id), "a#0", at)
 				}
 				for _, id := range ids {
 					tx, err := r.db.Begin()

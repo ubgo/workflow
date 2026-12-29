@@ -16,7 +16,10 @@
 // that keeps a binary log needs its default row format for that.
 //
 // A write that makes no progress for WithWriteTimeout (30 s by default) fails
-// instead of holding up its caller, which at shutdown is the app.
+// instead of holding up its caller, which at shutdown is the app. MySQL does
+// not notice that a client gave up while its session waits for a lock, and
+// waits on, holding its rows, for innodb_lock_wait_timeout, 50 s by default:
+// set it below the write timeout in the DSN ("innodb_lock_wait_timeout=20").
 //
 // Migrate may be called by every replica as it starts: it takes no lock when
 // nothing is missing, and else they take turns under one of the database. A name a caller chose (a run's source, its flow, a
@@ -32,5 +35,7 @@
 // the database with immediate transactions and a busy timeout (with
 // modernc.org/sqlite, "?_txlock=immediate&_pragma=busy_timeout(10000)"), or
 // with one connection; otherwise racing writers get SQLITE_BUSY and lean on
-// the retries.
+// the retries. With modernc.org/sqlite use v1.42.2 or later: before, a query
+// whose ctx ends can leave its statement open, and the database locked, or
+// break off another query.
 package sqlrecorder

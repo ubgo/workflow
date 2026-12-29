@@ -205,3 +205,42 @@ func (p *proxy) serve(c net.Conn, to string) {
 		_, _ = up.Write(b[:n])
 	}
 }
+
+// A write that ended stuck does not hold its rows on: its session ends, on
+// MySQL once innodb_lock_wait_timeout of the DSN is over, though what it
+// waited for is still held.
+func TestStuckWriteLetsItsRowsGo(t *testing.T) {
+	eachRig(t, func(t *testing.T, r rig) {
+		r.ended(t, "a", at)
+		dsn := dsnOf(r.dialect.Name())
+		driver := "pgx"
+		if r.dialect.Name() == "mysql" {
+			driver, dsn = "mysql", dsn+"&innodb_lock_wait_timeout=1"
+		}
+		db, err := sql.Open(driver, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		s, err := sqlrecorder.New(db, r.dialect, sqlrecorder.WithPrefix(r.prefix), sqlrecorder.WithWriteTimeout(stuckAfter))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := r.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.Exec(r.lockCalls("a")); err != nil {
+			t.Fatal(err)
+		}
+		endsStuck(t, func() error { return writes["PutCalls"](s) })
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		start := time.Now()
+		if _, err := r.db.ExecContext(ctx, "UPDATE "+r.prefix+"runs SET trimmed = 0 WHERE id = 'a'"); err != nil {
+			t.Fatalf("the run is still held after %s: %v", time.Since(start), err)
+		}
+		t.Logf("the run is free after %s", time.Since(start))
+	})
+}
