@@ -1,0 +1,26 @@
+# snippet:run
+bob is asked: Pay alice 42.50 for taxi-7? (signal approval, call approval#0)
+approved by bob
+# snippet:end
+# snippet:later
+monday: workflow: the run is waiting for signal approval
+still waiting: true
+bob is asked: Pay alice 42.50 for taxi-7? (signal approval, call approval#0)
+tuesday: approved by bob <nil>
+# snippet:end
+# snippet:timeout
+Sun 09:00: nobody answered in time
+# snippet:end
+# snippet:select
+ship order-42, receipt r-1
+drop order-42: not paid in three days
+# snippet:end
+# snippet:sleep
+2026-03-09: how is it going, maria?
+# snippet:end
+# snippet:forgot
+approval#0: workflow: the flow does not accept this signal: approval (add it to the flow's Accepts)
+# snippet:end
+# snippet:subscription
+stopped after 26 months: moving abroad (generation 3)
+# snippet:end

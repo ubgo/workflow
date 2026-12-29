@@ -1,0 +1,308 @@
+# Children, branches and groups
+
+Maria uploads an album with three photos. Each photo needs a small copy. Two of them take a second. The third file never arrived, and Maria will upload it again tomorrow. The two good photos should be ready now, and tomorrow she should not have to start from nothing.
+
+So each photo gets a run of its own. A run that another run starts is a **child**. The album's run starts three children, waits for them, and hears how each one ended.
+
+## Many children: Spawn
+
+The child is a normal flow. It gets the photo's id and loads the file itself.
+
+<!-- snippet: examples/children/main.go#resize -->
+```go
+// PhotoID names one photo. It is all a child is given.
+type PhotoID struct {
+	Album string `json:"album"`
+	Photo string `json:"photo"`
+}
+
+// Resize makes one thumbnail. It loads the photo itself.
+func Resize(lib *Library) workflow.Flow[PhotoID, string] {
+	return workflow.Define("photo.resize", func(ctx workflow.Ctx, p PhotoID) (string, error) {
+		file, err := workflow.Run(ctx, "load", func(context.Context) (string, error) {
+			return lib.file(p.Photo)
+		}, workflow.ReadOnly())
+		if err != nil {
+			return "", err
+		}
+		return workflow.Run(ctx, "thumbnail", func(context.Context) (string, error) {
+			return "small-" + file, nil // the real work: seconds, or minutes
+		})
+	})
+}
+```
+
+The parent calls [`Spawn`](https://pkg.go.dev/github.com/ubgo/workflow#Spawn) with one input per child. `Spawn` returns at once with a [`Group`](https://pkg.go.dev/github.com/ubgo/workflow#Group). Its [`Done`](https://pkg.go.dev/github.com/ubgo/workflow#Group.Done) is a signal like any other, sent once when every child has ended, so you wait for it with `Wait`. It needs no `Accepts`.
+
+<!-- snippet: examples/children/main.go#group -->
+```go
+// Album is what Maria uploaded.
+type Album struct {
+	ID     string   `json:"id"`
+	Photos []string `json:"photos"`
+}
+
+// ResizeAlbum gives each photo a run of its own and waits for all of them.
+func ResizeAlbum(resize workflow.Flow[PhotoID, string]) workflow.Flow[Album, string] {
+	return workflow.Define("album.resize", func(ctx workflow.Ctx, a Album) (string, error) {
+		ids := make([]PhotoID, len(a.Photos))
+		for i, p := range a.Photos {
+			ids[i] = PhotoID{Album: a.ID, Photo: p}
+		}
+		group, err := workflow.Spawn(ctx, "resize", resize, ids)
+		if err != nil {
+			return "", err
+		}
+		all, err := workflow.Wait(ctx, "resized", group.Done())
+		if err != nil {
+			return "", err
+		}
+		report := fmt.Sprintf("%d ready, %d failed\n", all.Succeeded, all.Failed)
+		for _, c := range all.Children {
+			report += fmt.Sprintf("  %s: %s%s\n", a.Photos[c.Index], c.Out, c.Err)
+		}
+		return report, nil
+	})
+}
+```
+
+<!-- snippet: examples/children/main.go#group-run -->
+```go
+// The library has files for p1 and p2, and none for p3.
+album := Album{ID: "summer", Photos: []string{"p1", "p2", "p3"}}
+saved := []workflow.InlineOption{workflow.Store(filestore.Dir(dir)), workflow.RunIDOf("summer")}
+out, err := workflow.RunInline(ctx, ResizeAlbum(resize), album, saved...)
+if err != nil {
+	return err
+}
+fmt.Fprint(w, out)
+```
+
+<!-- snippet: examples/children/output.txt#group -->
+```text
+2 ready, 1 failed
+  p1: small-beach.jpg
+  p2: small-boat.jpg
+  p3: load#0: photo p3 has no file
+```
+
+The full program is in [examples/children](../../examples/children/main.go).
+
+A failed child does not fail its parent. The [`GroupResult`](https://pkg.go.dev/github.com/ubgo/workflow#GroupResult) counts the ends, and `Children` has them in the order of the inputs. What two out of three means is for your flow to decide.
+
+`Spawn` is one saved call, whatever the number of children, so a parent of ten thousand children still has a short history. Two options help with big groups:
+
+- [`CountsOnly`](https://pkg.go.dev/github.com/ubgo/workflow#CountsOnly) leaves the results of the children out of `Done`. Use it when the numbers are enough.
+- [`ReportEach`](https://pkg.go.dev/github.com/ubgo/workflow#ReportEach) also sends a signal for each child as it ends. Wait on [`Ended`](https://pkg.go.dev/github.com/ubgo/workflow#Group.Ended) once per child you want to hear of.
+
+This one shows the album as soon as two photos are ready:
+
+<!-- snippet: examples/children/main.go#some -->
+```go
+// Preview shows the album as soon as two photos are ready.
+func Preview(resize workflow.Flow[PhotoID, string]) workflow.Flow[[]PhotoID, string] {
+	return workflow.Define("album.preview", func(ctx workflow.Ctx, ids []PhotoID) (string, error) {
+		group, err := workflow.Spawn(ctx, "resize", resize, ids, workflow.ReportEach(), workflow.CountsOnly(), workflow.Detach())
+		if err != nil {
+			return "", err
+		}
+		ready := 0
+		for range group.Size() {
+			c, err := workflow.Wait(ctx, "one", group.Ended())
+			if err != nil {
+				return "", err
+			}
+			if c.Status == workflow.StatusDone {
+				ready++
+			}
+			if ready == 2 {
+				return "two photos are ready", nil
+			}
+		}
+		return "too few photos", nil
+	})
+}
+```
+
+<!-- snippet: examples/children/output.txt#some -->
+```text
+two photos are ready
+```
+
+`RunInline` runs the children one after another. On a server they run at the same time, on as many workers as you have. Those come with the page "Workers and storage".
+
+## The input is who the child is
+
+A child has no name that you give it. It is known by the id of the call that started it and by its input. This is why a restart in the middle of a `Spawn` never makes a child twice: the same photo is the same child.
+
+It also means that **another input is another child**. So pass an id, and let the child load the data. Look at `PhotoID` above: it names the album and the photo, and nothing else. If the photo's caption were in there and somebody corrected a typo in it, the next attempt would start a new child for the same photo, and leave the old one behind. With the id alone it is the same child, and it reads the corrected caption.
+
+Two rules follow:
+
+- Two different items need two different inputs. Put the item's own id in.
+- The place in the list does not matter. Sort the list another way, or add a photo at its front, and each photo keeps its child.
+
+## When a child failed
+
+Maria uploads the lost file. The album's run is over, with one photo missing. Start it again from the call that made the group, with [`ResetFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ResetFrom):
+
+<!-- snippet: examples/children/main.go#again -->
+```go
+lib.Photos["p3"] = "dog.jpg" // Maria uploads the lost file
+again := append(saved, workflow.ResetFrom("resize#0"))
+if out, err = workflow.RunInline(ctx, ResizeAlbum(resize), album, again...); err != nil {
+	return err
+}
+fmt.Fprint(w, out)
+```
+
+<!-- snippet: examples/children/output.txt#again -->
+```text
+3 ready, 0 failed
+  p1: small-beach.jpg
+  p2: small-boat.jpg
+  p3: small-dog.jpg
+```
+
+The same three children start again from their first line, the two good ones too. That is fine for a small copy of a photo. If a child charges a card, read [Recovery](recovery.md) first: it says what a second attempt does with a payment.
+
+## One child: Call
+
+[`Call`](https://pkg.go.dev/github.com/ubgo/workflow#Call) starts one child and waits for its result. It reads like a function call.
+
+<!-- snippet: examples/children/main.go#call -->
+```go
+// Card makes a postcard of one photo: a child makes the small picture, and the
+// parent goes on with its result.
+func Card(resize workflow.Flow[PhotoID, string]) workflow.Flow[PhotoID, string] {
+	return workflow.Define("card.make", func(ctx workflow.Ctx, p PhotoID) (string, error) {
+		small, err := workflow.Call(ctx, "resize", resize, p)
+		var child *workflow.RunError
+		switch {
+		case errors.As(err, &child):
+			return "no card: " + child.Error(), nil
+		case err != nil:
+			return "", err
+		}
+		return "card with " + small, nil
+	})
+}
+```
+
+<!-- snippet: examples/children/main.go#call-run -->
+```go
+for _, photo := range []string{"p1", "p3"} {
+	out, err := workflow.RunInline(ctx, Card(resize), PhotoID{Album: "summer", Photo: photo})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(w, out)
+}
+```
+
+<!-- snippet: examples/children/output.txt#call -->
+```text
+card with small-beach.jpg
+no card: load#0: photo p3 has no file
+```
+
+When the child fails, `Call` returns an error. `errors.As` finds the child's [`RunError`](https://pkg.go.dev/github.com/ubgo/workflow#RunError) in it, with the child's status and its own error. A `Call` takes no `Retry`: the calls inside the child have their own.
+
+### A child that takes too long
+
+[`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) on a `Call` ends the wait with `ErrTimeout` and cancels the child. Sometimes the child should go on: the poster is at the print shop, whether we wait or not. Add [`Detach`](https://pkg.go.dev/github.com/ubgo/workflow#Detach).
+
+<!-- snippet: examples/children/main.go#print -->
+```go
+// Printed says that the print shop is done.
+var Printed = workflow.NewSignal[string]("printed")
+
+// Print waits for the print shop, which may take weeks.
+var Print = workflow.Define("poster.print", func(ctx workflow.Ctx, p PhotoID) (string, error) {
+	return workflow.Wait(ctx, "printed", Printed, workflow.Timeout(60*24*time.Hour))
+}, workflow.Accepts(Printed))
+
+// Poster waits three days for the poster. After that it tells the customer it
+// will take longer, and the print goes on.
+var Poster = workflow.Define("poster.order", func(ctx workflow.Ctx, p PhotoID) (string, error) {
+	number, err := workflow.Call(ctx, "print", Print, p, workflow.Timeout(72*time.Hour), workflow.Detach())
+	if errors.Is(err, workflow.ErrTimeout) {
+		return "your poster takes longer", nil
+	}
+	return "your poster is ready: " + number, err
+})
+```
+
+<!-- snippet: examples/children/output.txt#poster -->
+```text
+your poster takes longer
+```
+
+`Detach` also matters when the parent ends first. A child still running is cancelled then, because nobody is left to hear from it. With `Detach`, on a `Call` or a `Spawn`, it goes on. `Preview` above uses it: it returns after two photos, and the others still get their small copies.
+
+## Two things side by side: Go
+
+For two short reads a child run is too much. [`Go`](https://pkg.go.dev/github.com/ubgo/workflow#Go) runs a function beside the rest of the flow, and [`Get`](https://pkg.go.dev/github.com/ubgo/workflow#Future.Get) waits for its result.
+
+<!-- snippet: examples/children/main.go#branches -->
+```go
+// Cover reads two things at the same time and puts them together.
+func Cover(lib *Library) workflow.Flow[string, string] {
+	return workflow.Define("album.cover", func(ctx workflow.Ctx, album string) (string, error) {
+		title := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
+			return workflow.Run(ctx, "title", func(context.Context) (string, error) { return lib.Title, nil })
+		})
+		photo := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
+			return workflow.Run(ctx, "photo", func(context.Context) (string, error) { return lib.file("p1") })
+		})
+		t, err := title.Get(ctx)
+		if err != nil {
+			return "", err
+		}
+		p, err := photo.Get(ctx)
+		if err != nil {
+			return "", err
+		}
+		return t + " on " + p, nil
+	})
+}
+```
+
+<!-- snippet: examples/children/output.txt#branches -->
+```text
+Summer on beach.jpg
+```
+
+Three rules for a branch:
+
+- **It makes `Do`, `Run` and `Event` calls only.** `Sleep`, `Wait`, `Select`, `Call`, `Spawn` and another `Go` are refused, and the run fails with a message that says so. A branch is for work that is done now. Work that waits goes into a child.
+- **It uses the `ctx` it is given**, not the one of the flow around it.
+- **Each id is used once.** Two branches that call `Run(ctx, "read", ...)` cannot be told apart later. Name them `read-title` and `read-photo`.
+
+Do not use Go's own `go` statement or an `errgroup` to make saved calls. Only the goroutines that `workflow.Go` starts may make them.
+
+## Which one to use
+
+| You have | Use | Why |
+|---|---|---|
+| two or three different things to do now, side by side | `Go` | no extra runs; everything is in one history |
+| one thing that waits, takes long, or that you want to look at and restart by itself | `Call` | it has its own run, history and retries |
+| a list, of any length | `Spawn` | one saved call in the parent, and each item fails alone |
+| a few short steps, one after another | a loop with `Do` | the simplest: the same id each time, and the item's id in the input |
+| a list whose items must go one at a time | a loop with `Do`, or with `Call` when an item waits | the next one starts when the last one ended |
+
+If a loop has hundreds of rounds, the run's own history grows with it. Use `Spawn`, or see `ContinueAsNew` in [Waiting](waiting.md#runs-that-live-for-months).
+
+## Pitfalls
+
+- **Data in the child's input.** A name, a price or a caption may be corrected. Pass the id.
+- **A `Spawn` that nobody waits for.** When the parent ends, its children are cancelled. Wait for `Done`, or say `Detach`.
+- **A wait on `Ended` without `ReportEach`.** That signal never comes, so the wait is refused.
+- **A saved result with everything in it.** The parent reads the results of all its children each time it wakes. Return a path or an id, or use `CountsOnly`.
+- **An index as an id.** `Go` branches named `read-0`, `read-1` change their meaning when the list changes. For a list use `Spawn`.
+
+## Next
+
+- [Waiting](waiting.md): signals, timeouts, and what "waits" means.
+- [Recovery](recovery.md): run a parent or a child again.
+- [Errors and retries](errors-and-retries.md): what a call does before it gives up.

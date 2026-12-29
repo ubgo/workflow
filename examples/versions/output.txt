@@ -1,0 +1,31 @@
+# snippet:story
+monday, version 1
+  charge bob-1
+  => workflow: the run is waiting for signal packed
+tuesday, the new code with the old number
+  => workflow: the code no longer matches this run's history: new call reserve#0 while saved call charge#0 was not reached (the history must match the code exactly: raise the flow's Version and keep the old body for waiting runs)
+tuesday, the new code as version 2
+  => workflow: the run is pinned to another version of this flow: run bob-1 is on version 1, this body is version 2
+wednesday, version 2 with UpgradeFrom(1)
+  ship bob-1
+  => ship-bob-1
+wednesday, a new order
+  reserve maria-2
+  charge maria-2
+  ship maria-2
+  => ship-maria-2
+# snippet:end
+# snippet:billing
+  charge acme: 20 euros, 0 cents
+  charge acme: 0 euros, 2000 cents
+  charge acme: 0 euros, 2000 cents
+# snippet:end
+# snippet:decode
+{Number:4242 Max:0 Country:}
+# snippet:end
+# snippet:required
+workflow: the code no longer matches this run's history: workflow: saved bytes do not decode into this type: the result of card#0, written by pay v1 (main.CardV1), read by pay v1 (main.CardV3): required field max is missing
+# snippet:end
+# snippet:refused
+call card: workflow: misuse: main.Refused has a workflow:"required" field (Max), and the json tag of its field Until means different things to different Go versions, so the required field cannot be checked: give it a json name of letters and digits, or none, and no option but omitempty, omitzero and string
+# snippet:end

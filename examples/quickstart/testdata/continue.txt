@@ -1,0 +1,2 @@
+courier: booked for order 42
+shipped: {Charge:ch_42 Label:label_42}

@@ -1,0 +1,316 @@
+# Waiting
+
+Alice paid 42.50 for a taxi and wants it back. Bob has to say yes. He may answer in a minute, on Tuesday, or never. The code that pays Alice should read as if he answered at once, and no program should sit there holding a connection until he does.
+
+A flow waits for him in one line. The run is saved, the function stops, and nothing runs until an answer arrives. Then the function runs again from its top, gets back everything it had saved, and goes on after the wait.
+
+## Ask a person
+
+An answer reaches a run as a **signal**: a name and a type.
+
+<!-- snippet: examples/waiting/main.go#signal -->
+```go
+// Decision is what Bob answers.
+type Decision struct {
+	Approved bool   `json:"approved"`
+	By       string `json:"by"`
+}
+
+// Approval carries a Decision into a waiting run.
+var Approval = workflow.NewSignal[Decision]("approval")
+```
+
+The flow lists the signals it takes in [`Accepts`](https://pkg.go.dev/github.com/ubgo/workflow#Accepts), and takes one with [`Wait`](https://pkg.go.dev/github.com/ubgo/workflow#Wait).
+
+<!-- snippet: examples/waiting/main.go#expense -->
+```go
+// Expense is what Alice wants back.
+type Expense struct {
+	ID    string `json:"id"`
+	Who   string `json:"who"`
+	Cents int64  `json:"cents"`
+}
+
+// Approve asks Bob and gives him two days.
+var Approve = workflow.Define("expense.approve", func(ctx workflow.Ctx, e Expense) (string, error) {
+	question := fmt.Sprintf("Pay %s %d.%02d for %s?", e.Who, e.Cents/100, e.Cents%100, e.ID)
+	if err := workflow.Event(ctx, "asked", question); err != nil {
+		return "", err
+	}
+	d, err := workflow.Wait(ctx, "approval", Approval, workflow.Timeout(48*time.Hour))
+	switch {
+	case errors.Is(err, workflow.ErrTimeout):
+		return "nobody answered in time", nil
+	case err != nil:
+		return "", err
+	case !d.Approved:
+		return "refused by " + d.By, nil
+	}
+	return "approved by " + d.By, nil
+}, workflow.Accepts(Approval))
+```
+
+The [`Event`](https://pkg.go.dev/github.com/ubgo/workflow#Event) before the wait saves one line in the run's history. It is what a person sees who asks "what is this run waiting for?", so write the question there, in words.
+
+Here we run the flow with [`RunInline`](https://pkg.go.dev/github.com/ubgo/workflow#RunInline), in this process and with no server. [`Answers`](https://pkg.go.dev/github.com/ubgo/workflow#Answers) gives it a function that plays Bob. It is asked with a [`Waiting`](https://pkg.go.dev/github.com/ubgo/workflow#Waiting), which holds the event's text, and it returns the answer as JSON.
+
+<!-- snippet: examples/waiting/main.go#answers -->
+```go
+// bob answers what the run asks. A real one would print the question and read a
+// line from the terminal.
+func bob(w io.Writer) workflow.InlineOption {
+	return workflow.Answers(func(_ context.Context, asked workflow.Waiting) ([]byte, error) {
+		fmt.Fprintf(w, "bob is asked: %s (signal %s, call %s)\n", asked.Event, asked.Signal, asked.Key)
+		return json.Marshal(Decision{Approved: true, By: "bob"})
+	})
+}
+```
+
+<!-- snippet: examples/waiting/main.go#run -->
+```go
+out, err := workflow.RunInline(ctx, Approve, e, bob(w))
+if err != nil {
+	return err
+}
+fmt.Fprintln(w, out)
+```
+
+<!-- snippet: examples/waiting/output.txt#run -->
+```text
+bob is asked: Pay alice 42.50 for taxi-7? (signal approval, call approval#0)
+approved by bob
+```
+
+The full program is in [examples/waiting](../../examples/waiting/main.go).
+
+## Waiting is not an error
+
+Bob is not always there. Return [`ErrWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) from `Answers`, or give no `Answers` at all, and `RunInline` returns with that error. With a [`Store`](https://pkg.go.dev/github.com/ubgo/workflow#Store) the run is kept in a folder, and a later process goes on with it.
+
+<!-- snippet: examples/waiting/main.go#later -->
+```go
+saved := []workflow.InlineOption{workflow.Store(filestore.Dir(dir)), workflow.RunIDOf("taxi-7")}
+
+// Monday: nobody is there to answer, so the run is saved and RunInline returns.
+_, err := workflow.RunInline(ctx, Approve, e, saved...)
+fmt.Fprintln(w, "monday:", err)
+fmt.Fprintln(w, "still waiting:", errors.Is(err, workflow.ErrWaiting))
+
+// Tuesday, another process: the same run goes on.
+out, err := workflow.RunInline(ctx, Approve, e, append(saved, bob(w))...)
+fmt.Fprintln(w, "tuesday:", out, err)
+```
+
+<!-- snippet: examples/waiting/output.txt#later -->
+```text
+monday: workflow: the run is waiting for signal approval
+still waiting: true
+bob is asked: Pay alice 42.50 for taxi-7? (signal approval, call approval#0)
+tuesday: approved by bob <nil>
+```
+
+The error is for the caller of `RunInline`, who has no result yet. The flow itself never sees it. While the run waits, `Wait` does not return at all: the function is stopped right there, and the lines below it do not run. So `if err != nil` after a `Wait` is only about real ends: the time ran out, or something is wrong. You never write a check for "not yet".
+
+One thing does run at each stop: a `defer`. It runs every time the function stops at a wait, not only at the end of the run. Use it to unlock or close something, never to send a mail or to write "finished".
+
+## When nobody answers
+
+[`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) on a `Wait` ends it with [`ErrTimeout`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). The time counts from the moment the run first reached the wait, and the deadline is saved, so a restart does not start it again. An answer that comes at or after the deadline does not count, even if the run looks at it late.
+
+To try this without waiting two days, give the run a fake [`Clock`](https://pkg.go.dev/github.com/ubgo/workflow#Clock). `RunInline` moves it forward to the next moment something is due.
+
+<!-- snippet: examples/waiting/main.go#timeout -->
+```go
+func runTimeout(ctx context.Context, w io.Writer, e Expense) error {
+	friday := clock.NewFake(time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC))
+	out, err := workflow.RunInline(ctx, Approve, e, workflow.Clock(friday))
+	fmt.Fprintf(w, "%s: %s\n", friday.Now().Format("Mon 15:04"), out)
+	return err
+}
+```
+
+<!-- snippet: examples/waiting/output.txt#timeout -->
+```text
+Sun 09:00: nobody answered in time
+```
+
+What the wait took, or that it timed out, is saved. Every later pass over the function gets the same answer from it.
+
+## The first of several things
+
+An order is held until it is paid, or cancelled, or three days old. [`Select`](https://pkg.go.dev/github.com/ubgo/workflow#Select) waits for all of them, and runs the case of the one that came first. The signals may have different types.
+
+<!-- snippet: examples/waiting/main.go#select -->
+```go
+// Paid and Cancelled are the two things that may happen to an open order.
+var (
+	Paid      = workflow.NewSignal[string]("paid")
+	Cancelled = workflow.NewSignal[string]("cancelled")
+)
+
+// Hold keeps an order for three days: until it is paid, cancelled or too old.
+var Hold = workflow.Define("order.hold", func(ctx workflow.Ctx, order string) (string, error) {
+	return workflow.Select(ctx, "ending",
+		workflow.On(Paid, func(ctx workflow.Ctx, receipt string) (string, error) {
+			return "ship " + order + ", receipt " + receipt, nil
+		}),
+		workflow.On(Cancelled, func(ctx workflow.Ctx, reason string) (string, error) {
+			return "drop " + order + ": " + reason, nil
+		}),
+		workflow.OnTimeout(72*time.Hour, func(ctx workflow.Ctx) (string, error) {
+			return "drop " + order + ": not paid in three days", nil
+		}),
+	)
+}, workflow.Accepts(Paid, Cancelled))
+```
+
+Run once with a customer who pays, and once with one who does nothing:
+
+<!-- snippet: examples/waiting/output.txt#select -->
+```text
+ship order-42, receipt r-1
+drop order-42: not paid in three days
+```
+
+The choice is one saved decision, so a restart never picks another case. A case function gets the flow's `Ctx` and may make saved calls of its own. A signal that lost stays kept: a later wait on `cancelled` would still get it.
+
+## Early signals, late signals
+
+A signal may arrive before the flow gets to its wait: Bob approves while the run still sleeps. It is **kept**, and the wait takes it the moment it is reached. Signals of one name are taken in the order they came, each by one wait.
+
+Sometimes an old answer must not count. This flow asks for the sales figures of each month. If somebody sends January twice, the second one must not be read as February. [`SinceReached`](https://pkg.go.dev/github.com/ubgo/workflow#SinceReached) makes a wait take only what came after the run reached it.
+
+<!-- snippet: examples/waiting/main.go#monthly -->
+```go
+// Report asks for the figures of each month, and takes only figures that came
+// after it asked.
+var Report = workflow.Define("figures.quarter", func(ctx workflow.Ctx, months []string) (string, error) {
+	got := ""
+	for _, m := range months {
+		n, err := workflow.Wait(ctx, "figures", Figures, workflow.SinceReached(), workflow.Timeout(5*24*time.Hour))
+		if errors.Is(err, workflow.ErrTimeout) {
+			got += m + ": missing. "
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		got += fmt.Sprintf("%s: %d. ", m, n)
+	}
+	return got, nil
+}, workflow.Accepts(Figures))
+
+// Figures are one month's sales.
+var Figures = workflow.NewSignal[int]("figures")
+```
+
+## How an answer reaches a run
+
+With `RunInline` it is the `Answers` function, as above. When runs live on a server, your web handler calls [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) with the run, the signal and the value. The host keeps the signal, wakes the run, and a worker goes on with it. A [`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID), such as the id of a webhook, makes a second delivery of the same message count once. The hosts come with the page "Workers and storage". The flow does not change.
+
+A signal the flow does not list in `Accepts` is refused where it is sent. A flow that waits for one it forgot to list fails at the wait and says so:
+
+<!-- snippet: examples/waiting/output.txt#forgot -->
+```text
+approval#0: workflow: the flow does not accept this signal: approval (add it to the flow's Accepts)
+```
+
+A waiting run remembers the signal's name. Renaming the Go type `Decision`, or moving it to another package, changes nothing. If you want the type to be part of what is remembered, give it a name that you own: `Approval.TypeName("decision")`. See [`TypeName`](https://pkg.go.dev/github.com/ubgo/workflow#Signal.TypeName). Changing that name later stops the runs that wait under the old one.
+
+## Wait for time
+
+[`Sleep`](https://pkg.go.dev/github.com/ubgo/workflow#Sleep) is a wait with no signal. The run keeps the date it wakes at, and nothing is held meanwhile.
+
+<!-- snippet: examples/waiting/main.go#sleep -->
+```go
+// Remind writes to a new customer a week after they joined.
+var Remind = workflow.Define("customer.remind", func(ctx workflow.Ctx, name string) (string, error) {
+	if err := workflow.Sleep(ctx, "first-week", 7*24*time.Hour); err != nil {
+		return "", err
+	}
+	return "how is it going, " + name + "?", nil
+})
+```
+
+<!-- snippet: examples/waiting/main.go#sleep-run -->
+```go
+monday := clock.NewFake(time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC))
+out, err := workflow.RunInline(ctx, Remind, "maria", workflow.Clock(monday))
+fmt.Fprintf(w, "%s: %s\n", monday.Now().Format(time.DateOnly), out)
+```
+
+<!-- snippet: examples/waiting/output.txt#sleep -->
+```text
+2026-03-09: how is it going, maria?
+```
+
+With the real clock and no store, `RunInline` really waits that week. With a store it returns `ErrWaiting`, and somebody has to run it again after the date. A server does that by itself.
+
+## Runs that live for months
+
+Every time a run wakes it reads its whole history. A subscription that charges once a month for years would read more each time, and a run has a limit on how much it saves. So let it start afresh now and then with [`ContinueAsNew`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.ContinueAsNew).
+
+<!-- snippet: examples/waiting/main.go#subscription -->
+```go
+// Plan is all the next generation needs to know about the months before.
+type Plan struct {
+	Customer string `json:"customer"`
+	Month    int    `json:"month"`
+}
+
+// Stop ends a subscription.
+var Stop = workflow.NewSignal[string]("stop")
+
+// Subscription charges once a month until the customer stops it. After every
+// twelve months it goes on as a new generation.
+func Subscription(charge workflow.Action[Plan, string]) workflow.Flow[Plan, string] {
+	self := workflow.Ref[Plan, string]("subscription")
+	return workflow.Define("subscription", func(ctx workflow.Ctx, p Plan) (string, error) {
+		for range 12 {
+			reason, err := workflow.Wait(ctx, "stop", Stop, workflow.Timeout(30*24*time.Hour))
+			if err == nil {
+				return fmt.Sprintf("stopped after %d months: %s (generation %d)", p.Month, reason, workflow.Info(ctx).Generation), nil
+			}
+			if !errors.Is(err, workflow.ErrTimeout) {
+				return "", err
+			}
+			p.Month++
+			if _, err := workflow.Do(ctx, "charge", charge, p); err != nil {
+				return "", err
+			}
+		}
+		return "", self.ContinueAsNew(ctx, p)
+	}, workflow.Accepts(Stop))
+}
+```
+
+<!-- snippet: examples/waiting/output.txt#subscription -->
+```text
+stopped after 26 months: moving abroad (generation 3)
+```
+
+`ContinueAsNew` acts like a `return`: it ends this **generation** of the run and starts the next one with the input you give it. Everything the next one must know goes into that input.
+
+| The next generation keeps | It starts without |
+|---|---|
+| the run's id, and its key if it has one | the saved calls and their results |
+| the signals that no wait has taken | the variables of the function, but for the input |
+| the version of the code it started on ([Versions](versions.md)) | the count of calls: the first `charge` is `charge#0` again |
+| the labels, and the deadline of a `Timeout` given to `Define` | |
+
+`self` is a [`Ref`](https://pkg.go.dev/github.com/ubgo/workflow#Ref): a flow cannot use its own variable while it is being defined, so it names itself. [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info)`(ctx).Generation` counts from 1.
+
+## Pitfalls
+
+- **`time.Sleep` in a flow.** It holds the process and is forgotten at a restart. Use `Sleep`. For the same reason, never wait on a Go channel for a person.
+- **A `defer` that tells somebody.** It runs at each stop. Put the message in a call at the end of the function.
+- **A lock held over a wait.** Unlock with `defer`, or the next pass finds it locked.
+- **One signal name for two questions.** A second answer to the first question is taken by the second one. Use two names, or `SinceReached`.
+- **Waiting in a `Go` branch.** It is refused. Work that waits beside other work is a [child run](children.md).
+- **A year of work in one generation.** Use `ContinueAsNew` after a number of rounds you choose, and call it at the end of a round, after every call of that round.
+
+## Next
+
+- [Children, branches and groups](children.md): waiting for other runs.
+- [Flows and calls](flows-and-calls.md): what is saved, and why the function runs again from its top.
+- [Versions](versions.md): changing the code while runs wait.

@@ -1,0 +1,216 @@
+# Running inline
+
+Bob releases version 1.4 of widgets from his laptop. His tool builds an image, asks "switch production?", and switches. He wants to rehearse it first. He may close the laptop at the question. And if the switch fails, he does not want to build again. For that he needs no server, no database and no worker. He needs [`workflow.RunInline`](https://pkg.go.dev/github.com/ubgo/workflow#RunInline) and a folder.
+
+`RunInline` runs a flow in the calling process and returns its result. It fits a script, a CI job or a tool that ships as one binary. The tool of this page is [examples/inline](../../examples/inline/main.go).
+
+## The flow
+
+<!-- snippet: examples/inline/main.go#flow -->
+```go
+var Confirm = workflow.NewSignal[bool]("confirm")
+
+func Release(build, swap Step) workflow.Flow[string, string] {
+	return workflow.Define("release", func(ctx workflow.Ctx, version string) (string, error) {
+		image, err := workflow.Do(ctx, "build", build, version)
+		if err != nil {
+			return "", err
+		}
+		if err := workflow.Event(ctx, "ask", "switch production to "+image+"?"); err != nil {
+			return "", err
+		}
+		ok, err := workflow.Wait(ctx, "confirm", Confirm)
+		if err != nil || !ok {
+			return "kept the old version", err
+		}
+		_, err = workflow.Do(ctx, "switch", swap, version)
+		return "production runs " + image, err
+	}, workflow.Accepts(Confirm))
+}
+```
+
+## The tool
+
+The tool is a list of options and one call.
+
+<!-- snippet: examples/inline/main.go#options -->
+```go
+opts := []workflow.InlineOption{workflow.Answers(prompt(in, t.out))}
+if *rehearse {
+	opts = append(opts, workflow.DryRun())
+} else {
+	opts = append(opts,
+		workflow.Store(filestore.Dir(t.dir)),
+		workflow.RunIDOf(workflow.RunID("release-"+version)))
+}
+if *from != "" {
+	opts = append(opts, workflow.ResetFrom(*from))
+}
+result, err := workflow.RunInline(ctx, t.flow, version, opts...)
+```
+
+This is Bob's day with it. He rehearses, then starts the release and closes the terminal at the question. Later he says yes, and the switch fails. He repairs the load balancer and tries that step again.
+
+<!-- snippet: examples/inline/testdata/output.txt -->
+```text
+$ release -n 1.4
+build 1.4: would run
+switch production to widgets:1.4? (yes/no) yes
+switch 1.4: would run
+production runs widgets:1.4
+$ release 1.4
+build 1.4: done
+switch production to widgets:1.4? (yes/no)
+no answer yet: run the same command again to go on
+$ release 1.4
+switch production to widgets:1.4? (yes/no) yes
+switch#0: the load balancer does not answer
+to try it again: release -from switch#0 1.4
+$ release 1.4
+switch#0: the load balancer does not answer
+to try it again: release -from switch#0 1.4
+$ release -from switch#0 1.4
+switch 1.4: done
+production runs widgets:1.4
+$ release 1.4
+production runs widgets:1.4
+```
+
+The image was built once. The rest of this page takes the options one by one.
+
+## A name for the run
+
+[`workflow.RunIDOf`](https://pkg.go.dev/github.com/ubgo/workflow#RunIDOf) names the run, and a second `RunInline` with the same id goes on with it. Take the id from what the work is about: `release-1.4`, `order-42`, `import-2026-03-01`.
+
+What happens depends on the state of the saved run:
+
+| The run is | `RunInline` with the same id |
+|---|---|
+| new | starts it |
+| stopped by a kill, a crash or Ctrl-C | runs the function from the top; finished calls return their saved results, and the call that was running runs again |
+| waiting | goes on if there is an answer or the time is over, else returns `ErrWaiting` again |
+| done | returns the saved output and runs nothing |
+| failed at a call | returns the same failure and does not run the call again |
+| failed by the function's own error, after a saved call | runs the function again over what was saved |
+| stopped as changed: the code made other calls than the saved ones | runs the function again, so it goes on once the code fits |
+
+An id belongs to one input. The same id with another input is refused with [`ErrKeyConflict`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). Without `RunIDOf` every `RunInline` is a new run.
+
+## Files
+
+[`workflow.Store`](https://pkg.go.dev/github.com/ubgo/workflow#Store) says where the run is kept, and [`filestore.Dir`](https://pkg.go.dev/github.com/ubgo/workflow/filestore#Dir) is a store in a folder. Without a store the run is in memory and gone when `RunInline` returns.
+
+Each run gets a sub-folder named by its id. It holds the input, the result or error of every finished call, the answers, the state of the run and its output, as JSON files. The folder is made at the first write. Three things to know about it:
+
+- **It holds your data in the clear.** Inputs and results are readable by whoever can read the folder. [Secrets](secrets.md) says what must not go in there, and how to encrypt it.
+- **One process runs a run at a time.** A second one with the same id gets an error that says the run is in use by another process. The system frees the lock when a process dies, so a kill leaves nothing to clean up.
+- **Nothing is deleted for you.** To forget a finished run, remove its sub-folder while no program uses it.
+
+The file store needs the file locks of Linux, macOS or another Unix. On Windows it returns an error at the first use.
+
+## After a kill
+
+A call is written to disk when it finishes, and the next one starts after that. If the process dies between two calls, nothing is lost. If it dies inside a call, the library cannot know whether the work was done, so the next `RunInline` runs that call again. The key from [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) is the same both times. Send it to a service that drops repeated requests, or write the action so that a second run does no harm, as a build does. The [quickstart](../start/quickstart.md) kills a program this way, for you to try.
+
+Cancelling the `ctx` you gave to `RunInline` stops the run in the same way. You get the error of the `ctx`, and the run can go on later.
+
+## A rehearsal
+
+[`workflow.DryRun`](https://pkg.go.dev/github.com/ubgo/workflow#DryRun) runs the flow without its effects. Each `Do` calls the action's own `DryRun` method:
+
+<!-- snippet: examples/inline/main.go#step -->
+```go
+// Step is one action of the release. It can rehearse itself.
+type Step struct {
+	name string
+	out  io.Writer
+	do   func() error
+}
+
+func (s Step) Name() string    { return s.name }
+func (s Step) CanDryRun() bool { return true }
+
+func (s Step) Run(ctx context.Context, version string) (string, error) {
+	if s.do != nil {
+		if err := s.do(); err != nil {
+			return "", err
+		}
+	}
+	fmt.Fprintf(s.out, "%s %s: done\n", s.name, version)
+	return "widgets:" + version, nil
+}
+
+func (s Step) DryRun(ctx context.Context, version string) (string, error) {
+	fmt.Fprintf(s.out, "%s %s: would run\n", s.name, version)
+	return "widgets:" + version, nil
+}
+```
+
+The flow gets the value that `DryRun` returns and goes on with it, so return something that looks real. An action with no such method that does not say it only reads fails the rehearsal with [`ErrNoDryRun`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables), and its work is not done. A small [`workflow.Run`](https://pkg.go.dev/github.com/ubgo/workflow#Run) that only reads joins in with the option [`workflow.ReadOnly`](https://pkg.go.dev/github.com/ubgo/workflow#ReadOnly).
+
+A rehearsal is always a run of its own. The real run never finds it. Leave the store out, as Bob's tool does: with a store, every rehearsal adds a sub-folder.
+
+## A person at the prompt
+
+When the flow waits for a signal, `RunInline` asks the function in [`workflow.Answers`](https://pkg.go.dev/github.com/ubgo/workflow#Answers). It gets a [`workflow.Waiting`](https://pkg.go.dev/github.com/ubgo/workflow#Waiting), with the name of the signal, the time limit, and in `Event` the last line the flow wrote with `workflow.Event`. That line is the question. It returns the signal's payload as JSON:
+
+<!-- snippet: examples/inline/main.go#prompt -->
+```go
+// prompt asks the person at the terminal. No line to read means no answer now.
+func prompt(in io.Reader, out io.Writer) func(context.Context, workflow.Waiting) ([]byte, error) {
+	lines := bufio.NewScanner(in)
+	return func(ctx context.Context, w workflow.Waiting) ([]byte, error) {
+		fmt.Fprint(out, w.Event, " (yes/no) ")
+		if !lines.Scan() {
+			return nil, workflow.ErrWaiting
+		}
+		return json.Marshal(strings.TrimSpace(lines.Text()) == "yes")
+	}
+}
+```
+
+Return [`workflow.ErrWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) for "no answer now". The run is then saved as waiting, and `RunInline` returns an error that matches `ErrWaiting`. An answer that does not fit the type of the signal is not saved: `RunInline` returns an error, and the person can run the command again. An answer that was taken is saved, and the question is not asked again.
+
+## What comes back
+
+A run that did not end well gives a [`*workflow.RunError`](https://pkg.go.dev/github.com/ubgo/workflow#RunError). It says where the run stands and which call failed. Bob's tool turns that into the next command to type:
+
+<!-- snippet: examples/inline/main.go#errors -->
+```go
+var stopped *workflow.RunError
+switch {
+case errors.Is(err, workflow.ErrWaiting):
+	fmt.Fprintln(t.out, "\nno answer yet: run the same command again to go on")
+	return nil
+case errors.As(err, &stopped) && stopped.FromCall():
+	fmt.Fprintln(t.out, err)
+	fmt.Fprintf(t.out, "to try it again: release -from %s %s\n", stopped.Call, version)
+	return nil
+case err != nil:
+	return err
+}
+fmt.Fprintln(t.out, result)
+```
+
+A failed call is a saved answer, so Bob's second try printed the same error and touched nothing. [`workflow.ResetFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ResetFrom) runs the flow again from one of its calls and keeps what came before, and [Recovery](recovery.md) says when that is safe. For an error that passes by itself, such as a network that is down for a second, give the call a [`workflow.Retry`](https://pkg.go.dev/github.com/ubgo/workflow#Retry) policy. `RunInline` waits between the tries and goes on.
+
+## What it does not do
+
+- **Nothing wakes a waiting run.** With a store, a flow that reaches `Sleep(ctx, "pause", 24*time.Hour)` is saved, and `RunInline` returns `ErrWaiting`. Tomorrow nothing happens until somebody runs the command again. A cron entry can do that.
+- **Without a store it waits in place.** The same sleep holds the goroutine for 24 hours, since there is nowhere to keep the run.
+- **There are no workers.** The flow runs here, and its children run one after another. Nothing is taken over by another machine, no schedule fires, and queues and limits have no effect.
+
+When several processes must share the runs, the flow stays as it is and the host changes. The page "Workers and storage" comes with that host.
+
+## Pitfalls
+
+- **An id that changes on every start**, such as one with the time in it, never finds the old run.
+- **`ErrWaiting` is not a failure.** A script that treats every error as one reports an alarm for a run that only waits. Test for it first, as the tool does.
+- **A plain job that failed cannot go on.** It has no saved call to go on from, so the same id returns [`ErrMisuse`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) with the text `reset it from "~body"`. Use `ResetFrom("~body")` to run it whole again.
+- **A new version of your tool meets old runs.** A run that waits in the folder was made by the old code. [Versions](versions.md) explains what you may change.
+
+## Next
+
+- [Waiting](waiting.md): sleeps, signals and time limits.
+- [Recovery](recovery.md): what a reset keeps and what it repeats.
+- [Testing flows](../start/testing.md): `RunInline` with a fake clock.

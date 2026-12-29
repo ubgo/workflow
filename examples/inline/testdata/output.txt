@@ -1,0 +1,21 @@
+$ release -n 1.4
+build 1.4: would run
+switch production to widgets:1.4? (yes/no) yes
+switch 1.4: would run
+production runs widgets:1.4
+$ release 1.4
+build 1.4: done
+switch production to widgets:1.4? (yes/no) 
+no answer yet: run the same command again to go on
+$ release 1.4
+switch production to widgets:1.4? (yes/no) yes
+switch#0: the load balancer does not answer
+to try it again: release -from switch#0 1.4
+$ release 1.4
+switch#0: the load balancer does not answer
+to try it again: release -from switch#0 1.4
+$ release -from switch#0 1.4
+switch 1.4: done
+production runs widgets:1.4
+$ release 1.4
+production runs widgets:1.4

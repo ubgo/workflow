@@ -1,0 +1,7 @@
+log: telling maria
+mail to maria: please approve 240 EUR for bob
+monday: result "", error: workflow: the run is waiting for signal approval
+log: telling maria
+log: telling maria
+bank: paid 240 EUR to bob
+tuesday: result "tx_7", error: <nil>

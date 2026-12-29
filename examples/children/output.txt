@@ -1,0 +1,25 @@
+# snippet:group
+2 ready, 1 failed
+  p1: small-beach.jpg
+  p2: small-boat.jpg
+  p3: load#0: photo p3 has no file
+# snippet:end
+# snippet:again
+3 ready, 0 failed
+  p1: small-beach.jpg
+  p2: small-boat.jpg
+  p3: small-dog.jpg
+# snippet:end
+# snippet:branches
+Summer on beach.jpg
+# snippet:end
+# snippet:call
+card with small-beach.jpg
+no card: load#0: photo p3 has no file
+# snippet:end
+# snippet:some
+two photos are ready
+# snippet:end
+# snippet:poster
+your poster takes longer
+# snippet:end

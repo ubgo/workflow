@@ -1,0 +1,213 @@
+# Secrets
+
+Alice connects her shop, acme, and types in its API token. The flow that reads her orders gets the token as input. From then on the token is in the run's history: in the database, in every backup, on the screen of anyone who looks at the run, months after she changed it.
+
+A flow should never save a secret. This page shows how to make sure of that, and how to encrypt the rest.
+
+## Mark the type
+
+Give the type a method named `WorkflowSecret`. It does nothing; it is a mark, so the type imports nothing from this library:
+
+<!-- snippet: examples/secrets/main.go#token -->
+```go
+// Token is an API token. The method says: never save me.
+type Token string
+
+func (Token) WorkflowSecret() {}
+
+type Connect struct {
+	Shop  string `json:"shop"`
+	Token Token  `json:"token"`
+}
+```
+
+<!-- snippet: examples/secrets/main.go#refused -->
+```go
+connect := workflow.Define("connect", func(ctx workflow.Ctx, in Connect) (string, error) {
+	return "connected " + in.Shop, nil
+})
+_, err := workflow.RunInline(ctx, connect, Connect{Shop: "acme", Token: "made-up"})
+fmt.Fprintln(w, err)
+```
+
+```text
+workflow: a secret value would be saved: .Token is a main.Connect holding one: pass a reference (a name, a vault path) and resolve it inside the action
+```
+
+The error is [ErrSecret](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables), and it names the field, never the value.
+
+## Pass a reference
+
+Put the token's *name* in the input, and read the token inside the action. The value then lives only in that action's memory:
+
+<!-- snippet: examples/secrets/main.go#reference -->
+```go
+type Shop struct {
+	Name      string `json:"name"`
+	TokenName string `json:"token_name"` // where the token is, never the token
+}
+
+type Sync struct {
+	vault map[string]Token // your secret store
+}
+
+func (Sync) Name() string { return "shop.sync" }
+
+func (s Sync) Run(ctx context.Context, shop Shop) (int, error) {
+	token, ok := s.vault[shop.TokenName]
+	if !ok {
+		return 0, fmt.Errorf("no token named %s", shop.TokenName)
+	}
+	return ordersOf(shop.Name, token), nil
+}
+```
+
+<!-- snippet: examples/secrets/main.go#accepted -->
+```go
+sync := workflow.Define("sync", func(ctx workflow.Ctx, shop Shop) (int, error) {
+	return workflow.Do(ctx, "sync", action, shop)
+})
+orders, err := workflow.RunInline(ctx, sync, Shop{Name: "acme", TokenName: "shops/acme"})
+```
+
+```text
+orders: 12 <nil>
+```
+
+There is a second gain. When Alice changes her token, a run that waits for a week reads the new one.
+
+## What is checked, and where
+
+Every value is checked before it is saved, and before it is encrypted:
+
+| Value | What a secret in it does |
+|---|---|
+| the input of a run | the run is not created |
+| the input of a call | the run fails, and the action does not run |
+| the result of a call | the call fails and is not retried. The action has run |
+| the output of a run | the run fails |
+| a signal, the attributes of an `Event`, a `Progress` value | it is refused |
+| a registered error type | only its code is kept, never its fields |
+
+The check follows structs, slices, maps, pointers and interfaces, through everything that `encoding/json` writes. A field tagged `json:"-"` is not written, so it may hold a token.
+
+The mark is all the check knows. A token in a plain `string` is **not** found.
+
+### In doubt it refuses
+
+The check does not guess. These are refused too:
+
+- **An empty value.** An empty `Token` is refused like a full one, even with `omitempty`. A nil `*Token` is accepted.
+- **A shadowed field.** An outer `Token string` hides the `Token` of an embedded struct, so JSON writes only the outer one. The check refuses it anyway. Rename or remove the inner field, or tag it `json:"-"`.
+- **An odd tag.** Go versions do not all read an unknown option, as in `json:"token,hidden"`, the same way. The check then looks inside the field, whatever methods its type has.
+
+### A type that writes itself
+
+If a type has its own `MarshalJSON` or `MarshalText`, it decides what is saved, and the check does not look inside:
+
+<!-- snippet: examples/secrets/main.go#masked -->
+```go
+func (m Masked) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string]string{"shop": m.Shop, "token": "(hidden)"})
+}
+```
+
+This is accepted, although `Masked` has a `Token` field. If such a method writes the real token, it is saved. The flow gets what was saved, so here it reads `(hidden)`, not the token. A type that has the mark itself is refused whatever methods it has.
+
+## Error text is saved in plain
+
+When a call or a run fails, the text of its error is saved as it is. A registered error type is saved with its fields. **Neither is ever encrypted.** So keep tokens, addresses and card data out of errors. Look at what your HTTP client puts in its errors: a URL with a token in the query is a common leak.
+
+## Encrypt the payloads
+
+A name or an address is not a secret of this kind, because the flow needs it. But you may not want it readable in the database. An encrypting codec solves that. It belongs to the store, so the flow does not change:
+
+<!-- snippet: examples/secrets/main.go#codec -->
+```go
+encrypted, err := codec.Encrypted(codec.JSON(), keys)
+if err != nil {
+	return nil, err
+}
+return journal.WithCodec(filestore.Dir(dir), encrypted), nil
+```
+
+[codec.Encrypted](https://pkg.go.dev/github.com/ubgo/workflow/codec#Encrypted) wraps another codec, here the JSON one, and [journal.WithCodec](https://pkg.go.dev/github.com/ubgo/workflow/journal#WithCodec) gives it to a store. It needs two kinds of keys, and you may not use one secret for both:
+
+- **`Seal`** encrypts the payloads, with AES-256-GCM. Each secret has exactly 32 bytes.
+- **`Hash`** makes the short hashes by which inputs are compared and call keys are built. Each secret has at least 32 bytes. Without it, somebody with a copy of the store could test guesses: "is this the hash of maria?"
+
+<!-- snippet: examples/secrets/main.go#key -->
+```go
+// newKey makes a key of 32 random bytes. In an app, read them from your
+// secret store.
+func newKey(id string) codec.Key {
+	secret := make([]byte, 32)
+	_, _ = rand.Read(secret) // never fails
+	return codec.Key{ID: id, Secret: secret}
+}
+```
+
+<!-- snippet: examples/secrets/main.go#keys -->
+```go
+first := codec.Keys{Seal: []codec.Key{newKey("seal-1")}, Hash: []codec.Key{newKey("hash-1")}}
+```
+
+The example prints a letter for Maria, and then searches the files for her name. Then it lets a flow fail with her name in the error:
+
+```text
+plain store holds the name: true
+encrypted store holds the name: false
+error: no address for maria
+after the error it holds the name: true
+```
+
+A payload opens only in the run it was made for, or in a later run with the same run key. One that was changed, or copied into any other run, does not open.
+
+### Change a key
+
+The first key of each list is in use. The others only read. Each payload carries the id of its key, so old and new can live side by side. Change a key in two deploys:
+
+<!-- snippet: examples/secrets/main.go#rotate -->
+```go
+second := newKey("seal-2")
+readBoth := codec.Keys{Seal: []codec.Key{first.Seal[0], second}, Hash: first.Hash}  // deploy 1, everywhere
+useSecond := codec.Keys{Seal: []codec.Key{second, first.Seal[0]}, Hash: first.Hash} // deploy 2
+tooEarly := codec.Keys{Seal: []codec.Key{second}, Hash: first.Hash}                 // the old key is gone
+```
+
+1. Add the new key in **second** place, everywhere. Now every process can read what it will meet.
+2. Move it to the **first** place. New payloads use it.
+
+Keep the old key. Saved payloads are not encrypted again, so without it they cannot be read:
+
+```text
+deploy 1: "printed for maria" <nil>
+deploy 2: "printed for maria" <nil>
+old key dropped: "" the output of run letter-1: workflow: the codec cannot work now: workflow: this host does not hold seal:seal-1
+```
+
+The run is not damaged: put the key back and it works again. The same steps hold for a `Hash` key. Drop an old key only when no saved run that used it will be read again; the library cannot know when that is. Never use an id again for another secret.
+
+### What encryption does not cover
+
+These stay readable, because the store has to find and show runs by them:
+
+- error text and registered error values
+- the names of flows, actions, signals, call ids and Go types
+- run ids and run keys, so never build one from an email address; use your own id
+- labels, times, statuses and the number of tries
+
+And encryption does not lift the check at the top of this page: a marked value is refused in an encrypted store too.
+
+## Pitfalls
+
+- **The mark is on the field's type, not on the data.** Copying a token into a `string` removes the protection. Keep the marked type until the line that sends it.
+- **A secret in a result.** An action that creates a token returns its name, and puts the token in your secret store itself.
+- **Keys in the code.** Read them from your secret store at start. Losing a `Seal` key loses the payloads.
+- **One key for ever.** A `Seal` key is good for about four billion payloads. Change it well before.
+
+## Next
+
+- [Flows and calls](flows-and-calls.md): what is saved, and when.
+- [Errors and retries](errors-and-retries.md): registered errors and what a flow can decide on.
+- [Running inline](inline.md): stores and the other options.

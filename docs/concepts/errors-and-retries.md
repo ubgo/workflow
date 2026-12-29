@@ -1,0 +1,208 @@
+# Errors and retries
+
+Bob pays 25.00. The payment provider is busy, twice, and answers on the third try. Bob sees one payment and never hears of the trouble. This page shows how to get that, and what to do when the provider says no.
+
+## A call retries, not the flow
+
+Give the call a [RetryPolicy](https://pkg.go.dev/github.com/ubgo/workflow#RetryPolicy):
+
+<!-- snippet: examples/errors-and-retries/main.go#retry -->
+```go
+policy := workflow.RetryPolicy{Attempts: 5, Initial: time.Second, Max: time.Minute}
+return workflow.Define("pay", func(ctx workflow.Ctx, p Payment) (string, error) {
+	return workflow.Do(ctx, "charge", charge, p, workflow.Retry(policy))
+})
+```
+
+```text
+  +0s: provider busy
+  +1s: provider busy
+  +3s: charged
+  result: ch_1 <nil>
+```
+
+The first number is the time since the start. The example uses a clock that jumps, so nothing really waits.
+
+A failed try is repeated inside the call, with the same input and the same [CallKey](https://pkg.go.dev/github.com/ubgo/workflow#CallKey). The function never sees a failed try: `Do` returns once, with the result or with the final failure.
+
+**Without a policy a call fails at its first failed try.** [Retry](https://pkg.go.dev/github.com/ubgo/workflow#Retry) on `Define` sets a default for all calls of the flow; `Retry` on a call replaces it.
+
+| Field | Meaning |
+|---|---|
+| `Attempts` | tries in all, the first one included |
+| `Initial` | the first delay; it doubles each time. 0: try again at once |
+| `Max` | the longest delay. 0: no limit |
+| `Jitter` | 0.2 moves each delay by up to 20% either way, so that many runs do not return together |
+| `Until` | no try starts this long after the first one |
+| `DelayFor` | a function that chooses the delay for an error: `true` uses its delay, `false` the normal one |
+
+With `Until` alone, there is no limit on the number of tries before the deadline. With `Attempts` and `Until`, whichever ends first counts. `DelayFor` chooses a delay only; it cannot stop the retries.
+
+## What an action can answer
+
+The error an action returns says what to do next:
+
+<!-- snippet: examples/errors-and-retries/main.go#answers -->
+```go
+later := workflow.RetryAfter(30*time.Second, errors.New("429 too many requests"))
+closed := workflow.Snooze(2 * time.Hour)
+declined := workflow.Permanent(fmt.Errorf("bank: %w", ErrDeclined))
+limited := workflow.Permanent(&LimitError{Left: 900})
+```
+
+- **Any other error** is a failed try. The policy decides.
+- **[RetryAfter](https://pkg.go.dev/github.com/ubgo/workflow#RetryAfter)** is a failed try that also names the delay, for a `Retry-After` header. It counts as a try, so it needs a policy that allows one more.
+- **[Snooze](https://pkg.go.dev/github.com/ubgo/workflow#Snooze)** is not a failure: "not now, ask me again in two hours". It does not count as a try and needs no policy. A call may snooze 100 times, and never past its policy's `Until`. After that the call fails.
+- **[Permanent](https://pkg.go.dev/github.com/ubgo/workflow#Permanent)** is a definite no. No other try follows.
+
+`later` and then `closed`:
+
+```text
+  +0s: 429 too many requests
+  +30s: workflow: snooze for 2h0m0s
+  +2h0m30s: charged
+  result: ch_1 <nil>
+```
+
+### What a definite no means
+
+`Permanent` says two things: a retry will not help, and *you know that nothing was done*. A declined card is one. A timeout is not: the provider may have done the work, so leave it unmarked.
+
+The difference matters when a person later repeats a failed `Do`. After a definite no the call gets a new `CallKey`, so the provider looks at it as a new request. After any other failure it keeps the old key, so work that was done is not done again. [Recovery](recovery.md) shows this.
+
+## Decide on a failure
+
+The final failure is an ordinary error, and it is saved. The flow may handle it and go on:
+
+<!-- snippet: examples/errors-and-retries/main.go#decide -->
+```go
+id, err := workflow.Do(ctx, "charge", charge, p, workflow.Retry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second}))
+var limit *LimitError
+var call *workflow.CallError
+switch {
+case errors.Is(err, ErrDeclined):
+	return "ask for another card", nil
+case errors.As(err, &limit):
+	return fmt.Sprintf("offer to pay %d cents now", limit.Left), nil
+case errors.As(err, &call):
+	return "", fmt.Errorf("order %s: %d tries: %w", p.Order, call.Attempts, err)
+}
+```
+
+A failed call returns a [*CallError](https://pkg.go.dev/github.com/ubgo/workflow#CallError): `Call()` is its place (`charge#0`), `Attempts` the tries it made, `Code()` its codes. The real error of the action does not get out, because a later process reads only what was saved: the text and the codes. So `errors.Is` finds your own errors only if you register them:
+
+<!-- snippet: examples/errors-and-retries/main.go#sentinel -->
+```go
+var ErrDeclined = errors.New("card declined")
+
+// LimitError says how much a card still allows.
+type LimitError struct {
+	Left int64 `json:"left"`
+}
+
+func (e *LimitError) Error() string { return fmt.Sprintf("only %d cents left on the card", e.Left) }
+```
+
+<!-- snippet: examples/errors-and-retries/main.go#codes -->
+```go
+codes := workflow.NewErrorCodes()
+if err := codes.Register("payments/declined", ErrDeclined); err != nil {
+	return nil, err
+}
+if err := workflow.RegisterErrorType[*LimitError](codes, "payments/limit"); err != nil {
+	return nil, err
+}
+```
+
+[Register](https://pkg.go.dev/github.com/ubgo/workflow#ErrorCodes.Register) is for one error value, and `errors.Is` finds it. [RegisterErrorType](https://pkg.go.dev/github.com/ubgo/workflow#RegisterErrorType) is for a type with data, and `errors.As` finds it with its fields, which are saved as JSON. A code is `namespace/name` and permanent. Hand the table to the run with [WithErrors](https://pkg.go.dev/github.com/ubgo/workflow#WithErrors).
+
+```text
+  +0s: bank: card declined
+  result: ask for another card <nil>
+```
+
+```text
+  +0s: only 900 cents left on the card
+  result: offer to pay 900 cents now <nil>
+```
+
+`ErrTimeout`, `ErrSecret`, `ErrNoDryRun` and [IsPermanent](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent) work without registering anything.
+
+## When the flow returns an error
+
+Then the run ends as `failed`. Nothing repeats the function by itself: retries belong to the calls. The run has not ended for good, because a person can continue it. `RunInline` returns a [*RunError](https://pkg.go.dev/github.com/ubgo/workflow#RunError):
+
+<!-- snippet: examples/errors-and-retries/main.go#runerror -->
+```go
+fmt.Fprintln(w, "  run:", failed.Status, "resumable:", failed.Resumable)
+fmt.Fprintf(w, "  call: %q code: %q\n", failed.Call, failed.Code)
+```
+
+```text
+  run: failed resumable: true
+  call: "charge#0" code: ""
+  result:  order o-7: 5 tries: charge#0: provider busy
+```
+
+`Call` names the failed call that ended the run. It is known only if you wrap the call's error with `%w`.
+
+## A plain job retries as a whole
+
+A flow with no calls has nothing saved to keep, so its whole function can be repeated. That is [JobRetry](https://pkg.go.dev/github.com/ubgo/workflow#JobRetry):
+
+<!-- snippet: examples/errors-and-retries/main.go#job -->
+```go
+return workflow.Define("report", func(ctx workflow.Ctx, month string) (string, error) {
+	tries++
+	fmt.Fprintln(w, "  build the report, try", tries)
+	if tries < 3 {
+		return "", errors.New("the database is busy")
+	}
+	return "report for " + month, nil
+}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3, Initial: time.Minute}))
+```
+
+```text
+  build the report, try 1
+  build the report, try 2
+  build the report, try 3
+  result: report for may <nil>
+```
+
+From the first `Do`, `Run`, sleep or wait on, `JobRetry` no longer applies. Use `Retry` on the calls then.
+
+## Panics
+
+A panic in an action is a failed try, and the policy applies. A panic in the function itself, or in a `Go` branch, fails the run. The program goes on in both cases, and the error holds the panic and its stack.
+
+## The errors you will meet
+
+| Error | Cause | Fix |
+|---|---|---|
+| `ErrChanged` | the code no longer makes the calls the run saved | follow the rule in [Determinism](determinism.md); for a new version see [Versions](versions.md) |
+| `ErrMisuse` | the library was used in a wrong way; the message says how | correct the code |
+| `ErrDecode` | saved bytes do not fit the Go type that reads them; inside a run it comes with `ErrChanged` | keep the type readable, or raise the version |
+| `ErrSecret` | a value marked as a secret would be saved | pass a reference, see [Secrets](secrets.md) |
+| `ErrTimeout` | a try, a wait or the whole run took too long | raise the limit or retry; do not assume nothing was done |
+| `ErrCancelled` | the run was cancelled; with `ErrTimeout` too when its own time limit did it | start a new run if the work is still wanted |
+| `ErrWaiting` | `RunInline` can do no more now: the run waits for a signal or a sleep | give it `Answers`, or continue the run later, see [Waiting](waiting.md) |
+| `ErrExists` | a run with this key exists | usually fine: use that run |
+| `ErrKeyConflict` | the same key or run id with another input; it matches `ErrExists` too | use a new key for new work |
+| `ErrRunEnded` | the run was found, but it has ended | nothing to send it any more; start a new run |
+| `ErrNotFound` | no such run, or no such call in it | check the id and the store |
+| `ErrNoDryRun` | a rehearsal reached work that cannot be rehearsed | add `DryRun` or `ReadOnly` to the action |
+| `ErrUnknownSignal` | the flow does not list the signal | add it to `Accepts` in `Define` |
+| `ErrSkipped` | the flow's limit is full, and it says `SkipWhenFull` | usually fine: the work was not started |
+
+## Pitfalls
+
+- **A bare `err` check hides a no.** Handle the failures you know, and return the rest.
+- **Marking everything `Permanent`.** Then no try follows a network error, and a repeat is sent under a new key although the first may have worked.
+- **Data in error text.** Error text is saved as it is, also in an encrypted store.
+- **Comparing with your own error without a code.** `errors.Is` is then always false. `workflowtest.Check` writes a note about it in the test's log.
+
+## Next
+
+- [Secrets](secrets.md): what must not be saved.
+- [Recovery](recovery.md): continue or repeat a failed run.
+- [Waiting](waiting.md): sleeps, signals and their time limits.

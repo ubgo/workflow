@@ -1,0 +1,61 @@
+# snippet:story
+friday
+  charge: key charge~h7e0e#0, done: charge-1
+  mail: key none, done: mail-1
+  courier: key courier~h7e0e#0, NO: no driver today
+  => courier#0: no driver today
+monday, run it again
+  => courier#0: no driver today
+monday, reset from the courier
+  courier: key courier~h7e0e#0, done: courier-1
+  => courier-1
+# snippet:end
+# snippet:start
+reset from the start
+  charge: key charge~h7e0e#0 again, the answer is still charge-1
+  mail: key none, done: mail-2
+  courier: key courier~h7e0e#0 again, the answer is still courier-1
+  => courier-1
+# snippet:end
+# snippet:declined
+  charge: key charge~h5e06#0, NO: card declined
+  => charge#0: card declined
+  charge: key charge~h5e06#0~d1, done: charge-1
+  mail: key none, done: mail-1
+  courier: key courier~h5e06#0, done: courier-1
+  => courier-1
+# snippet:end
+# snippet:job
+the disk is full
+workflow: misuse: run report-1 is a plain job, which has no saved call to continue over: reset it from "~body"
+report of monday
+# snippet:end
+# snippet:saga
+friday
+  charge: key charge~h1079#0, done: charge-1
+  courier: key courier~h1079#0, NO: no driver today
+  refund: key refund~h1079#0, done: refund-1
+  => courier#0: no driver today
+monday, reset from the courier
+  charge: key charge~h1079#0~d1, done: charge-2
+  courier: key courier~h1079#0, done: courier-1
+  => courier-1
+# snippet:end
+# snippet:unknown
+friday
+  charge: key charge~h1079#0, done: charge-1
+  courier: key courier~h1079#0, NO: no driver today
+  refund: key refund~h1079#0, NO: the connection broke
+  => courier#0: no driver today, and refund#0: the connection broke
+monday, reset from the courier
+  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key
+# snippet:end
+# snippet:settled
+reset from the refund
+  refund: key refund~h1079#0, done: refund-1
+  => courier#0: no driver today
+reset from the courier
+  charge: key charge~h1079#0~d1, done: charge-2
+  courier: key courier~h1079#0, done: courier-1
+  => courier-1
+# snippet:end
