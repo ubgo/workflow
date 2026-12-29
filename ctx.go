@@ -266,7 +266,9 @@ func (c callCtx) Value(key any) any {
 // an outside API. In a Do it names the request: the call's id, its input and
 // how many equal requests came before, so every try, every worker and every
 // reset with the same input sends the same key, and a corrected input a new
-// one. In a Run, which has no input, it is new at each reset. In a plain job's
+// one. It is about 60 bytes, more with a longer id, and the first half is the
+// same for every call of the run: never cut it, send a hash of all of it to a
+// provider that takes less. In a Run, which has no input, it is new at each reset. In a plain job's
 // body, outside any call, it is the job's one key; a body that reads it may
 // not make a saved call that runs or waits after. ok is false outside a flow.
 func CallKey(ctx context.Context) (string, bool) {

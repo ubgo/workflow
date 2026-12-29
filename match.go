@@ -167,7 +167,24 @@ func (p *pass) sameCall(m match, c call) error {
 	if fp == r.InputFP {
 		return nil
 	}
-	return fmt.Errorf("%w: %s was saved with another input (%s) (%s)", ErrChanged, m.key, p.differs(r, c), howToBump)
+	return fmt.Errorf("%w: %s was saved with another input (%s) (%s)%s", ErrChanged, m.key, p.differs(r, c), howToBump, madeTwice(r))
+}
+
+// madeTwice warns that another input is another request (design 4.7): made
+// again by a reset, the call has a new key, and nothing dedupes it against the
+// one that acted or may have.
+func madeTwice(r journal.Record) string {
+	if r.Kind != journal.KindDo || r.ReadOnly || r.NoEffect {
+		return ""
+	}
+	how := "was done"
+	switch {
+	case r.Declined():
+		return ""
+	case r.Unknown():
+		how = "may have been done"
+	}
+	return "; the saved request " + how + ", and a reset that makes this call again sends a new one with a new key: look at the provider first"
 }
 
 // differs names the fields of an input that changed, for the message only. The
