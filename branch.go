@@ -36,6 +36,9 @@ func Go[T any](ctx Ctx, fn func(ctx Ctx) (T, error), opts ...GoOption) *Future[T
 		close(u.done)
 		return u
 	}
+	if sc, ok := scopeIn(ctx); ok {
+		sc.tell()
+	}
 	sc, err := scopeOf(ctx)
 	if err != nil {
 		return fail(err)

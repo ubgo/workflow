@@ -64,10 +64,18 @@ func (sc *scope) checkGoroutine() error {
 	if !sc.p.req.CheckGoroutines || sc.owner == gid() {
 		return nil
 	}
-	if probe := seal.ProbeOf(sc.p.base); probe != nil && probe.Goroutine != nil {
+	sc.tell()
+	return sc.p.halt(errGoroutine)
+}
+
+// tell tells a test's probe of a saved call from a goroutine that is not the
+// scope's own, whatever else the call is answered: a stray call may come when
+// the run is parking or over.
+func (sc *scope) tell() {
+	probe := seal.ProbeOf(sc.p.base)
+	if probe != nil && probe.Goroutine != nil && sc.p.req.CheckGoroutines && sc.owner != gid() {
 		probe.Goroutine()
 	}
-	return sc.p.halt(errGoroutine)
 }
 
 // checkBusy refuses a call while another call of the same scope runs.

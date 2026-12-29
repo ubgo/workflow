@@ -80,7 +80,8 @@ const replays = 10
 //     the branches;
 //   - a call's result, or the input a Do gives its action, is not the same
 //     after it was saved and read back: a field outside the JSON is lost;
-//   - a call was made from a goroutine the flow did not start;
+//   - a call was made from a goroutine the flow did not start, before Check
+//     returned;
 //   - two calls of an action that sends its CallKey have one id and an equal
 //     input, unless AllowEqual names the id: two different items then share
 //     an identity, and the item's id belongs in the input;
@@ -126,6 +127,11 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	}, Goroutine: func() { wrong.Store(true) }})
 	id := workflow.RunID("check")
 	store := &generations{InlineStore: journal.NewMemoryJournal(), run: id}
+	defer func() { // whichever way Check ends: the run fails with ErrMisuse at most, which a test may not look at
+		if wrong.Load() {
+			t.Errorf("workflowtest: a saved call was made from a goroutine the flow did not start, or inside another call: use workflow.Go and the Ctx it gives, and make no saved call inside a call")
+		}
+	}()
 	run := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id), workflow.WithErrors(set.codes), workflow.Answers(set.answer),
 		workflow.Clock(clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))}
 	out, err := workflow.RunInline(ctx, fl, in, append(run, set.inline...)...)
@@ -134,9 +140,6 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	}
 	for _, u := range unknown {
 		t.Logf("workflowtest: %s", u)
-	}
-	if wrong.Load() { // the run failed with ErrMisuse, which a test may not look at
-		t.Errorf("workflowtest: a saved call was made from a goroutine the flow did not start: use workflow.Go, and in it the Ctx it gives")
 	}
 	if errors.Is(err, workflow.ErrWaiting) {
 		t.Fatalf("workflowtest: the flow waits and the test has no answer: %v (use Answers)", err)
@@ -151,14 +154,16 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 		t.Errorf("workflowtest: the flow does not repeat its own calls: %v", err)
 		return out, err
 	}
+	again := seal.WithProbe(context.Background(), &seal.Probe{Lossy: func(string, string, any, any) {}, LossyInput: func(string, string, any, any) {},
+		Unregistered: func(string, string) {}, Goroutine: func() { wrong.Store(true) }})
 	for _, g := range append(store.ended, h) {
-		set.checkGeneration(t, fl, g)
+		set.checkGeneration(again, t, fl, g)
 	}
 	return out, err
 }
 
 // checkGeneration replays and reviews one generation of a run.
-func (s *checkSettings) checkGeneration(t TB, fl workflow.Definition, h History) {
+func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.Definition, h History) {
 	t.Helper()
 	for i := range replays {
 		order := journal.BranchesForward
@@ -166,7 +171,7 @@ func (s *checkSettings) checkGeneration(t TB, fl workflow.Definition, h History)
 			order = journal.BranchesReverse
 		}
 		var notes []string
-		ds := Replay(context.Background(), []workflow.Definition{fl}, []History{h}, Errors(s.codes), orderOption(order), noteOption(func(s string) { notes = append(notes, s) }))
+		ds := Replay(ctx, []workflow.Definition{fl}, []History{h}, Errors(s.codes), orderOption(order), noteOption(func(s string) { notes = append(notes, s) }))
 		for _, d := range ds {
 			t.Errorf("workflowtest: the flow does not repeat its own calls: %s", d.Reason)
 		}

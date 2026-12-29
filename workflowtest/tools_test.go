@@ -153,6 +153,22 @@ func TestCheck(t *testing.T) {
 			return "", err
 		}), nil, ""},
 		"a child": {flow(func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "c", child, in) }), nil, ""},
+		"a raw goroutine that calls once the body parked":   {strayAfterPark(false), []workflowtest.CheckOption{workflowtest.Answers(yes, "y")}, "a goroutine the flow did not start"},
+		"a branch with its parent's Ctx, the parent parked": {strayAfterPark(true), []workflowtest.CheckOption{workflowtest.Answers(yes, "y")}, "a goroutine the flow did not start"},
+		"a raw goroutine seen only in a replay": {func() workflow.Flow[string, string] {
+			n := 0
+			return flow(func(ctx workflow.Ctx, in string) (string, error) {
+				if n++; n > 1 {
+					done := make(chan struct{})
+					go func() { defer close(done); _, _ = send(ctx, "stray", in) }()
+					<-done
+				}
+				return send(ctx, "a", in)
+			})
+		}(), nil, "a goroutine the flow did not start"},
+		"a call inside a call with a time limit": {flow(func(ctx workflow.Ctx, in string) (string, error) {
+			return workflow.Run(ctx, "a", func(context.Context) (string, error) { return send(ctx, "b", in) }, workflow.Timeout(time.Minute))
+		}), nil, "or inside another call"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &tb{}
@@ -165,6 +181,36 @@ func TestCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// strayAfterPark makes a call from a wrong goroutine after the first pass
+// parked: its deferred functions let the stray go, and the next pass waits for
+// it.
+func strayAfterPark(branch bool) workflow.Flow[string, string] {
+	passes, called := 0, make(chan struct{})
+	return flow(func(ctx workflow.Ctx, in string) (string, error) {
+		passes++
+		if passes > 1 {
+			<-called
+			if branch {
+				_ = workflow.Go(ctx, func(workflow.Ctx) (string, error) { return "", nil })
+			}
+			return workflow.Wait(ctx, "w", yes)
+		}
+		parked := make(chan struct{})
+		defer close(parked)
+		stray := func() {
+			defer close(called)
+			<-parked
+			_, _ = send(ctx, "stray", in)
+		}
+		if branch {
+			_ = workflow.Go(ctx, func(workflow.Ctx) (string, error) { stray(); return "", nil })
+		} else {
+			go stray()
+		}
+		return workflow.Wait(ctx, "w", yes)
+	})
 }
 
 // history runs a flow to where it stops and returns its history.

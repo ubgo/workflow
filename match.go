@@ -51,6 +51,9 @@ const howToBump = "the history must match the code exactly: raise the flow's Ver
 // It returns an error only in a goroutine the pass did not start; in the
 // pass's own, a fault or a park unwinds.
 func begin(ctx Ctx, c call) (match, error) {
+	if sc, ok := scopeIn(ctx); ok {
+		sc.tell() // before any answer that the run is stopping, or over
+	}
 	sc, err := scopeOf(ctx)
 	if err != nil {
 		return match{}, err
