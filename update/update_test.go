@@ -294,7 +294,7 @@ func (h resettingHost) Export(ctx context.Context, ref workflow.RunRef) (journal
 	if err != nil {
 		return v, err
 	}
-	if err := h.store.Reset(ctx, ref.ID, b.Lease, journal.ResetRequest{From: journal.FromStart, Now: time.Now()}); err != nil {
+	if _, err := h.store.Reset(ctx, ref.ID, b.Lease, journal.ResetRequest{From: journal.FromStart, Now: time.Now()}); err != nil {
 		return v, err
 	}
 	return h.store.View(ctx, ref.ID)

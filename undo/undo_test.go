@@ -716,7 +716,7 @@ func TestUndoRefusesATryANextKeyMayHaveHidden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Reset(ctx, "order-1", lease.Lease, journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}, Now: time.Now()}); err != nil {
+	if _, err := store.Reset(ctx, "order-1", lease.Lease, journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	timeout = true
@@ -799,7 +799,7 @@ func TestUndoResumesAFailedUndoRun(t *testing.T) {
 	if err == nil || !slices.Equal(res.Undone, []string{"mail#0"}) {
 		t.Fatalf("first undo: %v %v", res, err)
 	}
-	if err := store.Deliver(ctx, "order-1", journal.Record{ID: "late", Output: []byte("{}")}); err != nil {
+	if _, err := store.Deliver(ctx, "order-1", journal.Record{ID: "late", Output: []byte("{}")}); err != nil {
 		t.Fatal(err)
 	}
 	down = false
@@ -821,7 +821,7 @@ func operatorReset(t *testing.T, store *journal.MemoryJournal, run journal.RunID
 		t.Fatal(err)
 	}
 	req.Now = time.Now()
-	if err := store.Reset(ctx, run, b.Lease, req); err != nil {
+	if _, err := store.Reset(ctx, run, b.Lease, req); err != nil {
 		t.Fatal(err)
 	}
 }
