@@ -93,7 +93,7 @@ tasks:
           d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
           cp go.mod go.sum "$d"
           GOWORK=off go get -modfile="$d/go.mod" modernc.org/sqlite@{{.ITEM}}
-          WFTEST_PG_DSN= GOWORK=off go test -modfile="$d/go.mod" -count=1 -timeout 20m -run 'Commit|Cancelled|TestJournal|TestBackendConformance|TestDifferential|TestKillSQLite|TestRenewal' .
+          WFTEST_PG_DSN= GOWORK=off go test -mod=mod -modfile="$d/go.mod" -count=1 -timeout 20m -run 'Commit|Cancelled|TestJournal|TestBackendConformance|TestDifferential|TestKillSQLite|TestRenewal' .
 
   # bench is its own module outside go.work (it imports River and the
   # database drivers), so vet and test do not reach it.
