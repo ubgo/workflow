@@ -93,6 +93,7 @@ func open(t *testing.T, db *sql.DB, d sqlrecorder.Dialect) *sqlrecorder.Store {
 }
 
 func TestStoreSuite(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, open func(t *testing.T) *sqlrecorder.Store) {
 		recordertest.StoreSuite(t, func(t *testing.T) recorder.Store { return open(t) })
 	})
@@ -135,6 +136,7 @@ func TestCaseKept(t *testing.T) {
 // The longest keys the store takes land: run id, instance and call key at
 // KeyLimit together, long labels, an error with a NUL byte and invalid UTF-8.
 func TestLimits(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, open func(t *testing.T) *sqlrecorder.Store) {
 		s, ctx := open(t), context.Background()
 		id := workflow.RunID(strings.Repeat("r", sqlrecorder.KeyLimit))

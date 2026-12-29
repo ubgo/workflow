@@ -19,6 +19,7 @@ import (
 // database's language sorts them, so two never wait for each other. A write
 // that waits for the first call ("B#0") does not hold the next ("a#0").
 func TestCallsLockInOneOrder(t *testing.T) {
+	t.Parallel()
 	calls := []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusDone, At: at},
 		{Instance: "i", Attempt: 1, Key: "B#0", Status: journal.StatusDone, At: at}}
 	for name, write := range map[string]func(s rig) error{

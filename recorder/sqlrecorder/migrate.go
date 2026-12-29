@@ -15,20 +15,19 @@ import (
 // letting others pass in between, until ctx ends.
 func (s *Store) Migrate(ctx context.Context) error {
 	return s.again(ctx, "migrate", 0, lockWait, func() error {
-		if stmts, err := s.missing(s.uncut(ctx), s.db); err != nil || len(stmts) == 0 {
+		var stmts []string
+		look := func(ctx context.Context, c *conn) (err error) {
+			stmts, err = s.missing(ctx, c)
 			return err
 		}
-		return s.transact(ctx, changing, func(ctx context.Context, c *sql.Conn) error {
-			stmts, err := s.missing(ctx, c) // again: the holder before may have made it
-			if err != nil {
+		if err := s.transact(ctx, reading, look); err != nil || len(stmts) == 0 {
+			return err
+		}
+		return s.transact(ctx, changing, func(ctx context.Context, c *conn) error {
+			if err := look(ctx, c); err != nil { // again: the holder before may have made it
 				return err
 			}
-			for _, stmt := range stmts {
-				if _, err := c.ExecContext(ctx, stmt); err != nil {
-					return err
-				}
-			}
-			return nil
+			return c.all(ctx, stmts...)
 		})
 	})
 }
@@ -37,12 +36,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 // columns of tables an earlier version made, then indexes. What exists is
 // left out, since IF NOT EXISTS is not free: on Postgres, CREATE INDEX locks
 // its table against writes first and looks after.
-func (s *Store) missing(ctx context.Context, q querier) ([]string, error) {
+func (s *Store) missing(ctx context.Context, c *conn) ([]string, error) {
 	var stmts []string
 	made := map[string]bool{} // the tables that exist
 	tables, indexes := s.schema()
 	for _, o := range tables {
-		has, err := s.has(ctx, q, s.d.object, o.name)
+		has, err := s.has(ctx, c, s.d.object, o.name)
 		if err != nil {
 			return nil, err
 		}
@@ -54,7 +53,7 @@ func (s *Store) missing(ctx context.Context, q querier) ([]string, error) {
 		if !made[s.table(u.table)] {
 			continue // made with every column
 		}
-		has, err := s.has(ctx, q, s.d.column, s.table(u.table), u.column)
+		has, err := s.has(ctx, c, s.d.column, s.table(u.table), u.column)
 		if err != nil {
 			return nil, err
 		}
@@ -63,7 +62,7 @@ func (s *Store) missing(ctx context.Context, q querier) ([]string, error) {
 		}
 	}
 	for _, o := range indexes {
-		has, err := s.has(ctx, q, s.d.object, o.name)
+		has, err := s.has(ctx, c, s.d.object, o.name)
 		if err != nil {
 			return nil, err
 		}
@@ -95,9 +94,9 @@ func (s *Store) Upgrades() []string {
 }
 
 // has reports whether a catalog query finds a row.
-func (s *Store) has(ctx context.Context, q querier, query string, args ...any) (bool, error) {
+func (s *Store) has(ctx context.Context, c *conn, query string, args ...any) (bool, error) {
 	var one int
-	err := q.QueryRowContext(ctx, s.d.bind(query), args...).Scan(&one)
+	err := c.row(ctx, query, args...).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

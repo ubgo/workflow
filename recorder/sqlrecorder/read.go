@@ -19,77 +19,72 @@ const headChunk = 500
 // Heads implements recorder.Store.
 func (s *Store) Heads(ctx context.Context, ids []workflow.RunID) (map[workflow.RunID]recorder.Head, error) {
 	out := make(map[workflow.RunID]recorder.Head, len(ids))
-	for start := 0; start < len(ids); start += headChunk {
-		part := ids[start:min(start+headChunk, len(ids))]
-		args := make([]any, len(part))
-		for i, id := range part {
-			args[i] = string(id)
-		}
-		rows, err := s.db.QueryContext(ctx, s.d.bind("SELECT id, status, version, instance, generation, attempt, seen, synced FROM "+s.table("runs")+
-			" WHERE id IN ("+marks(len(part))+")"), args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id, status string
-			var h recorder.Head
-			var seen int64
-			if err := rows.Scan(&id, &status, &h.Version, &h.Instance, &h.Generation, &h.Attempt, &seen, &h.Synced); err != nil {
-				rows.Close()
-				return nil, err
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := s.read(ctx, ctx, "read heads", func(ctx context.Context, tx *conn) error {
+		clear(out)
+		for part := range slices.Chunk(ids, headChunk) {
+			args := make([]any, len(part))
+			for i, id := range part {
+				args[i] = string(id)
 			}
-			h.Status, h.At = workflow.RunStatus(status), fromNanos(seen)
-			out[workflow.RunID(id)] = h
+			if err := tx.rows(ctx, func(r scanner) error {
+				var id, status string
+				var h recorder.Head
+				var seen int64
+				err := r.Scan(&id, &status, &h.Version, &h.Instance, &h.Generation, &h.Attempt, &seen, &h.Synced)
+				h.Status, h.At = workflow.RunStatus(status), fromNanos(seen)
+				out[workflow.RunID(id)] = h
+				return err
+			}, "SELECT id, status, version, instance, generation, attempt, seen, synced FROM "+s.table("runs")+
+				" WHERE id IN ("+marks(len(part))+")", args...); err != nil {
+				return err
+			}
 		}
-		if err := closeRows(rows); err != nil {
-			return nil, err
-		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
 // Run implements recorder.Store.
 func (s *Store) Run(ctx context.Context, id workflow.RunID) (recorder.Run, error) {
-	return s.run(ctx, s.db, id)
+	var r recorder.Run
+	err := s.read(ctx, ctx, "read a run", func(ctx context.Context, tx *conn) (err error) {
+		r, err = s.run(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return recorder.Run{}, err
+	}
+	return r, nil
 }
 
-func (s *Store) run(ctx context.Context, q querier, id workflow.RunID) (recorder.Run, error) {
-	r, err := scanRun(q.QueryRowContext(ctx, s.d.bind("SELECT "+runCols+" FROM "+s.table("runs")+" WHERE id = ?"), string(id)))
+func (s *Store) run(ctx context.Context, tx *conn, id workflow.RunID) (recorder.Run, error) {
+	r, err := scanRun(tx.row(ctx, "SELECT "+runCols+" FROM "+s.table("runs")+" WHERE id = ?", string(id)))
 	if errors.Is(err, sql.ErrNoRows) {
-		return recorder.Run{}, fmt.Errorf("%w: sqlrecorder: run %s", workflow.ErrNotFound, id)
+		return recorder.Run{}, fmt.Errorf("%w: run %s", workflow.ErrNotFound, id)
 	}
 	if err != nil {
 		return recorder.Run{}, err
 	}
-	r.Calls, err = s.calls(ctx, q, id)
+	r.Calls, err = s.calls(ctx, tx, id)
 	return r, err
 }
 
-type querier interface {
-	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
-}
-
 // calls reads a run's calls, in order.
-func (s *Store) calls(ctx context.Context, q querier, id workflow.RunID) ([]recorder.Call, error) {
-	rows, err := q.QueryContext(ctx, s.d.bind("SELECT "+callCols+" FROM "+s.table("calls")+" WHERE run_id = ?"), string(id))
-	if err != nil {
-		return nil, err
-	}
+func (s *Store) calls(ctx context.Context, tx *conn, id workflow.RunID) ([]recorder.Call, error) {
 	calls := []recorder.Call{}
-	for rows.Next() {
-		c, err := scanCall(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
+	err := tx.rows(ctx, func(r scanner) error {
+		c, err := scanCall(r)
 		calls = append(calls, c)
-	}
-	if err := closeRows(rows); err != nil {
-		return nil, err
-	}
+		return err
+	}, "SELECT "+callCols+" FROM "+s.table("calls")+" WHERE run_id = ?", string(id))
 	recorder.SortCalls(calls)
-	return calls, nil
+	return calls, err
 }
 
 // Runs implements recorder.Store.
@@ -109,20 +104,15 @@ func (s *Store) Runs(ctx context.Context, q recorder.Query) (recorder.Page, erro
 		stmt += " WHERE " + strings.Join(where, " AND ")
 	}
 	stmt += fmt.Sprintf(" ORDER BY created DESC, id DESC LIMIT %d", limit+1)
-	rows, err := s.db.QueryContext(ctx, s.d.bind(stmt), args...)
-	if err != nil {
-		return recorder.Page{}, err
-	}
 	var p recorder.Page
-	for rows.Next() {
-		r, err := scanRun(rows)
-		if err != nil {
-			rows.Close()
-			return recorder.Page{}, err
-		}
-		p.Runs = append(p.Runs, r)
-	}
-	if err := closeRows(rows); err != nil {
+	if err := s.read(ctx, ctx, "read runs", func(ctx context.Context, tx *conn) error {
+		p.Runs = nil
+		return tx.rows(ctx, func(r scanner) error {
+			run, err := scanRun(r)
+			p.Runs = append(p.Runs, run)
+			return err
+		}, stmt, args...)
+	}); err != nil {
 		return recorder.Page{}, err
 	}
 	if len(p.Runs) > limit {
@@ -159,12 +149,4 @@ func (s *Store) filter(q recorder.Query) ([]string, []any) {
 		where, args = append(where, "created < ?"), append(args, nanos(q.To))
 	}
 	return where, args
-}
-
-func closeRows(rows *sql.Rows) error {
-	err := rows.Err()
-	if cerr := rows.Close(); err == nil {
-		err = cerr
-	}
-	return err
 }

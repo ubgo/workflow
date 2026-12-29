@@ -12,11 +12,13 @@ import (
 // fault is how a line breaks: at the first message a client sends that
 // matches word. It is dropped, or passed on and only its answer lost; and
 // from then on that connection is closed, or silent and open like one behind
-// a dead network, and so is every new one until heal.
+// a dead network, and so is every new one until heal. With flood it goes
+// silent in the middle of an answer of so many bytes instead.
 type fault struct {
 	word         *regexp.Regexp
 	after        *regexp.Regexp // once the connection sent a message that matches this
 	pass, silent bool
+	flood        int
 }
 
 // proxy stands between a store and its server.
@@ -69,8 +71,12 @@ func (p *proxy) serve(c net.Conn, to string) {
 		return
 	}
 	defer up.Close()
+	if p.flood > 0 { // the server's end shall not have room for a large answer
+		_ = up.(*net.TCPConn).SetReadBuffer(64 << 10)
+	}
 	var broken atomic.Bool
-	go func() { // answers
+	var answer atomic.Int64 // its bytes so far
+	go func() {             // answers
 		b := make([]byte, 64<<10)
 		for {
 			n, err := up.Read(b)
@@ -81,6 +87,11 @@ func (p *proxy) serve(c net.Conn, to string) {
 				c.Close()
 				return
 			}
+			if p.flood > 0 && answer.Add(int64(n)) > int64(p.flood) && p.fired.CompareAndSwap(false, true) {
+				broken.Store(true)
+				p.dead.Store(true)
+				return
+			}
 			_, _ = c.Write(b[:n])
 		}
 	}()
@@ -88,11 +99,15 @@ func (p *proxy) serve(c net.Conn, to string) {
 	for {
 		n, err := c.Read(b)
 		if err != nil {
+			if broken.Load() { // the server does not hear of it
+				<-p.quit
+			}
 			return
 		}
+		answer.Store(0)
 		sent := strings.ToLower(string(b[:n]))
 		armed = armed || p.after.MatchString(sent)
-		if p.dead.Load() || armed && p.word.MatchString(sent) && p.fired.CompareAndSwap(false, true) {
+		if p.dead.Load() || armed && p.flood == 0 && p.word.MatchString(sent) && p.fired.CompareAndSwap(false, true) {
 			broken.Store(true)
 			if p.silent {
 				p.dead.Store(true)

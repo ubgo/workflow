@@ -15,6 +15,7 @@ import (
 
 // Writers on several connections that all create one run end with one row.
 func TestConcurrentWriters(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, open func(t *testing.T) *sqlrecorder.Store) {
 		s, ctx := open(t), context.Background()
 		var wg sync.WaitGroup
@@ -45,6 +46,7 @@ func TestConcurrentWriters(t *testing.T) {
 // Writers on different runs never stand in each other's way: every write
 // lands with no retry at all, so none can use its retries up.
 func TestWritersOnDifferentRuns(t *testing.T) {
+	t.Parallel()
 	eachRig(t, func(t *testing.T, r rig) {
 		ctx := context.Background()
 		s, err := sqlrecorder.New(r.db, r.dialect, sqlrecorder.WithPrefix(r.prefix), sqlrecorder.WithRetries(0))

@@ -24,12 +24,24 @@ type rig struct {
 	prefix  string
 	engine  engine
 	dsn     string
+	own     *sql.DB // the pool of the store a cell of the matrix looks at
+	body    []byte  // the output of a call it holds
 }
 
 // eachRig runs fn on a fresh store of every server, or of the engines only
 // names; "sqlite" (with a rollback journal) and "sqlite wal" are two of them,
 // each on a file of its own.
 func eachRig(t *testing.T, fn func(t *testing.T, s rig), only ...string) {
+	rigs(t, func(*testing.T) {}, fn, only...)
+}
+
+// atOnce is eachRig on every engine at the same time, for a test that mostly
+// waits. None has a connection before its turn comes.
+func atOnce(t *testing.T, fn func(t *testing.T, s rig), only ...string) {
+	rigs(t, (*testing.T).Parallel, fn, only...)
+}
+
+func rigs(t *testing.T, first func(t *testing.T), fn func(t *testing.T, s rig), only ...string) {
 	on := func(t *testing.T, e engine, db *sql.DB, dsn string) {
 		p := tables(t, db)
 		s, err := sqlrecorder.New(db, e.dialect, sqlrecorder.WithPrefix(p), sqlrecorder.WithArchiveTable())
@@ -39,13 +51,14 @@ func eachRig(t *testing.T, fn func(t *testing.T, s rig), only ...string) {
 		if err := s.Migrate(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		fn(t, rig{s, db, e.dialect, p, e, dsn})
+		fn(t, rig{Store: s, db: db, dialect: e.dialect, prefix: p, engine: e, dsn: dsn})
 	}
 	for name, dsn := range map[string]string{"sqlite": "", "sqlite wal": "?_pragma=journal_mode(WAL)"} {
 		if !slices.Contains(only, name) {
 			continue
 		}
 		t.Run(name, func(t *testing.T) {
+			first(t)
 			dsn := filepath.Join(t.TempDir(), "history.db") + dsn
 			db, err := sql.Open("sqlite", dsn)
 			if err != nil {
@@ -55,7 +68,7 @@ func eachRig(t *testing.T, fn func(t *testing.T, s rig), only ...string) {
 			on(t, engine{name: name, driver: "sqlite", dialect: sqlrecorder.SQLite}, db, dsn)
 		})
 	}
-	eachDB(t, func(t *testing.T, e engine, db *sql.DB) { on(t, e, db, os.Getenv(e.env)) }, only...)
+	eachDB(t, func(t *testing.T, e engine, db *sql.DB) { first(t); on(t, e, db, os.Getenv(e.env)) }, only...)
 }
 
 // while holds a lock in another transaction, runs fn, which must wait for
@@ -137,6 +150,7 @@ var (
 
 // A call committed while the prune already works on the batch is archived
 // with its run, not deleted unread.
+// (P7)
 func TestArchiveTakesCallsCommittedMeanwhile(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.ended(t, "a", at)
@@ -154,6 +168,7 @@ func TestArchiveTakesCallsCommittedMeanwhile(t *testing.T) {
 
 // A run that runs again while the prune waits for its row is kept, by the
 // stage that deletes runs and by the one that drops calls.
+// (P7)
 func TestPruneChecksDueUnderTheLock(t *testing.T) {
 	for name, ret := range map[string]recorder.Retention{"drop": dropAfterHour, "trim": trimAfterHour} {
 		t.Run(name, func(t *testing.T) {
@@ -175,6 +190,7 @@ func TestPruneChecksDueUnderTheLock(t *testing.T) {
 
 // The calls a copy refreshes, or adds, while an orphan prune waits for them
 // are kept, though their run row is not there yet.
+// (P7)
 func TestOrphanPruneChecksAgeUnderTheLock(t *testing.T) {
 	fresh := pruneAt.UnixNano()
 	for name, then := range map[string]func(s rig) string{
@@ -208,6 +224,7 @@ func (s rig) keptGhost(t *testing.T, res recorder.PruneResult, calls int) {
 }
 
 // A run row that lands while an orphan prune waits for its calls keeps them.
+// (P7)
 func TestOrphanPruneSeesTheRunLand(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.call(t, "ghost", "a#0", at)
@@ -225,6 +242,7 @@ func TestOrphanPruneSeesTheRunLand(t *testing.T) {
 
 // A run's first row waits for an orphan prune that holds its calls, so the
 // prune cannot miss it.
+// (P7)
 func TestFirstRunWriteWaitsForItsCalls(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.call(t, "ghost", "a#0", at)
@@ -236,6 +254,7 @@ func TestFirstRunWriteWaitsForItsCalls(t *testing.T) {
 
 // A call write waits for whoever holds its run row, so a prune never deletes
 // a call it did not read.
+// (P7)
 func TestCallWriteWaitsForItsRun(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.ended(t, "a", at)

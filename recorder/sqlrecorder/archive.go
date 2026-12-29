@@ -14,7 +14,7 @@ import (
 
 // archive writes a run to the archive table. A run archived before (a late
 // notice made its row again after the prune) is merged with this one.
-func (s *Store) archive(ctx context.Context, c *sql.Conn, r recorder.Run) error {
+func (s *Store) archive(ctx context.Context, c *conn, r recorder.Run) error {
 	old, err := s.archived(ctx, c, r.ID)
 	switch {
 	case err == nil:
@@ -26,24 +26,29 @@ func (s *Store) archive(ctx context.Context, c *sql.Conn, r recorder.Run) error 
 	if err != nil {
 		return err
 	}
-	if _, err := c.ExecContext(ctx, s.d.bind("DELETE FROM "+s.table("archive")+" WHERE id = ?"), string(r.ID)); err != nil {
+	if _, err := c.exec(ctx, "DELETE FROM "+s.table("archive")+" WHERE id = ?", string(r.ID)); err != nil {
 		return err
 	}
-	_, err = c.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("archive")+" (id, flow, ended, body) VALUES (?, ?, ?, ?)"),
+	_, err = c.exec(ctx, "INSERT INTO "+s.table("archive")+" (id, flow, ended, body) VALUES (?, ?, ?, ?)",
 		string(r.ID), r.Flow, nanos(r.Ended), body)
 	return err
 }
 
 // Archived reads a run the archive table holds, with its calls.
 func (s *Store) Archived(ctx context.Context, id workflow.RunID) (recorder.Run, error) {
-	return s.archived(ctx, s.db, id)
+	var r recorder.Run
+	err := s.read(ctx, ctx, "read an archived run", func(ctx context.Context, c *conn) (err error) {
+		r, err = s.archived(ctx, c, id)
+		return err
+	})
+	return r, err
 }
 
-func (s *Store) archived(ctx context.Context, q querier, id workflow.RunID) (recorder.Run, error) {
+func (s *Store) archived(ctx context.Context, c *conn, id workflow.RunID) (recorder.Run, error) {
 	var body []byte
-	err := q.QueryRowContext(ctx, s.d.bind("SELECT body FROM "+s.table("archive")+" WHERE id = ?"), string(id)).Scan(&body)
+	err := c.row(ctx, "SELECT body FROM "+s.table("archive")+" WHERE id = ?", string(id)).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return recorder.Run{}, fmt.Errorf("%w: sqlrecorder: archived run %s", workflow.ErrNotFound, id)
+		return recorder.Run{}, fmt.Errorf("%w: archived run %s", workflow.ErrNotFound, id)
 	}
 	if err != nil {
 		return recorder.Run{}, err

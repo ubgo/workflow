@@ -15,13 +15,16 @@ import (
 // here is locked, and let go one after another, so each takes less than the
 // write timeout and all of them more: the prune is not ended; and while it
 // waits for one, those before are committed and nothing holds them.
+// (P2, P4)
 func TestPruneIsOneTransactionPerRun(t *testing.T) {
+	t.Parallel()
 	const bound, step = 1500 * time.Millisecond, 800 * time.Millisecond
 	for name, c := range map[string]struct {
 		ids  []string
 		lock func(r rig, id string) string
 		ret  recorder.Retention
 	}{
+		"archived": {[]string{"a", "b", "c"}, rig.lockRun, recorder.Retention{Rule: dropAfterHour.Rule, Archive: archiveNothing}},
 		"dropping": {[]string{"a", "b", "c"}, rig.lockRun, dropAfterHour},
 		"trimming": {[]string{"a", "b", "c"}, rig.lockRun, trimAfterHour},
 		"orphans":  {[]string{"ghost-a", "ghost-b", "ghost-c"}, rig.lockCalls, dropAfterHour},

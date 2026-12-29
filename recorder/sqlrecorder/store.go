@@ -48,11 +48,10 @@ func WithRetries(n int) Option { return func(s *Store) { s.retries = n } }
 // whatever holds it up: a lock somebody keeps, a dead connection, no free
 // connection in the pool; 0: never. The Recorder writes with a ctx that a
 // shutdown does not end, so this is what bounds one write there. One write is
-// a PutRun, up to 500 calls of a PutCalls, or one run of a Prune. Nothing of
-// a write that ended waits on in the database for longer than a second or
-// two, or 10 s behind a network that died without closing the connection.
-// Reads, those of a Prune too, and Migrate end with the ctx they are called
-// with.
+// a PutRun, a PutCalls, or one run of a Prune. Nothing of a write that ended
+// waits on in the database for longer than a second or two, or 10 s behind a
+// network that died without closing the connection. Reads, a Prune's search
+// for its runs too, and Migrate end with the ctx they are called with.
 func WithWriteTimeout(d time.Duration) Option { return func(s *Store) { s.timeout = d } }
 
 // WithArchiveTable moves each run a retention deletes, with its calls, to

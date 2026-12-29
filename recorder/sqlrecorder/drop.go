@@ -2,120 +2,137 @@ package sqlrecorder
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
-	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/recorder"
 )
 
-// drop deletes runs, handing them to the archive first, and counts them.
-func (s *Store) drop(ctx context.Context, ids []workflow.RunID, now time.Time, ret recorder.Retention, res *recorder.PruneResult) error {
-	handed := map[workflow.RunID]recorder.Run{}
-	if ret.Archive != nil {
-		runs, err := s.load(ctx, ids)
+// runs deletes the runs due for it, handing each batch to the retention's
+// Archive first.
+func (p *pruning) runs(ctx context.Context) error {
+	return p.pass(func(after mark) ([]mark, error) { return p.due(ctx, false, after) }, func(ids []workflow.RunID) error {
+		if p.ret.Archive == nil {
+			return p.each(ctx, ids, func(ctx context.Context, id workflow.RunID) error { return p.drop(ctx, id, nil) })
+		}
+		handed, err := p.hand(ctx, ids)
 		if err != nil {
 			return err
 		}
-		for _, r := range runs {
-			handed[r.ID] = r.Clone() // Archive may change what it is handed
-		}
-		if err := ret.Archive(ctx, runs); err != nil {
-			return fmt.Errorf("sqlrecorder: archive: %w", err)
-		}
-		res.Archived += len(runs)
-		// once the archive took them, they are deleted even if ctx ended, so
-		// they are not handed over again
-		ctx = context.WithoutCancel(ctx)
-	}
-	for _, id := range ids {
-		dropped := false
-		err := s.write(ctx, "prune runs", func(ctx context.Context, tx *sql.Conn) error {
-			dropped = false
-			r, err := s.lockRun(ctx, tx, id)
-			if err != nil || r == nil {
-				return err
-			}
-			if _, d := ret.Due(*r, now); !d {
-				return nil // written meanwhile: no longer due
-			}
-			if s.archiveTable || ret.Archive != nil {
-				// the run as it stands under the lock, with its newest calls
-				if r.Calls, err = s.calls(ctx, tx, id); err != nil {
-					return err
-				}
-			}
-			if ret.Archive != nil && !reflect.DeepEqual(*r, handed[id]) {
-				return nil // written since Archive took it: handed over again
-			}
-			if s.archiveTable {
-				if err := s.archive(ctx, tx, *r); err != nil {
-					return err
-				}
-			}
-			dropped = true
-			for _, q := range []string{s.deleteOf("calls"), s.deleteOf("labels"), "DELETE FROM " + s.table("runs") + " WHERE id = ?"} {
-				if _, err := tx.ExecContext(ctx, s.d.bind(q), string(id)); err != nil {
-					return err
-				}
+		// what the archive took is deleted though ctx ended, so it is not
+		// handed over again
+		ctx, cancel := p.s.outlive(ctx)
+		defer cancel()
+		return p.each(ctx, ids, func(ctx context.Context, id workflow.RunID) error {
+			if r, ok := handed[id]; ok {
+				return p.drop(ctx, id, &r)
 			}
 			return nil
 		})
-		if err != nil {
+	})
+}
+
+// hand gives runs to the retention's Archive and returns what it took.
+func (p *pruning) hand(ctx context.Context, ids []workflow.RunID) (map[workflow.RunID]recorder.Run, error) {
+	handed := map[workflow.RunID]recorder.Run{}
+	var runs []recorder.Run
+	if err := p.each(ctx, ids, func(ctx context.Context, id workflow.RunID) error {
+		var r recorder.Run
+		err := p.s.bounded(ctx, "load run "+string(id), reading, func(ctx context.Context, tx *conn) (err error) {
+			r, err = p.s.run(ctx, tx, id)
+			return err
+		})
+		if errors.Is(err, workflow.ErrNotFound) {
+			return nil // another prune took it
+		}
+		if err == nil {
+			runs = append(runs, r)
+			handed[id] = r.Clone() // Archive may change what it is handed
+		}
+		return err
+	}); err != nil || len(runs) == 0 {
+		return nil, err
+	}
+	err := ctx.Err()
+	if err == nil {
+		err = p.ret.Archive(ctx, runs)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sqlrecorder: archive: %w", err)
+	}
+	p.res.Archived += len(runs)
+	return handed, nil
+}
+
+// drop deletes a run still due for it, and as the archive took it, if one
+// did, and counts it.
+func (p *pruning) drop(ctx context.Context, id workflow.RunID, handed *recorder.Run) error {
+	s, dropped := p.s, false
+	err := s.write(ctx, "prune run "+string(id), func(ctx context.Context, tx *conn) error {
+		dropped = false
+		r, err := s.lockRun(ctx, tx, id)
+		if err != nil || r == nil {
 			return err
 		}
-		if dropped {
-			res.Deleted++
+		if _, d := p.ret.Due(*r, p.now); !d {
+			return nil // written meanwhile: no longer due
 		}
+		if s.archiveTable || handed != nil {
+			// the run as it stands under the lock, with its newest calls
+			if r.Calls, err = s.calls(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		if handed != nil && !reflect.DeepEqual(r, handed) {
+			return nil // written since Archive took it: handed over again
+		}
+		if s.archiveTable {
+			if err := s.archive(ctx, tx, *r); err != nil {
+				return err
+			}
+		}
+		dropped = true
+		return tx.of(ctx, id, s.deleteOf("calls"), s.deleteOf("labels"), "DELETE FROM "+s.table("runs")+" WHERE id = ?")
+	})
+	if err == nil && dropped {
+		p.res.Deleted++
 	}
-	return nil
+	return err
+}
+
+// calls drops the calls of the runs due for it.
+func (p *pruning) calls(ctx context.Context) error {
+	return p.pass(func(after mark) ([]mark, error) { return p.due(ctx, true, after) },
+		func(ids []workflow.RunID) error { return p.each(ctx, ids, p.trim) })
 }
 
 // trim drops the calls of a run still due for it, and counts it.
-func (s *Store) trim(ctx context.Context, id workflow.RunID, now time.Time, ret recorder.Retention, n *int) error {
-	trimmed := false
-	err := s.write(ctx, "trim runs", func(ctx context.Context, tx *sql.Conn) error {
+func (p *pruning) trim(ctx context.Context, id workflow.RunID) error {
+	s, trimmed := p.s, false
+	err := s.write(ctx, "trim run "+string(id), func(ctx context.Context, tx *conn) error {
 		trimmed = false
 		r, err := s.lockRun(ctx, tx, id)
 		if err != nil || r == nil {
 			return err
 		}
-		if t, _ := ret.Due(*r, now); !t {
+		if t, _ := p.ret.Due(*r, p.now); !t {
 			return nil
 		}
 		trimmed = true
-		for _, q := range []string{s.deleteOf("calls"), "UPDATE " + s.table("runs") + " SET trimmed = 1 WHERE id = ?"} {
-			if _, err := tx.ExecContext(ctx, s.d.bind(q), string(id)); err != nil {
-				return err
-			}
-		}
-		return nil
+		return tx.of(ctx, id, s.deleteOf("calls"), "UPDATE "+s.table("runs")+" SET trimmed = 1 WHERE id = ?")
 	})
 	if err == nil && trimmed {
-		*n++
+		p.res.Trimmed++
 	}
 	return err
 }
 
-// load reads runs with their calls.
-func (s *Store) load(ctx context.Context, ids []workflow.RunID) ([]recorder.Run, error) {
-	var out []recorder.Run
-	err := s.read(ctx, "load runs", func(ctx context.Context, tx *sql.Conn) error {
-		out = make([]recorder.Run, 0, len(ids))
-		for _, id := range ids {
-			r, err := s.run(ctx, tx, id)
-			if errors.Is(err, workflow.ErrNotFound) {
-				continue // another prune took it
-			}
-			if err != nil {
-				return err
-			}
-			out = append(out, r)
-		}
-		return nil
-	})
-	return out, err
+// deleteOf is the SQL that deletes a run's rows of calls or labels.
+func (s *Store) deleteOf(table string) string {
+	if s.d.byRun != "" {
+		return "DELETE t FROM " + s.table(table) + " t" + s.d.byRun + " WHERE run_id = ?"
+	}
+	return "DELETE FROM " + s.table(table) + " WHERE run_id = ?"
 }

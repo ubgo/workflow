@@ -74,8 +74,6 @@ func boolInt(b bool) int64 {
 	return 0
 }
 
-type scanner interface{ Scan(dest ...any) error }
-
 func scanRun(sc scanner) (recorder.Run, error) {
 	var r recorder.Run
 	var id, status string

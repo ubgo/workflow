@@ -1,6 +1,8 @@
 package sqltest
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -11,11 +13,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"modernc.org/sqlite"
+	_ "modernc.org/sqlite" // registered as "sqlite"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/recorder"
@@ -23,57 +26,110 @@ import (
 )
 
 const (
-	bound = 2 * time.Second         // the write timeout, and a Migrate's ctx
-	slack = 1500 * time.Millisecond // what a call may take past its bound
-	gone  = 3 * time.Second         // when no session of the store holds or waits any more: a lock wait of a second, which MySQL looks at once a second
+	bound = 2 * time.Second // the write timeout, and a Migrate's ctx
+	slack = 4 * time.Second // what a call may take past its bound: the 3 seconds promised, and one for a machine at work
+	gone  = 3 * time.Second // when no session of the store holds or waits any more: a lock wait of a second, which MySQL looks at once a second
 )
 
 var (
 	servers  = []string{"postgres", "mysql"}
 	everyone = []string{"postgres", "mysql", "sqlite", "sqlite wal"}
+	journals = []string{"postgres", "mysql", "sqlite"} // where SQLite's journal makes no difference
 
 	// change is the first statement of an operation that changes something
 	change = regexp.MustCompile(`insert into |delete (t )?from |update t|alter table |create (table|index) `)
 	commit = regexp.MustCompile(`(?i)commit`)
 )
 
-// way is one way an operation is held up or cut short.
+// way is one way an operation is held up or cut short, and what the store
+// promises of it (its doc.go, and P1 to P8 of the design's capabilities).
 type way struct {
 	name    string
+	promise string
 	engines []string
 	applies func(op operation) bool
 	hold    func(t *testing.T, r rig, op operation) (release func()) // it goes on while the operation runs
 	passes  func(engine string, op operation) bool                   // it does not hold the operation up
 	cancel  bool                                                     // the caller gives up early
-	line    *fault                                                   // what breaks the connection
+	line    func(op operation) *fault                                // what breaks the connection
+	app     map[string]string                                        // what the app's DSN adds, by dialect
+	large   int                                                      // the MiB in a call's output
+	limit   time.Duration                                            // the write timeout, and the ctx of what has only that; 0: bound
+	opts    []sqlrecorder.Option
 }
 
-func always(operation) bool        { return true }
-func never(string, operation) bool { return false }
-func onTables(op operation) bool   { return !op.fresh }
-func aWrite(op operation) bool     { return !op.fresh && !op.ddl }
+func always(operation) bool                               { return true }
+func never(string, operation) bool                        { return false }
+func anyway(string, operation) bool                       { return true }
+func onRows(op operation) bool                            { return len(op.rows) > 0 }
+func onTables(op operation) bool                          { return !op.fresh }
+func aWrite(op operation) bool                            { return !op.fresh && !op.ddl && !op.reads }
+func aChange(op operation) bool                           { return !op.reads }
+func aLook(op operation) bool                             { return op.reads && op.sites[0] == "migrate" }
+func lockRows(t *testing.T, r rig, op operation) func()   { return r.lockRows(t, op) }
+func lockTables(t *testing.T, r rig, op operation) func() { return r.lockTables(t, op) }
+
+// freeReads: a Migrate with nothing missing locks no table, and on SQLite no
+// read waits for a writer that did not come to its commit.
+func freeReads(engine string, op operation) bool {
+	return aLook(op) || op.reads && strings.HasPrefix(engine, "sqlite")
+}
 
 var ways = []way{
-	{name: "row lock", engines: servers, applies: onTables, passes: never,
-		hold: func(t *testing.T, r rig, op operation) func() { return r.lockRows(t, op) }},
-	{name: "table lock", engines: everyone, applies: always, passes: never,
-		hold: func(t *testing.T, r rig, op operation) func() { return r.lockTables(t, op) }},
-	{name: "long reader", engines: everyone, applies: onTables, passes: func(engine string, op operation) bool {
+	{name: "row lock", promise: "P2, P3", engines: servers, applies: onRows, passes: never, hold: lockRows},
+	{name: "table lock", promise: "P2, P8", engines: everyone, applies: always, passes: freeReads, hold: lockTables},
+	{name: "long reader", promise: "P2, P8", engines: everyone, applies: onTables, passes: func(engine string, op operation) bool {
 		// a commit in a rollback journal waits for readers, one in a WAL never does
-		return engine == "sqlite wal" || engine != "sqlite" && aWrite(op)
-	},
-		hold: func(t *testing.T, r rig, _ operation) func() { return r.read(t) }},
-	{name: "behind a waiting ALTER", engines: servers, applies: aWrite, passes: never, hold: waitingAlter},
-	{name: "cancelled at a lock", engines: everyone, applies: always, passes: never, cancel: true,
-		hold: func(t *testing.T, r rig, op operation) func() { return r.lockTables(t, op) }},
-	{name: "cancelled at a row", engines: servers, applies: onTables, passes: never, cancel: true,
-		hold: func(t *testing.T, r rig, op operation) func() { return r.lockRows(t, op) }},
-	{name: "cut at a statement", engines: everyone, applies: always, line: &fault{word: change}},
-	{name: "cut at the commit", engines: everyone, applies: always, line: &fault{after: change, word: commit}},
-	{name: "cut after the commit", engines: everyone, applies: always, line: &fault{after: change, word: commit, pass: true}},
-	{name: "silent at a statement", engines: servers, applies: always, line: &fault{word: change, silent: true}},
-	{name: "silent at the commit", engines: servers, applies: always, line: &fault{after: change, word: commit, silent: true}},
-	{name: "silent after the commit", engines: servers, applies: always, line: &fault{after: change, word: commit, silent: true, pass: true}},
+		return op.reads || engine == "sqlite wal" || engine != "sqlite" && aWrite(op)
+	}, hold: func(t *testing.T, r rig, _ operation) func() { return r.read(t) }},
+	{name: "behind a waiting ALTER", promise: "P2, P8", engines: servers, applies: func(op operation) bool { return aWrite(op) || op.reads },
+		passes: func(_ string, op operation) bool { return aLook(op) || op.name == "archived" }, hold: waitingAlter},
+	{name: "busy pool of one", promise: "P2, P6", engines: journals, applies: always, passes: never, hold: busyPool},
+	{name: "cancelled at a lock", promise: "P1, P3", engines: journals, applies: always, passes: freeReads, cancel: true, hold: lockTables},
+	{name: "cancelled at a row", promise: "P1, P3", engines: servers, applies: onRows, passes: never, cancel: true, hold: lockRows},
+	{name: "cancelled at a busy pool", promise: "P1", engines: journals, applies: always, passes: never, cancel: true, hold: busyPool},
+	{name: "cut at a statement", promise: "P3, P7", engines: journals, limit: time.Minute, applies: always,
+		line: func(op operation) *fault { return &fault{word: op.breaks()} }},
+	{name: "cut at the commit", promise: "P3, P7", engines: everyone, limit: time.Minute, applies: aChange,
+		line: func(op operation) *fault { return &fault{after: change, word: commit} }},
+	{name: "cut after the commit", promise: "P3, P7", engines: everyone, limit: time.Minute, applies: aChange,
+		line: func(op operation) *fault { return &fault{after: change, word: commit, pass: true} }},
+	{name: "silent at a statement", promise: "P2, P5", engines: servers, applies: always,
+		line: func(op operation) *fault { return &fault{word: op.breaks(), silent: true} }},
+	{name: "silent at the commit", promise: "P2, P5", engines: servers, applies: aChange,
+		line: func(op operation) *fault { return &fault{after: change, word: commit, silent: true} }},
+	{name: "silent after the commit", promise: "P2, P5", engines: servers, applies: aChange,
+		line: func(op operation) *fault { return &fault{after: change, word: commit, silent: true, pass: true} }},
+	{name: "silent while the server sends", promise: "P5", engines: servers, applies: func(op operation) bool { return op.large }, large: 24, // more than the buffers on the way hold
+		line: func(op operation) *fault { return &fault{flood: 1 << 20, silent: true} }},
+	{name: "large rows", promise: "P7", engines: journals, applies: func(op operation) bool { return op.large }, large: 12, passes: anyway,
+		limit: time.Minute, hold: func(*testing.T, rig, operation) func() { return func() {} }},
+	{name: "autocommit off", promise: "P6", engines: []string{"mysql"}, limit: time.Minute, applies: always, passes: anyway,
+		app: map[string]string{"mysql": "&autocommit=0"}, hold: func(t *testing.T, r rig, _ operation) func() {
+			r.own.SetMaxOpenConns(1)
+			var n int // it leaves the pool's one connection in a transaction
+			if err := r.own.QueryRow("SELECT COUNT(*) FROM mysql.help_topic").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return func() {}
+		}},
+	{name: "short limits of the app", promise: "P6", engines: journals, limit: time.Minute, applies: always, passes: anyway,
+		app:  map[string]string{"postgres": "&statement_timeout=300&transaction_timeout=400", "mysql": "&max_execution_time=300"},
+		opts: []sqlrecorder.Option{sqlrecorder.WithRetries(0)}, hold: func(t *testing.T, r rig, op operation) func() {
+			release := sync.OnceFunc(r.lockTables(t, op))
+			time.AfterFunc(700*time.Millisecond, release)
+			return release
+		}},
+}
+
+// busyPool is an app whose other work has the pool's only connection.
+func busyPool(t *testing.T, r rig, _ operation) func() {
+	r.own.SetMaxOpenConns(1)
+	c, err := r.own.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() { c.Close() }
 }
 
 // waitingAlter is another program's ALTER of runs, behind a long reader.
@@ -95,7 +151,7 @@ func waitingAlter(t *testing.T, r rig, _ operation) func() {
 // TestMain lets many cells of the matrix run at once: they mostly wait.
 func TestMain(m *testing.M) {
 	flag.Parse()
-	_ = flag.Set("test.parallel", "24")
+	_ = flag.Set("test.parallel", "26")
 	os.Exit(m.Run())
 }
 
@@ -104,18 +160,21 @@ func TestMain(m *testing.M) {
 // waits for a lock; the operation then works on the same pool; and what it
 // wrote is there once.
 func TestMatrix(t *testing.T) {
+	t.Parallel()
 	for _, w := range ways {
 		t.Run(w.name, func(t *testing.T) {
+			t.Parallel()
 			for _, op := range operations {
 				if !w.applies(op) {
 					continue
 				}
 				t.Run(op.name, func(t *testing.T) {
 					t.Parallel()
-					eachRig(t, func(t *testing.T, r rig) {
-						t.Parallel()
-						cell(t, r, w, op)
-					}, w.engines...)
+					each := atOnce
+					if w.large > 0 { // those work more than they wait
+						each = eachRig
+					}
+					each(t, func(t *testing.T, r rig) { cell(t, r, w, op) }, w.engines...)
 				})
 			}
 		})
@@ -123,8 +182,26 @@ func TestMatrix(t *testing.T) {
 }
 
 func cell(t *testing.T, r rig, w way, op operation) {
+	if w.cancel && w.passes(r.engine.name, op) {
+		return // it does not wait, so there is nothing to give up
+	}
+	if w.large > 0 {
+		r.body = bytes.Repeat([]byte("0123456789abcdef"), w.large<<20/16)
+	}
 	op.setup(t, r)
-	s, heal := r.probe(t, w)
+	for w.limit = cmp.Or(w.limit, bound); !try(t, r, w, op); w.limit *= 2 {
+		t.Logf("too busy to come to the break within %s: again, with more time", w.limit)
+	}
+}
+
+// try is cell with w.limit. It reports false, with nothing done, when the
+// operation ran out of time before the line it was to lose broke.
+func try(t *testing.T, r rig, w way, op operation) bool {
+	limit := w.limit
+	if slices.ContainsFunc(op.sites, func(s string) bool { return strings.HasPrefix(s, "prune ") || strings.HasPrefix(s, "trim ") }) && !w.cancel {
+		limit += 2 * time.Second // beside its run: whether the database still answers
+	}
+	s, heal := r.probe(t, w, op)
 	release := func() {}
 	if w.hold != nil {
 		release = w.hold(t, r, op)
@@ -132,10 +209,10 @@ func cell(t *testing.T, r rig, w way, op operation) {
 	release = sync.OnceFunc(release)
 	defer release()
 
-	ctx, limit := context.Background(), bound
-	if op.sites[0] == "migrate" { // its bound is its ctx
+	ctx := context.Background()
+	if op.reads || op.sites[0] == "migrate" { // its bound is its ctx
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, bound)
+		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
 	if w.cancel {
@@ -154,7 +231,7 @@ func cell(t *testing.T, r rig, w way, op operation) {
 	select {
 	case err = <-done:
 	case <-time.After(limit + slack):
-		t.Fatalf("it still runs %s after its bound", slack)
+		t.Fatalf("%s after its bound it still runs", slack)
 	}
 	t.Logf("%s: %v", time.Since(start).Round(time.Millisecond), err)
 	if w.hold != nil {
@@ -162,11 +239,19 @@ func cell(t *testing.T, r rig, w way, op operation) {
 			t.Errorf("held up: %v, but it returned %v", held, err)
 		}
 	} else if !heal() {
+		if errors.Is(err, context.DeadlineExceeded) && w.limit < 8*bound {
+			return false
+		}
 		t.Fatal("the line never broke")
 	}
-	r.nobodyLeft(t)
+	within := gone
+	if w.line != nil && w.line(op).silent { // P5: the server first waits out the silence, never longer than a write may take
+		within += min(w.limit, 10*time.Second)
+	}
+	r.nobodyLeft(t, within)
 
 	release()
+	s = r.store(t, r.own) // with time enough
 	if err := op.run(context.Background(), s); err != nil {
 		t.Fatalf("again, on the same pool: %v", err)
 	}
@@ -177,50 +262,53 @@ func cell(t *testing.T, r rig, w way, op operation) {
 		t.Fatal(err)
 	}
 	r.exec(t, "DELETE FROM "+r.prefix+"runs WHERE id = 'next'") // from another session: nothing is locked
+	return true
 }
 
-// probe is a second store on the rig's tables, whose sessions carry the
+// probe gives the rig a second store on its tables, whose sessions carry the
 // rig's prefix as their name, over w's line. heal mends the line and reports
 // whether it had broken.
-func (r rig) probe(t *testing.T, w way) (s *sqlrecorder.Store, heal func() bool) {
+func (r *rig) probe(t *testing.T, w way, op operation) (s *sqlrecorder.Store, heal func() bool) {
 	t.Helper()
-	heal = func() bool { return true }
-	var db *sql.DB
-	dsn := r.dsn
+	dsn, drv := r.dsn+w.app[r.dialect.Name()], r.engine.driver
 	switch r.dialect.Name() {
 	case "postgres":
 		dsn += "&application_name=" + r.prefix
 	case "mysql":
 		dsn += "&connectionAttributes=probe:" + r.prefix
 	}
-	switch {
-	case w.line == nil:
+	heal = func() bool { return true }
+	if w.line != nil && r.dialect.Name() == "sqlite" { // no line: the driver answers with an error
+		var hook func(string, func() error) error
+		hook, heal = w.line(op).hook()
+		r.own = sql.OpenDB(&hookConnector{r.db.Driver(), dsn, hook})
+	} else {
+		if w.line != nil {
+			p := newProxy(t, r.engine, dsn, *w.line(op))
+			drv, dsn, heal = p.driver, p.dsn, func() bool { p.heal(); return p.fired.Load() }
+		}
 		var err error
-		if db, err = sql.Open(r.engine.driver, dsn); err != nil {
+		if r.own, err = sql.Open(drv, dsn); err != nil {
 			t.Fatal(err)
 		}
-	case r.dialect.Name() == "sqlite": // no line: the driver answers with an error
-		c := &lateConnector{Drv: &sqlite.Driver{}, DSN: dsn, Word: w.line.word, After: w.line.after, Never: !w.line.pass}
-		db, heal = sql.OpenDB(c), c.Hit
-	default:
-		p := newProxy(t, r.engine, dsn, *w.line)
-		var err error
-		if db, err = sql.Open(p.driver, p.dsn); err != nil {
-			t.Fatal(err)
-		}
-		heal = func() bool { p.heal(); return p.fired.Load() }
 	}
-	t.Cleanup(func() { db.Close() })
-	s, err := sqlrecorder.New(db, r.dialect, sqlrecorder.WithPrefix(r.prefix), sqlrecorder.WithArchiveTable(), sqlrecorder.WithWriteTimeout(bound))
+	t.Cleanup(func() { r.own.Close() })
+	return r.store(t, r.own, append([]sqlrecorder.Option{sqlrecorder.WithWriteTimeout(cmp.Or(w.limit, bound))}, w.opts...)...), heal
+}
+
+// store is another store on the rig's tables, over a pool of its own.
+func (r rig) store(t *testing.T, db *sql.DB, opts ...sqlrecorder.Option) *sqlrecorder.Store {
+	t.Helper()
+	s, err := sqlrecorder.New(db, r.dialect, append([]sqlrecorder.Option{sqlrecorder.WithPrefix(r.prefix), sqlrecorder.WithArchiveTable()}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s, heal
+	return s
 }
 
 // nobodyLeft waits until no session of the probe is in a transaction, runs a
 // statement, or holds or waits for a lock.
-func (r rig) nobodyLeft(t *testing.T) {
+func (r rig) nobodyLeft(t *testing.T, within time.Duration) {
 	t.Helper()
 	var q string
 	switch r.dialect.Name() {
@@ -239,7 +327,7 @@ func (r rig) nobodyLeft(t *testing.T) {
 		return // the next write of another connection shows it
 	}
 	var left []string
-	for start := time.Now(); time.Since(start) < gone; time.Sleep(50 * time.Millisecond) {
+	for start := time.Now(); time.Since(start) < within; time.Sleep(50 * time.Millisecond) {
 		rows, err := r.db.Query(q)
 		if err != nil {
 			t.Fatal(err)
@@ -257,7 +345,7 @@ func (r rig) nobodyLeft(t *testing.T) {
 			return
 		}
 	}
-	t.Fatalf("after %s sessions of the store are still at it: %q", gone, left)
+	t.Fatalf("after %s sessions of the store are still at it: %q", within, left)
 }
 
 // advisoryKey is the number of the store's advisory lock of a name.
@@ -273,7 +361,7 @@ func TestMatrixHasEveryOperation(t *testing.T) {
 	if err != nil || len(files) < 10 {
 		t.Fatal(files, err)
 	}
-	re := regexp.MustCompile(`s\.(read|write|again|ids)\((?:ctx|until), ("([^"]*)"|\w+)`)
+	re := regexp.MustCompile(`\.(read|write|bounded|again|find)\((?:(?:ctx|until), )+("([^"]*)"|\w+)`)
 	var found, rows []string
 	for _, f := range files {
 		src, err := os.ReadFile(f)
@@ -292,7 +380,41 @@ func TestMatrixHasEveryOperation(t *testing.T) {
 	}
 	slices.Sort(found)
 	slices.Sort(rows)
-	if rows = slices.Compact(rows); !slices.Equal(found, rows) {
+	if found, rows = slices.Compact(found), slices.Compact(rows); !slices.Equal(found, rows) {
 		t.Fatalf("the store does %q, the matrix %q", found, rows)
+	}
+}
+
+// Every way of the matrix proves a promise, and each of the eight is proven
+// by a way or named by a test.
+func TestEveryPromiseIsTested(t *testing.T) {
+	number := regexp.MustCompile(`P[1-8]\b`)
+	by := map[string]int{}
+	for _, w := range ways {
+		found := number.FindAllString(w.promise, -1)
+		if len(found) == 0 {
+			t.Errorf("%q proves nothing", w.name)
+		}
+		for _, p := range found {
+			by[p]++
+		}
+	}
+	files, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`// \((P[1-8](?:, P[1-8])*)\)\nfunc Test`).FindAllStringSubmatch(string(src), -1) {
+			for _, p := range number.FindAllString(m[1], -1) {
+				by[p]++
+			}
+		}
+	}
+	if t.Logf("%v", by); len(by) != 8 {
+		t.Fatalf("tested are only %v", by)
 	}
 }

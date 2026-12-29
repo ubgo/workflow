@@ -3,7 +3,9 @@ package sqltest
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"regexp"
 	"testing"
 	"time"
 
@@ -19,9 +21,12 @@ type operation struct {
 	sites []string // what the store calls its parts (TestMatrixHasEveryOperation)
 	setup func(t *testing.T, r rig)
 	run   func(ctx context.Context, s *sqlrecorder.Store) error
+	at    *regexp.Regexp    // the statement a fault comes at; nil: its first change
 	rows  []string          // what holds the rows it needs, by table
 	fresh bool              // there is no table yet
 	ddl   bool              // it changes tables: any use of them holds it up
+	reads bool              // it changes nothing
+	large bool              // it reads the bodies of calls
 	stays bool              // it goes on after its ctx ended, for as long as a write may take
 	check func(r rig) error // its work is there, once, and nothing else changed
 }
@@ -40,7 +45,9 @@ func endedRun(t *testing.T, r rig) {
 	if err := r.PutRun(ctx, recorder.Run{ID: "a", Flow: "f", Labels: labels, Status: workflow.StatusDone, At: at, Ended: at}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.PutCalls(ctx, "a", twoCalls(at)); err != nil {
+	calls := twoCalls(at)
+	calls[0].Output = r.body
+	if err := r.PutCalls(ctx, "a", calls); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -51,6 +58,14 @@ func orphanCalls(id workflow.RunID) func(t *testing.T, r rig) {
 		if err := r.PutCalls(context.Background(), id, twoCalls(at)); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func archivedRun(t *testing.T, r rig) {
+	t.Helper()
+	endedRun(t, r)
+	if _, err := r.Prune(context.Background(), pruneAt, dropAfterHour); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -109,18 +124,18 @@ var operations = []operation{
 		check: func(r rig) error {
 			return r.holds("a", 2, func(got recorder.Run) bool { return got.At.Equal(later) && got.Flow == "f" })
 		}},
-	{name: "put calls", sites: []string{"put calls"}, setup: endedRun, rows: []string{"runs"},
+	{name: "put calls", sites: []string{"put calls"}, setup: endedRun, rows: []string{"runs"}, large: true,
 		run: func(ctx context.Context, s *sqlrecorder.Store) error {
 			return s.PutCalls(ctx, "a", append(twoCalls(later), recorder.Call{Instance: "i", Attempt: 1, Key: "c#0", Status: journal.StatusDone, At: later}))
 		},
 		check: func(r rig) error {
 			return r.holds("a", 3, func(got recorder.Run) bool { return got.Calls[0].At.Equal(later) })
 		}},
-	{name: "prune orphans", sites: []string{"find orphans", "prune orphans"}, setup: orphanCalls("ghost"), rows: []string{"calls"}, run: prune(dropAfterHour),
+	{name: "prune orphans", sites: []string{"find orphans", "prune orphan ", "look for the database"}, setup: orphanCalls("ghost"), rows: []string{"calls"}, run: prune(dropAfterHour),
 		check: func(r rig) error {
 			return firstErr(r.has("calls", "run_id", "ghost", 0), r.has("archive", "id", "ghost", 0))
 		}},
-	{name: "prune runs", sites: []string{"find runs", "prune runs"}, setup: endedRun, rows: []string{"runs"}, run: prune(dropAfterHour),
+	{name: "prune runs", sites: []string{"find runs", "prune run "}, setup: endedRun, rows: []string{"runs"}, large: true, run: prune(dropAfterHour),
 		check: func(r rig) error {
 			got, err := r.Archived(context.Background(), "a")
 			if err != nil || len(got.Calls) != 2 || len(got.Labels) != 1 {
@@ -128,7 +143,7 @@ var operations = []operation{
 			}
 			return firstErr(r.has("archive", "id", "a", 1), r.has("runs", "id", "a", 0), r.has("calls", "run_id", "a", 0), r.has("labels", "run_id", "a", 0))
 		}},
-	{name: "prune runs to an archive", sites: []string{"load runs", "prune runs"}, stays: true, setup: endedRun, rows: []string{"runs"},
+	{name: "prune runs to an archive", sites: []string{"load run ", "prune run "}, stays: true, large: true, setup: endedRun, rows: []string{"runs"},
 		run: func(ctx context.Context, s *sqlrecorder.Store) error {
 			ret := dropAfterHour
 			ret.Archive = func(_ context.Context, runs []recorder.Run) error {
@@ -145,7 +160,7 @@ var operations = []operation{
 		check: func(r rig) error {
 			return firstErr(r.has("archive", "id", "a", 1), r.has("runs", "id", "a", 0), r.has("calls", "run_id", "a", 0), r.has("labels", "run_id", "a", 0))
 		}},
-	{name: "trim runs", sites: []string{"find runs", "trim runs"}, setup: endedRun, rows: []string{"runs"}, run: prune(trimAfterHour),
+	{name: "trim runs", sites: []string{"find runs", "trim run "}, setup: endedRun, rows: []string{"runs"}, run: prune(trimAfterHour),
 		check: func(r rig) error { return r.holds("a", 0, func(got recorder.Run) bool { return got.Trimmed }) }},
 	{name: "migrate, fresh", sites: []string{"migrate"}, fresh: true, run: migrate, setup: func(t *testing.T, r rig) {
 		for _, tb := range []string{"runs", "calls", "labels", "archive"} {
@@ -156,6 +171,47 @@ var operations = []operation{
 		endedRun(t, r)
 		r.exec(t, "ALTER TABLE "+r.prefix+"runs DROP COLUMN copied")
 	}, check: func(r rig) error { return r.holds("a", 2, func(got recorder.Run) bool { return got.Copied.IsZero() }) }},
+	{name: "migrate, nothing missing", sites: []string{"migrate"}, reads: true, run: migrate, setup: endedRun,
+		at:    regexp.MustCompile("pg_class|information_schema|sqlite_master"),
+		check: func(r rig) error { return r.holds("a", 2, func(recorder.Run) bool { return true }) }},
+	{name: "heads", sites: []string{"read heads"}, reads: true, setup: endedRun, at: regexp.MustCompile("select id, "),
+		run: func(ctx context.Context, s *sqlrecorder.Store) error {
+			got, err := s.Heads(ctx, []workflow.RunID{"a"})
+			return found(err, len(got) == 1)
+		}, check: nothing},
+	{name: "run", sites: []string{"read a run"}, reads: true, large: true, setup: endedRun, at: regexp.MustCompile("select id, "),
+		run: func(ctx context.Context, s *sqlrecorder.Store) error {
+			got, err := s.Run(ctx, "a")
+			return found(err, len(got.Calls) == 2)
+		}, check: nothing},
+	{name: "runs", sites: []string{"read runs"}, reads: true, setup: endedRun, at: regexp.MustCompile("select id, "),
+		run: func(ctx context.Context, s *sqlrecorder.Store) error {
+			got, err := s.Runs(ctx, recorder.Query{Labels: labels})
+			return found(err, len(got.Runs) == 1)
+		}, check: nothing},
+	{name: "archived", sites: []string{"read an archived run"}, reads: true, large: true, setup: archivedRun, at: regexp.MustCompile("select body "),
+		run: func(ctx context.Context, s *sqlrecorder.Store) error {
+			got, err := s.Archived(ctx, "a")
+			return found(err, len(got.Calls) == 2)
+		}, check: nothing},
+}
+
+func nothing(rig) error { return nil }
+
+// found is err, or that a read found something else than it should.
+func found(err error, ok bool) error {
+	if err == nil && !ok {
+		return errors.New("it read something else")
+	}
+	return err
+}
+
+// breaks is where a fault comes in the operation.
+func (op operation) breaks() *regexp.Regexp {
+	if op.at != nil {
+		return op.at
+	}
+	return change
 }
 
 // lockTables is what a rival holds to keep every other from a table.
@@ -180,7 +236,7 @@ func (r rig) lockTables(t *testing.T, op operation) (release func()) {
 		exec("SELECT pg_advisory_xact_lock($1)", advisoryKey("migrate:"+r.prefix))
 	case r.dialect.Name() == "postgres":
 		exec("BEGIN")
-		exec("LOCK TABLE " + r.prefix + "runs, " + r.prefix + "calls IN ACCESS EXCLUSIVE MODE")
+		exec("LOCK TABLE " + r.prefix + "runs, " + r.prefix + "calls, " + r.prefix + "archive IN ACCESS EXCLUSIVE MODE")
 	case op.fresh:
 		name := "CONCAT('sqlrecorder:', LEFT(SHA2(CONCAT(DATABASE(), '/" + r.prefix + "'), 256), 40))"
 		var got int
@@ -189,7 +245,7 @@ func (r rig) lockTables(t *testing.T, op operation) (release func()) {
 		}
 		end = "DO RELEASE_LOCK(" + name + ")"
 	default:
-		exec("LOCK TABLES " + r.prefix + "runs WRITE, " + r.prefix + "calls WRITE")
+		exec("LOCK TABLES " + r.prefix + "runs WRITE, " + r.prefix + "calls WRITE, " + r.prefix + "archive WRITE")
 		end = "UNLOCK TABLES"
 	}
 	return func() { exec(end); c.Close() }

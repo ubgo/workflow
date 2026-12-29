@@ -24,6 +24,7 @@ func (s rig) exec(t *testing.T, stmts ...string) {
 
 // Migrate at a normal start waits for nobody and stands in nobody's way: it
 // returns while another replica's prune is held up in its transaction.
+// (P8)
 func TestMigrateLeavesARunningPruneAlone(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.ended(t, "a", at)
@@ -52,6 +53,7 @@ func TestMigrateLeavesARunningPruneAlone(t *testing.T) {
 }
 
 // An upgrade waits for a transaction that uses the table, and lets it end.
+// (P8)
 func TestMigrateUpgradesBesideAWrite(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.ended(t, "a", at)
@@ -66,6 +68,7 @@ func TestMigrateUpgradesBesideAWrite(t *testing.T) {
 // An upgrade that meets a deadlock on Postgres, where it is one transaction
 // over several tables, starts again. (On MySQL and SQLite each step holds
 // one table, or the whole database, so none can come up.)
+// (P8)
 func TestMigrateStartsAgainAfterADeadlock(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) { // Postgres alone upgrades several tables in one transaction
 		s.exec(t, "ALTER TABLE "+s.prefix+"runs DROP COLUMN copied", "DROP INDEX "+s.prefix+"labels_kv",
@@ -83,6 +86,7 @@ func TestMigrateStartsAgainAfterADeadlock(t *testing.T) {
 }
 
 // Tables another schema of the search path holds are not this one's.
+// (P8)
 func TestMigrateIntoTheFirstSchema(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) { // schemas are Postgres's
 		name := s.prefix + "schema"
@@ -111,6 +115,7 @@ func TestMigrateIntoTheFirstSchema(t *testing.T) {
 // the prune holds the calls, the write waits for them, the upgrade of runs
 // waits for the write, and the prune still has to read runs. MySQL finds no
 // such deadlock by itself.
+// (P8)
 func TestMigrateBesideAPruneAndAWrite(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		ctx := context.Background()
@@ -152,7 +157,9 @@ func TestMigrateBesideAPruneAndAWrite(t *testing.T) {
 // Every write on MySQL has the metadata lock to change every table before
 // it waits for a row, so it never comes to a table behind an ALTER while it
 // holds one.
+// (P8)
 func TestWritesOpenEveryTableFirst(t *testing.T) {
+	t.Parallel()
 	for _, op := range operations {
 		if !aWrite(op) {
 			continue
@@ -164,12 +171,24 @@ func TestWritesOpenEveryTableFirst(t *testing.T) {
 				defer release()
 				done := make(chan error, 1)
 				go func() { done <- op.run(context.Background(), s.Store) }()
-				time.Sleep(300 * time.Millisecond)
-				var n int // the tables of the session that waits for a row
-				if err := s.db.QueryRow("SELECT COUNT(DISTINCT m.object_name) FROM performance_schema.metadata_locks m " +
-					"WHERE m.object_type = 'TABLE' AND m.lock_status = 'GRANTED' AND m.lock_type = 'SHARED_WRITE' AND m.object_name LIKE '" + s.prefix + "%' AND m.owner_thread_id IN " +
-					"(SELECT thread_id FROM performance_schema.data_locks WHERE lock_status = 'WAITING' AND object_name LIKE '" + s.prefix + "%')").Scan(&n); err != nil || n != 4 {
-					t.Errorf("it had %d tables when it waited for its first row, want 4 (%v)", n, err)
+				// how many tables the session that waits for a row has. The
+				// server reads its two lists one after the other, so the look
+				// that first finds a waiter may have counted before it waited:
+				// the next one tells.
+				var n int
+				look := func() {
+					if err := s.db.QueryRow("SELECT COUNT(DISTINCT m.object_name) FROM performance_schema.metadata_locks m " +
+						"WHERE m.object_type = 'TABLE' AND m.lock_status = 'GRANTED' AND m.lock_type = 'SHARED_WRITE' AND m.object_name LIKE '" + s.prefix + "%' AND m.owner_thread_id IN " +
+						"(SELECT thread_id FROM performance_schema.data_locks WHERE lock_status = 'WAITING' AND object_name LIKE '" + s.prefix + "%')").Scan(&n); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for end := time.Now().Add(10 * time.Second); n == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+					look()
+				}
+				look()
+				if n != 4 {
+					t.Errorf("it had %d tables when it waited for its first row, want 4", n)
 				}
 				release()
 				if err := <-done; err != nil {
@@ -182,17 +201,18 @@ func TestWritesOpenEveryTableFirst(t *testing.T) {
 
 // A replica's Migrate that fails just as it got MySQL's lock does not keep
 // it in a connection of the pool.
+// (P8)
 func TestFailedMigrateLeavesNoLock(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) { // the lock is a transaction's elsewhere
 		s.exec(t, "ALTER TABLE "+s.prefix+"runs DROP COLUMN copied")
-		c := &lateConnector{Drv: s.db.Driver(), DSN: dsnOf("mysql") + "&interpolateParams=true", Word: regexp.MustCompile("get_lock")}
-		db := sql.OpenDB(c)
+		hook, hit := fault{word: regexp.MustCompile("get_lock"), pass: true}.hook()
+		db := sql.OpenDB(&hookConnector{s.db.Driver(), s.dsn, hook})
 		defer db.Close()
 		far, err := sqlrecorder.New(db, s.dialect, sqlrecorder.WithPrefix(s.prefix))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := far.Migrate(context.Background()); !errors.Is(err, context.Canceled) || !c.Hit() {
+		if err := far.Migrate(context.Background()); !errors.Is(err, context.Canceled) || !hit() {
 			t.Fatalf("got %v, want the driver's error", err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
