@@ -243,7 +243,7 @@ func findSecret(v reflect.Value, path string, odd bool, way trail) (string, bool
 				return path + e.place, true
 			}
 		}
-		for _, f := range s.written() {
+		for _, f := range s.fields {
 			if p, ok := findSecret(f.in(v), path+f.place, f.odd, way); ok {
 				return p, true
 			}
@@ -326,7 +326,7 @@ func typeMayHold(t reflect.Type, seen map[reflect.Type]bool) bool {
 	case reflect.Struct:
 		s := structOf(t)
 		return slices.ContainsFunc(s.inside, func(e part) bool { return marked(e.typ) }) ||
-			slices.ContainsFunc(s.written(), func(f jsonField) bool { return f.odd || typeMayHold(f.Type, seen) })
+			slices.ContainsFunc(s.fields, func(f jsonField) bool { return f.odd || typeMayHold(f.Type, seen) })
 	}
 	return false
 }

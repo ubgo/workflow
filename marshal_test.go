@@ -158,6 +158,15 @@ type (
 		MxOpen `json:"x"`
 		sibJ
 	}
+	// One type embedded along two paths: its own fields hide each other, those
+	// of what it embeds do not (M1 blind review 14, B1).
+	twoBase  struct{ jv_besideJSON }
+	twoLeft  struct{ twoBase }
+	twoRight struct{ twoBase }
+	twoPaths struct {
+		twoLeft
+		twoRight
+	}
 	marked_pair struct {
 		mkA
 		mkB
@@ -213,7 +222,7 @@ func mxField(tag reflect.StructTag) func(reflect.Value) (reflect.Value, bool) {
 // 12 and 13, B1 each). Every holder, in every way to sit in a struct, in every
 // position inside every position: when what json writes holds the secret, the
 // core refuses; and it refuses nothing else, but where the design says it is
-// stricter than json (an odd tag).
+// stricter than json (an odd tag, a shadowed field).
 func TestSecretFollowsWhatJSONWrites(t *testing.T) {
 	values := map[string]any{
 		"jv/named":         jv_named{jv{leakMark}},
@@ -263,6 +272,7 @@ func TestSecretFollowsWhatJSONWrites(t *testing.T) {
 		"tagged/quiet":     tagged_quiet{jv{leakMark}},
 		"tagged/named":     tagged_named{MxOpen{leakMark}},
 		"tagged/beside":    tagged_beside{MxOpen: MxOpen{leakMark}},
+		"two paths":        twoPaths{twoLeft: twoLeft{twoBase{jv_besideJSON{jv: jv{leakMark}}}}},
 		"marked/pair":      marked_pair{mkA: mkA{leakMark}},
 	}
 	leaks, kept, strict := 0, 0, 0
@@ -296,7 +306,7 @@ func TestSecretFollowsWhatJSONWrites(t *testing.T) {
 					if cerr == nil {
 						t.Errorf("%s: json refuses it (%v), the core does not", at, jerr)
 					}
-				case refused && strings.Contains(at, "odd"):
+				case refused && (strings.Contains(at, "odd") || strings.Contains(name, "shadowed")):
 					strict++
 				case refused:
 					t.Errorf("%s: refused, though json writes %s", at, b)

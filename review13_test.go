@@ -652,3 +652,72 @@ func TestOneJSONDoor(t *testing.T) {
 		t.Fatalf("encoding/json is called in: %s", got)
 	}
 }
+
+// lateErr answers until its nth read, then panics: no read outside contained
+// is left, whichever it is (M1 blind review 14, m2).
+type lateErr struct{ left *int }
+
+func (e lateErr) read() {
+	if *e.left--; *e.left == 0 {
+		boom("late")
+	}
+}
+func (e lateErr) Error() string { e.read(); return "late" }
+func (e lateErr) Unwrap() error { e.read(); return nil }
+func (e lateErr) Is(error) bool { e.read(); return false }
+func (e lateErr) As(any) bool   { e.read(); return false }
+
+func TestACauseThatPanicsLate(t *testing.T) {
+	for _, fails := range []bool{true, false} {
+		for n := 1; ; n++ {
+			left := n
+			ctx, cancel := context.WithCancelCause(bg)
+			st := journal.NewMemoryJournal()
+			fl := pvBody(func(c workflow.Ctx) (string, error) {
+				return workflow.Do(c, "d", rvAct{"a", func(context.Context, string) (string, error) {
+					cancel(lateErr{&left})
+					if fails {
+						return "", errors.New("e")
+					}
+					return "ok", nil
+				}}, "x")
+			})
+			func() {
+				defer func() {
+					if v := recover(); v != nil {
+						t.Errorf("read %d: a panic reached the caller: %v", n, v)
+					}
+				}()
+				_, _ = workflow.RunInline(ctx, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
+			}()
+			if v, _ := st.View(bg, "r"); v.Status == journal.RunRunning {
+				t.Errorf("read %d: the run is left running", n)
+			}
+			if left > 0 { // it was never read that often
+				if n < 50 {
+					t.Fatalf("only %d reads", n)
+				}
+				break
+			}
+			if n > 5000 {
+				t.Fatal("no end")
+			}
+		}
+	}
+}
+
+// Host code that panics while a job's failure is settled gives the run back,
+// and RunInline raises it (design 4.4): the pass itself says so, not its error.
+func TestAClockThatPanicsAfterAFailedJob(t *testing.T) {
+	st := journal.NewMemoryJournal()
+	b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), Now: time.Unix(1000, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fl := pvBody(func(workflow.Ctx) (string, error) { return "", errors.New("e") })
+	res := fl.Pass(bg, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Now: time.Unix(1000, 0),
+		Clock: func(context.Context) (time.Time, error) { panic("clock bug") }})
+	if res.End != journal.PassLost || !strings.HasPrefix(res.Err.Error(), "workflow: host code panicked in the clock: clock bug") {
+		t.Fatalf("%v: %v", res.End, res.Err)
+	}
+}

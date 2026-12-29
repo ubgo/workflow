@@ -262,7 +262,7 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 			return stopped{}, err
 		}
 		if res.End == journal.PassLost {
-			if hp := (hookPanic{}); errors.As(res.Err, &hp) { // the run is given back: the host's bug goes on up
+			if hp, ok := res.Err.(hookPanic); ok { // the run is given back: the host's bug goes on up
 				panic(hp.v)
 			}
 			if ctx.Err() != nil {

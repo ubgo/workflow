@@ -516,7 +516,7 @@ func (p *pass) waitOrGrace(done <-chan struct{}) {
 // codec sealing the output) gives the run back like a panic before it.
 func (p *pass) finish(end bodyEnd) journal.PassResult {
 	out := p.ending(end)
-	if p.hooked.Load() != nil && out.End != journal.PassLost {
+	if _, said := out.Err.(hookPanic); p.hooked.Load() != nil && !said {
 		out = p.ending(end)
 	}
 	return out
