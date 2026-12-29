@@ -135,6 +135,8 @@ func runsTable() decl.Table {
 			// cancel, NULL otherwise: past it the worker is dead, and any claim
 			// ends the run, whatever that claim serves (endDead). A claim that
 			// takes the run on moves it a little further, so one at a time does.
+			// On a run below such a one it is heldDown while its children are
+			// cancelled before it: no claim takes it, and none ends it alone.
 			decl.Null("dead_at", decl.Int),
 			decl.Null("parent", decl.ID),
 			decl.Col("source", decl.Text),
@@ -163,7 +165,7 @@ func runsTable() decl.Table {
 			decl.Ix("queue", "needs", "flow", "rank", "pin", "claim_at", "id"),
 			// Versions: the runs not ended, per flow and pin, read by status
 			// first so ended runs are never walked.
-			decl.Ix("status", "flow", "pin"),
+			decl.Ix("status", "flow", "pin", "id"),
 			// A pause of a queue: its live runs.
 			decl.Ix("queue", "status"),
 			// The runs a limit key's freed slot makes due: its first waiters

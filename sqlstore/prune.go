@@ -126,6 +126,11 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 				continue
 			}
 		}
+		if free, err := x.groupsFree(v.id); err != nil {
+			return 0, false, err
+		} else if !free {
+			continue
+		}
 		if !v.kept && v.ref.Valid { // the run a Get by its key finds goes with the key's side of the older ones
 			if free, err := x.forgetKey(v.id, v.ref.String); err != nil {
 				return 0, false, err
@@ -444,15 +449,29 @@ func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
 		return err == nil, err
 	}
 	const olds = " WHERE key_ref = ? AND key_hash IS NULL"
-	if s.pg() {
-		var all int
-		if err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT COUNT(*) FROM "+r+olds), ref).Scan(&all); err != nil {
+	all, err := x.strings("SELECT id FROM "+r+olds, ref)
+	if err != nil {
+		return false, err
+	}
+	if s.pg() { // these alone: a later run of the key keeps its side
+		mine, err := x.strings("SELECT id FROM "+r+olds+s.skipLocked(), ref)
+		if err != nil {
 			return false, err
 		}
-		if mine, err := x.strings("SELECT id FROM "+r+olds+s.skipLocked(), ref); err != nil || len(mine) < all {
+		slices.Sort(all)
+		slices.Sort(mine)
+		if !slices.Equal(all, mine) {
+			return false, nil
+		}
+	}
+	for part := range slices.Chunk(all, lockChunk) {
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET key_ref = NULL WHERE id IN ("+marks(len(part))+")"), args...); err != nil {
 			return false, err
 		}
 	}
-	_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET key_ref = NULL"+olds), ref)
-	return err == nil, err
+	return true, nil
 }

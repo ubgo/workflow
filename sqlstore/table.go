@@ -24,7 +24,7 @@ type table struct{ s *Store }
 // Update implements journal.Table.
 func (t *table) Update(ctx context.Context, fn func(journal.Tx) error) error {
 	if _, in := ctx.Value(txKey{t.s}).(*sqlTx); !in && ctx.Value(readKey{}) != nil {
-		return t.s.read(ctx, func(_ context.Context, x *sqlTx) error { return fn(x) })
+		return t.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error { return fn(x) })
 	}
 	return t.s.inTx(ctx, func(_ context.Context, x *sqlTx) error { return fn(x) })
 }
@@ -47,6 +47,9 @@ type sqlTx struct {
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
+	// skip are runs this transaction read as ended, or asked to cancel: a cancel
+	// that goes over all children of a run neither loads nor locks them.
+	skip map[journal.RunID]bool
 	// at is the database's time for this transaction, read once by now.
 	at time.Time
 }
@@ -69,15 +72,15 @@ func reading(ctx context.Context) context.Context { return context.WithValue(ctx
 
 // read runs fn in a transaction that sees one snapshot of the database
 // (repeatable read on Postgres; a SQLite read transaction is one snapshot),
-// takes no lock, and is rolled back: a read never waits for a writer, never
+// takes no lock, waits in lane l (gate) and is rolled back: a read never waits for a writer, never
 // blocks one, and never rewrites a row.
-func (s *Store) read(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) (err error) {
+func (s *Store) read(ctx context.Context, l lane, fn func(ctx context.Context, x *sqlTx) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	var opts *sql.TxOptions
 	if s.pg() {
-		if err := s.gate.enter(ctx, laneWork); err != nil { // a SQLite read takes no lock the gate guards
+		if err := s.gate.enter(ctx, l); err != nil { // a SQLite read takes no lock the gate guards
 			return err
 		}
 		defer s.gate.leave()
@@ -124,6 +127,7 @@ type rowMeta struct {
 	recheck    int64  // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
 	outside    int64  // the HeldOutside count of blocked at the refusal
 	leaseUntil int64
+	deadAt     int64 // the dead_at column (deadAt); 0 none
 	holder     string
 	holds      int64 // limit slots held
 	source     string
@@ -375,6 +379,9 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	if st := x.runs[id]; st != nil {
 		return st, nil
 	}
+	if x.skip[id] {
+		return nil, nil
+	}
 	blob, m, err := x.lockRow(id)
 	if err != nil || m == nil {
 		return nil, err
@@ -401,13 +408,13 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 		keep, lib, paused, pr  int64
 		blocked, woken, madeBy sql.NullString
 		holder, source         sql.NullString
-		recheck                sql.NullInt64
+		recheck, dead          sql.NullInt64
 	)
 	var status string
-	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, source, tick, pruned, status FROM " +
+	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, source, tick, pruned, status, dead_at FROM " +
 		s.name(tblRuns) + " WHERE id = ?" + x.forUpdate())
 	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &madeBy, &recheck, &m.outside, &m.leaseUntil,
-		&holder, &m.holds, &source, &m.tick, &pr, &status)
+		&holder, &m.holds, &source, &m.tick, &pr, &status, &dead)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && pr == 1 {
 		return nil, nil, nil
 	}
@@ -418,6 +425,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	m.ended = journal.RunStatus(status).Stopped()
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
+	m.deadAt = dead.Int64
 	m.wasBlocked, m.woken, m.madeBy = m.blocked, woken.String, madeBy.String
 	m.read = &rowRead{blob: blob, meta: m}
 	return blob, &m, nil
@@ -588,6 +596,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	wake := wakeAt(st, m)
 	claim := wake
 	dead := deadAt(st, m)
+	m.deadAt, _ = dead.(int64)
 	if m.paused || dead != nil { // endDead ends the second, no claim hands it out
 		claim = nil
 	} else if m.blocked != "" {
@@ -666,13 +675,20 @@ func dueAt(st *journal.RunState) any {
 	return nanos(st.DueAt)
 }
 
-// deadAt is when a running run asked to cancel is dead for certain, nil for
-// any other run.
+// deadAt is when a claim may end the run: a running run asked to cancel, once
+// its worker is dead for certain, and not before the time a claim that works on
+// it set (endDead). A run held down for the end of one above it keeps heldDown.
+// It is nil for any other run.
 func deadAt(st *journal.RunState, m *rowMeta) any {
-	if st.Status != journal.RunRunning || !st.CancelAsked || m.leaseUntil == 0 {
+	switch {
+	case st.Status.Ended():
+		return nil
+	case m.deadAt == heldDown:
+		return int64(heldDown)
+	case st.Status != journal.RunRunning || !st.CancelAsked || m.leaseUntil == 0:
 		return nil
 	}
-	return m.leaseUntil
+	return max(m.leaseUntil, m.deadAt)
 }
 
 // wakeAt is when the run's state makes it claimable: a queued run's due

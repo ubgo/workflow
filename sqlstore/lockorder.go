@@ -24,7 +24,7 @@ import (
 // A child start that finds the child there locks the child's live subtree and
 // the child before the parent too (lockChildren). A reset also locks the ended
 // children it asks about (planReads).
-// A prune never waits for a run (presence). SQLite runs one writer at a
+// A prune never waits for a run (presence) or its group rows (groupsFree). SQLite runs one writer at a
 // time and locks nothing here.
 
 // errRelock says a settle found, after its run's lock, that it goes down
@@ -55,7 +55,6 @@ func (x *sqlTx) lockTrees(asked []journal.RunID, roots ...journal.RunID) (bool, 
 	for i, id := range roots {
 		top[i], seen[string(id)] = string(id), true
 	}
-	r, g, gp := s.name(tblRuns), s.name(tblGroups), s.name(tblGroupParts)
 	levels := map[int][]string{0: top}
 	walked := map[int][]string{0: top} // the runs whose children the walk read
 	deepest := 0
@@ -95,21 +94,33 @@ func (x *sqlTx) lockTrees(asked []journal.RunID, roots ...journal.RunID) (bool, 
 	if deepest == 0 {
 		return false, nil
 	}
-	for d := deepest; d >= 1; d-- {
+	return true, x.lockLevels(levels, walked)
+}
+
+// lockLevels locks runs in the lock order, by their depth from 1 on; walked[d]
+// are the runs at depth d whose children are among those at d+1. Depth 0 is the
+// caller's to lock.
+func (x *sqlTx) lockLevels(levels, walked map[int][]string) error {
+	s := x.s
+	if !s.pg() {
+		return nil
+	}
+	r, g, gp := s.name(tblRuns), s.name(tblGroups), s.name(tblGroupParts)
+	for d := len(levels) - 1; d >= 1; d-- {
 		if err := x.lockIDs("SELECT id FROM "+r+" WHERE id IN (%s) ORDER BY id"+s.forUpdate(), levels[d]); err != nil {
-			return false, err
+			return err
 		}
 		// The group rows of the runs one level up, whose children these are:
 		// the parts, then the groups.
 		if err := x.lockIDs("SELECT p.parent FROM "+gp+" p JOIN "+g+" g ON g.parent = p.parent AND g.grp_hash = p.grp_hash WHERE p.parent IN (%s) AND g.closed = 0"+
 			" ORDER BY p.parent, p.grp_hash, p.part"+s.forUpdate()+" OF p", walked[d-1]); err != nil {
-			return false, err
+			return err
 		}
 		if err := x.lockIDs("SELECT parent FROM "+g+" WHERE parent IN (%s) AND closed = 0 ORDER BY parent, grp_hash"+s.forUpdate(), walked[d-1]); err != nil {
-			return false, err
+			return err
 		}
 	}
-	return true, nil
+	return nil
 }
 
 // byParent is each of the runs under the run it is a child of.

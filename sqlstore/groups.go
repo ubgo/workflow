@@ -49,16 +49,21 @@ type groupRow struct {
 // never opened.
 func (x *sqlTx) group(parent journal.RunID, group string) (groupRow, error) {
 	g := groupRow{parent: parent, hash: hashKey(group)}
-	err := x.readGroup(&g, "")
+	return g, g.gone(x.readGroup(&g, ""))
+}
+
+// gone is the error of a statement on a group's rows: that they are not there
+// is ErrNotFound. A group that was read goes when a prune takes its parent.
+func (g groupRow) gone(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
-		return g, fmt.Errorf("%w: group %s of run %s", journal.ErrNotFound, group, parent)
+		return fmt.Errorf("%w: a group of run %s", journal.ErrNotFound, g.parent)
 	}
-	return g, err
+	return err
 }
 
 // lockGroup locks a group's row and reads it again. A caller that also locks
 // a part locks the part first (the lock order, design 6.5).
-func (x *sqlTx) lockGroup(g *groupRow) error { return x.readGroup(g, x.forUpdate()) }
+func (x *sqlTx) lockGroup(g *groupRow) error { return g.gone(x.readGroup(g, x.forUpdate())) }
 
 func (x *sqlTx) readGroup(g *groupRow, lock string) error {
 	var closed int64
@@ -72,7 +77,7 @@ func (x *sqlTx) readGroup(g *groupRow, lock string) error {
 func (x *sqlTx) lockPart(g groupRow, index int) error {
 	var part int
 	q := x.s.sql("SELECT part FROM " + x.s.name(tblGroupParts) + " WHERE parent = ? AND grp_hash = ? AND part = ?" + x.forUpdate())
-	return x.tx.QueryRowContext(x.ctx, q, string(g.parent), g.hash, index%g.parts).Scan(&part)
+	return g.gone(x.tx.QueryRowContext(x.ctx, q, string(g.parent), g.hash, index%g.parts).Scan(&part))
 }
 
 // OpenGroup implements journal.GroupTx. The parent's row is locked by the
@@ -134,8 +139,13 @@ func (x *sqlTx) EndChild(parent journal.RunID, group string, e journal.GroupChil
 	var size, ended int
 	err = x.tx.QueryRowContext(x.ctx, s.sql("UPDATE "+s.name(tblGroupParts)+" SET ended = ended + 1 WHERE parent = ? AND grp_hash = ? AND part = ? RETURNING size, ended"),
 		string(parent), g.hash, e.Index%g.parts).Scan(&size, &ended)
+	if errors.Is(err, sql.ErrNoRows) { // a prune took the parent since the read: nothing of its group stays
+		if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblGroupEnds)+" WHERE parent = ? AND grp_hash = ? AND idx = ?"), string(parent), g.hash, e.Index); err != nil {
+			return false, err
+		}
+	}
 	if err != nil || ended < size {
-		return false, err
+		return false, g.gone(err)
 	}
 	var closed int64
 	err = x.tx.QueryRowContext(x.ctx, s.sql("UPDATE "+s.name(tblGroups)+" SET filled = filled + 1, closed = CASE WHEN filled + 1 = parts THEN 1 ELSE 0 END WHERE parent = ? AND grp_hash = ? RETURNING closed"),
@@ -214,6 +224,28 @@ func (x *sqlTx) GroupEnds(parent journal.RunID, group string) ([]journal.ChildEn
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// groupsFree locks the groups of a run a prune may take, and reports false when
+// another write holds one: a detached child of it is ending. It never waits.
+func (x *sqlTx) groupsFree(run string) (bool, error) {
+	if !x.s.pg() {
+		return true, nil
+	}
+	for _, t := range []string{tblGroupParts, tblGroups} {
+		from := " FROM " + x.s.name(t) + " WHERE parent = ?"
+		var all int
+		if err := x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT COUNT(*)"+from), run).Scan(&all); err != nil {
+			return false, err
+		}
+		if all == 0 {
+			continue
+		}
+		if mine, err := x.strings("SELECT grp_hash"+from+x.s.skipLocked(), run); err != nil || len(mine) < all {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // pruneGroups deletes the groups a pruned run opened.

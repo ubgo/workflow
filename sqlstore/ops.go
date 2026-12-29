@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,6 +35,22 @@ func (x *sqlTx) move(id workflow.RunID, version int) error {
 	return nil
 }
 
+// unended are the first n runs of a pin that did not end, by id, after one.
+// Each status is one range of an index read in its order. Asked for all at once,
+// or with status = ?, the order is the id's alone, and Postgres may walk the
+// primary key for it, past every run of other flows.
+func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) (ids []string, err error) {
+	for _, st := range unended {
+		got, err := x.strings("SELECT id FROM "+x.s.name(tblRuns)+" WHERE status >= ? AND status <= ? AND flow = ? AND pin = ? AND pruned = 0"+cond+" AND id > ? ORDER BY status, flow, pin, id LIMIT ?", st, st, flow, pin, after, n)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, got...)
+	}
+	slices.Sort(ids)
+	return ids[:min(n, len(ids))], nil
+}
+
 // MoveMatching implements engine.BulkMover: up to n runs, by id, in one
 // transaction.
 func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version, n int) (int, error) {
@@ -47,12 +64,10 @@ func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version
 	}
 	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
 		moved = 0
-		s := x.s
 		// A run that changed since it was read is passed over, so read past it.
 		after := ""
 		for moved < n {
-			ids, err := x.strings("SELECT id FROM "+s.name(tblRuns)+" WHERE flow = ? AND pin = ? AND status IN "+unendedStatuses+" AND pruned = 0"+noCalls+" AND id > ? ORDER BY id LIMIT ?",
-				f.Flow, f.Pin, after, n-moved)
+			ids, err := x.unended(f.Flow, f.Pin, noCalls, after, n-moved)
 			if err != nil {
 				return err
 			}
@@ -88,7 +103,7 @@ func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version
 // label index.
 func (b *Backend) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage, error) {
 	var page engine.RunPage
-	err := b.s.read(ctx, func(_ context.Context, x *sqlTx) error {
+	err := b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
 		var err error
 		page, err = x.query(q)
 		return err
@@ -232,7 +247,7 @@ func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, [
 // returns the id the next page starts after ("" after the last).
 func (b *Backend) cancelPage(ctx context.Context, q engine.RunQuery) (n int, next workflow.RunID, changes []journal.Change, err error) {
 	var page engine.RunPage
-	err = b.s.read(ctx, func(_ context.Context, x *sqlTx) error { // the scan, outside the write
+	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error { // the scan, outside the write
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -298,8 +313,9 @@ func (x *sqlTx) pauseLock(shared bool) error {
 // not cancelled): the runs Versions counts. Named, not negated, so the read
 // is ranges of the index (status, flow, pin), never a walk of every ended
 // run (6.9).
-var unendedStatuses = "('" + string(journal.RunCreated) + "', '" + string(journal.RunQueued) + "', '" + string(journal.RunRunning) + "', '" +
-	string(journal.RunWaiting) + "', '" + string(journal.RunFailed) + "', '" + string(journal.RunChanged) + "')"
+var unendedStatuses = "('" + strings.Join(unended, "', '") + "')"
+
+var unended = []string{string(journal.RunCreated), string(journal.RunQueued), string(journal.RunRunning), string(journal.RunWaiting), string(journal.RunFailed), string(journal.RunChanged)}
 
 // liveStatuses are the statuses of a run that is not stopped: the runs a
 // pause writes. A stopped run's paused column is stale until it is live

@@ -386,18 +386,17 @@ func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]
 }
 
 // Live implements engine.Lister.
-func (b *Backend) Live(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
-	s := b.s
-	var out []workflow.RunID
-	err := s.query(ctx, "SELECT id FROM "+s.name(tblRuns)+" WHERE flow = ? AND pin = ? AND status IN "+unendedStatuses+" AND pruned = 0 ORDER BY id LIMIT ?",
-		[]any{flow, pin, n}, func(rows *sql.Rows) error {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
+func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []workflow.RunID, err error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
+		ids, err := x.unended(flow, pin, "", "", n)
+		for _, id := range ids {
 			out = append(out, workflow.RunID(id))
-			return nil
-		})
+		}
+		return err
+	})
 	return out, err
 }
 
