@@ -184,7 +184,7 @@ To do without the person, give the call a [RetryPolicy](https://pkg.go.dev/githu
 var policy = workflow.RetryPolicy{Attempts: 6, Initial: 2 * time.Second, Max: time.Minute, Until: time.Hour}
 ```
 
-Keep `Until` far below the time the provider remembers a key. That alone is not enough, as [After the provider forgot](#after-the-provider-forgot) shows. A rate limit needs the policy too: `RetryAfter` counts as a try.
+Keep `Until` far below the time the provider remembers a key. Then no try starts after that, also when the program was stopped meanwhile. A reset by a person still can, as [After the provider forgot](#after-the-provider-forgot) shows. A rate limit needs the policy too: `RetryAfter` counts as a try.
 
 This is the test every payment action should have. `Pay` is a flow with one call, the charge, and `open` and `run` set up the fake provider and a clock that jumps:
 
@@ -251,7 +251,7 @@ paid 2 time(s), given back 0 time(s)
 
 The key was the same, but the provider no longer knew it. The library does not know how long your provider remembers, so it cannot warn you.
 
-**It also happens without a reset.** Suppose the program stops on Friday, during the charge or between two tries. On Monday it is started again, and the run goes on where it was: it asks again by itself, before anybody can look. `Until` does not prevent this, because it is checked when a try fails, not when a stopped run goes on.
+**It also happens without a reset.** Suppose the program stops on Friday, during the charge or between two tries. On Monday it is started again, and the run goes on where it was: it asks again by itself, before anybody can look. `Until` in the retry policy prevents this: the late try does not start, the call fails, and a person decides. A policy without `Until`, or no policy at all, does not.
 
 So a payment action should look before it asks:
 
@@ -423,8 +423,8 @@ This page has no tested example of such a flow. Test yours with a debit that bou
 4. The key goes out with every request, and again as a reference you can search for.
 5. Only a clear no is `Permanent`. Everything you do not know is unmarked.
 6. Before it says no, the action looks whether the work was done.
-7. It also looks before it asks, as `LateCharge` does, since a stopped run may go on days later.
-8. The retry policy ends long before the provider forgets the key.
+7. It also looks before it asks, as `LateCharge` does, since somebody may reset the run days later.
+8. The retry policy has an `Until`, far below the time the provider remembers a key.
 9. The test with the lost reply passes, and fails without the key.
 10. The refund names its charge, is linked with `Compensating`, has a retry, and follows only a clear no.
 11. Somebody is told when a run fails, and knows this page.

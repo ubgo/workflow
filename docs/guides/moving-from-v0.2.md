@@ -344,6 +344,7 @@ If your app uses something that is not in the table below, do not plan its move 
 - **A `defer` runs at each pause.** In a step it ran once per try. Keep it for closing things, and put a message into a call.
 - **`Retry` does not repeat the function.** In v0.2 the workflow's policy applied to a single step too. In v0.3 `Retry` on `Define` is for calls, and a job without calls is tried once. Give a plain job `JobRetry`. As soon as it makes its first call, it needs `Retry`.
 - **Delays double.** In v0.2 a `Backoff` without a `Factor` stayed the same. For a constant delay set `Max` to the same value as `Initial`, as Maria did.
+- **`Until` also holds after a stop.** In v0.3 no try starts later than that, even when the program was down in between. The run then fails and waits for a person, see [Late tries](../concepts/errors-and-retries.md#late-tries). For work that may be late, use `Attempts` alone.
 - **Snoozes are counted.** A v0.2 step could snooze for ever, up to 30 days at a time. In v0.3 the 101st snooze of a call or a job fails it. If you poll for days, snooze longer, or write a loop with `Sleep` and a `Do`.
 - **`Timeout` on `Define` is for the whole run.** In v0.2 `Workflow.Timeout` was the default for each step. Put `Timeout` on the calls.
 - **`Attempt` counts something else.** `StepInfo.Attempt` counted tries. `RunInfo.Attempt` is 1 for a new run and grows only when somebody resets it. If your code acts on the last try, act on the error that the call returns: it always comes after the last try.

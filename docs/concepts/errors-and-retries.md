@@ -33,10 +33,16 @@ A failed try is repeated inside the call, with the same input and the same [Call
 | `Initial` | the first delay; it doubles each time. 0: try again at once |
 | `Max` | the longest delay. 0: no limit |
 | `Jitter` | 0.2 moves each delay by up to 20% either way, so that many runs do not return together |
-| `Until` | after a failed try, no other one is planned this long after the first. A run that was stopped meanwhile still makes the try that was planned, however late |
+| `Until` | no try starts this long after the first one, also when the run was stopped meanwhile: see [Late tries](#late-tries) |
 | `DelayFor` | a function that chooses the delay for an error: `true` uses its delay, `false` the normal one |
 
 With `Until` alone, there is no limit on the number of tries before the deadline. With `Attempts` and `Until`, whichever ends first counts. `DelayFor` chooses a delay only; it cannot stop the retries.
+
+### Late tries
+
+A program can stop on Friday between two tries and be started again on Monday. With `Until`, the next try does not start then: the call fails, and a person decides. If the last try ended, you get its error. If it was cut off, the error has the code `abandoned` and says that nobody knows whether the try acted. The failure is never a definite no, so a [reset](recovery.md) sends the same key again, and the time counts from the beginning.
+
+This matters where a late try does harm, as with a [payment](../guides/payment-provider.md#after-the-provider-forgot). It has a price: a run that was down for longer than `Until` needs a person, also when a late try would have been fine. For such work leave `Until` out and use `Attempts`.
 
 ## What an action can answer
 

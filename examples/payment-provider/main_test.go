@@ -220,7 +220,18 @@ func TestAStoppedRunLooksFirst(t *testing.T) {
 	_, _ = d.run("", Pay(stops{LateCharge{Charge{p: d.p}}, stop}, workflow.Retry(policy)))
 	d.ctx = t.Context()
 	d.clk.Advance(72 * time.Hour)
-	if id, err := d.run("", Pay(LateCharge{Charge{p: d.p}}, workflow.Retry(policy))); id != "ch_1" || d.p.taken() != 1 {
+	if id, err := d.run("", Pay(LateCharge{Charge{p: d.p}})); id != "ch_1" || d.p.taken() != 1 { // no policy, so no Until
+		t.Fatal(id, err, d.p.taken())
+	}
+
+	// With Until, not even an action that does not look asks again by itself.
+	d = open(t.Context(), io.Discard, t.TempDir())
+	d.p.faults = []fault{loseReply}
+	d.ctx, stop = context.WithCancel(t.Context())
+	_, _ = d.run("", Pay(stops{LateCharge{Charge{p: d.p}}, stop}, workflow.Retry(policy)))
+	d.ctx = t.Context()
+	d.clk.Advance(72 * time.Hour)
+	if id, err := d.run("", Pay(Charge{p: d.p}, workflow.Retry(policy))); err == nil || !strings.Contains(err.Error(), "nobody knows") || d.p.taken() != 1 {
 		t.Fatal(id, err, d.p.taken())
 	}
 
