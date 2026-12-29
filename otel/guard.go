@@ -8,7 +8,9 @@ import (
 
 // guarded runs fn, which may reach code the app supplied: a span name
 // function, a clock, a provider's span processors, samplers and readers. Its
-// panic stops there. Without this the engine would give the run back on every
+// panic stops there and is dropped, told to nobody: the OpenTelemetry API's own
+// error handler (otel.Handle) sits in its root package, which would bring
+// three more modules to every app. Without this the engine would give the run back on every
 // running notice, forever, for a bug in a span name. Every entry of the
 // Observer, the Hooks and Shutdown goes through it.
 func guarded(fn func()) {

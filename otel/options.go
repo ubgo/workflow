@@ -29,13 +29,15 @@ func WithTracerProvider(tp trace.TracerProvider) Option { return func(c *config)
 func WithMeterProvider(mp metric.MeterProvider) Option { return func(c *config) { c.mp = mp } }
 
 // WithSpanName names a try's span. Keep the names to a small set: never a run
-// id or a call key. When fn panics, SpanName names the span.
+// id or a call key. When fn panics, SpanName names the span and the panic is
+// dropped: the default name is the only sign of it.
 func WithSpanName(fn func(workflow.CallInfo) string) Option {
 	return func(c *config) { c.spanName = fn }
 }
 
 // WithRunSpanName names a run's span for one pass. Keep the names to a small
-// set: never a run id. When fn panics, RunSpanName names the span.
+// set: never a run id. When fn panics, RunSpanName names the span and the panic
+// is dropped: the default name is the only sign of it.
 func WithRunSpanName(fn func(workflow.Observed) string) Option {
 	return func(c *config) { c.runSpanName = fn }
 }
@@ -61,5 +63,6 @@ func WithTenant(key string) Option { return func(c *config) { c.tenant = key } }
 
 // WithClock sets the clock that gives every span its start and end, times a
 // try for MetricTryDuration, and keeps a pass's last activity, at which a
-// lost pass's span ends. Default: the real clock.
+// lost pass's span ends. Default: the real clock, which also stands in when
+// clk panics.
 func WithClock(clk clock.Clock) Option { return func(c *config) { c.clock = clk } }

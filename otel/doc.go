@@ -16,8 +16,12 @@
 // spans (a no-op one) leaves the ctx alone the same way.
 //
 // A panic in code the app supplied (a span name function, a clock, a
-// provider's processors) never reaches the host: the run goes on, the span
-// gets its default name or, when the provider itself panicked, is lost.
+// provider's processors) never reaches the host: the run goes on, and the
+// panic is dropped, neither logged nor reported. What is seen instead: a span
+// whose name function panicked has its default name (SpanName, RunSpanName), a
+// time is the real clock's, and a span or a count the provider itself panicked
+// on is missing. Default names where your own were expected mean the name
+// function panics.
 //
 // # Spans
 //
@@ -67,8 +71,8 @@
 // mark) is no error, but a snooze past the call's limit (too many, or past its
 // policy's Until) fails the call, so its try is an error. A try that
 // failed after its pass was stopped (the host stops, the run was cancelled or
-// timed out, the lease was lost) is interrupted: the core saves none of it, so
-// its span keeps the error as an event and has no Error status. A span's
+// timed out, the lease was lost) is interrupted: the core saves none of it (but
+// see below), so its span keeps the error as an event and has no Error status. A span's
 // status holds only the error's first line (a panic's saved text holds its
 // stack); the exception event keeps the whole
 // saved text.
@@ -85,6 +89,10 @@
 //   - A try cut short because its pass gives the run back while its ctx is
 //     live (a store error, a panic in the host's own code) is an error here,
 //     though the core saves none of it: nothing a hook gets tells it apart.
+//   - A try whose result does not encode after its pass was stopped is
+//     interrupted here, though the core saves the call as failed: a hook gets
+//     the same error and the same ended ctx as for a try that is not saved.
+//     The call's record is still counted, as failed.
 //   - A pass whose end notice never comes (the process died, or an
 //     Observer before this one panicked) keeps its span open until 10,000
 //     run spans are open (the oldest first) or until Shutdown; the run's
@@ -128,8 +136,8 @@
 //     done, failed, changed, cancelled). The engine also shows created when
 //     Start, a Call or a Spawn writes the run, but not for a start in the
 //     app's transaction (Engine.StartTx, Engine.Tx) or a schedule's tick, so
-//     created counts fewer runs than exist; RunInline also shows continued when a
-//     generation ends in ContinueAsNew, which the engine does not.
+//     created counts fewer runs than exist; RunInline also shows continued
+//     when a generation ends in ContinueAsNew, which the engine does not.
 //   - workflow.runs.ended (counter): runs that stopped: done, failed, changed
 //     or cancelled, with workflow.flow and workflow.run.status. A failed run
 //     that a person resumes and that ends again is counted again, and so is a
@@ -139,8 +147,17 @@
 // Neither run counter sees an end the host shows nobody: a child that is not
 // running and is cancelled with its parent (the parent ended, was cancelled,
 // was reset or continued as new, or its Call timed out), and every such run
-// Engine.CancelMatching cancels. A running one ends in its own pass, which
-// shows it. For exact totals read the engine's runs, not these counters.
+// Engine.CancelMatching cancels.
+//
+// A run cancelled while a pass runs it is the engine's other limit today: the
+// store ends the run cancelled, but the pass's end notice names the status the
+// pass asked for, not the one the store wrote. When the pass itself saw the
+// cancel, the two agree and the end is counted. When it parked or failed
+// first, its span and workflow.run.status_changes say waiting, queued or
+// failed (and workflow.runs.ended counts a failed end, not a cancelled one).
+// When it gave the run back, the notice has no status, and when its worker
+// died, the claim that ends the run sends none: no end is counted. For exact
+// totals read the engine's runs, not these counters.
 //
 // Run ids, call keys, error codes and labels never become metric
 // attributes, nor does a Wait's or a Select's action: that is a signal name

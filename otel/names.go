@@ -62,6 +62,8 @@ const (
 	OutcomeSnooze    Outcome = "snooze"    // workflow.Snooze: tried again later, not an error
 	// OutcomeInterrupted is a try that failed after its pass was stopped (the
 	// host stops, the run was cancelled or timed out, the lease was lost).
-	// The core saves none of it, so it is no failed try of the call.
+	// The core saves none of it, so it is no failed try of the call, with one
+	// exception a hook cannot tell: a try whose result does not encode is
+	// saved as failed even then.
 	OutcomeInterrupted Outcome = "interrupted"
 )
