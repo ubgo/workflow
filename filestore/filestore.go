@@ -16,6 +16,9 @@
 // moment the run is taken until it is given back, and the system drops it when
 // the process dies. Any process may deliver a signal meanwhile. Nothing here
 // fires a timer: a run that sleeps goes on when somebody runs it again.
+//
+// The store needs the file locks of a Unix system (Linux, macOS, the BSDs). On
+// Windows it takes no run and writes nothing: both return an error.
 package filestore
 
 import (
