@@ -42,7 +42,7 @@ With `Until` alone, there is no limit on the number of tries before the deadline
 
 A program can stop on Friday between two tries and be started again on Monday. With `Until`, the next try does not start then: the call fails, and a person decides. If the last try ended, you get its error. If it was cut off, the error has the code `abandoned` and says that nobody knows whether the try acted. The failure is never a definite no, so a [reset](recovery.md) sends the same key again, and the time counts from the beginning.
 
-This matters where a late try does harm, as with a [payment](../guides/payment-provider.md#after-the-provider-forgot). It has a price: a run that was down for longer than `Until` needs a person, also when a late try would have been fine. For such work leave `Until` out and use `Attempts`.
+This matters where a late try does harm, as with a [payment](../guides/payment-provider.md#after-the-provider-forgot). It has a price: a run that was down, or stood in a queue between two tries, for longer than `Until` needs a person, also when a late try would have been fine. For such work leave `Until` out and use `Attempts`. And keep `Until` well above the delays: a retry that is due a moment before the bound may start a moment too late.
 
 ## What an action can answer
 
