@@ -67,10 +67,7 @@ func TestMigrateUpgradesBesideAWrite(t *testing.T) {
 // over several tables, starts again. (On MySQL and SQLite each step holds
 // one table, or the whole database, so none can come up.)
 func TestMigrateStartsAgainAfterADeadlock(t *testing.T) {
-	eachRig(t, func(t *testing.T, s rig) {
-		if s.dialect.Name() != "postgres" {
-			t.Skip("Postgres alone upgrades several tables in one transaction")
-		}
+	eachRig(t, func(t *testing.T, s rig) { // Postgres alone upgrades several tables in one transaction
 		s.exec(t, "ALTER TABLE "+s.prefix+"runs DROP COLUMN copied", "DROP INDEX "+s.prefix+"labels_kv",
 			"INSERT INTO "+s.prefix+"labels VALUES ('a', 'k', 'v', 'k', 'v')")
 		// Migrate changes runs, then waits for labels; this transaction holds
@@ -82,15 +79,12 @@ func TestMigrateStartsAgainAfterADeadlock(t *testing.T) {
 		if err := s.db.QueryRow("SELECT COUNT(*) FROM pg_indexes WHERE indexname = $1", s.prefix+"labels_kv").Scan(&n); err != nil || n != 1 {
 			t.Fatalf("%d indexes (%v)", n, err)
 		}
-	})
+	}, "postgres")
 }
 
 // Tables another schema of the search path holds are not this one's.
 func TestMigrateIntoTheFirstSchema(t *testing.T) {
-	eachRig(t, func(t *testing.T, s rig) {
-		if s.dialect.Name() != "postgres" {
-			t.Skip("schemas are Postgres's")
-		}
+	eachRig(t, func(t *testing.T, s rig) { // schemas are Postgres's
 		name := s.prefix + "schema"
 		s.exec(t, "CREATE SCHEMA "+name)
 		t.Cleanup(func() { _, _ = s.db.Exec("DROP SCHEMA " + name + " CASCADE") })
@@ -110,7 +104,7 @@ func TestMigrateIntoTheFirstSchema(t *testing.T) {
 		if err := s.db.QueryRow("SELECT COUNT(*) FROM pg_tables WHERE schemaname = $1", name).Scan(&n); err != nil || n != 4 {
 			t.Fatalf("%d tables in the first schema, want 4 (%v)", n, err)
 		}
-	})
+	}, "postgres")
 }
 
 // A connection that goes silent when Migrate gives its lock back, or rolls
@@ -200,10 +194,7 @@ func TestMigrateBesideAPruneAndAWrite(t *testing.T) {
 func TestWritesOpenEveryTableFirst(t *testing.T) {
 	for name, w := range writes {
 		t.Run(name, func(t *testing.T) {
-			eachRig(t, func(t *testing.T, s rig) {
-				if s.dialect.Name() != "mysql" {
-					t.Skip("Postgres finds a deadlock over any locks")
-				}
+			eachRig(t, func(t *testing.T, s rig) { // Postgres finds a deadlock over any locks
 				s.ended(t, "a", at)
 				s.call(t, "ghost", "a#0", at)
 				var n int
@@ -224,7 +215,7 @@ func TestWritesOpenEveryTableFirst(t *testing.T) {
 				if n != 4 {
 					t.Fatalf("it had %d tables when it waited for its first row, want 4", n)
 				}
-			})
+			}, "mysql")
 		})
 	}
 }
@@ -232,10 +223,7 @@ func TestWritesOpenEveryTableFirst(t *testing.T) {
 // A replica's Migrate that fails just as it got MySQL's lock does not keep
 // it in a connection of the pool.
 func TestFailedMigrateLeavesNoLock(t *testing.T) {
-	eachRig(t, func(t *testing.T, s rig) {
-		if s.dialect.Name() != "mysql" {
-			t.Skip("the lock is a transaction's elsewhere")
-		}
+	eachRig(t, func(t *testing.T, s rig) { // the lock is a transaction's elsewhere
 		s.exec(t, "ALTER TABLE "+s.prefix+"runs DROP COLUMN copied")
 		c := &lateConnector{Drv: s.db.Driver(), DSN: dsnOf("mysql") + "&interpolateParams=true", Word: "GET_LOCK"}
 		db := sql.OpenDB(c)
@@ -252,5 +240,5 @@ func TestFailedMigrateLeavesNoLock(t *testing.T) {
 		if err := s.Migrate(ctx); err != nil {
 			t.Fatalf("the next replica: %v", err)
 		}
-	})
+	}, "mysql")
 }

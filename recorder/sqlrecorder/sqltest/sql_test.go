@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,9 +34,14 @@ var engines = []engine{
 	{"mysql", "WFTEST_MYSQL_DSN", "mysql", sqlrecorder.MySQL},
 }
 
-// eachDB runs fn on every database whose DSN is set.
-func eachDB(t *testing.T, fn func(t *testing.T, e engine, db *sql.DB)) {
+// eachDB runs fn on every database, or on the ones only names, for a test that
+// says nothing about the others: those get no subtest, so a skip means one
+// thing, that a database's DSN is not set.
+func eachDB(t *testing.T, fn func(t *testing.T, e engine, db *sql.DB), only ...string) {
 	for _, e := range engines {
+		if len(only) > 0 && !slices.Contains(only, e.name) {
+			continue
+		}
 		t.Run(e.name, func(t *testing.T) {
 			dsn := os.Getenv(e.env)
 			if dsn == "" {

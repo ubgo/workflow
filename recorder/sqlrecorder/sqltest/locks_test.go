@@ -22,7 +22,7 @@ type rig struct {
 }
 
 // eachRig runs fn on a fresh store of every database.
-func eachRig(t *testing.T, fn func(t *testing.T, s rig)) {
+func eachRig(t *testing.T, fn func(t *testing.T, s rig), only ...string) {
 	eachDB(t, func(t *testing.T, e engine, db *sql.DB) {
 		p := tables(t, db)
 		s, err := sqlrecorder.New(db, e.dialect, sqlrecorder.WithPrefix(p), sqlrecorder.WithArchiveTable())
@@ -33,7 +33,7 @@ func eachRig(t *testing.T, fn func(t *testing.T, s rig)) {
 			t.Fatal(err)
 		}
 		fn(t, rig{s, db, e.dialect, p})
-	})
+	}, only...)
 }
 
 // while holds a lock in another transaction, runs fn, which must wait for
