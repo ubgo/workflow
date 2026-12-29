@@ -35,7 +35,8 @@ type workerState struct {
 	running           int
 	claiming          int    // claims in flight: their runs are not counted in running yet
 	steps             uint64 // loop steps done
-	quiet             uint64 // the last step that claimed nothing and fired nothing
+	quiet             uint64 // the last step that found nothing, with no pass running and no error (Idle)
+	failed            error  // of the last step's claim and schedule ticks
 }
 
 type workerOptions struct {

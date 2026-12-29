@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -24,6 +25,9 @@ type Engine struct {
 	mu   sync.Mutex
 	defs map[string]map[int]workflow.Definition // every body a worker of this engine registered
 	wake *waker
+	// moves counts what may make work due: a claim or a tick that found some,
+	// and each pass that ended (Idle).
+	moves atomic.Uint64
 	// workers are the engine's workers, for Idle.
 	workers []*Worker
 }

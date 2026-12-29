@@ -168,14 +168,20 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 	w.mu.Lock()
 	idle := w.state.running == 0 // before the claim: a pass that ends after it may have made work due that the claim did not see
 	w.mu.Unlock()
-	n := w.claim(ctx)
+	n, ended, err := w.claim(ctx)
 	fired := 0
 	if !w.e.opt.noScheduler {
-		fired = w.fireDue(ctx)
+		var ferr error
+		fired, ferr = w.fireDue(ctx)
+		err = errors.Join(err, ferr)
+	}
+	if n > 0 || ended || fired > 0 {
+		w.e.moves.Add(1)
 	}
 	w.mu.Lock()
 	w.state.steps++
-	if n == 0 && fired == 0 && idle {
+	w.state.failed = err
+	if n == 0 && !ended && fired == 0 && err == nil && idle {
 		w.state.quiet = w.state.steps
 	}
 	full := w.state.running >= w.opt.slots
@@ -184,8 +190,10 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 	return (n > 0 || fired > 0) && !full
 }
 
-// claim takes due runs for the free slots and starts a pass for each.
-func (w *Worker) claim(ctx context.Context) int {
+// claim takes due runs for the free slots and starts a pass for each. ended
+// says that the claim changed runs it did not hand out: one asked to cancel
+// ends there, which may wake its parent.
+func (w *Worker) claim(ctx context.Context) (n int, ended bool, err error) {
 	w.mu.Lock()
 	free := w.opt.slots - w.state.running
 	if w.state.draining {
@@ -205,16 +213,15 @@ func (w *Worker) claim(ctx context.Context) int {
 	}
 	sent := w.e.opt.clock.Now()
 	var cs []Claimed
-	var ended []journal.Change
-	err := w.e.backend(ctx, "Claim", func(ctx context.Context) (err error) { cs, ended, err = w.e.be.Claim(ctx, req); return err })
+	var changed []journal.Change
+	err = w.e.backend(ctx, "Claim", func(ctx context.Context) (err error) { cs, changed, err = w.e.be.Claim(ctx, req); return err })
 	if err != nil {
 		if ctx.Err() == nil {
 			w.e.logf(slog.LevelWarn, "claim failed", "err", err)
 		}
+		changed = nil
 	}
-	if err == nil {
-		w.e.noticeChanges(ended, "")
-	}
+	w.e.noticeChanges(changed, "")
 	for _, c := range cs {
 		w.mu.Lock()
 		w.state.running++
@@ -222,11 +229,12 @@ func (w *Worker) claim(ctx context.Context) int {
 		w.passes.Add(1)
 		go w.runPass(ctx, c, sent)
 	}
-	return len(cs)
+	return len(cs), len(changed) > 0, err
 }
 
 // passEnded frees the pass's slot.
 func (w *Worker) passEnded() {
+	w.e.moves.Add(1) // before the slot is free: what the pass made due is looked for again (Idle)
 	w.mu.Lock()
 	w.state.running--
 	w.mu.Unlock()
@@ -270,48 +278,4 @@ func (w *Worker) waitPasses(ctx context.Context) {
 			return
 		}
 	}
-}
-
-// Idle returns once the worker has run a full step that claimed nothing,
-// fired nothing and had no pass running, after Idle was called: everything
-// due by the backend's clock has run. It is the barrier tests wait on
-// instead of a quiet window.
-func (w *Worker) Idle(ctx context.Context) error {
-	w.mu.Lock()
-	from := w.state.steps
-	w.mu.Unlock()
-	// ch is taken before every wake, so a step that ends between the wake and
-	// the wait still closes it: no lost wakeup on a fake clock, where no poll
-	// comes to wake the loop again.
-	ch := w.looped.C()
-	w.e.wake.Notify()
-	for {
-		w.mu.Lock()
-		quiet := w.state.quiet > from+1 // a step under way when Idle was called may have missed what came just before
-		quiet = quiet || w.state.ended  // a worker whose Start returned has nothing to wait for
-		w.mu.Unlock()
-		if quiet {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-ch:
-			ch = w.looped.C()
-			w.e.wake.Notify() // on a fake clock no poll comes: ask for the next step
-		}
-	}
-}
-
-// Idle returns once every worker of the engine is idle (Worker.Idle).
-func (e *Engine) Idle(ctx context.Context) error {
-	e.mu.Lock()
-	ws := append([]*Worker(nil), e.workers...)
-	e.mu.Unlock()
-	for _, w := range ws {
-		if err := w.Idle(ctx); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -123,11 +123,12 @@ func (e *Engine) scheduler() (Scheduler, error) {
 // first, under the tick key, then the compare-and-set on the next fire time.
 // A crash between the two leaves the time where it was; the next caller
 // finds the run made. A schedule whose tick failed is tried again at the next
-// step. It returns how many schedules it moved.
-func (w *Worker) fireDue(ctx context.Context) int {
+// step. It returns how many schedules it moved, and what
+// failed that the next step may do.
+func (w *Worker) fireDue(ctx context.Context) (n int, failed error) {
 	sc, err := w.e.scheduler()
 	if err != nil {
-		return 0
+		return 0, nil // no schedules here
 	}
 	// a schedule whose tick failed stays due and is listed again: ask for that
 	// many more, so the others still get their turn
@@ -136,14 +137,16 @@ func (w *Worker) fireDue(ctx context.Context) int {
 		if ctx.Err() == nil {
 			w.e.logf(slog.LevelWarn, "fire due schedules failed", "err", err)
 		}
-		return 0
+		return 0, err
 	}
-	n := 0
 	w.stuck = 0
 	for _, r := range rows {
 		moved, err := w.e.fireOne(ctx, sc, r)
 		if err != nil {
 			w.stuck++
+			if !errors.Is(err, workflow.ErrUnsupported) { // that one waits for a deploy, as a run nobody serves does
+				failed = errors.Join(failed, err)
+			}
 			if ctx.Err() == nil {
 				w.e.logf(slog.LevelWarn, "schedule tick failed", "flow", r.Def.Flow, "schedule", r.Def.Name, "err", err)
 			}
@@ -153,7 +156,7 @@ func (w *Worker) fireDue(ctx context.Context) int {
 			n++
 		}
 	}
-	return n
+	return n, failed
 }
 
 // fireOne fires the ticks of one due schedule its misfire policy picks and
