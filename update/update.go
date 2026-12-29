@@ -40,10 +40,11 @@ type Asker interface {
 }
 
 // allExporter is the optional ability to read every kept generation of a
-// run: how Ask follows a run that continued as new after it sent the
-// request. It returns one View per generation, newest first; an ended
-// generation's View holds that generation's final attempt in Records (its
-// older attempts in Past), the current one is what Export returns.
+// run, which the engine has: how Ask follows a run that continued as new
+// after it sent the request. It returns one View per generation, newest
+// first; an ended generation's View holds that generation's final attempt in
+// Records (its older attempts in Past), the current one is what Export
+// returns.
 type allExporter interface {
 	ExportAll(ctx context.Context, ref workflow.RunRef) ([]journal.View, error)
 }

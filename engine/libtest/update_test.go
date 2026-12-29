@@ -3,13 +3,14 @@ package libtest_test
 import (
 	"context"
 	"errors"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
 	workflow "github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/update"
 )
@@ -122,9 +123,7 @@ func TestAskOnTheEngine(t *testing.T) {
 
 // TestAskOnTheEngineAfterContinueAsNew: on the real engine, a flow that
 // replies and then continues as new in the same pass leaves its reply in the
-// generation it ended. The engine has no ExportAll yet, so Ask cannot read
-// that generation and returns ErrNoReply, the documented fail-safe. Once the
-// engine gains ExportAll, this expectation becomes the real reply: 40 here.
+// generation it ended, and Ask reads it there through Engine.ExportAll.
 func TestAskOnTheEngineAfterContinueAsNew(t *testing.T) {
 	ctx, eng := engineRig(t)
 	h, err := ticket.Start(ctx, eng, 2)
@@ -132,10 +131,15 @@ func TestAskOnTheEngineAfterContinueAsNew(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := update.Ask[int, int](ctx, movedEngine{eng}, h.Ref(), add, 4, update.Poll(time.Millisecond))
-	if !errors.Is(err, update.ErrNoReply) || !strings.Contains(err.Error(), "continued as new") {
-		t.Fatalf("ask: %d %v, want ErrNoReply (40 once the engine has ExportAll)", got, err)
+	if err != nil || got != 40 {
+		t.Fatalf("ask: %d %v, want 40", got, err)
 	}
-	if ctx.Err() != nil {
-		t.Fatal("Ask polled until its ctx ended")
+	// Only the ended generation holds a reply: the run waits in its next one.
+	now, err := eng.Export(ctx, h.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now.Generation != 2 || slices.ContainsFunc(now.Records, func(r journal.Record) bool { return r.Kind == journal.KindRun }) {
+		t.Fatalf("the run is in generation %d with records %+v, want generation 2 and no reply", now.Generation, now.Records)
 	}
 }

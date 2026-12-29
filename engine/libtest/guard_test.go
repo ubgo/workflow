@@ -8,7 +8,6 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/lib/guard"
 	"github.com/ubgo/workflow/memory"
 )
@@ -19,26 +18,46 @@ var notify = workflow.Define("guard-notify", func(ctx workflow.Ctx, in string) (
 	return workflow.Call(ctx, "mail", mail, in)
 })
 
-// TestRequireSourceOnAHost: on a real host the guard trusts only the Origin
-// the host sets. A child of Call passes with no source; a direct start that
-// supplies a library Origin of its own, or copies the one a child start
-// carried, is still a start from outside and is refused.
-func TestRequireSourceOnAHost(t *testing.T) {
+// guardRig is an engine whose starts pass before, then
+// guard.RequireSource("webhook"), with a worker for flows.
+func guardRig(t *testing.T, before workflow.StartInterceptor, flows ...workflow.Definition) (context.Context, *engine.Engine) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	var copied seal.Origin
-	keep := func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
-		if r.Origin.FromLibrary() {
-			copied = r.Origin
-		}
-		return next(ctx, r)
-	}
-	eng := engine.New(memory.New(), engine.Poll(20*time.Millisecond), engine.InterceptStart(keep, guard.RequireSource("webhook")))
+	eng := engine.New(memory.New(), engine.Poll(10*time.Millisecond), engine.InterceptStart(before, guard.RequireSource("webhook")))
 	w := eng.Worker()
-	if err := w.Register(notify, mail); err != nil {
+	if err := w.Register(flows...); err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = w.Start(ctx) }()
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("worker: %v", err)
+		}
+	})
+	return ctx, eng
+}
+
+func passOn(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+	return next(ctx, r)
+}
+
+// TestRequireSourceOnAHost: on a real host the guard goes by the origin the
+// host sets. A child of Call passes with no source; a direct start with no
+// source is refused, even when an interceptor before the guard hands on the
+// ctx of a child's start.
+func TestRequireSourceOnAHost(t *testing.T) {
+	var childCtx context.Context // a child start's; written before the run's Result returns
+	ctx, eng := guardRig(t, func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+		switch {
+		case workflow.StartOrigin(ctx).FromLibrary():
+			childCtx = context.WithoutCancel(ctx)
+		case r.Key == "lent":
+			ctx = childCtx
+		}
+		return next(ctx, r)
+	}, notify, mail)
 
 	ref, err := eng.Start(ctx, workflow.StartRequest{Flow: notify.Name(), Version: notify.Version(), Input: []byte(`"hi"`), Source: "webhook"})
 	if err != nil {
@@ -47,13 +66,41 @@ func TestRequireSourceOnAHost(t *testing.T) {
 	if got, err := notify.Attach(eng, ref).Result(ctx); err != nil || got != "hi" {
 		t.Fatalf("a child of Call with no source: %q, %v; want it to pass", got, err)
 	}
-	if !copied.FromLibrary() {
-		t.Fatal("the child start carried no library Origin to copy")
+	if childCtx == nil || !workflow.StartOrigin(childCtx).FromLibrary() {
+		t.Fatal("the child start carried no library origin to lend")
 	}
-	for name, o := range map[string]seal.Origin{"supplied": seal.Library(false), "copied": copied} {
-		_, err := eng.Start(ctx, workflow.StartRequest{Flow: mail.Name(), Version: mail.Version(), Input: []byte(`"x"`), Key: "spoof-" + name, Origin: o})
-		if !errors.Is(err, guard.ErrSource) {
-			t.Fatalf("a direct start with a %s library Origin and no source: %v; want ErrSource", name, err)
+	for _, key := range []string{"plain", "lent"} {
+		if _, err := mail.Start(ctx, eng, "x", workflow.Key(key)); !errors.Is(err, guard.ErrSource) {
+			t.Fatalf("a direct start (%s) with no source: %v; want ErrSource", key, err)
 		}
+	}
+}
+
+// TestRequireSourceInsideACall: a start made inside a call with no Key is the
+// library's and passes with no source; one with its own Key is checked.
+func TestRequireSourceInsideACall(t *testing.T) {
+	var eng *engine.Engine
+	var derived, keyed error // written before the run's Result returns
+	starter := workflow.Define("guard-starter", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Run(ctx, "start", func(ctx context.Context) (string, error) {
+			_, derived = mail.Start(ctx, eng, in)
+			_, keyed = mail.Start(ctx, eng, in, workflow.Key("own"))
+			return in, nil
+		})
+	})
+	ctx, e := guardRig(t, passOn, starter, mail)
+	eng = e
+	ref, err := eng.Start(ctx, workflow.StartRequest{Flow: starter.Name(), Version: starter.Version(), Input: []byte(`"hi"`), Source: "webhook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := starter.Attach(eng, ref).Result(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if derived != nil {
+		t.Errorf("a start inside a call with no Key and no source: %v; want it to pass", derived)
+	}
+	if !errors.Is(keyed, guard.ErrSource) {
+		t.Errorf("a start inside a call with its own Key and no source: %v; want ErrSource", keyed)
 	}
 }
