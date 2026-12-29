@@ -1,0 +1,407 @@
+# Writing an action for a payment provider
+
+Alice orders a lamp for 40.00. Your program asks the payment provider to charge her card. The provider takes the money, and then the connection breaks. Your program never hears the answer. If it gives up, Alice paid for nothing. If it asks again carelessly, she pays twice.
+
+This page writes two actions, a charge and a refund, that get this right. You should know [what an action is](../concepts/flows-and-calls.md#write-an-action) and [how a call retries](../concepts/errors-and-retries.md).
+
+## The provider
+
+The example has a small fake provider in [provider.go](../../examples/payment-provider/provider.go). It behaves like a real one, also where that hurts:
+
+- It takes an **idempotency key**: your own name for one request. The first request with a key does the work. A later one with the same key gets the saved answer.
+- It saves every answer to work it began, **server errors included**, and forgets it after 24 hours. Stripe's API v1 behaves this way.
+- It refuses a key that comes back with another body.
+- It can do the work and lose the reply, decline a card, or say that you ask too often.
+- It lists the charges of an order when you give it your own order id.
+
+Read your provider's documentation for each of these points before you copy the code.
+
+## The charge
+
+Start with the input:
+
+<!-- snippet: examples/payment-provider/actions.go#charge-input -->
+```go
+// ChargeInput is one payment: what makes this request this request.
+type ChargeInput struct {
+	Order string `json:"order"`
+	Card  string `json:"card"` // the provider's token for a card, never its number
+	Cents int64  `json:"cents"`
+}
+```
+
+The input is saved with the call, and the key is made from it. So it holds only **what makes this request this request**:
+
+- **Your own type, never the provider's.** If you save the parameter struct of a vendor's library, an update of that library can add a field. The saved input is then different, and every payment that waits [stops as changed](../concepts/versions.md#a-changed-run).
+- **No time and no random number.** With a new value the same payment gets a new key, and Alice pays again.
+- **No secret.** The provider's token for a card is fine if it is useless without your API key. A card number is not. See [Secrets](../concepts/secrets.md).
+
+Now the action:
+
+<!-- snippet: examples/payment-provider/actions.go#charge -->
+```go
+type Charge struct {
+	p         *provider
+	statement string // from your config: what Alice reads on her card statement
+}
+
+func (Charge) Name() string { return "payments.charge" }
+func (Charge) Keyed() bool  { return true }
+
+func (c Charge) Run(ctx context.Context, in ChargeInput) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	id, err := c.p.createCharge(key, chargeParams{
+		Order: in.Order, Reference: key, Card: in.Card, Cents: in.Cents, Statement: c.statement,
+	})
+	if err != nil {
+		return settle(err, func() (string, bool, error) { return c.find(in.Order, key) })
+	}
+	return id, nil
+}
+
+// find looks for the charge that this very request made and that took money.
+func (c Charge) find(order, key string) (string, bool, error) {
+	charges, err := c.p.chargesOf(order)
+	for _, ch := range charges {
+		if ch.Reference == key && ch.Paid {
+			return ch.ID, true, nil
+		}
+	}
+	return "", false, err
+}
+```
+
+- **The name never changes.** Saved runs refer to `payments.charge`. You may rename the Go type, not this text.
+- **[CallKey](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) goes out as the idempotency key.** It is the same on every try, in every process, and after a [reset](../concepts/recovery.md#which-key-a-call-sends) with the same input.
+- **`Keyed` tells others that you send it.** The library cannot check this promise. The test below does.
+- **The key is also sent as `Reference`**, a text the provider stores beside the charge. Many call this metadata. It lets `find` recognise the charge days later.
+
+`find` asks for the charges of the order and takes the one with our key, if it took money. Do not take any charge of the order: it may be a declined one, or one you gave back last week.
+
+A real client also takes `ctx`: pass it on, so that a [Timeout](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) stops the request.
+
+## Which error is which
+
+Every failure is one of three things: *a clear no*, *later*, or *nobody knows*. The dangerous mistake is to call the third one a no.
+
+| The provider's answer | What it means | What the action returns |
+|---|---|---|
+| Timeout, broken connection, no reply | nobody knows | the error, unmarked |
+| 429, too many requests | later | [RetryAfter](https://pkg.go.dev/github.com/ubgo/workflow#RetryAfter) with the provider's delay |
+| The card is declined, the request is invalid | a clear no | [Permanent](https://pkg.go.dev/github.com/ubgo/workflow#Permanent) |
+| 5xx | nobody knows | look: return the charge if it is there, else the error, unmarked |
+| A **saved** 5xx, sent again | the request is over, and no new try happened | look: return the charge if it is there, else `Permanent` |
+| The key was used with another body | an earlier request had this key, and nobody knows what became of it | look: return the charge if it is there, else the error, unmarked |
+| Anything else | you do not know | the error, unmarked |
+
+The same table as code. Both actions use it. It looks before every no, since a repeat may be refused although the first request did the work:
+
+<!-- snippet: examples/payment-provider/actions.go#settle -->
+```go
+// settle says what an error of the provider means. look asks the provider
+// whether the work was done all the same.
+func settle(err error, look func() (id string, found bool, err error)) (string, error) {
+	var api *apiError
+	if !errors.As(err, &api) {
+		return "", err // no answer came: nobody knows
+	}
+	if api.Status == 429 {
+		return "", workflow.RetryAfter(api.RetryAfter, err)
+	}
+	id, found, lookErr := look()
+	switch {
+	case lookErr == nil && found:
+		return id, nil // it was done
+	case lookErr != nil, api.Code == codeAlreadyRefunded, api.Code == codeKeyReused:
+		return "", err // could not look, or an earlier request may still be at work
+	case api.Replayed, api.Status == 400, api.Status == 402:
+		return "", workflow.Permanent(err) // a clear no: this request is over, and did nothing
+	}
+	return "", err // not understood: nobody knows
+}
+```
+
+Three rows need a closer look.
+
+**A saved 5xx is not a fresh try.** The provider broke at the first request and saved the 500 under the key. Each retry gets that same 500 back. So the action looks for itself. Here no money was taken:
+
+<!-- snippet: examples/payment-provider/output.txt#stored -->
+```text
+the provider breaks before the work
+  provider: charge, key charge~h8e6e#0: 500 internal_error
+  provider: charge, key charge~h8e6e#0: 500 internal_error (a saved answer)
+  => charge#0: 500 internal_error (a saved answer)
+reset from the charge
+  provider: charge, key charge~h8e6e#0~d1: ch_1
+  => ch_1
+paid 1 time(s), given back 0 time(s)
+```
+
+The second try got the saved answer, found no charge, and said `Permanent`. That is why the reset sent a [new key](../concepts/recovery.md#which-key-a-call-sends), with `~d1` at its end, and the provider really tried again.
+
+You may say `Permanent` here only because two things are true: the request is over, and a charge shows up in the provider's list at once. `Replayed` tells the first; some providers send it as a header. If yours does not, or its list lags behind, return the error unmarked and let a person look. If there is no charge, a reset after the provider forgot the key is a fresh try.
+
+**A key with another body** happens when an action adds something that is not in its input. `statement` is such a thing: a deploy changes the text between two tries. The refusal is about the second request. The first one may have taken the money, or may still be at work, so this is never a clear no, although the provider says 400. If the charge is not there, go back to the old text and reset: the key then brings back its own answer. Better, put everything that goes into the body in the input.
+
+**The last row is the default.** Unmarked is the safe choice: at worst, you get an old answer again. A wrong `Permanent` leads to a new key, and to a second payment.
+
+## Prove it
+
+First without a retry. The reply is lost, the run fails, and a person resets it from the charge:
+
+<!-- snippet: examples/payment-provider/output.txt#lost -->
+```text
+the reply is lost
+  provider: charge, key charge~h8e6e#0: the connection broke before the answer came
+  => charge#0: the connection broke before the answer came
+reset from the charge
+  provider: charge, key charge~h8e6e#0: ch_1
+  => ch_1
+paid 1 time(s), given back 0 time(s)
+```
+
+Both requests had the same key, so the second one brought back the first charge.
+
+To do without the person, give the call a [RetryPolicy](https://pkg.go.dev/github.com/ubgo/workflow#RetryPolicy):
+
+<!-- snippet: examples/payment-provider/main.go#policy -->
+```go
+var policy = workflow.RetryPolicy{Attempts: 6, Initial: 2 * time.Second, Max: time.Minute, Until: time.Hour}
+```
+
+Keep `Until` far below the time the provider remembers a key. A rate limit needs the policy too: `RetryAfter` counts as a try.
+
+This is the test every payment action should have. `Pay` is a flow with one call, the charge, and `open` and `run` set up the fake provider and a clock that jumps:
+
+<!-- snippet: examples/payment-provider/main_test.go#once -->
+```go
+// paidOnce loses the first reply, lets the action try again, and counts.
+func paidOnce(t *testing.T, action func(*provider) chargeAction) error {
+	d := open(t.Context(), io.Discard, t.TempDir())
+	d.p.faults = []fault{loseReply}
+	id, err := d.run("", Pay(action(d.p), workflow.Retry(policy)))
+	if err != nil {
+		return err
+	}
+	if n := d.p.taken(); n != 1 || id != "ch_1" {
+		return fmt.Errorf("alice paid %d times, and the flow knows only %s", n, id)
+	}
+	return nil
+}
+
+func TestALostReplyIsPaidOnce(t *testing.T) {
+	if err := paidOnce(t, func(p *provider) chargeAction { return Charge{p: p} }); err != nil {
+		t.Fatal(err)
+	}
+}
+```
+
+Does the test really notice a missing key? Try it once with an action that is wrong on purpose:
+
+<!-- snippet: examples/payment-provider/main_test.go#nokey -->
+```go
+// noKey is Charge with one mistake: it does not send the key.
+type noKey struct{ Charge }
+
+func (c noKey) Run(ctx context.Context, in ChargeInput) (string, error) {
+	return c.p.createCharge("", chargeParams{Order: in.Order, Card: in.Card, Cents: in.Cents})
+}
+
+func TestTheTestFindsAMissingKey(t *testing.T) {
+	err := paidOnce(t, func(p *provider) chargeAction { return noKey{Charge{p: p}} })
+	if err == nil || err.Error() != "alice paid 2 times, and the flow knows only ch_2" {
+		t.Fatal("a charge without a key passed:", err)
+	}
+}
+```
+
+Alice paid twice, and the flow knows about one payment only. For your own action, let its client talk to a small `httptest` server that saves answers by key and drops the first reply.
+
+The rest of the table is tested in [main_test.go](../../examples/payment-provider/main_test.go).
+
+## After the provider forgot
+
+The key protects Alice for 24 hours. Suppose the reply is lost on Friday, and somebody resets the run on Monday:
+
+<!-- snippet: examples/payment-provider/output.txt#late -->
+```text
+friday, the reply is lost
+  provider: charge, key charge~h8e6e#0: the connection broke before the answer came
+  => charge#0: the connection broke before the answer came
+monday, reset from the charge
+  provider: charge, key charge~h8e6e#0: ch_2
+  => ch_2
+paid 2 time(s), given back 0 time(s)
+```
+
+The key was the same, but the provider no longer knew it. The library does not know how long your provider remembers, so it cannot warn you.
+
+So before you reset a payment that is older than that, **search the provider for the order id**. If there is no charge, reset. If there is one, a reset from the charge takes the money again, unless the action looks first. If somebody already gave that charge back by hand, leave this run alone, and start a new one with a new id if Alice still wants the lamp.
+
+This is a charge that looks first:
+
+<!-- snippet: examples/payment-provider/actions.go#late -->
+```go
+// LateCharge is a Charge that is safe days later too: it looks before it asks.
+type LateCharge struct{ Charge }
+
+func (c LateCharge) Run(ctx context.Context, in ChargeInput) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	id, found, err := c.find(in.Order, key)
+	if err != nil || found {
+		return id, err
+	}
+	return c.Charge.Run(ctx, in)
+}
+```
+
+<!-- snippet: examples/payment-provider/output.txt#late-safe -->
+```text
+friday, the reply is lost
+  provider: charge, key charge~h8e6e#0: the connection broke before the answer came
+  => charge#0: the connection broke before the answer came
+monday, reset from the charge
+  => ch_1
+paid 1 time(s), given back 0 time(s)
+```
+
+On Monday nothing was charged: the action found Friday's charge by its reference. This costs one more request per try. It does not replace the key, because two requests at the same moment would both find nothing.
+
+You may add these lines to an action in use: its name and input stay, so saved runs go on.
+
+## The refund
+
+The lamp is paid, but no courier has a driver. The money must go back. A refund is a second action, with its own name and its own input, which **names the charge**:
+
+<!-- snippet: examples/payment-provider/actions.go#refund -->
+```go
+// RefundInput names the charge to give back, all of it.
+type RefundInput struct {
+	Order  string `json:"order"`
+	Charge string `json:"charge"`
+}
+
+type Refund struct{ p *provider }
+
+func (Refund) Name() string { return "payments.refund" }
+func (Refund) Keyed() bool  { return true }
+
+func (r Refund) Run(ctx context.Context, in RefundInput) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	id, err := r.p.createRefund(key, refundParams{Charge: in.Charge})
+	if err != nil {
+		return settle(err, func() (string, bool, error) {
+			for _, re := range r.p.refundsOf(in.Charge) {
+				return re.ID, true, nil
+			}
+			return "", false, nil
+		})
+	}
+	return id, nil
+}
+```
+
+`refundsOf` lists the refunds of a charge. This action gives back the whole charge, so any refund it finds is the one we wanted, also one that a colleague made by hand. So `already_refunded` is good news: `settle` looks, finds the refund, and the call is done.
+
+In the flow, link the two calls:
+
+<!-- snippet: examples/payment-provider/main.go#flow -->
+```go
+// Sell takes the money and books the courier, or gives the money back.
+func Sell(p *provider, courier *Courier) workflow.Flow[Order, string] {
+	return workflow.Define("order.sell", func(ctx workflow.Ctx, o Order) (string, error) {
+		id, err := workflow.Do(ctx, "charge", LateCharge{Charge{p: p}},
+			ChargeInput{Order: o.ID, Card: o.Card, Cents: o.Cents}, workflow.Retry(policy))
+		if err != nil {
+			return "", err
+		}
+		paid, _ := workflow.LastCall(ctx)
+
+		label, err := workflow.Do(ctx, "courier", courier, o.ID)
+		if err != nil {
+			_, undo := workflow.Do(workflow.Compensating(ctx, paid), "refund", Refund{p},
+				RefundInput{Order: o.ID, Charge: id}, workflow.Retry(policy))
+			return "", errors.Join(err, undo)
+		}
+		return label, nil
+	})
+}
+```
+
+[LastCall](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) stands directly after the charge and names it. [Compensating](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) saves with the refund which charge it undoes. A later reset reads this link, so it does not ship a lamp whose money went back. [Recovery](../concepts/recovery.md#undo-what-was-done) shows that.
+
+The refund has its own key, so a lost reply is as harmless as before:
+
+<!-- snippet: examples/payment-provider/output.txt#refund -->
+```text
+no courier, and the reply to the refund is lost
+  provider: charge, key charge~h8e6e#0: ch_1
+  provider: refund, key refund~h1ca0#0: the connection broke before the answer came
+  provider: refund, key refund~h1ca0#0: re_1
+  => courier#0: no driver today
+paid 1 time(s), given back 1 time(s)
+```
+
+If the refund fails as well, `errors.Join` puts both errors in the message, so somebody can act.
+
+### Nobody knows
+
+Here the provider gave no reply to any of the six tries:
+
+<!-- snippet: examples/payment-provider/output.txt#refund-unknown -->
+```text
+  => courier#0: no driver today, and refund#0: the connection broke before the answer came
+reset from the refund
+  provider: refund, key refund~h1ca0#0: re_1
+  => courier#0: no driver today
+paid 1 time(s), given back 1 time(s)
+```
+
+Alice may have her money or not. Reset the run **from the refund**. It is asked again under its own key, and now there is an answer. This action is safe after the 24 hours too: the provider refuses to give back a whole charge twice, and the action then finds the refund that exists.
+
+The run still ends with the courier's error, because the lamp was not delivered. But the refund is now certain.
+
+### Refused
+
+<!-- snippet: examples/payment-provider/output.txt#refund-refused -->
+```text
+the provider refuses the refund
+  provider: charge, key charge~h8e6e#0: ch_1
+  provider: refund, key refund~h1ca0#0: 400 refund_refused
+  => courier#0: no driver today, and refund#0: 400 refund_refused
+reset from the refund
+  provider: refund, key refund~h1ca0#0~d1: re_1
+  => courier#0: no driver today
+paid 1 time(s), given back 1 time(s)
+```
+
+This is a different case. The provider said no, so **nothing went back, and you owe Alice 40.00**. Asking again changes nothing until a person has removed the cause, for example an empty balance in your account with the provider. Then reset from the refund: after a clear no it goes out under a new key, as a new request.
+
+If the cause cannot be removed, pay Alice another way, and leave this run as it is. The run does not know about your bank transfer, and a reset could send her a lamp that nobody paid for. If she still wants it, start a new run with a new id.
+
+## Before it goes live
+
+1. The action's name is final.
+2. The input is your own type, with no time, random number or secret in it.
+3. Each item has its id in the input. Two order lines of 15.00 look the same without it.
+4. The key goes out with every request, and again as a reference you can search for.
+5. Only a clear no is `Permanent`. Everything you do not know is unmarked.
+6. Before it says no, the action looks whether the work was done.
+7. The retry policy ends long before the provider forgets the key.
+8. The test with the lost reply passes, and fails without the key.
+9. The refund names its charge, is linked with `Compensating`, and has a retry.
+10. Somebody is told when a run fails, and knows this page.
+
+## Pitfalls
+
+- **Two equal lines.** Two calls with the same input both run, but only their order tells them apart. After a reset with one line less, a key can belong to the other line. Put the line's id in the input. [`workflowtest.Check`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Check) fails a test over this.
+- **A second run for the same order.** Its keys are new, so the provider sees new requests. Use the order's id as the run's id, and reset the run you have, unless its charge was given back by hand.
+- **Going on after an unknown charge.** When the charge fails and [IsPermanent](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent) says false, the money may be gone. Return the error, and reset the run later. Do not tell Alice that she was not charged.
+- **A refund of a part.** The provider may accept two of them. Put the amount and an id of your own in the input, send the key as a reference, and look for that, as `find` does.
+- **A refund that fails later.** Some providers accept a refund and report days later that it did not arrive. Listen to their webhook, and do not count such a refund when you look.
+
+## Next
+
+- [Recovering a failed run](../concepts/recovery.md): what a reset keeps, and which key a call sends.
+- [Errors and retries](../concepts/errors-and-retries.md): how a flow recognises a declined card.
+- [Testing flows](../start/testing.md): the fake clock, and the checks to run before a deploy.

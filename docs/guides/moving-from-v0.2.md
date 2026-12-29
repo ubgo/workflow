@@ -1,0 +1,362 @@
+# Moving from v0.2
+
+Maria runs a small shop. Her app has three v0.2 workflows: one mails a new customer, one charges an order and ships it, one pays money back after somebody at the desk said yes. After lunch she starts to move the app to v0.3. By the evening all three are flows, and a test shows that the new app does what the old one did, in the same order. Only the code moved that afternoon. The release waits for a quiet hour and follows the plan further down.
+
+This page shows her three changes, a table of names, and what behaves differently although it looks the same. The app is in [examples/moving-from-v0.2](../../examples/moving-from-v0.2/main.go), and the app before the move is in its folder [testdata/v02](../../examples/moving-from-v0.2/testdata/v02/main.go).
+
+## One app, one release
+
+Both versions have the same module path, `github.com/ubgo/workflow`. Go builds one version of a module into a program, so a program holds v0.2 or v0.3, never both. Two things follow:
+
+- **An app moves all its workflows in one release.** You cannot move the mail job this week and the refund next month.
+- **Runs that have started are not copied.** v0.3 does not read them. The old binary finishes them.
+
+So the work has two parts: change the code, on a branch and with no hurry, and then change over, once.
+
+## A job
+
+This is the welcome mail in v0.2, a workflow with one step:
+
+<!-- snippet: examples/moving-from-v0.2/testdata/v02/main.go#job -->
+```go
+func Welcome(s *Shop) workflow.Workflow {
+	return workflow.Workflow{
+		Name:  "welcome",
+		Retry: workflow.RetryPolicy{Max: 2, Backoff: workflow.Backoff{Initial: time.Minute}},
+		Steps: []workflow.Step{{
+			Name: "send",
+			Run: workflow.Define(func(ctx context.Context, c Customer) (string, error) {
+				return s.Mail(ctx, c.Email, "welcome")
+			}),
+		}},
+	}
+}
+```
+
+And this is v0.3:
+
+<!-- snippet: examples/moving-from-v0.2/main.go#job -->
+```go
+func Welcome(s *Shop) workflow.Flow[Customer, string] {
+	return workflow.Define("welcome", func(ctx workflow.Ctx, c Customer) (string, error) {
+		return s.Mail(ctx, c.Email, "welcome")
+	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3, Initial: time.Minute, Max: time.Minute}))
+}
+```
+
+The body of the step is the body of the flow. [`Define`](https://pkg.go.dev/github.com/ubgo/workflow#Define) now takes the name, and the first parameter is a [`workflow.Ctx`](https://pkg.go.dev/github.com/ubgo/workflow#Ctx), which you can still pass to everything that takes a `context.Context`. The input and the output have types from the start to the result, so there are no payload bytes to encode.
+
+Look at the policy. `Max: 2` counted the retries after the first try; `Attempts: 3` counts all tries. And because this flow makes no saved call, its policy is a [`JobRetry`](https://pkg.go.dev/github.com/ubgo/workflow#JobRetry).
+
+## Two steps
+
+The order is charged and then shipped. In v0.2 the steps are a list, and each gets the output of the one before:
+
+<!-- snippet: examples/moving-from-v0.2/testdata/v02/main.go#steps -->
+```go
+type Order struct {
+	ID    string `json:"id"`
+	Cents int64  `json:"cents"`
+}
+
+// Paid is the output of the step charge, and so the input of ship.
+type Paid struct {
+	Order  string `json:"order"`
+	Charge string `json:"charge"`
+}
+
+func Checkout(s *Shop) workflow.Workflow {
+	return workflow.Workflow{
+		Name:  "checkout",
+		Retry: workflow.RetryPolicy{Max: 2, Backoff: workflow.Backoff{Initial: time.Minute}},
+		Steps: []workflow.Step{
+			{Name: "charge", Run: workflow.Define(func(ctx context.Context, o Order) (Paid, error) {
+				info, _ := workflow.StepInfoFrom(ctx)
+				id, err := s.Charge(ctx, info.RunID.String()+"/charge", o.Cents)
+				return Paid{Order: o.ID, Charge: id}, err
+			})},
+			{Name: "ship", After: []string{"charge"}, Run: workflow.Define(func(ctx context.Context, p Paid) (string, error) {
+				return s.Ship(ctx, p.Order, p.Charge)
+			})},
+		},
+	}
+}
+```
+
+In v0.3 the steps are lines of one function:
+
+<!-- snippet: examples/moving-from-v0.2/main.go#steps -->
+```go
+type Order struct {
+	ID    string `json:"id"`
+	Cents int64  `json:"cents"`
+}
+
+type Paid struct {
+	Order  string `json:"order"`
+	Charge string `json:"charge"`
+}
+
+func Checkout(s *Shop) workflow.Flow[Order, string] {
+	charge := Step[Order]{name: "shop.charge", keyed: true, run: func(ctx context.Context, o Order) (string, error) {
+		key, _ := workflow.CallKey(ctx)
+		return s.Charge(ctx, key, o.Cents)
+	}}
+	ship := Step[Paid]{name: "shop.ship", run: func(ctx context.Context, p Paid) (string, error) {
+		return s.Ship(ctx, p.Order, p.Charge)
+	}}
+	return workflow.Define("checkout", func(ctx workflow.Ctx, o Order) (string, error) {
+		id, err := workflow.Do(ctx, "charge", charge, o)
+		if err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "ship", ship, Paid{Order: o.ID, Charge: id})
+	}, workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Minute, Max: time.Minute}))
+}
+```
+
+Each step function became an action, and each step a [`Do`](https://pkg.go.dev/github.com/ubgo/workflow#Do). The old step functions fit as they are, with a small type around them that gives them a name:
+
+<!-- snippet: examples/moving-from-v0.2/main.go#step -->
+```go
+// Step makes an action of a step function written for v0.2.
+type Step[In any] struct {
+	name  string
+	keyed bool // run sends workflow.CallKey to its provider
+	run   func(ctx context.Context, in In) (string, error)
+}
+
+func (s Step[In]) Name() string                                   { return s.name }
+func (s Step[In]) Keyed() bool                                    { return s.keyed }
+func (s Step[In]) Run(ctx context.Context, in In) (string, error) { return s.run(ctx, in) }
+```
+
+`After` is now the order of the lines. Two things got simpler: `ship` can use every variable above it, not only the output of `charge`, and the idempotency key for the bank comes from [`CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey). If the courier is busy, only `ship` is tried again, as before. [`Retry`](https://pkg.go.dev/github.com/ubgo/workflow#Retry) on `Define` is the default for every call of the flow.
+
+Steps with no `After` ran at the same time in v0.2. Lines run one after another. Where the time matters, use [`workflow.Go`](https://pkg.go.dev/github.com/ubgo/workflow#Go), see [Determinism](../concepts/determinism.md#work-side-by-side).
+
+## A step that waits
+
+A refund needs a yes from the desk within three days. In v0.2 a wait step takes an event whose key matches the run, and `OnFailure` runs when nobody answers:
+
+<!-- snippet: examples/moving-from-v0.2/testdata/v02/main.go#wait -->
+```go
+type RefundRequest struct {
+	ID    string `json:"id"`
+	Cents int64  `json:"cents"`
+}
+
+type Decision struct {
+	Approved bool   `json:"approved"`
+	By       string `json:"by"`
+}
+
+func Refund(s *Shop) workflow.Workflow {
+	return workflow.Workflow{
+		Name: "refund",
+		Steps: []workflow.Step{
+			{Name: "request", Run: workflow.Define(func(ctx context.Context, r RefundRequest) (RefundRequest, error) {
+				return r, nil // only so that pay gets it
+			})},
+			{Name: "approval", Wait: &workflow.WaitSpec{
+				Event:   "refund.decided",
+				KeyFrom: workflow.KeyFunc(func(j workflow.Job) string { return j.Labels["refund"] }),
+				Timeout: 72 * time.Hour,
+			}},
+			{Name: "pay", After: []string{"request", "approval"}, Run: workflow.Define(func(ctx context.Context, in struct {
+				Request  RefundRequest `json:"request"`
+				Approval Decision      `json:"approval"`
+			}) (string, error) {
+				if !in.Approval.Approved {
+					return "refused by " + in.Approval.By, nil
+				}
+				info, _ := workflow.StepInfoFrom(ctx)
+				return s.PayBack(ctx, info.RunID.String()+"/pay", in.Request.Cents)
+			})},
+		},
+		OnFailure: workflow.Define(func(ctx context.Context, r RefundRequest) (string, error) {
+			return s.Mail(ctx, "desk@example.com", "no refund for "+r.ID)
+		}),
+	}
+}
+```
+
+In v0.3 the wait is a call that returns the answer, or an error when the time is over:
+
+<!-- snippet: examples/moving-from-v0.2/main.go#wait -->
+```go
+type RefundRequest struct {
+	ID    string `json:"id"`
+	Cents int64  `json:"cents"`
+}
+
+type Decision struct {
+	Approved bool   `json:"approved"`
+	By       string `json:"by"`
+}
+
+var Decided = workflow.NewSignal[Decision]("refund.decided")
+
+func Refund(s *Shop) workflow.Flow[RefundRequest, string] {
+	pay := Step[RefundRequest]{name: "shop.payback", keyed: true, run: func(ctx context.Context, r RefundRequest) (string, error) {
+		key, _ := workflow.CallKey(ctx)
+		return s.PayBack(ctx, key, r.Cents)
+	}}
+	tell := Step[string]{name: "shop.tell-desk", run: func(ctx context.Context, text string) (string, error) {
+		return s.Mail(ctx, "desk@example.com", text)
+	}}
+	return workflow.Define("refund", func(ctx workflow.Ctx, r RefundRequest) (string, error) {
+		d, err := workflow.Wait(ctx, "approval", Decided, workflow.Timeout(72*time.Hour))
+		if errors.Is(err, workflow.ErrTimeout) {
+			_, err := workflow.Do(ctx, "tell", tell, "no refund for "+r.ID)
+			return "nobody answered", err
+		}
+		if err != nil {
+			return "", err
+		}
+		if !d.Approved {
+			return "refused by " + d.By, nil
+		}
+		return workflow.Do(ctx, "pay", pay, r)
+	}, workflow.Accepts(Decided))
+}
+```
+
+The step `request` is not needed any more, since `r` is still there after the wait. What `OnFailure` did stands where the error is known, and as a call, so it is done once. It also has every variable of the flow, while `OnFailure` got the input of whichever step had failed.
+
+One thing changed for the people who look at the runs: the v0.2 run ended as failed after three days. This flow handles the silence and ends as done, with the result `nobody answered`. Return an error there if you want a failed run.
+
+## The same work, shown
+
+Both programs run the four cases with a shop that is busy at first, and both print this:
+
+<!-- snippet: examples/moving-from-v0.2/testdata/output.txt -->
+```text
+welcome:
+  mail is busy
+  mail is busy
+  mail to alice@example.com: welcome
+  result sent
+checkout:
+  charge 900 cents
+  courier is busy
+  ship o-1, paid with ch_1
+  result parcel-o-1
+refund:
+  pay back 900 cents
+  result re_1
+refund:
+  mail to desk@example.com: no refund for r-2
+  result nobody answered
+```
+
+Her tests now run each path through [`workflowtest.Check`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Check). It also runs the function again over what was saved, and so finds the mistakes that a move can bring in. [Testing flows](../start/testing.md) explains it.
+
+<!-- snippet: examples/moving-from-v0.2/main_test.go#check -->
+```go
+func TestFlows(t *testing.T) {
+	order, refund := Order{"o-1", 900}, RefundRequest{"r-1", 900}
+	yes := workflowtest.Answers(Decided, Decision{Approved: true, By: "maria"})
+	no := workflowtest.Answers(Decided, Decision{By: "maria"})
+
+	expect(t, "sent")(workflowtest.Check(t, Welcome(shop()), Customer{"alice@example.com"}))
+	expect(t, "parcel-o-1")(workflowtest.Check(t, Checkout(shop()), order))
+	expect(t, "re_1")(workflowtest.Check(t, Refund(shop()), refund, yes))
+	expect(t, "refused by maria")(workflowtest.Check(t, Refund(shop()), refund, no))
+	expect(t, "nobody answered")(workflowtest.Check(t, Refund(shop()), refund))
+}
+```
+
+## Names
+
+If your app uses something that is not in the table below, do not plan its move yet: what happens to it is not decided.
+
+| v0.2 | v0.3 | What differs |
+|---|---|---|
+| `Workflow` with one step | `Define` | with no saved call in it, it is a plain job |
+| `Workflow` with several steps and `After` | `Define` with a `Do` per step | the order of the lines is the order of the work |
+| `Step.Wait`, `WaitSpec` | [`Wait`](https://pkg.go.dev/github.com/ubgo/workflow#Wait), [`NewSignal`](https://pkg.go.dev/github.com/ubgo/workflow#NewSignal), [`Accepts`](https://pkg.go.dev/github.com/ubgo/workflow#Accepts) | the answer has a type; a missed time limit is an error in your code |
+| `Step.Sleep` | [`Sleep`](https://pkg.go.dev/github.com/ubgo/workflow#Sleep) | the same |
+| `OnFailure` | `if err != nil` in the function | you write it where it is needed |
+| `Memo(ctx, name, fn)` | [`Run`](https://pkg.go.dev/github.com/ubgo/workflow#Run) | made in the flow, not inside an action; its final error is saved too |
+| `DefineCheckpoint` | one `Do` per page | the saved pages are the checkpoint |
+| `Spawn` | [`Spawn`](https://pkg.go.dev/github.com/ubgo/workflow#Spawn) with [`Detach`](https://pkg.go.dev/github.com/ubgo/workflow#Detach) | all children are runs of one flow; without `Detach` they are cancelled when the parent ends |
+| `AwaitChild` | [`Call`](https://pkg.go.dev/github.com/ubgo/workflow#Call) | a failed child is an error you can handle |
+| `AwaitChildren` | `Spawn`, then `Wait` on [`group.Done()`](https://pkg.go.dev/github.com/ubgo/workflow#Group.Done) | failed children are counted, and do not fail the parent |
+| `RetryPolicy{Max, Backoff}` | [`RetryPolicy`](https://pkg.go.dev/github.com/ubgo/workflow#RetryPolicy) | `Attempts` is `Max` plus one; the delay always doubles |
+| `RetryAfter(err, d)` | [`RetryAfter(d, err)`](https://pkg.go.dev/github.com/ubgo/workflow#RetryAfter) | needs no `DelayFor` |
+| `Permanent`, `IsPermanent` | [`Permanent`](https://pkg.go.dev/github.com/ubgo/workflow#Permanent), [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent) | the same use; it also says that nothing was done |
+| `Snooze` | [`Snooze`](https://pkg.go.dev/github.com/ubgo/workflow#Snooze) | at most 100 times for one call |
+| `Step.Timeout` | [`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) on the call | each try, as before |
+| `Workflow.RunTimeout` | `Timeout` on `Define` | the run ends as cancelled, not as failed |
+| `StepInfoFrom(ctx)` | [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info) in the flow, `CallKey` in an action | see below for `Attempt` |
+| `ReportProgress` | [`Progress`](https://pkg.go.dev/github.com/ubgo/workflow#Progress) | called in the flow, with any value |
+| `client.Enqueue`, `EnqueueOf` | [`Start`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.Start) of the flow | typed input |
+| `Job.IdempotencyKey`, `RunAt`, `Labels`, `Priority`, `Queue` | [`Key`](https://pkg.go.dev/github.com/ubgo/workflow#Key), [`At`](https://pkg.go.dev/github.com/ubgo/workflow#At), [`Labels`](https://pkg.go.dev/github.com/ubgo/workflow#Labels), [`Priority`](https://pkg.go.dev/github.com/ubgo/workflow#Priority), [`Queue`](https://pkg.go.dev/github.com/ubgo/workflow#Queue) | options of `Start` |
+| `client.Signal` | [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) | goes to one run |
+| `RunRef` with `client.Status` or `AwaitResultOf` | [`Handle`](https://pkg.go.dev/github.com/ubgo/workflow#Handle) with `Info` or `Result` | `Result` returns the flow's output type |
+| `StatusScheduled`, `StatusSucceeded` | `StatusQueued` with a `NextAt`, `StatusDone` | in [`RunInfo`](https://pkg.go.dev/github.com/ubgo/workflow#RunInfo) |
+| `Workflow.Cron`, `client.Schedule` | [`Schedule`](https://pkg.go.dev/github.com/ubgo/workflow#Schedule) | typed input; `OverlapSkip` is [`SkipIfRunning`](https://pkg.go.dev/github.com/ubgo/workflow#SkipIfRunning) |
+| `Concurrency`, `ConcurrencyLimits` | [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) of the flow | the key is made from the input |
+| `HoldWhileRunning` | [`ReleaseWhileWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#ReleaseWhileWaiting) | the same |
+| `ConcurrencyDropNewest` | [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) | no run is made, and `Start` returns `ErrSkipped` |
+| `Workflow.Version`, `MinVersion` | [`Version`](https://pkg.go.dev/github.com/ubgo/workflow#Version), [`UpgradeFrom`](https://pkg.go.dev/github.com/ubgo/workflow#UpgradeFrom) | the default is the other way round, see below |
+| `RunInline`, `InlineEvents`, `InlineSleep` | [`RunInline`](https://pkg.go.dev/github.com/ubgo/workflow#RunInline), [`Answers`](https://pkg.go.dev/github.com/ubgo/workflow#Answers), [`Clock`](https://pkg.go.dev/github.com/ubgo/workflow#Clock) | returns the output |
+| packages `clock` and `cron` | the same paths | the same code |
+
+`Start`, `Send`, limits and schedules work through a host, the part that runs flows on workers. It comes with the page "Workers and storage".
+
+## It looks the same, but
+
+**In your functions:**
+
+- **The function runs again from its top.** A v0.2 step ran, and its output was passed on. A flow starts over after each wait, and only its calls are remembered. Code that moves out of a step into the flow must [decide only on what is saved](../concepts/determinism.md): put the clock, random numbers and database reads into a `Run`.
+- **A `defer` runs at each pause.** In a step it ran once per try. Keep it for closing things, and put a message into a call.
+- **`Retry` does not repeat the function.** In v0.2 the workflow's policy applied to a single step too. In v0.3 `Retry` on `Define` is for calls, and a job without calls is tried once. Give a plain job `JobRetry`. As soon as it makes its first call, it needs `Retry`.
+- **Delays double.** In v0.2 a `Backoff` without a `Factor` stayed the same. For a constant delay set `Max` to the same value as `Initial`, as Maria did.
+- **Snoozes are counted.** A v0.2 step could snooze for ever, up to 30 days at a time. In v0.3 the 101st snooze of a call or a job fails it. If you poll for days, snooze longer, or write a loop with `Sleep` and a `Do`.
+- **`Timeout` on `Define` is for the whole run.** In v0.2 `Workflow.Timeout` was the default for each step. Put `Timeout` on the calls.
+- **`Attempt` counts something else.** `StepInfo.Attempt` counted tries. `RunInfo.Attempt` is 1 for a new run and grows only when somebody resets it. If your code acts on the last try, act on the error that the call returns: it always comes after the last try.
+
+**Around them:**
+
+- **A failed run keeps its key.** In v0.2 the key was free as soon as the run had failed, and the next enqueue started a new run. In v0.3 a failed run waits for a person, who can continue it, [reset it from a call](../concepts/recovery.md) or cancel it. Until then `Start` with that key returns [`ErrExists`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). If the work should simply start again, cancel the failed run first.
+- **A second start is an error you can see.** v0.2 returned the first run and no error. v0.3 returns the first run's handle and `ErrExists`, and `ErrKeyConflict` if the input is another one. Treat the first as success, as before, unless the run it names has failed.
+- **A signal has one receiver.** One v0.2 event woke every run that waited for its name and key, and an event nobody waited for was no error. `Send` names one run, and returns `ErrNotFound` or `ErrRunEnded` when it cannot reach it. Keep the run's ref beside your refund, or start the run with a key and [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) and send to that.
+- **Equal limit keys share a limit.** A v0.2 limit belonged to its workflow unless it had a `Scope`. In v0.3 two flows whose keys are both `acct-7` share the slots. Put the flow's name into the key if you do not want that.
+- **A run stays on its version.** A v0.2 worker took runs of all older versions unless you set `MinVersion`. In v0.3 only a body with the run's version takes it, or one with `UpgradeFrom`. Read [Versions](../concepts/versions.md) before the first change after the move.
+- **Names must stay, and must be simple.** A flow's name, the ids of its calls and the names of its actions are how a saved run is found again. Choose them now. A flow's name has letters, digits and `. _ - : @ + =`; a run's key may also have `/`. A v0.2 name such as `billing/sync` needs another one.
+
+## The order of a move
+
+1. **Write the flows** on a branch. Begin with a list of every workflow, and of every place that starts a run, sends an event or reads a status.
+2. **Test them side by side.** Keep the old code in a second checkout. Give both the same fake services and the same inputs, and compare what they did, as Maria's test does. Then add a `Check` for each path.
+3. **Stop what starts runs**: web handlers, schedules, message consumers, and other programs that enqueue. Leave one old binary at work, without its scheduler: the SQL and Redis drivers of v0.2 have the option `WithoutScheduler`. Do not stop what sends events to runs that wait, such as the desk's yes to a refund.
+4. **Let the old binary finish.** List its runs that are `scheduled`, `queued`, `running`, `waiting` or `retrying`, until there are none. Look at the failed ones too: retry them there or settle them by hand, because the new program does not know them.
+5. **Start the new binary**, and then everything that starts runs.
+
+Between steps 3 and 5 nothing new starts, so look first at how long your runs take. Maria's mails and orders end in minutes, but a refund may wait three days. For a run that is only delayed to a far date, you can cancel it in the old program and start it in the new one with `At`. If the pause would be too long for your app, do not set a date yet, and wait for the part described below.
+
+**Do not make it a rolling deploy.** For some minutes both programs would start runs, and neither knows the runs of the other. An order sent twice could start one run in each, under the same key, and the card would be charged by both. A limit of one would let two through.
+
+## Still to come: the cutover on a database
+
+The last part of this guide comes with the page "Workers and storage". It will show a change-over with a shorter pause, on a database that holds runs of v0.2:
+
+- **Keys**: how a key held by an old run stops a new run under the same key.
+- **Limits**: how the old runs count against the limits of the new ones.
+- **Schedules**: how no tick is lost, and none fires in both.
+- **The drain**: how to see that the old binary has nothing left to do.
+
+## Pitfalls
+
+- **Repeating an old order in the new app.** An order that was charged by v0.2 and failed at the courier has a different idempotency key in v0.3, because it is a new run. The bank would charge again. Finish it with the old binary.
+- **`RetryPolicy{Max: 2}` left as it was.** It compiles, but in v0.3 `Max` is the longest delay, here two nanoseconds, and with no `Attempts` nothing is tried again. Search for every `RetryPolicy`, and write `Attempts` as the old `Max` plus one.
+- **An effect left between the calls.** A mail sent from a line of the flow is sent again after each wait. Everything that was a step stays a call.
+- **Moving and improving at once.** Keep the behaviour the same, compare, release, and improve later. Otherwise you cannot tell a mistake from a change.
+
+## Next
+
+- [Your first flow](../start/first-flow.md): the words of v0.3, in one example.
+- [Determinism](../concepts/determinism.md): the one rule that v0.2 steps did not have.
+- [Errors and retries](../concepts/errors-and-retries.md): policies, and errors you recognise after they were saved.

@@ -1,0 +1,16 @@
+welcome:
+  mail is busy
+  mail is busy
+  mail to alice@example.com: welcome
+  result sent
+checkout:
+  charge 900 cents
+  courier is busy
+  ship o-1, paid with ch_1
+  result parcel-o-1
+refund:
+  pay back 900 cents
+  result re_1
+refund:
+  mail to desk@example.com: no refund for r-2
+  result nobody answered

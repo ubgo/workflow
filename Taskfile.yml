@@ -139,15 +139,15 @@ tasks:
   # check here reads them. docsync comes back when the guides of v0.3 are whole.
   docs:links:
     desc: Fail when a relative link or an anchor in the guides of v0.3 does not resolve
-    cmds: ['go run ./examples/internal/doccheck/mdlinks docs/README.md docs/start docs/concepts README.md CONTRIBUTING.md']
+    cmds: ['go run ./examples/internal/doccheck/mdlinks docs/README.md docs/start docs/concepts docs/guides README.md CONTRIBUTING.md']
 
   docs:snippets:
     desc: Fail when a Go block of a guide differs from the example it is copied from
-    cmds: ['go run ./examples/internal/doccheck/snippets docs/README.md docs/start docs/concepts']
+    cmds: ['go run ./examples/internal/doccheck/snippets docs/README.md docs/start docs/concepts docs/guides']
 
   docs:snippets:sync:
     desc: Copy the example regions into the guides again
-    cmds: ['go run ./examples/internal/doccheck/snippets -sync docs/README.md docs/start docs/concepts']
+    cmds: ['go run ./examples/internal/doccheck/snippets -sync docs/README.md docs/start docs/concepts docs/guides']
 
   docs:wrap:
     desc: Fail on hard-wrapped prose in any Markdown file git tracks or would track

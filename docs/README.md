@@ -24,6 +24,11 @@ Read these in order. Each builds on the one before it.
 - [Run flows in one process](concepts/inline.md): `RunInline` with the file store, for a script, a command or a small tool.
 - [Secrets and encryption](concepts/secrets.md): what is never saved, and what is saved encrypted.
 
+## Guides
+
+- [Writing an action for a payment provider](guides/payment-provider.md): keys, lost replies, a definite no, and refunds, so that nobody pays twice.
+- [Moving from v0.2](guides/moving-from-v0.2.md): the same app before and after, the old and the new names, and what behaves differently.
+
 ## Pages still to come
 
 The parts they describe are being built. Each page comes with its part.
@@ -31,5 +36,4 @@ The parts they describe are being built. Each page comes with its part.
 - Workers and storage: running flows on workers, in memory and on a SQL database; starting runs and sending signals from your app; schedules, queues and limits.
 - Operations: watching runs, resuming and resetting them, previews, undoing a finished run, retention.
 - Production: what to set up, what to measure and what to alert on.
-- Writing an action for a payment provider.
-- Moving from v0.2.
+- The last part of [Moving from v0.2](guides/moving-from-v0.2.md): the change-over on a database that holds runs of v0.2.
