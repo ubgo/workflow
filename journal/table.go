@@ -57,6 +57,17 @@ type PastState struct {
 	// Declines are the counts, above 0, its requests ran under: with them a
 	// request is the key its provider saw.
 	Declines map[string]int `json:"declines,omitempty"`
+	// Pruned is the line a pruned generation leaves in place of its Records
+	// and Children, for as long as the run's row exists (design 4.18). Nothing
+	// writes it yet: no store prunes a generation of a run that still exists.
+	Pruned *PrunedStretch `json:"pruned,omitempty"`
+}
+
+// PrunedStretch is what is still known of a pruned generation.
+type PrunedStretch struct {
+	Stood    bool `json:"stood,omitempty"`    // an effect, its body's trace or a run below it was done or unknown
+	Children int  `json:"children,omitempty"` // how many children it started
+	Took     bool `json:"took,omitempty"`     // its waits took signals
 }
 
 // GroupState is the place the children of one Call or Spawn record end: a
