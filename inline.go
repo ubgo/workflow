@@ -210,16 +210,18 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 	if err != nil {
 		return err
 	}
-	r.tell(b.Changes, "")
-	return r.leased(ctx, req.Run, b.Lease, nil, func() error {
+	told := b.Changes
+	err = r.leased(ctx, req.Run, b.Lease, nil, func() error {
 		changes, err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, Now: r.clock.Now()})
 		if err != nil {
 			_, _ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
 			return err
 		}
-		r.tell(changes, "")
+		told = append(told, changes...)
 		return nil
 	})
+	r.tell(told)
+	return err
 }
 
 // stopped is where a driven run stands when nothing here can move it.
@@ -238,9 +240,9 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 		if err != nil {
 			return stopped{}, err
 		}
-		r.tell(b.Changes, "") // the run itself is in it when the Begin ended it: no pass will say so
 		req.Resume, req.Overdue = false, false
 		if b.Lease == (journal.Lease{}) {
+			r.tell(b.Changes) // the run itself is in it when the Begin ended it: no pass will say so
 			if b.Status != StatusQueued {
 				return stopped{Begun: b}, nil
 			}
@@ -332,97 +334,51 @@ func (r *inlineRun) hooksOf() []Hooks {
 	return watchHooks(r.hooks, func(_ string, _ CallInfo, v any) { r.hookBug.CompareAndSwap(nil, &v) })
 }
 
-func (r *inlineRun) observe() Observer {
-	if len(r.observers) == 0 {
-		return nil
-	}
-	return func(o Observed) {
-		for _, f := range r.observers { // each its own copy, so one cannot change what the next sees
-			c := o
-			c.Record = cloneRecord(o.Record)
-			f(c)
-		}
-	}
-}
-
-// onePass runs one leased pass and sends the one notice that ends it, from
-// one place, whatever way it ends (journal.PassLeft): settled with the run's
-// status as the store now holds it, or the reason it ended without one. On
-// success b holds the run as the pass left it.
+// onePass runs one leased pass. On success b holds the run as the pass left
+// it. Its notices are built in one place from what the store answered, and
+// told once the lease is given back (passTold, below).
 func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.BeginRequest, b *journal.Begun, by deadline) (journal.View, error) {
-	run, at := req.Run, *b
-	pid := journal.NewPassID() // this pass's own id, on every notice it sends
-	end, started := passEnd{pass: pid, left: journal.PassGaveBack}, false
-	var changes []journal.Change
+	run := req.Run
+	t := passTold{d: d, run: run, at: *b, pass: journal.NewPassID(), left: journal.PassGaveBack}
 	defer func() {
-		if !started {
-			return
-		}
-		tell := func() {
-			if c, ok := journal.Of(changes, run); ok && c.Status == StatusCancelled { // asked to cancel meanwhile: a give-back ended it too
-				end = passEnd{pass: pid, left: journal.PassSettled, status: c.Status, saved: c.Err}
-			}
-			r.ended(d, run, at, end)
-			r.tell(changes, run) // what its write changed of other runs: after its own end
-		}
 		if v := recover(); v != nil { // the running notice or host code panicked: the run was given back
-			func() {
-				defer func() { _ = recover() }() // an Observer that panics again: the panic to raise is the first
-				tell()
-			}()
+			_ = panicIn(func() { r.tellAll(t.notices(r.codes)) }) // an Observer that panics again: the panic to raise is the first
 			panic(v)
 		}
-		tell()
+		r.tellAll(t.notices(r.codes))
 	}()
 	var res journal.PassResult
-	var set journal.Settlement
-	err := r.leased(ctx, run, b.Lease, &changes, func() error {
-		started = true
-		r.status(d, run, at, pid, StatusRunning, nil)
-		res = r.pass(ctx, d, req, at, pid, by)
-		set = res.Settlement(run, r.clock.Now())
+	err := r.leased(ctx, run, b.Lease, &t.changes, func() error {
+		r.tell(b.Changes) // what the Begin changed: under the guard, so a panic in an Observer gives the run back
+		t.started = true
+		r.emit(t.of(StatusRunning, nil, r.codes))
+		res = r.pass(ctx, d, req, *b, t.pass, by)
+		set := res.Settlement(run, r.clock.Now())
 		if set.Continue != nil {
 			set.Continue.Target, set.Continue.ContinueFrom = d.Version(), d.ContinueFrom()
 		}
 		var err error
-		changes, err = r.store.Settle(context.WithoutCancel(ctx), b.Lease, set)
+		if t.changes, err = r.store.Settle(context.WithoutCancel(ctx), b.Lease, set); err == nil && !set.Abandon {
+			t.left, t.asked, t.saved = journal.PassSettled, set.Status, set.Err
+		}
 		return err
 	})
-	if err != nil && res.End != journal.PassLost {
-		end.left = leftBy(err)
-		return journal.View{}, err
-	}
 	if res.End == journal.PassLost {
 		if ctx.Err() != nil {
-			end.left = journal.PassStopped
+			t.left = journal.PassStopped
 		}
 		return journal.View{}, r.lost(ctx, res)
 	}
-	end = passEnd{pass: pid, left: journal.PassSettled, status: set.Status, saved: res.Saved}
+	if err != nil {
+		t.left = leftBy(err)
+		return journal.View{}, err
+	}
 	v, err := r.store.View(ctx, run)
 	if err != nil {
 		return journal.View{}, err
 	}
-	if set.Continue != nil && v.Instance == set.Continue.Instance {
-		r.emit(Observed{Run: run, Pass: pid, Flow: d.Name(), Version: d.Version(), Instance: at.Instance, Generation: at.Generation, Attempt: at.Attempt, Next: v.Instance, Status: journal.RunContinued})
-	}
-	end.status, end.saved = v.Status, v.Err
 	b.Status, b.Output, b.OutputCodec, b.Err, b.Instance, b.Generation, b.Attempt = v.Status, v.Output, v.OutputCodec, v.Err, v.Instance, v.Generation, v.Attempt
-	at = *b // a settled end names the run as it now is: after a continue, the new generation
 	return v, nil
-}
-
-// tell sends one notice for each run a write changed (design 6.2.2) but own,
-// which its pass tells itself.
-func (r *inlineRun) tell(changes []journal.Change, own RunID) {
-	for _, c := range changes {
-		if c.Run == own {
-			continue
-		}
-		err := shown(r.codes, c.Status, c.Err)
-		call, code := failure(r.codes, err)
-		r.emit(Observed{Run: c.Run, Flow: c.Flow, Version: c.Version, Instance: c.Instance, Generation: c.Generation, Attempt: c.Attempt, Status: c.Status, Err: err, Call: call, Code: code})
-	}
 }
 
 // leftBy is how a pass whose ending write failed ended.
@@ -443,33 +399,6 @@ func (r *inlineRun) lost(ctx context.Context, res journal.PassResult) error {
 		return causeOf(ctx)
 	}
 	return res.Err
-}
-
-// passEnd is how a pass ended, for its end notice.
-type passEnd struct {
-	pass   string // the pass's id
-	left   journal.PassLeft
-	status RunStatus
-	saved  *journal.SavedError
-}
-
-// ended sends the notice that ends a pass, naming the attempt it ran.
-func (r *inlineRun) ended(d Definition, run RunID, b journal.Begun, end passEnd) {
-	if end.left != journal.PassSettled {
-		r.emit(Observed{Run: run, Pass: end.pass, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Left: end.left})
-		return
-	}
-	r.statusLeft(d, run, b, end.pass, end.status, end.saved, journal.PassSettled)
-}
-
-func (r *inlineRun) status(d Definition, run RunID, b journal.Begun, pid string, s RunStatus, saved *journal.SavedError) {
-	r.statusLeft(d, run, b, pid, s, saved, "")
-}
-
-func (r *inlineRun) statusLeft(d Definition, run RunID, b journal.Begun, pid string, s RunStatus, saved *journal.SavedError, left journal.PassLeft) {
-	err := shown(r.codes, s, saved) // the saved form, never the pass's error, which may quote a payload
-	call, code := failure(r.codes, err)
-	r.emit(Observed{Run: run, Pass: pid, Flow: d.Name(), Version: d.Version(), Instance: b.Instance, Generation: b.Generation, Attempt: b.Attempt, Status: s, Err: err, Call: call, Code: code, Left: left})
 }
 
 // leased runs fn, which ends with the write that ends lease (a Settle, or a
@@ -498,12 +427,6 @@ func (r *inlineRun) leased(ctx context.Context, run RunID, lease journal.Lease, 
 	err := fn()
 	ended = err == nil
 	return err
-}
-
-func (r *inlineRun) emit(o Observed) {
-	if f := r.observe(); f != nil {
-		f(o)
-	}
 }
 
 // wait does what can be done here about a parked run: an answer, or time. It
@@ -682,11 +605,124 @@ func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef) err
 	if err != nil {
 		return err
 	}
-	return r.leased(ctx, id, b.Lease, nil, func() error {
+	told := b.Changes
+	err = r.leased(ctx, id, b.Lease, nil, func() error {
 		set := journal.Settlement{Run: id, Status: StatusCancelled, Now: r.clock.Now()}
 		set.Abandon = b.Status.Ended()
 		changes, err := r.store.Settle(ctx, b.Lease, set)
-		r.tell(changes, "")
+		told = append(told, changes...)
 		return err
 	})
+	r.tell(told)
+	return err
+}
+
+// The notices of RunInline (design 6.2.2, rule 4). They are built from what
+// the store answered, never from what a pass asked for or a later read, and
+// told once no lease is held, so an Observer that panics changes no run: its
+// panic is raised after every notice has reached every Observer.
+
+// observe is the run's Observers as one, or nil: each gets every notice, its
+// own copy, and the first panic is raised after the last.
+func (r *inlineRun) observe() Observer {
+	if len(r.observers) == 0 {
+		return nil
+	}
+	return func(o Observed) { r.tellAll([]Observed{o}) }
+}
+
+func (r *inlineRun) emit(o Observed) { r.tellAll([]Observed{o}) }
+
+// tellAll hands each notice to each Observer, then raises the first panic.
+func (r *inlineRun) tellAll(ns []Observed) {
+	var first any
+	for _, o := range ns {
+		for _, f := range r.observers { // each its own copy, so one cannot change what the next sees
+			c := o
+			c.Record = cloneRecord(o.Record)
+			if v := panicIn(func() { f(c) }); v != nil && first == nil {
+				first = v
+			}
+		}
+	}
+	if first != nil {
+		panic(first)
+	}
+}
+
+// panicIn runs fn and answers what it panicked with, nil when it did not.
+func panicIn(fn func()) (v any) {
+	defer func() { v = recover() }()
+	fn()
+	return nil
+}
+
+// tell tells of the runs a write changed that no pass speaks for.
+func (r *inlineRun) tell(changes []journal.Change) { r.tellAll(changeNotices(changes, "", r.codes)) }
+
+// changeNotices are one notice for each change but own's.
+func changeNotices(changes []journal.Change, own RunID, codes *ErrorCodes) []Observed {
+	var out []Observed
+	for _, c := range changes {
+		if c.Run != own {
+			out = append(out, withError(Observed{Run: c.Run, Flow: c.Flow, Version: c.Version, Instance: c.Instance, Generation: c.Generation, Attempt: c.Attempt, Status: c.Status}, c.Err, codes))
+		}
+	}
+	return out
+}
+
+// withError sets a notice's error in its saved form, which never quotes a
+// payload, with its call and codes.
+func withError(o Observed, saved *journal.SavedError, codes *ErrorCodes) Observed {
+	o.Err = shown(codes, o.Status, saved)
+	o.Call, o.Code = failure(codes, o.Err)
+	return o
+}
+
+// passTold is what the notices of one pass are built from.
+type passTold struct {
+	d       Definition
+	run     RunID
+	at      journal.Begun // as the pass began it
+	pass    string        // the pass's own id, on every notice it sends
+	started bool          // the running notice was due: an end must follow
+	changes []journal.Change
+	left    journal.PassLeft
+	asked   RunStatus // with left settled: used only when a store answers no change of the run
+	saved   *journal.SavedError
+}
+
+// of is a notice of the pass with a status.
+func (t *passTold) of(s RunStatus, saved *journal.SavedError, codes *ErrorCodes) Observed {
+	return withError(Observed{Run: t.run, Pass: t.pass, Flow: t.d.Name(), Version: t.d.Version(), Instance: t.at.Instance, Generation: t.at.Generation,
+		Attempt: t.at.Attempt, Status: s}, saved, codes)
+}
+
+// notices are the pass's end, after its continued notice when it continued as
+// new, then every other run its write changed. The end has the status the
+// store wrote; a give-back that ended a run asked to cancel is such an end too.
+func (t *passTold) notices(codes *ErrorCodes) []Observed {
+	var out []Observed
+	c, wrote := journal.Of(t.changes, t.run)
+	switch {
+	case !t.started:
+	case wrote && (t.left == journal.PassSettled || c.Status == StatusCancelled):
+		end := t.of(c.Status, c.Err, codes)
+		if c.Next != "" {
+			going := t.of(journal.RunContinued, nil, codes)
+			going.Next = c.Next
+			out = append(out, going)
+			end.Instance, end.Generation = c.Next, c.Generation+1
+		}
+		end.Left = journal.PassSettled
+		out = append(out, end)
+	case t.left == journal.PassSettled:
+		end := t.of(t.asked, t.saved, codes)
+		end.Left = t.left
+		out = append(out, end)
+	default:
+		out = append(out, Observed{Run: t.run, Pass: t.pass, Flow: t.d.Name(), Version: t.d.Version(), Instance: t.at.Instance, Generation: t.at.Generation,
+			Attempt: t.at.Attempt, Left: t.left})
+	}
+	return append(out, changeNotices(t.changes, t.run, codes)...)
 }
