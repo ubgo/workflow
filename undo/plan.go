@@ -103,11 +103,13 @@ func linkAllows(target, child journal.RunID, pv journal.View) error {
 	recs := records(pv)
 	state := compensations(recs)
 	var err error
+	linked := false
 	links := func(ls []journal.ChildLink, instance string, stretch int) {
 		for _, l := range ls {
 			if l.Run != child {
 				continue
 			}
+			linked = true
 			for i, r := range recs {
 				if r.Key != l.Record || r.instance != instance || r.stretch != stretch || (r.Kind != journal.KindCall && r.Kind != journal.KindSpawn) {
 					continue
@@ -125,6 +127,9 @@ func linkAllows(target, child journal.RunID, pv journal.View) error {
 		links(st.Children, st.Instance, max(st.Attempt, 1))
 	}
 	links(pv.Children, pv.Instance, 0)
+	if !linked && slices.ContainsFunc(pv.Past, func(s journal.Stretch) bool { return s.Pruned != nil && s.Pruned.Children > 0 }) {
+		return fmt.Errorf("%w: run %s is under run %s, whose generation that started it was pruned: its compensations cannot be told", ErrNotCovered, target, pv.Run)
+	}
 	return err
 }
 
@@ -275,16 +280,25 @@ func (n namer) name(generation, attempt int, key string) string {
 	return place(n.gens, generation, key)
 }
 
-// gaps refuses every ended generation the view holds no history for (design
-// 4.7, 4.18): retention pruned it, so its effects cannot be told, and undo
-// fails closed until Skip names it ("g<n>"). A generation that made no records
-// is in the view, with none, and is covered.
+// gaps refuses every ended generation whose effects cannot be told (design
+// 4.7, 4.18): one retention pruned that did something or started a child, by
+// the line it left, and one the view does not hold at all. Undo fails closed
+// until Skip names it ("g<n>", or "g<n>/a<m>" in an older attempt). A
+// generation that did nothing is covered.
 func (p *planner) gaps(v journal.View, prefix string) {
+	n := namerOf(v)
 	kept := map[int]bool{}
 	for _, s := range v.Past {
 		kept[s.Generation] = true
+		if l := s.Pruned; l != nil && (l.Stood || l.Children > 0) {
+			path := prefix + "g" + strconv.Itoa(s.Generation)
+			if a := max(s.Attempt, 1); a < n.last[s.Generation] {
+				path += "/a" + strconv.Itoa(a)
+			}
+			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned: its effects cannot be told")
+		}
 	}
-	for g := 1; g <= generations(v); g++ {
+	for g := 1; g <= n.gens; g++ {
 		if g != v.Generation && !kept[g] {
 			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept: its effects cannot be told")
 		}

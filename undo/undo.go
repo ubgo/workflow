@@ -27,8 +27,8 @@ import (
 
 // ErrNotCovered: the run has effects undo cannot cover: a finished Do with no
 // undo action passed, a Do that may have happened with an unknown result, a
-// compensation whose outcome is unknown, or a success whose key cannot be
-// told. Nothing was undone.
+// compensation whose outcome is unknown, a success whose key cannot be told, or
+// a generation retention pruned. Nothing was undone.
 var ErrNotCovered = errors.New("undo: effects not covered")
 
 // Undoer is an optional interface of a workflow.Action that can remove what
@@ -109,7 +109,8 @@ func (s skipOption) undoOpt(c *settings) {
 // the run page shows it ("charge#0"), and inside a child the parent's call
 // first ("pay#0/charge#0"). A reset renames calls (the one it moves becomes
 // "a1/charge#0", and the call run again takes "charge#0"), so take names from
-// the latest refusal, never from one before a reset.
+// the latest refusal, never from one before a reset. "g<n>" names a whole
+// generation that was pruned.
 func Skip(keys ...string) Option { return skipOption(keys) }
 
 // Result lists the effects that stand undone, in the order Run reached them:
