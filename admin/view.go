@@ -53,11 +53,19 @@ type Error struct {
 
 // Call is one saved record of a run: a call, a wait, a child, a kept signal.
 type Call struct {
-	Key         string          `json:"key"` // its position, "charge#0"
-	ID          string          `json:"id"`
-	Kind        journal.Kind    `json:"kind"`
-	Action      string          `json:"action,omitempty"`
-	Status      journal.Status  `json:"status"`
+	Key    string         `json:"key"` // its position, "charge#0"
+	ID     string         `json:"id"`
+	Kind   journal.Kind   `json:"kind"`
+	Action string         `json:"action,omitempty"`
+	Status journal.Status `json:"status"`
+	// Unknown: it failed, and its effect may have happened all the same: no
+	// try got a definite answer, or one did that does not speak for an earlier
+	// try (Unsure). A failed call without it is a plain no.
+	Unknown bool `json:"unknown,omitempty"`
+	// Unsure: an earlier try of a call that sends no key may have acted, so one
+	// that is done may have acted twice.
+	Unsure      bool            `json:"unsure,omitempty"`
+	NoEffect    bool            `json:"noEffect,omitempty"` // it changed nothing outside the run
 	Attempt     int             `json:"attempt"`
 	Child       string          `json:"child,omitempty"`
 	Keyed       bool            `json:"keyed,omitempty"`
@@ -160,9 +168,12 @@ func (a *Admin) runOf(row engine.RunRow) Run {
 // callOf is a record as shown.
 func (a *Admin) callOf(rec journal.Record, input []byte) Call {
 	c := Call{Key: rec.Key, ID: rec.ID, Kind: rec.Kind, Action: rec.Action, Status: rec.Status, Attempt: rec.Attempt,
-		Child: rec.Child, Keyed: rec.Keyed, ReadOnly: rec.ReadOnly, Detached: rec.Detached, Compensates: rec.Compensates,
+		Child: rec.Child, Keyed: rec.Keyed, ReadOnly: rec.ReadOnly, NoEffect: rec.NoEffect, Detached: rec.Detached, Compensates: rec.Compensates,
 		Tries: rec.Tries, Reclaims: rec.Reclaims, Snoozes: rec.Snoozes, Error: errorOf(rec.Err), WakeAt: rec.WakeAt,
 		Took: rec.Took, DeliveryID: rec.DeliveryID, At: rec.At, Started: rec.Started, Ended: rec.Ended}
+	if !rec.ReadOnly && !rec.NoEffect {
+		c.Unknown, c.Unsure = rec.Status == journal.StatusFailed && rec.Unknown(), rec.Unsure
+	}
 	for i := range rec.TryErrs {
 		c.TryErrors = append(c.TryErrors, *errorOf(&rec.TryErrs[i]))
 	}

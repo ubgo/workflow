@@ -89,6 +89,29 @@ const changedDetail = `{"id":"r_1","flow":"order","status":"changed","pin":1,"at
 {"title":"Deploy the old body again, then resume","detail":"keep version 1","supported":true},
 {"op":"move","title":"Move the run","detail":"no other version is served","supported":false}]}}`
 
+// A no that is not sure, and an effect that may have happened twice, are told
+// from a plain no and a plain done.
+func TestInspectTellsAnUnsureCall(t *testing.T) {
+	_, srv := newFake(t, map[string]answer{"GET /runs/r_1": {body: `{"id":"r_1","status":"failed","history":true,"calls":[
+{"key":"plain#0","kind":"do","status":"failed","tries":1},{"key":"unsure#0","kind":"do","status":"failed","tries":2,"unknown":true,"unsure":true},
+{"key":"twice#0","kind":"do","status":"done","tries":2,"unsure":true},{"key":"again#0","kind":"do","status":"retry","tries":1,"unsure":true}]}`}})
+	code, out, errw := runCLI(t, srv, nil, "inspect", "r_1")
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errw)
+	}
+	for key, want := range map[string]string{"plain#0": "failed 1", "unsure#0": "failed (may have happened) 2", "twice#0": "done (may have happened twice) 2",
+		"again#0": "retry (an earlier try may have acted) 1"} {
+		found := false
+		for _, l := range strings.Split(out, "\n") {
+			f := strings.Join(strings.Fields(l), " ")
+			found = found || strings.HasPrefix(f, key+" do "+want)
+		}
+		if !found {
+			t.Errorf("no line %q %q:\n%s", key, want, out)
+		}
+	}
+}
+
 // inspect prints the changed run's error, what to do, and its calls.
 func TestInspectChanged(t *testing.T) {
 	f, srv := newFake(t, map[string]answer{"GET /runs/r_1": {body: changedDetail}})

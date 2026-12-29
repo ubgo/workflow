@@ -26,6 +26,9 @@ func (o *options) call(run workflow.RunID, flow, instance string, rec journal.Re
 	c := Call{Run: run, Instance: instance, Attempt: rec.Attempt, Key: rec.Key, ID: rec.ID, Kind: rec.Kind, Action: rec.Action,
 		Status: rec.Status, Child: rec.Child, Tries: rec.Tries, Snoozes: rec.Snoozes, OutputCodec: rec.OutputCodec(),
 		Started: rec.Started, Ended: rec.Ended, Seq: rec.Seq, At: at}
+	if !rec.ReadOnly && !rec.NoEffect {
+		c.Unknown, c.Unsure = rec.Status == journal.StatusFailed && rec.Unknown(), rec.Unsure
+	}
 	info := PayloadInfo{Kind: PayloadCall, Flow: flow, Call: rec.ID, Codec: c.OutputCodec}
 	max, out := o.outputs, rec.Output
 	switch {

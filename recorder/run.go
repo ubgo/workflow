@@ -96,9 +96,16 @@ type Call struct {
 	Kind     journal.Kind
 	Action   string
 	Status   journal.Status
-	Child    string // a Call's child run key
-	Tries    int
-	Snoozes  int
+	// Unknown: it failed, and its effect may have happened all the same: no
+	// try got a definite answer, or one did that does not speak for an earlier
+	// try (Unsure). A failed call without it is a plain no.
+	Unknown bool
+	// Unsure: an earlier try of a call that sends no key may have acted, so one
+	// that is done may have acted twice.
+	Unsure  bool
+	Child   string // a Call's child run key
+	Tries   int
+	Snoozes int
 
 	// Output is the call's result, event line or signal after redaction,
 	// nil when not kept; OutputSize is its size before that. The end of a

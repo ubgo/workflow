@@ -48,12 +48,28 @@ type callJSON struct {
 	Kind    string     `json:"kind"`
 	Action  string     `json:"action"`
 	Status  string     `json:"status"`
+	Unknown bool       `json:"unknown"`
+	Unsure  bool       `json:"unsure"`
 	Attempt int        `json:"attempt"`
 	Child   string     `json:"child"`
 	Tries   int        `json:"tries"`
 	Error   *errorJSON `json:"error"`
 	WakeAt  time.Time  `json:"wakeAt"`
 	Ended   time.Time  `json:"ended"`
+}
+
+// outcome is the call's status with what the status leaves out: a no that is
+// not sure, or an effect that may have happened twice.
+func (c callJSON) outcome() string {
+	switch {
+	case c.Unknown:
+		return c.Status + " (may have happened)"
+	case c.Unsure && c.Status == "done":
+		return c.Status + " (may have happened twice)"
+	case c.Unsure:
+		return c.Status + " (an earlier try may have acted)"
+	}
+	return c.Status
 }
 
 type stepJSON struct {

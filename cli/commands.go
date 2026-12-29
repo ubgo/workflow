@@ -327,7 +327,7 @@ func printDetail(e *env, d detailJSON) error {
 		if c.Error != nil {
 			msg = c.Error.Message
 		}
-		t.row(c.Key, c.Kind, c.Status, strconv.Itoa(c.Tries), when(c.Ended), msg)
+		t.row(c.Key, c.Kind, c.outcome(), strconv.Itoa(c.Tries), when(c.Ended), msg)
 	}
 	if err := t.flush(); err != nil {
 		return err

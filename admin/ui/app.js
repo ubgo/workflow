@@ -214,9 +214,16 @@
         s.supported ? '' : el('span', { class: 'muted' }, ' (this backend cannot do it)')))));
   }
 
+  // doubt says what a call's status leaves out: a no that is not sure, or an
+  // effect that may have happened twice.
+  function doubt(c) {
+    const text = c.unknown ? 'may have happened' : c.unsure && c.status === 'done' ? 'may have happened twice' : c.unsure ? 'an earlier try may have acted' : '';
+    return text ? el('span', { class: 'err-text small' }, ' ' + text) : '';
+  }
+
   function callsTable(calls) {
     return table(['Key', 'Kind', 'Action', 'Status', 'Attempt', 'Tries', 'Error', 'Started', 'Ended'],
-      calls.map((c) => [el('span', { class: 'mono' }, c.key), c.kind, c.action || '', badge(c.status), String(c.attempt), c.tries ? String(c.tries) : '',
+      calls.map((c) => [el('span', { class: 'mono' }, c.key), c.kind, c.action || '', [badge(c.status), doubt(c)], String(c.attempt), c.tries ? String(c.tries) : '',
         c.error ? el('span', { class: 'err-text' }, c.error.message) : '', time(c.started || c.at), time(c.ended)]));
   }
 

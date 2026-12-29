@@ -416,6 +416,7 @@ func callsMerge(t *testing.T, s recorder.Store) {
 	// the same key in the next attempt is another call
 	failed := call("a#0", 2, journal.StatusFailed, t0)
 	failed.Err, failed.Seq = &recorder.Error{Msg: "no", Code: "permanent"}, 3
+	failed.Unknown, failed.Unsure = true, true
 	putCalls(t, s, "r1", failed)
 	r := get(t, s, "r1")
 	if len(r.Calls) != 3 {
@@ -434,7 +435,7 @@ func callsMerge(t *testing.T, s recorder.Store) {
 	if c := byID[recorder.CallIdentity{Instance: "i1", Attempt: 1, Key: "b#0"}]; c.Status != journal.StatusRetry {
 		t.Fatalf("stale call write won: %+v", c)
 	}
-	if c := byID[recorder.CallIdentity{Instance: "i1", Attempt: 2, Key: "a#0"}]; c.Err == nil || c.Err.Code != "permanent" {
+	if c := byID[recorder.CallIdentity{Instance: "i1", Attempt: 2, Key: "a#0"}]; c.Err == nil || c.Err.Code != "permanent" || !c.Unknown || !c.Unsure {
 		t.Fatalf("second attempt: %+v", c)
 	}
 	if r.Calls[0].Seq != 0 || r.Calls[1].Seq != 1 || r.Calls[2].Seq != 3 {
