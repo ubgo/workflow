@@ -33,6 +33,9 @@ var (
 	// ErrRunEnded: the run was found and has ended; it does not match
 	// ErrNotFound.
 	ErrRunEnded = journal.ErrRunEnded
+	// ErrPinned: the run was started by another version of the flow, which this
+	// body does not serve: serve it with UpgradeFrom, or keep the old body.
+	ErrPinned = journal.ErrPinned
 	// ErrExists: a run with this key exists. Start returns it with that run's
 	// handle.
 	ErrExists = journal.ErrExists
