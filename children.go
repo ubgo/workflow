@@ -230,7 +230,7 @@ func (p *pass) spawnRequest(r journal.Record, child journal.Child, set childSett
 	for i := range items {
 		items[i].KeepCompensated = journal.KeptInside(p.run.KeepCompensated, items[i].Identity)
 	}
-	return journal.SpawnRequest{Parent: p.req.Run, Address: p.addressOf(r), Child: child, Each: set.each, Counts: set.counts, Detached: set.detach,
+	return journal.SpawnRequest{Parent: p.req.Run, Lease: p.req.Lease, Address: p.addressOf(r), Child: child, Each: set.each, Counts: set.counts, Detached: set.detach,
 		Queue: set.queue, Writer: writer, Items: items, DryRun: p.req.DryRun, KeepDone: p.run.KeepDone, DropTaken: p.run.DropSignals, KeyHash: p.run.KeyHash,
 		ParentTags: p.run.Labels}
 }
@@ -259,6 +259,9 @@ func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error 
 		}
 		if errors.Is(err, journal.ErrStopping) {
 			return err
+		}
+		if errors.Is(err, ErrDecode) { // the input this code builds is not one the child's code reads: nothing was started
+			return p.halt(fmt.Errorf("%w: %s: the input of child %s: %w", ErrChanged, r.Key, req.Child.Name(), err))
 		}
 		if errors.Is(err, journal.ErrUnsettled) { // nobody started it, and no path of this code may act on that
 			return p.halt(fmt.Errorf("%w: %s: %w", ErrChanged, r.Key, err))

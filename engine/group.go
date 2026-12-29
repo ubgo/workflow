@@ -76,7 +76,7 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		Codec: codec.Name(), Writer: req.Writer, KeyHash: req.KeyHash, Version: version, Dry: req.DryRun, Labels: maps.Clone(req.ParentTags),
 		Queue: req.Queue, KeepDone: req.KeepDone, KeepCompensated: it.KeepCompensated, DropSignals: req.DropTaken,
 		Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size,
-			Each: req.Each, Counts: req.Counts, Detached: req.Detached}}
+			Each: req.Each, Counts: req.Counts, Detached: req.Detached}, ParentLease: req.Lease, MadeBy: req.Parent}
 	if nr.KeyHash == "" {
 		nr.KeyHash = hostkit.KeyHashScheme(codec)
 	}
@@ -88,6 +88,10 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		return NewRun{}, err
 	}
 	if defined {
+		if err := d.CheckInput(it.Input); err != nil { // a mismatch of code, no refusal: it counts only where the child would run
+			nr.Unfit = s.e.saved(err)
+			return nr, nil
+		}
 		if err := s.checkChild(&nr, d, it.Input); err != nil {
 			nr.Refused = s.e.saved(err) // the child's own flow says no, a misuse of it included
 			return nr, nil
@@ -108,13 +112,9 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 	return nr, nil
 }
 
-// checkChild holds a child to its flow: its input decodes, and its limit keys
-// are set. A full limit makes the child queue whatever SkipWhenFull says: a
+// checkChild sets a child's limit keys. A full limit makes the child queue whatever SkipWhenFull says: a
 // parent that starts a child wants it done (design 6.2.3).
 func (s *starter) checkChild(nr *NewRun, d workflow.Definition, input []byte) error {
-	if err := d.CheckInput(input); err != nil {
-		return err
-	}
 	keys, err := limitKeysOf(d, input)
 	if err != nil {
 		return err

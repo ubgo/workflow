@@ -2,6 +2,7 @@ package journal
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -46,6 +47,16 @@ type PastState struct {
 	// Offerable: a ContinueAsNew ended the stretch, and the signals its waits
 	// took are offered again when the run starts again from generation 1.
 	Offerable bool `json:"offerable,omitempty"`
+	// The body that ran in the stretch: its key, how it ended, whether it read
+	// the key, and whether it saved a call that runs or waits (trace.go).
+	BodyKey   string    `json:"bodyKey,omitempty"`
+	BodyEnd   BodyEnd   `json:"bodyEnd,omitempty"`
+	BodyKeyed bool      `json:"bodyKeyed,omitempty"`
+	Called    bool      `json:"called,omitempty"`
+	Ended     time.Time `json:"ended,omitzero"` // when the stretch became history
+	// Declines are the counts, above 0, its requests ran under: with them a
+	// request is the key its provider saw.
+	Declines map[string]int `json:"declines,omitempty"`
 }
 
 // GroupState is the place the children of one Call or Spawn record end: a
@@ -108,6 +119,8 @@ type RunState struct {
 	BodySnoozes   int               `json:"bodySnoozes,omitempty"`
 	BodyReclaims  int               `json:"bodyReclaims,omitempty"`
 	BodyDefinite  bool              `json:"bodyDefinite,omitempty"`
+	BodyKeyed     bool              `json:"bodyKeyed,omitempty"` // a pass that settled read the body's key
+	Refused       bool              `json:"refused,omitempty"`   // failed: its parent's call asked again and the start was refused, so no body ran
 	BodyStarted   time.Time         `json:"bodyStarted,omitzero"`
 	BodyErrs      []SavedError      `json:"bodyErrs,omitempty"`
 	Declines      map[string]int    `json:"declines,omitempty"`
@@ -196,4 +209,31 @@ func (st *RunState) past(recs []*Stored, children []ChildLink) *PastState {
 func (st *RunState) note(now time.Time, msg string) {
 	st.Seq++
 	st.Page = append(st.Page, Record{Key: "~page#" + strconv.Itoa(len(st.Page)), Kind: KindEvent, Status: StatusDone, Attempt: st.Attempt, Output: mustJSON(EventLine{Msg: msg}), Seq: st.Seq, Ended: now})
+}
+
+// declinesOf are the decline counts, above 0, of the requests among recs.
+func (st *RunState) declinesOf(recs []*Stored) map[string]int {
+	var out map[string]int
+	for _, r := range recs {
+		if n := st.Declines[r.Record.Request]; r.Record.Request != "" && n > 0 {
+			if out == nil {
+				out = map[string]int{}
+			}
+			out[r.Record.Request] = n
+		}
+	}
+	return out
+}
+
+// stretch is the history of one attempt's part of a generation as it is read.
+func (p *PastState) stretch() Stretch {
+	x := Stretch{Instance: p.Instance, Generation: p.Generation, Attempt: p.Attempt, Children: slices.Clone(p.Children), Kept: slices.Clone(p.Kept), Continued: p.Offerable,
+		BodyKey: p.BodyKey, BodyEnd: p.BodyEnd, Called: p.Called}
+	for _, r := range p.Records {
+		rec := r.Record
+		rec.Input = r.Input
+		x.Records = append(x.Records, rec)
+	}
+	sortBySeq(x.Records)
+	return x
 }

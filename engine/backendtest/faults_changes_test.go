@@ -57,6 +57,46 @@ var changeFaults = []fault{
 // startFaults break what a parent is told of a child it starts, and the
 // fields a claim, a prune and a schedule carry.
 var startFaults = []fault{
+	{"a late start makes a child", []string{"child/late-start-changes-nothing"}, func(b *memory.Backend) on {
+		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+			cs, err := b.Create(ctx, runs...)
+			if errors.Is(err, journal.ErrLeaseLost) {
+				runs[0].Parent = nil
+				return b.Create(ctx, runs...)
+			}
+			return cs, err
+		}}
+	}},
+	{"a child with a dead worker is waited for", []string{"child/dead-workers-attempt-is-over"}, func(b *memory.Backend) on {
+		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+			if r, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil && runs[0].Parent != nil && r.Status == journal.RunRunning {
+				return []engine.Created{{ID: r.ID, Existing: true, Status: r.Status, Stopping: true}}, nil
+			}
+			return b.Create(ctx, runs...)
+		}}
+	}},
+	{"a child started again keeps its old version", []string{"child/version-is-that-of-a-new-child"}, func(b *memory.Backend) on {
+		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+			if r, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil && runs[0].Version == 0 {
+				runs[0].Version = r.Pin
+			}
+			return b.Create(ctx, runs...)
+		}}
+	}},
+	{"a cancel only asks a dead worker", []string{"cancel/ends-a-dead-workers-run"}, func(b *memory.Backend) on {
+		return on{cancel: func(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+			if status(ctx, b, id) == journal.RunRunning {
+				return nil, nil
+			}
+			return b.Cancel(ctx, id)
+		}}
+	}},
+	{"a child goes before its parent", []string{"prune/a-tree-goes-from-its-root", "prune/never-a-child-a-live-run-points-at"}, row(func(r *engine.RunRow) {
+		if r.Parent != nil && r.Status.Ended() { // as a kept key reads once its run is gone
+			r.Instance = ""
+		}
+	})},
+	{"a made run's key is forgotten by its own age", []string{"prune/a-made-runs-key-outlives-its-maker"}, newRun(func(nr *engine.NewRun) { nr.MadeBy = "" })},
 	{"a refused child is started", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *engine.NewRun) { nr.Refused = nil })},
 	{"a refused child is not a definite no", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *engine.NewRun) {
 		if nr.Refused != nil {
@@ -71,7 +111,7 @@ var startFaults = []fault{
 			return b.Create(ctx, runs...)
 		}}
 	}},
-	{"a pruned child sends its parent nothing", []string{"child/pruned-is-a-failed-end"}, func(b *memory.Backend) on {
+	{"a pruned child sends its parent nothing", []string{"child/run-is-gone-is-a-failed-end"}, func(b *memory.Backend) on {
 		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
 			if _, err := b.View(ctx, "r_0"); runs[0].Parent != nil && err != nil {
 				runs[0].Parent = nil
@@ -89,7 +129,7 @@ var startFaults = []fault{
 			return cs, err
 		}}
 	}},
-	{"a refused start ends the child only", []string{"child/refused-over-an-idle-old-run-ends-it"}, changes(func(cs []journal.Change) []journal.Change { return cs[:min(1, len(cs))] })},
+	{"a refused start ends the child only", []string{"child/refused-over-an-old-run-is-a-failed-attempt"}, changes(func(cs []journal.Change) []journal.Change { return cs[:min(1, len(cs))] })},
 	{"a stopping child is said to be started", []string{"child/still-stopping-wakes-the-parent-to-ask-again"}, always(on{created: func(c *engine.Created) { c.Stopping = false }})},
 	{"a claim ignores Manual", []string{"versions/manual-row-keeps-its-version"}, always(on{request: func(r *engine.ClaimRequest) { r.Manual = false }})},
 	{"an older build brings back its defaults", []string{"versions/defaults-are-the-latest-builds"}, func(*memory.Backend) on {

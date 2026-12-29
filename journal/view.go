@@ -42,6 +42,8 @@ type View struct {
 	BodyDefinite  bool              `json:"bodyDefinite,omitempty"` // the body's last try failed with a definite no
 	BodyErrs      []SavedError      `json:"bodyErrs,omitempty"`
 	Declines      map[string]int    `json:"declines,omitempty"`
+	BodyKey       string            `json:"bodyKey,omitempty"` // the body of the current attempt, as in a Stretch
+	BodyEnd       BodyEnd           `json:"bodyEnd,omitempty"`
 	Parent        *Parent           `json:"parent,omitempty"`
 	Children      []ChildLink       `json:"children,omitempty"`
 	Records       []Record          `json:"records"`          // the current attempt's, and the kept signals
@@ -72,6 +74,12 @@ type Stretch struct {
 	// Continued: a ContinueAsNew ended it, and the run has not started again
 	// from its first generation since.
 	Continued bool `json:"continued,omitempty"`
+	// The body that ran in it: its key ("" when no worker began it), how it
+	// ended, and whether it saved a call that runs or waits. A body that saved
+	// none did its work, if any, in no record (Trace).
+	BodyKey string  `json:"bodyKey,omitempty"`
+	BodyEnd BodyEnd `json:"bodyEnd,omitempty"`
+	Called  bool    `json:"called,omitempty"`
 }
 
 // ChildLink is a child run a Call or Spawn record started.

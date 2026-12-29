@@ -17,12 +17,16 @@ func link(tx Tx, child *RunState) error {
 	if err != nil {
 		return err
 	}
-	a, _ := ParseAddress(p.Address)
-	l := ChildLink{Run: child.Run, Record: a.Key, Identity: p.Identity, Detached: p.Detached}
-	if !slices.Contains(parent.Children, l) {
-		parent.Children = append(parent.Children, l)
-	}
+	parent.linkChild(child.Run, p)
 	return openGroup(tx, parent, p)
+}
+
+// linkChild names a run as a child of the call at p.
+func (st *RunState) linkChild(run RunID, p *Parent) {
+	a, _ := ParseAddress(p.Address)
+	if l := (ChildLink{Run: run, Record: a.Key, Identity: p.Identity, Detached: p.Detached}); !slices.Contains(st.Children, l) {
+		st.Children = append(st.Children, l)
+	}
 }
 
 // openGroup makes the place in the parent where the ends of the call's
@@ -78,14 +82,23 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 		return err
 	}
 	was := st.Status // a child's end, delivered here, may change it
-	if err := cancelChildren(tx, st, st.Children, true, "cancelled: its parent starts again", now); err != nil {
+	const why = "cancelled: its parent starts again"
+	if err := cancelChildren(tx, st, st.Instance, st.Children, true, why, now); err != nil {
 		return err
 	}
-	raise(st, st.leaving(req.KeepCompensated))
-	if st.plainJob() && st.BodyDefinite { // whatever became of the run since: a reset of its parent cancels it first
-		raise(st, []string{BodyKey(st.Instance)})
+	for _, p := range st.Past { // the attempt's ended generations end with it: they left their detached children alive
+		if p.Offerable {
+			if err := cancelChildren(tx, st, p.Instance, p.Children, true, why, now); err != nil {
+				return err
+			}
+		}
 	}
-	st.keep(st.moveFrom(0, drop, st.Children), req.KeepCompensated)
+	raises := st.leaving(req.KeepCompensated)
+	if st.plainJob() && st.BodyDefinite { // whatever became of the run since: a reset of its parent cancels it first
+		raises = append(raises, BodyKey(st.Instance))
+	}
+	st.keep(st.moveFrom(0, drop, false, st.Children, now), req.KeepCompensated)
+	raise(st, raises) // the history says under which counts it ran
 	st.Children = nil
 	st.offerPast(drop)
 	st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: FromStart, Status: was, Ended: now})
@@ -197,48 +210,70 @@ func (st *RunState) childEnd() ChildEnd {
 	e := ChildEnd{Index: st.Parent.Index, Ref: ChildRef{Flow: st.Flow, ID: st.ref(), Key: st.Key}, Status: st.Status}
 	if st.Status == RunDone {
 		e.Out, e.RunKey, e.Labels, e.Codec, e.Writer = st.Output, st.Key, st.Labels, st.OutputCodec, st.OutputWriter
-	} else if st.Err != nil {
+		return e
+	}
+	if st.Err != nil {
 		e.Err, e.Code, e.Type, e.Call = st.Err.Msg, st.Err.Code, st.Err.Type, st.Err.Call
-		if st.stub != nil {
-			e.Definite = st.stub.definite
-		} else {
-			e.Definite = st.saidNo()
-		}
+	}
+	if st.stub != nil {
+		e.Definite = st.stub.definite
+	} else {
+		e.Definite = st.saidNo()
 	}
 	return e
 }
 
-// saidNo reports whether a run failed with a definite no and did nothing else:
-// the failure it ended on is one, and no effect of it, in any attempt or
-// generation, stands or may. Then a compensation made by this child undid
-// nothing, for sure.
+// saidNo reports whether a child that ended without a result is a definite no
+// (design 4.7): its last attempt ended on one, was refused before it began, or
+// was cancelled before its worker began a pass, and nothing any attempt or
+// generation of it did stands or may. A run below it is judged by the record
+// of the call that started it: a Call's answer was judged the same way when
+// it came, and a Spawn that started children counts as done.
 func (st *RunState) saidNo() bool {
-	if st.Status != RunFailed || slices.ContainsFunc(st.Attempts, func(a AttemptEnd) bool { return a.Status == RunDone }) {
+	if slices.ContainsFunc(st.Attempts, func(a AttemptEnd) bool { return a.Status == RunDone }) {
 		return false
 	}
-	if c := st.Calls[st.Anchor]; !st.plainJob() && (c == nil || !c.Record.Declined()) || st.plainJob() && !st.BodyDefinite {
+	no := st.Refused || st.BodyStarted.IsZero()
+	switch c := st.Calls[st.Anchor]; {
+	case no:
+	case st.Status != RunFailed:
 		return false
+	case st.plainJob():
+		no = st.BodyDefinite
+	default:
+		no = c != nil && c.Record.Declined()
 	}
-	return !st.effectsStand()
+	return no && !st.effectsStand() && !st.tracesStand()
 }
 
 // effectsStand reports whether an effect of the run, in any attempt or
-// generation, is done, or unknown with no later answer that settles it.
+// generation, is done, or unknown with no later definite no under the very
+// same key. A provider matches two tries by their key alone, so a try that
+// carried none is settled by nothing.
 func (st *RunState) effectsStand() bool {
-	recs := st.records()
-	no := map[string]bool{} // the requests whose last answer was no, under the only key they had: it settles what was unknown, and nothing that was done
-	for _, r := range recs {
-		no[r.Request] = r.Request != "" && r.Declined() && st.Declines[r.Request] == 0
+	no := map[string]bool{} // the keys whose last answer was no
+	stands := func(recs []Record, declines map[string]int) bool {
+		key := func(r Record) string { return WithDecline(r.Request, declines[r.Request]) }
+		for _, r := range recs {
+			if r.Request != "" && r.Declined() {
+				no[key(r)] = true
+			}
+		}
+		return slices.ContainsFunc(recs, func(r Record) bool {
+			effect := r.isEffect() || r.Kind == KindSpawn
+			settled := (r.Keyed || r.Kind == KindCall) && no[key(r)]
+			return effect && !r.noEffect() && !r.Declined() && (r.Status == StatusDone || !settled)
+		})
 	}
-	for _, p := range st.Past {
-		for _, s := range p.Records {
-			recs = append(recs, s.Record)
+	if stands(st.records(), st.Declines) {
+		return true
+	}
+	for _, p := range slices.Backward(st.Past) { // the newest first: only a later no settles
+		if stands(p.stretch().Records, p.Declines) {
+			return true
 		}
 	}
-	return slices.ContainsFunc(recs, func(r Record) bool {
-		effect := r.isEffect() || r.Kind == KindSpawn
-		return effect && !r.noEffect() && !r.Declined() && (r.Status == StatusDone || !no[r.Request])
-	})
+	return false
 }
 
 func mustJSON(v any) []byte {

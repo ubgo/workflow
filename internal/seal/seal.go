@@ -15,11 +15,20 @@ type Token struct{}
 // Origin says who built a start. The zero value is any outside caller; only
 // this module can build another one, so a host trusts the Origin and never
 // the shape of a key.
-type Origin struct{ library, dry bool }
+type Origin struct {
+	library, dry bool
+	by           string // the run whose call or body makes the start
+}
 
 // Library marks a start whose key the library made (a child run, a start
 // made inside a call), dry when the run that makes it is a rehearsal.
 func Library(dry bool) Origin { return Origin{library: true, dry: dry} }
+
+// By is o with the run whose call's action, or whose body, makes the start.
+func (o Origin) By(run string) Origin { o.by = run; return o }
+
+// MadeBy is that run, "" for none.
+func (o Origin) MadeBy() string { return o.by }
 
 // FromLibrary reports whether the library made the start's key.
 func (o Origin) FromLibrary() bool { return o.library }

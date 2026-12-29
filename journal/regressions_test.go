@@ -20,8 +20,9 @@ func TestRegressRefusedBeginKeepsTheCancel(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var held journal.Lease // the parent's pass
 	child := func(address string) (journal.Begun, error) {
-		return st.Begin(ctx, journal.BeginRequest{Run: "k", Flow: "kid", Version: 1, Now: now, Parent: &journal.Parent{Run: "p", Address: address, Identity: "k"}})
+		return st.Begin(ctx, journal.BeginRequest{Run: "k", Flow: "kid", Version: 1, Now: now, ParentLease: held, LeaseOver: true, Parent: &journal.Parent{Run: "p", Address: address, Identity: "k"}})
 	}
 	settle := func(run journal.RunID, l journal.Lease) error {
 		_, err := st.Settle(ctx, l, journal.Settlement{Run: run, Status: journal.RunWaiting, Now: now})
@@ -37,14 +38,16 @@ func TestRegressRefusedBeginKeepsTheCancel(t *testing.T) {
 		b, err := st.Begin(ctx, journal.BeginRequest{Run: "p", Flow: "f", Version: 1, Now: now})
 		must(err)
 		must(st.Put(ctx, "p", b.Lease, journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Status: journal.StatusWaiting, Attempt: b.Attempt}))
-		must(settle("p", b.Lease))
+		held = b.Lease
 		return journal.Address{Instance: b.Instance, Attempt: b.Attempt, Key: "c#0"}.String()
 	}
 	first := pass()
 	kid, err := child(first) // the child runs from here on
 	must(err)
+	must(settle("p", held))
 	reset() // which asks the running child to stop
 	second := pass()
+	must(settle("p", held))
 	reset()
 	if _, err := child(second); !errors.Is(err, journal.ErrLeaseLost) {
 		t.Fatalf("a start for a call that is history: %v", err)

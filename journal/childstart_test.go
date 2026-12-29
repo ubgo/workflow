@@ -3,6 +3,7 @@ package journal
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -104,7 +105,7 @@ func (w *world) pass() {
 		kind = KindSpawn
 	}
 	w.no(w.st.Put(bg, "p", b.Lease, Record{Key: "c#0", ID: "c", Kind: kind, Status: StatusRunning, Attempt: b.Attempt}))
-	w.req = BeginRequest{Run: "k", Flow: "kid", Key: "key", Version: 1, Input: []byte(`{}`), InputFP: "fp", Now: w.now,
+	w.req = BeginRequest{Run: "k", Flow: "kid", Key: "key", Version: 1, Input: []byte(`{}`), InputFP: "fp", Now: w.now, ParentLease: b.Lease,
 		Parent: &Parent{Run: "p", Address: Address{Instance: w.inst, Attempt: w.at, Key: "c#0"}.String(), Identity: "key", Size: w.sh.size, Each: w.sh.each}}
 }
 
@@ -150,12 +151,12 @@ func (w *world) done(id RunID) {
 	w.settle(id, w.work(id), Settlement{Status: RunDone, Output: []byte(`1`), Codec: JSONCodec})
 }
 
-// grandchild gives the running child k a child g, detached or not.
+// grandchild gives the child k, running under l, a child g, detached or not.
 func (w *world) grandchild(l Lease, detached bool) {
 	w.t.Helper()
 	k := w.runs["k"]
 	w.no(w.st.Put(bg, "k", l, Record{Key: "g#0", ID: "g", Kind: KindCall, Status: StatusWaiting, Attempt: k.Attempt, NoEffect: true, Detached: detached}))
-	w.create(BeginRequest{Run: "g", Flow: "grand", Key: "gkey", Version: 1, Input: []byte(`{}`), InputFP: "gfp", Now: w.now,
+	w.create(BeginRequest{Run: "g", Flow: "grand", Key: "gkey", Version: 1, Input: []byte(`{}`), InputFP: "gfp", Now: w.now, ParentLease: l,
 		Parent: &Parent{Run: "k", Address: Address{Instance: k.Instance, Attempt: k.Attempt, Key: "g#0"}.String(), Identity: "gkey", Detached: detached}})
 }
 
@@ -190,90 +191,77 @@ const (
 	answered = "answered no before"
 	stopping = "still stopping"
 	kept     = "kept done"
-	pruned   = "pruned"
-	refused  = "refused"
-	start    = "start"
+	missing  = "run is gone"
+	again    = "starts again"
+	never    = "refused, never made"
+	made     = "new"
 )
 
-func stillRuns(w *world) { w.create(w.req); w.work("k"); w.resetParent() }
-func keptDoneOne(w *world) {
-	w.create(w.req)
-	w.done("k")
-	w.resetParent()
-	w.req.KeepDone = true
-}
-func wasPruned(w *world) { w.req.Pruned = &PrunedChild{Run: "gone", Status: RunDone} }
 func not(w *world)       { w.req.Refused = &SavedError{Msg: "no today"} }
+func stillRuns(w *world) { w.create(w.req); w.work("k"); w.resetParent() }
+func oldDone(w *world)   { w.create(w.req); w.done("k"); w.resetParent() }
+func keepOld(w *world)   { oldDone(w); w.req.KeepDone = true }
+func wasPruned(w *world) { w.req.Pruned = &PrunedChild{Run: "gone", Status: RunDone} }
+func startHere(w *world) { w.create(w.req) }
+func with(fs ...func(*world)) func(*world) {
+	return func(w *world) {
+		for _, f := range fs {
+			f(w)
+		}
+	}
+}
 
-// childStates put the world in a state where each named row holds. A key
-// is one row, or two joined by "+", the earlier row of the table first.
+// childStates put the world in a state where each named row holds. A key is
+// one row, or two joined by "+", the earlier row of the table first.
 var childStates = map[string]func(w *world){
-	start: func(*world) {},
-	here:  func(w *world) { w.create(w.req) },
-	answered: func(w *world) {
-		not(w)
-		w.create(w.req)
-		w.req.Refused = nil
-	},
+	here:     startHere,
+	answered: with(not, startHere, func(w *world) { w.req.Refused = nil }),
 	stopping: stillRuns,
-	kept:     keptDoneOne,
-	pruned:   wasPruned,
-	refused:  not,
+	kept:     keepOld,
+	missing:  wasPruned,
+	again:    oldDone,
+	never:    not,
+	made:     func(*world) {},
 
-	here + "+" + stopping: func(w *world) { w.create(w.req); w.work("k") },
-	here + "+" + kept:     func(w *world) { w.create(w.req); w.done("k"); w.req.KeepDone = true },
-	here + "+" + refused:  func(w *world) { w.create(w.req); not(w) },
-	answered + "+" + stopping: func(w *world) { // the refused child had ended done; an operator then reset it alone
-		w.create(w.req)
-		w.done("k")
-		w.resetParent()
-		not(w)
-		w.create(w.req)
-		w.req.Refused = nil
-		b, err := w.st.Begin(bg, BeginRequest{Run: "k", Operator: true, Now: w.now})
-		w.no(err)
-		_, err = w.st.Reset(bg, "k", b.Lease, ResetRequest{From: FromBody, Now: w.now})
-		w.no(err)
-		w.work("k")
-	},
-	answered + "+" + kept: func(w *world) {
-		w.create(w.req)
-		w.done("k")
-		w.resetParent()
-		not(w)
-		w.create(w.req)
-		w.req.Refused, w.req.KeepDone = nil, true
-	},
-	answered + "+" + pruned:  func(w *world) { wasPruned(w); w.create(w.req) },
-	answered + "+" + refused: func(w *world) { not(w); w.create(w.req) },
-	stopping + "+" + refused: func(w *world) { stillRuns(w); not(w) },
-	kept + "+" + refused:     func(w *world) { keptDoneOne(w); not(w) },
-	pruned + "+" + refused:   func(w *world) { wasPruned(w); not(w) },
+	here + "+" + stopping:    func(w *world) { w.create(w.req); w.work("k") },
+	here + "+" + kept:        func(w *world) { w.create(w.req); w.done("k"); w.req.KeepDone = true },
+	here + "+" + again:       func(w *world) { w.create(w.req); w.done("k") },
+	here + "+" + never:       with(startHere, not),
+	answered + "+" + missing: with(wasPruned, startHere),
+	answered + "+" + never:   with(not, startHere),
+	stopping + "+" + again:   stillRuns,
+	stopping + "+" + never:   with(stillRuns, not),
+	kept + "+" + again:       keepOld,
+	kept + "+" + never:       with(keepOld, not),
+	missing + "+" + never:    with(wasPruned, not),
+	again + "+" + never:      with(oldDone, not),
 }
 
 // childNever are the pairs that cannot hold at once, and why.
 var childNever = map[string]string{
-	here + "+" + answered:   "a call that started the child was never answered no: the run would not be its own",
-	here + "+" + pruned:     "a run that exists is not pruned",
-	stopping + "+" + kept:   "a child that runs has not ended done",
-	stopping + "+" + pruned: "a run that exists is not pruned",
-	kept + "+" + pruned:     "a run that exists is not pruned",
+	here + "+" + answered:     "a call that started the child was never answered no: the run would not be its own",
+	here + "+" + missing:      "a run that exists is not gone",
+	answered + "+" + stopping: "a call is answered no only for a child with no run, and then starts none",
+	answered + "+" + kept:     "the same",
+	answered + "+" + again:    "the same",
+	stopping + "+" + kept:     "a child that runs has not ended done",
+	stopping + "+" + missing:  "a run that exists is not gone",
+	kept + "+" + missing:      "a run that exists is not gone",
+	missing + "+" + again:     "a run that is gone does not exist",
 }
 
-// TestChildStartPairs: whichever two rows of the table hold, the first
-// decides; the same start made again, the refusal lifted, answers the same;
-// and the call never holds more than one end for the child.
-func TestChildStartPairs(t *testing.T) {
-	cases := map[string]string{} // state: the row that decides
+// childCases are every row alone and every pair, by the row that decides.
+func childCases(t *testing.T) map[string]string {
+	cases := map[string]string{}
 	for i, r := range childRules {
 		cases[r.name] = r.name
 		for _, q := range childRules[i+1:] {
-			if q.name == start {
+			if q.name == made {
 				continue // it always holds: the row alone is the pair
 			}
 			pair := r.name + "+" + q.name
 			_, can := childStates[pair]
-			if _, never := childNever[pair]; can == never {
+			if _, no := childNever[pair]; can == no {
 				t.Errorf("the pair %q needs a state in childStates, or a reason in childNever", pair)
 			}
 			if can {
@@ -281,11 +269,19 @@ func TestChildStartPairs(t *testing.T) {
 			}
 		}
 	}
-	for state, row := range cases {
+	for state := range cases {
 		if childStates[state] == nil {
-			t.Errorf("the row %q has no state", state)
-			continue
+			t.Fatalf("the row %q has no state", state)
 		}
+	}
+	return cases
+}
+
+// TestChildStartPairs: whichever two rows of the table hold, the first
+// decides; the same start made again, the refusal lifted, answers the same;
+// and the call never holds more than one end for the child.
+func TestChildStartPairs(t *testing.T) {
+	for state, row := range childCases(t) {
 		for _, sh := range shapes {
 			t.Run(state+"/"+sh.name, func(t *testing.T) {
 				w := newWorld(t, sh)
@@ -308,23 +304,39 @@ func TestChildStartPairs(t *testing.T) {
 // decided checks what the row's answer leaves.
 func (w *world) decided(row string, b Begun) {
 	w.t.Helper()
-	ends, k := w.ends(), w.runs["k"]
+	ends, k, p := w.ends(), w.runs["k"], w.runs["p"]
 	failed := len(ends) == 1 && ends[0].Status == RunFailed
+	links := func(id RunID) int {
+		n := 0
+		for _, l := range p.Children {
+			if l.Run == id && l.Record == "c#0" {
+				n++
+			}
+		}
+		return n
+	}
 	ok := false
 	switch row {
 	case here:
-		ok = !b.Unstarted && !b.Stopping && k.Attempt == 1 && len(ends) <= 1 && !failed
+		ok = !b.Unstarted && !b.Stopping && k.Attempt == 1 && len(ends) <= 1 && !failed && links("k") == 1
 	case answered:
-		ok = b.Unstarted && failed
+		ok = b.Unstarted && failed && k == nil
 	case stopping:
 		ok = b.Stopping && len(ends) == 0 && k.CancelAsked && len(k.AskedBy) == 1
 	case kept:
-		ok = !b.Unstarted && len(ends) == 1 && ends[0].Status == RunDone && k.Attempt == 1
-	case pruned:
-		ok = b.Unstarted && failed && !ends[0].Definite && ends[0].Ref.ID == "gone" && ends[0].Code == "notfound"
-	case refused:
+		ok = !b.Unstarted && len(ends) == 1 && ends[0].Status == RunDone && k.Attempt == 1 && links("k") == 1 && k.Parent.Address == w.req.Parent.Address
+	case missing:
+		ok = b.Unstarted && failed && !ends[0].Definite && ends[0].Ref.ID == "gone" && ends[0].Code == "notfound" && links("gone") == 1
+	case again:
+		ok = !b.Unstarted && !b.Stopping && k.Attempt == 2 && links("k") == 1
+		if w.req.Refused == nil {
+			ok = ok && k.Status == RunQueued && len(ends) == 0
+		} else { // an ordinary attempt that failed before it did anything; the first was done, so no definite no
+			ok = ok && k.Status == RunFailed && k.Refused && failed && ends[0].Ref.ID == "k" && !ends[0].Definite && strings.Contains(ends[0].Err, "today")
+		}
+	case never:
 		ok = b.Unstarted && failed && ends[0].Definite && ends[0].Ref.ID == "" && k == nil && strings.Contains(ends[0].Err, "today")
-	case start:
+	case made:
 		ok = !b.Unstarted && !b.Stopping && k != nil && k.Status == RunQueued && len(ends) == 0
 	}
 	if !ok {
@@ -332,34 +344,36 @@ func (w *world) decided(row string, b Begun) {
 	}
 }
 
-// RunInline starts children through Begin, by the same decision, but for one
-// row: it runs children itself, so one it finds running was left by a process
-// that died, and starts again at once.
+// RunInline starts children through Begin, by the same decision. Its passes
+// end with their process, so a child it finds running is dead: LeaseOver.
 func TestChildStartPairsInline(t *testing.T) {
-	for state, set := range childStates {
-		row := strings.Split(state, "+")[0]
+	for state, row := range childCases(t) {
 		for _, sh := range shapes {
 			t.Run(state+"/"+sh.name, func(t *testing.T) {
 				w := newWorld(t, sh)
-				set(w)
+				childStates[state](w)
+				w.req.LeaseOver = true
 				b, err := w.st.Begin(bg, w.req)
 				w.no(err)
 				ends, k := w.ends(), w.runs["k"]
 				failed := len(ends) == 1 && ends[0].Status == RunFailed
+				if row == stopping {
+					row = again
+				}
 				var ok bool
 				switch row {
 				case here:
 					ok = !b.Unstarted && k.Attempt == 1
-				case answered, pruned, refused:
+				case answered, missing, never:
 					ok = b.Unstarted && b.Lease == (Lease{}) && failed
 				case kept:
 					ok = b.Lease == (Lease{}) && len(ends) == 1 && ends[0].Status == RunDone
-				case stopping:
-					ok = b.Unstarted && failed // refused as well
-					if state == stopping {
-						ok = b.Lease != (Lease{}) && k.Attempt == 2 && len(ends) == 0
+				case again:
+					ok = k.Attempt == 2 && b.Lease != (Lease{}) && len(ends) == 0
+					if w.req.Refused != nil {
+						ok = k.Attempt == 2 && b.Lease == (Lease{}) && failed && k.Refused
 					}
-				case start:
+				case made:
 					ok = b.Lease != (Lease{}) && k.Status == RunRunning && len(ends) == 0
 				}
 				if !ok || b.Stopping {
@@ -370,111 +384,147 @@ func TestChildStartPairsInline(t *testing.T) {
 	}
 }
 
-// A start refused while a run of an earlier attempt exists: the run is not
-// left to wake later, its running work is waited for, and the end is a
-// definite no only when nothing that was done stands, anywhere below it.
-func TestRefusedOverAnOldChild(t *testing.T) {
-	do := func(st Status, definite bool) Record {
-		return Record{Key: "x#0", ID: "x", Kind: KindDo, Request: "x~1", Status: st, Definite: definite, Attempt: 1}
+// A start is a write of the parent's pass: one that comes late, from a pass
+// whose lease is over, starts nothing, however the parent moved on.
+func TestLateChildStartChangesNothing(t *testing.T) {
+	for name, moved := range map[string]func(w *world){
+		"cancelled by an operator, the worker dead": func(w *world) { _, err := w.st.Cancel(bg, "p", w.now, true); w.no(err) },
+		"claimed by another":                        func(w *world) { w.work("p") },
+		"parked":                                    func(w *world) { w.settle("p", w.lease, Settlement{Status: RunWaiting}) },
+		"ended":                                     func(w *world) { w.settle("p", w.lease, Settlement{Status: RunFailed}) },
+	} {
+		for _, state := range []string{made, again, never} {
+			w := newWorld(t, shapes[0])
+			childStates[state](w)
+			req := w.req
+			moved(w)
+			was := fmt.Sprintf("%+v", w.runs["k"])
+			if _, _, err := w.st.Create(bg, req); !errors.Is(err, ErrLeaseLost) {
+				t.Errorf("%s, row %q: %v, want ErrLeaseLost", name, state, err)
+			}
+			if now := fmt.Sprintf("%+v", w.runs["k"]); now != was {
+				t.Errorf("%s, row %q: the late start changed the child: %s", name, state, now)
+			}
+		}
 	}
-	put := func(w *world, id RunID, l Lease, r Record) { w.no(w.st.Put(bg, id, l, r)) }
-	sleep := Record{Key: "z#0", ID: "z", Kind: KindSleep, Status: StatusWaiting, Attempt: 1}
+}
+
+// What a start asks of the child's flow counts only where a body would run:
+// an input it does not read, and the version when the call names none.
+func TestChildStartAsksOnlyWhereItRuns(t *testing.T) {
+	for state, row := range childCases(t) {
+		runs := row == made || row == again && !strings.HasSuffix(state, never)
+		w := newWorld(t, shapes[0])
+		childStates[state](w)
+		unfit := w.req
+		unfit.Unfit = &SavedError{Msg: "no field card"}
+		if _, _, err := w.st.Create(bg, unfit); errors.Is(err, ErrDecode) != runs {
+			t.Errorf("state %q, an input that does not fit: %v", state, err)
+		}
+		w = newWorld(t, shapes[0])
+		childStates[state](w)
+		w.req.Version = 0
+		asked := false
+		w.req.PinNow = func() (int, error) { asked = true; return 7, nil }
+		w.create(w.req)
+		if asked != runs || runs && w.runs["k"].Pin != 7 {
+			t.Errorf("state %q: the version was asked for: %v", state, asked)
+		}
+	}
+}
+
+// record is one effect as a pass saves it.
+func effect(st Status, definite, keyed bool) Record {
+	return Record{Key: "x#0", ID: "x", Kind: KindDo, Request: "x~1", Status: st, Definite: definite, Keyed: keyed, Attempt: 1}
+}
+
+// The end of a refused start over an earlier attempt is an ordinary failed
+// child's: a definite no only when nothing any attempt did stands or may.
+func TestDefiniteOverEarlierAttempts(t *testing.T) {
+	put := func(w *world, id RunID, l Lease, r Record) {
+		r.Attempt = w.runs[id].Attempt
+		w.no(w.st.Put(bg, id, l, r))
+	}
+	fails := func(st Status, definite, keyed bool) func(*world) {
+		return func(w *world) {
+			l := w.work("k")
+			put(w, "k", l, effect(st, definite, keyed))
+			w.settle("k", l, Settlement{Status: RunFailed, Anchor: "x#0"})
+		}
+	}
+	job := func(s Settlement) func(*world) { return func(w *world) { w.settle("k", w.work("k"), s) } }
+	next := func(w *world) { w.resetParent(); w.create(w.req) }
 	cases := map[string]struct {
-		old      func(w *world) // the child's life before the parent's reset
-		stopping bool           // the first answer
+		life     func(w *world)
 		definite bool
 	}{
-		"never ran": {old: func(*world) {}, definite: true},
-		"its request said no": {old: func(w *world) {
-			l := w.work("k")
-			put(w, "k", l, do(StatusFailed, true))
-			w.settle("k", l, Settlement{Status: RunFailed, Anchor: "x#0"})
-		}, definite: true},
-		"its request may stand": {old: func(w *world) {
-			l := w.work("k")
-			put(w, "k", l, do(StatusFailed, false))
-			w.settle("k", l, Settlement{Status: RunFailed, Anchor: "x#0"})
-		}},
-		"it did it": {old: func(w *world) {
-			l := w.work("k")
-			put(w, "k", l, do(StatusDone, true))
-			w.settle("k", l, Settlement{Status: RunWaiting})
-		}},
-		"it only slept": {old: func(w *world) {
-			l := w.work("k")
-			put(w, "k", l, sleep)
-			w.settle("k", l, Settlement{Status: RunWaiting})
-		}, definite: true},
-		"a job that said no": {old: func(w *world) {
-			w.settle("k", w.work("k"), Settlement{Status: RunFailed, BodyTries: 1, BodyDefinite: true})
-		}, definite: true},
-		"a job that may have": {old: func(w *world) { w.settle("k", w.work("k"), Settlement{Status: RunFailed, BodyTries: 1}) }},
-		"a job that was done": {old: func(w *world) { w.done("k") }},
-		"its child may have": {old: func(w *world) {
+		"never ran":                        {func(*world) {}, true},
+		"its request said no":              {fails(StatusFailed, true, true), true},
+		"its request may stand":            {fails(StatusFailed, false, true), false},
+		"it did it":                        {fails(StatusDone, true, true), false},
+		"unknown, then no, one key":        {with(fails(StatusFailed, false, true), next, fails(StatusFailed, true, true)), true},
+		"unknown, then no, without a key":  {with(fails(StatusFailed, false, false), next, fails(StatusFailed, true, false)), false},
+		"a job that said no":               {job(Settlement{Status: RunFailed, BodyDefinite: true}), true},
+		"a job that may have":              {job(Settlement{Status: RunFailed}), false},
+		"a job that was done":              {job(Settlement{Status: RunDone, Output: []byte(`1`)}), false},
+		"a job, unknown, then no, one key": {with(job(Settlement{Status: RunFailed, BodyKeyed: true}), next, job(Settlement{Status: RunFailed, BodyDefinite: true, BodyKeyed: true})), true},
+		"a job, unknown, then no, no key":  {with(job(Settlement{Status: RunFailed}), next, job(Settlement{Status: RunFailed, BodyDefinite: true})), false},
+		"a job, done, then no":             {with(job(Settlement{Status: RunDone, Output: []byte(`1`), BodyKeyed: true}), next, job(Settlement{Status: RunFailed, BodyDefinite: true, BodyKeyed: true})), false},
+		"a job that continued, then no": {func(w *world) {
+			w.settle("k", w.work("k"), Settlement{Status: RunQueued, Continue: &Continue{Input: []byte(`{"p":2}`), Codec: JSONCodec, Instance: "i_2"}})
+			w.settle("k", w.work("k"), Settlement{Status: RunFailed, BodyDefinite: true})
+		}, false},
+		"its own child is queued": {func(w *world) {
 			l := w.work("k")
 			w.grandchild(l, false)
-			g := w.work("g")
-			put(w, "g", g, do(StatusFailed, false))
-			w.settle("g", g, Settlement{Status: RunFailed, Anchor: "x#0"})
-			w.settle("k", l, Settlement{Status: RunWaiting})
-		}},
-		"its child is gone": {old: func(w *world) {
-			l := w.work("k")
-			w.grandchild(l, false)
-			w.settle("k", l, Settlement{Status: RunWaiting})
-			delete(w.runs, "g")
-		}},
-		"its child works": {old: func(w *world) {
-			l := w.work("k")
-			w.grandchild(l, false)
-			w.settle("k", l, Settlement{Status: RunWaiting})
-			w.work("g")
-		}, stopping: true},
-		"its detached child works": {old: func(w *world) {
-			l := w.work("k")
-			w.grandchild(l, true)
-			w.settle("k", l, Settlement{Status: RunWaiting})
-			w.work("g")
-		}},
+			w.runs["k"].Calls["g#0"].Record.NoEffect = false
+			w.settle("k", l, Settlement{Status: RunFailed})
+		}, false},
+		"refused twice": {with(next, func(w *world) { w.resetParent(); not(w); w.create(w.req); w.req.Refused = nil }), true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t, shapes[0])
 			w.create(w.req)
-			c.old(w)
+			c.life(w)
 			w.resetParent()
 			not(w)
 			b := w.create(w.req)
-			if b.Stopping != c.stopping {
-				t.Fatalf("Stopping %v, want %v", b.Stopping, c.stopping)
-			}
-			if g := w.runs["g"]; b.Stopping {
-				if len(w.ends()) != 0 || !g.CancelAsked {
-					t.Fatalf("told %+v while its work goes on (asked %v)", w.ends(), g.CancelAsked)
-				}
-				_, err := w.st.Settle(bg, w.lease, Settlement{Run: "p", Status: RunWaiting, Now: w.now})
-				w.no(err)
-				w.settle("g", Lease{Token: fmt.Sprint(g.Token)}, Settlement{Status: RunFailed}) // whatever its pass asks for
-				if p := w.runs["p"]; g.Status != RunCancelled || p.Status != RunQueued {
-					t.Fatalf("the work ended %s; the parent is %s, want cancelled and queued", g.Status, p.Status)
-				}
-				_, err = w.st.Begin(bg, BeginRequest{Run: "p", Flow: "par", Version: 1, Now: w.now})
-				w.no(err)
-				b = w.create(w.req)
-			}
 			ends := w.ends()
-			if !b.Unstarted || len(ends) != 1 || ends[0].Status != RunFailed || ends[0].Definite != c.definite || ends[0].Ref.ID != "k" {
+			if b.Unstarted || len(ends) != 1 || ends[0].Status != RunFailed || ends[0].Definite != c.definite || ends[0].Ref.ID != "k" {
 				t.Fatalf("%+v, ends %+v; want one failed end, definite %v", b, ends, c.definite)
-			}
-			if k := w.runs["k"]; !k.Status.Ended() {
-				t.Errorf("the old child is left %s: it may wake", k.Status)
 			}
 		})
 	}
 }
 
-// B3: a detached child of an ended generation is still running, unasked, when
-// the call is made again: it is asked, so it ends, and the parent asks again.
+// A start again ends what the whole old attempt left below it, detached
+// children of its ended generations too, refused or not.
+func TestStartAgainEndsEveryGenerationsChildren(t *testing.T) {
+	for _, refuse := range []bool{false, true} {
+		w := newWorld(t, shapes[0])
+		w.create(w.req)
+		l := w.work("k")
+		w.grandchild(l, true)
+		w.settle("k", l, Settlement{Status: RunQueued, Continue: &Continue{Input: []byte(`{"p":2}`), Codec: JSONCodec, Instance: "i_2"}})
+		if s := w.runs["g"].Status; s != RunQueued {
+			t.Fatalf("a continue left the detached child %s", s)
+		}
+		w.done("k")
+		w.resetParent()
+		if refuse {
+			not(w)
+		}
+		if b := w.create(w.req); w.runs["g"].Status != RunCancelled {
+			t.Errorf("refused %v: the detached child of generation 1 is %s", refuse, w.runs["g"].Status)
+		} else if c, ok := Of(b.Changes, "g"); !ok || c.Status != RunCancelled {
+			t.Errorf("refused %v: nobody is told of it: %+v", refuse, b.Changes)
+		}
+	}
+}
+
+// A child nobody asked to stop (detached, of an ended generation) is asked
+// when the call is made again: it ends, and the parent asks again.
 func TestStoppingAsksAChildNobodyAsked(t *testing.T) {
 	for _, how := range []RunStatus{RunFailed, RunWaiting, RunChanged, RunQueued, RunDone} {
 		w := newWorld(t, shapes[1])
@@ -485,8 +535,7 @@ func TestStoppingAsksAChildNobodyAsked(t *testing.T) {
 		if b := w.create(w.req); !b.Stopping {
 			t.Fatalf("%+v", b)
 		}
-		_, err := w.st.Settle(bg, w.lease, Settlement{Run: "p", Status: RunWaiting, Now: w.now})
-		w.no(err)
+		w.settle("p", w.lease, Settlement{Status: RunWaiting})
 		w.settle("k", l, Settlement{Status: how})
 		if k, p := w.runs["k"], w.runs["p"]; !k.Status.Ended() || p.Status != RunQueued {
 			t.Errorf("the child settled %s and is %s; the parent is %s, want queued", how, k.Status, p.Status)
@@ -494,28 +543,18 @@ func TestStoppingAsksAChildNobodyAsked(t *testing.T) {
 	}
 }
 
-// The old child may be alive and idle, asked by nobody (detached, of an ended
-// generation): the write that refuses its start again ends it with what is
-// below it, and says so.
-func TestRefusedOverAnIdleChild(t *testing.T) {
-	for _, status := range []RunStatus{RunWaiting, RunQueued, RunFailed, RunChanged} {
-		w := newWorld(t, shapes[0])
-		w.create(w.req)
-		l := w.work("k")
-		w.grandchild(l, false)
-		w.resetParent()
-		w.runs["k"].CancelAsked = false
-		w.settle("k", l, Settlement{Status: status})
-		w.runs["g"].Status = RunWaiting
-		not(w)
-		b := w.create(w.req)
-		for _, id := range []RunID{"k", "g"} {
-			if c, ok := Of(b.Changes, id); !ok || c.Status != RunCancelled || w.runs[id].Status != RunCancelled {
-				t.Errorf("old child %s: run %s is %s, told %+v; want cancelled", status, id, w.runs[id].Status, c)
-			}
-		}
-		if ends := w.ends(); !b.Unstarted || len(ends) != 1 {
-			t.Errorf("old child %s: %+v, ends %+v", status, b, ends)
-		}
+// A child whose lease has run out is not waited for: it starts again, and
+// nothing its old worker sends later is taken.
+func TestDeadWorkersChildStartsAgain(t *testing.T) {
+	w := newWorld(t, shapes[0])
+	w.create(w.req)
+	l := w.work("k")
+	w.resetParent()
+	w.req.LeaseOver = true
+	if b := w.create(w.req); b.Stopping || w.runs["k"].Status != RunQueued || w.runs["k"].Attempt != 2 {
+		t.Fatalf("%+v; the child is %s", b, w.runs["k"].Status)
+	}
+	if _, err := w.st.Settle(bg, l, Settlement{Run: "k", Status: RunDone, Now: w.now}); !errors.Is(err, ErrLeaseLost) {
+		t.Errorf("the old worker's settle: %v, want ErrLeaseLost", err)
 	}
 }

@@ -16,19 +16,35 @@ type prunedRun struct {
 	flow, key string
 	inputFP   string
 	status    workflow.RunStatus
-	ended     time.Time
+	madeBy    workflow.RunID
+	ended     time.Time // its end, or that of the run that made it when later
 }
 
 // forgetKeys frees the kept keys of pruned runs that ended before the time;
 // zero: none.
 func (b *Backend) forgetKeys(before time.Time) {
 	for id, p := range b.pruned {
-		if !p.ended.Before(before) {
+		if !p.ended.Before(before) || b.runs[p.madeBy] != nil { // the run that made it may ask for it again
 			continue
 		}
 		delete(b.pruned, id)
 		if k := keyOf(p.flow, p.key); b.keys[k] == id {
 			delete(b.keys, k)
+		}
+	}
+}
+
+// makerGone notes, on every run that a pruned run made, when that run ended.
+func (b *Backend) makerGone(id workflow.RunID, ended time.Time) {
+	for _, m := range b.meta {
+		if m.madeBy == id {
+			m.keyUntil = ended
+		}
+	}
+	for k, p := range b.pruned {
+		if p.madeBy == id && p.ended.Before(ended) {
+			p.ended = ended
+			b.pruned[k] = p
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // Reset implements Journal.
@@ -45,17 +46,17 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 				again = append(again, l)
 			}
 		}
-		if err := cancelChildren(tx, st, again, true, "cancelled: its call runs again", now); err != nil {
+		if err := cancelChildren(tx, st, st.Instance, again, true, "cancelled: its call runs again", now); err != nil {
 			return err
 		}
 		st.Children = kept
-		raise(st, plan.Raises)
 		for key, marks := range plan.marks {
 			c := st.Calls[key]
 			c.Record.Compensation = marks
 			st.Calls[key] = st.stored(c.Record, c.Input)
 		}
-		st.keep(st.moveFrom(plan.fromSeq, req.DropSignals, again), req.KeepCompensated)
+		st.keep(st.moveFrom(plan.fromSeq, req.DropSignals, false, again, now), req.KeepCompensated)
+		raise(st, plan.Raises) // the history says under which counts it ran
 		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now})
 		st.Attempt++
 		st.Token++
@@ -136,8 +137,10 @@ func (st *RunState) leaving(keep []string) []string {
 // moveFrom moves every record created at or after seq to the history of the
 // current stretch, with the signals the library sent it. A signal from
 // outside that a moved wait took goes along when drop is set, and is kept
-// again otherwise, as is a child's end that a moved wait took.
-func (st *RunState) moveFrom(seq int64, drop bool, children []ChildLink) *PastState {
+// again otherwise, as is a child's end that a moved wait took. The body that
+// ran goes along (trace.go); going says that it continues as new.
+func (st *RunState) moveFrom(seq int64, drop, going bool, children []ChildLink, now time.Time) *PastState {
+	called := st.called()
 	var moved []*Stored
 	took := map[string]bool{}
 	for k, c := range st.Calls {
@@ -172,5 +175,14 @@ func (st *RunState) moveFrom(seq int64, drop bool, children []ChildLink) *PastSt
 	if offered {
 		st.sortSignals()
 	}
-	return st.past(moved, children)
+	p := st.past(moved, children)
+	p.Declines = st.declinesOf(moved)
+	if key, end := st.ran(going); end != "" {
+		p.BodyKey, p.BodyEnd, p.BodyKeyed, p.Called = key, end, st.BodyKeyed, called
+		if len(moved)+len(children) == 0 { // the body is all there is to keep
+			st.Past = append(st.Past, p)
+		}
+	}
+	p.Ended = now
+	return p
 }

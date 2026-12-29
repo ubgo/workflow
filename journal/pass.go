@@ -91,13 +91,14 @@ type PassResult struct {
 	// A plain job's body.
 	BodyTries, BodySnoozes int
 	BodyDefinite           bool
+	BodyKeyed              bool
 }
 
 // Settlement is the store write that ends the pass. Lost and replayed
 // passes settle nothing and give the run back.
 func (r PassResult) Settlement(run RunID, now time.Time) Settlement {
 	s := Settlement{Run: run, Now: now, Output: r.Output, Codec: r.Codec, Writer: r.Writer, Err: r.Saved, DueAt: r.WakeAt, Waits: r.Waiting, Anchor: r.Anchor,
-		BodyTries: r.BodyTries, BodySnoozes: r.BodySnoozes, BodyDefinite: r.BodyDefinite, Progress: r.Progress}
+		BodyTries: r.BodyTries, BodySnoozes: r.BodySnoozes, BodyDefinite: r.BodyDefinite, BodyKeyed: r.BodyKeyed, Progress: r.Progress}
 	switch r.End {
 	case PassDone:
 		s.Status = RunDone
@@ -153,6 +154,7 @@ type Driver interface {
 // SpawnRequest is a Call or a Spawn as the host sees it.
 type SpawnRequest struct {
 	Parent     RunID
+	Lease      Lease // of the pass that makes the start
 	Address    Address
 	Child      Child
 	Call       bool // one child whose end goes to the Call's own slot
@@ -267,8 +269,10 @@ func (o Observed) FromCall() bool { return o.Call != "" }
 
 // Observer sees every record a pass saves and every change of a run's
 // status, at most once each: a crash between the save and the notice loses
-// that notice, so a copy that must be complete reads the journal too. It must
-// not block.
+// that notice, so a copy that must be complete reads the journal too. The
+// notices of one pass come in order. Across passes there is no order: who
+// woke a run may tell "queued" after the next pass told "done", so the last
+// notice is not the run's status. It must not block.
 type Observer func(o Observed)
 
 // ReplayEnd ends a replay: the code reached a call the history holds no

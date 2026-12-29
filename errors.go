@@ -44,7 +44,7 @@ var (
 	// ErrSecret: a value whose type has a WorkflowSecret method would be saved.
 	ErrSecret = errors.New("workflow: a secret value would be saved")
 	// ErrDecode: saved bytes do not decode into the type that reads them.
-	ErrDecode = errors.New("workflow: saved bytes do not decode into this type")
+	ErrDecode = journal.ErrDecode
 	// ErrWaiting: RunInline parked and nothing can wake it now. It comes in a
 	// *RunError with the run's ref.
 	ErrWaiting = errors.New("workflow: the run is waiting")

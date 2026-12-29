@@ -72,6 +72,7 @@ func pruneChild(t *testing.T, h Harness) {
 	child := newRun("child", "pay-child")
 	child.LibraryKey = true
 	child.Parent = &journal.Parent{Run: p, Address: addr.String(), Identity: "pay-child"}
+	child.ParentLease, child.MadeBy = pc.Lease, p
 	c := f.create(child)[0]
 	f.settle(pc, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindCall, Key: "pay#0", Child: "pay-child"}}})
 	f.settle(f.claimOne("child", c), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})

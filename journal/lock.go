@@ -63,10 +63,19 @@ type BeginRequest struct {
 	// call alone, and the effects and children inside it that it named
 	// (KeptInside).
 	KeepCompensated []string
-	// Refused, with Parent: this child will never start, and why; Pruned: its
-	// key's run is gone. Both only count where 6.2.3's table reaches them.
-	Refused *SavedError
-	Pruned  *PrunedChild
+	// The rest is of a start with Parent, and counts where 6.2.3's table
+	// reaches it. ParentLease is the lease of the parent's pass that makes the
+	// start; LeaseOver: the child is running and its lease has run out; Refused:
+	// this child will never start, and why; Pruned: its key's run is gone;
+	// Unfit: its input does not pass its flow's check; PinNow finds the version
+	// when Version is 0, in the same write, and is asked only by a row that
+	// starts a body.
+	ParentLease Lease
+	LeaseOver   bool
+	Refused     *SavedError
+	Pruned      *PrunedChild
+	Unfit       *SavedError
+	PinNow      func() (version int, err error)
 }
 
 // Parent is the call that started a run.
@@ -135,6 +144,7 @@ type Settlement struct {
 	// outcome was a definite failure, and the failed try's error.
 	BodyTries, BodySnoozes int
 	BodyDefinite           bool
+	BodyKeyed              bool // the body read its key, so its provider can match a repeat
 	BodyErr                *SavedError
 	Progress               []byte
 	// Continue ends the generation and starts the next one.

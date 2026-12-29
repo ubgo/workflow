@@ -37,6 +37,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 			st.Progress = set.Progress
 		}
 		status := set.Status
+		st.BodyKeyed = st.BodyKeyed || set.BodyKeyed
 		if st.CancelAsked && status != RunDone {
 			status = RunCancelled
 		}
@@ -125,7 +126,7 @@ func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
 	if status == RunCancelled {
 		st.Anchor = ""
 	}
-	if err := cancelChildren(tx, st, st.Children, false, "cancelled with its parent", now); err != nil {
+	if err := cancelChildren(tx, st, st.Instance, st.Children, false, "cancelled with its parent", now); err != nil {
 		return err
 	}
 	if was == RunChanged {
@@ -140,12 +141,14 @@ func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
 }
 
 // cancelRun is a cancel request: a run no pass holds ends at once, a running
-// one stops at its next chance.
-func cancelRun(tx Tx, st *RunState, now time.Time) error {
+// one stops at its next chance, unless its lease is over (its worker is dead):
+// then it ends too, and its token moves on, so nothing the old worker sends
+// later is taken.
+func cancelRun(tx Tx, st *RunState, now time.Time, over bool) error {
 	switch {
 	case st.Status.Ended():
 		return nil
-	case st.Status == RunRunning:
+	case st.Status == RunRunning && !over:
 		st.CancelAsked = true
 		return nil
 	}
@@ -156,9 +159,10 @@ func cancelRun(tx Tx, st *RunState, now time.Time) error {
 	return end(tx, st, RunCancelled, now)
 }
 
-// cancelChildren asks each live child of links to stop. all includes the
+// cancelChildren asks each live child of links, which the generation instance
+// names started, to stop. all includes the
 // detached ones, as a reset does: it runs their call again.
-func cancelChildren(tx Tx, st *RunState, links []ChildLink, all bool, why string, now time.Time) error {
+func cancelChildren(tx Tx, st *RunState, instance string, links []ChildLink, all bool, why string, now time.Time) error {
 	for _, l := range links {
 		if l.Detached && !all {
 			continue
@@ -167,10 +171,10 @@ func cancelChildren(tx Tx, st *RunState, links []ChildLink, all bool, why string
 		if err != nil {
 			return err
 		}
-		if child == nil || child.Status.Ended() || !child.startedBy(st, l.Record) {
+		if child == nil || child.Status.Ended() || !child.startedBy(st.Run, instance, l.Record) {
 			continue
 		}
-		if err := cancelRun(tx, child, now); err != nil {
+		if err := cancelRun(tx, child, now, false); err != nil {
 			return err
 		}
 		st.note(now, fmt.Sprintf("child %s %s", l.Run, why))
@@ -181,23 +185,24 @@ func cancelChildren(tx Tx, st *RunState, links []ChildLink, all bool, why string
 // startedBy reports whether the child's current attempt belongs to this
 // record of the parent: a child a later attempt started again is not an
 // earlier attempt's to cancel.
-func (st *RunState) startedBy(parent *RunState, record string) bool {
-	if st.Parent == nil || st.Parent.Run != parent.Run {
+func (st *RunState) startedBy(parent RunID, instance, record string) bool {
+	if st.Parent == nil || st.Parent.Run != parent {
 		return false
 	}
 	a, ok := ParseAddress(st.Parent.Address)
-	return ok && a.Instance == parent.Instance && a.Key == record
+	return ok && a.Instance == instance && a.Key == record
 }
 
 // continueAs ends the generation and starts the next one: the old records
 // and the signals their waits took become history, every signal no wait took
 // moves along, and the run is due now.
 func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
-	if err := cancelChildren(tx, st, st.Children, false, "cancelled with its generation", now); err != nil {
+	if err := cancelChildren(tx, st, st.Instance, st.Children, false, "cancelled with its generation", now); err != nil {
 		return err
 	}
-	raise(st, st.leaving(nil))
-	st.moveFrom(0, true, st.Children).Offerable = true
+	raises := st.leaving(nil)
+	st.moveFrom(0, true, true, st.Children, now).Offerable = true
+	raise(st, raises)
 	st.Children = nil
 	st.Generation++
 	st.Instance = c.Instance
@@ -217,4 +222,5 @@ func (st *RunState) fresh(now time.Time) {
 	st.Held, st.NeedsKey = false, nil
 	st.Output, st.Err, st.Anchor, st.Ended, st.ChangedBy = nil, nil, "", time.Time{}, ""
 	st.BodyTries, st.BodySnoozes, st.BodyReclaims, st.BodyDefinite, st.BodyStarted = 0, 0, 0, false, time.Time{}
+	st.BodyKeyed, st.Refused = false, false
 }

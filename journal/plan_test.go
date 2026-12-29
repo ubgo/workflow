@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func rec(seq int64, key string, status Status, more ...func(*Record)) Record {
@@ -168,8 +169,8 @@ func TestNextKeyOfAHalfStartedSpawn(t *testing.T) {
 	if got := raises(); got != "one two" {
 		t.Fatal(got)
 	}
-	v.Records[0].Status = StatusDone // it started all it has
-	if got := raises(); got != "one" {
+	v.Records[0].Status = StatusDone       // it started all it has
+	if got := raises(); got != "one two" { // and an item an earlier attempt started is still the call's
 		t.Fatal(got)
 	}
 }
@@ -211,8 +212,9 @@ func TestMarks(t *testing.T) {
 // TestSaidNo: a failed child did nothing only when every request of it got a no,
 // in every attempt and generation.
 func TestSaidNo(t *testing.T) {
-	no := rec(1, "u#0", StatusFailed, definite)
-	unknown, did := rec(1, "u#0", StatusFailed), rec(1, "u#0", StatusDone)
+	keyed := func(r *Record) { r.Keyed = true }
+	no := rec(1, "u#0", StatusFailed, definite, keyed)
+	unknown, did := rec(1, "u#0", StatusFailed, keyed), rec(1, "u#0", StatusDone, keyed)
 	for name, c := range map[string]struct {
 		now, past []Record
 		change    func(*RunState)
@@ -221,6 +223,7 @@ func TestSaidNo(t *testing.T) {
 		"a no":                                  {now: []Record{no}, want: true},
 		"nobody knows":                          {now: []Record{unknown}},
 		"unknown, then a no":                    {now: []Record{no}, past: []Record{unknown}, want: true},
+		"unknown without a key, then a no":      {now: []Record{no}, past: []Record{rec(1, "u#0", StatusFailed)}},
 		"unknown, then a no under a new key":    {now: []Record{no}, past: []Record{unknown}, change: func(st *RunState) { st.Declines = map[string]int{no.Request: 1} }},
 		"done, then a no":                       {now: []Record{no}, past: []Record{did}},
 		"a no beside something done":            {now: []Record{no, rec(2, "v#0", StatusDone)}},
@@ -229,12 +232,13 @@ func TestSaidNo(t *testing.T) {
 		"unknown in a Run, then a no in one":    {now: []Record{rec(1, "u#0", StatusFailed, kind(KindRun), definite)}, past: []Record{rec(1, "u#0", StatusFailed, kind(KindRun))}},
 		"a job's no":                            {change: func(st *RunState) { st.BodyDefinite = true }, want: true},
 		"a job that failed":                     {},
+		"never begun":                           {change: func(st *RunState) { st.BodyStarted = time.Time{} }, want: true},
 		"a job's no after a generation's work":  {past: []Record{did}, change: func(st *RunState) { st.BodyDefinite = true }},
 		"a job's no after an attempt that did":  {change: func(st *RunState) { st.BodyDefinite, st.Attempts = true, []AttemptEnd{{Status: RunDone}} }},
 		"a job's no after one that did not end": {change: func(st *RunState) { st.BodyDefinite, st.Attempts = true, []AttemptEnd{{Status: RunFailed}} }, want: true},
 		"cancelled":                             {now: []Record{no}, change: func(st *RunState) { st.Status = RunCancelled }},
 	} {
-		st := &RunState{Status: RunFailed, Anchor: "u#0", Calls: map[string]*Stored{}}
+		st := &RunState{Status: RunFailed, BodyStarted: time.Unix(1, 0), Anchor: "u#0", Calls: map[string]*Stored{}}
 		for _, r := range c.now {
 			st.Calls[r.Key] = &Stored{Record: r}
 		}

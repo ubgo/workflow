@@ -26,6 +26,7 @@ var (
 	ErrNotFound    = errors.New("workflow: not found")
 	ErrRunEnded    = errors.New("workflow: run already ended")
 	ErrMisuse      = errors.New("workflow: misuse")
+	ErrDecode      = errors.New("workflow: saved bytes do not decode into this type")
 	ErrUnsupported = errors.New("workflow: the backend does not support this")
 	ErrExists      = errors.New("workflow: a run with this key exists")
 	ErrKeyConflict = fmt.Errorf("%w, started with another input", ErrExists)

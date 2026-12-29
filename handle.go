@@ -178,7 +178,7 @@ func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartO
 			return Handle[Out]{}, err
 		}
 		req.KeepKey = true
-		ctx = seal.WithStart(ctx, seal.Library(false), req.Flow, req.Key, req.Input) // the host takes this mark once, at entry
+		ctx = seal.WithStart(ctx, seal.Library(false).By(string(cs.run)), req.Flow, req.Key, req.Input) // the host takes this mark once, at entry
 	}
 	ref, err := h.Start(ctx, req)
 	if made && errors.Is(err, ErrExists) && !errors.Is(err, ErrKeyConflict) {

@@ -13,6 +13,8 @@ import (
 func init() {
 	register("prune/kept-key-remembers-its-input", pruneKeptInput)
 	register("prune/a-kept-key-is-forgotten-in-time", pruneForgetsKeys)
+	register("prune/a-tree-goes-from-its-root", pruneTree)
+	register("prune/a-made-runs-key-outlives-its-maker", pruneMadeKey)
 	register("prune/up-to-n-ended-before-the-cut-off", pruneCutOff)
 }
 
@@ -70,6 +72,74 @@ func pruneForgetsKeys(t *testing.T, h Harness) {
 	if c, err := f.createOne(newRun("pf", "invoice-9")); err != nil || c.Existing {
 		t.Fatalf("a start of a forgotten key: %+v, %v; want a new run", c, err)
 	}
+}
+
+// pruneTree: a child is kept while its parent's run exists, whatever either's
+// age, since a parent that is reset asks for it again; so a parent goes first
+// and its children after it.
+func pruneTree(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.pruner()
+	fam := f.family(func(nr *engine.NewRun) { nr.ID = "r_0" })
+	f.done(f.claimOne("child", fam.child))
+	f.wait(10 * time.Millisecond)
+	f.done(f.claimOne("parent", fam.parent))
+	f.wait(10 * time.Millisecond)
+	if n := f.prune(1); n != 1 {
+		t.Fatalf("pruned %d runs, want 1", n)
+	}
+	if _, err := f.be.Get(f.ctx, workflow.RunRef{ID: fam.parent}); !errors.Is(err, journal.ErrNotFound) {
+		t.Fatalf("the parent reads %v, want ErrNotFound: it goes first", err)
+	}
+	if r, err := f.be.Get(f.ctx, workflow.RunRef{ID: fam.child}); err != nil || r.Instance == "" {
+		t.Fatalf("the child went before its parent: %+v, %v", r, err)
+	}
+	left := 0
+	for range 3 {
+		left += f.prune(10)
+	}
+	if left != 1 {
+		t.Fatalf("then pruned %d runs, want the child", left)
+	}
+}
+
+// pruneMadeKey: the kept key of a run that another run made (a child, or a
+// start made by an action) is not forgotten while the run that made it exists,
+// nor before that run's own end is KeysBefore: it would be made, and pay, a
+// second time.
+func pruneMadeKey(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	p := f.pruner()
+	maker := f.one("maker")
+	c := f.claimOne("maker", maker)
+	made := newRun("made", "start-1")
+	made.LibraryKey, made.MadeBy = true, maker
+	id := f.create(made)[0]
+	f.done(f.claimOne("made", id))
+	f.wait(10 * time.Millisecond)
+	prune := func(keys time.Time) {
+		t.Helper()
+		_, err := p.Prune(f.ctx, engine.PruneRequest{Before: f.now(), KeysBefore: keys, N: 10})
+		f.no("prune", err)
+	}
+	names := func(when string, want bool) {
+		t.Helper()
+		again := newRun("made", "start-1")
+		again.LibraryKey, again.MadeBy = true, maker
+		if got, err := f.createOne(again); err != nil || (got.ID == id) != want {
+			t.Fatalf("%s the key names %+v, %v; still the pruned run: want %v", when, got, err, want)
+		}
+	}
+	prune(f.now())
+	names("while the run that made it lives,", true)
+	between := f.now()
+	f.wait(10 * time.Millisecond)
+	f.done(c)
+	f.wait(10 * time.Millisecond)
+	prune(between)
+	names("after the run that made it is gone, before its window,", true)
+	prune(f.now())
+	names("after the window of the run that made it,", false)
 }
 
 // pruneCutOff: Prune deletes at most n runs, only ones that ended before the

@@ -196,20 +196,14 @@ func (st *RunState) view() View {
 		p := *st.Parent
 		v.Parent = &p
 	}
+	v.BodyKey, v.BodyEnd = st.ran(false)
 	for k, c := range st.Calls {
 		if c.Input != nil {
 			v.Inputs[k] = c.Input
 		}
 	}
 	for _, p := range st.Past {
-		x := Stretch{Instance: p.Instance, Generation: p.Generation, Attempt: p.Attempt, Children: slices.Clone(p.Children), Kept: slices.Clone(p.Kept), Continued: p.Offerable}
-		for _, r := range p.Records {
-			rec := r.Record
-			rec.Input = r.Input
-			x.Records = append(x.Records, rec)
-		}
-		sortBySeq(x.Records)
-		v.Past = append(v.Past, x)
+		v.Past = append(v.Past, p.stretch())
 	}
 	return v
 }
@@ -268,7 +262,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 				}
 			}
 			if req.Parent != nil {
-				c, err := startChild(tx, st, req, true)
+				c, err := startChild(tx, st, req)
 				if err != nil {
 					return err
 				}

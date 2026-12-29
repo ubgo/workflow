@@ -27,16 +27,29 @@ func (n *notices) statuses(run workflow.RunID) []workflow.RunStatus {
 	return out
 }
 
-// want waits until the last status told of a run is the last of these, and
-// checks that all of them were told, in order, each once.
+// want waits until as many statuses were told of a run as these, and checks
+// that each was told once, in this order. A status that hands the run to the
+// next pass is told by whoever wrote it, who may be slower than that pass, so
+// those may come at any place.
 func (n *notices) want(r *rig, run workflow.RunID, want ...workflow.RunStatus) {
 	r.t.Helper()
-	r.eventually("the last notice", func() bool {
-		got := n.statuses(run)
-		return len(got) > 0 && got[len(got)-1] == want[len(want)-1]
-	})
+	r.eventually("the last notice", func() bool { return len(n.statuses(run)) >= len(want) })
 	r.idle(r.eng)
-	if got := n.statuses(run); !slices.Equal(got, want) {
+	split := func(all []workflow.RunStatus) (own, handed []workflow.RunStatus) {
+		for _, s := range all {
+			if s == journal.RunCreated || s == journal.RunQueued || s == journal.RunContinued {
+				handed = append(handed, s)
+			} else {
+				own = append(own, s)
+			}
+		}
+		slices.Sort(handed)
+		return own, handed
+	}
+	got := n.statuses(run)
+	own, handed := split(got)
+	wantOwn, wantHanded := split(want)
+	if !slices.Equal(own, wantOwn) || !slices.Equal(handed, wantHanded) {
 		r.t.Errorf("notices of run %s: %v, want %v", run, got, want)
 	}
 }
@@ -237,7 +250,12 @@ func TestOneWriteTellsEveryRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var ns notices
-			r := newRig(t, engine.Observe(ns.observe))
+			r := newRig(t, engine.Observe(func(o journal.Observed) {
+				if o.Status == journal.RunQueued {
+					time.Sleep(20 * time.Millisecond) // whoever woke the run tells it late
+				}
+				ns.observe(o)
+			}))
 			r.worker(r.eng, defs(kid, par))
 			h, err := par.Start(r.ctx, r.eng, in{ID: "a"})
 			if err != nil {

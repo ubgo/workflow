@@ -209,6 +209,7 @@ func JournalSuite(t *testing.T, h Harness) {
 		}
 		kid := req("k")
 		kid.Parent = &journal.Parent{Run: "p", Address: journal.Address{Instance: p.Instance, Attempt: 1, Key: "c#0"}.String(), Identity: "i/c"}
+		kid.ParentLease, kid.LeaseOver = p.Lease, true
 		k := begin(s, kid)
 		settle(s, p, journal.Settlement{Run: "p", Status: journal.RunWaiting})
 		s.mustReset("p", journal.ResetRequest{From: "c#0"})
@@ -255,6 +256,7 @@ func JournalSuite(t *testing.T, h Harness) {
 		at := journal.Address{Instance: p.Instance, Attempt: 1, Key: "c#0"}
 		kid := req("k")
 		kid.Parent = &journal.Parent{Run: "p", Address: at.String(), Identity: "i/c"}
+		kid.ParentLease, kid.LeaseOver = p.Lease, true
 		b := begin(s, kid)
 		settle(s, p, journal.Settlement{Run: "p", Status: journal.RunWaiting})
 		s.mustReset("p", journal.ResetRequest{From: "c#0"}) // the child still runs: it gets a cancel request
@@ -273,6 +275,7 @@ func JournalSuite(t *testing.T, h Harness) {
 			}
 			kid := req("k")
 			kid.Parent = &journal.Parent{Run: "p", Address: journal.Address{Instance: p.Instance, Attempt: p.Attempt, Key: "c#0"}.String(), Identity: "i/c"}
+			kid.ParentLease, kid.LeaseOver = p.Lease, true
 			return kid
 		}
 		p := begin(s, req("p"))
@@ -296,6 +299,7 @@ func JournalSuite(t *testing.T, h Harness) {
 		for i := range kids {
 			r := req(fmt.Sprintf("k%d", i))
 			r.Parent = &journal.Parent{Run: "p", Address: at.String(), Identity: fmt.Sprintf("i/c%d", i), Index: i, Size: 2}
+			r.ParentLease, r.LeaseOver = p.Lease, true
 			kids[i] = begin(s, r)
 			if err := s.store.Put(ctx, r.Run, kids[i].Lease, rec("a#0", journal.StatusDone)); err != nil {
 				s.Fatal(err)
@@ -314,6 +318,7 @@ func JournalSuite(t *testing.T, h Harness) {
 				taker := journal.Record{Key: "w#0", ID: "w", Kind: journal.KindWait, Status: journal.StatusDone, Attempt: 1}
 				kid := req("k")
 				kid.Parent = &journal.Parent{Run: "p", Address: at.String(), Identity: "i/c", Size: 1, Each: kind == "an Ended"}
+				kid.ParentLease, kid.LeaseOver = p.Lease, true
 				signal := map[string]string{"a Call": at.EndSignal(), "an Ended": at.EndedSignal(), "a Done": at.GroupSignal()}[kind]
 				if kind == "a Call" {
 					start.Kind, start.Status, kid.Parent.Size = journal.KindCall, journal.StatusWaiting, 0
@@ -420,13 +425,16 @@ func JournalSuite(t *testing.T, h Harness) {
 		p := begin(s, req("p"))
 		kid := req("k")
 		kid.Parent = &journal.Parent{Run: "p", Address: call(p, "p", "c#0"), Identity: "i/c"}
+		kid.ParentLease, kid.LeaseOver = p.Lease, true
 		k := begin(s, kid)
 		grand := req("g")
 		grand.Parent = &journal.Parent{Run: "k", Address: call(k, "k", "e#0"), Identity: "i/e"}
+		grand.ParentLease, grand.LeaseOver = k.Lease, true
 		settle(s, begin(s, grand), journal.Settlement{Run: "g", Status: journal.RunWaiting})
 		settle(s, k, journal.Settlement{Run: "k", Status: journal.RunWaiting})
 		again := req("k")
 		again.Parent = &journal.Parent{Run: "p", Address: call(p, "p", "d#0"), Identity: "i/c"}
+		again.ParentLease, again.LeaseOver = p.Lease, true
 		begin(s, again)
 		s.equal("the grandchild", s.view("g").Status, journal.RunCancelled)
 		s.equal("the attempt before", s.view("k").Attempts[0].Status, journal.RunWaiting)
@@ -464,6 +472,7 @@ func JournalSuite(t *testing.T, h Harness) {
 		at := journal.Address{Instance: p.Instance, Attempt: 1, Key: "c#0"}
 		kid := req("k")
 		kid.Parent = &journal.Parent{Run: "p", Address: at.String(), Identity: "i/c"}
+		kid.ParentLease, kid.LeaseOver = p.Lease, true
 		b := begin(s, kid)
 		settle(s, b, journal.Settlement{Run: "k", Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 		s.equal("the end is at the parent", len(s.view("p").Untaken()), 1)
@@ -485,6 +494,7 @@ func JournalSuite(t *testing.T, h Harness) {
 		again := req("k")
 		again.Version = 2
 		again.Parent = &journal.Parent{Run: "p", Address: at.String(), Identity: "i/c"}
+		again.ParentLease, again.LeaseOver = p.Lease, true
 		before := s.dump("k")
 		again.Parent.Address = journal.Address{Instance: p.Instance, Attempt: 1, Key: "d#0"}.String()
 		if _, err := s.store.Begin(ctx, again); !errors.Is(err, journal.ErrLeaseLost) {

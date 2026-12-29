@@ -238,10 +238,10 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 	return out, nil
 }
 
-// links are the children of a Call or Spawn: those linked to it, and, while it
-// is not finished, those an earlier attempt's call of the same request started,
-// which it would take up again and had not when its process died. One no
-// attempt started has sent nothing.
+// links are every run ever made for a Call or Spawn (design 4.7): those linked
+// to it, and those a call of the same id in an earlier attempt of this
+// generation started for an item or an input the current one has not. The next
+// attempt may ask for any of them again.
 func (v View) links(r Record) []ChildLink {
 	var out []ChildLink
 	linked := map[string]bool{}
@@ -250,9 +250,6 @@ func (v View) links(r Record) []ChildLink {
 		if c.Record == r.Key {
 			out = append(out, c)
 		}
-	}
-	if r.Finished() {
-		return out
 	}
 	for _, s := range slices.Backward(v.Past) { // the newest child of a request is the one that counts
 		for _, c := range s.Children {
@@ -471,6 +468,7 @@ func (p *ResetPlan) children(v View, calls []Record, raise, next, named map[stri
 func (p *ResetPlan) repeats(read ReadRun, run RunID, at string) error {
 	v, err := read(run)
 	if errors.Is(err, ErrNotFound) {
+		p.Notes = append(p.Notes, fmt.Sprintf("child %s becomes a new one: its run %s is gone, so what it made may be made again under a new key", at, run))
 		return nil
 	}
 	if err != nil {
@@ -548,6 +546,7 @@ func (w *childWalk) visit(run RunID, at, ids string, keep answers, stays bool) e
 	}
 	v, err := w.read(run)
 	if errors.Is(err, ErrNotFound) {
+		w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s (%s) was pruned: the call will fail; NextKey(%q) makes a new one", at, run, w.call))
 		return nil
 	}
 	if err != nil {
@@ -744,7 +743,7 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 func leftBehind(read ReadRun, run RunID, at, call, from string) error {
 	v, err := read(run)
 	if errors.Is(err, ErrNotFound) {
-		return nil
+		return leftError(fmt.Sprintf("child %s (%s) is gone, so nobody can say what it made", at, run), call, from)
 	}
 	if err != nil {
 		return err
@@ -753,12 +752,18 @@ func leftBehind(read ReadRun, run RunID, at, call, from string) error {
 	for _, r := range v.Records {
 		later[r.Request] = true
 	}
+	bodies := reachedBodies{}
+	bodies.add(v.BodyKey, v.BodyEnd, saves(v.Records))
 	for _, s := range slices.Backward(v.Past) {
+		if bodies.missed(s) {
+			return leftError(fmt.Sprintf("the body of child %s (%s) ran in attempt %d and saved no call", at, run, s.Attempt), call, from)
+		}
+		bodies.add(s.BodyKey, s.BodyEnd, s.Called)
 		for _, r := range s.Records {
 			u, undone := undoneBy(r, s.Records, s.Attempt)
 			given := undone && !u.unknown() && !slices.Contains(s.Kept, r.Key) // a refund nobody knows about, or a charge an operator kept, stands or may
 			if r.Kind == KindDo && (r.Status == StatusDone || r.Unknown()) && !r.noEffect() && r.Compensates == "" && !given && !later[r.Request] {
-				return fmt.Errorf("%w: child %s (%s) made %s in attempt %d, which stands or may, and nothing says it was given back: no later attempt reached it, and a new child would make it again under a new key: check the provider, and once it is given back or accepted, reset from %s with NextKey(%q), which makes a new child that does everything again", ErrMisuse, at, run, r.Key, s.Attempt, from, call)
+				return leftError(fmt.Sprintf("child %s (%s) made %s in attempt %d", at, run, r.Key, s.Attempt), call, from)
 			}
 		}
 		for _, r := range s.Records {
@@ -780,3 +785,37 @@ func leftBehind(read ReadRun, run RunID, at, call, from string) error {
 	}
 	return nil
 }
+
+func leftError(what, call, from string) error {
+	return fmt.Errorf("%w: %s, which stands or may, and nothing says it was given back: no later attempt reached it, and a new child would make it again under a new key: check the provider, and once it is given back or accepted, reset from %s with NextKey(%q), which makes a new child that does everything again", ErrMisuse, what, from, call)
+}
+
+// reachedBodies are what later attempts did under each body key: what a trace
+// needs to count as made again (design 4.7, "What may stand").
+type reachedBodies map[string]struct{ done, called bool }
+
+func (b reachedBodies) add(key string, end BodyEnd, called bool) {
+	if key == "" {
+		return
+	}
+	r := b[key]
+	r.done, r.called = r.done || end == BodyDone, r.called || called
+	b[key] = r
+}
+
+// missed reports whether the work of a stretch's body stands or may and no
+// later attempt reached it: a body that began and failed before it sent
+// anything reaches nothing.
+func (b reachedBodies) missed(s Stretch) bool {
+	later := b[s.BodyKey]
+	switch s.Trace() {
+	case BodyDone:
+		return !later.done
+	case BodyUnknown:
+		return !later.done && !later.called
+	}
+	return false
+}
+
+// saves reports whether a record among them runs or waits.
+func saves(recs []Record) bool { return slices.ContainsFunc(recs, Record.RunsOrWaits) }

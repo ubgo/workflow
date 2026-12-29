@@ -574,6 +574,7 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 			size = 0
 		}
 		begin := journal.BeginRequest{Run: inlineChildID(req.Child.Name(), it.Key), Key: it.Key, Dry: r.dry, Input: it.Input, Writer: req.Writer, Labels: req.ParentTags,
+			ParentLease: req.Lease, LeaseOver: true, // its passes end with this process, so one it finds running is dead
 			KeepDone: req.KeepDone, KeepCompensated: it.KeepCompensated, DropSignals: req.DropTaken,
 			Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size, Each: req.Each, Counts: req.Counts, Detached: req.Detached}}
 		if err := r.complete(ctx, &begin, d); err != nil {

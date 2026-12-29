@@ -44,6 +44,8 @@ type meta struct {
 	node     string
 	keepKey  bool
 	library  bool
+	madeBy   workflow.RunID // whose call or body made it
+	keyUntil time.Time      // the end of that run, once it is pruned: the key lives as long after it
 	source   string
 	tick     time.Time
 	queue    string

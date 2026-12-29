@@ -21,6 +21,17 @@ func (b *Backend) operatorHolds(st *journal.RunState) bool {
 	return st.Operator && b.meta[st.Run].leaseEnd.After(b.clock.Now())
 }
 
+// leaseOver reports whether the run is running under a lease that has run
+// out: its worker is dead, whether or not a claim came yet.
+func (b *Backend) leaseOver(id workflow.RunID) bool {
+	st := b.runs[id]
+	if st == nil || st.Status != journal.RunRunning {
+		return false
+	}
+	end := b.meta[id].leaseEnd
+	return !end.IsZero() && !end.After(b.clock.Now()) // zero: a pass of RunInline, which has no lease that ends
+}
+
 // current reports whether lease is the run's current one. A pass's lease is
 // until the next claim takes the run, an operator's until its time is up.
 func (b *Backend) current(st *journal.RunState, lease journal.Lease) bool {

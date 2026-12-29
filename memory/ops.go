@@ -108,10 +108,10 @@ func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, [
 		if q.Limit > 0 && n == q.Limit {
 			break
 		}
-		if id <= q.After || !matches(st, q) || st.Status.Ended() || st.CancelAsked {
+		if id <= q.After || !matches(st, q) || st.Status.Ended() || st.CancelAsked && !b.leaseOver(id) {
 			continue
 		}
-		cs, err := b.store.Cancel(ctx, id, b.clock.Now())
+		cs, err := b.store.Cancel(ctx, id, b.clock.Now(), b.leaseOver(id))
 		if err != nil {
 			return n, clone(changes), err
 		}
@@ -145,39 +145,49 @@ func (b *Backend) Paused(context.Context) ([]engine.PauseTarget, error) {
 }
 
 // Prune implements engine.Pruner. A kept key keeps its final status and what
-// tells a repeat of its start from another request, until KeysBefore.
+// tells a repeat of its start from another request, until KeysBefore. It goes
+// over the runs again while a parent it deleted freed its children.
 func (b *Backend) Prune(_ context.Context, req engine.PruneRequest) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	pruned, before, n := 0, req.Before, req.N
-	for _, id := range b.sortedIDs() {
-		st := b.runs[id]
-		if pruned == n || !st.Status.Ended() || st.Ended.IsZero() || !st.Ended.Before(before) || b.needed(st, before) {
-			continue
+	pruned := 0
+	for more := true; more && pruned < req.N; {
+		more = false
+		for _, id := range b.sortedIDs() {
+			if pruned < req.N && b.mayGo(b.runs[id], req.Before) {
+				b.drop(b.runs[id])
+				pruned, more = pruned+1, true
+			}
 		}
-		if m := b.meta[id]; m.keepKey || m.library {
-			b.pruned[id] = prunedRun{flow: st.Flow, key: st.Key, inputFP: st.StartFP, status: st.Status, ended: st.Ended}
-		} else if st.Key != "" && b.keys[keyOf(st.Flow, st.Key)] == id {
-			delete(b.keys, keyOf(st.Flow, st.Key))
-		}
-		delete(b.runs, id)
-		b.pruneGroups(id)
-		delete(b.meta, id)
-		pruned++
 	}
-	b.forgetKeys(req.KeysBefore)
+	if !req.KeysBefore.IsZero() {
+		b.forgetKeys(req.KeysBefore)
+	}
 	return pruned, nil
 }
 
-// needed reports whether a child's parent may still ask for it: the parent
-// exists and is live, or ended at or after the cut-off, so it is not pruned
-// before its child.
-func (b *Backend) needed(st *journal.RunState, before time.Time) bool {
-	if st.Parent == nil {
-		return false
+// mayGo reports whether a run ended before the time and no parent is left
+// that may ask for it again.
+func (b *Backend) mayGo(st *journal.RunState, before time.Time) bool {
+	return st.Status.Ended() && !st.Ended.IsZero() && st.Ended.Before(before) && (st.Parent == nil || b.runs[st.Parent.Run] == nil)
+}
+
+// drop deletes a run, but what its kept key still says of it.
+func (b *Backend) drop(st *journal.RunState) {
+	id, m := st.Run, b.meta[st.Run]
+	b.makerGone(id, st.Ended)
+	if m.keepKey || m.library {
+		p := prunedRun{flow: st.Flow, key: st.Key, inputFP: st.StartFP, status: st.Status, madeBy: m.madeBy, ended: st.Ended}
+		if m.keyUntil.After(p.ended) {
+			p.ended = m.keyUntil
+		}
+		b.pruned[id] = p
+	} else if st.Key != "" && b.keys[keyOf(st.Flow, st.Key)] == id {
+		delete(b.keys, keyOf(st.Flow, st.Key))
 	}
-	p := b.runs[st.Parent.Run]
-	return p != nil && (!p.Status.Ended() || p.Ended.IsZero() || !p.Ended.Before(before))
+	delete(b.runs, id)
+	b.pruneGroups(id)
+	delete(b.meta, id)
 }
 
 // FlowVersion implements engine.FlowVersioner.

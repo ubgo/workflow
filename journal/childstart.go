@@ -22,18 +22,13 @@ type childStart struct {
 	req    BeginRequest
 	parent *RunState
 	st     *RunState // the run the child's key names; nil: none
-	// takeover: the caller runs children itself, one at a time, so a child it
-	// finds running was left by a process that died.
-	takeover bool
-
-	running []*RunState // row 3: what still works for the old attempt
-	b       Begun
+	b      Begun
 }
 
 // childRule is one row of the table: the first that holds decides.
 type childRule struct {
 	name  string
-	holds func(c *childStart) (bool, error)
+	holds func(c *childStart) bool
 	do    func(c *childStart) error
 }
 
@@ -42,48 +37,43 @@ var childRules = []childRule{
 	{"answered no before", (*childStart).answered, (*childStart).unstarted},
 	{"still stopping", (*childStart).stopping, (*childStart).askToStop},
 	{"kept done", (*childStart).keptDone, (*childStart).deliverKept},
-	{"pruned", func(c *childStart) (bool, error) { return c.req.Pruned != nil, nil }, (*childStart).endPruned},
-	{"refused", func(c *childStart) (bool, error) { return c.req.Refused != nil, nil }, (*childStart).endRefused},
-	{"start", func(*childStart) (bool, error) { return true, nil }, (*childStart).start},
+	{"run is gone", func(c *childStart) bool { return c.req.Pruned != nil }, (*childStart).endMissing},
+	{"starts again", func(c *childStart) bool { return c.st != nil }, (*childStart).again},
+	{"refused, never made", func(c *childStart) bool { return c.req.Refused != nil }, (*childStart).endRefused},
+	{"new", func(*childStart) bool { return true }, (*childStart).create},
 }
 
 // startChild decides the start of a child in the caller's write. st is the
 // run its key names, nil when there is none.
-func startChild(tx Tx, st *RunState, req BeginRequest, takeover bool) (*childStart, error) {
+func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 	parent, err := current(tx, req.Parent)
 	if err != nil {
 		return nil, err
 	}
-	c := &childStart{tx: tx, req: req, parent: parent, st: st, takeover: takeover}
-	for _, r := range childRules {
-		ok, err := r.holds(c)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		if err := r.do(c); err != nil {
-			return nil, err
-		}
-		if c.st != nil && !c.b.Unstarted {
-			stopping := c.b.Stopping
-			c.b = c.st.begun()
-			c.b.Stopping = stopping
-		}
-		break
+	if !parent.leased(req.ParentLease) { // a start is a write of the parent's pass
+		return nil, fmt.Errorf("%w: the pass that starts child %s no longer holds run %s", ErrLeaseLost, req.Key, parent.Run)
+	}
+	c := &childStart{tx: tx, req: req, parent: parent, st: st}
+	r := childRules[slices.IndexFunc(childRules, func(r childRule) bool { return r.holds(c) })]
+	if err := r.do(c); err != nil {
+		return nil, err
+	}
+	if !c.b.Unstarted {
+		stopping := c.b.Stopping
+		c.b = c.st.begun()
+		c.b.Stopping = stopping
 	}
 	return c, nil
 }
 
 // Row 1.
-func (c *childStart) startedHere() (bool, error) {
-	return c.st != nil && c.st.Parent != nil && c.st.Parent.Address == c.req.Parent.Address, nil
+func (c *childStart) startedHere() bool {
+	return c.st != nil && c.st.Parent != nil && c.st.Parent.Address == c.req.Parent.Address
 }
 
 // Row 2. The mark names the call by its address, which holds the parent's
 // instance (its generation) and attempt, so another attempt's never counts.
-func (c *childStart) answered() (bool, error) { return c.parent.Delivered[c.mark()], nil }
+func (c *childStart) answered() bool { return c.parent.Delivered[c.mark()] }
 
 func (c *childStart) mark() string { return c.req.Parent.Address + "~unstarted/" + c.req.Key }
 
@@ -92,45 +82,23 @@ func (c *childStart) unstarted() error {
 	return nil
 }
 
-// Row 3.
-func (c *childStart) stopping() (bool, error) {
-	switch {
-	case c.st == nil || c.takeover:
-		return false, nil
-	case c.st.Status == RunRunning:
-		c.running = []*RunState{c.st}
-	case c.req.Refused != nil && !(c.req.KeepDone && c.st.Status == RunDone):
-		w, err := c.below()
-		if err != nil {
-			return false, err
-		}
-		c.running = w.running
-	}
-	return len(c.running) > 0, nil
+// Row 3. An attempt whose lease ran out is over: its worker is dead.
+func (c *childStart) stopping() bool {
+	return c.st != nil && c.st.Status == RunRunning && !c.req.LeaseOver
 }
 
 func (c *childStart) askToStop() error {
-	if c.st.Status != RunRunning {
-		if err := cancelRun(c.tx, c.st, c.req.Now); err != nil {
-			return err
-		}
-	}
-	for _, r := range c.running {
-		if r.Status != RunRunning {
-			continue
-		}
-		r.CancelAsked = true // so its attempt ends for good, never parks or fails
-		if !slices.Contains(r.AskedBy, c.parent.Run) {
-			r.AskedBy = append(r.AskedBy, c.parent.Run)
-		}
+	c.st.CancelAsked = true // so its attempt ends for good, never parks or fails
+	if !slices.Contains(c.st.AskedBy, c.parent.Run) {
+		c.st.AskedBy = append(c.st.AskedBy, c.parent.Run)
 	}
 	c.b.Stopping = true
 	return nil
 }
 
-// Row 4.
-func (c *childStart) keptDone() (bool, error) {
-	return c.st != nil && c.req.KeepDone && c.st.Status == RunDone, nil
+// Row 4. The child's place in the parent is this call from now on.
+func (c *childStart) keptDone() bool {
+	return c.st != nil && c.req.KeepDone && c.st.Status == RunDone
 }
 
 func (c *childStart) deliverKept() error {
@@ -143,37 +111,58 @@ func (c *childStart) deliverKept() error {
 	return deliverEnd(c.tx, c.st, c.req.Now)
 }
 
-// Row 5.
-func (c *childStart) endPruned() error {
+// Row 5. The call is linked to the run that is gone, so every rule that reads
+// the call's children meets it, and takes it for one whose effects may stand.
+func (c *childStart) endMissing() error {
 	p := c.req.Pruned
 	return c.endUnstarted(p.Run, false, &SavedError{Code: "notfound",
 		Msg: fmt.Sprintf("%v: child run %s was pruned after it ended %s, so it cannot start again", ErrNotFound, p.Run, p.Status)})
 }
 
-// Row 6.
-func (c *childStart) endRefused() error {
-	if c.st == nil {
-		return c.endUnstarted("", true, c.req.Refused)
-	}
-	w, err := c.below()
-	if err != nil {
+// Row 7: the child starts again, and when the start is refused its new
+// attempt ends in the same write, before a body runs.
+func (c *childStart) again() error {
+	if err := c.asked(); err != nil {
 		return err
 	}
-	if !c.st.Status.Ended() {
-		if err := cancelRun(c.tx, c.st, c.req.Now); err != nil {
-			return err
-		}
+	if c.req.Version == 0 { // a refused start whose call names no version waits for none
+		c.req.Version = c.st.Pin
 	}
-	return c.endUnstarted(c.st.Run, !w.stands, c.req.Refused)
+	if err := startAgain(c.tx, c.st, c.req); err != nil {
+		return err
+	}
+	if c.req.Refused == nil {
+		return nil
+	}
+	c.st.Status, c.st.DueAt, c.st.Err, c.st.Refused = RunFailed, time.Time{}, c.req.Refused, true
+	return deliverEnd(c.tx, c.st, c.req.Now)
 }
 
-// Row 7.
-func (c *childStart) start() (err error) {
-	if c.st == nil {
-		c.st, err = create(c.tx, c.req)
+// Row 8. Nothing was ever sent under this key: a definite no.
+func (c *childStart) endRefused() error { return c.endUnstarted("", true, c.req.Refused) }
+
+// Row 9.
+func (c *childStart) create() (err error) {
+	if err := c.asked(); err != nil {
 		return err
 	}
-	return startAgain(c.tx, c.st, c.req)
+	c.st, err = create(c.tx, c.req)
+	return err
+}
+
+// asked settles what only a start that runs a body asks for: that the input
+// passes the child's check, and the version, when the call names none.
+func (c *childStart) asked() (err error) {
+	if c.req.Refused != nil {
+		return nil
+	}
+	if c.req.Unfit != nil {
+		return fmt.Errorf("%w: %s", ErrDecode, c.req.Unfit.Msg)
+	}
+	if c.req.Version == 0 && c.req.PinNow != nil {
+		c.req.Version, err = c.req.PinNow()
+	}
+	return err
 }
 
 // stub makes a RunState the end of a child that no run ends: run is the run
@@ -186,10 +175,13 @@ type stub struct {
 // endUnstarted gives the parent's call a failed end the way every child's end
 // reaches it, and marks the call, so row 2 answers every repeat.
 func (c *childStart) endUnstarted(run RunID, definite bool, why *SavedError) error {
+	if run != "" {
+		c.parent.linkChild(run, c.req.Parent)
+	}
 	if err := openGroup(c.tx, c.parent, c.req.Parent); err != nil {
 		return err
 	}
-	end := &RunState{Run: RunID("unstarted:" + c.req.Key), Flow: c.req.Flow, Key: c.req.Key, Status: RunFailed, Err: why, Parent: c.req.Parent,
+	end := &RunState{Run: RunID("~unstarted/" + c.req.Key), Flow: c.req.Flow, Key: c.req.Key, Status: RunFailed, Err: why, Parent: c.req.Parent,
 		stub: &stub{run: run, definite: definite}}
 	if err := deliverEnd(c.tx, end, c.req.Now); err != nil {
 		return err
@@ -199,69 +191,6 @@ func (c *childStart) endUnstarted(run RunID, definite bool, why *SavedError) err
 	}
 	c.parent.Delivered[c.mark()] = true
 	return c.unstarted()
-}
-
-// tree is what a child's old attempts left, the child and every run below it.
-type tree struct {
-	running []*RunState // work a cancel of the child reaches: not below a Detach
-	stands  bool        // an effect is done or unknown, or something cannot be told
-}
-
-// below reads the child and every run any attempt or generation of it, or of
-// a run below it, started.
-func (c *childStart) below() (tree, error) {
-	var t tree
-	seen := map[RunID]bool{}
-	var walk func(id RunID, detached bool) error
-	walk = func(id RunID, detached bool) error {
-		if seen[id] {
-			return nil
-		}
-		seen[id] = true
-		st, err := c.tx.Run(id)
-		if err != nil {
-			return err
-		}
-		if st == nil { // pruned
-			t.stands = true
-			return nil
-		}
-		if st.Status == RunRunning && !detached {
-			t.running = append(t.running, st)
-		}
-		t.stands = t.stands || id != c.st.Run && !st.Status.Ended() && st.Status != RunFailed || st.stands()
-		links := slices.Clone(st.Children)
-		for _, p := range st.Past {
-			links = append(links, p.Children...)
-		}
-		for _, l := range links {
-			if err := walk(l.Run, detached || l.Detached); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return t, walk(c.st.Run, false)
-}
-
-// stands reports whether something the run did, in any attempt or generation,
-// stands or may: an effect that is done or unknown, or a plain job's body
-// that ended without a definite no.
-func (st *RunState) stands() bool {
-	if st.effectsStand() || slices.ContainsFunc(st.Attempts, func(a AttemptEnd) bool { return a.Status == RunDone }) {
-		return true
-	}
-	if st.plainJob() && !st.BodyStarted.IsZero() && (st.Status == RunRunning || !st.BodyDefinite) {
-		return true
-	}
-	for _, a := range st.Attempts { // an attempt with no call in it was a job's body, whose outcome is not kept
-		if !slices.ContainsFunc(st.Past, func(p *PastState) bool {
-			return p.Attempt == a.N && slices.ContainsFunc(p.Records, func(s *Stored) bool { return s.Record.RunsOrWaits() })
-		}) {
-			return true
-		}
-	}
-	return false
 }
 
 // stoppedFor makes due each parent that waits for this attempt to end.

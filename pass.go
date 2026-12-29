@@ -111,7 +111,7 @@ func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass
 	if p.run.KeyHash == "" {
 		p.run.KeyHash = keyHashScheme(p.codec)
 	}
-	p.body = &callState{key: bodyKey(p.run.Instance, p.run.Declines), dry: req.DryRun, hash: func(ctx context.Context, b []byte) (string, error) {
+	p.body = &callState{key: bodyKey(p.run.Instance, p.run.Declines), run: req.Run, dry: req.DryRun, hash: func(ctx context.Context, b []byte) (string, error) {
 		return hashUnder(ctx, p.codec, p.run.KeyHash, b)
 	}}
 	return p
@@ -119,7 +119,7 @@ func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass
 
 // callState is a running call's, with the pass's hash.
 func (p *pass) callState(key string) *callState {
-	return &callState{key: key, dry: p.body.dry, hash: p.body.hash}
+	return &callState{key: key, run: p.req.Run, dry: p.body.dry, hash: p.body.hash}
 }
 
 func (p *pass) codecInfo(key string, what journal.Payload) CodecInfo {
@@ -665,7 +665,7 @@ func faultEnd(err error) journal.PassEnd {
 // jobFailed applies JobRetry to a body that saved nothing that runs or waits.
 // The body's error is read only under contained, after the store's clock.
 func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
-	out.BodyTries, out.BodySnoozes = p.run.BodyTries, p.run.BodySnoozes
+	out.BodyTries, out.BodySnoozes, out.BodyKeyed = p.run.BodyTries, p.run.BodySnoozes, p.body.read.Load()
 	now, cerr := p.req.Now, error(nil)
 	if p.req.Clock != nil && !p.req.Replay {
 		now, cerr = p.req.Clock(p.store)

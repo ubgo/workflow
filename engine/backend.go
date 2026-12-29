@@ -166,6 +166,11 @@ type NewRun struct {
 	KeepKey  bool   // the author's key names the run for good, not only while it lives
 	Instance string // the instance id the engine made: the base of every key of the run
 
+	// MadeBy is the run whose call, or whose body, makes this one: a child's
+	// parent, or the run an action that called Start belongs to; "" for none.
+	// Its kept key outlives that run (Pruner).
+	MadeBy workflow.RunID
+
 	// LibraryKey: the library made Key (a child, a derived start, a tick). It
 	// holds its own identity: Create compares no input and keeps it forever.
 	LibraryKey bool
@@ -192,11 +197,17 @@ type NewRun struct {
 	KeepDone        bool
 	DropSignals     bool
 	KeepCompensated []string
+	// ParentLease is the lease of the parent's pass that starts this child: a
+	// start is a write of that pass, and a late one is ErrLeaseLost.
+	ParentLease journal.Lease
 	// Refused: this child will never start (a start interceptor's no, an
-	// ability the backend lacks, an input its flow refuses). What that comes
-	// to is journal.Store's decision (Store.Create, design 6.2.3): the backend
-	// hands it over in BeginRequest.Refused, as it hands over that a kept
-	// key's run was pruned (BeginRequest.Pruned), and judges nothing itself.
+	// ability the backend lacks, a limit key that fails); Unfit: its input does
+	// not pass its flow's check. What either comes to is journal.Store's
+	// decision (Store.Create, design 6.2.3): the backend hands them over in the
+	// BeginRequest, with ParentLease, LeaseOver (the child is running and its
+	// own lease has run out), Pruned (its kept key's run is gone) and PinNow
+	// (the version of a child whose call names none), and judges nothing.
+	Unfit   *journal.SavedError
 	Refused *journal.SavedError
 
 	// Reserved: set only on a backend with CapQueue, CapPriority, CapLimits.
@@ -547,12 +558,13 @@ type Pauser interface {
 type Pruner interface {
 	// Prune deletes up to N final runs (done or cancelled) that ended before
 	// Before, with their records; a kept key keeps its row (flow, key,
-	// run id, the start input's fingerprint and the final status) until
-	// KeysBefore. It never deletes a run
-	// with no end time (fail-safe: a row whose end is unknown stays), nor a
-	// child while its parent exists and is live or ended at or after Before,
-	// whichever generation or attempt of the parent started it: a parent that
-	// is reset would find its child gone.
+	// run id, the start input's fingerprint and the final status) until it
+	// may be forgotten (KeysBefore). It never deletes a run with no end time
+	// (fail-safe: a row whose end is unknown stays), nor a child while its
+	// parent's run exists, whatever either's status and age: a parent that is
+	// reset asks for its children again. So a tree goes from its root down,
+	// and a call that deleted a parent may answer less than N while children
+	// are left for the next.
 	Prune(ctx context.Context, req PruneRequest) (int, error)
 }
 
@@ -560,7 +572,10 @@ type Pruner interface {
 type PruneRequest struct {
 	Before time.Time // runs that ended before it
 	// KeysBefore forgets the kept keys of pruned runs that ended before it
-	// (KeptKeys); zero: none.
+	// (KeptKeys); zero: none. A key the library made for a call or a body
+	// (NewRun.MadeBy) is kept while the run that made it exists, and until
+	// that run's own end is before KeysBefore: asked for again under a
+	// forgotten key, the other run would be made, and pay, a second time.
 	KeysBefore time.Time
 	N          int // how many runs at most
 }

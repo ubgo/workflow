@@ -14,12 +14,14 @@ import (
 
 func init() {
 	register("child/every-pair-of-the-start-table", childPairs)
-	register("child/refused-over-an-idle-old-run-ends-it", childRefusedOverIdle)
+	register("child/refused-over-an-old-run-is-a-failed-attempt", childRefusedOverOld)
 }
 
 // childRows are the rows of the one decision of a child start, in order
-// (design 6.2.3), but the last, which always holds.
-var childRows = []string{"here", "answered", "stopping", "kept", "pruned", "refused"}
+// (design 6.2.3), but the last, which always holds: started by this call,
+// answered no before, still stopping, kept done, its run is gone, starts
+// again, and refused with no run ever made.
+var childRows = []string{"here", "answered", "stopping", "kept", "gone", "again", "never"}
 
 // kin is a parent whose current call starts a child, once per case.
 type kin struct {
@@ -67,57 +69,61 @@ func (k *kin) allow()  { k.nr.Refused = nil }
 // oldDone leaves a child that ended done under an attempt a reset undid.
 func (k *kin) oldDone() { k.start(); k.fixture.done(k.work()); k.callAgain() }
 
-// gone leaves the kept key of a child whose run was pruned.
+// gone leaves the kept key of a child whose run is gone, and the parent's
+// call: the run was no child of this parent, which would have kept it.
 func (k *kin) gone() {
 	k.t.Helper()
 	p := k.pruner()
-	k.start()
+	old := newRun("child", "kid")
+	old.ID, old.LibraryKey = "r_0", true
+	k.create(old)
 	k.fixture.done(k.work())
 	k.wait(10 * time.Millisecond)
-	k.fixture.done(k.pass)
-	k.wait(10 * time.Millisecond)
-	if n, err := p.Prune(k.ctx, engine.PruneRequest{Before: k.now(), N: 1}); n != 1 || err != nil {
+	if n, err := p.Prune(k.ctx, engine.PruneRequest{Before: k.now(), N: 10}); n != 1 || err != nil {
 		k.t.Fatalf("prune: %d, %v", n, err)
 	}
-	k.reset(k.parent, journal.ResetRequest{From: "pay#0"})
-	k.call()
+	if k.pass.Lease == (journal.Lease{}) {
+		k.call()
+	}
 }
+
+func (k *kin) begin() { k.start() }
 
 // childStates make one row hold, or two.
 var childStates = map[string]func(k *kin){
-	"here":     func(k *kin) { k.start() },
+	"here":     (*kin).begin,
 	"answered": func(k *kin) { k.refuse(); k.start(); k.allow() },
 	"stopping": func(k *kin) { k.start(); k.work(); k.callAgain() },
 	"kept":     func(k *kin) { k.oldDone(); k.nr.KeepDone = true },
-	"pruned":   (*kin).gone,
-	"refused":  (*kin).refuse,
+	"gone":     (*kin).gone,
+	"again":    (*kin).oldDone,
+	"never":    (*kin).refuse,
 
-	"here+stopping": func(k *kin) { k.start(); k.work() },
-	"here+kept":     func(k *kin) { k.start(); k.fixture.done(k.work()); k.nr.KeepDone = true },
-	"here+refused":  func(k *kin) { k.start(); k.refuse() },
-	"answered+stopping": func(k *kin) {
-		k.oldDone()
-		k.refuse()
-		k.start()
-		k.allow()
-		k.reset("r_0", journal.ResetRequest{From: journal.FromBody})
-		k.work()
-	},
-	"answered+kept":    func(k *kin) { k.oldDone(); k.refuse(); k.start(); k.allow(); k.nr.KeepDone = true },
-	"answered+pruned":  func(k *kin) { k.gone(); k.start() },
-	"answered+refused": func(k *kin) { k.refuse(); k.start() },
-	"stopping+refused": func(k *kin) { k.start(); k.work(); k.callAgain(); k.refuse() },
-	"kept+refused":     func(k *kin) { k.oldDone(); k.nr.KeepDone = true; k.refuse() },
-	"pruned+refused":   func(k *kin) { k.gone(); k.refuse() },
+	"here+stopping":  func(k *kin) { k.start(); k.work() },
+	"here+kept":      func(k *kin) { k.start(); k.fixture.done(k.work()); k.nr.KeepDone = true },
+	"here+again":     func(k *kin) { k.start(); k.fixture.done(k.work()) },
+	"here+never":     func(k *kin) { k.start(); k.refuse() },
+	"answered+gone":  func(k *kin) { k.gone(); k.start() },
+	"answered+never": func(k *kin) { k.refuse(); k.start() },
+	"stopping+again": func(k *kin) { k.start(); k.work(); k.callAgain() },
+	"stopping+never": func(k *kin) { k.start(); k.work(); k.callAgain(); k.refuse() },
+	"kept+again":     func(k *kin) { k.oldDone(); k.nr.KeepDone = true },
+	"kept+never":     func(k *kin) { k.oldDone(); k.nr.KeepDone = true; k.refuse() },
+	"gone+never":     func(k *kin) { k.gone(); k.refuse() },
+	"again+never":    func(k *kin) { k.oldDone(); k.refuse() },
 }
 
 // childNever are the pairs that cannot hold at once, and why.
 var childNever = map[string]string{
-	"here+answered":   "a call that started the child was not answered no",
-	"here+pruned":     "a run that exists is not pruned",
-	"stopping+kept":   "a child that runs has not ended done",
-	"stopping+pruned": "a run that exists is not pruned",
-	"kept+pruned":     "a run that exists is not pruned",
+	"here+answered":     "a call that started the child was not answered no",
+	"here+gone":         "a run that exists is not gone",
+	"answered+stopping": "a call is answered no only for a child with no run",
+	"answered+kept":     "the same",
+	"answered+again":    "the same",
+	"stopping+kept":     "a child that runs has not ended done",
+	"stopping+gone":     "a run that exists is not gone",
+	"kept+gone":         "a run that exists is not gone",
+	"gone+again":        "a run that is gone does not exist",
 }
 
 // childPairs: whichever two rows of the table hold, the first decides, and
@@ -141,15 +147,16 @@ func childPairs(t *testing.T, h Harness) {
 			t.Run(state+"/"+shape, func(t *testing.T) {
 				k := k
 				k.fixture = newFixture(t, h)
-				if strings.Contains(state, "pruned") {
+				if strings.Contains(state, "gone") {
 					k.need(engine.CapPrune)
 				}
 				k.parent = k.one("parent")
 				k.call()
 				childStates[state](&k)
-				k.answers(row, k.start())
+				refused := k.nr.Refused != nil
+				k.answers(row, refused, k.start())
 				k.allow()
-				k.answers(row, k.start())
+				k.answers(row, refused, k.start())
 			})
 		}
 	}
@@ -174,12 +181,12 @@ func (k *kin) ends() (out []journal.ChildEnd) {
 	return out
 }
 
-func (k *kin) answers(row string, c engine.Created) {
+func (k *kin) answers(row string, refused bool, c engine.Created) {
 	k.t.Helper()
 	ends := k.ends()
 	one := func(s workflow.RunStatus) bool { return len(ends) == 1 && ends[0].Status == s }
 	var kid engine.RunRow
-	if row == "here" || row == "stopping" || row == "kept" {
+	if row == "here" || row == "stopping" || row == "kept" || row == "again" {
 		kid = k.get("r_0")
 	}
 	ok := false
@@ -192,9 +199,16 @@ func (k *kin) answers(row string, c engine.Created) {
 		ok = c.Stopping && !c.Unstarted && len(ends) == 0 && kid.CancelAsked
 	case "kept":
 		ok = !c.Unstarted && one(journal.RunDone) && kid.Attempt == 1
-	case "pruned":
+	case "again":
+		ok = !c.Unstarted && !c.Stopping && c.ID == "r_0" && kid.Attempt == 2
+		if refused { // an ordinary attempt that failed before it did anything; the first was done, so no definite no
+			ok = ok && kid.Status == journal.RunFailed && one(journal.RunFailed) && !ends[0].Definite && ends[0].Ref.ID == "r_0" && ends[0].Err == "not today"
+		} else {
+			ok = ok && kid.Status == journal.RunQueued && len(ends) == 0
+		}
+	case "gone":
 		ok = c.Unstarted && c.Pruned && one(journal.RunFailed) && ends[0].Code == "notfound" && !ends[0].Definite && ends[0].Ref.ID == "r_0"
-	case "refused":
+	case "never":
 		ok = c.Unstarted && one(journal.RunFailed) && ends[0].Definite && ends[0].Ref.ID == "" && ends[0].Err == "not today"
 	}
 	if !ok {
@@ -202,10 +216,11 @@ func (k *kin) answers(row string, c engine.Created) {
 	}
 }
 
-// childRefusedOverIdle: a refused start ends a run of an old attempt that
-// waits, with its own child, in the same write, and says so; what that run
-// did is not forgotten: the end is no definite no.
-func childRefusedOverIdle(t *testing.T, h Harness) {
+// childRefusedOverOld: a refused start over a run of an earlier attempt is that
+// run's next attempt, failed before it did anything: what the old attempt left
+// below it is cancelled in the same write, which says so, and what it did is
+// not forgotten: the end is no definite no.
+func childRefusedOverOld(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	k := kin{fixture: f, parent: f.one("parent")}
 	k.call()
@@ -221,9 +236,15 @@ func childRefusedOverIdle(t *testing.T, h Harness) {
 	k.refuse()
 	var cr engine.Created
 	f.told(func() []journal.Change { cr = k.start(); return cr.Changes }, "r_0", grand)
-	f.status("r_0", journal.RunCancelled)
+	f.status("r_0", journal.RunFailed)
 	f.status(grand, journal.RunCancelled)
-	if ends := k.ends(); !cr.Unstarted || len(ends) != 1 || ends[0].Status != journal.RunFailed || ends[0].Definite || ends[0].Ref.ID != "r_0" {
+	if r := f.get("r_0"); r.Attempt != 2 || r.Records != 0 {
+		t.Fatalf("the refused child is at attempt %d with %d records, want 2 with none", r.Attempt, r.Records)
+	}
+	if ends := k.ends(); cr.Unstarted || len(ends) != 1 || ends[0].Status != journal.RunFailed || ends[0].Definite || ends[0].Ref.ID != "r_0" {
 		t.Fatalf("%+v; ends %+v; want one failed end that is no definite no", cr, ends)
+	}
+	if cs := f.claim("n1", 10, "child", "grand"); len(cs) != 0 {
+		t.Fatalf("a claim took %+v: a refused start ran a body", cs)
 	}
 }

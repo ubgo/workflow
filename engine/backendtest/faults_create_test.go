@@ -112,7 +112,7 @@ var createFaults = []fault{
 			}
 		}}
 	}},
-	{"a pruned run is not said to be pruned", []string{"child/pruned-starts-nothing", "prune/ended-runs-and-kept-keys"},
+	{"a pruned run is not said to be pruned", []string{"child/pruned-starts-nothing", "child/run-is-gone-is-a-failed-end", "prune/ended-runs-and-kept-keys"},
 		always(on{created: func(c *engine.Created) { c.Pruned = false }})},
 }
 

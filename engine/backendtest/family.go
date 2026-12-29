@@ -29,6 +29,7 @@ func (f *fixture) child(c engine.Claimed, key, flow, childKey string, edit func(
 	nr := newRun(flow, childKey)
 	nr.LibraryKey = true
 	nr.Parent = &journal.Parent{Run: c.Row.ID, Address: address(c, key).String(), Identity: childKey}
+	nr.ParentLease, nr.MadeBy = c.Lease, c.Row.ID // a start is a write of the parent's pass
 	if edit != nil {
 		edit(&nr)
 	}

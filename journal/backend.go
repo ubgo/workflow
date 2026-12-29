@@ -23,7 +23,7 @@ func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed 
 			}
 		}
 		if req.Parent != nil {
-			c, err := startChild(tx, st, req, false)
+			c, err := startChild(tx, st, req)
 			if err == nil {
 				b = c.b
 			}
@@ -43,7 +43,8 @@ func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed 
 
 // Cancel is Backend.Cancel's rule: a run no pass holds ends cancelled at
 // once, a running one gets a cancel request, and an ended one is refused.
-func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time) ([]Change, error) {
+// leaseOver says that a running run's lease has run out: it ends at once too.
+func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time, leaseOver bool) ([]Change, error) {
 	return s.change(ctx, func(tx Tx) error {
 		st, err := find(tx, run)
 		if err != nil {
@@ -52,7 +53,7 @@ func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time) ([]Change,
 		if st.Status.Ended() {
 			return fmt.Errorf("%w: run %s is %s", ErrRunEnded, run, st.Status)
 		}
-		return cancelRun(tx, st, now)
+		return cancelRun(tx, st, now, leaseOver)
 	})
 }
 

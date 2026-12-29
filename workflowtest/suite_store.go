@@ -14,11 +14,16 @@ import (
 // host is a case that speaks to the store as a host does, with no flow.
 type host struct {
 	*suite
-	ctx context.Context
+	ctx   context.Context
+	calls map[string]journal.Lease // by the address of a call: the lease of the pass that made it
 }
 
 func (s host) request(run string, parent *journal.Parent) journal.BeginRequest {
-	return journal.BeginRequest{Run: journal.RunID(run), Flow: "f", Version: 1, Input: []byte(`"x"`), InputFP: "fp", Codec: journal.JSONCodec, KeyHash: "sha256", Writer: "w1", Labels: map[string]string{"team": "a"}, Parent: parent, Now: s.clock.Now()}
+	var pass journal.Lease // a child's start is a write of its parent's pass
+	if parent != nil {
+		pass = s.calls[parent.Address]
+	}
+	return journal.BeginRequest{ParentLease: pass, LeaseOver: true, Run: journal.RunID(run), Flow: "f", Version: 1, Input: []byte(`"x"`), InputFP: "fp", Codec: journal.JSONCodec, KeyHash: "sha256", Writer: "w1", Labels: map[string]string{"team": "a"}, Parent: parent, Now: s.clock.Now()}
 }
 
 func (s host) begin(r journal.BeginRequest) journal.Begun {
@@ -57,7 +62,9 @@ func (s host) put(run string, b journal.Begun, recs ...journal.Record) {
 func (s host) call(run string, b journal.Begun, key string) *journal.Parent {
 	s.Helper()
 	s.put(run, b, journal.Record{Key: key, Kind: journal.KindCall, Action: "f", Status: journal.StatusWaiting})
-	return &journal.Parent{Run: journal.RunID(run), Address: journal.Address{Instance: b.Instance, Attempt: b.Attempt, Key: key}.String(), Identity: "i/" + key}
+	at := journal.Address{Instance: b.Instance, Attempt: b.Attempt, Key: key}.String()
+	s.calls[at] = b.Lease
+	return &journal.Parent{Run: journal.RunID(run), Address: at, Identity: "i/" + key}
 }
 
 // waitsOn parks a run on its Call.
@@ -69,7 +76,7 @@ func (s host) waitsOn(run string, b journal.Begun, key string) {
 // storeRules are the promises no flow would notice a store breaking.
 func storeRules(t *testing.T, h Harness) {
 	run := func(name string, fn func(s host)) {
-		h.run(t, name, func(s *suite) { fn(host{s, context.Background()}) })
+		h.run(t, name, func(s *suite) { fn(host{s, context.Background(), map[string]journal.Lease{}}) })
 	}
 	failed := journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}}
 

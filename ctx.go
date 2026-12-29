@@ -217,6 +217,8 @@ type (
 // runs and signals it made, for the keys derived from it.
 type callState struct {
 	key    string
+	run    RunID       // the run the call is of
+	read   atomic.Bool // CallKey was asked: the provider can match a repeat
 	dry    bool
 	hash   func(context.Context, []byte) (string, error)
 	mu     sync.Mutex
@@ -269,6 +271,7 @@ func (c callCtx) Value(key any) any {
 // not make a saved call that runs or waits after. ok is false outside a flow.
 func CallKey(ctx context.Context) (string, bool) {
 	if cs, ok := ctx.Value(callStateKey{}).(*callState); ok {
+		cs.read.Store(true)
 		return cs.key, true
 	}
 	if sc, ok := ctx.Value(journal.FlowMarker{}).(*scope); ok {
@@ -276,6 +279,7 @@ func CallKey(ctx context.Context) (string, bool) {
 		if err != nil {
 			return "", false
 		}
+		cs.read.Store(true)
 		return cs.key, true
 	}
 	return "", false
