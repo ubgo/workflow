@@ -52,11 +52,15 @@ type Store interface {
 // once and never replaced; Created is filled once and corrected by any copy.
 // The status and what goes with it (Status, Err, Ended, Output, Version,
 // Instance, Generation, Attempt, Copied, Synced) are taken from the write
-// when it is ahead of the row (Ahead). A notice that lands clears Synced, so
-// the next pass of the Reconciler copies the run again, and brings the
-// Generation and Attempt it carries (they never order writes); Trimmed is the
-// store's.
+// when it is ahead of the row (Ahead). A notice writes Generation and
+// Attempt as unknown (0), whatever it holds: only a copy sets them, since a
+// notice can be late or lost and its numbers would then be the wrong ones. A
+// notice that lands clears Synced and those two, so the next pass of the
+// Reconciler copies the run again; Trimmed is the store's.
 func MergeRun(old *Run, w Run) Run {
+	if !isCopy(w) {
+		w.Generation, w.Attempt = 0, 0
+	}
 	if old == nil {
 		w.Trimmed, w.Calls, w.Wrote = false, nil, time.Time{}
 		return w
@@ -110,11 +114,10 @@ func MergeRun(old *Run, w Run) Run {
 //     live one; at an equal status the clock decides (At), and a tie goes to
 //     the write.
 //
-// Clocks differ across replicas, and the generation and attempt a notice
-// carries do not order writes, so a notice can briefly win where it should
-// not (a late notice of an earlier attempt,
-// a resume that notices never told), and a copy from a slow pass can
-// briefly hide a newer notice. Either way the row no longer matches the
+// Clocks differ across replicas, and a notice writes no generation or
+// attempt, so a notice can briefly win where it should not (a late notice of
+// an earlier attempt, a resume that notices never told), and a copy from a
+// slow pass can briefly hide a newer notice. Either way the row no longer matches the
 // engine, so the next pass of the Reconciler copies it again: the history
 // converges to the engine rather than freezing on a wrong state.
 func Ahead(w, r Run) bool {

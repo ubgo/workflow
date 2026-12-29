@@ -31,8 +31,8 @@ const (
 //     changed since it was last copied in full is copied in full from the
 //     engine's view of it: the run, every call of every attempt and
 //     generation the engine keeps, and the lines on its page;
-//   - a run still going whose status in the history differs takes the
-//     engine's status;
+//   - a run still going whose status, instance, generation, attempt or
+//     version in the history differs takes the engine's;
 //   - anything else is left alone.
 //
 // With Retain, a run the history does not hold, or holds as ended (a row a
@@ -106,7 +106,7 @@ func (r *Recorder) Reconciler(src Source, opts ...ReconcileOption) (*Reconciler,
 type Report struct {
 	Runs    int  // runs read from the engine
 	Copied  int  // runs copied in full, the copy landed
-	Updated int  // runs whose status was taken from the engine, the write landed
+	Updated int  // live runs whose state was taken from the engine, the write landed
 	Lost    int  // copies and updates the history kept out for a newer copy (the next pass tries again)
 	Calls   int  // calls written by full copies
 	Failed  int  // runs whose copy failed (the next pass tries again)
@@ -186,13 +186,13 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []engine.RunRow, read
 			} else {
 				rep.Lost++
 			}
-		case !row.Status.Stopped() && (!known || h.Status != row.Status):
+		case !row.Status.Stopped() && (!known || !inStep(h, row)):
 			if err := rc.rec.store.PutRun(ctx, rc.rowRun(row, readAt)); err != nil {
 				rep.Failed++
 				errs = append(errs, fmt.Errorf("recorder: update %s: %w", row.ID, err))
 				continue
 			}
-			ok, err := rc.landed(ctx, row.ID, func(h Head) bool { return h.Status == row.Status })
+			ok, err := rc.landed(ctx, row.ID, func(h Head) bool { return inStep(h, row) })
 			if err != nil {
 				rep.Failed++
 				errs = append(errs, fmt.Errorf("recorder: update %s: %w", row.ID, err))
@@ -219,10 +219,18 @@ func (rc *Reconciler) landed(ctx context.Context, id workflow.RunID, want func(H
 	return ok && want(h), nil
 }
 
+// inStep reports whether the history holds a live run as the engine's row
+// has it. The record count is left out: it grows with every saved call, and
+// would have each pass write every busy run again.
+func inStep(h Head, row engine.RunRow) bool {
+	return h.Status == row.Status && h.Instance == row.Instance && h.Generation == row.Generation && h.Attempt == row.Attempt &&
+		h.Version == row.Pin
+}
+
 // Fingerprint names the state of an engine row the Reconciler copied: a row
 // with another fingerprint changed since.
 func Fingerprint(row engine.RunRow) string {
-	return fmt.Sprintf("%s|%s|%d|%d|%d|%s", row.Status, row.Instance, row.Generation, row.Attempt, row.Records,
+	return fmt.Sprintf("%s|%d|%s|%d|%d|%d|%s", row.Status, row.Pin, row.Instance, row.Generation, row.Attempt, row.Records,
 		row.Ended.UTC().Format(time.RFC3339Nano))
 }
 

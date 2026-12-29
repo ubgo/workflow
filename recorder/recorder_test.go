@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/recorder"
 	"github.com/ubgo/workflow/recorder/recordertest"
@@ -503,8 +504,8 @@ func TestReconcilerRunAndRetain(t *testing.T) {
 
 // A run the history saw done by a notice, then reset by an operator, waits
 // and then fails in its next attempt: the notices order done over a live or
-// failed run, and the attempt they carry does not order writes, so only the
-// copies bring the history to the engine, each once.
+// failed run and write no attempt, so only the copies bring the history to
+// the engine, each once.
 func TestReconcileResetAfterDoneNotice(t *testing.T) {
 	broken.Store(false)
 	t.Cleanup(func() { broken.Store(false) })
@@ -516,7 +517,7 @@ func TestReconcileResetAfterDoneNotice(t *testing.T) {
 	}
 	r.settle()
 	stop()
-	if run := r.run(h.Ref().ID); run.Status != workflow.StatusDone || run.Attempt != 1 {
+	if run := r.run(h.Ref().ID); run.Status != workflow.StatusDone || run.Attempt != 0 {
 		t.Fatalf("the done notice %+v", run)
 	}
 	broken.Store(true)
@@ -770,20 +771,108 @@ func TestPassEndWithoutStatusWritesNothing(t *testing.T) {
 	}
 }
 
-// A status notice brings the generation and attempt it carries into the row.
-func TestNoticeCarriesGenerationAndAttempt(t *testing.T) {
+// A notice writes the generation and attempt as unknown (0), though it
+// carries them: only a copy sets them.
+func TestNoticeWritesNoGenerationOrAttempt(t *testing.T) {
 	r := newRig(t, rigOpts{noWorker: true})
 	r.rec.Observer()(workflow.Observed{Run: "r_gen", Flow: "greet", Instance: "i2", Generation: 2, Attempt: 3, Status: journal.RunRunning})
 	if err := r.rec.Flush(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if run := r.run("r_gen"); run.Generation != 2 || run.Attempt != 3 {
+	if run := r.run("r_gen"); run.Status != journal.RunRunning || run.Generation != 0 || run.Attempt != 0 {
 		t.Fatalf("row %+v", run)
 	}
 }
 
+// rowSource is an engine with one run, as its row says.
+type rowSource struct{ row engine.RunRow }
+
+func (s *rowSource) Query(context.Context, engine.RunQuery) (engine.RunPage, error) {
+	return engine.RunPage{Runs: []engine.RunRow{s.row}}, nil
+}
+
+func (s *rowSource) View(context.Context, workflow.RunID) (journal.View, error) {
+	return journal.View{}, workflow.ErrNotFound
+}
+
+// A live run that moved on with the same status and no notice, to a new
+// instance, generation, attempt or version, is taken from the engine's row
+// by the next pass, once; more saved records alone write nothing.
+func TestReconcileLiveRunMovedOn(t *testing.T) {
+	r := newRig(t, rigOpts{noWorker: true})
+	r.rec.Observer()(workflow.Observed{Run: "r_live", Flow: "greet", Version: 1, Instance: "i1", Generation: 1, Attempt: 1, Status: journal.RunRunning})
+	if err := r.rec.Flush(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	src := &rowSource{row: engine.RunRow{ID: "r_live", Flow: "greet", Pin: 1, Instance: "i1", Generation: 1, Attempt: 1, Status: journal.RunRunning, Created: t0}}
+	rc, err := r.rec.Reconciler(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name    string
+		move    func(*engine.RunRow)
+		updated int
+	}{
+		{"the numbers a notice left unknown", func(*engine.RunRow) {}, 1},
+		{"generation", func(row *engine.RunRow) { row.Generation = 2 }, 1},
+		{"instance", func(row *engine.RunRow) { row.Instance = "i2" }, 1},
+		{"attempt", func(row *engine.RunRow) { row.Attempt = 2 }, 1},
+		{"version", func(row *engine.RunRow) { row.Pin = 2 }, 1},
+		{"records", func(row *engine.RunRow) { row.Records = 9 }, 0},
+	} {
+		step.move(&src.row)
+		for pass, want := range []int{step.updated, 0} {
+			r.c.Advance(time.Second)
+			if rep := r.once(rc); rep.Updated != want || rep.Lost != 0 {
+				t.Fatalf("%s, pass %d: %+v", step.name, pass+1, rep)
+			}
+		}
+		run := r.run("r_live")
+		if run.Generation != src.row.Generation || run.Instance != src.row.Instance || run.Attempt != src.row.Attempt || run.Version != src.row.Pin {
+			t.Fatalf("%s: the history %+v, the engine %+v", step.name, run, src.row)
+		}
+	}
+}
+
+// A late notice of an instance the engine has left does not stay: the next
+// pass brings the engine's instance and numbers back.
+func TestStaleInstanceNoticeCorrected(t *testing.T) {
+	r := newRig(t, rigOpts{noWorker: true})
+	src := &rowSource{row: engine.RunRow{ID: "r_late", Flow: "greet", Pin: 1, Instance: "i2", Generation: 2, Attempt: 1, Status: journal.RunRunning, Created: t0}}
+	rc, err := r.rec.Reconciler(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.once(rc)
+	r.c.Advance(time.Second)
+	r.rec.Observer()(workflow.Observed{Run: "r_late", Flow: "greet", Version: 1, Instance: "i1", Generation: 1, Attempt: 1, Status: journal.RunRunning})
+	if err := r.rec.Flush(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if run := r.run("r_late"); run.Instance != "i1" || run.Generation != 0 {
+		t.Fatalf("the late notice did not land: %+v", run)
+	}
+	r.c.Advance(time.Second)
+	r.once(rc)
+	if run := r.run("r_late"); run.Instance != "i2" || run.Generation != 2 || run.Attempt != 1 {
+		t.Fatalf("the history kept an instance the engine has left: %+v", run)
+	}
+}
+
+// A failed run an operator moved to another version is copied again.
+func TestFingerprintNamesVersion(t *testing.T) {
+	row := engine.RunRow{ID: "r", Pin: 1, Status: workflow.StatusFailed}
+	moved := row
+	moved.Pin = 2
+	if recorder.Fingerprint(row) == recorder.Fingerprint(moved) {
+		t.Fatal("a moved run has the fingerprint it had before")
+	}
+}
+
 // created ranks with queued: between two notices of these, the clock
-// decides; a stopped status stays ahead of created.
+// decides; a stopped status stays ahead of created (rank_test.go pins the
+// rank itself).
 func TestCreatedRanksWithQueued(t *testing.T) {
 	at := func(s workflow.RunStatus, d time.Duration) recorder.Run {
 		return recorder.Run{Status: s, At: t0.Add(d)}

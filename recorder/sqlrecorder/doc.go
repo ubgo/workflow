@@ -10,9 +10,10 @@
 // labels (for label filters) and archive (WithArchiveTable). Every write is
 // one transaction that reads the row under a lock, merges it with
 // recorder.MergeRun or recorder.MergeCall and writes it back, tried again
-// after a failure (WithRetries), so two writers that both create one run end
-// with one row. On SQLite, writers take turns: open the database with
-// immediate transactions and a busy timeout (with modernc.org/sqlite,
-// "?_txlock=immediate&_pragma=busy_timeout(10000)"), or with one connection;
-// otherwise racing writers get SQLITE_BUSY and lean on the retries.
+// after a failure and a short random pause (WithRetries), so two writers that
+// both create one run end with one row. On SQLite, writers take turns: open
+// the database with immediate transactions and a busy timeout (with
+// modernc.org/sqlite, "?_txlock=immediate&_pragma=busy_timeout(10000)"), or
+// with one connection; otherwise racing writers get SQLITE_BUSY and lean on
+// the retries.
 package sqlrecorder

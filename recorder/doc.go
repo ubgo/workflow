@@ -12,18 +12,20 @@
 //     writes to the Store, and a notice that finds the buffer full is
 //     dropped and counted.
 //   - Reconciler fills what the observer missed. A crash between a save and
-//     its notice loses that notice, a full buffer drops one, a process that
-//     only starts runs (engine.StartOnly) runs no pass and sees nothing, and
-//     a cancel by an operator sends no notice. The reconciler reads the
-//     engine's runs (Query) and copies each run that stopped from the
-//     engine's whole view of it (the journal), so a finished run's copy is
-//     complete. A run still going gets its status from the engine's row.
+//     its notice loses that notice, a full buffer drops one, and an engine
+//     the observer is not on, such as another process that starts, runs or
+//     cancels runs, tells it nothing. The reconciler reads the engine's runs
+//     (Query) and copies each run that stopped from the engine's whole view
+//     of it (the journal), so a finished run's copy is complete. A run still
+//     going gets its status, instance, generation, attempt and version from
+//     the engine's row.
 //
 // Every write is an upsert merged by MergeRun and MergeCall, so the two
 // halves, several processes and repeated writes land on one copy. A copy is
 // the engine's state when it was read, so a newer copy always lands; notices
-// fill in between copies. Notices carry no attempt and replicas' clocks
-// differ, so a notice can show a state the engine has left, and a slow
+// fill in between copies. A notice writes the generation and attempt as
+// unknown (0), though it carries them: only a copy sets them. Replicas'
+// clocks differ, so a notice can show a state the engine has left, and a slow
 // pass's copy can hide a newer notice, until the next pass: the history
 // converges to the engine rather than freezing on a wrong state.
 //

@@ -112,9 +112,13 @@ func (c Call) Finished() bool {
 
 // Head is what the Reconciler compares with the engine's row.
 type Head struct {
-	Status workflow.RunStatus
-	At     time.Time
-	Synced string
+	Status     workflow.RunStatus
+	Version    int
+	Instance   string
+	Generation int
+	Attempt    int
+	At         time.Time
+	Synced     string
 }
 
 // Clone returns a deep copy.

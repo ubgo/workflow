@@ -70,7 +70,8 @@ func (s *MemoryStore) Heads(_ context.Context, ids []workflow.RunID) (map[workfl
 	out := make(map[workflow.RunID]Head, len(ids))
 	for _, id := range ids {
 		if r, ok := s.runs[id]; ok {
-			out[id] = Head{Status: r.Status, At: r.At, Synced: r.Synced}
+			out[id] = Head{Status: r.Status, Version: r.Version, Instance: r.Instance, Generation: r.Generation, Attempt: r.Attempt,
+				At: r.At, Synced: r.Synced}
 		}
 	}
 	return out, nil

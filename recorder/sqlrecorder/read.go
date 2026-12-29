@@ -25,19 +25,21 @@ func (s *Store) Heads(ctx context.Context, ids []workflow.RunID) (map[workflow.R
 		for i, id := range part {
 			args[i] = string(id)
 		}
-		rows, err := s.db.QueryContext(ctx, s.d.bind("SELECT id, status, seen, synced FROM "+s.table("runs")+
+		rows, err := s.db.QueryContext(ctx, s.d.bind("SELECT id, status, version, instance, generation, attempt, seen, synced FROM "+s.table("runs")+
 			" WHERE id IN ("+marks(len(part))+")"), args...)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var id, status, synced string
+			var id, status string
+			var h recorder.Head
 			var seen int64
-			if err := rows.Scan(&id, &status, &seen, &synced); err != nil {
+			if err := rows.Scan(&id, &status, &h.Version, &h.Instance, &h.Generation, &h.Attempt, &seen, &h.Synced); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			out[workflow.RunID(id)] = recorder.Head{Status: workflow.RunStatus(status), At: fromNanos(seen), Synced: synced}
+			h.Status, h.At = workflow.RunStatus(status), fromNanos(seen)
+			out[workflow.RunID(id)] = h
 		}
 		if err := closeRows(rows); err != nil {
 			return nil, err

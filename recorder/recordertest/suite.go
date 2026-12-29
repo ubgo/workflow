@@ -97,9 +97,10 @@ func runMerge(t *testing.T, s recorder.Store) {
 		!r.Copied.Equal(t0.Add(time.Second)) {
 		t.Fatalf("fields: %+v", r)
 	}
-	// a done notice after the copy keeps the output, and clears what it
-	// does not know: the progress and the sync mark
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0.Add(2 * time.Second)})
+	// a done notice after the copy keeps the output, and clears the sync
+	// mark and the progress: a notice writes generation and attempt as
+	// unknown (0)
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0.Add(2 * time.Second), Generation: 5, Attempt: 6})
 	if r := get(t, s, "r1"); string(r.Output) != `{"n":1}` || r.Synced != "" || r.Attempt != 0 || r.Generation != 0 || !r.Copied.Equal(t0.Add(time.Second)) {
 		t.Fatalf("a done notice dropped the output or kept what it does not know: %+v", r)
 	}
@@ -160,8 +161,8 @@ func sameAsCopy(t *testing.T, s recorder.Store, w recorder.Run, what string) {
 }
 
 // A copy is the engine's state when it was read: writers' clocks differ and
-// notices carry no attempt, so the history follows the newest copy whatever
-// its status, and a notice never beats a copy read after it.
+// a notice writes no generation or attempt, so the history follows the newest
+// copy whatever its status, and a notice never beats a copy read after it.
 func runSkewedClocks(t *testing.T, s recorder.Store) {
 	// a done notice from a replica whose clock runs a second ahead, then
 	// the reconciler's copy read at t0
@@ -225,8 +226,12 @@ func runSkewedClocks(t *testing.T, s recorder.Store) {
 // The engine's transitions a notice misses or misorders: the history comes
 // to the engine at the next copy and stays there.
 func runCopiesConverge(t *testing.T, s recorder.Store) {
-	// reset after a done notice: the row has no attempt; attempt 2 fails
-	put(t, s, recorder.Run{ID: "reset", Status: workflow.StatusDone, At: t0, Ended: t0})
+	// reset after a done notice: the row has no attempt (a notice's numbers
+	// are stored as 0); attempt 2 fails
+	put(t, s, recorder.Run{ID: "reset", Status: workflow.StatusDone, At: t0, Ended: t0, Generation: 1, Attempt: 1})
+	if r := get(t, s, "reset"); r.Generation != 0 || r.Attempt != 0 {
+		t.Fatalf("a notice stored its generation and attempt: %+v", r)
+	}
 	failed := copyOf("reset", workflow.StatusFailed, 1, 2, t0.Add(time.Minute))
 	put(t, s, failed)
 	sameAsCopy(t, s, failed, "failed after a done notice and a reset")
@@ -407,11 +412,17 @@ func callsBeforeRun(t *testing.T, s recorder.Store) {
 func heads(t *testing.T, s recorder.Store) {
 	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Synced: "x"})
 	put(t, s, recorder.Run{ID: "r2", Status: workflow.StatusWaiting, At: t0.Add(time.Second)})
-	h, err := s.Heads(context.Background(), []workflow.RunID{"r1", "r2", "r3"})
+	live := copyOf("r4", workflow.StatusRunning, 5, 6, t0)
+	live.Version, live.Instance = 3, "i4"
+	put(t, s, live)
+	h, err := s.Heads(context.Background(), []workflow.RunID{"r1", "r2", "r3", "r4"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(h) != 2 || h["r1"].Synced != "x" || h["r1"].Status != workflow.StatusDone || h["r2"].Status != workflow.StatusWaiting ||
+	if r := h["r4"]; r.Status != workflow.StatusRunning || r.Version != 3 || r.Instance != "i4" || r.Generation != 5 || r.Attempt != 6 {
+		t.Fatalf("head of a live copy %+v", r)
+	}
+	if len(h) != 3 || h["r1"].Synced != "x" || h["r1"].Status != workflow.StatusDone || h["r2"].Status != workflow.StatusWaiting ||
 		!h["r2"].At.Equal(t0.Add(time.Second)) {
 		t.Fatalf("heads %+v", h)
 	}

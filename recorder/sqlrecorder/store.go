@@ -1,9 +1,7 @@
 package sqlrecorder
 
 import (
-	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"regexp"
 
@@ -35,7 +33,8 @@ const DefaultRetries = 3
 func WithPrefix(p string) Option { return func(s *Store) { s.prefix = p } }
 
 // WithRetries is how often a write is tried again after it failed (two
-// writers that both created one run, a dropped connection); 0: none.
+// writers that both created one run, a lock lost to another writer, a dropped
+// connection), after a short random pause; 0: none.
 func WithRetries(n int) Option { return func(s *Store) { s.retries = n } }
 
 // WithArchiveTable moves each run a retention deletes, with its calls, to
@@ -63,30 +62,6 @@ func New(db *sql.DB, d Dialect, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("%w: sqlrecorder: retries %d", workflow.ErrMisuse, s.retries)
 	}
 	return s, nil
-}
-
-// tx runs fn in a transaction, again after a failure up to the store's
-// retries. A misuse or an ended ctx is not tried again.
-func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	var err error
-	for range s.retries + 1 {
-		if err = s.once(ctx, fn); err == nil || errors.Is(err, workflow.ErrMisuse) || ctx.Err() != nil {
-			return err
-		}
-	}
-	return err
-}
-
-func (s *Store) once(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(tx); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
 }
 
 // table is a table's full name.
