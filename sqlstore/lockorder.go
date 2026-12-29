@@ -68,6 +68,7 @@ func (x *sqlTx) lockTrees(asked []journal.RunID, roots ...journal.RunID) (bool, 
 	for i, id := range roots {
 		top[i], seen[string(id)] = string(id), true
 	}
+	x.trees = append(x.trees, roots...)
 	levels := map[int][]string{0: top}
 	walked := map[int][]string{0: top} // the runs whose children the walk read
 	deepest := 0
@@ -194,24 +195,72 @@ func (x *sqlTx) eachChild(parents []string, fn func(id, status string)) error {
 	return nil
 }
 
-// lockFirst locks runs of any depths, each with its live subtree before it, the
-// deepest first: some of them may be below others.
-func (x *sqlTx) lockFirst(ids []journal.RunID) error {
-	depth := map[journal.RunID]int{}
-	at := map[string][]journal.RunID{} // an ancestor: the runs above which the walk is there
-	for _, id := range ids {
-		at[string(id)] = append(at[string(id)], id)
+// lockFirst locks runs of any depths in one walk of the lock order: trees each
+// with its live subtree, alone without. One after the other would not do: the
+// second tree has runs deeper than the first one's root. It counts depth from the
+// root of the whole tree, so two such writes, and a cancel from above, agree.
+func (x *sqlTx) lockFirst(trees, alone []journal.RunID) error {
+	if !x.s.pg() || len(trees)+len(alone) == 0 {
+		return nil
 	}
-	for len(at) > 0 {
-		var here []journal.RunID
-		for id := range at {
-			here = append(here, journal.RunID(id))
+	depth, err := x.depths(slices.Concat(trees, alone))
+	if err != nil {
+		return err
+	}
+	top, last := slices.Min(slices.Collect(maps.Values(depth))), slices.Max(slices.Collect(maps.Values(depth)))
+	walks := map[string]bool{}
+	for _, id := range trees {
+		walks[string(id)] = true
+	}
+	given := map[int][]string{} // by depth below top, from 1 on
+	for id, d := range depth {
+		given[d-top+1] = append(given[d-top+1], id)
+	}
+	levels, walked, above := map[int][]string{0: nil}, map[int][]string{}, map[int][]string{}
+	for d := 1; ; d++ {
+		ids, down := given[d], []string{}
+		for _, id := range ids {
+			if walks[id] {
+				down = append(down, id)
+			}
 		}
-		above, err := x.byParent(here)
+		err := x.eachChild(walked[d-1], func(id, status string) {
+			if _, ok := depth[id]; ok {
+				if !walks[id] && status != string(journal.RunRunning) { // one alone that is also below a tree
+					down = append(down, id)
+				}
+				return
+			}
+			ids = append(ids, id)
+			if status != string(journal.RunRunning) {
+				down = append(down, id)
+			}
+		})
 		if err != nil {
 			return err
 		}
-		next := map[string][]journal.RunID{}
+		if len(ids) == 0 && d > last-top+1 {
+			break
+		}
+		levels[d], walked[d] = ids, down
+		above[d] = append(slices.Clone(down), given[d]...) // whose group rows come after the runs below
+	}
+	return x.lockLevels(levels, above)
+}
+
+// depths is how many runs are above each of the runs.
+func (x *sqlTx) depths(ids []journal.RunID) (map[string]int, error) {
+	depth := map[string]int{}
+	at := map[string][]string{} // an ancestor: the runs whose walk up is there
+	for _, id := range ids {
+		depth[string(id)], at[string(id)] = 0, []string{string(id)}
+	}
+	for len(at) > 0 {
+		above, err := x.byParent(runIDs(slices.Collect(maps.Keys(at))))
+		if err != nil {
+			return nil, err
+		}
+		next := map[string][]string{}
 		for parent, kids := range above {
 			for _, kid := range kids {
 				for _, id := range at[kid] {
@@ -222,19 +271,7 @@ func (x *sqlTx) lockFirst(ids []journal.RunID) error {
 		}
 		at = next
 	}
-	levels := map[int][]journal.RunID{}
-	for _, id := range ids {
-		levels[depth[id]] = append(levels[depth[id]], id)
-	}
-	for _, d := range slices.Backward(slices.Sorted(maps.Keys(levels))) {
-		if _, err := x.lockTrees(nil, levels[d]...); err != nil {
-			return err
-		}
-		if err := x.lockRuns(levels[d]); err != nil {
-			return err
-		}
-	}
-	return nil
+	return depth, nil
 }
 
 // lockRuns locks runs, by id.

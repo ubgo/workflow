@@ -202,12 +202,37 @@ func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Set
 		if cs, err = s.Store.Settle(ctx, lease, set); err != nil {
 			return err
 		}
-		if st := x.runs[set.Run]; st != nil && st.LastPass.Equal(set.Now) {
-			st.LastPass = now
-		}
+		x.passEnds(set.Now, now)
 		return nil
 	})
 	return committed(cs, err)
+}
+
+// passEnds times the passes this transaction ended, by the host's clock, as its
+// own time does.
+func (x *sqlTx) passEnds(host, now time.Time) {
+	for _, st := range x.runs {
+		if !st.LastPass.IsZero() && st.LastPass.Equal(host) {
+			st.LastPass = now
+		}
+	}
+}
+
+// hostKey is the ctx key of the time a host gave a write: table.Update times by
+// it the passes the write ended (passEnds). Not in a transaction around the
+// journal's: Begin keeps in this process that it holds the run, and takes that
+// back only when its own write fails.
+type hostKey struct{}
+
+// Begin is journal.Store's Begin. It may find the run's last pass dead, whose
+// end is timed as in Settle.
+func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	return s.Store.Begin(context.WithValue(ctx, hostKey{}, req.Now), req)
+}
+
+// Reset is journal.Store's Reset, timed as Begin.
+func (s *Store) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
+	return s.Store.Reset(context.WithValue(ctx, hostKey{}, req.Now), run, lease, req)
 }
 
 // Deliver is journal.Store's Deliver with the signal's arrival time read

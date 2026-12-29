@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -38,17 +39,16 @@ func (x *sqlTx) move(id workflow.RunID, version int) error {
 // unended are the first n runs of a pin that did not end, by id, after one.
 // Each status is one range of an index read in its order. Asked for all at once,
 // or with status = ?, the order is the id's alone, and Postgres may walk the
-// primary key for it, past every run of other flows.
-func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) (ids []string, err error) {
-	for _, st := range unended {
-		got, err := x.strings("SELECT id FROM "+x.s.name(tblRuns)+" WHERE status >= ? AND status <= ? AND flow = ? AND pin = ? AND pruned = 0"+cond+" AND id > ? ORDER BY status, flow, pin, id LIMIT ?", st, st, flow, pin, after, n)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, got...)
+// primary key for it, past every run of other flows. All are one statement, so a
+// run that goes from one status to another is in one of them.
+func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]string, error) {
+	var parts []string
+	var args []any
+	for i, st := range unended {
+		parts = append(parts, "SELECT id FROM (SELECT id FROM "+x.s.name(tblRuns)+" WHERE status >= ? AND status <= ? AND flow = ? AND pin = ? AND pruned = 0"+cond+" AND id > ? ORDER BY status, flow, pin, id LIMIT ?) s"+strconv.Itoa(i))
+		args = append(args, st, st, flow, pin, after, n)
 	}
-	slices.Sort(ids)
-	return ids[:min(n, len(ids))], nil
+	return x.strings(strings.Join(parts, " UNION ALL ")+" ORDER BY id LIMIT ?", append(args, n)...)
 }
 
 // MoveMatching implements engine.BulkMover: up to n runs, by id, in one
@@ -261,8 +261,21 @@ func (b *Backend) cancelPage(ctx context.Context, q engine.RunQuery) (n int, nex
 	}
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		n, changes = 0, nil
+		// All of the page in one walk (design 6.5), and the parents its ends go to:
+		// a page has runs of any depth, in the order of their ids.
+		ids := make([]journal.RunID, len(page.Runs))
+		for i, r := range page.Runs {
+			ids[i] = r.ID
+		}
+		up, err := x.byParent(ids)
+		if err != nil {
+			return err
+		}
+		if err := x.lockFirst(ids, runIDs(slices.Collect(maps.Keys(up)))); err != nil {
+			return err
+		}
 		for _, r := range page.Runs {
-			st, err := x.lockDown(r.ID) // as it is now, under its row's lock, its subtree first (design 6.5)
+			st, err := x.Run(r.ID) // as it is now, under its row's lock
 			if err != nil {
 				return err
 			}

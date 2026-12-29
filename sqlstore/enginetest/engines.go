@@ -83,6 +83,7 @@ func Postgres(dsn string) Engine {
 		},
 		Loc: func(t testing.TB) string {
 			p := NewPrefix()
+			t.Logf("tables %s", p) // the server log names a statement's table, never its test
 			t.Cleanup(func() { DropPrefix(t, dsn, p) })
 			return p
 		},

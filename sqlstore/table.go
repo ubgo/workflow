@@ -3,10 +3,12 @@ package sqlstore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -26,7 +28,19 @@ func (t *table) Update(ctx context.Context, fn func(journal.Tx) error) error {
 	if _, in := ctx.Value(txKey{t.s}).(*sqlTx); !in && ctx.Value(readKey{}) != nil {
 		return t.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error { return fn(x) })
 	}
-	return t.s.inTx(ctx, func(_ context.Context, x *sqlTx) error { return fn(x) })
+	return t.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		if err := fn(x); err != nil {
+			return err
+		}
+		if host, ok := ctx.Value(hostKey{}).(time.Time); ok {
+			now, err := x.now()
+			if err != nil {
+				return err
+			}
+			x.passEnds(host, now)
+		}
+		return nil
+	})
 }
 
 // txKey carries a store's open transaction in a ctx, so a journal write
@@ -50,6 +64,7 @@ type sqlTx struct {
 	below  map[journal.RunID]bool // children of the runs it read, ended generations' too
 	locked map[journal.RunID]bool
 	relock []journal.RunID // the ones read without a lock that it changed
+	trees  []journal.RunID // the ones it locked with their live subtree
 	wake   map[string]bool // limit keys whose free slots this write changed
 	due    bool            // the write made a run claimable now: notify at commit
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
@@ -206,19 +221,22 @@ func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(ctx context.C
 }
 
 // again runs a transaction until it is through or fails for a reason of its own.
-// The runs a try changed without their lock are locked first in the next.
+// The runs a try changed without their lock are locked first in the next, in one
+// walk with the subtrees it did lock: any of them may be deeper than another.
 func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func(ctx context.Context, x *sqlTx) error) error {
-	var first []journal.RunID
+	var trees []journal.RunID
 	return retry(ctx, may, func() error {
+		var try *sqlTx
 		err := s.once(ctx, l, func(ctx context.Context, x *sqlTx) error {
-			if err := x.lockFirst(first); err != nil {
+			try = x
+			if err := x.lockFirst(trees, nil); err != nil {
 				return err
 			}
 			return fn(ctx, x)
 		})
 		var re *relockError
 		if errors.As(err, &re) {
-			first = append(first, re.ids...)
+			trees = append(append(trees, re.ids...), try.trees...)
 		}
 		return err
 	})
@@ -294,10 +312,10 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 		return err
 	}
 	x := newTx(ctx, s, tx)
-	if err := fn(context.WithValue(ctx, txKey{s}, x), x); err != nil {
-		return err
+	if err = fn(context.WithValue(ctx, txKey{s}, x), x); err == nil {
+		err = x.save()
 	}
-	if err := x.save(); err != nil {
+	if err := x.asOne(err); err != nil {
 		return err
 	}
 	if err := x.notifyDue(); err != nil {
@@ -571,8 +589,8 @@ func (x *sqlTx) track(id journal.RunID, st *journal.RunState, m *rowMeta) {
 // whichever write stopped it; the runs waiting for those slots are made
 // due last, after every row of the transaction is written.
 func (x *sqlTx) save() error {
-	if err := x.saveFrom(0); err != nil {
-		return err
+	if err := x.saveFrom(0); err != nil || len(x.relock) > 0 {
+		return err // asOne says which runs come first
 	}
 	return x.wakeBlocked()
 }
@@ -603,6 +621,74 @@ func (x *sqlTx) saveFrom(i int) error {
 		}
 		if err := x.saveRun(st, m); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// asOne is a write's answer err, unless the runs it read without a lock must be
+// locked first: one it changed, or one another write changed since. Each was a
+// read of its own, so together they are one moment only when all of them are
+// still as they were read, in one statement at the end. That holds for a refusal
+// too: it may rest on a mix no moment had.
+func (x *sqlTx) asOne(err error) error {
+	if len(x.relock) > 0 {
+		return &relockError{ids: x.relock}
+	}
+	var ids []string
+	for _, id := range x.order {
+		if x.rows[id].peeked {
+			ids = append(ids, string(id))
+		}
+	}
+	for part := range slices.Chunk(ids, lockChunk) {
+		if again := x.sameAsRead(part); again != nil {
+			var re *relockError
+			if err != nil && !errors.As(again, &re) {
+				return err // the transaction is over: err says why
+			}
+			return again
+		}
+	}
+	return err
+}
+
+// sameAsRead answers relockError with the peeked runs that are not as they were
+// read. The database hashes them, so they do not travel a second time.
+func (x *sqlTx) sameAsRead(ids []string) error {
+	s := x.s
+	in := " IN (" + marks(len(ids)) + ")"
+	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id, -1, sha256(state) FROM "+s.name(tblRuns)+" WHERE id"+in+" AND pruned = 0 UNION ALL SELECT run, rev, sha256(data) FROM "+s.name(tblRecords)+" WHERE run"+in),
+		append(anys(ids), anys(ids)...)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	same := map[journal.RunID]int{}
+	for rows.Next() {
+		var id journal.RunID
+		var rev int64
+		var now []byte
+		if err := rows.Scan(&id, &rev, &now); err != nil {
+			return err
+		}
+		m := x.rows[id]
+		was, ok := m.read.blob, true
+		if rev >= 0 {
+			was, ok = m.recs[rev]
+		}
+		if sum := sha256.Sum256(was); ok && bytes.Equal(sum[:], now) {
+			same[id]++
+		} else {
+			same[id] = math.MinInt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if id := journal.RunID(id); same[id] != 1+len(x.rows[id].recs) {
+			x.relock = append(x.relock, id)
 		}
 	}
 	if len(x.relock) > 0 {
@@ -716,9 +802,11 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	}
 	needs := needsOf(st)
 	wake := wakeAt(st, m)
-	claim := wake
 	dead := deadAt(st, m)
-	m.deadAt, _ = dead.(int64)
+	if m.deadAt, _ = dead.(int64); m.deadAt == heldDown {
+		wake = nil // nor is it among the waiters of a key: a freed slot is for one that can take it
+	}
+	claim := wake
 	if m.paused || dead != nil { // endDead ends the second, no claim hands it out
 		claim = nil
 	} else if m.blocked != "" {

@@ -57,12 +57,19 @@ func uniqueViolation(err error) bool {
 }
 
 // retry runs fn until it succeeds, fails for another reason, or has been
-// aborted maxTxAttempts times, with a short random pause between runs.
+// aborted maxTxAttempts times, with a short random pause between runs. A write
+// that has runs to lock first (relockError) runs again at once and is not
+// counted: each time names runs it had not locked, so it comes to an end.
 func retry(ctx context.Context, again func(error) bool, fn func() error) error {
 	var err error
 	for i := 0; i < maxTxAttempts; i++ {
 		if err = fn(); err == nil || !again(err) {
 			return err
+		}
+		var re *relockError
+		if errors.As(err, &re) && ctx.Err() == nil {
+			i--
+			continue
 		}
 		d := time.Duration(1+rand.IntN(5<<i)) * time.Millisecond
 		select {

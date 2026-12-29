@@ -166,6 +166,7 @@ type deadFamily struct {
 type deadTree struct {
 	levels map[int][]string
 	above  map[int][]string    // the runs of a depth that have children in the next one
+	free   map[int][]string    // those of above that no claim held down yet
 	from   map[string]deadCall // by child
 	total  int
 	cut    bool // it left some for the next walk
@@ -256,7 +257,7 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 		if err != nil || st == nil || st.Status.Ended() {
 			return err
 		}
-		t = &deadTree{levels: map[int][]string{0: {string(f.root)}}, above: map[int][]string{}, from: map[string]deadCall{}}
+		t = &deadTree{levels: map[int][]string{0: {string(f.root)}}, above: map[int][]string{}, free: map[int][]string{}, from: map[string]deadCall{}}
 		down := []*journal.RunState{st}
 		for d := 0; len(down) > 0; d++ {
 			var ids []string
@@ -269,6 +270,9 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 					continue
 				}
 				t.above[d] = append(t.above[d], string(p.Run))
+				if x.rows[p.Run].deadAt != heldDown {
+					t.free[d] = append(t.free[d], string(p.Run))
+				}
 				ids = append(ids, live...)
 				for _, l := range p.Children {
 					c := t.from[string(l.Run)]
@@ -396,7 +400,7 @@ func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 	s := f.b.s
 	r := s.name(tblRuns)
 	for d := 1; d < len(t.levels); d++ {
-		for part := range slices.Chunk(t.above[d], lockChunk) {
+		for part := range slices.Chunk(t.free[d], lockChunk) {
 			err := s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
 				if err := x.waitLess(); err != nil {
 					return err
@@ -407,7 +411,7 @@ func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 				if dead, err := f.dead(x); err != nil || !dead {
 					return err
 				}
-				_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET dead_at = ?, claim_at = NULL WHERE id IN ("+marks(len(part))+") AND status NOT IN ('running', 'done', 'cancelled') AND pruned = 0"),
+				_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET dead_at = ?, claim_at = NULL, wake_at = NULL WHERE id IN ("+marks(len(part))+") AND status NOT IN ('running', 'done', 'cancelled') AND pruned = 0"),
 					append([]any{int64(heldDown)}, anys(part)...)...)
 				return err
 			})
