@@ -449,10 +449,10 @@ type Limiter interface {
 	// until a slot of that key is given back; false. The engine settles
 	// nothing after a false.
 	Admit(ctx context.Context, a Admission) (bool, error)
-	// Holding counts the queued and running holders of a key, for
-	// SkipWhenFull at start: failed and changed runs hold nothing. max is the
-	// key's stored cap, or the zero Limit (not Valid) when none is stored
-	// yet; the engine then judges by the LimitBy maximum.
+	// Holding counts the queued and running holders of a key: failed and
+	// changed runs hold nothing. max is the key's stored cap, or the zero
+	// Limit (not Valid) when none is stored yet. It is a reading for an
+	// operator; a start is judged by Create alone.
 	Holding(ctx context.Context, key string) (n int, max Limit, err error)
 }
 

@@ -117,7 +117,8 @@ func Poll(d time.Duration) Option { return optionFunc(func(o *options) { o.poll 
 // 0: thirty seconds. It is renewed about three times per lease.
 func Lease(d time.Duration) Option { return optionFunc(func(o *options) { o.lease = d }) }
 
-// Node names this process to the backend; "": a new id per Engine.
+// Node names this process to the backend; "": a new id per Engine. An
+// engine's second worker shows as "<id>/2", its third as "<id>/3".
 func Node(id string) Option { return optionFunc(func(o *options) { o.node = id }) }
 
 // StartOnly makes an engine that starts runs and reads them, and never runs

@@ -97,7 +97,8 @@ func (w *Worker) begin(ctx context.Context) error {
 const housekeepEvery = 5 * time.Minute
 
 // pruneChunk is how many runs one Prune call deletes; pruneChunks bounds the
-// calls of one round, so a backlog never holds the loop for long: the rest
+// calls of one round, and one lease its time, so neither a backlog nor a slow
+// store holds the loop for long: the rest
 // waits for the next round.
 const (
 	pruneChunk  = 500
@@ -136,6 +137,8 @@ func (w *Worker) prune(ctx context.Context) {
 		return
 	}
 	before := now.Add(-w.e.opt.retention)
+	ctx, cancel := w.e.bounded(ctx) // the round, not each call: a slow store never holds up claims and ticks for long
+	defer cancel()
 	for range pruneChunks {
 		var n int
 		err := w.e.backend(ctx, "Prune", func(ctx context.Context) (err error) { n, err = p.Prune(ctx, before, pruneChunk); return err })
@@ -181,7 +184,12 @@ func (w *Worker) claim(ctx context.Context) int {
 	}
 	w.state.claiming++
 	w.mu.Unlock()
-	req := ClaimRequest{Node: w.e.opt.node, Flows: w.served(), Max: max(free, 0), Lease: w.e.opt.lease, Holds: w.holds(),
+	defer func() { // also after a panic: Drain waits for it
+		w.mu.Lock()
+		w.state.claiming--
+		w.mu.Unlock()
+	}()
+	req := ClaimRequest{Node: w.node, Flows: w.served(), Max: max(free, 0), Lease: w.e.opt.lease, Holds: w.holds(),
 		LiveWithin: w.opt.liveWithin}
 	if len(w.opt.queues) > 0 && w.e.Has(CapQueue) {
 		req.Queues = w.opt.queues
@@ -201,9 +209,6 @@ func (w *Worker) claim(ctx context.Context) int {
 		w.passes.Add(1)
 		go w.runPass(ctx, c, sent)
 	}
-	w.mu.Lock()
-	w.state.claiming--
-	w.mu.Unlock()
 	return len(cs)
 }
 

@@ -30,33 +30,17 @@ func (e *Engine) SetLimit(ctx context.Context, key string, l Limit) error {
 	return nil
 }
 
-// admitStart checks a start's limits: the backend needs the ability, and a
-// key with SkipWhenFull whose queued and running holders fill it skips the
-// start (ErrSkipped).
-func (e *Engine) admitStart(ctx context.Context, nr *NewRun, keys []journal.LimitKey) error {
+// limitStart puts a start's limit keys on it. The backend's Create judges
+// the SkipWhenFull ones in its own write, after the start's key: a key that
+// names a run finds that run, however full its limit is (design 6.8).
+func (e *Engine) limitStart(nr *NewRun, keys []journal.LimitKey) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	lim, ok := e.be.(Limiter)
-	if !ok || !e.Has(CapLimits) {
+	if _, ok := e.be.(Limiter); !ok || !e.Has(CapLimits) {
 		return unsupported(CapLimits)
 	}
 	nr.Limits = keys
-	for _, k := range keys {
-		if !k.SkipWhenFull {
-			continue
-		}
-		n, cp, err := lim.Holding(ctx, k.Key)
-		if err != nil {
-			return err
-		}
-		if !cp.Valid() { // no cap stored yet: the LimitBy maximum
-			cp = Max(k.Max)
-		}
-		if c, capped := cp.N(); capped && n >= c {
-			return fmt.Errorf("%w: %s holds %d of %d", workflow.ErrSkipped, k.Key, n, c)
-		}
-	}
 	return nil
 }
 
@@ -95,13 +79,11 @@ func (p *pass) admit(k *keeper) bool {
 	}
 	a := Admission{Run: p.id, Lease: p.c.Lease, Keys: keys, Max: p.w.caps(k.ctx, keys)}
 	if a.Outside, err = p.w.outside(k.ctx, keys); err != nil {
-		p.e.logf(slog.LevelWarn, "HeldOutside failed: nothing admitted under the key", "run", p.id, "err", err)
-		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
+		p.notAdmitted(k, "HeldOutside failed: nothing admitted under the key", err)
 		return false
 	}
 	if a.RecheckAt, err = p.recheckAt(k.ctx, keys, a.Outside); err != nil {
-		p.e.logf(slog.LevelWarn, "admission: no clock", "run", p.id, "err", err)
-		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
+		p.notAdmitted(k, "admission: no clock", err)
 		return false
 	}
 	var admitted bool
@@ -109,14 +91,24 @@ func (p *pass) admit(k *keeper) bool {
 	switch {
 	case errors.Is(err, journal.ErrLeaseLost):
 		return false
-	case err != nil: // a store error that may last: due again after the delay
-		p.e.logf(slog.LevelWarn, "admission failed", "run", p.id, "err", err)
-		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
+	case err != nil:
+		p.notAdmitted(k, "admission failed", err)
 		return false
 	case !admitted: // Admit gave the run back itself, in its one write
 		return false
 	}
 	return true
+}
+
+// notAdmitted gives back a run whose admission failed: due now when the host
+// stops the pass, else after the give-back delay, since the error may last.
+func (p *pass) notAdmitted(k *keeper, what string, err error) {
+	if k.ctx.Err() != nil {
+		p.giveBack(k.ctx, 0, nil)
+		return
+	}
+	p.e.logf(slog.LevelWarn, what, "run", p.id, "err", err)
+	p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 }
 
 // recheckAt is when the claim looks again at a run refused for a full key
@@ -160,7 +152,15 @@ func (p *pass) limitKeys(ctx context.Context) ([]journal.LimitKey, error) {
 	if err != nil {
 		return nil, unopened{err}
 	}
-	return p.def.LimitKeys(plain)
+	return limitKeysOf(p.def, plain)
+}
+
+// limitKeysOf is def's keys of an input. The key functions are the flow's own
+// code, so one that panics is an error of the flow, never a give-back: the
+// same input would panic at every claim.
+func limitKeysOf(def workflow.Definition, plain []byte) (keys []journal.LimitKey, err error) {
+	err = guard("LimitBy key", func() (err error) { keys, err = def.LimitKeys(plain); return err })
+	return keys, err
 }
 
 // refuse ends a pass that could not compute the run's limits, as the body's

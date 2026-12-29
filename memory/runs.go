@@ -67,7 +67,7 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 		}
 		st.DueAt = now
 		if nr.DueAt.After(now) {
-			st.DueAt = nr.DueAt
+			st.DueAt, st.TimeoutFrom = nr.DueAt, nr.DueAt // a delayed run's timeout counts from its due time
 		}
 		b.meta[nr.ID] = &meta{keepKey: nr.KeepKey, library: nr.LibraryKey, source: nr.Source, tick: nr.Tick, queue: nr.Queue,
 			priority: nr.Priority, limits: nr.Limits, reserved: reservedKeys(nr.Limits)}

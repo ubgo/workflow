@@ -23,8 +23,11 @@ import (
 const fireBatch = 32
 
 // misfireGrace is how late a tick may fire and still count as on time: a tick
-// found within it fires under every policy.
+// found within it fires under every policy. On an engine that polls less often
+// than that, it is two polls, since a healthy worker finds a tick that late.
 const misfireGrace = time.Minute
+
+func (e *Engine) misfireGrace() time.Duration { return max(misfireGrace, 2*e.opt.poll) }
 
 // Schedule adds schedules declared in code; Start writes each to the backend
 // under its Revision (design 6.7).
@@ -115,13 +118,16 @@ func (e *Engine) scheduler() (Scheduler, error) {
 // fireDue starts the runs of due schedule ticks: for each tick, its run
 // first, under the tick key, then the compare-and-set on the next fire time.
 // A crash between the two leaves the time where it was; the next caller
-// finds the run made. It returns how many schedules it moved.
+// finds the run made. A schedule whose tick failed is tried again at the next
+// step. It returns how many schedules it moved.
 func (w *Worker) fireDue(ctx context.Context) int {
 	sc, err := w.e.scheduler()
 	if err != nil {
 		return 0
 	}
-	rows, err := sc.FireDue(ctx, fireBatch)
+	// a schedule whose tick failed stays due and is listed again: ask for that
+	// many more, so the others still get their turn
+	rows, err := sc.FireDue(ctx, fireBatch+w.stuck)
 	if err != nil {
 		if ctx.Err() == nil {
 			w.e.logf(slog.LevelWarn, "fire due schedules failed", "err", err)
@@ -129,9 +135,11 @@ func (w *Worker) fireDue(ctx context.Context) int {
 		return 0
 	}
 	n := 0
+	w.stuck = 0
 	for _, r := range rows {
 		moved, err := w.e.fireOne(ctx, sc, r)
 		if err != nil {
+			w.stuck++
 			if ctx.Err() == nil {
 				w.e.logf(slog.LevelWarn, "schedule tick failed", "flow", r.Def.Flow, "schedule", r.Def.Name, "err", err)
 			}
@@ -151,7 +159,7 @@ func (e *Engine) fireOne(ctx context.Context, sc Scheduler, r ScheduleRow) (bool
 	if err != nil {
 		return false, err
 	}
-	ticks, next, err := dueTicks(r, now)
+	ticks, next, err := dueTicks(r, now, e.misfireGrace())
 	if err != nil {
 		return false, err
 	}
@@ -174,10 +182,10 @@ func (e *Engine) fireOne(ctx context.Context, sc Scheduler, r ScheduleRow) (bool
 
 // dueTicks are the ticks from the row's next fire time up to now that its
 // misfire policy fires, and the next fire time after them. A tick within
-// misfireGrace of now is on time under every policy; older ones are missed:
+// grace of now is on time under every policy; older ones are missed:
 // Skip fires none, FireOnce the latest, FireAll each (at most fireBatch per
 // step, the rest at the next). A Window drops missed ticks older than it.
-func dueTicks(r ScheduleRow, now time.Time) ([]time.Time, time.Time, error) {
+func dueTicks(r ScheduleRow, now time.Time, grace time.Duration) ([]time.Time, time.Time, error) {
 	s, err := cron.Parse(r.Def.Spec.Expr)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -187,7 +195,7 @@ func dueTicks(r ScheduleRow, now time.Time) ([]time.Time, time.Time, error) {
 	t := r.Next
 	for ; !t.IsZero() && !t.After(now); t = s.Next(t, loc) {
 		switch {
-		case now.Sub(t) <= misfireGrace:
+		case now.Sub(t) <= grace:
 			onTime = append(onTime, t)
 		case r.Def.Window > 0 && now.Sub(t) > r.Def.Window:
 		case r.Def.Misfire == workflow.FireAll:
@@ -261,7 +269,8 @@ func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.T
 }
 
 // tickRun is the run of one tick: under the tick's key, kept, pinned to the
-// flow's current version (Version 0), its input the row's.
+// flow's current version (Version 0). createTick seals its input, once the
+// interceptors have settled the labels a codec may pick its key by.
 func (e *Engine) tickRun(ctx context.Context, d workflow.ScheduleDef, t time.Time) (nr NewRun, err error) {
 	codec := e.opt.codec
 	key := d.TickKey(t)
@@ -271,30 +280,26 @@ func (e *Engine) tickRun(ctx context.Context, d workflow.ScheduleDef, t time.Tim
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, d.Input); err != nil {
 		return NewRun{}, err
 	}
-	info := journal.CodecInfo{Run: nr.ID, RunKey: key, Flow: d.Flow, Payload: journal.PayloadInput}
-	if nr.Input, err = hostkit.Seal(ctx, codec, info, d.Input); err != nil {
-		return NewRun{}, err
-	}
 	return nr, nil
 }
 
 // createTick writes the run of one tick. A tick of a SkipIfRunning schedule
 // whose slot is held makes no run.
 func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.Time, nr NewRun) (workflow.RunID, bool, error) {
-	key := nr.Key
+	var err error
+	info := journal.CodecInfo{Run: nr.ID, RunKey: nr.Key, Flow: d.Flow, Payload: journal.PayloadInput, Labels: nr.Labels}
+	if nr.Input, err = hostkit.Seal(ctx, e.opt.codec, info, d.Input); err != nil {
+		return "", false, err
+	}
 	if d.SkipIfRunning {
-		err := e.admitStart(ctx, &nr, []journal.LimitKey{{Key: d.Slot(), Max: 1, SkipWhenFull: true}})
-		if errors.Is(err, workflow.ErrSkipped) {
-			return e.skippedTick(ctx, d, t, key)
-		}
-		if err != nil {
+		if err := e.limitStart(&nr, []journal.LimitKey{{Key: d.Slot(), Max: 1, SkipWhenFull: true}}); err != nil {
 			return "", false, err
 		}
 	}
 	var cs []Created
-	err := e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = e.be.Create(ctx, nr); return err })
-	if d.SkipIfRunning && errors.Is(err, workflow.ErrSkipped) { // lost the slot to another start after the pre-check
-		return e.skippedTick(ctx, d, t, key)
+	err = e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = e.be.Create(ctx, nr); return err })
+	if d.SkipIfRunning && errors.Is(err, workflow.ErrSkipped) {
+		return e.skippedTick(ctx, d, t, nr.Key)
 	}
 	if err != nil {
 		return "", false, err
@@ -302,6 +307,7 @@ func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.
 	if len(cs) != 1 {
 		return "", false, fmt.Errorf("engine: the backend answered one tick with %d runs", len(cs))
 	}
+	e.noticeCreated([]NewRun{nr}, cs)
 	e.wake.Notify()
 	return cs[0].ID, cs[0].Existing, nil
 }

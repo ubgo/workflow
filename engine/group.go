@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/internal/hostkit"
@@ -65,7 +66,7 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 	}
 	codec := s.e.opt.codec
 	nr := NewRun{ID: journal.NewRunID(), Flow: req.Child.Name(), Key: it.Key, Instance: journal.NewInstanceID(), LibraryKey: true,
-		Codec: codec.Name(), Writer: req.Writer, KeyHash: req.KeyHash, Version: version, Dry: req.DryRun, Labels: req.ParentTags,
+		Codec: codec.Name(), Writer: req.Writer, KeyHash: req.KeyHash, Version: version, Dry: req.DryRun, Labels: maps.Clone(req.ParentTags),
 		Queue: req.Queue, KeepDone: req.KeepDone, KeepCompensated: it.KeepCompensated, DropSignals: req.DropTaken,
 		Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size,
 			Each: req.Each, Counts: req.Counts, Detached: req.Detached}}
@@ -79,12 +80,8 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, it.Input); err != nil {
 		return NewRun{}, err
 	}
-	info := journal.CodecInfo{Run: nr.ID, RunKey: it.Key, Flow: nr.Flow, Payload: journal.PayloadInput, Labels: nr.Labels}
-	if nr.Input, err = hostkit.Seal(ctx, codec, info, it.Input); err != nil {
-		return NewRun{}, err
-	}
 	if d, ok := req.Child.(workflow.Definition); ok {
-		keys, err := d.LimitKeys(it.Input)
+		keys, err := limitKeysOf(d, it.Input)
 		if err != nil {
 			return NewRun{}, err
 		}
@@ -94,6 +91,11 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		nr.Limits = keys
 	}
 	if err := s.e.interceptChild(ctx, &nr, it.Input, workflow.RunRef{Flow: s.parent.Flow, ID: req.Parent}); err != nil {
+		return NewRun{}, err
+	}
+	// sealed last: a codec may pick its key by the labels the interceptors settled
+	info := journal.CodecInfo{Run: nr.ID, RunKey: it.Key, Flow: nr.Flow, Payload: journal.PayloadInput, Labels: nr.Labels}
+	if nr.Input, err = hostkit.Seal(ctx, codec, info, it.Input); err != nil {
 		return NewRun{}, err
 	}
 	return nr, nil

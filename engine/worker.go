@@ -15,6 +15,7 @@ import (
 // Worker claims runs of the flows registered with it and runs their passes.
 type Worker struct {
 	e      *Engine
+	node   string // the engine's node; of its second worker "<node>/2", and so on
 	opt    workerOptions
 	mu     sync.Mutex
 	defs   map[string]map[int]workflow.Definition
@@ -24,6 +25,7 @@ type Worker struct {
 	freed  *waker // a pass ended, so a slot is free
 	looped *waker // a loop step ended (Idle)
 	stop   context.CancelCauseFunc
+	stuck  int // schedules whose tick failed in the last step; the loop's own
 }
 
 type workerState struct {
@@ -115,6 +117,10 @@ func (e *Engine) Worker(opts ...WorkerOption) *Worker {
 	}
 	w := &Worker{e: e, opt: o, defs: map[string]map[int]workflow.Definition{}, freed: newWaker(), looped: newWaker()}
 	e.mu.Lock()
+	w.node = e.opt.node
+	if n := len(e.workers); n > 0 { // a node declares one list of flows, so a second worker is a node of its own
+		w.node = fmt.Sprintf("%s/%d", e.opt.node, n+1)
+	}
 	e.workers = append(e.workers, w)
 	e.mu.Unlock()
 	return w
