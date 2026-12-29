@@ -23,7 +23,7 @@ type RetryPolicy struct {
 	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
 	Max      time.Duration // the longest delay; 0: no bound
 	Jitter   float64       // 0.2 moves each delay by up to 20% either way
-	Until    time.Duration // no try starts this long after the first one, also when the run was stopped meanwhile; 0: none
+	Until    time.Duration // no try starts this long after the first one, also when the run was stopped or waited in a queue meanwhile; well above the worker's poll; 0: none
 	// DelayFor chooses the delay for an error: true waits that long, false
 	// uses the backoff. It never stops a retry; Permanent does.
 	DelayFor func(err error) (time.Duration, bool)
@@ -171,6 +171,9 @@ func (t *ErrorCodes) late(what string, cut bool, last *journal.SavedError) *jour
 		return t.save(err)
 	case snoozeCode(last):
 		return t.save(snoozeLimit(fmt.Sprintf("the %s's snooze ended past its policy's Until", what)))
+	}
+	if last == nil || last.Msg == "" { // no store of ours keeps one like that
+		return t.save(fmt.Errorf("workflow: no other try of the %s may start past its policy's Until, and nobody saved why the last one failed", what))
 	}
 	return last
 }

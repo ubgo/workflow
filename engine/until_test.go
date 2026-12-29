@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -92,6 +93,38 @@ func TestNoWorkerStartsATryPastUntil(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// A job that waits for a limit slot longer than its Until was never tried, so
+// it is not late: it runs when the slot is free.
+func TestAWaitForASlotIsNoLateTry(t *testing.T) {
+	r := newFakeRig(t, engine.Lease(100*time.Hour)) // a keeps the slot over the jump
+	free, began := make(chan struct{}), make(chan string, 2)
+	fl := workflow.Define("slot", func(_ workflow.Ctx, in string) (string, error) {
+		began <- in
+		if in == "a" {
+			hold(t, free)
+		}
+		return "ok " + in, nil
+	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3, Until: time.Hour})).LimitBy(1, func(string) string { return "slot:k" })
+	a, err := fl.Start(r.ctx, r.eng, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.worker(r.eng, defs(fl), engine.Slots(4))
+	recv(t, began, "a")
+	b, err := fl.Start(r.ctx, r.eng, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // twenty polls: b is claimed and refused
+	r.fk.Advance(66 * time.Minute)
+	close(free)
+	for h, want := range map[workflow.Handle[string]]string{a: "ok a", b: "ok b"} {
+		if out, err := h.Result(r.ctx); out != want || err != nil {
+			t.Errorf("%q %v, want %q", out, err, want)
 		}
 	}
 }

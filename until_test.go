@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -120,25 +121,118 @@ func TestNoTryStartsPastUntil(t *testing.T) {
 	}
 }
 
-// A second try that was cut off is an unknown outcome too. The error of the
-// first is quoted, and not matched: it says nothing about the second.
+// A second try that was cut off is an unknown outcome too. How the first ended
+// is quoted, and not matched: it says nothing about the second.
 func TestALateCutOffQuotesTheLastError(t *testing.T) {
 	busy := errors.New("busy")
-	codes := workflow.NewErrorCodes()
-	codes.MustRegister("shop/busy", busy)
-	l, st, clk := &late{}, journal.NewMemoryJournal(), clock.NewFake(time.Now())
-	ctx, cancel := context.WithCancel(bg)
-	l.reply = func() (string, error) {
-		l.reply = func() (string, error) { cancel(); return "", busy }
-		return "", busy
+	for _, job := range []bool{false, true} {
+		codes := workflow.NewErrorCodes()
+		codes.MustRegister("shop/busy", busy)
+		l, st, clk := &late{}, journal.NewMemoryJournal(), clock.NewFake(time.Now())
+		ctx, cancel := context.WithCancel(bg)
+		l.reply = func() (string, error) {
+			l.reply = func() (string, error) { cancel(); return "", busy }
+			return "", busy
+		}
+		opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(clk), workflow.WithErrors(codes)}
+		_, _ = workflow.RunInline(ctx, l.flow(job), "42", opts...)
+		clk.Advance(72 * time.Hour)
+		_, err := workflow.RunInline(bg, l.flow(job), "42", opts...)
+		if len(l.keys) != 2 || err == nil || !strings.Contains(err.Error(), "nobody knows whether it acted (the last error: busy)") || errors.Is(err, busy) {
+			t.Fatalf("job %v: %d tries, %v", job, len(l.keys), err)
+		}
 	}
-	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(clk), workflow.WithErrors(codes)}
-	_, _ = workflow.RunInline(ctx, l.flow(false), "42", opts...)
-	clk.Advance(72 * time.Hour)
-	_, err := workflow.RunInline(bg, l.flow(false), "42", opts...)
-	if len(l.keys) != 2 || err == nil || !strings.Contains(err.Error(), "nobody knows whether it acted (the last error: busy)") || errors.Is(err, busy) {
+}
+
+// What never began is never late: a job whose host could not read its input,
+// and a flow that was stopped before its first call, with a JobRetry that is
+// not its policy.
+func TestWhatNeverBeganIsNotLate(t *testing.T) {
+	l, st, clk := &late{}, journal.NewMemoryJournal(), clock.NewFake(time.Now())
+	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(clk)}
+	locked := &gate{Codec: codec.JSON(), read: func() error { return &journal.MissingKeyError{Need: "seal:k7"} }}
+	if _, err := workflow.RunInline(bg, l.flow(true), "42", append(opts, workflow.Store(journal.WithCodec(st, locked)))...); err == nil || len(l.keys) != 0 {
+		t.Fatal("the host has no key:", err)
+	}
+	clk.Advance(2 * time.Hour)
+	if out, err := workflow.RunInline(bg, l.flow(true), "42", append(opts, workflow.Store(journal.WithCodec(st, &gate{Codec: codec.JSON()})))...); out != "paid" || err != nil {
+		t.Fatalf("%q %v", out, err)
+	}
+
+	l, st = &late{}, journal.NewMemoryJournal()
+	fl := workflow.Define("flow", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Run(ctx, "pay", l.work) }, workflow.JobRetry(anHour))
+	opts = []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("f"), workflow.Clock(clk)}
+	ctx, cancel := context.WithCancel(bg)
+	stop := workflow.Hook(workflow.Hooks{Before: func(ctx context.Context, _ workflow.CallInfo) context.Context { cancel(); return ctx }})
+	if _, err := workflow.RunInline(ctx, fl, "42", append(opts, stop)...); !errors.Is(err, context.Canceled) || len(l.keys) != 0 {
+		t.Fatal(err, l.keys)
+	}
+	clk.Advance(5 * time.Hour)
+	if out, err := workflow.RunInline(bg, fl, "42", opts...); out != "paid" || err != nil {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+// A job's bound is read when its body is about to start, not when the pass
+// began: opening the input may take long.
+func TestASlowCodecMakesAJobLate(t *testing.T) {
+	l, clk := &late{reply: func() (string, error) { return "", errors.New("busy") }}, clock.NewFake(time.Now())
+	n := 0
+	slow := &gate{Codec: codec.JSON(), read: func() error {
+		if n++; n > 1 {
+			clk.Advance(2 * time.Hour)
+		}
+		return nil
+	}}
+	if _, err := workflow.RunInline(bg, l.flow(true), "42", workflow.Clock(clk), workflow.Store(journal.WithCodec(journal.NewMemoryJournal(), slow))); err == nil || !strings.Contains(err.Error(), "busy") || len(l.keys) != 1 {
 		t.Fatalf("%d tries, %v", len(l.keys), err)
 	}
+}
+
+// gate is the plain codec behind a step of the test's own.
+type gate struct {
+	journal.Codec
+	read func() error
+}
+
+func (g *gate) Name() string { return "gate" }
+
+func (g *gate) Unmarshal(ctx context.Context, info journal.CodecInfo, b []byte, v any) error {
+	if g.read != nil && info.Payload == journal.PayloadInput {
+		if err := g.read(); err != nil {
+			return err
+		}
+	}
+	return g.Codec.Unmarshal(ctx, info, b, v)
+}
+
+// A retry with no saved error is no store's of ours. It still ends with words,
+// and with no definite no.
+func TestALateRetryWithNoSavedErrorSaysSo(t *testing.T) {
+	l, st, clk := &late{reply: func() (string, error) { return "", errors.New("busy") }}, journal.NewMemoryJournal(), clock.NewFake(time.Now())
+	ctx, cancel := context.WithCancel(bg)
+	saved := workflow.Observe(func(o workflow.Observed) {
+		if o.Record.Status == journal.StatusRetry {
+			cancel()
+		}
+	})
+	opts := []workflow.InlineOption{workflow.RunIDOf("r"), workflow.Clock(clk)}
+	_, _ = workflow.RunInline(ctx, l.flow(false), "42", append(opts, workflow.Store(st), saved)...)
+	clk.Advance(72 * time.Hour)
+	_, err := workflow.RunInline(bg, l.flow(false), "42", append(opts, workflow.Store(noErrs{st}))...)
+	if err == nil || !strings.Contains(err.Error(), "nobody saved why the last one failed") || workflow.IsPermanent(err) || len(l.keys) != 1 {
+		t.Fatalf("%d tries, %v", len(l.keys), err)
+	}
+}
+
+type noErrs struct{ journal.InlineStore }
+
+func (s noErrs) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
+	snap, err := s.InlineStore.Snapshot(ctx, run)
+	for i := range snap.Records {
+		snap.Records[i].Err = nil
+	}
+	return snap, err
 }
 
 // A Before that blocks past the bound: the try does not start, and its After

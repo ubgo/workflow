@@ -266,7 +266,7 @@ func (s *checkSettings) review(t TB, h History) {
 			t.Logf("workflowtest: %s (%s) does not say it sends its CallKey (Keyed), only reads (ReadOnly) or has no effect (NoEffect): a crash or a reset may repeat its effect", r.Key, r.Action)
 		}
 		if (r.Kind == journal.KindDo || r.Kind == journal.KindRun) && r.Status == journal.StatusFailed && r.Tries == 1 && !r.Definite {
-			t.Logf("workflowtest: %s failed at its only try: it has no Retry", r.Key)
+			t.Logf("workflowtest: %s failed at its only try: Retry gives a call more", r.Key)
 		}
 		if r.Kind == journal.KindSpawn && (h.Status == journal.RunDone || h.Status == journal.RunContinued) && !r.Detached && !readGroup(h, r) && closedLive(h) {
 			t.Errorf("workflowtest: the flow ended and cancelled the children of %s, whose group it never waited on: add Detach to a fire-and-forget Spawn", r.Key)
