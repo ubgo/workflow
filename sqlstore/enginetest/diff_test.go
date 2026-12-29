@@ -394,18 +394,21 @@ func (d *diff) step(i int) {
 			for range 10000 {
 				k, err := p(ctx, engine.PruneRequest{Before: before, KeysBefore: keys, N: n})
 				sum += k
-				if err != nil || k < n {
+				if err != nil {
 					return sum, err
 				}
+				if k < n {
+					break
+				}
 			}
-			return sum, nil
+			// sqlstore forgets up to n keys a call, memory all of them: a last call with room for all.
+			k, err := p(ctx, engine.PruneRequest{Before: before, KeysBefore: keys, N: 10000})
+			return sum + k, err
 		}
 		a, ea := total(d.mem.Prune)
 		b, eb := total(d.sql.Prune)
 		if d.same("prune", ea, eb) {
-			if keys.IsZero() { // sqlstore counts the keys it forgets too
-				d.eq("prune", a, b)
-			}
+			d.eq("prune", a, b)
 		}
 	case op < 98:
 		id, v := d.anyID(), 1+d.rnd.IntN(2)

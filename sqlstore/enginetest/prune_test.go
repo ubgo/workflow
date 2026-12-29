@@ -77,14 +77,44 @@ func TestPruneForgetsKeptKeysAfterTheWindow(t *testing.T) {
 			t.Fatalf("the kept key inside its window: %s %s, %v; want run %s done", row.ID, row.Status, err, old)
 		}
 		r.clk.Advance(48 * time.Hour)
-		if got := r.prune(10); got != 1 {
-			t.Fatalf("prune past the window took %d rows, want the kept key's", got)
+		if got := r.prune(10); got != 0 {
+			t.Fatalf("prune past the window answers %d, want 0: a forgotten key is no run", got)
 		}
 		if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: old}); err == nil {
 			t.Fatalf("run %s is still kept past the kept-keys window", old)
 		}
 		if next := r.done("acct-1", true); next == old {
 			t.Fatalf("the key past its window still names run %s", old)
+		}
+	})
+}
+
+// TestPruneBoundsRunsAndKeysApart: N bounds the runs of one prune and, by
+// itself, the kept keys it forgets; its answer counts the runs.
+func TestPruneBoundsRunsAndKeysApart(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newPruneRig(t, e)
+		for _, k := range []string{"a", "b", "c"} {
+			r.done(k, true)
+		}
+		r.clk.Advance(time.Hour)
+		if got := r.prune(10); got != 3 {
+			t.Fatalf("pruned %d runs, want 3", got)
+		}
+		r.clk.Advance(72 * time.Hour)
+		for range 3 {
+			r.done("", false)
+		}
+		r.clk.Advance(time.Hour)
+		for i, want := range []struct{ runs, rows int }{{2, 2}, {1, 0}, {0, 0}} { // rows: what is left of 3 runs and 3 keys
+			got := r.prune(2)
+			var rows int
+			if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+runsTable(e, r.loc)).Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			if got != want.runs || rows != want.rows {
+				t.Fatalf("prune %d of at most 2: answers %d and leaves %d rows, want %d and %d", i+1, got, rows, want.runs, want.rows)
+			}
 		}
 	})
 }

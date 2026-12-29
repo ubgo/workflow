@@ -22,6 +22,8 @@ const pruneRead = 500
 // tree goes from its root down. A kept key keeps its row, marked pruned, with
 // its final status and its start input's fingerprint, until KeysBefore; any
 // other run's rows are deleted.
+// Up to N kept keys past KeysBefore are forgotten as well; the answer counts
+// runs alone.
 //
 // It is a run of short transactions, each of which keeps what it did: a call
 // that is cut off loses nothing, and no other run's row is held for long. With
@@ -49,18 +51,20 @@ func (b *Backend) Prune(ctx context.Context, req engine.PruneRequest) (int, erro
 	if _, err := b.tellAll(ctx); err != nil {
 		return pruned, err
 	}
-	if pruned >= req.N {
-		return pruned, nil
+	for left := req.N; left > 0; {
+		n := 0
+		err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) (err error) {
+			n, err = x.forgetKeptKeys(req.KeysBefore, min(left, pruneRead))
+			return err
+		})
+		if err != nil {
+			return pruned, err
+		}
+		if left -= n; n < pruneRead {
+			break
+		}
 	}
-	gone := 0
-	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) (err error) {
-		gone, err = x.forgetKeptKeys(req.KeysBefore, req.N-pruned)
-		return err
-	})
-	if err != nil {
-		return pruned, err
-	}
-	return pruned + gone, nil
+	return pruned, nil
 }
 
 // victim is a final run Prune may take.

@@ -171,8 +171,11 @@ func TestForgetLeavesARowInOtherHands(t *testing.T) {
 		t.Fatalf("beside the held row: %d pruned, %v; want none, at once", n, err)
 	}
 	release()
-	if n, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 10}); err != nil || n != 1 {
-		t.Fatalf("once it is free: %d pruned, %v; want 1", n, err)
+	if n, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 10}); err != nil || n != 0 {
+		t.Fatalf("once it is free: %d pruned, %v; want no run", n, err)
+	}
+	if _, err := r.be.Get(r.ctx, workflow.RunRef{Flow: "pr", Key: "k"}); err == nil {
+		t.Fatal("once its row is free the key is still kept")
 	}
 }
 
