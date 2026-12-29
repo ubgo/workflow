@@ -31,15 +31,15 @@ func (d *deadNode) Renew(context.Context, workflow.RunID, journal.Lease, time.Du
 	return false, nil
 }
 
-func (d *deadNode) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, error) {
+func (d *deadNode) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 	if d.claimed.Load() {
-		return nil, nil
+		return nil, nil, nil
 	}
-	c, err := d.Backend.Claim(ctx, req)
+	c, changes, err := d.Backend.Claim(ctx, req)
 	if len(c) > 0 {
 		d.claimed.Store(true)
 	}
-	return c, err
+	return c, changes, err
 }
 
 // hangAction blocks until release is closed, whatever its ctx says.
