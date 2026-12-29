@@ -2,12 +2,14 @@ package backendtest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
 
 func init() {
+	register("signal/is-stamped-when-it-is-kept", signalStamped)
 	register("signal/race-sets-the-wake-flag", signalRace)
 	register("signal/no-signal-stays-waiting", signalQuiet)
 }
@@ -67,4 +69,18 @@ func signalQuiet(t *testing.T, h Harness) {
 		t.Fatal(err)
 	}
 	f.claimOne("sig", id)
+}
+
+// signalStamped: a signal with no time of its own arrives when the backend
+// keeps it, by the backend's clock (design 6.5).
+func signalStamped(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.one("ss")
+	before := f.now()
+	f.wait(10 * time.Millisecond)
+	f.no("deliver", only(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`), DeliveryID: "d1"})))
+	got := f.signals(id, "go")
+	if len(got) != 1 || !got[0].At.After(before) || got[0].At.After(f.now()) {
+		t.Fatalf("the kept signals %+v; want one, stamped between %v and now", got, before)
+	}
 }

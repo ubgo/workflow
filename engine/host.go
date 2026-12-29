@@ -19,7 +19,7 @@ func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow
 
 // start is Start past the interceptors.
 func (e *Engine) start(ctx context.Context, req workflow.StartRequest, origin seal.Origin) (workflow.RunRef, error) {
-	return e.startWith(ctx, req, origin, func(ctx context.Context, nr NewRun) ([]Created, error) {
+	return e.startWith(ctx, req, origin, e.be.Get, func(ctx context.Context, nr NewRun) ([]Created, error) {
 		cs, err := e.be.Create(ctx, nr)
 		if err == nil {
 			e.noticeCreated([]NewRun{nr}, cs)
@@ -28,11 +28,16 @@ func (e *Engine) start(ctx context.Context, req workflow.StartRequest, origin se
 	})
 }
 
+// getRun reads a run row.
+type getRun = func(ctx context.Context, ref workflow.RunRef) (RunRow, error)
+
 // startWith builds the run and writes it with create: the backend's Create,
-// or its StartTx in the app's transaction. origin is the one taken at entry.
-func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origin seal.Origin, create func(context.Context, NewRun) ([]Created, error)) (workflow.RunRef, error) {
+// or its StartTx in the app's transaction; get is the read that belongs to it,
+// Get or GetTx: a start in the app's transaction reads nothing beside it.
+// origin is the one taken at entry.
+func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun, create func(context.Context, NewRun) ([]Created, error)) (workflow.RunRef, error) {
 	ref := workflow.RunRef{Flow: req.Flow}
-	nr, err := e.newRun(ctx, req, origin)
+	nr, err := e.newRun(ctx, req, origin, get)
 	if err != nil {
 		return ref, err
 	}
@@ -73,7 +78,7 @@ func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origi
 // newRun is a start as the backend writes it: the input sealed through the
 // codec, its fingerprint and the run's ids; origin says whether the library
 // made its key and whether it is a dry run's.
-func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin seal.Origin) (NewRun, error) {
+func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun) (NewRun, error) {
 	if req.Flow == "" || len(req.Input) == 0 {
 		return NewRun{}, fmt.Errorf("%w: a start needs a flow and an input", workflow.ErrMisuse)
 	}
@@ -92,7 +97,7 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 	nr := NewRun{ID: journal.NewRunID(), Flow: req.Flow, Key: req.Key, KeepKey: req.KeepKey, Instance: journal.NewInstanceID(),
 		LibraryKey: origin.FromLibrary(), Writer: req.Writer, Version: req.Version, Dry: origin.Dry(), Labels: req.Labels,
 		Source: req.Source, DueAt: req.At, Queue: req.Queue, Priority: req.Priority, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec)}
-	scheme, err := e.schemeFor(ctx, req.Flow, req.Key, nr.KeyHash)
+	scheme, err := schemeFor(ctx, get, req.Flow, req.Key, nr.KeyHash)
 	if err != nil {
 		return NewRun{}, err
 	}
@@ -128,11 +133,11 @@ func (e *Engine) reserved(req workflow.StartRequest) error {
 
 // schemeFor is the hash scheme an input is compared under: the scheme of the
 // run its key names, else this host's.
-func (e *Engine) schemeFor(ctx context.Context, flow, key, own string) (string, error) {
+func schemeFor(ctx context.Context, get getRun, flow, key, own string) (string, error) {
 	if key == "" {
 		return own, nil
 	}
-	row, err := e.be.Get(ctx, workflow.RunRef{Flow: flow, Key: key})
+	row, err := get(ctx, workflow.RunRef{Flow: flow, Key: key})
 	switch {
 	case errors.Is(err, workflow.ErrNotFound):
 		return own, nil
@@ -155,7 +160,9 @@ func (e *Engine) bodyOrAny(flow string, version int) (workflow.Definition, bool)
 }
 
 // signalRecord is a delivery as the journal keeps it: checked against a body
-// of the flow when one is registered here, then sealed.
+// of the flow when one is registered here, then sealed. It has no time: the
+// signal arrives when the backend keeps it, so the backend stamps it in that
+// write (design 6.5), and one that waited for a lock is not early.
 func (e *Engine) signalRecord(ctx context.Context, flow string, info journal.CodecInfo, d workflow.Delivery) (journal.Record, error) {
 	if def, ok := e.anyBody(flow); ok {
 		if err := def.CheckSignal(d.Signal, d.Payload); err != nil {
@@ -167,11 +174,7 @@ func (e *Engine) signalRecord(ctx context.Context, flow string, info journal.Cod
 	if err != nil {
 		return journal.Record{}, err
 	}
-	now, err := e.now(ctx)
-	if err != nil {
-		return journal.Record{}, err
-	}
-	return journal.Record{ID: d.Signal, Output: out, Codec: e.opt.codec.Name(), Writer: d.Writer, DeliveryID: d.ID, At: now}, nil
+	return journal.Record{ID: d.Signal, Output: out, Codec: e.opt.codec.Name(), Writer: d.Writer, DeliveryID: d.ID}, nil
 }
 
 // Deliver implements workflow.Host.

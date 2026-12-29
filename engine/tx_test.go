@@ -54,6 +54,10 @@ type txMemory struct {
 	txs []*sql.Tx
 }
 
+func (m *txMemory) GetTx(ctx context.Context, _ *sql.Tx, ref workflow.RunRef) (engine.RunRow, error) {
+	return m.Backend.Get(ctx, ref)
+}
+
 func (m *txMemory) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRun) ([]engine.Created, error) {
 	m.mu.Lock()
 	m.txs = append(m.txs, tx)
@@ -163,3 +167,67 @@ func (m *txMemory) Has(c engine.Capability) bool { return c == engine.CapTx || m
 
 // Has adds CapNotify to what memory declares.
 func (l *listening) Has(c engine.Capability) bool { return c == engine.CapNotify || l.Backend.Has(c) }
+
+// usedUp is a backend whose pool the app's transaction has used up: every
+// call that is not made in that transaction would wait for ever.
+type usedUp struct {
+	*txMemory
+	t *testing.T
+}
+
+func (u *usedUp) blocked(what string) error {
+	u.t.Errorf("%s asks for a second connection inside the app's transaction", what)
+	return errors.New("no connection")
+}
+
+func (u *usedUp) Get(context.Context, workflow.RunRef) (engine.RunRow, error) {
+	return engine.RunRow{}, u.blocked("Get")
+}
+func (u *usedUp) Now(context.Context) (time.Time, error) { return time.Time{}, u.blocked("Now") }
+func (u *usedUp) Versions(context.Context) ([]engine.VersionCount, error) {
+	return nil, u.blocked("Versions")
+}
+func (u *usedUp) Create(context.Context, ...engine.NewRun) ([]engine.Created, error) {
+	return nil, u.blocked("Create")
+}
+func (u *usedUp) Deliver(context.Context, journal.RunID, journal.Record) ([]journal.Change, error) {
+	return nil, u.blocked("Deliver")
+}
+
+// A start in the app's transaction, of any kind, reads and writes through
+// that transaction alone, so a pool of one connection is enough.
+func TestStartTxUsesOneConnection(t *testing.T) {
+	tm := &txMemory{Backend: memory.New()} // GetTx and StartTx go to it
+	eng := engine.New(&usedUp{txMemory: tm, t: t}, engine.InterceptStart(func(ctx context.Context, q workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+		return next(ctx, q)
+	}))
+	if err := eng.Worker().Register(txFlow); err != nil {
+		t.Fatal(err)
+	}
+	host, ctx := eng.Tx(nopTxFor(t)), context.Background()
+	limited := txFlow.LimitBy(1, func(in) string { return "k" })
+	for name, start := range map[string]func() error{
+		"plain": func() error { _, err := txFlow.Start(ctx, host, in{ID: "a"}); return err },
+		"keyed": func() error { _, err := txFlow.Start(ctx, host, in{ID: "a"}, workflow.Key("k1")); return err },
+		"keyed, kept": func() error {
+			_, err := txFlow.Start(ctx, host, in{ID: "a"}, workflow.Key("k2"), workflow.KeepKey())
+			return err
+		},
+		"delayed": func() error {
+			_, err := txFlow.Start(ctx, host, in{ID: "a"}, workflow.At(time.Now().Add(time.Hour)))
+			return err
+		},
+		"with a limit": func() error { _, err := limited.Start(ctx, host, in{ID: "a"}); return err },
+		"the key again": func() error {
+			_, _ = txFlow.Start(ctx, host, in{ID: "a"}, workflow.Key("k3"))
+			if _, err := txFlow.Start(ctx, host, in{ID: "a"}, workflow.Key("k3")); !errors.Is(err, workflow.ErrExists) {
+				return errors.New("want ErrExists")
+			}
+			return nil
+		},
+	} {
+		if err := start(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

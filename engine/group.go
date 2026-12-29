@@ -23,12 +23,8 @@ type starter struct {
 // StartChildren implements journal.Starter.
 func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) error {
 	if len(req.Items) == 0 { // an empty group is done at once
-		now, err := s.e.now(ctx)
-		if err != nil {
-			return err
-		}
-		rec := journal.Record{ID: req.Address.GroupSignal(), Output: []byte(`{"Children":[]}`), DeliveryID: req.Address.DoneDelivery(), At: now}
-		_, err = bounding{s.e}.Deliver(ctx, req.Parent, rec)
+		rec := journal.Record{ID: req.Address.GroupSignal(), Output: []byte(`{"Children":[]}`), DeliveryID: req.Address.DoneDelivery()} // the backend stamps it
+		_, err := bounding{s.e}.Deliver(ctx, req.Parent, rec)
 		return err
 	}
 	runs := make([]NewRun, 0, len(req.Items))

@@ -11,6 +11,17 @@ import (
 )
 
 var operatorFaults = []fault{
+	{"a cancelled run an operator holds keeps its key", []string{"operator/a-cancelled-run-it-holds-frees-the-key"}, func(b *memory.Backend) on {
+		h := holds{}
+		return on{acquire: h.acquire(b), create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+			for id := range h {
+				if r, _ := b.Get(ctx, workflow.RunRef{ID: id}); r.Key == runs[0].Key && r.Status == journal.RunCancelled {
+					return []engine.Created{{ID: id, Existing: true, Status: r.Status}}, nil
+				}
+			}
+			return b.Create(ctx, runs...)
+		}}
+	}},
 	{"an operator takes any run", []string{"operator/acquire-refusals"}, always(on{forgives: "AcquireForOperator"})},
 	{"an operator does not hold a done run's key", []string{"operator/holds-the-key-of-a-done-run"}, func(b *memory.Backend) on {
 		h := holds{}

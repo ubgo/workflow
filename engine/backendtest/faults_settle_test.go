@@ -16,6 +16,11 @@ func settled(change func(*journal.Settlement)) func(*memory.Backend) on {
 }
 
 var settleFaults = []fault{
+	{"a signal has no time", []string{"signal/is-stamped-when-it-is-kept"}, always(on{snapshot: func(s *journal.Snapshot) {
+		for i := range s.Records {
+			s.Records[i].At = time.Time{}
+		}
+	}})},
 	{"a stale settle says nothing", []string{"claim/stale-lease-writes-nothing"}, always(on{forgives: "Settle"})},
 	{"a stale put says nothing", []string{"journal/put-fenced-by-lease", "claim/stale-lease-writes-nothing"}, always(on{forgives: "Put"})},
 	{"a give-back's due time is ignored", []string{"settle/give-back-with-a-delay"}, settled(func(s *journal.Settlement) {

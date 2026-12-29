@@ -602,6 +602,10 @@ type Scheduler interface {
 
 // TxBackend is the optional ability CapTx names (SQL backends only).
 type TxBackend interface {
+	// GetTx is Get, read inside the app's transaction: the engine reads nothing
+	// on another connection while it starts a run in tx, since a pool the
+	// app's transactions have used up would never hand one out.
+	GetTx(ctx context.Context, tx *sql.Tx, ref workflow.RunRef) (RunRow, error)
 	StartTx(ctx context.Context, tx *sql.Tx, runs ...NewRun) ([]Created, error)
 	// The changes both answer are not committed yet: the engine announces none.
 	SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) ([]journal.Change, error)

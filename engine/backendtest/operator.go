@@ -12,6 +12,7 @@ import (
 func init() {
 	register("operator/holds-the-key-of-a-done-run", operatorKey)
 	register("operator/lease-ends-by-itself", operatorLeaseEnds)
+	register("operator/a-cancelled-run-it-holds-frees-the-key", operatorCancelled)
 	register("operator/late-writes-are-refused", operatorLate)
 	register("operator/held-run-is-not-claimed", operatorNotClaimed)
 	register("operator/give-back-leaves-the-run-as-it-was", operatorGiveBack)
@@ -43,6 +44,18 @@ func operatorKey(t *testing.T, h Harness) {
 		t.Fatalf("a start of the key after the reset: %+v, %v; want run %s, queued", c, err, id)
 	}
 	f.claimOne("ok", id)
+}
+
+// operatorCancelled: a run cancelled while an operator holds it has ended, so
+// its key is free at once: only a done run's key is held for a reset.
+func operatorCancelled(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.create(newRun("oc", "order-1"))[0]
+	f.operator(id)
+	f.cancel("a run an operator holds", id, true, nil)
+	if c, err := f.createOne(newRun("oc", "order-1")); err != nil || c.Existing || c.ID == id {
+		t.Fatalf("a start of the cancelled run's key: %+v, %v; want a new run", c, err)
+	}
 }
 
 // operatorLeaseEnds: an operator that never came back holds nothing once its

@@ -13,6 +13,7 @@ func init() {
 	register("limits/run-stopped-by-its-child-wins-its-slot-again", limitsStopped)
 	register("limits/resumed-run-wins-its-slot-again", limitsResumed)
 	register("limits/parked-holder-keeps-its-slot", limitsParked)
+	register("limits/refused-on-another-key-hides-no-waiter", limitsTwoKeys)
 }
 
 // limitsStopped: a run that stopped as changed because of its child gave its
@@ -125,5 +126,44 @@ func limitsParked(t *testing.T, h Harness) {
 			continue
 		}
 		f.is("a start beside a waiting holder", err, workflow.ErrSkipped)
+	}
+}
+
+// limitsTwoKeys: a waiter that is let through on the freed key and refused on
+// its second one waits for that one now: the others waiting on the first key
+// get their turn beside its free slot, and it gets its own when the second is
+// given back.
+func limitsTwoKeys(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	a, b := journal.LimitKey{Key: "acct:1", Max: 1}, journal.LimitKey{Key: "bank:1", Max: 1}
+	holds := func(flow string, k journal.LimitKey) engine.Claimed {
+		c := f.claimOne(flow, f.one(flow))
+		if !f.admit(c, nil, k) {
+			t.Fatalf("the first run of %s was refused", k.Key)
+		}
+		return c
+	}
+	inA, inB := holds("tka", a), holds("tkb", b)
+	both := f.one("tkboth")
+	if f.admit(f.claimOne("tkboth", both), nil, a, b) {
+		t.Fatal("a full key admitted a run")
+	}
+	f.wait(10 * time.Millisecond)
+	only := f.one("tkonly")
+	if f.admit(f.claimOne("tkonly", only), nil, a) {
+		t.Fatal("a full key admitted a run")
+	}
+	f.done(inA)
+	if f.admit(f.claimOne("tkboth", both), nil, a, b) {
+		t.Fatal("the run was admitted while its second key is full")
+	}
+	last := f.claimOne("tkonly", only)
+	if !f.admit(last, nil, a) {
+		t.Fatal("the run was refused beside a free slot")
+	}
+	f.done(inB)
+	f.done(last)
+	if !f.admit(f.claimOne("tkboth", both), nil, a, b) {
+		t.Fatal("the run was refused though both its keys are free")
 	}
 }

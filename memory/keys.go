@@ -42,7 +42,7 @@ func keyOf(flow, key string) string { return flow + "\x00" + key }
 func (b *Backend) holder(flow, key string) (workflow.RunID, bool) {
 	k := keyOf(flow, key)
 	if id, ok := b.lent[k]; ok {
-		if st := b.runs[id]; st != nil && b.operatorHolds(st) {
+		if st := b.runs[id]; st != nil && b.operatorHolds(st) && st.Status != journal.RunCancelled { // a cancel by another ended it, and its key is free
 			return id, true
 		}
 		delete(b.lent, k) // the lease ended: the key is as it was

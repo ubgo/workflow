@@ -29,6 +29,26 @@ func parks(release bool) func(*memory.Backend) on {
 }
 
 var limitFaults = []fault{
+	{"a waiter refused on its second key keeps the others waiting", []string{"limits/refused-on-another-key-hides-no-waiter"}, func(b *memory.Backend) on {
+		refused := map[workflow.RunID]int{}
+		return on{
+			admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+				ok, cs, err := b.Admit(ctx, a)
+				if !ok {
+					refused[a.Run]++
+				}
+				return ok, cs, err
+			},
+			claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+				for _, n := range refused {
+					if n > 1 {
+						return nil, nil, nil
+					}
+				}
+				return b.Claim(ctx, r)
+			},
+		}
+	}},
 	{"a run once admitted is let in for good", []string{"limits/run-stopped-by-its-child-wins-its-slot-again", "limits/resumed-run-wins-its-slot-again"}, func(b *memory.Backend) on {
 		in := map[workflow.RunID]bool{}
 		return on{admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
