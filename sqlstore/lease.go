@@ -26,7 +26,7 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 		flow   string
 		holder sql.NullString
 	)
-	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = s.inTxLane(ctx, laneRenew, func(ctx context.Context, x *sqlTx) error {
 		now, err := x.now()
 		if err != nil {
 			return err

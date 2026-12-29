@@ -36,6 +36,7 @@ type Store struct {
 	schema string
 	clock  *dbClock
 	tbl    *table
+	gate   *gate // how many transactions are at the database at once
 	// listener hears the wake channel (Backend.Listen); notify sends on it
 	// at the commit of a write that made a run due.
 	listener Listener
@@ -186,8 +187,18 @@ func WithSchema(s string) Option {
 // Open returns the store over db, whose SQL dialect is d (pg.Dialect{} or
 // sqlite.Dialect{}). It reads nothing: Migrate creates the tables.
 //
+// On Postgres give db a limit of at least a few connections, and as many idle
+// ones as that limit (SetMaxOpenConns, SetMaxIdleConns): a quarter of the
+// limit is kept for claims and lease renewals, and database/sql keeps only two
+// idle connections by default, so a busy worker would log in anew for most of
+// its statements, its renewals included.
+//
 // A SQLite database should be opened with a busy timeout and in WAL mode
 // (modernc.org/sqlite: "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)").
+// Before v1.41.0 that driver can leave a connection reading an old snapshot
+// after a query is cancelled (Store.whole). The store never cancels one, but
+// an app's cancelled query on the same *sql.DB can: use a newer driver, or
+// give the store a *sql.DB of its own.
 func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if db == nil || d == nil {
 		return nil, fmt.Errorf("%w: Open needs a *sql.DB and a dialect", ErrInvalid)
@@ -213,11 +224,33 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
+	s.gate = &gate{bounds: oneWrite}
+	if s.pg() {
+		s.gate.bounds = func() (work, all int) { return poolBounds(db.Stats().MaxOpenConnections) }
+	}
 	s.clock = newDBClock(db, engine)
 	s.clock.fixed = c.clock
 	s.tbl = &table{s: s}
 	s.Store = journal.NewStore(s.tbl, journal.StoreOptions{Now: s.clock.now})
 	return s, nil
+}
+
+// whole is the ctx a statement of the store runs under: ctx on Postgres, and
+// on SQLite ctx without its cancel, so a statement always runs to its end.
+//
+// modernc.org/sqlite before v1.41.0 drops the rows of a query whose ctx ends
+// just after its first row without closing them. The pool then hands out a
+// connection that still reads an old snapshot of the file: reads on it are
+// stale, so a pass started again without the results saved since and made its
+// calls again, and every write on it fails with SQLITE_BUSY_SNAPSHOT. A
+// statement here is short, and a ctx that has ended still stops a transaction
+// before it begins (once, read). TestNoStatementIsCancelledOnSQLite reads the
+// code for a statement that is given another ctx.
+func (s *Store) whole(ctx context.Context) context.Context {
+	if s.pg() {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
 }
 
 // DB is the database the store was opened on.

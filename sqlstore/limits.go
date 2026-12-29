@@ -493,11 +493,11 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, engine.Limit, e
 	s := b.s
 	h := hashKey(key)
 	var n int
-	if err := s.db.QueryRowContext(ctx, s.sql(holdingSQL(s)), h).Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(s.whole(ctx), s.sql(holdingSQL(s)), h).Scan(&n); err != nil {
 		return 0, engine.Limit{}, err
 	}
 	var maxRuns, none int64
-	err := s.db.QueryRowContext(ctx, s.sql("SELECT max_runs, no_limit FROM "+s.name(tblLimits)+" WHERE key_hash = ?"), h).Scan(&maxRuns, &none)
+	err := s.db.QueryRowContext(s.whole(ctx), s.sql("SELECT max_runs, no_limit FROM "+s.name(tblLimits)+" WHERE key_hash = ?"), h).Scan(&maxRuns, &none)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return n, engine.Limit{}, nil // no cap stored yet: the engine judges by the LimitBy maximum

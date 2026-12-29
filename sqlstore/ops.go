@@ -360,7 +360,7 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 // Paused implements engine.Pauser.
 func (b *Backend) Paused(ctx context.Context) ([]engine.PauseTarget, error) {
 	s := b.s
-	rows, err := s.db.QueryContext(ctx, "SELECT queue, flow FROM "+s.name(tblPauses))
+	rows, err := s.db.QueryContext(s.whole(ctx), "SELECT queue, flow FROM "+s.name(tblPauses))
 	if err != nil {
 		return nil, err
 	}

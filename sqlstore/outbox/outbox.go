@@ -1,6 +1,7 @@
 package outbox
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -161,6 +162,17 @@ func (o *Outbox) table() string {
 
 // pg reports whether the outbox runs on Postgres.
 func (o *Outbox) pg() bool { return o.engine == sqlb.DialectPostgres }
+
+// whole is the ctx a statement of the outbox runs under: on SQLite it is ctx
+// without its cancel, since a query cancelled there can leave the pool a
+// connection that reads an old snapshot (sqlstore's Store.whole has the
+// story).
+func (o *Outbox) whole(ctx context.Context) context.Context {
+	if o.pg() {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
+}
 
 // sql turns a fixed statement into the engine's text: {t} becomes the
 // table and each ? the dialect's placeholder. No statement holds a ? or a

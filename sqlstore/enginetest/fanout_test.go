@@ -19,12 +19,15 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// timed records how long each Settle of a child run takes.
+// timed records how long each Settle of a child run takes, and each Renew:
+// a renewal that waits for a connection behind the settles is how a lease
+// would run out under a live pass.
 type timed struct {
 	*sqlstore.Backend
 	gate  *atomic.Bool // set once every child runs: only settles after it count
 	mu    sync.Mutex
 	took  []time.Duration
+	renew []time.Duration
 	first time.Time // the first counted settle's start
 	last  time.Time // the last counted settle's end
 }
@@ -45,6 +48,17 @@ func (b *timed) Settle(ctx context.Context, l journal.Lease, s journal.Settlemen
 		b.mu.Unlock()
 	}
 	return err
+}
+
+func (b *timed) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+	start := time.Now()
+	c, err := b.Backend.Renew(ctx, run, l, d)
+	if b.gate.Load() {
+		b.mu.Lock()
+		b.renew = append(b.renew, time.Since(start))
+		b.mu.Unlock()
+	}
+	return c, err
 }
 
 // TestFanOutSettles is the fan-out row of design 13.6 against the pass
@@ -119,12 +133,15 @@ func TestFanOutSettles(t *testing.T) {
 	})
 
 	var backs []*timed
+	var stores []*sqlstore.Store
 	var first *engine.Engine
 	for i := range workers {
 		s := e.Open(t, loc)
 		s.DB().SetMaxOpenConns(20) // four workers stay under Postgres' default of 100 connections
+		s.DB().SetMaxIdleConns(20)
 		b := &timed{Backend: s.Backend(), gate: &gate}
 		backs = append(backs, b)
+		stores = append(stores, s)
 		eng := engine.New(b, engine.Lease(lease), engine.Poll(20*time.Millisecond), engine.Node("fan"+strconv.Itoa(i)))
 		if first == nil {
 			first = eng
@@ -199,6 +216,7 @@ func TestFanOutSettles(t *testing.T) {
 	// settle ran past its lease. The rate is logged, not judged: one group's
 	// ends commit one at a time on its row's lock.
 	slowest := reportSettles(t, n, "children", began, backs)
+	reportWaits(t, e, loc, backs, stores)
 	if got := running.Load(); got != int64(n) {
 		t.Fatalf("the children's call ran %d times, want %d: a child ran again", got, n)
 	}
@@ -245,4 +263,31 @@ func reportSettles(t *testing.T, n int, what string, began time.Time, backs []*t
 		n, what, time.Since(began).Round(time.Millisecond), len(all), to.Sub(from).Round(time.Millisecond),
 		q(0.5).Round(time.Microsecond), q(0.99).Round(time.Microsecond), all[len(all)-1].Round(time.Microsecond))
 	return all[len(all)-1]
+}
+
+// reportWaits logs what the ends waited on: the renewals counted after the
+// gate, the waits for a pool connection, and the reads of the whole runs
+// table (none is expected to grow with the children).
+func reportWaits(t *testing.T, e enginetest.Engine, loc string, backs []*timed, stores []*sqlstore.Store) {
+	t.Helper()
+	var renew []time.Duration
+	var waits int64
+	var waited time.Duration
+	for i, b := range backs {
+		b.mu.Lock()
+		renew = append(renew, b.renew...)
+		b.mu.Unlock()
+		st := stores[i].DB().Stats()
+		waits, waited = waits+st.WaitCount, waited+st.WaitDuration
+	}
+	slices.Sort(renew)
+	if len(renew) == 0 {
+		renew = []time.Duration{0}
+	}
+	var scans int64
+	if err := stores[0].DB().QueryRow("SELECT COALESCE(SUM(seq_scan), 0) FROM pg_stat_user_tables WHERE relname = '" + runsTable(e, loc) + "'").Scan(&scans); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d renewals p50 %s, slowest %s; %d waits for a connection, %s together; %d reads of the whole runs table",
+		len(renew), renew[len(renew)/2].Round(time.Millisecond), renew[len(renew)-1].Round(time.Millisecond), waits, waited.Round(time.Second), scans)
 }

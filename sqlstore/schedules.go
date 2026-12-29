@@ -150,7 +150,7 @@ func (b *Backend) PutSchedule(ctx context.Context, row engine.ScheduleRow, byOpe
 // DeleteSchedule implements engine.Scheduler.
 func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
 	s := b.s
-	res, err := s.db.ExecContext(ctx, s.sql("DELETE FROM "+s.name(tblSchedules)+" WHERE flow = ? AND name = ?"), flow, name)
+	res, err := s.db.ExecContext(s.whole(ctx), s.sql("DELETE FROM "+s.name(tblSchedules)+" WHERE flow = ? AND name = ?"), flow, name)
 	if err != nil {
 		return err
 	}
@@ -190,7 +190,7 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]engine.ScheduleRow, err
 
 func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]engine.ScheduleRow, error) {
 	s := b.s
-	rows, err := s.db.QueryContext(ctx, s.sql(q), args...)
+	rows, err := s.db.QueryContext(s.whole(ctx), s.sql(q), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +220,7 @@ func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, ti
 		q = "UPDATE " + s.name(tblSchedules) + " SET next_at = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ? AND next_at = ?"
 		args = []any{nanos(next), nanos(tick), last, flow, name, nanos(prev)}
 	}
-	res, err := s.db.ExecContext(ctx, s.sql(q), args...)
+	res, err := s.db.ExecContext(s.whole(ctx), s.sql(q), args...)
 	if err != nil {
 		return false, err
 	}
@@ -231,7 +231,7 @@ func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, ti
 // PauseSchedule implements engine.Scheduler.
 func (b *Backend) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
 	s := b.s
-	res, err := s.db.ExecContext(ctx, s.sql("UPDATE "+s.name(tblSchedules)+" SET paused = ? WHERE flow = ? AND name = ?"), boolInt(paused), flow, name)
+	res, err := s.db.ExecContext(s.whole(ctx), s.sql("UPDATE "+s.name(tblSchedules)+" SET paused = ? WHERE flow = ? AND name = ?"), boolInt(paused), flow, name)
 	if err != nil {
 		return err
 	}

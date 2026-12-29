@@ -75,6 +75,10 @@ func (s *Store) read(ctx context.Context, fn func(ctx context.Context, x *sqlTx)
 	}
 	var opts *sql.TxOptions
 	if s.pg() {
+		if err := s.gate.enter(ctx, laneWork); err != nil { // a SQLite read takes no lock the gate guards
+			return err
+		}
+		defer s.gate.leave()
 		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 	} else {
 		ctx = context.WithoutCancel(ctx) // as once: a SQLite transaction is never cut short
@@ -130,13 +134,18 @@ func (m *rowMeta) kept() bool { return m.keepKey || m.library }
 // ctx that already carries one of this store's transactions runs fn in it,
 // and the outer call saves and commits.
 func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) error {
+	return s.inTxLane(ctx, laneWork, fn)
+}
+
+// inTxLane is inTx for a transaction that waits in lane l (gate).
+func (s *Store) inTxLane(ctx context.Context, l lane, fn func(ctx context.Context, x *sqlTx) error) error {
 	if x, ok := ctx.Value(txKey{s}).(*sqlTx); ok {
 		return fn(ctx, x)
 	}
-	if err := s.clock.sync(ctx); err != nil {
+	if err := s.syncClock(ctx); err != nil {
 		return err
 	}
-	return retry(ctx, retryable, func() error { return s.once(ctx, fn) })
+	return retry(ctx, retryable, func() error { return s.once(ctx, l, fn) })
 }
 
 // inTxKeyed is inTx for a write that inserts keyed runs: a unique key that
@@ -146,11 +155,11 @@ func (s *Store) inTxKeyed(ctx context.Context, fn func(ctx context.Context, x *s
 	if x, ok := ctx.Value(txKey{s}).(*sqlTx); ok {
 		return fn(ctx, x)
 	}
-	if err := s.clock.sync(ctx); err != nil {
+	if err := s.syncClock(ctx); err != nil {
 		return err
 	}
 	again := func(err error) bool { return retryable(err) || uniqueViolation(err) }
-	return retry(ctx, again, func() error { return s.once(ctx, fn) })
+	return retry(ctx, again, func() error { return s.once(ctx, laneWork, fn) })
 }
 
 // onTx runs fn in the caller's own transaction (TxBackend) and saves
@@ -159,9 +168,10 @@ func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Contex
 	if tx == nil {
 		return fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
 	}
-	if err := s.clock.sync(ctx); err != nil {
+	if err := s.syncClock(ctx); err != nil {
 		return err
 	}
+	ctx = s.whole(ctx)
 	if err := s.lockWrite(ctx, tx); err != nil {
 		return err
 	}
@@ -179,7 +189,7 @@ func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
 	return &sqlTx{ctx: ctx, s: s, tx: tx, runs: map[journal.RunID]*journal.RunState{}, rows: map[journal.RunID]*rowMeta{}, wake: map[string]bool{}}
 }
 
-// once is one try of inTx.
+// once is one try of inTx, in lane l of the gate.
 //
 // On SQLite a transaction, once begun, is not cut short by its caller's
 // ctx: the driver stops a statement on a cancel by interrupting the
@@ -187,12 +197,15 @@ func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
 // been seen to keep the database's write lock after it was given back, so
 // every later write waited for the busy timeout and failed. The
 // transaction is short; a ctx cancelled before it begins still stops it,
-// and its deadline still bounds the wait for the write lock (lockWrite), so
-// a lease renewal never waits past the fence its caller set.
-func (s *Store) once(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) (err error) {
-	if err := ctx.Err(); err != nil {
+// its wait at the gate included, and its deadline still bounds the wait for
+// the write lock (lockWrite), so a lease renewal never waits past the fence
+// its caller set.
+func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x *sqlTx) error) (err error) {
+	// In until it has committed or rolled back: the rollback is deferred later, so it runs first.
+	if err := s.gate.enter(ctx, l); err != nil {
 		return err
 	}
+	defer s.gate.leave()
 	deadline, _ := ctx.Deadline()
 	if !s.pg() {
 		ctx = context.WithoutCancel(ctx)

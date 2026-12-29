@@ -96,6 +96,7 @@ func OpenPostgres(dsn, prefix string, opts ...sqlstore.Option) (*sqlstore.Store,
 		return nil, err
 	}
 	db.SetMaxOpenConns(16)
+	db.SetMaxIdleConns(16) // as Open asks: with 2, the default, most statements log in first
 	return migrated(db, pg.Dialect{}, append(opts, sqlstore.WithTablePrefix(prefix))...)
 }
 

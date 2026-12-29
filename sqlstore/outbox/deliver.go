@@ -44,7 +44,7 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	left := int64(r.batch)
 	for i := 0; i < len(r.flows) && left > 0; i++ {
 		flow := r.flows[(first+i)%len(r.flows)]
-		res, err := o.db.ExecContext(ctx, o.claimSQL(), token, until, statusPending, flow, now, now, left)
+		res, err := o.db.ExecContext(o.whole(ctx), o.claimSQL(), token, until, statusPending, flow, now, now, left)
 		if err != nil {
 			return nil, "", fmt.Errorf("outbox: claim: %w", err)
 		}
@@ -59,7 +59,7 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	}
 	var out []*entry
 	var e entry
-	err = sqlb.Each(ctx, o.db, sqlb.NewQuery(o.sql("SELECT "+entryCols+" FROM {t} WHERE lease_token = ? ORDER BY due, seq"), []any{token}, e.targets()),
+	err = sqlb.Each(o.whole(ctx), o.db, sqlb.NewQuery(o.sql("SELECT "+entryCols+" FROM {t} WHERE lease_token = ? ORDER BY due, seq"), []any{token}, e.targets()),
 		func() error { cp := e; out = append(out, &cp); return nil })
 	if err != nil {
 		return nil, "", fmt.Errorf("outbox: read claimed entries: %w", err)
@@ -161,7 +161,7 @@ func (r *Relay) release(rest []*entry, token string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
 	defer cancel()
-	if _, err := r.o.db.ExecContext(ctx, r.o.sql("UPDATE {t} SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?"), token); err != nil {
+	if _, err := r.o.db.ExecContext(r.o.whole(ctx), r.o.sql("UPDATE {t} SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?"), token); err != nil {
 		return fmt.Errorf("outbox: release claimed entries: %w", err)
 	}
 	return nil

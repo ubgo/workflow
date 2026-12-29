@@ -11,9 +11,10 @@ import (
 // The lock order (design 6.5, "One lock order"). A write that touches
 // several runs of one tree locks them bottom-up: a run's live descendants
 // first, the deepest first and by id within a depth; then each run's group
-// rows, after its children and before the run; then the run; then its
-// parent's group row; then its parent. A child's end already goes that way
-// (the child, its group row, the parent), so only the writes that go down
+// rows, after its children and before the run (the parts by group and part,
+// then the group rows); then the run; then its parent's group rows in the
+// same order; then its parent. A child's end already goes that way (the
+// child, its part, the group row when it fills the part, the parent), so only the writes that go down
 // the tree lock ahead: a cancel, a settle that ends the run or continues it
 // as new, a reset and a resume lock the live subtree before the run, so a
 // cancel of a parent and the end of its child never wait on each other in
@@ -43,56 +44,76 @@ func (x *sqlTx) lockTree(root journal.RunID) (bool, error) {
 	if !s.pg() || x.readOnly {
 		return false, nil
 	}
-	r, g := s.name(tblRuns), s.name(tblGroups)
-	q := "WITH RECURSIVE t(id, status, depth) AS (" +
-		"SELECT id, status, 0 FROM " + r + " WHERE id = $1 AND pruned = 0" +
-		" UNION ALL SELECT c.id, c.status, t.depth + 1 FROM " + r + " c JOIN t ON c.parent = t.id" +
-		" WHERE (t.depth = 0 OR t.status <> 'running') AND c.status NOT IN ('done', 'cancelled') AND c.pruned = 0" +
-		") SELECT id, status, depth FROM t WHERE depth > 0"
-	rows, err := x.tx.QueryContext(x.ctx, q, string(root))
-	if err != nil {
-		return false, err
-	}
-	type node struct {
-		id     string
-		status string
-		depth  int
-	}
-	var nodes []node
-	for rows.Next() {
-		var n node
-		if err := rows.Scan(&n.id, &n.status, &n.depth); err != nil {
-			_ = rows.Close()
-			return false, err
-		}
-		nodes = append(nodes, n)
-	}
-	if err := rows.Close(); err != nil {
-		return false, err
-	}
-	if err := rows.Err(); err != nil || len(nodes) == 0 {
-		return false, err
-	}
+	r, g, gp := s.name(tblRuns), s.name(tblGroups), s.name(tblGroupParts)
 	levels := map[int][]string{0: {string(root)}}
 	walked := map[int][]string{0: {string(root)}} // the runs whose children the walk read
 	deepest := 0
-	for _, n := range nodes {
-		levels[n.depth] = append(levels[n.depth], n.id)
-		if n.status != string(journal.RunRunning) {
-			walked[n.depth] = append(walked[n.depth], n.id)
+	for len(walked[deepest]) > 0 {
+		var ids, down []string
+		err := x.eachChild(walked[deepest], func(id, status string) {
+			ids = append(ids, id)
+			if status != string(journal.RunRunning) {
+				down = append(down, id)
+			}
+		})
+		if err != nil {
+			return false, err
 		}
-		deepest = max(deepest, n.depth)
+		if len(ids) == 0 {
+			break
+		}
+		deepest++
+		levels[deepest], walked[deepest] = ids, down
+	}
+	if deepest == 0 {
+		return false, nil
 	}
 	for d := deepest; d >= 1; d-- {
 		if err := x.lockIDs("SELECT id FROM "+r+" WHERE id IN (%s) ORDER BY id"+s.forUpdate(), levels[d]); err != nil {
 			return false, err
 		}
-		// The group rows of the runs one level up, whose children these are.
+		// The group rows of the runs one level up, whose children these are:
+		// the parts, then the groups.
+		if err := x.lockIDs("SELECT p.parent FROM "+gp+" p JOIN "+g+" g ON g.parent = p.parent AND g.grp_hash = p.grp_hash WHERE p.parent IN (%s) AND g.closed = 0"+
+			" ORDER BY p.parent, p.grp_hash, p.part"+s.forUpdate()+" OF p", walked[d-1]); err != nil {
+			return false, err
+		}
 		if err := x.lockIDs("SELECT parent FROM "+g+" WHERE parent IN (%s) AND closed = 0 ORDER BY parent, grp_hash"+s.forUpdate(), walked[d-1]); err != nil {
 			return false, err
 		}
 	}
 	return true, nil
+}
+
+// eachChild calls fn with every live child of parents. It is one statement
+// per level of the tree whose parents are parameters, not one recursive
+// statement: joined to the recursion, the planner guesses a run's children
+// from the average over the table, and once one parent has most of the runs
+// it reads the whole table for every run that ends, children or none.
+func (x *sqlTx) eachChild(parents []string, fn func(id, status string)) error {
+	for part := range slices.Chunk(parents, lockChunk) {
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT id, status FROM "+x.s.name(tblRuns)+" WHERE parent IN ("+
+			strings.TrimSuffix(strings.Repeat("?, ", len(part)), ", ")+") AND status NOT IN ('done', 'cancelled') AND pruned = 0"), args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id, status string
+			if err := rows.Scan(&id, &status); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			fn(id, status)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // lockIDs runs a locking select over ids, sorted, in chunks; q holds one
@@ -134,15 +155,21 @@ func (x *sqlTx) lockDown(root journal.RunID) (*journal.RunState, error) {
 	return x.Run(root)
 }
 
-// lockParentGroup locks the group row a child's end goes to, after the
-// child and before its parent: a reset or a resume of a child takes its
+// lockParentGroup locks the part and the group row a child's end goes to,
+// after the child and before its parent: a reset or a resume of a child takes its
 // end back from the group, and the journal reads the parent before the
 // group there.
 func (x *sqlTx) lockParentGroup(st *journal.RunState) error {
 	if !x.s.pg() || x.readOnly || st == nil || st.Parent == nil || st.Parent.Size == 0 || st.Parent.Each {
 		return nil
 	}
-	_, _, _, _, err := x.lockGroup(st.Parent.Run, st.Parent.Address)
+	g, err := x.group(st.Parent.Run, st.Parent.Address)
+	if err == nil {
+		err = x.lockPart(g, st.Parent.Index)
+	}
+	if err == nil {
+		err = x.lockGroup(&g)
+	}
 	if errors.Is(err, journal.ErrNotFound) {
 		return nil // its ends live in the parent: the parent's lock covers them
 	}

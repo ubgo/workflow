@@ -319,7 +319,7 @@ func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
 	}
 	q := s.sql("SELECT flow, pin, COUNT(*), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM " + s.name(tblRuns) +
 		" WHERE status IN " + unendedStatuses + " AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin")
-	rows, err := s.db.QueryContext(ctx, q, nanos(now))
+	rows, err := s.db.QueryContext(s.whole(ctx), q, nanos(now))
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +358,7 @@ func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
 // servedNodes is what every live node serves, per flow.
 func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]engine.ServedFlow, error) {
 	s := b.s
-	rows, err := s.db.QueryContext(ctx, "SELECT n.node, n.seen, n.served, n.flow, f.live_within FROM "+s.name(tblNodes)+" n JOIN "+
+	rows, err := s.db.QueryContext(s.whole(ctx), "SELECT n.node, n.seen, n.served, n.flow, f.live_within FROM "+s.name(tblNodes)+" n JOIN "+
 		s.name(tblFlows)+" f ON f.name = n.flow")
 	if err != nil {
 		return nil, err
@@ -389,7 +389,7 @@ func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]
 func (b *Backend) Live(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
 	s := b.s
 	q := s.sql("SELECT id FROM " + s.name(tblRuns) + " WHERE flow = ? AND pin = ? AND status IN " + unendedStatuses + " AND pruned = 0 ORDER BY id LIMIT ?")
-	rows, err := s.db.QueryContext(ctx, q, flow, pin, n)
+	rows, err := s.db.QueryContext(s.whole(ctx), q, flow, pin, n)
 	if err != nil {
 		return nil, err
 	}

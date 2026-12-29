@@ -64,7 +64,7 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 	}
 	if q.After != "" {
 		var seq int64
-		err := sqlb.One(ctx, o.db, sqlb.NewQuery(o.sql("SELECT seq FROM {t} WHERE id = ? AND status = ?"), []any{q.After, statusDead}, []any{&seq}))
+		err := sqlb.One(o.whole(ctx), o.db, sqlb.NewQuery(o.sql("SELECT seq FROM {t} WHERE id = ? AND status = ?"), []any{q.After, statusDead}, []any{&seq}))
 		if errors.Is(err, sqlb.ErrNoRows) {
 			return nil, fmt.Errorf("%w: dead entry %q", workflow.ErrNotFound, q.After)
 		}
@@ -78,7 +78,7 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 	var out []DeadEntry
 	var e entry
 	var lastErr sql.NullString
-	err := sqlb.Each(ctx, o.db, sqlb.NewQuery(o.sql("SELECT "+entryCols+", last_err FROM {t} WHERE "+where+" ORDER BY seq LIMIT ?"),
+	err := sqlb.Each(o.whole(ctx), o.db, sqlb.NewQuery(o.sql("SELECT "+entryCols+", last_err FROM {t} WHERE "+where+" ORDER BY seq LIMIT ?"),
 		args, append(e.targets(), &lastErr)), func() error {
 		out = append(out, e.dead(e.attempts, lastErr.String))
 		return nil
@@ -96,7 +96,7 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 func (o *Outbox) Requeue(ctx context.Context, id string) error {
 	nowSQL, nowArgs := o.nowSQL() // due at once by the database's clock (or WithClock's)
 	args := append(append([]any{statusPending}, nowArgs...), id, statusDead)
-	res, err := o.db.ExecContext(ctx, o.sql("UPDATE {t} SET status = ?, attempts = 0, due = "+nowSQL+", lease_token = NULL, lease_until = 0 WHERE id = ? AND status = ?"), args...)
+	res, err := o.db.ExecContext(o.whole(ctx), o.sql("UPDATE {t} SET status = ?, attempts = 0, due = "+nowSQL+", lease_token = NULL, lease_until = 0 WHERE id = ? AND status = ?"), args...)
 	if err != nil {
 		return fmt.Errorf("outbox: requeue %q: %w", id, err)
 	}

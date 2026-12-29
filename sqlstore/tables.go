@@ -9,25 +9,26 @@ import "github.com/ubgo/workflow/sqlstore/internal/decl"
 
 // Table stems.
 const (
-	tblRuns      = "runs"
-	tblRecords   = "records"
-	tblMeta      = "meta"
-	tblFlows     = "flows"
-	tblNodes     = "flow_nodes"
-	tblLimits    = "limits"
-	tblRunLimits = "run_limits"
-	tblPauses    = "pauses"
-	tblSchedules = "schedules"
-	tblBuckets   = "buckets"
-	tblGroups    = "groups"
-	tblGroupEnds = "group_ends"
-	tblLabels    = "run_labels"
+	tblRuns       = "runs"
+	tblRecords    = "records"
+	tblMeta       = "meta"
+	tblFlows      = "flows"
+	tblNodes      = "flow_nodes"
+	tblLimits     = "limits"
+	tblRunLimits  = "run_limits"
+	tblPauses     = "pauses"
+	tblSchedules  = "schedules"
+	tblBuckets    = "buckets"
+	tblGroups     = "groups"
+	tblGroupParts = "group_parts"
+	tblGroupEnds  = "group_ends"
+	tblLabels     = "run_labels"
 )
 
 // tables is every table Migrate creates, in order.
 func tables() []decl.Table {
 	return []decl.Table{runsTable(), recordsTable(), metaTable(), flowsTable(), nodesTable(), limitsTable(), runLimitsTable(),
-		pausesTable(), schedulesTable(), bucketsTable(), groupsTable(), groupEndsTable(), labelsTable()}
+		pausesTable(), schedulesTable(), bucketsTable(), groupsTable(), groupPartsTable(), groupEndsTable(), labelsTable()}
 }
 
 // runsTable: one row is one run, from its start to its end. The run's
@@ -326,9 +327,10 @@ func bucketsTable() decl.Table {
 
 // groupsTable: one row is one Spawn group whose ends are kept apart from the
 // parent (journal.GroupTx, design 6.13), named by the hash of the Spawn
-// record's address: its size, how many of its children have ended, and
-// whether an end closed it. Its lock orders the ends of the group, so the
-// one end that fills it is the one that sends Done.
+// record's address: its size, over how many parts its ends are counted, how
+// many of those parts are full, and whether an end closed it. Its lock
+// orders the ends that fill a part, so the one that fills the last part is
+// the one that sends Done.
 func groupsTable() decl.Table {
 	return decl.Table{
 		Stem: tblGroups,
@@ -338,10 +340,30 @@ func groupsTable() decl.Table {
 			decl.Col("grp_hash", decl.ID),
 			decl.Col("grp", decl.Text),
 			decl.Col("size", decl.Int),
-			decl.Col("ended", decl.Int),
+			decl.Col("parts", decl.Int),
+			decl.Col("filled", decl.Int),
 			decl.Col("closed", decl.Int),
 		},
 		Key: decl.Keys("parent", "grp_hash"),
+	}
+}
+
+// groupPartsTable: one row counts the ends of one part of a group, the
+// children whose index modulo the group's parts is part: how many children
+// the part has and how many of them ended. An end locks its own part only,
+// so the ends of a large fan-out do not queue on one row (design 6.13).
+func groupPartsTable() decl.Table {
+	return decl.Table{
+		Stem: tblGroupParts,
+		Type: "GroupPart",
+		Cols: []decl.Column{
+			decl.Col("parent", decl.ID),
+			decl.Col("grp_hash", decl.ID),
+			decl.Col("part", decl.Int),
+			decl.Col("size", decl.Int),
+			decl.Col("ended", decl.Int),
+		},
+		Key: decl.Keys("parent", "grp_hash", "part"),
 	}
 }
 

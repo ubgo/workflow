@@ -65,15 +65,16 @@ func (s *Store) Now(ctx context.Context) (time.Time, error) {
 		return s.clock.fixed.Now().UTC(), nil
 	}
 	sent := time.Now()
-	t, err := s.clock.read(ctx, s.db)
+	t, err := s.clock.read(s.whole(ctx), s.db)
 	if err == nil {
 		s.clock.record(t, sent, time.Since(sent)/2)
 	}
 	return t, err
 }
 
-// sync reads the database's clock when the last reading is stale.
-func (c *dbClock) sync(ctx context.Context) error {
+// syncClock reads the database's clock when the last reading is stale.
+func (s *Store) syncClock(ctx context.Context) error {
+	c := s.clock
 	if c.fixed != nil {
 		return nil
 	}
@@ -83,13 +84,8 @@ func (c *dbClock) sync(ctx context.Context) error {
 	if fresh {
 		return nil
 	}
-	sent := time.Now()
-	t, err := c.read(ctx, c.db)
-	if err != nil {
-		return err
-	}
-	c.record(t, sent, time.Since(sent)/2)
-	return nil
+	_, err := s.Now(ctx)
+	return err
 }
 
 // record keeps a reading taken half a round trip after sent.
@@ -109,7 +105,7 @@ const clockMargin = time.Millisecond
 
 // now is the database's time from the last reading. Before any reading it
 // is the local clock: the store reads the database before its first write
-// (sync), so a write never sees that.
+// (syncClock), so a write never sees that.
 func (c *dbClock) now() time.Time {
 	if c.fixed != nil {
 		return c.fixed.Now().UTC()

@@ -205,7 +205,7 @@ func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, 
 			" ORDER BY CASE WHEN key_hash = ? THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1"
 		args = []any{h, h, h}
 	}
-	r, pruned, err := scanRowP(s.db.QueryRowContext(ctx, s.sql(q), args...))
+	r, pruned, err := scanRowP(s.db.QueryRowContext(s.whole(ctx), s.sql(q), args...))
 	if err == nil && pruned {
 		// a pruned kept key: its final status, under the names asked for
 		return engine.RunRow{ID: r.ID, Flow: ref.Flow, Key: ref.Key, Status: r.Status}, nil

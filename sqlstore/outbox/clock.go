@@ -29,7 +29,7 @@ func (o *Outbox) now(ctx context.Context) (int64, error) {
 	}
 	q, _ := o.nowSQL()
 	var n int64
-	if err := o.db.QueryRowContext(ctx, "SELECT "+q).Scan(&n); err != nil {
+	if err := o.db.QueryRowContext(o.whole(ctx), "SELECT "+q).Scan(&n); err != nil {
 		return 0, fmt.Errorf("outbox: read the database clock: %w", err)
 	}
 	return n, nil

@@ -18,11 +18,20 @@ import (
 // the few it may pass over (a key it does not hold).
 const claimSlack = 8
 
+// claimMax bounds the runs of one claim, whatever Max asks: the lease of
+// every run of a claim counts from the claim's start, and the claim leases
+// them one by one, so a worker with thousands of free slots on a busy
+// database could spend more than the lease before it starts the first pass,
+// while other workers already take the runs back. The engine claims again at
+// once while a claim finds work and slots are free.
+const claimMax = 100
+
 // Claim implements engine.Backend. The node is recorded on each flow's row
 // first, in its own write and at most once per quarter of LiveWithin;
 // then one transaction reads the due runs from the claim index, locks them
 // (SKIP LOCKED on Postgres, so two claimers never wait on each other), and
-// leases each until the database's now plus the lease.
+// leases each until the database's now plus the lease. One call takes at most
+// claimMax runs.
 func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, error) {
 	if err := b.serveAll(ctx, req); err != nil {
 		return nil, err
@@ -30,8 +39,9 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 	if req.Max <= 0 || len(req.Flows) == 0 {
 		return nil, nil
 	}
+	req.Max = min(req.Max, claimMax)
 	var out []engine.Claimed
-	err := b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err := b.s.inTxLane(ctx, laneClaim, func(ctx context.Context, x *sqlTx) error {
 		out = out[:0]
 		now, err := x.now()
 		if err != nil {
