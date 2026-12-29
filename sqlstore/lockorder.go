@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -14,17 +15,18 @@ import (
 // rows, after its children and before the run (the parts by group and part,
 // then the group rows); then the run; then its parent's group rows in the
 // same order; then its parent. A child's end already goes that way (the
-// child, its part, the group row when it fills the part, the parent), so only the writes that go down
-// the tree lock ahead: a cancel, a settle that ends the run or continues it
-// as new, a reset and a resume lock the live subtree before the run, so a
-// cancel of a parent and the end of its child never wait on each other in
-// opposite orders. Rows outside the tree (limit rows and the waiters a
+// child, its part, the group row when it fills the part, the parent), so only
+// the writes that go down the tree lock ahead: a cancel, a settle that ends
+// the run or continues it as new, a reset and a resume lock the live subtree
+// before the run, so a cancel of a parent and the end of its child never wait
+// on each other in opposite orders. Rows outside the tree (limit rows and the waiters a
 // freed slot wakes, flow and node rows) are written after the tree's rows.
-// Two writes lock the run first and its subtree as the journal reaches it:
-// the claim of a run a dead worker left with a cancel asked, and a child's
-// start again; Postgres breaks the rare cycle and the write runs again (in
-// the app's own transaction, the app runs it again). SQLite runs one writer
-// at a time and locks nothing here.
+// A child start that finds the child there locks the child's old subtree and
+// the child before the parent too (lockChildren). One write locks the run
+// first and its subtree as the journal reaches it: the claim of a run a dead
+// worker left with a cancel asked; Postgres breaks the rare cycle and the
+// write runs again (in the app's own transaction, the app runs it again).
+// SQLite runs one writer at a time and locks nothing here.
 
 // errRelock says a settle found, after its run's lock, that it goes down
 // the tree (a cancel was asked after it looked) without the subtree locked
@@ -39,20 +41,35 @@ const lockChunk = 500
 // through every live run but a running one, whose cancel is only a
 // request; root is walked even when it runs, since its own end cancels its
 // children. It reports whether root has live children.
-func (x *sqlTx) lockTree(root journal.RunID) (bool, error) {
+func (x *sqlTx) lockTree(root journal.RunID) (bool, error) { return x.lockTrees(false, root) }
+
+// lockTrees is lockTree of several roots, level by level, so it takes one
+// order with a lock of the tree they are all in. With deep it goes down
+// through every run, ended or running, not only the live ones a cancel
+// reaches: a refused start of a child reads all its old attempts started.
+func (x *sqlTx) lockTrees(deep bool, roots ...journal.RunID) (bool, error) {
 	s := x.s
-	if !s.pg() || x.readOnly {
+	if !s.pg() || x.readOnly || len(roots) == 0 {
 		return false, nil
 	}
+	top := make([]string, len(roots))
+	seen := map[string]bool{}
+	for i, id := range roots {
+		top[i], seen[string(id)] = string(id), true
+	}
 	r, g, gp := s.name(tblRuns), s.name(tblGroups), s.name(tblGroupParts)
-	levels := map[int][]string{0: {string(root)}}
-	walked := map[int][]string{0: {string(root)}} // the runs whose children the walk read
+	levels := map[int][]string{0: top}
+	walked := map[int][]string{0: top} // the runs whose children the walk read
 	deepest := 0
 	for len(walked[deepest]) > 0 {
 		var ids, down []string
-		err := x.eachChild(walked[deepest], func(id, status string) {
+		err := x.eachChild(walked[deepest], deep, func(id, status string) {
+			if seen[id] {
+				return
+			}
+			seen[id] = true
 			ids = append(ids, id)
-			if status != string(journal.RunRunning) {
+			if deep || status != string(journal.RunRunning) {
 				down = append(down, id)
 			}
 		})
@@ -85,19 +102,23 @@ func (x *sqlTx) lockTree(root journal.RunID) (bool, error) {
 	return true, nil
 }
 
-// eachChild calls fn with every live child of parents. It is one statement
+// eachChild calls fn with every live child of parents, or every one with all. It is one statement
 // per level of the tree whose parents are parameters, not one recursive
 // statement: joined to the recursion, the planner guesses a run's children
 // from the average over the table, and once one parent has most of the runs
 // it reads the whole table for every run that ends, children or none.
-func (x *sqlTx) eachChild(parents []string, fn func(id, status string)) error {
+func (x *sqlTx) eachChild(parents []string, all bool, fn func(id, status string)) error {
+	live := " AND status NOT IN ('done', 'cancelled')"
+	if all {
+		live = ""
+	}
 	for part := range slices.Chunk(parents, lockChunk) {
 		args := make([]any, len(part))
 		for i, id := range part {
 			args[i] = id
 		}
 		rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT id, status FROM "+x.s.name(tblRuns)+" WHERE parent IN ("+
-			strings.TrimSuffix(strings.Repeat("?, ", len(part)), ", ")+") AND status NOT IN ('done', 'cancelled') AND pruned = 0"), args...)
+			strings.TrimSuffix(strings.Repeat("?, ", len(part)), ", ")+")"+live+" AND pruned = 0"), args...)
 		if err != nil {
 			return err
 		}
@@ -144,6 +165,60 @@ func (x *sqlTx) lockIDs(q string, ids []string) error {
 		}
 	}
 	return nil
+}
+
+// lockChildren locks ahead for the starts of children whose keys name runs: a
+// start again and a refused one go down the child's old subtree, and every
+// child start writes the parent. So the subtrees come first, then the
+// children, and the journal then locks the parent. Keys that name no run, as
+// all of a first Spawn, cost one read.
+func (x *sqlTx) lockChildren(runs []engine.NewRun) error {
+	if !x.s.pg() {
+		return nil
+	}
+	refused := map[string]bool{} // key hash: whether the start is refused
+	var hashes []string
+	for _, nr := range runs {
+		if nr.Parent != nil && nr.Key != "" {
+			h := hashKey(nr.Flow, nr.Key)
+			hashes, refused[h] = append(hashes, h), nr.Refused != nil
+		}
+	}
+	var again, deep []journal.RunID
+	var kids []string
+	for part := range slices.Chunk(hashes, lockChunk) {
+		args := make([]any, len(part))
+		for i, h := range part {
+			args[i] = h
+		}
+		rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT id, key_hash FROM "+x.s.name(tblRuns)+" WHERE key_hash IN ("+marks(len(part))+") AND pruned = 0"), args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id, h string
+			if err := rows.Scan(&id, &h); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			kids = append(kids, id)
+			if refused[h] {
+				deep = append(deep, journal.RunID(id))
+			} else {
+				again = append(again, journal.RunID(id))
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+	}
+	if len(deep) > 0 { // one walk for all, so there is one order
+		again, deep = nil, append(deep, again...)
+	}
+	if _, err := x.lockTrees(len(deep) > 0, append(deep, again...)...); err != nil {
+		return err
+	}
+	return x.lockIDs("SELECT id FROM "+x.s.name(tblRuns)+" WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), kids)
 }
 
 // lockDown locks root's subtree, then root, in the lock order, and returns

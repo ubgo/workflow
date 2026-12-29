@@ -137,7 +137,7 @@ func (b *Backend) PutSchedule(ctx context.Context, row engine.ScheduleRow, byOpe
 			row.Next = old.Next // due: the tick is still to fire, or to be passed over by its misfire policy
 		}
 		switch {
-		case old == nil && byOperator: // below every revision code may declare
+		case old == nil && byOperator: // no hash: code never declared it
 			row.Def.Revision, row.Hash = 0, ""
 			return x.writeSched(row, true)
 		case old == nil:
@@ -145,7 +145,7 @@ func (b *Backend) PutSchedule(ctx context.Context, row engine.ScheduleRow, byOpe
 		case byOperator:
 			row.Def.Revision, row.Hash, row.Paused, row.LastTick, row.LastRun = old.Def.Revision, old.Hash, old.Paused, old.LastTick, old.LastRun
 			return x.writeSched(row, false)
-		case row.Def.Revision > old.Def.Revision:
+		case row.Def.Revision > old.Def.Revision || old.Hash == "": // an operator's row is below every declaration
 			row.Paused, row.LastTick, row.LastRun = old.Paused, old.LastTick, old.LastRun
 			return x.writeSched(row, false)
 		case row.Def.Revision == old.Def.Revision && row.Hash != old.Hash:

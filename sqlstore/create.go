@@ -57,6 +57,9 @@ func children(runs []engine.NewRun) bool {
 // createIn writes runs in x: each run as it is made, so a later run of the
 // call finds its key, and no earlier row again until x saves at its end.
 func (b *Backend) createIn(ctx context.Context, x *sqlTx, runs []engine.NewRun) ([]engine.Created, error) {
+	if err := x.lockChildren(runs); err != nil {
+		return nil, err
+	}
 	out := make([]engine.Created, 0, len(runs))
 	for _, nr := range runs {
 		from := len(x.order)
@@ -72,26 +75,28 @@ func (b *Backend) createIn(ctx context.Context, x *sqlTx, runs []engine.NewRun) 
 	return out, nil
 }
 
-// create makes one run, or finds the run its key names.
+// create makes one run, or finds the run its key names. What the start of a
+// child comes to is the journal's decision alone (design 6.2.3): this hands it
+// what it knows, that the start is refused and that the key's run was pruned.
 func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engine.Created, error) {
+	var pruned *journal.PrunedChild
 	if nr.Key != "" {
 		c, found, err := b.byKey(x, nr)
-		if err != nil || found {
-			switch {
-			case err != nil || nr.Parent == nil:
-				return c, err
-			case nr.Refused != nil && (c.Pruned || !startedBy(x.runs[c.ID], nr.Parent)): // refused below
-			case c.Pruned: // the parent's call gets a failed end (6.2.3)
-				c.Changes, err = b.endUnstarted(ctx, x, journal.Pruned(nr.Flow, nr.Key, c.ID, c.Status), nr.Parent)
-				return c, err
-			default: // a child's start again: the store's rule
-				return b.startAgain(ctx, x, c.ID, nr)
-			}
+		switch {
+		case err != nil || found && nr.Parent == nil:
+			return c, err
+		case found && !c.Pruned:
+			return b.childAgain(ctx, x, c.ID, nr)
+		case found:
+			pruned = &journal.PrunedChild{Run: c.ID, Status: c.Status}
 		}
 	}
-	if nr.Refused != nil {
-		cs, err := b.endUnstarted(ctx, x, journal.Unstarted{Flow: nr.Flow, Key: nr.Key, Err: nr.Refused}, nr.Parent)
-		return engine.Created{Status: journal.RunFailed, Existing: true, Changes: cs}, err
+	if nr.Parent != nil && (pruned != nil || nr.Refused != nil) { // no run will be made: it needs no version, limits or defaults
+		c, err := b.child(ctx, x, journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Parent: nr.Parent, Refused: nr.Refused, Pruned: pruned})
+		if err == nil && pruned != nil {
+			c.ID, c.Status, c.Pruned = pruned.Run, pruned.Status, true
+		}
+		return c, err
 	}
 	version, nr, err := b.pinFor(x, nr)
 	if err != nil {
@@ -111,27 +116,15 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engin
 	if err != nil {
 		return engine.Created{}, err
 	}
+	if bg.Unstarted {
+		return created(nr.ID, bg), nil
+	}
 	if !existed {
 		if err := b.fill(ctx, x, nr, now); err != nil {
 			return engine.Created{}, err
 		}
 	}
 	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: bg.Changes}, nil
-}
-
-// startedBy reports whether the run was started by this very call.
-func startedBy(st *journal.RunState, p *journal.Parent) bool {
-	return st != nil && st.Parent != nil && st.Parent.Address == p.Address
-}
-
-// endUnstarted gives a parent's call a failed end for a child no run stands
-// for: refused for good, or pruned (design 6.2.3).
-func (b *Backend) endUnstarted(ctx context.Context, x *sqlTx, u journal.Unstarted, p *journal.Parent) ([]journal.Change, error) {
-	now, err := x.now()
-	if err != nil {
-		return nil, err
-	}
-	return b.s.Store.EndUnstarted(ctx, u, p, now)
 }
 
 // fill sets what a new run keeps beside its journal state: its instance,
@@ -207,30 +200,41 @@ func (b *Backend) byKey(x *sqlTx, nr engine.NewRun) (engine.Created, bool, error
 	return engine.Created{ID: rid, Existing: true, Status: st.Status}, true, nil
 }
 
-// startAgain is a child's create for a parent's call made again.
-func (b *Backend) startAgain(ctx context.Context, x *sqlTx, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
+// childAgain is the create of a child whose key names the run id.
+func (b *Backend) childAgain(ctx context.Context, x *sqlTx, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
 	st := x.runs[id]
 	version := nr.Version
 	if version == 0 {
 		version = st.Pin
 	}
-	now, err := x.now()
-	if err != nil {
-		return engine.Created{}, err
-	}
-	req := journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
-		Now: now, Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated}
 	was := st.Attempt
+	c, err := b.child(ctx, x, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
+		Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated, Refused: nr.Refused})
+	if err == nil && st.Attempt != was { // started again: it wins its slots again
+		err = x.release(id, false)
+	}
+	return c, err
+}
+
+// child hands the start of a child that makes no new run to the journal.
+func (b *Backend) child(ctx context.Context, x *sqlTx, req journal.BeginRequest) (c engine.Created, err error) {
+	if req.Now, err = x.now(); err != nil {
+		return c, err
+	}
 	bg, _, err := b.s.Store.Create(ctx, req)
 	if err != nil {
-		return engine.Created{}, err
+		return c, err
 	}
-	if st.Attempt != was { // started again: it wins its slots again
-		if err := x.release(id, false); err != nil {
-			return engine.Created{}, err
-		}
+	return created(req.Run, bg), nil
+}
+
+// created is what Create answers of a run that existed, or of a child that is
+// not started, which no run stands for.
+func created(id workflow.RunID, bg journal.Begun) engine.Created {
+	if bg.Unstarted {
+		id = ""
 	}
-	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Changes: bg.Changes}, nil
+	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: bg.Changes}
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or

@@ -409,6 +409,10 @@ func (b *Backend) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (eng
 		if err != nil {
 			return err
 		}
+		if row.created && !op.Change { // a read stores nothing: the first claim makes the row, in the mode it asks for
+			out = engine.FlowVersions{Flow: op.Flow, Mode: row.mode}
+			return nil
+		}
 		nodes, err := x.nodes(op.Flow)
 		if err != nil {
 			return err
@@ -430,7 +434,7 @@ func (b *Backend) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (eng
 			row.rev++
 			row.log = appendLog(row.log, engine.VersionChange{At: now, By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
 		}
-		if op.Change || row.created {
+		if op.Change {
 			if err := x.saveFlow(row); err != nil {
 				return err
 			}
@@ -447,7 +451,7 @@ func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) engine.FlowVersion
 		if !row.live(n, now) {
 			continue
 		}
-		info := engine.NodeInfo{Node: n.node, Seen: n.seen, Flows: map[string][]int{}}
+		info := engine.NodeInfo{Node: n.node, Seen: n.seen, Flows: map[string][]int{}, Bodies: map[string][]engine.ServedVersion{row.name: n.flow.Versions}}
 		for _, v := range n.flow.Versions {
 			info.Flows[row.name] = append(info.Flows[row.name], v.Version)
 		}

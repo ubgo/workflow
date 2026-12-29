@@ -237,7 +237,16 @@ func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, 
 		r, err = one("id = ?", string(ref.ID))
 	} else { // the run that holds the key now, else the latest run it named
 		h := hashKey(ref.Flow, ref.Key)
-		if r, err = one("key_hash = ?", h); errors.Is(err, sql.ErrNoRows) {
+		r, err = one("key_hash = ?", h)
+		if err == nil && r.Status == journal.RunDone && !r.KeepKey && !r.LibraryKey && r.Instance != "" {
+			// An operator holds the done run and its key, while the lease lasts.
+			var now time.Time
+			if now, err = s.Now(ctx); err != nil {
+				return engine.RunRow{}, err
+			}
+			r, err = one("lease_until > "+strconv.FormatInt(nanos(now), 10)+" AND key_hash = ?", h)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
 			r, err = one("key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", h)
 		}
 	}
