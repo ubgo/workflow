@@ -63,6 +63,13 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 	cancel := step(OpCancel, "Cancel it",
 		"End the run here. If the work still has to happen, start a new run.")
 	a := &Advice{}
+	if d.Job {
+		a.job(d, served, step, cancel)
+		if !pinServed {
+			a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a reset run waits until one does.", d.Pin, d.Flow)
+		}
+		return a
+	}
 	switch d.Status {
 	case workflow.StatusChanged:
 		a.Summary = fmt.Sprintf("The code deployed for flow %s version %d no longer makes the calls this run saved, so the run stopped at the first difference. Nothing after it ran, and nothing ran twice. A change to the calls a flow makes needs a new Version, with the old body kept for the runs that started on it.", d.Flow, d.Pin)
@@ -78,13 +85,35 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 	case workflow.StatusFailed:
 		a.Summary = "The run's code returned an error it did not handle. The run has not ended: it waits for an operator."
 		a.Steps = append(a.Steps, step(OpResume, "Fix the cause, then resume it",
-			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again. A plain job that failed cannot be resumed: start it again."))
+			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again."))
 		a.Steps = append(a.Steps, reset, cancel)
 	}
 	if !pinServed {
 		a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a resumed run waits until one does.", d.Pin, d.Flow)
 	}
 	return a
+}
+
+// job is the advice for a plain job: it saved no call to go on over, so it is
+// never resumed, and a reset from its body runs it again.
+func (a *Advice) job(d RunDetail, served []string, step func(op Operation, title, detail string) Step, cancel Step) {
+	again := "It runs again from its beginning, under the key it had."
+	if d.Status == workflow.StatusChanged {
+		a.Summary = fmt.Sprintf("Version %d of flow %s, as deployed, cannot run this plain job.", d.Pin, d.Flow)
+		a.Steps = append(a.Steps, step("", "Deploy a body that can run it", fmt.Sprintf("Put a body that reads this job's input back as version %d of %s. Then reset the job.", d.Pin, d.Flow)))
+		if len(served) > 0 {
+			a.Steps = append(a.Steps, step(OpMove, "Or move it to a version that fits", fmt.Sprintf("Versions served now: %s. Move the job to one that reads its input, then reset it.", strings.Join(served, ", "))))
+		}
+	} else {
+		a.Summary = "This plain job's code returned an error. The run has not ended: it waits for an operator."
+	}
+	title := "Fix the cause, then reset it from ~body"
+	if d.BodyUnknown {
+		a.Summary += " Its work may have happened all the same: nobody knows how far a try of it came."
+		title = "Check whether it did its work, then reset it from ~body"
+		again += " Work that a try did already is done twice, unless it is deduplicated by that key."
+	}
+	a.Steps = append(a.Steps, step(OpReset, title, again+" A plain job saved no call to go on over, so it cannot be resumed."), cancel)
 }
 
 // childAdvice is the first step for a run stopped because a child stopped as

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -88,6 +89,17 @@ const changedDetail = `{"id":"r_1","flow":"order","status":"changed","pin":1,"at
 "advice":{"summary":"The code no longer makes the calls this run made.","steps":[
 {"title":"Deploy the old body again, then resume","detail":"keep version 1","supported":true},
 {"op":"move","title":"Move the run","detail":"no other version is served","supported":false}]}}`
+
+// A plain job that may have done its work says so beside its status.
+func TestInspectTellsAJobsWork(t *testing.T) {
+	for _, unknown := range []bool{true, false} {
+		_, srv := newFake(t, map[string]answer{"GET /runs/r_1": {body: fmt.Sprintf(`{"id":"r_1","status":"failed","history":true,"job":true,"bodyUnknown":%v}`, unknown)}})
+		code, out, errw := runCLI(t, srv, nil, "inspect", "r_1")
+		if code != ExitOK || strings.Contains(out, "may have happened") != unknown {
+			t.Fatalf("exit %d, unknown %v: %s%s", code, unknown, out, errw)
+		}
+	}
+}
 
 // A no that is not sure, and an effect that may have happened twice, are told
 // from a plain no and a plain done.

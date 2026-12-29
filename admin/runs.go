@@ -188,6 +188,8 @@ func (a *Admin) changedChild(ctx context.Context, cs []Child) (workflow.RunID, b
 // history fills a run's calls, attempts and children from its view.
 func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	d.History = true
+	d.Job = !slices.ContainsFunc(v.Records, journal.Record.RunsOrWaits)
+	d.BodyUnknown = d.Job && v.Status.Stopped() && v.BodyEnd == journal.BodyUnknown
 	recs := slices.Clone(v.Records)
 	slices.SortStableFunc(recs, func(x, y journal.Record) int { return int(x.Seq - y.Seq) })
 	d.CallsTotal = len(recs)

@@ -286,6 +286,9 @@ func printDetail(e *env, d detailJSON) error {
 	kv.row("run", d.ID)
 	kv.row("flow", d.Flow)
 	kv.row("status", d.Status)
+	if d.BodyUnknown {
+		kv.row("its work", "may have happened")
+	}
 	kv.row("pin", strconv.Itoa(d.Pin))
 	kv.row("attempt", strconv.Itoa(d.Attempt))
 	kv.row("queue", dash(d.Queue))

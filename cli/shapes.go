@@ -81,13 +81,15 @@ type stepJSON struct {
 
 type detailJSON struct {
 	runJSON
-	History    bool       `json:"history"`
-	Calls      []callJSON `json:"calls"`
-	CallsTotal int        `json:"callsTotal"`
-	CallsFrom  int        `json:"callsFrom"`
-	CallsNext  int        `json:"callsNext"`
-	Untaken    []string   `json:"untaken"`
-	Attempts   []struct {
+	History     bool       `json:"history"`
+	Job         bool       `json:"job"`
+	BodyUnknown bool       `json:"bodyUnknown"`
+	Calls       []callJSON `json:"calls"`
+	CallsTotal  int        `json:"callsTotal"`
+	CallsFrom   int        `json:"callsFrom"`
+	CallsNext   int        `json:"callsNext"`
+	Untaken     []string   `json:"untaken"`
+	Attempts    []struct {
 		N      int    `json:"n"`
 		From   string `json:"from"`
 		Status string `json:"status"`

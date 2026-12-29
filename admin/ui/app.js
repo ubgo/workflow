@@ -180,9 +180,10 @@
       kv('Generation', r.generation), kv('Attempt', r.attempt), kv('Queue', r.queue), kv('Source', r.source),
       kv('Waiting for', r.waitingFor), kv('Due at', time(r.dueAt)), kv('Node', r.node), kv('Parent', r.parent ? runLink(r.parent) : ''),
       kv('Labels', r.labels ? Object.entries(r.labels).map(([k, v]) => k + '=' + v).join(', ') : ''),
+      r.bodyUnknown ? kv('Its work', el('span', { class: 'err-text' }, 'may have happened')) : [],
       kv('Created', time(r.created)), kv('Ended', time(r.ended)))));
     out.push(el('div', { class: 'row' },
-      button('Resume', async () => { await api('POST', '/runs/' + enc(r.id) + '/resume'); toast('Resumed'); route(); }, { op: 'resume' }),
+      r.job ? null : button('Resume', async () => { await api('POST', '/runs/' + enc(r.id) + '/resume'); toast('Resumed'); route(); }, { op: 'resume' }),
       button('Cancel', async () => { await api('POST', '/runs/' + enc(r.id) + '/cancel'); toast('Cancelled'); route(); }, { op: 'cancel', danger: true })));
     if (r.input !== undefined) out.push(el('h2', {}, 'Input'), el('pre', { class: 'json mono' }, JSON.stringify(r.input, null, 2)));
     if (r.output !== undefined) out.push(el('h2', {}, 'Output'), el('pre', { class: 'json mono' }, JSON.stringify(r.output, null, 2)));

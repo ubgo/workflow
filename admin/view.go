@@ -116,8 +116,14 @@ type RunDetail struct {
 	Run
 	// History says whether Calls were read: false on a backend without the
 	// view ability, where only the row is known.
-	History bool   `json:"history"`
-	Calls   []Call `json:"calls,omitempty"` // one page of the calls, see CallsFrom
+	History bool `json:"history"`
+	// Job: it saved no call that runs or waits, so it is a plain job. A stopped
+	// one is never resumed: a reset from "~body" runs it again. BodyUnknown:
+	// one that stopped may have done its work all the same; a stopped job
+	// without it did none.
+	Job         bool   `json:"job,omitempty"`
+	BodyUnknown bool   `json:"bodyUnknown,omitempty"`
+	Calls       []Call `json:"calls,omitempty"` // one page of the calls, see CallsFrom
 	// CallsTotal is how many calls the run saved, CallsFrom the index of
 	// the first one in Calls, CallsNext the From of the next page (0: none).
 	CallsTotal int       `json:"callsTotal,omitempty"`
