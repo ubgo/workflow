@@ -178,7 +178,7 @@ func TestWaitActionNotOnMetrics(t *testing.T) {
 		{Key: "w#0", Kind: journal.KindWait, Action: "order-42-paid", Status: journal.StatusDone, Started: t0, Ended: t0.Add(time.Second)},
 		{Key: "s#0", Kind: journal.KindSelect, Action: "order-43-paid", Status: journal.StatusDone, Started: t0, Ended: t0.Add(time.Second)},
 		{Key: "d#0", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Started: t0, Ended: t0.Add(time.Second)},
-		{Key: "c#0", Kind: journal.KindSpawn, Action: "child", Status: journal.StatusDone, Started: t0, Ended: t0.Add(time.Second)},
+		{Key: "c#0", Kind: journal.KindSpawn, Action: "child each counts", Status: journal.StatusDone, Started: t0, Ended: t0.Add(time.Second)},
 	} {
 		obs(workflow.Observed{Run: "r_1", Flow: "waits", Record: rec})
 	}

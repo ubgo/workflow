@@ -117,8 +117,10 @@ func (r *runSpans) drain() []*openPass {
 // with no status, at the pass's last activity, so its length is what this
 // process saw of the pass and not the time until it was noticed.
 func endLost(o *openPass) {
-	o.span.SetAttributes(attribute.Bool(AttrRunLost, true))
-	o.span.End(trace.WithTimestamp(o.last))
+	guarded(func() {
+		o.span.SetAttributes(attribute.Bool(AttrRunLost, true))
+		o.span.End(trace.WithTimestamp(o.last))
+	})
 }
 
 // Shutdown ends every run span still open, each marked lost (workflow.run.lost)

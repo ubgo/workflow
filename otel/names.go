@@ -42,10 +42,12 @@ const (
 	// attributes of MetricCallRecords.
 	MetricCallDuration = "workflow.call.duration"
 	// MetricRunStatus counts every change of a run's status, with AttrFlow and
-	// AttrRunStatus.
+	// AttrRunStatus: the changes the host shows (see the package doc for the
+	// ones it does not).
 	MetricRunStatus = "workflow.run.status_changes"
 	// MetricRunEnds counts runs that stopped (done, failed, changed or
-	// cancelled), with AttrFlow and AttrRunStatus.
+	// cancelled), with AttrFlow and AttrRunStatus: the ends the host shows (see
+	// the package doc for the ones it does not).
 	MetricRunEnds = "workflow.runs.ended"
 )
 
@@ -58,4 +60,8 @@ const (
 	OutcomeError     Outcome = "error"     // a failed try; the call's retry policy decides what follows
 	OutcomePermanent Outcome = "permanent" // a failure marked workflow.Permanent
 	OutcomeSnooze    Outcome = "snooze"    // workflow.Snooze: tried again later, not an error
+	// OutcomeInterrupted is a try that failed after its pass was stopped (the
+	// host stops, the run was cancelled or timed out, the lease was lost).
+	// The core saves none of it, so it is no failed try of the call.
+	OutcomeInterrupted Outcome = "interrupted"
 )

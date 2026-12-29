@@ -10,7 +10,14 @@
 // # Providers
 //
 // The providers are injected. No global is read: without WithTracerProvider
-// no span is made, and without WithMeterProvider nothing is measured.
+// no span is made, no pass is kept, and an action's ctx keeps whatever span it
+// held (the app's own, or that of another instrumentation on the host);
+// without WithMeterProvider nothing is measured. A provider that makes no
+// spans (a no-op one) leaves the ctx alone the same way.
+//
+// A panic in code the app supplied (a span name function, a clock, a
+// provider's processors) never reaches the host: the run goes on, the span
+// gets its default name or, when the provider itself panicked, is lost.
 //
 // # Spans
 //
@@ -46,30 +53,38 @@
 // Hooks without the Observer, or the pass's end notice already came) the
 // try's span is a new root: never a child of another pass of the run, nor of
 // the span the ctx holds, which under the engine is the worker's start span
-// and would collect every try of every run.
-// Give a host both. A result a pass
+// and would collect every try of every run. The action's ctx then holds the
+// try's span in place of the one it held. Give a host both. A result a pass
 // reads back from the journal runs no try and makes no span, and a job's
 // body has no hook, so its work shows only in the run's span. Names are
 // SpanName's ("workflow.do <action>", "workflow.run") unless WithSpanName
 // sets them; the call's id is in workflow.call.key, never in a name.
 // Attributes: workflow.run, workflow.call.key, workflow.call.kind,
 // workflow.call.try, workflow.call.action (a Do's), and when the try ends
-// workflow.call.outcome (ok, error, permanent or snooze) and, for a failed
-// try, workflow.error.code. A failed try records its error and sets the
+// workflow.call.outcome (ok, error, permanent, snooze or interrupted) and,
+// for a failed try, workflow.error.code. A failed try records its error and sets the
 // span's status to Error; a snoozed try (CallResult.Snoozed, the core's
 // mark) is no error, but a snooze past the call's limit (too many, or past its
-// policy's Until) fails the call, so its try is an error. A span's status holds only the error's first line (a
-// panic's saved text holds its stack); the exception event keeps the whole
+// policy's Until) fails the call, so its try is an error. A try that
+// failed after its pass was stopped (the host stops, the run was cancelled or
+// timed out, the lease was lost) is interrupted: the core saves none of it, so
+// its span keeps the error as an event and has no Error status. A span's
+// status holds only the error's first line (a panic's saved text holds its
+// stack); the exception event keeps the whole
 // saved text.
 //
 // Errors are only ever the saved form the host gives: Observed.Err and
 // CallResult.Err are rebuilt from what the journal keeps, so a sealing
 // codec's hidden text never reaches a span. The outcome is read from the
-// core's snooze mark and the saved codes, never from the text.
+// core's snooze mark, the saved codes and whether the pass's ctx has ended,
+// never from the text.
 //
 // What a span cannot know:
 //
 //   - An action's panic is a failed try like any error.
+//   - A try cut short because its pass gives the run back while its ctx is
+//     live (a store error, a panic in the host's own code) is an error here,
+//     though the core saves none of it: nothing a hook gets tells it apart.
 //   - A pass whose end notice never comes (the process died, or an
 //     Observer before this one panicked) keeps its span open until 10,000
 //     run spans are open (the oldest first) or until Shutdown; the run's
@@ -102,7 +117,8 @@
 //     a call (status done, failed, retry or snooze; never an Event's line or
 //     a kept signal), with workflow.flow, workflow.call.kind,
 //     workflow.call.action (not for a Wait or a Select) and
-//     workflow.call.status.
+//     workflow.call.status. A Call's or Spawn's action is the child's flow,
+//     without the options the record keeps beside it ("bill detach").
 //   - workflow.call.duration (histogram, seconds): every finished call (done
 //     or failed), from its first try's start to its end, by the host's
 //     clock, with the attributes of workflow.call.records.
@@ -110,19 +126,29 @@
 //     the host shows, with workflow.flow and workflow.run.status: the
 //     statuses a pass starts in or ends with (running, waiting, queued,
 //     done, failed, changed, cancelled). The engine also shows created when
-//     a start writes the run; RunInline also shows continued when a
+//     Start, a Call or a Spawn writes the run, but not for a start in the
+//     app's transaction (Engine.StartTx, Engine.Tx) or a schedule's tick, so
+//     created counts fewer runs than exist; RunInline also shows continued when a
 //     generation ends in ContinueAsNew, which the engine does not.
 //   - workflow.runs.ended (counter): runs that stopped: done, failed, changed
 //     or cancelled, with workflow.flow and workflow.run.status. A failed run
-//     that a person resumes and that ends again is counted again.
+//     that a person resumes and that ends again is counted again, and so is a
+//     failed or changed run that is cancelled later: it counts once as failed
+//     and once as cancelled.
+//
+// Neither run counter sees an end the host shows nobody: a child that is not
+// running and is cancelled with its parent (the parent ended, was cancelled,
+// was reset or continued as new, or its Call timed out), and every such run
+// Engine.CancelMatching cancels. A running one ends in its own pass, which
+// shows it. For exact totals read the engine's runs, not these counters.
 //
 // Run ids, call keys, error codes and labels never become metric
 // attributes, nor does a Wait's or a Select's action: that is a signal name
 // the author chose, which can be built from data, so it would make a
 // dimension without bound. A wait has no try span either, so its signal
-// name is recorded nowhere. A host shows an Observer each record and each status change at
-// most once, so a crash can leave a count one short; nothing is counted
-// twice.
+// name is recorded nowhere. A host shows an Observer each record and each
+// status change at most once, so a crash can leave a count one short; no
+// notice is counted twice.
 //
 // # Trace context from a start to its run
 //

@@ -197,6 +197,7 @@ func TestOverlappingPassesOnTheEngine(t *testing.T) {
 	if n := len(r.named("workflow.flow overlap")); n != 1 {
 		t.Fatalf("%d run spans ended while pass A runs, want B's alone", n)
 	}
+	fk.Advance(time.Second) // so A ends after B by the clock too
 	free()
 	wait("lease lost")
 	if err := eng.Idle(ctx); err != nil {

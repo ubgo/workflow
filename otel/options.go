@@ -29,13 +29,13 @@ func WithTracerProvider(tp trace.TracerProvider) Option { return func(c *config)
 func WithMeterProvider(mp metric.MeterProvider) Option { return func(c *config) { c.mp = mp } }
 
 // WithSpanName names a try's span. Keep the names to a small set: never a run
-// id or a call key.
+// id or a call key. When fn panics, SpanName names the span.
 func WithSpanName(fn func(workflow.CallInfo) string) Option {
 	return func(c *config) { c.spanName = fn }
 }
 
 // WithRunSpanName names a run's span for one pass. Keep the names to a small
-// set: never a run id.
+// set: never a run id. When fn panics, RunSpanName names the span.
 func WithRunSpanName(fn func(workflow.Observed) string) Option {
 	return func(c *config) { c.runSpanName = fn }
 }

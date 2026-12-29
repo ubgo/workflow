@@ -9,7 +9,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/trace"
-	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
 // Instrumentation makes the Hooks and the Observer of one tracer and one
@@ -18,7 +17,7 @@ import (
 // from; it is bounded, and one value serves every host of the process.
 type Instrumentation struct {
 	cfg       config
-	tracer    trace.Tracer
+	tracer    trace.Tracer // nil without a tracer provider
 	runs      runSpans
 	tryDur    metric.Float64Histogram
 	records   metric.Int64Counter
@@ -36,9 +35,6 @@ func New(opts ...Option) (*Instrumentation, error) {
 	for _, o := range opts {
 		o(&c)
 	}
-	if c.tp == nil {
-		c.tp = tracenoop.NewTracerProvider()
-	}
 	if c.mp == nil {
 		c.mp = metricnoop.NewMeterProvider()
 	}
@@ -51,7 +47,10 @@ func New(opts ...Option) (*Instrumentation, error) {
 	if c.clock == nil {
 		c.clock = clock.Real{}
 	}
-	i := &Instrumentation{cfg: c, tracer: c.tp.Tracer(ScopeName)}
+	i := &Instrumentation{cfg: c}
+	if c.tp != nil { // else no span is made, no pass is kept, and a ctx keeps the span it holds
+		i.tracer = c.tp.Tracer(ScopeName)
+	}
 	m := c.mp.Meter(ScopeName)
 	var err error
 	if i.tryDur, err = m.Float64Histogram(MetricTryDuration, metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(DurationBuckets()...), metric.WithDescription("How long each try of a call took.")); err != nil {

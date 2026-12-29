@@ -1,16 +1,24 @@
 package otel
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	"github.com/ubgo/workflow"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // outcomeOf names how a try ended, from what a hook gets: the core's snooze
-// mark and the saved error's codes, never its text.
-func outcomeOf(r workflow.CallResult) Outcome {
+// mark, the saved error's codes and whether the pass's ctx (the one After
+// gets) has ended, never the error's text. The core asks that same ctx right
+// after the After: a failure while it is ended is not saved.
+func outcomeOf(ctx context.Context, r workflow.CallResult) Outcome {
 	err := r.Err
 	switch {
+	case err != nil && ctx.Err() != nil:
+		return OutcomeInterrupted
 	case r.Snoozed:
 		return OutcomeSnooze
 	case err == nil:
@@ -28,6 +36,18 @@ func savedCode(err error) string {
 		return c.SavedCode()
 	}
 	return ""
+}
+
+// recordError puts an error's text on a span that ends at end: the whole of it
+// as an exception event, and with failed its first line as the span's Error
+// status. It is the one place error text reaches a span. err is always the
+// saved form, never the live error: its text is what the journal keeps, which
+// leaves out what a sealing codec hides.
+func recordError(span trace.Span, err error, end time.Time, failed bool) {
+	span.RecordError(err, trace.WithTimestamp(end))
+	if failed {
+		span.SetStatus(codes.Error, firstLine(err))
+	}
 }
 
 // firstLine is an error's first line, for a span's status: a panic's saved
