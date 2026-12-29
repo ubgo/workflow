@@ -91,16 +91,15 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engin
 			pruned = &journal.PrunedChild{Run: c.ID, Status: c.Status}
 		}
 	}
-	if nr.Parent != nil && (pruned != nil || nr.Refused != nil) { // no run will be made: it needs no version, limits or defaults
-		c, err := b.child(ctx, x, journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Parent: nr.Parent, Refused: nr.Refused, Pruned: pruned})
-		if err == nil && pruned != nil {
-			c.ID, c.Status, c.Pruned = pruned.Run, pruned.Status, true
-		}
-		return c, err
+	version := nr.Version
+	pin := func() (_ int, err error) { // a child asks for it only when its body will run
+		version, nr, err = b.pinFor(x, nr)
+		return version, err
 	}
-	version, nr, err := b.pinFor(x, nr)
-	if err != nil {
-		return engine.Created{}, err
+	if nr.Parent == nil {
+		if _, err := pin(); err != nil {
+			return engine.Created{}, err
+		}
 	}
 	if err := x.skipWhenFull(nr.Limits); err != nil {
 		return engine.Created{}, err
@@ -111,13 +110,18 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engin
 	}
 	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
 		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,
-		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated}
+		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated,
+		ParentLease: nr.ParentLease, Refused: nr.Refused, Unfit: nr.Unfit, Pruned: pruned, PinNow: pin}
 	bg, existed, err := b.s.Store.Create(ctx, req)
 	if err != nil {
 		return engine.Created{}, err
 	}
 	if bg.Unstarted {
-		return created(nr.ID, bg), nil
+		c := created(nr.ID, bg)
+		if pruned != nil {
+			c.ID, c.Status, c.Pruned = pruned.Run, pruned.Status, true
+		}
+		return c, nil
 	}
 	if !existed {
 		if err := b.fill(ctx, x, nr, now); err != nil {
@@ -139,7 +143,7 @@ func (b *Backend) fill(ctx context.Context, x *sqlTx, nr engine.NewRun, now time
 	if nr.DueAt.After(now) {
 		st.DueAt, st.TimeoutFrom = nr.DueAt, nr.DueAt // a delayed run's timeout counts from its due time
 	}
-	m.keepKey, m.library, m.source, m.tick, m.queue, m.priority = nr.KeepKey, nr.LibraryKey, nr.Source, nanos(nr.Tick), nr.Queue, int64(nr.Priority)
+	m.keepKey, m.library, m.madeBy, m.source, m.tick, m.queue, m.priority = nr.KeepKey, nr.LibraryKey, string(nr.MadeBy), nr.Source, nanos(nr.Tick), nr.Queue, int64(nr.Priority)
 	paused, err := x.pausedFor(nr.Flow, nr.Queue)
 	if err != nil {
 		return err
@@ -203,29 +207,24 @@ func (b *Backend) byKey(x *sqlTx, nr engine.NewRun) (engine.Created, bool, error
 // childAgain is the create of a child whose key names the run id.
 func (b *Backend) childAgain(ctx context.Context, x *sqlTx, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
 	st := x.runs[id]
-	version := nr.Version
-	if version == 0 {
-		version = st.Pin
+	now, err := x.now()
+	if err != nil {
+		return engine.Created{}, err
 	}
 	was := st.Attempt
-	c, err := b.child(ctx, x, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
-		Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated, Refused: nr.Refused})
-	if err == nil && st.Attempt != was { // started again: it wins its slots again
-		err = x.release(id, false)
-	}
-	return c, err
-}
-
-// child hands the start of a child that makes no new run to the journal.
-func (b *Backend) child(ctx context.Context, x *sqlTx, req journal.BeginRequest) (c engine.Created, err error) {
-	if req.Now, err = x.now(); err != nil {
-		return c, err
-	}
-	bg, _, err := b.s.Store.Create(ctx, req)
+	bg, _, err := b.s.Store.Create(ctx, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: nr.Version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
+		Now: now, Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals, KeepCompensated: nr.KeepCompensated,
+		ParentLease: nr.ParentLease, LeaseOver: x.leaseOver(id, now), Refused: nr.Refused, Unfit: nr.Unfit,
+		PinNow: func() (int, error) { v, _, err := b.pinFor(x, nr); return v, err }})
 	if err != nil {
-		return c, err
+		return engine.Created{}, err
 	}
-	return created(req.Run, bg), nil
+	if st.Attempt != was { // started again: it wins its slots again
+		if err := x.release(id, false); err != nil {
+			return engine.Created{}, err
+		}
+	}
+	return created(id, bg), nil
 }
 
 // created is what Create answers of a run that existed, or of a child that is

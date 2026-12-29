@@ -37,6 +37,7 @@ func startFamily(t *testing.T, ctx context.Context, be *sqlstore.Backend) (paren
 	}
 	kr := planRun()
 	kr.Key, kr.LibraryKey = "kid", true
+	kr.ParentLease, kr.MadeBy = ps[0].Lease, pr.ID
 	kr.Parent = &journal.Parent{Run: pr.ID, Address: journal.Address{Instance: ps[0].Begun.Instance, Attempt: ps[0].Begun.Attempt, Key: key}.String()}
 	if _, err := be.Create(ctx, kr); err != nil {
 		t.Fatal(err)

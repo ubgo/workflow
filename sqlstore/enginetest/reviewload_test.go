@@ -21,7 +21,8 @@ import (
 // beside thousands of ended children of a live parent takes the one run it
 // may, and marks the children in short transactions of a bounded size, so a
 // call that is cut off keeps what it marked and the parent's row is never
-// held for long. When the parent may go, its children go with it.
+// held for long. The parent goes first, and a prune cut off right after it is
+// finished by the next, which takes the children.
 func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		const n = 2600
@@ -57,14 +58,26 @@ func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.clk.Advance(time.Hour)
-		if got := r.prune(100); got != 100 {
-			t.Fatalf("a prune of 100 took %d runs", got)
+		if got, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 1}); err != nil || got != 1 { // as one cut off right after the parent
+			t.Fatalf("a prune of 1 took %d runs (%v)", got, err)
 		}
-		if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: parent.ID}); err != nil {
-			t.Fatalf("the parent went before its children: %v", err)
+		if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: parent.ID}); err == nil {
+			t.Fatal("a child went before its parent")
 		}
-		if got := r.prune(10000); got != n+2-100 {
-			t.Fatalf("prune took %d runs, want the rest of the family, %d", got, n+2-100)
+		left := func() (gone int) {
+			if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+tableName(e, r.loc, "gone")).Scan(&gone); err != nil {
+				t.Fatal(err)
+			}
+			return gone
+		}
+		if got := left(); got != 1 {
+			t.Fatalf("%d pruned runs noted that others wait for, want the parent", got)
+		}
+		if got := r.prune(10000); got != n+1 {
+			t.Fatalf("the next prune took %d runs, want the parent's children, %d", got, n+1)
+		}
+		if got := left(); got != 0 {
+			t.Fatalf("%d notes of pruned runs left, want none", got)
 		}
 	})
 }

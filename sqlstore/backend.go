@@ -220,13 +220,28 @@ func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 }
 
 // Get implements engine.Backend.
-func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r engine.RunRow, err error) {
 	s := b.s
-	one := func(cond string, arg any) (r engine.RunRow, err error) {
-		err = s.single(ctx, laneWork, func() error {
-			r, _, err = scanRowP(s.db.QueryRowContext(s.whole(ctx), s.sql("SELECT "+rowCols+" FROM "+s.name(tblRuns)+" WHERE "+cond), arg))
-			return err
-		})
+	err = s.single(ctx, laneWork, func() error {
+		r, err = b.get(s.whole(ctx), s.db, ref)
+		return err
+	})
+	return r, err
+}
+
+// GetTx implements engine.TxBackend: Get on the app's connection alone.
+func (b *Backend) GetTx(ctx context.Context, tx *sql.Tx, ref workflow.RunRef) (engine.RunRow, error) {
+	if tx == nil {
+		return engine.RunRow{}, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
+	}
+	return b.get(b.s.whole(ctx), tx, ref)
+}
+
+// get reads a run row with statements of q alone, a pool or a transaction.
+func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (engine.RunRow, error) {
+	s := b.s
+	one := func(cond string, args ...any) (engine.RunRow, error) {
+		r, _, err := scanRowP(q.QueryRowContext(ctx, s.sql("SELECT "+rowCols+" FROM "+s.name(tblRuns)+" WHERE "+cond), args...))
 		return r, err
 	}
 	var (
@@ -241,10 +256,10 @@ func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, 
 		if err == nil && r.Status == journal.RunDone && !r.KeepKey && !r.LibraryKey && r.Instance != "" {
 			// An operator holds the done run and its key, while the lease lasts.
 			var now time.Time
-			if now, err = s.Now(ctx); err != nil {
+			if now, err = s.timeOn(ctx, q); err != nil {
 				return engine.RunRow{}, err
 			}
-			r, err = one("lease_until > "+strconv.FormatInt(nanos(now), 10)+" AND key_hash = ?", h)
+			r, err = one("lease_until > ? AND key_hash = ?", nanos(now), h)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			r, err = one("key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", h)

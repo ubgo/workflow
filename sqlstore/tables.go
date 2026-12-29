@@ -22,13 +22,14 @@ const (
 	tblGroups     = "groups"
 	tblGroupParts = "group_parts"
 	tblGroupEnds  = "group_ends"
+	tblGone       = "gone"
 	tblLabels     = "run_labels"
 )
 
 // tables is every table Migrate creates, in order.
 func tables() []decl.Table {
 	return []decl.Table{runsTable(), recordsTable(), metaTable(), flowsTable(), nodesTable(), limitsTable(), runLimitsTable(),
-		pausesTable(), schedulesTable(), bucketsTable(), groupsTable(), groupPartsTable(), groupEndsTable(), labelsTable()}
+		pausesTable(), schedulesTable(), bucketsTable(), groupsTable(), groupPartsTable(), groupEndsTable(), goneTable(), labelsTable()}
 }
 
 // runsTable: one row is one run, from its start to its end. The run's
@@ -67,10 +68,16 @@ func runsTable() decl.Table {
 			// pause state on the row, so a claim reads no other table (C5).
 			decl.Col("paused", decl.Int),
 			// prune_wait is 1 on a final run Prune passed over because its
-			// parent may still ask for it. Prune's scan never reads it again:
-			// it goes with its parent, just before it (6.9). Any write of the
-			// run clears it. NULL otherwise.
+			// parent's run exists, and on a kept key's row while the run that
+			// made it exists. Prune's scans never read it again until that run
+			// is pruned (goneTable) (6.9). Any write of the run clears it. NULL
+			// otherwise.
 			decl.Null("prune_wait", decl.Int),
+			// made_by is the run whose call or body made this one
+			// (engine.NewRun.MadeBy); key_until is when that run ended, set
+			// once it is pruned: a kept key lives as long after it.
+			decl.Null("made_by", decl.ID),
+			decl.Null("key_until", decl.Int),
 			// blocked is the limit key hash the run last failed to win a slot
 			// of; the next claim that takes the run clears it. While that key
 			// is full the run is out of the claim index (C4).
@@ -158,7 +165,9 @@ func runsTable() decl.Table {
 			// (wakeBlocked).
 			decl.Ix("blocked", "paused", "part", "rank", "wake_at", "id"),
 			// A parent's children, and the ones marked to wait for it.
-			decl.Ix("parent", "prune_wait"),
+			decl.Ix("parent", "prune_wait", "id"),
+			// The runs a pruned run made, that do not know it yet.
+			decl.Ix("made_by", "key_until", "id"),
 			// Prune: final runs by end time, per pruned state and status, so
 			// a prune walks neither the kept keys already pruned, nor failed
 			// runs, nor the children that wait for their parent.
@@ -403,6 +412,22 @@ func groupEndsTable() decl.Table {
 			decl.Col("data", decl.Blob),
 		},
 		Key: decl.Keys("parent", "grp_hash", "idx"),
+	}
+}
+
+// goneTable: one row is one pruned run that others still point at: children
+// marked to wait for it, and runs it made. Prune tells them in short
+// transactions and deletes the row last, so a prune that is cut off is
+// finished by the next.
+func goneTable() decl.Table {
+	return decl.Table{
+		Stem: tblGone,
+		Type: "Gone",
+		Cols: []decl.Column{
+			decl.Col("run", decl.ID),
+			decl.Col("ended_at", decl.Int),
+		},
+		Key: decl.Keys("run"),
 	}
 }
 

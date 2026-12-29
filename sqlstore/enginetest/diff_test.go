@@ -135,6 +135,10 @@ func (d *diff) newRun() engine.NewRun {
 	if d.rnd.IntN(3) == 0 {
 		nr.DueAt = d.clk.Now().Add(time.Duration(d.rnd.IntN(4)) * time.Second)
 	}
+	if len(d.ids) > 0 && d.rnd.IntN(3) == 0 { // a run a body made, under a key kept for it
+		nr.MadeBy = d.ids[d.rnd.IntN(len(d.ids))]
+		nr.KeepKey = nr.Key != ""
+	}
 	if d.rnd.IntN(5) == 0 {
 		nr.Signal = &journal.Record{ID: "go", DeliveryID: fmt.Sprintf("d%d", d.next), Output: []byte(`1`), Codec: "json"}
 	}
@@ -174,10 +178,6 @@ func (d *diff) step(i int) {
 			runs = append(runs, d.newRun())
 		}
 		d.note("create %+v", runs)
-		if d.cancelledHolds(runs) {
-			d.note("  skipped: a run cancelled under an operator lease has the key in memory")
-			return
-		}
 		a, ea := d.mem.Create(ctx, runs...)
 		b, eb := d.sql.Create(ctx, runs...)
 		if d.same("create", ea, eb) && ea == nil {
@@ -380,7 +380,11 @@ func (d *diff) step(i int) {
 		}
 	case op < 96:
 		before, n := d.clk.Now().Add(-time.Duration(d.rnd.IntN(3))*time.Second), 1+d.rnd.IntN(3)
-		d.note("prune %v %d", before, n)
+		var keys time.Time
+		if d.rnd.IntN(2) == 0 {
+			keys = before.Add(-time.Duration(d.rnd.IntN(4)) * time.Second)
+		}
+		d.note("prune %v %d keys %v", before, n, keys)
 		// Which n runs one call takes is each backend's own order (memory by
 		// id, sqlstore by end time, design 6.9), so the calls run until each
 		// takes fewer than n: then both pruned the same set, and the totals
@@ -388,7 +392,7 @@ func (d *diff) step(i int) {
 		total := func(p func(context.Context, engine.PruneRequest) (int, error)) (int, error) {
 			sum := 0
 			for range 10000 {
-				k, err := p(ctx, engine.PruneRequest{Before: before, N: n})
+				k, err := p(ctx, engine.PruneRequest{Before: before, KeysBefore: keys, N: n})
 				sum += k
 				if err != nil || k < n {
 					return sum, err
@@ -399,7 +403,9 @@ func (d *diff) step(i int) {
 		a, ea := total(d.mem.Prune)
 		b, eb := total(d.sql.Prune)
 		if d.same("prune", ea, eb) {
-			d.eq("prune", a, b)
+			if keys.IsZero() { // sqlstore counts the keys it forgets too
+				d.eq("prune", a, b)
+			}
 		}
 	case op < 98:
 		id, v := d.anyID(), 1+d.rnd.IntN(2)
@@ -426,6 +432,11 @@ func (d *diff) step(i int) {
 		d.note("flow version %+v", o)
 		a, ea := d.mem.FlowVersion(ctx, o)
 		b, eb := d.sql.FlowVersion(ctx, o)
+		for _, v := range []engine.FlowVersions{a, b} { // a renewal writes the time at most once a second here, always in memory
+			for i := range v.Nodes {
+				v.Nodes[i].Seen = time.Time{}
+			}
+		}
 		if d.same("flow version", ea, eb) {
 			d.eq("flow version", a, b)
 		}
@@ -480,26 +491,6 @@ func (d *diff) schedule() {
 	if d.same("schedules", ea, eb) {
 		d.eq("schedules", a, b)
 	}
-}
-
-// cancelledHolds reports whether a run names the key of a run that was
-// cancelled while an operator held it, whose lease still counts. The memory
-// backend still answers that key with the cancelled run; by the contract of
-// Create only a done run keeps its key for an operator, as sqlstore has it.
-// Reported to M2 in the build notes.
-func (d *diff) cancelledHolds(runs []engine.NewRun) bool {
-	for id, until := range d.ops {
-		row, err := d.mem.Get(d.ctx, workflow.RunRef{ID: id})
-		if err != nil || row.Status != journal.RunCancelled || row.Key == "" || !until.After(d.clk.Now()) {
-			continue
-		}
-		for _, nr := range runs {
-			if nr.Flow == row.Flow && nr.Key == row.Key {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // reclaims reports whether a claim now may take a run whose lease ended

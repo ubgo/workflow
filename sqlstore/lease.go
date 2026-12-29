@@ -50,6 +50,14 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 	return cancel == 1, nil
 }
 
+// leaseOver reports whether a run this transaction read is running under a
+// lease that has run out: its worker is dead, whether or not a claim came yet.
+// No lease end is a pass of RunInline, which has none.
+func (x *sqlTx) leaseOver(id journal.RunID, now time.Time) bool {
+	st, m := x.runs[id], x.rows[id]
+	return st != nil && st.Status == journal.RunRunning && m.leaseUntil != 0 && m.leaseUntil <= nanos(now)
+}
+
 // lost is the error of a fenced write that changed no row: the run is not
 // there, or another lease holds it.
 func (b *Backend) lost(ctx context.Context, x *sqlTx, run workflow.RunID) error {
@@ -220,7 +228,7 @@ func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.C
 		if err != nil {
 			return err
 		}
-		cs, err = b.s.Store.Cancel(ctx, id, now)
+		cs, err = b.s.Store.Cancel(ctx, id, now, x.leaseOver(id, now))
 		return err
 	})
 	return committed(cs, err)

@@ -47,7 +47,7 @@ func nowQuery(engine string) string {
 }
 
 // read reads the database's clock once.
-func (c *dbClock) read(ctx context.Context, q clockReader) (time.Time, error) {
+func (c *dbClock) read(ctx context.Context, q rowReader) (time.Time, error) {
 	var us int64
 	if err := q.QueryRowContext(ctx, c.query).Scan(&us); err != nil {
 		return time.Time{}, fmt.Errorf("sqlstore: read the database clock: %w", err)
@@ -74,12 +74,12 @@ func (s *Store) readClock(ctx context.Context, l lane) (t time.Time, err error) 
 	return t, err
 }
 
-// clockReader is a pool or a transaction.
-type clockReader interface {
+// rowReader is a pool or a transaction.
+type rowReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func (s *Store) readClockOn(ctx context.Context, q clockReader) (time.Time, error) {
+func (s *Store) readClockOn(ctx context.Context, q rowReader) (time.Time, error) {
 	sent := time.Now()
 	t, err := s.clock.read(ctx, q)
 	if err == nil {
@@ -191,9 +191,12 @@ func (x *sqlTx) now() (time.Time, error) {
 // txNow is the database's time read inside a transaction, for the writes
 // that set a lease's end or compare due times against it (C2): the claim
 // and the renewal.
-func (s *Store) txNow(ctx context.Context, tx *sql.Tx) (time.Time, error) {
+func (s *Store) txNow(ctx context.Context, tx *sql.Tx) (time.Time, error) { return s.timeOn(ctx, tx) }
+
+// timeOn is the database's time read with q.
+func (s *Store) timeOn(ctx context.Context, q rowReader) (time.Time, error) {
 	if s.clock.fixed != nil {
 		return s.clock.fixed.Now().UTC(), nil
 	}
-	return s.clock.read(ctx, tx)
+	return s.clock.read(ctx, q)
 }

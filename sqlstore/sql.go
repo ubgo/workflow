@@ -75,3 +75,12 @@ func boolInt(b bool) int64 {
 	}
 	return 0
 }
+
+// skipLocked is the lock of a read that takes rows no other write holds and
+// passes over the rest: FOR UPDATE SKIP LOCKED on Postgres, nothing on SQLite.
+func (s *Store) skipLocked() string {
+	if s.pg() {
+		return " FOR UPDATE SKIP LOCKED"
+	}
+	return ""
+}

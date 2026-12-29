@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -232,7 +233,12 @@ func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, [
 func (b *Backend) cancelPage(ctx context.Context, q engine.RunQuery) (n int, next workflow.RunID, changes []journal.Change, err error) {
 	var page engine.RunPage
 	err = b.s.read(ctx, func(_ context.Context, x *sqlTx) error { // the scan, outside the write
-		page, err = x.query(q, "status IN "+unendedStatuses, "NOT (status = 'running' AND cancel_asked = 1)")
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
+		asked := "NOT (status = 'running' AND cancel_asked = 1 AND (lease_until = 0 OR lease_until > " + strconv.FormatInt(nanos(now), 10) + "))"
+		page, err = x.query(q, "status IN "+unendedStatuses, asked)
 		return err
 	})
 	if err != nil {
@@ -245,15 +251,16 @@ func (b *Backend) cancelPage(ctx context.Context, q engine.RunQuery) (n int, nex
 			if err != nil {
 				return err
 			}
-			if st == nil || st.Status.Ended() || st.Status == journal.RunRunning && st.CancelAsked {
-				continue
-			}
 			x.at = time.Time{} // each run's end is read after the wait for its locks
 			now, err := x.now()
 			if err != nil {
 				return err
 			}
-			cs, err := b.s.Store.Cancel(ctx, r.ID, now)
+			over := x.leaseOver(r.ID, now)
+			if st == nil || st.Status.Ended() || st.Status == journal.RunRunning && st.CancelAsked && !over {
+				continue
+			}
+			cs, err := b.s.Store.Cancel(ctx, r.ID, now, over)
 			if err != nil {
 				return err
 			}

@@ -15,7 +15,7 @@ import (
 // a transaction begun anywhere but in the places below, which use whole's
 // rule themselves.
 func TestNoStatementIsCancelledOnSQLite(t *testing.T) {
-	begins := map[string]bool{"table.go:read": true, "table.go:once": true}
+	begins := map[string]bool{"table.go:read": true, "table.go:begin": true}
 	seen := 0
 	for _, dir := range []string{".", "outbox"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))

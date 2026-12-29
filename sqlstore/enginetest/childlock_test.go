@@ -59,7 +59,7 @@ func claimID(t *testing.T, ctx context.Context, be *sqlstore.Backend, ids ...wor
 
 func childRun(c engine.Claimed, call, key string, size, index int) engine.NewRun {
 	nr := planRun()
-	nr.Key, nr.LibraryKey = key, true
+	nr.Key, nr.LibraryKey, nr.ParentLease, nr.MadeBy = key, true, c.Lease, c.Row.ID
 	nr.Parent = &journal.Parent{Run: c.Row.ID, Size: size, Index: index, Identity: key,
 		Address: journal.Address{Instance: c.Begun.Instance, Attempt: c.Begun.Attempt, Key: call}.String()}
 	return nr
@@ -124,9 +124,9 @@ func newOldTree(t *testing.T, ctx context.Context, be *sqlstore.Backend) oldTree
 
 // TestChildStartsTakeOneLockOrder (Postgres; design 6.2.3, 6.5, "One lock
 // order"): a parent asks for a child again while the runs its old attempt
-// left below it end. A refused start reads the child's whole old subtree, one
-// that starts again cancels it; both lock it bottom-up before the parent, as
-// each end below goes up, so no write is aborted for a deadlock. Every start
+// left below it end. The start, refused or not, cancels them, so it locks
+// them bottom-up before the parent, as each end below goes up, and no write is
+// aborted for a deadlock. Every start
 // comes to its answer.
 func TestChildStartsTakeOneLockOrder(t *testing.T) {
 	dsn := os.Getenv(enginetest.EnvPostgres)
@@ -153,7 +153,7 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 			cs, err := be.Create(ctx, nr)
 			if err != nil {
 				t.Errorf("round %d: the start: %v", r, err)
-				return engine.Created{Unstarted: true}
+				return engine.Created{}
 			}
 			return cs[0]
 		}
@@ -176,11 +176,15 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 			return
 		}
 		got := ask() // nothing below works any more
-		if refused && !got.Unstarted || !refused && (got.Status != journal.RunQueued || got.ID != o.child) {
-			t.Fatalf("round %d, refused %v: the start asked again answers %+v", r, refused, got)
+		want := journal.RunQueued
+		if refused { // an attempt that failed before a body ran
+			want = journal.RunFailed
 		}
-		if row, err := be.Get(ctx, workflow.RunRef{ID: o.child}); err != nil || refused != row.Status.Ended() {
-			t.Fatalf("round %d, refused %v: the child is %s (%v)", r, refused, row.Status, err)
+		if got.Status != want || got.ID != o.child {
+			t.Fatalf("round %d, refused %v: the start asked again answers %+v, want run %s %s", r, refused, got, o.child, want)
+		}
+		if row, err := be.Get(ctx, workflow.RunRef{ID: o.child}); err != nil || row.Status != want {
+			t.Fatalf("round %d, refused %v: the child is %s (%v), want %s", r, refused, row.Status, err, want)
 		}
 		if !refused { // leaves nothing due for the next round
 			if _, err := be.Cancel(ctx, o.child); err != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/sqliteconn"
 )
 
 // table is the journal.Table of a Store: each Update one transaction that
@@ -121,6 +122,7 @@ type rowMeta struct {
 	holder     string
 	holds      int64 // limit slots held
 	source     string
+	madeBy     string // the run whose call or body made this one; "" none
 	tick       int64
 	ended      bool             // the run had stopped (ended, failed, changed) when its row was read
 	recs       map[int64][]byte // the record rows as read, by rev
@@ -235,7 +237,7 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 	if !s.pg() {
 		ctx = context.WithoutCancel(ctx)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, release, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -243,6 +245,7 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 		if err != nil {
 			err = errors.Join(err, ignoreDone(tx.Rollback()))
 		}
+		release(err != nil)
 	}()
 	if err := s.lockWriteBy(ctx, tx, deadline); err != nil {
 		return err
@@ -258,6 +261,31 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 		return err
 	}
 	return tx.Commit()
+}
+
+// begin begins a write transaction. release gives its connection back once it
+// has ended; on SQLite, when it failed, only after nothing of it is left open:
+// a refused COMMIT keeps the transaction (sqliteconn).
+func (s *Store) begin(ctx context.Context) (tx *sql.Tx, release func(failed bool), err error) {
+	if s.pg() {
+		tx, err = s.db.BeginTx(ctx, nil)
+		return tx, func(bool) {}, err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	release = func(failed bool) {
+		if failed {
+			sqliteconn.End(ctx, conn)
+		}
+		_ = conn.Close()
+	}
+	if tx, err = conn.BeginTx(ctx, nil); err != nil {
+		release(true)
+		return nil, nil, err
+	}
+	return tx, release, nil
 }
 
 // notifyDue sends the store's wake notification when the write made a run
@@ -360,17 +388,17 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	s := x.s
 	var (
-		blob                  []byte
-		m                     rowMeta
-		keep, lib, paused, pr int64
-		blocked, woken        sql.NullString
-		holder, source        sql.NullString
-		recheck               sql.NullInt64
+		blob                   []byte
+		m                      rowMeta
+		keep, lib, paused, pr  int64
+		blocked, woken, madeBy sql.NullString
+		holder, source         sql.NullString
+		recheck                sql.NullInt64
 	)
 	var status string
-	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, recheck_at, outside, lease_until, holder, holds, source, tick, pruned, status FROM " +
+	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, source, tick, pruned, status FROM " +
 		s.name(tblRuns) + " WHERE id = ?" + x.forUpdate())
-	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &recheck, &m.outside, &m.leaseUntil,
+	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &madeBy, &recheck, &m.outside, &m.leaseUntil,
 		&holder, &m.holds, &source, &m.tick, &pr, &status)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && pr == 1 {
 		return nil, nil, nil
@@ -382,7 +410,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	m.ended = journal.RunStatus(status).Stopped()
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
-	m.wasBlocked, m.woken = m.blocked, woken.String
+	m.wasBlocked, m.woken, m.madeBy = m.blocked, woken.String, madeBy.String
 	m.read = &rowRead{blob: blob, meta: m}
 	return blob, &m, nil
 }
@@ -500,7 +528,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 }
 
 // runCols are the columns writeRow writes, in its order; id is last.
-const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, woken, part, calls, recheck_at, outside, wake_at, claim_at, due_at, lease_until," +
+const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, woken, part, calls, made_by, recheck_at, outside, wake_at, claim_at, due_at, lease_until," +
 	" token, holder, holds, cancel_asked, parent, source, tick, created_at, ended_at, pruned, prune_wait, state, id"
 
 // writeRow inserts or updates the run row: the blob and the columns
@@ -544,6 +572,10 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	if m.woken != "" {
 		woken = m.woken
 	}
+	var madeBy any
+	if m.madeBy != "" {
+		madeBy = m.madeBy
+	}
 	needs := needsOf(st)
 	wake := wakeAt(st, m)
 	claim := wake
@@ -562,7 +594,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 		x.due = true
 	}
 	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needs, -m.priority,
-		boolInt(m.paused), blocked, woken, partOf(m.queue, needs, st.Flow, st.Pin), len(st.Calls), recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
+		boolInt(m.paused), blocked, woken, partOf(m.queue, needs, st.Flow, st.Pin), len(st.Calls), madeBy, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
 		nanos(st.Created), nanos(st.Ended), 0, nil, blob, string(st.Run)}
 	if !m.created && sameCols(m.written, cols) {
 		return nil // written by this transaction already, unchanged since

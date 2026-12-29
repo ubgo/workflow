@@ -220,3 +220,91 @@ func TestPruneCountsEachRunOnce(t *testing.T) {
 		}
 	})
 }
+
+// TestPruneGoesFromTheRoot (design 6.2.1, Pruner): in a family of three
+// generations, where the grandchild ended first and the root last, prunes of
+// one run at a time take the root, then its child, then the grandchild. The
+// marks of all are made and answered in whatever step reads them, so none is
+// left behind.
+func TestPruneGoesFromTheRoot(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newPruneRig(t, e)
+		var ids []workflow.RunID // the grandchild first
+		for range 3 {
+			ids = append(ids, r.done("", false))
+			r.clk.Advance(time.Second)
+		}
+		r.childOf(e, ids[1], ids[0])
+		r.childOf(e, ids[2], ids[1])
+		r.clk.Advance(time.Hour)
+		for i := 2; i >= 0; i-- {
+			if got := r.prune(1); got != 1 {
+				t.Fatalf("prune took %d runs, want 1", got)
+			}
+			for k, id := range ids {
+				if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: id}); (err == nil) != (k < i) {
+					t.Fatalf("after %d prunes run %d of the family is there: %v", 3-i, k, err == nil)
+				}
+			}
+		}
+	})
+}
+
+// TestMadeKeyOutlivesItsMaker (design 6.2.1, Pruner): the kept key of a run
+// that another run made is not forgotten while its maker exists, nor until the
+// maker's end is before KeysBefore, whichever of the two is pruned first and
+// though the maker was pruned before the key's run ended.
+func TestMadeKeyOutlivesItsMaker(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		for _, makerFirst := range []bool{false, true} {
+			r := newPruneRig(t, e)
+			live := planRun()
+			if _, err := r.be.Create(r.ctx, live); err != nil {
+				t.Fatal(err)
+			}
+			nr := planRun()
+			nr.Flow, nr.Key, nr.KeepKey, nr.MadeBy = "made", "order-9", true, live.ID
+			if _, err := r.be.Create(r.ctx, nr); err != nil {
+				t.Fatal(err)
+			}
+			end := func(id workflow.RunID) {
+				t.Helper()
+				if _, err := r.be.Cancel(r.ctx, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			prune := func(keys time.Time) {
+				t.Helper()
+				if _, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: keys, N: 10}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			known := func() bool {
+				_, err := r.be.Get(r.ctx, workflow.RunRef{Flow: "made", Key: "order-9"})
+				return err == nil
+			}
+			first, second := nr.ID, live.ID
+			if makerFirst {
+				first, second = second, first
+			}
+			end(first)
+			firstEnd := r.clk.Now()
+			r.clk.Advance(time.Hour)
+			prune(r.clk.Now())
+			if !known() {
+				t.Fatalf("maker first %v: the key is forgotten while one of the two still lives", makerFirst)
+			}
+			end(second)
+			secondEnd := r.clk.Now()
+			r.clk.Advance(time.Hour)
+			prune(firstEnd.Add(time.Minute))
+			if !known() {
+				t.Fatalf("maker first %v: the key is forgotten though the later of the two ends is after KeysBefore", makerFirst)
+			}
+			prune(secondEnd.Add(time.Minute))
+			if known() {
+				t.Fatalf("maker first %v: the key is still known after both ends are before KeysBefore", makerFirst)
+			}
+		}
+	})
+}

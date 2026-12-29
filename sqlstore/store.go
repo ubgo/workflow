@@ -186,9 +186,10 @@ func WithSchema(s string) Option {
 //
 // A SQLite database should be opened with a busy timeout and in WAL mode
 // (modernc.org/sqlite: "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)").
-// Use v1.41.0 or later of that driver: before it, a query the app cancels on
-// the same *sql.DB can leave a connection reading an old snapshot (see the
-// package documentation).
+// With modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT refused
+// because a reader outlasted busy_timeout (in any journal mode but WAL)
+// leaves its connection inside the transaction, and the database locked.
+// The package documentation has the rest, under "Drivers".
 func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if db == nil || d == nil {
 		return nil, fmt.Errorf("%w: Open needs a *sql.DB and a dialect", ErrInvalid)
