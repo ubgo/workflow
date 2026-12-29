@@ -33,27 +33,35 @@ type step struct {
 	Output   []byte            `json:"out,omitempty"`
 }
 
+// plan is what one undo of a target does: its steps newest first, the Runs it
+// passes over, and a digest of every run it read.
+type plan struct {
+	steps  []step
+	passed []string
+	at     stamps
+}
+
 // planFor lists target's effects newest first, or refuses with ErrNotCovered
 // naming every effect it cannot cover.
-func planFor(ctx context.Context, store journal.InlineStore, target workflow.RunID, byName map[string]Action, skip map[string]bool) ([]step, stamps, error) {
+func planFor(ctx context.Context, store journal.InlineStore, target workflow.RunID, byName map[string]Action, skip map[string]bool) (plan, error) {
 	v, err := store.View(ctx, target)
 	if err != nil {
-		return nil, nil, err
+		return plan{}, err
 	}
 	at := stamps{target: stampOf(v)}
 	if err := parentAllows(ctx, store, v, at); err != nil {
-		return nil, at, err
+		return plan{}, err
 	}
 	if v.Dry {
-		return nil, at, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
+		return plan{}, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
 	}
 	if !v.Status.Stopped() {
-		return nil, at, fmt.Errorf("%w: run %s is %s: it may still make effects; undo a run that ended, failed or changed", workflow.ErrMisuse, target, v.Status)
+		return plan{}, fmt.Errorf("%w: run %s is %s: it may still make effects; undo a run that ended, failed or changed", workflow.ErrMisuse, target, v.Status)
 	}
-	p := &planner{ctx: ctx, store: store, byName: byName, skip: skip, seen: map[journal.RunID]bool{target: true}, at: at}
+	p := &planner{ctx: ctx, store: store, byName: byName, skip: skip, problems: map[string]string{}, seen: map[journal.RunID]bool{target: true}, at: at}
 	steps, err := p.walk(v, "")
 	if err != nil {
-		return nil, at, err
+		return plan{}, err
 	}
 	// Every payload is opened now, so one a codec can no longer read (a
 	// retired key, a changed type) is refused before anything is undone.
@@ -63,10 +71,9 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		}
 	}
 	if len(p.problems) > 0 {
-		slices.Sort(p.problems)
-		return nil, at, fmt.Errorf("%w: %s; pass an undo for each, or undo.Skip(keys...) for those dealt with by hand", ErrNotCovered, strings.Join(slices.Compact(p.problems), "; "))
+		return plan{}, notCovered(p.problems)
 	}
-	return steps, at, nil
+	return plan{steps: steps, passed: p.passed, at: at}, nil
 }
 
 // parentAllows refuses a child run whose ancestors may still act on it or
@@ -80,7 +87,7 @@ func parentAllows(ctx context.Context, store journal.InlineStore, v journal.View
 	for cur := v; cur.Parent != nil; {
 		pv, err := store.View(ctx, cur.Parent.Run)
 		if errors.Is(err, journal.ErrNotFound) {
-			return fmt.Errorf("%w: run %s is under run %s, which is no longer kept: its compensations cannot be told", ErrNotCovered, v.Run, cur.Parent.Run)
+			return &NotCoveredError{msg: fmt.Sprintf("run %s is under run %s, which is no longer kept: its compensations cannot be told", v.Run, cur.Parent.Run)}
 		}
 		if err != nil {
 			return err
@@ -128,7 +135,7 @@ func linkAllows(target, child journal.RunID, pv journal.View) error {
 	}
 	links(pv.Children, pv.Instance, 0)
 	if !linked && slices.ContainsFunc(pv.Past, func(s journal.Stretch) bool { return s.Pruned != nil && s.Pruned.Children > 0 }) {
-		return fmt.Errorf("%w: run %s is under run %s, whose generation that started it was pruned: its compensations cannot be told", ErrNotCovered, target, pv.Run)
+		return &NotCoveredError{msg: fmt.Sprintf("run %s is under run %s, whose generation that started it was pruned: its compensations cannot be told", target, pv.Run)}
 	}
 	return err
 }
@@ -148,7 +155,7 @@ type stamps map[journal.RunID]string
 
 func stampOf(v journal.View) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s|%d|%d|%d|%d\n", v.Status, v.Generation, v.Attempt, len(v.Past), len(v.Children))
+	fmt.Fprintf(h, "%s|%d|%d|%d|%d|%s|%s|%d\n", v.Status, v.Generation, v.Attempt, len(v.Past), len(v.Children), v.BodyKey, v.BodyEnd, v.BodyTries)
 	put := func(rs []journal.Record) {
 		fmt.Fprintf(h, "%d\n", len(rs))
 		for _, r := range rs {
@@ -184,12 +191,15 @@ type planner struct {
 	skip     map[string]bool
 	seen     map[journal.RunID]bool
 	at       stamps
-	problems []string
+	problems map[string]string // why each effect is not covered, by its name
+	passed   []string          // the Runs passed over
 }
 
 func (p *planner) refuse(path, why string) {
 	if !p.skip[path] {
-		p.problems = append(p.problems, path+" ("+why+")")
+		if _, ok := p.problems[path]; !ok {
+			p.problems[path] = why
+		}
 	}
 }
 
@@ -216,6 +226,14 @@ func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
 	p.gaps(v, prefix)
 	recs := records(v)
 	state := compensations(recs)
+	for _, name := range bodies(v) {
+		p.refuse(prefix+name, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call")
+	}
+	for _, name := range passedRuns(recs, state) {
+		if !p.skip[prefix+name] {
+			p.passed = append(p.passed, prefix+name)
+		}
+	}
 	var blocks []block
 	add := func(r rec) {
 		blocks = append(blocks, block{seq: r.Seq, steps: []step{p.stepOf(v, r, prefix)}})

@@ -10,8 +10,11 @@
 // success. A run that has not stopped (queued, running or waiting) is
 // refused: it may still make effects.
 //
-// Only Do calls are effects: a workflow.Run is code inside the flow, which
-// undo cannot call again. Work with an outside effect belongs in an action.
+// Only a Do can be undone, so work with an outside effect belongs in an
+// action. A body that worked outside any saved call (a plain job, or a flow
+// that did its work in its body), and is done or may have done it, is refused
+// as "~body" until Skip names it. A workflow.Run has no undo by its
+// definition: undo passes over it, and Result.Passed names it.
 package undo
 
 import (
@@ -24,12 +27,6 @@ import (
 	workflow "github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
-
-// ErrNotCovered: the run has effects undo cannot cover: a finished Do with no
-// undo action passed, a Do that may have happened with an unknown result, a
-// compensation whose outcome is unknown, a success whose key cannot be told, or
-// a generation retention pruned. Nothing was undone.
-var ErrNotCovered = errors.New("undo: effects not covered")
 
 // Undoer is an optional interface of a workflow.Action that can remove what
 // it made. Undo gets the call's input and the result it saved. It must be
@@ -110,14 +107,9 @@ func (s skipOption) undoOpt(c *settings) {
 // first ("pay#0/charge#0"). A reset renames calls (the one it moves becomes
 // "a1/charge#0", and the call run again takes "charge#0"), so take names from
 // the latest refusal, never from one before a reset. "g<n>" names a whole
-// generation that was pruned.
+// generation that was pruned, and "~body" a body that worked outside any saved
+// call ("pay#0/~body" for a child's).
 func Skip(keys ...string) Option { return skipOption(keys) }
-
-// Result lists the effects that stand undone, in the order Run reached them:
-// those this call undid and those an earlier call had undone already.
-type Result struct {
-	Undone []string `json:"undone"`
-}
 
 // FlowName is the name of the flow that undoes one effect. Its run id is the
 // id of the run that made the effect, then "/undo-" and a hash of the
@@ -153,6 +145,29 @@ const FlowName = "workflow.undo"
 // undoes it, checked before each effect and once more at the end: call Run
 // again.
 func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
+	p, byName, err := prepare(ctx, store, target, actions, opts)
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{Passed: p.passed}
+	for _, s := range p.steps {
+		if err := still(ctx, store, p.at); err != nil {
+			return res, err
+		}
+		if err := undoStep(ctx, store, byName[s.Action], s); err != nil {
+			return res, err
+		}
+		res.Undone, res.Runs = append(res.Undone, s.Path), append(res.Runs, s.undoRun())
+	}
+	// An effect made while the last one was undone is not covered.
+	if err := still(ctx, store, p.at); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// prepare plans target's undo for Run and Plan, with the actions by name.
+func prepare(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts []Option) (plan, map[string]Action, error) {
 	set := settings{skip: map[string]bool{}}
 	for _, o := range opts {
 		if o != nil {
@@ -165,29 +180,12 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 			continue
 		}
 		if _, ok := byName[a.Name()]; ok {
-			return Result{}, fmt.Errorf("%w: two undo actions named %q", workflow.ErrMisuse, a.Name())
+			return plan{}, nil, fmt.Errorf("%w: two undo actions named %q", workflow.ErrMisuse, a.Name())
 		}
 		byName[a.Name()] = a
 	}
-	steps, at, err := planFor(ctx, store, target, byName, set.skip)
-	if err != nil {
-		return Result{}, err
-	}
-	var res Result
-	for _, s := range steps {
-		if err := still(ctx, store, at); err != nil {
-			return res, err
-		}
-		if err := undoStep(ctx, store, byName[s.Action], s); err != nil {
-			return res, err
-		}
-		res.Undone = append(res.Undone, s.Path)
-	}
-	// An effect made while the last one was undone is not covered.
-	if err := still(ctx, store, at); err != nil {
-		return res, err
-	}
-	return res, nil
+	p, err := planFor(ctx, store, target, byName, set.skip)
+	return p, byName, err
 }
 
 // stepInput is what an undo run of one effect saves as its input: only what

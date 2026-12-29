@@ -531,8 +531,8 @@ func (f forgetful) View(ctx context.Context, run journal.RunID) (journal.View, e
 }
 
 // A generation whose history is gone may have had effects, so undo refuses
-// until a person names it; one that is kept and made no records had none, and
-// is no reason to refuse (design 4.18).
+// until a person names it; one that is kept and made no records is judged by
+// its body's trace, which Skip names (design 4.18).
 func TestUndoRefusesAGenerationItCannotSee(t *testing.T) {
 	ctx := context.Background()
 	b := &book{}
@@ -562,8 +562,8 @@ func TestUndoRefusesAGenerationItCannotSee(t *testing.T) {
 	if res, err := undo.Run(ctx, lost, "loop-1", actions(t, charge), undo.Skip("g1")); err != nil || !slices.Equal(res.Undone, []string{"g2/charge#0"}) {
 		t.Fatalf("with g1 skipped: %v %v", res, err)
 	}
-	if res, err := undo.Run(ctx, run("loop-2"), "loop-2", actions(t, charge)); err != nil || !slices.Equal(res.Undone, []string{"g2/charge#0"}) {
-		t.Fatalf("with g1 kept and empty: %v %v", res, err)
+	if res, err := undo.Run(ctx, run("loop-2"), "loop-2", actions(t, charge), undo.Skip("g1/~body")); err != nil || !slices.Equal(res.Undone, []string{"g2/charge#0"}) {
+		t.Fatalf("with g1 kept: %v %v", res, err)
 	}
 }
 
