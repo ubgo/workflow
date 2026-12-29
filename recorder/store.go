@@ -52,9 +52,10 @@ type Store interface {
 // once and never replaced; Created is filled once and corrected by any copy.
 // The status and what goes with it (Status, Err, Ended, Output, Version,
 // Instance, Generation, Attempt, Copied, Synced) are taken from the write
-// when it is ahead of the row (Ahead). A notice that lands clears Synced and
-// the row's Generation and Attempt, which it does not know, so the next pass
-// of the Reconciler copies the run again; Trimmed is the store's.
+// when it is ahead of the row (Ahead). A notice that lands clears Synced, so
+// the next pass of the Reconciler copies the run again, and brings the
+// Generation and Attempt it carries (they never order writes); Trimmed is the
+// store's.
 func MergeRun(old *Run, w Run) Run {
 	if old == nil {
 		w.Trimmed, w.Calls, w.Wrote = false, nil, time.Time{}
@@ -109,8 +110,9 @@ func MergeRun(old *Run, w Run) Run {
 //     live one; at an equal status the clock decides (At), and a tie goes to
 //     the write.
 //
-// Clocks differ across replicas, and notices carry no attempt, so a notice
-// can briefly win where it should not (a late notice of an earlier attempt,
+// Clocks differ across replicas, and the generation and attempt a notice
+// carries do not order writes, so a notice can briefly win where it should
+// not (a late notice of an earlier attempt,
 // a resume that notices never told), and a copy from a slow pass can
 // briefly hide a newer notice. Either way the row no longer matches the
 // engine, so the next pass of the Reconciler copies it again: the history
@@ -141,7 +143,8 @@ func isCopy(w Run) bool { return !w.Copied.IsZero() }
 // fromCopy reports whether the row's status is the last copy it took.
 func fromCopy(r Run) bool { return isCopy(r) && r.At.Equal(r.Copied) }
 
-// rank orders run statuses between two notices.
+// rank orders run statuses between two notices. Every live status ranks
+// alike: created (journal.RunCreated) with queued, running and waiting.
 func rank(s workflow.RunStatus) int {
 	switch {
 	case s.Ended():

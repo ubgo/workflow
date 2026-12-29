@@ -11,7 +11,8 @@ import (
 )
 
 // Run is one run as the history keeps it. As a write (Store.PutRun), a zero
-// field means "not known by this writer"; MergeRun says how it lands.
+// field means "not known by this writer"; MergeRun says how it lands. The
+// engine row's ChangedBy is not kept: it belongs to the operator view.
 type Run struct {
 	ID         workflow.RunID
 	Flow       string

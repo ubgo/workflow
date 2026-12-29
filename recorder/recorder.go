@@ -46,9 +46,14 @@ func (r *Recorder) Store() Store { return r.store }
 // or workflow.Observe for RunInline. It stamps the notice with the
 // recorder's clock and hands it to the writer; when the buffer is full the
 // notice is dropped and counted, and the writer tells OnError later, so no
-// app code runs on the engine's goroutine.
+// app code runs on the engine's goroutine. A notice with neither a record nor
+// a status (a pass that ended without settling: Left set, Status "") has
+// nothing to write and is skipped before the buffer.
 func (r *Recorder) Observer() workflow.Observer {
 	return func(o workflow.Observed) {
+		if o.Record.Key == "" && o.Status == "" {
+			return
+		}
 		select {
 		case r.queue <- item{o: o, at: r.opt.clock.Now()}:
 		default:
@@ -154,7 +159,8 @@ func (r *Recorder) write(ctx context.Context, it item) (WriteOp, error) {
 
 // runOf is a status notice as a run write.
 func (r *Recorder) runOf(o workflow.Observed, at time.Time) Run {
-	w := Run{ID: o.Run, Flow: o.Flow, Version: o.Version, Instance: o.Instance, Status: o.Status, At: at, Created: at}
+	w := Run{ID: o.Run, Flow: o.Flow, Version: o.Version, Instance: o.Instance, Generation: o.Generation, Attempt: o.Attempt,
+		Status: o.Status, At: at, Created: at}
 	if o.Status == journal.RunContinued && o.Next != "" {
 		w.Instance = o.Next
 	}

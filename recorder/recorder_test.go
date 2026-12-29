@@ -503,8 +503,8 @@ func TestReconcilerRunAndRetain(t *testing.T) {
 
 // A run the history saw done by a notice, then reset by an operator, waits
 // and then fails in its next attempt: the notices order done over a live or
-// failed run and carry no attempt, so only the copies bring the history to
-// the engine, each once.
+// failed run, and the attempt they carry does not order writes, so only the
+// copies bring the history to the engine, each once.
 func TestReconcileResetAfterDoneNotice(t *testing.T) {
 	broken.Store(false)
 	t.Cleanup(func() { broken.Store(false) })
@@ -516,7 +516,7 @@ func TestReconcileResetAfterDoneNotice(t *testing.T) {
 	}
 	r.settle()
 	stop()
-	if run := r.run(h.Ref().ID); run.Status != workflow.StatusDone || run.Attempt != 0 {
+	if run := r.run(h.Ref().ID); run.Status != workflow.StatusDone || run.Attempt != 1 {
 		t.Fatalf("the done notice %+v", run)
 	}
 	broken.Store(true)
@@ -740,5 +740,64 @@ func TestFastClockCopyDoesNotFreeze(t *testing.T) {
 	}
 	if run := r.run(h.Ref().ID); run.Status != workflow.StatusDone || run.Synced == "" {
 		t.Fatalf("the history %+v", run)
+	}
+}
+
+// A notice that ends a pass without settling it carries no status and no
+// record: the recorder writes nothing for it.
+func TestPassEndWithoutStatusWritesNothing(t *testing.T) {
+	r := newRig(t, rigOpts{noWorker: true})
+	obs := r.rec.Observer()
+	for _, left := range []journal.PassLeft{journal.PassGaveBack, journal.PassStopped, journal.PassLeaseLost, journal.PassSettleFailed} {
+		obs(workflow.Observed{Run: "r_left", Flow: "greet", Instance: "i1", Generation: 1, Attempt: 1, Left: left})
+	}
+	if err := r.rec.Flush(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.Run(r.ctx, "r_left"); !errors.Is(err, workflow.ErrNotFound) {
+		t.Fatalf("a pass end without a status was written: %v", err)
+	}
+	if st := r.rec.Stats(); st.Written != 0 || st.Dropped != 0 {
+		t.Fatalf("stats %+v", st)
+	}
+	obs(workflow.Observed{Run: "r_left", Flow: "greet", Instance: "i1", Generation: 1, Attempt: 1, Status: journal.RunFailed,
+		Left: journal.PassSettled})
+	if err := r.rec.Flush(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if run := r.run("r_left"); run.Status != journal.RunFailed {
+		t.Fatalf("a settled pass end %+v", run)
+	}
+}
+
+// A status notice brings the generation and attempt it carries into the row.
+func TestNoticeCarriesGenerationAndAttempt(t *testing.T) {
+	r := newRig(t, rigOpts{noWorker: true})
+	r.rec.Observer()(workflow.Observed{Run: "r_gen", Flow: "greet", Instance: "i2", Generation: 2, Attempt: 3, Status: journal.RunRunning})
+	if err := r.rec.Flush(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if run := r.run("r_gen"); run.Generation != 2 || run.Attempt != 3 {
+		t.Fatalf("row %+v", run)
+	}
+}
+
+// created ranks with queued: between two notices of these, the clock
+// decides; a stopped status stays ahead of created.
+func TestCreatedRanksWithQueued(t *testing.T) {
+	at := func(s workflow.RunStatus, d time.Duration) recorder.Run {
+		return recorder.Run{Status: s, At: t0.Add(d)}
+	}
+	if !recorder.Ahead(at(journal.RunCreated, time.Second), at(journal.RunQueued, 0)) {
+		t.Fatal("a later created notice did not land over queued")
+	}
+	if recorder.Ahead(at(journal.RunCreated, 0), at(journal.RunQueued, time.Second)) {
+		t.Fatal("an earlier created notice landed over queued")
+	}
+	if !recorder.Ahead(at(journal.RunQueued, time.Second), at(journal.RunCreated, 0)) {
+		t.Fatal("a later queued notice did not land over created")
+	}
+	if recorder.Ahead(at(journal.RunCreated, time.Hour), at(journal.RunFailed, 0)) {
+		t.Fatal("created landed over failed")
 	}
 }
