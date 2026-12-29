@@ -309,7 +309,7 @@ func (b *Backend) finishWakes(ctx context.Context) error {
 	}
 	var n int
 	err := s.single(ctx, laneClaim, func() error {
-		return s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM (SELECT 1 FROM "+s.name(tblLimits)+" WHERE rewake = 1 LIMIT 1) w").Scan(&n)
+		return s.db.QueryRowContext(s.whole(ctx), "SELECT COUNT(*) FROM (SELECT 1 FROM "+s.name(tblLimits)+" WHERE rewake = 1 LIMIT 1) w").Scan(&n)
 	})
 	if err != nil || n == 0 {
 		return err
