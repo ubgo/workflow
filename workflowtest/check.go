@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -101,6 +102,7 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	}
 	var mu sync.Mutex
 	var lossy, unknown []string
+	var wrong atomic.Bool
 	lose := func(field, what string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -121,7 +123,7 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 		if s := fmt.Sprintf("the flow asks the failure of %s for %s, which has no error code, so the answer is always no: register it, and pass the table with Errors", key, target); !slices.Contains(unknown, s) {
 			unknown = append(unknown, s)
 		}
-	}})
+	}, Goroutine: func() { wrong.Store(true) }})
 	id := workflow.RunID("check")
 	store := &generations{InlineStore: journal.NewMemoryJournal(), run: id}
 	run := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id), workflow.WithErrors(set.codes), workflow.Answers(set.answer),
@@ -132,6 +134,9 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	}
 	for _, u := range unknown {
 		t.Logf("workflowtest: %s", u)
+	}
+	if wrong.Load() { // the run failed with ErrMisuse, which a test may not look at
+		t.Errorf("workflowtest: a saved call was made from a goroutine the flow did not start: use workflow.Go, and in it the Ctx it gives")
 	}
 	if errors.Is(err, workflow.ErrWaiting) {
 		t.Fatalf("workflowtest: the flow waits and the test has no answer: %v (use Answers)", err)

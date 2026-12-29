@@ -127,7 +127,11 @@ func TestCheck(t *testing.T) {
 			ch := make(chan string)
 			go func() { v, _ := send(ctx, "a", in); ch <- v }()
 			return <-ch, nil
-		}), nil, ""},
+		}), nil, "a goroutine the flow did not start"},
+		"a branch with its parent's Ctx": {flow(func(ctx workflow.Ctx, in string) (string, error) {
+			_, _ = workflow.Go(ctx, func(workflow.Ctx) (string, error) { return send(ctx, "a", in) }).Get(ctx)
+			return "", nil // the test sees no error of its own
+		}), nil, "a goroutine the flow did not start"},
 		"two items with one identity": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
 			for range 2 {
 				if _, err := send(ctx, "charge", "customer 7, 500"); err != nil {

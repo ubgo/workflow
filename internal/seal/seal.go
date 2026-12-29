@@ -48,6 +48,9 @@ type Probe struct {
 	// Unregistered is told of an error the flow asks a failed call for, which
 	// no saved code stands for: the answer is no on every pass.
 	Unregistered func(key, target string)
+	// Goroutine is told of a saved call from a goroutine that may not make it:
+	// one the pass did not start, or a branch with its parent's Ctx.
+	Goroutine func()
 }
 
 type probeKey struct{}

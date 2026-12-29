@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"runtime"
 	"strconv"
+
+	"github.com/ubgo/workflow/internal/seal"
 )
 
 // gid is the id of the calling goroutine, read from the first line of its
@@ -61,6 +63,9 @@ func (p *pass) halt(err error) error {
 func (sc *scope) checkGoroutine() error {
 	if !sc.p.req.CheckGoroutines || sc.owner == gid() {
 		return nil
+	}
+	if probe := seal.ProbeOf(sc.p.base); probe != nil && probe.Goroutine != nil {
+		probe.Goroutine()
 	}
 	return sc.p.halt(errGoroutine)
 }
