@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -155,7 +154,7 @@ func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallO
 // reaches neither the body nor the next try.
 func ownInput[In any](id string, canon []byte, live In, probe *seal.Probe) (In, error) {
 	var own In
-	if err := json.Unmarshal(canon, &own); err != nil {
+	if err := unmarshal(canon, &own); err != nil {
 		return own, fmt.Errorf("%w: the input of %s encodes, but its %T cannot be decoded again for the action: %w", ErrMisuse, id, live, undecoded{err})
 	}
 	if probe != nil {
@@ -290,16 +289,24 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	}
 	// failed ends a try that failed: its error is read once, before the After
 	// (judge), so the After sees what is saved and nothing later reads the
-	// live error again.
+	// live error again. A pass that is stopping saves nothing of it, and does
+	// not ask the clock; when the clock fails, the try unwinds, and its After
+	// still gets its own error.
+	var own error
 	failed := func(terr error) (T, error) {
+		own = terr
+		if ie := p.interrupted(); ie != nil {
+			ended(terr)
+			return zero, p.halt(ie)
+		}
 		now, err := p.clock()
 		if err != nil {
-			ended(err)
+			ended(terr)
 			return zero, err
 		}
 		v := p.judge(r, w.retry, now, terr)
 		afterSaved(v.saved)
-		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping, or says nothing: the record stays running, and the call runs again under its key
+		if ie := p.interrupted(); ie != nil { // stopped while the After ran: the record stays running, and the call runs again under its key
 			return zero, p.halt(ie)
 		}
 		return zero, p.failedTry(sc, r, w.retry, v, now)
@@ -307,11 +314,14 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	running := false // the action is running: if the try unwinds now, the action ended its goroutine
 	defer func() {   // the try unwound past every end below (a store error halted it): its After still runs, once
 		if !watched {
-			if running {
+			switch {
+			case running:
 				ended(errOwnGoroutine)
-				return
+			case own != nil:
+				ended(own)
+			default:
+				ended(p.stopCause(nil))
 			}
-			ended(p.stopCause(nil))
 		}
 	}()
 	if hp := p.hooked.Load(); hp != nil {
@@ -347,9 +357,9 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	b, err := encodeResult(v)
 	if err != nil {
 		r.Tries++
-		cause := unsavedError{fmt.Errorf("the result: %w", err)}
-		ended(cause)
-		return zero, p.fail(r, cause)
+		saved, _ := p.saveAny(unsavedError{fmt.Errorf("the result: %w", err)}, "in the call's error")
+		afterSaved(saved)
+		return zero, p.failSaved(r, saved, false) // the work ran: no definite no
 	}
 	if err := p.sealOutput(&r, b, w.timeout); err != nil {
 		return failed(unsealedError(err))
@@ -480,11 +490,51 @@ func guarded(ctx context.Context, fn func(context.Context) error) (err error) {
 func contained[T any](err error, where string, read func(err error, plain bool) T) (out T, used error) {
 	defer func() {
 		if v := recover(); v != nil {
-			used = panicError(where, v)
+			used = keepMark(err, panicError(where, v))
 			out = read(used, true)
 		}
 	}()
 	return read(err, false), err
+}
+
+// keepMark puts the core's own mark around err, if it has one, around the
+// plain error that stands in for it: a call that was never sent is still a
+// definite no, and a pass that was stopped is still stopped.
+func keepMark(err, plain error) error {
+	switch err.(type) {
+	case unsentError:
+		return unsentError{plain}
+	case unsavedError:
+		return unsavedError{plain}
+	case interruption:
+		return interruption{plain}
+	}
+	return plain
+}
+
+// sound is an error app code made (a marshaler's, a cancel's cause), safe to
+// read from here on: read once in every way the core reads one, and replaced
+// by a plain error when that panics.
+func sound(err error, where string) error {
+	if err == nil {
+		return nil
+	}
+	_, used := contained(err, where, func(err error, _ bool) struct{} { read(err); return struct{}{} })
+	return used
+}
+
+// read asks an error everything the core ever asks one outside contained: a
+// method of its own that panics does so here.
+func read(err error) {
+	_ = undecoded{err}.Error()
+	_ = undecoded{err}.discreet()
+	_ = codecFailure(err)
+	_ = asStoreError(err)
+	_ = faultEnd(err)
+	_, _ = snoozed(err)
+	_, _ = unsent(err), definite(err)
+	_ = wrapsCall(err, "")
+	_, _ = failure(nil, err)
 }
 
 // saveAny is p.save for an error app code may have made.
@@ -586,7 +636,12 @@ func declined(terr error, final bool) bool {
 
 // fail saves a call's final failure and returns it as every later pass will.
 func (p *pass) fail(r journal.Record, cause error) error {
-	return p.failSaved(r, p.save(cause), declined(cause, true))
+	var no bool
+	saved, _ := contained(cause, "in the call's error", func(err error, _ bool) *journal.SavedError {
+		no = declined(err, true)
+		return p.save(err)
+	})
+	return p.failSaved(r, saved, no)
 }
 
 // failSaved saves a call's final failure in its saved form.

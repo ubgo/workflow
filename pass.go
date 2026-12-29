@@ -265,7 +265,18 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 }
 
 func panicError(where string, v any) error {
-	return fmt.Errorf("workflow: panic %s: %v\n%s", where, v, debug.Stack())
+	return fmt.Errorf("workflow: panic %s: %s\n%s", where, panicText(v), debug.Stack())
+}
+
+// panicText is a panic's value as text. fmt survives a value whose Error or
+// String panics, but not one that panics with itself.
+func panicText(v any) (s string) {
+	defer func() {
+		if recover() != nil {
+			s = fmt.Sprintf("a %T, whose text panics too", v)
+		}
+	}()
+	return fmt.Sprint(v)
 }
 
 // load reads the run's history into the pass.
@@ -313,8 +324,11 @@ func (p *pass) interrupted() error {
 	if p.base.Err() == nil {
 		return nil
 	}
-	return interruption{context.Cause(p.base)}
+	return interruption{causeOf(p.base)}
 }
+
+// causeOf is why ctx ended: the caller's own error, made safe to read.
+func causeOf(ctx context.Context) error { return sound(context.Cause(ctx), "in the cancel's cause") }
 
 // stopCause is why a try ends without its own answer: the interruption, else
 // the pass's fault, else a park of its goroutine. An After sees it (4.2).
@@ -481,7 +495,7 @@ func (p *pass) waitOrGrace(done <-chan struct{}) {
 	case <-p.base.Done():
 	}
 	f := p.fault.Load()
-	if p.base.Err() != nil || f != nil && faultEnd(*f) == journal.PassLost && !errors.Is(*f, journal.ErrLeaseLost) {
+	if p.base.Err() != nil || f != nil && givesBack(*f) {
 		tick := time.NewTicker(5 * time.Millisecond)
 		defer tick.Stop()
 		for p.inflight.Load() > 0 {
@@ -526,18 +540,23 @@ func (p *pass) ending(end bodyEnd) journal.PassResult {
 		return out
 	}
 	if fault != nil {
-		as := faultEnd(*fault)
-		if as == journal.PassFailed && p.flowCall != "" {
-			out.Anchor = p.anchor(*fault)
-		}
-		if as == journal.PassLost {
-			out.GaveBack = isGiveBack(*fault)
-			var missing *journal.MissingKeyError
-			if errors.As(*fault, &missing) {
-				out.NeedsKey = []string{missing.Need}
+		res, _ := contained(*fault, "in the run's error", func(err error, _ bool) journal.PassResult {
+			res := out
+			res.End = faultEnd(err)
+			if res.End == journal.PassFailed && p.flowCall != "" {
+				res.Anchor = p.anchor(err)
 			}
-		}
-		return fail(as, *fault)
+			if res.End == journal.PassLost {
+				res.GaveBack = isGiveBack(err)
+				var missing *journal.MissingKeyError
+				if errors.As(err, &missing) {
+					res.NeedsKey = []string{missing.Need}
+				}
+			}
+			res.Err, res.Saved = err, p.save(err)
+			return res
+		})
+		return res
 	}
 	switch {
 	case p.parked > 0 && len(p.pending) > 0 && !p.abandoned:
@@ -610,6 +629,15 @@ func (p *pass) forgotten() error {
 		how = "may have undone"
 	}
 	return fmt.Errorf("%w: %s of attempt %d %s %s, and the code would now end as if it stood: reset from %s, or reset with KeepCompensated naming it when it does stand", ErrChanged, c.By, c.Attempt, how, e.Key, e.Key)
+}
+
+// givesBack reports whether a pass that stopped at this fault gives its run
+// back, so it waits for its calls in flight. A lost lease does not wait.
+func givesBack(fault error) bool {
+	back, _ := contained(fault, "in the run's error", func(err error, _ bool) bool {
+		return faultEnd(err) == journal.PassLost && !errors.Is(err, journal.ErrLeaseLost)
+	})
+	return back
 }
 
 // faultEnd is how a pass that stopped at a fault ends.

@@ -202,7 +202,7 @@ func (p *pass) differs(r journal.Record, c call) string {
 
 func objectOf(b []byte) map[string]json.RawMessage {
 	var m map[string]json.RawMessage
-	if json.Unmarshal(b, &m) != nil {
+	if unmarshal(b, &m) != nil {
 		return nil
 	}
 	return m
@@ -313,7 +313,7 @@ func canonical(v any) ([]byte, error) {
 	if err := refuseSecret(v); err != nil {
 		return nil, err
 	}
-	b, err := json.Marshal(v)
+	b, err := marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("%w: a %T does not encode as an input: %w", ErrMisuse, v, err)
 	}
@@ -333,7 +333,7 @@ func canonicalJSON(b []byte) ([]byte, error) {
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("more than one JSON value")
 	}
-	return json.Marshal(x)
+	return marshal(x)
 }
 
 // hasBadUTF8 reports a string that is not valid UTF-8 anywhere in v. The walk
@@ -389,14 +389,12 @@ func encodeResult(v any) ([]byte, error) {
 	if err := refuseSecret(v); err != nil {
 		return nil, err
 	}
-	b, err := json.Marshal(v)
+	b, err := marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("a %T does not encode: %w", v, err)
 	}
 	return b, nil
 }
-
-func jsonDecode(b []byte, v any) error { return json.Unmarshal(b, v) }
 
 func quoteOr(s, or string) string {
 	if s == "" {

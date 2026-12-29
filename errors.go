@@ -205,8 +205,8 @@ func (t *ErrorCodes) encode(err error) (string, []byte) {
 			if valued || refuseSecret(v.Interface()) != nil { // the value json writes below; a secret keeps its code only, and the next type may keep its value
 				continue
 			}
-			if value, jerr := json.Marshal(v.Interface()); jerr == nil {
-				typed, _ = json.Marshal(typedError{Code: code, Value: value})
+			if value, jerr := marshal(v.Interface()); jerr == nil {
+				typed, _ = marshal(typedError{Code: code, Value: value})
 				valued = true
 			}
 		}
@@ -339,11 +339,22 @@ func (t *ErrorCodes) savedIs(code string, target error) bool {
 			s = t.codes[c]
 			t.mu.RUnlock()
 		}
-		if s != nil && (sameError(s, target) || errors.Is(s, target)) {
+		if s != nil && matches(s, target) {
 			return true
 		}
 	}
 	return false
+}
+
+// matches asks a registered sentinel, which may have an Is of its own: one
+// that panics is no match (design 4.6).
+func matches(s, target error) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	return sameError(s, target) || errors.Is(s, target)
 }
 
 func sameError(a, b error) bool {
@@ -361,7 +372,7 @@ func (t *ErrorCodes) savedAs(code string, typed []byte, target any) bool {
 		return false
 	}
 	var saved typedError
-	if json.Unmarshal(typed, &saved) != nil || !slices.Contains(strings.Split(code, "+"), saved.Code) {
+	if unmarshal(typed, &saved) != nil || !slices.Contains(strings.Split(code, "+"), saved.Code) {
 		return false
 	}
 	t.mu.RLock()
@@ -371,7 +382,7 @@ func (t *ErrorCodes) savedAs(code string, typed []byte, target any) bool {
 		return false
 	}
 	v := reflect.New(typ)
-	if json.Unmarshal(saved.Value, v.Interface()) != nil {
+	if unmarshal(saved.Value, v.Interface()) != nil {
 		return false
 	}
 	reflect.ValueOf(target).Elem().Set(v.Elem())

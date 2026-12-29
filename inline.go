@@ -266,7 +266,7 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 				panic(hp.v)
 			}
 			if ctx.Err() != nil {
-				return stopped{}, context.Cause(ctx)
+				return stopped{}, causeOf(ctx)
 			}
 			return stopped{}, res.Err
 		}
@@ -501,7 +501,7 @@ func (r *inlineRun) lastEvent(ctx context.Context, v journal.View) string {
 			continue
 		}
 		var line journal.EventLine
-		if b, err := openPayload(ctx, r.codec, e.OutputCodec(), viewInfo(v, e.Key, journal.PayloadOutput), e.Output); err == nil && jsonDecode(b, &line) == nil {
+		if b, err := openPayload(ctx, r.codec, e.OutputCodec(), viewInfo(v, e.Key, journal.PayloadOutput), e.Output); err == nil && unmarshal(b, &line) == nil {
 			return line.Msg
 		}
 	}
@@ -523,7 +523,7 @@ func (r *inlineRun) sleep(ctx context.Context, t time.Time) error {
 	case <-timer.C():
 		return nil
 	case <-ctx.Done():
-		return context.Cause(ctx)
+		return causeOf(ctx)
 	}
 }
 

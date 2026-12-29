@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // Every decode inside a run (an input, a signal, a saved result, a child's
@@ -27,7 +28,7 @@ const (
 
 // decodeSaved reads plain saved bytes into v.
 func decodeSaved(b []byte, v any) error {
-	if err := json.Unmarshal(b, v); err != nil {
+	if err := unmarshal(b, v); err != nil {
 		return err
 	}
 	return checkRequired(b, reflect.TypeOf(v))
@@ -72,12 +73,9 @@ func walkRequired(t reflect.Type, seen map[reflect.Type]bool) bool {
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
 		return walkRequired(t.Elem(), seen)
 	case reflect.Struct:
-		for i := range t.NumField() {
-			f := t.Field(i)
-			if savedField(f) && (f.Tag.Get(requiredTag) == requiredValue || walkRequired(f.Type, seen)) {
-				return true
-			}
-		}
+		return slices.ContainsFunc(visible(structOf(t).fields), func(f jsonField) bool {
+			return f.Tag.Get(requiredTag) == requiredValue || walkRequired(f.Type, seen)
+		})
 	}
 	return false
 }
@@ -94,7 +92,7 @@ func missing(b []byte, t reflect.Type, path string) string {
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array:
 		var items []json.RawMessage
-		if json.Unmarshal(b, &items) != nil { // a []byte, as a string
+		if unmarshal(b, &items) != nil { // a []byte, as a string
 			return ""
 		}
 		for i, it := range items {
@@ -104,7 +102,7 @@ func missing(b []byte, t reflect.Type, path string) string {
 		}
 	case reflect.Map:
 		var m map[string]json.RawMessage
-		if json.Unmarshal(b, &m) != nil {
+		if unmarshal(b, &m) != nil {
 			return ""
 		}
 		for k, it := range m {
@@ -114,7 +112,7 @@ func missing(b []byte, t reflect.Type, path string) string {
 		}
 	case reflect.Struct:
 		var m map[string]json.RawMessage
-		if json.Unmarshal(b, &m) != nil {
+		if unmarshal(b, &m) != nil {
 			return ""
 		}
 		return missingField(m, t, path)
@@ -124,7 +122,7 @@ func missing(b []byte, t reflect.Type, path string) string {
 
 // missingField checks the fields encoding/json would write of a struct.
 func missingField(m map[string]json.RawMessage, t reflect.Type, path string) string {
-	fields := visible(fieldsOf(t, "", 0, nil, nil))
+	fields := visible(structOf(t).fields)
 	exact := map[string]bool{}
 	for _, f := range fields {
 		exact[f.name] = true
@@ -157,43 +155,125 @@ func missingField(m map[string]json.RawMessage, t reflect.Type, path string) str
 	return ""
 }
 
-// jsonField is a field of a struct, or of one embedded in it, under the name
-// it has in the object.
+// part is a field of a struct, or of one embedded in it, by where it sits.
+type part struct {
+	typ   reflect.Type
+	place string // ".Card.Token"
+	index []int
+}
+
+// in is the part's value in v; not valid behind an embedded pointer that is
+// nil, of which json writes nothing.
+func (p part) in(v reflect.Value) reflect.Value {
+	for i, n := range p.index {
+		if i > 0 && v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return reflect.Value{}
+			}
+			v = v.Elem()
+		}
+		v = v.Field(n)
+	}
+	return v
+}
+
+// jsonField is a part under the name it has in the object.
 type jsonField struct {
 	reflect.StructField
+	part
 	name   string
 	tagged bool
+	odd    bool // its json tag reads differently in different Go versions
 	depth  int
 	under  []string // the embedded pointers it sits behind, by their place
 }
 
-func fieldsOf(t reflect.Type, place string, depth int, under []string, around []reflect.Type) []jsonField {
-	var out []jsonField
-	around = append(slices.Clip(around), t)
-	for i := range t.NumField() {
-		f := t.Field(i)
+// jsonStruct is what encoding/json makes of a struct type, the one place here
+// that knows its rule for fields: the secret walk, its cache and the required
+// check all read it (design 4.10).
+type jsonStruct struct {
+	fields []jsonField // the hidden ones too
+	inside []part      // embedded structs whose fields sit in the same object: json never calls their own methods
+	odd    bool        // a field is odd, so which field hides which is not certain
+}
+
+var jsonStructs sync.Map // reflect.Type: jsonStruct
+
+func structOf(t reflect.Type) jsonStruct {
+	if s, ok := jsonStructs.Load(t); ok {
+		return s.(jsonStruct)
+	}
+	var s jsonStruct
+	s.fieldsOf(part{typ: t}, 0, nil, nil)
+	jsonStructs.Store(t, s)
+	return s
+}
+
+// written are the fields json writes; every one where that is not certain.
+func (s jsonStruct) written() []jsonField {
+	if s.odd {
+		return s.fields
+	}
+	return visible(s.fields)
+}
+
+// savedField reports whether encoding/json reads and writes a struct field. An
+// embedded type that is not exported counts only as a struct, for its fields.
+func savedField(f reflect.StructField) bool {
+	return (f.IsExported() || f.Anonymous && pointed(f.Type).Kind() == reflect.Struct) && f.Tag.Get("json") != "-"
+}
+
+// pointed is what t points to, or t.
+func pointed(t reflect.Type) reflect.Type {
+	if t.Kind() == reflect.Pointer {
+		return t.Elem()
+	}
+	return t
+}
+
+func (s *jsonStruct) fieldsOf(at part, depth int, under []string, around []reflect.Type) {
+	around = append(slices.Clip(around), at.typ)
+	for i := range at.typ.NumField() {
+		f := at.typ.Field(i)
 		if !savedField(f) {
 			continue
 		}
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		ft := f.Type
-		for ft.Kind() == reflect.Pointer {
-			ft = ft.Elem()
-		}
-		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct && !ownDecoder(ft) { // its fields sit in the same object
+		name, odd := jsonTag(f)
+		s.odd = s.odd || odd
+		ft := pointed(f.Type)
+		here := part{typ: f.Type, place: at.place + "." + f.Name, index: append(slices.Clip(at.index), i)}
+		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct { // its fields sit in the same object, whatever methods it has
 			if slices.Contains(around, ft) {
 				continue
 			}
-			here, behind := place+"."+f.Name, under
+			behind := under
 			if f.Type.Kind() == reflect.Pointer {
-				behind = append(slices.Clip(under), here)
+				behind = append(slices.Clip(under), here.place)
 			}
-			out = append(out, fieldsOf(ft, here, depth+1, behind, around)...)
+			here.typ = ft
+			s.inside = append(s.inside, here)
+			s.fieldsOf(here, depth+1, behind, around)
 			continue
 		}
-		out = append(out, jsonField{f, cmp.Or(name, f.Name), name != "", depth, under})
+		s.fields = append(s.fields, jsonField{StructField: f, part: here, name: cmp.Or(name, f.Name), tagged: name != "", odd: odd, depth: depth, under: under})
 	}
-	return out
+}
+
+// jsonTag is the name a field's json tag gives it, "" for none. odd is a name
+// encoding/json does not accept, or an option it does not have in every Go
+// version: what such a tag does is not certain.
+func jsonTag(f reflect.StructField) (name string, odd bool) {
+	name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+	for _, r := range name {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", r) {
+			name, odd = "", true
+			break
+		}
+	}
+	for _, o := range strings.Split(opts, ",") {
+		odd = odd || o != "" && o != "omitempty" && o != "omitzero" && o != "string"
+	}
+	return name, odd
 }
 
 // visible are the fields encoding/json uses where several share a name: the
@@ -243,7 +323,7 @@ func fieldNames(t reflect.Type) map[string]bool {
 	if t == nil || t.Kind() != reflect.Struct || ownDecoder(t) || writesItself(t, true) {
 		return out
 	}
-	for _, f := range visible(fieldsOf(t, "", 0, nil, nil)) {
+	for _, f := range visible(structOf(t).fields) {
 		out[f.name] = true
 	}
 	return out

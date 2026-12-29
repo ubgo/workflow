@@ -41,11 +41,13 @@ type hookPanic struct {
 }
 
 func (h hookPanic) Error() string {
-	return fmt.Sprintf("workflow: host code panicked in %s: %v", h.what, h.v)
+	return fmt.Sprintf("workflow: host code panicked in %s: %s", h.what, panicText(h.v))
 }
 
 // host runs one piece of host code for the pass. Its panic is kept as the
-// pass's hook panic, the first one winning, and returned as an error.
+// pass's hook panic, the first one winning, and returned as an error. The
+// error it returns is read once here, in every way the core reads one, so an
+// error whose own method panics is a panic of the host code too (design 4.4).
 func (p *pass) host(what string, fn func() error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -54,7 +56,10 @@ func (p *pass) host(what string, fn func() error) (err error) {
 			err = hp
 		}
 	}()
-	return fn()
+	if err = fn(); err != nil {
+		read(err)
+	}
+	return err
 }
 
 // hostPanicked stops the pass once host code panicked: nothing more is saved.

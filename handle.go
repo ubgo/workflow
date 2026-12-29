@@ -326,7 +326,7 @@ func (h Handle[Out]) Final(ctx context.Context) (Out, error) {
 func outcome[Out any](ref RunRef, o Outcome) (Out, error) {
 	var out Out
 	if o.Status == StatusDone {
-		if err := jsonDecode(o.Output, &out); err != nil {
+		if err := unmarshal(o.Output, &out); err != nil {
 			return out, decodeError("the run's output", "", fmt.Sprintf("%T", out), err)
 		}
 		return out, nil

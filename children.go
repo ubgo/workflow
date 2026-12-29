@@ -165,7 +165,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 	switch {
 	case ok:
 		var e journal.ChildEnd
-		if err := json.Unmarshal(sig.Output, &e); err != nil {
+		if err := unmarshal(sig.Output, &e); err != nil {
 			return zero, p.halt(fmt.Errorf("%w: %w", ErrChanged, decodeError("the end of child "+r.Child, "the library", "journal.ChildEnd", err)))
 		}
 		r.Took, r.Ended, r.Tries = sig.Key, now, 1
@@ -302,7 +302,7 @@ func (g Group[Out]) Child(i int) RunRef { return g.refs[i] }
 func (g Group[Out]) Done() Signal[GroupResult[Out]] {
 	return Signal[GroupResult[Out]]{name: g.at.GroupSignal(), internal: true, decode: func(p *pass, b []byte) (GroupResult[Out], error) {
 		var e journal.GroupEnd
-		if err := json.Unmarshal(b, &e); err != nil {
+		if err := unmarshal(b, &e); err != nil {
 			return GroupResult[Out]{}, err
 		}
 		out := GroupResult[Out]{Succeeded: e.Succeeded, Failed: e.Failed, Cancelled: e.Cancelled, Children: make([]ChildResult[Out], len(e.Children))}
@@ -322,7 +322,7 @@ func (g Group[Out]) Done() Signal[GroupResult[Out]] {
 func (g Group[Out]) Ended() Signal[ChildResult[Out]] {
 	s := Signal[ChildResult[Out]]{name: g.at.EndedSignal(), internal: true, decode: func(p *pass, b []byte) (ChildResult[Out], error) {
 		var e journal.ChildEnd
-		if err := json.Unmarshal(b, &e); err != nil {
+		if err := unmarshal(b, &e); err != nil {
 			return ChildResult[Out]{}, err
 		}
 		return childResult[Out](p, e)
@@ -369,7 +369,7 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 		}
 		canons[i] = c
 	}
-	list, err := json.Marshal(canons)
+	list, err := marshal(canons)
 	if err != nil {
 		return none, misuse(ctx, fmt.Errorf("%w: %w", ErrMisuse, err))
 	}

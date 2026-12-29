@@ -68,11 +68,24 @@ func (fl Flow[In, Out]) LimitKeys(input []byte) ([]journal.LimitKey, error) {
 	}
 	out := make([]journal.LimitKey, 0, len(fl.limits))
 	for _, l := range fl.limits {
-		k := l.key(in)
+		k, err := l.keyOf(in)
+		if err != nil {
+			return nil, fmt.Errorf("%w: flow %s: %w", ErrMisuse, fl.Name(), err)
+		}
 		if strings.HasPrefix(k, "~") {
 			return nil, fmt.Errorf("%w: flow %s: limit key %q starts with \"~\", which is the library's", ErrMisuse, fl.Name(), k)
 		}
 		out = append(out, journal.LimitKey{Key: k, Max: l.max, ReleaseWhileWaiting: l.release, SkipWhenFull: l.skip})
 	}
 	return out, nil
+}
+
+// keyOf runs the author's key function, whose panic refuses the start.
+func (l limit[In]) keyOf(in In) (k string, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = panicError("in a LimitBy key function", v)
+		}
+	}()
+	return l.key(in), nil
 }

@@ -77,8 +77,14 @@ func differ(a, b reflect.Value, at string, depth int) (string, bool) {
 }
 
 // equalMethod asks a type's own Equal(T) bool. ok is false when it has none,
-// or when the value sits in an unexported field, which nothing may call.
+// when the value sits in an unexported field, which nothing may call, or when
+// it panics: the values are then compared field by field.
 func equalMethod(a, b reflect.Value) (same, ok bool) {
+	defer func() {
+		if recover() != nil {
+			same, ok = false, false
+		}
+	}()
 	if !a.CanInterface() || !b.CanInterface() || a.Kind() == reflect.Interface || a.Kind() == reflect.Pointer && (a.IsNil() || b.IsNil()) {
 		return false, false
 	}

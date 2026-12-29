@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -31,11 +32,34 @@ type jsonCodec struct{}
 func (jsonCodec) Name() string { return journal.JSONCodec }
 
 func (jsonCodec) Marshal(_ context.Context, _ CodecInfo, v any) ([]byte, error) {
-	return json.Marshal(v)
+	return marshal(v)
 }
 
 func (jsonCodec) Unmarshal(_ context.Context, _ CodecInfo, b []byte, v any) error {
-	return json.Unmarshal(b, v)
+	return unmarshal(b, v)
+}
+
+// marshal and unmarshal are the only callers of json.Marshal and
+// json.Unmarshal in this package (TestOneJSONDoor), since those run the
+// value's own methods: one that panics is one that failed, and the error of
+// one that failed is safe to read from here on (sound; design 4.6).
+func marshal(v any) (b []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			b, err = nil, panicError("while a value was encoded", r)
+		}
+	}()
+	b, err = json.Marshal(v)
+	return b, sound(err, "in an encoder's error")
+}
+
+func unmarshal(b []byte, v any) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = panicError("while a value was decoded", r)
+		}
+	}()
+	return sound(json.Unmarshal(b, v), "in a decoder's error")
 }
 
 func codecOr(c Codec) Codec {
@@ -171,7 +195,7 @@ var secretType = reflect.TypeFor[secret]()
 // place encoding/json would write. It runs before any codec: an encrypted
 // store still keeps a payload for its whole retention.
 func refuseSecret(v any) error {
-	if path, found := findSecret(reflect.ValueOf(v), "", trail{}); found {
+	if path, found := findSecret(reflect.ValueOf(v), "", false, trail{}); found {
 		if path == "" {
 			path = "the value"
 		}
@@ -180,8 +204,16 @@ func refuseSecret(v any) error {
 	return nil
 }
 
-func findSecret(v reflect.Value, path string, way trail) (string, bool) {
-	if !v.IsValid() || !canHoldSecret(v.Type()) {
+// marked reports whether a type says it is a secret.
+func marked(t reflect.Type) bool {
+	return t.Implements(secretType) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(secretType)
+}
+
+// findSecret walks what encoding/json writes of v. odd says that its json tag
+// is one the Go versions read in different ways, so nothing says that json
+// calls its own marshaler: it is walked as if json did not.
+func findSecret(v reflect.Value, path string, odd bool, way trail) (string, bool) {
+	if !v.IsValid() || !odd && !canHoldSecret(v.Type()) {
 		return "", false
 	}
 	switch v.Kind() {
@@ -190,10 +222,10 @@ func findSecret(v reflect.Value, path string, way trail) (string, bool) {
 			return "", false
 		}
 	}
-	if t := v.Type(); t.Implements(secretType) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(secretType) {
+	if marked(v.Type()) {
 		return path, true
 	}
-	if writesItself(v.Type(), v.CanAddr()) { // json calls its own method here: it decides what it writes (4.10)
+	if !odd && writesItself(v.Type(), v.CanAddr()) { // json calls its own method here: it decides what it writes (4.10)
 		return "", false
 	}
 	leave, ok := way.enter(v)
@@ -203,39 +235,36 @@ func findSecret(v reflect.Value, path string, way trail) (string, bool) {
 	defer leave()
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
-		return findSecret(v.Elem(), path, way)
+		return findSecret(v.Elem(), path, odd, way)
 	case reflect.Struct:
-		for i := range v.NumField() {
-			f := v.Type().Field(i)
-			if !savedField(f) {
-				continue
+		s := structOf(v.Type())
+		for _, e := range s.inside { // json writes the fields of an embedded struct, marked or not
+			if x := e.in(v); x.IsValid() && marked(x.Type()) {
+				return path + e.place, true
 			}
-			if p, ok := findSecret(v.Field(i), path+"."+f.Name, way); ok {
+		}
+		for _, f := range s.written() {
+			if p, ok := findSecret(f.in(v), path+f.place, f.odd, way); ok {
 				return p, true
 			}
 		}
 	case reflect.Slice, reflect.Array:
 		for i := range v.Len() {
-			if p, ok := findSecret(v.Index(i), fmt.Sprintf("%s[%d]", path, i), way); ok {
+			if p, ok := findSecret(v.Index(i), fmt.Sprintf("%s[%d]", path, i), false, way); ok {
 				return p, true
 			}
 		}
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			if p, ok := findSecret(it.Key(), path+" key", way); ok {
+			if p, ok := findSecret(it.Key(), path+" key", false, way); ok {
 				return p, true
 			}
-			if p, ok := findSecret(it.Value(), path+"[key]", way); ok {
+			if p, ok := findSecret(it.Value(), path+"[key]", false, way); ok {
 				return p, true
 			}
 		}
 	}
 	return "", false
-}
-
-// savedField reports whether encoding/json writes a struct field.
-func savedField(f reflect.StructField) bool {
-	return (f.IsExported() || f.Anonymous) && f.Tag.Get("json") != "-"
 }
 
 // writesItself reports whether encoding/json writes a value of type t with
@@ -283,7 +312,7 @@ func typeMayHold(t reflect.Type, seen map[reflect.Type]bool) bool {
 		return false
 	}
 	seen[t] = true
-	if t.Kind() == reflect.Interface || t.Implements(secretType) || reflect.PointerTo(t).Implements(secretType) {
+	if t.Kind() == reflect.Interface || marked(t) {
 		return true
 	}
 	if writesItself(t, false) { // called wherever a value of t is; a pointer-receiver one is left to the value walk
@@ -295,11 +324,9 @@ func typeMayHold(t reflect.Type, seen map[reflect.Type]bool) bool {
 	case reflect.Map:
 		return typeMayHold(t.Key(), seen) || typeMayHold(t.Elem(), seen)
 	case reflect.Struct:
-		for i := range t.NumField() {
-			if f := t.Field(i); savedField(f) && typeMayHold(f.Type, seen) {
-				return true
-			}
-		}
+		s := structOf(t)
+		return slices.ContainsFunc(s.inside, func(e part) bool { return marked(e.typ) }) ||
+			slices.ContainsFunc(s.written(), func(f jsonField) bool { return f.odd || typeMayHold(f.Type, seen) })
 	}
 	return false
 }
