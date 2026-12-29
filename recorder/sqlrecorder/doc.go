@@ -11,18 +11,42 @@
 // one transaction that reads the row under a lock, merges it with
 // recorder.MergeRun or recorder.MergeCall and writes it back, and starts again
 // after a failure and a short random pause, so two writers that both create
-// one run end with one row. A write ends after WithWriteTimeout (30 s by
-// default) instead of holding up its caller, which at shutdown is the app.
+// one run end with one row.
 //
-// The store sets what each of its transactions needs and puts the connection
-// back as the app had it, so it asks for no setting of the database or the
-// DSN: READ COMMITTED on Postgres and MySQL, a transaction that takes the
-// write lock at its start on SQLite, and short waits for locks on all three.
-// A MySQL server that keeps a binary log needs its default row format for
-// READ COMMITTED.
+// # What it promises
 //
-// Migrate may be called by every replica as it starts: it takes no lock when
-// nothing is missing, and else they take turns.
+//   - A call returns within 3 seconds of the end of its ctx; on SQLite a
+//     statement under way is finished first. Once Retention.Archive took a
+//     batch, though, Prune goes on deleting it for at most one write timeout;
+//     what is left then is handed over again by the next prune.
+//   - PutRun, PutCalls, and the work on each run of a Prune, end within
+//     WithWriteTimeout (30 s by default) and 3 seconds, whatever holds them
+//     up. Migrate, and a call that only reads, have the ctx alone.
+//   - Once a call returned, no session of the store holds or waits for a lock
+//     for longer than 3 seconds, while the network lives. On a network that
+//     died, the database lets go 10 seconds after it last heard from the
+//     client: Postgres 12 or later on Linux over TCP, and MySQL. An older
+//     Postgres, one on another system, and a pooler or proxy that stays
+//     connected in the client's place, let go when their own settings say.
+//   - A connection goes back to the pool with the app's own settings and no
+//     transaction, or is closed. The store asks for no setting of the
+//     database or the DSN: any isolation level, autocommit=0 on MySQL, a pool
+//     of one connection and a short statement_timeout on Postgres are fine. A
+//     driver's own read timeout under 2 seconds is not: it cuts a wait for a
+//     lock, which then counts as a failure.
+//   - No run, and no call of one, is deleted that was not archived, when an
+//     archive was asked for, and the archive table holds each run once. A run
+//     that cannot be archived or deleted stays, the error of every Prune names
+//     it, and the runs behind it are pruned. An error of Retention.Archive
+//     itself ends the prune and deletes nothing of that batch.
+//   - Any number of replicas may call Migrate as they start, beside writers.
+//     With nothing missing it locks no table; else they take turns, and a
+//     change waits a second at a time, letting others pass.
+//
+// A MySQL server that keeps a binary log needs its default row format, since
+// the store writes under READ COMMITTED.
+//
+// # Names and older tables
 //
 // A name a caller chose (a run's source, its flow, a signal's name) never
 // keeps a run out of the history: one past KeyLimit bytes, or that is not
