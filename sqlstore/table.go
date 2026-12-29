@@ -42,8 +42,16 @@ type sqlTx struct {
 	runs  map[journal.RunID]*journal.RunState
 	rows  map[journal.RunID]*rowMeta
 	order []journal.RunID
-	wake  map[string]bool // limit keys whose free slots this write changed
-	due   bool            // the write made a run claimable now: notify at commit
+	// peeks: a run found below one this transaction read is read without a lock
+	// when it was not locked ahead (locked), since a lock taken down the tree is
+	// out of order (design 6.5). A write that changes such a run is run again,
+	// with it locked first (relockError). Only for a write that can be.
+	peeks  bool
+	below  map[journal.RunID]bool // children of the runs it read, ended generations' too
+	locked map[journal.RunID]bool
+	relock []journal.RunID // the ones read without a lock that it changed
+	wake   map[string]bool // limit keys whose free slots this write changed
+	due    bool            // the write made a run claimable now: notify at commit
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
@@ -111,6 +119,7 @@ func (s *Store) read(ctx context.Context, l lane, fn func(ctx context.Context, x
 // statements before the save writes them back.
 type rowMeta struct {
 	created  bool
+	peeked   bool // read without a lock (sqlTx.peeks)
 	keepKey  bool
 	library  bool
 	queue    string
@@ -175,7 +184,7 @@ func (s *Store) inTxLane(ctx context.Context, l lane, fn func(ctx context.Contex
 	if err := s.syncClock(ctx, l); err != nil {
 		return err
 	}
-	return retry(ctx, retryable, func() error { return s.once(ctx, l, fn) })
+	return s.again(ctx, l, retryable, fn)
 }
 
 // inTxKeyed is inTx for a write that inserts keyed runs: a unique key that
@@ -193,8 +202,33 @@ func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(ctx context.C
 	if err := s.syncClock(ctx, l); err != nil {
 		return err
 	}
-	again := func(err error) bool { return retryable(err) || uniqueViolation(err) }
-	return retry(ctx, again, func() error { return s.once(ctx, l, fn) })
+	return s.again(ctx, l, func(err error) bool { return retryable(err) || uniqueViolation(err) }, fn)
+}
+
+// again runs a transaction until it is through or fails for a reason of its own.
+// The runs a try changed without their lock are locked first in the next.
+func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func(ctx context.Context, x *sqlTx) error) error {
+	var first []journal.RunID
+	return retry(ctx, may, func() error {
+		err := s.once(ctx, l, func(ctx context.Context, x *sqlTx) error {
+			if err := x.lockFirst(first); err != nil {
+				return err
+			}
+			return fn(ctx, x)
+		})
+		var re *relockError
+		if errors.As(err, &re) {
+			first = append(first, re.ids...)
+		}
+		return err
+	})
+}
+
+// peekDown lets the transaction read runs down the tree without a lock.
+func (x *sqlTx) peekDown() {
+	if x.s.pg() && !x.readOnly {
+		x.peeks = true
+	}
 }
 
 // onTx runs fn in the caller's own transaction (TxBackend) and saves
@@ -222,7 +256,8 @@ func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Contex
 }
 
 func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
-	return &sqlTx{ctx: ctx, s: s, tx: tx, runs: map[journal.RunID]*journal.RunState{}, rows: map[journal.RunID]*rowMeta{}, wake: map[string]bool{}}
+	return &sqlTx{ctx: ctx, s: s, tx: tx, runs: map[journal.RunID]*journal.RunState{}, rows: map[journal.RunID]*rowMeta{}, wake: map[string]bool{},
+		below: map[journal.RunID]bool{}, locked: map[journal.RunID]bool{}}
 }
 
 // once is one try of inTx, in lane l of the gate.
@@ -382,12 +417,18 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	if x.skip[id] {
 		return nil, nil
 	}
-	blob, m, err := x.lockRow(id)
-	if err != nil || m == nil {
-		return nil, err
+	var (
+		blob []byte
+		m    *rowMeta
+		recs map[int64]*journal.Stored
+		err  error
+	)
+	if x.peeks && x.below[id] && !x.locked[id] {
+		blob, m, recs, err = x.peek(id)
+	} else if blob, m, err = x.lockRow(id); err == nil && m != nil {
+		recs, err = x.loadRecords(id, m)
 	}
-	recs, err := x.loadRecords(id, m)
-	if err != nil {
+	if err != nil || m == nil {
 		return nil, err
 	}
 	st, err := join(blob, recs)
@@ -396,6 +437,49 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	}
 	x.track(id, st, m)
 	return st, nil
+}
+
+// peek reads a run and its records without a lock, in one statement, so they
+// belong together; nil as lockRow. The rest of its row is not read: a write that
+// changes the run does not go on.
+func (x *sqlTx) peek(id journal.RunID) ([]byte, *rowMeta, map[int64]*journal.Stored, error) {
+	s := x.s
+	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT -1, state FROM "+s.name(tblRuns)+" WHERE id = ? AND pruned = 0 UNION ALL SELECT rev, data FROM "+s.name(tblRecords)+" WHERE run = ?"), string(id), string(id))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer rows.Close()
+	var blob []byte
+	m := &rowMeta{peeked: true, recs: map[int64][]byte{}}
+	recs := map[int64]*journal.Stored{}
+	for rows.Next() {
+		var rev int64
+		var data []byte
+		if err := rows.Scan(&rev, &data); err != nil {
+			return nil, nil, nil, err
+		}
+		if rev < 0 {
+			blob = data
+			continue
+		}
+		if recs[rev], err = record(id, rev, data); err != nil {
+			return nil, nil, nil, err
+		}
+		m.recs[rev] = data
+	}
+	if err := rows.Err(); err != nil || blob == nil {
+		return nil, nil, nil, err
+	}
+	m.read = &rowRead{blob: blob, meta: *m}
+	return blob, m, recs, nil
+}
+
+func record(id journal.RunID, rev int64, data []byte) (*journal.Stored, error) {
+	s := &journal.Stored{}
+	if err := json.Unmarshal(data, s); err != nil {
+		return nil, &unreadableError{run: id, err: fmt.Errorf("record rev %d: %w", rev, err)}
+	}
+	return s, nil
 }
 
 // lockRow reads and locks a run's row; nil when there is none or it was
@@ -446,11 +530,10 @@ func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta) (map[int64]*journal.St
 		if err := rows.Scan(&rev, &data); err != nil {
 			return nil, err
 		}
-		s := &journal.Stored{}
-		if err := json.Unmarshal(data, s); err != nil {
-			return nil, &unreadableError{run: id, err: fmt.Errorf("record rev %d: %w", rev, err)}
+		if out[rev], err = record(id, rev, data); err != nil {
+			return nil, err
 		}
-		m.recs[rev], out[rev] = data, s
+		m.recs[rev] = data
 	}
 	return out, rows.Err()
 }
@@ -470,6 +553,17 @@ func (x *sqlTx) Create(st *journal.RunState) error {
 func (x *sqlTx) track(id journal.RunID, st *journal.RunState, m *rowMeta) {
 	x.runs[id], x.rows[id] = st, m
 	x.order = append(x.order, id)
+	if !x.peeks {
+		return
+	}
+	for _, l := range st.Children {
+		x.below[l.Run] = true
+	}
+	for _, p := range st.Past {
+		for _, l := range p.Children {
+			x.below[l.Run] = true
+		}
+	}
 }
 
 // save writes every run the transaction read or created. A run that
@@ -492,6 +586,16 @@ func (x *sqlTx) saveFrom(i int) error {
 	}
 	for _, id := range x.order[i:] {
 		st, m := x.runs[id], x.rows[id]
+		if m.peeked {
+			same, err := m.unchanged(st)
+			if err != nil {
+				return err
+			}
+			if !same {
+				x.relock = append(x.relock, id)
+			}
+			continue
+		}
 		if st.Status.Stopped() && m.holds > 0 {
 			if err := x.release(id, false); err != nil {
 				return err
@@ -501,7 +605,25 @@ func (x *sqlTx) saveFrom(i int) error {
 			return err
 		}
 	}
+	if len(x.relock) > 0 {
+		return &relockError{ids: x.relock}
+	}
 	return nil
+}
+
+// unchanged reports whether a run read without a lock is as it was read.
+func (m *rowMeta) unchanged(st *journal.RunState) (bool, error) {
+	blob, recs, err := split(st)
+	if err != nil || !bytes.Equal(blob, m.read.blob) || len(recs) != len(m.recs) {
+		return false, err
+	}
+	for rev, r := range recs {
+		data, err := json.Marshal(r)
+		if err != nil || !bytes.Equal(data, m.recs[rev]) {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // saveRun writes one run's row and the record rows that changed.

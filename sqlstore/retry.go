@@ -17,7 +17,8 @@ const maxTxAttempts = 8
 // Drivers are told apart by the methods their errors have, so this
 // package imports none of them.
 func retryable(err error) bool {
-	if errors.Is(err, errRelock) {
+	var re *relockError
+	if errors.Is(err, errRelock) || errors.As(err, &re) {
 		return true
 	}
 	var st interface{ SQLState() string }

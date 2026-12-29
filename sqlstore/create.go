@@ -32,6 +32,7 @@ func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.C
 		n := min(size, len(runs))
 		var part []engine.Created
 		err := b.s.inTxKeyed(ctx, func(ctx context.Context, x *sqlTx) error {
+			x.peekDown()
 			var err error
 			part, err = b.createIn(ctx, x, runs[:n])
 			return err
@@ -123,6 +124,9 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engin
 		}
 		return c, nil
 	}
+	if bg.Stopping && !existed { // a new child waits for the one it replaces: no run was made
+		return created("", bg), nil
+	}
 	if !existed {
 		if err := b.fill(ctx, x, nr, now); err != nil {
 			return engine.Created{}, err
@@ -188,6 +192,7 @@ func (b *Backend) byKey(x *sqlTx, nr engine.NewRun) (engine.Created, bool, error
 		}
 		return engine.Created{ID: rid, Existing: true, Pruned: true, Status: journal.RunStatus(status)}, true, nil
 	}
+	x.locked[rid] = true
 	st, err := x.Run(rid)
 	if err != nil {
 		return engine.Created{}, false, err
@@ -234,7 +239,7 @@ func created(id workflow.RunID, bg journal.Begun) engine.Created {
 	if bg.Unstarted {
 		id = ""
 	}
-	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: bg.Changes}
+	return engine.Created{ID: id, Existing: id != "" || bg.Unstarted, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: bg.Changes}
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or

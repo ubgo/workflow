@@ -2,6 +2,8 @@ package sqlstore
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -24,6 +26,9 @@ import (
 // A child start that finds the child there locks the child's live subtree and
 // the child before the parent too (lockChildren). A reset also locks the ended
 // children it asks about (planReads).
+// A child start and a settle also ask about runs they do not change, below a
+// parent that is locked by then: a replaced child and all below it, a sibling.
+// Those they read without a lock (sqlTx.peeks).
 // A prune never waits for a run (presence) or its group rows (groupsFree). SQLite runs one writer at a
 // time and locks nothing here.
 
@@ -31,6 +36,14 @@ import (
 // the tree (a cancel was asked after it looked) without the subtree locked
 // first. The transaction runs again and locks it in order this time.
 var errRelock = errors.New("sqlstore: the run's subtree must be locked first")
+
+// relockError says a write changed runs it had read without a lock
+// (sqlTx.peeks). It runs again and locks them first.
+type relockError struct{ ids []journal.RunID }
+
+func (e *relockError) Error() string {
+	return fmt.Sprintf("sqlstore: %d runs below must be locked first", len(e.ids))
+}
 
 // lockChunk bounds the ids of one locking statement.
 const lockChunk = 500
@@ -105,9 +118,9 @@ func (x *sqlTx) lockLevels(levels, walked map[int][]string) error {
 	if !s.pg() {
 		return nil
 	}
-	r, g, gp := s.name(tblRuns), s.name(tblGroups), s.name(tblGroupParts)
+	g, gp := s.name(tblGroups), s.name(tblGroupParts)
 	for d := len(levels) - 1; d >= 1; d-- {
-		if err := x.lockIDs("SELECT id FROM "+r+" WHERE id IN (%s) ORDER BY id"+s.forUpdate(), levels[d]); err != nil {
+		if err := x.lockRuns(runIDs(levels[d])); err != nil {
 			return err
 		}
 		// The group rows of the runs one level up, whose children these are:
@@ -181,6 +194,69 @@ func (x *sqlTx) eachChild(parents []string, fn func(id, status string)) error {
 	return nil
 }
 
+// lockFirst locks runs of any depths, each with its live subtree before it, the
+// deepest first: some of them may be below others.
+func (x *sqlTx) lockFirst(ids []journal.RunID) error {
+	depth := map[journal.RunID]int{}
+	at := map[string][]journal.RunID{} // an ancestor: the runs above which the walk is there
+	for _, id := range ids {
+		at[string(id)] = append(at[string(id)], id)
+	}
+	for len(at) > 0 {
+		var here []journal.RunID
+		for id := range at {
+			here = append(here, journal.RunID(id))
+		}
+		above, err := x.byParent(here)
+		if err != nil {
+			return err
+		}
+		next := map[string][]journal.RunID{}
+		for parent, kids := range above {
+			for _, kid := range kids {
+				for _, id := range at[kid] {
+					depth[id]++
+					next[parent] = append(next[parent], id)
+				}
+			}
+		}
+		at = next
+	}
+	levels := map[int][]journal.RunID{}
+	for _, id := range ids {
+		levels[depth[id]] = append(levels[depth[id]], id)
+	}
+	for _, d := range slices.Backward(slices.Sorted(maps.Keys(levels))) {
+		if _, err := x.lockTrees(nil, levels[d]...); err != nil {
+			return err
+		}
+		if err := x.lockRuns(levels[d]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// lockRuns locks runs, by id.
+func (x *sqlTx) lockRuns(ids []journal.RunID) error {
+	if !x.s.pg() || len(ids) == 0 {
+		return nil
+	}
+	names := make([]string, len(ids))
+	for i, id := range ids {
+		names[i], x.locked[id] = string(id), true
+	}
+	return x.lockIDs("SELECT id FROM "+x.s.name(tblRuns)+" WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), names)
+}
+
+func runIDs(ids []string) []journal.RunID {
+	out := make([]journal.RunID, len(ids))
+	for i, id := range ids {
+		out[i] = journal.RunID(id)
+	}
+	return out
+}
+
 // lockIDs runs a locking select over ids, sorted, in chunks; q holds one
 // %s for the placeholder list.
 func (x *sqlTx) lockIDs(q string, ids []string) error {
@@ -244,7 +320,7 @@ func (x *sqlTx) lockChildren(runs []engine.NewRun) error {
 	if _, err := x.lockTrees(nil, roots...); err != nil {
 		return err
 	}
-	return x.lockIDs("SELECT id FROM "+x.s.name(tblRuns)+" WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), kids)
+	return x.lockRuns(roots)
 }
 
 // lockDown locks root's subtree, then root, in the lock order, and returns

@@ -131,7 +131,11 @@ func (b *Backend) keyFree(x *sqlTx, st *journal.RunState) error {
 // Settle implements engine.Backend.
 func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) (cs []journal.Change, err error) {
 	relock := false // set when a first try found the subtree must be locked first
-	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error { cs, err = b.settle(ctx, x, lease, s, &relock); return err })
+	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		x.peekDown()
+		cs, err = b.settle(ctx, x, lease, s, &relock)
+		return err
+	})
 	return committed(cs, err)
 }
 

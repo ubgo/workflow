@@ -88,7 +88,7 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 		if err := b.operatorLeaseEnded(x, st); err != nil {
 			return err
 		}
-		return b.s.Store.Put(ctx, run, lease, recs...)
+		return b.s.Put(ctx, run, lease, recs...)
 	})
 }
 
@@ -157,6 +157,57 @@ func committed(cs []journal.Change, err error) ([]journal.Change, error) {
 // Deliver implements journal.Journal.
 func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) ([]journal.Change, error) {
 	return b.s.Deliver(ctx, run, sig)
+}
+
+// Put is journal.Store's Put. When a refund was first made is compared with when
+// other runs ended, so it is the time of this transaction, as those are.
+func (s *Store) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
+	return s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		st, err := x.Run(run)
+		if err != nil {
+			return err
+		}
+		var made []string
+		for _, r := range recs {
+			if st != nil && r.Compensates != "" && st.Calls[r.Key] == nil {
+				made = append(made, r.Key)
+			}
+		}
+		if err := s.Store.Put(ctx, run, lease, recs...); err != nil || len(made) == 0 {
+			return err
+		}
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
+		for _, key := range made {
+			st.Calls[key].Record.Started = now
+		}
+		return nil
+	})
+}
+
+// Settle is journal.Store's Settle. When the run's last pass ended is compared
+// with when refunds were made, so it is the time of this transaction, whatever
+// clock the host of an inline run gives.
+func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) (cs []journal.Change, err error) {
+	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
+		if set.Now.IsZero() {
+			set.Now = now
+		}
+		if cs, err = s.Store.Settle(ctx, lease, set); err != nil {
+			return err
+		}
+		if st := x.runs[set.Run]; st != nil && st.LastPass.Equal(set.Now) {
+			st.LastPass = now
+		}
+		return nil
+	})
+	return committed(cs, err)
 }
 
 // Deliver is journal.Store's Deliver with the signal's arrival time read
