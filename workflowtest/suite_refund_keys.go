@@ -133,9 +133,7 @@ func refundKeys(t *testing.T, h Harness) {
 			stops(s, order, "o", "7", workflow.StatusFailed)
 			keep := []string(nil)
 			switch how {
-			case "kept":
-				keep = []string{"pay#0"}
-			case "paid again":
+			case "kept", "paid again":
 				keep = []string{"pay#0/charge#1"}
 			}
 			s.mustReset("o", journal.ResetRequest{From: "pay#0", KeepCompensated: keep})

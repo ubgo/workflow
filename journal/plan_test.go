@@ -384,10 +384,12 @@ func TestPlanItems(t *testing.T) {
 		"two items fit, kept":       {nil, []string{"pay#0/9f3a#0"}, "fits 2 items"},
 		"no such item":              {[]string{"pay#0/beef#0"}, nil, "no child for that item"},
 		"the effect stands":         {nil, []string{"pay#0/9f3a2#0/charge#0"}, "[]"},
-		"every effect of the item":  {nil, []string{"pay#0/9f3a22#0"}, "[]"},
-		"every effect of all":       {nil, []string{"pay#0"}, "[]"},
-		"an effect nothing undid":   {nil, []string{"pay#0/9f3a2#0", "pay#0/9f3a2#0/fee#0"}, "it can name pay#0/9f3a2#0/charge#0"},
-		"an item nothing undid":     {nil, []string{"pay#0/9f3a2#0", "pay#0/77aa#0"}, "names \"pay#0/77aa#0\""},
+		"the item answers nothing":  {nil, []string{"pay#0/9f3a22#0"}, `or with KeepCompensated("pay#0/9f3a2#0/charge#0")`},
+		"nor does the Spawn":        {nil, []string{"pay#0"}, `or with KeepCompensated("pay#0/9f3a2#0/charge#0")`},
+		"the item beside its name":  {nil, []string{"pay#0/9f3a2#0/charge#0", "pay#0/9f3a2#0"}, "names \"pay#0/9f3a2#0\", which no compensation"},
+		"the Spawn beside the name": {nil, []string{"pay#0/9f3a2#0/charge#0", "pay#0"}, "names \"pay#0\", which no compensation"},
+		"an effect nothing undid":   {nil, []string{"pay#0/9f3a2#0/charge#0", "pay#0/9f3a2#0/fee#0"}, "it can name pay#0/9f3a2#0/charge#0"},
+		"an item nothing undid":     {nil, []string{"pay#0/9f3a2#0/charge#0", "pay#0/77aa#0"}, "names \"pay#0/77aa#0\""},
 		"an item, and no effect":    {nil, []string{"pay#0/9f3a2#0/"}, "want a call, or a path"},
 		"an item of something else": {[]string{"x#0/77aa#0"}, nil, "has not made"},
 	} {
@@ -432,7 +434,10 @@ func TestPlanGenerations(t *testing.T) {
 	if _, err := PlanReset(v, ResetRequest{From: "pay#0"}, read); !errors.Is(err, ErrMisuse) {
 		t.Errorf("unknown in generation 1: %v", err)
 	}
-	if _, err := PlanReset(v, ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}}, read); err != nil {
+	if _, err := PlanReset(v, ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}}, read); err == nil || strings.Contains(err.Error(), `KeepCompensated("pay#0"`) {
+		t.Errorf("the call alone answers for generation 1, or is offered: %v", err)
+	}
+	if _, err := PlanReset(v, ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0/charge#0"}}, read); err != nil {
 		t.Error(err)
 	}
 	child.Past[0].Continued = false // it started again since
@@ -491,7 +496,6 @@ func TestPlanKeptRunInChild(t *testing.T) {
 		want   string
 	}{
 		"by its name":        {[]func(*Record){kind(KindRun)}, StatusFailed, "pay#0/hold#0", false, again},
-		"with the call":      {[]func(*Record){kind(KindRun)}, StatusFailed, "pay#0", false, again},
 		"its refund is done": {[]func(*Record){kind(KindRun)}, StatusDone, "pay#0/hold#0", false, again},
 		"a Do":               {nil, StatusFailed, "pay#0/hold#0", false, "[]"},
 		"a Do with no key":   {[]func(*Record){unkeyed}, StatusDone, "pay#0/hold#0", false, "[child pay#0: hold#0 is done, and is made again with no key a provider could match]"},

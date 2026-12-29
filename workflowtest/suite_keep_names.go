@@ -67,12 +67,10 @@ func keepNames(t *testing.T, h Harness) {
 		done(s, top(s), "t", "x")
 		s.equal("month 1 and 2", s.keys("charge m1")+", "+s.keys("charge m2"), "1 effects, one key, 1 effects, one key")
 	})
-	h.run(t, "a bare call name keeps what nobody knows about, in every generation", func(s *suite) {
+	h.run(t, "a bare call name answers for nothing inside the child", func(s *suite) {
 		twoMonths(s)
-		s.mustReset("t", journal.ResetRequest{From: "sub#0", KeepCompensated: []string{"sub#0"}})
-		done(s, top(s), "t", "x")
-		s.equal("month 1", s.keys("charge m1"), "1 effects, one key")
-		s.equal("month 2, which was refunded", s.keys("charge m2"), "2 effects, key ~d1")
+		s.refuses("t", journal.ResetRequest{From: "sub#0", KeepCompensated: []string{"sub#0"}}, `or with KeepCompensated("sub#0/g1/charge#0")`)
+		s.refuses("t", journal.ResetRequest{From: "sub#0", KeepCompensated: []string{"sub#0/g1/charge#0", "sub#0"}}, `names "sub#0", which no compensation`)
 	})
 	h.run(t, "a name below a child of several generations", func(s *suite) {
 		self := workflow.Ref[string, string]("mid")
@@ -161,6 +159,38 @@ func keepNames(t *testing.T, h Harness) {
 			s.equal("card A", s.keys("charge A"), x.cost)
 			s.equal("card B", s.keys("charge B"), "1 effects, one key")
 		}
+	})
+	h.run(t, "a bare call name that was given back does not answer for the child's own lost refund", func(s *suite) {
+		pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
+				return "", err
+			}
+			ref, _ := workflow.LastCall(ctx)
+			if _, err := do(ctx, "receipt", s.keyed("receipt"), in); err != nil { // it may stand, so the order gives it back too
+				_, _ = do(workflow.Compensating(ctx, ref), "refund", s.keyed("refund"), in)
+			}
+			return "paid", nil
+		})
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			var g saga
+			paid, err := workflow.Call(ctx, "pay", pay, in)
+			if err != nil {
+				return "", err
+			}
+			g.did(ctx, "back", s.keyed("back"), in)
+			if _, err := do(ctx, "ship", s.keyed("ship"), in); err != nil {
+				return "", g.back(ctx, err)
+			}
+			return paid, nil
+		})
+		s.world.failNext("receipt", errBoom)
+		s.world.failNext("refund", errBoom)
+		s.world.failNext("ship", errBoom)
+		stops(s, fl, "o", "7", workflow.StatusFailed)
+		s.refuses("o", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}}, "refund#0 undid it", `KeepCompensated("pay#0", "pay#0/charge#0")`, `NextKey("pay#0")`)
+		s.mustReset("o", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0", "pay#0/charge#0"}})
+		done(s, fl, "o", "7")
+		s.equal("the charge", s.keys("charge 7"), "1 effects, one key")
 	})
 	h.run(t, "a bare call name that answers nothing is refused", func(s *suite) {
 		fl := workflow.Define("buy", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "pay", s.pay(), in) })

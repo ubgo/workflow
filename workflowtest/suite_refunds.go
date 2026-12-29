@@ -3,7 +3,6 @@ package workflowtest
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -236,19 +235,17 @@ func resetRefunds(t *testing.T, h Harness) {
 			return "paid", nil
 		})
 		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "pay", pay, in) })
-		for i, name := range []string{"pay#0/hold#0", "pay#0"} {
-			run, card := fmt.Sprint("o", i), fmt.Sprint(i)
-			s.world.failNext("receipt", errBoom)
-			s.world.failNext("void", errBoom) // nobody knows, and it did not happen
-			stops(s, fl, run, card, workflow.StatusFailed)
-			s.refuses(run, journal.ResetRequest{From: "pay#0"}, `KeepCompensated("pay#0/hold#0")`)
-			req := journal.ResetRequest{From: "pay#0", KeepCompensated: []string{name}}
-			plan, err := journal.PlanReset(s.view(run), req, s.read)
-			s.equal("the plan's error", err, error(nil))
-			s.equal("notes", plan.Notes, []string{"child pay#0: hold#0 is a Run, which has a new key in every attempt, so this reset makes it again whatever the answer"})
-			s.mustReset(run, req)
-			done(s, fl, run, card)
-			s.equal("holds", s.world.count("hold "+card), 2)
-		}
+		run, card := "o", "7"
+		s.world.failNext("receipt", errBoom)
+		s.world.failNext("void", errBoom) // nobody knows, and it did not happen
+		stops(s, fl, run, card, workflow.StatusFailed)
+		s.refuses(run, journal.ResetRequest{From: "pay#0"}, `KeepCompensated("pay#0/hold#0")`)
+		req := journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0/hold#0"}}
+		plan, err := journal.PlanReset(s.view(run), req, s.read)
+		s.equal("the plan's error", err, error(nil))
+		s.equal("notes", plan.Notes, []string{"child pay#0: hold#0 is a Run, which has a new key in every attempt, so this reset makes it again whatever the answer"})
+		s.mustReset(run, req)
+		done(s, fl, run, card)
+		s.equal("holds", s.world.count("hold "+card), 2)
 	})
 }

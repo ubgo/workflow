@@ -650,9 +650,13 @@ func (s *story) decide(v journal.View, req journal.ResetRequest, paid keptStory)
 		was := req
 		req.NextKey, req.KeepCompensated = nil, made.KeepCompensated
 		for _, k := range made.NextKey {
-			var asked []string
+			var asked, said []string
 			for _, e := range stood.KeepCompensated {
-				if (e == k || strings.HasPrefix(e, k+"/")) && !slices.Contains(was.KeepCompensated, e) {
+				switch {
+				case e != k && !strings.HasPrefix(e, k+"/"):
+				case slices.Contains(was.KeepCompensated, e):
+					said = append(said, e)
+				default:
 					asked = append(asked, e)
 				}
 			}
@@ -660,7 +664,7 @@ func (s *story) decide(v journal.View, req journal.ResetRequest, paid keptStory)
 			switch {
 			case slices.Contains(was.NextKey, k): // said before
 			case len(asked) > 0 && !slices.ContainsFunc(asked, func(e string) bool { return !stands(e) }):
-				req.KeepCompensated = append(slices.Clone(req.KeepCompensated), asked...)
+				req.KeepCompensated = append(append(slices.Clone(req.KeepCompensated), said...), asked...)
 				continue
 			case len(asked) == 0 && !leftStanding.MatchString(err.Error()) && stands(k): // a Run that would run again: a later point keeps it, or it is made twice
 				if later := s.following(v, k); later != "" && len(made.NextKey) == 1 && !twice[k] {

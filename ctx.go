@@ -340,6 +340,7 @@ type CallRef struct {
 	key     string
 	attempt int
 	kind    journal.Kind
+	undoes  string // the call it was made to undo, "" for none
 }
 
 // Key is the call's key, "charge#0".
@@ -366,7 +367,9 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // effect whose compensation it sends to history. It changes nothing about how
 // calls run or match. A CallRef of another run, of a call this pass has not
 // made, or of a Spawn, whose children each undo their own work, fails the run
-// with ErrMisuse.
+// with ErrMisuse. So does one of a call that was itself made on such a Ctx: an
+// effect and what undid it are a pair, never a chain. To charge again after a
+// refund, make an ordinary call.
 //
 // A Spawn made on it, or on a Ctx derived from it, fails the run with ErrMisuse
 // before anything starts: it is saved as done once its children exist, which
@@ -389,6 +392,9 @@ func Compensating(ctx Ctx, c CallRef) Ctx {
 	}
 	if c.kind == journal.KindSpawn {
 		_ = p.halt(fmt.Errorf("%w: Compensating names %s, a Spawn: compensate inside each child's own saga, or make each item a Call", ErrMisuse, c.key))
+	}
+	if c.undoes != "" {
+		_ = p.halt(fmt.Errorf("%w: Compensating names %s, which itself undoes %s: a compensation is not undone. Make the new effect as an ordinary call, which a later compensation can undo", ErrMisuse, c.key, c.undoes))
 	}
 	return flowCtx{Context: context.WithValue(ctx, compensatesKey{}, c.key), sc: sc}
 }

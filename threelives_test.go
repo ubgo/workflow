@@ -568,10 +568,7 @@ func (g *gen) operate() bool {
 					again = append(again, s)
 				}
 			}
-			q := req // one name that answers for two waits for a rule of its own (2c)
-			q.KeepCompensated = []string{name}
-			q.KeepDone = false // a later reset meets what a kept child holds
-			if g.inner(q) || req.KeepDone && strings.Contains(name, "/") {
+			if req.KeepDone && strings.Contains(name, "/") {
 				again = nil
 			}
 			if len(again) > 0 {
@@ -629,17 +626,6 @@ func (g *gen) operate() bool {
 		unphone(false)
 	}
 	g.fault("no way on", "after 14 answers")
-	return false
-}
-
-func (g *gen) inner(req journal.ResetRequest) bool {
-	v, _ := g.st.View(bg, "o")
-	p, _ := journal.PlanReset(v, req, g.read)
-	for name := range p.Unsafe {
-		if by, run := g.named(name); g.done[g.scope(by, run)] && !slices.Contains(req.KeepCompensated, name) {
-			return true
-		}
-	}
 	return false
 }
 

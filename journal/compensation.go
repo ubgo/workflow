@@ -266,7 +266,7 @@ func Uncompensated(recs []Record) (Record, Compensation, bool) {
 }
 
 // answer is one name of a KeepCompensated, as it reads from the run a plan is
-// looking at: "" for that run as a whole, else an effect or a path to one.
+// looking at: an effect or a path to one.
 type answer struct {
 	asked      string
 	place      int // in the request's list
@@ -299,7 +299,7 @@ func (a answers) about(key string) bool {
 // have been. It marks those that do as having named something.
 func (p *ResetPlan) settles(keep answers, u undoneEffect) (settled bool) {
 	for _, x := range keep {
-		if x.rest == u.effect.Key && x.generation == u.generation || x.rest == "" && u.unknown() {
+		if x.rest == u.effect.Key && x.generation == u.generation {
 			if p.used == nil {
 				p.used = map[int]bool{}
 			}
@@ -328,7 +328,7 @@ func (a answers) in(v View, at string) (answers, error) {
 		out[i].generation = v.Generation
 		var fits []int
 		for _, g := range v.generations() {
-			if x.rest != "" && v.has(g, key, more) {
+			if v.has(g, key, more) {
 				fits = append(fits, g.Generation)
 			}
 		}
@@ -363,12 +363,9 @@ func (v View) has(g Stretch, key, more string) bool {
 }
 
 // into is what is left of an answer inside child l of call r; nil when it is
-// about something else.
+// about something else. The name of the call alone answers for that call, never
+// for an effect inside its child, which is a question of its own.
 func (a answer) into(r Record, links []ChildLink, l ChildLink) (*string, error) {
-	rest := ""
-	if a.rest == "" || a.rest == r.Key {
-		return &rest, nil
-	}
 	rest, ok := strings.CutPrefix(a.rest, r.Key+"/")
 	if !ok {
 		return nil, nil
@@ -381,7 +378,7 @@ func (a answer) into(r Record, links []ChildLink, l ChildLink) (*string, error) 
 		case len(ids) == 0 || ids[0] != l.Identity:
 			return nil, nil
 		}
-		rest = more
+		rest = more // "" names the item, which is no effect: nothing in the child has that name
 	}
 	return &rest, nil
 }

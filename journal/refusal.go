@@ -28,7 +28,13 @@ const (
 // already, since an answer is not kept from one refused reset to the next. A new
 // child has nothing of the old one to keep.
 func (p *ResetPlan) naming(next, keep []string) string {
-	was := slices.DeleteFunc(slices.Clone(p.req.KeepCompensated), func(k string) bool {
+	var was []string
+	for i, k := range p.req.KeepCompensated {
+		if len(p.asks) == 0 || p.used[i] { // every child was looked at, and a name that answers nothing is refused
+			was = append(was, k)
+		}
+	}
+	was = slices.DeleteFunc(was, func(k string) bool {
 		return slices.ContainsFunc(next, func(n string) bool { return k == n || strings.HasPrefix(k, n+"/") })
 	})
 	next = union(slices.DeleteFunc(slices.Clone(p.req.NextKey), func(n string) bool { return slices.Contains(keep, n) }), next)

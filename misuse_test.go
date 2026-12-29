@@ -125,6 +125,14 @@ func TestMisuseFailsTheRunEveryTime(t *testing.T) {
 			_, err := workflow.Run(workflow.Compensating(ctx, workflow.CallRef{}), "a", one)
 			return err
 		}},
+		{"Compensating a compensation", "which itself undoes a#0", func(ctx workflow.Ctx) error {
+			_, _ = workflow.Run(ctx, "a", one)
+			a, _ := workflow.LastCall(ctx)
+			_, _ = workflow.Run(workflow.Compensating(ctx, a), "back", one)
+			back, _ := workflow.LastCall(ctx)
+			_, err := workflow.Run(workflow.Compensating(ctx, back), "again", one)
+			return err
+		}},
 		{"ContinueAsNew of another flow", "ContinueAsNew of flow child", func(ctx workflow.Ctx) error { return child.ContinueAsNew(ctx, 1) }},
 		{"a Ref never defined", "never defined", func(ctx workflow.Ctx) error {
 			var none workflow.Flow[int, int]

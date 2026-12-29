@@ -223,7 +223,7 @@ func againUnsettled(t *testing.T, h Harness) {
 		t.Fatalf("the refused start left the child at attempt %d, want 1", r.Attempt)
 	}
 	f.settle(c, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "unsettled"}})
-	for _, req := range []journal.ResetRequest{{From: "pay#0", KeepCompensated: []string{"pay#0"}}, {From: journal.FromBody}} {
+	for _, req := range []journal.ResetRequest{{From: "pay#0", KeepCompensated: []string{"pay#0/charge#0"}}, {From: journal.FromBody}} {
 		f.no("reset the parent", only(f.be.Reset(f.ctx, fam.parent, f.operator(fam.parent), req)))
 	}
 	c = f.claimOne("parent", fam.parent)

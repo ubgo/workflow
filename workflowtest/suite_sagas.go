@@ -431,7 +431,10 @@ func resetChildSagas(t *testing.T, h Harness) {
 			}
 			req, want := journal.ResetRequest{From: "payouts#0", NextKey: []string{name}}, "2 effects, another key"
 			if x == "keep" {
-				req, want = journal.ResetRequest{From: "payouts#0", KeepCompensated: []string{name}}, "1 effects, one key"
+				req, want = journal.ResetRequest{From: "payouts#0", KeepCompensated: []string{name + "/charge#0"}}, "1 effects, one key"
+			}
+			for _, bare := range []string{name, "payouts#0"} { // the item and the Spawn answer nothing by themselves
+				s.refuses(x, journal.ResetRequest{From: "payouts#0", KeepCompensated: []string{bare}}, `KeepCompensated("`+name+`/charge#0")`)
 			}
 			s.mustReset(x, req)
 			s.equal("output", done(s, fl, x, ""), "10")
@@ -475,7 +478,7 @@ func resetChildSagas(t *testing.T, h Harness) {
 		}
 		s.equal("nothing was started", s.dump(string(v.Run)) == before, true)
 		s.refuses("t", journal.ResetRequest{From: "hold#0"}, `KeepCompensated("hold#0/charge#0")`)
-		s.mustReset("t", journal.ResetRequest{From: "hold#0", KeepCompensated: []string{"hold#0"}})
+		s.mustReset("t", journal.ResetRequest{From: "hold#0", KeepCompensated: []string{"hold#0/charge#0"}})
 		stops(s, fl, "t", "7", workflow.StatusWaiting)
 		s.equal("the charge", s.keys("charge 7"), "1 effects, one key")
 	})
@@ -650,7 +653,7 @@ func resetNames(t *testing.T, h Harness) {
 		s.world.failNext("refund", errBoom)
 		s.mustReset("t", journal.ResetRequest{From: "~start"})
 		stops(s, top, "t", "x", workflow.StatusFailed) // the second child: nobody knows
-		s.mustReset("t", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}})
+		s.mustReset("t", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0/charge#0"}})
 		s.mustReset("t", journal.ResetRequest{From: journal.FromBody}) // the answer about the second child holds
 		done(s, top, "t", "x")
 		s.equal("a charge of each child", s.keys("charge A"), "2 effects, another key")

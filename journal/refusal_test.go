@@ -38,8 +38,8 @@ func TestRefusalOffersOnlyWhatIsAccepted(t *testing.T) {
 // A person who said that something in a child stands, and is now told to make a
 // new child, gets a request without that name: the new child has nothing to keep.
 func TestRefusalDropsWhatTheNewChildCannotKeep(t *testing.T) {
-	p := &ResetPlan{From: "pay#0", asks: []question{{kind: askLeft, what: "child pay#0 made card#0", next: "pay#0"}},
-		req: ResetRequest{NextKey: []string{"gift#0"}, KeepCompensated: []string{"pay#0/charge#0", "pay#0", "payback#0"}}}
+	p := &ResetPlan{From: "pay#0", used: map[int]bool{0: true, 1: true, 2: true}, asks: []question{{kind: askLeft, what: "child pay#0 made card#0", next: "pay#0"}},
+		req: ResetRequest{NextKey: []string{"gift#0"}, KeepCompensated: []string{"pay#0/charge#0", "pay#0", "payback#0", "answers nothing#0"}}}
 	if err := p.refusal(); !strings.Contains(err.Error(), `with NextKey("gift#0", "pay#0") and KeepCompensated("payback#0"), which`) {
 		t.Error(err)
 	}

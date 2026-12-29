@@ -536,3 +536,121 @@ func wayOn(t *testing.T, refusal error) journal.ResetRequest {
 	}
 	return journal.ResetRequest{From: m[1], NextKey: names(m[2]), KeepCompensated: names(m[3]), KeepDone: m[4] != "", DropSignals: m[5] != ""}
 }
+
+// A refund that was itself undone (the customer is charged again) as a
+// compensation of the refund: such a chain is refused at once, since the new
+// charge would be an effect that nothing ever asks about.
+func TestReviewRefundThatWasUndone(t *testing.T) {
+	z := newScripted(t)
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
+		price, err := z.step(ctx, "quote")
+		if err != nil {
+			return "", err
+		}
+		if _, err := z.do(ctx, "card", price); err != nil {
+			return "", err
+		}
+		ref, _ := workflow.LastCall(ctx)
+		if _, err := z.step(ctx, "label"); err != nil {
+			if _, err := z.do(workflow.Compensating(ctx, ref), "back", price); err != nil {
+				return "", err
+			}
+			back, _ := workflow.LastCall(ctx)
+			if _, err := z.do(workflow.Compensating(ctx, back), "recharge", price); err != nil {
+				return "", err
+			}
+			return "", err
+		}
+		return price, nil
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) {
+		_, err := workflow.Call(ctx, "pay", pay, v)
+		if err != nil {
+			return "", err
+		}
+		ref, _ := workflow.LastCall(ctx)
+		if _, err := z.step(ctx, "courier"); err != nil {
+			_, _ = z.do(workflow.Compensating(ctx, ref), "void", v)
+			return "", err
+		}
+		return "shipped", nil
+	})
+	z.script("quote", "90")
+	z.script("label", "no")
+	if _, err := z.run(order); err == nil || !strings.Contains(z.dump(), "back#0, which itself undoes card#0") || z.count("recharge 90") != 0 {
+		t.Errorf("the chain is not refused: %v\n%s", err, z.dump())
+	}
+}
+
+// The refusal asks about void#0 only. Its answer, KeepCompensated("pay#0"),
+// also answers for back#0 in the child, which nobody asked about and which did
+// go through: the order ships on a charge that was given back.
+func TestReviewOneNameTwoAnswers(t *testing.T) {
+	z := newScripted(t)
+	order := z.saga2(false)
+	z.script("stock", "no")
+	z.script("back", "made, lost")
+	z.script("void", "lost")
+	_, _ = z.run(order)
+	err := z.reset(journal.ResetRequest{From: "pay#0"})
+	if err == nil || strings.Contains(err.Error(), "back#0") {
+		t.Fatalf("%v", err)
+	}
+	if err := z.reset(journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}}); err != nil {
+		if !strings.Contains(err.Error(), "back#0") {
+			t.Fatal(err)
+		}
+		return // asked
+	}
+	if out, _ := z.run(order); out == "shipped, paid" && z.count("card 90") == 1 && z.count("back 90") == 1 {
+		t.Errorf("shipped on a charge that was given back; nobody asked about back#0\n%s", z.dump())
+	}
+}
+
+// The same bare name with KeepDoneChildren: the plan does not even list
+// what else it answers for, and a later reset acts on it.
+func TestReviewOneNameSilentAnswer(t *testing.T) {
+	z := newScripted(t)
+	charge := workflow.Define("charge", func(ctx workflow.Ctx, v string) (string, error) { return z.do(ctx, "card", v) })
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
+		_, err := workflow.Call(ctx, "charge", charge, v)
+		if err != nil {
+			return "", err
+		}
+		ref, _ := workflow.LastCall(ctx)
+		if _, err := z.step(ctx, "stock"); err != nil {
+			_, _ = z.do(workflow.Compensating(ctx, ref), "back", v)
+			return "nothing", nil
+		}
+		return "paid", nil
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) {
+		got, err := workflow.Call(ctx, "pay", pay, v)
+		if err != nil {
+			return "", err
+		}
+		ref, _ := workflow.LastCall(ctx)
+		if _, err := z.step(ctx, "courier"); err != nil {
+			_, _ = z.do(workflow.Compensating(ctx, ref), "void", v)
+			return "", err
+		}
+		return "shipped, " + got, nil
+	})
+	z.script("stock", "no")
+	z.script("back", "made, lost")
+	z.script("courier", "no", "no")
+	_, _ = z.run(order)
+	req := journal.ResetRequest{From: "pay#0", KeepDone: true, KeepCompensated: []string{"pay#0"}}
+	p, _ := z.plan(req)
+	if err := z.reset(req); err != nil {
+		return
+	}
+	z.script("void", "no", "no")
+	_, _ = z.run(order)
+	if err := z.reset(journal.ResetRequest{From: "pay#0"}); err != nil {
+		return
+	}
+	if out, _ := z.run(order); out == "shipped, paid" && z.count("card 1") == 1 && z.count("back 1") == 1 {
+		t.Errorf("shipped on a charge that was given back; nobody asked about back#0, the first plan named only %v\n%s", p.Unsafe, z.dump())
+	}
+}

@@ -676,7 +676,7 @@ func (w *childWalk) visit(parent View, l ChildLink, at string, keep answers, sta
 		w.p.keyless(v, at, told, kept)
 	}
 	for _, g := range v.generations() {
-		here := slices.DeleteFunc(slices.Clone(keep), func(a answer) bool { return a.rest != "" && a.generation != g.Generation })
+		here := slices.DeleteFunc(slices.Clone(keep), func(a answer) bool { return a.generation != g.Generation })
 		in := v.as(g)
 		for _, r := range v.childCalls(g) {
 			links := in.links(r)

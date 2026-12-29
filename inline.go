@@ -87,7 +87,8 @@ func NextKey(calls ...string) InlineOption {
 
 // KeepCompensated says that the named effects of a ResetFrom stand, although a
 // compensation of them ran or may have: they keep their keys. An effect inside
-// a child is named by the call that leads to it ("pay#0/charge#0").
+// a child is named by the call that leads to it ("pay#0/charge#0"): the name of
+// the call alone answers for that call only.
 func KeepCompensated(effects ...string) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.keep = append(r.keep, effects...) })
 }
