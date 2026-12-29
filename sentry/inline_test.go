@@ -186,3 +186,26 @@ func TestPanicFingerprint(t *testing.T) {
 		}
 	}
 }
+
+// snoozer asks to snooze past its policy's Until at once.
+var snoozer = workflow.Define("snoozer", func(ctx workflow.Ctx, in card) (string, error) {
+	return workflow.Run(ctx, "charge", func(context.Context) (string, error) { return "", workflow.Snooze(time.Hour) },
+		workflow.Retry(workflow.RetryPolicy{Attempts: 3, Until: time.Minute}))
+})
+
+// TestSnoozePastLimit: a snooze past its limit fails the call, so WithTries
+// reports it once as the call's last, at the time the call failed.
+func TestSnoozePastLimit(t *testing.T) {
+	rep, tr := started(t, sentry.WithTries())
+	fake := clock.NewFake(time.Date(2020, 3, 1, 9, 0, 0, 0, time.UTC))
+	if _, err := workflow.RunInline(context.Background(), snoozer, card{Number: secret}, workflow.Observe(rep.Observer()), workflow.Clock(fake)); err == nil {
+		t.Fatal("the flow did not fail")
+	}
+	ev := flushed(t, rep, tr)
+	if len(ev) != 2 || ev[0].Tags[sentry.TagWhat] != "try" || ev[1].Tags[sentry.TagWhat] != "run" {
+		t.Fatalf("events: %d, want the call's failure and the run's", len(ev))
+	}
+	if e := ev[0]; e.Tags[sentry.TagStatus] != "failed" || e.Timestamp.Year() != 2020 {
+		t.Errorf("status %q at %v, want failed at the host clock's time", e.Tags[sentry.TagStatus], e.Timestamp)
+	}
+}

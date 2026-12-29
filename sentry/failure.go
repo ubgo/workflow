@@ -138,7 +138,7 @@ func (c *config) failureOf(o workflow.Observed) (Failure, bool) {
 	}
 	switch n := len(r.TryErrs); {
 	case r.Status == journal.StatusFailed && !r.Ended.IsZero():
-		f.At = r.Ended // a failure after the try, a result that would not encode, adds no TryErrs entry
+		f.At = r.Ended // a failure after the try, a result that would not encode or a snooze past its limit, adds no TryErrs entry
 	case n > 0:
 		f.At = r.TryErrs[n-1].At
 	}

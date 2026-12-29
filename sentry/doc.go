@@ -15,8 +15,8 @@
 // run that stops changed (the code no longer fits its history), and WithTries
 // one per failed try of a Do or a Run, a retried try and a call's last one
 // alike. Nothing else is sent: not a cancelled run, not a snoozed call (one
-// that snoozed past its limit has failed and is a failed try), not a failed
-// Call (the child's own run is reported).
+// that snoozes past its limit has failed, and WithTries reports that), not a
+// failed Call (the child's own run is reported).
 //
 // It is best effort, as any app's Observer: one event per failure notice the
 // host gives it, built from the notice's fields, and nothing is remembered
