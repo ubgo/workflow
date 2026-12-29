@@ -189,7 +189,13 @@ func cell(t *testing.T, r rig, w way, op operation) {
 		r.body = bytes.Repeat([]byte("0123456789abcdef"), w.large<<20/16)
 	}
 	op.setup(t, r)
-	for w.limit = cmp.Or(w.limit, bound); !try(t, r, w, op); w.limit *= 2 {
+	w.limit = cmp.Or(w.limit, bound)
+	if w.line != nil && op.sites[0] == "migrate" && !op.reads {
+		// no second try: MySQL cannot take a change of a table back, so the
+		// next Migrate would find nothing to do. Time enough for the first.
+		w.limit = max(w.limit, 4*bound)
+	}
+	for ; !try(t, r, w, op); w.limit *= 2 {
 		t.Logf("too busy to come to the break within %s: again, with more time", w.limit)
 	}
 }
@@ -239,7 +245,7 @@ func try(t *testing.T, r rig, w way, op operation) bool {
 			t.Errorf("held up: %v, but it returned %v", held, err)
 		}
 	} else if !heal() {
-		if errors.Is(err, context.DeadlineExceeded) && w.limit < 8*bound {
+		if errors.Is(err, context.DeadlineExceeded) && w.limit < 4*bound {
 			return false
 		}
 		t.Fatal("the line never broke")
