@@ -31,7 +31,7 @@ fmt.Fprintln(w, err)
 ```
 
 ```text
-workflow: a secret value would be saved: .Token is a main.Connect holding one: pass a reference (a name, a vault path) and resolve it inside the action
+workflow: a secret value would be saved: a main.Connect holds one in Token: pass a reference (a name, a vault path) and resolve it inside the action
 ```
 
 The error is [ErrSecret](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables), and it names the field, never the value.

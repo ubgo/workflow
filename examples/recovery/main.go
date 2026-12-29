@@ -196,8 +196,8 @@ func runSaga(ctx context.Context, w io.Writer, dir string) error {
 		try("monday, reset from the courier", workflow.ResetFrom("courier#0"))
 		if refundErr != nil {
 			try("reset from the refund", workflow.ResetFrom("refund#0"))
-			try("reset from the courier", workflow.ResetFrom("courier#0"))
 		}
+		try("reset from the charge", workflow.ResetFrom("charge#0"))
 		if err := os.RemoveAll(dir); err != nil {
 			return err
 		}

@@ -210,7 +210,7 @@ When several processes must share the runs, the flow stays as it is and the host
 
 - **An id that changes on every start**, such as one with the minute in it, never finds the old run.
 - **`ErrWaiting` is not a failure.** A script that treats every error as one reports an alarm for a run that only waits. Test for it first, as the tool does.
-- **A plain job that failed cannot go on.** It has no saved call to go on from, so the same id returns [`ErrMisuse`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) with the text `reset it from "~body"`. Use `ResetFrom("~body")` to run it whole again.
+- **A plain job that failed stays failed.** It has no saved call to go on from, so the same id returns the same failure and runs nothing. Use `ResetFrom("~body")` to run it whole again.
 - **A new version of your tool meets old runs.** A run that waits in the folder was made by the old code. [Versions](versions.md) explains what you may change.
 
 ## Next

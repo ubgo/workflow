@@ -155,7 +155,7 @@ Goroutines *inside* an action are fine. They make no saved calls.
 Put a long computation inside a `Run`, not in plain Go between calls. The library cannot see plain Go working, so it takes a pass where no call runs for five seconds (the option [Grace](https://pkg.go.dev/github.com/ubgo/workflow#Grace)) as stuck. Then one of two things happens:
 
 - The function already waits for something: the branch is left behind, and the next pass starts it again from its beginning.
-- The function wants to make a new call, while the branch has not yet come back to a call it saved earlier: the run stops as changed. The message says `waited 5s while no call ran`. Raising the version, which the message also suggests, does not help here.
+- The function wants to make a new call, while the branch has not yet come back to a call it saved earlier: the run stops as changed. The message says `waited 5s while no call ran`. Nothing in the code changed, so a new version does not help here: raise the grace and run it again. For later runs, put the computation inside a `Run`, in a new version.
 
 ## Deferred functions
 
@@ -198,8 +198,8 @@ Two tools help you, and neither is a proof.
 | a clock behind an interface or a field, as in the first example | rarely | no |
 | calls made while ranging over a map | often | yes |
 | map keys collected into a slice and not sorted | often | no |
-| a call in a raw goroutine | `Check` returns `ErrMisuse`, so test its error | yes |
-| a side effect in a `defer` | no | only a function that takes a context first; `log.Println` or `http.Get` is not seen |
+| a call in a raw goroutine, or in a branch with its parent's `Ctx` | yes, unless it comes after the test is over | yes |
+| a side effect in a `defer` | no | a function that takes a context, and common ones of the standard library such as `log.Println` and `http.Get`; not a function of your own that takes none |
 | equal inputs to one keyed action | yes; `AllowEqual` when you mean it | a constant input in a loop |
 | a feature flag or a setting that changes next week | no | an environment or package variable |
 | a long computation in a branch | no | no |

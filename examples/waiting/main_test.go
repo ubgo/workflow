@@ -50,7 +50,7 @@ func TestCheck(t *testing.T) {
 // send keeps a signal for a run, as a host's Send does.
 func send(t *testing.T, s journal.InlineStore, run workflow.RunID, signal, payload string) {
 	t.Helper()
-	if err := s.Deliver(t.Context(), run, journal.Record{ID: signal, Output: []byte(payload), Codec: journal.JSONCodec, At: time.Now()}); err != nil {
+	if _, err := s.Deliver(t.Context(), run, journal.Record{ID: signal, Output: []byte(payload), Codec: journal.JSONCodec, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 }

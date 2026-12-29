@@ -241,7 +241,7 @@ Where a zero would do harm, tag the field `workflow:"required"`, as `CardV3` doe
 
 <!-- snippet: examples/versions/output.txt#required -->
 ```text
-workflow: the code no longer matches this run's history: workflow: saved bytes do not decode into this type: the result of card#0, written by pay v1 (main.CardV1), read by pay v1 (main.CardV3): required field max is missing
+workflow: the code no longer matches this run's history: saved bytes do not decode into this type: the result of card#0, written by pay v1 (main.CardV1), read by pay v1 (main.CardV3): required field max is missing
 ```
 
 Three rules for `required`:

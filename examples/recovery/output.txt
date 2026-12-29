@@ -27,7 +27,7 @@ reset from the start
 # snippet:end
 # snippet:job
 the disk is full
-workflow: misuse: run report-1 is a plain job, which has no saved call to continue over: reset it from "~body"
+the disk is full
 report of monday
 # snippet:end
 # snippet:saga
@@ -37,6 +37,8 @@ friday
   refund: key refund~h1079#0, done: refund-1
   => courier#0: no driver today
 monday, reset from the courier
+  => workflow: misuse: the reset would be moved from courier#0 to charge#0: refund#0 undid charge#0, and this reset would forget it; from there on the flow runs again (last time: charge#0, courier#0, refund#0). Nothing was changed: to do that, use ResetFrom("charge#0")
+reset from the charge
   charge: key charge~h1079#0~d1, done: charge-2
   courier: key courier~h1079#0, done: courier-1
   => courier-1
@@ -48,13 +50,13 @@ friday
   refund: key refund~h1079#0, NO: the connection broke
   => courier#0: no driver today, and refund#0: the connection broke
 monday, reset from the courier
-  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key
+  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key (RunInline has neither NextKey nor KeepCompensated: they are options of an engine's reset)
 # snippet:end
 # snippet:settled
 reset from the refund
   refund: key refund~h1079#0, done: refund-1
   => courier#0: no driver today
-reset from the courier
+reset from the charge
   charge: key charge~h1079#0~d1, done: charge-2
   courier: key courier~h1079#0, done: courier-1
   => courier-1

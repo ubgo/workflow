@@ -123,15 +123,16 @@ type see struct {
 	last map[string]workflow.RunStatus
 }
 
-func (s see) Settle(ctx context.Context, l journal.Lease, set journal.Settlement) error {
-	if err := s.InlineStore.Settle(ctx, l, set); err != nil {
-		return err
+func (s see) Settle(ctx context.Context, l journal.Lease, set journal.Settlement) ([]journal.Change, error) {
+	cs, err := s.InlineStore.Settle(ctx, l, set)
+	if err != nil {
+		return cs, err
 	}
 	v, err := s.View(ctx, set.Run)
 	if v.Status == workflow.StatusCancelled {
 		s.last[v.Flow] = v.Status
 	}
-	return err
+	return cs, err
 }
 
 // A branch does not wait.

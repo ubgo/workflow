@@ -136,7 +136,14 @@ func TestTheLinkMatters(t *testing.T) {
 		opts := []workflow.InlineOption{workflow.Store(filestore.Dir(t.TempDir())), workflow.RunIDOf("r")}
 		_, _ = workflow.RunInline(t.Context(), fl, Order{}, opts...)
 		courier.down = nil
-		if _, err := workflow.RunInline(t.Context(), fl, Order{}, append(opts, workflow.ResetFrom("courier#0"))...); err != nil {
+		_, err := workflow.RunInline(t.Context(), fl, Order{}, append(opts, workflow.ResetFrom("courier#0"))...)
+		if linked { // refused: it would have to start from the charge
+			if !errors.Is(err, workflow.ErrMisuse) || charge.did != 1 {
+				t.Fatalf("%v, %d charges", err, charge.did)
+			}
+			_, err = workflow.RunInline(t.Context(), fl, Order{}, append(opts, workflow.ResetFrom("charge#0"))...)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		if paid := charge.did - refund.did; paid != map[bool]int{true: 1, false: 0}[linked] {

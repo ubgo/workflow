@@ -139,7 +139,7 @@ An error that is not marked `Permanent` means "nobody knows": the reply may have
 
 ## A plain job
 
-A flow with no saved calls has nothing to go on from. Running it again says so, and `"~body"` runs the whole function again:
+A flow with no saved calls has nothing to go on from. Running it again returns the failure it had, and does no work. `"~body"` runs the whole function again:
 
 <!-- snippet: examples/recovery/main.go#job -->
 ```go
@@ -162,7 +162,7 @@ fmt.Fprintln(w, out)
 <!-- snippet: examples/recovery/output.txt#job -->
 ```text
 the disk is full
-workflow: misuse: run report-1 is a plain job, which has no saved call to continue over: reset it from "~body"
+the disk is full
 report of monday
 ```
 
@@ -208,12 +208,14 @@ friday
   refund: key refund~h1079#0, done: refund-1
   => courier#0: no driver today
 monday, reset from the courier
+  => workflow: misuse: the reset would be moved from courier#0 to charge#0: refund#0 undid charge#0, and this reset would forget it; from there on the flow runs again (last time: charge#0, courier#0, refund#0). Nothing was changed: to do that, use ResetFrom("charge#0")
+reset from the charge
   charge: key charge~h1079#0~d1, done: charge-2
   courier: key courier~h1079#0, done: courier-1
   => courier-1
 ```
 
-We asked for a reset from the courier. That would have kept the charge and forgotten its refund, and a lamp would go out that nobody paid for. The run knows that the charge was given back, so **it moved the reset back to the charge**. The new charge has a new key, because the old one would only bring back the payment that was refunded. Without the link the lamp would have been free.
+We asked for a reset from the courier. That would have kept the charge and forgotten its refund, and a lamp would go out that nobody paid for. The run knows that the charge was given back, so the reset has to start there. It would take Alice's money again, so **`RunInline` does not do it on its own**: it changes nothing, and names the reset that does it. We said yes with `ResetFrom("charge#0")`. The new charge has a new key, because the old one would only bring back the payment that was refunded. Without the link the lamp would have been free.
 
 What if the refund itself had no clear end? Here the connection broke while it was sent. Perhaps Alice has her money, perhaps not. Then the reset is refused:
 
@@ -225,17 +227,17 @@ friday
   refund: key refund~h1079#0, NO: the connection broke
   => courier#0: no driver today, and refund#0: the connection broke
 monday, reset from the courier
-  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key
+  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key (RunInline has neither NextKey nor KeepCompensated: they are options of an engine's reset)
 ```
 
-This is a question for a person: look at the provider's page. The last way in the message is the one you can take here. Reset from the refund, so that it is sent again under its own key. Then the refund is certain, and the reset from the courier works as before:
+This is a question for a person: look at the provider's page. The last way in the message is the one you can take here. Reset from the refund, so that it is sent again under its own key. Then the refund is certain, and the order can start again from its charge:
 
 <!-- snippet: examples/recovery/output.txt#settled -->
 ```text
 reset from the refund
   refund: key refund~h1079#0, done: refund-1
   => courier#0: no driver today
-reset from the courier
+reset from the charge
   charge: key charge~h1079#0~d1, done: charge-2
   courier: key courier~h1079#0, done: courier-1
   => courier-1
