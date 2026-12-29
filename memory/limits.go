@@ -83,7 +83,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journa
 		if capped && b.holders(k.Key)+a.Outside[k.Key] >= n {
 			// full: the run goes back queued, no try counted, and the claim
 			// passes over it until a slot of the key is given back
-			cs, err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Now: b.clock.Now()})
+			cs, err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true, Now: b.clock.Now()})
 			if err != nil {
 				return false, nil, err
 			}

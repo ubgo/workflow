@@ -1,0 +1,295 @@
+package backendtest
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// The saved fields that say what of a run stands or may (design 4.7, 5.1): a
+// backend that loses one turns "nobody knows" into a definite no, or a refund
+// that is owed into one already sent. Each case reads its field where it acts:
+// in the end the parent gets, or in the keys the child runs under next.
+
+func init() {
+	register("saved/a-jobs-try-that-may-have-acted", savedUnsureBody)
+	register("saved/a-job-that-read-its-key", savedKeyedBody)
+	register("saved/a-call-that-may-have-acted-or-has-no-effect", savedCalls)
+	register("saved/a-pass-that-never-began-its-body", savedUnbegun)
+	register("saved/an-ended-generations-body-and-counts", savedGeneration)
+	register("saved/what-an-operator-settled-owes-a-new-key", savedOwed)
+	register("saved/a-claim-answers-every-dead-run", savedDead)
+}
+
+// endOf is the one end the family's call got from its child.
+func (f *fixture) endOf(fam family, c engine.Claimed) journal.ChildEnd {
+	f.t.Helper()
+	ends := f.signals(fam.parent, address(c, "pay#0").EndSignal())
+	if len(ends) != 1 {
+		f.t.Fatalf("the call got %d ends, want 1", len(ends))
+	}
+	var e journal.ChildEnd
+	f.no("the end", json.Unmarshal(ends[0].Output, &e))
+	return e
+}
+
+// told by the end: a definite no, and that nothing stands.
+func (f *fixture) ends(what string, e journal.ChildEnd, definite, noEffect bool) {
+	f.t.Helper()
+	if e.Definite != definite || e.NoEffect != noEffect {
+		f.t.Fatalf("%s: the end says definite %v, no effect %v; want %v, %v", what, e.Definite, e.NoEffect, definite, noEffect)
+	}
+}
+
+var (
+	bodyNo    = journal.Settlement{Status: journal.RunFailed, BodyDefinite: true, BodyKeyed: true, BodyTries: 1, Err: &journal.SavedError{Msg: "declined"}}
+	bodyAgain = journal.Settlement{Status: journal.RunQueued, BodyTries: 1, BodyErr: &journal.SavedError{Msg: "no reply"}}
+)
+
+// savedUnsureBody: a try of a plain job that never read its key and may have
+// acted is remembered whatever the next try says, also when its pass gave the
+// run back: the end is no definite no, and the body runs again under its key.
+func savedUnsureBody(t *testing.T, h Harness) {
+	for name, first := range map[string]journal.Settlement{"none": {}, "a failed try": bodyAgain, "a pass that gave the run back": {Abandon: true}} {
+		f := newFixture(t, h)
+		fam := f.family(nil)
+		unsure := name != "none"
+		if unsure {
+			first.BodyUnsure = true
+			f.settle(f.claimOne("child", fam.child), first)
+		}
+		f.settle(f.claimOne("child", fam.child), bodyNo)
+		if r := f.get(fam.child); r.BodyUnsure != unsure || !r.BodyDefinite {
+			t.Fatalf("%s, then a definite no: the row says unsure %v, definite %v", name, r.BodyUnsure, r.BodyDefinite)
+		}
+		f.ends(name, f.endOf(fam, fam.pass), !unsure, !unsure)
+		if _, err := f.callAgain(f.again(fam), nil); err != nil {
+			t.Fatal(err)
+		}
+		r := f.get(fam.child)
+		if n := r.Declines[journal.BodyKey(r.Instance)]; (n == 0) != unsure {
+			t.Fatalf("%s: the job started again has its key raised %d times", name, n)
+		}
+		if r.BodyUnsure || r.BodyDefinite {
+			t.Fatalf("%s: the next attempt begins as unsure %v, definite %v", name, r.BodyUnsure, r.BodyDefinite)
+		}
+	}
+}
+
+// savedKeyedBody: a definite no speaks for an earlier attempt nobody knows
+// about when that one read its key too, since the provider saw one key.
+func savedKeyedBody(t *testing.T, h Harness) {
+	for _, keyed := range []bool{true, false} {
+		f := newFixture(t, h)
+		fam := f.family(nil)
+		f.settle(f.claimOne("child", fam.child), journal.Settlement{Status: journal.RunFailed, BodyKeyed: keyed, BodyTries: 1, Err: &journal.SavedError{Msg: "no reply"}})
+		f.ends("no reply", f.endOf(fam, fam.pass), false, false)
+		c := f.again(fam)
+		if _, err := f.callAgain(c, nil); err != nil {
+			t.Fatal(err)
+		}
+		f.settle(f.claimOne("child", fam.child), bodyNo)
+		f.ends(map[bool]string{true: "both read the key", false: "the first did not"}[keyed], f.endOf(fam, c), keyed, keyed)
+	}
+}
+
+// savedCalls: a call whose earlier try may have acted is no definite no, and
+// one with no effect leaves nothing behind.
+func savedCalls(t *testing.T, h Harness) {
+	for name, c := range map[string]struct {
+		unsure, noEffect bool
+	}{"sure": {false, true}, "an unsure try": {true, true}, "a call with an effect before it": {false, false}} {
+		f := newFixture(t, h)
+		fam := f.family(nil)
+		kid := f.claimOne("child", fam.child)
+		at := func(id string) journal.Record {
+			return journal.Record{Key: id + "#0", ID: id, Kind: journal.KindDo, Action: id, Keyed: true, Definite: true, Attempt: 1, Request: kid.Row.Instance + "/" + id + "~h1#0"}
+		}
+		look, charge := at("look"), at("charge")
+		look.Status, look.NoEffect = journal.StatusDone, c.noEffect
+		charge.Status, charge.Unsure = journal.StatusFailed, c.unsure
+		f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, look, charge))
+		f.settle(kid, journal.Settlement{Status: journal.RunFailed, Anchor: "charge#0", Err: &journal.SavedError{Msg: "declined", Call: "charge#0"}})
+		sure := !c.unsure && c.noEffect
+		f.ends(name, f.endOf(fam, fam.pass), sure, sure)
+	}
+}
+
+// savedUnbegun: a claim is no start of the body. A child that ends with a pass
+// that never called it, or after passes that all gave it back so, or that found
+// its limit full, did nothing; one an earlier pass began may have.
+func savedUnbegun(t *testing.T, h Harness) {
+	for name, before := range map[string]func(f *fixture, kid workflow.RunID){
+		"its first pass": nil,
+		"after one that gave it back": func(f *fixture, kid workflow.RunID) {
+			f.settle(f.claimOne("child", kid), journal.Settlement{Abandon: true, Unbegun: true})
+		},
+		"after a refused admission": func(f *fixture, kid workflow.RunID) {
+			f.limiter()
+			other, one := f.claimOne("other", f.one("other")), journal.LimitKey{Key: "one", Max: 1}
+			if !f.admit(other, nil, one) || f.admit(f.claimOne("child", kid), nil, one) {
+				f.t.Fatal("the limit of one let two in, or none")
+			}
+			f.done(other)
+		},
+		"after one that began": func(f *fixture, kid workflow.RunID) {
+			f.settle(f.claimOne("child", kid), journal.Settlement{Abandon: true})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, h)
+			fam := f.family(nil)
+			if before != nil {
+				before(f, fam.child)
+			}
+			f.settle(f.claimOne("child", fam.child), journal.Settlement{Status: journal.RunCancelled, Unbegun: true, Err: &journal.SavedError{Msg: "too late"}})
+			nothing := name != "after one that began"
+			f.ends(name, f.endOf(fam, fam.pass), nothing, nothing)
+		})
+	}
+}
+
+// savedGeneration: a generation's body that saved no call goes to history with
+// its key, how it ended and whether it read the key, and its requests with the
+// counts they ran under.
+func savedGeneration(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	fam := f.family(nil)
+	kid := f.claimOne("child", fam.child)
+	ask := journal.Record{Key: "ask#0", ID: "ask", Kind: journal.KindDo, Action: "ask", Keyed: true, Definite: true, Status: journal.StatusFailed, Attempt: 1, Request: kid.Row.Instance + "/ask~h1#0"}
+	f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, ask))
+	f.settle(kid, journal.Settlement{Status: journal.RunFailed, Anchor: "ask#0", Err: &journal.SavedError{Msg: "declined", Call: "ask#0"}})
+	c := f.again(fam)
+	if _, err := f.callAgain(c, nil); err != nil { // its count is raised
+		t.Fatal(err)
+	}
+	kid = f.claimOne("child", fam.child)
+	ask.Attempt = 2
+	f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, ask))
+	more := next(journal.NewInstanceID())
+	f.settle(kid, more)
+	kid = f.claimOne("child", fam.child) // page 2 is a plain job's body
+	more = next(journal.NewInstanceID())
+	more.BodyKeyed = true
+	f.settle(kid, more)
+	f.settle(f.claimOne("child", fam.child), bodyNo) // page 3 is declined
+	f.ends("page 2 did its work", f.endOf(fam, c), false, false)
+	if v, ok := f.be.(engine.Viewer); ok && engine.Has(f.be, engine.CapView) {
+		got, err := v.View(f.ctx, fam.child)
+		f.no("view", err)
+		i := slices.IndexFunc(got.Past, func(s journal.Stretch) bool { return s.Instance == kid.Row.Instance })
+		if i < 0 || got.Past[i].BodyKey != journal.BodyKey(kid.Row.Instance) || got.Past[i].BodyEnd != journal.BodyDone || !got.Past[i].BodyKeyed || got.Past[i].Called {
+			t.Fatalf("the history of page 2's body: %+v", got.Past)
+		}
+		i = slices.IndexFunc(got.Past, func(s journal.Stretch) bool { return s.Attempt == 2 && s.Generation == 1 })
+		if i < 0 || got.Past[i].Declines[ask.Request] != 1 || !got.Past[i].Called {
+			t.Fatalf("the history of page 1's second attempt: %+v", got.Past)
+		}
+	}
+}
+
+// savedOwed: an operator said a charge stands that one refund gave back and
+// another may have. The child's next attempt asks for the first refund under a
+// new key, whichever generation holds the charge; the second keeps its key, and
+// the charge too.
+func savedOwed(t *testing.T, h Harness) {
+	for _, continued := range []bool{false, true} {
+		f := newFixture(t, h)
+		fam := f.family(nil)
+		kid := f.claimOne("child", fam.child)
+		at := func(id string, s journal.Status, of string) journal.Record {
+			return journal.Record{Key: id + "#0", ID: id, Kind: journal.KindDo, Action: id, Keyed: true, Status: s, Definite: s == journal.StatusDone, Attempt: 1,
+				Request: kid.Row.Instance + "/" + id + "~h1#0", Compensates: of}
+		}
+		charge, goods, fee := at("charge", journal.StatusDone, ""), at("goods", journal.StatusDone, "charge#0"), at("fee", journal.StatusFailed, "charge#0")
+		f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, charge, goods, fee))
+		name := "pay#0/charge#0"
+		if continued {
+			name = "pay#0/g1/charge#0"
+			f.settle(kid, next(journal.NewInstanceID()))
+			kid = f.claimOne("child", fam.child)
+		}
+		f.done(kid)
+		f.reset(fam.parent, journal.ResetRequest{From: "pay#0", KeepCompensated: []string{name}})
+		if v, ok := f.be.(engine.Viewer); ok && engine.Has(f.be, engine.CapView) {
+			got, err := v.View(f.ctx, fam.child)
+			f.no("view", err)
+			recs := got.Records
+			if continued {
+				recs = got.Past[0].Records
+			}
+			said := map[string]journal.Undone{}
+			for _, r := range recs {
+				for _, m := range r.Compensation {
+					if m.Outcome == journal.UndoneSettled && m.Attempt == 1 {
+						said[m.Request] = m.Was
+					}
+				}
+			}
+			if len(said) != 2 || said[goods.Request] != journal.UndoneDone || said[fee.Request] != journal.UndoneUnknown {
+				t.Fatalf("continued %v: the charge holds the operator's word as %v", continued, said)
+			}
+		}
+		c := f.claimOne("parent", fam.parent)
+		f.putCall(c, "pay#0", "child", "kid")
+		if _, err := f.callAgain(c, nil); err != nil {
+			t.Fatal(err)
+		}
+		if d := f.get(fam.child).Declines; d[goods.Request] != 1 || d[fee.Request]+d[charge.Request] != 0 {
+			t.Fatalf("continued %v: the child runs on with the counts %v, want a new key for %s alone", continued, d, goods.Request)
+		}
+	}
+}
+
+// savedDead: claims answer the end of every dead run that was asked to cancel,
+// each once, however many there are, and leave a run whose lease was renewed.
+func savedDead(t *testing.T, h Harness) {
+	f := newExpiring(t, h)
+	var made []engine.NewRun
+	for range 20 { // more than one claim may end (design 6.5)
+		made = append(made, newRun("dead", ""))
+	}
+	all := f.create(made...)
+	held := f.claim("n1", 100, "dead")
+	if len(held) != len(all) {
+		t.Fatalf("claim took %d runs, want %d", len(held), len(all))
+	}
+	for _, id := range all {
+		f.cancel("a running run", id, false, nil)
+	}
+	f.wait(f.lease / 2)
+	alive := held[0]
+	if _, err := f.be.Renew(f.ctx, alive.Row.ID, alive.Lease, 10*f.lease); err != nil {
+		t.Fatal(err)
+	}
+	f.wait(f.lease * 3 / 4)
+	ended := map[workflow.RunID]int{}
+	for range len(all) {
+		cs, changed, err := f.be.Claim(f.ctx, f.request("n2", 0, "other"))
+		if err != nil || len(cs) != 0 {
+			t.Fatalf("claim: %v, %v", ids(cs), err)
+		}
+		for _, c := range changed {
+			if c.Status == journal.RunCancelled {
+				ended[c.Run]++
+			}
+		}
+		if len(ended) == len(all)-1 {
+			break
+		}
+	}
+	for _, id := range all {
+		want, status := 1, journal.RunCancelled
+		if id == alive.Row.ID {
+			want, status = 0, journal.RunRunning
+		}
+		if ended[id] != want {
+			t.Fatalf("the end of run %s was answered %d times, want %d", id, ended[id], want)
+		}
+		f.status(id, status)
+	}
+}

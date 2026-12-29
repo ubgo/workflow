@@ -77,7 +77,9 @@ func changesOfWrites(t *testing.T, h Harness) {
 			f.told(settle(f, f.claimOne("child", fam.child), stop(journal.RunFailed)), fam.parent, fam.child)
 		},
 		"a changed child stops its parent, and each act that ends it wakes the parent": func(f *fixture, fam family) {
-			f.told(settle(f, f.claimOne("child", fam.child), stop(journal.RunChanged)), fam.parent, fam.child)
+			c := f.claimOne("child", fam.child)
+			f.no("put", f.be.Put(f.ctx, fam.child, c.Lease, rec("step#0", journal.StatusDone)))
+			f.told(settle(f, c, stop(journal.RunChanged)), fam.parent, fam.child)
 			f.told(func() []journal.Change { cs, err := f.be.Resume(f.ctx, fam.child); return answer(f, cs, err) }, fam.parent, fam.child)
 		},
 		"a settle of a run asked to cancel": func(f *fixture, fam family) {

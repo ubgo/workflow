@@ -181,7 +181,7 @@ func operatorRefusals(t *testing.T, h Harness) {
 }
 
 // resumeRules: a failed flow run and a changed run are due again as they
-// stand; a failed plain job and a run in any other status are ErrMisuse,
+// stand; a plain job and a run in any other status are ErrMisuse,
 // an ended run ErrRunEnded.
 func resumeRules(t *testing.T, h Harness) {
 	f := newFixture(t, h)
@@ -202,9 +202,12 @@ func resumeRules(t *testing.T, h Harness) {
 		}
 		f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 	}
-	job := f.one("rs")
-	f.settle(f.claimOne("rs", job), journal.Settlement{Status: journal.RunFailed})
-	f.is("resume of a failed plain job", only(f.be.Resume(f.ctx, job)), journal.ErrMisuse)
+	for _, s := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
+		job := f.one("rs")
+		f.settle(f.claimOne("rs", job), journal.Settlement{Status: s})
+		f.is("resume of a "+string(s)+" plain job", only(f.be.Resume(f.ctx, job)), journal.ErrMisuse)
+		f.status(job, s)
+	}
 	queued := f.one("rs-queued")
 	f.is("resume of a queued run", only(f.be.Resume(f.ctx, queued)), journal.ErrMisuse)
 	done := f.one("rs")

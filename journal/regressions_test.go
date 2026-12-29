@@ -77,6 +77,9 @@ func TestResumeOfAPlainJobIsRefused(t *testing.T) {
 			if !errors.Is(err, journal.ErrMisuse) || !strings.Contains(err.Error(), journal.FromBody) {
 				t.Fatalf("resume of a %s plain job: %v", status, err)
 			}
+			if _, again := st.Resume(ctx, "j", now); again == nil || again.Error() != err.Error() { // one rule for both ways in
+				t.Fatalf("Store.Resume of a %s plain job: %v, want %v", status, again, err)
+			}
 		})
 	}
 }

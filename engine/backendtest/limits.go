@@ -17,6 +17,7 @@ func init() {
 	register("limits/at-most-n-under-concurrent-claims", limitsConcurrent)
 	register("limits/backoff-frees-the-slot", limitsBackoffFrees)
 	register("limits/default-holds-through-backoff", limitsDefaultHolds)
+	register("limits/a-cancelled-run-holds-nothing", limitsCancelled)
 	register("limits/maxof-typed-answers", limitsMaxOf)
 	register("limits/holding-counts-queued-and-running", limitsHolding)
 }
@@ -74,7 +75,11 @@ func limitsConcurrent(t *testing.T, h Harness) {
 				n := holding.Add(1)
 				for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
 				}
-				time.Sleep(100 * time.Microsecond)
+				for range 20 { // long enough for one too many to come, however busy the machine
+					if time.Sleep(100 * time.Microsecond); holding.Load() > capN {
+						break
+					}
+				}
 				holding.Add(-1) // before the settle gives the slot back
 				if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
 					t.Error(err)
@@ -121,6 +126,35 @@ func limitsBackoffFrees(t *testing.T, h Harness) {
 func limitsDefaultHolds(t *testing.T, h Harness) {
 	if parkedHolder(t, h, false) {
 		t.Fatal("a run backing off gave its slot back without ReleaseWhileWaiting")
+	}
+}
+
+// limitsCancelled: a run that holds a slot between two tries is cancelled, and
+// one whose worker died is cancelled by the next claim: both let it go.
+func limitsCancelled(t *testing.T, h Harness) {
+	for _, dead := range []bool{false, true} {
+		t.Run(map[bool]string{false: "between tries", true: "its worker died"}[dead], func(t *testing.T) {
+			f := newFixture(t, h)
+			key := journal.LimitKey{Key: "account:9", Max: 1}
+			a := f.one("gone")
+			ca := f.claimOne("gone", a)
+			if !f.admit(ca, nil, key) {
+				t.Fatal("the first run of an empty key was refused")
+			}
+			if !dead {
+				f.settle(ca, journal.Settlement{Status: journal.RunQueued, DueAt: f.clk.Now().Add(time.Hour)})
+			}
+			if _, err := f.be.Cancel(f.ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			b := f.one("gone")
+			if dead {
+				f.wait(f.lease + f.lease/4)
+			}
+			if cb := f.claimOne("gone", b); !f.admit(cb, nil, key) {
+				t.Fatal("a cancelled run still holds the only slot")
+			}
+		})
 	}
 }
 

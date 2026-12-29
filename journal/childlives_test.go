@@ -315,7 +315,7 @@ func tok(l Lease) int { var n int; fmt.Sscan(l.Token, &n); return n }
 
 func (f *fz) reset(id RunID, from string) {
 	s := f.runs[id]
-	if s == nil || s.Status == RunRunning || s.Status == RunCancelled || s.Calls[from] == nil && from != FromStart {
+	if s == nil || s.Status == RunRunning || s.Status == RunCancelled || s.Calls[from] == nil && from != FromStart && from != FromBody {
 		return
 	}
 	b, err := f.st.Begin(bg, BeginRequest{Run: id, Operator: true, Now: f.now})
@@ -330,6 +330,16 @@ func (f *fz) reset(id RunID, from string) {
 		if !errors.Is(err, ErrMisuse) {
 			f.die("reset %v", err)
 		}
+	}
+}
+
+// resume is an operator who deployed the right code: a plain job, which has no
+// saved call to go on from, starts again by a reset, as the refusal says.
+func (f *fz) resume(id RunID) {
+	_, err := f.st.Resume(bg, id, f.now)
+	f.l("operator resumes %s: %v", id, err)
+	if errors.Is(err, ErrMisuse) {
+		f.reset(id, FromBody)
 	}
 }
 
@@ -372,11 +382,14 @@ func TestChildStartRandomLives(t *testing.T) {
 				}
 			case x == 17:
 				if s := f.runs[id]; s != nil && (s.Status == RunFailed || s.Status == RunChanged) {
-					_, err := f.st.Resume(bg, id, f.now)
-					f.l("operator resumes %s: %v", id, err)
+					f.resume(id)
 				}
 			case x == 18:
-				f.reset(id, FromStart)
+				from := FromStart
+				if s := f.runs[id]; s != nil && s.plainJob() {
+					from = FromBody
+				}
+				f.reset(id, from)
 			case x == 19 && r.Intn(3) == 0:
 				if s := f.runs[id]; s != nil && s.Status.Ended() && !f.asking(s) { // a pruned generation's child, or one a broken store lost
 					f.acted[id] = f.truth(id)
@@ -409,7 +422,7 @@ func TestChildStartRandomLives(t *testing.T) {
 				case RunWaiting:
 					_, _ = f.st.Deliver(bg, id, Record{ID: "sig", At: f.now})
 				case RunChanged:
-					_, _ = f.st.Resume(bg, id, f.now)
+					f.resume(id)
 				}
 				f.child(id)
 			}

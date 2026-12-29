@@ -142,8 +142,11 @@ type Settlement struct {
 	// BodyUnsure: a plain job's body began in this pass and never read its key.
 	// Unless this settle says how it ended, no later try can.
 	BodyUnsure bool
-	BodyErr    *SavedError
-	Progress   []byte
+	// Unbegun, also with Abandon: the pass ended before it called the body, so
+	// what Begin noted of a body is taken back when no earlier pass began one.
+	Unbegun  bool
+	BodyErr  *SavedError
+	Progress []byte
 	// Continue ends the generation and starts the next one.
 	Continue *Continue
 	// Abandon gives the run back and settles nothing: the pass's host stopped

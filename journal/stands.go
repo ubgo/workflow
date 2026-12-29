@@ -41,12 +41,7 @@ func (v View) Stands() []Stand {
 	no := map[string]bool{}    // the keys whose latest answer was no
 	later := map[string]bool{} // the requests a newer stretch made
 	bodies := reachedBodies{}
-	stretches := []Stretch{{Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt, Records: v.Records, Declines: v.Declines,
-		BodyKey: v.BodyKey, BodyEnd: v.BodyEnd, BodyKeyed: v.BodyKeyed, Called: slices.ContainsFunc(v.Records, Record.RunsOrWaits)}}
-	for _, s := range slices.Backward(v.Past) {
-		stretches = append(stretches, s)
-	}
-	for _, s := range stretches {
+	for _, s := range v.stretches() {
 		at := Stand{Generation: s.Generation, Attempt: s.Attempt}
 		if s.Pruned != nil {
 			if s.Pruned.Stood {
@@ -94,6 +89,13 @@ func (r Record) givenBack(s Stretch) bool {
 	return undone && !u.unknown()
 }
 
+// stoodAgain reports whether the run gave the effect back itself and an operator
+// said since that it stands. The run's caller never heard of it, so what undid
+// the call gave back something else.
+func (r Record) stoodAgain() bool {
+	return slices.ContainsFunc(r.Compensation, func(m Compensation) bool { return m.Outcome == UndoneSettled && m.Was == UndoneDone })
+}
+
 // matched reports whether the call sent a key that a later answer can be
 // matched by: a child's key is matched by its store, always.
 func (r Record) matched() bool { return r.Request != "" && (r.Keyed || r.Kind == KindCall) }
@@ -139,7 +141,8 @@ type standing struct {
 // standings calls yield for all that stands or may in the run, named at, and in
 // every run below it. spoken says that a compensation speaks for what the run's
 // last attempt did, in every generation; it then speaks for the last attempt of
-// each run that attempt called too, and for nothing older.
+// each run that attempt called too, and for nothing older, nor for an effect that
+// stood again (stoodAgain), nor for what is below such a call.
 //
 // A compensating call, and what is below it, is judged with the effect it
 // undid: it is never yielded.
@@ -161,7 +164,7 @@ func standings(read ReadRun, run RunID, at string, spoken bool, yield func(stand
 		if r.Kind == KindCall || r.Kind == KindSpawn || r.Compensates != "" {
 			continue
 		}
-		if err := yield(standing{Stand: s, Run: run, At: at, Of: v.Generation, Spoken: s.GivenBack || spoken && s.Attempt == v.Attempt}); err != nil {
+		if err := yield(standing{Stand: s, Run: run, At: at, Of: v.Generation, Spoken: s.GivenBack || spoken && s.Attempt == v.Attempt && !r.stoodAgain()}); err != nil {
 			return err
 		}
 	}
@@ -183,7 +186,7 @@ func standings(read ReadRun, run RunID, at string, spoken bool, yield func(stand
 			if r.Kind == KindSpawn {
 				name += "/" + shortItem(v.as(s).links(r), l.Identity)
 			}
-			below := spoken && s.Attempt == v.Attempt || r.givenBack(s)
+			below := spoken && s.Attempt == v.Attempt && !r.stoodAgain() || r.givenBack(s)
 			if err := standings(read, l.Run, name, below, yield); err != nil {
 				return err
 			}
@@ -194,7 +197,8 @@ func standings(read ReadRun, run RunID, at string, spoken bool, yield func(stand
 
 // stretches are every part of the run's history, the newest first.
 func (v View) stretches() []Stretch {
-	out := []Stretch{{Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt, Records: v.Records, Children: v.Children}}
+	out := []Stretch{{Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt, Records: v.Records, Children: v.Children, Declines: v.Declines,
+		BodyKey: v.BodyKey, BodyEnd: v.BodyEnd, BodyKeyed: v.BodyKeyed, Called: slices.ContainsFunc(v.Records, Record.RunsOrWaits)}}
 	for _, s := range slices.Backward(v.Past) {
 		out = append(out, s)
 	}

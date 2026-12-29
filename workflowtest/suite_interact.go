@@ -573,11 +573,33 @@ func (s *story) recover(v journal.View) {
 	}
 }
 
-var leftStanding = regexp.MustCompile(`(?:which stands or may, and nothing says it was given back|may still act, and what it does then no compensation gave back).* with NextKey\("([^"]+)"\)`)
+var leftStanding = regexp.MustCompile(`which stands or may, and nothing says it was given back|may still act, and what it does then no compensation gave back`)
 
 var keptRun = regexp.MustCompile(`KeepCompensated names (\S+), a Run`)
 
-var offers = regexp.MustCompile(`(reset (?:from (\S+) )?with )?(NextKey|KeepCompensated)\(([^)]*)\)`)
+var offer = regexp.MustCompile(`(?:from (\S+) )?with (?:NextKey\(([^)]*)\))?(?: and )?(?:KeepCompensated\(([^)]*)\))?`)
+
+// offered are the requests a refusal writes out: the one for what was undone or
+// is accepted, and the one that keeps what stands, empty when there is none.
+func offered(refusal string) (made, stood journal.ResetRequest) {
+	names := func(list string) (out []string) {
+		for _, q := range strings.Split(list, ", ") {
+			if q != "" {
+				out = append(out, strings.Trim(q, `"`))
+			}
+		}
+		return out
+	}
+	for i, m := range offer.FindAllStringSubmatch(refusal, 2) {
+		req := journal.ResetRequest{From: m[1], NextKey: names(m[2]), KeepCompensated: names(m[3])}
+		if i == 0 {
+			made = req
+		} else {
+			stood = req
+		}
+	}
+	return made, stood
+}
 
 // decide asks the plan first, as an operator does. Where nobody knows whether an
 // effect was undone it looks at the bank, and answers with what the refusal
@@ -604,65 +626,52 @@ func (s *story) decide(v journal.View, req journal.ResetRequest, paid keptStory)
 			}
 			continue
 		}
-		if m := leftStanding.FindStringSubmatch(fmt.Sprint(err)); m != nil { // a child an earlier attempt of which left an effect: the person accepts it, and the call makes a new child (design question 37)
-			s.count["left standing"]++
-			req.NextKey = append(slices.Clone(req.NextKey), m[1])
-			req.KeepCompensated = slices.DeleteFunc(slices.Clone(req.KeepCompensated), func(k string) bool { return strings.HasPrefix(k, m[1]+"/") })
-			if len(req.KeepCompensated) == 0 {
-				req.KeepCompensated = nil
-			}
-			continue
-		}
-		if err == nil || !strings.Contains(err.Error(), "nobody knows whether") {
+		if err == nil || !strings.Contains(err.Error(), "nobody knows whether") && !leftStanding.MatchString(err.Error()) {
 			return req
 		}
-		s.count["asked the bank"]++
+		if leftStanding.MatchString(err.Error()) { // a child an earlier attempt of which left an effect: the person accepts it, and the call makes a new child (design question 37)
+			s.count["left standing"]++
+		}
+		if strings.Contains(err.Error(), "nobody knows whether") {
+			s.count["asked the bank"]++
+		}
 		if _, again, ok := strings.Cut(err.Error(), "; or reset from "); ok && s.r.IntN(3) == 0 {
 			from := strings.TrimSuffix(strings.Fields(again)[0], ",")
 			s.count["from the refund"]++
 			return journal.ResetRequest{From: from}
 		}
-		var next, keep []string
-		from := ""
-		for _, m := range offers.FindAllStringSubmatch(err.Error(), 2) {
-			var list []string
-			for _, q := range strings.Split(m[4], ", ") {
-				list = append(list, strings.Trim(q, `"`))
-			}
-			if m[3] == "NextKey" {
-				from, next = m[2], list
-			} else {
-				keep = list
-			}
-		}
-		if len(next) == 0 || len(keep) > 0 && strings.Contains(keep[0], "/") != strings.Contains(err.Error(), "makes a new child") {
+		made, stood := offered(err.Error())
+		if len(made.NextKey) == 0 {
 			s.die("a refusal that offers no way on: %v", err)
 		}
-		inChild := len(keep) > 0 && strings.Contains(keep[0], "/") // one question: what keeps the effect, and what makes the child again
-		for i, k := range next {
-			effect := k
-			if inChild {
-				effect = keep[0]
+		// the first offer is the whole next request; what the bank says stands is
+		// kept instead, by the names of the second
+		was := req
+		req.NextKey, req.KeepCompensated = nil, made.KeepCompensated
+		for _, k := range made.NextKey {
+			var asked []string
+			for _, e := range stood.KeepCompensated {
+				if (e == k || strings.HasPrefix(e, k+"/")) && !slices.Contains(was.KeepCompensated, e) {
+					asked = append(asked, e)
+				}
 			}
-			switch stands := !s.bank.wasUndone(s.answerAt(v, effect)); {
-			case stands && slices.Contains(keep, effect):
-				req.KeepCompensated = append(slices.Clone(req.KeepCompensated), effect)
+			stands := func(e string) bool { return !s.bank.wasUndone(s.answerAt(v, e)) }
+			switch {
+			case slices.Contains(was.NextKey, k): // said before
+			case len(asked) > 0 && !slices.ContainsFunc(asked, func(e string) bool { return !stands(e) }):
+				req.KeepCompensated = append(slices.Clone(req.KeepCompensated), asked...)
 				continue
-			case stands: // a Run that would run again: a later point keeps it, or it is made twice
-				if later := s.following(v, k); later != "" && len(next) == 1 && !twice[k] {
+			case len(asked) == 0 && !leftStanding.MatchString(err.Error()) && stands(k): // a Run that would run again: a later point keeps it, or it is made twice
+				if later := s.following(v, k); later != "" && len(made.NextKey) == 1 && !twice[k] {
 					s.count["run kept"]++
 					req.From = later
 					req.KeepCompensated = append(slices.Clone(req.KeepCompensated), k)
 					continue
 				}
 			}
-			req.NextKey = append(slices.Clone(req.NextKey), k)
-			req.KeepCompensated = slices.DeleteFunc(slices.Clone(req.KeepCompensated), func(k string) bool { return k == next[i] || strings.HasPrefix(k, next[i]+"/") })
-			if len(req.KeepCompensated) == 0 {
-				req.KeepCompensated = nil
-			}
-			if from != "" && s.before(v, next[i], req.From) {
-				req.From = from
+			req.NextKey = append(req.NextKey, k)
+			if made.From != "" && s.before(v, k, req.From) {
+				req.From = made.From
 			}
 		}
 	}

@@ -18,6 +18,9 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		if !st.leased(lease) {
 			return ErrLeaseLost
 		}
+		if set.Unbegun && st.BodyNew {
+			st.BodyStarted, st.BodyNew = time.Time{}, false
+		}
 		if set.Abandon {
 			return st.giveBack(tx, set)
 		}
@@ -227,5 +230,5 @@ func (st *RunState) fresh(now time.Time) {
 	st.Held, st.NeedsKey = false, nil
 	st.Output, st.Err, st.Anchor, st.Ended, st.ChangedBy = nil, nil, "", time.Time{}, ""
 	st.BodyTries, st.BodySnoozes, st.BodyReclaims, st.BodyDefinite, st.BodyStarted = 0, 0, 0, false, time.Time{}
-	st.BodyKeyed, st.BodyUnsure, st.Refused = false, false, false
+	st.BodyKeyed, st.BodyUnsure, st.BodyNew, st.Refused = false, false, false, false
 }

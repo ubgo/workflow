@@ -1,7 +1,6 @@
 package journal
 
 import (
-	"errors"
 	"testing"
 )
 
@@ -30,8 +29,8 @@ func TestReviewGuardGrandchild(t *testing.T) {
 		k := View{Run: "k", Status: RunDone, Attempt: 2, Generation: 1, Past: []Stretch{{Attempt: 1, Generation: 1,
 			Records:  []Record{{Key: "charge#0", ID: "charge", Kind: KindCall, Request: "r100", Status: StatusDone, Attempt: 1}},
 			Children: []ChildLink{{Record: "charge#0", Run: "g", Identity: "r100"}}}}}
-		if err := leftBehind(reader(map[RunID]View{"k": k, "g": g}), "k", "pay#0", "pay#0", "pay#0"); !errors.Is(err, ErrMisuse) {
-			t.Errorf("%s: the guard says %v", name, err)
+		if asks, err := leftBehind(reader(map[RunID]View{"k": k, "g": g}), "k", "pay#0", "pay#0"); len(asks) != 1 || err != nil {
+			t.Errorf("%s: the guard asks %v, %v", name, asks, err)
 		}
 	}
 }

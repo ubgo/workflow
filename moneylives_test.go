@@ -27,6 +27,7 @@ import (
 // KeepCompensated) only when the library asks. The provider here knows what
 // really happened.
 type money struct {
+	t     *testing.T
 	r     *rand.Rand
 	st    *journal.MemoryJournal
 	log   []string
@@ -38,6 +39,7 @@ type money struct {
 	months               int
 	cardKeyed, backKeyed bool
 	voidsFailed          bool // the order voids a payment that failed too
+	cards                bool // the payment gives card A back when its receipt fails, and pays with card B
 
 	sends   []*send
 	backs   map[string]bool // refund key: it was answered done
@@ -54,7 +56,10 @@ type send struct {
 	try      int
 	outcome  string // done, no, unknown
 	acted    bool
-	returned bool // given back, by the order or by a person
+	returned bool   // given back, by the order, by the payment itself or by a person
+	own      int    // the attempt of the payment that gave it back itself: its result says nothing of it
+	told     bool   // a plan said that it is made again with no key to dedupe it
+	name     string // the call of the payment that made it, as KeepCompensated takes it
 }
 
 func (m *money) l(s string, a ...any) { m.log = append(m.log, fmt.Sprintf(s, a...)) }
@@ -114,11 +119,38 @@ func (m *money) last() []*send {
 	return out
 }
 
+// owed are those the payment told the order about: not a card it gave back
+// itself, whatever became of that since.
+func (m *money) owed() []*send {
+	return slices.DeleteFunc(m.last(), func(s *send) bool { return s.own == m.payTry })
+}
+
+// ownBack is the payment giving back a card itself, since its receipt failed.
+func (m *money) ownBack(key, charge string) error {
+	last := m.last()
+	s := last[slices.IndexFunc(last, func(s *send) bool { return s.key == charge })]
+	switch {
+	case m.backs[key]:
+		m.l("  the payment gives card A back: the stored answer")
+		if !s.returned {
+			m.fault("own refund", "the payment's refund of %s is answered by an old one, and nothing goes back", charge)
+		}
+	case m.r.Intn(6) == 0:
+		m.l("  the payment gives card A back: the reply was lost, not refunded")
+		return errLost
+	default:
+		m.l("  the payment gives card A back: done")
+		s.returned, m.backs[key] = true, true
+	}
+	s.own = m.payTry
+	return nil
+}
+
 // giveBack refunds what the payment's last attempt charged. A provider that
 // gets no key says "already refunded", a plain no, when it is asked again.
 func (m *money) giveBack(key string) error {
 	m.backTry++
-	open := slices.ContainsFunc(m.last(), func(s *send) bool { return !s.returned })
+	open := slices.ContainsFunc(m.owed(), func(s *send) bool { return !s.returned })
 	how := m.r.Intn(6)
 	switch {
 	case m.backKeyed && m.backs[key]:
@@ -135,7 +167,7 @@ func (m *money) giveBack(key string) error {
 		m.l("  refund: the reply was lost, not refunded")
 		return errLost
 	}
-	for _, s := range m.last() {
+	for _, s := range m.owed() {
 		s.returned = true
 	}
 	m.backs[key] = true
@@ -181,6 +213,7 @@ func (m *money) order() workflow.Flow[string, string] {
 		}
 		return m.charge(callKey(ctx), v)
 	})
+	own := provider{true, func(ctx context.Context, charge string) (string, error) { return "", m.ownBack(callKey(ctx), charge) }}
 	middle := workflow.Define("middle", func(ctx workflow.Ctx, v string) (string, error) { return workflow.Call(ctx, "charge", chargeDo, v) })
 	var again workflow.Flow[string, string]
 	pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
@@ -199,19 +232,37 @@ func (m *money) order() workflow.Flow[string, string] {
 			return "", err
 		}
 		price += "/" + v
-		var got string
-		switch m.shape {
-		case "do":
-			got, err = workflow.Do(ctx, "card", card, price)
-		case "child":
-			got, err = workflow.Call(ctx, "charge", chargeDo, price)
-		case "job":
-			got, err = workflow.Call(ctx, "charge", chargeJob, price)
-		case "deep":
-			got, err = workflow.Call(ctx, "middle", middle, price)
+		charge := func(which string) (got string, err error) {
+			switch m.shape {
+			case "do":
+				got, err = workflow.Do(ctx, "card", card, price+which)
+			case "child":
+				got, err = workflow.Call(ctx, "charge", chargeDo, price+which)
+			case "job":
+				got, err = workflow.Call(ctx, "charge", chargeJob, price+which)
+			case "deep":
+				got, err = workflow.Call(ctx, "middle", middle, price+which)
+			}
+			if err == nil {
+				m.took(got)
+			}
+			return got, err
 		}
+		got, err := charge("")
 		if err != nil {
 			return "", err
+		}
+		if m.cards {
+			ref, _ := workflow.LastCall(ctx)
+			m.named(got, i.Generation, ref)
+			if chance(ctx, "receipt", 2, "the receipt of card A failed") != nil {
+				if _, err := workflow.Do(workflow.Compensating(ctx, ref), "giveback", own, got); err != nil {
+					return "", err
+				}
+				if got, err = charge("/B"); err != nil {
+					return "", err
+				}
+			}
 		}
 		if err := chance(ctx, "label", 4, "the label after the charge failed"); err != nil {
 			return "", err
@@ -264,11 +315,13 @@ func (m *money) order() workflow.Flow[string, string] {
 func callKey(ctx context.Context) string { k, _ := workflow.CallKey(ctx); return k }
 
 // checkNew: a new payment child charges under new keys, so nothing an older
-// one charged may stand by now, unless a person said so.
+// one charged may stand by now, unless a plan told a person that it would be made
+// again with nothing to dedupe it.
 func (m *money) checkNew(id workflow.RunID) {
 	for _, s := range m.sends {
+		// a second reset before anything ran has no call to plan over, so it tells nobody
 		again := func(x *send) bool { return x.key == s.key && x.run == s.run && x.try > s.try }
-		if s.acted && !s.returned && !(!m.cardKeyed && slices.ContainsFunc(m.sends, again)) { // the reset that made it again without a key said so
+		if s.acted && !s.returned && !s.told && !(!m.cardKeyed && slices.ContainsFunc(m.sends, again)) {
 			m.fault("charge", "payment %s starts while a charge of %s in attempt %d stands", id, s.run, s.try)
 		}
 	}
@@ -276,7 +329,7 @@ func (m *money) checkNew(id workflow.RunID) {
 
 func (m *money) ship() {
 	m.l("  shipped")
-	paid := m.last()
+	paid := m.owed()
 	if len(paid) == 0 || slices.ContainsFunc(paid, func(s *send) bool { return s.returned }) {
 		m.fault("ship, refund by "+m.refundBy, "shipped on a payment that was given back")
 	}
@@ -287,19 +340,33 @@ func (m *money) reset(req journal.ResetRequest) error {
 	if err != nil {
 		return err
 	}
+	plan, _ := journal.PlanReset(m.view("o"), req, func(id workflow.RunID) (journal.View, error) { return m.st.View(bg, id) })
 	req.Now = time.Now()
 	if _, err = m.st.Reset(bg, "o", b.Lease, req); err != nil {
 		_, _ = m.st.Settle(bg, b.Lease, journal.Settlement{Run: "o", Abandon: true, Now: time.Now()})
 	}
 	m.l("reset from %s next %v kept %v: %v", req.From, req.NextKey, req.KeepCompensated, err)
+	for _, s := range m.sends {
+		s.told = s.told || err == nil && !m.cardKeyed && s.acted && s.run == m.payRun && s.try == m.payTry && slices.ContainsFunc(plan.Notes, func(n string) bool {
+			return strings.Contains(n, "with no key a provider could match") || strings.Contains(n, "never read its key")
+		})
+	}
 	return err
+}
+
+func (m *money) view(id workflow.RunID) journal.View {
+	v, err := m.st.View(bg, id)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return v
 }
 
 // paidByPhone is a customer who pays a refunded charge another way, and the
 // operator who says so: the charge stands, and its next refund is another
 // request, or the provider answers it from its store and gives nothing back.
 func (m *money) paidByPhone(from string) bool {
-	last := m.last()
+	last := m.owed()
 	if !m.backOK || len(last) == 0 || m.r.Intn(3) > 0 {
 		return false
 	}
@@ -312,6 +379,63 @@ func (m *money) paidByPhone(from string) bool {
 		return true
 	}
 	for _, s := range last { // it cannot be kept: he gets it back
+		s.returned = true
+	}
+	return false
+}
+
+// took notes a charge the payment got from a child that a reset kept as it
+// ended: it is of this attempt now, though nobody asked the provider.
+func (m *money) took(key string) {
+	mine := func(s *send) bool { return s.key == key && s.run == m.payRun }
+	if slices.ContainsFunc(m.sends, func(s *send) bool { return mine(s) && s.try == m.payTry }) {
+		return
+	}
+	for _, s := range slices.Backward(m.sends) {
+		if mine(s) && s.acted {
+			m.l("  the payment takes the kept charge %s", key)
+			s.try = m.payTry
+			return
+		}
+	}
+}
+
+// named notes which call of the payment made a charge.
+func (m *money) named(key string, generation int, ref workflow.CallRef) {
+	for _, s := range m.sends {
+		if s.key == key {
+			s.name = fmt.Sprintf("g%d/%s", generation, ref.Key())
+		}
+	}
+}
+
+// cardAByPhone is a customer who pays by phone the card that the payment gave
+// back itself, and an operator who says so and keeps the payment as it ended.
+// Whatever the order gives back later is not that card.
+func (m *money) cardAByPhone(from string) bool {
+	for _, s := range m.last() {
+		if s.own != m.payTry || !s.returned || s.name == "" || m.r.Intn(2) > 0 {
+			continue
+		}
+		v, err := m.st.View(bg, m.payRun)
+		if err != nil {
+			return false
+		}
+		name := s.name
+		if v.Generation == 1 {
+			name = strings.TrimPrefix(name, "g1/")
+		}
+		m.l("the customer pays card A by phone")
+		s.returned = false
+		for _, keep := range [][]string{{"pay#0/" + name}, {"pay#0/" + name, "pay#0"}} {
+			if len(keep) > 1 && slices.ContainsFunc(m.owed(), func(s *send) bool { return s.returned }) {
+				break
+			}
+			if m.reset(journal.ResetRequest{From: from, KeepDone: true, KeepCompensated: keep}) == nil {
+				m.count["card A by phone"]++
+				return true
+			}
+		}
 		s.returned = true
 	}
 	return false
@@ -332,7 +456,7 @@ func (m *money) operate(first bool) bool {
 	if len(v.Records) == 0 {
 		from = journal.FromBody
 	}
-	if first && m.paidByPhone(from) {
+	if first && (m.cards && m.cardAByPhone(from) || m.paidByPhone(from)) {
 		return true
 	}
 	if err = m.reset(journal.ResetRequest{From: from}); err == nil {
@@ -345,7 +469,7 @@ func (m *money) operate(first bool) bool {
 	if e := err.Error(); strings.Contains(e, "child pay#0") && strings.Contains(e, "stands or may, and nothing says") && !m.mayStand() {
 		m.fault("alarm", "refused though nothing of an earlier attempt stands or may")
 	}
-	if !slices.ContainsFunc(m.last(), func(s *send) bool { return s.returned }) {
+	if !slices.ContainsFunc(m.owed(), func(s *send) bool { return s.returned }) {
 		if m.reset(journal.ResetRequest{From: from, KeepCompensated: []string{"pay#0"}}) == nil {
 			return true
 		}
@@ -353,9 +477,14 @@ func (m *money) operate(first bool) bool {
 	for _, s := range m.sends { // a person gives back what stands, and says so
 		s.returned = s.returned || s.acted
 	}
-	err = m.reset(journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}})
-	if errors.Is(err, workflow.ErrMisuse) && strings.Contains(err.Error(), `NextKey("back#0")`) { // the refund is made again too
-		err = m.reset(journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0", "back#0"}})
+	for range 5 { // each refusal names the whole request that answers it
+		req := wayOn(m.t, err)
+		if from != "pay#0" && len(req.NextKey) > 0 && req.From != journal.FromBody { // the call may be before the point
+			req.From = "pay#0"
+		}
+		if err = m.reset(req); err == nil || !errors.Is(err, workflow.ErrMisuse) {
+			break
+		}
 	}
 	if err != nil {
 		m.fault("other", "no way on: %v", err)
@@ -368,6 +497,9 @@ func (m *money) operate(first bool) bool {
 // that was done or got no answer, which the last one did not reach: a body
 // reaches an older one only when it ends done (design 4.7).
 func (m *money) mayStand() bool {
+	if slices.ContainsFunc(m.last(), func(s *send) bool { return s.own > 0 && !s.returned }) { // card A, paid by phone
+		return true
+	}
 	return slices.ContainsFunc(m.sends, func(s *send) bool {
 		return s.run == m.payRun && s.try < m.payTry && s.outcome != "no" &&
 			!slices.ContainsFunc(m.sends, func(x *send) bool {
@@ -381,8 +513,8 @@ func pick[T any](r *rand.Rand, of ...T) T { return of[r.Intn(len(of))] }
 func (m *money) live() {
 	m.shape, m.months = pick(m.r, "do", "child", "job", "deep"), 1+m.r.Intn(2)
 	m.cardKeyed, m.backKeyed, m.voidsFailed = m.r.Intn(3) > 0, m.r.Intn(2) == 0, m.r.Intn(2) == 0
-	m.refundBy = pick(m.r, "do", "child", "job")
-	m.l("seed %d: the charge is made by %s, keyed %v, %d months; the refund by %s, keyed %v, of a failed payment too %v", m.seed, m.shape, m.cardKeyed, m.months, m.refundBy, m.backKeyed, m.voidsFailed)
+	m.refundBy, m.cards = pick(m.r, "do", "child", "job"), m.r.Intn(2) == 0
+	m.l("seed %d: the charge is made by %s, keyed %v, %d months; the refund by %s, keyed %v, of a failed payment too %v, a second card %v", m.seed, m.shape, m.cardKeyed, m.months, m.refundBy, m.backKeyed, m.voidsFailed, m.cards)
 	fl := m.order()
 	for range 7 {
 		m.backTry, m.backOK = 0, false
@@ -409,10 +541,10 @@ func TestMoneyLives(t *testing.T) {
 	bad, count := map[string]string{}, map[string]int{}
 	from, _ := strconv.ParseInt(os.Getenv("WF_LIVES_FROM"), 10, 64) // so that several processes share many lives
 	for seed := from; seed < from+n; seed++ {
-		m := &money{r: rand.New(rand.NewSource(seed)), st: journal.NewMemoryJournal(), seed: seed, bad: bad, count: count, backs: map[string]bool{}}
+		m := &money{t: t, r: rand.New(rand.NewSource(seed)), st: journal.NewMemoryJournal(), seed: seed, bad: bad, count: count, backs: map[string]bool{}}
 		m.live()
 	}
-	for _, story := range []string{"paid by phone", "two resets in a row"} {
+	for _, story := range []string{"paid by phone", "card A by phone", "two resets in a row"} {
 		if n >= 100 && count[story] == 0 {
 			t.Errorf("no life had %q, so nothing was proven about it", story)
 		}

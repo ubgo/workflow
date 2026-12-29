@@ -132,6 +132,7 @@ type RunState struct {
 	BodyUnsure    bool                   `json:"bodyUnsure,omitempty"` // a try of a plain job's body that never read its key may have acted: no later answer settles it
 	Refused       bool                   `json:"refused,omitempty"`    // failed: its parent's call asked again and the start was refused, so no body ran
 	BodyStarted   time.Time              `json:"bodyStarted,omitzero"`
+	BodyNew       bool                   `json:"bodyNew,omitempty"` // the pass that holds the run set BodyStarted, so it can take it back
 	BodyErrs      []SavedError           `json:"bodyErrs,omitempty"`
 	Declines      map[string]int         `json:"declines,omitempty"`
 	KeepDone      bool                   `json:"keepDone,omitempty"`

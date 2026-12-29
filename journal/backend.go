@@ -58,7 +58,7 @@ func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time, leaseOver 
 }
 
 // Resume is Backend.Resume's rule: a failed or changed run is due again as
-// it stands. A failed plain job, or a run in any other status, is ErrMisuse.
+// it stands. A plain job, or a run in any other status, is ErrMisuse.
 func (s *Store) Resume(ctx context.Context, run RunID, now time.Time) ([]Change, error) {
 	return s.change(ctx, func(tx Tx) error {
 		st, err := find(tx, run)
@@ -70,8 +70,6 @@ func (s *Store) Resume(ctx context.Context, run RunID, now time.Time) ([]Change,
 			return fmt.Errorf("%w: run %s is %s", ErrRunEnded, run, st.Status)
 		case st.Status != RunFailed && st.Status != RunChanged:
 			return fmt.Errorf("%w: run %s is %s: only a failed or changed run is resumed", ErrMisuse, run, st.Status)
-		case st.Status == RunFailed && st.plainJob():
-			return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, run, FromBody)
 		}
 		return resume(tx, st, now)
 	})

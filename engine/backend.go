@@ -142,7 +142,7 @@ type Backend interface {
 	Get(ctx context.Context, ref workflow.RunRef) (RunRow, error)
 
 	// Resume makes a changed or failed run due again as it stands, nothing
-	// moved (a plain job that failed is refused with ErrMisuse). Resuming a
+	// moved (a plain job is refused with ErrMisuse). Resuming a
 	// failed child whose end its parent has not taken withdraws that end in
 	// the same write; once the parent took it, ErrMisuse. Resuming a child
 	// makes a parent it marked changed due too, in the same write. A run made
@@ -329,7 +329,8 @@ type RunRow struct {
 	Node          string    // running: the node that holds it
 	CancelAsked   bool
 	BodyTries     int
-	BodyDefinite  bool
+	BodyDefinite  bool // the last try of a plain job's body was a definite no
+	BodyUnsure    bool // an earlier try of it may have acted, and no later answer settles that
 	Declines      map[string]int
 	NeedsKey      []string
 	Waits         []journal.Waiting

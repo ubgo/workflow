@@ -135,6 +135,22 @@ var limitFaults = []fault{
 			named[a.Run] = a.Keys
 		}}
 	}},
+	{"a cancelled run keeps its slot", []string{"limits/a-cancelled-run-holds-nothing"}, func(b *memory.Backend) on {
+		held, gone := map[workflow.RunID]string{}, map[string]bool{}
+		return on{
+			admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+				if gone[a.Keys[0].Key] {
+					return false, nil, nil
+				}
+				held[a.Run] = a.Keys[0].Key
+				return b.Admit(ctx, a)
+			},
+			cancel: func(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+				gone[held[id]] = true
+				return b.Cancel(ctx, id)
+			},
+		}
+	}},
 	{"a failed run counts as a holder", []string{"limits/holding-counts-queued-and-running"}, func(b *memory.Backend) on {
 		return on{holding: func(ctx context.Context, key string) (int, engine.Limit, error) {
 			n, l, err := b.Holding(ctx, key)

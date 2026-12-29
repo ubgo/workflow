@@ -328,7 +328,7 @@ func TestPlanMovesTo(t *testing.T) {
 			req.KeepCompensated = []string{keep}
 		}
 		_, err := PlanReset(view(calls...), req, nil)
-		if !errors.Is(err, ErrMisuse) || strings.Contains(err.Error(), "KeepCompensated(\"hold#0\")") != offered || strings.Contains(err.Error(), "ua#0 undid a#0") == offered {
+		if !errors.Is(err, ErrMisuse) || strings.Contains(err.Error(), `KeepCompensated("b#0", "hold#0")`) != offered || strings.Contains(err.Error(), "ua#0 undid a#0") == offered {
 			t.Errorf("keeping %q: %v", keep, err)
 		}
 	}
@@ -376,7 +376,7 @@ func TestPlanItems(t *testing.T) {
 		want       string // the raises, or a part of the refusal
 	}{
 		"nobody knows":              {nil, nil, `KeepCompensated("pay#0/9f3a2#0/charge#0")`},
-		"another item":              {[]string{"pay#0/77aa#0"}, nil, `NextKey("pay#0/9f3a2#0")`},
+		"another item":              {[]string{"pay#0/77aa#0"}, nil, `NextKey("pay#0/77aa#0", "pay#0/9f3a2#0")`},
 		"the item is new":           {[]string{"pay#0/9f3a2#0"}, nil, "[i/pay/spawn/9f3a22#0]"},
 		"every item is new":         {[]string{"pay#0"}, nil, "[i/pay/spawn/77aa00#0 i/pay/spawn/9f3a11#0 i/pay/spawn/9f3a22#0 i/pay/spawn/9f3a22#1]"},
 		"two items fit":             {[]string{"pay#0/9f3a#0"}, nil, "fits 2 items"},
@@ -494,6 +494,9 @@ func TestPlanKeptRunInChild(t *testing.T) {
 		"a child that stays": {[]func(*Record){kind(KindRun)}, StatusFailed, "pay#0/hold#0", true, "[]"},
 	} {
 		child := view(rec(1, "hold#0", StatusDone, c.effect...), rec(2, "void#0", c.undo, undoes("hold#0")))
+		for i := range child.Records {
+			child.Records[i].Keyed = child.Records[i].Kind == KindDo
+		}
 		if c.done {
 			child.Status = RunDone
 		}

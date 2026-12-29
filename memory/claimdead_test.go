@@ -1,0 +1,57 @@
+package memory_test
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
+)
+
+// One claim ends at most 16 dead workers' cancelled runs, those whose lease ran
+// out first, as the SQL backend does, so the two answer alike.
+func TestAClaimEndsSixteenDeadRuns(t *testing.T) {
+	ctx := context.Background()
+	fk := clock.NewFake(time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC))
+	be := memory.New(memory.WithClock(fk))
+	claim := func(max int, flow string) ([]engine.Claimed, []journal.Change) {
+		cs, ch, err := be.Claim(ctx, engine.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+			Flows: map[string]engine.ServedFlow{flow: {Versions: []engine.ServedVersion{{Version: 1}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cs, ch
+	}
+	place := map[workflow.RunID]int{} // in the order their leases end
+	for i := range 20 {
+		id := workflow.RunID(fmt.Sprintf("r_%02d", 99-i))
+		if _, err := be.Create(ctx, engine.NewRun{ID: id, Flow: "f", Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}); err != nil {
+			t.Fatal(err)
+		}
+		if cs, _ := claim(1, "f"); len(cs) != 1 || cs[0].Row.ID != id {
+			t.Fatalf("claimed %+v, want %s", cs, id)
+		}
+		if _, err := be.Cancel(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		place[id] = i
+		fk.Advance(time.Second)
+	}
+	fk.Advance(2 * time.Minute)
+	for _, want := range []int{16, 4, 0} {
+		_, changes := claim(0, "other")
+		if len(changes) != want {
+			t.Fatalf("a claim ended %d dead runs, want %d", len(changes), want)
+		}
+		for _, c := range changes {
+			if first := want == 16; (place[c.Run] < 16) != first {
+				t.Errorf("%s ended out of turn", c.Run)
+			}
+		}
+	}
+}

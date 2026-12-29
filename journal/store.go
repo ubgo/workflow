@@ -254,6 +254,9 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			if st.Status == RunRunning && !s.opt.Exclusive {
 				return fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", ErrLeaseLost, st.Run)
 			}
+			if st.Status == RunRunning { // no pass of this process has it: its worker is dead
+				st.died()
+			}
 			b = st.lease(true)
 			return nil
 		default:
@@ -293,9 +296,6 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			return pinned(st, req)
 		}
 		if resumes {
-			if st.plainJob() { // failed or changed: a job has no saved call to continue over (4.7)
-				return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
-			}
 			if err := resume(tx, st, req.Now); err != nil {
 				return err
 			}
@@ -305,7 +305,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			return nil
 		}
 		st.reclaim(again)
-		if st.BodyStarted.IsZero() {
+		if st.BodyNew = st.BodyStarted.IsZero(); st.BodyNew {
 			st.BodyStarted = req.Now
 		}
 		b = st.lease(false)

@@ -77,9 +77,11 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 	})
 }
 
-// raise adds one to the decline count of each identity.
+// raise adds one to the decline count of each identity, once however often it
+// is named.
 func raise(st *RunState, identities []string) {
-	for _, id := range identities {
+	slices.Sort(identities)
+	for _, id := range slices.Compact(identities) {
 		if st.Declines == nil {
 			st.Declines = map[string]int{}
 		}

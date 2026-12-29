@@ -23,11 +23,15 @@ func (st *RunState) ran(going bool) (key string, end BodyEnd) {
 	switch {
 	case going || st.Status == RunDone:
 		return key, BodyDone
-	case st.BodyDefinite && !st.BodyUnsure:
+	case st.bodyNo():
 		return key, BodyNo
 	}
 	return key, BodyUnknown
 }
+
+// bodyNo reports whether a plain job's body ended on a definite no that speaks
+// for every try of it.
+func (st *RunState) bodyNo() bool { return st.BodyDefinite && !st.BodyUnsure }
 
 // called reports whether the current stretch saved a record that runs or
 // waits, so its body was no plain job's.

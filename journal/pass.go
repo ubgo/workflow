@@ -93,13 +93,14 @@ type PassResult struct {
 	BodyDefinite           bool
 	BodyKeyed              bool
 	BodyUnsure             bool // the body began, saved no call and never read its key (Settlement)
+	Began                  bool // the body was called
 }
 
 // Settlement is the store write that ends the pass. Lost and replayed
 // passes settle nothing and give the run back.
 func (r PassResult) Settlement(run RunID, now time.Time) Settlement {
 	s := Settlement{Run: run, Now: now, Output: r.Output, Codec: r.Codec, Writer: r.Writer, Err: r.Saved, DueAt: r.WakeAt, Waits: r.Waiting, Anchor: r.Anchor,
-		BodyTries: r.BodyTries, BodySnoozes: r.BodySnoozes, BodyDefinite: r.BodyDefinite, BodyKeyed: r.BodyKeyed, BodyUnsure: r.BodyUnsure, Progress: r.Progress}
+		BodyTries: r.BodyTries, BodySnoozes: r.BodySnoozes, BodyDefinite: r.BodyDefinite, BodyKeyed: r.BodyKeyed, BodyUnsure: r.BodyUnsure, Unbegun: !r.Began, Progress: r.Progress}
 	switch r.End {
 	case PassDone:
 		s.Status = RunDone

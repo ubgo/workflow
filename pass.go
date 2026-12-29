@@ -527,6 +527,7 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	out.Began = p.began
 	out.BodyUnsure = p.began && p.flowCall == "" && !p.body.read.Load()
 	return out
 }

@@ -17,7 +17,9 @@ func init() {
 // childChanged settles the queued child of flow as changed.
 func (f *fixture) childChanged(flow string, id workflow.RunID) {
 	f.t.Helper()
-	f.settle(f.claimOne(flow, id), journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "charge#0 is gone", Code: "changed"}})
+	c := f.claimOne(flow, id)
+	f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("step#0", journal.StatusDone))) // a plain job is not resumed
+	f.settle(c, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "charge#0 is gone", Code: "changed"}})
 }
 
 // stoppedBy fails the case unless the run stands changed because of child.
@@ -51,7 +53,7 @@ var childActs = map[string]func(f *fixture, child workflow.RunID){
 	"Cancel": func(f *fixture, id workflow.RunID) { f.t.Helper(); f.cancel("a changed child", id, true, nil) },
 	"Reset": func(f *fixture, id workflow.RunID) {
 		f.t.Helper()
-		f.reset(id, journal.ResetRequest{From: journal.FromBody})
+		f.reset(id, journal.ResetRequest{From: journal.FromStart})
 	},
 }
 

@@ -103,6 +103,12 @@ type EventLine struct {
 	Attrs map[string]any `json:"attrs,omitempty"`
 }
 
+// keyless reports whether the call's effect is done or unknown and has nothing
+// to dedupe it when it is sent again.
+func (r Record) keyless() bool {
+	return (r.Kind == KindDo && !r.Keyed || r.Kind == KindRun) && !r.noEffect() && (r.Status == StatusDone || r.Unknown())
+}
+
 // noEffect says the call changed nothing outside the run: it only read, or
 // its action says it has no effect. Undo and the reset preview count no
 // effect for it.

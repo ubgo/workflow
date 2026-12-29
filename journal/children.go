@@ -97,7 +97,14 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 		st.died()
 	}
 	raises := st.leaving()
-	if st.plainJob() && st.BodyDefinite && !st.BodyUnsure { // whatever became of the run since: a reset of its parent cancels it first
+	for _, p := range st.Past { // what an operator's word about an ended generation owes
+		if p.Offerable {
+			for _, r := range p.Records {
+				raises = append(raises, r.Record.owes()...)
+			}
+		}
+	}
+	if st.plainJob() && st.bodyNo() { // whatever became of the run since: a reset of its parent cancels it first
 		raises = append(raises, BodyKey(st.Instance))
 	}
 	st.moveFrom(0, drop, false, st.Children, now)
@@ -242,7 +249,7 @@ func (st *RunState) saidNo(nothing bool) bool {
 	case st.Status != RunFailed:
 		return false
 	case st.plainJob():
-		no = st.BodyDefinite && !st.BodyUnsure
+		no = st.bodyNo()
 	default:
 		no = c != nil && c.Record.Declined()
 	}
@@ -353,6 +360,9 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 // is withdrawn from its parent first, and will be sent again: once the parent
 // took it, only a reset of the parent helps.
 func resume(tx Tx, st *RunState, now time.Time) error {
+	if st.plainJob() { // failed or changed: a job has no saved call to continue over (4.7)
+		return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
+	}
 	if st.Status == RunFailed {
 		parent, err := takeBack(tx, st)
 		if err != nil {

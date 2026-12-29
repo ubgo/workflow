@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sort"
@@ -63,9 +64,13 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 	return out, clone(changes), nil
 }
 
+// maxDead is how many dead workers' cancelled runs one claim ends (design 6.5).
+const maxDead = 16
+
 // endDead ends every run that was asked to cancel and whose worker died before
 // it saw that. It needs no body, so any claim does it, whatever the worker
-// serves and whatever is paused: a parent may wait for the end.
+// serves and whatever is paused: a parent may wait for the end. One claim ends at
+// most maxDead, those whose lease ran out first.
 func (b *Backend) endDead(ctx context.Context, now time.Time) ([]journal.Change, error) {
 	var dead []journal.RunID
 	for id, st := range b.runs {
@@ -73,7 +78,10 @@ func (b *Backend) endDead(ctx context.Context, now time.Time) ([]journal.Change,
 			dead = append(dead, id)
 		}
 	}
-	slices.Sort(dead)
+	slices.SortFunc(dead, func(x, y journal.RunID) int {
+		return cmp.Or(b.meta[x].leaseEnd.Compare(b.meta[y].leaseEnd), cmp.Compare(x, y))
+	})
+	dead = dead[:min(len(dead), maxDead)]
 	var changes []journal.Change
 	for _, id := range dead {
 		if !b.leaseOver(id) { // an end before it ended this one
@@ -131,7 +139,7 @@ func (b *Backend) runnable(st *journal.RunState, now time.Time) bool {
 	case journal.RunWaiting:
 		return !st.DueAt.IsZero() && !st.DueAt.After(now) && !b.operatorHolds(st)
 	case journal.RunRunning:
-		return !b.meta[st.Run].leaseEnd.After(now)
+		return b.leaseOver(st.Run)
 	}
 	return false
 }
