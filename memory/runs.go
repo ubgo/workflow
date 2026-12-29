@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -12,20 +11,23 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// operatorLease is how long an operator's lease lasts without a write.
-const operatorLease = 5 * time.Minute
-
-// Create implements engine.Backend.
+// Create implements engine.Backend: every run of the call, or none.
 func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Created, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := make([]engine.Created, 0, len(runs))
-	for _, nr := range runs {
-		c, err := b.create(ctx, nr)
-		if err != nil {
-			return out, err
+	err := b.allOrNone(len(runs), func() error {
+		for _, nr := range runs {
+			c, err := b.create(ctx, clone(nr))
+			if err != nil {
+				return err
+			}
+			out = append(out, c)
 		}
-		out = append(out, c)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -83,30 +85,13 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 		}
 	}
 	if nr.Key != "" {
-		b.keys[keyOf(nr.Flow, nr.Key)] = nr.ID
+		k := keyOf(nr.Flow, nr.Key)
+		if b.undo != nil {
+			b.undo.key(b, k)
+		}
+		b.keys[k] = nr.ID
 	}
-	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: bg.Changes}, nil
-}
-
-// byKey finds the run a key names: done is true when the key names one that
-// still holds it (or a pruned kept key), which the create returns.
-func (b *Backend) byKey(nr engine.NewRun) (engine.Created, bool, error) {
-	id, ok := b.keys[keyOf(nr.Flow, nr.Key)]
-	if !ok {
-		return engine.Created{}, false, nil
-	}
-	st := b.runs[id]
-	if st == nil {
-		return engine.Created{ID: id, Existing: true, Pruned: true, Status: b.pruned[id]}, true, nil
-	}
-	m := b.meta[id]
-	if st.Status.Ended() && !m.keepKey && !m.library {
-		return engine.Created{}, false, nil // the key is free again
-	}
-	if !nr.LibraryKey && nr.InputFP != st.StartFP && !bytes.Equal(nr.Input, st.StartInput) {
-		return engine.Created{}, true, fmt.Errorf("%w (run %s)", journal.ErrKeyConflict, id)
-	}
-	return engine.Created{ID: id, Existing: true, Status: st.Status}, true, nil
+	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: clone(bg.Changes)}, nil
 }
 
 // startedFor reports whether the run was started by this very call.
@@ -144,7 +129,7 @@ func (b *Backend) startAgain(ctx context.Context, id workflow.RunID, nr engine.N
 	if st.Attempt != was { // started again: it wins its slots again
 		b.release(id, false)
 	}
-	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Changes: bg.Changes}, nil
+	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Changes: clone(bg.Changes)}, nil
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or
@@ -204,90 +189,36 @@ func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (engine.RunRow, er
 			return engine.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
 		}
 	}
-	st := b.runs[id]
-	if st == nil || ref.Flow != "" && st.Flow != ref.Flow {
-		if s, ok := b.pruned[id]; ok {
-			return engine.RunRow{ID: id, Flow: ref.Flow, Key: ref.Key, Status: s}, nil
-		}
-		return engine.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
+	if st := b.runs[id]; st != nil && (ref.Flow == "" || st.Flow == ref.Flow) {
+		return b.row(st), nil
 	}
-	return b.row(st), nil
+	if p, ok := b.pruned[id]; ok && (ref.Flow == "" || p.flow == ref.Flow) {
+		return engine.RunRow{ID: id, Flow: p.flow, Key: p.key, InputFP: p.inputFP, Status: p.status}, nil
+	}
+	return engine.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
 }
 
 // Resume implements engine.Backend.
 func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
-	err = b.locked(func() error {
-		if cs, err = b.store.Resume(ctx, id, b.clock.Now()); err != nil {
-			return err
-		}
-		b.release(id, false)
-		return nil
-	})
-	return cs, err
+	err = b.locked(func() error { cs, err = b.store.Resume(ctx, id, b.clock.Now()); return err })
+	return clone(cs), err
 }
 
 // Cancel implements engine.Backend.
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.locked(func() error { cs, err = b.store.Cancel(ctx, id, b.clock.Now()); return err })
-	return cs, err
-}
-
-// Renew implements engine.Backend.
-func (b *Backend) Renew(_ context.Context, run workflow.RunID, lease journal.Lease, d time.Duration) (bool, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	st := b.runs[run]
-	if st == nil {
-		return false, fmt.Errorf("%w: run %s", journal.ErrNotFound, run)
-	}
-	if !leased(st, lease) || st.Status != journal.RunRunning || st.Operator {
-		return false, journal.ErrLeaseLost
-	}
-	m := b.meta[run]
-	m.leaseEnd = b.clock.Now().Add(d)
-	b.seen(st.Flow, m.node)
-	return st.CancelAsked, nil
-}
-
-// AcquireForOperator implements engine.Backend.
-func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (journal.Lease, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	st := b.runs[run]
-	switch {
-	case st == nil:
-		return journal.Lease{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, run)
-	case st.Status == journal.RunCancelled:
-		return journal.Lease{}, fmt.Errorf("%w: run %s", journal.ErrRunEnded, run)
-	case st.Status == journal.RunRunning:
-		return journal.Lease{}, fmt.Errorf("%w: run %s is running", journal.ErrLeaseLost, run)
-	case st.Operator && b.meta[run].leaseEnd.After(b.clock.Now()):
-		return journal.Lease{}, fmt.Errorf("%w: an operator holds run %s", journal.ErrLeaseLost, run)
-	}
-	if st.Status == journal.RunDone && st.Key != "" {
-		if id, ok := b.keys[keyOf(st.Flow, st.Key)]; ok && id != run {
-			return journal.Lease{}, fmt.Errorf("%w: run %s holds key %q now", journal.ErrExists, id, st.Key)
-		}
-	}
-	bg, err := b.store.Begin(ctx, journal.BeginRequest{Run: run, Operator: true, Now: b.clock.Now()})
-	if err != nil {
-		return journal.Lease{}, err
-	}
-	b.meta[run].leaseEnd = b.clock.Now().Add(operatorLease)
-	if st.Key != "" {
-		b.keys[keyOf(st.Flow, st.Key)] = run // a reset of a done run holds its key again
-	}
-	return bg.Lease, nil
+	return clone(cs), err
 }
 
 // Settle implements engine.Backend.
 func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	st := b.runs[s.Run]
-	if st == nil {
-		return nil, fmt.Errorf("%w: run %s", journal.ErrNotFound, s.Run)
+	if err := b.fence(s.Run, lease); err != nil {
+		return nil, err
 	}
+	st := b.runs[s.Run]
+	s = clone(s)
 	// The backend stamps the settle's times at the write (6.2): the engine's
 	// reading in Settlement.Now never decides the end time.
 	s.Now = b.clock.Now()
@@ -300,17 +231,11 @@ func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Set
 	if err != nil {
 		return nil, err
 	}
-	m := b.meta[s.Run]
-	m.leaseEnd = time.Time{}
-	switch {
-	case s.Abandon:
-	case s.Continue != nil:
-	case st.Status == journal.RunWaiting || st.Status == journal.RunQueued:
+	b.meta[s.Run].leaseEnd = time.Time{}
+	if !s.Abandon && s.Continue == nil && !st.Status.Stopped() { // a stopped run's slots are gone (update)
 		b.release(s.Run, true)
-	default:
-		b.release(s.Run, false)
 	}
-	return cs, nil
+	return clone(cs), nil
 }
 
 // continueTarget is the version the flow row gives a new run with the run's

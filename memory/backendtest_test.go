@@ -14,3 +14,10 @@ func TestBackendConformance(t *testing.T) {
 		return memory.New(memory.WithClock(c))
 	}})
 }
+
+// The suite on the wall clock, as a backend with a clock of its own runs it:
+// no case needs a clock it can move, or it says so.
+func TestBackendConformanceOnTheWallClock(t *testing.T) {
+	t.Parallel() // it mostly waits
+	backendtest.Suite(t, backendtest.Harness{RealClock: true, Parallel: true, New: func(*testing.T, clock.Clock) engine.Backend { return memory.New() }})
+}

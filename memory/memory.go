@@ -8,7 +8,6 @@ package memory
 
 import (
 	"context"
-	"strconv"
 	"sync"
 	"time"
 
@@ -25,14 +24,17 @@ type Backend struct {
 	mu     sync.Mutex
 	runs   map[workflow.RunID]*journal.RunState
 	meta   map[workflow.RunID]*meta
-	keys   map[string]workflow.RunID // flow and key: the run that holds the key
-	pruned map[workflow.RunID]workflow.RunStatus
+	keys   map[string]workflow.RunID    // flow and key: the run that holds the key
+	pruned map[workflow.RunID]prunedRun // the kept keys' runs that are gone
 	flows  map[string]*flowRow
 	limits map[string]*limitRow
 	paused map[engine.PauseTarget]bool
 	sched  map[string]*engine.ScheduleRow
 	store  *journal.Store        // over this table; every call holds mu
 	groups map[groupID]*groupRow // WithGroupEnds: the groups kept apart; nil: in the parents
+
+	touched map[workflow.RunID]bool // the runs the current write of the store reads or changes
+	undo    *undoLog                // a Create of several runs: what it found
 }
 
 // meta is what the backend keeps about a run beside its journal state.
@@ -63,8 +65,8 @@ func WithClock(c clock.Clock) Option { return func(b *Backend) { b.clock = c } }
 // New returns an empty backend.
 func New(opts ...Option) *Backend {
 	b := &Backend{clock: clock.Real{}, runs: map[workflow.RunID]*journal.RunState{}, meta: map[workflow.RunID]*meta{},
-		keys: map[string]workflow.RunID{}, pruned: map[workflow.RunID]workflow.RunStatus{}, flows: map[string]*flowRow{},
-		limits: map[string]*limitRow{}, paused: map[engine.PauseTarget]bool{}, sched: map[string]*engine.ScheduleRow{}}
+		keys: map[string]workflow.RunID{}, pruned: map[workflow.RunID]prunedRun{}, flows: map[string]*flowRow{},
+		limits: map[string]*limitRow{}, paused: map[engine.PauseTarget]bool{}, sched: map[string]*engine.ScheduleRow{}, touched: map[workflow.RunID]bool{}}
 	for _, o := range opts {
 		o(b)
 	}
@@ -74,22 +76,6 @@ func New(opts ...Option) *Backend {
 	}
 	b.store = journal.NewStore(t, journal.StoreOptions{Now: b.clock.Now})
 	return b
-}
-
-// table is the journal.Table of the store: the run map. Every caller already
-// holds the backend's lock.
-type table struct{ b *Backend }
-
-func (t table) Update(_ context.Context, fn func(journal.Tx) error) error { return fn(t) }
-
-func (t table) Run(id journal.RunID) (*journal.RunState, error) { return t.b.runs[id], nil }
-
-func (t table) Create(st *journal.RunState) error {
-	t.b.runs[st.Run] = st
-	if t.b.meta[st.Run] == nil {
-		t.b.meta[st.Run] = &meta{}
-	}
-	return nil
 }
 
 // locked runs fn under the backend's lock.
@@ -104,27 +90,35 @@ func (b *Backend) Now(context.Context) (time.Time, error) { return b.clock.Now()
 
 // Snapshot implements journal.Journal.
 func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (s journal.Snapshot, err error) {
-	err = b.locked(func() error { s, err = b.store.Snapshot(ctx, run); return err })
+	err = b.locked(func() error { s, err = b.store.Snapshot(ctx, run); s = clone(s); return err })
 	return s, err
 }
 
 // Put implements journal.Journal.
 func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
-	return b.locked(func() error { return b.store.Put(ctx, run, lease, recs...) })
+	return b.locked(func() error {
+		if err := b.fence(run, lease); err != nil {
+			return err
+		}
+		return b.store.Put(ctx, run, lease, clone(recs)...)
+	})
 }
 
 // Reset implements journal.Journal: it ends the operator lease, and the run
 // wins its limit slots again at its next claim.
 func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) (cs []journal.Change, err error) {
 	err = b.locked(func() error {
-		if cs, err = b.store.Reset(ctx, run, lease, req); err != nil {
+		if err := b.fence(run, lease); err != nil {
+			return err
+		}
+		if cs, err = b.store.Reset(ctx, run, lease, clone(req)); err != nil {
 			return err
 		}
 		b.release(run, false)
 		b.meta[run].leaseEnd = time.Time{}
 		return nil
 	})
-	return cs, err
+	return clone(cs), err
 }
 
 // Deliver implements journal.Journal.
@@ -133,33 +127,25 @@ func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.R
 		if sig.At.IsZero() {
 			sig.At = b.clock.Now()
 		}
-		cs, err = b.store.Deliver(ctx, run, sig)
+		cs, err = b.store.Deliver(ctx, run, clone(sig))
 		return err
 	})
-	return cs, err
+	return clone(cs), err
 }
 
 // Input implements journal.Journal.
 func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) (in []byte, err error) {
-	err = b.locked(func() error { in, err = b.store.Input(ctx, run, key); return err })
+	err = b.locked(func() error { in, err = b.store.Input(ctx, run, key); in = clone(in); return err })
 	return in, err
 }
 
 // View implements engine.Viewer.
 func (b *Backend) View(ctx context.Context, run workflow.RunID) (v journal.View, err error) {
-	err = b.locked(func() error { v, err = b.store.View(ctx, run); return err })
+	err = b.locked(func() error { v, err = b.store.View(ctx, run); v = clone(v); return err })
 	return v, err
 }
 
-// leased reports whether lease is the run's current one.
-func leased(st *journal.RunState, lease journal.Lease) bool {
-	return lease.Token != "" && strconv.Itoa(st.Token) == lease.Token
-}
-
-// keyOf is the key index's key.
-func keyOf(flow, key string) string { return flow + "\x00" + key }
-
-// row is a run's RunRow.
+// row is a run's RunRow, for a caller to keep.
 func (b *Backend) row(st *journal.RunState) engine.RunRow {
 	m := b.meta[st.Run]
 	r := engine.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
@@ -174,7 +160,7 @@ func (b *Backend) row(st *journal.RunState) engine.RunRow {
 			r.LeaseEnd, r.Node = m.leaseEnd, m.node
 		}
 	}
-	return r
+	return clone(r)
 }
 
 // Has implements engine.Abilities: every optional ability this package has,

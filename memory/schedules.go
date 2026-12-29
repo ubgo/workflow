@@ -17,6 +17,7 @@ func schedKey(flow, name string) string { return flow + "\x00" + name }
 func (b *Backend) PutSchedule(_ context.Context, row engine.ScheduleRow, byOperator bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	row = clone(row)
 	k := schedKey(row.Def.Flow, row.Def.Name)
 	old := b.sched[k]
 	if old != nil && !old.Next.IsZero() && !old.Next.After(b.clock.Now()) {
@@ -63,7 +64,7 @@ func (b *Backend) schedules(keep func(*engine.ScheduleRow) bool, n int) []engine
 	var out []engine.ScheduleRow
 	for _, r := range b.sched {
 		if keep(r) {
-			out = append(out, *r)
+			out = append(out, clone(*r))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

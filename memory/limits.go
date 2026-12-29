@@ -14,7 +14,10 @@ import (
 // limitRow is one limit key's cap.
 type limitRow struct {
 	max engine.Limit
-	set bool // a cap was stored: by SetLimit, a MaxOf answer, or the first admission
+	set bool // a cap was stored: by SetLimit, a MaxOf answer, or an admission
+	// byCode: the cap is an admission's LimitBy maximum, not one a person or
+	// a MaxOf chose, so the next admission's maximum replaces it.
+	byCode bool
 }
 
 // SetLimit implements engine.Limiter.
@@ -28,21 +31,16 @@ func (b *Backend) SetLimit(_ context.Context, key string, l engine.Limit) error 
 	})
 }
 
-// holders counts the runs that hold a key's slot now. A failed, changed or
-// ended run holds nothing, whatever it held.
+// holders counts the runs that hold a key's slot now. A stopped run holds
+// none: the write that stopped it took them (update).
 func (b *Backend) holders(key string) int {
 	n := 0
-	for id, m := range b.meta {
-		if m.held[key] && b.holding(id) {
+	for _, m := range b.meta {
+		if m.held[key] {
 			n++
 		}
 	}
 	return n
-}
-
-func (b *Backend) holding(id workflow.RunID) bool {
-	st := b.runs[id]
-	return st != nil && !st.Status.Stopped()
 }
 
 // full reports whether a key has no free slot, with outside more holders
@@ -62,11 +60,11 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journa
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := b.runs[a.Run]
-	if st == nil || !leased(st, a.Lease) {
+	if st == nil || !b.inPass(st, a.Lease) {
 		return false, nil, journal.ErrLeaseLost
 	}
 	m := b.meta[a.Run]
-	keys := append(slices.Clone(a.Keys), m.reserved...)
+	keys := append(clone(a.Keys), m.reserved...)
 	m.limits = keys
 	for k := range m.held { // a key the run no longer names is given back
 		if !slices.ContainsFunc(keys, func(l journal.LimitKey) bool { return l.Key == k }) {
@@ -90,7 +88,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journa
 				return false, nil, err
 			}
 			m.leaseEnd, m.blocked, m.recheck, m.outside = time.Time{}, k.Key, a.RecheckAt, a.Outside[k.Key]
-			return false, cs, nil
+			return false, clone(cs), nil
 		}
 	}
 	if m.held == nil {
@@ -103,16 +101,18 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journa
 }
 
 // capFor writes a key's cap before room is checked: the MaxOf answer, else
-// the stored cap, else the LimitBy maximum on the key's first admission.
+// the cap SetLimit or an earlier answer stored, else this admission's LimitBy
+// maximum, also over the one an earlier admission wrote: a release that
+// changes LimitBy(1, ...) to LimitBy(5, ...) means it (design 6.8).
 func (b *Backend) capFor(k journal.LimitKey, answers map[string]engine.Limit) {
 	if l, ok := answers[k.Key]; ok && l.Valid() {
 		b.limits[k.Key] = &limitRow{max: l, set: true}
 		return
 	}
-	if row := b.limits[k.Key]; row != nil && row.set {
+	if row := b.limits[k.Key]; row != nil && row.set && !row.byCode {
 		return
 	}
-	b.limits[k.Key] = &limitRow{max: engine.Max(k.Max), set: true}
+	b.limits[k.Key] = &limitRow{max: engine.Max(k.Max), set: true, byCode: true}
 }
 
 // Holding implements engine.Limiter: the runs that name the key and are
@@ -171,7 +171,8 @@ func (b *Backend) holdingLocked(key string) (int, engine.Limit) {
 }
 
 // release gives back a run's slots: every one, or with parked only those
-// whose limit lets go while the run waits.
+// whose limit lets go while the run waits. A run that gave back every slot
+// starts over at its next admission, so it waits for no key either.
 func (b *Backend) release(id workflow.RunID, parked bool) {
 	m := b.meta[id]
 	if m == nil {
@@ -184,5 +185,10 @@ func (b *Backend) release(id workflow.RunID, parked bool) {
 	}
 	if !parked {
 		clear(m.held)
+		m.unblock()
 	}
 }
+
+// unblock forgets the full key the run's last admission was refused for: what
+// the run names may have changed since, and only an admission can say.
+func (m *meta) unblock() { m.blocked, m.recheck, m.outside = "", time.Time{}, 0 }

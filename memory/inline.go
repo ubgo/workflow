@@ -18,14 +18,20 @@ type inlineStore struct{ *Backend }
 
 // Begin implements journal.RunLock.
 func (s inlineStore) Begin(ctx context.Context, req journal.BeginRequest) (bg journal.Begun, err error) {
-	err = s.locked(func() error { bg, err = s.store.Begin(ctx, req); return err })
+	err = s.locked(func() error {
+		if bg, err = s.store.Begin(ctx, clone(req)); err == nil && req.Operator {
+			s.meta[req.Run].leaseEnd = s.clock.Now().Add(operatorLease)
+		}
+		bg = clone(bg)
+		return err
+	})
 	return bg, err
 }
 
 // Settle implements journal.RunLock.
 func (s inlineStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) (cs []journal.Change, err error) {
-	err = s.locked(func() error { cs, err = s.store.Settle(ctx, lease, set); return err })
-	return cs, err
+	err = s.locked(func() error { cs, err = s.store.Settle(ctx, lease, clone(set)); return err })
+	return clone(cs), err
 }
 
 // Forget drops the holds of passes run inline in this process, as a new

@@ -23,13 +23,18 @@ import (
 
 // Harness says how the suite makes and drives a backend.
 type Harness struct {
-	// New returns an empty backend whose clock is c. A backend whose clock is
-	// its database's ignores c; set RealClock then.
+	// New returns an empty backend whose clock is c: every time it measures is
+	// c's, how long ago it last wrote a node's time included. A backend whose
+	// clock is its database's ignores c; set RealClock then.
 	New func(t *testing.T, c clock.Clock) engine.Backend
 	// RealClock says the backend reads its own clock: the suite waits real
 	// time instead of advancing a fake one, and skips the cases that need to
 	// jump hours.
 	RealClock bool
+	// Parallel runs the cases side by side (go test's -parallel bounds how
+	// many): on a real clock most of them only wait. New must then give each
+	// case a backend that shares no rows with another.
+	Parallel bool
 	// Skip names cases this backend does not run, with the reason in the
 	// value; an optional ability's cases are skipped on their own.
 	Skip map[string]string
@@ -44,6 +49,9 @@ func Suite(t *testing.T, h Harness) {
 		t.Run(c.name, func(t *testing.T) {
 			if why, ok := h.Skip[c.name]; ok {
 				t.Skip(why)
+			}
+			if h.Parallel {
+				t.Parallel()
 			}
 			c.run(t, h)
 		})

@@ -1,0 +1,150 @@
+package backendtest_test
+
+import (
+	"context"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// The optional abilities of the faulty backend.
+
+func (w *faulty) View(ctx context.Context, id workflow.RunID) (journal.View, error) {
+	v, err := w.Backend.View(ctx, id)
+	edit(w.on.view, &v)
+	return v, err
+}
+
+func (w *faulty) Live(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
+	if w.on.live != nil {
+		return w.on.live(ctx, flow, pin, n)
+	}
+	return w.Backend.Live(ctx, flow, pin, n)
+}
+
+func (w *faulty) Move(ctx context.Context, id workflow.RunID, version int) error {
+	if w.on.move != nil {
+		return w.on.move(ctx, id, version)
+	}
+	return w.Backend.Move(ctx, id, version)
+}
+
+func (w *faulty) MoveMatching(ctx context.Context, f engine.MoveFilter, version, n int) (int, error) {
+	if w.on.moveAll != nil {
+		return w.on.moveAll(ctx, f, version, n)
+	}
+	return w.Backend.MoveMatching(ctx, f, version, n)
+}
+
+func (w *faulty) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage, error) {
+	edit(w.on.query, &q)
+	p, err := w.Backend.Query(ctx, q)
+	for i := range p.Runs {
+		edit(w.on.row, &p.Runs[i])
+	}
+	edit(w.on.page, &p)
+	return p, err
+}
+
+func (w *faulty) CancelMatching(ctx context.Context, q engine.RunQuery) (int, []journal.Change, error) {
+	if w.on.cancels != nil {
+		return w.on.cancels(ctx, q)
+	}
+	n, cs, err := w.Backend.CancelMatching(ctx, q)
+	cs, err = w.told("CancelMatching", cs, err)
+	return n, cs, err
+}
+
+func (w *faulty) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (engine.FlowVersions, error) {
+	edit(w.on.op, &op)
+	v, err := w.Backend.FlowVersion(ctx, op)
+	edit(w.on.versions, &v)
+	return v, err
+}
+
+func (w *faulty) SetPaused(ctx context.Context, t engine.PauseTarget, paused bool) error {
+	if w.on.pause != nil {
+		return w.on.pause(ctx, t, paused)
+	}
+	return w.Backend.SetPaused(ctx, t, paused)
+}
+
+func (w *faulty) SetLimit(ctx context.Context, key string, l engine.Limit) error {
+	if w.on.nothing == "SetLimit" {
+		return nil
+	}
+	return w.Backend.SetLimit(ctx, key, l)
+}
+
+func (w *faulty) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+	edit(w.on.admission, &a)
+	if w.on.admit != nil {
+		return w.on.admit(ctx, a)
+	}
+	ok, cs, err := w.Backend.Admit(ctx, a)
+	cs, err = w.told("Admit", cs, err)
+	return ok, cs, err
+}
+
+func (w *faulty) Holding(ctx context.Context, key string) (int, engine.Limit, error) {
+	if w.on.holding != nil {
+		return w.on.holding(ctx, key)
+	}
+	return w.Backend.Holding(ctx, key)
+}
+
+func (w *faulty) Prune(ctx context.Context, req engine.PruneRequest) (int, error) {
+	if w.on.prune != nil {
+		return w.on.prune(ctx, req)
+	}
+	return w.Backend.Prune(ctx, req)
+}
+
+func (w *faulty) PutSchedule(ctx context.Context, row engine.ScheduleRow, byOperator bool) error {
+	edit(w.on.schedule, &row)
+	if w.on.putSchedule != nil {
+		return w.on.putSchedule(ctx, row, byOperator)
+	}
+	return w.end("PutSchedule", w.Backend.PutSchedule(ctx, row, byOperator))
+}
+
+func (w *faulty) DeleteSchedule(ctx context.Context, flow, name string) error {
+	if w.on.nothing == "DeleteSchedule" {
+		return nil
+	}
+	return w.Backend.DeleteSchedule(ctx, flow, name)
+}
+
+func (w *faulty) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
+	if w.on.nothing == "PauseSchedule" {
+		return nil
+	}
+	return w.Backend.PauseSchedule(ctx, flow, name, paused)
+}
+
+func (w *faulty) ListSchedules(ctx context.Context) ([]engine.ScheduleRow, error) {
+	return w.rows(w.Backend.ListSchedules(ctx))
+}
+
+func (w *faulty) FireDue(ctx context.Context, n int) ([]engine.ScheduleRow, error) {
+	if w.on.fire != nil {
+		return w.on.fire(ctx, n)
+	}
+	return w.rows(w.Backend.FireDue(ctx, n))
+}
+
+func (w *faulty) rows(rows []engine.ScheduleRow, err error) ([]engine.ScheduleRow, error) {
+	for i := range rows {
+		edit(w.on.listed, &rows[i])
+	}
+	return rows, err
+}
+
+func (w *faulty) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
+	if w.on.advance != nil {
+		return w.on.advance(ctx, flow, name, prev, next, tick, run)
+	}
+	return w.Backend.Advance(ctx, flow, name, prev, next, tick, run)
+}

@@ -139,7 +139,7 @@ func cancelIdle(t *testing.T, h Harness) {
 // cancelled at the next claim, without running the body: the claim does not
 // return it.
 func cancelAfterLostLease(t *testing.T, h Harness) {
-	f := newFixture(t, h)
+	f := newExpiring(t, h)
 	id := f.one("cl")
 	f.claimOne("cl", id)
 	f.cancel("a running run", id, false, nil)

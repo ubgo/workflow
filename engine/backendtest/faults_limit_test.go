@@ -1,0 +1,125 @@
+package backendtest_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
+)
+
+// admission is a fault that changes what Admit is given.
+func admission(change func(*engine.Admission)) func(*memory.Backend) on {
+	return always(on{admission: change})
+}
+
+// parks is a fault that says of every key whether a parked run lets it go.
+func parks(release bool) func(*memory.Backend) on {
+	return admission(func(a *engine.Admission) {
+		a.Keys = slices.Clone(a.Keys)
+		for i := range a.Keys {
+			a.Keys[i].ReleaseWhileWaiting = release
+		}
+	})
+}
+
+var limitFaults = []fault{
+	{"a run once admitted is let in for good", []string{"limits/run-stopped-by-its-child-wins-its-slot-again", "limits/resumed-run-wins-its-slot-again"}, func(b *memory.Backend) on {
+		in := map[workflow.RunID]bool{}
+		return on{admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+			if in[a.Run] {
+				return true, nil, nil
+			}
+			ok, _, err := b.Admit(ctx, a)
+			in[a.Run] = ok
+			return ok, nil, err
+		}}
+	}},
+	{"every run is admitted", []string{"limits/at-most-n-under-concurrent-claims", "limits/refused-admit-waits-for-a-slot"}, always(on{
+		admit: func(context.Context, engine.Admission) (bool, []journal.Change, error) { return true, nil, nil }})},
+	{"a parked run always gives its slot back", []string{"limits/parked-holder-keeps-its-slot", "limits/default-holds-through-backoff"}, parks(true)},
+	{"a parked run never gives its slot back", []string{"limits/parked-holder-keeps-its-slot", "limits/backoff-frees-the-slot"}, parks(false)},
+	{"a LimitBy maximum is frozen at its first value", []string{"limits/a-cap-says-where-it-came-from"}, func(*memory.Backend) on {
+		first := map[string]int{}
+		return on{admission: func(a *engine.Admission) {
+			a.Keys = slices.Clone(a.Keys)
+			for i, k := range a.Keys {
+				if _, ok := first[k.Key]; !ok {
+					first[k.Key] = k.Max
+				}
+				a.Keys[i].Max = first[k.Key]
+			}
+		}}
+	}},
+	{"a LimitBy maximum replaces every cap", []string{"limits/a-cap-says-where-it-came-from"}, admission(func(a *engine.Admission) {
+		caps := map[string]engine.Limit{}
+		for _, k := range a.Keys {
+			caps[k.Key] = engine.Max(k.Max)
+		}
+		for k, l := range a.Max {
+			caps[k] = l
+		}
+		a.Max = caps
+	})},
+	{"a MaxOf answer is ignored", []string{"limits/maxof-typed-answers"}, admission(func(a *engine.Admission) { a.Max = nil })},
+	{"SetLimit writes nothing", []string{"limits/set-limit-frees-the-waiters", "limits/a-cap-says-where-it-came-from", "create/skip-when-full-reads-the-stored-cap"},
+		always(on{nothing: "SetLimit"})},
+	{"keys are admitted one by one", []string{"limits/admit-takes-all-or-none"}, func(b *memory.Backend) on {
+		return on{admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+			keys := a.Keys
+			for i := range keys {
+				a.Keys = keys[:i+1]
+				if ok, _, err := b.Admit(ctx, a); !ok || err != nil {
+					return ok, nil, err
+				}
+			}
+			a.Keys = keys
+			return b.Admit(ctx, a)
+		}}
+	}},
+	{"an admission needs no lease", []string{"limits/admit-under-a-stale-lease"}, func(b *memory.Backend) on {
+		return on{admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+			ok, _, err := b.Admit(ctx, a)
+			return ok || leaseLost(err), nil, nil
+		}}
+	}},
+	{"the library's own keys are dropped", []string{"limits/reserved-keys-come-from-create"}, newRun(func(r *engine.NewRun) {
+		r.Limits = slices.DeleteFunc(slices.Clone(r.Limits), func(k journal.LimitKey) bool { return strings.HasPrefix(k.Key, "~") })
+	})},
+	{"a moved run still waits for its old key", []string{"limits/moved-run-waits-for-no-old-key"}, func(b *memory.Backend) on {
+		return on{move: func(ctx context.Context, id workflow.RunID, version int) error {
+			err := b.Move(ctx, id, version)
+			if c, ok := grab(ctx, b, id); ok && err == nil {
+				_, _, err = b.Admit(ctx, engine.Admission{Run: id, Lease: c.Lease, Keys: []journal.LimitKey{{Key: "a", Max: 1}}})
+			}
+			return err
+		}}
+	}},
+	{"outside holders are ignored", []string{"limits/outside-holders-wait-for-recheck"}, admission(func(a *engine.Admission) { a.Outside = nil })},
+	{"RecheckAt is ignored", []string{"limits/refused-admit-rechecks-at", "limits/outside-holders-wait-for-recheck"}, admission(func(a *engine.Admission) { a.RecheckAt = time.Time{} })},
+	{"a refused run is claimed at every poll", []string{"limits/refused-admit-waits-for-a-slot"}, admission(func(a *engine.Admission) { a.RecheckAt = time.Unix(1, 0) })},
+	{"a key a run no longer names is kept", []string{"limits/admit-with-fewer-keys-gives-back"}, func(*memory.Backend) on {
+		var mu sync.Mutex
+		named := map[workflow.RunID][]journal.LimitKey{}
+		return on{admission: func(a *engine.Admission) {
+			mu.Lock()
+			defer mu.Unlock()
+			if len(a.Keys) == 0 {
+				a.Keys = named[a.Run]
+			}
+			named[a.Run] = a.Keys
+		}}
+	}},
+	{"a failed run counts as a holder", []string{"limits/holding-counts-queued-and-running"}, func(b *memory.Backend) on {
+		return on{holding: func(ctx context.Context, key string) (int, engine.Limit, error) {
+			n, l, err := b.Holding(ctx, key)
+			p, _ := b.Query(ctx, engine.RunQuery{Statuses: []workflow.RunStatus{journal.RunFailed}})
+			return n + len(p.Runs), l, err
+		}}
+	}},
+}

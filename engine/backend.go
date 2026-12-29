@@ -16,6 +16,15 @@ import (
 // Limiter, Scheduler, ...): an interface of its own that the engine finds by a
 // type assertion, so it can be added later without breaking any backend. The
 // backend conformance suite (engine/backendtest) defines the behaviour.
+//
+// A backend shares no memory with its caller: what it is given it copies
+// before it returns, and what it answers is the caller's to keep and change.
+//
+// Every write under a lease (Put, Reset, Settle, Renew, Limiter.Admit) is
+// refused with ErrLeaseLost, and changes nothing, unless the lease is the
+// run's current one. A pass's lease is current until another holder takes the
+// run; an operator's only until its time is up by the backend's clock, though
+// nobody took the run since.
 type Backend interface {
 	journal.Journal // 5: Snapshot, Put, Reset, Deliver, Input
 
@@ -23,15 +32,23 @@ type Backend interface {
 	// are compared against it, never a node's clock.
 	Now(ctx context.Context) (time.Time, error)
 
-	// Create inserts runs. A (flow, key) that names a run is returned as it
-	// is (Created.Existing) when the key is the author's and the run's start
-	// input matches, and as journal.ErrKeyConflict when it does not. A key
-	// the library made (NewRun.LibraryKey: a child, a derived start, a
-	// schedule tick) holds its own identity, so Create compares no input for
-	// it, and keeps it after its run ends: a Create repeated after a crash
-	// returns the run it made, even one that has ended, and never makes it
-	// twice. A kept key whose run was pruned is returned as pruned with its
-	// kept final status, and nothing is created.
+	// Create inserts runs, all of them or none: the runs of one call are one
+	// transaction, so when one of them is refused the call returns its error
+	// and no Created, nothing of the others is kept, and their keys are free.
+	//
+	// A (flow, key) that names a run is returned as it is (Created.Existing)
+	// when the key is the author's and the run's start input matches, and as
+	// journal.ErrKeyConflict when it does not. A run holds its key until it is
+	// done or cancelled, a done one also while an operator's lease on it is
+	// live, and for good under KeepKey. A key the library made
+	// (NewRun.LibraryKey: a child, a derived start, a schedule tick) holds its
+	// own identity, so Create compares no input for it, and keeps it after its
+	// run ends: a Create repeated after a crash returns the run it made, even
+	// one that has ended, and never makes it twice. A kept key whose run was
+	// pruned is returned as pruned with its kept final status, and nothing is
+	// created; an author's key still compares the start input, by the
+	// fingerprint kept with the key, so a repeat is told apart from another
+	// request (ErrKeyConflict).
 	//
 	// A NewRun with a Parent whose key names a child that exists is the
 	// child's start again for its parent's call made after the parent's
@@ -50,12 +67,15 @@ type Backend interface {
 	// the worker has a body for (journal.Takes), and gives each a new lease
 	// valid until Now()+Lease. It never rewrites the pin: Claimed.Body says
 	// which body runs the pass. It takes only runs whose RunRow.KeyHash is in
-	// Holds as "hash:<id>" and every value of whose RunRow.NeedsKey is in
-	// Holds. A run found running with an ended lease counts a reclaim on each
-	// record it left running; one that has a cancel request settles cancelled
-	// without running the body and is not returned. The claim records the
-	// node and the versions it serves on the flow row (at most once per
-	// quarter of LiveWithin); Max 0 claims nothing and only records the node.
+	// Holds as "hash:<id>" and every value of whose RunRow.NeedsKey is in Holds,
+	// and never a run that is not due, or that an operator holds: when an
+	// operator's lease ends by itself the run is as it was, its due time
+	// included. It takes them by priority, then due time. A run found running
+	// with an ended lease counts a reclaim on each record it left running; one
+	// that has a cancel request settles cancelled without running the body and
+	// is not returned. The claim records the node and the versions it serves on
+	// the flow row (at most once per quarter of LiveWithin); Max 0 claims
+	// nothing and only records the node.
 	//
 	// It answers the runs it ended itself, a run whose worker died before it
 	// saw its cancel request, and what their end changed (design 6.2.2).
@@ -77,23 +97,32 @@ type Backend interface {
 	// changes it under a lease like a worker would. Journal.Reset ends the
 	// change and the lease in its own write; any other operator change ends
 	// with Settle under that lease. A running run is refused with
-	// ErrLeaseLost, a cancelled one with ErrRunEnded, and a done run whose key
-	// another live run holds now with ErrExists.
+	// ErrLeaseLost, as is one another operator holds, a cancelled one with
+	// ErrRunEnded, and a done run whose key another run holds now (a live one,
+	// or one that keeps it for good) with ErrExists; a later run of the key
+	// that has ended and let it go is no reason to refuse.
+	//
+	// The operator holds a done run's key for the reset, so a start of the key
+	// meanwhile finds that run and never makes a second one. The lease ends by
+	// itself after five minutes: then the key is free again, claims may take
+	// the run when it is due, and the operator's late writes are refused.
 	AcquireForOperator(ctx context.Context, run workflow.RunID) (journal.Lease, error)
 
 	// Settle ends a pass under its lease: done, failed, changed, cancelled,
-	// queued again at a time (a plain job's next try), waiting, a Continue,
-	// or Abandon (given back, due now or at the settlement's DueAt, no reclaim
+	// queued again at a time (a plain job's next try), waiting, a Continue, or
+	// Abandon (given back, due now or at the settlement's DueAt, no reclaim
 	// counted). A Continue's Target and ContinueFrom are filled by the backend
-	// from the flow row in the same write: the current or ramp version, and
-	// the ContinueFrom that every live node serving it declares (0 when one
-	// declares none). "Waiting" becomes "due now" when the run's wake flag was set
-	// during the pass. A child's end is delivered to its parent in the same
-	// write (journal 4.7, 4.8). A run asked to cancel while the pass ran
-	// settles cancelled unless it finished done. A run that settles failed,
-	// changed or ended gives back its limit slots in the same write; a run
-	// that parks gives back the slots whose limit has ReleaseWhileWaiting. A
-	// stale lease changes nothing (ErrLeaseLost).
+	// from the flow row in the same write: the current or ramp version, and the
+	// ContinueFrom that every live node serving it declares (0 when one declares
+	// none). "Waiting" becomes "due now" when the run's wake flag was set during
+	// the pass. A child's end is delivered to its parent in the same write
+	// (journal 4.7, 4.8). A run asked to cancel while the pass ran settles
+	// cancelled unless it finished done. A run that settles failed, changed or
+	// ended gives back its limit slots in the same write, and so does every
+	// other run that write stops (a parent its changed child stops, a child
+	// cancelled with its parent), whichever call stopped it; a run that parks
+	// gives back the slots whose limit has ReleaseWhileWaiting. A stale lease
+	// changes nothing (ErrLeaseLost).
 	//
 	// It answers every run whose status the write changed, this one with the
 	// status it wrote, which a cancel request, a signal or a changed child
@@ -101,15 +130,18 @@ type Backend interface {
 	Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) ([]journal.Change, error)
 
 	// Get reads a run row, by id, or by flow and key (the run that holds the
-	// key now, or the kept key's run). A kept key whose run was pruned reads
-	// as a row with only its id, flow, key and kept final status.
+	// key now, or the kept key's run). A kept key whose run was pruned reads,
+	// by id or by key, as a row with only its id, flow, key, InputFP and kept
+	// final status.
 	Get(ctx context.Context, ref workflow.RunRef) (RunRow, error)
 
 	// Resume makes a changed or failed run due again as it stands, nothing
 	// moved (a plain job that failed is refused with ErrMisuse). Resuming a
 	// failed child whose end its parent has not taken withdraws that end in
 	// the same write; once the parent took it, ErrMisuse. Resuming a child
-	// makes a parent it marked changed due too, in the same write.
+	// makes a parent it marked changed due too, in the same write. A run made
+	// due again, that parent included, wins its limit slots at its next Admit
+	// like any other: it held none while it stood stopped.
 	Resume(ctx context.Context, id workflow.RunID) ([]journal.Change, error)
 
 	// Cancel ends a queued, waiting, failed or changed run at once (cancelled;
@@ -306,7 +338,9 @@ type Lister interface {
 // Mover is the optional ability CapMove names: an operator's Move.
 type Mover interface {
 	// Move pins a run that has not ended to another version: that version's
-	// body runs its next pass. A done or cancelled run is ErrRunEnded.
+	// body runs its next pass. A done or cancelled run is ErrRunEnded. A run
+	// that waits for a full limit key is claimable again: the new body may
+	// name other keys, or none.
 	Move(ctx context.Context, id workflow.RunID, version int) error
 }
 
@@ -345,9 +379,11 @@ type RunPage struct {
 // Querier is the optional ability CapQuery names.
 type Querier interface {
 	Query(ctx context.Context, q RunQuery) (RunPage, error)
-	// CancelMatching cancels up to Limit matching runs, each as Cancel does.
-	// It answers how many runs it cancelled and the status changes of that
-	// one chunk; 0 means nothing is left to cancel.
+	// CancelMatching cancels up to Limit matching runs, each as Cancel does,
+	// and answers how many it cancelled or asked to cancel. A matching run
+	// that ended, or that has the request already, is passed over and takes
+	// no place in the limit, so 0 means nothing is left to cancel. One call is
+	// one chunk, and it answers that chunk's status changes.
 	CancelMatching(ctx context.Context, q RunQuery) (int, []journal.Change, error)
 }
 
@@ -401,6 +437,11 @@ type VersionChange struct {
 
 // FlowVersioner is the optional ability CapFlowVersions names.
 type FlowVersioner interface {
+	// FlowVersion reads a flow's version row or, with Change, writes it when
+	// Rev is its revision (else ErrLeaseLost, nothing written) and logs the
+	// change with By. Mode "set" takes Current as given; "fleet" makes it the
+	// highest version every live node serves, and keeps the current one when
+	// no node is live or the live ones share none.
 	FlowVersion(ctx context.Context, op FlowVersionOp) (FlowVersions, error)
 }
 
@@ -447,8 +488,10 @@ type Admission struct {
 	Lease journal.Lease
 	Keys  []journal.LimitKey
 	// Max is the cap read for a key this claim (engine.MaxOf), written to the
-	// key's row before room is checked; a key not in it keeps its stored cap,
-	// or takes its LimitKey.Max on its first admission.
+	// key's row before room is checked. A key not in it keeps the cap that
+	// SetLimit or an earlier answer stored; else it takes its LimitKey.Max,
+	// the LimitBy maximum, which replaces the one an earlier admission wrote:
+	// a release that changes the maximum changes the cap, up or down.
 	Max map[string]Limit
 	// Outside counts holders outside this engine per key (HeldOutside).
 	Outside map[string]int
@@ -474,8 +517,9 @@ type Limiter interface {
 	// It answers the status changes of that write: a refused run that was
 	// asked to cancel ends there.
 	Admit(ctx context.Context, a Admission) (bool, []journal.Change, error)
-	// Holding counts the queued and running holders of a key: failed and
-	// changed runs hold nothing. max is the key's stored cap, or the zero
+	// Holding counts the runs that name a key and are queued or running, or wait
+	// with its slot: a run that gave the slot back while it waits, and failed
+	// and changed runs, hold nothing. max is the key's stored cap, or the zero
 	// Limit (not Valid) when none is stored yet. It is a reading for an
 	// operator; a start is judged by Create alone.
 	Holding(ctx context.Context, key string) (n int, max Limit, err error)
@@ -496,8 +540,9 @@ type Pauser interface {
 // Pruner is the optional ability CapPrune names.
 type Pruner interface {
 	// Prune deletes up to N final runs (done or cancelled) that ended before
-	// Before, with their records; a kept key keeps its row, its final status
-	// and its input's fingerprint, until KeysBefore. It never deletes a run
+	// Before, with their records; a kept key keeps its row (flow, key,
+	// run id, the start input's fingerprint and the final status) until
+	// KeysBefore. It never deletes a run
 	// with no end time (fail-safe: a row whose end is unknown stays), nor a
 	// child while its parent exists and is live or ended at or after Before,
 	// whichever generation or attempt of the parent started it: a parent that
@@ -535,12 +580,15 @@ type Scheduler interface {
 	// the write keeps it, so a tick missed while a deploy was under way still
 	// follows the misfire policy.
 	PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error
+	// DeleteSchedule and PauseSchedule of an unknown schedule are ErrNotFound.
 	DeleteSchedule(ctx context.Context, flow, name string) error
 	ListSchedules(ctx context.Context) ([]ScheduleRow, error)
 	// FireDue returns schedules due at or before the backend's Now, up to n.
 	FireDue(ctx context.Context, n int) ([]ScheduleRow, error)
 	// Advance moves a schedule's next fire time from prev to next with a
-	// compare-and-set: false when another caller moved it first.
+	// compare-and-set, and keeps the tick and its run on the row (a zero tick
+	// keeps the last one): false when another caller moved it first, or the
+	// schedule is gone.
 	Advance(ctx context.Context, flow, name string, prev, next time.Time, tick time.Time, run workflow.RunID) (bool, error)
 	PauseSchedule(ctx context.Context, flow, name string, paused bool) error
 }

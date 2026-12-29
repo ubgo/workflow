@@ -1,0 +1,120 @@
+package backendtest_test
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
+)
+
+const everyRun = "changes/a-write-answers-every-run-it-changed"
+
+// changes is a fault that alters what every write answers.
+func changes(change func(cs []journal.Change) []journal.Change) func(*memory.Backend) on {
+	return always(on{changes: change})
+}
+
+// eachChange is a fault that alters each change.
+func eachChange(change func(*journal.Change)) func(*memory.Backend) on {
+	return changes(func(cs []journal.Change) []journal.Change {
+		for i := range cs {
+			change(&cs[i])
+		}
+		return cs
+	})
+}
+
+var changeFaults = []fault{
+	{"a write answers its own run only", []string{everyRun}, changes(func(cs []journal.Change) []journal.Change { return cs[:min(1, len(cs))] })},
+	{"a write answers nothing", []string{everyRun, "changes/a-continue-names-both-generations"}, changes(func([]journal.Change) []journal.Change { return nil })},
+	{"a change is told twice", []string{everyRun}, changes(func(cs []journal.Change) []journal.Change { return append(cs, cs...) })},
+	{"a change does not say what the run was", []string{everyRun}, eachChange(func(c *journal.Change) { c.Was = "" })},
+	{"a cancelled run is told as waiting", []string{everyRun}, eachChange(func(c *journal.Change) {
+		if c.Status == journal.RunCancelled {
+			c.Status = journal.RunWaiting
+		}
+	})},
+	{"a continue names the new generation only", []string{"changes/a-continue-names-both-generations"}, eachChange(func(c *journal.Change) {
+		if c.Next != "" {
+			c.Instance = c.Next
+		}
+	})},
+	{"a refused write says it changed the run", []string{"changes/a-refused-write-answers-none"}, func(b *memory.Backend) on {
+		return on{settle: func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+			cs, err := b.Settle(ctx, l, s)
+			if errors.Is(err, journal.ErrLeaseLost) {
+				cs = []journal.Change{{Run: s.Run, Was: journal.RunRunning, Status: s.Status}}
+			}
+			return cs, err
+		}}
+	}},
+}
+
+// startFaults break what a parent is told of a child it starts, and the
+// fields a claim, a prune and a schedule carry.
+var startFaults = []fault{
+	{"a refused child is started", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *engine.NewRun) { nr.Refused = nil })},
+	{"a refused child is not a definite no", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *engine.NewRun) {
+		if nr.Refused != nil {
+			nr.Refused = &journal.SavedError{Msg: "refused"}
+		}
+	})},
+	{"a refusal ends a child that runs", []string{"child/refusal-of-a-started-child-is-ignored"}, func(b *memory.Backend) on {
+		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+			if r, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil && runs[0].Refused != nil {
+				_, _ = b.Cancel(ctx, r.ID)
+			}
+			return b.Create(ctx, runs...)
+		}}
+	}},
+	{"a pruned child sends its parent nothing", []string{"child/pruned-is-a-failed-end"}, func(b *memory.Backend) on {
+		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+			if _, err := b.View(ctx, "r_0"); runs[0].Parent != nil && err != nil {
+				runs[0].Parent = nil
+			}
+			return b.Create(ctx, runs...)
+		}}
+	}},
+	{"a stopping child is said to be started", []string{"child/still-stopping-wakes-the-parent-to-ask-again"}, always(on{created: func(c *engine.Created) { c.Stopping = false }})},
+	{"a claim ignores Manual", []string{"versions/manual-row-keeps-its-version"}, always(on{request: func(r *engine.ClaimRequest) { r.Manual = false }})},
+	{"an older build brings back its defaults", []string{"versions/defaults-are-the-latest-builds"}, func(*memory.Backend) on {
+		n := 0
+		return on{request: func(r *engine.ClaimRequest) { // every claim is the newest
+			n++
+			for name, f := range r.Flows {
+				f.Since = time.Unix(int64(n), 0)
+				r.Flows[name] = f
+			}
+		}}
+	}},
+	{"a kept key is never forgotten", []string{"prune/a-kept-key-is-forgotten-in-time"}, func(b *memory.Backend) on {
+		return on{prune: func(ctx context.Context, r engine.PruneRequest) (int, error) {
+			r.KeysBefore = time.Time{}
+			return b.Prune(ctx, r)
+		}}
+	}},
+	{"a kept key is forgotten at once", []string{"prune/a-kept-key-is-forgotten-in-time"}, func(b *memory.Backend) on {
+		return on{prune: func(ctx context.Context, r engine.PruneRequest) (int, error) {
+			r.KeysBefore = r.Before
+			return b.Prune(ctx, r)
+		}}
+	}},
+	{"an operator cannot make a schedule", []string{"schedules/an-operator-makes-one"}, func(b *memory.Backend) on {
+		return on{putSchedule: func(ctx context.Context, row engine.ScheduleRow, op bool) error {
+			if rows, _ := b.ListSchedules(ctx); op && len(rows) == 0 {
+				return journal.ErrNotFound
+			}
+			return b.PutSchedule(ctx, row, op)
+		}}
+	}},
+	{"a replaced schedule forgets the tick it owes", []string{"schedules/a-due-row-keeps-its-time"}, func(b *memory.Backend) on {
+		return on{putSchedule: func(ctx context.Context, row engine.ScheduleRow, op bool) error {
+			_ = b.DeleteSchedule(ctx, row.Def.Flow, row.Def.Name)
+			return b.PutSchedule(ctx, row, op)
+		}}
+	}},
+}

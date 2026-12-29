@@ -16,6 +16,8 @@ import (
 func init() {
 	register("schedules/advance-is-compare-and-set", schedulesAdvance)
 	register("schedules/revision-rules", schedulesRevision)
+	register("schedules/an-operator-makes-one", schedulesByOperator)
+	register("schedules/a-due-row-keeps-its-time", schedulesKeepDue)
 }
 
 func (f *fixture) scheduler() engine.Scheduler {
@@ -64,6 +66,42 @@ func schedulesAdvance(t *testing.T, h Harness) {
 	}
 	if due, _ := sc.FireDue(f.ctx, 10); len(due) != 0 {
 		t.Fatalf("the moved schedule is still due")
+	}
+}
+
+// schedulesByOperator: an operator's put of an unknown name makes the row,
+// below every revision, so code that declares the name later replaces it.
+func schedulesByOperator(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc, next := f.scheduler(), f.now().Add(time.Hour)
+	f.no("an operator's new schedule", sc.PutSchedule(f.ctx, schedRow(7, "0 5 * * *", "op", next), true))
+	if r := f.schedule(); r.Def.Revision != 0 || r.Def.Spec.Expr != "0 5 * * *" {
+		t.Fatalf("the row: revision %d, %q", r.Def.Revision, r.Def.Spec.Expr)
+	}
+	f.no("code declares it", sc.PutSchedule(f.ctx, schedRow(1, "0 2 * * *", "h1", next), false))
+	if r := f.schedule(); r.Def.Revision != 1 || r.Def.Spec.Expr != "0 2 * * *" || r.Hash != "h1" {
+		t.Fatalf("code did not replace the operator's row: %+v", r)
+	}
+}
+
+// schedulesKeepDue: a row that is due when it is replaced keeps its fire
+// time, so the tick a deploy missed is still found; one not due takes the new.
+func schedulesKeepDue(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc, missed, later := f.scheduler(), f.now().Add(-time.Minute).Truncate(time.Second), f.now().Add(time.Hour).Truncate(time.Second)
+	f.no("declare", sc.PutSchedule(f.ctx, schedRow(1, "0 2 * * *", "h1", missed), false))
+	for rev, op := range map[int]bool{0: true, 2: false} {
+		f.no("replace", sc.PutSchedule(f.ctx, schedRow(rev, "0 3 * * *", "h2", later), op))
+		if r := f.schedule(); !r.Next.Equal(missed) || r.Def.Spec.Expr != "0 3 * * *" {
+			t.Fatalf("a due row replaced (operator %v): next %v, %q; want its due time %v and the new spec", op, r.Next, r.Def.Spec.Expr, missed)
+		}
+	}
+	if ok, err := sc.Advance(f.ctx, "sc", "nightly", missed, later, time.Time{}, ""); !ok || err != nil {
+		t.Fatalf("advance: %v, %v", ok, err)
+	}
+	f.no("replace", sc.PutSchedule(f.ctx, schedRow(3, "0 4 * * *", "h3", later.Add(time.Hour)), false))
+	if r := f.schedule(); !r.Next.Equal(later.Add(time.Hour)) {
+		t.Fatalf("a row not due kept its time %v", r.Next)
 	}
 }
 

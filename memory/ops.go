@@ -26,6 +26,7 @@ func (b *Backend) move(id workflow.RunID, version int) error {
 		return fmt.Errorf("%w: run %s", journal.ErrRunEnded, id)
 	}
 	st.Pin = version
+	b.meta[id].unblock() // the body of the new version may name other keys, or none
 	return nil
 }
 
@@ -94,27 +95,29 @@ func matches(st *journal.RunState, q engine.RunQuery) bool {
 	return true
 }
 
-// CancelMatching implements engine.Querier.
+// CancelMatching implements engine.Querier. Only a run it cancels counts
+// toward the limit, so 0 means that nothing is left to cancel. Each run is
+// judged as it is when its turn comes: a cancel before it may have ended it.
 func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	n, limit := 0, q.Limit
-	q.Limit = 0 // the limit counts the runs it cancels, not the ones it passes over
+	n := 0
 	var changes []journal.Change
-	for _, r := range b.query(q).Runs {
-		if limit > 0 && n == limit {
+	for _, id := range b.sortedIDs() {
+		st := b.runs[id]
+		if q.Limit > 0 && n == q.Limit {
 			break
 		}
-		if r.Status.Ended() || r.Status == journal.RunRunning && r.CancelAsked {
+		if id <= q.After || !matches(st, q) || st.Status.Ended() || st.CancelAsked {
 			continue
 		}
-		cs, err := b.store.Cancel(ctx, r.ID, b.clock.Now())
+		cs, err := b.store.Cancel(ctx, id, b.clock.Now())
 		if err != nil {
-			return n, changes, err
+			return n, clone(changes), err
 		}
 		n, changes = n+1, append(changes, cs...)
 	}
-	return n, changes, nil
+	return n, clone(changes), nil
 }
 
 // SetPaused implements engine.Pauser.
@@ -141,7 +144,8 @@ func (b *Backend) Paused(context.Context) ([]engine.PauseTarget, error) {
 	return out, nil
 }
 
-// Prune implements engine.Pruner. A kept key keeps its final status.
+// Prune implements engine.Pruner. A kept key keeps its final status and what
+// tells a repeat of its start from another request, until KeysBefore.
 func (b *Backend) Prune(_ context.Context, req engine.PruneRequest) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -152,7 +156,7 @@ func (b *Backend) Prune(_ context.Context, req engine.PruneRequest) (int, error)
 			continue
 		}
 		if m := b.meta[id]; m.keepKey || m.library {
-			b.pruned[id] = st.Status
+			b.pruned[id] = prunedRun{flow: st.Flow, key: st.Key, inputFP: st.StartFP, status: st.Status, ended: st.Ended}
 		} else if st.Key != "" && b.keys[keyOf(st.Flow, st.Key)] == id {
 			delete(b.keys, keyOf(st.Flow, st.Key))
 		}
@@ -161,6 +165,7 @@ func (b *Backend) Prune(_ context.Context, req engine.PruneRequest) (int, error)
 		delete(b.meta, id)
 		pruned++
 	}
+	b.forgetKeys(req.KeysBefore)
 	return pruned, nil
 }
 
@@ -189,10 +194,10 @@ func (b *Backend) FlowVersion(_ context.Context, op engine.FlowVersionOp) (engin
 			return engine.FlowVersions{}, fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
 		}
 		row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
-		if op.Mode == "fleet" {
-			row.current = row.fleetVersion(b.clock.Now())
-		} else {
+		if op.Mode != "fleet" {
 			row.current = op.Current
+		} else if v := row.fleetVersion(b.clock.Now()); v != 0 { // no version every live node serves: it stays (4.9 point 7)
+			row.current = v
 		}
 		row.rev++
 		row.log = appendLog(row.log, engine.VersionChange{At: b.clock.Now(), By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})

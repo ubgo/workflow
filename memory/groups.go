@@ -30,19 +30,30 @@ type groupRow struct {
 // groupTable is the run map with the GroupTx ability.
 type groupTable struct{ table }
 
-func (t groupTable) Update(_ context.Context, fn func(journal.Tx) error) error { return fn(t) }
+func (t groupTable) Update(_ context.Context, fn func(journal.Tx) error) error {
+	return t.b.update(t, fn)
+}
 
 // OpenGroup implements journal.GroupTx.
 func (t groupTable) OpenGroup(parent workflow.RunID, group string, size int) error {
 	id := groupID{parent, group}
+	t.touch(id)
 	if t.b.groups[id] == nil {
 		t.b.groups[id] = &groupRow{size: size, ends: map[int]journal.GroupChildEnd{}}
 	}
 	return nil
 }
 
+// touch keeps the group as it is while a Create may be undone.
+func (t groupTable) touch(id groupID) {
+	if t.b.undo != nil {
+		t.b.undo.group(t.b, id)
+	}
+}
+
 // row is the open group, or ErrNotFound.
 func (t groupTable) row(parent workflow.RunID, group string) (*groupRow, error) {
+	t.touch(groupID{parent, group})
 	g := t.b.groups[groupID{parent, group}]
 	if g == nil {
 		return nil, fmt.Errorf("%w: group %s of run %s", journal.ErrNotFound, group, parent)

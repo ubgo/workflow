@@ -53,14 +53,14 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 		}
 		c, ok, err := b.take(ctx, st, req, now)
 		if err != nil {
-			return out, changes, err
+			return out, clone(changes), err
 		}
 		if ok {
 			out = append(out, c)
 		}
 		changes = append(changes, c.Begun.Changes...)
 	}
-	return out, changes, nil
+	return out, clone(changes), nil
 }
 
 // due are the runs a claim may take, by priority, then due time.
@@ -96,17 +96,17 @@ func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunStat
 	return out
 }
 
-// runnable reports whether a claim may take the run now: due, or running
-// under a lease that ended.
+// runnable reports whether a claim may take the run now: due and not held by
+// an operator, whose lease leaves the due time as it was, or running under a
+// lease that ended.
 func (b *Backend) runnable(st *journal.RunState, now time.Time) bool {
-	m := b.meta[st.Run]
 	switch st.Status {
 	case journal.RunQueued:
-		return !st.Operator && !st.DueAt.After(now) || st.Operator && !m.leaseEnd.After(now)
+		return !st.DueAt.After(now) && !b.operatorHolds(st)
 	case journal.RunWaiting:
-		return !st.DueAt.IsZero() && !st.DueAt.After(now)
+		return !st.DueAt.IsZero() && !st.DueAt.After(now) && !b.operatorHolds(st)
 	case journal.RunRunning:
-		return !m.leaseEnd.After(now)
+		return !b.meta[st.Run].leaseEnd.After(now)
 	}
 	return false
 }
@@ -144,7 +144,7 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.Cla
 	}
 	m := b.meta[st.Run]
 	m.leaseEnd, m.node, m.blocked, m.outside = now.Add(req.Lease), req.Node, "", 0
-	return engine.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: bg}, true, nil
+	return engine.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: clone(bg)}, true, nil
 }
 
 // serve records a node's claim on a flow's row and, in fleet mode, moves
@@ -162,6 +162,7 @@ func (b *Backend) serve(name string, f engine.ServedFlow, req engine.ClaimReques
 	if req.LiveWithin > 0 {
 		row.liveWithin = req.LiveWithin
 	}
+	f = clone(f)
 	row.nodes[req.Node] = &nodeRow{seen: now, flow: f}
 	for _, v := range f.Versions {
 		if at, ok := row.since[v.Version]; !ok || f.Since.After(at) { // a claim never brings back a version's older defaults

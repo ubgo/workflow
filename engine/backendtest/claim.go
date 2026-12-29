@@ -75,7 +75,7 @@ func claimRace(t *testing.T, h Harness) {
 // run to the next claim; its Put and Settle are refused, and the record it
 // left running counts a reclaim.
 func claimStalled(t *testing.T, h Harness) {
-	f := newFixture(t, h)
+	f := newExpiring(t, h)
 	id := f.one("s")
 	a := f.claimOne("s", id)
 	if err := f.be.Put(f.ctx, id, a.Lease, rec("charge#0", journal.StatusRunning)); err != nil {

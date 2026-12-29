@@ -26,11 +26,46 @@ type fixture struct {
 func newFixture(t *testing.T, h Harness) *fixture {
 	t.Helper()
 	be, c := newBackend(t, h)
-	f := &fixture{t: t, ctx: context.Background(), be: be, clk: c, real: h.RealClock, lease: 30 * time.Second}
-	if h.RealClock {
-		f.lease = 400 * time.Millisecond
+	return &fixture{t: t, ctx: context.Background(), be: be, clk: c, real: h.RealClock, lease: 30 * time.Second}
+}
+
+// newExpiring is newFixture for a case that waits a lease out: on a real
+// clock its claims get a short one, and every other case keeps a lease no
+// slow machine runs out of.
+func newExpiring(t *testing.T, h Harness) *fixture {
+	t.Helper()
+	f := newFixture(t, h)
+	if f.real {
+		f.lease = 1500 * time.Millisecond
 	}
 	return f
+}
+
+// fake skips the case on a backend that reads its own clock: it jumps past
+// what nobody waits for in a test.
+func (f *fixture) fake() {
+	f.t.Helper()
+	if f.real {
+		f.t.Skip("needs a fake clock")
+	}
+}
+
+// now is the backend's clock.
+func (f *fixture) now() time.Time {
+	f.t.Helper()
+	t, err := f.be.Now(f.ctx)
+	if err != nil {
+		f.t.Fatalf("now: %v", err)
+	}
+	return t
+}
+
+// no fails the case on an error.
+func (f *fixture) no(what string, err error) {
+	f.t.Helper()
+	if err != nil {
+		f.t.Fatalf("%s: %v", what, err)
+	}
 }
 
 // need skips the case on a backend without the ability.
