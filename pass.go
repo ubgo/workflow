@@ -182,7 +182,7 @@ func (p *pass) unreadable(err, mismatch error) error {
 	if isGiveBack(err) {
 		return err
 	}
-	return fmt.Errorf("%w: %w", ErrChanged, mismatch)
+	return changedBy(mismatch)
 }
 
 // refused is the result of a pass that never started its body.

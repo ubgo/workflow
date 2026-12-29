@@ -168,7 +168,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 	case ok:
 		var e journal.ChildEnd
 		if err := unmarshal(sig.Output, &e); err != nil {
-			return zero, p.halt(fmt.Errorf("%w: %w", ErrChanged, decodeError("the end of child "+r.Child, "the library", "journal.ChildEnd", err)))
+			return zero, p.halt(changedBy(decodeError("the end of child "+r.Child, "the library", "journal.ChildEnd", err)))
 		}
 		r.Took, r.Ended, r.Tries, r.NoEffect = sig.Key, now, 1, e.NoEffect
 		if e.Status == StatusDone {

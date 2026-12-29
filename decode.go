@@ -567,6 +567,21 @@ func decodeError(what, writer, reader string, err error) error {
 	return fmt.Errorf("%w: %s, written by %s, read by %s: %w", ErrDecode, what, writer, reader, undecoded{err})
 }
 
+// changedBy is ErrChanged with why, whose text says "workflow: " once: a
+// decode error inside starts with the same prefix.
+func changedBy(why error) error {
+	text := strings.Replace(why.Error(), ErrDecode.Error(), strings.TrimPrefix(ErrDecode.Error(), "workflow: "), 1)
+	return changed{text: ErrChanged.Error() + ": " + text, why: why}
+}
+
+type changed struct {
+	text string
+	why  error
+}
+
+func (e changed) Error() string   { return e.text }
+func (e changed) Unwrap() []error { return []error{ErrChanged, e.why} }
+
 // writerOf names the version and Go type that built or reads some bytes:
 // "ticket v2 (app.TicketState)".
 func writerOf[T any](flow string, version int) string {

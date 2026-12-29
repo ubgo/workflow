@@ -48,3 +48,27 @@ func TestErrPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A run stopped by bytes that do not decode says "workflow: " once, and still
+// matches both errors.
+func TestADecodeErrorHasOnePrefix(t *testing.T) {
+	kid := workflow.Define("kid", func(workflow.Ctx, string) (needsPay, error) { return needsPay{}, nil })
+	for name, body := range map[string]func(workflow.Ctx) error{
+		"a call's result": func(c workflow.Ctx) error {
+			_, err := workflow.Run(c, "a", func(context.Context) (needsPay, error) { return needsPay{}, nil })
+			return err
+		},
+		"a child's result": func(c workflow.Ctx) error { _, err := workflow.Call(c, "k", kid, "x"); return err },
+	} {
+		_, err := workflow.RunInline(bg, workflow.Define("f", func(c workflow.Ctx, _ string) (string, error) { return "", body(c) }), "x")
+		if !errors.Is(err, workflow.ErrChanged) || !errors.Is(err, workflow.ErrDecode) || strings.Count(err.Error(), "workflow: ") != 1 ||
+			!strings.Contains(err.Error(), "history: saved bytes do not decode into this type: the result of ") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// needsPay is written as null, which its required field may not be.
+type needsPay struct {
+	Pay *int `json:"pay" workflow:"required"`
+}
