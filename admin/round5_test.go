@@ -56,13 +56,13 @@ type failCancels struct {
 	n  int
 }
 
-func (f *failCancels) Cancel(ctx context.Context, id workflow.RunID) error {
+func (f *failCancels) Cancel(ctx context.Context, id workflow.RunID) (bool, error) {
 	f.mu.Lock()
 	f.n++
 	n := f.n
 	f.mu.Unlock()
 	if n > 1 {
-		return errors.New("connection refused")
+		return false, errors.New("connection refused")
 	}
 	return f.flaky.Backend.Cancel(ctx, id)
 }

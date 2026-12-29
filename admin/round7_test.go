@@ -24,7 +24,9 @@ type visRun struct {
 }
 
 // visWorld starts four runs: a failed charge and a waiting order, each
-// for team shop and team ops.
+// for team shop and team ops. Its worker has stopped, so a resumed charge
+// stays queued: a live one could fail it again before the test looks, and
+// the run would read as never acted on.
 func visWorld(t *testing.T) (*world, *engine.Engine, []visRun) {
 	wd := newWorld(t)
 	eng := wd.serve(orderV1, failing)
@@ -43,6 +45,8 @@ func visWorld(t *testing.T) (*world, *engine.Engine, []visRun) {
 		runs = append(runs, visRun{h.Ref().ID, c.flow, c.team})
 	}
 	wd.idle()
+	wd.stop()
+	wd.stop = nil
 	return wd, eng, runs
 }
 
@@ -320,7 +324,6 @@ func TestTriggerHidesRun(t *testing.T) {
 // refused without naming any, and removes nothing.
 func checkPrune(t *testing.T, wd *world, eng *engine.Engine, h http.Handler, runs []visRun, hiddenIDs map[workflow.RunID]bool, noHidden func(what, body string)) {
 	t.Helper()
-	wd.idle()
 	ended := func(hidden bool) []workflow.RunID {
 		var out []workflow.RunID
 		for _, r := range runs {
