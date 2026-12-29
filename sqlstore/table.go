@@ -71,7 +71,7 @@ func reading(ctx context.Context) context.Context { return context.WithValue(ctx
 // (repeatable read on Postgres; a SQLite read transaction is one snapshot),
 // takes no lock, and is rolled back: a read never waits for a writer, never
 // blocks one, and never rewrites a row.
-func (s *Store) read(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) error {
+func (s *Store) read(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -91,11 +91,12 @@ func (s *Store) read(ctx context.Context, fn func(ctx context.Context, x *sqlTx)
 	}
 	x := newTx(ctx, s, tx)
 	x.readOnly = true
-	err = fn(ctx, x)
-	if rb := ignoreDone(tx.Rollback()); err == nil {
-		err = rb
-	}
-	return err
+	defer func() { // also when fn panics
+		if rb := ignoreDone(tx.Rollback()); err == nil {
+			err = rb
+		}
+	}()
+	return fn(ctx, x)
 }
 
 // rowMeta is what a transaction knows of a run row beyond the state: the
@@ -241,11 +242,12 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 	if err != nil {
 		return err
 	}
+	done := false // set by a commit alone: a panic in fn also rolls back, and goes on
 	defer func() {
-		if err != nil {
+		if !done {
 			err = errors.Join(err, ignoreDone(tx.Rollback()))
 		}
-		release(err != nil)
+		release(!done)
 	}()
 	if err := s.lockWriteBy(ctx, tx, deadline); err != nil {
 		return err
@@ -260,7 +262,9 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 	if err := x.notifyDue(); err != nil {
 		return err
 	}
-	return tx.Commit()
+	err = tx.Commit()
+	done = err == nil
+	return err
 }
 
 // begin begins a write transaction. release gives its connection back once it
