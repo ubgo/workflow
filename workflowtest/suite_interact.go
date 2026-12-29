@@ -717,11 +717,13 @@ func (s *story) answerAt(v journal.View, path string) string {
 		key, rest, inside = strings.Cut(rest, "/")
 	}
 	parts := s.stretches(v)
+	var tries []journal.Stretch
 	for _, p := range slices.Backward(v.Past) { // a call only an earlier attempt made, which the next one may make again
 		if !p.Continued && p.Instance == v.Instance {
-			parts = append(parts, p)
+			tries = append(tries, p)
 		}
 	}
+	parts = slices.Concat(parts[:1], tries, parts[1:]) // a name without a generation is of this one, in whichever attempt
 	for _, g := range parts {
 		if generation > 0 && g.Generation != generation {
 			continue
