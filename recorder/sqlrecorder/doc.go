@@ -18,11 +18,15 @@
 // A write that makes no progress for WithWriteTimeout (30 s by default) fails
 // instead of holding up its caller, which at shutdown is the app.
 //
-// Migrate may be called by every replica as it starts: they take turns under
-// a lock of the database. A name a caller chose (a run's source, its flow, a
+// Migrate may be called by every replica as it starts: it takes no lock when
+// nothing is missing, and else they take turns under one of the database. A name a caller chose (a run's source, its flow, a
 // signal's name) never keeps a run out of the history: one past KeyLimit
 // bytes, or that is not UTF-8 text without NUL, is kept cleaned and cut, with
 // a hash of the original at its end, and a filter for the original finds it.
+//
+// Tables an earlier development build of v0.3 wrote still work, but runs it
+// recorded may show a signal twice and keep the bodies of child ends: drop the
+// four tables and Migrate again to have the Reconciler copy what the engine holds.
 //
 // On SQLite, writers take turns: open
 // the database with immediate transactions and a busy timeout (with

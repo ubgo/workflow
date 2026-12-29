@@ -85,6 +85,13 @@ func (s rig) addCall(run, key, seen string) string {
 		" FROM " + s.prefix + "calls WHERE run_id = '" + run + "' AND ckey = 'a#0'"
 }
 
+// addRun is a new run, a copy of another.
+func (s rig) addRun(id, model string) string {
+	rest := "flow, rkey, version, instance, generation, attempt, labels, source, status, err_msg, err_code, output, output_size, " +
+		"output_codec, input, input_size, input_codec, created, ended, seen, copied, synced, trimmed"
+	return "INSERT INTO " + s.prefix + "runs (id, " + rest + ") SELECT '" + id + "', " + rest + " FROM " + s.prefix + "runs WHERE id = '" + model + "'"
+}
+
 func (s rig) ended(t *testing.T, id workflow.RunID, end time.Time) {
 	t.Helper()
 	if err := s.PutRun(context.Background(), recorder.Run{ID: id, Flow: "f", Status: workflow.StatusDone, At: end, Ended: end}); err != nil {
@@ -185,13 +192,11 @@ func TestOrphanPruneSeesTheRunLand(t *testing.T) {
 		if err := s.PutRun(context.Background(), recorder.Run{ID: "model", Status: workflow.StatusRunning, At: at}); err != nil {
 			t.Fatal(err)
 		}
-		rest := "flow, rkey, version, instance, generation, attempt, labels, source, status, err_msg, err_code, output, output_size, " +
-			"output_codec, input, input_size, input_codec, created, ended, seen, copied, synced, trimmed"
 		var res recorder.PruneResult
 		s.while(t, s.lockCalls("ghost"), func() (err error) {
 			res, err = s.Prune(context.Background(), pruneAt, dropAfterHour)
 			return err
-		}, "INSERT INTO "+s.prefix+"runs (id, "+rest+") SELECT 'ghost', "+rest+" FROM "+s.prefix+"runs WHERE id = 'model'")
+		}, s.addRun("ghost", "model"))
 		s.keptGhost(t, res, 1)
 	})
 }

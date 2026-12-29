@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -38,24 +37,22 @@ func (s *Store) orphans(ctx context.Context, now time.Time, ret recorder.Retenti
 		err = s.tx(ctx, func(ctx context.Context, tx *sql.Tx, _ func()) error {
 			n = 0
 			// lock the calls first: a run row inserted meanwhile locks them
-			// too, so it is either committed before the statements below
-			// read, or inserted after these calls are gone
+			// too before it is committed, so either the read below sees it,
+			// or these calls are gone by then
 			if err := s.lockCalls(ctx, tx, ids); err != nil {
 				return err
 			}
-			// read the ages again, now that they are locked: a copy of the
-			// run writes its calls before its row, and may have refreshed
-			// these since. Such a run keeps every call.
+			// check again, now that they are locked: a copy of the run writes
+			// its calls before its row, and may have refreshed these since.
+			// Such a run keeps every call.
 			args, in := idArgs(ids)
-			old, err := s.oldOrphans(ctx, tx, in, args, cut)
+			old, err := s.stillOrphans(ctx, tx, in, args, cut)
 			if err != nil || len(old) == 0 {
 				return err
 			}
-			// a call that came since is not old, and a run row that came
-			// since keeps its calls
+			// a call that came since is not old
 			args, in = idArgs(old)
-			res, err := tx.ExecContext(ctx, s.d.bind("DELETE FROM "+calls+" WHERE run_id IN ("+in+") AND seen <= ? AND run_id NOT IN "+
-				"(SELECT id FROM "+runs+" WHERE id IN ("+in+"))"), slices.Concat(args, []any{cut}, args)...)
+			res, err := tx.ExecContext(ctx, s.d.bind("DELETE FROM "+calls+" WHERE run_id IN ("+in+") AND seen <= ?"), append(args, cut)...)
 			if err != nil {
 				return err
 			}
@@ -73,10 +70,12 @@ func (s *Store) orphans(ctx context.Context, now time.Time, ret recorder.Retenti
 	}
 }
 
-// oldOrphans are the runs of a set whose calls are all older than cut.
-func (s *Store) oldOrphans(ctx context.Context, tx *sql.Tx, in string, args []any, cut int64) ([]workflow.RunID, error) {
-	rows, err := tx.QueryContext(ctx, s.d.bind("SELECT run_id FROM "+s.table("calls")+" WHERE run_id IN ("+in+
-		") GROUP BY run_id HAVING MAX(seen) <= ?"), append(args, cut)...)
+// stillOrphans are the runs of a set with no row whose calls are all older
+// than cut. It is a read of its own, not part of the DELETE, where MySQL may
+// lock the run rows it reads: whoever holds one may want these calls.
+func (s *Store) stillOrphans(ctx context.Context, tx *sql.Tx, in string, args []any, cut int64) ([]workflow.RunID, error) {
+	rows, err := tx.QueryContext(ctx, s.d.bind("SELECT c.run_id FROM "+s.table("calls")+" c LEFT JOIN "+s.table("runs")+
+		" r ON r.id = c.run_id WHERE r.id IS NULL AND c.run_id IN ("+in+") GROUP BY c.run_id HAVING MAX(c.seen) <= ?"), append(args, cut)...)
 	if err != nil {
 		return nil, err
 	}

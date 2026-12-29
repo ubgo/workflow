@@ -6,8 +6,22 @@ import (
 )
 
 // Schema is the SQL that creates the store's tables, for a DBA's pipeline;
-// Migrate runs the same statements. Every statement is safe to run again.
+// Migrate runs those whose table or index is missing. Every statement is
+// safe to run again.
 func (s *Store) Schema() []string {
+	tables, indexes := s.schema()
+	var out []string
+	for _, o := range append(tables, indexes...) {
+		out = append(out, o.stmt)
+	}
+	return out
+}
+
+// object is a table or an index, by its full name, and the SQL that makes it.
+type object struct{ name, stmt string }
+
+// schema is the store's tables, and the indexes a dialect makes apart.
+func (s *Store) schema() (tables, indexes []object) {
 	d, p := s.d, s.prefix
 	k, t, bl := d.key, d.text, d.blob
 	runs := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %sruns (
@@ -77,16 +91,17 @@ func (s *Store) Schema() []string {
   ended BIGINT NOT NULL,
   body %s NOT NULL%s
 )`, p, k, k, bl, s.inline("archive_ended", "ended"))
-	out := []string{runs, calls, labels, archive}
+	tables = []object{{p + "runs", runs}, {p + "calls", calls}, {p + "labels", labels}, {p + "archive", archive}}
 	if !d.inlineIdx {
-		out = append(out,
+		indexes = []object{
 			s.index("runs_created", "runs", "created, id"),
 			s.index("runs_ended", "runs", "status, ended"),
 			s.index("runs_flow", "runs", "flow, created"),
 			s.index("labels_kv", "labels", "kh, vh"),
-			s.index("archive_ended", "archive", "ended"))
+			s.index("archive_ended", "archive", "ended"),
+		}
 	}
-	return out
+	return tables, indexes
 }
 
 // inline is the indexes a dialect writes inside CREATE TABLE, as name and
@@ -102,6 +117,6 @@ func (s *Store) inline(pairs ...string) string {
 	return b.String()
 }
 
-func (s *Store) index(name, table, cols string) string {
-	return fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s%s ON %s%s (%s)", s.prefix, name, s.prefix, table, cols)
+func (s *Store) index(name, table, cols string) object {
+	return object{s.prefix + name, fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s%s ON %s%s (%s)", s.prefix, name, s.prefix, table, cols)}
 }

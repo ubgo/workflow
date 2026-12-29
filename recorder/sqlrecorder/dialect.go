@@ -27,21 +27,30 @@ type Dialect struct {
 	// its own: one writer at a time, on one snapshot.
 	write sql.IsolationLevel
 
-	column string // finds a column of a table: one row when it exists
+	object  string // finds a table or an index, by name: one row when it exists
+	column  string // finds a column, by table and name: one row when it exists
+	collate string // makes ORDER BY sort a key column by its bytes
 }
 
 // The dialects this module speaks.
 var (
 	SQLite = Dialect{name: "sqlite", key: "TEXT", text: "TEXT", blob: "BLOB",
+		object: "SELECT 1 FROM sqlite_master WHERE name = ?",
 		column: "SELECT 1 FROM pragma_table_info(?) WHERE name = ?"}
 	Postgres = Dialect{name: "postgres", dollar: true, key: "TEXT", text: "TEXT", blob: "BYTEA", forUpdate: " FOR UPDATE",
-		write:  sql.LevelReadCommitted,
-		column: "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(?) AND attname = ? AND NOT attisdropped"}
+		write: sql.LevelReadCommitted,
+		// in the schema a CREATE goes to; a name is cut as the database cuts it
+		object: "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+			"WHERE n.nspname = current_schema() AND c.relname = CAST(CAST(? AS text) AS name)",
+		column: "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid " +
+			"WHERE n.nspname = current_schema() AND c.relname = CAST(CAST(? AS text) AS name) AND a.attname = ? AND NOT a.attisdropped",
+		collate: ` COLLATE "C"`}
 	// MySQL keys are VARBINARY: compared byte for byte, never by a
 	// collation that would fold case, and short enough for InnoDB's index
 	// limit with every key of the calls table together.
 	MySQL = Dialect{name: "mysql", key: "VARBINARY(512)", text: "LONGTEXT", blob: "LONGBLOB", forUpdate: " FOR UPDATE", inlineIdx: true,
 		write:  sql.LevelReadCommitted,
+		object: "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
 		column: "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?"}
 )
 

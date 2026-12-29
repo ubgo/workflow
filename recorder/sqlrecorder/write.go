@@ -1,6 +1,7 @@
 package sqlrecorder
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -33,12 +34,14 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 			return err
 		}
 		if old == nil {
-			// lock the calls written before the run, so an orphan prune
-			// that locks them first is seen through, or waits for this one
-			if err := s.lockCalls(ctx, tx, []workflow.RunID{w.ID}); err != nil {
+			if _, err := tx.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("runs")+" ("+runCols+") VALUES ("+marks(24)+")"), args...); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("runs")+" ("+runCols+") VALUES ("+marks(24)+")"), args...)
+			// then lock the calls written before the run: an orphan prune
+			// that holds them is done with them first, and one that comes
+			// after waits, and then sees the run. The row goes first, as in
+			// every write that takes both.
+			err = s.lockCalls(ctx, tx, []workflow.RunID{w.ID})
 		} else {
 			_, err = tx.ExecContext(ctx, s.d.bind("UPDATE "+s.table("runs")+" SET flow = ?, rkey = ?, version = ?, instance = ?, "+
 				"generation = ?, attempt = ?, labels = ?, source = ?, status = ?, err_msg = ?, err_code = ?, output = ?, output_size = ?, "+
@@ -69,13 +72,15 @@ func (s *Store) lockRun(ctx context.Context, tx *sql.Tx, id workflow.RunID) (*re
 }
 
 // lockCalls locks the calls of runs, where the engine locks rows a read
-// returns.
+// returns, in the one order every write locks calls in (byKey).
 func (s *Store) lockCalls(ctx context.Context, tx *sql.Tx, ids []workflow.RunID) error {
 	if s.d.forUpdate == "" {
 		return nil // one writer at a time (SQLite)
 	}
 	args, in := idArgs(ids)
-	rows, err := tx.QueryContext(ctx, s.d.bind("SELECT run_id FROM "+s.table("calls")+" WHERE run_id IN ("+in+")"+s.d.forUpdate), args...)
+	o := s.d.collate
+	rows, err := tx.QueryContext(ctx, s.d.bind("SELECT run_id FROM "+s.table("calls")+" WHERE run_id IN ("+in+
+		") ORDER BY run_id"+o+", instance"+o+", attempt, ckey"+o+s.d.forUpdate), args...)
 	if err != nil {
 		return err
 	}
@@ -112,12 +117,14 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 	if len(calls) == 0 {
 		return nil
 	}
-	for _, w := range calls {
-		w.Run = run
-		if err := checkCall(w); err != nil {
+	calls = slices.Clone(calls)
+	for i := range calls {
+		calls[i].Run, calls[i].Key = run, fit(calls[i].Key)
+		if err := checkCall(calls[i]); err != nil {
 			return err
 		}
 	}
+	slices.SortStableFunc(calls, byKey)
 	return s.tx(ctx, func(ctx context.Context, tx *sql.Tx, alive func()) error {
 		// The run row is locked first, as every write does, so a prune
 		// that checks the run under its lock never races these calls.
@@ -131,7 +138,6 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 			return err
 		}
 		for _, w := range calls {
-			w.Run, w.Key = run, fit(w.Key)
 			if err := s.putCall(ctx, tx, w); err != nil {
 				return err
 			}
@@ -139,6 +145,13 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 		}
 		return nil
 	})
+}
+
+// byKey orders the calls of one run by their key's bytes. Writes that lock
+// several calls all do it in this order, so two never each hold a call the
+// other waits for.
+func byKey(a, b recorder.Call) int {
+	return cmp.Or(cmp.Compare(a.Instance, b.Instance), cmp.Compare(a.Attempt, b.Attempt), cmp.Compare(a.Key, b.Key))
 }
 
 func (s *Store) putCall(ctx context.Context, tx *sql.Tx, w recorder.Call) error {

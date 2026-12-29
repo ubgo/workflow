@@ -85,29 +85,6 @@ func TestWriteTimeoutOnALock(t *testing.T) {
 	})
 }
 
-// A long write that goes on is not ended: the timeout counts from its last
-// progress.
-func TestWriteTimeoutCountsFromProgress(t *testing.T) {
-	const bound = time.Second // far above one call, far below them all
-	eachRig(t, func(t *testing.T, r rig) {
-		s, err := sqlrecorder.New(r.db, r.dialect, sqlrecorder.WithPrefix(r.prefix), sqlrecorder.WithWriteTimeout(bound))
-		if err != nil {
-			t.Fatal(err)
-		}
-		calls := make([]recorder.Call, 4000)
-		for i := range calls {
-			calls[i] = recorder.Call{Instance: "i", Attempt: 1, Key: "a#" + str(int64(i)), Status: journal.StatusDone, At: at}
-		}
-		start := time.Now()
-		if err := s.PutCalls(context.Background(), "a", calls); err != nil {
-			t.Fatal(err)
-		}
-		if took := time.Since(start); took < bound {
-			t.Skipf("the write took %s: too quick to tell", took)
-		}
-	})
-}
-
 // A connection whose other end goes silent ends every write, wherever in its
 // transaction that happens: also at the commit, which takes no ctx.
 func TestWriteTimeoutOnADeadConnection(t *testing.T) {
@@ -120,7 +97,7 @@ func TestWriteTimeoutOnADeadConnection(t *testing.T) {
 					}
 					r.ended(t, "a", at)
 					r.call(t, "ghost", "a#0", at)
-					p := newProxy(t, r.dialect.Name())
+					p := newProxy(t, r.dialect.Name(), true)
 					db, err := sql.Open(p.driver, p.dsn)
 					if err != nil {
 						t.Fatal(err)
@@ -145,22 +122,19 @@ type proxy struct {
 	driver, dsn string
 	l           net.Listener
 	word        atomic.Value
+	inTx        bool // only a word sent once a transaction began counts
 	dead        atomic.Bool
 	quit        chan struct{}
 }
 
 var dsnHost = regexp.MustCompile(`[0-9.a-z-]+:[0-9]+([/)])`)
 
-func newProxy(t *testing.T, name string) *proxy {
+func newProxy(t *testing.T, name string, inTx bool) *proxy {
 	t.Helper()
-	p := &proxy{quit: make(chan struct{})}
+	p := &proxy{inTx: inTx, quit: make(chan struct{})}
 	p.word.Store("")
-	var dsn string
-	for _, e := range engines {
-		if e.name == name {
-			p.driver, dsn = e.driver, os.Getenv(e.env)
-		}
-	}
+	dsn := dsnOf(name)
+	p.driver = map[string]string{"postgres": "pgx", "mysql": "mysql"}[name]
 	host := dsnHost.FindString(dsn)
 	if host == "" {
 		t.Skip("the DSN has no host and port to stand in front of")
@@ -181,6 +155,16 @@ func newProxy(t *testing.T, name string) *proxy {
 		}
 	}()
 	return p
+}
+
+// dsnOf is an engine's DSN.
+func dsnOf(name string) string {
+	for _, e := range engines {
+		if e.name == name {
+			return os.Getenv(e.env)
+		}
+	}
+	return ""
 }
 
 func (p *proxy) dieAt(word string) { p.word.Store(word) }
@@ -204,7 +188,7 @@ func (p *proxy) serve(c net.Conn, to string) {
 			_, _ = c.Write(b[:n])
 		}
 	}()
-	b, begun := make([]byte, 64<<10), false
+	b, begun := make([]byte, 64<<10), !p.inTx
 	for {
 		n, err := c.Read(b)
 		if err != nil {

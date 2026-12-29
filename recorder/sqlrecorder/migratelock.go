@@ -7,89 +7,89 @@ import (
 	"encoding/binary"
 	"errors"
 	"strings"
+	"time"
 )
 
 // CREATE TABLE IF NOT EXISTS is not safe to race: two on Postgres can both
 // miss the table and one fails on the catalog, and a column added by one
-// replica fails the other. So every Migrate of one set of tables holds one
-// lock of the database, each engine's own kind.
+// replica fails the other. So every Migrate that changes one set of tables
+// holds one lock of the database, each engine's own kind.
 
-// alone runs fn on one connection while no other Migrate of these tables
-// runs.
-func (s *Store) alone(ctx context.Context, fn func(c *sql.Conn) error) error {
+// giveBack bounds a rollback and the return of a lock, which go on after the
+// caller's ctx ended. A connection that does not answer by then is closed.
+const giveBack = 2 * time.Second
+
+// alone runs fn, which uses c, while no other Migrate changes these tables.
+func (s *Store) alone(ctx context.Context, c *sql.Conn, fn func() error) error {
 	switch s.d.name {
 	case Postgres.name:
-		return s.alonePostgres(ctx, fn)
+		return s.alonePostgres(ctx, c, fn)
 	case MySQL.name:
-		return s.aloneMySQL(ctx, fn)
+		return s.aloneMySQL(ctx, c, fn)
 	}
-	return s.aloneSQLite(ctx, fn)
+	// SQLite: a transaction that takes the write lock at its start
+	return inTx(ctx, c, "BEGIN IMMEDIATE", fn)
 }
 
 // alonePostgres runs fn in one transaction under an advisory lock that
 // the transaction's end releases, whatever way it ends, so it also works
 // behind a pooler that hands each transaction another connection.
-func (s *Store) alonePostgres(ctx context.Context, fn func(c *sql.Conn) error) error {
+func (s *Store) alonePostgres(ctx context.Context, c *sql.Conn, fn func() error) error {
 	key := int64(binary.BigEndian.Uint64([]byte(s.migrateLock())))
-	return onConn(ctx, s.db, func(c *sql.Conn) error {
-		// READ COMMITTED, so what the holder before made is seen
-		return s.inTx(ctx, c, "BEGIN ISOLATION LEVEL READ COMMITTED", func() error {
-			if _, err := c.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", key); err != nil {
-				return err
-			}
-			return fn(c)
-		})
+	// READ COMMITTED, so what the holder before made is seen
+	return inTx(ctx, c, "BEGIN ISOLATION LEVEL READ COMMITTED", func() error {
+		if _, err := c.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", key); err != nil {
+			return err
+		}
+		return fn()
 	})
 }
 
 // aloneMySQL runs fn under a named lock of its connection: a schema change
-// ends a transaction there, so none can hold it.
-func (s *Store) aloneMySQL(ctx context.Context, fn func(c *sql.Conn) error) error {
-	return onConn(ctx, s.db, func(c *sql.Conn) error {
-		// named locks belong to the server, not to one of its databases
-		name := "CONCAT('sqlrecorder:', LEFT(SHA2(CONCAT(DATABASE(), '/', ?), 256), 40))"
-		for {
-			var got sql.NullInt64 // 1: held, 0: a second went by, NULL: an error
-			if err := c.QueryRowContext(ctx, "SELECT GET_LOCK("+name+", 1)", s.prefix).Scan(&got); err != nil {
-				return err
-			}
-			if !got.Valid {
-				return errors.New("GET_LOCK failed")
-			}
-			if got.Int64 == 1 {
-				break
-			}
-		}
-		defer func() {
-			var ok sql.NullInt64
-			err := c.QueryRowContext(context.WithoutCancel(ctx), "SELECT RELEASE_LOCK("+name+")", s.prefix).Scan(&ok)
-			if err != nil || ok.Int64 != 1 {
-				discard(c) // the lock goes with its connection
-			}
-		}()
-		return fn(c)
-	})
-}
-
-// aloneSQLite runs fn in a transaction that takes the write lock at its
-// start. A database opened without a busy timeout reports a held lock at
-// once, so it is asked for again until ctx ends.
-func (s *Store) aloneSQLite(ctx context.Context, fn func(c *sql.Conn) error) error {
-	for try := 1; ; try++ {
-		err := onConn(ctx, s.db, func(c *sql.Conn) error {
-			return s.inTx(ctx, c, "BEGIN IMMEDIATE", func() error { return fn(c) })
-		})
-		if err == nil || !strings.Contains(err.Error(), "database is locked") || !pause(ctx, pauseBound(try)) {
+// ends a transaction there, so none can hold it. Each change then holds one
+// table alone, never two, so it cannot be part of a deadlock with a write.
+func (s *Store) aloneMySQL(ctx context.Context, c *sql.Conn, fn func() error) error {
+	// named locks belong to the server, not to one of its databases
+	name := "CONCAT('sqlrecorder:', LEFT(SHA2(CONCAT(DATABASE(), '/', ?), 256), 40))"
+	for {
+		var got sql.NullInt64 // 1: held, 0: a second went by, NULL: an error
+		if err := c.QueryRowContext(ctx, "SELECT GET_LOCK("+name+", 1)", s.prefix).Scan(&got); err != nil {
 			return err
 		}
+		if !got.Valid {
+			return errors.New("GET_LOCK failed")
+		}
+		if got.Int64 == 1 {
+			break
+		}
 	}
+	defer after(ctx, c, func(ctx context.Context) error {
+		var ok sql.NullInt64
+		err := c.QueryRowContext(ctx, "SELECT RELEASE_LOCK("+name+")", s.prefix).Scan(&ok)
+		if err == nil && ok.Int64 != 1 {
+			err = errors.New("RELEASE_LOCK failed")
+		}
+		return err
+	})
+	return fn()
+}
+
+// conflict reports whether a change lost to other work of the database and
+// may be tried again: a deadlock on Postgres, or SQLite's write lock held by
+// another, which a database opened without a busy timeout reports at once.
+func conflict(err error) bool {
+	var state interface{ SQLState() string } // both common Postgres drivers have it
+	if errors.As(err, &state) {
+		return state.SQLState() == "40P01"
+	}
+	return strings.Contains(err.Error(), "database is locked")
 }
 
 // migrateLock names the lock of the store's set of tables.
 func (s *Store) migrateLock() string { return digest("sqlrecorder:" + s.prefix) }
 
 // inTx runs fn between begin and COMMIT on one connection.
-func (s *Store) inTx(ctx context.Context, c *sql.Conn, begin string, fn func() error) error {
+func inTx(ctx context.Context, c *sql.Conn, begin string, fn func() error) error {
 	if _, err := c.ExecContext(ctx, begin); err != nil {
 		return err
 	}
@@ -98,11 +98,20 @@ func (s *Store) inTx(ctx context.Context, c *sql.Conn, begin string, fn func() e
 		_, err = c.ExecContext(ctx, "COMMIT")
 	}
 	if err != nil {
-		if _, rerr := c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); rerr != nil {
-			discard(c)
-		}
+		after(ctx, c, func(ctx context.Context) error { _, err := c.ExecContext(ctx, "ROLLBACK"); return err })
 	}
 	return err
+}
+
+// after runs the last step of a lock's holder, within giveBack and also when
+// ctx ended. A connection where it fails is closed for good instead of given
+// back to the pool, and the lock goes with it.
+func after(ctx context.Context, c *sql.Conn, fn func(ctx context.Context) error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), giveBack)
+	defer cancel()
+	if fn(ctx) != nil {
+		_ = c.Raw(func(any) error { return driver.ErrBadConn })
+	}
 }
 
 func onConn(ctx context.Context, db *sql.DB, fn func(c *sql.Conn) error) error {
@@ -113,7 +122,3 @@ func onConn(ctx context.Context, db *sql.DB, fn func(c *sql.Conn) error) error {
 	defer c.Close()
 	return fn(c)
 }
-
-// discard closes a connection for good instead of giving it back to the
-// pool.
-func discard(c *sql.Conn) { _ = c.Raw(func(any) error { return driver.ErrBadConn }) }
