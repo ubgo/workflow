@@ -32,17 +32,20 @@ const claimMax = 100
 // (SKIP LOCKED on Postgres, so two claimers never wait on each other), and
 // leases each until the database's now plus the lease. One call takes at most
 // claimMax runs.
-func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, error) {
+func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 	if err := b.serveAll(ctx, req); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if req.Max <= 0 || len(req.Flows) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	req.Max = min(req.Max, claimMax)
-	var out []engine.Claimed
+	var (
+		out     []engine.Claimed
+		changes []journal.Change // of the runs the claim ended itself
+	)
 	err := b.s.inTxLane(ctx, laneClaim, func(ctx context.Context, x *sqlTx) error {
-		out = out[:0]
+		out, changes = nil, nil
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -62,13 +65,14 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 			if ok {
 				out = append(out, c)
 			}
+			changes = append(changes, c.Begun.Changes...)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, changes, nil
 }
 
 // candidates reads up to n due runs a claim may take, by priority, then
@@ -338,8 +342,8 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req eng
 	}
 	bg, err := b.s.Store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
-	if err != nil || bg.Lease == (journal.Lease{}) {
-		return engine.Claimed{}, false, err
+	if err != nil || bg.Lease == (journal.Lease{}) { // refused, or ended by the claim itself: its changes say so
+		return engine.Claimed{Begun: bg}, false, err
 	}
 	m := x.rows[id]
 	m.leaseUntil, m.holder, m.blocked, m.recheck, m.outside = nanos(now.Add(req.Lease)), req.Node, "", 0, 0

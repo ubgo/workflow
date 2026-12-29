@@ -26,7 +26,8 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRun
 }
 
 // SettleTx implements engine.TxBackend: the settlement commits with the
-// caller's own writes, or not at all.
-func (b *Backend) SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) error {
-	return b.s.onTx(ctx, tx, func(ctx context.Context, x *sqlTx) error { return b.settle(ctx, x, lease, s, nil) })
+// caller's own writes, or not at all. So do the changes it answers.
+func (b *Backend) SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) (cs []journal.Change, err error) {
+	err = b.s.onTx(ctx, tx, func(ctx context.Context, x *sqlTx) error { cs, err = b.settle(ctx, x, lease, s, nil); return err })
+	return committed(cs, err)
 }

@@ -121,9 +121,10 @@ func (b *Backend) keyFree(x *sqlTx, st *journal.RunState) error {
 }
 
 // Settle implements engine.Backend.
-func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) error {
+func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) (cs []journal.Change, err error) {
 	relock := false // set when a first try found the subtree must be locked first
-	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error { return b.settle(ctx, x, lease, s, &relock) })
+	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error { cs, err = b.settle(ctx, x, lease, s, &relock); return err })
+	return committed(cs, err)
 }
 
 // settle is Settle inside a transaction: the journal's rule, then the
@@ -137,58 +138,59 @@ func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Set
 // app's own transaction, which cannot be run again, and the journal then
 // locks the children after the run; Postgres breaks the rare cycle that
 // makes.
-func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s journal.Settlement, relock *bool) error {
+func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s journal.Settlement, relock *bool) ([]journal.Change, error) {
 	down := goesDown(s, relock != nil && *relock)
 	if down {
 		if _, err := x.lockTree(s.Run); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	st, err := x.Run(s.Run)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if st == nil {
-		return notFound(s.Run)
+		return nil, notFound(s.Run)
 	}
 	if !down && st.CancelAsked && len(st.Children) > 0 && relock != nil && x.s.pg() {
 		*relock = true
-		return errRelock
+		return nil, errRelock
 	}
 	if err := b.operatorLeaseEnded(x, st); err != nil {
-		return err
+		return nil, err
 	}
 	// The settle carries its commit time (6.2): the end, changed and due times
 	// are the database's now in this transaction; Settlement.Now, the engine's
 	// reading when it built the settlement, never decides them.
 	if s.Now, err = x.now(); err != nil {
-		return err
+		return nil, err
 	}
 	if s.Continue != nil { // the next generation's target, judged on the flow row as it is now
 		c := *s.Continue
 		if c.Target, c.ContinueFrom, err = x.continueTarget(st); err != nil {
-			return err
+			return nil, err
 		}
 		s.Continue = &c
 	}
-	if err := b.s.Store.Settle(ctx, lease, s); err != nil {
-		return err
+	cs, err := b.s.Store.Settle(ctx, lease, s)
+	if err != nil {
+		return nil, err
 	}
 	if st, err = x.Run(s.Run); err != nil { // the state the settle wrote
-		return err
+		return nil, err
 	}
 	x.rows[s.Run].leaseUntil = 0
 	switch {
 	case s.Abandon, s.Continue != nil:
 	case st.Status == journal.RunWaiting || st.Status == journal.RunQueued:
-		return x.release(s.Run, true)
+		return cs, x.release(s.Run, true)
 	}
-	return nil
+	return cs, nil
 }
 
 // Resume implements engine.Backend.
-func (b *Backend) Resume(ctx context.Context, id workflow.RunID) error {
-	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
+	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -200,16 +202,17 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) error {
 		if err := x.lockParentGroup(st); err != nil {
 			return err
 		}
-		if err := b.s.Store.Resume(ctx, id, now); err != nil {
+		if cs, err = b.s.Store.Resume(ctx, id, now); err != nil {
 			return err
 		}
 		return x.release(id, false)
 	})
+	return committed(cs, err)
 }
 
 // Cancel implements engine.Backend.
-func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) error {
-	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
+	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -217,8 +220,10 @@ func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) error {
 		if _, err := x.lockDown(id); err != nil { // the lock order (design 6.5)
 			return err
 		}
-		return b.s.Store.Cancel(ctx, id, now)
+		cs, err = b.s.Store.Cancel(ctx, id, now)
+		return err
 	})
+	return committed(cs, err)
 }
 
 // endOperatorHold frees the key of a done run whose operator lease has

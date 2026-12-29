@@ -25,7 +25,7 @@ func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 			InputFP: "sha256:rn", Codec: "json", KeyHash: "sha256", Version: 1}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+		got, _, err := be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
 			Flows: map[string]engine.ServedFlow{"rn": {Versions: []engine.ServedVersion{{Version: 1}}}}})
 		if err != nil || len(got) != 1 {
 			t.Fatalf("claim: %d runs, %v", len(got), err)

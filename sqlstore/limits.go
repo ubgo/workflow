@@ -298,10 +298,11 @@ func (x *sqlTx) strings(q string, args ...any) ([]string, error) {
 
 // Admit implements engine.Limiter: all of the run's keys or none, in one
 // transaction under its lease. A refused run is given back queued in the
-// same transaction: its lease ends and no try is counted.
-func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
-	var ok bool
-	err := b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+// same transaction: its lease ends and no try is counted, and it ends there
+// when it was asked to cancel.
+func (b *Backend) Admit(ctx context.Context, a engine.Admission) (ok bool, cs []journal.Change, err error) {
+	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		ok, cs = false, nil
 		st, err := x.Run(a.Run)
 		if err != nil {
 			return err
@@ -314,9 +315,11 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, error) {
 		if ok, err = x.admit(a); err != nil || ok {
 			return err
 		}
-		return b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true}, nil) // in the claim: the run is locked already
+		cs, err = b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true}, nil) // in the claim: the run is locked already
+		return err
 	})
-	return ok, err
+	cs, err = committed(cs, err)
+	return ok && err == nil, cs, err
 }
 
 // admit is Admit inside its transaction.

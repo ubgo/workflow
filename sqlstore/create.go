@@ -77,11 +77,21 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engin
 	if nr.Key != "" {
 		c, found, err := b.byKey(x, nr)
 		if err != nil || found {
-			if err == nil && nr.Parent != nil && !c.Pruned { // a child's start again: the store's rule
+			switch {
+			case err != nil || nr.Parent == nil:
+				return c, err
+			case nr.Refused != nil && (c.Pruned || !startedBy(x.runs[c.ID], nr.Parent)): // refused below
+			case c.Pruned: // the parent's call gets a failed end (6.2.3)
+				c.Changes, err = b.endUnstarted(ctx, x, journal.Pruned(nr.Flow, nr.Key, c.ID, c.Status), nr.Parent)
+				return c, err
+			default: // a child's start again: the store's rule
 				return b.startAgain(ctx, x, c.ID, nr)
 			}
-			return c, err
 		}
+	}
+	if nr.Refused != nil {
+		cs, err := b.endUnstarted(ctx, x, journal.Unstarted{Flow: nr.Flow, Key: nr.Key, Err: nr.Refused}, nr.Parent)
+		return engine.Created{Status: journal.RunFailed, Existing: true, Changes: cs}, err
 	}
 	version, nr, err := b.pinFor(x, nr)
 	if err != nil {
@@ -106,7 +116,22 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr engine.NewRun) (engin
 			return engine.Created{}, err
 		}
 	}
-	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status}, nil
+	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: bg.Changes}, nil
+}
+
+// startedBy reports whether the run was started by this very call.
+func startedBy(st *journal.RunState, p *journal.Parent) bool {
+	return st != nil && st.Parent != nil && st.Parent.Address == p.Address
+}
+
+// endUnstarted gives a parent's call a failed end for a child no run stands
+// for: refused for good, or pruned (design 6.2.3).
+func (b *Backend) endUnstarted(ctx context.Context, x *sqlTx, u journal.Unstarted, p *journal.Parent) ([]journal.Change, error) {
+	now, err := x.now()
+	if err != nil {
+		return nil, err
+	}
+	return b.s.Store.EndUnstarted(ctx, u, p, now)
 }
 
 // fill sets what a new run keeps beside its journal state: its instance,
@@ -119,7 +144,7 @@ func (b *Backend) fill(ctx context.Context, x *sqlTx, nr engine.NewRun, now time
 	}
 	st.DueAt = now
 	if nr.DueAt.After(now) {
-		st.DueAt = nr.DueAt
+		st.DueAt, st.TimeoutFrom = nr.DueAt, nr.DueAt // a delayed run's timeout counts from its due time
 	}
 	m.keepKey, m.library, m.source, m.tick, m.queue, m.priority = nr.KeepKey, nr.LibraryKey, nr.Source, nanos(nr.Tick), nr.Queue, int64(nr.Priority)
 	paused, err := x.pausedFor(nr.Flow, nr.Queue)
@@ -131,7 +156,8 @@ func (b *Backend) fill(ctx context.Context, x *sqlTx, nr engine.NewRun, now time
 		return err
 	}
 	if nr.Signal != nil {
-		return b.Deliver(ctx, nr.ID, *nr.Signal)
+		_, err := b.Deliver(ctx, nr.ID, *nr.Signal)
+		return err
 	}
 	return nil
 }
@@ -196,7 +222,7 @@ func (b *Backend) startAgain(ctx context.Context, x *sqlTx, id workflow.RunID, n
 			return engine.Created{}, err
 		}
 	}
-	return engine.Created{ID: id, Existing: true, Status: bg.Status}, nil
+	return engine.Created{ID: id, Existing: true, Status: bg.Status, Stopping: bg.Stopping, Changes: bg.Changes}, nil
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or
@@ -228,7 +254,7 @@ func (b *Backend) pinFor(x *sqlTx, nr engine.NewRun) (int, engine.NewRun, error)
 	if ramp > 0 && rampShare(nr.ID) < pct {
 		version = ramp
 	}
-	var ds map[int]engine.ServedVersion
+	var ds map[int]keptVersion
 	if defaults.Valid && defaults.String != "" {
 		if err := json.Unmarshal([]byte(defaults.String), &ds); err != nil {
 			return 0, nr, fmt.Errorf("sqlstore: flow %s defaults: %w", nr.Flow, err)

@@ -40,11 +40,11 @@ func TestCancelMatchingInChunks(t *testing.T) {
 		}
 		runs = append(runs, queryRun(map[string]string{"team": "b"}))
 		createRuns(t, be, runs...)
-		n, err := be.CancelMatching(ctx, engine.RunQuery{Labels: map[string]string{"team": "a"}, Limit: 700})
+		n, _, err := be.CancelMatching(ctx, engine.RunQuery{Labels: map[string]string{"team": "a"}, Limit: 700})
 		if err != nil || n != 700 {
 			t.Fatalf("CancelMatching with Limit 700: %d, %v", n, err)
 		}
-		n, err = be.CancelMatching(ctx, engine.RunQuery{Labels: map[string]string{"team": "a"}})
+		n, _, err = be.CancelMatching(ctx, engine.RunQuery{Labels: map[string]string{"team": "a"}})
 		if err != nil || n != 500 {
 			t.Fatalf("CancelMatching of the rest: %d, %v; want 500", n, err)
 		}

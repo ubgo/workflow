@@ -196,11 +196,11 @@ func (m *mortal) Put(ctx context.Context, run journal.RunID, l journal.Lease, re
 	return nil
 }
 
-func (m *mortal) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) error {
+func (m *mortal) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	m.point()
-	err := m.Backend.Settle(ctx, l, s)
+	cs, err := m.Backend.Settle(ctx, l, s)
 	m.point()
-	return err
+	return cs, err
 }
 
 func (m *mortal) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Created, error) {
@@ -210,28 +210,28 @@ func (m *mortal) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Cr
 	return out, err
 }
 
-func (m *mortal) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) error {
+func (m *mortal) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) ([]journal.Change, error) {
 	m.point()
-	err := m.Backend.Deliver(ctx, run, sig)
+	cs, err := m.Backend.Deliver(ctx, run, sig)
 	m.point()
-	return err
+	return cs, err
 }
 
-func (m *mortal) Admit(ctx context.Context, a engine.Admission) (bool, error) {
+func (m *mortal) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
 	m.point()
-	ok, err := m.Backend.Admit(ctx, a)
+	ok, cs, err := m.Backend.Admit(ctx, a)
 	m.point()
-	return ok, err
+	return ok, cs, err
 }
 
 // Claim counts only a claim that took runs: an empty poll is not a point
 // another run of the case would meet at the same count.
-func (m *mortal) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, error) {
-	out, err := m.Backend.Claim(ctx, req)
+func (m *mortal) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+	out, cs, err := m.Backend.Claim(ctx, req)
 	if len(out) > 0 {
 		m.point()
 	}
-	return out, err
+	return out, cs, err
 }
 
 func (m *mortal) Renew(ctx context.Context, run journal.RunID, l journal.Lease, d time.Duration) (bool, error) {

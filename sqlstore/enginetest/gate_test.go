@@ -49,7 +49,7 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 		return r
 	}
 	create()
-	got, err := be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: time.Hour, Holds: []string{"codec:json"}, LiveWithin: time.Hour,
+	got, _, err := be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: time.Hour, Holds: []string{"codec:json"}, LiveWithin: time.Hour,
 		Flows: map[string]engine.ServedFlow{"wq": {Versions: []engine.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("claim: %d runs, %v", len(got), err)
@@ -115,7 +115,7 @@ func TestRenewalPassesAFullPool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := be.Claim(ctx, planClaim(1))
+	got, _, err := be.Claim(ctx, planClaim(1))
 	if err != nil || len(got) != 1 {
 		t.Fatalf("claim: %d runs, %v", len(got), err)
 	}
@@ -136,7 +136,7 @@ func TestRenewalPassesAFullPool(t *testing.T) {
 	for i := range signals {
 		wg.Go(func() {
 			sig := journal.Record{ID: "go", DeliveryID: "s" + strconv.Itoa(i), Output: []byte(`1`), Codec: "json"}
-			if err := be.Deliver(ctx, stuck, sig); err != nil {
+			if _, err := be.Deliver(ctx, stuck, sig); err != nil {
 				t.Errorf("deliver %d: %v", i, err)
 			}
 		})
@@ -156,7 +156,7 @@ func TestRenewalPassesAFullPool(t *testing.T) {
 	if _, err := be.Renew(quick, held.Row.ID, held.Lease, time.Minute); err != nil {
 		t.Errorf("a renewal behind %d waiting signals: %v", signals, err)
 	}
-	if _, err := be.Claim(quick, planClaim(1)); err != nil {
+	if _, _, err := be.Claim(quick, planClaim(1)); err != nil {
 		t.Errorf("a claim behind %d waiting signals: %v", signals, err)
 	}
 	if err := tx.Rollback(); err != nil {

@@ -37,12 +37,12 @@ func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 			return cs[0].ID
 		}
 		old := create()
-		cs, err := be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+		cs, _, err := be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
 			Flows: map[string]engine.ServedFlow{"op-key": {Versions: []engine.ServedVersion{{Version: 1}}}}})
 		if err != nil || len(cs) != 1 {
 			t.Fatalf("claim: %d runs, %v", len(cs), err)
 		}
-		if err := be.Settle(ctx, cs[0].Lease, journal.Settlement{Run: old, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
+		if _, err := be.Settle(ctx, cs[0].Lease, journal.Settlement{Run: old, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
 			t.Fatal(err)
 		}
 		lease, err := be.AcquireForOperator(ctx, old) // the operator's process dies here
@@ -57,10 +57,10 @@ func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 		if next == old {
 			t.Fatalf("a start after the operator lease ended returned the old run %s: its key is held for good", old)
 		}
-		if err := be.Reset(ctx, old, lease, journal.ResetRequest{From: journal.FromBody, Now: clk.Now()}); !errors.Is(err, journal.ErrLeaseLost) {
+		if _, err := be.Reset(ctx, old, lease, journal.ResetRequest{From: journal.FromBody, Now: clk.Now()}); !errors.Is(err, journal.ErrLeaseLost) {
 			t.Fatalf("a reset under the ended operator lease: %v, want ErrLeaseLost", err)
 		}
-		if err := be.Settle(ctx, lease, journal.Settlement{Run: old, Abandon: true}); !errors.Is(err, journal.ErrLeaseLost) {
+		if _, err := be.Settle(ctx, lease, journal.Settlement{Run: old, Abandon: true}); !errors.Is(err, journal.ErrLeaseLost) {
 			t.Fatalf("a give-back under the ended operator lease: %v, want ErrLeaseLost", err)
 		}
 		for id, want := range map[workflow.RunID]journal.RunStatus{old: journal.RunDone, next: journal.RunQueued} {
@@ -75,12 +75,12 @@ func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 
 		// With no start in between, the late reset is refused too: the lease's
 		// time is up even though nothing moved its token on.
-		cs, err = be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+		cs, _, err = be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
 			Flows: map[string]engine.ServedFlow{"op-key": {Versions: []engine.ServedVersion{{Version: 1}}}}})
 		if err != nil || len(cs) != 1 || cs[0].Row.ID != next {
 			t.Fatalf("claim of the new run: %d runs, %v", len(cs), err)
 		}
-		if err := be.Settle(ctx, cs[0].Lease, journal.Settlement{Run: next, Status: journal.RunDone, Output: []byte(`2`)}); err != nil {
+		if _, err := be.Settle(ctx, cs[0].Lease, journal.Settlement{Run: next, Status: journal.RunDone, Output: []byte(`2`)}); err != nil {
 			t.Fatal(err)
 		}
 		lease, err = be.AcquireForOperator(ctx, next)
@@ -88,7 +88,7 @@ func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		clk.Advance(6 * time.Minute)
-		if err := be.Reset(ctx, next, lease, journal.ResetRequest{From: journal.FromBody, Now: clk.Now()}); !errors.Is(err, journal.ErrLeaseLost) {
+		if _, err := be.Reset(ctx, next, lease, journal.ResetRequest{From: journal.FromBody, Now: clk.Now()}); !errors.Is(err, journal.ErrLeaseLost) {
 			t.Fatalf("a reset under an operator lease whose time is up: %v, want ErrLeaseLost", err)
 		}
 		if r, err := be.Get(ctx, workflow.RunRef{ID: next}); err != nil || r.Status != journal.RunDone {

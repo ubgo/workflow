@@ -48,13 +48,13 @@ type watched struct {
 	noRenew  atomic.Bool
 }
 
-func (b *watched) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, error) {
+func (b *watched) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 	if b.noRenew.Load() && b.took() {
-		return nil, nil // out of reach: after its one claim it takes nothing more
+		return nil, nil, nil // out of reach: after its one claim it takes nothing more
 	}
-	out, err := b.Backend.Claim(ctx, req)
+	out, cs, err := b.Backend.Claim(ctx, req)
 	if len(out) == 0 {
-		return out, err
+		return out, cs, err
 	}
 	now, nerr := b.Backend.Now(ctx)
 	b.mu.Lock()
@@ -65,7 +65,7 @@ func (b *watched) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 		}
 		b.leaseEnd[c.Row.ID] = c.Row.LeaseEnd
 	}
-	return out, err
+	return out, cs, err
 }
 
 func (b *watched) Renew(ctx context.Context, run journal.RunID, l journal.Lease, d time.Duration) (bool, error) {

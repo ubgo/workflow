@@ -466,7 +466,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 	if final := st.Status.Ended(); final != m.final {
 		if final && !created {
 			// the run ended: its children that waited for it may be pruned
-			if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET prune_wait = NULL WHERE parent = ? AND prune_wait = 1"), string(st.Run)); err != nil {
+			if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET prune_wait = NULL WHERE parent = ? AND prune_wait = ?"), string(st.Run), int64(waitLive)); err != nil {
 				return err
 			}
 		}

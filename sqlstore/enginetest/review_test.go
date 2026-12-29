@@ -44,7 +44,7 @@ func TestClaimSkipsRunsItCannotOpen(t *testing.T) {
 		if _, err := be.Create(ctx, open); err != nil {
 			t.Fatal(err)
 		}
-		cs, err := be.Claim(ctx, reviewClaim("needs", 1))
+		cs, _, err := be.Claim(ctx, reviewClaim("needs", 1))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,7 +53,7 @@ func TestClaimSkipsRunsItCannotOpen(t *testing.T) {
 		}
 		withKey := reviewClaim("needs", 100)
 		withKey.Holds = append(withKey.Holds, "hash:other")
-		cs, err = be.Claim(ctx, withKey)
+		cs, _, err = be.Claim(ctx, withKey)
 		if err != nil || len(cs) != 40 {
 			t.Fatalf("a worker holding the key claimed %d of 40, %v", len(cs), err)
 		}
@@ -107,7 +107,7 @@ func TestRenewKeepsItsDeadline(t *testing.T) {
 	if _, err := be.Create(ctx, reviewRun("renew", "sha256")); err != nil {
 		t.Fatal(err)
 	}
-	cs, err := be.Claim(ctx, reviewClaim("renew", 1))
+	cs, _, err := be.Claim(ctx, reviewClaim("renew", 1))
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("claim: %d, %v", len(cs), err)
 	}
@@ -179,7 +179,7 @@ func TestPauseRacesCreate(t *testing.T) {
 		wg.Wait()
 		req := reviewClaim("pause", 10)
 		req.Queues = []string{q}
-		cs, err := a.Claim(ctx, req)
+		cs, _, err := a.Claim(ctx, req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +208,7 @@ func TestCreatedRunIsDueAtOnce(t *testing.T) {
 			if _, err := be.Create(ctx, reviewRun("due", "sha256")); err != nil {
 				t.Fatal(err)
 			}
-			cs, err := be.Claim(ctx, reviewClaim("due", 1))
+			cs, _, err := be.Claim(ctx, reviewClaim("due", 1))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -233,7 +233,7 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 			"plain": {Versions: []engine.ServedVersion{{Version: 1, Queue: "slow", Priority: 3}}},
 			"skip":  {Versions: []engine.ServedVersion{{Version: 1, SkipWhenFull: true}}},
 		}
-		if _, err := be.Claim(ctx, req); err != nil {
+		if _, _, err := be.Claim(ctx, req); err != nil {
 			t.Fatal(err)
 		}
 		nr := reviewRun("plain", "sha256")
@@ -284,7 +284,7 @@ func TestOperatorHoldsAWaitingRun(t *testing.T) {
 		if _, err := be.Create(ctx, nr); err != nil {
 			t.Fatal(err)
 		}
-		cs, err := be.Claim(ctx, reviewClaim("op", 1))
+		cs, _, err := be.Claim(ctx, reviewClaim("op", 1))
 		if err != nil || len(cs) != 1 {
 			t.Fatalf("claim: %d, %v", len(cs), err)
 		}
@@ -292,14 +292,14 @@ func TestOperatorHoldsAWaitingRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := be.Settle(ctx, cs[0].Lease, journal.Settlement{Run: nr.ID, Status: journal.RunWaiting, DueAt: now.Add(300 * time.Millisecond)}); err != nil {
+		if _, err := be.Settle(ctx, cs[0].Lease, journal.Settlement{Run: nr.ID, Status: journal.RunWaiting, DueAt: now.Add(300 * time.Millisecond)}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := be.AcquireForOperator(ctx, nr.ID); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(600 * time.Millisecond)
-		cs, err = be.Claim(ctx, reviewClaim("op", 1))
+		cs, _, err = be.Claim(ctx, reviewClaim("op", 1))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -323,18 +323,18 @@ func TestAdmitNeedsARunningRun(t *testing.T) {
 		}
 		req := reviewClaim("adm", 1)
 		req.Lease = 200 * time.Millisecond
-		cs, err := be.Claim(ctx, req)
+		cs, _, err := be.Claim(ctx, req)
 		if err != nil || len(cs) != 1 {
 			t.Fatalf("claim: %d, %v", len(cs), err)
 		}
-		if err := be.Cancel(ctx, nr.ID); err != nil {
+		if _, err := be.Cancel(ctx, nr.ID); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(400 * time.Millisecond)
-		if _, err := be.Claim(ctx, req); err != nil {
+		if _, _, err := be.Claim(ctx, req); err != nil {
 			t.Fatal(err)
 		}
-		_, err = be.Admit(ctx, engine.Admission{Run: nr.ID, Lease: cs[0].Lease, Keys: nr.Limits})
+		_, _, err = be.Admit(ctx, engine.Admission{Run: nr.ID, Lease: cs[0].Lease, Keys: nr.Limits})
 		if !errors.Is(err, journal.ErrLeaseLost) {
 			t.Fatalf("an admission under the dead holder's lease: %v, want ErrLeaseLost", err)
 		}

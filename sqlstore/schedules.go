@@ -121,16 +121,25 @@ func (x *sqlTx) writeSched(r engine.ScheduleRow, insert bool) error {
 
 // PutSchedule implements engine.Scheduler, under the rules of the memory
 // backend: code writes under a higher revision only; an operator changes
-// spec, input and options and keeps revision, hash, pause and last tick.
+// spec, input and options and keeps revision, hash, pause and last tick, and
+// puts a name nobody declared at revision 0.
 func (b *Backend) PutSchedule(ctx context.Context, row engine.ScheduleRow, byOperator bool) error {
 	return b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
 		old, err := x.lockSched(row.Def.Flow, row.Def.Name)
 		if err != nil {
 			return err
 		}
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
+		if old != nil && !old.Next.IsZero() && !old.Next.After(now) {
+			row.Next = old.Next // due: the tick is still to fire, or to be passed over by its misfire policy
+		}
 		switch {
-		case old == nil && byOperator:
-			return schedNotFound(row.Def.Flow, row.Def.Name)
+		case old == nil && byOperator: // below every revision code may declare
+			row.Def.Revision, row.Hash = 0, ""
+			return x.writeSched(row, true)
 		case old == nil:
 			return x.writeSched(row, true)
 		case byOperator:

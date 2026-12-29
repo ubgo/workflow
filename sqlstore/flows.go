@@ -27,9 +27,16 @@ type flowRow struct {
 	rampPct    int
 	rev        int64
 	liveWithin time.Duration
-	defaults   map[int]engine.ServedVersion
+	defaults   map[int]keptVersion
 	log        []engine.VersionChange
 	created    bool
+}
+
+// keptVersion is a version's defaults as the flow row keeps them, with when
+// the worker they came from started (ServedFlow.Since).
+type keptVersion struct {
+	engine.ServedVersion
+	Since time.Time
 }
 
 // nodeRow is one node's row on a flow.
@@ -50,7 +57,7 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 	q := s.sql("SELECT mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog FROM " + s.name(tblFlows) + " WHERE name = ?" + s.forUpdate())
 	err := x.tx.QueryRowContext(x.ctx, q, name).Scan(&f.mode, &f.current, &f.ramp, &f.rampPct, &f.rev, &within, &defaults, &vlog)
 	if errors.Is(err, sql.ErrNoRows) {
-		f.mode, f.defaults, f.created = "fleet", map[int]engine.ServedVersion{}, true
+		f.mode, f.defaults, f.created = "fleet", map[int]keptVersion{}, true
 		return f, nil
 	}
 	if err != nil {
@@ -64,7 +71,7 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 		return nil, fmt.Errorf("sqlstore: flow %s version log: %w", name, err)
 	}
 	if f.defaults == nil {
-		f.defaults = map[int]engine.ServedVersion{}
+		f.defaults = map[int]keptVersion{}
 	}
 	return f, nil
 }
@@ -185,7 +192,7 @@ func (b *Backend) serveAll(ctx context.Context, req engine.ClaimRequest) error {
 			continue
 		}
 		err = b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
-			return x.serve(name, req.Node, f, string(served), req.LiveWithin)
+			return x.serve(name, f, string(served), req)
 		})
 		if err != nil {
 			return err
@@ -200,13 +207,13 @@ func (b *Backend) due(flow, node, served string, within time.Duration) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	last, ok := b.seen[flow+"\x00"+node]
-	return !ok || last.served != served || within <= 0 || time.Since(last.at) >= within/4
+	return !ok || last.served != served || within <= 0 || b.s.clock.now().Sub(last.at) >= within/4
 }
 
 func (b *Backend) mark(flow, node, served string, within time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.seen[flow+"\x00"+node] = seenNode{at: time.Now(), served: served, within: within}
+	b.seen[flow+"\x00"+node] = seenNode{at: b.s.clock.now(), served: served, within: within}
 }
 
 // renewGap is how often a renewal writes its node's time: a quarter of
@@ -216,21 +223,24 @@ func renewGap(last seenNode) time.Duration { return max(time.Second, last.within
 
 // serve writes a node's claim on a flow's row and, in fleet mode, moves
 // the current version to the highest one every live node serves.
-func (x *sqlTx) serve(name, node string, f engine.ServedFlow, served string, within time.Duration) error {
+func (x *sqlTx) serve(name string, f engine.ServedFlow, served string, req engine.ClaimRequest) error {
 	row, err := x.lockFlow(name)
 	if err != nil {
 		return err
+	}
+	if row.created && req.Manual {
+		row.mode = "set"
 	}
 	now, err := x.now()
 	if err != nil {
 		return err
 	}
-	if within > 0 {
-		row.liveWithin = within
+	if req.LiveWithin > 0 {
+		row.liveWithin = req.LiveWithin
 	}
 	for _, v := range f.Versions {
-		if _, ok := row.defaults[v.Version]; !ok { // a claim never brings back a version's older defaults
-			row.defaults[v.Version] = v
+		if old, ok := row.defaults[v.Version]; !ok || f.Since.After(old.Since) { // a claim never brings back a version's older defaults
+			row.defaults[v.Version] = keptVersion{ServedVersion: v, Since: f.Since}
 		}
 	}
 	if row.created {
@@ -238,10 +248,10 @@ func (x *sqlTx) serve(name, node string, f engine.ServedFlow, served string, wit
 			return err
 		}
 	}
-	if err := x.upsertNode(name, node, now, served, row.liveWithin); err != nil {
+	if err := x.upsertNode(name, req.Node, now, served, row.liveWithin); err != nil {
 		return err
 	}
-	if row.mode == "fleet" {
+	if row.mode == "fleet" || row.current == 0 { // a row born in manual mode still gets its first current version
 		nodes, err := x.nodes(name)
 		if err != nil {
 			return err
@@ -285,7 +295,7 @@ func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
 	b.mu.Lock()
 	last, ok := b.seen[flow+"\x00"+node]
 	b.mu.Unlock()
-	if ok && time.Since(last.at) < renewGap(last) {
+	if ok && b.s.clock.now().Sub(last.at) < renewGap(last) {
 		return nil
 	}
 	s := b.s
@@ -303,7 +313,7 @@ func (b *Backend) renewedAt(flow, node string) {
 	b.mu.Lock()
 	last, ok := b.seen[flow+"\x00"+node]
 	b.mu.Unlock()
-	if ok && time.Since(last.at) < renewGap(last) {
+	if ok && b.s.clock.now().Sub(last.at) < renewGap(last) {
 		return
 	}
 	b.mark(flow, node, last.served, last.within)
@@ -431,7 +441,7 @@ func (b *Backend) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (eng
 				row.current = row.fleetVersion(nodes, now)
 			}
 			row.rev++
-			row.log = appendLog(row.log, engine.VersionChange{At: now, By: op.By, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
+			row.log = appendLog(row.log, engine.VersionChange{At: now, By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
 		}
 		if op.Change || row.created {
 			if err := x.saveFlow(row); err != nil {

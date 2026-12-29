@@ -16,6 +16,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
@@ -152,6 +153,13 @@ func (d *diff) served() map[string]engine.ServedFlow {
 		default:
 			out[f] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}, {Version: 2, ContinueFrom: 1}}}
 		}
+		if g, ok := out[f]; ok { // a worker's start, and the defaults its build declares
+			g.Since = time.Date(2027, 1, 4, 8, d.rnd.IntN(3), 0, 0, time.UTC)
+			for i := range g.Versions {
+				g.Versions[i].Priority = d.rnd.IntN(3)
+			}
+			out[f] = g
+		}
 	}
 	return out
 }
@@ -159,7 +167,7 @@ func (d *diff) served() map[string]engine.ServedFlow {
 // step makes one random call on both backends and compares.
 func (d *diff) step(i int) {
 	ctx := d.ctx
-	switch op := d.rnd.IntN(100); {
+	switch op := d.rnd.IntN(108); {
 	case op < 15:
 		runs := []engine.NewRun{d.newRun()}
 		if d.rnd.IntN(4) == 0 {
@@ -195,7 +203,9 @@ func (d *diff) step(i int) {
 		}
 	case op < 32:
 		req := engine.ClaimRequest{Node: d.pick("n1", "n2"), Flows: d.served(), Max: 1 + d.rnd.IntN(3),
-			Lease: time.Duration(1+d.rnd.IntN(4)) * time.Second, LiveWithin: 30 * time.Second}
+			Lease: time.Duration(1+d.rnd.IntN(4)) * time.Second, Manual: d.rnd.IntN(2) == 0}
+		// LiveWithin 0: every claim writes its node, where sqlstore otherwise
+		// writes one at most each quarter of it and memory at every claim.
 		if d.rnd.IntN(4) == 0 {
 			req.Queues = []string{d.pick("", "q1")}
 		}
@@ -204,8 +214,9 @@ func (d *diff) step(i int) {
 			req.Max = 1000
 		}
 		d.note("claim %+v (all: %v)", req, loose)
-		a, ea := d.mem.Claim(ctx, req)
-		b, eb := d.sql.Claim(ctx, req)
+		a, ca, ea := d.mem.Claim(ctx, req)
+		b, cb, eb := d.sql.Claim(ctx, req)
+		d.changes("claim", ca, cb)
 		if d.same("claim", ea, eb) && ea == nil {
 			if loose {
 				sortClaims(a)
@@ -243,8 +254,9 @@ func (d *diff) step(i int) {
 			s.Status = journal.RunCancelled
 		}
 		d.note("settle %s token %s %+v", id, l.Token, s)
-		ea := d.mem.Settle(ctx, l, s)
-		eb := d.sql.Settle(ctx, l, s)
+		ca, ea := d.mem.Settle(ctx, l, s)
+		cb, eb := d.sql.Settle(ctx, l, s)
+		d.changes("settle", ca, cb)
 		d.same("settle", ea, eb)
 		delete(d.leases, id)
 	case op < 54:
@@ -285,8 +297,9 @@ func (d *diff) step(i int) {
 			d.note("  skipped: the run is %s", row.Status)
 			return
 		}
-		x, ea := d.mem.Admit(ctx, a)
-		y, eb := d.sql.Admit(ctx, a)
+		x, ca, ea := d.mem.Admit(ctx, a)
+		y, cb, eb := d.sql.Admit(ctx, a)
+		d.changes("admit", ca, cb)
 		if d.same("admit", ea, eb) && ea == nil {
 			d.eq("admit", x, y)
 			if !x {
@@ -297,15 +310,24 @@ func (d *diff) step(i int) {
 		id := d.anyID()
 		sig := journal.Record{ID: "go", DeliveryID: fmt.Sprintf("s%d", i), Output: []byte(`1`), Codec: "json", At: d.clk.Now()}
 		d.note("deliver %s", id)
-		d.same("deliver", d.mem.Deliver(ctx, id, sig), d.sql.Deliver(ctx, id, sig))
+		ca, ea := d.mem.Deliver(ctx, id, sig)
+		cb, eb := d.sql.Deliver(ctx, id, sig)
+		d.same("deliver", ea, eb)
+		d.changes("deliver", ca, cb)
 	case op < 71:
 		id := d.anyID()
 		d.note("cancel %s", id)
-		d.same("cancel", d.mem.Cancel(ctx, id), d.sql.Cancel(ctx, id))
+		ca, ea := d.mem.Cancel(ctx, id)
+		cb, eb := d.sql.Cancel(ctx, id)
+		d.same("cancel", ea, eb)
+		d.changes("cancel", ca, cb)
 	case op < 73:
 		id := d.anyID()
 		d.note("resume %s", id)
-		d.same("resume", d.mem.Resume(ctx, id), d.sql.Resume(ctx, id))
+		ca, ea := d.mem.Resume(ctx, id)
+		cb, eb := d.sql.Resume(ctx, id)
+		d.same("resume", ea, eb)
+		d.changes("resume", ca, cb)
 	case op < 85:
 		dur := time.Duration(d.rnd.IntN(2500)) * time.Millisecond
 		d.note("advance %v", dur)
@@ -359,10 +381,10 @@ func (d *diff) step(i int) {
 		// id, sqlstore by end time, design 6.9), so the calls run until each
 		// takes fewer than n: then both pruned the same set, and the totals
 		// and every later read agree.
-		total := func(p func(context.Context, time.Time, int) (int, error)) (int, error) {
+		total := func(p func(context.Context, engine.PruneRequest) (int, error)) (int, error) {
 			sum := 0
 			for range 10000 {
-				k, err := p(ctx, before, n)
+				k, err := p(ctx, engine.PruneRequest{Before: before, N: n})
 				sum += k
 				if err != nil || k < n {
 					return sum, err
@@ -379,6 +401,30 @@ func (d *diff) step(i int) {
 		id, v := d.anyID(), 1+d.rnd.IntN(2)
 		d.note("move %s %d", id, v)
 		d.same("move", d.mem.Move(ctx, id, v), d.sql.Move(ctx, id, v))
+	case op < 102:
+		q := engine.RunQuery{Flow: d.pick("", "a", "b"), Limit: d.rnd.IntN(3)}
+		d.note("cancel matching %+v", q)
+		a, ca, ea := d.mem.CancelMatching(ctx, q)
+		b, cb, eb := d.sql.CancelMatching(ctx, q)
+		if d.same("cancel matching", ea, eb) {
+			d.eq("cancel matching", a, b)
+			d.changes("cancel matching", ca, cb)
+		}
+	case op < 105:
+		d.schedule()
+	case op < 106:
+		f := d.pick("a", "b")
+		cur, ea := d.mem.FlowVersion(ctx, engine.FlowVersionOp{Flow: f})
+		if ea != nil {
+			d.t.Fatal(ea)
+		}
+		o := engine.FlowVersionOp{Flow: f, Change: d.rnd.IntN(2) == 0, Rev: cur.Rev, Mode: d.pick("fleet", "set"), Current: 1 + d.rnd.IntN(2), By: "ops", Reason: d.pick("", "why")}
+		d.note("flow version %+v", o)
+		a, ea := d.mem.FlowVersion(ctx, o)
+		b, eb := d.sql.FlowVersion(ctx, o)
+		if d.same("flow version", ea, eb) {
+			d.eq("flow version", a, b)
+		}
 	default:
 		id := d.anyID()
 		d.note("operator %s", id)
@@ -388,12 +434,48 @@ func (d *diff) step(i int) {
 			d.eq("operator", a, b)
 			d.ops[id] = d.clk.Now().Add(5 * time.Minute)
 			if s := (journal.Settlement{Run: id, Abandon: true}); d.rnd.IntN(2) == 0 {
-				d.same("operator settle", d.mem.Settle(ctx, a, s), d.sql.Settle(ctx, b, s))
+				ca, ea := d.mem.Settle(ctx, a, s)
+				cb, eb := d.sql.Settle(ctx, b, s)
+				d.same("operator settle", ea, eb)
+				d.changes("operator settle", ca, cb)
 				delete(d.ops, id)
 			}
 		}
 	}
 	d.rows()
+}
+
+// schedule makes one random schedule call on both and compares every row.
+func (d *diff) schedule() {
+	ctx, now := d.ctx, d.clk.Now()
+	name := d.pick("s1", "s2")
+	switch d.rnd.IntN(4) {
+	case 0, 1:
+		row := engine.ScheduleRow{Hash: d.pick("h1", "h2"), Next: now.Add(time.Duration(d.rnd.IntN(4)-1) * time.Second),
+			Def: workflow.ScheduleDef{Flow: "a", Name: name, Spec: cron.Spec{Expr: "* * * * *"}, Revision: d.rnd.IntN(3)}}
+		op := d.rnd.IntN(2) == 0
+		d.note("put schedule %+v by operator %v", row, op)
+		d.same("put schedule", d.mem.PutSchedule(ctx, row, op), d.sql.PutSchedule(ctx, row, op))
+	case 2:
+		d.note("delete schedule %s", name)
+		d.same("delete schedule", d.mem.DeleteSchedule(ctx, "a", name), d.sql.DeleteSchedule(ctx, "a", name))
+	default:
+		rows, _ := d.mem.FireDue(ctx, 1)
+		if len(rows) == 1 {
+			r := rows[0]
+			d.note("advance schedule %s", r.Def.Name)
+			a, ea := d.mem.Advance(ctx, "a", r.Def.Name, r.Next, now.Add(time.Second), r.Next, "tick")
+			b, eb := d.sql.Advance(ctx, "a", r.Def.Name, r.Next, now.Add(time.Second), r.Next, "tick")
+			if d.same("advance", ea, eb) {
+				d.eq("advance", a, b)
+			}
+		}
+	}
+	a, ea := d.mem.ListSchedules(ctx)
+	b, eb := d.sql.ListSchedules(ctx)
+	if d.same("schedules", ea, eb) {
+		d.eq("schedules", a, b)
+	}
 }
 
 // reclaims reports whether a claim now may take a run whose lease ended
@@ -420,6 +502,17 @@ func (d *diff) reclaims() bool {
 
 func sortClaims(cs []engine.Claimed) {
 	sort.Slice(cs, func(i, j int) bool { return cs[i].Row.ID < cs[j].Row.ID })
+}
+
+// changes compares the status changes both answered, in any order.
+func (d *diff) changes(what string, a, b []journal.Change) {
+	d.t.Helper()
+	for _, cs := range [][]journal.Change{a, b} {
+		sort.Slice(cs, func(i, j int) bool { return cs[i].Run < cs[j].Run })
+	}
+	if len(a) > 0 || len(b) > 0 {
+		d.eq("the changes of "+what, a, b)
+	}
 }
 
 func (d *diff) note(f string, args ...any) {

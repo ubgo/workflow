@@ -47,7 +47,7 @@ func TestSettleReadsNoWholeTable(t *testing.T) {
 	settle := func(cs []engine.Claimed) {
 		t.Helper()
 		for _, c := range cs {
-			if err := be.Settle(ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
+			if _, err := be.Settle(ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -58,7 +58,7 @@ func TestSettleReadsNoWholeTable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first, err := be.Claim(ctx, planClaim(1))
+	first, _, err := be.Claim(ctx, planClaim(1))
 	if err != nil || len(first) != 1 {
 		t.Fatalf("claim: %d runs, %v", len(first), err)
 	}
@@ -72,7 +72,7 @@ func TestSettleReadsNoWholeTable(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "ANALYZE "+runs); err != nil {
 		t.Fatal(err)
 	}
-	cs, err := be.Claim(ctx, planClaim(ends))
+	cs, _, err := be.Claim(ctx, planClaim(ends))
 	if err != nil || len(cs) != ends {
 		t.Fatalf("claim: %d runs, %v; want %d", len(cs), err, ends)
 	}
@@ -114,7 +114,7 @@ func TestClaimIsBounded(t *testing.T) {
 		seen := map[workflow.RunID]bool{}
 		var sizes string
 		for {
-			cs, err := be.Claim(ctx, planClaim(n))
+			cs, _, err := be.Claim(ctx, planClaim(n))
 			if err != nil {
 				t.Fatal(err)
 			}

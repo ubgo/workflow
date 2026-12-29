@@ -338,7 +338,7 @@ func TestClaimPassesOverUnservedPins(t *testing.T) {
 			const k = 20
 			began := time.Now()
 			for range k {
-				got, err := s.Backend().Claim(ctx, req)
+				got, _, err := s.Backend().Claim(ctx, req)
 				if err != nil {
 					t.Fatal(err)
 				}

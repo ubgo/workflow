@@ -40,7 +40,7 @@ func TestFirstAdmissionsOfAKey(t *testing.T) {
 			}
 			claimed := make([]engine.Claimed, procs)
 			for i, b := range bes {
-				cs, err := b.Claim(ctx, req)
+				cs, _, err := b.Claim(ctx, req)
 				if err != nil || len(cs) != 1 {
 					t.Fatalf("claim %d: %d runs, %v", i, len(cs), err)
 				}
@@ -53,7 +53,7 @@ func TestFirstAdmissionsOfAKey(t *testing.T) {
 			for i, b := range bes {
 				wg.Go(func() {
 					<-start
-					ok, err := b.Admit(ctx, engine.Admission{Run: claimed[i].Row.ID, Lease: claimed[i].Lease, Keys: []journal.LimitKey{key}})
+					ok, _, err := b.Admit(ctx, engine.Admission{Run: claimed[i].Row.ID, Lease: claimed[i].Lease, Keys: []journal.LimitKey{key}})
 					if err == nil && !ok {
 						err = errAdmitRefused
 					}
@@ -69,7 +69,7 @@ func TestFirstAdmissionsOfAKey(t *testing.T) {
 				}
 			}
 			for i, b := range bes {
-				if err := b.Settle(ctx, claimed[i].Lease, journal.Settlement{Run: claimed[i].Row.ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
+				if _, err := b.Settle(ctx, claimed[i].Lease, journal.Settlement{Run: claimed[i].Row.ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
 					t.Fatal(err)
 				}
 			}

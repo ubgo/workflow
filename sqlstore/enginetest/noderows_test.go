@@ -26,7 +26,7 @@ func TestNodeRowsAreForgottenAfterTheWindow(t *testing.T) {
 		be := s.Backend()
 		claim := func(node string) {
 			t.Helper()
-			if _, err := be.Claim(ctx, engine.ClaimRequest{Node: node, Max: 0, Lease: 30 * time.Second, LiveWithin: time.Minute,
+			if _, _, err := be.Claim(ctx, engine.ClaimRequest{Node: node, Max: 0, Lease: 30 * time.Second, LiveWithin: time.Minute,
 				Flows: map[string]engine.ServedFlow{"nr": {Versions: []engine.ServedVersion{{Version: 1}}}}}); err != nil {
 				t.Fatal(err)
 			}

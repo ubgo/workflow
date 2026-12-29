@@ -40,12 +40,12 @@ func (r *pruneRig) done(key string, keep bool) workflow.RunID {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	got, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+	got, _, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
 		Flows: map[string]engine.ServedFlow{"pr": {Versions: []engine.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(got) != 1 || got[0].Row.ID != cs[0].ID {
 		r.t.Fatalf("claim: %d runs, %v", len(got), err)
 	}
-	if err := r.be.Settle(r.ctx, got[0].Lease, journal.Settlement{Run: cs[0].ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
+	if _, err := r.be.Settle(r.ctx, got[0].Lease, journal.Settlement{Run: cs[0].ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
 		r.t.Fatal(err)
 	}
 	return cs[0].ID
@@ -53,7 +53,7 @@ func (r *pruneRig) done(key string, keep bool) workflow.RunID {
 
 func (r *pruneRig) prune(n int) int {
 	r.t.Helper()
-	got, err := r.be.Prune(r.ctx, r.clk.Now(), n)
+	got, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: n})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func (r *pruneRig) prune(n int) int {
 // kept keys were kept for ever).
 func TestPruneForgetsKeptKeysAfterTheWindow(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
-		r := newPruneRig(t, e, sqlstore.WithKeptKeys(48*time.Hour))
+		r := newPruneRig(t, e)
 		old := r.done("acct-1", true)
 		r.clk.Advance(time.Hour)
 		if got := r.prune(10); got != 1 {
@@ -147,6 +147,76 @@ func TestPruneKeepsARunWithNoEndTime(t *testing.T) {
 		}
 		if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: id}); err != nil {
 			t.Fatalf("run %s with no end time is gone: %v", id, err)
+		}
+	})
+}
+
+// childOf makes a run the child of another: Prune reads the parent column.
+func (r *pruneRig) childOf(e enginetest.Engine, parent, child workflow.RunID) {
+	r.t.Helper()
+	q := "UPDATE " + runsTable(e, r.loc) + " SET parent = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+	if _, err := r.s.DB().ExecContext(r.ctx, q, string(parent), string(child)); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// TestPruneKeepsAChildUntilItsParentMayGo (design 6.2.1, Pruner): children
+// that ended before the cut-off stay while their parent ended at or after it,
+// however often Prune runs, and go once the cut-off passes the parent's end.
+// Beside them a run with no parent is taken at once and counted once.
+func TestPruneKeepsAChildUntilItsParentMayGo(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newPruneRig(t, e)
+		free := r.done("", false)
+		r.clk.Advance(time.Second)
+		kids := []workflow.RunID{r.done("", false), r.done("", false), r.done("", false)}
+		r.clk.Advance(time.Hour)
+		parent := r.done("", false)
+		for _, k := range kids {
+			r.childOf(e, parent, k)
+		}
+		at := r.clk.Now() // the parent ended now: not before the cut-off
+		gone := func(id workflow.RunID) bool {
+			_, err := r.be.Get(r.ctx, workflow.RunRef{ID: id})
+			return err != nil
+		}
+		for i, want := range []int{1, 0, 0} {
+			if got, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: at, N: 10}); err != nil || got != want {
+				t.Fatalf("prune %d at the parent's end took %d runs (%v), want %d", i+1, got, err, want)
+			}
+		}
+		if !gone(free) || gone(parent) || gone(kids[0]) || gone(kids[1]) || gone(kids[2]) {
+			t.Fatal("prune at the parent's end: want the run with no parent gone, and the family kept")
+		}
+		if got, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: at.Add(time.Second), N: 10}); err != nil || got != 4 {
+			t.Fatalf("prune past the parent's end took %d runs (%v), want the family of 4", got, err)
+		}
+	})
+}
+
+// TestPruneCountsEachRunOnce: a prune of n runs that passes over children of
+// a live parent on its way still takes n runs, each once.
+func TestPruneCountsEachRunOnce(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newPruneRig(t, e)
+		a := r.done("", false)
+		r.clk.Advance(time.Second)
+		kid := r.done("", false)
+		r.clk.Advance(time.Second)
+		b := r.done("", false)
+		cs, err := r.be.Create(r.ctx, planRun()) // live
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.childOf(e, cs[0].ID, kid)
+		r.clk.Advance(time.Hour)
+		if got := r.prune(2); got != 2 {
+			t.Fatalf("prune took %d runs, want 2", got)
+		}
+		for id, want := range map[workflow.RunID]bool{a: false, b: false, kid: true} {
+			if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: id}); (err == nil) != want {
+				t.Errorf("run %s there: %v, want %v", id, err == nil, want)
+			}
 		}
 	})
 }

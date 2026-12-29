@@ -23,7 +23,7 @@ func TestResetCarriesItsCommitTime(t *testing.T) {
 			t.Fatal(err)
 		}
 		stale := r.clk.Now().Add(-50 * time.Minute) // the engine read its time long before the write
-		if err := r.be.Reset(r.ctx, id, lease, journal.ResetRequest{From: journal.FromBody, Now: stale}); err != nil {
+		if _, err := r.be.Reset(r.ctx, id, lease, journal.ResetRequest{From: journal.FromBody, Now: stale}); err != nil {
 			t.Fatal(err)
 		}
 		row, err := r.be.Get(r.ctx, workflow.RunRef{ID: id})

@@ -47,12 +47,12 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 			return kid != "" && err == nil && row.Status == journal.RunWaiting
 		})
 		later := time.Now().Add(time.Hour)
-		if n, err := be.Prune(ctx, later, 10); err != nil || n != 0 {
+		if n, err := be.Prune(ctx, engine.PruneRequest{Before: later, N: 10}); err != nil || n != 0 {
 			t.Fatalf("prune beside a live parent took %d runs (%v), want none", n, err)
 		}
 		marked := func() int {
 			var c int
-			if err := s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE prune_wait = 1").Scan(&c); err != nil {
+			if err := s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE prune_wait IS NOT NULL").Scan(&c); err != nil {
 				t.Fatal(err)
 			}
 			return c
@@ -63,14 +63,14 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 		if os.Getenv(envMeasure) != "" {
 			n := scaleN()
 			cloneRun(t, s, table, kid, n)
-			if _, err := s.DB().ExecContext(ctx, "UPDATE "+table+" SET prune_wait = 1 WHERE flow = 'pw-kid'"); err != nil {
+			if _, err := s.DB().ExecContext(ctx, "UPDATE "+table+" SET prune_wait = 9223372036854775807 WHERE flow = 'pw-kid'"); err != nil {
 				t.Fatal(err)
 			}
 			const k = 10
 			var total time.Duration
 			for range k {
 				began := time.Now()
-				if got, err := be.Prune(ctx, later, 1); err != nil || got != 0 {
+				if got, err := be.Prune(ctx, engine.PruneRequest{Before: later, N: 1}); err != nil || got != 0 {
 					t.Fatalf("prune: %d, %v", got, err)
 				}
 				total += time.Since(began)
@@ -90,7 +90,7 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 		if got := marked(); got != 0 {
 			t.Fatalf("%d runs still marked after the parent ended, want none", got)
 		}
-		if n, err := be.Prune(ctx, later, 10); err != nil || n != 2 {
+		if n, err := be.Prune(ctx, engine.PruneRequest{Before: later, N: 10}); err != nil || n != 2 {
 			t.Fatalf("prune after the parent ended took %d runs (%v), want the parent and the child", n, err)
 		}
 	})

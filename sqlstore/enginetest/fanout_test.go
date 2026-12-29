@@ -32,9 +32,9 @@ type timed struct {
 	last  time.Time // the last counted settle's end
 }
 
-func (b *timed) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) error {
+func (b *timed) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	start := time.Now()
-	err := b.Backend.Settle(ctx, l, s)
+	cs, err := b.Backend.Settle(ctx, l, s)
 	if b.gate.Load() {
 		end := time.Now()
 		b.mu.Lock()
@@ -47,7 +47,7 @@ func (b *timed) Settle(ctx context.Context, l journal.Lease, s journal.Settlemen
 		}
 		b.mu.Unlock()
 	}
-	return err
+	return cs, err
 }
 
 func (b *timed) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {

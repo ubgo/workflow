@@ -81,8 +81,8 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 
 // Reset implements journal.Journal: it ends the operator lease, and the run
 // wins its limit slots again at its next claim.
-func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) error {
-	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) (cs []journal.Change, err error) {
+	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		st, err := x.lockDown(run) // the lock order (design 6.5)
 		if err != nil {
 			return err
@@ -99,7 +99,7 @@ func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.L
 		if req.Now, err = x.now(); err != nil {
 			return err
 		}
-		if err := b.s.Store.Reset(ctx, run, lease, req); err != nil {
+		if cs, err = b.s.Store.Reset(ctx, run, lease, req); err != nil {
 			return err
 		}
 		if err := x.release(run, false); err != nil {
@@ -108,25 +108,36 @@ func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.L
 		x.rows[run].leaseUntil = 0
 		return nil
 	})
+	return committed(cs, err)
+}
+
+// committed is a write's answer: the status changes of the try that
+// committed, none with an error (design 6.2.2).
+func committed(cs []journal.Change, err error) ([]journal.Change, error) {
+	if err != nil {
+		return nil, err
+	}
+	return cs, nil
 }
 
 // Deliver implements journal.Journal.
-func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) error {
+func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) ([]journal.Change, error) {
 	return b.s.Deliver(ctx, run, sig)
 }
 
 // Deliver is journal.Store's Deliver with the signal's arrival time read
 // in the delivery's own transaction (design 6.5), when it has none.
-func (s *Store) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) error {
-	return s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+func (s *Store) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) (cs []journal.Change, err error) {
+	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		if sig.At.IsZero() {
-			var err error
 			if sig.At, err = x.now(); err != nil {
 				return err
 			}
 		}
-		return s.Store.Deliver(ctx, run, sig)
+		cs, err = s.Store.Deliver(ctx, run, sig)
+		return err
 	})
+	return committed(cs, err)
 }
 
 // Input implements journal.Journal.

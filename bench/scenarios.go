@@ -189,7 +189,7 @@ func scenarioClaim(ctx context.Context, out *report, p params, pgs *pgServer) (e
 	req := engine.ClaimRequest{Node: "bench", Flows: map[string]engine.ServedFlow{flowJob: {Versions: []engine.ServedVersion{{Version: 1}}}},
 		Max: p.batch, Lease: time.Hour, LiveWithin: time.Minute}
 	for range warmClaims {
-		if _, err := be.Claim(ctx, req); err != nil {
+		if _, _, err := be.Claim(ctx, req); err != nil {
 			return err
 		}
 	}
@@ -200,7 +200,7 @@ func scenarioClaim(ctx context.Context, out *report, p params, pgs *pgServer) (e
 	)
 	for range p.claims {
 		t := time.Now()
-		c, err := be.Claim(ctx, req)
+		c, _, err := be.Claim(ctx, req)
 		if err != nil {
 			return err
 		}
