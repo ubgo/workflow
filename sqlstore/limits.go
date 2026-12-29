@@ -414,7 +414,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (ok bool, cs []
 		if ok, err = x.admit(a); err != nil || ok {
 			return err
 		}
-		cs, err = b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true}, &relock)
+		cs, err = b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true}, &relock)
 		return err
 	})
 	cs, err = committed(cs, err)
