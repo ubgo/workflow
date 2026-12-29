@@ -89,7 +89,10 @@ func replyID(request string) string { return "reply-" + request }
 // again acts on it twice. Inside a call, a try that runs again asks the same
 // request and gets its reply, in whichever generation answered it; see
 // requestID. Inside a call, a run past its first generation on a host that
-// cannot read ended generations gets ErrNoReply without a send.
+// cannot read ended generations gets ErrNoReply without a send. A try that
+// runs again only after retention pruned the generation that answered cannot
+// find that reply: its request is dropped as already delivered, and it waits
+// until ctx ends, so give such a call a Timeout.
 func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflow.Signal[Request[Q]], q Q, opts ...AskOption) (A, error) {
 	var zero A
 	set := askSettings{poll: DefaultPoll}
