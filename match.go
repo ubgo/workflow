@@ -279,7 +279,7 @@ func (p *pass) watchStall() {
 		if !over && p.inflight.Load() == 0 && time.Since(p.moved) >= p.grace {
 			// A branch that only computes looks the same as one that is stuck, and
 			// then the code did not change (design 4.8): name that cause too.
-			p.setFaultLocked(fmt.Errorf("%w; when the code did not change, a Go branch computed for longer than the grace: put the long computation inside a Run, or raise the grace, and run it again",
+			p.setFaultLocked(fmt.Errorf("%w; when the code did not change, a Go branch computed for longer than the grace: raise the grace and run it again, and for later runs put the long computation inside a Run, in a new version",
 				p.unreachedError("new call "+p.waitKey+" waited "+p.grace.String()+" while no call ran and")))
 			over = true
 		}

@@ -49,7 +49,7 @@ func TestALongComputationIsNamed(t *testing.T) {
 	compute = 300 * time.Millisecond
 	yes := func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"y"`), nil }
 	_, err := run(30*time.Millisecond, yes)
-	if !errors.Is(err, workflow.ErrChanged) || !strings.Contains(err.Error(), "a2#0 was not reached") || !strings.Contains(err.Error(), "put the long computation inside a Run, or raise the grace") {
+	if !errors.Is(err, workflow.ErrChanged) || !strings.Contains(err.Error(), "a2#0 was not reached") || !strings.Contains(err.Error(), "raise the grace and run it again, and for later runs put the long computation inside a Run, in a new version") {
 		t.Fatalf("%v", err)
 	}
 	if out, err := run(10*time.Second, yes); out != "new" || err != nil || ran["a1"] != 1 || ran["a2"] != 1 || ran["new"] != 1 {
