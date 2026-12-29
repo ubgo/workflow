@@ -65,13 +65,13 @@ type WriteOp string
 const (
 	OpRun       WriteOp = "run"       // a run write from a notice
 	OpCalls     WriteOp = "calls"     // a call write from a notice
-	OpDrop      WriteOp = "drop"      // a notice found the buffer full
+	OpDrop      WriteOp = "drop"      // a notice found the buffer full, or was left at shutdown
 	OpReconcile WriteOp = "reconcile" // a reconcile pass
 	OpPrune     WriteOp = "prune"     // a retention pass
 )
 
 // ErrDropped is the error OnError gets with OpDrop.
-var ErrDropped = errors.New("recorder: the buffer was full; notices were dropped")
+var ErrDropped = errors.New("recorder: the buffer was full or the shutdown ran out of time; notices were dropped")
 
 func newOptions(opts []Option) options {
 	o := options{clock: clock.Real{}, buffer: DefaultBuffer, events: DefaultEvents}

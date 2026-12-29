@@ -40,6 +40,7 @@ func StoreSuite(t *testing.T, newStore func(t *testing.T) recorder.Store) {
 		{"prune-per-flow", prunePerFlow},
 		{"prune-archive", pruneArchive},
 		{"prune-archive-fails", pruneArchiveFails},
+		{"prune-archive-late-write", pruneArchiveLateWrite},
 		{"prune-batches", pruneBatches},
 		{"prune-trim-again", pruneTrimAgain},
 		{"prune-orphans", pruneOrphans},
@@ -687,6 +688,32 @@ func pruneArchive(t *testing.T, s recorder.Store) {
 	}
 	if len(got) != 2 || len(got[0].Calls) != 1 || len(got[1].Calls) != 1 {
 		t.Fatalf("archive got %+v", got)
+	}
+}
+
+// A call written while Archive holds the run is not deleted unseen: the run is
+// handed over again, with it.
+func pruneArchiveLateWrite(t *testing.T, s recorder.Store) {
+	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Ended: t0})
+	putCalls(t, s, "r1", call("a#0", 1, journal.StatusDone, t0))
+	var handed []int
+	ret := recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}, Archive: func(_ context.Context, runs []recorder.Run) error {
+		handed = append(handed, len(runs[0].Calls))
+		if len(handed) == 1 {
+			putCalls(t, s, "r1", call("b#0", 1, journal.StatusDone, t0.Add(time.Second)))
+		}
+		return nil
+	}}
+	deleted := 0
+	for range 2 { // this prune or the next
+		res, err := s.Prune(context.Background(), t0.Add(2*time.Hour), ret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deleted += res.Deleted
+	}
+	if deleted != 1 || len(handed) != 2 || handed[0] != 1 || handed[1] != 2 {
+		t.Fatalf("%d deleted, handed over with %v calls, want 1 deleted and 1 then 2 calls", deleted, handed)
 	}
 }
 

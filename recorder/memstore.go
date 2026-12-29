@@ -3,6 +3,7 @@ package recorder
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -160,14 +161,20 @@ func (s *MemoryStore) Prune(ctx context.Context, now time.Time, ret Retention) (
 		if len(drop) == 0 {
 			continue
 		}
+		var took []Run
 		if ret.Archive != nil {
 			runs := s.copies(drop)
+			took = s.copies(drop) // its own copy: Archive may change what it is given
 			if err := ret.Archive(ctx, runs); err != nil {
 				return res, fmt.Errorf("recorder: archive: %w", err)
 			}
 			res.Archived += len(runs)
 		}
-		res.Deleted += s.drop(drop, now, ret)
+		n := s.drop(drop, took, now, ret)
+		res.Deleted += n
+		if n == 0 { // each changed meanwhile: the next prune's, never a loop on a busy run
+			return res, nil
+		}
 	}
 }
 
@@ -218,14 +225,18 @@ func (s *MemoryStore) copies(ids []workflow.RunID) []Run {
 	return out
 }
 
-// drop deletes the runs still due for it.
-func (s *MemoryStore) drop(ids []workflow.RunID, now time.Time, ret Retention) int {
+// drop deletes the runs still due for it. With an Archive, took is what it
+// was handed: a run written since stays, to be handed over again.
+func (s *MemoryStore) drop(ids []workflow.RunID, took []Run, now time.Time, ret Retention) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for _, id := range ids {
 		if r := s.runs[id]; r != nil {
 			if _, d := ret.Due(*r, now); d {
+				if ret.Archive != nil && !s.unchanged(id, took) {
+					continue
+				}
 				delete(s.runs, id)
 				delete(s.calls, id)
 				n++
@@ -233,6 +244,14 @@ func (s *MemoryStore) drop(ids []workflow.RunID, now time.Time, ret Retention) i
 		}
 	}
 	return n
+}
+
+// unchanged reports whether the run, with its calls, is as Archive took it.
+func (s *MemoryStore) unchanged(id workflow.RunID, took []Run) bool {
+	now := s.runs[id].Clone()
+	now.Calls = s.callsOf(id)
+	i := slices.IndexFunc(took, func(r Run) bool { return r.ID == id })
+	return i >= 0 && reflect.DeepEqual(took[i], now)
 }
 
 // orphans deletes calls of runs the store holds no row for, once their

@@ -21,7 +21,13 @@ type Recorder struct {
 	unsaid  atomic.Int64 // drops not yet told to OnError
 	failed  atomic.Int64
 	written atomic.Int64
+	drain   time.Duration // shutdownDrain; tests shorten it
 }
+
+// shutdownDrain bounds the writes of what is still buffered when Run's ctx
+// ends: a dead store would otherwise hold the app for its own bound once per
+// buffered notice. It is real time, as a store's bound is.
+const shutdownDrain = 10 * time.Second
 
 // item is one buffered notice, or a flush marker.
 type item struct {
@@ -36,7 +42,7 @@ func New(store Store, opts ...Option) (*Recorder, error) {
 		return nil, fmt.Errorf("%w: recorder: no store", workflow.ErrMisuse)
 	}
 	o := newOptions(opts)
-	return &Recorder{store: store, opt: o, queue: make(chan item, o.buffer)}, nil
+	return &Recorder{store: store, opt: o, queue: make(chan item, o.buffer), drain: shutdownDrain}, nil
 }
 
 // Store is the recorder's store.
@@ -71,8 +77,10 @@ func (r *Recorder) tellDrops() {
 }
 
 // Run writes buffered notices until ctx ends, then writes what is still
-// buffered and returns nil. The end of ctx cancels no write, the one under
-// way included, so a store must bound its own writes. One Run at a time: a second returns ErrMisuse.
+// buffered, for at most 10 seconds, and returns nil. What is left after that
+// is dropped, counted and told to OnError, and the Reconciler fills the gap.
+// The end of ctx cancels no write under way, so a store must bound its own
+// writes. One Run at a time: a second returns ErrMisuse.
 func (r *Recorder) Run(ctx context.Context) error {
 	if !r.running.CompareAndSwap(false, true) {
 		return fmt.Errorf("%w: recorder: Run is already running", workflow.ErrMisuse)
@@ -87,19 +95,34 @@ func (r *Recorder) Run(ctx context.Context) error {
 		case it := <-r.queue:
 			r.handle(wctx, it)
 		case <-ctx.Done():
-			r.drain(wctx)
+			r.finish(wctx)
 			r.tellDrops()
 			return nil
 		}
 	}
 }
 
-// drain writes what the buffer holds now.
-func (r *Recorder) drain(ctx context.Context) {
-	for {
+// finish writes what the buffer holds until the drain bound, then drops the
+// rest.
+func (r *Recorder) finish(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, r.drain)
+	defer cancel()
+	for ctx.Err() == nil {
 		select {
 		case it := <-r.queue:
 			r.handle(ctx, it)
+		default:
+			return
+		}
+	}
+	for {
+		select {
+		case it := <-r.queue:
+			if it.flush != nil { // not written: its Flush waits for its own ctx
+				continue
+			}
+			r.dropped.Add(1)
+			r.unsaid.Add(1)
 		default:
 			return
 		}
@@ -127,7 +150,7 @@ func (r *Recorder) Flush(ctx context.Context) error {
 type Stats struct {
 	Written int64 // notices written
 	Failed  int64 // notices whose write failed
-	Dropped int64 // notices dropped on a full buffer
+	Dropped int64 // notices dropped on a full buffer, or left at shutdown
 }
 
 // Stats reads the counters.

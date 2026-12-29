@@ -1,0 +1,50 @@
+package recorder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// deadStore never finishes a write until its ctx ends.
+type deadStore struct{ Store }
+
+func (deadStore) PutRun(ctx context.Context, _ Run) error { <-ctx.Done(); return ctx.Err() }
+
+// A dead store holds shutdown for the drain bound once, not once per buffered
+// notice, and what was left is dropped, counted and told.
+func TestShutdownBoundedOnDeadStore(t *testing.T) {
+	const notices = 100
+	var told error
+	r, err := New(deadStore{NewMemoryStore()}, OnError(func(op WriteOp, err error) {
+		if op == OpDrop {
+			told = err
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.drain = 50 * time.Millisecond
+	for i := range notices {
+		r.Observer()(workflow.Observed{Run: workflow.RunID(fmt.Sprintf("r_%d", i)), Status: journal.RunRunning})
+	}
+	done := make(chan struct{})
+	go func() { r.finish(context.Background()); r.tellDrops(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("shutdown still waits on a dead store")
+	}
+	st := r.Stats()
+	if st.Failed != 1 || st.Dropped != notices-1 || st.Written != 0 {
+		t.Fatalf("stats %+v", st)
+	}
+	if !errors.Is(told, ErrDropped) {
+		t.Fatalf("OnError was told %v", told)
+	}
+}
