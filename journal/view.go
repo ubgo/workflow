@@ -80,6 +80,10 @@ type Stretch struct {
 	BodyKey string  `json:"bodyKey,omitempty"`
 	BodyEnd BodyEnd `json:"bodyEnd,omitempty"`
 	Called  bool    `json:"called,omitempty"`
+	// Pruned is all that is left of a generation whose Records and Children
+	// were pruned: a reader that must see its effects refuses, and never takes
+	// the empty lists for "it did nothing" (design 4.18).
+	Pruned *PrunedStretch `json:"pruned,omitempty"`
 }
 
 // ChildLink is a child run a Call or Spawn record started.

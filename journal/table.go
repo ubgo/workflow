@@ -246,5 +246,9 @@ func (p *PastState) stretch() Stretch {
 		x.Records = append(x.Records, rec)
 	}
 	sortBySeq(x.Records)
+	if p.Pruned != nil {
+		line := *p.Pruned
+		x.Pruned = &line
+	}
 	return x
 }
