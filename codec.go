@@ -193,7 +193,7 @@ func findSecret(v reflect.Value, path string, way trail) (string, bool) {
 	if t := v.Type(); t.Implements(secretType) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(secretType) {
 		return path, true
 	}
-	if marshals(v.Type()) { // it decides what it writes (4.10)
+	if writesItself(v.Type(), v.CanAddr()) { // json calls its own method here: it decides what it writes (4.10)
 		return "", false
 	}
 	leave, ok := way.enter(v)
@@ -238,15 +238,22 @@ func savedField(f reflect.StructField) bool {
 	return (f.IsExported() || f.Anonymous) && f.Tag.Get("json") != "-"
 }
 
-// marshals reports whether a type writes its own JSON or text: it decides
-// what is saved, so the secret walk does not go inside it; one that writes a
-// secret it holds is its author's bug (design 4.10, the ent rule).
-func marshals(t reflect.Type) bool {
+// writesItself reports whether encoding/json writes a value of type t with
+// the type's own MarshalJSON or MarshalText. It follows encoding/json
+// exactly, and is the one place here that knows its rule: a method on the
+// value's own method set is always called, a pointer-receiver one only when
+// the value is addressable where json meets it (a slice element, or what a
+// pointer points to; never a value passed in an interface, a map value or an
+// interface's content). reflect's CanAddr answers that, since json walks the
+// same reflect values. A type json writes this way decides what is saved, so
+// the secret walk does not go inside it; one that writes a secret it holds is
+// its author's bug (design 4.10, the ent rule).
+func writesItself(t reflect.Type, addressable bool) bool {
 	if t.Kind() == reflect.Interface {
 		return false
 	}
 	for _, m := range []reflect.Type{jsonMarshaler, textMarshaler} {
-		if t.Implements(m) || reflect.PointerTo(t).Implements(m) {
+		if t.Implements(m) || addressable && t.Kind() != reflect.Pointer && reflect.PointerTo(t).Implements(m) {
 			return true
 		}
 	}
@@ -279,7 +286,7 @@ func typeMayHold(t reflect.Type, seen map[reflect.Type]bool) bool {
 	if t.Kind() == reflect.Interface || t.Implements(secretType) || reflect.PointerTo(t).Implements(secretType) {
 		return true
 	}
-	if marshals(t) {
+	if writesItself(t, false) { // called wherever a value of t is; a pointer-receiver one is left to the value walk
 		return false
 	}
 	switch t.Kind() {

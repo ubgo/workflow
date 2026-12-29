@@ -521,7 +521,8 @@ func (p *pass) ending(end bodyEnd) journal.PassResult {
 		fault = &ie // the body stopped because its ctx did
 	}
 	fail := func(as journal.PassEnd, err error) journal.PassResult {
-		out.End, out.Err, out.Saved = as, err, p.save(err)
+		out.Saved, err = p.saveAny(err, "in the run's error")
+		out.End, out.Err = as, err
 		return out
 	}
 	if fault != nil {
@@ -556,12 +557,17 @@ func (p *pass) ending(end bodyEnd) journal.PassResult {
 		return out
 	case end.err != nil && p.flowCall == "":
 		return p.jobFailed(out, end.err)
-	case end.err != nil:
-		out.Anchor = p.anchor(end.err)
-		if out.Anchor != "" && !wrapsCall(end.err, out.Anchor) {
-			end.err = fmt.Errorf("%w (this error wraps no failed call, so a reset starts from the last one that failed, %s; wrap a call's error with %%w)", end.err, out.Anchor)
-		}
-		return fail(journal.PassFailed, end.err)
+	case end.err != nil: // the body's error is read only under contained
+		res, _ := contained(end.err, "in the flow's error", func(err error, _ bool) journal.PassResult {
+			res := out
+			res.Anchor = p.anchor(err)
+			if res.Anchor != "" && !wrapsCall(err, res.Anchor) {
+				err = fmt.Errorf("%w (this error wraps no failed call, so a reset starts from the last one that failed, %s; wrap a call's error with %%w)", err, res.Anchor)
+			}
+			res.End, res.Err, res.Saved = journal.PassFailed, err, p.save(err)
+			return res
+		})
+		return res
 	}
 	if err := p.forgotten(); err != nil {
 		return fail(journal.PassChanged, err)
@@ -625,14 +631,15 @@ func faultEnd(err error) journal.PassEnd {
 }
 
 // jobFailed applies JobRetry to a body that saved nothing that runs or waits.
+// The body's error is read only under contained, after the store's clock.
 func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
-	out.Err, out.Saved = err, p.save(err)
 	out.BodyTries, out.BodySnoozes = p.run.BodyTries, p.run.BodySnoozes
 	now, cerr := p.req.Now, error(nil)
 	if p.req.Clock != nil && !p.req.Replay {
 		now, cerr = p.req.Clock(p.store)
 	}
 	if cerr != nil {
+		out.Saved, _ = p.saveAny(err, "in the job's error")
 		out.End, out.Err = journal.PassLost, storeError{cerr}
 		return out
 	}
@@ -640,9 +647,22 @@ func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
 	if first.IsZero() {
 		first = p.req.Now
 	}
+	res, _ := contained(err, "in the job's error", func(err error, plain bool) journal.PassResult {
+		policy := p.job
+		if plain {
+			policy.DelayFor = nil // it may be what panicked
+		}
+		return p.jobVerdict(out, err, policy, first, now)
+	})
+	return res
+}
+
+// jobVerdict applies the job's policy to its body's error.
+func (p *pass) jobVerdict(out journal.PassResult, err error, policy RetryPolicy, first, now time.Time) journal.PassResult {
+	out.Err, out.Saved = err, p.save(err)
 	if d, ok := snoozed(err); ok {
 		at := now.Add(d)
-		if out.BodySnoozes < maxSnoozes && (p.job.Until <= 0 || at.Before(first.Add(p.job.Until))) {
+		if out.BodySnoozes < maxSnoozes && (policy.Until <= 0 || at.Before(first.Add(policy.Until))) {
 			out.BodySnoozes++
 			out.End, out.WakeAt = journal.PassAgain, at
 			return out
@@ -655,7 +675,7 @@ func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
 		return out
 	}
 	out.BodyTries++
-	if at, ok := p.job.next(out.BodyTries, first, now, err); ok {
+	if at, ok := policy.next(out.BodyTries, first, now, err); ok {
 		out.End, out.WakeAt = journal.PassAgain, at
 		return out
 	}

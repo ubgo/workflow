@@ -244,7 +244,11 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 				return zero, p.halt(err)
 			}
 			r.InputFP, r.Request = "", ""
-			return zero, p.failedTry(m.sc, r, w.retry, unsentError{err})
+			now, cerr := p.clock()
+			if cerr != nil {
+				return zero, cerr
+			}
+			return zero, p.failedTry(m.sc, r, w.retry, p.judge(r, w.retry, now, unsentError{err}), now)
 		}
 		r.Input = r.Canon
 	}
@@ -272,11 +276,33 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	info := CallInfo{Run: p.req.Run, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries}
 	hctx := p.before(callCtx{Context: ctx, cs: p.callState(key)}, info)
 	watched := false
-	ended := func(err error) {
+	afterSaved := func(saved *journal.SavedError) {
 		if !watched {
 			watched = true
-			p.after(hctx, info, err)
+			p.after(hctx, info, saved)
 		}
+	}
+	ended := func(err error) {
+		if !watched {
+			saved, _ := p.saveAny(err, "in the try's error")
+			afterSaved(saved)
+		}
+	}
+	// failed ends a try that failed: its error is read once, before the After
+	// (judge), so the After sees what is saved and nothing later reads the
+	// live error again.
+	failed := func(terr error) (T, error) {
+		now, err := p.clock()
+		if err != nil {
+			ended(err)
+			return zero, err
+		}
+		v := p.judge(r, w.retry, now, terr)
+		afterSaved(v.saved)
+		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping, or says nothing: the record stays running, and the call runs again under its key
+			return zero, p.halt(ie)
+		}
+		return zero, p.failedTry(sc, r, w.retry, v, now)
 	}
 	running := false // the action is running: if the try unwinds now, the action ended its goroutine
 	defer func() {   // the try unwound past every end below (a store error halted it): its After still runs, once
@@ -316,21 +342,7 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	v, terr := runTry(hctx, sc, w)
 	running = false
 	if terr != nil {
-		if d, ok := snoozed(terr); ok { // decided before the After, so it sees what the core saves (4.6)
-			now, err := p.clock()
-			if err != nil {
-				ended(err)
-				return zero, err
-			}
-			if end := snoozeEnd(r, w.retry, now, d); end != nil {
-				terr = end
-			}
-		}
-		ended(terr)
-		if ie := p.interrupted(); ie != nil { // it failed because the pass is stopping: the record stays running
-			return zero, p.halt(ie)
-		}
-		return zero, p.failedTry(sc, r, w.retry, terr)
+		return failed(terr)
 	}
 	b, err := encodeResult(v)
 	if err != nil {
@@ -340,12 +352,7 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 		return zero, p.fail(r, cause)
 	}
 	if err := p.sealOutput(&r, b, w.timeout); err != nil {
-		cause := unsealedError(err)
-		ended(cause)
-		if ie := p.interrupted(); ie != nil { // it says nothing: the call runs again under its key
-			return zero, p.halt(ie)
-		}
-		return zero, p.failedTry(sc, r, w.retry, cause)
+		return failed(unsealedError(err))
 	}
 	end, err := p.clock()
 	if err != nil {
@@ -450,32 +457,94 @@ func (e snoozeLimit) Error() string { return "workflow: " + string(e) }
 var errOwnGoroutine = errors.New("workflow: the action ended its own goroutine")
 
 // guarded turns a panic into the try's error, so one bad reply fails one try
-// and never the worker.
+// and never the worker. What the error's own methods do is read later, in
+// judge.
 func guarded(ctx context.Context, fn func(context.Context) error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			err = panicError("in the call", v)
 		}
 	}()
-	if err = fn(ctx); err != nil {
-		_ = err.Error() // an Error method that panics (a typed nil) is a panic in the action: every later step reads the text (M1 blind review 10, I1)
-	}
-	return err
+	return fn(ctx)
 }
 
-// failedTry saves a failed try: due again under the policy, or failed.
-func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, terr error) error {
-	now, err := p.clock()
-	if err != nil {
-		return err
+// contained is the one place the core reads an error app code made, and
+// runs app code on it: the error's own methods (Error, Unwrap, Is, As,
+// Permanent), the codes table's matches and a policy's DelayFor run only
+// inside read. When one panics, read runs again with plain set, on a plain
+// error that carries the panic, and that error stands in for err: the try or
+// the body fails once with it under its policy, the After runs once with it,
+// and no record is left running (design 4.6). With plain set, read calls no
+// app code: the error has no methods of the app's, and a policy's DelayFor is
+// skipped.
+func contained[T any](err error, where string, read func(err error, plain bool) T) (out T, used error) {
+	defer func() {
+		if v := recover(); v != nil {
+			used = panicError(where, v)
+			out = read(used, true)
+		}
+	}()
+	return read(err, false), err
+}
+
+// saveAny is p.save for an error app code may have made.
+func (p *pass) saveAny(err error, where string) (*journal.SavedError, error) {
+	return contained(err, where, func(err error, _ bool) *journal.SavedError { return p.save(err) })
+}
+
+// verdict is what the core reads from a failed try's error, once, before the
+// After runs; nothing later reads the live error.
+type verdict struct {
+	err      error               // the try's error, or the plain one that stands in for it
+	saved    *journal.SavedError // err as it is saved
+	snooze   time.Duration       // with snoozed: the snooze fits, and the call waits this long, uncounted
+	snoozed  bool
+	limit    bool      // a snooze that did not fit: the call fails, and the try is no failed try of its own
+	final    bool      // no try follows
+	wakeAt   time.Time // when the next try is due, unless final
+	definite bool      // the record's Definite after this try (declined)
+}
+
+// judge reads a failed try's error under contained.
+func (p *pass) judge(r journal.Record, policy RetryPolicy, now time.Time, terr error) verdict {
+	v, _ := contained(terr, "in the call's error", func(err error, plain bool) verdict {
+		if plain {
+			policy.DelayFor = nil // it may be what panicked
+		}
+		return p.verdictOf(r, policy, now, err)
+	})
+	return v
+}
+
+func (p *pass) verdictOf(r journal.Record, policy RetryPolicy, now time.Time, err error) verdict {
+	v := verdict{err: err}
+	if d, ok := snoozed(err); ok { // decided before the After, so it sees what the core saves (4.6)
+		end := snoozeEnd(r, policy, now, d)
+		if end == nil {
+			v.snooze, v.snoozed, v.saved = d, true, p.save(err)
+			return v
+		}
+		v.err, v.limit, v.final = end, true, true
 	}
-	if errors.As(terr, new(snoozeLimit)) { // try decided it: the call fails for good
-		r.Tries++
-		return p.fail(r, terr)
+	if !v.final {
+		first := r.Started
+		if first.IsZero() {
+			first = now
+		}
+		var again bool
+		v.wakeAt, again = policy.next(r.Tries+1, first, now, v.err)
+		v.final = !again
 	}
-	if d, ok := snoozed(terr); ok { // try decided it fits
+	v.saved, v.definite = p.save(v.err), declined(v.err, v.final)
+	return v
+}
+
+// failedTry saves a failed try as judge read it: due again under the policy,
+// snoozed, or failed.
+func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, v verdict, now time.Time) error {
+	if v.snoozed {
 		r.Snoozes++
-		r.Status, r.WakeAt = journal.StatusSnooze, now.Add(d)
+		r.Status, r.WakeAt = journal.StatusSnooze, now.Add(v.snooze)
 		if err := p.put(r); err != nil {
 			return err
 		}
@@ -485,21 +554,22 @@ func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, terr e
 	if r.Started.IsZero() {
 		r.Started = now
 	}
-	r.Definite = declined(terr, false)
-	e := p.save(terr)
-	e.Try, e.At = r.Tries, now
-	r.TryErrs = append(append([]journal.SavedError{}, r.TryErrs...), *e)
-	if n := len(r.TryErrs); n > journal.MaxTryErrs {
-		r.TryErrs = r.TryErrs[n-journal.MaxTryErrs:]
+	if !v.limit {
+		e := *v.saved
+		e.Try, e.At = r.Tries, now
+		r.TryErrs = append(append([]journal.SavedError{}, r.TryErrs...), e)
+		if n := len(r.TryErrs); n > journal.MaxTryErrs {
+			r.TryErrs = r.TryErrs[n-journal.MaxTryErrs:]
+		}
 	}
-	if at, ok := policy.next(r.Tries, r.Started, now, terr); ok {
-		r.Status, r.WakeAt, r.Err = journal.StatusRetry, at, e
+	if !v.final {
+		r.Status, r.WakeAt, r.Err, r.Definite = journal.StatusRetry, v.wakeAt, v.saved, v.definite
 		if err := p.put(r); err != nil {
 			return err
 		}
 		return p.park(sc, backoff(r, policy))
 	}
-	return p.fail(r, terr)
+	return p.failSaved(r, v.saved, v.definite)
 }
 
 // declined is the one place that decides whether a failed try leaves its call a
@@ -516,12 +586,17 @@ func declined(terr error, final bool) bool {
 
 // fail saves a call's final failure and returns it as every later pass will.
 func (p *pass) fail(r journal.Record, cause error) error {
+	return p.failSaved(r, p.save(cause), declined(cause, true))
+}
+
+// failSaved saves a call's final failure in its saved form.
+func (p *pass) failSaved(r journal.Record, saved *journal.SavedError, definite bool) error {
 	now, err := p.clock()
 	if err != nil {
 		return err
 	}
 	r.Status, r.WakeAt, r.Ended = journal.StatusFailed, time.Time{}, now
-	r.Definite, r.Err = declined(cause, true), p.save(cause)
+	r.Definite, r.Err = definite, saved
 	if err := p.put(r); err != nil {
 		return err
 	}

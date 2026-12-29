@@ -202,7 +202,7 @@ func (t *ErrorCodes) encode(err error) (string, []byte) {
 				continue
 			}
 			add(code)
-			if valued || refuseSecret(v.Elem().Interface()) != nil { // a secret keeps its code only, and the next type may keep its value
+			if valued || refuseSecret(v.Interface()) != nil { // the value json writes below; a secret keeps its code only, and the next type may keep its value
 				continue
 			}
 			if value, jerr := json.Marshal(v.Interface()); jerr == nil {

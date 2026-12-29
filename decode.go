@@ -240,18 +240,13 @@ func fieldNames(t reflect.Type) map[string]bool {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if t == nil || t.Kind() != reflect.Struct || ownDecoder(t) || ownEncoder(t) {
+	if t == nil || t.Kind() != reflect.Struct || ownDecoder(t) || writesItself(t, true) {
 		return out
 	}
 	for _, f := range visible(fieldsOf(t, "", 0, nil, nil)) {
 		out[f.name] = true
 	}
 	return out
-}
-
-func ownEncoder(t reflect.Type) bool {
-	m := reflect.TypeFor[json.Marshaler]()
-	return t.Implements(m) || reflect.PointerTo(t).Implements(m)
 }
 
 // undecoded is a decoder's failure inside an error that will be saved. Its text
