@@ -14,8 +14,8 @@ import (
 
 // archive writes a run to the archive table. A run archived before (a late
 // notice made its row again after the prune) is merged with this one.
-func (s *Store) archive(ctx context.Context, tx *sql.Tx, r recorder.Run) error {
-	old, err := s.archived(ctx, tx, r.ID)
+func (s *Store) archive(ctx context.Context, c *sql.Conn, r recorder.Run) error {
+	old, err := s.archived(ctx, c, r.ID)
 	switch {
 	case err == nil:
 		r = mergeArchived(old, r)
@@ -26,10 +26,10 @@ func (s *Store) archive(ctx context.Context, tx *sql.Tx, r recorder.Run) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, s.d.bind("DELETE FROM "+s.table("archive")+" WHERE id = ?"), string(r.ID)); err != nil {
+	if _, err := c.ExecContext(ctx, s.d.bind("DELETE FROM "+s.table("archive")+" WHERE id = ?"), string(r.ID)); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("archive")+" (id, flow, ended, body) VALUES (?, ?, ?, ?)"),
+	_, err = c.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("archive")+" (id, flow, ended, body) VALUES (?, ?, ?, ?)"),
 		string(r.ID), r.Flow, nanos(r.Ended), body)
 	return err
 }
@@ -39,7 +39,7 @@ func (s *Store) Archived(ctx context.Context, id workflow.RunID) (recorder.Run, 
 	return s.archived(ctx, s.db, id)
 }
 
-func (s *Store) archived(ctx context.Context, q rowQuerier, id workflow.RunID) (recorder.Run, error) {
+func (s *Store) archived(ctx context.Context, q querier, id workflow.RunID) (recorder.Run, error) {
 	var body []byte
 	err := q.QueryRowContext(ctx, s.d.bind("SELECT body FROM "+s.table("archive")+" WHERE id = ?"), string(id)).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -50,10 +50,6 @@ func (s *Store) archived(ctx context.Context, q rowQuerier, id workflow.RunID) (
 	}
 	var r recorder.Run
 	return r, json.Unmarshal(body, &r)
-}
-
-type rowQuerier interface {
-	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
 }
 
 // mergeArchived is what the archive keeps of a run pruned again. A run that

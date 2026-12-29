@@ -29,7 +29,7 @@ const DefaultPrefix = "recorder_"
 // DefaultRetries is how often a write is tried again after it failed.
 const DefaultRetries = 3
 
-// DefaultWriteTimeout ends a write that makes no progress.
+// DefaultWriteTimeout ends a write.
 const DefaultWriteTimeout = 30 * time.Second
 
 // WithPrefix sets the table and index name prefix: lower-case letters,
@@ -37,23 +37,22 @@ const DefaultWriteTimeout = 30 * time.Second
 // its search_path.
 func WithPrefix(p string) Option { return func(s *Store) { s.prefix = p } }
 
-// WithRetries is how often a write is tried again after it failed (two
-// writers that both created one run, a lock lost to another writer, a dropped
-// connection), after a short random pause; 0: none.
+// WithRetries is how often a write starts again after it failed (two writers
+// that both created one run, a dropped connection), after a short random
+// pause; 0: never. A write that only lost a lock to another starts again
+// until the write timeout, and that is not counted.
 func WithRetries(n int) Option { return func(s *Store) { s.retries = n } }
 
-// WithWriteTimeout ends a write that made no progress for d (a dead
-// connection, a lock somebody keeps, no free connection in the pool) with an
-// error that matches context.DeadlineExceeded, whatever ctx it was called
-// with; 0: never. The Recorder writes with a ctx that a shutdown does not
-// end, so this is what bounds one write there. It holds for PutRun, PutCalls
-// and each transaction of Prune, retries included; each call written and
-// each run pruned counts as progress, so a long write that works goes on.
-// Deleting a batch of orphan calls is one step: on a slow database, set a
-// smaller Retention.Batch or a longer timeout. A SQLite driver may wait out
-// the database's busy timeout before it looks at a ctx, so keep that one
-// short too. Reads and Migrate end with
-// the ctx they are called with.
+// WithWriteTimeout ends a write after d, retries included, with an error that
+// matches context.DeadlineExceeded, whatever ctx it was called with and
+// whatever holds it up: a lock somebody keeps, a dead connection, no free
+// connection in the pool; 0: never. The Recorder writes with a ctx that a
+// shutdown does not end, so this is what bounds one write there. One write is
+// a PutRun, up to 500 calls of a PutCalls, or one run of a Prune. Nothing of
+// a write that ended waits on in the database for longer than a second or
+// two, or 10 s behind a network that died without closing the connection.
+// Reads, those of a Prune too, and Migrate end with the ctx they are called
+// with.
 func WithWriteTimeout(d time.Duration) Option { return func(s *Store) { s.timeout = d } }
 
 // WithArchiveTable moves each run a retention deletes, with its calls, to

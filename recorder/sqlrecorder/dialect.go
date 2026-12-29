@@ -1,7 +1,6 @@
 package sqlrecorder
 
 import (
-	"database/sql"
 	"strconv"
 	"strings"
 )
@@ -17,19 +16,10 @@ type Dialect struct {
 	forUpdate string // the suffix that locks the rows a read in a write returns
 	inlineIdx bool   // indexes go inside CREATE TABLE (no CREATE INDEX IF NOT EXISTS)
 
-	// write is the isolation of every write transaction. Postgres and MySQL
-	// take READ COMMITTED whatever the database's default is: each statement
-	// then reads what is committed when it starts, so what is read after a
-	// lock is never older than the lock (under MySQL's REPEATABLE READ a
-	// prune archived calls from an old snapshot and deleted the current
-	// ones), and a locking read that finds no row locks nothing (there it
-	// locks the gap, and writers of different runs deadlock). SQLite keeps
-	// its own: one writer at a time, on one snapshot.
-	write sql.IsolationLevel
-
 	object  string // finds a table or an index, by name: one row when it exists
 	column  string // finds a column, by table and name: one row when it exists
 	collate string // makes ORDER BY sort a key column by its bytes
+	byRun   string // makes a statement on one run's rows of calls or labels find them by the primary key
 }
 
 // The dialects this module speaks.
@@ -38,7 +28,6 @@ var (
 		object: "SELECT 1 FROM sqlite_master WHERE name = ?",
 		column: "SELECT 1 FROM pragma_table_info(?) WHERE name = ?"}
 	Postgres = Dialect{name: "postgres", dollar: true, key: "TEXT", text: "TEXT", blob: "BYTEA", forUpdate: " FOR UPDATE",
-		write: sql.LevelReadCommitted,
 		// in the schema a CREATE goes to; a name is cut as the database cuts it
 		object: "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
 			"WHERE n.nspname = current_schema() AND c.relname = CAST(CAST(? AS text) AS name)",
@@ -49,7 +38,9 @@ var (
 	// collation that would fold case, and short enough for InnoDB's index
 	// limit with every key of the calls table together.
 	MySQL = Dialect{name: "mysql", key: "VARBINARY(512)", text: "LONGTEXT", blob: "LONGBLOB", forUpdate: " FOR UPDATE", inlineIdx: true,
-		write:  sql.LevelReadCommitted,
+		// else MySQL reads a small table whole, and locks, or waits for, the
+		// rows of other runs
+		byRun:  " FORCE INDEX (PRIMARY)",
 		object: "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
 		column: "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?"}
 )

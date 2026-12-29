@@ -50,19 +50,24 @@ func (s *Store) Heads(ctx context.Context, ids []workflow.RunID) (map[workflow.R
 
 // Run implements recorder.Store.
 func (s *Store) Run(ctx context.Context, id workflow.RunID) (recorder.Run, error) {
-	r, err := scanRun(s.db.QueryRowContext(ctx, s.d.bind("SELECT "+runCols+" FROM "+s.table("runs")+" WHERE id = ?"), string(id)))
+	return s.run(ctx, s.db, id)
+}
+
+func (s *Store) run(ctx context.Context, q querier, id workflow.RunID) (recorder.Run, error) {
+	r, err := scanRun(q.QueryRowContext(ctx, s.d.bind("SELECT "+runCols+" FROM "+s.table("runs")+" WHERE id = ?"), string(id)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return recorder.Run{}, fmt.Errorf("%w: sqlrecorder: run %s", workflow.ErrNotFound, id)
 	}
 	if err != nil {
 		return recorder.Run{}, err
 	}
-	r.Calls, err = s.calls(ctx, s.db, id)
+	r.Calls, err = s.calls(ctx, q, id)
 	return r, err
 }
 
 type querier interface {
 	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
 }
 
 // calls reads a run's calls, in order.

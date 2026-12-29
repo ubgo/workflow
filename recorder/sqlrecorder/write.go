@@ -23,7 +23,7 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 		return err
 	}
 	w = fitRun(w)
-	return s.tx(ctx, func(ctx context.Context, tx *sql.Tx, _ func()) error {
+	return s.write(ctx, "put run", func(ctx context.Context, tx *sql.Conn) error {
 		old, err := s.lockRun(ctx, tx, w.ID)
 		if err != nil {
 			return err
@@ -41,7 +41,7 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 			// that holds them is done with them first, and one that comes
 			// after waits, and then sees the run. The row goes first, as in
 			// every write that takes both.
-			_, err = s.lockCalls(ctx, tx, w.ID)
+			err = s.lockCalls(ctx, tx, w.ID)
 		} else {
 			_, err = tx.ExecContext(ctx, s.d.bind("UPDATE "+s.table("runs")+" SET flow = ?, rkey = ?, version = ?, instance = ?, "+
 				"generation = ?, attempt = ?, labels = ?, source = ?, status = ?, err_msg = ?, err_code = ?, output = ?, output_size = ?, "+
@@ -59,7 +59,7 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 }
 
 // lockRun reads a run row for a write; nil when there is none.
-func (s *Store) lockRun(ctx context.Context, tx *sql.Tx, id workflow.RunID) (*recorder.Run, error) {
+func (s *Store) lockRun(ctx context.Context, tx *sql.Conn, id workflow.RunID) (*recorder.Run, error) {
 	row := tx.QueryRowContext(ctx, s.d.bind("SELECT "+runCols+" FROM "+s.table("runs")+" WHERE id = ?"+s.d.forUpdate), string(id))
 	r, err := scanRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -71,30 +71,30 @@ func (s *Store) lockRun(ctx context.Context, tx *sql.Tx, id workflow.RunID) (*re
 	return &r, nil
 }
 
-// lockCalls locks the calls of a run, in the one order every write locks
-// calls in (byKey), and returns which they are.
-func (s *Store) lockCalls(ctx context.Context, tx *sql.Tx, run workflow.RunID) ([]recorder.CallIdentity, error) {
+// lockCalls locks the calls of a run, in the order PutCalls does (byKey).
+func (s *Store) lockCalls(ctx context.Context, tx *sql.Conn, run workflow.RunID) error {
 	o := s.d.collate
-	rows, err := tx.QueryContext(ctx, s.d.bind("SELECT instance, attempt, ckey FROM "+s.table("calls")+" WHERE run_id = ? ORDER BY instance"+
+	rows, err := tx.QueryContext(ctx, s.d.bind("SELECT ckey FROM "+s.table("calls")+s.d.byRun+" WHERE run_id = ? ORDER BY instance"+
 		o+", attempt, ckey"+o+s.d.forUpdate), string(run))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var calls []recorder.CallIdentity
-	for rows.Next() {
-		var c recorder.CallIdentity
-		if err := rows.Scan(&c.Instance, &c.Attempt, &c.Key); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		calls = append(calls, c)
+	return closeRows(rows)
+}
+
+// lockRunless makes the writes of calls whose run has no row, and the prune
+// of such calls, take turns, one run at a time. Only Postgres needs it:
+// there a read does not show, or wait for, a call that is not committed.
+func (s *Store) lockRunless(ctx context.Context, tx *sql.Conn, run workflow.RunID) error {
+	if s.d.name != Postgres.name {
+		return nil
 	}
-	return calls, closeRows(rows)
+	return s.advisory(ctx, tx, "calls:"+s.prefix+string(run))
 }
 
 // lockRunID locks a run row without reading it, and reports whether there is
 // one.
-func (s *Store) lockRunID(ctx context.Context, tx *sql.Tx, id workflow.RunID) (bool, error) {
+func (s *Store) lockRunID(ctx context.Context, tx *sql.Conn, id workflow.RunID) (bool, error) {
 	var got string
 	err := tx.QueryRowContext(ctx, s.d.bind("SELECT id FROM "+s.table("runs")+" WHERE id = ?"+s.d.forUpdate), string(id)).Scan(&got)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -104,7 +104,7 @@ func (s *Store) lockRunID(ctx context.Context, tx *sql.Tx, id workflow.RunID) (b
 }
 
 // putLabels writes a run's labels, once: they name the run for good.
-func (s *Store) putLabels(ctx context.Context, tx *sql.Tx, id workflow.RunID, labels map[string]string) error {
+func (s *Store) putLabels(ctx context.Context, tx *sql.Conn, id workflow.RunID, labels map[string]string) error {
 	for _, k := range slices.Sorted(maps.Keys(labels)) {
 		if _, err := tx.ExecContext(ctx, s.d.bind("INSERT INTO "+s.table("labels")+" (run_id, kh, vh, k, v) VALUES (?, ?, ?, ?, ?)"),
 			string(id), digest(k), digest(labels[k]), clean(k), clean(labels[k])); err != nil {
@@ -114,8 +114,12 @@ func (s *Store) putLabels(ctx context.Context, tx *sql.Tx, id workflow.RunID, la
 	return nil
 }
 
+// callsPerWrite bounds the calls one transaction writes.
+const callsPerWrite = 500
+
 // PutCalls implements recorder.Store: each call is read under a lock,
-// merged by recorder.MergeCall and written back, all in one transaction.
+// merged by recorder.MergeCall and written back, callsPerWrite in one
+// transaction.
 func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []recorder.Call) error {
 	if run == "" {
 		return fmt.Errorf("%w: sqlrecorder: a call write needs a run id", workflow.ErrMisuse)
@@ -131,42 +135,47 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 		}
 	}
 	slices.SortStableFunc(calls, byKey)
-	return s.tx(ctx, func(ctx context.Context, tx *sql.Tx, alive func()) error {
-		// The run row is locked first, as every write does, so a prune
-		// that checks the run under its lock never races these calls.
-		has, err := s.lockRunID(ctx, tx, run)
-		if err != nil {
+	for part := range slices.Chunk(calls, callsPerWrite) {
+		if err := s.write(ctx, "put calls", func(ctx context.Context, tx *sql.Conn) error { return s.putCalls(ctx, tx, run, part) }); err != nil {
 			return err
 		}
-		if !has {
-			if err := s.lockRunless(ctx, tx, run); err != nil {
-				return err
-			}
-		}
+	}
+	return nil
+}
+
+func (s *Store) putCalls(ctx context.Context, tx *sql.Conn, run workflow.RunID, calls []recorder.Call) error {
+	// The run row is locked first, as every write does, so a prune that
+	// checks the run under its lock never races these calls.
+	has, err := s.lockRunID(ctx, tx, run)
+	if err != nil {
+		return err
+	}
+	if has {
 		// calls came back to a trimmed run (it ran again, or was copied
 		// again): a later prune trims them again.
-		if _, err := tx.ExecContext(ctx, s.d.bind("UPDATE "+s.table("runs")+" SET trimmed = 0 WHERE id = ? AND trimmed <> 0"),
-			string(run)); err != nil {
+		_, err = tx.ExecContext(ctx, s.d.bind("UPDATE "+s.table("runs")+" SET trimmed = 0 WHERE id = ? AND trimmed <> 0"), string(run))
+	} else {
+		err = s.lockRunless(ctx, tx, run)
+	}
+	if err != nil {
+		return err
+	}
+	for _, w := range calls {
+		if err := s.putCall(ctx, tx, w); err != nil {
 			return err
 		}
-		for _, w := range calls {
-			if err := s.putCall(ctx, tx, w); err != nil {
-				return err
-			}
-			alive()
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // byKey orders the calls of one run by their key's bytes. Writes that lock
-// several calls all do it in this order, so two never each hold a call the
+// several calls all do it in this order, so two do not each hold a call the
 // other waits for.
 func byKey(a, b recorder.Call) int {
 	return cmp.Or(cmp.Compare(a.Instance, b.Instance), cmp.Compare(a.Attempt, b.Attempt), cmp.Compare(a.Key, b.Key))
 }
 
-func (s *Store) putCall(ctx context.Context, tx *sql.Tx, w recorder.Call) error {
+func (s *Store) putCall(ctx context.Context, tx *sql.Conn, w recorder.Call) error {
 	row := tx.QueryRowContext(ctx, s.d.bind("SELECT "+callCols+" FROM "+s.table("calls")+
 		" WHERE run_id = ? AND instance = ? AND attempt = ? AND ckey = ?"+s.d.forUpdate), string(w.Run), w.Instance, w.Attempt, w.Key)
 	old, err := scanCall(row)

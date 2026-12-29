@@ -15,54 +15,63 @@ import (
 
 // Prune implements recorder.Store: first the calls of runs the store holds
 // no row for, once older than the retention's OrphanAge; then the runs past
-// their run age are deleted (after the archive took them), a batch per
-// transaction; then the calls of the runs past their call age are dropped.
-// Each run is locked and checked again inside the transaction that prunes
-// it, so a run no longer due is kept, one that changed since the retention's
-// Archive took it is handed over again before it is deleted, and two prunes
-// never prune one run twice.
+// their run age are deleted (after the archive took them); then the calls of
+// the runs past their call age are dropped. Each run is locked, checked
+// again and pruned in a transaction of its own, so a run no longer due is
+// kept, one that changed since the retention's Archive took it is handed
+// over again before it is deleted, no lock is held for longer than one run
+// takes, and two prunes never prune one run twice. A run whose commit landed
+// though its answer was lost is pruned but not counted.
 func (s *Store) Prune(ctx context.Context, now time.Time, ret recorder.Retention) (recorder.PruneResult, error) {
+	var res recorder.PruneResult
 	batch, err := ret.BatchSize()
 	if err != nil {
-		return recorder.PruneResult{}, err
-	}
-	ret = fitRetention(ret)
-	var res recorder.PruneResult
-	if res.Orphans, err = s.orphans(ctx, now, ret, batch); err != nil {
 		return res, err
 	}
-	for {
-		ids, err := s.due(ctx, now, ret, false, batch)
-		if err != nil {
-			return res, err
-		}
-		if len(ids) == 0 {
-			break
-		}
-		n, err := s.drop(ctx, ids, now, ret, &res)
-		if err != nil {
-			return res, err
-		}
-		if n == 0 {
-			break // another prune took them, or each changed meanwhile: the next prune's
-		}
+	ret = fitRetention(ret)
+	if age, ok := ret.OrphanAge(); ok {
+		cut := nanos(now.Add(-age))
+		err = batches(func() ([]workflow.RunID, error) { return s.orphans(ctx, cut, batch) }, func(ids []workflow.RunID) error {
+			for _, id := range ids {
+				if err := s.dropOrphan(ctx, id, cut, &res.Orphans); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 	}
+	if err != nil {
+		return res, err
+	}
+	if err = batches(func() ([]workflow.RunID, error) { return s.due(ctx, now, ret, false, batch) }, func(ids []workflow.RunID) error {
+		return s.drop(ctx, ids, now, ret, &res)
+	}); err != nil {
+		return res, err
+	}
+	return res, batches(func() ([]workflow.RunID, error) { return s.due(ctx, now, ret, true, batch) }, func(ids []workflow.RunID) error {
+		for _, id := range ids {
+			if err := s.trim(ctx, id, now, ret, &res.Trimmed); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// batches calls prune for each batch next finds, until it finds none, or the
+// one before again: those changed meanwhile, and are the next Prune's. It
+// goes by what is there and not by what prune did, which a lost answer hides.
+func batches(next func() ([]workflow.RunID, error), prune func(ids []workflow.RunID) error) error {
+	var last []workflow.RunID
 	for {
-		ids, err := s.due(ctx, now, ret, true, batch)
-		if err != nil {
-			return res, err
+		ids, err := next()
+		if err != nil || len(ids) == 0 || slices.Equal(ids, last) {
+			return err
 		}
-		if len(ids) == 0 {
-			return res, nil
+		if err := prune(ids); err != nil {
+			return err
 		}
-		n, err := s.trim(ctx, ids, now, ret)
-		if err != nil {
-			return res, err
-		}
-		res.Trimmed += n
-		if n == 0 {
-			return res, nil
-		}
+		last = ids
 	}
 }
 
@@ -112,31 +121,26 @@ func (s *Store) due(ctx context.Context, now time.Time, ret recorder.Retention, 
 		stmt += " AND trimmed = 0"
 	}
 	stmt += fmt.Sprintf(" ORDER BY ended, id LIMIT %d", batch)
-	rows, err := s.db.QueryContext(ctx, s.d.bind(stmt), args...)
-	if err != nil {
-		return nil, err
-	}
-	return scanIDs(rows)
+	return s.ids(ctx, "find runs", stmt, args...)
 }
 
-func idArgs(ids []workflow.RunID) ([]any, string) {
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = string(id)
-	}
-	return args, marks(len(ids))
-}
-
-// scanIDs reads rows of one run id each, and closes them.
-func scanIDs(rows *sql.Rows) ([]workflow.RunID, error) {
-	var ids []workflow.RunID
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
+// ids reads the run ids a query finds, for a prune.
+func (s *Store) ids(ctx context.Context, op, query string, args ...any) (ids []workflow.RunID, err error) {
+	err = s.read(ctx, op, func(ctx context.Context, tx *sql.Conn) error {
+		ids = nil
+		rows, err := tx.QueryContext(ctx, s.d.bind(query), args...)
+		if err != nil {
+			return err
 		}
-		ids = append(ids, workflow.RunID(id))
-	}
-	return ids, closeRows(rows)
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, workflow.RunID(id))
+		}
+		return closeRows(rows)
+	})
+	return ids, err
 }

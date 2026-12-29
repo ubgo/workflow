@@ -3,6 +3,9 @@ package sqltest
 import (
 	"context"
 	"database/sql"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,11 +22,15 @@ type rig struct {
 	db      *sql.DB
 	dialect sqlrecorder.Dialect
 	prefix  string
+	engine  engine
+	dsn     string
 }
 
-// eachRig runs fn on a fresh store of every database.
+// eachRig runs fn on a fresh store of every server, or of the engines only
+// names; "sqlite" (with a rollback journal) and "sqlite wal" are two of them,
+// each on a file of its own.
 func eachRig(t *testing.T, fn func(t *testing.T, s rig), only ...string) {
-	eachDB(t, func(t *testing.T, e engine, db *sql.DB) {
+	on := func(t *testing.T, e engine, db *sql.DB, dsn string) {
 		p := tables(t, db)
 		s, err := sqlrecorder.New(db, e.dialect, sqlrecorder.WithPrefix(p), sqlrecorder.WithArchiveTable())
 		if err != nil {
@@ -32,8 +39,23 @@ func eachRig(t *testing.T, fn func(t *testing.T, s rig), only ...string) {
 		if err := s.Migrate(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		fn(t, rig{s, db, e.dialect, p})
-	}, only...)
+		fn(t, rig{s, db, e.dialect, p, e, dsn})
+	}
+	for name, dsn := range map[string]string{"sqlite": "", "sqlite wal": "?_pragma=journal_mode(WAL)"} {
+		if !slices.Contains(only, name) {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			dsn := filepath.Join(t.TempDir(), "history.db") + dsn
+			db, err := sql.Open("sqlite", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			on(t, engine{name: name, driver: "sqlite", dialect: sqlrecorder.SQLite}, db, dsn)
+		})
+	}
+	eachDB(t, func(t *testing.T, e engine, db *sql.DB) { on(t, e, db, os.Getenv(e.env)) }, only...)
 }
 
 // while holds a lock in another transaction, runs fn, which must wait for

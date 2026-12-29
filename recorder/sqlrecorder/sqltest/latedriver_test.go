@@ -3,6 +3,7 @@ package sqltest
 import (
 	"context"
 	"database/sql/driver"
+	"regexp"
 	"strings"
 	"sync/atomic"
 )
@@ -10,11 +11,13 @@ import (
 // lateConnector opens connections of a driver, whose statement takes effect
 // and is then reported as cancelled, as a driver may do when a ctx ends while
 // the answer is on its way. The first statement that
-// contains Word runs, or with Never does not, and answers context.Canceled.
+// matches Word runs, or with Never does not, and answers context.Canceled.
 type lateConnector struct {
 	Drv   driver.Driver
 	DSN   string
-	Word  string
+	Word  *regexp.Regexp
+	After *regexp.Regexp // once a statement matched this
+	seen  atomic.Bool
 	Never bool
 	hit   atomic.Bool
 }
@@ -40,7 +43,10 @@ type lateConn struct {
 }
 
 func (c *lateConn) late(query string) bool {
-	return strings.Contains(query, c.c.Word) && c.c.hit.CompareAndSwap(false, true)
+	if c.c.After != nil && c.c.After.MatchString(strings.ToLower(query)) {
+		c.c.seen.Store(true)
+	}
+	return (c.c.After == nil || c.c.seen.Load()) && c.c.Word.MatchString(strings.ToLower(query)) && c.c.hit.CompareAndSwap(false, true)
 }
 
 // ExecContext implements driver.ExecerContext.
