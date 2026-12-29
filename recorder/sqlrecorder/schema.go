@@ -91,6 +91,9 @@ func (s *Store) schema() (tables, indexes []object) {
   ended BIGINT NOT NULL,
   body %s NOT NULL%s
 )`, p, k, k, bl, s.inline("archive_ended", "ended"))
+	for _, t := range []*string{&runs, &calls, &labels, &archive} {
+		*t += d.table
+	}
 	tables = []object{{p + "runs", runs}, {p + "calls", calls}, {p + "labels", labels}, {p + "archive", archive}}
 	if !d.inlineIdx {
 		indexes = []object{

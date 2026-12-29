@@ -142,8 +142,8 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 }
 
 func (s *Store) putCalls(ctx context.Context, tx *conn, run workflow.RunID, calls []recorder.Call) error {
-	// The run row is locked first, as every write does, so a prune that
-	// checks the run under its lock never races these calls.
+	// The run row is locked first, when there is one, as every write does.
+	untrim := "UPDATE " + s.table("runs") + " SET trimmed = 0 WHERE id = ? AND trimmed <> 0"
 	has, err := s.lockRunID(ctx, tx, run)
 	if err != nil {
 		return err
@@ -151,7 +151,7 @@ func (s *Store) putCalls(ctx context.Context, tx *conn, run workflow.RunID, call
 	if has {
 		// calls came back to a trimmed run (it ran again, or was copied
 		// again): a later prune trims them again.
-		_, err = tx.exec(ctx, "UPDATE "+s.table("runs")+" SET trimmed = 0 WHERE id = ? AND trimmed <> 0", string(run))
+		_, err = tx.exec(ctx, untrim, string(run))
 	} else {
 		err = s.lockRunless(ctx, tx, run)
 	}
@@ -163,7 +163,18 @@ func (s *Store) putCalls(ctx context.Context, tx *conn, run workflow.RunID, call
 			return err
 		}
 	}
-	return nil
+	if has {
+		return nil
+	}
+	// The run's first row may have landed since: looked for again under its
+	// lock, now that the calls stand, it makes this write and a prune of the
+	// run wait for one another. Either may hold what the other wants, which
+	// is a deadlock, and one of them starts again.
+	if has, err = s.lockRunID(ctx, tx, run); err != nil || !has {
+		return err
+	}
+	_, err = tx.exec(ctx, untrim, string(run))
+	return err
 }
 
 // byKey orders the calls of one run by their key's bytes. Writes that lock

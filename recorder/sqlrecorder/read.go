@@ -77,12 +77,23 @@ func (s *Store) run(ctx context.Context, tx *conn, id workflow.RunID) (recorder.
 
 // calls reads a run's calls, in order.
 func (s *Store) calls(ctx context.Context, tx *conn, id workflow.RunID) ([]recorder.Call, error) {
+	return s.callsOf(ctx, tx, id, "")
+}
+
+// lockedCalls is calls for a prune: it locks them, in the order every write
+// does (byKey), so what it read is what is there until the transaction ends.
+func (s *Store) lockedCalls(ctx context.Context, tx *conn, id workflow.RunID) ([]recorder.Call, error) {
+	o := s.d.collate
+	return s.callsOf(ctx, tx, id, " ORDER BY instance"+o+", attempt, ckey"+o+s.d.forUpdate)
+}
+
+func (s *Store) callsOf(ctx context.Context, tx *conn, id workflow.RunID, how string) ([]recorder.Call, error) {
 	calls := []recorder.Call{}
 	err := tx.rows(ctx, func(r scanner) error {
 		c, err := scanCall(r)
 		calls = append(calls, c)
 		return err
-	}, "SELECT "+callCols+" FROM "+s.table("calls")+" WHERE run_id = ?", string(id))
+	}, "SELECT "+callCols+" FROM "+s.table("calls")+s.d.byRun+" WHERE run_id = ?"+how, string(id))
 	recorder.SortCalls(calls)
 	return calls, err
 }

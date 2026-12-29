@@ -3,6 +3,8 @@ package sqlrecorder
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"slices"
 
 	"github.com/ubgo/workflow"
 )
@@ -27,41 +29,42 @@ func (p *pruning) orphans(ctx context.Context) error {
 // after cut, and counts them. A run that got a row or a newer call since
 // orphans looked keeps every call.
 func (p *pruning) dropOrphan(ctx context.Context, run workflow.RunID, cut int64) error {
-	s := p.s
-	var deleted int64
+	s, deleted := p.s, 0
 	err := s.write(ctx, "prune orphan "+string(run), func(ctx context.Context, tx *conn) error {
 		deleted = 0
-		// a write that has not committed yet is waited for: one of calls alone
-		// (lockRunless), and a run's first row, which locks its calls before
-		// it commits. On MySQL, which has no such lock, a call whose write
-		// begins after this read went by its key is not seen below: it is
-		// kept, but the older ones go.
+		// a write that has not committed is waited for: one of calls alone (on
+		// Postgres here, on MySQL by the locking read), and a run's first row,
+		// which locks its calls before it commits
 		if err := s.lockRunless(ctx, tx, run); err != nil {
 			return err
 		}
-		if err := s.lockCalls(ctx, tx, run); err != nil {
-			return err
-		}
-		// look again, now that they are locked, in a read of its own: a
-		// locking read on Postgres may not show what was committed while it
-		// waited, and in a DELETE MySQL may lock the run row it reads
-		var newest sql.NullInt64
-		if err := tx.row(ctx, "SELECT MAX(seen) FROM "+s.table("calls")+" WHERE run_id = ? AND NOT EXISTS (SELECT 1 FROM "+
-			s.table("runs")+" WHERE id = ?)", string(run), string(run)).Scan(&newest); err != nil {
-			return err
-		}
-		if !newest.Valid || newest.Int64 > cut {
-			return nil
-		}
-		res, err := tx.exec(ctx, s.deleteOf("calls")+" AND seen <= ?", string(run), cut)
+		calls, err := s.take(ctx, tx, run, 0)
 		if err != nil {
 			return err
 		}
-		deleted, err = res.RowsAffected()
-		return err
+		has, err := s.hasRun(ctx, tx, run) // now that a first row had to wait or is there
+		if err != nil || has || slices.ContainsFunc(calls, func(c taken) bool { return c.seen > cut }) {
+			return err
+		}
+		if err := s.deleteTaken(ctx, tx, run, calls); err != nil {
+			return err
+		}
+		deleted = len(calls)
+		return s.noneLeft(ctx, tx, run)
 	})
 	if err == nil {
-		p.res.Orphans += int(deleted)
+		p.res.Orphans += deleted
 	}
 	return err
+}
+
+// hasRun reports whether the run has a row, without a lock: the prune that
+// asks holds its calls, and a write that holds the row may want those.
+func (s *Store) hasRun(ctx context.Context, tx *conn, run workflow.RunID) (bool, error) {
+	var got string
+	err := tx.row(ctx, "SELECT id FROM "+s.table("runs")+" WHERE id = ?", string(run)).Scan(&got)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }

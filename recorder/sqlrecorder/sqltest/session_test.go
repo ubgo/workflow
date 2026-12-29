@@ -75,7 +75,7 @@ func TestSessionIsGivenBackAsItWas(t *testing.T) {
 				if got := r.session(t, db); got != want {
 					t.Errorf("after a failure %s, want %s", got, want)
 				}
-				if err := op.run(ctx, s); err != nil {
+				if err := op.run(ctx, r.store(t, db)); err != nil { // with time enough
 					t.Fatal(err)
 				}
 				if got := r.session(t, db); got != want {

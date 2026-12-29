@@ -19,6 +19,7 @@ type Dialect struct {
 	object  string // finds a table or an index, by name: one row when it exists
 	column  string // finds a column, by table and name: one row when it exists
 	collate string // makes ORDER BY sort a key column by its bytes
+	table   string // ends a CREATE TABLE
 	byRun   string // makes a statement on one run's rows of calls or labels find them by the primary key
 }
 
@@ -38,6 +39,8 @@ var (
 	// collation that would fold case, and short enough for InnoDB's index
 	// limit with every key of the calls table together.
 	MySQL = Dialect{name: "mysql", key: "VARBINARY(512)", text: "LONGTEXT", blob: "LONGBLOB", forUpdate: " FOR UPDATE", inlineIdx: true,
+		// else a database of another character set refuses text it lacks
+		table: " DEFAULT CHARACTER SET utf8mb4",
 		// else MySQL reads a small table whole, and locks, or waits for, the
 		// rows of other runs
 		byRun:  " FORCE INDEX (PRIMARY)",

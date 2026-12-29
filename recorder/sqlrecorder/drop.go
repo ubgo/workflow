@@ -79,11 +79,20 @@ func (p *pruning) drop(ctx context.Context, id workflow.RunID, handed *recorder.
 		if _, d := p.ret.Due(*r, p.now); !d {
 			return nil // written meanwhile: no longer due
 		}
+		// a write of calls that found no row of the run, and has not committed,
+		// is waited for: here on Postgres, by the locking read on MySQL
+		if err := s.lockRunless(ctx, tx, id); err != nil {
+			return err
+		}
+		var calls []taken
 		if s.archiveTable || handed != nil {
 			// the run as it stands under the lock, with its newest calls
-			if r.Calls, err = s.calls(ctx, tx, id); err != nil {
+			if r.Calls, err = s.lockedCalls(ctx, tx, id); err != nil {
 				return err
 			}
+			calls = takenOf(r.Calls)
+		} else if calls, err = s.take(ctx, tx, id, 0); err != nil {
+			return err
 		}
 		if handed != nil && !reflect.DeepEqual(r, handed) {
 			return nil // written since Archive took it: handed over again
@@ -93,8 +102,14 @@ func (p *pruning) drop(ctx context.Context, id workflow.RunID, handed *recorder.
 				return err
 			}
 		}
+		if err := s.deleteTaken(ctx, tx, id, calls); err != nil {
+			return err
+		}
+		if err := s.noneLeft(ctx, tx, id); err != nil {
+			return err
+		}
 		dropped = true
-		return tx.of(ctx, id, s.deleteOf("calls"), s.deleteOf("labels"), "DELETE FROM "+s.table("runs")+" WHERE id = ?")
+		return tx.of(ctx, id, s.deleteOf("labels"), "DELETE FROM "+s.table("runs")+" WHERE id = ?")
 	})
 	if err == nil && dropped {
 		p.res.Deleted++
@@ -108,25 +123,55 @@ func (p *pruning) calls(ctx context.Context) error {
 		func(ids []workflow.RunID) error { return p.each(ctx, ids, p.trim) })
 }
 
+// trimPart is how many calls of a run one transaction of trim drops, so a run
+// with any number of them is trimmed within the write timeout of each.
+const trimPart = 5000
+
 // trim drops the calls of a run still due for it, and counts it.
 func (p *pruning) trim(ctx context.Context, id workflow.RunID) error {
-	s, trimmed := p.s, false
-	err := s.write(ctx, "trim run "+string(id), func(ctx context.Context, tx *conn) error {
-		trimmed = false
-		r, err := s.lockRun(ctx, tx, id)
-		if err != nil || r == nil {
+	s, more := p.s, true
+	for more {
+		trimmed := false
+		if err := s.write(ctx, "trim run "+string(id), func(ctx context.Context, tx *conn) (err error) {
+			trimmed, more, err = p.trimSome(ctx, tx, id)
+			return err
+		}); err != nil {
 			return err
 		}
-		if t, _ := p.ret.Due(*r, p.now); !t {
-			return nil
+		if trimmed {
+			p.res.Trimmed++
 		}
-		trimmed = true
-		return tx.of(ctx, id, s.deleteOf("calls"), "UPDATE "+s.table("runs")+" SET trimmed = 1 WHERE id = ?")
-	})
-	if err == nil && trimmed {
-		p.res.Trimmed++
 	}
-	return err
+	return nil
+}
+
+// trimSome drops up to trimPart calls, and marks the run once none is left.
+func (p *pruning) trimSome(ctx context.Context, tx *conn, id workflow.RunID) (trimmed, more bool, err error) {
+	s := p.s
+	r, err := s.lockRun(ctx, tx, id)
+	if err != nil || r == nil {
+		return false, false, err
+	}
+	if t, _ := p.ret.Due(*r, p.now); !t {
+		return false, false, nil
+	}
+	if err := s.lockRunless(ctx, tx, id); err != nil {
+		return false, false, err
+	}
+	calls, err := s.take(ctx, tx, id, trimPart)
+	if err != nil {
+		return false, false, err
+	}
+	if err := s.deleteTaken(ctx, tx, id, calls); err != nil {
+		return false, false, err
+	}
+	if len(calls) == trimPart {
+		return false, true, nil
+	}
+	if err := s.noneLeft(ctx, tx, id); err != nil {
+		return false, false, err
+	}
+	return true, false, tx.of(ctx, id, "UPDATE "+s.table("runs")+" SET trimmed = 1 WHERE id = ?")
 }
 
 // deleteOf is the SQL that deletes a run's rows of calls or labels.
