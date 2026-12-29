@@ -69,16 +69,19 @@
 // Attributes: workflow.run, workflow.call.key, workflow.call.kind,
 // workflow.call.try, workflow.call.action (a Do's), and when the try ends
 // workflow.call.outcome (ok, error, permanent, snooze or interrupted) and,
-// for a failed try, workflow.error.code. A failed try records its error and sets the
+// for a failed try, workflow.error.code. A failed try sets the
 // span's status to Error; a snoozed try (CallResult.Snoozed, the core's
 // mark) is no error, but a snooze past the call's limit (too many, or past its
 // policy's Until) fails the call, so its try is an error. A try that
 // failed after its pass was stopped (the host stops, the run was cancelled or
 // timed out, the lease was lost) is interrupted: the core saves none of it (but
-// see below), so its span keeps the error as an event and has no Error status. A span's
-// status holds only the error's first line (a panic's saved text holds its
-// stack); the exception event keeps the whole
-// saved text.
+// see below), so its span has no Error status.
+//
+// The text of an error is never recorded unless asked: it may quote the input
+// or a payload, and a panic's holds its stack. WithErrorText records it: the
+// status's description is then its first line, and an exception event keeps
+// the whole, on an interrupted try too. Without it a failed span has its
+// status, its codes and, on a run's, the failed call's key.
 //
 // Errors are only ever the saved form the host gives: Observed.Err and
 // CallResult.Err are rebuilt from what the journal keeps, so a sealing

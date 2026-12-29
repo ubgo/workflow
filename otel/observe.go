@@ -56,7 +56,7 @@ func (i *Instrumentation) runSpan(o workflow.Observed) {
 	switch {
 	case o.Left != "":
 		if span := i.runs.end(o.Pass); span != nil {
-			endRun(span, o, now)
+			i.endRun(span, o, now)
 		}
 		return
 	case o.Status != journal.RunRunning:
@@ -83,9 +83,9 @@ func (i *Instrumentation) runSpan(o workflow.Observed) {
 }
 
 // endRun ends a pass's span on the notice that ends the pass: how it left,
-// and the status it settled. A failed or changed run's span records its error
-// as saved, never the live one, with the failed call's key and the codes.
-func endRun(span trace.Span, o workflow.Observed, now time.Time) {
+// and the status it settled. A failed or changed run's span is marked
+// Error, with the failed call's key and the codes.
+func (i *Instrumentation) endRun(span trace.Span, o workflow.Observed, now time.Time) {
 	defer span.End(trace.WithTimestamp(now))
 	span.SetAttributes(attribute.String(AttrRunLeft, string(o.Left)))
 	if o.Status != "" {
@@ -98,7 +98,7 @@ func endRun(span trace.Span, o workflow.Observed, now time.Time) {
 		span.SetAttributes(attribute.String(AttrErrorCode, o.Code))
 	}
 	if o.Err != nil && (o.Status == journal.RunFailed || o.Status == journal.RunChanged) {
-		recordError(span, o.Err, now, true)
+		i.recordError(span, o.Err, now, true)
 	}
 }
 

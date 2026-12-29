@@ -17,6 +17,7 @@ type config struct {
 	runSpanName func(workflow.Observed) string
 	keep        func(key string) bool
 	tenant      string
+	errorText   bool
 	clock       clock.Clock
 }
 
@@ -41,6 +42,16 @@ func WithSpanName(fn func(workflow.CallInfo) string) Option {
 func WithRunSpanName(fn func(workflow.Observed) string) Option {
 	return func(c *config) { c.runSpanName = fn }
 }
+
+// WithErrorText records the text of a run's error (the flow's own, a child
+// flow's, an action's or a panic's, whichever the run ended with) and of a
+// try's (the action's error, in the form the journal saves): its first line as
+// the span's status description, and the whole of it, a panic's stack
+// included, as an exception event. Without it a failed span has the status
+// Error, the saved codes and, on a run's, the failed call's key, and nothing
+// of the text, since the text may quote the input or a payload, and a sealing
+// codec takes only the library's decode text out of what is saved.
+func WithErrorText() Option { return func(c *config) { c.errorText = true } }
 
 // WithLabels records the run labels with these keys on every try's span, as
 // workflow.label.<key>. A run's span has none: a status notice carries no

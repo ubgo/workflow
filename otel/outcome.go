@@ -38,15 +38,20 @@ func savedCode(err error) string {
 	return ""
 }
 
-// recordError puts an error's text on a span that ends at end: the whole of it
-// as an exception event, and with failed its first line as the span's Error
-// status. It is the one place error text reaches a span. err is always the
-// saved form, never the live error: its text is what the journal keeps, which
-// leaves out what a sealing codec hides.
-func recordError(span trace.Span, err error, end time.Time, failed bool) {
-	span.RecordError(err, trace.WithTimestamp(end))
+// recordError marks a span that ends at end as failed, unless its try was
+// only interrupted, and with WithErrorText puts the error's text on it: the
+// whole as an exception event, its first line as the status's description. It
+// is the one place error text reaches a span. err is always the saved form,
+// never the live error: its text is what the journal keeps, which leaves out
+// what a sealing codec hides.
+func (i *Instrumentation) recordError(span trace.Span, err error, end time.Time, failed bool) {
+	line := ""
+	if i.cfg.errorText {
+		span.RecordError(err, trace.WithTimestamp(end))
+		line = firstLine(err)
+	}
 	if failed {
-		span.SetStatus(codes.Error, firstLine(err))
+		span.SetStatus(codes.Error, line)
 	}
 }
 

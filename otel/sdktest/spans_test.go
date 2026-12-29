@@ -105,7 +105,7 @@ func TestDoSpanInline(t *testing.T) {
 }
 
 func TestRetrySpans(t *testing.T) {
-	r := newRig(t)
+	r := newRig(t, wfotel.WithErrorText())
 	fl := doFlow("otel-retry", tries(errors.New("boom")), workflow.Retry(workflow.RetryPolicy{Attempts: 2}))
 	if _, err := inline(r, context.Background(), fl, item{1}); err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func snoozeCase(t *testing.T, snooze error) {
 // A snooze past the call's limit fails the call before the After runs, so the
 // try is an error like any other, not a snooze.
 func TestSnoozePastItsLimitIsAnError(t *testing.T) {
-	r := newRig(t)
+	r := newRig(t, wfotel.WithErrorText())
 	fl := doFlow("otel-oversnooze", tries(workflow.Snooze(time.Hour)), workflow.Retry(workflow.RetryPolicy{Attempts: 3, Until: time.Minute}))
 	if _, err := inline(r, context.Background(), fl, item{1}); err == nil {
 		t.Fatal("the run did not fail")
@@ -198,7 +198,7 @@ func TestSnoozePastItsLimitIsAnError(t *testing.T) {
 }
 
 func TestPermanentFailure(t *testing.T) {
-	r := newRig(t)
+	r := newRig(t, wfotel.WithErrorText())
 	_, err := inline(r, context.Background(), doFlow("otel-perm", tries(workflow.Permanent(errors.New("declined")))), item{1})
 	if err == nil {
 		t.Fatal("the run did not fail")
@@ -333,7 +333,7 @@ func TestRunSpanPerPass(t *testing.T) {
 }
 
 func TestFailedRunSpan(t *testing.T) {
-	r := newRig(t)
+	r := newRig(t, wfotel.WithErrorText())
 	fl := workflow.Define("otel-panic", func(ctx workflow.Ctx, in item) (item, error) { panic("kaboom") })
 	if _, err := onEngine(r, fl, item{1}); err == nil || !strings.Contains(err.Error(), "kaboom") {
 		t.Fatalf("the run did not fail with the panic: %v", err)
@@ -504,7 +504,7 @@ func TestOpenRunsAreBounded(t *testing.T) {
 // A panic's saved text holds its stack: the status keeps its first line, the
 // exception event the whole text.
 func TestPanicStatusFirstLine(t *testing.T) {
-	r := newRig(t)
+	r := newRig(t, wfotel.WithErrorText())
 	fl := doFlow("otel-dopanic", func(context.Context, item) (item, error) { panic("kaboom") })
 	if _, err := inline(r, context.Background(), fl, item{1}); err == nil {
 		t.Fatal("the run did not fail")

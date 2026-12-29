@@ -153,7 +153,7 @@ func TestRunCounters(t *testing.T) {
 // A try that fails after its pass was stopped is interrupted, not an error:
 // the core saves nothing of it. One that fails by itself is an error.
 func TestInterruptedTry(t *testing.T) {
-	r := newRig(t)
+	r := newRig(t, wfotel.WithErrorText())
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	fl := doFlow("otel-stop", func(ctx context.Context, _ item) (item, error) {
@@ -227,7 +227,7 @@ func (c *tryClock) Now() time.Time { return c.at }
 // What each number and time on a span and a metric is, told by notices alone.
 func TestSpanFacts(t *testing.T) {
 	clk := &tryClock{at: t0}
-	r := newRig(t, wfotel.WithClock(clk))
+	r := newRig(t, wfotel.WithClock(clk), wfotel.WithErrorText())
 	obs, hooks := r.inst.Observer(), r.inst.Hooks()
 	running := workflow.Observed{Run: "r_f", Pass: "p_f", Flow: "facts", Version: 4, Generation: 2, Attempt: 3, Status: workflow.StatusRunning}
 	obs(running)

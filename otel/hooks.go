@@ -84,7 +84,7 @@ func (i *Instrumentation) after(ctx context.Context, c workflow.CallInfo, r work
 }
 
 // endTry ends a try's span with its outcome, and its error when it has one
-// that is no snooze. An interrupted try keeps its error as an event only.
+// that is no snooze. An interrupted try is not marked failed.
 func (i *Instrumentation) endTry(span trace.Span, c workflow.CallInfo, r workflow.CallResult, o Outcome, end time.Time) {
 	defer span.End(trace.WithTimestamp(end))
 	i.runs.touch(c.Pass, end)
@@ -95,7 +95,7 @@ func (i *Instrumentation) endTry(span trace.Span, c workflow.CallInfo, r workflo
 	if code := savedCode(r.Err); code != "" {
 		span.SetAttributes(attribute.String(AttrErrorCode, code))
 	}
-	recordError(span, r.Err, end, o != OutcomeInterrupted)
+	i.recordError(span, r.Err, end, o != OutcomeInterrupted)
 }
 
 // callAttrs are a try's span attributes: the call, and the labels opted in.
