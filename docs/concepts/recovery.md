@@ -227,10 +227,14 @@ friday
   refund: key refund~h1079#0, NO: the connection broke
   => courier#0: no driver today, and refund#0: the connection broke
 monday, reset from the courier
-  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key (RunInline has neither NextKey nor KeepCompensated: they are options of an engine's reset)
+  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key
 ```
 
-This is a question for a person: look at the provider's page. The last way in the message is the one you can take here. Reset from the refund, so that it is sent again under its own key. Then the refund is certain, and the order can start again from its charge:
+This is a question for a person: look at the provider's page. The message names three ways on:
+
+- **The money went back.** [`NextKey`](https://pkg.go.dev/github.com/ubgo/workflow#NextKey)`("charge#0")` beside `ResetFrom("charge#0")` charges again under a new key.
+- **The money did not go back.** [`KeepCompensated`](https://pkg.go.dev/github.com/ubgo/workflow#KeepCompensated)`("charge#0")` beside `ResetFrom("courier#0")` keeps the charge and goes on from the courier. If you are wrong, the lamp goes out unpaid.
+- **Send the refund again** under its own key, when the refund sends its `CallKey` to a provider that still knows it. Here you need not know what happened, so we take this one. Then the refund is certain, and the order can start again from its charge:
 
 <!-- snippet: examples/recovery/output.txt#settled -->
 ```text
@@ -243,7 +247,7 @@ reset from the charge
   => courier-1
 ```
 
-`NextKey` and `KeepCompensated` in that message, a preview of a reset, and undoing a run that is already done come with the page "Operations".
+A preview of a reset, and undoing a run that is already done, come with the page "Operations".
 
 ## Pitfalls
 

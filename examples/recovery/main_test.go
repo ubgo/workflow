@@ -151,3 +151,28 @@ func TestTheLinkMatters(t *testing.T) {
 		}
 	}
 }
+
+// Both words of a person who looked at the provider's page do what the guide
+// says of them.
+func TestWhatThePersonSaw(t *testing.T) {
+	for name, c := range map[string]struct {
+		say     []workflow.InlineOption
+		charges int
+	}{
+		"it went back":       {[]workflow.InlineOption{workflow.ResetFrom("charge#0"), workflow.NextKey("charge#0")}, 2},
+		"it did not go back": {[]workflow.InlineOption{workflow.ResetFrom("courier#0"), workflow.KeepCompensated("charge#0")}, 1},
+	} {
+		var w bytes.Buffer
+		charge, courier, refund := open(&w, "charge"), open(&w, "courier"), open(&w, "refund")
+		courier.down, refund.down = errors.New("no driver today"), errors.New("the connection broke")
+		opts := []workflow.InlineOption{workflow.Store(filestore.Dir(t.TempDir())), workflow.RunIDOf("r")}
+		fl := PlaceOrUndo(charge, courier, refund)
+		if _, err := workflow.RunInline(t.Context(), fl, Order{}, opts...); err == nil {
+			t.Fatal("it shipped")
+		}
+		courier.down = nil
+		if out, err := workflow.RunInline(t.Context(), fl, Order{}, append(opts, c.say...)...); err != nil || out != "courier-1" || charge.did != c.charges {
+			t.Errorf("%s: %q %v, %d charges\n%s", name, out, err, charge.did, &w)
+		}
+	}
+}

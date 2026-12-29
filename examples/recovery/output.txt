@@ -50,7 +50,7 @@ friday
   refund: key refund~h1079#0, NO: the connection broke
   => courier#0: no driver today, and refund#0: the connection broke
 monday, reset from the courier
-  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key (RunInline has neither NextKey nor KeepCompensated: they are options of an engine's reset)
+  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key
 # snippet:end
 # snippet:settled
 reset from the refund
