@@ -20,6 +20,8 @@ func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 		"store.go:Open":        "the journal's own clock, read only by journal Deliver and Reset when given no time; Store.Deliver and Backend.Reset always give the transaction's",
 		"table.go:writeRow":    "clock.dueBy: whether to notify at commit, never stored",
 		"table.go:lockWriteBy": "a wait deadline for SQLite's write lock, a duration",
+		"dead.go:endDead":      "how long this claim has worked on dead runs, a duration",
+		"claim.go:Claim":       "how long this claim has taken so far, a duration",
 		"dead.go:finishOthers": "the time a read asks by; the write judges by the transaction's",
 		"flows.go:mark":        "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
 		"flows.go:due":         "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",

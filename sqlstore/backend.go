@@ -243,8 +243,8 @@ func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 // Get implements engine.Backend.
 func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r engine.RunRow, err error) {
 	s := b.s
-	err = s.single(ctx, laneWork, func() error {
-		r, err = b.get(s.whole(ctx), s.db, ref)
+	err = s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
+		r, err = b.get(ctx, q, ref)
 		return err
 	})
 	return r, err

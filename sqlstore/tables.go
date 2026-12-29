@@ -133,7 +133,8 @@ func runsTable() decl.Table {
 			decl.Col("cancel_asked", decl.Int),
 			// dead_at is the lease's end of a running run that was asked to
 			// cancel, NULL otherwise: past it the worker is dead, and any claim
-			// ends the run, whatever that claim serves (endDead).
+			// ends the run, whatever that claim serves (endDead). A claim that
+			// takes the run on moves it a little further, so one at a time does.
 			decl.Null("dead_at", decl.Int),
 			decl.Null("parent", decl.ID),
 			decl.Col("source", decl.Text),
@@ -159,7 +160,7 @@ func runsTable() decl.Table {
 			// flows and pins it serves, and reads one range per part, so rows that
 			// are not due (running under a lease, delayed, ended) or are of a
 			// flow it does not serve are never scanned (C5, 6.9).
-			decl.Ix("queue", "needs", "flow", "rank", "pin", "claim_at"),
+			decl.Ix("queue", "needs", "flow", "rank", "pin", "claim_at", "id"),
 			// Versions: the runs not ended, per flow and pin, read by status
 			// first so ended runs are never walked.
 			decl.Ix("status", "flow", "pin"),
@@ -178,7 +179,7 @@ func runsTable() decl.Table {
 			// Prune: final runs by end time, per pruned state and status, so
 			// a prune walks neither the kept keys already pruned, nor failed
 			// runs, nor the children that wait for their parent.
-			decl.Ix("pruned", "status", "prune_wait", "ended_at"),
+			decl.Ix("pruned", "status", "prune_wait", "ended_at", "id"),
 		},
 	}
 }

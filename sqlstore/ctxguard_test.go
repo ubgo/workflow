@@ -13,7 +13,8 @@ import (
 // outbox and fails on a statement sent to the *sql.DB under a ctx other than
 // whole's (Store.whole says what a cancelled statement does to the pool), or
 // a transaction begun anywhere but in the places below, which use whole's
-// rule themselves.
+// rule themselves. Store.single hands its statement a connection and whole's ctx,
+// so that one is not read here.
 func TestNoStatementIsCancelledOnSQLite(t *testing.T) {
 	begins := map[string]bool{"table.go:read": true, "table.go:begin": true}
 	seen := 0
@@ -52,7 +53,7 @@ func TestNoStatementIsCancelledOnSQLite(t *testing.T) {
 			}
 		}
 	}
-	if seen < 15 {
+	if seen < 10 {
 		t.Fatalf("only %d statements found: the test no longer sees how the code sends them", seen)
 	}
 }

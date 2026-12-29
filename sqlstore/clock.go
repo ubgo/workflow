@@ -67,8 +67,8 @@ func (s *Store) Now(ctx context.Context) (time.Time, error) {
 
 // readClock reads the database's clock through the gate, in lane l.
 func (s *Store) readClock(ctx context.Context, l lane) (t time.Time, err error) {
-	err = s.single(ctx, l, func() error {
-		t, err = s.readClockOn(s.whole(ctx), s.db)
+	err = s.single(ctx, l, func(ctx context.Context, q pooled) error {
+		t, err = s.readClockOn(ctx, q)
 		return err
 	})
 	return t, err

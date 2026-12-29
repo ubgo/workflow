@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -37,11 +38,12 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 	if err := b.serveAll(ctx, req); err != nil {
 		return nil, nil, err
 	}
+	begun := time.Now()
 	ended, err := b.finishOthers(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	if req.Max <= 0 || len(req.Flows) == 0 {
+	if req.Max <= 0 || len(req.Flows) == 0 || time.Since(begun) > max(2*deadBudget, req.Lease/4) { // the engine counts the leases of this claim from its start
 		return nil, ended, nil
 	}
 	req.Max = min(req.Max, claimMax)
@@ -71,7 +73,8 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 		return nil
 	})
 	if err != nil {
-		if len(ended) > 0 { // committed already: told now, and the next claim meets the error again
+		if len(ended) > 0 { // committed already: told now
+			b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a claim ended the runs of dead workers and took none", slog.String("error", err.Error()))
 			return nil, ended, nil
 		}
 		return nil, nil, err

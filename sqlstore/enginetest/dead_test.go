@@ -344,3 +344,32 @@ func TestManyDeadRunsAreAllAnswered(t *testing.T) {
 		}
 	})
 }
+
+// TestBadDeadRunsHideNoOther: as many dead runs that cannot be ended as one
+// claim takes on, and a healthy one that died after them. The next claim ends
+// that one.
+func TestBadDeadRunsHideNoOther(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newDeadRig(t, e)
+		dead := func() workflow.RunID {
+			c := r.running(nil)
+			if _, err := r.be.Cancel(r.ctx, c.Row.ID); err != nil {
+				t.Fatal(err)
+			}
+			return c.Row.ID
+		}
+		for range 16 {
+			dead()
+		}
+		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+runsTable(e, r.loc)+" SET state = "+ph(e, 1), []byte("not json")); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Advance(time.Second)
+		healthy := dead()
+		r.clk.Advance(2 * time.Minute)
+		r.other(1)
+		if cs := r.other(1); len(cs) != 1 || cs[0].Run != healthy {
+			t.Fatalf("the second claim answers %+v, want the healthy run's end", cs)
+		}
+	})
+}

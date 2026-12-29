@@ -394,8 +394,14 @@ func (x *sqlTx) strings(q string, args ...any) ([]string, error) {
 // same transaction: its lease ends and no try is counted, and it ends there
 // when it was asked to cancel.
 func (b *Backend) Admit(ctx context.Context, a engine.Admission) (ok bool, cs []journal.Change, err error) {
+	relock := false // set when a first try found it must end the run
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		ok, cs = false, nil
+		if relock { // it ends here, so its subtree comes first (design 6.5)
+			if _, err := x.lockTree(a.Run); err != nil {
+				return err
+			}
+		}
 		st, err := x.Run(a.Run)
 		if err != nil {
 			return err
@@ -408,7 +414,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (ok bool, cs []
 		if ok, err = x.admit(a); err != nil || ok {
 			return err
 		}
-		cs, err = b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true}, nil) // in the claim: the run is locked already
+		cs, err = b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true}, &relock)
 		return err
 	})
 	cs, err = committed(cs, err)
@@ -590,14 +596,14 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, engine.Limit, e
 	s := b.s
 	h := hashKey(key)
 	var n int
-	if err := s.single(ctx, laneWork, func() error {
-		return s.db.QueryRowContext(s.whole(ctx), s.sql(holdingSQL(s)), h).Scan(&n)
+	if err := s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
+		return q.QueryRowContext(ctx, s.sql(holdingSQL(s)), h).Scan(&n)
 	}); err != nil {
 		return 0, engine.Limit{}, err
 	}
 	var maxRuns, none int64
-	err := s.single(ctx, laneWork, func() error {
-		return s.db.QueryRowContext(s.whole(ctx), s.sql("SELECT max_runs, no_limit FROM "+s.name(tblLimits)+" WHERE key_hash = ?"), h).Scan(&maxRuns, &none)
+	err := s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
+		return q.QueryRowContext(ctx, s.sql("SELECT max_runs, no_limit FROM "+s.name(tblLimits)+" WHERE key_hash = ?"), h).Scan(&maxRuns, &none)
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

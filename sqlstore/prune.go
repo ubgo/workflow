@@ -122,6 +122,13 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 				continue
 			}
 		}
+		if !v.kept && v.ref.Valid { // the run a Get by its key finds goes with the key's side of the older ones
+			if free, err := x.forgetKey(v.id, v.ref.String); err != nil {
+				return 0, false, err
+			} else if !free {
+				continue
+			}
+		}
 		if waitFor[v.id] { // its children are marked before it goes, so leaveGone finds them
 			if err := x.mark(wait); err != nil {
 				return 0, false, err
@@ -360,11 +367,6 @@ func (x *sqlTx) prune(v victim, makerThere bool) error {
 			" state = ?, wake_at = NULL, claim_at = NULL WHERE id = ?"), mark, blob, v.id)
 		return err
 	}
-	if v.ref.Valid {
-		if err := x.forgetKey(v.id, v.ref.String); err != nil {
-			return err
-		}
-	}
 	_, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+r+" WHERE id = ?"), v.id)
 	return err
 }
@@ -391,46 +393,62 @@ func (x *sqlTx) keptState(id string) ([]byte, error) {
 // so the rows of kept keys do not grow for ever (4.5, D9). The row of a key
 // another run made waits marked while that run exists, and then has the later
 // of the two ends; while a pruned run has not told the ones it made, none is
-// forgotten, which the same statement reads.
+// forgotten, which the statement that deletes reads. A row in other hands is
+// left for the next prune.
 func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 	s := x.s
 	r := s.name(tblRuns)
-	q := s.sql("DELETE FROM " + r + " WHERE id IN (SELECT id FROM " + r + " WHERE pruned = 1 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY prune_wait, ended_at, id LIMIT ?)" +
-		" AND NOT EXISTS (SELECT 1 FROM " + s.name(tblGone) + ")")
+	q := "SELECT id FROM " + r + " WHERE pruned = 1 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY prune_wait, ended_at, id LIMIT ?" + s.skipLocked()
 	gone := 0
 	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
 		if gone >= n {
 			break
 		}
-		res, err := x.tx.ExecContext(x.ctx, q, string(status), nanos(before), n-gone)
+		ids, err := x.strings(q, string(status), nanos(before), n-gone)
 		if err != nil {
 			return gone, err
 		}
-		k, _ := res.RowsAffected()
-		gone += int(k)
+		for part := range slices.Chunk(ids, lockChunk) {
+			args := make([]any, len(part))
+			for i, id := range part {
+				args[i] = id
+			}
+			res, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+r+" WHERE id IN ("+marks(len(part))+") AND NOT EXISTS (SELECT 1 FROM "+s.name(tblGone)+")"), args...)
+			if err != nil {
+				return gone, err
+			}
+			k, _ := res.RowsAffected()
+			gone += int(k)
+		}
 	}
 	return gone, nil
 }
 
 // forgetKey is the key index's side of pruning a run whose key it does not
 // keep: when the run is the one a Get by its key finds, no run is found by
-// that key any more (the memory backend's rule).
-func (x *sqlTx) forgetKey(id, ref string) error {
+// that key any more (the memory backend's rule). It answers false, and changes
+// nothing, when another write holds one of the key's older runs: the run stays,
+// the latest of its key, for the next prune, since a prune never waits.
+func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
 	s := x.s
 	r := s.name(tblRuns)
-	var latest string
-	q := s.sql("SELECT id FROM " + r + " WHERE key_hash = ?")
-	err := x.tx.QueryRowContext(x.ctx, q, ref).Scan(&latest)
-	if errors.Is(err, sql.ErrNoRows) {
-		q = s.sql("SELECT id FROM " + r + " WHERE key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1")
-		err = x.tx.QueryRowContext(x.ctx, q, ref).Scan(&latest)
+	latest, err := x.strings("SELECT id FROM "+r+" WHERE key_hash = ?", ref)
+	if err == nil && len(latest) == 0 {
+		latest, err = x.strings("SELECT id FROM "+r+" WHERE key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", ref)
 	}
-	if err != nil {
-		return err
+	if err != nil || len(latest) == 0 || latest[0] != id { // none: the latest went before, and took the key's side with it
+		return err == nil, err
 	}
-	if latest != id {
-		return nil
+	const olds = " WHERE key_ref = ? AND key_hash IS NULL"
+	if s.pg() {
+		var all int
+		if err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT COUNT(*) FROM "+r+olds), ref).Scan(&all); err != nil {
+			return false, err
+		}
+		if mine, err := x.strings("SELECT id FROM "+r+olds+s.skipLocked(), ref); err != nil || len(mine) < all {
+			return false, err
+		}
 	}
-	_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET key_ref = NULL WHERE key_ref = ? AND key_hash IS NULL"), ref)
-	return err
+	_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET key_ref = NULL"+olds), ref)
+	return err == nil, err
 }

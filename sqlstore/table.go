@@ -82,10 +82,14 @@ func (s *Store) read(ctx context.Context, fn func(ctx context.Context, x *sqlTx)
 		}
 		defer s.gate.leave()
 		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
-	} else {
-		ctx = context.WithoutCancel(ctx) // as once: a SQLite transaction is never cut short
 	}
-	tx, err := s.db.BeginTx(ctx, opts)
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx = s.whole(ctx) // as once: a SQLite transaction is never cut short
+	tx, err := conn.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -225,7 +229,7 @@ func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
 // been seen to keep the database's write lock after it was given back, so
 // every later write waited for the busy timeout and failed. The
 // transaction is short; a ctx cancelled before it begins still stops it,
-// its wait at the gate included, and its deadline still bounds the wait for
+// its waits at the gate and for a connection included, and its deadline still bounds the wait for
 // the write lock (lockWrite), so a lease renewal never waits past the fence
 // its caller set.
 func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x *sqlTx) error) (err error) {
@@ -235,9 +239,6 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 	}
 	defer s.gate.leave()
 	deadline, _ := ctx.Deadline()
-	if !s.pg() {
-		ctx = context.WithoutCancel(ctx)
-	}
 	tx, release, err := s.begin(ctx)
 	if err != nil {
 		return err
@@ -249,6 +250,7 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 		}
 		release(!done)
 	}()
+	ctx = s.whole(ctx)
 	if err := s.lockWriteBy(ctx, tx, deadline); err != nil {
 		return err
 	}
@@ -267,7 +269,8 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 	return err
 }
 
-// begin begins a write transaction. release gives its connection back once it
+// begin begins a write transaction. On SQLite the caller's ctx bounds the wait
+// for a connection, which the app may share, and nothing after it. release gives its connection back once it
 // has ended; on SQLite, when it failed, only after nothing of it is left open:
 // a refused COMMIT keeps the transaction (sqliteconn).
 func (s *Store) begin(ctx context.Context) (tx *sql.Tx, release func(failed bool), err error) {
@@ -279,6 +282,7 @@ func (s *Store) begin(ctx context.Context) (tx *sql.Tx, release func(failed bool
 	if err != nil {
 		return nil, nil, err
 	}
+	ctx = context.WithoutCancel(ctx)
 	release = func(failed bool) {
 		if failed {
 			sqliteconn.End(ctx, conn)

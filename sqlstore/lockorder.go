@@ -63,7 +63,7 @@ func (x *sqlTx) lockTrees(asked []journal.RunID, roots ...journal.RunID) (bool, 
 	if err != nil {
 		return false, err
 	}
-	for len(walked[deepest]) > 0 {
+	for len(levels[deepest]) > 0 {
 		var ids, down []string
 		err := x.eachChild(walked[deepest], func(id, status string) {
 			if seen[id] {
@@ -78,7 +78,7 @@ func (x *sqlTx) lockTrees(asked []journal.RunID, roots ...journal.RunID) (bool, 
 		if err != nil {
 			return false, err
 		}
-		for _, p := range walked[deepest] {
+		for _, p := range levels[deepest] { // a running one too: what it has ended below it is asked about as well
 			for _, id := range below[p] {
 				if !seen[id] {
 					seen[id] = true

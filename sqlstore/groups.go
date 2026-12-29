@@ -209,7 +209,7 @@ func (x *sqlTx) GroupEnds(parent journal.RunID, group string) ([]journal.ChildEn
 		}
 		var e journal.ChildEnd
 		if err := json.Unmarshal(data, &e); err != nil {
-			return nil, fmt.Errorf("sqlstore: a group end of run %s: %w", parent, err)
+			return nil, &unreadableError{run: parent, err: fmt.Errorf("a group end: %w", err)}
 		}
 		out = append(out, e)
 	}

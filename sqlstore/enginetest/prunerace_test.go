@@ -247,8 +247,11 @@ func TestPruneReadsNoWholeTable(t *testing.T) {
 	if _, err := r.be.Create(r.ctx, live); err != nil {
 		t.Fatal(err)
 	}
-	cloneRun(t, r.s, runs, string(tmpl), many)
-	if _, err := db.ExecContext(r.ctx, "UPDATE "+runs+" SET parent = $1, made_by = $1, prune_wait = 1 WHERE id LIKE 'c%'", string(live.ID)); err != nil {
+	// Made as they are, not updated: a VACUUM keeps the old versions of updated
+	// rows while any other test's transaction is open, and an index still leads
+	// to them.
+	if _, err := db.ExecContext(r.ctx, "INSERT INTO "+runs+" SELECT (jsonb_populate_record(r, jsonb_build_object('id', 'c' || g, 'parent', $1::text, 'made_by', $1::text, 'prune_wait', 1))).* FROM "+
+		runs+" r, generate_series(1, $2::int) g WHERE r.id = $3", string(live.ID), many, string(tmpl)); err != nil {
 		t.Fatal(err)
 	}
 	for range few - 1 {
