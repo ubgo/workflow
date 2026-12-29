@@ -533,7 +533,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 
 // runCols are the columns writeRow writes, in its order; id is last.
 const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, woken, part, calls, made_by, recheck_at, outside, wake_at, claim_at, due_at, lease_until," +
-	" token, holder, holds, cancel_asked, parent, source, tick, created_at, ended_at, pruned, prune_wait, state, id"
+	" token, holder, holds, cancel_asked, dead_at, parent, source, tick, created_at, ended_at, pruned, prune_wait, state, id"
 
 // writeRow inserts or updates the run row: the blob and the columns
 // statements select on, written from the state in the same statement.
@@ -583,7 +583,8 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	needs := needsOf(st)
 	wake := wakeAt(st, m)
 	claim := wake
-	if m.paused {
+	dead := deadAt(st, m)
+	if m.paused || dead != nil { // endDead ends the second, no claim hands it out
 		claim = nil
 	} else if m.blocked != "" {
 		full, err := x.full(m.blocked, m.outside)
@@ -598,7 +599,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 		x.due = true
 	}
 	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needs, -m.priority,
-		boolInt(m.paused), blocked, woken, partOf(m.queue, needs, st.Flow, st.Pin), len(st.Calls), madeBy, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
+		boolInt(m.paused), blocked, woken, partOf(m.queue, needs, st.Flow, st.Pin), len(st.Calls), madeBy, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), dead, parent, m.source, m.tick,
 		nanos(st.Created), nanos(st.Ended), 0, nil, blob, string(st.Run)}
 	if !m.created && sameCols(m.written, cols) {
 		return nil // written by this transaction already, unchanged since
@@ -659,6 +660,15 @@ func dueAt(st *journal.RunState) any {
 		return nil
 	}
 	return nanos(st.DueAt)
+}
+
+// deadAt is when a running run asked to cancel is dead for certain, nil for
+// any other run.
+func deadAt(st *journal.RunState, m *rowMeta) any {
+	if st.Status != journal.RunRunning || !st.CancelAsked || m.leaseUntil == 0 {
+		return nil
+	}
+	return m.leaseUntil
 }
 
 // wakeAt is when the run's state makes it claimable: a queued run's due

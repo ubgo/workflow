@@ -31,24 +31,23 @@ const claimMax = 100
 // then one transaction reads the due runs from the claim index, locks them
 // (SKIP LOCKED on Postgres, so two claimers never wait on each other), and
 // leases each until the database's now plus the lease. One call takes at most
-// claimMax runs.
+// claimMax runs. Before that it finishes what writes that died left behind
+// (finishOthers), whatever the worker serves and also when Max is 0.
 func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 	if err := b.serveAll(ctx, req); err != nil {
 		return nil, nil, err
 	}
-	if req.Max <= 0 || len(req.Flows) == 0 {
-		return nil, nil, nil
-	}
-	if err := b.finishWakes(ctx); err != nil {
+	ended, err := b.finishOthers(ctx)
+	if err != nil {
 		return nil, nil, err
 	}
+	if req.Max <= 0 || len(req.Flows) == 0 {
+		return nil, ended, nil
+	}
 	req.Max = min(req.Max, claimMax)
-	var (
-		out     []engine.Claimed
-		changes []journal.Change // of the runs the claim ended itself
-	)
-	claim := func(ctx context.Context, x *sqlTx) error {
-		out, changes = nil, nil
+	var out []engine.Claimed
+	err = b.s.inTxLane(ctx, laneClaim, func(ctx context.Context, x *sqlTx) error {
+		out = nil
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -68,31 +67,16 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 			if ok {
 				out = append(out, c)
 			}
-			changes = append(changes, c.Begun.Changes...)
 		}
 		return nil
-	}
-	err := b.s.inTxLane(ctx, laneClaim, claim)
-	var rel *relativeError
-	for i := 0; i < claimMax && errors.As(err, &rel); i++ {
-		// Nothing of that try is kept: the run is passed over as one that
-		// cannot be read itself, and the claim starts again without it.
-		err = b.s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
-			now, err := x.now()
-			if err != nil {
-				return err
-			}
-			return b.passOver(x, &unreadableError{run: rel.claimed, err: rel}, now)
-		})
-		if err == nil {
-			rel = nil
-			err = b.s.inTxLane(ctx, laneClaim, claim)
-		}
-	}
+	})
 	if err != nil {
+		if len(ended) > 0 { // committed already: told now, and the next claim meets the error again
+			return nil, ended, nil
+		}
 		return nil, nil, err
 	}
-	return out, changes, nil
+	return out, ended, nil
 }
 
 // candidates reads up to n due runs a claim may take, by priority, then
@@ -338,8 +322,8 @@ func servedFlows(req engine.ClaimRequest) []servedFlow {
 func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), ", ") }
 
 // take leases one candidate to the claiming worker, under the journal's
-// Begin rule, which also settles a run whose dead worker left a cancel
-// request (no lease then).
+// Begin rule. A run whose dead worker left a cancel request is never a
+// candidate: endDead ends it.
 func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req engine.ClaimRequest, now time.Time) (engine.Claimed, bool, error) {
 	st, err := x.Run(id)
 	var bad *unreadableError
@@ -362,11 +346,8 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req eng
 	}
 	bg, err := b.s.Store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
-	if errors.As(err, &bad) { // the run ends here, and a run it changes cannot be read
-		return engine.Claimed{}, false, &relativeError{claimed: id, bad: bad}
-	}
-	if err != nil || bg.Lease == (journal.Lease{}) { // refused, or ended by the claim itself: its changes say so
-		return engine.Claimed{Begun: bg}, false, err
+	if err != nil || bg.Lease == (journal.Lease{}) { // refused
+		return engine.Claimed{}, false, err
 	}
 	m := x.rows[id]
 	if m.blocked != "" { // else a wake a dead worker's claim left stays noted

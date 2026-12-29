@@ -112,7 +112,8 @@ func runsTable() decl.Table {
 			// end of a running one, NULL when only a signal or a person makes
 			// it due. claim_at is wake_at while nothing holds the run back
 			// (paused, waiting for a full key), else NULL: the claim reads
-			// only its index.
+			// only its index. It is NULL beside a dead_at too, whose run is
+			// ended and never handed out.
 			decl.Null("wake_at", decl.Int),
 			decl.Null("claim_at", decl.Int),
 			// due_at is the run's own due time (journal.RunState.DueAt),
@@ -130,6 +131,10 @@ func runsTable() decl.Table {
 			// holds counts the limit slots the run holds (run_limits.held).
 			decl.Col("holds", decl.Int),
 			decl.Col("cancel_asked", decl.Int),
+			// dead_at is the lease's end of a running run that was asked to
+			// cancel, NULL otherwise: past it the worker is dead, and any claim
+			// ends the run, whatever that claim serves (endDead).
+			decl.Null("dead_at", decl.Int),
 			decl.Null("parent", decl.ID),
 			decl.Col("source", decl.Text),
 			decl.Col("tick", decl.Int),
@@ -164,6 +169,8 @@ func runsTable() decl.Table {
 			// of each part in the claim's order, past the paused ones
 			// (wakeBlocked).
 			decl.Ix("blocked", "paused", "part", "rank", "wake_at", "id"),
+			// The runs any claim ends.
+			decl.Ix("dead_at", "id"),
 			// A parent's children, and the ones marked to wait for it.
 			decl.Ix("parent", "prune_wait", "id"),
 			// The runs a pruned run made, that do not know it yet.

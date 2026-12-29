@@ -301,19 +301,10 @@ const rewakeMax = 32
 // finishWakes wakes again the keys whose freed slot passed over a waiter that
 // another write held. That write wakes the key itself when it commits; this is
 // for the one that rolled back, or whose process died, and left the waiter
-// beside a free slot. Most claims find no such key: one probe of an index.
+// beside a free slot. SQLite's writes go one at a time, so none is ever passed
+// over there.
 func (b *Backend) finishWakes(ctx context.Context) error {
 	s := b.s
-	if !s.pg() { // SQLite's writes go one at a time: none is ever passed over
-		return nil
-	}
-	var n int
-	err := s.single(ctx, laneClaim, func() error {
-		return s.db.QueryRowContext(s.whole(ctx), "SELECT COUNT(*) FROM (SELECT 1 FROM "+s.name(tblLimits)+" WHERE rewake = 1 LIMIT 1) w").Scan(&n)
-	})
-	if err != nil || n == 0 {
-		return err
-	}
 	return s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
 		keys, err := x.strings("SELECT key_hash FROM "+s.name(tblLimits)+" WHERE rewake = 1 ORDER BY key_hash LIMIT ? FOR UPDATE SKIP LOCKED", rewakeMax)
 		if err != nil {
@@ -354,9 +345,9 @@ const recheckedSQL = "CASE WHEN recheck_at IS NULL OR wake_at IS NULL THEN NULL 
 
 // claimSQL is the claim_at of a run row from its columns: wake_at while
 // nothing holds it back, the rechecked time while it waits for a full key,
-// NULL while it is paused.
+// NULL while it is paused, and for a run that endDead ends.
 func (s *Store) claimSQL() string {
-	return "CASE WHEN paused = 1 THEN NULL WHEN " + s.notFull() + " THEN wake_at ELSE " + recheckedSQL + " END"
+	return "CASE WHEN paused = 1 OR dead_at IS NOT NULL THEN NULL WHEN " + s.notFull() + " THEN wake_at ELSE " + recheckedSQL + " END"
 }
 
 // notFull is the SQL condition that a run is not waiting for a full key,
