@@ -14,6 +14,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/internal/hostkit"
+	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -158,6 +159,11 @@ func (e *Engine) fireOne(ctx context.Context, sc Scheduler, r ScheduleRow) (bool
 	var lastRun workflow.RunID
 	for _, t := range ticks {
 		id, _, err := e.startTick(ctx, r.Def, t)
+		var refused *tickRefusal
+		if errors.As(err, &refused) { // a tick that starts nothing, as a skipped one
+			e.logf(slog.LevelInfo, "schedule tick refused by a start interceptor", "flow", r.Def.Flow, "schedule", r.Def.Name, "tick", t, "err", refused.err)
+			err = nil
+		}
 		if err != nil {
 			return false, err
 		}
@@ -206,22 +212,76 @@ func pick(p workflow.MisfirePolicy, missed, onTime []time.Time) []time.Time {
 	return all
 }
 
-// startTick creates the run of one tick: under the tick's key, kept, pinned
-// to the flow's current version (Version 0), its input the row's. A tick of
-// a SkipIfRunning schedule whose slot is held makes no run.
+// tickRefusal is a tick a start interceptor refused: it starts nothing.
+type tickRefusal struct{ err error }
+
+func (r *tickRefusal) Error() string {
+	return "engine: a start interceptor refused the tick: " + r.err.Error()
+}
+func (r *tickRefusal) Unwrap() error { return r.err }
+
+// startTick creates the run of one tick through the start interceptors, as
+// every start goes (design 6.4): the schedule made the tick's key, so the
+// interceptors read the library's origin, and what they may change is the
+// run's labels, source, queue and priority, as for a child. A refusal, or an
+// interceptor that returns without calling next, is a *tickRefusal; once
+// next is entered the tick's own result stands, whatever the interceptor
+// returns after it.
 func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.Time) (id workflow.RunID, existing bool, err error) {
+	nr, err := e.tickRun(ctx, d, t)
+	if err != nil || len(e.opt.startIntercept) == 0 {
+		if err != nil {
+			return "", false, err
+		}
+		return e.createTick(ctx, d, t, nr)
+	}
+	req := workflow.StartRequest{Flow: nr.Flow, Input: d.Input, Writer: nr.Writer, Key: nr.Key, KeepKey: true, At: nr.DueAt,
+		Queue: nr.Queue, Priority: nr.Priority, Labels: nr.Labels, Source: nr.Source}
+	reached := false
+	var made error // the tick's own result, once next is entered
+	err = guard("StartInterceptor", func() error {
+		_, err := e.intercepted(ctx, req, seal.Library(false), func(ctx context.Context, r workflow.StartRequest, _ seal.Origin) (workflow.RunRef, error) {
+			if err := e.reserved(r); err != nil {
+				return workflow.RunRef{}, err
+			}
+			reached = true
+			nr.Labels, nr.Source, nr.Queue, nr.Priority = r.Labels, r.Source, r.Queue, r.Priority
+			id, existing, made = e.createTick(ctx, d, t, nr)
+			return workflow.RunRef{Flow: nr.Flow, ID: id}, made
+		})
+		return err
+	})
+	switch {
+	case reached:
+		return id, existing, made
+	case err == nil:
+		err = fmt.Errorf("%w: a StartInterceptor returned without calling next for a tick of %s", workflow.ErrMisuse, d.Name)
+	}
+	return "", false, &tickRefusal{err: err}
+}
+
+// tickRun is the run of one tick: under the tick's key, kept, pinned to the
+// flow's current version (Version 0), its input the row's.
+func (e *Engine) tickRun(ctx context.Context, d workflow.ScheduleDef, t time.Time) (nr NewRun, err error) {
 	codec := e.opt.codec
 	key := d.TickKey(t)
-	nr := NewRun{ID: journal.NewRunID(), Flow: d.Flow, Key: key, LibraryKey: true, Instance: journal.NewInstanceID(),
+	nr = NewRun{ID: journal.NewRunID(), Flow: d.Flow, Key: key, LibraryKey: true, Instance: journal.NewInstanceID(),
 		Writer: d.Writer, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec), Tick: t, Source: "schedule:" + d.Name,
 		DueAt: t.Add(jitter(key, d.Jitter))}
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, d.Input); err != nil {
-		return "", false, err
+		return NewRun{}, err
 	}
 	info := journal.CodecInfo{Run: nr.ID, RunKey: key, Flow: d.Flow, Payload: journal.PayloadInput}
 	if nr.Input, err = hostkit.Seal(ctx, codec, info, d.Input); err != nil {
-		return "", false, err
+		return NewRun{}, err
 	}
+	return nr, nil
+}
+
+// createTick writes the run of one tick. A tick of a SkipIfRunning schedule
+// whose slot is held makes no run.
+func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.Time, nr NewRun) (workflow.RunID, bool, error) {
+	key := nr.Key
 	if d.SkipIfRunning {
 		err := e.admitStart(ctx, &nr, []journal.LimitKey{{Key: d.Slot(), Max: 1, SkipWhenFull: true}})
 		if errors.Is(err, workflow.ErrSkipped) {
@@ -232,7 +292,7 @@ func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.T
 		}
 	}
 	var cs []Created
-	err = e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = e.be.Create(ctx, nr); return err })
+	err := e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = e.be.Create(ctx, nr); return err })
 	if d.SkipIfRunning && errors.Is(err, workflow.ErrSkipped) { // lost the slot to another start after the pre-check
 		return e.skippedTick(ctx, d, t, key)
 	}
@@ -339,6 +399,10 @@ func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workfl
 	for _, r := range rows {
 		if r.Def.Flow == flow && r.Def.Name == name {
 			id, existing, err := e.startTick(ctx, r.Def, now)
+			var refused *tickRefusal
+			if errors.As(err, &refused) {
+				err = refused.err // the interceptor's refusal, as a Start returns it
+			}
 			switch {
 			case err == nil && id == "":
 				err = fmt.Errorf("%w: schedule %s: an earlier tick still runs", workflow.ErrSkipped, name)
