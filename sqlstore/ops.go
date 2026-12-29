@@ -27,6 +27,7 @@ func (x *sqlTx) move(id workflow.RunID, version int) error {
 		return fmt.Errorf("%w: run %s", journal.ErrRunEnded, id)
 	}
 	st.Pin = version
+	x.rows[id].unblock() // the body of the new version may name other keys, or none
 	return nil
 }
 

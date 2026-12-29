@@ -28,7 +28,7 @@ func (b *Backend) SetLimit(ctx context.Context, key string, l engine.Limit) erro
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
 	}
 	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
-		if _, err := x.lockLimit(key, l, l); err != nil {
+		if _, err := x.lockLimit(key, limitCap{max: l}, false); err != nil {
 			return err
 		}
 		x.wake[hashKey(key)] = true
@@ -50,18 +50,29 @@ func (r limitRow) room(outside int) bool {
 	return !capped || r.held+outside < n
 }
 
-// lockLimit locks a key's row and writes its cap: set when it is valid,
-// else the stored cap, else first (a key's first row).
-func (x *sqlTx) lockLimit(key string, set, first engine.Limit) (limitRow, error) {
+// limitCap is the cap a write brings to a key: stored by a person or a
+// MaxOf (SetLimit, an answer) when byCode is false, else a LimitBy maximum,
+// which never replaces a stored one.
+type limitCap struct {
+	max    engine.Limit
+	byCode bool
+}
+
+// lockLimit locks a key's row and writes c as its cap, unless c is a LimitBy
+// maximum and the cap was stored by a person or a MaxOf. A key with no row
+// gets one with c. With keep, a row that is there keeps its cap whatever c is:
+// a start is judged by it and changes nothing.
+func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 	s := x.s
 	r := limitRow{hash: hashKey(key)}
 	var (
-		maxRuns, none int64
-		err           error
+		maxRuns, none, code int64
+		err                 error
 	)
-	q := s.sql("SELECT max_runs, no_limit, held FROM " + s.name(tblLimits) + " WHERE key_hash = ?" + s.forUpdate())
+	n, capped := c.max.N()
+	q := s.sql("SELECT max_runs, no_limit, by_code, held FROM " + s.name(tblLimits) + " WHERE key_hash = ?" + s.forUpdate())
 	for {
-		err = x.tx.QueryRowContext(x.ctx, q, r.hash).Scan(&maxRuns, &none, &r.held)
+		err = x.tx.QueryRowContext(x.ctx, q, r.hash).Scan(&maxRuns, &none, &code, &r.held)
 		if err == nil {
 			break
 		}
@@ -71,17 +82,13 @@ func (x *sqlTx) lockLimit(key string, set, first engine.Limit) (limitRow, error)
 		// A key's first row. Two first admissions may both find none: the
 		// insert that loses the race writes nothing, and the loop locks the
 		// winner's row once its transaction ends.
-		if !set.Valid() {
-			set = first
-		}
-		n, capped := set.N()
-		res, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblLimits)+" (key_hash, lkey, max_runs, no_limit, held) VALUES (?, ?, ?, ?, 0) ON CONFLICT (key_hash) DO NOTHING"),
-			r.hash, key, n, boolInt(!capped))
+		res, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblLimits)+" (key_hash, lkey, max_runs, no_limit, by_code, held) VALUES (?, ?, ?, ?, ?, 0) ON CONFLICT (key_hash) DO NOTHING"),
+			r.hash, key, n, boolInt(!capped), boolInt(c.byCode))
 		if err != nil {
 			return r, err
 		}
 		if made, err := res.RowsAffected(); err != nil || made == 1 {
-			r.max = set
+			r.max = c.max
 			return r, err
 		}
 	}
@@ -89,12 +96,15 @@ func (x *sqlTx) lockLimit(key string, set, first engine.Limit) (limitRow, error)
 	if none == 1 {
 		r.max = engine.NoLimit
 	}
-	if set.Valid() && set != r.max { // a changed cap may admit waiting runs
-		r.max = set
-		x.wake[r.hash] = true
-		n, capped := set.N()
-		_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET max_runs = ?, no_limit = ? WHERE key_hash = ?"), n, boolInt(!capped), r.hash)
+	if keep || c.byCode && code == 0 || c.max == r.max && c.byCode == (code == 1) {
+		return r, nil
 	}
+	if c.max != r.max { // a changed cap may admit waiting runs
+		r.max = c.max
+		x.wake[r.hash] = true
+	}
+	_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET max_runs = ?, no_limit = ?, by_code = ? WHERE key_hash = ?"),
+		n, boolInt(!capped), boolInt(c.byCode), r.hash)
 	return r, err
 }
 
@@ -143,10 +153,17 @@ func (x *sqlTx) runLimits(run journal.RunID) (map[string]*runLimit, error) {
 
 // release gives back a run's slots: every one, or with parked only those
 // whose limit lets go while the run waits. The runs waiting for a slot of
-// those keys are made due when the transaction saves.
+// those keys are made due when the transaction saves. A run that gives back
+// every slot starts over at its next admission, so it waits for no key either.
 func (x *sqlTx) release(run journal.RunID, parked bool) error {
 	m := x.rows[run]
-	if m == nil || m.holds == 0 {
+	if m == nil {
+		return nil
+	}
+	if !parked {
+		m.unblock()
+	}
+	if m.holds == 0 {
 		return nil
 	}
 	s := x.s
@@ -166,6 +183,10 @@ func (x *sqlTx) release(run journal.RunID, parked bool) error {
 	}
 	return nil
 }
+
+// unblock forgets the full key the run's last admission was refused for: what
+// the run names may have changed since, and only an admission can say.
+func (m *rowMeta) unblock() { m.blocked, m.recheck, m.outside = "", 0, 0 }
 
 // giveBack returns one slot a run holds.
 func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
@@ -345,11 +366,11 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 	rows := make([]limitRow, len(keys))
 	for _, i := range order {
 		k := keys[i]
-		set := engine.Limit{}
+		c := limitCap{max: engine.Max(k.Max), byCode: true}
 		if l, ok := a.Max[k.Key]; ok && l.Valid() {
-			set = l
+			c = limitCap{max: l}
 		}
-		if rows[i], err = x.lockLimit(k.Key, set, engine.Max(k.Max)); err != nil {
+		if rows[i], err = x.lockLimit(k.Key, c, false); err != nil {
 			return false, err
 		}
 	}
@@ -463,7 +484,7 @@ func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 		if !k.SkipWhenFull {
 			continue
 		}
-		r, err := x.lockLimit(k.Key, engine.Limit{}, engine.Max(k.Max))
+		r, err := x.lockLimit(k.Key, limitCap{max: engine.Max(k.Max), byCode: true}, true)
 		if err != nil {
 			return err
 		}

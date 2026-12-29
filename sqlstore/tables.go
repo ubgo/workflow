@@ -119,7 +119,7 @@ func runsTable() decl.Table {
 			decl.Col("created_at", decl.Int),
 			decl.Col("ended_at", decl.Int),
 			// pruned: the run was pruned and its key is kept; the state and
-			// the records are gone, the status is its final one.
+			// the records are gone but for prunedState, the status is its final one.
 			decl.Col("pruned", decl.Int),
 			decl.Col("state", decl.Blob),
 		},
@@ -242,6 +242,10 @@ func limitsTable() decl.Table {
 			decl.Col("lkey", decl.Text),
 			decl.Col("max_runs", decl.Int),
 			decl.Col("no_limit", decl.Int),
+			// by_code is 1 while the cap is an admission's LimitBy maximum,
+			// not one SetLimit or a MaxOf answer stored: the next admission's
+			// maximum replaces it.
+			decl.Col("by_code", decl.Int),
 			decl.Col("held", decl.Int),
 		},
 		Key: decl.Keys("key_hash"),

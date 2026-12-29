@@ -17,6 +17,12 @@ type core struct {
 	Past    [][]int64        `json:"past,omitempty"`
 }
 
+// prunedState is the state blob of a pruned run whose key is kept: what tells
+// a repeat of its start from another request under the key (design 4.5).
+type prunedState struct {
+	InputFP string `json:"input_fp,omitempty"`
+}
+
 // split returns st's blob and every record it holds, by rev. Two places
 // holding one rev must hold the same version.
 func split(st *journal.RunState) ([]byte, map[int64]*journal.Stored, error) {

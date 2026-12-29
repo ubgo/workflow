@@ -170,9 +170,10 @@ func (b *Backend) byKey(x *sqlTx, nr engine.NewRun) (engine.Created, bool, error
 	var (
 		id, status string
 		pruned     int64
+		blob       []byte // of a pruned run only
 	)
-	q := s.sql("SELECT id, status, pruned FROM " + s.name(tblRuns) + " WHERE key_hash = ?" + s.forUpdate())
-	err := x.tx.QueryRowContext(x.ctx, q, hashKey(nr.Flow, nr.Key)).Scan(&id, &status, &pruned)
+	q := s.sql("SELECT id, status, pruned, CASE WHEN pruned = 1 THEN state END FROM " + s.name(tblRuns) + " WHERE key_hash = ?" + s.forUpdate())
+	err := x.tx.QueryRowContext(x.ctx, q, hashKey(nr.Flow, nr.Key)).Scan(&id, &status, &pruned, &blob)
 	if errors.Is(err, sql.ErrNoRows) {
 		return engine.Created{}, false, nil
 	}
@@ -181,6 +182,13 @@ func (b *Backend) byKey(x *sqlTx, nr engine.NewRun) (engine.Created, bool, error
 	}
 	rid := workflow.RunID(id)
 	if pruned == 1 {
+		var p prunedState
+		if err := json.Unmarshal(blob, &p); err != nil {
+			return engine.Created{}, false, fmt.Errorf("sqlstore: pruned run %s: %w", rid, err)
+		}
+		if !nr.LibraryKey && nr.InputFP != p.InputFP {
+			return engine.Created{}, true, fmt.Errorf("%w (run %s)", journal.ErrKeyConflict, rid)
+		}
 		return engine.Created{ID: rid, Existing: true, Pruned: true, Status: journal.RunStatus(status)}, true, nil
 	}
 	st, err := x.Run(rid)

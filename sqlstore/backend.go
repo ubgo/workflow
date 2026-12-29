@@ -76,7 +76,16 @@ func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (journal.Sna
 
 // Put implements journal.Journal.
 func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
-	return b.s.Store.Put(ctx, run, lease, recs...)
+	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		st, err := x.Run(run)
+		if err != nil {
+			return err
+		}
+		if err := b.operatorLeaseEnded(x, st); err != nil {
+			return err
+		}
+		return b.s.Store.Put(ctx, run, lease, recs...)
+	})
 }
 
 // Reset implements journal.Journal: it ends the operator lease, and the run
@@ -183,7 +192,11 @@ func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 	}
 	r.ID, r.Status = workflow.RunID(id), journal.RunStatus(status)
 	if pr == 1 {
-		return engine.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, Status: r.Status}, true, nil
+		var p prunedState
+		if err := json.Unmarshal(blob, &p); err != nil {
+			return r, false, fmt.Errorf("sqlstore: pruned run %s: %w", id, err)
+		}
+		return engine.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, InputFP: p.InputFP, Status: r.Status}, true, nil
 	}
 	var c core
 	if err := json.Unmarshal(blob, &c); err != nil {
@@ -216,11 +229,7 @@ func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, 
 			" ORDER BY CASE WHEN key_hash = ? THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1"
 		args = []any{h, h, h}
 	}
-	r, pruned, err := scanRowP(s.db.QueryRowContext(s.whole(ctx), s.sql(q), args...))
-	if err == nil && pruned {
-		// a pruned kept key: its final status, under the names asked for
-		return engine.RunRow{ID: r.ID, Flow: ref.Flow, Key: ref.Key, Status: r.Status}, nil
-	}
+	r, _, err := scanRowP(s.db.QueryRowContext(s.whole(ctx), s.sql(q), args...))
 	if errors.Is(err, sql.ErrNoRows) || err == nil && ref.Flow != "" && r.Flow != ref.Flow {
 		return engine.RunRow{}, notFound(ref)
 	}

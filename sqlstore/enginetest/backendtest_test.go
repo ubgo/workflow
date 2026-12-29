@@ -15,8 +15,15 @@ import (
 // (sqlstore.WithClock), so the cases that move time run on a fake clock.
 func TestBackendConformance(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
-		backendtest.Suite(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) engine.Backend {
-			return e.Open(t, e.Loc(t), sqlstore.WithClock(c)).Backend()
+		// The cases run side by side, each on tables of its own; at most 12
+		// stores of 4 connections, so they stay under Postgres' default of 100.
+		slots := make(chan struct{}, 12)
+		backendtest.Suite(t, backendtest.Harness{Parallel: true, New: func(t *testing.T, c clock.Clock) engine.Backend {
+			slots <- struct{}{}
+			t.Cleanup(func() { <-slots })
+			s := e.Open(t, e.Loc(t), sqlstore.WithClock(c))
+			s.DB().SetMaxOpenConns(4)
+			return s.Backend()
 		}})
 	})
 }

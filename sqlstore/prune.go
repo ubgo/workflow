@@ -3,7 +3,9 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -18,7 +20,7 @@ const waitLive = math.MaxInt64
 
 // Prune implements engine.Pruner: up to N final runs that ended before
 // Before, oldest first. A kept key keeps its row, marked pruned, with its
-// final status and nothing else, until KeysBefore; any other run's rows are
+// final status and its start input's fingerprint, until KeysBefore; any other run's rows are
 // deleted. A child whose parent exists and is live, or ended at or after
 // Before, is kept.
 func (b *Backend) Prune(ctx context.Context, req engine.PruneRequest) (int, error) {
@@ -196,7 +198,11 @@ func (x *sqlTx) prune(v victim) error {
 		return err
 	}
 	if v.kept {
-		_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET pruned = 1, prune_wait = NULL, state = ?, wake_at = NULL, claim_at = NULL WHERE id = ?"), []byte("{}"), v.id)
+		blob, err := x.keptState(v.id)
+		if err != nil {
+			return err
+		}
+		_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET pruned = 1, prune_wait = NULL, state = ?, wake_at = NULL, claim_at = NULL WHERE id = ?"), blob, v.id)
 		return err
 	}
 	if v.ref.Valid {
@@ -206,6 +212,23 @@ func (x *sqlTx) prune(v victim) error {
 	}
 	_, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+r+" WHERE id = ?"), v.id)
 	return err
+}
+
+// keptState is the state blob a pruned run keeps beside its kept key.
+func (x *sqlTx) keptState(id string) ([]byte, error) {
+	var blob []byte
+	if err := x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT state FROM "+x.s.name(tblRuns)+" WHERE id = ?"), id).Scan(&blob); err != nil {
+		return nil, err
+	}
+	var c core
+	if err := json.Unmarshal(blob, &c); err != nil {
+		// A row nobody can read never stops the prune. Its key keeps no
+		// fingerprint, so a repeat of its start is refused (ErrKeyConflict),
+		// never taken for a new run.
+		x.s.log.LogAttrs(x.ctx, slog.LevelWarn, "sqlstore: a pruned run's start could not be read", slog.String("run", id), slog.String("error", err.Error()))
+		c.State.StartFP = ""
+	}
+	return json.Marshal(prunedState{InputFP: c.State.StartFP})
 }
 
 // forgetKeptKeys deletes up to n rows of pruned runs that ended before the

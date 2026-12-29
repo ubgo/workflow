@@ -1,0 +1,223 @@
+package enginetest_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
+)
+
+// The abilities the shared suite does not cover, since the memory backend has
+// none of them (design 6.2.1): TxBackend here, Notifier in notify_test.go.
+
+// startFamily makes a running child whose parent waits for its end, with calls
+// of the backend alone, and returns the child as claimed.
+func startFamily(t *testing.T, ctx context.Context, be *sqlstore.Backend) (parent workflow.RunID, kid engine.Claimed) {
+	t.Helper()
+	pr := planRun()
+	if _, err := be.Create(ctx, pr); err != nil {
+		t.Fatal(err)
+	}
+	ps, _, err := be.Claim(ctx, planClaim(1))
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("claim the parent: %d runs, %v", len(ps), err)
+	}
+	key := "pay#0"
+	if err := be.Put(ctx, pr.ID, ps[0].Lease, journal.Record{Key: key, ID: "pay", Kind: journal.KindCall, Action: "plan", Child: "kid",
+		Status: journal.StatusWaiting, Attempt: ps[0].Begun.Attempt}); err != nil {
+		t.Fatal(err)
+	}
+	kr := planRun()
+	kr.Key, kr.LibraryKey = "kid", true
+	kr.Parent = &journal.Parent{Run: pr.ID, Address: journal.Address{Instance: ps[0].Begun.Instance, Attempt: ps[0].Begun.Attempt, Key: key}.String()}
+	if _, err := be.Create(ctx, kr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := be.Settle(ctx, ps[0].Lease, journal.Settlement{Run: pr.ID, Status: journal.RunWaiting}); err != nil {
+		t.Fatal(err)
+	}
+	ks, _, err := be.Claim(ctx, planClaim(1))
+	if err != nil || len(ks) != 1 || ks[0].Row.ID != kr.ID {
+		t.Fatalf("claim the child: %d runs, %v", len(ks), err)
+	}
+	return pr.ID, ks[0]
+}
+
+// TestSettleTx (design 6.2.1, 6.2.2): a settle in the app's transaction
+// answers every status it changes, the run's end and its parent woken by it;
+// nothing of it is there after a rollback, and all of it is after a commit,
+// with the app's own row; a lease that is no longer the run's changes
+// nothing.
+func TestSettleTx(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		loc := e.Loc(t)
+		s := e.Open(t, loc)
+		be, db := s.Backend(), s.DB()
+		app := tableName(e, loc, "app_orders") // under the test's prefix, so it is dropped with it
+		if _, err := db.ExecContext(ctx, "CREATE TABLE "+app+" (id INTEGER)"); err != nil {
+			t.Fatal(err)
+		}
+		parent, kid := startFamily(t, ctx, be)
+		check := func(what string, wantKid, wantParent workflow.RunStatus, wantRows int) {
+			t.Helper()
+			for id, want := range map[workflow.RunID]workflow.RunStatus{kid.Row.ID: wantKid, parent: wantParent} {
+				if r, err := be.Get(ctx, workflow.RunRef{ID: id}); err != nil || r.Status != want {
+					t.Fatalf("%s: run %s is %s (%v), want %s", what, id, r.Status, err, want)
+				}
+			}
+			var n int
+			if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+app).Scan(&n); err != nil || n != wantRows {
+				t.Fatalf("%s: %d rows of the app (%v), want %d", what, n, err, wantRows)
+			}
+		}
+		settle := func(l journal.Lease, commit bool) ([]journal.Change, error) {
+			t.Helper()
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO "+app+" (id) VALUES (1)"); err != nil {
+				t.Fatal(err)
+			}
+			cs, serr := be.SettleTx(ctx, tx, l, journal.Settlement{Run: kid.Row.ID, Status: journal.RunDone, Output: []byte(`1`), Codec: "json"})
+			end := tx.Rollback
+			if commit {
+				end = tx.Commit
+			}
+			if err := end(); err != nil {
+				t.Fatal(err)
+			}
+			return cs, serr
+		}
+		for _, commit := range []bool{false, true} {
+			cs, err := settle(kid.Lease, commit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k, okK := journal.Of(cs, kid.Row.ID)
+			p, okP := journal.Of(cs, parent)
+			if len(cs) != 2 || !okK || !okP || k.Was != journal.RunRunning || k.Status != journal.RunDone || p.Was != journal.RunWaiting || p.Status != journal.RunQueued {
+				t.Fatalf("commit %v: the settle answers %+v; want the child running to done and the parent waiting to queued", commit, cs)
+			}
+			if commit {
+				check("committed", journal.RunDone, journal.RunQueued, 1)
+			} else {
+				check("rolled back", journal.RunRunning, journal.RunWaiting, 0)
+			}
+		}
+		if cs, err := settle(kid.Lease, false); !errors.Is(err, journal.ErrLeaseLost) || len(cs) != 0 {
+			t.Fatalf("a settle under the lease of a settled pass: %+v, %v; want ErrLeaseLost and no change", cs, err)
+		}
+		check("after the late settle", journal.RunDone, journal.RunQueued, 1)
+	})
+}
+
+// TestStartTxAnnouncesNothing (design 6.2.2, rule 5): an Observer hears
+// nothing of a run started in the app's transaction before the app commits,
+// and nothing ever of one rolled back; from the commit on it hears the run's
+// own pass, and no created notice.
+func TestStartTxAnnouncesNothing(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		var (
+			mu    sync.Mutex
+			heard = map[workflow.RunID][]workflow.RunStatus{}
+		)
+		of := func(id workflow.RunID) []workflow.RunStatus {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(heard[id])
+		}
+		fl := workflow.Define("quiet", func(ctx workflow.Ctx, in string) (string, error) { return in, nil })
+		s := e.Open(t, e.Loc(t))
+		eng := engine.New(s.Backend(), engine.Poll(10*time.Millisecond), engine.Observe(func(o journal.Observed) {
+			mu.Lock()
+			defer mu.Unlock()
+			heard[o.Run] = append(heard[o.Run], o.Status)
+		}))
+		w := eng.Worker()
+		if err := w.Register(fl); err != nil {
+			t.Fatal(err)
+		}
+		runWorker(t, ctx, w)
+		// A start of its own is announced: the observer does listen.
+		own, err := fl.Start(ctx, eng, "own")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := own.Result(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := of(own.Ref().ID); !slices.Contains(got, journal.RunCreated) {
+			t.Fatalf("a plain start was heard as %v, want created among them", got)
+		}
+		start := func(in string, commit bool) workflow.Handle[string] {
+			t.Helper()
+			tx, err := s.DB().BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, err := fl.Start(ctx, eng.Tx(tx), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(200 * time.Millisecond) // many polls of the worker
+			if got := of(h.Ref().ID); len(got) != 0 {
+				t.Errorf("before the app's commit the observer heard %v of the run", got)
+			}
+			end := tx.Rollback
+			if commit {
+				end = tx.Commit
+			}
+			if err := end(); err != nil {
+				t.Fatal(err)
+			}
+			return h
+		}
+		gone := start("gone", false)
+		kept := start("kept", true)
+		if out, err := kept.Result(ctx); err != nil || out != "kept" {
+			t.Fatalf("the committed start: %q, %v", out, err)
+		}
+		until(t, ctx, "the committed run's end to be heard", func() bool { return slices.Contains(of(kept.Ref().ID), journal.RunDone) })
+		if got := of(kept.Ref().ID); slices.Contains(got, journal.RunCreated) || !slices.Contains(got, journal.RunRunning) {
+			t.Errorf("the committed run was heard as %v; want its pass from running on, and no created", got)
+		}
+		if got := of(gone.Ref().ID); len(got) != 0 {
+			t.Errorf("the rolled-back run was heard as %v, want nothing", got)
+		}
+	})
+}
+
+// TestAbilitiesOfTheStore: the store claims each ability it has, and neither
+// Acquirer nor NodeKeeper, which it does not implement; the engine then
+// refuses what needs them (design 6.2.1).
+func TestAbilitiesOfTheStore(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		be := e.Open(t, e.Loc(t)).Backend()
+		for _, c := range []engine.Capability{engine.CapAcquire, engine.CapNodes} {
+			if be.Has(c) {
+				t.Errorf("the store claims %s, which nothing here tests: add its tests and take it off this list", c)
+			}
+		}
+		for _, c := range []engine.Capability{engine.CapTx, engine.CapLimits, engine.CapQuery, engine.CapPrune, engine.CapPause, engine.CapSchedules} {
+			if !be.Has(c) {
+				t.Errorf("the store does not claim %s", c)
+			}
+		}
+		if _, err := engine.New(be).Nodes(context.Background(), time.Minute); !errors.Is(err, workflow.ErrUnsupported) {
+			t.Errorf("Nodes on a store without NodeKeeper: %v, want ErrUnsupported", err)
+		}
+	})
+}

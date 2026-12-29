@@ -436,9 +436,10 @@ func (b *Backend) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (eng
 				return fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
 			}
 			row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
-			row.current = op.Current
-			if op.Mode == "fleet" {
-				row.current = row.fleetVersion(nodes, now)
+			if op.Mode != "fleet" {
+				row.current = op.Current
+			} else if v := row.fleetVersion(nodes, now); v != 0 { // no version every live node serves: it stays (4.9 point 7)
+				row.current = v
 			}
 			row.rev++
 			row.log = appendLog(row.log, engine.VersionChange{At: now, By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
