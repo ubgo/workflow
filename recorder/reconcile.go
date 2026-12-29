@@ -2,6 +2,8 @@ package recorder
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
@@ -44,6 +46,16 @@ const (
 // It never changes a run on the engine. It shares the Recorder's store,
 // clock, bounds and Redactor, so its copies are kept as the observer's are.
 // A run the engine pruned before any copy was made cannot be filled.
+//
+// Two changes of a stopped run do not show on the engine's row, so a run
+// already copied is not copied again for them alone; any later change of the
+// row brings them too:
+//
+//   - the end of a child that comes after its parent was cancelled, or after
+//     the call that waited for it was reset: the engine keeps it with the
+//     run's past records, which RunRow.Records does not count;
+//   - a resumed run that failed again with the same error, when no pass saw
+//     it live and no notice told of it.
 type Reconciler struct {
 	rec     *Recorder
 	src     Source
@@ -166,7 +178,7 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []engine.RunRow, read
 			}
 		}
 		switch {
-		case row.Status.Stopped() && (!known || h.Synced != Fingerprint(row)):
+		case row.Status.Stopped() && (!known || h.Synced != rc.fingerprint(row)):
 			n, err := rc.copyRun(ctx, row, readAt)
 			if err != nil {
 				rep.Failed++
@@ -174,7 +186,7 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []engine.RunRow, read
 				continue
 			}
 			rep.Calls += n
-			fp := Fingerprint(row)
+			fp := rc.fingerprint(row)
 			ok, err := rc.landed(ctx, row.ID, func(h Head) bool { return h.Synced == fp })
 			if err != nil {
 				rep.Failed++
@@ -228,10 +240,27 @@ func inStep(h Head, row engine.RunRow) bool {
 }
 
 // Fingerprint names the state of an engine row the Reconciler copied: a row
-// with another fingerprint changed since.
+// with another fingerprint changed since. A resumed run that fails again may
+// differ in its error alone, so the error is in it, as a hash. The Reconciler
+// takes it of the row with its error redacted, so a hash kept in the history
+// tells nothing the history does not.
 func Fingerprint(row engine.RunRow) string {
-	return fmt.Sprintf("%s|%d|%s|%d|%d|%d|%s", row.Status, row.Pin, row.Instance, row.Generation, row.Attempt, row.Records,
-		row.Ended.UTC().Format(time.RFC3339Nano))
+	saved := ""
+	if row.Err != nil {
+		h := sha256.Sum256([]byte(row.Err.Msg + "\x00" + row.Err.Code))
+		saved = hex.EncodeToString(h[:8])
+	}
+	return fmt.Sprintf("%s|%d|%s|%d|%d|%d|%s|%s", row.Status, row.Pin, row.Instance, row.Generation, row.Attempt, row.Records,
+		row.Ended.UTC().Format(time.RFC3339Nano), saved)
+}
+
+// fingerprint is Fingerprint of the row as the history keeps it.
+func (rc *Reconciler) fingerprint(row engine.RunRow) string {
+	if row.Err != nil {
+		e := rc.rec.opt.errText(row.Flow, "", row.Err.Msg, row.Err.Code)
+		row.Err = &journal.SavedError{Msg: e.Msg, Code: e.Code}
+	}
+	return Fingerprint(row)
 }
 
 // rowRun is an engine row as a status write.
@@ -270,7 +299,7 @@ func (rc *Reconciler) copyRun(ctx context.Context, row engine.RunRow, readAt tim
 		}
 	}
 	w := Run{ID: v.Run, Flow: v.Flow, Key: v.Key, Version: v.Pin, Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt,
-		Labels: v.Labels, Source: row.Source, Status: v.Status, Created: v.Created, Ended: v.Ended, At: readAt, Copied: readAt, Wrote: o.clock.Now(), Synced: Fingerprint(row),
+		Labels: v.Labels, Source: row.Source, Status: v.Status, Created: v.Created, Ended: v.Ended, At: readAt, Copied: readAt, Wrote: o.clock.Now(), Synced: rc.fingerprint(row),
 		OutputCodec: v.OutputCodec, InputCodec: v.InputCodec}
 	w.Output, w.OutputSize = o.body(PayloadInfo{Kind: PayloadOutput, Flow: v.Flow, Codec: v.OutputCodec}, v.Output, o.outputs)
 	w.Input, w.InputSize = o.body(PayloadInfo{Kind: PayloadInput, Flow: v.Flow, Codec: v.InputCodec}, v.StartInput, o.inputs)

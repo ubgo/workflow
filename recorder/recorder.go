@@ -71,18 +71,23 @@ func (r *Recorder) tellDrops() {
 }
 
 // Run writes buffered notices until ctx ends, then writes what is still
-// buffered and returns nil. One Run at a time: a second returns ErrMisuse.
+// buffered and returns nil. The end of ctx cancels no write, the one under
+// way included, so a store must bound its own writes. One Run at a time: a second returns ErrMisuse.
 func (r *Recorder) Run(ctx context.Context) error {
 	if !r.running.CompareAndSwap(false, true) {
 		return fmt.Errorf("%w: recorder: Run is already running", workflow.ErrMisuse)
 	}
 	defer r.running.Store(false)
+	// ctx only says when to stop. No write is made with it: the select below
+	// may pick a notice after ctx ended, and a write under way when it ends
+	// would be lost.
+	wctx := context.WithoutCancel(ctx)
 	for {
 		select {
 		case it := <-r.queue:
-			r.handle(ctx, it)
+			r.handle(wctx, it)
 		case <-ctx.Done():
-			r.drain(context.WithoutCancel(ctx))
+			r.drain(wctx)
 			r.tellDrops()
 			return nil
 		}

@@ -26,6 +26,7 @@ func StoreSuite(t *testing.T, newStore func(t *testing.T) recorder.Store) {
 		{"run-stale-status", runStaleStatus},
 		{"run-skewed-clocks", runSkewedClocks},
 		{"run-copies-converge", runCopiesConverge},
+		{"run-ended", runEnded},
 		{"run-not-found", runNotFound},
 		{"calls-merge", callsMerge},
 		{"calls-skewed-clocks", callsSkewedClocks},
@@ -173,11 +174,12 @@ func runSkewedClocks(t *testing.T, s recorder.Store) {
 	if r := get(t, s, "r1"); string(r.Output) != "42" || r.Attempt != 1 || r.Synced != c1.Synced || !r.Ended.Equal(t0) {
 		t.Fatalf("a copy lost to a notice stamped later: %+v", r)
 	}
-	// a copy from a replica that keeps no outputs keeps the one kept
-	c2 := copyOf("r1", workflow.StatusDone, 1, 1, t0.Add(time.Minute))
+	// a copy with no output is the engine's state too: an earlier attempt's
+	// output goes
+	c2 := copyOf("r1", workflow.StatusDone, 1, 2, t0.Add(time.Minute))
 	put(t, s, c2)
-	if r := get(t, s, "r1"); string(r.Output) != "42" || r.Synced != c2.Synced {
-		t.Fatalf("a done copy with no output dropped the kept one: %+v", r)
+	if r := get(t, s, "r1"); r.Output != nil || r.OutputSize != 0 || r.OutputCodec != "" || r.Synced != c2.Synced {
+		t.Fatalf("a done copy with no output kept an earlier attempt's: %+v", r)
 	}
 	// a notice from before that copy never lands
 	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(30 * time.Second), Wrote: t0.Add(2 * time.Minute)})
@@ -310,6 +312,77 @@ func runCopiesConverge(t *testing.T, s recorder.Store) {
 					sameAsCopy(t, s, last, fmt.Sprintf("%s -> %s (copy %v) pass %d", from, to, byCopy, pass))
 				}
 			}
+		}
+	}
+}
+
+// The engine keeps no end time for a failed or changed run: a copy with none
+// keeps the one a notice of the same stop gave, and never an earlier stop's.
+func runEnded(t *testing.T, s recorder.Store) {
+	n := 0
+	for _, st := range []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged} {
+		// what the engine's row holds, as a copy, and the notice of that stop
+		stop := func(id workflow.RunID, at time.Time) recorder.Run {
+			w := copyOf(id, st, 1, 1, at)
+			w.Instance, w.Ended, w.Err = "i1", time.Time{}, &recorder.Error{Msg: "boom", Code: "permanent"}
+			return w
+		}
+		notice := func(id workflow.RunID) {
+			put(t, s, recorder.Run{ID: id, Status: st, Instance: "i1", At: t0, Ended: t0, Err: &recorder.Error{Msg: "boom", Code: "permanent+changed"}})
+		}
+		for _, c := range []struct {
+			name   string
+			copied bool // a copy of the first stop landed in between
+			change func(w *recorder.Run)
+			keeps  bool
+		}{
+			{"the notice's stop", false, func(*recorder.Run) {}, true},
+			{"the notice's stop, its attempt unknown", false, func(w *recorder.Run) { w.Generation, w.Attempt = 2, 3 }, true},
+			{"the notice's stop, an error with no message", false, func(w *recorder.Run) { w.Err = nil }, true},
+			{"another error after the notice", false, func(w *recorder.Run) { w.Err.Msg = "other" }, false},
+			{"another instance after the notice", false, func(w *recorder.Run) { w.Instance = "i2" }, false},
+			{"another status after the notice", false, func(w *recorder.Run) {
+				w.Status = workflow.StatusChanged
+				if st == workflow.StatusChanged {
+					w.Status = workflow.StatusFailed
+				}
+			}, false},
+			{"the engine's own time", false, func(w *recorder.Run) { w.Ended = t0.Add(time.Hour) }, false},
+			{"the same stop copied again", true, func(w *recorder.Run) { w.Synced = "more records" }, true},
+			{"another error after a copy", true, func(w *recorder.Run) { w.Err.Msg = "other" }, false},
+			{"another code after a copy", true, func(w *recorder.Run) { w.Err.Code = "other" }, false},
+			{"another attempt after a copy", true, func(w *recorder.Run) { w.Attempt = 2 }, false},
+			{"another generation after a copy", true, func(w *recorder.Run) { w.Generation = 2 }, false},
+			{"another instance after a copy", true, func(w *recorder.Run) { w.Instance = "i2" }, false},
+		} {
+			id := workflow.RunID(fmt.Sprintf("e%d", n))
+			n++
+			notice(id)
+			if c.copied {
+				put(t, s, stop(id, t0.Add(time.Second)))
+				if r := get(t, s, id); !r.Ended.Equal(t0) {
+					t.Fatalf("%s, %s: the first copy lost the end time: %+v", st, c.name, r)
+				}
+			}
+			w := stop(id, t0.Add(time.Minute))
+			c.change(&w)
+			put(t, s, w)
+			want := w.Ended
+			if c.keeps {
+				want = t0
+			}
+			if r := get(t, s, id); !r.Ended.Equal(want) || r.Synced != w.Synced {
+				t.Fatalf("%s, %s: ended %v, want %v", st, c.name, r.Ended, want)
+			}
+		}
+		// a run that went on and stopped again with no notice keeps nothing
+		id := workflow.RunID(fmt.Sprintf("e%d", n))
+		n++
+		notice(id)
+		put(t, s, copyOf(id, workflow.StatusRunning, 1, 1, t0.Add(time.Second)))
+		put(t, s, stop(id, t0.Add(time.Minute)))
+		if r := get(t, s, id); !r.Ended.IsZero() {
+			t.Fatalf("%s after a live copy kept an earlier stop's time: %+v", st, r)
 		}
 	}
 }

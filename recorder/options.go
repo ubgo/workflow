@@ -33,8 +33,9 @@ func Clock(c clock.Clock) Option { return func(o *options) { o.clock = c } }
 // full is dropped and the Reconciler fills the gap. 0 or less: DefaultBuffer.
 func Buffer(n int) Option { return func(o *options) { o.buffer = n } }
 
-// Outputs keeps run results, call results and kept signals up to max bytes
-// each, after redaction. By default none is kept: only its size.
+// Outputs keeps run results, call results and signals sent to the run up to
+// max bytes each, after redaction. By default none is kept: only its size.
+// The end of a child or a group is never kept (Redactor).
 func Outputs(max int) Option { return func(o *options) { o.outputs = max } }
 
 // Inputs keeps each run's start input up to max bytes, after redaction. By

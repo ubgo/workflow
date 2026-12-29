@@ -40,7 +40,14 @@ type Run struct {
 	InputCodec string
 
 	Created time.Time // on the engine's clock; the first notice's time until a copy sets it
-	Ended   time.Time // when it stopped (done, cancelled, failed, changed)
+
+	// Ended is when it stopped. For a done or cancelled run it is the
+	// engine's time once a copy landed, and the notice's until then. The
+	// engine keeps no such time for a failed or changed run, so it is the
+	// time of the notice that told of the stop, which a copy of the same
+	// stop keeps; it is zero when no notice of that stop was written. It is
+	// zero for a run that has not stopped.
+	Ended time.Time
 
 	// At is when the status this row holds was seen, on the writer's clock:
 	// the newer status wins (MergeRun).
@@ -79,7 +86,7 @@ type Error struct {
 // is found by (Run, Instance, Attempt, Key).
 type Call struct {
 	Run      workflow.RunID
-	Instance string // the generation that saved it; "" for a line the library wrote on the run's page
+	Instance string // the generation that saved it; "" for what is the run's: a kept signal, or a line the library wrote on the run's page
 	Attempt  int    // the run's attempt that made it
 	Key      string // its position, "charge#0"
 	ID       string // the author's id, or a kept signal's name
@@ -91,7 +98,8 @@ type Call struct {
 	Snoozes  int
 
 	// Output is the call's result, event line or signal after redaction,
-	// nil when not kept; OutputSize is its size before that.
+	// nil when not kept; OutputSize is its size before that. The end of a
+	// child or a group is never kept, only its size (Redactor says why).
 	Output      []byte
 	OutputSize  int
 	OutputCodec string

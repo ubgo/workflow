@@ -31,7 +31,11 @@
 //
 // Payloads are closed by default: no input or output is kept unless the app
 // asks (Outputs, Inputs), every kept body passes the Redactor first, and a
-// body over the bound is dropped with its size kept. Retention prunes in two
+// body over the bound is dropped with its size kept. The end of a child or a
+// group, which the engine keeps as a signal of its own, wraps other runs'
+// outputs and errors where a Redactor would not find them: its body is never
+// kept, only its size. Error messages are kept (redacted), and so is what
+// names a run: its key, labels and source. Retention prunes in two
 // stages (the calls first, the run row later) and can hand rows to an
 // archive before they are deleted.
 //

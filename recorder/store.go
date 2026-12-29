@@ -57,6 +57,14 @@ type Store interface {
 // notice can be late or lost and its numbers would then be the wrong ones. A
 // notice that lands clears Synced and those two, so the next pass of the
 // Reconciler copies the run again; Trimmed is the store's.
+//
+// A copy is the engine's state, so its output replaces the row's even when it
+// is empty; a done notice, which never has one, keeps the row's. The engine
+// keeps no end time for a failed or changed run, so a copy that stopped with
+// no Ended keeps the row's when the row holds the same stop: the same status,
+// instance, generation and error, and the same attempt. A row a notice made
+// does not know its generation and attempt, so those are not compared there,
+// and of the error only the message.
 func MergeRun(old *Run, w Run) Run {
 	if !isCopy(w) {
 		w.Generation, w.Attempt = 0, 0
@@ -82,6 +90,9 @@ func MergeRun(old *Run, w Run) Run {
 	if w.Status == "" || !Ahead(w, r) {
 		return r
 	}
+	if isCopy(w) && w.Ended.IsZero() && sameStop(r, w) {
+		w.Ended = r.Ended
+	}
 	r.Status, r.At, r.Err, r.Ended = w.Status, w.At, w.Err, w.Ended
 	r.Generation, r.Attempt, r.Synced = w.Generation, w.Attempt, w.Synced
 	fillInt(&r.Version, w.Version)
@@ -89,10 +100,29 @@ func MergeRun(old *Run, w Run) Run {
 	if isCopy(w) {
 		r.Copied = w.Copied
 	}
-	if w.OutputSize > 0 || w.Status != workflow.StatusDone {
+	if isCopy(w) || w.OutputSize > 0 || w.Status != workflow.StatusDone {
 		r.Output, r.OutputSize, r.OutputCodec = w.Output, w.OutputSize, w.OutputCodec
 	}
 	return r
+}
+
+// sameStop reports whether the copy w is of the stop the row r holds.
+func sameStop(r, w Run) bool {
+	if !w.Status.Stopped() || r.Status != w.Status || r.Instance != w.Instance {
+		return false
+	}
+	var was, is Error
+	if r.Err != nil {
+		was = *r.Err
+	}
+	if w.Err != nil {
+		is = *w.Err
+	}
+	if fromCopy(r) {
+		return r.Generation == w.Generation && r.Attempt == w.Attempt && was == is
+	}
+	// a notice words an empty error, and adds the status to the codes
+	return is.Msg == "" || was.Msg == is.Msg
 }
 
 // Ahead reports whether a status write w lands on the row r's status, so
