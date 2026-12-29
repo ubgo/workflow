@@ -13,6 +13,17 @@
 // times on the database's clock, and limit counters changed in the claim
 // and settle statements.
 //
+// # Drivers
+//
+// The module requires no database driver: the app picks one and its version.
+// With modernc.org/sqlite use v1.41.0 or later. Before it, a query the app
+// cancels can leave a connection of the pool reading an old snapshot of the
+// file, and a run that continues on that connection may make a saved call
+// again. The store never cancels its own statements on SQLite, so an older
+// version is safe for it alone; an app that must stay on one gives the store
+// a *sql.DB of its own. On Postgres any database/sql driver whose errors have
+// a SQLState method works; github.com/jackc/pgx/v5/stdlib is the tested one.
+//
 // Nothing runs until asked: Open reads nothing, Migrate is the deploy's
 // decision, and the store starts no goroutine.
 package sqlstore

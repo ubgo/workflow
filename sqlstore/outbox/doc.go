@@ -26,6 +26,9 @@
 // the flow said to skip. A key conflict (the key held by a run with another
 // input) is a failure, retried with backoff.
 //
+// On SQLite use modernc.org/sqlite v1.41.0 or later; the documentation of
+// sqlstore says why, under "Drivers".
+//
 // A relay claims a batch under a lease (FOR UPDATE SKIP LOCKED on Postgres,
 // one conditional UPDATE on SQLite), so any number of relays in any number
 // of processes share one table. Each relay claims only the flows it has a

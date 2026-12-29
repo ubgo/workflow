@@ -195,10 +195,9 @@ func WithSchema(s string) Option {
 //
 // A SQLite database should be opened with a busy timeout and in WAL mode
 // (modernc.org/sqlite: "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)").
-// Before v1.41.0 that driver can leave a connection reading an old snapshot
-// after a query is cancelled (Store.whole). The store never cancels one, but
-// an app's cancelled query on the same *sql.DB can: use a newer driver, or
-// give the store a *sql.DB of its own.
+// Use v1.41.0 or later of that driver: before it, a query the app cancels on
+// the same *sql.DB can leave a connection reading an old snapshot (see the
+// package documentation).
 func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if db == nil || d == nil {
 		return nil, fmt.Errorf("%w: Open needs a *sql.DB and a dialect", ErrInvalid)
