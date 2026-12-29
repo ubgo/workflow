@@ -79,8 +79,8 @@ func (r *Recorder) tellDrops() {
 // Run writes buffered notices until ctx ends, then writes what is still
 // buffered, for at most 10 seconds, and returns nil. What is left after that
 // is dropped, counted and told to OnError, and the Reconciler fills the gap.
-// The end of ctx cancels no write under way, so a store must bound its own
-// writes. One Run at a time: a second returns ErrMisuse.
+// The end of ctx cancels no write under way: that one may take the store's own
+// bound on top of the 10 seconds, so a store must have one. One Run at a time: a second returns ErrMisuse.
 func (r *Recorder) Run(ctx context.Context) error {
 	if !r.running.CompareAndSwap(false, true) {
 		return fmt.Errorf("%w: recorder: Run is already running", workflow.ErrMisuse)
@@ -93,20 +93,27 @@ func (r *Recorder) Run(ctx context.Context) error {
 	for {
 		select {
 		case it := <-r.queue:
+			if ctx.Err() != nil { // the select picks at random: this one is within the bound too
+				r.finish(wctx, it)
+				return nil
+			}
 			r.handle(wctx, it)
 		case <-ctx.Done():
 			r.finish(wctx)
-			r.tellDrops()
 			return nil
 		}
 	}
 }
 
-// finish writes what the buffer holds until the drain bound, then drops the
-// rest.
-func (r *Recorder) finish(ctx context.Context) {
+// finish writes the items already taken and then what the buffer holds, until
+// the drain bound, and drops the rest.
+func (r *Recorder) finish(ctx context.Context, taken ...item) {
+	defer r.tellDrops()
 	ctx, cancel := context.WithTimeout(ctx, r.drain)
 	defer cancel()
+	for _, it := range taken {
+		r.handle(ctx, it)
+	}
 	for ctx.Err() == nil {
 		select {
 		case it := <-r.queue:

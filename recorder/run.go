@@ -47,6 +47,9 @@ type Run struct {
 	// time of the notice that told of the stop, which a copy of the same
 	// stop keeps; it is zero when no notice of that stop was written. It is
 	// zero for a run that has not stopped.
+	//
+	// Where a notice was lost it can be early: a row that knows only a notice
+	// keeps its time when a later attempt failed with the same message.
 	Ended time.Time
 
 	// At is when the status this row holds was seen, on the writer's clock:

@@ -47,13 +47,15 @@ const (
 // clock, bounds and Redactor, so its copies are kept as the observer's are.
 // A run the engine pruned before any copy was made cannot be filled.
 //
-// Two changes of a stopped run do not show on the engine's row, so a run
+// Three changes of a stopped run do not show on the engine's row, so a run
 // already copied is not copied again for them alone; any later change of the
 // row brings them too:
 //
 //   - the end of a child that comes after its parent was cancelled, or after
 //     the call that waited for it was reset: the engine keeps it with the
 //     run's past records, which RunRow.Records does not count;
+//   - the line on its page saying that a detached child stopped as changed
+//     after the run ended: RunRow.Records does not count page lines;
 //   - a resumed run that failed again with the same error, when no pass saw
 //     it live and no notice told of it.
 type Reconciler struct {

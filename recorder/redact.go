@@ -68,7 +68,8 @@ func (f RedactFunc) Redact(info PayloadInfo, body []byte) []byte { return f(info
 // an object or element of an array; a number matches that array index. An
 // event's attributes are under "attrs" ("attrs.token"). A body that is not
 // JSON (an encrypted codec's, an error message) is kept as it is; one with
-// nothing to redact is kept byte for byte.
+// nothing to redact is kept byte for byte, unless an object names a key
+// twice: it is written again with the last value of each, as Go reads it.
 func JSONPaths(paths ...string) (Redactor, error) {
 	var jp jsonPaths
 	for _, p := range paths {
@@ -102,7 +103,9 @@ func (jp jsonPaths) Redact(_ PayloadInfo, body []byte) []byte {
 		v, c = redactAt(v, p)
 		changed = changed || c
 	}
-	if !changed {
+	// of two equal keys v holds the last alone, so a value under the first
+	// was never looked at: the body is written again without it
+	if !changed && !repeatsKey(json.NewDecoder(bytes.NewReader(body))) {
 		return body
 	}
 	out, err := json.Marshal(v)
@@ -110,6 +113,34 @@ func (jp jsonPaths) Redact(_ PayloadInfo, body []byte) []byte {
 		return nil // never keep a body that was to be redacted and could not be
 	}
 	return out
+}
+
+// repeatsKey reports whether an object of the next value names a key twice.
+func repeatsKey(dec *json.Decoder) bool {
+	tok, err := dec.Token()
+	if err != nil {
+		return true // never seen on a valid body: write it again
+	}
+	open, ok := tok.(json.Delim)
+	if !ok {
+		return false
+	}
+	keys := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			tok, err := dec.Token()
+			k, ok := tok.(string)
+			if err != nil || !ok || keys[k] {
+				return true
+			}
+			keys[k] = true
+		}
+		if repeatsKey(dec) {
+			return true
+		}
+	}
+	_, err = dec.Token() // the closing one
+	return err != nil
 }
 
 // redactAt replaces the values at path in v.
