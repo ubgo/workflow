@@ -130,16 +130,18 @@ const FlowName = "workflow.undo"
 // Effects are counted by key: for an action that declares workflow.Keyed,
 // every success under one key is one effect, undone once with its newest
 // result; for any other action each success is its own effect. An effect
-// that a done compensation already undid (the saga link) is not undone
-// again, and neither is anything in a child whose Call it undid. A rehearsal
+// that a done compensation gave back (the saga link) is not undone again. The
+// compensation of a Call gave back what the last attempt of its child did, so
+// what the child's earlier attempts did is undone. A rehearsal
 // (a dry run) is refused with workflow.ErrMisuse: its effects never happened.
 //
 // Run refuses with ErrNotCovered, before undoing anything, a success of an
 // action that is not keyed after a try that failed or whose worker crashed
 // (that try may have made an effect too), and a payload its action cannot
 // open. A child run undone alone is refused with workflow.ErrMisuse while
-// a run above it has not stopped, or when a compensation of a Call on the
-// way down to it is done or unknown: undo the topmost run instead. A target
+// a run above it has not stopped, or when a compensation above it gave back,
+// or may have, something that it or a run below it did: undo the topmost run
+// instead. A target
 // or child that has not stopped is refused with
 // workflow.ErrMisuse, and so is one that a reset or resume moves while Run
 // undoes it, checked before each effect and once more at the end: call Run
