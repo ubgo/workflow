@@ -229,16 +229,16 @@ func scenarioClaim(ctx context.Context, out *report, p params, pgs *pgServer) (e
 	return nil
 }
 
-// explainClaim is the plan of the claim's candidate read (claim.go
-// candidates, as one worker serving bench-job version 1 runs it), in a
-// transaction rolled back.
+// explainClaim is the plan of the claim's read of one part of its index
+// (claim.go, candidates: one queue, needs value, flow, rank and pin), for
+// bench-job version 1 in the default queue, in a transaction rolled back.
 func (w *wfStore) explainClaim(ctx context.Context) (string, error) {
 	tx, err := w.db().BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) SELECT id FROM " + prefix + "runs WHERE claim_at <= $1 AND ((flow = $2 AND (pin = $3))) ORDER BY rank, claim_at, id LIMIT $4 FOR UPDATE SKIP LOCKED"
+	q := "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) SELECT id, claim_at FROM " + prefix + "runs WHERE queue = '' AND needs = '' AND flow = $2 AND rank = 0 AND pin = $3 AND claim_at <= $1 ORDER BY claim_at, id LIMIT $4 FOR UPDATE SKIP LOCKED"
 	rows, err := tx.QueryContext(ctx, q, time.Now().UnixNano(), flowJob, 1, 18)
 	if err != nil {
 		return "", err

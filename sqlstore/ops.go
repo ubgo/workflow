@@ -2,9 +2,11 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
@@ -38,14 +40,18 @@ func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version
 		return 0, nil
 	}
 	moved := 0
+	noCalls := ""
+	if f.NoRecords {
+		noCalls = " AND calls = 0"
+	}
 	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
 		moved = 0
 		s := x.s
-		// a run with records is passed over in Go, so read past it
+		// A run that changed since it was read is passed over, so read past it.
 		after := ""
 		for moved < n {
-			ids, err := x.strings("SELECT id FROM "+s.name(tblRuns)+" WHERE flow = ? AND pin = ? AND status IN "+unendedStatuses+" AND pruned = 0 AND id > ? ORDER BY id LIMIT ?",
-				f.Flow, f.Pin, after, n-moved+claimSlack)
+			ids, err := x.strings("SELECT id FROM "+s.name(tblRuns)+" WHERE flow = ? AND pin = ? AND status IN "+unendedStatuses+" AND pruned = 0"+noCalls+" AND id > ? ORDER BY id LIMIT ?",
+				f.Flow, f.Pin, after, n-moved)
 			if err != nil {
 				return err
 			}
@@ -77,8 +83,8 @@ func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version
 
 // Query implements engine.Querier: a page by id, read in one snapshot
 // that takes no write lock (on SQLite a write transaction would hold the
-// database's write lock through the whole scan). Labels are matched on the
-// loaded state.
+// database's write lock through the whole scan). Labels are read from the
+// label index.
 func (b *Backend) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage, error) {
 	var page engine.RunPage
 	err := b.s.read(ctx, func(_ context.Context, x *sqlTx) error {
@@ -89,9 +95,8 @@ func (b *Backend) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage,
 	return page, err
 }
 
-// query reads a page of matching runs. Rows are read without a lock and
-// in chunks, since labels are matched in Go. only are more conditions on the
-// run row, without arguments.
+// query reads a page of matching runs, without a lock and in chunks. only are
+// more conditions on the run row, without arguments.
 func (x *sqlTx) query(q engine.RunQuery, only ...string) (engine.RunPage, error) {
 	s := x.s
 	var page engine.RunPage
@@ -235,10 +240,6 @@ func (b *Backend) cancelPage(ctx context.Context, q engine.RunQuery) (n int, nex
 	}
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		n, changes = 0, nil
-		now, err := x.now()
-		if err != nil {
-			return err
-		}
 		for _, r := range page.Runs {
 			st, err := x.lockDown(r.ID) // as it is now, under its row's lock, its subtree first (design 6.5)
 			if err != nil {
@@ -246,6 +247,11 @@ func (b *Backend) cancelPage(ctx context.Context, q engine.RunQuery) (n int, nex
 			}
 			if st == nil || st.Status.Ended() || st.Status == journal.RunRunning && st.CancelAsked {
 				continue
+			}
+			x.at = time.Time{} // each run's end is read after the wait for its locks
+			now, err := x.now()
+			if err != nil {
+				return err
 			}
 			cs, err := b.s.Store.Cancel(ctx, r.ID, now)
 			if err != nil {
@@ -281,10 +287,6 @@ func (x *sqlTx) pauseLock(shared bool) error {
 	return err
 }
 
-// pausedFor reports whether a pause covers a new run of the flow and queue.
-// On Postgres it first takes the pause lock shared, so a SetPaused never
-// runs between this read and the commit that writes the run: it waits, and
-// its UPDATE then sees the run (SQLite serialises every write anyway).
 // unendedStatuses are the statuses of a run that has not ended (not done,
 // not cancelled): the runs Versions counts. Named, not negated, so the read
 // is ranges of the index (status, flow, pin), never a walk of every ended
@@ -298,6 +300,10 @@ var unendedStatuses = "('" + string(journal.RunCreated) + "', '" + string(journa
 var liveStatuses = "('" + string(journal.RunCreated) + "', '" + string(journal.RunQueued) + "', '" +
 	string(journal.RunRunning) + "', '" + string(journal.RunWaiting) + "')"
 
+// pausedFor reports whether a pause covers a new run of the flow and queue.
+// On Postgres it first takes the pause lock shared, so a SetPaused never
+// runs between this read and the commit that writes the run: it waits, and
+// its UPDATE then sees the run (SQLite serialises every write anyway).
 func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
 	s := x.s
 	if err := x.pauseLock(true); err != nil {
@@ -359,6 +365,18 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 			return err
 		}
 		if !paused {
+			// The covered runs that wait for a limit key were judged on counts
+			// another write may be changing: the save judges the first waiters
+			// of each key again, under the key's lock.
+			keys, err := x.strings("SELECT DISTINCT blocked FROM "+r+" WHERE "+cover+" AND blocked IS NOT NULL", arg)
+			if err != nil {
+				return err
+			}
+			for _, k := range keys {
+				x.wake[k] = true
+			}
+		}
+		if !paused {
 			// An unpause can make covered runs claimable now: wake the
 			// listeners, as any other write that makes work due does.
 			if n, err := res.RowsAffected(); err != nil || n > 0 {
@@ -372,19 +390,18 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 // Paused implements engine.Pauser.
 func (b *Backend) Paused(ctx context.Context) ([]engine.PauseTarget, error) {
 	s := b.s
-	rows, err := s.db.QueryContext(s.whole(ctx), "SELECT queue, flow FROM "+s.name(tblPauses))
+	var out []engine.PauseTarget
+	err := s.query(ctx, "SELECT queue, flow FROM "+s.name(tblPauses), nil, func(rows *sql.Rows) error {
+		var t engine.PauseTarget
+		if err := rows.Scan(&t.Queue, &t.Flow); err != nil {
+			return err
+		}
+		out = append(out, t)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []engine.PauseTarget
-	for rows.Next() {
-		var t engine.PauseTarget
-		if err := rows.Scan(&t.Queue, &t.Flow); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Flow+"\x00"+out[i].Queue < out[j].Flow+"\x00"+out[j].Queue })
-	return out, rows.Err()
+	return out, nil
 }

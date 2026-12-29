@@ -44,7 +44,7 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 		out     []engine.Claimed
 		changes []journal.Change // of the runs the claim ended itself
 	)
-	err := b.s.inTxLane(ctx, laneClaim, func(ctx context.Context, x *sqlTx) error {
+	claim := func(ctx context.Context, x *sqlTx) error {
 		out, changes = nil, nil
 		now, err := x.now()
 		if err != nil {
@@ -68,7 +68,24 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 			changes = append(changes, c.Begun.Changes...)
 		}
 		return nil
-	})
+	}
+	err := b.s.inTxLane(ctx, laneClaim, claim)
+	var rel *relativeError
+	for i := 0; i < claimMax && errors.As(err, &rel); i++ {
+		// Nothing of that try is kept: the run is passed over as one that
+		// cannot be read itself, and the claim starts again without it.
+		err = b.s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+			now, err := x.now()
+			if err != nil {
+				return err
+			}
+			return b.passOver(x, &unreadableError{run: rel.claimed, err: rel}, now)
+		})
+		if err == nil {
+			rel = nil
+			err = b.s.inTxLane(ctx, laneClaim, claim)
+		}
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -143,7 +160,7 @@ func (b *Backend) candidates(x *sqlTx, req engine.ClaimRequest, now time.Time, n
 							}
 							got = append(got, c)
 						}
-						if err := rows.Close(); err != nil {
+						if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 							return nil, err
 						}
 					}
@@ -342,12 +359,18 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req eng
 	}
 	bg, err := b.s.Store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
+	if errors.As(err, &bad) { // the run ends here, and a run it changes cannot be read
+		return engine.Claimed{}, false, &relativeError{claimed: id, bad: bad}
+	}
 	if err != nil || bg.Lease == (journal.Lease{}) { // refused, or ended by the claim itself: its changes say so
 		return engine.Claimed{Begun: bg}, false, err
 	}
 	m := x.rows[id]
+	if m.blocked != "" { // else a wake a dead worker's claim left stays noted
+		m.woken = m.blocked
+	}
 	m.leaseUntil, m.holder, m.blocked, m.recheck, m.outside = nanos(now.Add(req.Lease)), req.Node, "", 0, 0
-	m.taken = true // a woken waiter claimed: it takes a slot or waits again, so it wakes no one
+	m.taken = true // its admission passes the wake on (woken)
 	return engine.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg}, true, nil
 }
 

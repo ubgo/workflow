@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -15,44 +14,44 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// waitLive is the prune_wait of a final run whose parent is live.
-const waitLive = math.MaxInt64
+// pruneRead is how many final runs one transaction of a Prune reads.
+const pruneRead = 500
 
 // Prune implements engine.Pruner: up to N final runs that ended before
 // Before, oldest first. A kept key keeps its row, marked pruned, with its
-// final status and its start input's fingerprint, until KeysBefore; any other run's rows are
-// deleted. A child whose parent exists and is live, or ended at or after
-// Before, is kept.
+// final status and its start input's fingerprint, until KeysBefore; any other
+// run's rows are deleted. A child whose parent exists and is live, or ended at
+// or after Before, is kept.
+//
+// It is a run of short transactions, each of which keeps what it did: a call
+// that is cut off loses nothing, and no other run's row is held for long. With
+// an error the answer is what was pruned before it.
 func (b *Backend) Prune(ctx context.Context, req engine.PruneRequest) (int, error) {
-	if req.N <= 0 {
-		return 0, nil
-	}
 	pruned := 0
-	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
-		pruned = 0
-		vs, err := x.victims(req.Before, req.N)
-		if err != nil {
+	for more := true; more && pruned < req.N; {
+		n := 0
+		err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+			var err error
+			n, more, err = x.pruneStep(req.Before, min(req.N-pruned, pruneRead))
 			return err
+		})
+		if err != nil {
+			return pruned, err
 		}
-		for _, v := range vs {
-			if err := x.prune(v); err != nil {
-				return err
-			}
-			pruned++
-		}
-		if pruned < req.N && !req.KeysBefore.IsZero() {
-			gone, err := x.forgetKeptKeys(req.KeysBefore, req.N-pruned)
-			if err != nil {
-				return err
-			}
-			pruned += gone
-		}
-		return nil
+		pruned += n
+	}
+	if pruned >= req.N || req.KeysBefore.IsZero() {
+		return pruned, nil
+	}
+	gone := 0
+	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) (err error) {
+		gone, err = x.forgetKeptKeys(req.KeysBefore, req.N-pruned)
+		return err
 	})
 	if err != nil {
-		return 0, err
+		return pruned, err
 	}
-	return pruned, nil
+	return pruned + gone, nil
 }
 
 // victim is a final run Prune may take.
@@ -64,69 +63,74 @@ type victim struct {
 	ended  int64
 }
 
-// victims finds the oldest n runs to prune. Each final status is read in end
-// order through the index (pruned, status, prune_wait, ended_at), first the
-// runs that wait for nobody, then those whose parent's end has passed the
-// cut-off: rows pruned already (kept keys), failed runs and children that
-// wait for their parent are never walked (6.9). A child found to be needed by
-// its parent is marked with what it waits for, once.
-func (x *sqlTx) victims(before time.Time, n int) ([]victim, error) {
-	parents := map[string]int64{}
-	var out []victim
+// pruneStep reads the oldest final runs that wait for no parent, takes up to
+// n of them, and marks the ones whose parent may still ask for them, which no
+// later step or prune reads again: a run is read here once. more reports
+// whether there may be work left.
+//
+// A marked child goes with its parent: when a prune comes to a parent that
+// ended before the time, it takes the parent's marked children first.
+func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, more bool, err error) {
+	var vs []victim
 	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
-		for _, waited := range []bool{false, true} {
-			for got := 0; got < n; {
-				read, err := x.pruneScan(status, before, n-got, waited)
-				if err != nil {
-					return nil, err
-				}
-				marked := false
-				for _, v := range read {
-					wait, err := x.waitsFor(v.parent, before, parents)
-					if err != nil {
-						return nil, err
-					}
-					if wait == 0 {
-						out, got = append(out, v), got+1
-						continue
-					}
-					marked = true
-					if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET prune_wait = ? WHERE id = ?"), wait, v.id); err != nil {
-						return nil, err
-					}
-				}
-				if !marked {
-					break // every run read is taken, or none is left
-				}
-				// The runs taken are read again beside new ones: start over
-				// from the marks alone.
-				out, got = out[:len(out)-got], 0
-			}
+		got, err := x.victims("status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY ended_at, id LIMIT ?", string(status), nanos(before), pruneRead)
+		if err != nil {
+			return 0, false, err
 		}
+		more = more || len(got) == pruneRead
+		vs = append(vs, got...)
 	}
-	slices.SortFunc(out, func(a, b victim) int {
+	slices.SortFunc(vs, func(a, b victim) int {
 		if a.ended != b.ended {
 			return cmp(a.ended, b.ended)
 		}
 		return strings.Compare(a.id, b.id)
 	})
-	return out[:min(n, len(out))], nil
+	marked, err := x.haveMarked(vs)
+	if err != nil {
+		return 0, false, err
+	}
+	left, needed := n, map[string]bool{}
+	var wait []string
+	for _, v := range vs {
+		if marked[v.id] {
+			if err := x.takeMarked(v.id, &left); err != nil {
+				return 0, false, err
+			}
+		}
+		if left == 0 {
+			more = true
+			break
+		}
+		keep, err := x.needs(v.parent, before, needed)
+		if err != nil {
+			return 0, false, err
+		}
+		if keep {
+			wait = append(wait, v.id)
+			continue
+		}
+		if err := x.prune(v); err != nil {
+			return 0, false, err
+		}
+		left--
+	}
+	for part := range slices.Chunk(wait, lockChunk) {
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET prune_wait = 1 WHERE id IN ("+marks(len(part))+")"), args...); err != nil {
+			return 0, false, err
+		}
+	}
+	return n - left, more, nil
 }
 
-// pruneScan reads and locks up to n final runs of a status that ended before
-// the time: those that wait for no parent, or with waited those whose
-// parent's end was before it too.
-func (x *sqlTx) pruneScan(status journal.RunStatus, before time.Time, n int, waited bool) ([]victim, error) {
+// victims reads and locks the runs that match cond and are not pruned yet.
+func (x *sqlTx) victims(cond string, args ...any) ([]victim, error) {
 	s := x.s
-	q := "SELECT id, parent, keep_key, library, key_ref, ended_at FROM " + s.name(tblRuns) + " WHERE pruned = 0 AND status = ?"
-	args := []any{string(status)}
-	if waited {
-		q, args = q+" AND prune_wait < ?", append(args, nanos(before))
-	} else {
-		q += " AND prune_wait IS NULL"
-	}
-	q += " AND ended_at > 0 AND ended_at < ? ORDER BY ended_at, id LIMIT ?" + s.forUpdate()
-	rows, err := x.tx.QueryContext(x.ctx, s.sql(q), append(args, nanos(before), n)...)
+	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id, parent, keep_key, library, key_ref, ended_at FROM "+s.name(tblRuns)+" WHERE pruned = 0 AND "+cond+s.forUpdate()), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -146,17 +150,65 @@ func (x *sqlTx) pruneScan(status journal.RunStatus, before time.Time, n int, wai
 	return out, rows.Err()
 }
 
-// waitsFor is the prune_wait of a child of parent: waitLive while the parent
-// lives, its end when that is at or after before (a reset of it may still
-// ask for the child), 0 when the child may go. The parent's row is locked, so
-// an end that commits meanwhile either sees the mark and clears it, or is
-// seen here. seen keeps the answers of one prune.
-func (x *sqlTx) waitsFor(parent sql.NullString, before time.Time, seen map[string]int64) (int64, error) {
-	if !parent.Valid {
-		return 0, nil
+// haveMarked reports which of the runs have children marked to wait for them.
+func (x *sqlTx) haveMarked(vs []victim) (map[string]bool, error) {
+	out := map[string]bool{}
+	for part := range slices.Chunk(vs, lockChunk) {
+		args := make([]any, len(part))
+		for i, v := range part {
+			args[i] = v.id
+		}
+		ids, err := x.strings("SELECT DISTINCT parent FROM "+x.s.name(tblRuns)+" WHERE parent IN ("+marks(len(part))+") AND prune_wait = 1", args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			out[id] = true
+		}
 	}
-	if w, ok := seen[parent.String]; ok {
-		return w, nil
+	return out, nil
+}
+
+// takeMarked prunes the marked children of a run that ended before the time,
+// each after its own marked children, until none is left or left is 0.
+func (x *sqlTx) takeMarked(parent string, left *int) error {
+	for *left > 0 {
+		kids, err := x.victims("parent = ? AND prune_wait = 1 ORDER BY id LIMIT ?", parent, min(*left, pruneRead))
+		if err != nil || len(kids) == 0 {
+			return err
+		}
+		marked, err := x.haveMarked(kids)
+		if err != nil {
+			return err
+		}
+		for _, k := range kids {
+			if marked[k.id] {
+				if err := x.takeMarked(k.id, left); err != nil {
+					return err
+				}
+			}
+			if *left == 0 {
+				return nil
+			}
+			if err := x.prune(k); err != nil {
+				return err
+			}
+			*left--
+		}
+	}
+	return nil
+}
+
+// needs reports whether a child of parent must stay: the parent exists and is
+// live, or ended at or after before, so a reset of it may still ask for the
+// child. The parent's row is locked, shared, until this short transaction
+// ends. seen keeps the answers of one step.
+func (x *sqlTx) needs(parent sql.NullString, before time.Time, seen map[string]bool) (bool, error) {
+	if !parent.Valid {
+		return false, nil
+	}
+	if keep, ok := seen[parent.String]; ok {
+		return keep, nil
 	}
 	lock := ""
 	if x.s.pg() {
@@ -167,22 +219,15 @@ func (x *sqlTx) waitsFor(parent sql.NullString, before time.Time, seen map[strin
 		ended  int64
 	)
 	err := x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT status, ended_at FROM "+x.s.name(tblRuns)+" WHERE id = ? AND pruned = 0"+lock), parent.String).Scan(&status, &ended)
-	var wait int64
-	switch {
-	case errors.Is(err, sql.ErrNoRows): // the parent is gone
-	case err != nil:
-		return 0, err
-	case !journal.RunStatus(status).Ended() || ended == 0:
-		wait = waitLive
-	case ended >= nanos(before):
-		wait = ended
+	if err != nil && !errors.Is(err, sql.ErrNoRows) { // no row: the parent is gone
+		return false, err
 	}
-	seen[parent.String] = wait
-	return wait, nil
+	keep := err == nil && (!journal.RunStatus(status).Ended() || ended == 0 || ended >= nanos(before))
+	seen[parent.String] = keep
+	return keep, nil
 }
 
-// prune deletes one run, or all but the row of its kept key. Its children
-// wait for it no more.
+// prune deletes one run, or all but the row of its kept key.
 func (x *sqlTx) prune(v victim) error {
 	s := x.s
 	r := s.name(tblRuns)
@@ -192,9 +237,6 @@ func (x *sqlTx) prune(v victim) error {
 		}
 	}
 	if err := x.pruneGroups(v.id); err != nil {
-		return err
-	}
-	if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET prune_wait = NULL WHERE parent = ? AND prune_wait IS NOT NULL"), v.id); err != nil {
 		return err
 	}
 	if v.kept {
@@ -260,13 +302,18 @@ func (x *sqlTx) forgetKey(id, ref string) error {
 	s := x.s
 	r := s.name(tblRuns)
 	var latest string
-	q := s.sql("SELECT id FROM " + r + " WHERE key_hash = ? OR key_ref = ? ORDER BY CASE WHEN key_hash = ? THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1")
-	if err := x.tx.QueryRowContext(x.ctx, q, ref, ref, ref).Scan(&latest); err != nil {
+	q := s.sql("SELECT id FROM " + r + " WHERE key_hash = ?")
+	err := x.tx.QueryRowContext(x.ctx, q, ref).Scan(&latest)
+	if errors.Is(err, sql.ErrNoRows) {
+		q = s.sql("SELECT id FROM " + r + " WHERE key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1")
+		err = x.tx.QueryRowContext(x.ctx, q, ref).Scan(&latest)
+	}
+	if err != nil {
 		return err
 	}
 	if latest != id {
 		return nil
 	}
-	_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET key_ref = NULL WHERE key_ref = ? AND key_hash IS NULL"), ref)
+	_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET key_ref = NULL WHERE key_ref = ? AND key_hash IS NULL"), ref)
 	return err
 }

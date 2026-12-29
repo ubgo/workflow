@@ -191,15 +191,15 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 // Resume implements engine.Backend.
 func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		now, err := x.now()
-		if err != nil {
-			return err
-		}
 		st, err := x.lockDown(id) // the lock order (design 6.5)
 		if err != nil {
 			return err
 		}
 		if err := x.lockParentGroup(st); err != nil {
+			return err
+		}
+		now, err := x.now() // after the locks: the wait for them is not in it
+		if err != nil {
 			return err
 		}
 		if cs, err = b.s.Store.Resume(ctx, id, now); err != nil {
@@ -213,11 +213,11 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.C
 // Cancel implements engine.Backend.
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		now, err := x.now()
-		if err != nil {
+		if _, err := x.lockDown(id); err != nil { // the lock order (design 6.5)
 			return err
 		}
-		if _, err := x.lockDown(id); err != nil { // the lock order (design 6.5)
+		now, err := x.now() // after the locks: the wait for them is not in it
+		if err != nil {
 			return err
 		}
 		cs, err = b.s.Store.Cancel(ctx, id, now)

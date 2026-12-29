@@ -159,17 +159,11 @@ func (b *Backend) PutSchedule(ctx context.Context, row engine.ScheduleRow, byOpe
 // DeleteSchedule implements engine.Scheduler.
 func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
 	s := b.s
-	res, err := s.db.ExecContext(s.whole(ctx), s.sql("DELETE FROM "+s.name(tblSchedules)+" WHERE flow = ? AND name = ?"), flow, name)
-	if err != nil {
-		return err
+	n, err := b.execSched(ctx, "DELETE FROM "+s.name(tblSchedules)+" WHERE flow = ? AND name = ?", flow, name)
+	if err == nil && n == 0 {
+		err = schedNotFound(flow, name)
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		if err == nil {
-			err = schedNotFound(flow, name)
-		}
-		return err
-	}
-	return nil
+	return err
 }
 
 // ListSchedules implements engine.Scheduler.
@@ -199,20 +193,33 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]engine.ScheduleRow, err
 
 func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]engine.ScheduleRow, error) {
 	s := b.s
-	rows, err := s.db.QueryContext(s.whole(ctx), s.sql(q), args...)
+	var out []engine.ScheduleRow
+	err := s.query(ctx, q, args, func(rows *sql.Rows) error {
+		r, err := scanSched(rows)
+		if err != nil {
+			return err
+		}
+		out = append(out, r)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []engine.ScheduleRow
-	for rows.Next() {
-		r, err := scanSched(rows)
+	return out, nil
+}
+
+// execSched writes schedule rows with one statement, in a write like any
+// other (its turn at the gate, its retry), and answers how many it wrote.
+func (b *Backend) execSched(ctx context.Context, q string, args ...any) (n int64, err error) {
+	err = b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+		res, err := x.tx.ExecContext(x.ctx, x.s.sql(q), args...)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n, err
 }
 
 // Advance implements engine.Scheduler: one compare-and-set statement on
@@ -229,22 +236,14 @@ func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, ti
 		q = "UPDATE " + s.name(tblSchedules) + " SET next_at = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ? AND next_at = ?"
 		args = []any{nanos(next), nanos(tick), last, flow, name, nanos(prev)}
 	}
-	res, err := s.db.ExecContext(s.whole(ctx), s.sql(q), args...)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
+	n, err := b.execSched(ctx, q, args...)
 	return n == 1, err
 }
 
 // PauseSchedule implements engine.Scheduler.
 func (b *Backend) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
 	s := b.s
-	res, err := s.db.ExecContext(s.whole(ctx), s.sql("UPDATE "+s.name(tblSchedules)+" SET paused = ? WHERE flow = ? AND name = ?"), boolInt(paused), flow, name)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
+	n, err := b.execSched(ctx, "UPDATE "+s.name(tblSchedules)+" SET paused = ? WHERE flow = ? AND name = ?", boolInt(paused), flow, name)
 	if err == nil && n == 0 {
 		// SQLite counts a row whose value did not change; Postgres too. No
 		// row is a missing schedule.

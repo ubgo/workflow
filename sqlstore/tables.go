@@ -66,16 +66,26 @@ func runsTable() decl.Table {
 			// paused is 1 while a pause covers the run's queue or flow: the
 			// pause state on the row, so a claim reads no other table (C5).
 			decl.Col("paused", decl.Int),
-			// prune_wait is set on a final run Prune passed over for its
-			// parent: waitLive while the parent lives, else the parent's end,
-			// after which it may go too. Prune's scan never reads such a run
-			// before that; the parent's end and any write of the run clear it
-			// (6.9). NULL otherwise.
+			// prune_wait is 1 on a final run Prune passed over because its
+			// parent may still ask for it. Prune's scan never reads it again:
+			// it goes with its parent, just before it (6.9). Any write of the
+			// run clears it. NULL otherwise.
 			decl.Null("prune_wait", decl.Int),
 			// blocked is the limit key hash the run last failed to win a slot
 			// of; the next claim that takes the run clears it. While that key
 			// is full the run is out of the claim index (C4).
 			decl.Null("blocked", decl.ID),
+			// woken is the key a claimed run was woken for (it was blocked on
+			// it), until its admission or the write that ends the claim passes
+			// the wake on (wakeBlocked).
+			decl.Null("woken", decl.ID),
+			// part names the group of runs one worker can claim alike: the
+			// hash of the queue, the needs, the flow and the pin. A freed slot
+			// wakes the first waiters of each part.
+			decl.Col("part", decl.ID),
+			// calls counts the run's saved calls, so MoveMatching finds the
+			// runs that saved none without reading a history.
+			decl.Col("calls", decl.Int),
 			// recheck_at: a run refused while its key's cap comes from a
 			// MaxOf is claimable again at this time even while the key is
 			// full (engine.Admission.RecheckAt); NULL when it waits only for
@@ -129,8 +139,8 @@ func runsTable() decl.Table {
 			decl.Keys("key_hash"),
 		},
 		Indexes: []decl.Index{
-			// Get by key after the key is free again.
-			decl.Ix("key_ref"),
+			// Get by key after the key is free again: the key's latest run.
+			decl.Ix("key_ref", "created_at", "id"),
 			// The claim: per queue, needs value and flow, claimable runs by
 			// priority, pin, then due time. The claim walks the distinct queues,
 			// needs values and ranks of this index one probe each, and the
@@ -144,10 +154,11 @@ func runsTable() decl.Table {
 			// A pause of a queue: its live runs.
 			decl.Ix("queue", "status"),
 			// The runs a limit key's freed slot makes due: its first waiters
-			// in the claim's order (wakeBlocked).
-			decl.Ix("blocked", "rank", "wake_at", "id"),
-			// A parent's children.
-			decl.Ix("parent"),
+			// of each part in the claim's order, past the paused ones
+			// (wakeBlocked).
+			decl.Ix("blocked", "paused", "part", "rank", "wake_at", "id"),
+			// A parent's children, and the ones marked to wait for it.
+			decl.Ix("parent", "prune_wait"),
 			// Prune: final runs by end time, per pruned state and status, so
 			// a prune walks neither the kept keys already pruned, nor failed
 			// runs, nor the children that wait for their parent.

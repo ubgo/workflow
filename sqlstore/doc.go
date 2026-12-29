@@ -10,8 +10,8 @@
 // store works on in SQL rows, each change one transaction that holds the
 // rows it reads. What only a database can do well is written here as
 // statements: the claim of due runs through one index, lease ends and due
-// times on the database's clock, and limit counters changed in the claim
-// and settle statements.
+// times on the database's clock, and limit counters changed in the writes
+// that admit a run and that stop or park it.
 //
 // # Drivers
 //

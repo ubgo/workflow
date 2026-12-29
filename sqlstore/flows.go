@@ -191,7 +191,7 @@ func (b *Backend) serveAll(ctx context.Context, req engine.ClaimRequest) error {
 		if !b.due(name, req.Node, string(served), req.LiveWithin) {
 			continue
 		}
-		err = b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+		err = b.s.inTxKeyedLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error { // the first step of a claim
 			return x.serve(name, f, string(served), req)
 		})
 		if err != nil {
@@ -327,27 +327,21 @@ func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := s.sql("SELECT flow, pin, COUNT(*), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM " + s.name(tblRuns) +
-		" WHERE status IN " + unendedStatuses + " AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin")
-	rows, err := s.db.QueryContext(s.whole(ctx), q, nanos(now))
-	if err != nil {
-		return nil, err
-	}
 	var out []engine.VersionCount
-	for rows.Next() {
+	err = s.query(ctx, "SELECT flow, pin, COUNT(*), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM "+s.name(tblRuns)+
+		" WHERE status IN "+unendedStatuses+" AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin", []any{nanos(now)}, func(rows *sql.Rows) error {
 		var (
 			c      engine.VersionCount
 			oldest sql.NullInt64
 		)
 		if err := rows.Scan(&c.Flow, &c.Pin, &c.Runs, &oldest); err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
 		c.OldestDue = fromNanos(oldest.Int64)
 		out = append(out, c)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	served, err := b.servedNodes(ctx, now)
@@ -368,51 +362,43 @@ func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
 // servedNodes is what every live node serves, per flow.
 func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]engine.ServedFlow, error) {
 	s := b.s
-	rows, err := s.db.QueryContext(s.whole(ctx), "SELECT n.node, n.seen, n.served, n.flow, f.live_within FROM "+s.name(tblNodes)+" n JOIN "+
-		s.name(tblFlows)+" f ON f.name = n.flow")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	out := map[string][]engine.ServedFlow{}
-	for rows.Next() {
+	err := s.query(ctx, "SELECT n.node, n.seen, n.served, n.flow, f.live_within FROM "+s.name(tblNodes)+" n JOIN "+
+		s.name(tblFlows)+" f ON f.name = n.flow", nil, func(rows *sql.Rows) error {
 		var (
 			n            nodeRow
 			seen, within int64
 			served, flow string
 		)
 		if err := rows.Scan(&n.node, &seen, &served, &flow, &within); err != nil {
-			return nil, err
+			return err
 		}
 		n.seen = fromNanos(seen)
 		if err := json.Unmarshal([]byte(served), &n.flow); err != nil {
-			return nil, err
+			return err
 		}
 		if (&flowRow{liveWithin: time.Duration(within)}).live(n, now) {
 			out[flow] = append(out[flow], n.flow)
 		}
-	}
-	return out, rows.Err()
+		return nil
+	})
+	return out, err
 }
 
 // Live implements engine.Lister.
 func (b *Backend) Live(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
 	s := b.s
-	q := s.sql("SELECT id FROM " + s.name(tblRuns) + " WHERE flow = ? AND pin = ? AND status IN " + unendedStatuses + " AND pruned = 0 ORDER BY id LIMIT ?")
-	rows, err := s.db.QueryContext(s.whole(ctx), q, flow, pin, n)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []workflow.RunID
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, workflow.RunID(id))
-	}
-	return out, rows.Err()
+	err := s.query(ctx, "SELECT id FROM "+s.name(tblRuns)+" WHERE flow = ? AND pin = ? AND status IN "+unendedStatuses+" AND pruned = 0 ORDER BY id LIMIT ?",
+		[]any{flow, pin, n}, func(rows *sql.Rows) error {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out = append(out, workflow.RunID(id))
+			return nil
+		})
+	return out, err
 }
 
 // FlowVersion implements engine.FlowVersioner.

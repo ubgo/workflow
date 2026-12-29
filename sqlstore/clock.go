@@ -47,9 +47,7 @@ func nowQuery(engine string) string {
 }
 
 // read reads the database's clock once.
-func (c *dbClock) read(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) (time.Time, error) {
+func (c *dbClock) read(ctx context.Context, q clockReader) (time.Time, error) {
 	var us int64
 	if err := q.QueryRowContext(ctx, c.query).Scan(&us); err != nil {
 		return time.Time{}, fmt.Errorf("sqlstore: read the database clock: %w", err)
@@ -64,28 +62,59 @@ func (s *Store) Now(ctx context.Context) (time.Time, error) {
 	if s.clock.fixed != nil {
 		return s.clock.fixed.Now().UTC(), nil
 	}
+	return s.readClock(ctx, laneWork)
+}
+
+// readClock reads the database's clock through the gate, in lane l.
+func (s *Store) readClock(ctx context.Context, l lane) (t time.Time, err error) {
+	err = s.single(ctx, l, func() error {
+		t, err = s.readClockOn(s.whole(ctx), s.db)
+		return err
+	})
+	return t, err
+}
+
+// clockReader is a pool or a transaction.
+type clockReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (s *Store) readClockOn(ctx context.Context, q clockReader) (time.Time, error) {
 	sent := time.Now()
-	t, err := s.clock.read(s.whole(ctx), s.db)
+	t, err := s.clock.read(ctx, q)
 	if err == nil {
 		s.clock.record(t, sent, time.Since(sent)/2)
 	}
 	return t, err
 }
 
-// syncClock reads the database's clock when the last reading is stale.
-func (s *Store) syncClock(ctx context.Context) error {
-	c := s.clock
-	if c.fixed != nil {
+// syncClock reads the database's clock, in lane l, when the last reading is
+// stale.
+func (s *Store) syncClock(ctx context.Context, l lane) error {
+	if s.clock.fresh() {
 		return nil
+	}
+	_, err := s.readClock(ctx, l)
+	return err
+}
+
+// syncClockOn is syncClock on the caller's own transaction.
+func (s *Store) syncClockOn(ctx context.Context, tx *sql.Tx) error {
+	if s.clock.fresh() {
+		return nil
+	}
+	_, err := s.readClockOn(ctx, tx)
+	return err
+}
+
+// fresh reports whether the last reading is still trusted.
+func (c *dbClock) fresh() bool {
+	if c.fixed != nil {
+		return true
 	}
 	c.mu.Lock()
-	fresh := !c.at.IsZero() && time.Since(c.at) < clockResync
-	c.mu.Unlock()
-	if fresh {
-		return nil
-	}
-	_, err := s.Now(ctx)
-	return err
+	defer c.mu.Unlock()
+	return !c.at.IsZero() && time.Since(c.at) < clockResync
 }
 
 // record keeps a reading taken half a round trip after sent.

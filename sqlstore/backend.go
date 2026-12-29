@@ -63,6 +63,10 @@ func (b *Backend) Listen(ctx context.Context, wake func()) error {
 	if b.s.listener == nil {
 		return fmt.Errorf("%w: no Listener (WithListener)", ErrInvalid)
 	}
+	if p, ok := b.s.listener.(PoolListener); ok && p.Pool() == b.s.db {
+		b.s.listening.Add(1)
+		defer b.s.listening.Add(-1)
+	}
 	return b.s.listener.Listen(ctx, b.s.WakeChannel(), wake)
 }
 
@@ -138,6 +142,9 @@ func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.R
 // in the delivery's own transaction (design 6.5), when it has none.
 func (s *Store) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) (cs []journal.Change, err error) {
 	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		if _, err := x.Run(run); err != nil { // locked first: the wait for it is not the arrival
+			return err
+		}
 		if sig.At.IsZero() {
 			if sig.At, err = x.now(); err != nil {
 				return err
@@ -215,21 +222,25 @@ func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 // Get implements engine.Backend.
 func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
 	s := b.s
-	var (
-		q    string
-		args []any
-	)
-	switch {
-	case ref.ID != "":
-		q, args = "SELECT "+rowCols+" FROM "+s.name(tblRuns)+" WHERE id = ?", []any{string(ref.ID)}
-	default:
-		// The run that holds the key now, or the latest run it named.
-		h := hashKey(ref.Flow, ref.Key)
-		q = "SELECT " + rowCols + " FROM " + s.name(tblRuns) + " WHERE key_hash = ? OR key_ref = ?" +
-			" ORDER BY CASE WHEN key_hash = ? THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1"
-		args = []any{h, h, h}
+	one := func(cond string, arg any) (r engine.RunRow, err error) {
+		err = s.single(ctx, laneWork, func() error {
+			r, _, err = scanRowP(s.db.QueryRowContext(s.whole(ctx), s.sql("SELECT "+rowCols+" FROM "+s.name(tblRuns)+" WHERE "+cond), arg))
+			return err
+		})
+		return r, err
 	}
-	r, _, err := scanRowP(s.db.QueryRowContext(s.whole(ctx), s.sql(q), args...))
+	var (
+		r   engine.RunRow
+		err error
+	)
+	if ref.ID != "" {
+		r, err = one("id = ?", string(ref.ID))
+	} else { // the run that holds the key now, else the latest run it named
+		h := hashKey(ref.Flow, ref.Key)
+		if r, err = one("key_hash = ?", h); errors.Is(err, sql.ErrNoRows) {
+			r, err = one("key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", h)
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) || err == nil && ref.Flow != "" && r.Flow != ref.Flow {
 		return engine.RunRow{}, notFound(ref)
 	}

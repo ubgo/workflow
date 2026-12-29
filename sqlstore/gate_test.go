@@ -147,11 +147,14 @@ func TestGateTurnIsNeverLost(t *testing.T) {
 // claims and renewals; a pool of one or without a limit has no reserve.
 func TestPoolBounds(t *testing.T) {
 	for open, want := range map[int]int{1: 1, 2: 1, 3: 2, 4: 3, 16: 12, 20: 15} {
-		if work, all := poolBounds(open); work != want || all != open {
+		if work, all := poolBounds(open, 0); work != want || all != open {
 			t.Errorf("a pool of %d: %d for work, %d in all; want %d and %d", open, work, all, want, open)
 		}
 	}
-	if work, all := poolBounds(0); work < 1<<30 || all < 1<<30 {
+	if work, all := poolBounds(0, 0); work < 1<<30 || all < 1<<30 {
 		t.Errorf("a pool without a limit is bounded: %d, %d", work, all)
+	}
+	if work, all := poolBounds(4, 1); work != 2 || all != 3 {
+		t.Errorf("a pool of 4 whose listener holds one: %d for work, %d in all; want 2 and 3", work, all)
 	}
 }

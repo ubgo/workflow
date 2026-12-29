@@ -66,6 +66,7 @@ func openStore(ctx context.Context, engineName string, pgs *pgServer, sqliteDir 
 			return w, errors.New("open the bench database failed")
 		}
 		db.SetMaxOpenConns(16)
+		db.SetMaxIdleConns(16) // as sqlstore.Open asks
 		s, err = sqlstore.Open(db, pg.Dialect{}, sqlstore.WithTablePrefix(prefix))
 	case "sqlite":
 		if w.dir, err = os.MkdirTemp(sqliteDir, "bench-wf-"); err != nil {

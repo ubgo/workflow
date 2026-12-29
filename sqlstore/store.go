@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/sqlb"
@@ -41,6 +42,8 @@ type Store struct {
 	// at the commit of a write that made a run due.
 	listener Listener
 	notify   bool
+	// listening counts the running Listens that hold a connection of db.
+	listening atomic.Int64
 	// nodeRows is how long a node row is kept after its node's last claim
 	// or renewal (WithNodeRows).
 	nodeRows time.Duration
@@ -67,6 +70,15 @@ type config struct {
 // worker hears that another process made work due (design 6.2.1, 6.6).
 type Listener interface {
 	Listen(ctx context.Context, channel string, wake func()) error
+}
+
+// PoolListener is an optional interface of a Listener that holds a connection
+// of a *sql.DB while it listens. When that is the store's own, the store
+// counts the connection as taken, so its reserve for lease renewals stays
+// whole.
+type PoolListener interface {
+	Listener
+	Pool() *sql.DB
 }
 
 // WithListener has the backend listen on the store's wake channel with l,
@@ -204,7 +216,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	}
 	s.gate = &gate{bounds: oneWrite}
 	if s.pg() {
-		s.gate.bounds = func() (work, all int) { return poolBounds(db.Stats().MaxOpenConnections) }
+		s.gate.bounds = func() (work, all int) { return poolBounds(db.Stats().MaxOpenConnections, int(s.listening.Load())) }
 	}
 	s.clock = newDBClock(db, engine)
 	s.clock.fixed = c.clock

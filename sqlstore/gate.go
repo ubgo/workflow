@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"math"
 	"slices"
 	"sync"
@@ -63,13 +64,16 @@ type ticket struct {
 // oneWrite is the bounds of SQLite's one write lock.
 func oneWrite() (work, all int) { return 1, 1 }
 
-// poolBounds is the bounds of a pool of open connections (0: no limit), a
-// quarter of them kept for claims and renewals. A pool of one has no reserve.
-func poolBounds(open int) (work, all int) {
-	switch {
-	case open <= 0:
+// poolBounds is the bounds of a pool of open connections (0: no limit), taken
+// of them held by listeners, a quarter of the rest kept for claims and
+// renewals. A pool of one has no reserve.
+func poolBounds(open, taken int) (work, all int) {
+	if open <= 0 {
 		return math.MaxInt, math.MaxInt
-	case open == 1:
+	}
+	open = max(open-taken, 1)
+	switch open {
+	case 1:
 		return 1, 1
 	}
 	return open - max(open/4, 1), open
@@ -102,6 +106,37 @@ func (g *gate) enter(ctx context.Context, l lane) error {
 	}
 	g.admit()
 	return ctx.Err()
+}
+
+// single runs one statement on the pool through the gate, in lane l. On
+// SQLite only writes wait at the gate, and none of them is a single statement.
+func (s *Store) single(ctx context.Context, l lane, fn func() error) error {
+	if !s.pg() {
+		return fn()
+	}
+	if err := s.gate.enter(ctx, l); err != nil {
+		return err
+	}
+	defer s.gate.leave()
+	return fn()
+}
+
+// query runs a read of many rows on the pool through the gate; scan reads one
+// row.
+func (s *Store) query(ctx context.Context, q string, args []any, scan func(*sql.Rows) error) error {
+	return s.single(ctx, laneWork, func() error {
+		rows, err := s.db.QueryContext(s.whole(ctx), s.sql(q), args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if err := scan(rows); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	})
 }
 
 // leave ends a transaction's stay and lets the next in.

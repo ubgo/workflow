@@ -45,6 +45,9 @@ type Notifier struct {
 // processes it wakes.
 func New(db *sql.DB) *Notifier { return &Notifier{db: db} }
 
+// Pool is the pool Listen takes its connection from (sqlstore.PoolListener).
+func (n *Notifier) Pool() *sql.DB { return n.db }
+
 // Notify sends an empty notification on channel. Postgres delivers it to
 // every session listening on the channel, this one's listener included.
 func (n *Notifier) Notify(ctx context.Context, channel string) error {

@@ -27,6 +27,15 @@ func (e *unreadableError) Error() string {
 
 func (e *unreadableError) Unwrap() error { return e.err }
 
+// relativeError is a run a claim would end, whose parent or child, which that
+// end changes, cannot be read. Its text names both runs.
+type relativeError struct {
+	claimed journal.RunID
+	bad     *unreadableError
+}
+
+func (e *relativeError) Error() string { return "its end changes another run: " + e.bad.Error() }
+
 // passOver moves an unreadable row's claim time passOverFor past now and
 // logs it, so the claims after it are not starved by it. The row stays on
 // the queue (its claim time is never cleared), and nothing else of it is

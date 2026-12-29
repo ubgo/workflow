@@ -113,15 +113,15 @@ type rowMeta struct {
 	// claimable and leaves them now. taken marks the claim's own write.
 	wasBlocked string
 	taken      bool
-	recheck    int64 // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
-	outside    int64 // the HeldOutside count of blocked at the refusal
+	woken      string // the key the run was woken for, until the wake is passed on; "" none
+	recheck    int64  // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
+	outside    int64  // the HeldOutside count of blocked at the refusal
 	leaseUntil int64
 	holder     string
 	holds      int64 // limit slots held
 	source     string
 	tick       int64
 	ended      bool             // the run had stopped (ended, failed, changed) when its row was read
-	final      bool             // the run had ended (done, cancelled) as last read or written
 	recs       map[int64][]byte // the record rows as read, by rev
 	written    []any            // the columns this transaction last wrote, in runCols order
 }
@@ -142,7 +142,7 @@ func (s *Store) inTxLane(ctx context.Context, l lane, fn func(ctx context.Contex
 	if x, ok := ctx.Value(txKey{s}).(*sqlTx); ok {
 		return fn(ctx, x)
 	}
-	if err := s.syncClock(ctx); err != nil {
+	if err := s.syncClock(ctx, l); err != nil {
 		return err
 	}
 	return retry(ctx, retryable, func() error { return s.once(ctx, l, fn) })
@@ -152,14 +152,19 @@ func (s *Store) inTxLane(ctx context.Context, l lane, fn func(ctx context.Contex
 // refuses one also runs it again, and the second run finds the run that
 // won the key.
 func (s *Store) inTxKeyed(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) error {
+	return s.inTxKeyedLane(ctx, laneWork, fn)
+}
+
+// inTxKeyedLane is inTxKeyed for a transaction that waits in lane l (gate).
+func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(ctx context.Context, x *sqlTx) error) error {
 	if x, ok := ctx.Value(txKey{s}).(*sqlTx); ok {
 		return fn(ctx, x)
 	}
-	if err := s.syncClock(ctx); err != nil {
+	if err := s.syncClock(ctx, l); err != nil {
 		return err
 	}
 	again := func(err error) bool { return retryable(err) || uniqueViolation(err) }
-	return retry(ctx, again, func() error { return s.once(ctx, laneWork, fn) })
+	return retry(ctx, again, func() error { return s.once(ctx, l, fn) })
 }
 
 // onTx runs fn in the caller's own transaction (TxBackend) and saves
@@ -168,11 +173,12 @@ func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Contex
 	if tx == nil {
 		return fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
 	}
-	if err := s.syncClock(ctx); err != nil {
-		return err
-	}
 	ctx = s.whole(ctx)
 	if err := s.lockWrite(ctx, tx); err != nil {
+		return err
+	}
+	// On the app's connection: it may hold the pool's only one.
+	if err := s.syncClockOn(ctx, tx); err != nil {
 		return err
 	}
 	x := newTx(ctx, s, tx)
@@ -335,16 +341,17 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	s := x.s
 	var (
-		blob                    []byte
-		m                       rowMeta
-		keep, lib, paused, pr   int64
-		blocked, holder, source sql.NullString
-		recheck                 sql.NullInt64
+		blob                  []byte
+		m                     rowMeta
+		keep, lib, paused, pr int64
+		blocked, woken        sql.NullString
+		holder, source        sql.NullString
+		recheck               sql.NullInt64
 	)
 	var status string
-	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, recheck_at, outside, lease_until, holder, holds, source, tick, pruned, status FROM " +
+	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, recheck_at, outside, lease_until, holder, holds, source, tick, pruned, status FROM " +
 		s.name(tblRuns) + " WHERE id = ?" + x.forUpdate())
-	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &recheck, &m.outside, &m.leaseUntil,
+	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &recheck, &m.outside, &m.leaseUntil,
 		&holder, &m.holds, &source, &m.tick, &pr, &status)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && pr == 1 {
 		return nil, nil, nil
@@ -354,10 +361,9 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	}
 	m.priority = -m.priority
 	m.ended = journal.RunStatus(status).Stopped()
-	m.final = journal.RunStatus(status).Ended()
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
-	m.wasBlocked = m.blocked
+	m.wasBlocked, m.woken = m.blocked, woken.String
 	return blob, &m, nil
 }
 
@@ -463,27 +469,18 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 		}
 		m.ended = ended
 	}
-	if final := st.Status.Ended(); final != m.final {
-		if final && !created {
-			// the run ended: its children that waited for it may be pruned
-			if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET prune_wait = NULL WHERE parent = ? AND prune_wait = ?"), string(st.Run), int64(waitLive)); err != nil {
-				return err
-			}
-		}
-		m.final = final
-	}
 	return x.writeRecords(st.Run, m, recs)
 }
 
 // runCols are the columns writeRow writes, in its order; id is last.
-const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, recheck_at, outside, wake_at, claim_at, due_at, lease_until," +
+const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, woken, part, calls, recheck_at, outside, wake_at, claim_at, due_at, lease_until," +
 	" token, holder, holds, cancel_asked, parent, source, tick, created_at, ended_at, pruned, prune_wait, state, id"
 
 // writeRow inserts or updates the run row: the blob and the columns
 // statements select on, written from the state in the same statement.
 func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	s := x.s
-	var keyHash, keyRef, parent, holder, blocked any
+	var keyHash, keyRef, parent, holder, blocked, woken any
 	if st.Key != "" {
 		keyRef = hashKey(st.Flow, st.Key)
 		// An operator holding a done run (to reset it) keeps its key: a new
@@ -514,6 +511,13 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	} else {
 		m.recheck, m.outside = 0, 0
 	}
+	if m.woken != "" && st.Status != journal.RunRunning { // the claim ended with no admission
+		x.passWake(m)
+	}
+	if m.woken != "" {
+		woken = m.woken
+	}
+	needs := needsOf(st)
 	wake := wakeAt(st, m)
 	claim := wake
 	if m.paused {
@@ -530,8 +534,8 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	if c, ok := claim.(int64); ok && x.s.clock.dueBy(c) {
 		x.due = true
 	}
-	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needsOf(st), -m.priority,
-		boolInt(m.paused), blocked, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
+	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needs, -m.priority,
+		boolInt(m.paused), blocked, woken, partOf(m.queue, needs, st.Flow, st.Pin), len(st.Calls), recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), parent, m.source, m.tick,
 		nanos(st.Created), nanos(st.Ended), 0, nil, blob, string(st.Run)}
 	if !m.created && sameCols(m.written, cols) {
 		return nil // written by this transaction already, unchanged since
@@ -551,6 +555,19 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	}
 	m.created, m.written, m.wasBlocked, m.taken = false, cols, m.blocked, false
 	return nil
+}
+
+// partOf names the group of runs one worker can claim alike.
+func partOf(queue, needs, flow string, pin int) string {
+	return hashKey(queue, needs, flow, strconv.Itoa(pin))
+}
+
+// passWake answers the wake a claimed run took from its key's waiters: the
+// next ones are woken when the transaction saves, if a slot is still free.
+func (x *sqlTx) passWake(m *rowMeta) {
+	if m.woken != "" {
+		x.wake[m.woken], m.woken = true, ""
+	}
 }
 
 // sameCols reports whether a row's columns equal the ones last written.
@@ -573,9 +590,6 @@ func sameCols(a, b []any) bool {
 	return true
 }
 
-// wakeAt is when the run's state makes it claimable: a queued run's due
-// time (an operator's lease end while one holds it), a waiting run's
-// deadline, a running run's lease end; nil when none of them makes it due.
 // dueAt is the run's own due time for the due_at column, NULL when none.
 func dueAt(st *journal.RunState) any {
 	if st.DueAt.IsZero() {
@@ -584,6 +598,9 @@ func dueAt(st *journal.RunState) any {
 	return nanos(st.DueAt)
 }
 
+// wakeAt is when the run's state makes it claimable: a queued run's due
+// time (an operator's lease end while one holds it), a waiting run's
+// deadline, a running run's lease end; nil when none of them makes it due.
 func wakeAt(st *journal.RunState, m *rowMeta) any {
 	switch {
 	case st.Operator && st.Status == journal.RunQueued:
