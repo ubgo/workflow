@@ -1,0 +1,93 @@
+package sqlrecorder
+
+import (
+	"database/sql"
+	"fmt"
+	"regexp"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/recorder"
+)
+
+// Store is a recorder.Store in a SQL database.
+type Store struct {
+	db           *sql.DB
+	d            Dialect
+	prefix       string
+	retries      int
+	timeout      time.Duration
+	archiveTable bool
+}
+
+// Option sets up a Store.
+type Option func(*Store)
+
+// DefaultPrefix starts every table name.
+const DefaultPrefix = "recorder_"
+
+// DefaultRetries is how often a write is tried again after it failed.
+const DefaultRetries = 3
+
+// DefaultWriteTimeout ends a write.
+const DefaultWriteTimeout = 30 * time.Second
+
+// WithPrefix sets the table and index name prefix: lower-case letters,
+// digits and underscores. For another Postgres schema, open the database with
+// its search_path.
+func WithPrefix(p string) Option { return func(s *Store) { s.prefix = p } }
+
+// WithRetries is how often a write starts again after it failed (two writers
+// that both created one run, a dropped connection), after a short random
+// pause; 0: never. A write that only lost a lock to another starts again
+// until the write timeout, and that is not counted.
+func WithRetries(n int) Option { return func(s *Store) { s.retries = n } }
+
+// WithWriteTimeout ends a write after d, retries included, with an error that
+// matches context.DeadlineExceeded, whatever ctx it was called with and
+// whatever holds it up: a lock somebody keeps, a dead connection, no free
+// connection in the pool; 0: never. The Recorder writes with a ctx that a
+// shutdown does not end, so this is what bounds one write there. One write is
+// a PutRun, up to 500 calls of a PutCalls, or one run of a Prune. Nothing of
+// a write that ended waits on in the database for longer than a second or
+// two, or 10 s behind a network that died without closing the connection.
+// Reads, those of a Prune too, and Migrate end with the ctx they are called
+// with.
+func WithWriteTimeout(d time.Duration) Option { return func(s *Store) { s.timeout = d } }
+
+// WithArchiveTable moves each run a retention deletes, with its calls, to
+// the archive table in the same transaction that deletes it: exactly once,
+// in the same database. Archived reads it back. A run whose late notice made
+// a new row after that is merged with its archived copy when it is pruned
+// again, so a full copy stays full. A Retention.Archive set
+// beside it is still called first, at least once.
+func WithArchiveTable() Option { return func(s *Store) { s.archiveTable = true } }
+
+var prefixRE = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+
+// New makes a store over db. It touches nothing until a call: run Migrate
+// once to create the tables.
+func New(db *sql.DB, d Dialect, opts ...Option) (*Store, error) {
+	if db == nil || d.name == "" {
+		return nil, fmt.Errorf("%w: sqlrecorder: a store needs a database and a dialect", workflow.ErrMisuse)
+	}
+	s := &Store{db: db, d: d, prefix: DefaultPrefix, retries: DefaultRetries, timeout: DefaultWriteTimeout}
+	for _, o := range opts {
+		o(s)
+	}
+	if !prefixRE.MatchString(s.prefix) {
+		return nil, fmt.Errorf("%w: sqlrecorder: table prefix %q", workflow.ErrMisuse, s.prefix)
+	}
+	if s.retries < 0 {
+		return nil, fmt.Errorf("%w: sqlrecorder: retries %d", workflow.ErrMisuse, s.retries)
+	}
+	if s.timeout < 0 {
+		return nil, fmt.Errorf("%w: sqlrecorder: write timeout %s", workflow.ErrMisuse, s.timeout)
+	}
+	return s, nil
+}
+
+// table is a table's full name.
+func (s *Store) table(name string) string { return s.prefix + name }
+
+var _ recorder.Store = (*Store)(nil)

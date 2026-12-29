@@ -50,4 +50,13 @@ use (
 	// ./recorder is its own module: an app that keeps no run history never
 	// downloads it.
 	./recorder
+	// ./recorder/sqlrecorder keeps the history in SQL through database/sql;
+	// the app brings its own driver.
+	./recorder/sqlrecorder
+	// ./recorder/sqlrecorder/sqlitetest is test-only: it runs the store on a
+	// real SQLite file, so the driver stays out of sqlrecorder.
+	./recorder/sqlrecorder/sqlitetest
+	// ./recorder/sqlrecorder/sqltest is test-only: Postgres and MySQL, each
+	// when its DSN is set.
+	./recorder/sqlrecorder/sqltest
 )
