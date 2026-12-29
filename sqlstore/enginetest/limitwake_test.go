@@ -3,6 +3,8 @@ package enginetest_test
 import (
 	"context"
 	"os"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -251,5 +253,132 @@ func TestSameKeyTwiceIsOneSlot(t *testing.T) {
 		if n, _, err := r.be.Holding(r.ctx, "ws"); err != nil || n != 1 {
 			t.Fatalf("the key has %d holders (%v), want 1", n, err)
 		}
+	})
+}
+
+// TestWaitersWritesTakeOneLockOrder (Postgres; design 6.5, 6.8): while runs
+// start, are admitted and end under a key without pause, others that wait for
+// the key are cancelled all at once, and more are signalled and cancelled one
+// by one. No write is aborted for a deadlock, and every cancel is done.
+func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
+	dsn := os.Getenv(enginetest.EnvPostgres)
+	if dsn == "" {
+		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
+	defer cancel()
+	r := newWakeRig(t, enginetest.Postgres(dsn))
+	r.ctx = ctx
+	const loops = 4
+	h := r.holder("plan", append(times(60, "bulk"), times(12, "one")...)...)
+	page, err := r.be.Query(ctx, engine.RunQuery{Flow: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(statsLag)
+	before := countDeadlocks(t, ctx, r.s.DB())
+	r.settle(h, doneSettle)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range loops {
+		flow := "busy" + strconv.Itoa(i)
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				r.create(flow)
+				for _, c := range r.claim(1, flow) {
+					if r.admit(c, "ws") {
+						r.settle(c, doneSettle)
+					}
+				}
+			}
+		})
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n, _, err := r.be.CancelMatching(ctx, engine.RunQuery{Flow: "bulk"}); err != nil || n != 60 {
+		t.Errorf("cancelled %d of 60 waiters: %v", n, err)
+	}
+	for i, row := range page.Runs {
+		if _, err := r.be.Deliver(ctx, row.ID, journal.Record{ID: "go", DeliveryID: strconv.Itoa(i), Output: []byte(`1`), Codec: "json"}); err != nil {
+			t.Errorf("signal: %v", err)
+		}
+		if _, err := r.be.Cancel(ctx, row.ID); err != nil {
+			t.Errorf("cancel: %v", err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	time.Sleep(statsLag)
+	if got := countDeadlocks(t, ctx, r.s.DB()) - before; got != 0 {
+		t.Fatalf("%d deadlocks between a freed slot and the writes of its waiters", got)
+	}
+}
+
+// TestPassedOverWaiterIsWokenLater (Postgres; design 6.8): the only waiter of
+// a key is held by another write when the slot is freed, and that write rolls
+// back, so it never wakes the key itself. The holder's end does not wait for
+// it, and a later claim takes the waiter.
+func TestPassedOverWaiterIsWokenLater(t *testing.T) {
+	dsn := os.Getenv(enginetest.EnvPostgres)
+	if dsn == "" {
+		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
+	}
+	r := newWakeRig(t, enginetest.Postgres(dsn))
+	h := r.holder("other", "plan")
+	tx, err := r.s.DB().BeginTx(r.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+runsTable(r.e, r.loc)+" WHERE flow = 'plan' FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	r.settle(h, doneSettle)
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatalf("the holder's end took %s behind a write of a waiter", took)
+	}
+	if cs := r.claim(1, "plan"); len(cs) != 0 {
+		t.Fatal("a claim took a run another write holds")
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if cs := r.claim(1, "plan"); len(cs) == 1 {
+			if !r.admit(cs[0], "ws") {
+				t.Fatal("the waiter was refused beside a free slot")
+			}
+			return
+		}
+	}
+	t.Fatal("the waiter is never claimable, though the slot is free and nothing holds it")
+}
+
+// TestUnreadableWaitersHideNoOther (design 6.4, 6.8): the first twelve waiters
+// of a key cannot be read; the healthy one behind them gets the freed slot.
+func TestUnreadableWaitersHideNoOther(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newWakeRig(t, e)
+		h := r.holder("other", append(times(12, "plan"), "plan")...)
+		table := runsTable(e, r.loc)
+		q := "UPDATE " + table + " SET state = " + ph(e, 1) + " WHERE flow = 'plan' AND wake_at < (SELECT MAX(wake_at) FROM " + table + " WHERE flow = 'plan')"
+		if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json")); err != nil {
+			t.Fatal(err)
+		}
+		r.settle(h, doneSettle)
+		for range 5 {
+			if cs := r.claim(10, "plan"); len(cs) == 1 {
+				if !r.admit(cs[0], "ws") {
+					t.Fatal("the healthy waiter was refused beside a free slot")
+				}
+				return
+			}
+		}
+		t.Fatal("the healthy waiter is never claimable behind the damaged ones")
 	})
 }

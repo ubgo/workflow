@@ -39,6 +39,9 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 	if req.Max <= 0 || len(req.Flows) == 0 {
 		return nil, nil, nil
 	}
+	if err := b.finishWakes(ctx); err != nil {
+		return nil, nil, err
+	}
 	req.Max = min(req.Max, claimMax)
 	var (
 		out     []engine.Claimed

@@ -258,8 +258,13 @@ func limitsTable() decl.Table {
 			// maximum replaces it.
 			decl.Col("by_code", decl.Int),
 			decl.Col("held", decl.Int),
+			// rewake is 1 after a freed slot passed over a waiter another write
+			// held at that moment: the next claim wakes the key again
+			// (finishWakes).
+			decl.Col("rewake", decl.Int),
 		},
-		Key: decl.Keys("key_hash"),
+		Key:     decl.Keys("key_hash"),
+		Indexes: []decl.Index{decl.Ix("rewake")},
 	}
 }
 

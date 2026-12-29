@@ -83,7 +83,7 @@ func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 		// A key's first row. Two first admissions may both find none: the
 		// insert that loses the race writes nothing, and the loop locks the
 		// winner's row once its transaction ends.
-		res, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblLimits)+" (key_hash, lkey, max_runs, no_limit, by_code, held) VALUES (?, ?, ?, ?, ?, 0) ON CONFLICT (key_hash) DO NOTHING"),
+		res, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblLimits)+" (key_hash, lkey, max_runs, no_limit, by_code, held, rewake) VALUES (?, ?, ?, ?, ?, 0, 0) ON CONFLICT (key_hash) DO NOTHING"),
 			r.hash, key, n, boolInt(!capped), boolInt(c.byCode))
 		if err != nil {
 			return r, err
@@ -226,8 +226,14 @@ const wakeWithoutCap = 256
 // time until a later wake reaches them. A woken waiter that does not take the
 // slot wakes the next: at its admission, or by the write that ends its claim
 // without one (passWake), or, unclaimed, by the write that takes it off the
-// key (writeRow, SetPaused). The key's row is locked first, so the count of
-// its slots holds until the commit.
+// key (writeRow); a pause covers whole parts, so it takes no wake from another.
+//
+// The key's row is locked first, so the count of its slots holds until the
+// commit. From then on this never waits for a waiter's row: a write that holds
+// one (a cancel, a signal, a move) asks for the key's row next, and the two
+// would wait for each other. Such a waiter is passed over: the write that
+// holds it wakes the key when it commits, and the key is marked for the case
+// that it does not (finishWakes).
 func (x *sqlTx) wakeBlocked() error {
 	if len(x.wake) == 0 {
 		return nil
@@ -240,8 +246,12 @@ func (x *sqlTx) wakeBlocked() error {
 	s := x.s
 	t := s.name(tblRuns)
 	const waiting = "blocked = ? AND paused = 0"
-	q := s.sql("UPDATE " + t + " SET claim_at = " + s.claimSQL() + " WHERE id IN (SELECT id FROM " + t +
-		" WHERE " + waiting + " AND part = ? AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT ?)")
+	first := "SELECT id FROM " + t + " WHERE " + waiting + " AND part = ? AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT ?"
+	skip := ""
+	if s.pg() {
+		skip = " FOR UPDATE SKIP LOCKED"
+	}
+	q := s.sql("UPDATE " + t + " SET claim_at = " + s.claimSQL() + " WHERE id IN (" + first + skip + ")")
 	for _, k := range keys {
 		free, err := x.freeSlots(k)
 		if err != nil {
@@ -251,18 +261,72 @@ func (x *sqlTx) wakeBlocked() error {
 		if err != nil {
 			return err
 		}
+		passed := false
 		for _, part := range parts {
 			res, err := x.tx.ExecContext(x.ctx, q, k, part, free+claimSlack)
 			if err != nil {
 				return err
 			}
-			if n, _ := res.RowsAffected(); n > 0 && free > 0 {
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if free == 0 {
+				continue
+			}
+			if n > 0 {
 				x.due = true // runs waiting for the key may be claimed now
+			}
+			if s.pg() && !passed {
+				var want int64
+				if err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT COUNT(*) FROM ("+first+") w"), k, part, free+claimSlack).Scan(&want); err != nil {
+					return err
+				}
+				passed = n < want
+			}
+		}
+		if passed {
+			if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET rewake = 1 WHERE key_hash = ?"), k); err != nil {
+				return err
 			}
 		}
 	}
 	clear(x.wake)
 	return nil
+}
+
+// rewakeMax is how many keys one finishWakes wakes again.
+const rewakeMax = 32
+
+// finishWakes wakes again the keys whose freed slot passed over a waiter that
+// another write held. That write wakes the key itself when it commits; this is
+// for the one that rolled back, or whose process died, and left the waiter
+// beside a free slot. Most claims find no such key: one probe of an index.
+func (b *Backend) finishWakes(ctx context.Context) error {
+	s := b.s
+	if !s.pg() { // SQLite's writes go one at a time: none is ever passed over
+		return nil
+	}
+	var n int
+	err := s.single(ctx, laneClaim, func() error {
+		return s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM (SELECT 1 FROM "+s.name(tblLimits)+" WHERE rewake = 1 LIMIT 1) w").Scan(&n)
+	})
+	if err != nil || n == 0 {
+		return err
+	}
+	return s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+		keys, err := x.strings("SELECT key_hash FROM "+s.name(tblLimits)+" WHERE rewake = 1 ORDER BY key_hash LIMIT ? FOR UPDATE SKIP LOCKED", rewakeMax)
+		if err != nil {
+			return err
+		}
+		for _, k := range keys {
+			if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET rewake = 0 WHERE key_hash = ?"), k); err != nil {
+				return err
+			}
+			x.wake[k] = true
+		}
+		return nil
+	})
 }
 
 // freeSlots is how many slots of a key are free here (holders outside this

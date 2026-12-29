@@ -23,7 +23,7 @@ var pwParent = workflow.Define("pw-parent", func(ctx workflow.Ctx, i int) (int, 
 
 // TestPruneMarksChildrenOfLiveParentsOnce: a final child whose parent is
 // live is not pruned, and Prune marks it so its scan never reads it again;
-// when the parent ends, the mark is cleared and the child is pruned (6.9;
+// when the parent ends, the child is pruned with it (6.9;
 // M3 final review, I3: every prune read every such child again). With
 // WFTEST_MEASURE set, a prune beside 100,000 marked children is timed.
 func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
@@ -87,9 +87,6 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 			row, err := eng.Get(ctx, p.Ref())
 			return err == nil && row.Status == journal.RunCancelled
 		})
-		if got := marked(); got != 0 {
-			t.Fatalf("%d runs still marked after the parent ended, want none", got)
-		}
 		if n, err := be.Prune(ctx, engine.PruneRequest{Before: later, N: 10}); err != nil || n != 2 {
 			t.Fatalf("prune after the parent ended took %d runs (%v), want the parent and the child", n, err)
 		}

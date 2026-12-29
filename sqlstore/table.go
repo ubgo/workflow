@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,7 +124,25 @@ type rowMeta struct {
 	tick       int64
 	ended      bool             // the run had stopped (ended, failed, changed) when its row was read
 	recs       map[int64][]byte // the record rows as read, by rev
+	read       *rowRead         // the row as read, while nothing was written since
 	written    []any            // the columns this transaction last wrote, in runCols order
+}
+
+// rowRead is what a run's row held when it was read, so a run a transaction
+// only looked at is not written back.
+type rowRead struct {
+	blob []byte
+	meta rowMeta
+}
+
+// untouched reports whether the run would be written as it was read.
+func (m *rowMeta) untouched(blob []byte) bool {
+	if m.created || m.read == nil || !bytes.Equal(blob, m.read.blob) {
+		return false
+	}
+	now := *m
+	now.read, now.recs, now.written = nil, nil, nil
+	return reflect.DeepEqual(now, m.read.meta)
 }
 
 // kept reports whether the run's key names it after it ends.
@@ -364,6 +383,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
 	m.wasBlocked, m.woken = m.blocked, woken.String
+	m.read = &rowRead{blob: blob, meta: m}
 	return blob, &m, nil
 }
 
@@ -446,6 +466,13 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 	if err != nil {
 		return err
 	}
+	if m.untouched(blob) {
+		if m.blocked != "" {
+			x.wake[m.blocked] = true // a freed slot may have passed over this row while it was held
+		}
+		return x.writeRecords(st.Run, m, recs) // a record may change in place, under its rev
+	}
+	m.read = nil
 	created := m.created
 	if !m.created && m.ended && !st.Status.Stopped() {
 		// A resume or reset makes the run live again: a pause skips stopped
