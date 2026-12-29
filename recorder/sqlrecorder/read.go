@@ -132,10 +132,10 @@ func (s *Store) filter(q recorder.Query) ([]string, []any) {
 	var where []string
 	var args []any
 	if q.Flow != "" {
-		where, args = append(where, "flow = ?"), append(args, q.Flow)
+		where, args = append(where, "flow = ?"), append(args, fit(q.Flow))
 	}
 	if q.Source != "" {
-		where, args = append(where, "source = ?"), append(args, q.Source)
+		where, args = append(where, "source = ?"), append(args, fit(q.Source))
 	}
 	if len(q.Statuses) > 0 {
 		where = append(where, "status IN ("+marks(len(q.Statuses))+")")

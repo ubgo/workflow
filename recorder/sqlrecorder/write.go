@@ -21,7 +21,8 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 	if err := checkRun(w); err != nil {
 		return err
 	}
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	w = fitRun(w)
+	return s.tx(ctx, func(ctx context.Context, tx *sql.Tx, _ func()) error {
 		old, err := s.lockRun(ctx, tx, w.ID)
 		if err != nil {
 			return err
@@ -117,7 +118,7 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 			return err
 		}
 	}
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(ctx context.Context, tx *sql.Tx, alive func()) error {
 		// The run row is locked first, as every write does, so a prune
 		// that checks the run under its lock never races these calls.
 		if err := s.lockRunID(ctx, tx, run); err != nil {
@@ -130,10 +131,11 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 			return err
 		}
 		for _, w := range calls {
-			w.Run = run
+			w.Run, w.Key = run, fit(w.Key)
 			if err := s.putCall(ctx, tx, w); err != nil {
 				return err
 			}
+			alive()
 		}
 		return nil
 	})

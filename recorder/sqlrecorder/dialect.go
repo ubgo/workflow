@@ -1,6 +1,7 @@
 package sqlrecorder
 
 import (
+	"database/sql"
 	"strconv"
 	"strings"
 )
@@ -15,16 +16,33 @@ type Dialect struct {
 	blob      string // bytes
 	forUpdate string // the suffix that locks the rows a read in a write returns
 	inlineIdx bool   // indexes go inside CREATE TABLE (no CREATE INDEX IF NOT EXISTS)
+
+	// write is the isolation of every write transaction. Postgres and MySQL
+	// take READ COMMITTED whatever the database's default is: each statement
+	// then reads what is committed when it starts, so what is read after a
+	// lock is never older than the lock (under MySQL's REPEATABLE READ a
+	// prune archived calls from an old snapshot and deleted the current
+	// ones), and a locking read that finds no row locks nothing (there it
+	// locks the gap, and writers of different runs deadlock). SQLite keeps
+	// its own: one writer at a time, on one snapshot.
+	write sql.IsolationLevel
+
+	column string // finds a column of a table: one row when it exists
 }
 
 // The dialects this module speaks.
 var (
-	SQLite   = Dialect{name: "sqlite", key: "TEXT", text: "TEXT", blob: "BLOB"}
-	Postgres = Dialect{name: "postgres", dollar: true, key: "TEXT", text: "TEXT", blob: "BYTEA", forUpdate: " FOR UPDATE"}
+	SQLite = Dialect{name: "sqlite", key: "TEXT", text: "TEXT", blob: "BLOB",
+		column: "SELECT 1 FROM pragma_table_info(?) WHERE name = ?"}
+	Postgres = Dialect{name: "postgres", dollar: true, key: "TEXT", text: "TEXT", blob: "BYTEA", forUpdate: " FOR UPDATE",
+		write:  sql.LevelReadCommitted,
+		column: "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(?) AND attname = ? AND NOT attisdropped"}
 	// MySQL keys are VARBINARY: compared byte for byte, never by a
 	// collation that would fold case, and short enough for InnoDB's index
 	// limit with every key of the calls table together.
-	MySQL = Dialect{name: "mysql", key: "VARBINARY(512)", text: "MEDIUMTEXT", blob: "LONGBLOB", forUpdate: " FOR UPDATE", inlineIdx: true}
+	MySQL = Dialect{name: "mysql", key: "VARBINARY(512)", text: "LONGTEXT", blob: "LONGBLOB", forUpdate: " FOR UPDATE", inlineIdx: true,
+		write:  sql.LevelReadCommitted,
+		column: "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?"}
 )
 
 // Name is the dialect's name.

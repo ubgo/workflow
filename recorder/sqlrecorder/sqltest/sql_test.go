@@ -7,8 +7,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -33,8 +33,8 @@ var engines = []engine{
 	{"mysql", "WFTEST_MYSQL_DSN", "mysql", sqlrecorder.MySQL},
 }
 
-// each runs fn on every database whose DSN is set.
-func each(t *testing.T, fn func(t *testing.T, open func(t *testing.T) *sqlrecorder.Store)) {
+// eachDB runs fn on every database whose DSN is set.
+func eachDB(t *testing.T, fn func(t *testing.T, e engine, db *sql.DB)) {
 	for _, e := range engines {
 		t.Run(e.name, func(t *testing.T) {
 			dsn := os.Getenv(e.env)
@@ -46,29 +46,43 @@ func each(t *testing.T, fn func(t *testing.T, open func(t *testing.T) *sqlrecord
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { db.Close() })
-			fn(t, func(t *testing.T) *sqlrecorder.Store { return open(t, db, e.dialect) })
+			fn(t, e, db)
 		})
 	}
 }
 
-// open makes a store under a fresh table prefix and drops its tables after.
-func open(t *testing.T, db *sql.DB, d sqlrecorder.Dialect) *sqlrecorder.Store {
-	t.Helper()
+// each runs fn on every database, with a way to open a fresh store.
+func each(t *testing.T, fn func(t *testing.T, open func(t *testing.T) *sqlrecorder.Store)) {
+	eachDB(t, func(t *testing.T, e engine, db *sql.DB) {
+		fn(t, func(t *testing.T) *sqlrecorder.Store { return open(t, db, e.dialect) })
+	})
+}
+
+// tables is a fresh table prefix; its tables are dropped after the test.
+func tables(t *testing.T, db *sql.DB) string {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
 	prefix := "t" + hex.EncodeToString(b) + "_"
-	s, err := sqlrecorder.New(db, d, sqlrecorder.WithPrefix(prefix), sqlrecorder.WithArchiveTable(), sqlrecorder.WithRetries(20))
+	t.Cleanup(func() {
+		for _, tb := range []string{"runs", "calls", "labels", "archive"} {
+			_, _ = db.Exec("DROP TABLE IF EXISTS " + prefix + tb)
+		}
+	})
+	return prefix
+}
+
+func str(n int64) string { return strconv.FormatInt(n, 10) }
+
+// open makes a store, with the default retries, under a fresh table prefix.
+func open(t *testing.T, db *sql.DB, d sqlrecorder.Dialect) *sqlrecorder.Store {
+	t.Helper()
+	s, err := sqlrecorder.New(db, d, sqlrecorder.WithPrefix(tables(t, db)), sqlrecorder.WithArchiveTable())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Migrate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		for _, tb := range []string{"runs", "calls", "labels", "archive"} {
-			_, _ = db.Exec("DROP TABLE IF EXISTS " + prefix + tb)
-		}
-	})
 	return s
 }
 
@@ -140,82 +154,4 @@ func TestLimits(t *testing.T) {
 			t.Fatalf("long label: %d %v", len(p.Runs), err)
 		}
 	})
-}
-
-// Writers on several connections that all create one run end with one row.
-func TestConcurrentWriters(t *testing.T) {
-	each(t, func(t *testing.T, open func(t *testing.T) *sqlrecorder.Store) {
-		s, ctx := open(t), context.Background()
-		var wg sync.WaitGroup
-		errs := make(chan error, 32)
-		for i := range 16 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				w := at.Add(time.Duration(i) * time.Second)
-				errs <- s.PutRun(ctx, recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusRunning, At: w, Labels: map[string]string{"n": fmt.Sprint(i)}})
-				errs <- s.PutCalls(ctx, "r1", []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusRunning, At: w}})
-			}()
-		}
-		wg.Wait()
-		close(errs)
-		for err := range errs {
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		r, err := s.Run(ctx, "r1")
-		if err != nil || len(r.Calls) != 1 || len(r.Labels) != 1 || !r.At.Equal(at.Add(15*time.Second)) {
-			t.Fatalf("run %+v %v", r, err)
-		}
-	})
-}
-
-// A runs table made before the copied column existed gets it from Migrate.
-func TestMigrateUpgradesOldTables(t *testing.T) {
-	for _, e := range engines {
-		t.Run(e.name, func(t *testing.T) {
-			dsn := os.Getenv(e.env)
-			if dsn == "" {
-				t.Skipf("%s is not set", e.env)
-			}
-			db, err := sql.Open(e.driver, dsn)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { db.Close() })
-			ctx := context.Background()
-			b := make([]byte, 4)
-			_, _ = rand.Read(b)
-			prefix := "u" + hex.EncodeToString(b) + "_"
-			t.Cleanup(func() {
-				for _, tb := range []string{"runs", "calls", "labels", "archive"} {
-					_, _ = db.Exec("DROP TABLE IF EXISTS " + prefix + tb)
-				}
-			})
-			s, err := sqlrecorder.New(db, e.dialect, sqlrecorder.WithPrefix(prefix))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.Migrate(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := db.Exec("ALTER TABLE " + prefix + "runs DROP COLUMN copied"); err != nil {
-				t.Fatal(err)
-			}
-			w := recorder.Run{ID: "r1", Status: workflow.StatusDone, At: at, Copied: at, Wrote: at}
-			if err := s.PutRun(ctx, w); err == nil {
-				t.Fatal("a write to the old table did not fail")
-			}
-			if err := s.Migrate(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.PutRun(ctx, w); err != nil {
-				t.Fatal(err)
-			}
-			if r, err := s.Run(ctx, "r1"); err != nil || !r.Copied.Equal(at) {
-				t.Fatalf("after the upgrade %+v %v", r, err)
-			}
-		})
-	}
 }

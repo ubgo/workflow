@@ -11,7 +11,20 @@
 // one transaction that reads the row under a lock, merges it with
 // recorder.MergeRun or recorder.MergeCall and writes it back, tried again
 // after a failure and a short random pause (WithRetries), so two writers that
-// both create one run end with one row. On SQLite, writers take turns: open
+// both create one run end with one row. Write transactions are READ COMMITTED
+// on Postgres and MySQL whatever the database's default is; a MySQL server
+// that keeps a binary log needs its default row format for that.
+//
+// A write that makes no progress for WithWriteTimeout (30 s by default) fails
+// instead of holding up its caller, which at shutdown is the app.
+//
+// Migrate may be called by every replica as it starts: they take turns under
+// a lock of the database. A name a caller chose (a run's source, its flow, a
+// signal's name) never keeps a run out of the history: one past KeyLimit
+// bytes, or that is not UTF-8 text without NUL, is kept cleaned and cut, with
+// a hash of the original at its end, and a filter for the original finds it.
+//
+// On SQLite, writers take turns: open
 // the database with immediate transactions and a busy timeout (with
 // modernc.org/sqlite, "?_txlock=immediate&_pragma=busy_timeout(10000)"), or
 // with one connection; otherwise racing writers get SQLITE_BUSY and lean on

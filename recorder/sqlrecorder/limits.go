@@ -12,12 +12,38 @@ import (
 )
 
 // KeyLimit is the most bytes a column that is part of a key or an index
-// holds: a run id, flow, instance, call key, status, kind or source. The
-// engine keeps every one far below it (an author's run key is at most 255
-// bytes, a flow name or call id 128), so only a write made by hand can pass
-// it, and the store refuses that write with workflow.ErrMisuse rather than
-// let the database cut or refuse it.
+// holds: a run id, instance, status, kind, flow, call key or source.
+//
+// The engine makes the first four, far below it, and a write with one past
+// it is refused with workflow.ErrMisuse. The last three hold names a caller
+// gives (StartRequest.Source and Flow, a signal's name in a call key), which
+// the engine does not bound in every case, and a run is never kept out of
+// the history over one: a name that does not fit is cleaned and cut (fit).
 const KeyLimit = 512
+
+// fit makes a caller's name one an indexed column holds. A name of UTF-8
+// text without NUL, up to KeyLimit bytes, is kept as it is. Any other has
+// its invalid bytes and NULs made U+FFFD and is cut between two characters,
+// and ends in "~" and the SHA-256 of the original: two names that differ
+// stay apart, and the same name always comes to the same text, so a filter
+// or a retention rule for the original still finds it.
+func fit(s string) string {
+	if len(s) <= KeyLimit && utf8.ValidString(s) && strings.IndexByte(s, 0) < 0 {
+		return s
+	}
+	end := "~" + digest(s)
+	c := clean(s)
+	n := min(len(c), KeyLimit-len(end))
+	for n > 0 && n < len(c) && !utf8.RuneStart(c[n]) {
+		n--
+	}
+	return c[:n] + end
+}
+
+func fitRun(r recorder.Run) recorder.Run {
+	r.Flow, r.Source = fit(r.Flow), fit(r.Source)
+	return r
+}
 
 // checkKeys refuses key values a column could not hold exactly: too long,
 // not UTF-8, or with a NUL byte (which Postgres text cannot hold).
@@ -35,12 +61,11 @@ func checkKeys(pairs ...string) error {
 }
 
 func checkRun(r recorder.Run) error {
-	return checkKeys("run id", string(r.ID), "flow", r.Flow, "instance", r.Instance, "status", string(r.Status), "source", r.Source)
+	return checkKeys("run id", string(r.ID), "instance", r.Instance, "status", string(r.Status))
 }
 
 func checkCall(c recorder.Call) error {
-	return checkKeys("run id", string(c.Run), "instance", c.Instance, "call key", c.Key, "kind", string(c.Kind),
-		"status", string(c.Status))
+	return checkKeys("run id", string(c.Run), "instance", c.Instance, "kind", string(c.Kind), "status", string(c.Status))
 }
 
 // clean makes free text one every database stores: invalid UTF-8 and NUL

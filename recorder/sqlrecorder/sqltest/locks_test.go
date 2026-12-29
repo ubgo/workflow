@@ -1,0 +1,219 @@
+package sqltest
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/recorder"
+	"github.com/ubgo/workflow/recorder/sqlrecorder"
+)
+
+// rig is a store with the database and table prefix under it, so a test can
+// stand in for another process.
+type rig struct {
+	*sqlrecorder.Store
+	db      *sql.DB
+	dialect sqlrecorder.Dialect
+	prefix  string
+}
+
+// eachRig runs fn on a fresh store of every database.
+func eachRig(t *testing.T, fn func(t *testing.T, s rig)) {
+	eachDB(t, func(t *testing.T, e engine, db *sql.DB) {
+		p := tables(t, db)
+		s, err := sqlrecorder.New(db, e.dialect, sqlrecorder.WithPrefix(p), sqlrecorder.WithArchiveTable())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Migrate(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		fn(t, rig{s, db, e.dialect, p})
+	})
+}
+
+// while holds a lock in another transaction, runs fn, which must wait for
+// it, then runs one more statement in that transaction and commits.
+func (s rig) while(t *testing.T, lock string, fn func() error, then string) {
+	t.Helper()
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(lock); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		t.Errorf("it did not wait for the lock (%v)", err)
+		return
+	case <-time.After(400 * time.Millisecond):
+	}
+	if then != "" {
+		if _, err := tx.Exec(then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s rig) lockRun(id string) string {
+	return "SELECT id FROM " + s.prefix + "runs WHERE id = '" + id + "' FOR UPDATE"
+}
+
+func (s rig) lockCalls(id string) string {
+	return "SELECT run_id FROM " + s.prefix + "calls WHERE run_id = '" + id + "' FOR UPDATE"
+}
+
+// addCall is a new call of a run, a copy of the ones it has.
+func (s rig) addCall(run, key, seen string) string {
+	return "INSERT INTO " + s.prefix + "calls (run_id, instance, attempt, ckey, cid, kind, action, status, child, tries, snoozes, output, " +
+		"output_size, output_codec, err_msg, err_code, started, ended, seq, seen) SELECT run_id, instance, attempt, '" + key +
+		"', cid, kind, action, status, child, tries, snoozes, output, output_size, output_codec, err_msg, err_code, started, ended, seq, " + seen +
+		" FROM " + s.prefix + "calls WHERE run_id = '" + run + "' AND ckey = 'a#0'"
+}
+
+func (s rig) ended(t *testing.T, id workflow.RunID, end time.Time) {
+	t.Helper()
+	if err := s.PutRun(context.Background(), recorder.Run{ID: id, Flow: "f", Status: workflow.StatusDone, At: end, Ended: end}); err != nil {
+		t.Fatal(err)
+	}
+	s.call(t, id, "a#0", end)
+}
+
+func (s rig) call(t *testing.T, id workflow.RunID, key string, seen time.Time) {
+	t.Helper()
+	if err := s.PutCalls(context.Background(), id, []recorder.Call{{Instance: "i", Attempt: 1, Key: key, Status: journal.StatusDone, At: seen}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var (
+	dropAfterHour = recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}}
+	trimAfterHour = recorder.Retention{Rule: recorder.Rule{Calls: time.Hour}}
+	pruneAt       = at.Add(48 * time.Hour)
+)
+
+// A call committed while the prune already works on the batch is archived
+// with its run, not deleted unread.
+func TestArchiveTakesCallsCommittedMeanwhile(t *testing.T) {
+	eachRig(t, func(t *testing.T, s rig) {
+		s.ended(t, "a", at)
+		s.ended(t, "b", at.Add(time.Second))
+		s.while(t, s.lockRun("b"), func() error {
+			_, err := s.Prune(context.Background(), pruneAt, dropAfterHour)
+			return err
+		}, s.addCall("b", "late#0", "1"))
+		r, err := s.Archived(context.Background(), "b")
+		if err != nil || len(r.Calls) != 2 {
+			t.Fatalf("archived %d calls, want 2 (%v)", len(r.Calls), err)
+		}
+	})
+}
+
+// A run that runs again while the prune waits for its row is kept, by the
+// stage that deletes runs and by the one that drops calls.
+func TestPruneChecksDueUnderTheLock(t *testing.T) {
+	for name, ret := range map[string]recorder.Retention{"drop": dropAfterHour, "trim": trimAfterHour} {
+		t.Run(name, func(t *testing.T) {
+			eachRig(t, func(t *testing.T, s rig) {
+				s.ended(t, "a", at)
+				var res recorder.PruneResult
+				s.while(t, s.lockRun("a"), func() (err error) {
+					res, err = s.Prune(context.Background(), pruneAt, ret)
+					return err
+				}, "UPDATE "+s.prefix+"runs SET status = 'running', ended = 0 WHERE id = 'a'")
+				r, err := s.Run(context.Background(), "a")
+				if err != nil || len(r.Calls) != 1 || r.Trimmed || res != (recorder.PruneResult{}) {
+					t.Fatalf("result %+v, run %+v, %v", res, r, err)
+				}
+			})
+		})
+	}
+}
+
+// The calls a copy refreshes, or adds, while an orphan prune waits for them
+// are kept, though their run row is not there yet.
+func TestOrphanPruneChecksAgeUnderTheLock(t *testing.T) {
+	fresh := pruneAt.UnixNano()
+	for name, then := range map[string]func(s rig) string{
+		"refreshed": func(s rig) string {
+			return "UPDATE " + s.prefix + "calls SET seen = " + str(fresh) + " WHERE run_id = 'ghost'"
+		},
+		"added": func(s rig) string { return s.addCall("ghost", "b#0", str(fresh)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachRig(t, func(t *testing.T, s rig) {
+				s.call(t, "ghost", "a#0", at)
+				var res recorder.PruneResult
+				s.while(t, s.lockCalls("ghost"), func() (err error) {
+					res, err = s.Prune(context.Background(), pruneAt, dropAfterHour)
+					return err
+				}, then(s))
+				s.keptGhost(t, res, map[string]int{"refreshed": 1, "added": 2}[name])
+			})
+		})
+	}
+}
+
+func (s rig) keptGhost(t *testing.T, res recorder.PruneResult, calls int) {
+	t.Helper()
+	if err := s.PutRun(context.Background(), recorder.Run{ID: "ghost", Status: workflow.StatusDone, At: pruneAt}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Run(context.Background(), "ghost"); err != nil || len(r.Calls) != calls || res.Orphans != 0 {
+		t.Fatalf("result %+v, %d calls left, want %d (%v)", res, len(r.Calls), calls, err)
+	}
+}
+
+// A run row that lands while an orphan prune waits for its calls keeps them.
+func TestOrphanPruneSeesTheRunLand(t *testing.T) {
+	eachRig(t, func(t *testing.T, s rig) {
+		s.call(t, "ghost", "a#0", at)
+		if err := s.PutRun(context.Background(), recorder.Run{ID: "model", Status: workflow.StatusRunning, At: at}); err != nil {
+			t.Fatal(err)
+		}
+		rest := "flow, rkey, version, instance, generation, attempt, labels, source, status, err_msg, err_code, output, output_size, " +
+			"output_codec, input, input_size, input_codec, created, ended, seen, copied, synced, trimmed"
+		var res recorder.PruneResult
+		s.while(t, s.lockCalls("ghost"), func() (err error) {
+			res, err = s.Prune(context.Background(), pruneAt, dropAfterHour)
+			return err
+		}, "INSERT INTO "+s.prefix+"runs (id, "+rest+") SELECT 'ghost', "+rest+" FROM "+s.prefix+"runs WHERE id = 'model'")
+		s.keptGhost(t, res, 1)
+	})
+}
+
+// A run's first row waits for an orphan prune that holds its calls, so the
+// prune cannot miss it.
+func TestFirstRunWriteWaitsForItsCalls(t *testing.T) {
+	eachRig(t, func(t *testing.T, s rig) {
+		s.call(t, "ghost", "a#0", at)
+		s.while(t, s.lockCalls("ghost"), func() error {
+			return s.PutRun(context.Background(), recorder.Run{ID: "ghost", Status: workflow.StatusRunning, At: at})
+		}, "")
+	})
+}
+
+// A call write waits for whoever holds its run row, so a prune never deletes
+// a call it did not read.
+func TestCallWriteWaitsForItsRun(t *testing.T) {
+	eachRig(t, func(t *testing.T, s rig) {
+		s.ended(t, "a", at)
+		s.while(t, s.lockRun("a"), func() error {
+			return s.PutCalls(context.Background(), "a", []recorder.Call{{Instance: "i", Attempt: 1, Key: "b#0", At: at}})
+		}, "")
+	})
+}

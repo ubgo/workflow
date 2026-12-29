@@ -70,6 +70,10 @@ func TestNewRefuses(t *testing.T) {
 			_, err := sqlrecorder.New(db, sqlrecorder.SQLite, sqlrecorder.WithRetries(-1))
 			return err
 		},
+		func() error {
+			_, err := sqlrecorder.New(db, sqlrecorder.SQLite, sqlrecorder.WithWriteTimeout(-1))
+			return err
+		},
 	} {
 		if err := f(); !errors.Is(err, workflow.ErrMisuse) {
 			t.Fatalf("case %d: %v", i, err)
@@ -350,7 +354,8 @@ func TestLongestKeys(t *testing.T) {
 	}
 }
 
-// A key past KeyLimit, or one that is not UTF-8 text, is refused; free text
+// An id the engine makes that is past KeyLimit, or is not UTF-8 text, is
+// refused; free text
 // with a NUL byte or invalid UTF-8 is stored cleaned.
 func TestKeysRefusedTextCleaned(t *testing.T) {
 	s, _ := open(t)
@@ -358,15 +363,15 @@ func TestKeysRefusedTextCleaned(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i, w := range []recorder.Run{
 		{ID: workflow.RunID(strings.Repeat("x", sqlrecorder.KeyLimit+1)), Status: workflow.StatusRunning, At: at},
-		{ID: "r1", Flow: "f\x00", Status: workflow.StatusRunning, At: at},
+		{ID: "r\x00", Status: workflow.StatusRunning, At: at},
 		{ID: "r1", Instance: "\xff", Status: workflow.StatusRunning, At: at},
 	} {
 		if err := s.PutRun(ctx, w); !errors.Is(err, workflow.ErrMisuse) {
 			t.Fatalf("run %d: %v", i, err)
 		}
 	}
-	if err := s.PutCalls(ctx, "r1", []recorder.Call{{Key: strings.Repeat("k", sqlrecorder.KeyLimit+1), At: at}}); !errors.Is(err, workflow.ErrMisuse) {
-		t.Fatalf("call key: %v", err)
+	if err := s.PutCalls(ctx, "r1", []recorder.Call{{Instance: strings.Repeat("i", sqlrecorder.KeyLimit+1), Key: "k", At: at}}); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("call instance: %v", err)
 	}
 	if err := s.PutRun(ctx, recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusFailed, At: at,
 		Err: &recorder.Error{Msg: "bad\x00byte \xff", Code: "c"}}); err != nil {
