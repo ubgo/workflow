@@ -744,8 +744,11 @@ func (p *ResetPlan) stillUndoing(read ReadRun, v View, u undoneEffect, name stri
 // keyless notes what a child that starts again does once more with nothing to
 // dedupe it, as PlannedCall.NoKey says of the run's own calls: but for what was
 // given back and is not kept, and what told names, which have a note of their own.
+// It also names the calls that hold their key only with the input they had, as
+// PlannedCall.DependsOn does for the run's own.
 func (p *ResetPlan) keyless(v View, at string, told, kept map[string]bool) {
 	note := func(what string, a ...any) { p.Notes = append(p.Notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
+	var holds []string
 	for _, g := range v.generations() {
 		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
 			of := ""
@@ -756,7 +759,15 @@ func (p *ResetPlan) keyless(v View, at string, told, kept map[string]bool) {
 		}
 		for _, r := range g.Records {
 			key := place(v.Generation, g.Generation, r.Key)
-			if !r.keyless() || r.givenBack(g) && !kept[key] || told[key] {
+			if r.givenBack(g) && !kept[key] || told[key] {
+				continue
+			}
+			if !r.keyless() {
+				if r.keyFollowsInput() && (g.Generation > 1 || slices.ContainsFunc(g.Records, func(o Record) bool {
+					return o.Seq < r.Seq && o.RunsOrWaits() && o.Kind != KindSleep
+				})) {
+					holds = append(holds, key)
+				}
 				continue
 			}
 			how := "is done"
@@ -765,6 +776,9 @@ func (p *ResetPlan) keyless(v View, at string, told, kept map[string]bool) {
 			}
 			note("%s %s, and is made again with no key a provider could match", key, how)
 		}
+	}
+	if len(holds) > 0 {
+		note("a call before %s runs again and may answer otherwise: with another input that is another request, made beside what stands", strings.Join(holds, ", "))
 	}
 }
 
@@ -822,15 +836,20 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 	seen := map[string]bool{}
 	var before []string
 	for _, r := range calls { // what the plan says of a call whose input may change
-		if r.Kind != KindCall || r.Seq < p.fromSeq || read == nil || !slices.ContainsFunc(calls, func(o Record) bool {
+		if r.Kind != KindCall && r.Kind != KindSpawn || r.Seq < p.fromSeq || read == nil || !slices.ContainsFunc(calls, func(o Record) bool {
 			return p.fromSeq <= o.Seq && o.Seq < r.Seq && o.RunsOrWaits() && o.Kind != KindSleep
 		}) {
 			continue
 		}
-		if _, run, left, err := v.otherInput(read, r.Key, ""); err != nil {
+		_, kids, more, err := v.leaves(read, r.Key, func(ChildLink) bool { return true })
+		switch {
+		case err != nil:
 			return err
-		} else if left != "" {
-			p.Notes = append(p.Notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, run, left))
+		case len(kids) == 0:
+		case r.Kind == KindSpawn:
+			p.Notes = append(p.Notes, fmt.Sprintf("%s with another list leaves the items that are not in it as they are: %s", r.Key, itemsLeft(kids, more)))
+		default:
+			p.Notes = append(p.Notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, kids[0].run, kids[0].left))
 		}
 	}
 	for _, r := range calls {

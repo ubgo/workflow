@@ -54,6 +54,7 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 		return nil, fmt.Errorf("%w: the pass that starts child %s no longer holds run %s", ErrLeaseLost, req.Key, parent.Run)
 	}
 	c := &childStart{tx: tx, req: req, parent: parent, st: st}
+	repeat := c.startedHere() || c.answered()
 	r := childRules[slices.IndexFunc(childRules, func(r childRule) bool { return r.holds(c) })]
 	if err := r.do(c); err != nil {
 		return nil, err
@@ -62,6 +63,11 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 		stopping := c.b.Stopping
 		c.b = c.st.begun()
 		c.b.Stopping = stopping
+	}
+	if !repeat { // it was said
+		if err := c.tellItems(req.Now); err != nil {
+			return nil, err
+		}
 	}
 	return c, nil
 }

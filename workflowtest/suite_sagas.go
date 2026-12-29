@@ -356,7 +356,7 @@ func resetChildSagas(t *testing.T, h Harness) {
 		s.world.failNext("label 7", errBoom)
 		stops(s, buy(s), "b", "7", workflow.StatusFailed)
 		plan, err := journal.PlanReset(s.view("b"), journal.ResetRequest{From: "pay#0"}, s.read)
-		if err != nil || len(plan.Notes) != 2 || !strings.Contains(strings.Join(plan.Notes, "\n"), "uncharge#0 undid charge#0") {
+		if err != nil || len(plan.Notes) != 3 || !strings.Contains(strings.Join(plan.Notes, "\n"), "uncharge#0 undid charge#0") || !strings.Contains(plan.Notes[2], "a call before label#0 runs again") {
 			s.Fatalf("the plan: %q (%v)", plan.Notes, err)
 		}
 		s.mustReset("b", journal.ResetRequest{From: "pay#0"})

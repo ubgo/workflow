@@ -219,36 +219,86 @@ func (p *ResetPlan) repeats(v View, read ReadRun, identity, at string) error {
 	return nil
 }
 
-// otherInput says what stands of the child a call had in the newest attempt that
-// made it, when that child was for another input than identity's: "" when nothing
-// does. Another input is another request, so nobody is asked (owner, 2026-12-26).
-func (v View) otherInput(read ReadRun, call, identity string) (attempt int, run RunID, left string, err error) {
-	for _, s := range v.stretches() {
-		i := slices.IndexFunc(s.Children, func(l ChildLink) bool { return l.Record == call })
-		if s.Instance != v.Instance || i < 0 {
-			continue
-		}
-		l := s.Children[i]
-		if l.Identity == identity {
-			return 0, "", "", nil
-		}
-		left, err = whatStands(read, l.Run, s.record(call).word(s))
-		return s.Attempt, l.Run, left, err
-	}
-	return 0, "", "", nil
+// leftChild is a child that a call made with another input leaves as it is, and
+// what of it stands or may.
+type leftChild struct {
+	run  RunID
+	item string // of a Spawn: its short name, as KeepDoneChildren and NextKey take it
+	left string
 }
 
-// whatStands names the first few things that stand of a run and those below it.
-func whatStands(read ReadRun, run RunID, above word) (string, error) {
+// leaves are the children the call had in the newest attempt that made it which
+// goes does not hold for, but only those of which something stands or may, or
+// that may still act: the first few, and whether there are more. Another input is
+// another request, so nobody is asked (owner, 2026-12-26).
+func (v View) leaves(read ReadRun, call string, goes func(ChildLink) bool) (attempt int, out []leftChild, more bool, err error) {
+	for _, s := range v.stretches() {
+		if s.Instance != v.Instance || !slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == call }) {
+			continue
+		}
+		r := s.record(call)
+		for _, l := range s.Children {
+			if l.Record != call || !goes(l) {
+				continue
+			}
+			left, err := whatStands(read, l, r.word(s))
+			if err != nil {
+				return 0, nil, false, err
+			}
+			if left == "" {
+				continue
+			}
+			if len(out) == 3 {
+				return s.Attempt, out, true, nil
+			}
+			c := leftChild{run: l.Run, left: left}
+			if r.Kind == KindSpawn {
+				c.item = shortItem(v.as(s).links(r), l.Identity)
+			}
+			out = append(out, c)
+		}
+		return s.Attempt, out, false, nil
+	}
+	return 0, nil, false, nil
+}
+
+// itemsLeft names the items of an older list and what stands of each.
+func itemsLeft(kids []leftChild, more bool) string {
 	var out []string
-	err := standings(read, run, "", above, true, func(s Standing) error {
+	for _, c := range kids {
+		out = append(out, fmt.Sprintf("%s (child %s): %s", c.item, c.run, c.left))
+	}
+	if more {
+		out = append(out, "and more")
+	}
+	return strings.Join(out, "; ")
+}
+
+// whatStands names the first few things that stand of a child and of those below
+// it. A run that may still act comes first: what it does next is told nowhere
+// else.
+func whatStands(read ReadRun, l ChildLink, above word) (string, error) {
+	var live, out []string
+	err := standings(read, l.Run, "", above, !l.Detached, func(s Standing) error {
+		who := cmp.Or(s.Path, "it")
+		switch {
+		case s.Gone:
+			out = append(out, who+" is gone, so nobody can say what it made")
+			return nil
+		case s.Live && s.Stopping:
+			live = append(live, who+" was asked to stop, and may act until it has")
+			return nil
+		case s.Live:
+			live = append(live, fmt.Sprintf("%s has not ended, and may still act (run %s)", who, s.Run))
+			return nil
+		case s.Word == UndoneDone, s.Reached:
+			return nil
+		}
 		name := place(s.Generations, s.Generation, s.Record.Key)
 		if s.Path != "" {
 			name = s.Path + "/" + name
 		}
 		switch {
-		case s.Gone, s.Live, s.Word == UndoneDone, s.Reached:
-			return nil
 		case s.Pruned:
 			name = fmt.Sprintf("generation %d, which was pruned,", s.Generation)
 		case s.Body():
@@ -261,6 +311,7 @@ func whatStands(read ReadRun, run RunID, above word) (string, error) {
 		out = append(out, name+how)
 		return nil
 	})
+	out = append(live, out...)
 	if n := len(out) - 3; n > 0 {
 		out = append(out[:3], fmt.Sprintf("%d more", n))
 	}
@@ -358,21 +409,52 @@ func (st *RunState) instead(tx Tx, child RunID) (string, error) {
 }
 
 // tell writes on both pages that the call was made with another input than
-// before, when something of the child it had then stands.
+// before, when something of the child it had then stands or may.
 func (c *childStart) tell(now time.Time) error {
 	a, _ := ParseAddress(c.req.Parent.Address)
-	if c.req.Parent.Size > 0 || !slices.ContainsFunc(c.parent.Past, func(p *PastState) bool { return p.Instance == a.Instance }) {
+	if c.req.Parent.Size > 0 || !c.madeBefore(a) {
 		return nil
 	}
 	v := c.parent.view()
 	v.Children = nil // but for this start
-	attempt, run, left, err := v.otherInput(readerOf(c.tx), a.Key, c.req.Parent.Identity)
-	if err != nil || left == "" {
+	attempt, kids, _, err := v.leaves(readerOf(c.tx), a.Key, func(l ChildLink) bool { return l.Identity != c.req.Parent.Identity })
+	if err != nil || len(kids) == 0 {
 		return err
 	}
-	c.st.note(now, fmt.Sprintf("made with another input than in attempt %d of run %s, whose child %s stays as it is: %s", attempt, c.parent.Run, run, left))
-	c.parent.note(now, fmt.Sprintf("%s was made with another input than in attempt %d, whose child %s stays as it is: %s", a.Key, attempt, run, left))
+	old := kids[0]
+	c.st.note(now, fmt.Sprintf("made with another input than in attempt %d of run %s, whose child %s stays as it is: %s", attempt, c.parent.Run, old.run, old.left))
+	c.parent.note(now, fmt.Sprintf("%s was made with another input than in attempt %d, whose child %s stays as it is: %s", a.Key, attempt, old.run, old.left))
 	return nil
+}
+
+// tellItems writes on the parent's page, with the start of a Spawn's last item,
+// what stands of the items that only the list of the attempt before had.
+func (c *childStart) tellItems(now time.Time) error {
+	a, _ := ParseAddress(c.req.Parent.Address)
+	if c.req.Parent.Size == 0 || c.req.Parent.Index != c.req.Parent.Size-1 || c.b.Stopping || !c.madeBefore(a) {
+		return nil
+	}
+	v := c.parent.view()
+	list := v.Children
+	v.Children = nil
+	attempt, kids, more, err := v.leaves(readerOf(c.tx), a.Key, func(l ChildLink) bool {
+		if slices.ContainsFunc(list, func(n ChildLink) bool { return n.Record == a.Key && n.Identity == l.Identity }) {
+			return false
+		}
+		old, err := c.tx.Run(l.Run) // one that this call waits for is in the list, and starts when it stopped
+		return err != nil || old == nil || !slices.Contains(old.AskedBy, c.parent.Run)
+	})
+	if err != nil || len(kids) == 0 {
+		return err
+	}
+	c.parent.note(now, fmt.Sprintf("%s was made with another list than in attempt %d, and what only that one had stays as it is: %s", a.Key, attempt, itemsLeft(kids, more)))
+	return nil
+}
+
+// madeBefore reports whether the generation that makes the call had an attempt
+// before this one.
+func (c *childStart) madeBefore(a Address) bool {
+	return slices.ContainsFunc(c.parent.Past, func(p *PastState) bool { return p.Instance == a.Instance })
 }
 
 // readerOf reads runs in a write.

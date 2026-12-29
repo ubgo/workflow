@@ -109,6 +109,12 @@ func (r Record) keyless() bool {
 	return (r.Kind == KindDo && !r.Keyed || r.Kind == KindRun) && !r.noEffect() && (r.Status == StatusDone || r.Unknown())
 }
 
+// keyFollowsInput reports whether the call has an effect that stands or may, under
+// a key that another input changes.
+func (r Record) keyFollowsInput() bool {
+	return (r.Kind == KindDo && r.Keyed || r.Kind == KindCall || r.Kind == KindSpawn) && !r.noEffect() && r.Compensates == "" && (r.Status == StatusDone || r.Unknown())
+}
+
 // noEffect says the call changed nothing outside the run: it only read, or
 // its action says it has no effect. Undo and the reset preview count no
 // effect for it.

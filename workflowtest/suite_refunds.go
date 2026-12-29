@@ -243,7 +243,8 @@ func resetRefunds(t *testing.T, h Harness) {
 		req := journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0/hold#0"}}
 		plan, err := journal.PlanReset(s.view(run), req, s.read)
 		s.equal("the plan's error", err, error(nil))
-		s.equal("notes", plan.Notes, []string{"child pay#0: hold#0 is a Run, which has a new key in every attempt, so this reset makes it again whatever the answer"})
+		s.equal("notes", plan.Notes, []string{"child pay#0: hold#0 is a Run, which has a new key in every attempt, so this reset makes it again whatever the answer",
+			"child pay#0: a call before receipt#0 runs again and may answer otherwise: with another input that is another request, made beside what stands"})
 		s.mustReset(run, req)
 		done(s, fl, run, card)
 		s.equal("holds", s.world.count("hold "+card), 2)
