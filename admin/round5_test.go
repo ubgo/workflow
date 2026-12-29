@@ -15,6 +15,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -56,13 +57,13 @@ type failCancels struct {
 	n  int
 }
 
-func (f *failCancels) Cancel(ctx context.Context, id workflow.RunID) (bool, error) {
+func (f *failCancels) Cancel(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
 	f.mu.Lock()
 	f.n++
 	n := f.n
 	f.mu.Unlock()
 	if n > 1 {
-		return false, errors.New("connection refused")
+		return nil, errors.New("connection refused")
 	}
 	return f.flaky.Backend.Cancel(ctx, id)
 }
