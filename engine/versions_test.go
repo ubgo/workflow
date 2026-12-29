@@ -33,7 +33,7 @@ func (r *rig) stoppable(w *engine.Worker) func() {
 	go func() { done <- w.Start(ctx) }()
 	return func() {
 		cancel()
-		<-done
+		_ = stopped(r.t, done)
 	}
 }
 

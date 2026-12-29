@@ -72,7 +72,7 @@ func cancelNotices(t *testing.T, byPass, claimInside bool) {
 	id := h.Ref().ID
 	claim := func() {
 		r.worker(r.eng, defs(fl))
-		<-entered
+		recv(t, entered, "the step")
 	}
 	switch {
 	case claimInside:

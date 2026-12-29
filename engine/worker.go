@@ -24,7 +24,7 @@ type Worker struct {
 	state  workerState
 	passes sync.WaitGroup
 	freed  *waker // a pass ended, so a slot is free
-	looped *waker // a loop step ended (Idle)
+	looped *waker // a loop step ended, or the loop parked (Idle)
 	stop   context.CancelCauseFunc
 	stuck  int // schedules whose tick failed in the last step; the loop's own
 }
@@ -34,9 +34,10 @@ type workerState struct {
 	ended             bool // Start returned
 	running           int
 	claiming          int    // claims in flight: their runs are not counted in running yet
-	steps             uint64 // loop steps done
-	quiet             uint64 // the last step that found nothing, with no pass running and no error (Idle)
+	quiet             bool   // the last step found nothing, with no pass running and no error (Idle)
 	failed            error  // of the last step's claim and schedule ticks
+	parked            bool   // the loop waits for a wake, a free slot or its poll (Idle)
+	sawWake, sawFreed uint64 // the changes there were when the last step began
 }
 
 type workerOptions struct {

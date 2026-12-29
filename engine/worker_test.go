@@ -93,7 +93,7 @@ func TestDrain(t *testing.T) {
 		return workflow.Run(ctx, "slow", func(context.Context) (out, error) {
 			if n.Add(1) == 1 {
 				close(entered)
-				<-release
+				hold(t, release)
 			}
 			return out{N: 1}, nil
 		})
@@ -108,7 +108,7 @@ func TestDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-entered
+	recv(t, entered, "the step")
 	drained := make(chan error, 1)
 	go func() { drained <- w.Drain(r.ctx) }()
 	time.Sleep(20 * time.Millisecond)
@@ -123,10 +123,10 @@ func TestDrain(t *testing.T) {
 	default:
 	}
 	close(release)
-	if err := <-drained; err != nil {
+	if err := recv(t, drained, "Drain"); err != nil {
 		t.Fatalf("Drain: %v", err)
 	}
-	if err := <-done; err != nil {
+	if err := stopped(t, done); err != nil {
 		t.Fatalf("Start after Drain: %v", err)
 	}
 	if s := r.status(h.Ref()); s != journal.RunDone {

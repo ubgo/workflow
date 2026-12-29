@@ -24,7 +24,7 @@ func TestChildResume(t *testing.T) {
 	child := workflow.Define("cr-child", func(ctx workflow.Ctx, v in) (out, error) {
 		o, err := workflow.Run(ctx, "work", func(context.Context) (out, error) { return out{N: 7}, nil })
 		if err == nil && broken.Load() {
-			<-gate
+			hold(t, gate)
 			return out{}, workflow.Permanent(errors.New("a bug in the body"))
 		}
 		return o, err

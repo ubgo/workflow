@@ -50,7 +50,7 @@ func overlapping(t *testing.T) {
 		return workflow.Run(ctx, "slow", func(context.Context) (out, error) {
 			if tries.Add(1) == 1 {
 				close(entered)
-				<-release // A's body ignores its ctx: it runs on after the lease is lost
+				hold(t, release) // A's body ignores its ctx: it runs on after the lease is lost
 			}
 			return out{N: 1}, nil
 		})

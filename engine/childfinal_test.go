@@ -28,12 +28,12 @@ func TestRefusalIsFinal(t *testing.T) {
 	}
 	r := newRig(t, engine.InterceptStart(icp), engine.Lease(5*time.Second))
 	entered, release := make(chan struct{}, 9), make(chan struct{})
-	var aTries, bAfter atomic.Int32
+	var aTries, bAfter, took atomic.Int32
 	kid := workflow.Define("rr-kid", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "work", func(ctx context.Context) (out, error) {
 			if v.ID == "a" && aTries.Add(1) == 1 {
 				entered <- struct{}{}
-				<-release
+				hold(t, release)
 			}
 			if v.ID == "b" && after.Load() {
 				bAfter.Add(1)
@@ -55,6 +55,7 @@ func TestRefusalIsFinal(t *testing.T) {
 				l = append(l, "timeout")
 				break
 			}
+			took.Add(1)
 			l = append(l, string(rune('a'+e.Index))+":"+string(e.Status)+":"+e.Err)
 		}
 		mu.Lock()
@@ -67,16 +68,18 @@ func TestRefusalIsFinal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-entered
+	recv(t, entered, "the step")
 	r.eventually("parked", func() bool { return r.status(h.Ref()) == journal.RunWaiting })
-	r.eventually("b done", func() bool { // still running, it would be asked for again, and may then start
-		done := 0
-		for _, k := range r.runsOf("rr-kid") {
-			if k.Status == journal.RunDone {
-				done++
-			}
+	// b is done, and the parent took its end and parked again: b still running
+	// would be asked for again, and may then start; the parent still running
+	// would refuse the reset (ErrLeaseLost)
+	r.eventually("b's end taken", func() bool {
+		row, err := r.eng.Get(r.ctx, h.Ref())
+		if err != nil {
+			t.Fatal(err)
 		}
-		return done == 1
+		// no pass is due: it waits out its ten seconds for a's end
+		return took.Load() > 0 && row.Status == journal.RunWaiting && time.Until(row.DueAt) > time.Second
 	})
 	after.Store(true)
 	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "s#0"}); err != nil {
@@ -147,7 +150,7 @@ func TestStoppingChildIsAskedToStop(t *testing.T) {
 						return out{N: 2}, nil
 					}
 					entered <- struct{}{}
-					<-release
+					hold(t, release)
 					if mode == "fails" {
 						return out{}, workflow.Permanent(errors.New("boom"))
 					}
@@ -175,7 +178,7 @@ func TestStoppingChildIsAskedToStop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			<-entered
+			recv(t, entered, "the step")
 			if _, err := h.Result(r.ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -273,7 +276,7 @@ func TestRefusedWhileTheOldAttemptRuns(t *testing.T) {
 	r := newRig(t, engine.InterceptStart(icp))
 	entered, release := make(chan struct{}, 2), make(chan struct{})
 	kid := workflow.Define("rr-k3", func(ctx workflow.Ctx, v in) (out, error) {
-		return workflow.Run(ctx, "w", func(context.Context) (out, error) { entered <- struct{}{}; <-release; return out{N: 1}, nil })
+		return workflow.Run(ctx, "w", func(context.Context) (out, error) { entered <- struct{}{}; hold(t, release); return out{N: 1}, nil })
 	})
 	par := workflow.Define("rr-p3", func(ctx workflow.Ctx, v in) (string, error) {
 		_, err := workflow.Call(ctx, "k", kid, v)
@@ -284,7 +287,7 @@ func TestRefusedWhileTheOldAttemptRuns(t *testing.T) {
 	})
 	r.worker(r.eng, defs(kid, par))
 	h, _ := par.Start(r.ctx, r.eng, in{ID: "p"})
-	<-entered
+	recv(t, entered, "the step")
 	r.eventually("parked", func() bool { return r.status(h.Ref()) == journal.RunWaiting })
 	refuse.Store(true)
 	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "k#0"}); err != nil {

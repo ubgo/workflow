@@ -246,7 +246,7 @@ func TestStopDuringAdmissionIsDueNow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-entered
+	recv(t, entered, "the step")
 	c, cancel := context.WithCancel(r.ctx)
 	cancel()
 	_ = w.Drain(c)

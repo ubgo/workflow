@@ -148,7 +148,6 @@ func TestNotifierWakes(t *testing.T) {
 		return be.wake.Load() != nil
 	})
 	r.idle(r.eng)
-	time.Sleep(300 * time.Millisecond)            // Idle may leave one step behind it: let it end, so the loop sleeps
 	other := engine.New(r.be, engine.Clock(r.fk)) // another process: no shared wake
 	h, err := txFlow.Start(r.ctx, other, in{ID: "ab"})
 	if err != nil {

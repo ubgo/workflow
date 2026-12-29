@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -107,7 +108,7 @@ func TestIdleWaitsOutAFailedLook(t *testing.T) {
 			wctx, stop := context.WithCancel(ctx)
 			end := make(chan struct{})
 			go func() { defer close(end); _ = w.Start(wctx) }()
-			defer func() { stop(); <-end }()
+			defer func() { stop(); recv(t, end, "the worker to stop") }()
 			if err := e.Idle(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -137,6 +138,43 @@ func TestIdleWaitsOutAFailedTick(t *testing.T) {
 	r.advance(time.Minute)
 	if left := f.advances.Load(); left > 0 || len(r.runsOf("idle-tick")) != 1 {
 		t.Errorf("Idle returned with the tick still due: %d tries left to fail, %d runs", left, len(r.runsOf("idle-tick")))
+	}
+}
+
+// looks is a backend that tells when a claim begins.
+type looks struct {
+	*memory.Backend
+	begun atomic.Int64
+}
+
+func (b *looks) Claim(ctx context.Context, q engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+	b.begun.Add(1)
+	return b.Backend.Claim(ctx, q)
+}
+
+// Once Idle returned on a fake clock no worker looks for work by itself: a
+// clock moved then never jumps past a claim under way, which would take the
+// lease of the run it claims with it and leave that run running.
+func TestIdleLeavesNoLookUnderWay(t *testing.T) {
+	for _, workers := range []int{1, 3} {
+		r := newFakeRig(t)
+		b := &looks{Backend: r.be}
+		r.eng = engine.New(b, engine.Clock(r.fk), engine.Log(r.log))
+		fl := tickFlow("still")
+		for range workers {
+			r.worker(r.eng, defs(fl))
+		}
+		for i := range 300 {
+			if _, err := fl.Start(r.ctx, r.eng, in{ID: strconv.Itoa(i)}); err != nil {
+				t.Fatal(err)
+			}
+			r.idle(r.eng)
+			n := b.begun.Load()
+			time.Sleep(time.Millisecond) // a look left behind begins in this time
+			if more := b.begun.Load() - n; more != 0 {
+				t.Fatalf("%d workers, call %d: %d looks began after Idle returned", workers, i, more)
+			}
+		}
 	}
 }
 
@@ -174,7 +212,7 @@ func TestIdleAfterAPassThatWasRunning(t *testing.T) {
 	if _, err := first.Start(r.ctx, r.eng, "x"); err != nil {
 		t.Fatal(err)
 	}
-	<-entered
+	recv(t, entered, "the step")
 	r.idle(r.eng)
 	if !done.Load() {
 		t.Error("Idle returned while the run the pass started was due")

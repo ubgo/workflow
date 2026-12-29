@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -93,10 +94,49 @@ func (r *rig) run(w *engine.Worker) {
 	go func() { done <- w.Start(ctx) }()
 	r.t.Cleanup(func() {
 		cancel()
-		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		if err := stopped(r.t, done); err != nil && !errors.Is(err, context.Canceled) {
 			r.t.Errorf("worker: %v", err)
 		}
 	})
+}
+
+// waitMax is the longest a test waits for one thing before it fails.
+const waitMax = 30 * time.Second
+
+// recv receives from ch, and fails the test when nothing comes.
+func recv[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(waitMax):
+		t.Fatalf("waited %v for %s", waitMax, what)
+		panic("unreachable")
+	}
+}
+
+// stopped is recv for a worker told to stop: it says what still runs.
+func stopped(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(waitMax):
+		buf := make([]byte, 1<<16)
+		t.Fatalf("the worker did not stop in %v:\n%s", waitMax, buf[:runtime.Stack(buf, true)])
+		return nil
+	}
+}
+
+// hold keeps a step that ignores its ctx until release is closed, or the test
+// is over: a test that failed before its release still ends.
+func hold(t *testing.T, release <-chan struct{}) {
+	select {
+	case <-release:
+	case <-t.Context().Done():
+	case <-time.After(waitMax):
+		t.Errorf("a step was held for %v", waitMax)
+	}
 }
 
 // idle waits until every worker of eng has nothing to do.

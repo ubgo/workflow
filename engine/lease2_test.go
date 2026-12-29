@@ -33,7 +33,7 @@ func TestLeaseKeptAfterCancelRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-started
+	recv(t, started, "the step")
 	if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
 		t.Fatal(err)
 	}

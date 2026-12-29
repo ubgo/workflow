@@ -156,7 +156,7 @@ func TestResetWhileTheChildRuns(t *testing.T) {
 							<-ctx.Done()
 							return out{}, ctx.Err()
 						}
-						<-release
+						hold(t, release)
 						return out{N: 1}, nil
 					})
 				})
@@ -166,7 +166,7 @@ func TestResetWhileTheChildRuns(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				<-entered
+				recv(t, entered, "the step")
 				r.eventually("the parent parked", func() bool { return r.status(h.Ref()) == journal.RunWaiting })
 				from := map[string]string{"call": "k-a#0", "spawn": "s#0"}[way]
 				if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: from}); err != nil {

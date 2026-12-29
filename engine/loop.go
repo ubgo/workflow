@@ -38,7 +38,9 @@ func (w *Worker) Start(ctx context.Context) error {
 	}()
 	hk := housekeeping{next: w.e.opt.clock.Now().Add(housekeepEvery), unserved: map[versionKey]bool{}}
 	for {
-		wake, freed := w.e.wake.C(), w.freed.C()
+		wake, wakes := w.e.wake.next()
+		freed, frees := w.freed.next()
+		w.look(wakes, frees)
 		w.housekeep(ctx, &hk) // before the step, so Idle's quiet step comes after it
 		busy := w.step(ctx)
 		if ctx.Err() != nil {
@@ -52,6 +54,7 @@ func (w *Worker) Start(ctx context.Context) error {
 			continue // a claim that filled its slots may find more due work
 		}
 		t := w.e.opt.clock.NewTimer(w.e.opt.poll)
+		w.park() // after the timer: a clock moved from now on fires it
 		select {
 		case <-ctx.Done():
 		case <-wake:
@@ -60,6 +63,21 @@ func (w *Worker) Start(ctx context.Context) error {
 		}
 		t.Stop()
 	}
+}
+
+// look marks the loop as busy with a step that sees every change counted.
+func (w *Worker) look(wakes, frees uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.state.parked, w.state.quiet, w.state.sawWake, w.state.sawFreed = false, false, wakes, frees
+}
+
+// park marks the loop as waiting.
+func (w *Worker) park() {
+	w.mu.Lock()
+	w.state.parked = true
+	w.mu.Unlock()
+	w.looped.Notify()
 }
 
 // begin checks the worker and writes its schedules, once.
@@ -179,11 +197,8 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 		w.e.moves.Add(1)
 	}
 	w.mu.Lock()
-	w.state.steps++
 	w.state.failed = err
-	if n == 0 && !ended && fired == 0 && err == nil && idle {
-		w.state.quiet = w.state.steps
-	}
+	w.state.quiet = n == 0 && !ended && fired == 0 && err == nil && idle
 	full := w.state.running >= w.opt.slots
 	w.mu.Unlock()
 	w.looped.Notify()
@@ -237,9 +252,9 @@ func (w *Worker) passEnded() {
 	w.e.moves.Add(1) // before the slot is free: what the pass made due is looked for again (Idle)
 	w.mu.Lock()
 	w.state.running--
+	w.freed.Notify() // with the count: Idle never sees the slot free and the look it asks for not
 	w.mu.Unlock()
 	w.passes.Done()
-	w.freed.Notify()
 }
 
 // Drain stops claiming, lets the running passes finish or park, and returns

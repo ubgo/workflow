@@ -49,7 +49,7 @@ func TestSmoke(t *testing.T) {
 	if err := w.Drain(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-errc; err != nil {
+	if err := stopped(t, errc); err != nil {
 		t.Fatal(err)
 	}
 }

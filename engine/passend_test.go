@@ -352,9 +352,9 @@ func hostStopped(r *rig, l *passLog) passEnd {
 	if _, err := fl.Start(r.ctx, r.eng, in{}); err != nil {
 		r.t.Fatal(err)
 	}
-	<-entered
+	recv(r.t, entered, "the step")
 	cancel()
-	<-done
+	_ = stopped(r.t, done)
 	l.saw(r, passEnd{left: journal.PassStopped})
 	r.worker(r.eng, defs(fl))
 	return passEnd{journal.PassSettled, journal.RunDone}

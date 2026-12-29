@@ -87,7 +87,7 @@ func TestCancelledHoweverThePassEnds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			<-entered
+			recv(t, entered, "the step")
 			if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +115,7 @@ func TestCancelledThoughThePassWantsARetry(t *testing.T) {
 	}
 	work := func(ctx context.Context, mode string) (out, error) {
 		entered[mode] <- struct{}{}
-		<-goOn[mode]
+		hold(t, goOn[mode])
 		return out{}, errors.New("upstream down")
 	}
 	policy := workflow.RetryPolicy{Attempts: 5, Initial: time.Hour}
@@ -134,7 +134,7 @@ func TestCancelledThoughThePassWantsARetry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			<-entered[mode]
+			recv(t, entered[mode], "the step")
 			if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
 				t.Fatal(err)
 			}
@@ -214,7 +214,7 @@ func TestCancelCarriedOutByAClaimIsTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-entered
+	recv(t, entered, "the step")
 	if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
 		t.Fatal(err)
 	}
