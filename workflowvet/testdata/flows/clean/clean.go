@@ -4,6 +4,9 @@ package clean
 import (
 	"context"
 	"log"
+	"log/slog"
+	"net/smtp"
+	"os"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -38,3 +41,48 @@ var Report = workflow.Define("report", func(ctx workflow.Ctx, day string) (strin
 	defer log.Println("report done")
 	return "report of " + day, nil
 })
+
+// What a flow's defers may do: say what failed, and give back what it took. A
+// pause is neither a panic nor an error, so the first four never speak on one.
+var Careful = workflow.Define("careful", func(ctx workflow.Ctx, path string) (out string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("recovered: %v", r)
+			tell(ctx, r)
+		}
+	}()
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		log.Print(r)
+	}()
+	defer func() {
+		if err != nil && path != "" {
+			slog.Error("careful failed", "err", err)
+		}
+	}()
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			log.Printf("close: %v", err)
+		}
+	}()
+	var c smtp.Client
+	defer c.Close()
+	defer c.Quit()
+	act := func(context.Context) (string, error) {
+		defer log.Println("one try is over")
+		return "x", nil
+	}
+	func() {
+		defer log.Println("read")
+	}()
+	return workflow.Run(ctx, "act", act)
+})
+
+func tell(context.Context, any) {}

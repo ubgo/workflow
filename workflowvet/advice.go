@@ -330,11 +330,22 @@ func (u *unit) kept() {
 // defers finds side effects in a defer, which runs on every park, and locks
 // held over a saved call.
 func (u *unit) defers(body ast.Node) {
-	pauses := u.makesCall(body) // a plain job never pauses, so its defers run once
-	u.flowCode(body, func(n ast.Node, _ []ast.Node) bool {
+	u.flowCode(body, func(n ast.Node, stack []ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.DeferStmt:
+			// It runs when its own function ends. One that makes no saved call (a
+			// plain job, an action in a variable) never pauses.
+			around := body
+			for _, s := range stack {
+				if l, ok := s.(*ast.FuncLit); ok {
+					around = l.Body
+				}
+			}
+			pauses, onlyFailed := u.makesCall(around), u.afterFailure(n.Call)
 			ast.Inspect(n.Call, func(n ast.Node) bool {
+				if onlyFailed[n] {
+					return false
+				}
 				c, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
@@ -358,12 +369,60 @@ func (u *unit) defers(body ast.Node) {
 	})
 }
 
+// afterFailure are the statements under n that run only after a panic or an
+// error: a park is neither, so they never run on one. They stand in an if on a
+// value that is not nil, or after an if that returned when it was nil, where
+// the value is an error or what recover gave.
+func (u *unit) afterFailure(n ast.Node) map[ast.Node]bool {
+	out := map[ast.Node]bool{}
+	ast.Inspect(n, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.IfStmt:
+			if u.failure(n.Cond, token.NEQ) {
+				out[n.Body] = true
+			}
+		case *ast.BlockStmt:
+			for i, s := range n.List {
+				f, ok := s.(*ast.IfStmt)
+				if !ok || !u.failure(f.Cond, token.EQL) || len(f.Body.List) == 0 {
+					continue
+				}
+				if _, ok := f.Body.List[len(f.Body.List)-1].(*ast.ReturnStmt); ok {
+					for _, later := range n.List[i+1:] {
+						out[later] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// failure reports whether a condition holds only when (NEQ), or only when not
+// (EQL), an error or a recovered value is there.
+func (u *unit) failure(cond ast.Expr, op token.Token) bool {
+	b, ok := astutil.Unparen(cond).(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	if b.Op == token.LAND && op == token.NEQ {
+		return u.failure(b.X, op) || u.failure(b.Y, op)
+	}
+	if b.Op != op || !u.info.Types[b.Y].IsNil() {
+		return false
+	}
+	t := u.info.TypeOf(b.X)
+	i, ok := t.Underlying().(*types.Interface)
+	return ok && (i.Empty() || types.Identical(t, types.Universe.Lookup("error").Type()))
+}
+
 // effects are the functions and methods of the standard library that do
-// something outside the program and take no context: whole packages, or by the
-// start of the name. What releases a thing the pass took (Close, Rollback,
-// os.Remove) is not among them.
+// something outside the program and take no context, by the start of the name.
+// What releases a thing the pass took (Close, Rollback, os.Remove) is not
+// among them.
 var effects = map[string][]string{
-	"net/smtp":     {""},
+	"net/smtp":     {"SendMail"},
 	"net/http":     {"Get", "Head", "Post", "Do"},
 	"log":          {"Print", "Output", "Fatal", "Panic"},
 	"log/slog":     {"Debug", "Info", "Warn", "Error"},

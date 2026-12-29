@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
+	"net/smtp"
 	"os"
 	"os/exec"
 	"sync"
@@ -32,6 +33,8 @@ type holder struct {
 type wrapper struct{ workflow.Ctx }
 
 func notify(context.Context) {}
+
+func post(context.Context) error { return nil }
 
 func one(context.Context) (int, error) { return int(time.Now().Unix()), nil }
 
@@ -82,10 +85,18 @@ func defers(ctx workflow.Ctx, _ string) (string, error) {
 		slog.Info("bye")   // want "a side effect in a defer"
 		fmt.Println("bye") // want "a side effect in a defer"
 	}()
-	defer http.Get("https://example.com") // want "a side effect in a defer"
-	defer new(http.Client).Do(nil)        // want "a side effect in a defer"
-	defer new(sql.DB).Exec("DELETE")      // want "a side effect in a defer"
-	defer exec.Command("true").Run()      // want "a side effect in a defer"
+	defer http.Get("https://example.com")      // want "a side effect in a defer"
+	defer smtp.SendMail("", nil, "", nil, nil) // want "a side effect in a defer"
+	defer func() {
+		if err := post(ctx); err != nil { // want "a side effect in a defer"
+			log.Print(err)
+		} else {
+			log.Print("posted") // want "a side effect in a defer"
+		}
+	}()
+	defer new(http.Client).Do(nil)   // want "a side effect in a defer"
+	defer new(sql.DB).Exec("DELETE") // want "a side effect in a defer"
+	defer exec.Command("true").Run() // want "a side effect in a defer"
 	defer new(sql.Tx).Rollback()
 	defer os.Remove("scratch")
 	defer http.Header{}.Get("X")
