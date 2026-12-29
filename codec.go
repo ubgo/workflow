@@ -197,10 +197,11 @@ var secretType = reflect.TypeFor[secret]()
 // store still keeps a payload for its whole retention.
 func refuseSecret(v any) error {
 	if path, found := findSecret(reflect.ValueOf(v), "", false, trail{}); found {
+		where := fmt.Sprintf("a %T holds one in %s", v, strings.TrimPrefix(path, "."))
 		if path == "" {
-			path = "the value"
+			where = fmt.Sprintf("a %T is one", v)
 		}
-		return fmt.Errorf("%w: %s is a %T holding one: pass a reference (a name, a vault path) and resolve it inside the action", ErrSecret, path, v)
+		return fmt.Errorf("%w: %s: pass a reference (a name, a vault path) and resolve it inside the action", ErrSecret, where)
 	}
 	return nil
 }
