@@ -2,7 +2,6 @@ package recorder
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -160,20 +159,10 @@ func (r *Recorder) runOf(o workflow.Observed, at time.Time) Run {
 		w.Instance = o.Next
 	}
 	if o.Err != nil {
-		w.Err = r.opt.errText(o.Flow, "", o.Err.Error(), codeOf(o.Err))
+		w.Err = r.opt.errText(o.Flow, "", o.Err.Error(), o.Code)
 	}
 	if o.Status.Stopped() {
 		w.Ended = at
 	}
 	return w
-}
-
-// codeOf is the journal code of an error the engine hands an observer, when
-// it carries one.
-func codeOf(err error) string {
-	var ce *workflow.CallError
-	if errors.As(err, &ce) {
-		return ce.Code
-	}
-	return ""
 }

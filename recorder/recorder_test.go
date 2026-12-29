@@ -187,8 +187,9 @@ func TestObserverNeverBlocksAndReconcileFills(t *testing.T) {
 	}
 }
 
-// A process that only starts runs observes nothing, and an operator's cancel
-// sends no notice: the reconciler records both.
+// A process that only starts runs observes only the created notice: the
+// reconciler takes the engine's status over the created row, and copies the
+// run once an operator cancelled it.
 func TestReconcileStartOnlyAndCancel(t *testing.T) {
 	r := newRig(t, rigOpts{observe: true, noWorker: true}, greet)
 	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"}, workflow.Labels(map[string]string{"tenant": "t1"}))
@@ -198,8 +199,8 @@ func TestReconcileStartOnlyAndCancel(t *testing.T) {
 	if err := r.rec.Flush(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.Run(r.ctx, h.Ref().ID); !errors.Is(err, workflow.ErrNotFound) {
-		t.Fatalf("a start sent a notice after all (good news: update this test): %v", err)
+	if run, err := r.store.Run(r.ctx, h.Ref().ID); err != nil || run.Status != journal.RunCreated || run.Flow != "greet" {
+		t.Fatalf("the created notice: %+v (%v)", run, err)
 	}
 	rc := r.reconciler()
 	if rep := r.once(rc); rep.Updated != 1 || rep.Copied != 0 {
@@ -238,7 +239,8 @@ func TestReconcileFailedAndReset(t *testing.T) {
 	}
 	r.settle()
 	run := r.run(h.Ref().ID)
-	if run.Status != workflow.StatusFailed || run.Err == nil || strings.Contains(run.Err.Msg, "4242") || !strings.Contains(run.Err.Msg, "****") {
+	if run.Status != workflow.StatusFailed || run.Err == nil || strings.Contains(run.Err.Msg, "4242") || !strings.Contains(run.Err.Msg, "****") ||
+		!strings.Contains(run.Err.Code, "permanent") {
 		t.Fatalf("observed failure %+v err %+v", run, run.Err)
 	}
 	charge, _ := call(run, "charge#0")
@@ -423,12 +425,14 @@ func TestFromEngineRefuses(t *testing.T) {
 // Run passes on the recorder's clock and prunes with its retention: a run
 // past the retention leaves the history (after the archive took it).
 func TestReconcilerRunAndRetain(t *testing.T) {
-	r := newRig(t, rigOpts{observe: true}, greet)
+	r := newRig(t, rigOpts{observe: true, noWorker: true}, greet)
+	stopWorker := r.worker(greet)
 	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
+	stopWorker() // the run is done; a stopped worker holds no timer that could move the count below
 	archived := make(chan []recorder.Run, 1)
 	rc := r.reconciler(recorder.Every(time.Minute), recorder.Retain(recorder.Retention{
 		Rule: recorder.Rule{Calls: 10 * time.Minute, Runs: time.Hour},
@@ -437,7 +441,7 @@ func TestReconcilerRunAndRetain(t *testing.T) {
 			return nil
 		},
 	}))
-	base := r.c.Pending() // the worker's own timers
+	base := r.c.Pending() // the timers held before the reconciler runs
 	ctx, stop := context.WithCancel(r.ctx)
 	done := make(chan error, 1)
 	go func() { done <- rc.Run(ctx) }()
@@ -620,11 +624,12 @@ func TestInline(t *testing.T) {
 	}
 }
 
-// With Retain, a run the history holds live that ended with no notice (an
-// operator's cancel) is copied once it is past the age, so the prune drops
-// it, and it is not copied back.
+// With Retain, a run the history holds live that ended with no notice
+// written (the cancel's notice is lost: the recorder's writer does not run
+// here) is copied once it is past the age, so the prune drops it, and it is
+// not copied back.
 func TestRetainCopiesRunEndedWithoutNotice(t *testing.T) {
-	r := newRig(t, rigOpts{observe: true, noWorker: true})
+	r := newRig(t, rigOpts{observe: true, noWorker: true, noRun: true})
 	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
 	if err != nil {
 		t.Fatal(err)
