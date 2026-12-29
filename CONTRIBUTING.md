@@ -128,6 +128,6 @@ Describe what changed and why. The repository history is read by people deciding
 ## Related
 
 - [README](README.md): what the library is and the packages and commands it ships.
-- [Feature index](docs/reference/features.md): every feature with its guide and example, the repository tasks included.
-- [Examples](examples/README.md): every runnable program the guides copy from.
+- [Feature index](legacy/docs/reference/features.md): every feature with its guide and example, the repository tasks included.
+- [Examples](legacy/examples/README.md): every runnable program the guides copy from.
 - [Security policy](SECURITY.md): how to report a vulnerability.

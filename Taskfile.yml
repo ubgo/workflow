@@ -103,6 +103,8 @@ tasks:
       - task: bench:check
       - task: gomin
       - task: docs:wrap
+      - task: docs:links
+      - task: docs:snippets
       - task: docs:words
 
   bench:
@@ -133,9 +135,20 @@ tasks:
     dir: legacy
     cmds: ['go build -o /dev/null $(go list -m | sed "s|$|/...|")']
 
-  # The link, snippet and docsync checks of v0.2's guides come back when the
-  # guides are rewritten for v0.3: docs/ still describes v0.2, whose code and
-  # examples are in legacy/.
+  # The v0.2 guides are in legacy/docs, beside the code they describe, and no
+  # check here reads them. docsync comes back when the guides of v0.3 are whole.
+  docs:links:
+    desc: Fail when a relative link or an anchor in the guides of v0.3 does not resolve
+    cmds: ['go run ./examples/internal/doccheck/mdlinks docs/README.md docs/start docs/concepts README.md CONTRIBUTING.md']
+
+  docs:snippets:
+    desc: Fail when a Go block of a guide differs from the example it is copied from
+    cmds: ['go run ./examples/internal/doccheck/snippets docs/README.md docs/start docs/concepts']
+
+  docs:snippets:sync:
+    desc: Copy the example regions into the guides again
+    cmds: ['go run ./examples/internal/doccheck/snippets -sync docs/README.md docs/start docs/concepts']
+
   docs:wrap:
     desc: Fail on hard-wrapped prose in any Markdown file git tracks or would track
     cmds:
