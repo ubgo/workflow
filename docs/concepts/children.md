@@ -286,8 +286,9 @@ Do not use Go's own `go` statement or an `errgroup` to make saved calls. Only th
 | You have | Use | Why |
 |---|---|---|
 | two or three different things to do now, side by side | `Go` | no extra runs; everything is in one history |
-| one thing that waits, takes long, or that you want to look at and restart by itself | `Call` | it has its own run, history and retries |
+| one thing that waits, takes long, or has many steps of its own | `Call` | it has its own run and its own history |
 | a list, of any length | `Spawn` | one saved call in the parent, and each item fails alone |
+| two different flows at the same time | a `Spawn` of one item for each, then a wait for each `Done` | `Go` cannot make a `Call`. The parent cannot undo a `Spawn`, so each child undoes its own work |
 | a few short steps, one after another | a loop with `Do` | the simplest: the same id each time, and the item's id in the input |
 | a list whose items must go one at a time | a loop with `Do`, or with `Call` when an item waits | the next one starts when the last one ended |
 

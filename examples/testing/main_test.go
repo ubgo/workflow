@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/filestore"
 	"github.com/ubgo/workflow/workflowtest"
 )
 
@@ -165,3 +167,30 @@ func TestRun(t *testing.T) {
 		t.Fatalf("printed:\n%s", b.String())
 	}
 }
+
+// snippet:killed
+// The power fails while the card is charged. The next start must not send the
+// welcome mail again, and must finish the charge.
+func TestTrialSurvivesAKill(t *testing.T) {
+	d, dir := &desk{}, t.TempDir()
+	start := func(ctx context.Context, fl workflow.Flow[Signup, string]) (string, error) {
+		return workflow.RunInline(ctx, fl, alice, workflow.Store(filestore.Dir(dir)), workflow.RunIDOf("trial-7"),
+			workflow.Clock(clock.NewFake(time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC))))
+	}
+
+	ctx, cut := context.WithCancel(t.Context())
+	dies := Service[Bill]{"payments.charge", func(ctx context.Context, _ Bill) (string, error) {
+		cut()                // nobody will hear the answer of this call
+		return "", ctx.Err() // so it returns no result
+	}}
+	if _, err := start(ctx, Trial(d.mail(), dies)); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+
+	state, err := start(t.Context(), d.trial())
+	if err != nil || state != "active" || fmt.Sprint(d.did) != "[mail welcome charge 900]" {
+		t.Fatalf("%s, %v, did %v", state, err, d.did)
+	}
+}
+
+// snippet:end

@@ -1,6 +1,6 @@
 # Testing flows
 
-Alice signs up for a trial. She gets a welcome mail, and after 14 days her card is charged, unless she cancels first.. This page tests the trial in milliseconds and adds a check to run before each deploy.
+Alice signs up for a trial. She gets a welcome mail, and after 14 days her card is charged, unless she cancels first. This page tests the trial in milliseconds and adds a check to run before each deploy.
 
 The flow and every test below are in [examples/testing](../../examples/testing/main_test.go).
 
@@ -38,6 +38,25 @@ func Trial(mail Service[Letter], charge Service[Bill]) workflow.Flow[Signup, str
 ```
 
 `Service` is a small action whose work is a function, so a test can bring its own:
+
+<!-- snippet: examples/testing/main.go#service -->
+```go
+// Service is an action whose work is a function, so a test brings its own.
+type Service[In any] struct {
+	name string
+	do   func(ctx context.Context, in In) (string, error)
+}
+
+func (s Service[In]) Name() string                                   { return s.name }
+func (s Service[In]) Run(ctx context.Context, in In) (string, error) { return s.do(ctx, in) }
+
+// Keyed says that both services send workflow.CallKey to their provider.
+func (s Service[In]) Keyed() bool { return true }
+```
+
+`Keyed` is a promise: the action sends its [CallKey](../concepts/flows-and-calls.md) to the provider. Without it, or a method `ReadOnly` or `NoEffect`, `workflowtest.Check` writes a line in the test's log, since a crash could repeat the effect. The test still passes.
+
+These are the ones of the tests:
 
 <!-- snippet: examples/testing/main_test.go#fakes -->
 ```go
@@ -91,7 +110,40 @@ func TestTrialIsChargedAfterTwoWeeks(t *testing.T) {
 }
 ```
 
-The fake clock drives the library's timers only. An action that calls `time.Now` sees the real time.
+The fake clock drives the library's timers only. An action that calls `time.Now` sees the real time, and the `Timeout` of a `Do` or a `Run` counts real time too.
+
+## Kill it in the middle
+
+What if the program dies while it charges the card? Keep the run in a temporary folder, stop it inside the call, and start it again:
+
+<!-- snippet: examples/testing/main_test.go#killed -->
+```go
+// The power fails while the card is charged. The next start must not send the
+// welcome mail again, and must finish the charge.
+func TestTrialSurvivesAKill(t *testing.T) {
+	d, dir := &desk{}, t.TempDir()
+	start := func(ctx context.Context, fl workflow.Flow[Signup, string]) (string, error) {
+		return workflow.RunInline(ctx, fl, alice, workflow.Store(filestore.Dir(dir)), workflow.RunIDOf("trial-7"),
+			workflow.Clock(clock.NewFake(time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC))))
+	}
+
+	ctx, cut := context.WithCancel(t.Context())
+	dies := Service[Bill]{"payments.charge", func(ctx context.Context, _ Bill) (string, error) {
+		cut()                // nobody will hear the answer of this call
+		return "", ctx.Err() // so it returns no result
+	}}
+	if _, err := start(ctx, Trial(d.mail(), dies)); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+
+	state, err := start(t.Context(), d.trial())
+	if err != nil || state != "active" || fmt.Sprint(d.did) != "[mail welcome charge 900]" {
+		t.Fatalf("%s, %v, did %v", state, err, d.did)
+	}
+}
+```
+
+Cancelling the context stands in for the kill. It works only because the action then returns no result: a call that still returns its result is saved, also when the run is being stopped.
 
 ## Check the flow, not only its result
 
@@ -228,7 +280,7 @@ For the reminder flow above it prints, after the path of the file:
 
 <!-- snippet: examples/testing/testdata/vet.txt -->
 ```text
-main.go:86:3: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
+main.go:89:3: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
 ```
 
 It sees code that no test runs: a decision on the clock or an environment variable, a saved call in a raw goroutine, a message sent in a `defer`, a lock held across a saved call, an id made from a list index. These are advice, and the exit code stays 0.

@@ -22,7 +22,7 @@ func PlaceOrder(charge, mail, courier workflow.Action[Order, string]) workflow.F
 
 ## The story
 
-The bank and the courier of this example print each request, with the key they got. `courier.down` is what the courier answers instead of working. We run the order on Friday, and twice on Monday. Every run has the same store and the same id, so it is the same run each time.
+The bank and the courier of this example print each request, with the key they got: the action reads it with `key, _ := workflow.CallKey(ctx)` and sends it along. `courier.down` is what the courier answers instead of working. We run the order on Friday, and twice on Monday. Every run has the same store and the same id, so it is the same run each time.
 
 <!-- snippet: examples/recovery/main.go#story -->
 ```go
@@ -63,7 +63,7 @@ The full program is in [examples/recovery](../../examples/recovery/main.go).
 
 **Monday, run it again.** Nothing was sent. The failure of a call is saved like a result, so the function gets the same failure again. This is called a **resume**: the run goes on over what it has. It is right in two cases: after you fixed an error in the flow's own code, after its last call, and for a run that [stopped as changed](versions.md#a-changed-run).
 
-**Monday, reset.** [`ResetFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ResetFrom)`("courier#0")` starts the next **attempt** of the run. The charge and the mail are kept, and the courier is asked again.
+**Monday, reset.** [`ResetFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ResetFrom)`("courier#0")` starts the next **attempt** of the run. The charge and the mail are kept, and the courier is asked again. Take the option away afterwards: a program that always passes it starts one more attempt each time it runs.
 
 ## What a reset does
 
@@ -198,7 +198,7 @@ func PlaceOrUndo(charge, courier, refund workflow.Action[Order, string]) workflo
 }
 ```
 
-Two calls make the link between a refund and its charge. [`LastCall`](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) names the call that was just made. [`Compensating`](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) gives a `ctx` whose calls are saved as "this undoes that". It changes nothing about how the refund runs. It matters later, when somebody resets this run:
+Two calls make the link between a refund and its charge. [`LastCall`](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) names the call that was just made. [`Compensating`](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) gives a `ctx` whose calls are saved as "this undoes that". Both work for a `Do`, a `Run` and a `Call`. They do not work for a `Spawn`: each of its children undoes its own work. When a `Call` was undone, a later reset starts a new child with new keys. It changes nothing about how the refund runs. It matters later, when somebody resets this run:
 
 <!-- snippet: examples/recovery/output.txt#saga -->
 ```text
@@ -245,7 +245,7 @@ reset from the courier
 
 ## Pitfalls
 
-- **Running it again and hoping.** A failed call keeps its failure. Use `ResetFrom` with the name in the message.
+- **Running it again and hoping.** A failed call keeps its failure. Use `ResetFrom` with the name in the message. A child's failure shows two, as in `flight#0: book#0: airline down`: take the first, which is the parent's own call.
 - **A decline without `Permanent`.** After the reset the old key goes out, and the provider repeats its old no.
 - **`Permanent` on a lost connection.** The next key is new, and the customer may pay twice.
 - **An undo with no link.** A later reset keeps an effect that is gone.

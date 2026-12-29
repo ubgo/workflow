@@ -189,7 +189,7 @@ Use a plain `defer` to release what this pass took: close a file, unlock a mutex
 
 Two tools help you, and neither is a proof.
 
-[workflowtest.Check](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Check) runs a flow in a test, and then ten more times over its own history, with the branches in different orders. `go run github.com/ubgo/workflow/workflowvet/cmd/workflowvet ./...` reads the code.
+[workflowtest.Check](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Check) runs a flow in a test, and then ten more times over its own history, with the branches in different orders. `go run github.com/ubgo/workflow/workflowvet/cmd/workflowvet@v0.3 ./...` reads the code.
 
 | Mistake | `Check` | `workflowvet` |
 |---|---|---|
@@ -211,7 +211,7 @@ What neither finds is caught when it happens: the run stops as changed, and noth
 - **Logs repeat.** A log line in the flow is written on every pass. Use `Event` for a line that is kept once.
 - **`err` is a result too.** A failed call returns the same error on every pass, so you may decide on it.
 - **`ctx.Err()` and deadlines are not results.** Do not branch on them in a flow.
-- **A `Run` id in a loop** fails with `ErrMisuse`, because `Run` has no input to tell two of them apart. Use a `Do`.
+- **A `Run` id in a loop** fails with `ErrMisuse`, because `Run` has no input to tell two of them apart. Use a `Do`, or put the parcel's own name in the id.
 
 ## Next
 

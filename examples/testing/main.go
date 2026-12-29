@@ -30,6 +30,7 @@ type Bill struct {
 	Cents  int    `json:"cents"`
 }
 
+// snippet:service
 // Service is an action whose work is a function, so a test brings its own.
 type Service[In any] struct {
 	name string
@@ -41,6 +42,8 @@ func (s Service[In]) Run(ctx context.Context, in In) (string, error) { return s.
 
 // Keyed says that both services send workflow.CallKey to their provider.
 func (s Service[In]) Keyed() bool { return true }
+
+// snippet:end
 
 // snippet:flow
 var ErrDeclined = errors.New("payments: the card was declined")

@@ -140,7 +140,7 @@ shipment, err := workflow.RunInline(ctx, Checkout, Order{ID: "42", Cents: 1900},
 
 The flow did not change. Only the place it runs in did.
 
-Now kill it in the middle. With `-crash`, the courier step ends the process with `os.Exit(1)`, as a crash would: nothing after that line runs.
+Now kill it in the middle. With `-crash`, the courier step ends the process with `os.Exit(1)`, as a crash would: nothing after that line runs. If you ran the whole program before, `order-42` is already done: first remove the folder `quickstart-runs` from your system's temporary folder.
 
 ```sh
 go run ./examples/quickstart -crash files
@@ -177,11 +177,11 @@ To play it again from the start, remove the folder `quickstart-runs` in your sys
 
 ## What was saved
 
-The folder holds one sub-folder per run, with JSON files you can read: the input, the result of each call, and the state of the run. When the function runs again, the library matches each `Do` with the saved one by its id, its place and its input. That works only when the function makes the same calls again, so a flow decides on its input and on the results of its calls, and never on the clock or a random number. [Determinism](../concepts/determinism.md) explains that rule.
+The folder holds one sub-folder per run, with JSON files: the input, the result of each call, and the state of the run. Inputs and results are written in base64 inside them. That is not encryption. When the function runs again, the library matches each `Do` with the saved one by its id, its place and its input. That works only when the function makes the same calls again, so a flow decides on its input and on the results of its calls, and never on the clock or a random number. [Determinism](../concepts/determinism.md) explains that rule.
 
 ## Pitfalls
 
-- **The call that was running runs again.** The process died inside the courier step, so nobody knows if the courier got the booking, and the step ran a second time. Give the provider the key from [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) as its idempotency key. It is the same on every try, so the provider can drop the repeat. See [Errors and retries](../concepts/errors-and-retries.md).
+- **The call that was running runs again.** The process died inside the courier step, so nobody knows if the courier got the booking, and the step ran a second time. Give the provider the key from [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) as its idempotency key: `key, _ := workflow.CallKey(ctx)`. It is the same on every try, so the provider can drop the repeat. See [Flows and calls](../concepts/flows-and-calls.md).
 - **A failed run is not a killed run.** When `Do` returns an error and your function returns it too, the run is saved as failed. Running it again with the same id returns the same error and does not call the courier. That is on purpose: a saved failure is an answer. Add a [`workflow.Retry`](https://pkg.go.dev/github.com/ubgo/workflow#Retry) policy for errors that pass by themselves, or run the call again yourself, as [Recovery](../concepts/recovery.md) shows.
 - **The same id with another input is refused.** `order-42` with a corrected amount returns [`ErrKeyConflict`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). A run keeps the input it started with, so a corrected order needs a run id of its own.
 - **Without `RunIDOf` nothing goes on.** Each `RunInline` is then a new run with a new id, even in the same folder.

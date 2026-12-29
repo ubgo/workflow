@@ -160,6 +160,25 @@ func run(ctx context.Context, w io.Writer) error {
 	try("a definite no with a value:", checkout, limited)
 	try("the policy is used up:", checkout, busy, busy, busy, busy, busy)
 
+	fmt.Fprintln(w, "the caller decides:")
+	clk, p, answers := clock.NewFake(start), Payment{Order: "o-8", Cents: 2500}, []error{declined}
+	payFlow := pay(Charge{w, clk, start, &answers})
+	// snippet:caller
+	id, err := workflow.RunInline(ctx, payFlow, p, workflow.WithErrors(codes), workflow.Clock(clk))
+	var ended *workflow.RunError
+	switch {
+	case errors.Is(err, ErrDeclined):
+		fmt.Fprintln(w, "  tell bob: use another card")
+	case errors.As(err, &ended):
+		fmt.Fprintln(w, "  tell the operator:", ended.Call, "failed")
+	case err == nil:
+		fmt.Fprintln(w, "  paid:", id)
+	}
+	// snippet:end
+	if ended == nil && errors.As(err, &ended) {
+		fmt.Fprintln(w, "  codes:", ended.Code)
+	}
+
 	fmt.Fprintln(w, "a plain job:")
 	out, err := workflow.RunInline(ctx, report(w), "may", workflow.Clock(clock.NewFake(start)))
 	fmt.Fprintln(w, "  result:", out, err)

@@ -84,10 +84,10 @@ Every value is checked before it is saved, and before it is encrypted:
 |---|---|
 | the input of a run | the run is not created |
 | the input of a call | the run fails, and the action does not run |
-| the result of a call | the call fails and is not retried. The action has run |
+| the result of a call | the call fails and is not retried. The action has run, so its work may stand: repeated by a person, the call keeps its `CallKey` |
 | the output of a run | the run fails |
 | a signal, the attributes of an `Event`, a `Progress` value | it is refused |
-| a registered error type | only its code is kept, never its fields |
+| a registered error type | only its code is kept, never its fields, so `errors.As` does not find it later |
 
 The check follows structs, slices, maps, pointers and interfaces, through everything that `encoding/json` writes. A field tagged `json:"-"` is not written, so it may hold a token.
 

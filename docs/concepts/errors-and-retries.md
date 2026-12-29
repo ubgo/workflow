@@ -29,7 +29,7 @@ A failed try is repeated inside the call, with the same input and the same [Call
 
 | Field | Meaning |
 |---|---|
-| `Attempts` | tries in all, the first one included |
+| `Attempts` | tries in all, the first one included. 0 with no `Until`: one try, no retry |
 | `Initial` | the first delay; it doubles each time. 0: try again at once |
 | `Max` | the longest delay. 0: no limit |
 | `Jitter` | 0.2 moves each delay by up to 20% either way, so that many runs do not return together |
@@ -114,7 +114,7 @@ if err := workflow.RegisterErrorType[*LimitError](codes, "payments/limit"); err 
 }
 ```
 
-[Register](https://pkg.go.dev/github.com/ubgo/workflow#ErrorCodes.Register) is for one error value, and `errors.Is` finds it. [RegisterErrorType](https://pkg.go.dev/github.com/ubgo/workflow#RegisterErrorType) is for a type with data, and `errors.As` finds it with its fields, which are saved as JSON. A code is `namespace/name` and permanent. Hand the table to the run with [WithErrors](https://pkg.go.dev/github.com/ubgo/workflow#WithErrors).
+[Register](https://pkg.go.dev/github.com/ubgo/workflow#ErrorCodes.Register) is for one error value, and `errors.Is` finds it. [RegisterErrorType](https://pkg.go.dev/github.com/ubgo/workflow#RegisterErrorType) is for a type with data, and `errors.As` finds it with its fields, which are saved as JSON. A code is `namespace/name` and permanent. Hand the table to the run with [WithErrors](https://pkg.go.dev/github.com/ubgo/workflow#WithErrors), every time: also when you only read a run that failed before. A failure saved without the table gets no code later.
 
 ```text
   +0s: bank: card declined
@@ -130,7 +130,7 @@ if err := workflow.RegisterErrorType[*LimitError](codes, "payments/limit"); err 
 
 ## When the flow returns an error
 
-Then the run ends as `failed`. Nothing repeats the function by itself: retries belong to the calls. The run has not ended for good, because a person can continue it. `RunInline` returns a [*RunError](https://pkg.go.dev/github.com/ubgo/workflow#RunError):
+Then the run ends as `failed`. Nothing repeats the function by itself: retries belong to the calls. The run has not ended for good, because a person can go on with it. Running the same id again is not enough: the failure is saved, so it comes back. To ask the provider again, reset the run from the call, see [Recovery](recovery.md). `RunInline` returns a [*RunError](https://pkg.go.dev/github.com/ubgo/workflow#RunError):
 
 <!-- snippet: examples/errors-and-retries/main.go#runerror -->
 ```go
@@ -144,7 +144,32 @@ fmt.Fprintf(w, "  call: %q code: %q\n", failed.Call, failed.Code)
   result:  order o-7: 5 tries: charge#0: provider busy
 ```
 
-`Call` names the failed call that ended the run. It is known only if you wrap the call's error with `%w`.
+`Call` names the failed call that ended the run. `Code` holds every code the error has, joined with `+`, for example `payments/declined+permanent`. Do not compare it with one code; ask `errors.Is`.
+
+The caller recognises a registered error too, long after the action returned it:
+
+<!-- snippet: examples/errors-and-retries/main.go#caller -->
+```go
+id, err := workflow.RunInline(ctx, payFlow, p, workflow.WithErrors(codes), workflow.Clock(clk))
+var ended *workflow.RunError
+switch {
+case errors.Is(err, ErrDeclined):
+	fmt.Fprintln(w, "  tell bob: use another card")
+case errors.As(err, &ended):
+	fmt.Fprintln(w, "  tell the operator:", ended.Call, "failed")
+case err == nil:
+	fmt.Fprintln(w, "  paid:", id)
+}
+```
+
+```text
+the caller decides:
+  +0s: bank: card declined
+  tell bob: use another card
+  codes: payments/declined+permanent
+```
+
+All of this works only if the flow returned the call's error as it is, or wrapped it with `%w`. With `%v`, `Call`, `Code` and `errors.Is` find nothing. A `*CallError` exists only inside the flow; outside, look for a `*RunError`.
 
 ## A plain job retries as a whole
 

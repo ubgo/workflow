@@ -67,7 +67,7 @@ There are two calls for work:
 - [Do](https://pkg.go.dev/github.com/ubgo/workflow#Do) runs an **action**: a reusable type with a permanent name. Its input is saved and compared each time the flow continues. Use it for every effect outside your program: a charge, an email, a booking you may not repeat.
 - [Run](https://pkg.go.dev/github.com/ubgo/workflow#Run) runs a function you write in place. It has no input to compare. Use it for small things: read the time, a random number or a row. Its id must be unique in the flow, so in a loop use `Do`.
 
-The first argument after `ctx` is the call's **id**. It names this place in the code: 1 to 128 letters, digits and `._-:@+=`.
+The first argument after `ctx` is the call's **id**. It names this place in the code: 1 to 128 letters, digits and `._-:@+=`, with no spaces. The name of a flow follows the same rule.
 
 The courier above is a `Run` only to show both forms. Because booking has an effect, a real one is better as a `Do`.
 
@@ -232,7 +232,11 @@ timing := workflow.Hook(workflow.Hooks{
 ```text
 try starts: charge#0 payments.charge
 try ended: charge#0 error: <nil>
+try starts: label#0 
+try ended: label#0 error: <nil>
 ```
+
+The second call is a `Run`, which has no action name.
 
 `Before` may add values to the action's context, such as a trace span. A hook cannot refuse or fail a call.
 

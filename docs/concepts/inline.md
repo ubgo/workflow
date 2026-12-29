@@ -80,7 +80,9 @@ The image was built once. The rest of this page takes the options one by one.
 
 ## A name for the run
 
-[`workflow.RunIDOf`](https://pkg.go.dev/github.com/ubgo/workflow#RunIDOf) names the run, and a second `RunInline` with the same id goes on with it. Take the id from what the work is about: `release-1.4`, `order-42`, `import-2026-03-01`.
+[`workflow.RunIDOf`](https://pkg.go.dev/github.com/ubgo/workflow#RunIDOf) names the run, and a second `RunInline` with the same id goes on with it. Take the id from what the work is about: `release-1.4`, `order-42`, `import-2026-03-01`. It may hold letters, digits, `/` and `._-:@+=`, and no spaces.
+
+Work that repeats needs a new id each time, or the second `import` returns the first one's result. Put the period it is for in the id, and let the caller say which period: then the import that was killed on 1 March can go on after midnight, with `import 2026-03-01`.
 
 What happens depends on the state of the saved run:
 
@@ -102,17 +104,17 @@ An id belongs to one input. The same id with another input is refused with [`Err
 
 Each run gets a sub-folder named by its id. It holds the input, the result or error of every finished call, the answers, the state of the run and its output, as JSON files. The folder is made at the first write. Three things to know about it:
 
-- **It holds your data in the clear.** Inputs and results are readable by whoever can read the folder. [Secrets](secrets.md) says what must not go in there, and how to encrypt it.
-- **One process runs a run at a time.** A second one with the same id gets an error that says the run is in use by another process. The system frees the lock when a process dies, so a kill leaves nothing to clean up.
+- **It is not encrypted.** Inputs and results are only written in base64, so whoever can read the folder can read them. [Secrets](secrets.md) says what must not go in there, and how to encrypt it.
+- **One process runs a run at a time.** A second one with the same id gets an error that says the run is in use by another process. The system frees the lock when a process dies, so a kill leaves nothing to clean up. While a run waits for an answer it is free: two terminals can ask the same question. The first answer counts, and the later one is dropped without a word.
 - **Nothing is deleted for you.** To forget a finished run, remove its sub-folder while no program uses it.
 
 The file store needs the file locks of Linux, macOS or another Unix. On Windows it returns an error at the first use.
 
 ## After a kill
 
-A call is written to disk when it finishes, and the next one starts after that. If the process dies between two calls, nothing is lost. If it dies inside a call, the library cannot know whether the work was done, so the next `RunInline` runs that call again. The key from [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) is the same both times. Send it to a service that drops repeated requests, or write the action so that a second run does no harm, as a build does. The [quickstart](../start/quickstart.md) kills a program this way, for you to try.
+A call is written to disk when it finishes, and the next one starts after that. If the process dies between two calls, nothing is lost. If it dies inside a call, the library cannot know whether the work was done, so the next `RunInline` runs that call again. The key from [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) (`key, _ := workflow.CallKey(ctx)`) is the same both times. Send it to a service that drops repeated requests, or write the action so that a second run does no harm, as a build does. The [quickstart](../start/quickstart.md) kills a program this way, for you to try.
 
-Cancelling the `ctx` you gave to `RunInline` stops the run in the same way. You get the error of the `ctx`, and the run can go on later.
+Cancelling the `ctx` you gave to `RunInline` stops the run too, and it can go on later. `RunInline` waits for the call that is running. If that call still returns its result, the result is saved; if it returns an error, the call runs again next time. You get the error of the `ctx`.
 
 ## A rehearsal
 
@@ -171,6 +173,8 @@ func prompt(in io.Reader, out io.Writer) func(context.Context, workflow.Waiting)
 
 Return [`workflow.ErrWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) for "no answer now". The run is then saved as waiting, and `RunInline` returns an error that matches `ErrWaiting`. An answer that does not fit the type of the signal is not saved: `RunInline` returns an error, and the person can run the command again. An answer that was taken is saved, and the question is not asked again.
 
+`RunInline` returns only when your function does. This one waits for a line, whatever happens to its `ctx`. If Ctrl-C cancels a `ctx` in your tool, watch `ctx.Done()` in the function as well.
+
 ## What comes back
 
 A run that did not end well gives a [`*workflow.RunError`](https://pkg.go.dev/github.com/ubgo/workflow#RunError). It says where the run stands and which call failed. Bob's tool turns that into the next command to type:
@@ -192,19 +196,19 @@ case err != nil:
 fmt.Fprintln(t.out, result)
 ```
 
-A failed call is a saved answer, so Bob's second try printed the same error and touched nothing. [`workflow.ResetFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ResetFrom) runs the flow again from one of its calls and keeps what came before, and [Recovery](recovery.md) says when that is safe. For an error that passes by itself, such as a network that is down for a second, give the call a [`workflow.Retry`](https://pkg.go.dev/github.com/ubgo/workflow#Retry) policy. `RunInline` waits between the tries and goes on.
+A failed call is a saved answer, so Bob's second try printed the same error and touched nothing. [`workflow.ResetFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ResetFrom) runs the flow again from one of its calls and keeps what came before. It takes the call's full name: `switch#0` is the first call with the id `switch`. [Recovery](recovery.md) says when a reset is safe. For an error that passes by itself, such as a network that is down for a second, give the call a [`workflow.Retry`](https://pkg.go.dev/github.com/ubgo/workflow#Retry) policy. `RunInline` waits between the tries and goes on.
 
 ## What it does not do
 
 - **Nothing wakes a waiting run.** With a store, a flow that reaches `Sleep(ctx, "pause", 24*time.Hour)` is saved, and `RunInline` returns `ErrWaiting`. Tomorrow nothing happens until somebody runs the command again. A cron entry can do that.
-- **Without a store it waits in place.** The same sleep holds the goroutine for 24 hours, since there is nowhere to keep the run.
+- **Without a store it sleeps in place.** The same sleep holds the goroutine for 24 hours, since there is nowhere to keep the run. A wait for a signal with no answer and no time limit returns `ErrWaiting` at once, and that run is lost.
 - **There are no workers.** The flow runs here, and its children run one after another. Nothing is taken over by another machine, no schedule fires, and queues and limits have no effect.
 
 When several processes must share the runs, the flow stays as it is and the host changes. The page "Workers and storage" comes with that host.
 
 ## Pitfalls
 
-- **An id that changes on every start**, such as one with the time in it, never finds the old run.
+- **An id that changes on every start**, such as one with the minute in it, never finds the old run.
 - **`ErrWaiting` is not a failure.** A script that treats every error as one reports an alarm for a run that only waits. Test for it first, as the tool does.
 - **A plain job that failed cannot go on.** It has no saved call to go on from, so the same id returns [`ErrMisuse`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) with the text `reset it from "~body"`. Use `ResetFrom("~body")` to run it whole again.
 - **A new version of your tool meets old runs.** A run that waits in the folder was made by the old code. [Versions](versions.md) explains what you may change.
