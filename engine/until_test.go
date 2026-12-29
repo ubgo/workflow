@@ -98,17 +98,21 @@ func TestNoWorkerStartsATryPastUntil(t *testing.T) {
 }
 
 // A job that waits for a limit slot longer than its Until was never tried, so
-// it is not late: it runs when the slot is free.
+// it is not late: it runs when the slot is free, and its hour counts from then,
+// so a failed try gets its retry.
 func TestAWaitForASlotIsNoLateTry(t *testing.T) {
 	r := newFakeRig(t, engine.Lease(100*time.Hour)) // a keeps the slot over the jump
-	free, began := make(chan struct{}), make(chan string, 2)
+	free, began := make(chan struct{}), make(chan string, 3)
+	var tries atomic.Int32
 	fl := workflow.Define("slot", func(_ workflow.Ctx, in string) (string, error) {
 		began <- in
 		if in == "a" {
 			hold(t, free)
+		} else if tries.Add(1) == 1 {
+			return "", errors.New("busy")
 		}
 		return "ok " + in, nil
-	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3, Until: time.Hour})).LimitBy(1, func(string) string { return "slot:k" })
+	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3, Initial: time.Second, Until: time.Hour})).LimitBy(1, func(string) string { return "slot:k" })
 	a, err := fl.Start(r.ctx, r.eng, "a")
 	if err != nil {
 		t.Fatal(err)
@@ -122,6 +126,11 @@ func TestAWaitForASlotIsNoLateTry(t *testing.T) {
 	time.Sleep(200 * time.Millisecond) // twenty polls: b is claimed and refused
 	r.fk.Advance(66 * time.Minute)
 	close(free)
+	recv(t, began, "b")
+	for i := 0; tries.Load() < 2 && i < 200; i++ { // each round lets its second try come due
+		time.Sleep(20 * time.Millisecond)
+		r.fk.Advance(time.Second)
+	}
 	for h, want := range map[workflow.Handle[string]]string{a: "ok a", b: "ok b"} {
 		if out, err := h.Result(r.ctx); out != want || err != nil {
 			t.Errorf("%q %v, want %q", out, err, want)
