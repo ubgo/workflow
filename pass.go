@@ -191,6 +191,14 @@ func (p *pass) refused(err error) journal.PassResult {
 	return p.finish(bodyEnd{})
 }
 
+// lateJob is the result of a plain job whose next try would start past its
+// policy's Until: it does not start, and the job fails, never as a definite no.
+func (p *pass) lateJob() journal.PassResult {
+	saved := p.codes.late("job", p.run.BodyErr == nil, p.run.BodyErr)
+	return journal.PassResult{End: journal.PassFailed, Err: shown(p.codes, StatusFailed, saved), Saved: saved,
+		BodyTries: p.run.BodyTries, BodySnoozes: p.run.BodySnoozes}
+}
+
 type bodyEnd struct {
 	out      []byte
 	err      error
@@ -209,6 +217,9 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	}
 	if p.flowCall == "" && p.run.BodyReclaims >= p.req.MaxReclaims {
 		return p.refused(fmt.Errorf("%w: the job was running at %d crashes of its worker", errAbandoned, p.run.BodyReclaims))
+	}
+	if p.flowCall == "" && !p.req.Replay && p.job.over(p.run.BodyStarted, p.req.Now) {
+		return p.lateJob()
 	}
 	stop := context.AfterFunc(p.base, func() { // a cancel wakes the calls that wait for records
 		p.mu.Lock()

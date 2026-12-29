@@ -2,10 +2,14 @@ package workflow
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/ubgo/workflow/journal"
 )
 
 // RetryPolicy says how a call, or a job's whole body, tries again. It is
@@ -19,7 +23,7 @@ type RetryPolicy struct {
 	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
 	Max      time.Duration // the longest delay; 0: no bound
 	Jitter   float64       // 0.2 moves each delay by up to 20% either way
-	Until    time.Duration // no try starts this long after the first one; 0: none
+	Until    time.Duration // no try starts this long after the first one, also when the run was stopped meanwhile; 0: none
 	// DelayFor chooses the delay for an error: true waits that long, false
 	// uses the backoff. It never stops a retry; Permanent does.
 	DelayFor func(err error) (time.Duration, bool)
@@ -37,6 +41,12 @@ func (p RetryPolicy) next(tries int, first, now time.Time, err error) (time.Time
 		return time.Time{}, false
 	}
 	return at, true
+}
+
+// over reports whether a try that starts now would start past Until. first is
+// zero before the first try.
+func (p RetryPolicy) over(first, now time.Time) bool {
+	return p.Until > 0 && !first.IsZero() && !now.Before(first.Add(p.Until))
 }
 
 // delay is the wait after the tries-th failed try.
@@ -146,6 +156,29 @@ type unsavedError struct{ err error }
 func (e unsavedError) Error() string   { return e.err.Error() }
 func (e unsavedError) Unwrap() error   { return e.err }
 func (e unsavedError) Permanent() bool { return true }
+
+// late is the failure of a call or job whose next try would start past its
+// policy's Until (design 4.6): its last error, or for a snooze that it ended
+// too late. A try that was cut off is an unknown outcome, whatever failed
+// before it: that error is quoted, and not matched.
+func (t *ErrorCodes) late(what string, cut bool, last *journal.SavedError) *journal.SavedError {
+	switch {
+	case cut:
+		err := fmt.Errorf("%w: a try of the %s was cut off, and no other may start past its policy's Until: nobody knows whether it acted", errAbandoned, what)
+		if last != nil {
+			err = fmt.Errorf("%w (the last error: %s)", err, last.Msg)
+		}
+		return t.save(err)
+	case snoozeCode(last):
+		return t.save(snoozeLimit(fmt.Sprintf("the %s's snooze ended past its policy's Until", what)))
+	}
+	return last
+}
+
+// snoozeCode reports whether a saved error is a Snooze's.
+func snoozeCode(s *journal.SavedError) bool {
+	return s != nil && slices.Contains(strings.Split(s.Code, "+"), codeSnooze)
+}
 
 type snoozeError struct{ d time.Duration }
 

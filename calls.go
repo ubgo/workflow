@@ -244,6 +244,15 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		r.Tries++
 		return zero, p.fail(r, fmt.Errorf("%w: the call was running at %d crashes of its worker", errAbandoned, r.Reclaims))
 	}
+	if m.found && w.retry.Until > 0 {
+		now, err := p.clock()
+		if err != nil {
+			return zero, err
+		}
+		if saved, over := p.tooLate(&r, w.retry, now); over {
+			return zero, p.failSaved(r, saved, false)
+		}
+	}
 	if w.bind != nil {
 		if w.run, err = w.bind(seal.ProbeOf(p.base)); err != nil {
 			return zero, p.halt(err)
@@ -358,6 +367,10 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 		ended(err)
 		return zero, err
 	}
+	if saved, over := p.tooLate(&r, w.retry, start); over { // the Befores blocked past Until
+		afterSaved(saved)
+		return zero, p.failSaved(r, saved, false)
+	}
 	if r.Started.IsZero() {
 		r.Started = start
 	}
@@ -411,6 +424,22 @@ func (p *pass) sealOutput(r *journal.Record, plain []byte, timeout time.Duration
 	}
 	r.OutCodec = p.codec.Name()
 	return nil
+}
+
+// tooLate reports whether r's next try would start past its policy's Until,
+// and the failure the call then ends with: never a definite no.
+func (p *pass) tooLate(r *journal.Record, policy RetryPolicy, now time.Time) (*journal.SavedError, bool) {
+	if !policy.over(r.Started, now) {
+		return nil, false
+	}
+	cut, last := r.Status == journal.StatusRunning, r.Err
+	switch {
+	case cut:
+		r.Tries++ // it ran
+	case r.Status == journal.StatusSnooze:
+		last = p.save(Snooze(0)) // a snooze is not kept in r.Err, which is an earlier try's
+	}
+	return p.codes.late("call", cut, last), true
 }
 
 // mayHaveActed reports whether the last try of a call, which now runs again, may

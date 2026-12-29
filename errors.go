@@ -70,7 +70,7 @@ var (
 // The codes that are not an exported sentinel's.
 const (
 	codePermanent = "permanent"
-	codeAbandoned = "abandoned" // the call was running at every one of MaxReclaims crashes
+	codeAbandoned = "abandoned" // the call was running at every one of MaxReclaims crashes, or was cut off and may not start again past Until
 	codeSnooze    = "snooze"    // the try returned Snooze: no failure, it runs again later
 )
 
