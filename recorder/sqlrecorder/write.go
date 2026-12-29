@@ -190,7 +190,7 @@ func (s *Store) putCall(ctx context.Context, tx *conn, w recorder.Call) error {
 	old, err := scanCall(row)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		_, err = tx.exec(ctx, "INSERT INTO "+s.table("calls")+" ("+callCols+") VALUES ("+marks(20)+")", callArgs(w)...)
+		_, err = tx.exec(ctx, "INSERT INTO "+s.table("calls")+" ("+callCols+") VALUES ("+marks(22)+")", callArgs(w)...)
 		return err
 	case err != nil:
 		return err
@@ -199,6 +199,6 @@ func (s *Store) putCall(ctx context.Context, tx *conn, w recorder.Call) error {
 	args := callArgs(c)
 	_, err = tx.exec(ctx, "UPDATE "+s.table("calls")+" SET cid = ?, kind = ?, action = ?, status = ?, child = ?, "+
 		"tries = ?, snoozes = ?, output = ?, output_size = ?, output_codec = ?, err_msg = ?, err_code = ?, started = ?, ended = ?, "+
-		"seq = ?, seen = ? WHERE run_id = ? AND instance = ? AND attempt = ? AND ckey = ?", append(args[4:], args[:4]...)...)
+		"seq = ?, seen = ?, unknown_outcome = ?, unsure = ? WHERE run_id = ? AND instance = ? AND attempt = ? AND ckey = ?", append(args[4:], args[:4]...)...)
 	return err
 }

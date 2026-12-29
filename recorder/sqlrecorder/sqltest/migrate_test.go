@@ -25,8 +25,10 @@ func TestMigrateUpgradesOldTables(t *testing.T) {
 		if err := s.Migrate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec("ALTER TABLE " + prefix + "runs DROP COLUMN copied"); err != nil {
-			t.Fatal(err)
+		for _, column := range []string{"runs DROP COLUMN copied", "calls DROP COLUMN unknown_outcome", "calls DROP COLUMN unsure"} {
+			if _, err := db.Exec("ALTER TABLE " + prefix + column); err != nil {
+				t.Fatal(err)
+			}
 		}
 		w := recorder.Run{ID: "r1", Status: workflow.StatusDone, At: at, Copied: at, Wrote: at}
 		if err := s.PutRun(ctx, w); err == nil {

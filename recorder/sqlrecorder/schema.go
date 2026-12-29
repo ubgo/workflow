@@ -72,6 +72,8 @@ func (s *Store) schema() (tables, indexes []object) {
   ended BIGINT NOT NULL,
   seq BIGINT NOT NULL,
   seen BIGINT NOT NULL,
+  unknown_outcome BIGINT NOT NULL DEFAULT 0,
+  unsure BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (run_id, instance, attempt, ckey)
 )`, p, k, k, k, t, k, t, k, t, bl, t, t, t)
 	// labels are found by digests of their key and value (64 hex digits

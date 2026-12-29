@@ -30,7 +30,7 @@ const runCols = "id, flow, rkey, version, instance, generation, attempt, labels,
 	"output, output_size, output_codec, input, input_size, input_codec, created, ended, seen, copied, synced, trimmed"
 
 const callCols = "run_id, instance, attempt, ckey, cid, kind, action, status, child, tries, snoozes, output, output_size, " +
-	"output_codec, err_msg, err_code, started, ended, seq, seen"
+	"output_codec, err_msg, err_code, started, ended, seq, seen, unknown_outcome, unsure"
 
 func runArgs(r recorder.Run) ([]any, error) {
 	var labels sql.NullString
@@ -50,7 +50,8 @@ func runArgs(r recorder.Run) ([]any, error) {
 func callArgs(c recorder.Call) []any {
 	msg, code := errArgs(c.Err)
 	return []any{string(c.Run), c.Instance, c.Attempt, c.Key, clean(c.ID), string(c.Kind), clean(c.Action), string(c.Status), clean(c.Child),
-		c.Tries, c.Snoozes, c.Output, c.OutputSize, clean(c.OutputCodec), msg, code, nanos(c.Started), nanos(c.Ended), c.Seq, nanos(c.At)}
+		c.Tries, c.Snoozes, c.Output, c.OutputSize, clean(c.OutputCodec), msg, code, nanos(c.Started), nanos(c.Ended), c.Seq, nanos(c.At),
+		boolInt(c.Unknown), boolInt(c.Unsure)}
 }
 
 func errArgs(e *recorder.Error) (sql.NullString, sql.NullString) {
@@ -100,14 +101,15 @@ func scanCall(sc scanner) (recorder.Call, error) {
 	var c recorder.Call
 	var run, kind, status string
 	var msg, code sql.NullString
-	var started, ended, seen int64
+	var started, ended, seen, unknown, unsure int64
 	err := sc.Scan(&run, &c.Instance, &c.Attempt, &c.Key, &c.ID, &kind, &c.Action, &status, &c.Child, &c.Tries, &c.Snoozes, &c.Output,
-		&c.OutputSize, &c.OutputCodec, &msg, &code, &started, &ended, &c.Seq, &seen)
+		&c.OutputSize, &c.OutputCodec, &msg, &code, &started, &ended, &c.Seq, &seen, &unknown, &unsure)
 	if err != nil {
 		return c, err
 	}
 	c.Run, c.Kind, c.Status, c.Err = workflow.RunID(run), journal.Kind(kind), journal.Status(status), errOf(msg, code)
 	c.Started, c.Ended, c.At = fromNanos(started), fromNanos(ended), fromNanos(seen)
+	c.Unknown, c.Unsure = unknown != 0, unsure != 0
 	c.Output = nilIfEmpty(c.Output)
 	return c, nil
 }

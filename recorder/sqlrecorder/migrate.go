@@ -79,6 +79,8 @@ type upgrade struct{ table, column, stmt string }
 func (s *Store) upgrades() []upgrade {
 	return []upgrade{
 		{"runs", "copied", "ALTER TABLE " + s.table("runs") + " ADD COLUMN copied BIGINT NOT NULL DEFAULT 0"},
+		{"calls", "unknown_outcome", "ALTER TABLE " + s.table("calls") + " ADD COLUMN unknown_outcome BIGINT NOT NULL DEFAULT 0"},
+		{"calls", "unsure", "ALTER TABLE " + s.table("calls") + " ADD COLUMN unsure BIGINT NOT NULL DEFAULT 0"},
 	}
 }
 
