@@ -91,15 +91,15 @@ func deploySteps(s *Shop, plan *[]string) steps {
 func Deploy(s *Shop, plan *[]string) workflow.Flow[Release, string] {
 	do := deploySteps(s, plan)
 	return workflow.Define("deploy", func(ctx workflow.Ctx, r Release) (string, error) {
-		commit, err := workflow.Do(ctx, "commit", do.commit, r)
+		commit, err := workflow.Do(ctx, "commit", do.commit, r, inTime)
 		if err != nil {
 			return "", err
 		}
 		web := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-			return workflow.Do(ctx, "build-web", do.build, Release{r.App + "-web", commit})
+			return workflow.Do(ctx, "build-web", do.build, Release{r.App + "-web", commit}, workflow.Timeout(15*time.Minute))
 		})
 		api := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-			return workflow.Do(ctx, "build-api", do.build, Release{r.App + "-api", commit})
+			return workflow.Do(ctx, "build-api", do.build, Release{r.App + "-api", commit}, workflow.Timeout(15*time.Minute))
 		})
 		images := Containers{App: r.App}
 		if images.Web, err = web.Get(ctx); err != nil {
@@ -108,11 +108,11 @@ func Deploy(s *Shop, plan *[]string) workflow.Flow[Release, string] {
 		if images.API, err = api.Get(ctx); err != nil {
 			return "", err
 		}
-		app, err := workflow.Do(ctx, "start", do.start, images)
+		app, err := workflow.Do(ctx, "start", do.start, images, inTime)
 		if err != nil {
 			return "", err
 		}
-		if _, err := workflow.Do(ctx, "healthy", do.healthy, app, workflow.Retry(workflow.RetryPolicy{Attempts: 10, Initial: time.Second, Max: 10 * time.Second})); err != nil {
+		if _, err := workflow.Do(ctx, "healthy", do.healthy, app, inTime, workflow.Retry(workflow.RetryPolicy{Attempts: 10, Initial: time.Second, Max: 10 * time.Second})); err != nil {
 			return "", err // the old version is still serving
 		}
 		if err := workflow.Event(ctx, "ask", "switch "+r.App+" to "+r.Version+"?"); err != nil {
@@ -122,10 +122,10 @@ func Deploy(s *Shop, plan *[]string) workflow.Flow[Release, string] {
 		if err != nil || !d.Approved {
 			return "stopped", err
 		}
-		if _, err := workflow.Do(ctx, "traffic", do.traffic, app); err != nil {
+		if _, err := workflow.Do(ctx, "traffic", do.traffic, app, inTime); err != nil {
 			return "", err
 		}
-		_, err = workflow.Do(ctx, "stop-old", do.stopOld, app)
+		_, err = workflow.Do(ctx, "stop-old", do.stopOld, app, inTime)
 		return app, err
 	}, workflow.Accepts(Approval))
 }

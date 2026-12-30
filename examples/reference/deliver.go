@@ -29,20 +29,25 @@ type Answer struct {
 //   - A network error, a 5xx and a redirect are tried again, eight tries in all,
 //     later each time.
 //   - A 429 is not a failure: the job comes back when the endpoint asked for
-//     it, and no try is spent.
+//     it, a minute later at the earliest, and no try is spent. A job may do that
+//     100 times. An endpoint that is busy for longer than those fails the run,
+//     and an operator can reset it.
 //   - Any other 4xx is a no. The run fails at once.
 //
 // One endpoint gets four deliveries at a time, so a slow one does not hold the
-// workers of the others.
+// workers of the others. A delivery that waits for its next try lets the others
+// through: one event the endpoint cannot take must not hold up the good ones.
 func Deliver(post func(ctx context.Context, d Delivery, key string) (Answer, error)) workflow.Flow[Delivery, int] {
 	return workflow.Define("webhook.deliver", func(ctx workflow.Ctx, d Delivery) (int, error) {
 		key, _ := workflow.CallKey(ctx)
-		a, err := post(ctx, d, key)
+		within, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		a, err := post(within, d, key)
 		switch {
 		case err != nil:
 			return 0, err
 		case a.Status == http.StatusTooManyRequests:
-			return 0, workflow.Snooze(max(a.RetryAfter, time.Second)) // an endpoint may forget the header
+			return 0, workflow.Snooze(max(a.RetryAfter, time.Minute)) // an endpoint may forget the header
 		case a.Status >= 400 && a.Status < 500:
 			return 0, workflow.Permanent(fmt.Errorf("%s refused the event: %d", d.Endpoint, a.Status))
 		case a.Status < 200 || a.Status >= 300:
@@ -50,7 +55,7 @@ func Deliver(post func(ctx context.Context, d Delivery, key string) (Answer, err
 		}
 		return a.Status, nil
 	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 8, Initial: 10 * time.Second, Max: time.Hour, Jitter: 0.2})).
-		LimitBy(4, func(d Delivery) string { return "endpoint:" + d.Endpoint })
+		LimitBy(4, func(d Delivery) string { return "endpoint:" + d.Endpoint }, workflow.ReleaseWhileWaiting())
 }
 
 // StartDelivery starts it once per event and endpoint. The key is kept after

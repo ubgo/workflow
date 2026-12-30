@@ -46,22 +46,22 @@ func PlaceOrder(s *Shop) workflow.Flow[Order, Receipt] {
 
 	return workflow.Define("order.place", func(ctx workflow.Ctx, o Order) (Receipt, error) {
 		var undo undoStack
-		ch, err := workflow.Do(ctx, "charge", charge, o)
+		ch, err := workflow.Do(ctx, "charge", charge, o, inTime)
 		if err != nil {
 			return Receipt{}, err // nothing to undo yet
 		}
 		undo.add(ctx, func(ctx workflow.Ctx) error {
-			_, err := workflow.Do(ctx, "refund", refund, chargeInput{Order: o.ID, Charge: ch})
+			_, err := workflow.Do(ctx, "refund", refund, chargeInput{Order: o.ID, Charge: ch}, inTime)
 			return err
 		})
-		if _, err := workflow.Do(ctx, "reserve", reserve, reserveInput{Order: o.ID}); err != nil {
+		if _, err := workflow.Do(ctx, "reserve", reserve, reserveInput{Order: o.ID}, inTime); err != nil {
 			return Receipt{}, undo.run(ctx, err)
 		}
 		undo.add(ctx, func(ctx workflow.Ctx) error {
-			_, err := workflow.Do(ctx, "release", release, reserveInput{Order: o.ID})
+			_, err := workflow.Do(ctx, "release", release, reserveInput{Order: o.ID}, inTime)
 			return err
 		})
-		label, err := workflow.Do(ctx, "courier", book, reserveInput{Order: o.ID}, workflow.Retry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second}))
+		label, err := workflow.Do(ctx, "courier", book, reserveInput{Order: o.ID}, inTime, workflow.Retry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second}))
 		if err != nil {
 			return Receipt{}, undo.run(ctx, err)
 		}

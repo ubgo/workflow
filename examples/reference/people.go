@@ -38,23 +38,25 @@ type Held struct {
 // so the web app can answer by the report's id.
 //
 // It is the approval that waits for days (W2): the money is held through all
-// of it.
+// of it. The release names the hold it gives back, as in PlaceOrder: a reset can
+// then never keep a hold that is gone and pay it out.
 func Expense(s *Shop) workflow.Flow[Report, string] {
 	hold := service(s, "budget.hold", func(r Report, _ int) string { return "hold-" + r.ID })
 	release := service(s, "budget.release", func(Held, int) bool { return true })
 	pay := service(s, "payroll.reimburse", func(Held, int) bool { return true })
 	return workflow.Define("expense.approve", func(ctx workflow.Ctx, r Report) (string, error) {
-		id, err := workflow.Do(ctx, "hold", hold, r)
+		id, err := workflow.Do(ctx, "hold", hold, r, inTime)
 		if err != nil {
 			return "", err
 		}
+		holding, _ := workflow.LastCall(ctx)
 		held := Held{Report: r.ID, Hold: id}
-		if _, err := workflow.Do(ctx, "ask-manager", s.mail(), Mail{To: r.Manager, Template: "approve"}); err != nil {
+		if _, err := workflow.Do(ctx, "ask-manager", s.mail(), Mail{To: r.Manager, Template: "approve"}, inTime); err != nil {
 			return "", err
 		}
 		d, err := workflow.Wait(ctx, "approval", Approval, workflow.Timeout(48*time.Hour))
 		if errors.Is(err, workflow.ErrTimeout) {
-			if _, err := workflow.Do(ctx, "escalate", s.mail(), Mail{To: r.Director, Template: "approve"}); err != nil {
+			if _, err := workflow.Do(ctx, "escalate", s.mail(), Mail{To: r.Director, Template: "approve"}, inTime); err != nil {
 				return "", err
 			}
 			d, err = workflow.Wait(ctx, "approval-2", Approval, workflow.Timeout(24*time.Hour))
@@ -63,14 +65,14 @@ func Expense(s *Shop) workflow.Flow[Report, string] {
 			return "", err
 		}
 		if d.Approved {
-			_, err := workflow.Do(ctx, "pay", pay, held)
+			_, err := workflow.Do(ctx, "pay", pay, held, inTime)
 			return "paid, approved by " + d.By, err
 		}
 		no := "rejected by " + d.By
 		if err != nil { // nobody answered in 72 hours
 			no = "expired"
 		}
-		_, err = workflow.Do(ctx, "release", release, held)
+		_, err = workflow.Do(workflow.Compensating(ctx, holding), "release", release, held, inTime)
 		return no, err
 	}, workflow.Accepts(Approval))
 }
@@ -85,17 +87,17 @@ type Signup struct {
 // not paid. For those days the run is a row with a date.
 func Trial(s *Shop, paid func(ctx context.Context, account string) (bool, error)) workflow.Flow[Signup, bool] {
 	return workflow.Define("trial.followup", func(ctx workflow.Ctx, u Signup) (bool, error) {
-		if _, err := workflow.Do(ctx, "welcome", s.mail(), Mail{To: u.Email, Template: "welcome"}); err != nil {
+		if _, err := workflow.Do(ctx, "welcome", s.mail(), Mail{To: u.Email, Template: "welcome"}, inTime); err != nil {
 			return false, err
 		}
 		if err := workflow.Sleep(ctx, "trial", 30*24*time.Hour); err != nil {
 			return false, err
 		}
-		has, err := workflow.Run(ctx, "paid", func(ctx context.Context) (bool, error) { return paid(ctx, u.Account) }, workflow.ReadOnly())
+		has, err := workflow.Run(ctx, "paid", func(ctx context.Context) (bool, error) { return paid(ctx, u.Account) }, workflow.ReadOnly(), inTime)
 		if err != nil || has {
 			return false, err
 		}
-		_, err = workflow.Do(ctx, "nudge", s.mail(), Mail{To: u.Email, Template: "trial-ended"})
+		_, err = workflow.Do(ctx, "nudge", s.mail(), Mail{To: u.Email, Template: "trial-ended"}, inTime)
 		return true, err
 	})
 }
@@ -215,11 +217,11 @@ func Ticket(s *Shop, perGeneration int) workflow.Flow[TicketState, TicketState] 
 			if !ok {
 				continue // it means nothing in this state
 			}
-			if _, err := workflow.Do(ctx, "enter", enter, enterInput{Ticket: t.ID, Move: t.Moves, State: next, By: ev.By}); err != nil {
+			if _, err := workflow.Do(ctx, "enter", enter, enterInput{Ticket: t.ID, Move: t.Moves, State: next, By: ev.By}, inTime); err != nil {
 				return t, err
 			}
 			if letter := notices[next]; letter != "" {
-				if _, err := workflow.Do(ctx, "notify", notify, noticeInput{Ticket: t.ID, Move: t.Moves, Template: letter}); err != nil {
+				if _, err := workflow.Do(ctx, "notify", notify, noticeInput{Ticket: t.ID, Move: t.Moves, Template: letter}, inTime); err != nil {
 					return t, err
 				}
 			}

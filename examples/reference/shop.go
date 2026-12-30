@@ -4,9 +4,15 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/ubgo/workflow"
 )
+
+// inTime is for each request to the world outside: a try with no answer after
+// thirty seconds has failed. Without it a service that hangs keeps the worker's
+// slot for ever.
+var inTime = workflow.Timeout(30 * time.Second)
 
 // Shop is the world outside: it answers every request, gives a repeated
 // idempotency key its first answer, and remembers what it did.

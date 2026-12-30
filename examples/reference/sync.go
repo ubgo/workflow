@@ -13,7 +13,7 @@ type Account struct {
 }
 
 // Day is the day of a sync, "2026-03-01"; the zero one means the day of the
-// tick.
+// tick, and a run started by hand must name one.
 type Day struct {
 	Date string `json:"date,omitempty"`
 }
@@ -25,12 +25,15 @@ type SyncSummary struct {
 	Failed int    `json:"failed"`
 }
 
-// SyncAccount syncs one account: a plain job, retried as a whole. Two limits
+// SyncAccount syncs one account: a plain job, retried as a whole. A try ends
+// after five minutes, or one that hangs would stop all later nights. Two limits
 // hold at once: one run of an account at a time, also beside a sync somebody
 // started by hand, and twenty accounts at a time over all workers.
 func SyncAccount(sync func(ctx context.Context, a Account) (int, error)) workflow.Flow[Account, int] {
 	return workflow.Define("sync.account", func(ctx workflow.Ctx, a Account) (int, error) {
-		return sync(ctx, a)
+		within, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		return sync(within, a)
 	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second})).
 		LimitBy(1, func(a Account) string { return "account:" + a.ID }).
 		LimitBy(20, func(Account) string { return "sync-accounts" })
@@ -47,9 +50,13 @@ func NightlySync(s *Shop, zone *time.Location, account workflow.Flow[Account, in
 	save := service(s, "reports.summary", func(SyncSummary, int) bool { return true })
 	return workflow.Define("sync.nightly", func(ctx workflow.Ctx, day Day) (SyncSummary, error) {
 		if day.Date == "" {
-			day.Date = workflow.Info(ctx).Tick.In(zone).Format(time.DateOnly)
+			tick := workflow.Info(ctx).Tick
+			if tick.IsZero() {
+				return SyncSummary{}, errNoDay
+			}
+			day.Date = tick.In(zone).Format(time.DateOnly)
 		}
-		accounts, err := workflow.Run(ctx, "list", active, workflow.ReadOnly())
+		accounts, err := workflow.Run(ctx, "list", active, workflow.ReadOnly(), inTime)
 		if err != nil {
 			return SyncSummary{}, err
 		}
@@ -62,7 +69,7 @@ func NightlySync(s *Shop, zone *time.Location, account workflow.Flow[Account, in
 			return SyncSummary{}, err
 		}
 		sum := SyncSummary{Date: day.Date, Synced: done.Succeeded, Failed: done.Failed}
-		_, err = workflow.Do(ctx, "summary", save, sum)
+		_, err = workflow.Do(ctx, "summary", save, sum, inTime)
 		return sum, err
 	})
 }

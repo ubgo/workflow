@@ -15,6 +15,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/examples/reference"
 	"github.com/ubgo/workflow/filestore"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 	"github.com/ubgo/workflow/workflowtest"
 )
@@ -461,8 +462,99 @@ func TestAnEndpointGetsFourAtATime(t *testing.T) {
 	})
 }
 
+// Four events the endpoint cannot take wait for their next tries: a good one
+// that comes after them goes out at once.
+func TestABadEventHoldsUpNoOther(t *testing.T) {
+	onHosts(t, func(t *testing.T, open func([]workflow.Definition, ...workflow.ScheduleDef) host) {
+		fl := reference.Deliver(func(_ context.Context, d reference.Delivery, _ string) (reference.Answer, error) {
+			if d.Body == "bad" {
+				return reference.Answer{Status: 500}, nil
+			}
+			return reference.Answer{Status: 200}, nil
+		})
+		h := open([]workflow.Definition{fl})
+		var last workflow.Handle[int]
+		for i, body := range []string{"bad", "bad", "bad", "bad", "good"} {
+			if err := h.eng.Idle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			run, err := reference.StartDelivery(t.Context(), h.eng, fl, reference.Delivery{EventID: fmt.Sprint("ev-", i), Endpoint: "https://example.com/hook", Body: body})
+			if err != nil {
+				t.Fatal(err)
+			}
+			last = run
+		}
+		if err := h.eng.Idle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := last.Info(t.Context()); err != nil || info.Status != workflow.StatusDone {
+			t.Fatalf("the good event is %s, %v", info.Status, err)
+		}
+	})
+}
+
+// A run that gave something back is never reset to where it still has it: the
+// goods would go out, or the report be paid, with money that is gone.
+func TestWhatWasGivenBackIsNotUsedAgain(t *testing.T) {
+	onHosts(t, func(t *testing.T, open func([]workflow.Definition, ...workflow.ScheduleDef) host) {
+		s := reference.NewShop()
+		s.Refuse["courier.book"] = workflow.Permanent(reference.ErrNoCourier)
+		order, expense := reference.PlaceOrder(s), reference.Expense(s)
+		h := open([]workflow.Definition{order, expense})
+		sold, err := order.Start(t.Context(), h.eng, reference.Order{ID: "42", Cents: 500})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.finish(t, sold.Ref(), nil)
+		asked, err := expense.Start(t.Context(), h.eng, reference.Report{ID: "7", Manager: "ann", Director: "bo", Cents: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.finish(t, asked.Ref(), answers(reference.Approval, reference.Decision{By: "ann"}))
+		did := len(s.Done)
+		for _, c := range []struct {
+			ref  workflow.RunRef
+			from string
+		}{{sold.Ref(), "courier#0"}, {asked.Ref(), "approval#0"}} {
+			before, err := h.eng.Info(t.Context(), c.ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = h.eng.Reset(t.Context(), c.ref, journal.ResetRequest{From: c.from, DropSignals: true})
+			if err == nil || !strings.Contains(err.Error(), "given back") && !strings.Contains(err.Error(), "gave back") {
+				t.Errorf("reset of %s from %s: %v, want a refusal that names what was given back", c.ref.Flow, c.from, err)
+			}
+			after, err := h.eng.Info(t.Context(), c.ref)
+			if err != nil || after.Status != before.Status || after.Attempt != before.Attempt {
+				t.Errorf("the refused reset moved the run from %+v to %+v, %v", before, after, err)
+			}
+		}
+		if len(s.Done) != did {
+			t.Errorf("the refused resets did %q", s.Done[did:])
+		}
+	})
+}
+
+// A report started by hand without a day is refused, and not made for the year
+// zero.
+func TestANightByHandNeedsItsDay(t *testing.T) {
+	s := reference.NewShop()
+	_, err := workflowtest.Check(t, reference.Nightly(s, time.UTC), reference.Range{})
+	account := reference.SyncAccount(nil)
+	_, err2 := workflowtest.Check(t, reference.NightlySync(s, time.UTC, account, nil), reference.Day{})
+	for _, err := range []error{err, err2} {
+		if err == nil || !strings.Contains(err.Error(), "no day given") {
+			t.Error(err)
+		}
+	}
+	if len(s.Done) != 0 {
+		t.Errorf("did %q", s.Done)
+	}
+}
+
 // A no from the endpoint ends the delivery at once, an endpoint that stays
-// down ends it after eight tries, and one that is only busy never does.
+// down ends it after eight tries, and one that is busy for ever
+// after the hundredth time it asked to come back.
 func TestADeliveryThatFails(t *testing.T) {
 	d := reference.Delivery{EventID: "ev-1", Endpoint: "https://example.com/hook"}
 	many := func(n int, a reference.Answer) []reference.Answer { return slices.Repeat([]reference.Answer{a}, n) }
@@ -471,11 +563,12 @@ func TestADeliveryThatFails(t *testing.T) {
 		tries int
 		says  string
 	}{
-		"gone":        {many(1, reference.Answer{Status: 410}), 1, "refused the event: 410"},
-		"moved":       {many(8, reference.Answer{Status: 301}), 8, "answered 301"},
-		"stays down":  {many(8, reference.Answer{Status: 500}), 8, "answered 500"},
-		"busy, no":    {append(many(20, reference.Answer{Status: 429}), reference.Answer{Status: 400}), 21, "refused the event: 400"},
-		"busy, taken": {append(many(20, reference.Answer{Status: 429}), reference.Answer{Status: 200}), 21, ""},
+		"gone":          {many(1, reference.Answer{Status: 410}), 1, "refused the event: 410"},
+		"moved":         {many(8, reference.Answer{Status: 301}), 8, "answered 301"},
+		"stays down":    {many(8, reference.Answer{Status: 500}), 8, "answered 500"},
+		"busy, no":      {append(many(20, reference.Answer{Status: 429}), reference.Answer{Status: 400}), 21, "refused the event: 400"},
+		"busy, taken":   {append(many(100, reference.Answer{Status: 429}), reference.Answer{Status: 200}), 101, ""},
+		"busy for ever": {many(101, reference.Answer{Status: 429, RetryAfter: time.Second}), 101, "snoozed 100 times"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onHosts(t, func(t *testing.T, open func([]workflow.Definition, ...workflow.ScheduleDef) host) {
