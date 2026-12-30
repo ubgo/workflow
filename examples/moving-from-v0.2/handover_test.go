@@ -157,6 +157,15 @@ func TestHandover(t *testing.T) {
 	if runs, err := left(ctx, db); err != nil || runs["scheduled"] != 1 || runs["scheduled"]+runs["pending"]+runs["active"] != 2 {
 		t.Fatalf("after the way back: %v, %v", runs, err)
 	}
+	// It died between a note and its cancel: the run lives, so its note goes.
+	if _, err := db.ExecContext(ctx, `INSERT INTO handovers (run, scheduled, flow, input, due, state)
+		SELECT id, '', workflow, '"r-7"', 0, 'asked' FROM wf_runs WHERE workflow = 'refund' AND status IN ('pending', 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	old("back", path)
+	if got := states(); got != "refund:back:1 remind:back:1" {
+		t.Fatalf("the notes after a second way back: %s", got)
+	}
 	if out := old("handover", path); out != "" {
 		t.Fatalf("the old worker printed %q", out)
 	}

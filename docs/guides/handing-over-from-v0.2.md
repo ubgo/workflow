@@ -232,6 +232,10 @@ func takeBack(ctx context.Context, c *sqlstore.Client, db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Still asked: it died before the cancel, so the run was never given away.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM handovers WHERE state = 'asked'`); err != nil {
+		return err
+	}
 	ready, err := notes(ctx, tx, `UPDATE handovers SET state = 'back' WHERE state = 'ready' RETURNING run, scheduled, flow, input, due`)
 	if err != nil {
 		return err
