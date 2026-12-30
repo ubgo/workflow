@@ -1,0 +1,71 @@
+== outage
+# snippet:outage
+-- Monday 09:00, nobody looked since Friday evening
+FireAll, two days: report for 2027-01-10
+FireAll, two days: report for 2027-01-11
+FireAll: report for 2027-01-09
+FireAll: report for 2027-01-10
+FireAll: report for 2027-01-11
+FireOnce: report for 2027-01-11
+-- Tuesday 02:30
+FireAll, two days: report for 2027-01-12
+FireAll: report for 2027-01-12
+FireOnce: report for 2027-01-12
+Skip: report for 2027-01-12
+# snippet:end
+== dst
+# snippet:dst
+30 2 * * * 28 Mar: 03:00 CEST
+30 2 * * * 31 Oct: 02:30 CEST
+30 * * * * 28 Mar: 01:30 CET 03:30 CEST 04:30 CEST 05:30 CEST
+30 * * * * 31 Oct: 01:30 CEST 02:30 CEST 02:30 CET 03:30 CET
+# snippet:end
+== overlap
+# snippet:overlap
+-- 19:00
+count, please, 19:00
+-- 20:00
+(nothing)
+-- 21:00
+(nothing)
+-- the first count is done
+(nothing)
+-- 22:00
+count, please, 22:00
+# snippet:end
+== operate
+# snippet:operate
+report nightly next Sat 02:30 paused: true
+-- the run that was triggered
+acme: report for 2027-01-08
+# snippet:end
+-- another time, the same revision
+# snippet:revision
+workflow: misuse: schedule nightly of flow report is declared otherwise under revision 0: raise its Revision
+# snippet:end
+== limits
+# snippet:hold
+-- two payouts of one seller, at most 1 at once
+hold: alice 1 asks
+release: alice 1 asks
+release: alice 2 asks
+# snippet:end
+# snippet:two
+-- four sellers with two payouts each, at most 1 a seller and 3 in all
+payout: alice 1 asks
+payout: bob 1 asks
+payout: carol 1 asks
+# snippet:end
+-- skip
+# snippet:skip
+skipped: true
+# snippet:end
+-- refresh
+refresh: alice 1 asks
+== plans
+# snippet:plans
+-- three exports of acme, two of globex
+acme exports
+acme exports
+globex exports
+# snippet:end

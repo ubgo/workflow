@@ -1,0 +1,299 @@
+# Schedules and limits
+
+Every night at half past two Maria's shop writes a report. On Friday evening the server stopped, and nobody noticed until Monday morning. How many reports should there be on Monday: three, one or none? And a seller asks for ten payouts at once, but the bank takes one at a time. Which one goes first, and what do the other nine do meanwhile?
+
+A **schedule** decides when a run starts. A **limit** decides how many runs go on at once. Both hold for all your workers together, on however many machines. How to declare them is in [Workers and storage](../start/workers.md#schedules). This page says what exactly they do. The program is [examples/schedules-and-limits](../../examples/schedules-and-limits/main.go).
+
+## A tick
+
+A schedule has a flow, a name, a time and an input. Each time it is due is a **tick**, and a tick starts one run. The run's key is made from the schedule's name and the tick, so ten workers that see the same tick start one run between them.
+
+The time is a [cron expression](https://pkg.go.dev/github.com/ubgo/workflow/cron#Parse) with five fields, or `@hourly`, `@daily` and the like, or `@every 90m`. If you do not want to write the fields yourself, [`cron.DailyAt("02:30")`](https://pkg.go.dev/github.com/ubgo/workflow/cron#DailyAt) does it, and [`cron.Describe`](https://pkg.go.dev/github.com/ubgo/workflow/cron#Describe) says an expression in words.
+
+<!-- snippet: examples/schedules-and-limits/main.go#schedules -->
+```go
+var berlin = zone("Europe/Berlin")
+
+func zone(name string) *time.Location {
+	loc, err := cron.LoadZone(name)
+	if err != nil {
+		panic(err)
+	}
+	return loc
+}
+
+// nightly is half past two at night, in Berlin.
+var nightly = cron.Spec{Expr: "30 2 * * *", Loc: berlin}
+```
+
+Without `Loc` the time is UTC. It is never the zone of the machine. In a small container the names of the zones may be missing. Then import `github.com/ubgo/workflow/cron/tzdata`, which brings them along.
+
+The flow reads its tick with [`workflow.Info(ctx).Tick`](https://pkg.go.dev/github.com/ubgo/workflow#RunInfo). That is the planned time, also when the run starts late.
+
+## Ticks that were missed
+
+A tick is late when no worker looked in time. What happens then is the schedule's [`Misfire`](https://pkg.go.dev/github.com/ubgo/workflow#Misfire) rule:
+
+<!-- snippet: examples/schedules-and-limits/main.go#misfire -->
+```go
+workflow.Schedule(fl, "newest", nightly, "FireOnce"),
+workflow.Schedule(fl, "none", nightly, "Skip", workflow.Misfire(workflow.Skip, 0)),
+workflow.Schedule(fl, "every", nightly, "FireAll", workflow.Misfire(workflow.FireAll, 0)),
+workflow.Schedule(fl, "recent", nightly, "FireAll, two days", workflow.Misfire(workflow.FireAll, 48*time.Hour)),
+```
+
+From Friday evening to Monday morning three nights were missed:
+
+<!-- snippet: examples/schedules-and-limits/output.txt#outage -->
+```text
+-- Monday 09:00, nobody looked since Friday evening
+FireAll, two days: report for 2027-01-10
+FireAll, two days: report for 2027-01-11
+FireAll: report for 2027-01-09
+FireAll: report for 2027-01-10
+FireAll: report for 2027-01-11
+FireOnce: report for 2027-01-11
+-- Tuesday 02:30
+FireAll, two days: report for 2027-01-12
+FireAll: report for 2027-01-12
+FireOnce: report for 2027-01-12
+Skip: report for 2027-01-12
+```
+
+| Rule | Take it when |
+|---|---|
+| `FireOnce`, if you say nothing | the newest run makes the older ones pointless: a report on the current state, a clean-up, a sync |
+| `Skip` | late is worse than never: a mail that says "good morning" |
+| `FireAll` | each tick has work of its own: the invoices of *that* day |
+
+The second value is a window. With 48 hours, only ticks of the last two days are made up. For `FireAll` always think about it: a schedule that fires each minute missed about 3,700 ticks from Friday to Monday.
+
+A tick up to a minute late still counts as on time, whatever the rule says. So a deploy that takes half a minute loses nothing, not even with `Skip`.
+
+## The night the clock changes
+
+In March an hour is missing, and in October one comes twice. The library follows one idea: **a daily job runs once a day, and an hourly job runs once an hour.**
+
+<!-- snippet: examples/schedules-and-limits/main.go#dst -->
+```go
+for _, expr := range []string{"30 2 * * *", "30 * * * *"} {
+	s, err := cron.Parse(expr)
+	if err != nil {
+		return err
+	}
+	for _, night := range []time.Time{
+		time.Date(2027, 3, 28, 1, 0, 0, 0, berlin),    // at 2 the clock goes to 3
+		time.Date(2027, 10, 31, 1, 0, 0, 0, berlin)} { // at 3 the clock goes back to 2
+		fmt.Fprintf(w, "%-10s %s:", expr, night.Format("2 Jan"))
+		for _, at := range s.Between(night, night.Add(4*time.Hour), berlin, 10) {
+			fmt.Fprint(w, " ", at.Format("15:04 MST"))
+		}
+		fmt.Fprintln(w)
+	}
+}
+```
+
+<!-- snippet: examples/schedules-and-limits/output.txt#dst -->
+```text
+30 2 * * * 28 Mar: 03:00 CEST
+30 2 * * * 31 Oct: 02:30 CEST
+30 * * * * 28 Mar: 01:30 CET 03:30 CEST 04:30 CEST 05:30 CEST
+30 * * * * 31 Oct: 01:30 CEST 02:30 CEST 02:30 CET 03:30 CET
+```
+
+Half past two does not exist on 28 March, so the daily job runs at the first moment after the gap. On 31 October it exists twice, and the job takes the first one. The hourly job just goes on with real time.
+
+One trap comes from cron itself: when you restrict both the day of the month *and* the day of the week, it fires on either. `0 9 13 * FRI` is each 13th and each Friday, not Friday the 13th.
+
+## When the run of the last tick still goes on
+
+Usually nothing special: the new tick starts a second run beside it. [`SkipIfRunning`](https://pkg.go.dev/github.com/ubgo/workflow#SkipIfRunning) leaves the tick out instead. Here a run asks somebody to count the stock, each hour, and waits for the answer:
+
+<!-- snippet: examples/schedules-and-limits/main.go#overlap -->
+```go
+workflow.Schedule(stock, "hourly", cron.Spec{Expr: "@hourly"}, "lamps", workflow.SkipIfRunning()),
+```
+
+<!-- snippet: examples/schedules-and-limits/output.txt#overlap -->
+```text
+-- 19:00
+count, please, 19:00
+-- 20:00
+(nothing)
+-- 21:00
+(nothing)
+-- the first count is done
+(nothing)
+-- 22:00
+count, please, 22:00
+```
+
+At eight and at nine nobody was asked again. A run that waits still goes on. A run that failed does not, so one broken night does not stop the schedule for ever.
+
+If a hundred schedules fire at midnight, spread them. [`Jitter`](https://pkg.go.dev/github.com/ubgo/workflow#Jitter)`(10*time.Minute)` starts each run up to ten minutes after its tick, always the same distance for the same tick. The tick that the flow reads stays midnight.
+
+## Change a schedule while it runs
+
+A schedule is a row in the store. Your code writes it when a worker starts, and an operator may change it:
+
+<!-- snippet: examples/schedules-and-limits/main.go#operate -->
+```go
+run, err := eng.TriggerSchedule(ctx, "report", "nightly") // now, once more
+if err != nil {
+	return err
+}
+if err := eng.PauseSchedule(ctx, "report", "nightly", true); err != nil {
+	return err
+}
+all, err := eng.Schedules(ctx)
+if err != nil {
+	return err
+}
+for _, s := range all {
+	fmt.Fprintln(w, s.Def.Flow, s.Def.Name, "next", s.Next.In(berlin).Format("Mon 15:04"), "paused:", s.Paused)
+}
+```
+
+<!-- snippet: examples/schedules-and-limits/output.txt#operate -->
+```text
+report nightly next Sat 02:30 paused: true
+-- the run that was triggered
+acme: report for 2027-01-08
+```
+
+- **Trigger** starts a run now. The next tick stays where it was.
+- **Pause** stops the ticks until you call it again with `false`. What was missed meanwhile follows the `Misfire` rule.
+- **Delete** removes the row. If a worker still declares the schedule, it writes it again at its next start. So remove the line of code first, and delete the row after the last old worker is gone.
+
+**When you change it in code, raise its [`Revision`](https://pkg.go.dev/github.com/ubgo/workflow#Revision).** During a deploy, old and new workers declare different things, and the highest revision wins. If you forget it, the new worker does not start:
+
+<!-- snippet: examples/schedules-and-limits/output.txt#revision -->
+```text
+workflow: misuse: schedule nightly of flow report is declared otherwise under revision 0: raise its Revision
+```
+
+A tick starts the version of the flow that all workers have. A new version takes over when the last old worker is gone, see [Production](../start/production.md#a-deploy-and-taking-it-back).
+
+## Who holds a place
+
+A limit is a number and a key. At most that many runs with the same key go on at once. The others stay `queued`. A run takes its place when a worker first takes it, and gives it back when it ends. In between it may wait three days for a person, and it holds its place all that time. Often that is what you want: one open payout per seller. If you only want to protect a machine or an API from too much work at once, add [`ReleaseWhileWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#ReleaseWhileWaiting).
+
+Two flows ask a person to say yes. Both have a limit of 1 per seller, and only one of them gives its place back while it waits:
+
+<!-- snippet: examples/schedules-and-limits/output.txt#hold -->
+```text
+-- two payouts of one seller, at most 1 at once
+hold: alice 1 asks
+release: alice 1 asks
+release: alice 2 asks
+```
+
+The second run of `hold` starts when the first one has its answer. A run that gave its place back needs one again to go on, and may have to queue for it.
+
+| The run | Holds its place? |
+|---|---|
+| is queued | no |
+| runs | yes |
+| waits, sleeps, or pauses before a retry | yes, unless `ReleaseWhileWaiting` |
+| failed or changed | no. It takes one again when it goes on |
+| done or cancelled | no |
+
+## Two limits at once
+
+One payout per seller, and three in all, because the bank says so:
+
+<!-- snippet: examples/schedules-and-limits/main.go#two -->
+```go
+payout := workflow.Define("payout", body(t.paper, "payout"), workflow.Accepts(Yes)).
+	LimitBy(1, seller).
+	LimitBy(3, func(Payout) string { return "payouts" })
+```
+
+Four sellers ask for two payouts each:
+
+<!-- snippet: examples/schedules-and-limits/output.txt#two -->
+```text
+-- four sellers with two payouts each, at most 1 a seller and 3 in all
+payout: alice 1 asks
+payout: bob 1 asks
+payout: carol 1 asks
+```
+
+A run takes all its places or none. The second payout of alice does not hold one of the three places while it waits for the first. So two limits cannot block each other.
+
+**A key is shared by every flow that makes the same text.** That is useful when two flows call the same bank. It is a surprise when two flows both use the bare number of a customer. Put a word in front, as in `"seller:"`.
+
+The order in which waiting runs get a free place is roughly the order in which they were due. Do not build on it. If payouts must happen in a strict order, put them into one flow, one after the other.
+
+## Skip instead of wait
+
+Sometimes a second run is pointless while the first one works, such as two refreshes of the same page:
+
+<!-- snippet: examples/schedules-and-limits/main.go#skip -->
+```go
+refresh := workflow.Define("refresh", body(t.paper, "refresh"), workflow.Accepts(Yes)).
+	LimitBy(1, func(p Payout) string { return "refresh:" + p.Seller }, workflow.SkipWhenFull())
+```
+
+<!-- snippet: examples/schedules-and-limits/main.go#skipped -->
+```go
+if _, err := refresh.Start(ctx, eng, Payout{"alice", 1}); err != nil {
+	return err
+}
+_, err := refresh.Start(ctx, eng, Payout{"alice", 1})
+fmt.Fprintln(w, "skipped:", errors.Is(err, workflow.ErrSkipped))
+```
+
+<!-- snippet: examples/schedules-and-limits/output.txt#skip -->
+```text
+skipped: true
+```
+
+With [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) no run is made, and `Start` says so with [`ErrSkipped`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). Runs that are queued count here too. Do not use it for work that must be done: the first run may have read its data before the change that the second one was about.
+
+## Another number for each customer
+
+`LimitBy` has one number for all keys. When each shop pays for its own number, let the worker ask for it:
+
+<!-- snippet: examples/schedules-and-limits/main.go#maxof -->
+```go
+byPlan := engine.MaxOf("shop:", func(ctx context.Context, key string) (engine.Limit, error) {
+	n, err := readPlan(ctx, strings.TrimPrefix(key, "shop:")) // your own table
+	if err != nil {
+		return engine.Limit{}, err // the cap it had stays
+	}
+	return engine.Max(n), nil
+})
+```
+
+Give it to `eng.Worker(byPlan)`. Acme pays for two exports at once, globex for one:
+
+<!-- snippet: examples/schedules-and-limits/output.txt#plans -->
+```text
+-- three exports of acme, two of globex
+acme exports
+acme exports
+globex exports
+```
+
+It is asked when a run is about to take its place, so a new plan counts from the next run on. Give it to every worker, and keep it fast. If it fails, the last number stays. For a single change by hand there is [`SetLimit`](../guides/operations.md#change-a-limit).
+
+## A limit is not a rate
+
+"At most 5 at once" is not "at most 5 a second". Five calls that take 10 milliseconds each are 500 a second. When a provider counts requests per second, use [`lib/ratelimit`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit) inside the flow or the action. It holds the run until there is room, without a slot. Its counters live in memory or, for several workers, in the SQL store.
+
+And [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots) is something else again: how much *one worker* does at once, whatever the keys are.
+
+## Pitfalls
+
+- **A flow that calls itself under its own limit.** The child waits for a place that its parent holds, for ever. Add `ReleaseWhileWaiting`.
+- **A limit of 1 on a flow that waits for people.** One person on holiday stops the whole line.
+- **One key for everything.** All starts and ends take turns at one row. Fine for hundreds of runs a minute, and slow for hundreds a second.
+- **The day of the report from the clock.** Take it from the tick, in your own zone.
+- **The work of a tick in the schedule's input.** The input is always the same. What changes from tick to tick is only the tick.
+
+## Next
+
+- [Workers and storage](../start/workers.md): declare a schedule, a queue and a limit.
+- [Operations](../guides/operations.md): pause, trigger and change them by hand.
+- [Production](../start/production.md): what to watch.
