@@ -182,22 +182,22 @@ func runSaga(ctx context.Context, w io.Writer, dir string) error {
 	for _, refundErr := range []error{nil, errors.New("the connection broke")} {
 		charge, courier, refund := open(w, "charge"), open(w, "courier"), open(w, "refund")
 		place := PlaceOrUndo(charge, courier, refund)
-		try := func(what string, opts ...workflow.InlineOption) {
+		try := func(what string, id workflow.RunID, opts ...workflow.InlineOption) {
 			fmt.Fprintln(w, what)
-			out, err := workflow.RunInline(ctx, place, order, append(opts, workflow.Store(filestore.Dir(dir)), workflow.RunIDOf("order-44"))...)
+			out, err := workflow.RunInline(ctx, place, order, append(opts, workflow.Store(filestore.Dir(dir)), workflow.RunIDOf(id))...)
 			if err != nil {
 				out = strings.ReplaceAll(err.Error(), "\n", ", and ")
 			}
 			fmt.Fprintln(w, "  =>", out)
 		}
 		courier.down, refund.down = errors.New("no driver today"), refundErr
-		try("friday")
+		try("friday", "order-44")
 		courier.down, refund.down = nil, nil
-		try("monday, reset from the courier", workflow.ResetFrom("courier#0"))
+		try("monday, reset from the courier", "order-44", workflow.ResetFrom("courier#0"))
 		if refundErr != nil {
-			try("reset from the refund", workflow.ResetFrom("refund#0"))
+			try("reset from the refund", "order-44", workflow.ResetFrom("refund#0"))
 		}
-		try("reset from the charge", workflow.ResetFrom("charge#0"))
+		try("a new run", "order-44-again")
 		if err := os.RemoveAll(dir); err != nil {
 			return err
 		}

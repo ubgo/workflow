@@ -296,7 +296,7 @@ func TestFlows(t *testing.T) {
 
 ## Names
 
-If your app uses something that is not in the table below, do not plan its move yet: what happens to it is not decided. That holds for the drivers too. Storage in memory, on SQLite and on Postgres is there, see [Workers and storage](../start/workers.md); if your app uses another driver, wait. An app that only wants to try v0.3 can start with `RunInline`.
+The first table has what v0.3 has under another name or in another form. The second has what v0.3 does not have, and what to write instead. An app that only wants to try v0.3 can start with `RunInline`.
 
 | v0.2 | v0.3 | What differs |
 |---|---|---|
@@ -335,6 +335,42 @@ If your app uses something that is not in the table below, do not plan its move 
 | packages `clock` and `cron` | the same paths | the same code |
 
 `Start`, `Send`, limits and schedules work through a host, the part that runs flows on workers. See [Workers and storage](../start/workers.md).
+
+## Drivers
+
+| v0.2 driver | In v0.3 |
+|---|---|
+| memory | the package `memory` |
+| `sqlstore` on SQLite or Postgres | `sqlstore`, with tables of its own beside the old ones |
+| `sqlstore` on MySQL | `sqlstore` too. Run your own tests on it before the change-over |
+| the driver for an outside workflow engine | none. Move to `sqlstore` on a Postgres of your own |
+| `redis` | none yet. Stay on v0.2, or move to `sqlstore` |
+
+## What v0.3 does not have
+
+The code of v0.2 stays at its tags, so an app that needs one of these can stay there.
+
+| v0.2 | What to do in v0.3 |
+|---|---|
+| Job chains, `Then` | call one flow after another with [`Call`](https://pkg.go.dev/github.com/ubgo/workflow#Call); a chain is just code |
+| `ClosureJob`, `EnqueueClosure` | `Define` a flow, since a closure is gone after a restart; or `RunInline` for work inside one process |
+| `DataStore`, `GetData`, `SetData` | a table of your own, read and written in a `Do` |
+| `SignalWaiting` | `Send`. The signal is kept until a `Wait` takes it |
+| `DefineObject`, `CallObject` | a flow with a `Key` that loops on `Wait`, with [`ContinueAsNew`](https://pkg.go.dev/github.com/ubgo/workflow#ContinueAsNew) when it lives long |
+| `dsl`: workflows and machines as JSON | Go code |
+| `EnqueuePartitions` | one `Start` with a key per partition, or a `Spawn` |
+| `Datasets`, `LineageStore` | start the flow where your app changes the data |
+| `DisableStore`, `AutoDisable` | a flag of your own, read in a `Run` before the call |
+| `ForceComplete`, `ForceFail` | cancel the run, or fix the cause and [continue it](../concepts/recovery.md) |
+| `EditRun` on a delayed run | cancel it, and start it again with the right input |
+| `Reschedule` on a delayed run | cancel it, and start it again with a new `At` |
+| `InEnvironment`, `LocalCron`, `LimitRuns`, `OneShot` | make the schedule only where it is wanted; for one start at one time, `Start` with `At` |
+| `schedexport` | the worker fires the schedules |
+| `WorkerScaler`, `Balancer`, `Recycle` | a fixed number of slots per worker, and the restart rule of your process manager |
+| `regional` | one store per region. Your code chooses which one gets the `Start` |
+| `cutover` | [the order of a move](#the-order-of-a-move) |
+
+If your app uses something that is in neither table, search for it on [pkg.go.dev](https://pkg.go.dev/github.com/ubgo/workflow) before you plan the move.
 
 ## It looks the same, but
 
@@ -379,7 +415,7 @@ If the pause would be too long for your app, do not set a date yet, and wait for
 
 ## Still to come: the cutover on a database
 
-The last part of this guide is still to come. It will show a change-over with a shorter pause, on a database that holds runs of v0.2:
+The part of the library that lets both versions work beside each other on one database is not built yet. When it is, this guide will show a change-over with a shorter pause:
 
 - **Keys**: how a key held by an old run stops a new run under the same key.
 - **Limits**: how the old runs count against the limits of the new ones.

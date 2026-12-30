@@ -136,43 +136,64 @@ func TestTheLinkMatters(t *testing.T) {
 		opts := []workflow.InlineOption{workflow.Store(filestore.Dir(t.TempDir())), workflow.RunIDOf("r")}
 		_, _ = workflow.RunInline(t.Context(), fl, Order{}, opts...)
 		courier.down = nil
-		_, err := workflow.RunInline(t.Context(), fl, Order{}, append(opts, workflow.ResetFrom("courier#0"))...)
-		if linked { // refused: it would have to start from the charge
-			if !errors.Is(err, workflow.ErrMisuse) || charge.did != 1 {
-				t.Fatalf("%v, %d charges", err, charge.did)
-			}
-			_, err = workflow.RunInline(t.Context(), fl, Order{}, append(opts, workflow.ResetFrom("charge#0"))...)
+		out, err := workflow.RunInline(t.Context(), fl, Order{}, append(opts, workflow.ResetFrom("courier#0"))...)
+		if charge.did != 1 || refund.did != 1 {
+			t.Errorf("linked %v: %d charges, %d refunds", linked, charge.did, refund.did)
 		}
-		if err != nil {
-			t.Fatal(err)
+		if linked && (!errors.Is(err, workflow.ErrMisuse) || courier.did != 0) {
+			t.Errorf("the reset was not refused: %q, %v, %d parcels", out, err, courier.did)
 		}
-		if paid := charge.did - refund.did; paid != map[bool]int{true: 1, false: 0}[linked] {
-			t.Errorf("linked %v: the customer paid for %d orders", linked, paid)
+		if !linked && (err != nil || courier.did != 1) { // the free lamp the page warns of
+			t.Errorf("without the link: %q, %v, %d parcels", out, err, courier.did)
 		}
 	}
 }
 
-// Both words of a person who looked at the provider's page do what the guide
-// says of them.
-func TestWhatThePersonSaw(t *testing.T) {
-	for name, c := range map[string]struct {
-		say     []workflow.InlineOption
-		charges int
-	}{
-		"it went back":       {[]workflow.InlineOption{workflow.ResetFrom("charge#0"), workflow.NextKey("charge#0")}, 2},
-		"it did not go back": {[]workflow.InlineOption{workflow.ResetFrom("courier#0"), workflow.KeepCompensated("charge#0")}, 1},
-	} {
-		var w bytes.Buffer
-		charge, courier, refund := open(&w, "charge"), open(&w, "courier"), open(&w, "refund")
-		courier.down, refund.down = errors.New("no driver today"), errors.New("the connection broke")
-		opts := []workflow.InlineOption{workflow.Store(filestore.Dir(t.TempDir())), workflow.RunIDOf("r")}
-		fl := PlaceOrUndo(charge, courier, refund)
-		if _, err := workflow.RunInline(t.Context(), fl, Order{}, opts...); err == nil {
-			t.Fatal("it shipped")
-		}
-		courier.down = nil
-		if out, err := workflow.RunInline(t.Context(), fl, Order{}, append(opts, c.say...)...); err != nil || out != "courier-1" || charge.did != c.charges {
-			t.Errorf("%s: %q %v, %d charges\n%s", name, out, err, charge.did, &w)
-		}
+// After a refund, done or unknown, no reset makes the charge or the parcel
+// again. Only the refund with the unknown end can be asked again, and only once.
+func TestOnlyForwardAfterARefund(t *testing.T) {
+	for name, unknown := range map[string]bool{"done": false, "unknown": true} {
+		t.Run(name, func(t *testing.T) {
+			var w bytes.Buffer
+			charge, courier, refund := open(&w, "charge"), open(&w, "courier"), open(&w, "refund")
+			courier.down = errors.New("no driver today")
+			if unknown {
+				refund.down = errors.New("the connection broke")
+			}
+			opts := []workflow.InlineOption{workflow.Store(filestore.Dir(t.TempDir())), workflow.RunIDOf("r")}
+			reset := func(o ...workflow.InlineOption) error {
+				_, err := workflow.RunInline(t.Context(), PlaceOrUndo(charge, courier, refund), Order{}, append(o, opts...)...)
+				return err
+			}
+			if err := reset(); err == nil {
+				t.Fatal("it shipped")
+			}
+			courier.down, refund.down = nil, nil
+			refused := func(when string) {
+				t.Helper()
+				for _, o := range [][]workflow.InlineOption{
+					{workflow.ResetFrom("~start")},
+					{workflow.ResetFrom("charge#0")},
+					{workflow.ResetFrom("charge#0"), workflow.NextKey("charge#0")},
+					{workflow.ResetFrom("courier#0")},
+				} {
+					if err := reset(o...); !errors.Is(err, workflow.ErrMisuse) {
+						t.Errorf("%s: a reset was not refused: %v", when, err)
+					}
+				}
+			}
+			refused("at first")
+			err := reset(workflow.ResetFrom("refund#0"))
+			if unknown == errors.Is(err, workflow.ErrMisuse) {
+				t.Errorf("reset from the refund: %v", err)
+			}
+			refused("after the reset from the refund")
+			if err := reset(workflow.ResetFrom("refund#0")); !errors.Is(err, workflow.ErrMisuse) {
+				t.Errorf("a refund that is done was asked again: %v", err)
+			}
+			if charge.did != 1 || refund.did != 1 || courier.did != 0 {
+				t.Errorf("%d charges, %d refunds, %d parcels\n%s", charge.did, refund.did, courier.did, &w)
+			}
+		})
 	}
 }

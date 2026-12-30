@@ -81,7 +81,7 @@ A reset from a call keeps every call that began before it, and runs that call an
 - **Children start again**, each from its first line, when the `Call` or `Spawn` that made them runs again. See [Children](children.md#when-a-child-failed).
 - **The old attempt stays in the history**, so you can see later what happened.
 
-A run that is done can be reset too. A cancelled one cannot.
+A run that is done can be reset too. A cancelled one cannot, and one that gave something back [only goes forward](#after-a-refund-a-run-only-goes-forward).
 
 ## Which key a call sends
 
@@ -198,7 +198,11 @@ func PlaceOrUndo(charge, courier, refund workflow.Action[Order, string]) workflo
 }
 ```
 
-Two calls make the link between a refund and its charge. [`LastCall`](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) names the call that was just made. [`Compensating`](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) gives a `ctx` whose calls are saved as "this undoes that". Both work for a `Do`, a `Run` and a `Call`. They do not work for a `Spawn`: each of its children undoes its own work. When a `Call` was undone, a later reset starts a new child with new keys. It changes nothing about how the refund runs. It matters later, when somebody resets this run:
+Two calls make the link between a refund and its charge. [`LastCall`](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) names the call that was just made. [`Compensating`](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) gives a `ctx` whose calls are saved as "this gives that back". Both work for a `Do`, a `Run` and a `Call`. They do not work for a `Spawn`: each of its children undoes its own work. The link changes nothing about how the refund runs. It matters later, when somebody wants to reset this run.
+
+### After a refund, a run only goes forward
+
+On Monday there is a driver again. A reset from the courier would keep the charge and send the lamp. But the money went back on Friday, so Alice would get it for nothing. The run knows this from the link, and refuses:
 
 <!-- snippet: examples/recovery/output.txt#saga -->
 ```text
@@ -208,16 +212,29 @@ friday
   refund: key refund~h1079#0, done: refund-1
   => courier#0: no driver today
 monday, reset from the courier
-  => workflow: misuse: the reset would be moved from courier#0 to charge#0: refund#0 undid charge#0, and this reset would forget it; from there on the flow runs again (last time: charge#0, courier#0, refund#0). Nothing was changed: to do that, use ResetFrom("charge#0")
-reset from the charge
-  charge: key charge~h1079#0~d1, done: charge-2
+  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 gave back charge#0, or may have, and this reset would forget it; reset from the compensating call or a later one, or start a new run
+a new run
+  charge: key charge~h1079#0, done: charge-2
   courier: key courier~h1079#0, done: courier-1
   => courier-1
 ```
 
-We asked for a reset from the courier. That would have kept the charge and forgotten its refund, and a lamp would go out that nobody paid for. The run knows that the charge was given back, so the reset has to start there. It would take Alice's money again, so **`RunInline` does not do it on its own**: it changes nothing, and names the reset that does it. We said yes with `ResetFrom("charge#0")`. The new charge has a new key, because the old one would only bring back the payment that was refunded. Without the link the lamp would have been free.
+The rule has two halves. A run in which something was given back, or may have been, takes no reset that would **do the given-back thing again**, and none that would **forget that it was given back**. So neither the courier nor the charge is a place to start from any more. Nothing was changed by the refused reset, and the message says what was given back.
 
-What if the refund itself had no clear end? Here the connection broke while it was sent. Perhaps Alice has her money, perhaps not. Then the reset is refused:
+If Alice still wants the lamp, **start a new run**, with an id of its own. It charges her again, and that is right, because her first payment went back. The keys on this page are printed without the part that belongs to the run. In full, the two charges have different keys, so the bank saw a new request and answered `charge-2`.
+
+Look at the whole old run before you start a new one. **A new run does everything again, also what still stands.** Say an order pays three sellers, and only the third payment was given back. A new run pays the first two a second time. Two things protect you:
+
+- Give back everything when you give back something, as the loop above does.
+- For a payment that must never be made twice, send the provider an id from your own data as well, such as the order and the seller. Before you pay, look for a payment with that id that was not given back. The key cannot do this, because a new run has new keys.
+
+On a [worker](../start/workers.md), a failed run also keeps the `Key` it was started with. Cancel it first, and then start the new one under that key.
+
+The rule is about every effect that was given back, not only about money. A run that only released a seat goes forward too. You can still **resume** such a run, reset it from a call that came after the last undo, and reset a run whose undo never started.
+
+### Nobody knows whether the money went back
+
+Here the connection broke while the refund was sent. Perhaps Alice has her money, perhaps not:
 
 <!-- snippet: examples/recovery/output.txt#unknown -->
 ```text
@@ -227,25 +244,27 @@ friday
   refund: key refund~h1079#0, NO: the connection broke
   => courier#0: no driver today, and refund#0: the connection broke
 monday, reset from the courier
-  => workflow: misuse: nobody knows whether refund#0 undid charge#0: check the provider, and reset from charge#0 with NextKey("charge#0") when it was undone, or from courier#0 with KeepCompensated("charge#0") when it was not; or reset from refund#0 so it runs again under its own key
+  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 gave back charge#0, or may have, and this reset would forget it; reset from the compensating call or a later one, or start a new run
 ```
 
-This is a question for a person: look at the provider's page. The message names three ways on:
-
-- **The money went back.** [`NextKey`](https://pkg.go.dev/github.com/ubgo/workflow#NextKey)`("charge#0")` beside `ResetFrom("charge#0")` charges again under a new key.
-- **The money did not go back.** [`KeepCompensated`](https://pkg.go.dev/github.com/ubgo/workflow#KeepCompensated)`("charge#0")` beside `ResetFrom("courier#0")` keeps the charge and goes on from the courier. If you are wrong, the lamp goes out unpaid.
-- **Send the refund again** under its own key, when the refund sends its `CallKey` to a provider that still knows it. Here you need not know what happened, so we take this one. Then the refund is certain, and the order can start again from its charge:
+The refund *may* have been done, so the rule holds. But one more reset is allowed: **from the refund itself**. It goes out again under its own key, so a provider that did it the first time only repeats its answer:
 
 <!-- snippet: examples/recovery/output.txt#settled -->
 ```text
 reset from the refund
   refund: key refund~h1079#0, done: refund-1
   => courier#0: no driver today
-reset from the charge
-  charge: key charge~h1079#0~d1, done: charge-2
+a new run
+  charge: key charge~h1079#0, done: charge-2
   courier: key courier~h1079#0, done: courier-1
   => courier-1
 ```
+
+Now the refund is certain. The run still ended with the courier's error, since no lamp was sent, and a new run could follow.
+
+- **Do not start the new run before the refund is certain.** If the money did not go back, Alice would pay for two lamps.
+- **A refund that sends no key is not sent again.** Look at the provider's page. If the money did not go back, send it by hand.
+- **A refund that is done is not made again**, also not when you reset from it.
 
 A preview of a reset, and undoing a run that is already done, come with the page "Operations".
 
@@ -254,7 +273,8 @@ A preview of a reset, and undoing a run that is already done, come with the page
 - **Running it again and hoping.** A failed call keeps its failure. Use `ResetFrom` with the name in the message. A child's failure shows two, as in `flight#0: book#0: airline down`: take the first, which is the parent's own call.
 - **A decline without `Permanent`.** After the reset the old key goes out, and the provider repeats its old no.
 - **`Permanent` on a lost connection.** The next key is new, and the customer may pay twice.
-- **An undo with no link.** A later reset keeps an effect that is gone.
+- **An undo with no link.** The run does not know that the money went back. A reset from the courier is allowed, and the lamp is free.
+- **A new run while the old one still works.** A child that the old run left behind, with `Detach` or after a time limit, may still charge. Wait until it ends, or cancel it, before you start again.
 - **A reset from the start to be safe.** It runs the most calls again. Start from the call that failed.
 - **An undo after an unknown failure.** A courier whose reply was lost may be on its way, and the refund would make its parcel a present. Where that matters, undo only when [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent)`(err)` says that nothing was done, and otherwise return the error. [The payment guide](../guides/payment-provider.md#the-refund) shows it.
 - **An undo that fails.** The money is still owed. Give refunds a generous `Retry`, and join the errors as above, so the message shows both.
