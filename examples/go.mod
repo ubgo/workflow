@@ -6,7 +6,7 @@
 // packages that keep runs in a database, admin and its command for the pages
 // on production, operations and the admin page, otel, sentry and recorder for
 // the page on observability, and sqlstore/enginetest, which brings
-// a Postgres driver, for the tests of package reference.
+// a Postgres driver, for the tests of packages reference and internal/hosts.
 //
 // The SQLite driver is older than the one an app should use (v1.46.1 or later,
 // see package sqlstore): go.work gives all modules one version, and the tests
