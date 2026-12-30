@@ -9,7 +9,7 @@ This page goes through her morning. The commands are those of the program `workf
 | Way | Take it for |
 |---|---|
 | the engine: [`eng.Query`, `eng.Resume`, `eng.Reset`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine) | code of your own |
-| the module [`admin`](https://pkg.go.dev/github.com/ubgo/workflow/admin): a JSON API and a web page | people with a browser |
+| the module [`admin`](https://pkg.go.dev/github.com/ubgo/workflow/admin): a JSON API and [a web page](admin.md) | people with a browser |
 | the module [`cli`](https://pkg.go.dev/github.com/ubgo/workflow/cli): the command `workflow` | a terminal and scripts. It calls the JSON API |
 
 ### Who may do what
@@ -308,6 +308,7 @@ ok: true at 2027-01-04T13:00:00Z
 
 ## Next
 
+- [The admin page](admin.md): the same from a browser, and who may see and do what.
 - [Production](../start/production.md): deploys, retention and alerts.
 - [Recovery](../concepts/recovery.md): what a reset does, in detail.
 - [Schedules and limits](../concepts/schedules-and-limits.md): when a tick starts a run, and who waits for whom.

@@ -83,7 +83,9 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 |---|---|---|
 | Be told of each change | [The engine](../layers/engine.md#what-it-does-with-one-order) | [engine](../../examples/engine/main.go) |
 | List and repair runs from code | [The engine](../layers/engine.md#which-method-for-which-question) | [engine](../../examples/engine/main.go) |
-| A web page and a JSON API for runs | [Operations](../guides/operations.md) | [operations](../../examples/operations/main.go) |
+| A web page and a JSON API for runs | [The admin page](../guides/admin.md) | [admin](../../examples/admin/main.go) |
+| Each team sees only its own runs | [The admin page](../guides/admin.md#say-who-it-is-and-what-they-may-do) | [admin](../../examples/admin/main.go) |
+| A record of who changed what | [The admin page](../guides/admin.md#who-changed-what) | [admin](../../examples/admin/main.go) |
 | The same from a terminal | [Operations](../guides/operations.md) | [operations](../../examples/operations/main.go) |
 | Traces and metrics | [`otel`](https://pkg.go.dev/github.com/ubgo/workflow/otel) | - |
 | Failures in an error tracker | [`sentry`](https://pkg.go.dev/github.com/ubgo/workflow/sentry) | - |

@@ -32,6 +32,7 @@ Read these in order. Each builds on the one before it.
 
 - [Writing an action for a payment provider](guides/payment-provider.md): keys, lost replies, a definite no, and refunds, so that nobody pays twice.
 - [Operations](guides/operations.md): find a run that stopped, and resume, reset, move, cancel or undo it.
+- [The admin page](guides/admin.md): put the web page into your app, say who may see and change which run, and read what it shows.
 - [Moving from v0.2](guides/moving-from-v0.2.md): the same app before and after, the old and the new names, what behaves differently, and the change-over on a database.
 
 ## Layers

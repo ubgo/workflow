@@ -1,0 +1,13 @@
+# snippet:rule
+maria sees 6 orders
+bob sees 3 orders
+carol sees 3 orders
+bob opens an order of oslo: 404 Not Found
+bob opens the schedules: 403 Forbidden
+audit: carol asked for runs.cancel, answer 403
+carol cancels an order of her shop: 403 Forbidden
+audit: bob asked for runs.cancel, answer 200
+bob cancels an order of his shop: 200 OK
+mallory opens the list: 401 Unauthorized
+the order of lisbon is cancelled
+# snippet:end
