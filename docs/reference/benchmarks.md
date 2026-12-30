@@ -6,10 +6,10 @@ How fast v0.3 is on Postgres and SQLite, beside v0.2.8 of this library and besid
 
 - **Moving from v0.2.8:** v0.3 was not slower in any test on the same machine. End to end the middle run was 2.4 times as fast. One busy limit key is about equal.
 - **Against River, plain jobs:** River writes jobs 2 to 3 times as fast. With its pause between two fetches set to 2 ms, it runs them 8 times as fast.
-- **Why:** v0.3 sends about 32 statements to the database for one job, `BEGIN` and `COMMIT` included. It writes the run, takes it, asks for its limits and a cancel, and saves its end, each in a transaction of its own, and it reads the run again each time.
+- **Why:** v0.3 sends about 32 statements to the database for one job, `BEGIN` and `COMMIT` included (counted by `pg_stat_statements` over 6,000 jobs, at commit `5b723656`). It writes the run, takes it, asks for its limits and a cancel, and saves its end, each in a transaction of its own, and it reads the run again each time.
 - **What comes next:** v0.3.1 is planned to send about half as many. A first version ran at best 2.7 times as many jobs, on a shared and busy machine. That is not a promise, and River would still be about 3 times as fast.
 - **A long queue costs some speed.** With 1,000,000 other jobs waiting, v0.3 ran 16 % fewer jobs a second, and a single job took twice as long to start (17.6 ms, not 8.7 ms).
-- **A signal wakes a run in about 5 ms**, but on a machine with a slow disk 1 in 20 took longer than 100 ms.
+- **A signal wakes a run in about 5 ms**, but on one machine, probably one with a disk that stalls at times, 1 in 20 took longer than 100 ms.
 
 With longer jobs the difference to River shrinks. 16 slots with jobs of 50 ms can run at most 320 a second in any library. v0.3 stays below that, since a slot is also busy while the job is taken and saved. More slots help until the database is full. We did not measure this. If you need thousands of small jobs a second on one database, River is the better choice today.
 
@@ -54,7 +54,7 @@ There are 10,000 jobs here and not 100,000, because v0.2.8 did not finish 100,00
 | v0.3 | 157 (156 to 159) | 10 |
 | v0.2.8 | 131 (117 to 131) | 10 |
 
-In an earlier test, with each version on a machine of its own, v0.3 was the slower one, 93 jobs a second against 121. Take the two as about equal. One busy key is slow in both versions: 10 at once with 10 ms each could reach 1,000 jobs a second.
+Before that, in two separate runs on different machines and with an older state of v0.3, v0.3 was the slower one, 93 jobs a second against 121. Take the two as about equal. One busy key is slow in both versions: 10 at once with 10 ms each could reach 1,000 jobs a second.
 
 ### Wake a waiting run
 
@@ -128,12 +128,12 @@ One claim takes 10 runs.
 
 ### Flows with ten saved calls
 
-10,000 runs, each with 10 calls that do nothing. The second line is SQLite, on another machine, and without the wait for the disk.
+10,000 runs, each with 10 calls that do nothing. The second line is SQLite, on another machine, at the later commit, and without the wait for the disk.
 
 | Storage | Runs a second | Calls a second |
 |---|---|---|
 | Postgres | 75 (73 to 76) | 746 (725 to 758) |
-| SQLite | 126 (124 to 126) | 1255 (1243 to 1263) |
+| SQLite | 126 (124 to 126) | 1,255 (1,243 to 1,263) |
 
 ### Wake latency
 
@@ -142,7 +142,7 @@ One claim takes 10 runs.
 | LISTEN/NOTIFY | 5.79 ms (5.74 ms to 6.06 ms) | 97.00 ms (50.33 ms to 126.33 ms) | 201.37 ms (166.36 ms to 244.94 ms) | 95.2 % (93.5 % to 97.3 %) |
 | polling only | 498.60 ms (497.96 ms to 505.41 ms) | 980.11 ms (977.97 ms to 981.19 ms) | 1034.02 ms (1018.64 ms to 1034.46 ms) | 9.1 % (8.3 % to 9.5 %) |
 
-On this machine about 1 signal in 20 took longer than 100 ms. Our goal was at most 1 in 100, so v0.3.0 misses it here. On the machine of the [v0.2.8 comparison](#wake-a-waiting-run) all signals to v0.3 came under 100 ms. The cause is the disk of that machine, not the library. In a second test on the same type of machine a plain `INSERT` of one row was as slow at times (p99 144 ms), and with Postgres not waiting for the disk (`synchronous_commit = off`) the p99 of a wake fell from 180 ms to 8 ms. A wake needs several commits, so a slow disk shows here first. When nothing wakes the worker, it looks once a second, so half a second is what to expect. [Backends](../layers/backends.md) says how to turn the notice on.
+On this machine about 1 signal in 20 took longer than 100 ms. Our goal was at most 1 in 100, so v0.3.0 misses it here. On the machine of the [v0.2.8 comparison](#wake-a-waiting-run) all signals to v0.3 came under 100 ms. The likely cause is the disk of that machine, which stalls at times. We looked for it later, on another machine of the same type, in two rounds. There a plain `INSERT` of one row was as slow at times (p99 144 and 94 ms). With Postgres not waiting for the disk (`synchronous_commit = off`), the p99 of a wake fell from 180 and 92 ms to 8 and 7 ms. A wake needs several commits, so it feels such a disk more than one write does. On five other machines the p99 was 8 to 23 ms. When nothing wakes the worker, it looks once a second, so half a second is what to expect. [Backends](../layers/backends.md) says how to turn the notice on.
 
 ### One limit key
 
@@ -202,7 +202,7 @@ Each pass reads the whole history of a run again, and so does each new call. So 
 | 1,000,000 | of another flow | 2.29 ms (2.23 ms to 2.32 ms) | 7.17 ms (7.04 ms to 7.37 ms) |
 | 1,000,000 | of the same flow | 2.40 ms (2.37 ms to 2.50 ms) | 7.83 ms (7.38 ms to 8.42 ms) |
 
-The goal is a claim at most 2 times slower with 1,000,000 runs waiting. It is kept: up to 1.4 times on average, and up to 1.9 times at p99.
+The goal is a claim at most 2 times slower with 1,000,000 runs waiting. It is kept here, at p99 only just: 1.4 times on average, and 1.9 times at p99. An earlier run, on another machine and with an older SQLite driver, missed it with 2.04 times at p99.
 
 ### Write and run 100,000 jobs
 
