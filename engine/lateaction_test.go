@@ -1,0 +1,139 @@
+package engine_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// lateSave is lateAnswers whose saves may be answered late too, and which counts
+// the saves and the admissions of the first pass.
+type lateSave struct {
+	*lateAnswers
+	saved           func()
+	saves, admitted int
+	down            error // what the store's clock answers once, from the first claim on
+}
+
+func (b *lateSave) Put(ctx context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
+	err := b.lateAnswers.Put(ctx, run, l, recs...)
+	if b.took.Load() == 1 {
+		b.saves++
+	}
+	b.first(&b.saved)
+	return err
+}
+
+func (b *lateSave) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+	if b.took.Load() == 1 {
+		b.admitted++
+	}
+	return b.lateAnswers.Admit(ctx, a)
+}
+
+func (b *lateSave) Now(ctx context.Context) (time.Time, error) {
+	if b.down != nil && b.took.Load() == 1 {
+		err := b.down
+		b.down = nil
+		b.over.Store(true) // this pass writes nothing: the run comes back at its lease's end
+		return time.Time{}, err
+	}
+	return b.lateAnswers.Now(ctx)
+}
+
+// A call's action does not start once the lease ran out, though the body began in
+// time: the save that it runs, or a Before hook, took too long. It runs once,
+// under the next claim.
+func TestALateSaveBeginsNoAction(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		saves int // of the first pass
+	}{{"the save is answered late", 1}, {"a Before takes long", 0}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newFakeRig(t)
+			be := &lateSave{lateAnswers: newLateAnswers(r.be)}
+			late := func() { r.fk.Advance(lateLease + time.Second); be.over.Store(true) } // the next claim may take the run
+			var hook workflow.Hooks
+			if c.saves == 0 {
+				before := late
+				hook.Before = func(ctx context.Context, _ workflow.CallInfo) context.Context { be.first(&before); return ctx }
+			} else {
+				be.saved = late
+			}
+			eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease), engine.Hook(hook))
+			var under []int32
+			fl := workflow.Define("late-save", func(ctx workflow.Ctx, _ in) (int, error) {
+				return workflow.Run(ctx, "charge", func(context.Context) (int, error) { under = append(under, be.took.Load()); return 1, nil })
+			})
+			h, err := fl.Start(r.ctx, eng, in{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.worker(eng, defs(fl), engine.Slots(1))
+			if _, err := h.Result(r.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(under, []int32{2}) || be.saves != c.saves {
+				t.Errorf("the action ran under the claims %v after %d saves of the first pass, want once, under the second, after %d", under, be.saves, c.saves)
+			}
+		})
+	}
+}
+
+// A run claimed late asks for no slot of its limit, and keeps its place before the
+// runs that were due after it.
+func TestALateClaimKeepsItsPlace(t *testing.T) {
+	r := newFakeRig(t)
+	be := &lateSave{lateAnswers: newLateAnswers(r.be)}
+	be.claimed = func() { r.fk.Advance(lateLease + time.Second) }
+	eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease))
+	var got []string
+	fl := workflow.Define("late-place", func(_ workflow.Ctx, v string) (int, error) { got = append(got, v); return 1, nil }).
+		LimitBy(1, func(string) string { return "k" })
+	var hs []workflow.Handle[int]
+	for _, v := range []string{"first", "second"} {
+		h, err := fl.Start(r.ctx, eng, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hs = append(hs, h)
+		r.fk.Advance(time.Second)
+	}
+	r.worker(eng, defs(fl), engine.Slots(1))
+	for _, h := range hs {
+		if _, err := h.Result(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(got, []string{"first", "second"}) || be.admitted != 0 {
+		t.Errorf("the runs ran in the order %v, and the late pass asked for %d slots; want the order of their starts, and none", got, be.admitted)
+	}
+}
+
+// A late pass that cannot give its run back, because the store does not tell the
+// time, says so: the run comes back when its lease ends.
+func TestALateGiveBackThatFailsIsLogged(t *testing.T) {
+	r := newFakeRig(t)
+	be := &lateSave{lateAnswers: newLateAnswers(r.be)}
+	be.claimed = func() { r.fk.Advance(lateLease + time.Second); be.down = errors.New("the store is down") }
+	eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease))
+	fl := workflow.Define("late-down", func(workflow.Ctx, in) (int, error) { return 1, nil })
+	h, err := fl.Start(r.ctx, eng, in{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.worker(eng, defs(fl), engine.Slots(1))
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if log := r.log.String(); !strings.Contains(log, "give back failed") || !strings.Contains(log, "the store is down") {
+		t.Errorf("the log does not say that the give-back failed:\n%s", log)
+	}
+}

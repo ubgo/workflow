@@ -74,15 +74,15 @@ func (k *keeper) late() bool {
 }
 
 // leasedJournal is the Journal a pass is given: the pass asks it, last before it
-// calls the body, whether the lease still has time (JudgeLease). Once the body
-// runs, only the keeper's loop fences it.
+// calls the body or an action of the flow, whether the lease still has time
+// (JudgeLease). What runs already, only the keeper's loop stops.
 type leasedJournal struct {
 	bounding
 	k *keeper
 }
 
-// JudgeLease cancels the pass's ctx, before it returns, when the fence has come.
-func (j leasedJournal) JudgeLease() { j.k.late() }
+// JudgeLease answers false, the pass's ctx cancelled, when the fence has come.
+func (j leasedJournal) JudgeLease() (held bool) { return !j.k.late() }
 
 // loop renews at ok + lease/3 and, after a failed renewal, again every
 // lease/12, never past the fence: a store that refuses at once is not sent a

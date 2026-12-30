@@ -383,12 +383,17 @@ func (t *attempt) unwound() {
 
 // start saves that the action runs, after everything that can still keep it
 // from running: a panic of host code, a stop of the pass, a clock that fails, a
-// policy whose Until has passed. Nothing runs before that save.
+// policy whose Until has passed. Nothing runs before that save, and nothing
+// after it when the save took longer than the lease had: another worker may
+// have the run by then. The record then says that the action may have acted.
 func (t *attempt) start() error {
 	p := t.p
 	if hp := p.hooked.Load(); hp != nil {
 		t.ended(*hp)
 		return p.halt(*hp)
+	}
+	if err := t.leased(); err != nil { // the Befores took longer than the lease had: nothing is saved
+		return err
 	}
 	if ie := p.interrupted(); ie != nil || p.fault.Load() != nil { // the pass was stopped, or lost its run, while the Befores ran: nothing runs
 		t.ended(p.stopCause(ie))
@@ -415,7 +420,17 @@ func (t *attempt) start() error {
 		t.ended(err)
 		return err
 	}
-	return nil
+	return t.leased()
+}
+
+// leased stops the try when the pass has no lease any more.
+func (t *attempt) leased() error {
+	err := t.p.judgeLease()
+	if err == nil {
+		return nil
+	}
+	t.ended(err)
+	return t.p.halt(err)
 }
 
 // failed ends a try that failed: its error is read once, before the After

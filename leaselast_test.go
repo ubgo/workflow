@@ -12,13 +12,13 @@ import (
 // judged is the journal of a host whose lease ran out while the pass prepared.
 type judged struct {
 	*journal.MemoryJournal
-	judge func()
+	judge func() bool
 	calls []string
 }
 
-func (j *judged) JudgeLease() {
+func (j *judged) JudgeLease() bool {
 	j.calls = append(j.calls, "lease")
-	j.judge()
+	return j.judge()
 }
 
 func (j *judged) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
@@ -33,17 +33,17 @@ func TestTheLeaseIsJudgedLastBeforeTheBody(t *testing.T) {
 	over := errors.New("the lease is over")
 	for _, c := range []struct {
 		name  string
-		judge func(stop context.CancelCauseFunc)
+		judge func(stop context.CancelCauseFunc) bool
 		began bool
 	}{
-		{"held", func(context.CancelCauseFunc) {}, true},
-		{"over", func(stop context.CancelCauseFunc) { stop(over) }, false},
-		{"a panic", func(context.CancelCauseFunc) { panic("no clock") }, false},
+		{"held", func(context.CancelCauseFunc) bool { return true }, true},
+		{"over", func(stop context.CancelCauseFunc) bool { stop(over); return false }, false},
+		{"a panic", func(context.CancelCauseFunc) bool { panic("no clock") }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ctx, stop := context.WithCancelCause(bg)
 			defer stop(nil)
-			st := &judged{MemoryJournal: journal.NewMemoryJournal(), judge: func() { c.judge(stop) }}
+			st := &judged{MemoryJournal: journal.NewMemoryJournal(), judge: func() bool { return c.judge(stop) }}
 			bodies := 0
 			fl := workflow.Define("judged", func(workflow.Ctx, int) (int, error) { bodies++; return 1, nil })
 			b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "judged", Version: 1, Input: []byte("0"), KeyHash: "sha256"})

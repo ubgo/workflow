@@ -205,7 +205,7 @@ func TestALateClaimBeginsNoBody(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r.worker(eng, defs(fl))
+			r.worker(eng, defs(fl), engine.Slots(1)) // no claim is sent while the late pass holds the run: it would be late too
 			if err := recv(t, be.settled, "the first pass's give-back"); err != nil {
 				t.Fatalf("the give-back: %v", err)
 			}
@@ -218,7 +218,10 @@ func TestALateClaimBeginsNoBody(t *testing.T) {
 			if got := be.died(); !slices.Equal(got, []int{0, 0}) {
 				t.Errorf("the claims count %v dead workers, want none", got)
 			}
-			r.eventually("the last pass's end told", func() bool { return len(told.all()) >= len(c.told) && len(told.all()[len(c.told)-1]) == 2 })
+			r.eventually("the end of every pass told", func() bool { // the late one's may come after the next pass's
+				got := told.all()
+				return len(got) >= len(c.told) && !slices.ContainsFunc(got, func(p []string) bool { return len(p) < 2 })
+			})
 			if got := told.all(); !slices.EqualFunc(got, c.told, slices.Equal[[]string]) {
 				t.Errorf("the passes told %v, want %v", got, c.told)
 			}

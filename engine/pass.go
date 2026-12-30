@@ -290,7 +290,7 @@ func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) {
 // though nothing ran. When another worker has the run by now, the give-back is
 // refused by its token and changes nothing.
 func (p *pass) lateBack(ctx context.Context) journal.Observed {
-	p.e.logf(slog.LevelWarn, "the lease ran out before the body began; the run is given back", "run", p.id, "flow", p.c.Row.Flow)
+	p.e.logf(slog.LevelWarn, "the lease ran out before the body began: the run goes back", "run", p.id, "flow", p.c.Row.Flow)
 	cs, err := p.handBack(ctx, 0, nil)
 	if err == nil {
 		p.e.wake.Notify()
@@ -316,6 +316,7 @@ func (p *pass) handBack(ctx context.Context, d time.Duration, needs []string) ([
 	ctx = context.WithoutCancel(ctx)
 	now, err := p.e.now(ctx)
 	if err != nil {
+		p.e.logf(slog.LevelWarn, "give back failed: no clock", "run", p.id, "err", err)
 		return nil, err
 	}
 	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: needs, BodyUnsure: p.ran, BodyKeyed: p.read, Unbegun: !p.went}
