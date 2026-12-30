@@ -42,15 +42,15 @@ func TestStartWithSignalOnARunThatIsThere(t *testing.T) {
 			return hd.Ref()
 		}
 		// answers starts run again with a signal: want is the error, and kept the
-		// deliveries the first run holds after it. The handle names that run; with
-		// another input this asks for the error alone.
+		// deliveries the first run holds after it. The handle names that run, with
+		// another input too.
 		answers := func(t *testing.T, first workflow.RunRef, run, in, delivery string, want error, kept string, opts ...workflow.StartOption) {
 			t.Helper()
 			ref, err := start(run, in, delivery, opts...)
 			if !errors.Is(err, want) || errors.Is(err, workflow.ErrExists) == (want == workflow.ErrRunEnded) {
 				t.Fatalf("%s: %v, want %v", delivery, err, want)
 			}
-			if want != workflow.ErrKeyConflict && ref.ID != first.ID {
+			if ref.ID != first.ID {
 				t.Fatalf("%s: the handle names %s, want %s", delivery, ref.ID, first.ID)
 			}
 			equal(t, "deliveries kept after "+delivery, deliveries(t, eng, first), kept)
@@ -99,8 +99,10 @@ func TestStartWithSignalOnARunThatIsThere(t *testing.T) {
 			if n, err := eng.Prune(t.Context(), h.clk.Now(), 100); err != nil || n == 0 {
 				t.Fatalf("pruned %d: %v", n, err)
 			}
-			if ref, err := start("ends", "in", "evt-5", workflow.KeepKey()); !errors.Is(err, workflow.ErrRunEnded) || ref.ID != first.ID {
-				t.Fatalf("a start on a pruned run's kept key: %v %v, want ErrRunEnded and %s", ref, err, first.ID)
+			for in, want := range map[string]error{"in": workflow.ErrRunEnded, "other": workflow.ErrKeyConflict} {
+				if ref, err := start("ends", in, "evt-5", workflow.KeepKey()); !errors.Is(err, want) || ref.ID != first.ID {
+					t.Fatalf("a start on a pruned run's kept key: %v %v, want %v and %s", ref, err, want, first.ID)
+				}
 			}
 		})
 		t.Run("the key of an ended run that is not kept is free", func(t *testing.T) {

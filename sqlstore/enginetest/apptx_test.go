@@ -213,3 +213,39 @@ func TestAbilitiesOfTheStore(t *testing.T) {
 		}
 	})
 }
+
+// A start in the app's transaction that is refused for its input names the run
+// that holds the key, also one the same transaction made, and the transaction
+// goes on.
+func TestKeyConflictInTheAppsTransaction(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		s := e.Open(t, e.Loc(t))
+		eng := engine.New(s.Backend(), engine.Log(nil))
+		fl := workflow.Define("kc", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
+		before, err := fl.Start(t.Context(), eng, "x", workflow.Key("before"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := s.DB().BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		within, err := fl.Start(t.Context(), eng.Tx(tx), "x", workflow.Key("within"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, first := range map[string]workflow.Handle[string]{"before": before, "within": within} {
+			h, err := fl.Start(t.Context(), eng.Tx(tx), "other", workflow.Key(key))
+			if !errors.Is(err, workflow.ErrKeyConflict) || h.Ref() != first.Ref() {
+				t.Errorf("%s: %v, %v; want ErrKeyConflict and %v", key, h.Ref(), err, first.Ref())
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eng.Info(t.Context(), within.Ref()); err != nil {
+			t.Errorf("the run the transaction made: %v", err)
+		}
+	})
+}

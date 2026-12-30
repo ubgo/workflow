@@ -52,6 +52,9 @@ func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origi
 		return ref, err
 	}
 	cs, err := create(ctx, nr)
+	if errors.Is(err, workflow.ErrKeyConflict) {
+		ref.ID = keyHolder(ctx, get, req)
+	}
 	if err != nil {
 		return ref, err
 	}
@@ -76,6 +79,19 @@ func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origi
 		return ref, fmt.Errorf("%w: run %s", workflow.ErrRunEnded, c.ID)
 	}
 	return ref, fmt.Errorf("%w: run %s holds the key %q", workflow.ErrExists, c.ID, req.Key)
+}
+
+// keyHolder is the run that holds the key of a start refused with
+// ErrKeyConflict, read after the refusal. It is "" when that run has ended
+// since and gave the key back, or cannot be read: the refusal stands, and names
+// no run.
+func keyHolder(ctx context.Context, get getRun, req workflow.StartRequest) workflow.RunID {
+	row, err := get(ctx, workflow.RunRef{Flow: req.Flow, Key: req.Key})
+	pruned := row.Instance == "" // only a kept key names a pruned run
+	if err != nil || row.Status.Ended() && !row.KeepKey && !row.LibraryKey && !pruned {
+		return ""
+	}
+	return row.ID
 }
 
 // newRun is a start as the backend writes it: the input sealed through the

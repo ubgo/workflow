@@ -15,7 +15,7 @@ Compare with `errors.Is`, never with `==` or by the text. The text says which ru
 | Error | When | What to do |
 |---|---|---|
 | `ErrExists` | `Start` found a run with this key | usually nothing: use the handle that came with it |
-| `ErrKeyConflict` | the same key or run id, with another input; it matches `ErrExists` too | use a new key for new work |
+| `ErrKeyConflict` | the same key or run id, with another input; it matches `ErrExists` too | use a new key for new work, or look at the run the handle names |
 | `ErrSkipped` | the flow's limit is full, and it says `SkipWhenFull` | usually nothing: the work was not started |
 | `ErrNotFound` | there is no such run, or no such call in it | check the id and the store |
 | `ErrRunEnded` | the run is there, but it is over | start a new run |
