@@ -132,8 +132,20 @@ func (s *Store) read(ctx context.Context, l lane, fn func(ctx context.Context, x
 		}
 		err = cutShort(ctx, err)
 	}()
+	if s.pg() {
+		if _, err := tx.ExecContext(ctx, "SELECT "+serialPlans); err != nil {
+			return err
+		}
+	}
 	return fn(ctx, x)
 }
+
+// serialPlans turns parallel plans off for the rest of a Postgres transaction.
+// The store reads few rows, and such a plan leaves shared memory taken for as long
+// as its connection lives: with the 64 MB a container has by default, some fifty
+// of them made Postgres refuse an admission (53100). A transaction of the app's
+// own, and a read of one statement, keep the server's setting.
+const serialPlans = "set_config('max_parallel_workers_per_gather', '0', true)"
 
 // cutShort names the caller's ctx as the reason of a transaction that ended
 // under a statement: database/sql rolls it back when the ctx ends, and the next
@@ -417,15 +429,12 @@ const silentFor = "10s"
 // claim of the flow. A statement that runs or waits for a lock is not silence.
 // A transaction of the app's own keeps the app's setting. SQLite has no session
 // to end: a process stopped inside a write holds the file's one write lock.
-//
-// The same statement turns parallel plans off. A write reads few rows, and such a
-// plan takes shared memory for each connection: with the 64 MB a container has
-// by default, some fifty of them made Postgres refuse an admission (53100).
+// The same statement sets serialPlans.
 func (s *Store) endWhenSilent(ctx context.Context, tx *sql.Tx) error {
 	if !s.pg() {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, "SELECT set_config('idle_in_transaction_session_timeout', '"+silentFor+"', true), set_config('max_parallel_workers_per_gather', '0', true)")
+	_, err := tx.ExecContext(ctx, "SELECT set_config('idle_in_transaction_session_timeout', '"+silentFor+"', true), "+serialPlans)
 	return err
 }
 
