@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -81,7 +82,7 @@ func TestARunLeftGoingIsTold(t *testing.T) {
 			}
 			told := map[string]int{}
 			for _, x := range append(r.runsOf("left-pay"), r.runsOf("left-order")...) {
-				v, err := r.eng.Export(r.ctx, workflow.RunRef{ID: x.ID})
+				v, err := history.Read(r.ctx, r.eng.Backend(), workflow.RunRef{ID: x.ID})
 				if err != nil {
 					t.Fatal(err)
 				}

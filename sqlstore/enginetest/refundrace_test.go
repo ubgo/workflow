@@ -14,6 +14,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -244,7 +245,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 // that the refund had been called before it was asked, and that it would bring
 // back what the refund speaks for.
 func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand.Rand) (what string, after bool, err error) {
-	order, err := ops.Export(ctx, workflow.RunRef{ID: id})
+	order, err := history.Read(ctx, ops.Backend(), workflow.RunRef{ID: id})
 	if err != nil {
 		return "export", false, err
 	}
@@ -252,7 +253,7 @@ func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand
 	child := func(v journal.View, key string) (journal.View, bool) {
 		for _, l := range v.Children {
 			if l.Record == key {
-				if c, err := ops.Export(ctx, workflow.RunRef{ID: l.Run}); err == nil && !strings.Contains(string(c.Input), "open/") {
+				if c, err := history.Read(ctx, ops.Backend(), workflow.RunRef{ID: l.Run}); err == nil && !strings.Contains(string(c.Input), "open/") {
 					return c, true
 				}
 			}

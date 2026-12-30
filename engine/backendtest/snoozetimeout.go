@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -58,7 +59,7 @@ func snoozeEndsAtTheTimeout(t *testing.T, h Harness) {
 			f.no("idle", eng.Idle(ctx))
 			child := hd.Ref()
 			if bound == "call" {
-				v, err := eng.Export(ctx, hd.Ref())
+				v, err := history.Read(ctx, eng.Backend(), hd.Ref())
 				f.no("export", err)
 				child = workflow.RunRef{ID: v.Children[0].Run}
 			}

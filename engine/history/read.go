@@ -1,22 +1,38 @@
-package engine
+package history
 
 import (
 	"context"
 	"slices"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
-// ExportAll reads every kept generation of a run, newest first: the first
-// View is what Export returns; each generation a ContinueAsNew ended follows
-// as its own View, with that generation's final attempt in Records and its
-// older attempts in Past, so a reply saved before ContinueAsNew is found.
-// The input of an ended generation is not kept, so workflowtest.Replay takes
-// the first View alone and refuses the others.
-// No interface lists it, so it may gain a trailing option later.
-func (e *Engine) ExportAll(ctx context.Context, ref workflow.RunRef) ([]journal.View, error) {
-	cur, err := e.Export(ctx, ref)
+// Read reads a run's whole history (its current generation), the form
+// workflowtest.Replay replays. It needs CapView.
+func Read(ctx context.Context, be backend.Backend, ref workflow.RunRef) (journal.View, error) {
+	vw, ok := be.(backend.Viewer)
+	if !ok || !backend.Has(be, backend.CapView) {
+		return journal.View{}, backend.Unsupported(backend.CapView)
+	}
+	row, err := backend.Find(ctx, be, ref)
+	if err != nil {
+		return journal.View{}, err
+	}
+	v, err := vw.View(ctx, row.ID)
+	v.Tick = row.Tick.UTC() // Info(ctx).Tick must read the same in a replay
+	return v, err
+}
+
+// All reads every kept generation of a run, newest first: the first View is
+// what Read returns; each generation a ContinueAsNew ended follows as its own
+// View, with that generation's final attempt in Records and its older
+// attempts in Past, so a reply saved before ContinueAsNew is found. The input
+// of an ended generation is not kept, so workflowtest.Replay takes the first
+// View alone and refuses the others.
+func All(ctx context.Context, be backend.Backend, ref workflow.RunRef) ([]journal.View, error) {
+	cur, err := Read(ctx, be, ref)
 	if err != nil {
 		return nil, err
 	}

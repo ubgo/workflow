@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/examples/reference"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
@@ -110,7 +111,7 @@ func (h host) finish(t *testing.T, ref workflow.RunRef, answers []answer) {
 // held to its last generation: an ended one is exported without its input.
 func (h host) replays(t *testing.T, ref workflow.RunRef, defs []workflow.Definition) {
 	t.Helper()
-	view, err := h.eng.Export(t.Context(), ref)
+	view, err := history.Read(t.Context(), h.eng.Backend(), ref)
 	if err != nil {
 		t.Fatal(err)
 	}

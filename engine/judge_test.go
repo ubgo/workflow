@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -49,7 +50,7 @@ func (r *rig) asks(ref workflow.RunRef) string {
 	var v journal.View
 	r.eventually("the stop of "+string(ref.ID), func() bool {
 		var err error
-		if v, err = r.eng.Export(r.ctx, ref); err != nil {
+		if v, err = history.Read(r.ctx, r.eng.Backend(), ref); err != nil {
 			r.t.Fatal(err)
 		}
 		return v.Status == journal.RunChanged
@@ -183,7 +184,7 @@ func TestANewChildWaitsForTheOldOne(t *testing.T) {
 				t.Fatal(err)
 			}
 			recv(t, entered, "the job")
-			v, err := r.eng.Export(r.ctx, h.Ref())
+			v, err := history.Read(r.ctx, r.eng.Backend(), h.Ref())
 			if err != nil || len(v.Children) != 1 {
 				t.Fatal(v.Children, err)
 			}
@@ -278,7 +279,7 @@ func TestPruneMakesNoFalseAlarm(t *testing.T) {
 			t.Fatal(perr)
 		}
 		if pruned += n; i == 0 {
-			if v, err := r.eng.Export(r.ctx, h.Ref()); err != nil || len(v.Children) != 3 {
+			if v, err := history.Read(r.ctx, r.eng.Backend(), h.Ref()); err != nil || len(v.Children) != 3 {
 				t.Fatalf("the order has children %v (%v)", v.Children, err)
 			}
 		}

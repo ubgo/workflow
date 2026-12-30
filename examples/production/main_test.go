@@ -16,6 +16,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/versions"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
 )
@@ -158,7 +159,7 @@ func TestRollingDeploy(t *testing.T) {
 				return err
 			}
 			// Both run: a start that names no version still gets the old one.
-			v, err := eng.FlowVersions(ctx, "order")
+			v, err := versions.Read(ctx, eng, "order")
 			if err == nil && v.Current != 1 {
 				t.Errorf("current is version %d", v.Current)
 			}

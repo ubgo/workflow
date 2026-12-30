@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/limits"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -44,7 +44,7 @@ func TestAParentThatHoldsALimitIsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.idle(r.eng)
-	w, err := r.eng.LimitWait(r.ctx, q.Ref())
+	w, err := limits.WaitOf(r.ctx, r.eng.Backend(), q.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestAParentThatHoldsALimitIsNamed(t *testing.T) {
 	if info, err := r.eng.Info(r.ctx, q.Ref()); err != nil || info.WaitingFor != "a slot of limit account" {
 		t.Errorf("WaitingFor = %q, %v", info.WaitingFor, err)
 	}
-	if none, err := r.eng.LimitWait(r.ctx, p.Ref()); err != nil || none.Key != "" {
+	if none, err := limits.WaitOf(r.ctx, r.eng.Backend(), p.Ref()); err != nil || none.Key != "" {
 		t.Errorf("LimitWait of a run that waits for no limit: %+v, %v", none, err)
 	}
 	for range 2 {
@@ -100,7 +100,7 @@ func TestAWaitForOnesOwnParentIsForEver(t *testing.T) {
 			if err != nil || len(page.Runs) != 1 {
 				t.Fatalf("the leaf's runs: %v, %v", page.Runs, err)
 			}
-			w, err := r.eng.LimitWait(r.ctx, workflow.RunRef{ID: page.Runs[0].ID})
+			w, err := limits.WaitOf(r.ctx, r.eng.Backend(), workflow.RunRef{ID: page.Runs[0].ID})
 			if err != nil || len(w.Holders) != 1 || w.Holders[0].Ref.ID != p.Ref().ID || w.Holders[0].Child == "" {
 				t.Fatalf("LimitWait = %+v, %v, want the parent as holder", w, err)
 			}
@@ -112,25 +112,5 @@ func TestAWaitForOnesOwnParentIsForEver(t *testing.T) {
 				t.Errorf("warnings: %d may, %d for ever, want %v\n%s", may, ever, want, r.log.String())
 			}
 		})
-	}
-}
-
-// Forever is said only when every slot is known to be held by such a parent.
-func TestForeverNeedsEveryHolder(t *testing.T) {
-	up, other := engine.LimitHolder{Child: "c", Ancestor: true}, engine.LimitHolder{Child: "c"}
-	for name, c := range map[string]struct {
-		w    engine.LimitWait
-		want bool
-	}{
-		"the parent":              {engine.LimitWait{Max: backend.Max(1), Held: 1, Holders: []engine.LimitHolder{up}}, true},
-		"no holder":               {engine.LimitWait{Max: backend.Max(0)}, false},
-		"a run beside the parent": {engine.LimitWait{Max: backend.Max(2), Held: 2, Holders: []engine.LimitHolder{up, other}}, false},
-		"more holders than named": {engine.LimitWait{Max: backend.Max(2), Held: 2, Holders: []engine.LimitHolder{up}}, false},
-		"a slot is held outside":  {engine.LimitWait{Max: backend.Max(2), Held: 1, Holders: []engine.LimitHolder{up}}, false},
-		"no limit any more":       {engine.LimitWait{Max: backend.NoLimit, Held: 1, Holders: []engine.LimitHolder{up}}, false},
-	} {
-		if got := c.w.Forever(); got != c.want {
-			t.Errorf("%s: %v, want %v", name, got, c.want)
-		}
 	}
 }

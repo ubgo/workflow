@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -115,7 +116,7 @@ func TestForwardVoidAskedAgainAfterALateCharge(t *testing.T) {
 	t.Log("attempt 1:", err)
 	close(release)
 	r.eventually("the late charge", func() bool { return b.standing() == 1 })
-	v, _ := r.eng.Export(r.ctx, h.Ref())
+	v, _ := history.Read(r.ctx, r.eng.Backend(), h.Ref())
 	child := workflow.RunRef{Flow: "ra-pay", ID: v.Children[0].Run}
 	r.eventually("the child stops", func() bool { s := r.status(child); return s == workflow.StatusCancelled || s == workflow.StatusDone })
 	r.idle(r.eng)
@@ -333,7 +334,7 @@ func TestForwardOtherInputLeavesALiveRun(t *testing.T) {
 	}
 	r.idle(r.eng)
 	told := strings.Contains(strings.Join(plan.Notes, "\n"), "pay#0")
-	all, _ := r.eng.ExportAll(r.ctx, h.Ref())
+	all, _ := history.All(r.ctx, r.eng.Backend(), h.Ref())
 	page := ""
 	for _, v := range all {
 		for _, x := range v.Records {

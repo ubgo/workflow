@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -121,7 +122,7 @@ func TestStartWithSignalOnARunThatIsThere(t *testing.T) {
 // ones too.
 func deliveries(t *testing.T, eng *engine.Engine, ref workflow.RunRef) []string {
 	t.Helper()
-	v, err := eng.Export(t.Context(), ref)
+	v, err := history.Read(t.Context(), eng.Backend(), ref)
 	if err != nil {
 		t.Fatal(err)
 	}

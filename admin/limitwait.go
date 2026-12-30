@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/limits"
 )
 
 // LimitWait is the full limit a queued run waits for, and who holds it.
@@ -38,7 +39,7 @@ func (a *Admin) limitWait(ctx context.Context, row backend.RunRow) (*LimitWait, 
 	if row.FullKey == "" {
 		return nil, nil
 	}
-	w, err := a.eng.LimitWait(ctx, workflow.RunRef{ID: row.ID})
+	w, err := limits.WaitOf(ctx, a.eng.Backend(), workflow.RunRef{ID: row.ID})
 	if err != nil {
 		return nil, err
 	}

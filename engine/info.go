@@ -14,11 +14,11 @@ import (
 
 // Info implements workflow.Host.
 func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInfo, error) {
-	row, err := e.find(ctx, ref)
+	row, err := backend.Find(ctx, e.be, ref)
 	if err != nil {
 		return workflow.RunInfo{}, err
 	}
-	return infoOf(row), nil // who holds a full limit is LimitWait's answer
+	return infoOf(row), nil // who holds a full limit is limits.WaitOf's answer
 }
 
 // infoOf describes a run from its row.

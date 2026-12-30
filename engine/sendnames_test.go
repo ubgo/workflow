@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -69,7 +70,7 @@ func TestASendInsideACallArrives(t *testing.T) {
 	if ok, err := h.Result(r.ctx); !ok || err != nil {
 		t.Error(ok, err)
 	}
-	v, err := r.eng.Export(r.ctx, h.Ref())
+	v, err := history.Read(r.ctx, r.eng.Backend(), h.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}

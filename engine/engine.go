@@ -236,6 +236,13 @@ func (e *Engine) body(flow string, pin int) (workflow.Definition, bool) {
 	return best, best != nil
 }
 
+// Serves reports whether a body registered with this engine runs a run of the
+// flow pinned to pin: one of that version, or one that upgrades from it.
+func (e *Engine) Serves(flow string, pin int) bool {
+	_, ok := e.body(flow, pin)
+	return ok
+}
+
 // anyBody is a registered body of the flow, the newest, for the checks of
 // payloads made outside a pass.
 func (e *Engine) anyBody(flow string) (workflow.Definition, bool) {

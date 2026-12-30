@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/versions"
 )
 
 // Node is one worker process and the versions it serves, per flow.
@@ -100,7 +101,7 @@ func (a *Admin) FlowVersions(ctx context.Context, flow string) (FlowVersions, er
 	if err := a.need(OpFlowVersions); err != nil {
 		return FlowVersions{}, err
 	}
-	v, err := a.eng.FlowVersions(ctx, flow)
+	v, err := versions.Read(ctx, a.eng, flow)
 	if err != nil {
 		return FlowVersions{}, err
 	}
@@ -131,11 +132,11 @@ func (a *Admin) SetVersion(ctx context.Context, flow string, s SetVersion, by st
 	}
 	switch s.Mode {
 	case "set":
-		return a.eng.SetCurrentVersion(ctx, flow, s.Version, by)
+		return versions.SetCurrent(ctx, a.eng, flow, s.Version, by)
 	case "ramp":
-		return a.eng.RampVersion(ctx, flow, s.Version, s.Pct, by)
+		return versions.Ramp(ctx, a.eng, flow, s.Version, s.Pct, by)
 	case "follow":
-		return a.eng.FollowFleet(ctx, flow, by)
+		return versions.FollowFleet(ctx, a.eng, flow, by)
 	}
 	return fmt.Errorf("%w: a version change's mode is set, ramp or follow, not %q", workflow.ErrMisuse, s.Mode)
 }

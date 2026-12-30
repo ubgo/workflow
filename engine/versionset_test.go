@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/versions"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -18,26 +19,26 @@ func TestVersionSettingIsGuarded(t *testing.T) {
 	r.worker(r.eng, defs(fl))
 	r.idle(r.eng)
 	admin := r.engine() // another process: it knows the bodies from the fleet only
-	if err := admin.SetCurrentVersion(r.ctx, "vs-a", 22, "op"); !errors.Is(err, workflow.ErrMisuse) {
+	if err := versions.SetCurrent(r.ctx, admin, "vs-a", 22, "op"); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a version nobody serves: %v, want ErrMisuse", err)
 	}
-	if err := admin.RampVersion(r.ctx, "vs-a", 22, 10, "op"); !errors.Is(err, workflow.ErrMisuse) {
+	if err := versions.Ramp(r.ctx, admin, "vs-a", 22, 10, "op"); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a ramp to a version nobody serves: %v, want ErrMisuse", err)
 	}
-	read, err := admin.FlowVersions(r.ctx, "vs-a")
+	read, err := versions.Read(r.ctx, admin, "vs-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.SetCurrentVersion(r.ctx, "vs-a", fl.Version(), "op", engine.Reason("canary"), engine.Expect(read.Rev)); err != nil {
+	if err := versions.SetCurrent(r.ctx, admin, "vs-a", fl.Version(), "op", versions.Reason("canary"), versions.Expect(read.Rev)); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.SetCurrentVersion(r.ctx, "vs-a", fl.Version(), "other", engine.Expect(read.Rev)); !errors.Is(err, journal.ErrLeaseLost) {
+	if err := versions.SetCurrent(r.ctx, admin, "vs-a", fl.Version(), "other", versions.Expect(read.Rev)); !errors.Is(err, journal.ErrLeaseLost) {
 		t.Errorf("a change from a stale read: %v, want ErrLeaseLost", err)
 	}
-	if err := admin.SetCurrentVersion(r.ctx, "vs-a", 22, "op", engine.Force()); err != nil {
+	if err := versions.SetCurrent(r.ctx, admin, "vs-a", 22, "op", versions.Force()); err != nil {
 		t.Errorf("forced: %v", err)
 	}
-	got, err := admin.FlowVersions(r.ctx, "vs-a")
+	got, err := versions.Read(r.ctx, admin, "vs-a")
 	if err != nil || got.Current != 22 || got.Mode != "set" {
 		t.Fatalf("%+v, %v", got, err)
 	}
@@ -64,7 +65,7 @@ func TestManualVersionsHoldsTheVersion(t *testing.T) {
 	_ = w.Drain(r.ctx)
 	r.worker(r.eng, defs(v(2)), engine.ManualVersions(), engine.LiveWithin(time.Millisecond))
 	r.idle(r.eng)
-	got, err := r.eng.FlowVersions(r.ctx, "vs-m")
+	got, err := versions.Read(r.ctx, r.eng, "vs-m")
 	if err != nil || got.Mode != "set" || got.Current != 1 {
 		t.Fatalf("%+v, %v; want manual mode at version 1", got, err)
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -143,7 +144,7 @@ func testSwap(t *testing.T, r *rig, twoAttempts bool) {
 			t.Fatal(err)
 		}
 		r.eventually("the parcel fails again", func() bool {
-			v, _ := r.eng.Export(r.ctx, kid)
+			v, _ := history.Read(r.ctx, r.eng.Backend(), kid)
 			return v.Attempt == 2 && v.Status == journal.RunFailed
 		})
 	}

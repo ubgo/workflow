@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/filestore"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
@@ -241,7 +242,7 @@ func (h *engines) reset(t *testing.T, fl flow, run string) {
 
 func (h *engines) view(t *testing.T, fl flow, run string) journal.View {
 	t.Helper()
-	v, err := h.last.Export(t.Context(), fl.Key(run))
+	v, err := history.Read(t.Context(), h.last.Backend(), fl.Key(run))
 	if err != nil {
 		t.Fatal(err)
 	}

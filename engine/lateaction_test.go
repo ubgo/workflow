@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -133,7 +134,7 @@ func TestALateSaveLeavesNoTrace(t *testing.T) {
 			if _, err := h.Result(r.ctx); err != nil {
 				t.Fatal(err)
 			}
-			x, err := eng.Export(r.ctx, h.Ref())
+			x, err := history.Read(r.ctx, eng.Backend(), h.Ref())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -169,7 +170,7 @@ func TestAStopAfterTheSaveLetsTheActionRun(t *testing.T) {
 	if err := w.Start(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	x, err := eng.Export(r.ctx, h.Ref())
+	x, err := history.Read(r.ctx, eng.Backend(), h.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}

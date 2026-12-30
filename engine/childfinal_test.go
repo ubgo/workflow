@@ -13,6 +13,8 @@ import (
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
+	"github.com/ubgo/workflow/engine/versions"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -253,7 +255,7 @@ func TestRefusedRefundIsNotForgotten(t *testing.T) {
 	if look("attempt 2, refused") {
 		t.Errorf("a refund that may have happened is a definite no")
 	}
-	v, _ := r.eng.Export(r.ctx, h.Ref())
+	v, _ := history.Read(r.ctx, r.eng.Backend(), h.Ref())
 	t.Logf("children %+v, declines %v", v.Children, v.Declines)
 	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "back#0"}); err != nil {
 		t.Fatal(err)
@@ -310,14 +312,14 @@ func TestRefusedWhileTheOldAttemptRuns(t *testing.T) {
 // Reading a flow's versions before its first worker leaves the mode to it.
 func TestManualVersionsAfterARead(t *testing.T) {
 	r := newRig(t)
-	if _, err := r.eng.FlowVersions(r.ctx, "rr-mv"); err != nil {
+	if _, err := versions.Read(r.ctx, r.eng, "rr-mv"); err != nil {
 		t.Fatal(err)
 	}
-	_ = r.eng.SetCurrentVersion(r.ctx, "rr-mv", 7, "alice") // refused: no worker
+	_ = versions.SetCurrent(r.ctx, r.eng, "rr-mv", 7, "alice") // refused: no worker
 	fl := workflow.Define("rr-mv", func(ctx workflow.Ctx, v in) (out, error) { return out{}, nil })
 	r.worker(r.eng, defs(fl), engine.ManualVersions())
 	r.idle(r.eng)
-	v, err := r.eng.FlowVersions(r.ctx, "rr-mv")
+	v, err := versions.Read(r.ctx, r.eng, "rr-mv")
 	if err != nil || v.Mode != "set" {
 		t.Errorf("mode %q, %v; want set: only the worker created the row", v.Mode, err)
 	}
@@ -350,7 +352,7 @@ func TestSetCurrentToAnUpgradedVersion(t *testing.T) {
 	v2 := workflow.Define("rr-up", func(ctx workflow.Ctx, v in) (out, error) { return out{}, nil }, workflow.Version(2), workflow.UpgradeFrom(1))
 	r.worker(r.eng, defs(v2))
 	r.idle(r.eng)
-	if err := r.eng.SetCurrentVersion(r.ctx, "rr-up", 1, "alice"); err != nil {
+	if err := versions.SetCurrent(r.ctx, r.eng, "rr-up", 1, "alice"); err != nil {
 		t.Errorf("version 1, which the live worker runs through UpgradeFrom: %v", err)
 	}
 }
@@ -361,12 +363,12 @@ func TestVersionZeroIsRefused(t *testing.T) {
 	fl := workflow.Define("rr-z", func(ctx workflow.Ctx, v in) (out, error) { return out{}, nil })
 	r.worker(r.eng, defs(fl))
 	r.idle(r.eng)
-	err := r.eng.SetCurrentVersion(r.ctx, "rr-z", 0, "alice")
-	v, _ := r.eng.FlowVersions(r.ctx, "rr-z")
+	err := versions.SetCurrent(r.ctx, r.eng, "rr-z", 0, "alice")
+	v, _ := versions.Read(r.ctx, r.eng, "rr-z")
 	if err == nil {
 		t.Errorf("version 0, which nobody serves, was set: %+v", v)
 	}
-	if err := r.eng.RampVersion(r.ctx, "rr-z", 0, 50, "alice"); err == nil {
+	if err := versions.Ramp(r.ctx, r.eng, "rr-z", 0, 50, "alice"); err == nil {
 		t.Errorf("a ramp of 50%% to version 0 was set")
 	}
 }

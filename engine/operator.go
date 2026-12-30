@@ -12,7 +12,7 @@ import (
 
 // Get reads a run's row.
 func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
-	return e.find(ctx, ref)
+	return backend.Find(ctx, e.be, ref)
 }
 
 // Resume makes a changed or failed run due again as it stands (design

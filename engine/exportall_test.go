@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
 )
@@ -53,11 +54,11 @@ func TestExportAllReplyThenContinue(t *testing.T) {
 	if n, err := h.Result(r.ctx); err != nil || n != 2 {
 		t.Fatalf("result %v %v, want 2", n, err)
 	}
-	cur, err := r.eng.Export(r.ctx, h.Ref())
+	cur, err := history.Read(r.ctx, r.eng.Backend(), h.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}
-	all, err := r.eng.ExportAll(r.ctx, h.Ref())
+	all, err := history.All(r.ctx, r.eng.Backend(), h.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +93,11 @@ func TestExportAllOneGeneration(t *testing.T) {
 	if _, err := h.Result(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	cur, err := r.eng.Export(r.ctx, h.Ref())
+	cur, err := history.Read(r.ctx, r.eng.Backend(), h.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}
-	all, err := r.eng.ExportAll(r.ctx, h.Ref())
+	all, err := history.All(r.ctx, r.eng.Backend(), h.Ref())
 	if err != nil || len(all) != 1 || !reflect.DeepEqual(all[0], cur) {
 		t.Fatalf("got %d views, %v; want Export alone", len(all), err)
 	}

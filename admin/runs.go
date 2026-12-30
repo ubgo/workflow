@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -148,7 +149,7 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 		d.failed = row.Err.Call
 	}
 	if ok, _ := a.Supports(OpCalls); ok {
-		v, err := a.eng.Export(ctx, ref)
+		v, err := history.Read(ctx, a.eng.Backend(), ref)
 		if err != nil {
 			return RunDetail{}, err
 		}

@@ -10,6 +10,7 @@ import (
 	workflow "github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/update"
@@ -78,18 +79,18 @@ func engineRig(t *testing.T) (context.Context, *engine.Engine) {
 // movedEngine is the engine as an Asker whose Deliver returns only once the
 // run has left its generation, so Ask meets a run that continued as new (the
 // timing the test host's moved gives) without racing the worker.
-type movedEngine struct{ *engine.Engine }
+type movedEngine struct{ history.Host }
 
 func (e movedEngine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
-	info, err := e.Engine.Info(ctx, to)
+	info, err := e.Host.Info(ctx, to)
 	if err != nil {
 		return err
 	}
-	if err := e.Engine.Deliver(ctx, to, d); err != nil {
+	if err := e.Host.Deliver(ctx, to, d); err != nil {
 		return err
 	}
 	for {
-		now, err := e.Engine.Info(ctx, to)
+		now, err := e.Host.Info(ctx, to)
 		if err != nil {
 			return err
 		}
@@ -112,7 +113,7 @@ func TestAskOnTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := update.Ask[int, int](ctx, eng, h.Ref(), add, 4, update.Poll(time.Millisecond))
+	got, err := update.Ask[int, int](ctx, history.Of(eng), h.Ref(), add, 4, update.Poll(time.Millisecond))
 	if err != nil || got != 4 {
 		t.Fatalf("ask: %d %v, want 4", got, err)
 	}
@@ -123,19 +124,19 @@ func TestAskOnTheEngine(t *testing.T) {
 
 // TestAskOnTheEngineAfterContinueAsNew: on the real engine, a flow that
 // replies and then continues as new in the same pass leaves its reply in the
-// generation it ended, and Ask reads it there through Engine.ExportAll.
+// generation it ended, and Ask reads it there through history.All.
 func TestAskOnTheEngineAfterContinueAsNew(t *testing.T) {
 	ctx, eng := engineRig(t)
 	h, err := ticket.Start(ctx, eng, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := update.Ask[int, int](ctx, movedEngine{eng}, h.Ref(), add, 4, update.Poll(time.Millisecond))
+	got, err := update.Ask[int, int](ctx, movedEngine{history.Of(eng)}, h.Ref(), add, 4, update.Poll(time.Millisecond))
 	if err != nil || got != 40 {
 		t.Fatalf("ask: %d %v, want 40", got, err)
 	}
 	// Only the ended generation holds a reply: the run waits in its next one.
-	now, err := eng.Export(ctx, h.Ref())
+	now, err := history.Read(ctx, eng.Backend(), h.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}

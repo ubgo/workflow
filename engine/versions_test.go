@@ -10,6 +10,8 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
+	"github.com/ubgo/workflow/engine/versions"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
 )
@@ -183,7 +185,7 @@ func TestRefStartPinnedToCurrent(t *testing.T) {
 	if p := r.pinOf(h.Ref()); p != 2 {
 		t.Fatalf("fleet pin %d, want 2", p)
 	}
-	if err := r.eng.SetCurrentVersion(r.ctx, "ver", 1, "test"); err != nil {
+	if err := versions.SetCurrent(r.ctx, r.eng, "ver", 1, "test"); err != nil {
 		t.Fatal(err)
 	}
 	h, err = ref.Start(r.ctx, r.eng, in{ID: "b"})
@@ -193,7 +195,7 @@ func TestRefStartPinnedToCurrent(t *testing.T) {
 	if p := r.pinOf(h.Ref()); p != 1 {
 		t.Fatalf("pin %d after SetCurrentVersion(1)", p)
 	}
-	fv, err := r.eng.FlowVersions(r.ctx, "ver")
+	fv, err := versions.Read(r.ctx, r.eng, "ver")
 	if err != nil || fv.Current != 1 || len(fv.Log) == 0 {
 		t.Fatalf("flow versions %+v %v", fv, err)
 	}
@@ -222,22 +224,22 @@ func TestReplayGate(t *testing.T) {
 	if _, err := done.Result(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	h, err := r.eng.Export(r.ctx, done.Ref())
+	h, err := history.Read(r.ctx, r.eng.Backend(), done.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if n, err := r.eng.ExportLive(r.ctx, dir, engine.DoneSample(0)); err != nil || n != 1 {
+	if n, err := history.WriteLive(r.ctx, r.eng.Backend(), dir, history.DoneSample(0)); err != nil || n != 1 {
 		t.Fatalf("ExportLive wrote %d live runs: %v", n, err)
 	}
-	if n, err := r.eng.ExportLive(r.ctx, t.TempDir(), engine.PerVersion(0)); err != nil || n != 1 {
+	if n, err := history.WriteLive(r.ctx, r.eng.Backend(), t.TempDir(), history.PerVersion(0)); err != nil || n != 1 {
 		t.Fatalf("ExportLive wrote %d done runs: %v", n, err)
 	}
 	waits, err := workflowtest.LoadHistories(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := r.eng.ExportLive(r.ctx, dir)
+	n, err := history.WriteLive(r.ctx, r.eng.Backend(), dir)
 	if err != nil || n != 2 {
 		t.Fatalf("ExportLive wrote %d: %v", n, err)
 	}

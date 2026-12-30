@@ -13,6 +13,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/update"
 )
@@ -76,7 +77,7 @@ func run(ctx context.Context, w io.Writer) error {
 	ask := func(it Item) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		total, err := update.Ask[Item, int](ctx, eng, cart.Ref(), Add, it)
+		total, err := update.Ask[Item, int](ctx, history.Of(eng), cart.Ref(), Add, it)
 		switch {
 		case errors.Is(err, update.ErrReplyFailed):
 			fmt.Fprintln(w, it.Name, "was refused")

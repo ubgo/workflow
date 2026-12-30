@@ -10,6 +10,8 @@ import (
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
+	"github.com/ubgo/workflow/engine/versions"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
 )
@@ -101,7 +103,7 @@ func TestTheBodyReadsItsTick(t *testing.T) {
 	if got, err := fl.Attach(r.eng, ref).Result(r.ctx); err != nil || !got.Equal(runs[0].Tick) || got.Location() != time.UTC {
 		t.Fatalf("the body read %v (%v), the run says %v", got, err, runs[0].Tick)
 	}
-	h, err := r.eng.Export(r.ctx, ref)
+	h, err := history.Read(r.ctx, r.eng.Backend(), ref)
 	if err != nil || !h.Tick.Equal(runs[0].Tick) || h.Tick.Location() != time.UTC {
 		t.Fatalf("the history says %v (%v)", h.Tick, err)
 	}
@@ -229,7 +231,7 @@ func TestScheduleTickPinnedToCurrent(t *testing.T) {
 	r.run(w)
 	r.idle(r.eng)
 	r.advance(time.Minute)
-	if err := r.eng.SetCurrentVersion(r.ctx, "sch-ver", 1, "test"); err != nil {
+	if err := versions.SetCurrent(r.ctx, r.eng, "sch-ver", 1, "test"); err != nil {
 		t.Fatal(err)
 	}
 	r.advance(time.Minute)

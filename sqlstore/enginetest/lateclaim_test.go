@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -189,7 +190,7 @@ func TestALateSaveIsTakenBack(t *testing.T) {
 		if _, err := h.Result(ctx); err != nil {
 			t.Fatal(err)
 		}
-		x, err := eng.Export(ctx, h.Ref())
+		x, err := history.Read(ctx, eng.Backend(), h.Ref())
 		if err != nil {
 			t.Fatal(err)
 		}

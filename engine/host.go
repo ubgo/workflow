@@ -225,11 +225,11 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 	return nil
 }
 
-// target is find for what acts on the run or waits for it. A key that is not
-// kept is refused: the run the caller means may have ended, and a later one
-// may hold its key by now.
+// target is backend.Find for what acts on the run or waits for it. A key that
+// is not kept is refused: the run the caller means may have ended, and a later
+// one may hold its key by now.
 func (e *Engine) target(ctx context.Context, ref workflow.RunRef, what string) (backend.RunRow, error) {
-	row, err := e.find(ctx, ref)
+	row, err := backend.Find(ctx, e.be, ref)
 	if err == nil && ref.ID == "" && row.Instance == "" { // pruned: its key is kept, its row no longer says so
 		return backend.RunRow{}, prunedRun(row)
 	}
@@ -242,12 +242,4 @@ func (e *Engine) target(ctx context.Context, ref workflow.RunRef, what string) (
 // prunedRun is the answer about a run of which only the kept key is left.
 func prunedRun(row backend.RunRow) error {
 	return fmt.Errorf("%w: run %s ended as %s, and its history is pruned", workflow.ErrRunEnded, row.ID, row.Status)
-}
-
-// find reads the run a ref names, for a look: whoever holds the key now.
-func (e *Engine) find(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
-	if ref.ID == "" && (ref.Flow == "" || ref.Key == "") {
-		return backend.RunRow{}, fmt.Errorf("%w: a ref names a run by its id, or by its flow and key", workflow.ErrMisuse)
-	}
-	return e.be.Get(ctx, ref)
 }

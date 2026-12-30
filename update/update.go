@@ -30,8 +30,9 @@ type Request[Q any] struct {
 	Body Q      `json:"body"`
 }
 
-// Asker is a host whose runs' histories can be read: the engine. It is
-// frozen; a new ability is an optional interface beside it.
+// Asker is a host whose runs' histories can be read: history.Of(eng), of
+// package engine/history. It is frozen; a new ability is an optional
+// interface beside it.
 type Asker interface {
 	workflow.Host
 	// Export reads the run's current generation: its current attempt's
@@ -40,7 +41,7 @@ type Asker interface {
 }
 
 // allExporter is the optional ability to read every kept generation of a
-// run, which the engine has: how Ask follows a run that continued as new
+// run, which history.Of(eng) has: how Ask follows a run that continued as new
 // after it sent the request. It returns one View per generation, newest
 // first; an ended generation's View holds that generation's final attempt in
 // Records (its older attempts in Past), the current one is what Export

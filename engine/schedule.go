@@ -2,10 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,8 +9,8 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/internal/ticks"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
@@ -73,7 +69,7 @@ func (w *Worker) putSchedules(ctx context.Context) error {
 		return err
 	}
 	for _, d := range defs {
-		row, err := scheduleRow(d, now)
+		row, err := ticks.Row(d, now)
 		if err != nil {
 			return err
 		}
@@ -82,34 +78,6 @@ func (w *Worker) putSchedules(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// scheduleRow is a declaration as the backend keeps it, its next fire time
-// the first tick after now.
-func scheduleRow(d workflow.ScheduleDef, now time.Time) (backend.ScheduleRow, error) {
-	s, err := cron.Parse(d.Spec.Expr)
-	if err != nil {
-		return backend.ScheduleRow{}, fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
-	}
-	return backend.ScheduleRow{Def: d, Hash: declHash(d), Next: s.Next(now, zone(d.Spec))}, nil
-}
-
-// declHash is the hash of everything code declares of a schedule.
-func declHash(d workflow.ScheduleDef) string {
-	loc := ""
-	if d.Spec.Loc != nil {
-		loc = d.Spec.Loc.String()
-	}
-	b, _ := json.Marshal([]any{d.Flow, d.Name, d.Spec.Expr, loc, d.Input, d.Writer, d.Misfire, d.Window, d.SkipIfRunning, d.Jitter, d.Revision})
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
-}
-
-func zone(s cron.Spec) *time.Location {
-	if s.Loc == nil {
-		return time.UTC
-	}
-	return s.Loc
 }
 
 func (e *Engine) scheduler() (backend.Scheduler, error) {
@@ -167,13 +135,13 @@ func (e *Engine) fireOne(ctx context.Context, sc backend.Scheduler, r backend.Sc
 	if err != nil {
 		return false, err
 	}
-	ticks, next, err := dueTicks(r, now, e.misfireGrace())
+	due, next, err := ticks.Due(r, now, e.misfireGrace(), fireBatch)
 	if err != nil {
 		return false, err
 	}
 	var last time.Time
 	var lastRun workflow.RunID
-	for _, t := range ticks {
+	for _, t := range due {
 		id, _, err := e.startTick(ctx, r.Def, t)
 		var refused *tickRefusal
 		if errors.As(err, &refused) { // a tick that starts nothing, as a skipped one
@@ -186,46 +154,6 @@ func (e *Engine) fireOne(ctx context.Context, sc backend.Scheduler, r backend.Sc
 		last, lastRun = t, id
 	}
 	return sc.Advance(ctx, r.Def.Flow, r.Def.Name, r.Next, next, last, lastRun)
-}
-
-// dueTicks are the ticks from the row's next fire time up to now that its
-// misfire policy fires, and the next fire time after them. A tick within
-// grace of now is on time under every policy; older ones are missed:
-// Skip fires none, FireOnce the latest, FireAll each (at most fireBatch per
-// step, the rest at the next). A Window drops missed ticks older than it.
-func dueTicks(r backend.ScheduleRow, now time.Time, grace time.Duration) ([]time.Time, time.Time, error) {
-	s, err := cron.Parse(r.Def.Spec.Expr)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	loc := zone(r.Def.Spec)
-	var missed, onTime []time.Time
-	t := r.Next
-	for ; !t.IsZero() && !t.After(now); t = s.Next(t, loc) {
-		switch {
-		case now.Sub(t) <= grace:
-			onTime = append(onTime, t)
-		case r.Def.Window > 0 && now.Sub(t) > r.Def.Window:
-		case r.Def.Misfire == workflow.FireAll:
-			missed = append(missed, t)
-		case r.Def.Misfire == workflow.FireOnce:
-			missed = append(missed[:0], t)
-		}
-		if len(missed)+len(onTime) >= fireBatch {
-			return pick(r.Def.Misfire, missed, onTime), s.Next(t, loc), nil
-		}
-	}
-	return pick(r.Def.Misfire, missed, onTime), t, nil
-}
-
-// pick is what fires of the ticks found: FireOnce fires one run for all of
-// them, the newest; the others fire every tick they kept.
-func pick(p workflow.MisfirePolicy, missed, onTime []time.Time) []time.Time {
-	all := append(missed, onTime...)
-	if p == workflow.FireOnce && len(all) > 1 {
-		return all[len(all)-1:]
-	}
-	return all
 }
 
 // tickRefusal is a tick a start interceptor refused: it starts nothing.
@@ -284,7 +212,7 @@ func (e *Engine) tickRun(ctx context.Context, d workflow.ScheduleDef, t time.Tim
 	key := d.TickKey(t)
 	nr = backend.NewRun{ID: journal.NewRunID(), Flow: d.Flow, Key: key, LibraryKey: true, Instance: journal.NewInstanceID(),
 		Writer: d.Writer, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec), Tick: t, Source: "schedule:" + d.Name,
-		DueAt: t.Add(jitter(key, d.Jitter))}
+		DueAt: t.Add(ticks.Jitter(key, d.Jitter))}
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, d.Input); err != nil {
 		return backend.NewRun{}, err
 	}
@@ -339,16 +267,6 @@ func (e *Engine) skippedTick(ctx context.Context, d workflow.ScheduleDef, t time
 	return "", false, nil
 }
 
-// jitter is a delay below j fixed by the tick's key, so every worker that
-// fires the tick picks the same one.
-func jitter(key string, j time.Duration) time.Duration {
-	if j <= 0 {
-		return 0
-	}
-	h := sha256.Sum256([]byte(key))
-	return time.Duration(binary.BigEndian.Uint64(h[:8]) % uint64(j))
-}
-
 // PutSchedule is an operator's change of a schedule's spec, input or
 // options; it never changes the revision or the hash code wrote, so a worker
 // restarted with the same build keeps the operator's values.
@@ -364,7 +282,7 @@ func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error 
 	if err != nil {
 		return err
 	}
-	row, err := scheduleRow(d, now)
+	row, err := ticks.Row(d, now)
 	if err != nil {
 		return err
 	}

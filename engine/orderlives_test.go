@@ -16,6 +16,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -51,7 +52,7 @@ func (g *life) bad(kind, s string, a ...any) {
 func (g *life) n(k int) int { g.mu.Lock(); defer g.mu.Unlock(); return g.rnd.Intn(k) }
 
 func (g *life) try(id workflow.RunID) int {
-	v, err := g.r.eng.Export(g.r.ctx, workflow.RunRef{ID: id})
+	v, err := history.Read(g.r.ctx, g.r.eng.Backend(), workflow.RunRef{ID: id})
 	if err != nil {
 		return -1
 	}
@@ -59,7 +60,7 @@ func (g *life) try(id workflow.RunID) int {
 }
 
 func workflowGen(g *life, id workflow.RunID) int {
-	v, _ := g.r.eng.Export(g.r.ctx, workflow.RunRef{ID: id})
+	v, _ := history.Read(g.r.ctx, g.r.eng.Backend(), workflow.RunRef{ID: id})
 	return v.Generation
 }
 
@@ -111,7 +112,7 @@ func (g *life) charge(ctx context.Context, run workflow.RunID, label string) (ou
 
 // tree are the charges of the last attempt of a run and those it called.
 func (g *life) tree(id workflow.RunID, deep bool) (cs []*cl) {
-	v, err := g.r.eng.Export(g.r.ctx, workflow.RunRef{ID: id})
+	v, err := history.Read(g.r.ctx, g.r.eng.Backend(), workflow.RunRef{ID: id})
 	if err != nil {
 		return nil
 	}
@@ -301,7 +302,7 @@ func (g *life) flows() []workflow.Definition {
 		}
 		me := workflow.Info(ctx).Ref.ID
 		kid := func() workflow.RunID {
-			ov, _ := g.r.eng.Export(g.r.ctx, workflow.RunRef{ID: me})
+			ov, _ := history.Read(g.r.ctx, g.r.eng.Backend(), workflow.RunRef{ID: me})
 			for _, l := range slices.Backward(ov.Children) {
 				if l.Record == paid.Key() {
 					return l.Run
@@ -441,7 +442,7 @@ func (g *life) below(run workflow.RunID) bool {
 		g.mu.Lock()
 		is := g.alone[run]
 		g.mu.Unlock()
-		v, err := g.r.eng.Export(g.r.ctx, workflow.RunRef{ID: run})
+		v, err := history.Read(g.r.ctx, g.r.eng.Backend(), workflow.RunRef{ID: run})
 		if is || err != nil || v.Parent == nil {
 			return is
 		}
@@ -453,7 +454,7 @@ func (g *life) below(run workflow.RunID) bool {
 // lone marks a run and those below it.
 func (g *life) lone(run workflow.RunID) {
 	g.alone[run] = true
-	if v, err := g.r.eng.Export(g.r.ctx, workflow.RunRef{ID: run}); err == nil {
+	if v, err := history.Read(g.r.ctx, g.r.eng.Backend(), workflow.RunRef{ID: run}); err == nil {
 		for _, s := range append([]journal.Stretch{{Children: v.Children}}, v.Past...) {
 			for _, l := range s.Children {
 				g.lone(l.Run)
@@ -493,7 +494,7 @@ func oneLife(t *testing.T, seed int64) *life {
 	g.order = h.Ref()
 	for step := 0; step < 14 && g.fault == "" && !g.over; step++ {
 		r.idle(r.eng)
-		v, err := r.eng.Export(r.ctx, g.order)
+		v, err := history.Read(r.ctx, r.eng.Backend(), g.order)
 		if err != nil {
 			t.Fatal(err)
 		}
