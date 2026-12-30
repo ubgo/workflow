@@ -61,3 +61,40 @@ func refusedLogin(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "53300"
 }
+
+// TestAWriteBegunOnSQLiteIsNotCutShort ends the caller's ctx just before each
+// statement of a write in turn: from BEGIN on, the write is carried through. One
+// cut short in the middle could leave the file locked (Store.whole).
+func TestAWriteBegunOnSQLiteIsNotCutShort(t *testing.T) {
+	e := enginetest.SQLite()
+	loc := e.Loc(t)
+	healthy := e.Open(t, loc)
+	var fl faults
+	be := openFaulty(t, e, healthy, loc+"?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)", loc, &fl).Backend()
+	create := func(ctx context.Context) error {
+		_, err := be.Create(ctx, engine.NewRun{ID: journal.NewRunID(), Flow: "f", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"})
+		return err
+	}
+	if err := create(context.Background()); err != nil { // the store reads the database's clock before its first write
+		t.Fatal(err)
+	}
+	begun, committed := false, false
+	for at := 1; ; at++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		fl.before(at, cancel)
+		err := create(ctx)
+		hit := fl.off()
+		cancel()
+		if hit == "" { // the write has fewer statements
+			break
+		}
+		begun = begun || hit == "BEGIN"
+		committed = committed || hit == "COMMIT"
+		if begun && err != nil {
+			t.Errorf("the ctx ended before statement %d (%s): %v", at, hit, err)
+		}
+	}
+	if !begun || !committed {
+		t.Fatalf("the write was not seen to begin and commit: %t, %t", begun, committed)
+	}
+}

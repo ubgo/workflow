@@ -34,12 +34,21 @@ type faults struct {
 	at, n int
 	how   string
 	hit   string // the statement that broke
+	do    func() // called just before the at-th statement, which then does not break
 }
 
 func (f *faults) arm(at int, how string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.at, f.n, f.how, f.hit = at, 0, how, ""
+	f.at, f.n, f.how, f.hit, f.do = at, 0, how, "", nil
+}
+
+// before has do called just before the at-th statement: that one runs unbroken.
+func (f *faults) before(at int, do func()) {
+	f.arm(at, "")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.do = do
 }
 
 // off stops it, and says which statement broke.
@@ -61,6 +70,9 @@ func (f *faults) next(what string) string {
 		return ""
 	}
 	f.hit = what
+	if f.do != nil {
+		f.do()
+	}
 	return f.how
 }
 
