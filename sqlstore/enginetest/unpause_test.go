@@ -11,7 +11,6 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
-	"github.com/ubgo/workflow/sqlstore/pgnotify"
 )
 
 // TestUnpauseWakesOtherProcesses: an
@@ -38,19 +37,21 @@ func TestUnpauseWakesOtherProcesses(t *testing.T) {
 		return in, nil
 	})
 	loc := e.Loc(t)
-	a := e.Open(t, loc, sqlstore.WithListener(pgnotify.New(listenDB)))
+	l := newHeard(listenDB)
+	a := e.Open(t, loc, sqlstore.WithListener(l))
 	b := e.Open(t, loc)
 	target := engine.PauseTarget{Flow: "unpause-wake"}
 	if err := b.Backend().SetPaused(ctx, target, true); err != nil {
 		t.Fatal(err)
 	}
-	wA := engine.New(a.Backend(), engine.Poll(slowPoll), engine.Node("listener")).Worker()
+	engA := engine.New(a.Backend(), engine.Poll(slowPoll), engine.Node("listener"))
+	wA := engA.Worker()
 	if err := wA.Register(fl); err != nil {
 		t.Fatal(err)
 	}
 	engB := engine.New(b.Backend(), engine.Poll(slowPoll), engine.Node("writer"))
 	runWorker(t, ctx, wA)
-	time.Sleep(time.Second) // A's first pass is done and it is listening
+	l.waiting(t, ctx, engA)
 	if _, err := fl.Start(ctx, engB, "x"); err != nil {
 		t.Fatal(err)
 	}

@@ -68,7 +68,9 @@ func TestPauseWritesLiveRunsOnly(t *testing.T) {
 		if err := eng.Reset(ctx, h.Ref(), journal.ResetRequest{From: journal.FromBody}); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(time.Second) // claims poll every 20ms: a claimable run would run now
+		if err := eng.Idle(ctx); err != nil { // a claimable run would have run by then
+			t.Fatal(err)
+		}
 		if n := ran.Load(); n != before {
 			t.Fatalf("the reset run ran %d times while its flow was paused", n-before)
 		}

@@ -12,7 +12,6 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
-	"github.com/ubgo/workflow/sqlstore/pgnotify"
 )
 
 // TestWithoutNotify: a store that sends no notification wakes nobody, so a
@@ -35,7 +34,9 @@ func TestWithoutNotify(t *testing.T) {
 		return workflow.Run(ctx, "ran", func(context.Context) (string, error) { ran <- in; return in, nil })
 	})
 	loc := e.Loc(t)
-	w := engine.New(e.Open(t, loc, sqlstore.WithListener(pgnotify.New(listenDB))).Backend(), engine.Poll(slowPoll), engine.Node("listener")).Worker()
+	l := newHeard(listenDB)
+	eng := engine.New(e.Open(t, loc, sqlstore.WithListener(l)).Backend(), engine.Poll(slowPoll), engine.Node("listener"))
+	w := eng.Worker()
 	if err := w.Register(fl); err != nil {
 		t.Fatal(err)
 	}
@@ -58,10 +59,10 @@ func TestWithoutNotify(t *testing.T) {
 		}
 	}
 	runWorker(t, ctx, w)
-	time.Sleep(time.Second) // its first pass is done and it is listening
+	l.waiting(t, ctx, eng)
 	start(loud, "first")
 	next()
-	time.Sleep(500 * time.Millisecond) // it went back to waiting
+	l.waiting(t, ctx, eng)
 	start(silent, "quiet")
 	select {
 	case in := <-ran:

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +44,33 @@ func within(t *testing.T, ch <-chan struct{}, since time.Time, what string) {
 		t.Logf("%s after %v", what, time.Since(since).Round(time.Millisecond))
 	case <-time.After(quick):
 		t.Fatalf("%s not within %v under a %v poll: no wake-up reached the worker", what, quick, slowPoll)
+	}
+}
+
+// heard is a pgnotify listener that says when it is subscribed.
+type heard struct {
+	*pgnotify.Notifier
+	once sync.Once
+	up   chan struct{}
+}
+
+func newHeard(db *sql.DB) *heard { return &heard{Notifier: pgnotify.New(db), up: make(chan struct{})} }
+
+func (h *heard) Listen(ctx context.Context, channel string, wake func()) error {
+	return h.Notifier.Listen(ctx, channel, func() { wake(); h.once.Do(func() { close(h.up) }) })
+}
+
+// waiting waits until the listener is subscribed and eng's worker, with nothing
+// left to do, waits for a wake-up or its poll.
+func (h *heard) waiting(t *testing.T, ctx context.Context, eng *engine.Engine) {
+	t.Helper()
+	select {
+	case <-h.up:
+	case <-ctx.Done():
+		t.Fatal("the store never listened")
+	}
+	if err := eng.Idle(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -88,7 +116,8 @@ func TestNotifyWakesOtherProcesses(t *testing.T) {
 	}, workflow.Accepts(sig))
 
 	loc := e.Loc(t)
-	a := e.Open(t, loc, sqlstore.WithListener(pgnotify.New(listenDB)))
+	l := newHeard(listenDB)
+	a := e.Open(t, loc, sqlstore.WithListener(l))
 	b := e.Open(t, loc) // another process: it only writes
 	if !a.Backend().Has(engine.CapNotify) || b.Backend().Has(engine.CapNotify) {
 		t.Fatalf("CapNotify: with a listener %v, without %v", a.Backend().Has(engine.CapNotify), b.Backend().Has(engine.CapNotify))
@@ -100,7 +129,7 @@ func TestNotifyWakesOtherProcesses(t *testing.T) {
 	}
 	engB := engine.New(b.Backend(), engine.Poll(slowPoll), engine.Node("writer"))
 	runWorker(t, ctx, wA)
-	time.Sleep(time.Second) // A's first pass is done and it is listening
+	l.waiting(t, ctx, engA)
 
 	since := time.Now()
 	h, err := fl.Start(ctx, engB, "x")
@@ -110,7 +139,7 @@ func TestNotifyWakesOtherProcesses(t *testing.T) {
 	within(t, reached, since, "a start from another process")
 
 	// The run is parked on its wait; the signal from B makes it due again.
-	time.Sleep(500 * time.Millisecond)
+	l.waiting(t, ctx, engA)
 	since = time.Now()
 	if err := workflow.Send(ctx, engB, h.Ref(), sig, "on"); err != nil {
 		t.Fatal(err)
@@ -144,7 +173,9 @@ func TestStartTx(t *testing.T) {
 			t.Fatal(err)
 		}
 		runWorker(t, ctx, w)
-		time.Sleep(500 * time.Millisecond) // the worker's first pass is done
+		if err := eng.Idle(ctx); err != nil { // the worker's first pass is done
+			t.Fatal(err)
+		}
 
 		// Rolled back: no run.
 		tx, err := s.DB().BeginTx(ctx, nil)
@@ -175,7 +206,11 @@ func TestStartTx(t *testing.T) {
 		// cannot see the run yet. Hold tx past that pass, so only Wake can
 		// bring the worker back before its poll. (On SQLite the claim waits
 		// for the write lock and sees the run once tx commits.)
-		time.Sleep(time.Second)
+		if e.Name == "postgres" {
+			if err := eng.Idle(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
