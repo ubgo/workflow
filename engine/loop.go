@@ -16,10 +16,15 @@ var errDrained = errors.New("engine: the worker drained")
 
 // Start runs the worker until ctx ends or Drain returns: it writes its
 // schedules, then claims and runs passes. A failed claim is logged and tried
-// again at the next poll; it never ends the loop.
+// again at the next poll; it never ends the loop. Stopped by ctx it answers
+// ctx's cause, also when the stop cuts off the calls it begins with.
 func (w *Worker) Start(ctx context.Context) error {
 	if err := w.begin(ctx); err != nil {
-		return err
+		refused := errors.Is(err, workflow.ErrMisuse) || errors.Is(err, workflow.ErrUnsupported) || errors.Is(err, ErrWouldStrand)
+		if cause := context.Cause(ctx); cause != nil && !refused && !errors.Is(err, cause) {
+			return fmt.Errorf("%w: %w", cause, err) // a driver may name its own timeout, not the ctx
+		}
+		return err // a refusal stands alone: a host that passes over a stop still reads it
 	}
 	ctx, stop := context.WithCancelCause(ctx)
 	w.mu.Lock()
