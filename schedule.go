@@ -80,7 +80,8 @@ func Revision(n int) ScheduleOption {
 }
 
 // Schedule starts a run of fl at every tick of spec, with one input. The body
-// reads the tick's planned time from Info(ctx).Tick, never from the clock.
+// reads the tick's planned time from Info(ctx).Tick, never from the clock. It is
+// in UTC: for the day in the schedule's zone, use Tick.In(zone).
 func Schedule[In, Out any](fl Flow[In, Out], name string, spec cron.Spec, in In, opts ...ScheduleOption) ScheduleDef {
 	d := ScheduleDef{Flow: fl.Name(), Name: name, Spec: spec, Writer: writerOf[In](fl.Name(), fl.Version())}
 	for _, o := range opts {

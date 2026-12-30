@@ -22,7 +22,7 @@ func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInf
 
 // infoOf describes a run from its row.
 func infoOf(row RunRow) workflow.RunInfo {
-	return workflow.RunInfo{Ref: workflow.RunRef{Flow: row.Flow, ID: row.ID}, Flow: row.Flow, Version: row.Version, Tick: row.Tick,
+	return workflow.RunInfo{Ref: workflow.RunRef{Flow: row.Flow, ID: row.ID}, Flow: row.Flow, Version: row.Version, Tick: row.Tick.UTC(),
 		Labels: row.Labels, Generation: row.Generation, PrevPin: row.PrevPin, Instance: row.Instance, Attempt: row.Attempt, Pin: row.Pin,
 		Status: row.Status, WaitingFor: waitingFor(row.Waits), NextAt: row.DueAt, Records: row.Records, Progress: row.Progress,
 		Created: row.Created, Ended: row.Ended}

@@ -50,7 +50,7 @@ type RunInfo struct {
 	Ref        RunRef            // body
 	Flow       string            // body
 	Version    int               // body: the version the current generation started on
-	Tick       time.Time         // body: the schedule tick that started it; zero when no schedule did
+	Tick       time.Time         // body: the schedule tick that started it, in UTC; zero when no schedule did
 	Labels     map[string]string // body
 	Generation int               // body: 1 as created, one more at each ContinueAsNew
 	PrevPin    int               // body: the pin of the generation before; 0 in generation 1

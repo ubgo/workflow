@@ -399,7 +399,7 @@ func (e *Engine) Export(ctx context.Context, ref workflow.RunRef) (journal.View,
 		return journal.View{}, err
 	}
 	v, err := vw.View(ctx, row.ID)
-	v.Tick = row.Tick // Info(ctx).Tick must read the same in a replay
+	v.Tick = row.Tick.UTC() // Info(ctx).Tick must read the same in a replay
 	return v, err
 }
 

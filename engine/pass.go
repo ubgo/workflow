@@ -153,7 +153,7 @@ func (p *pass) once(ctx context.Context) journal.PassResult {
 func (p *pass) request(now time.Time) journal.PassRequest {
 	o := p.e.opt
 	begun := p.c.Begun
-	begun.Tick = p.c.Row.Tick // a fact of the row, which no backend repeats in Begun
+	begun.Tick = p.c.Row.Tick.UTC() // a fact of the row, which no backend repeats in Begun; UTC on every backend, so the same tick is the same day and the same input
 	return journal.PassRequest{Run: p.id, Pass: p.pid, Lease: p.c.Lease, Journal: bounding{p.e}, Begun: begun, Now: now, Clock: p.e.now, Grace: o.grace,
 		Codes: codesOf(o.codes), Codec: o.codec, Starter: &starter{e: p.e, parent: p.c.Row}, DryRun: p.c.Begun.Dry,
 		CheckGoroutines: o.checkGoroutines || inTest(), MaxReclaims: o.maxReclaims, Limits: o.history, Observe: p.e.observer(),

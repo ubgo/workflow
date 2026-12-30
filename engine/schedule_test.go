@@ -89,7 +89,7 @@ func TestTheBodyReadsItsTick(t *testing.T) {
 	fl := workflow.Define("sch-tick", func(ctx workflow.Ctx, _ in) (time.Time, error) {
 		return workflow.Do(ctx, "note", noteTime{}, workflow.Info(ctx).Tick)
 	})
-	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", hourly, in{ID: "x"}))
+	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", cron.Spec{Expr: "0 * * * *", Loc: time.FixedZone("east", 2*3600)}, in{ID: "x"}))
 	r.idle(r.eng)
 	r.advance(90 * time.Minute) // half an hour late: the clock would say another time
 	runs := r.runsOf("sch-tick")
@@ -97,11 +97,11 @@ func TestTheBodyReadsItsTick(t *testing.T) {
 		t.Fatalf("runs %+v", runs)
 	}
 	ref := workflow.RunRef{Flow: "sch-tick", ID: runs[0].ID}
-	if got, err := fl.Attach(r.eng, ref).Result(r.ctx); err != nil || !got.Equal(runs[0].Tick) {
+	if got, err := fl.Attach(r.eng, ref).Result(r.ctx); err != nil || !got.Equal(runs[0].Tick) || got.Location() != time.UTC {
 		t.Fatalf("the body read %v (%v), the run says %v", got, err, runs[0].Tick)
 	}
 	h, err := r.eng.Export(r.ctx, ref)
-	if err != nil || !h.Tick.Equal(runs[0].Tick) {
+	if err != nil || !h.Tick.Equal(runs[0].Tick) || h.Tick.Location() != time.UTC {
 		t.Fatalf("the history says %v (%v)", h.Tick, err)
 	}
 	if d := workflowtest.Replay(r.ctx, []workflow.Definition{fl}, []workflowtest.History{h}); len(d) != 0 {
