@@ -6,5 +6,8 @@ go 1.24.0
 
 require github.com/ubgo/workflow v0.0.0
 
-// The release drops this replace and requires the tagged core.
+// For work in this repository. A release changes the version above and keeps this
+// line; Go ignores it in an app that imports the module.
 replace github.com/ubgo/workflow => ../
+
+retract v0.2.4

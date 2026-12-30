@@ -9,5 +9,8 @@ require (
 	go.opentelemetry.io/otel/trace v1.38.0
 )
 
-// The release drops the replace: it builds against the tagged core.
+// For work in this repository. A release changes the version above and keeps this
+// line; Go ignores it in an app that imports the module.
 replace github.com/ubgo/workflow => ../
+
+retract v0.2.4

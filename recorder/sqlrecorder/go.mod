@@ -9,8 +9,11 @@ require (
 	github.com/ubgo/workflow/recorder v0.0.0
 )
 
-// The release drops these replaces and requires the tagged modules.
+// For work in this repository. A release changes the versions above and keeps
+// these lines; Go ignores them in an app that imports the module.
 replace (
 	github.com/ubgo/workflow => ../../
 	github.com/ubgo/workflow/recorder => ../
 )
+
+retract v0.2.4

@@ -12,3 +12,5 @@ require (
 // repository, and this line lets the module resolve on its own. It goes when
 // the core is tagged, before this module is.
 replace github.com/ubgo/workflow => ../
+
+retract v0.2.4

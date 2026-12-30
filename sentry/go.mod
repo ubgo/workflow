@@ -18,3 +18,5 @@ require (
 
 // The release drops the replace and requires the tagged core.
 replace github.com/ubgo/workflow => ../
+
+retract v0.2.4
