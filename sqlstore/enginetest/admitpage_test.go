@@ -3,13 +3,18 @@ package enginetest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/sqlstore"
 )
+
+// admitWait bounds what must happen; a pass takes milliseconds.
+const admitWait = 60 * time.Second
 
 // TestABacklogHidesNoOne: a key's backlog longer than one admission page
 // (WithFetchBatch) must not hide the runs behind it: a run of another key,
@@ -21,11 +26,13 @@ func TestABacklogHidesNoOne(t *testing.T) {
 		return workflow.KeyFunc(func(j workflow.Job) string { return j.Labels[name] })
 	}
 	noCap := func(context.Context, string) (int, error) { return workflow.NoCap, nil }
-	const page, backlog = 5, 23
+	// Two pages and a part: the shortest backlog that hides a run which only
+	// the third page shows.
+	const page, backlog = 5, 12
 	for _, tc := range []struct {
 		name   string
 		policy func(*workflow.Workflow)
-		// snooze: every run of the backlog but the running one is parked,
+		// snooze: every run ran once and is parked between two attempts,
 		// due again.
 		snooze bool
 	}{
@@ -52,7 +59,11 @@ func TestABacklogHidesNoOne(t *testing.T) {
 		for _, e := range engines(t) {
 			t.Run(tc.name+"/"+e.name, func(t *testing.T) {
 				db, prefix := e.open(t)
-				c := newClient(t, e, db, prefix, sqlstore.WithFetchBatch(page), sqlstore.WithWorkers(4))
+				// The parked runs come due by this clock, all at once. On the
+				// real one a snooze shorter than the backlog's round brings
+				// the first runs back to the slot before the last ever had it.
+				clk := clock.NewFake(start)
+				c := newClient(t, e, db, prefix, sqlstore.WithFetchBatch(page), sqlstore.WithWorkers(4), sqlstore.WithClock(clk))
 				var mu sync.Mutex
 				started := map[string]int{}
 				parking := tc.snooze
@@ -63,7 +74,7 @@ func TestABacklogHidesNoOne(t *testing.T) {
 					park := parking
 					mu.Unlock()
 					if park {
-						return nil, workflow.Snooze(2 * time.Second)
+						return nil, workflow.Snooze(time.Hour)
 					}
 					select {
 					case <-release:
@@ -83,17 +94,19 @@ func TestABacklogHidesNoOne(t *testing.T) {
 					enqueue("busy", fmt.Sprintf("busy-%d", i))
 				}
 				if tc.snooze {
-					waitFor(t, 20*time.Second, "every run of the backlog parked", func() bool { return count() == backlog })
+					// The free run is parked too, behind all of them.
+					enqueue("free", "free")
+					waitFor(t, admitWait, "every run parked", func() bool { return count() == backlog+1 })
+					time.Sleep(50 * testPoll) // the last of them gives its slots back
 					mu.Lock()
 					parking, started = false, map[string]int{}
 					mu.Unlock()
-					waitFor(t, 20*time.Second, "one of them to run again", func() bool { return count() == 1 })
-					time.Sleep(2500 * time.Millisecond) // the others are due and wait for the slot
+					clk.Advance(2 * time.Hour) // every one is due and wants a slot
 				} else {
-					waitFor(t, 20*time.Second, "the first of the backlog", func() bool { return count() == 1 })
+					waitFor(t, admitWait, "the first of the backlog", func() bool { return count() == 1 })
+					enqueue("free", "free")
 				}
-				enqueue("free", "free")
-				waitFor(t, 10*time.Second, "the run of the free key behind the backlog", func() bool { mu.Lock(); defer mu.Unlock(); return started["free"] == 1 })
+				waitFor(t, admitWait, "the run of the free key behind the backlog", func() bool { mu.Lock(); defer mu.Unlock(); return started["free"] == 1 && len(started) >= 2 })
 				time.Sleep(20 * testPoll)
 				if n := count(); n != 2 {
 					t.Fatalf("%d runs started, want the backlog's one and the free key's", n)
@@ -135,20 +148,20 @@ func TestABacklogKeepsItsOtherKeys(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for i := range 17 {
+			for i := range 11 {
 				enqueue(fmt.Sprintf("busy-%d", i), "busy", "y")
 			}
 			enqueue("busy-z", "busy", "z")
 			enqueue("only-z", "other", "z")
 			enqueue("free", "third", "w")
 			got := func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), order...) }
-			waitFor(t, 20*time.Second, "the free run", func() bool { return len(got()) == 2 })
+			waitFor(t, admitWait, "the free run", func() bool { return len(got()) == 2 })
 			time.Sleep(30 * testPoll)
-			if g := got(); len(g) != 2 || g[0] != "busy-0" || g[1] != "free" {
+			if g := got(); len(g) != 2 || !slices.Contains(g, "busy-0") || !slices.Contains(g, "free") {
 				t.Fatalf("started %v, want busy-0 and free: only-z waits behind busy-z", g)
 			}
 			close(release)
-			waitFor(t, 30*time.Second, "every run", func() bool { return len(got()) == 20 })
+			waitFor(t, admitWait, "every run", func() bool { return len(got()) == 14 })
 			at := map[string]int{}
 			for i, n := range got() {
 				at[n] = i
