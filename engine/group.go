@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 
@@ -169,4 +170,44 @@ func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef, call 
 	}
 	s.e.wake.Notify()
 	return nil
+}
+
+// tooManyLeft says why a run does not end: its end, or its next generation,
+// also stops the children still at work, in the same write, and that write took
+// longer than the lease. The next pass tries the same again, so the line has
+// what a person can do about it. Below startChunk such children it says nothing:
+// they are not what took a lease.
+func (e *Engine) tooManyLeft(ctx context.Context, run workflow.RunID, set journal.Settlement, err error) {
+	vw, ok := e.be.(backend.Viewer)
+	if !errors.Is(err, context.DeadlineExceeded) || !set.Status.Ended() && set.Continue == nil || !ok || !e.Has(backend.CapView) {
+		return
+	}
+	var v journal.View
+	children, live := 0, 0
+	if err := e.backend(ctx, "View", func(ctx context.Context) (err error) {
+		if v, err = vw.View(ctx, run); err != nil {
+			return err
+		}
+		for _, l := range v.Children {
+			if l.Detached {
+				continue
+			}
+			children++
+			if live == startChunk { // enough to know
+				continue
+			}
+			row, err := e.be.Get(ctx, workflow.RunRef{ID: l.Run}) // the link stays when the child has ended
+			switch {
+			case errors.Is(err, workflow.ErrNotFound):
+			case err != nil:
+				return err
+			case !row.Status.Ended():
+				live++
+			}
+		}
+		return nil
+	}); err != nil || live < startChunk {
+		return // the settle's own error is logged already
+	}
+	e.logf(slog.LevelWarn, "the run cannot end: its end also stops those of its children that are still at work, and that takes longer than the lease; cancel them first with Engine.CancelMatching, or use a longer Lease", "run", run, "flow", v.Flow, "children", children)
 }
