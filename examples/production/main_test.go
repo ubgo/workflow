@@ -191,3 +191,44 @@ func TestMigrateTwice(t *testing.T) {
 		}
 	}
 }
+
+// The web server starts beside workers that accept what it sends, and before
+// any worker, and it fails beside workers that do not.
+func TestOpenWeb(t *testing.T) {
+	ctx, s := t.Context(), shop{path: filepath.Join(t.TempDir(), "shop.db"), clk: clock.NewFake(monday), w: io.Discard}
+	store, err := openSQLite(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB().Close()
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	web := func() error {
+		_, err := openWeb(ctx, store, "web", io.Discard, engine.Clock(s.clk))
+		return err
+	}
+	if err := web(); err != nil {
+		t.Errorf("no worker yet: %v", err)
+	}
+	for _, c := range []struct {
+		body workflow.Definition
+		want error
+	}{
+		{orderV1(io.Discard), nil},
+		{workflow.Define("order", func(_ workflow.Ctx, in string) (string, error) { return in, nil }), workflow.ErrUnknownSignal},
+	} {
+		err := s.release(ctx, "server-a", func(ctx context.Context, eng *engine.Engine) error {
+			if err := eng.Idle(ctx); err != nil {
+				return err
+			}
+			if err := web(); !errors.Is(err, c.want) {
+				t.Errorf("%v, want %v", err, c.want)
+			}
+			return nil
+		}, c.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}

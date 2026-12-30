@@ -188,11 +188,21 @@ func (w *Worker) served() map[string]backend.ServedFlow {
 		for v, d := range vs {
 			s := hostkit.SettingsOf(d)
 			f.Versions = append(f.Versions, backend.ServedVersion{Version: v, UpgradeFrom: d.UpgradeFrom(), ContinueFrom: d.ContinueFrom(),
-				Queue: s.Queue, Timeout: s.Timeout, SkipWhenFull: s.SkipWhenFull})
+				Queue: s.Queue, Timeout: s.Timeout, SkipWhenFull: s.SkipWhenFull, Accepts: accepted(d)})
 		}
 		slices.SortFunc(f.Versions, func(a, b backend.ServedVersion) int { return a.Version - b.Version })
 		out[name] = f
 	}
+	return out
+}
+
+// accepted are the names of the signals a body accepts, sorted; never nil.
+func accepted(d workflow.Definition) []string {
+	out := []string{}
+	for _, s := range d.Accepts() {
+		out = append(out, s.Name)
+	}
+	slices.Sort(out)
 	return out
 }
 

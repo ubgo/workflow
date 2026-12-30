@@ -33,6 +33,26 @@ func newEngine(store *sqlstore.Store, server string, log io.Writer, more ...engi
 
 [`Node`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Node) is the name you will see beside a running run. Two processes must not have the same one. Without the option each start gets a random name, which works as well and tells you less.
 
+### When the web server is a program of its own
+
+It then has no body of the flow, only a [`Ref`](https://pkg.go.dev/github.com/ubgo/workflow#Ref): the name, the types and the signals it sends. Say the web server learns to send `cancel`, and the workers still run last week's flow. The signal is saved, nobody ever takes it, and no error says so. [`CheckSends`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.CheckSends) asks when the program starts:
+
+<!-- snippet: examples/production/main.go#web -->
+```go
+// order is all the web server knows of the flow: what it starts, and the
+// signals it sends. The body is in the worker's program.
+var order = workflow.Ref[string, string]("order", workflow.Accepts(Packed))
+
+// openWeb sets up the web server's engine. It fails when workers run and none
+// of them accepts a signal of the order.
+func openWeb(ctx context.Context, store *sqlstore.Store, server string, log io.Writer, more ...engine.Option) (*engine.Engine, error) {
+	eng := newEngine(store, server, log, append(more, engine.StartOnly())...)
+	return eng, eng.CheckSends(ctx, order)
+}
+```
+
+It returns [`ErrUnknownSignal`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) for a signal that no version the living workers serve accepts. So **deploy the workers first**, then the web server. If you cannot, log the error and go on. When no worker lives, or a worker of an older release does not say what it accepts, there is a line in the log and no error. It knows only the signals the `Ref` lists in `Accepts`, and it compares names, not types.
+
 ## Postgres
 
 SQLite is a good database for one machine. Move to Postgres when a second machine should run the work, or when many processes write at once: SQLite has one writer at a time.

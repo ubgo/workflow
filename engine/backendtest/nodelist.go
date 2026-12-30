@@ -1,6 +1,7 @@
 package backendtest
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -12,6 +13,7 @@ func init() {
 	register("nodes/heartbeat-counts", nodesHeartbeat)
 	register("nodes/heartbeat-leaves-the-flow-row", nodesHeartbeatFlow)
 	register("nodes/one-that-leaves-is-gone", nodesLeave)
+	register("versions/keeps-what-a-body-accepts", versionsAccepts)
 }
 
 // keeper is the backend's node list; a backend without one skips the case.
@@ -50,7 +52,7 @@ func nodesListed(t *testing.T, h Harness) {
 	}
 	n := ns[1]
 	f.all("n2", n, check{"flows", len(n.Flows) == 2 && slices.Equal(n.Flows["la"], []int{3, 1}) && slices.Equal(n.Flows["lb"], []int{1})},
-		check{"bodies", len(n.Bodies) == 2 && len(n.Bodies["la"]) == 2 && n.Bodies["la"][0] == body}, check{"time", !n.Seen.IsZero()})
+		check{"bodies", len(n.Bodies) == 2 && len(n.Bodies["la"]) == 2 && reflect.DeepEqual(n.Bodies["la"][0], body)}, check{"time", !n.Seen.IsZero()})
 	f.wait(3 * liveWithin / 4)
 	_, err = f.be.Renew(f.ctx, id, cs[0].Lease, f.lease)
 	f.no("renew", err)
@@ -131,4 +133,28 @@ func nodesLeave(t *testing.T, h Harness) {
 	if ns := f.nodes(); len(ns) != 3 {
 		t.Fatalf("the nodes are %+v, want old back beside new and newer", ns)
 	}
+}
+
+// versionsAccepts: a flow's version row says which signals each live body
+// accepts, by the node's claim and by its heartbeat. A body that says it accepts
+// none is told apart from one that says nothing, a worker of an older release.
+func versionsAccepts(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.versioner()
+	bodies := []backend.ServedVersion{{Version: 1}, {Version: 2, Accepts: []string{}}, {Version: 3, Accepts: []string{"cancel", "paid"}}}
+	said := func(when string, want []backend.ServedVersion) {
+		t.Helper()
+		ns := f.versions("va").Nodes
+		if len(ns) != 1 || !reflect.DeepEqual(ns[0].Bodies["va"], want) {
+			t.Fatalf("%s the flow's nodes are %#v, want one with the bodies %#v", when, ns, want)
+		}
+	}
+	f.claimAs("n1", "va", 0, bodies...)
+	said("after a claim", bodies)
+	if !backend.Has(f.be, backend.CapNodes) {
+		return
+	}
+	bodies[1].Accepts = nil
+	f.no("heartbeat", f.keeper().Heartbeat(f.ctx, backend.NodeInfo{Node: "n1", Bodies: map[string][]backend.ServedVersion{"va": bodies}}))
+	said("after a heartbeat", bodies)
 }

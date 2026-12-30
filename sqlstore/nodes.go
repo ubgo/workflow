@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -58,7 +59,8 @@ func (b *Backend) justSaid(flow, node string, versions []backend.ServedVersion) 
 	}
 	var old backend.ServedFlow
 	err := json.Unmarshal([]byte(last.served), &old)
-	return slices.Equal(old.Versions, versions), err
+	same := func(a, b backend.ServedVersion) bool { return reflect.DeepEqual(a, b) } // nil Accepts is not an empty one
+	return slices.EqualFunc(old.Versions, versions, same), err
 }
 
 // Leave implements backend.NodeKeeper.

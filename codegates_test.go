@@ -23,8 +23,9 @@ const (
 // maxMethods is how many exported methods the engine's two big types have. The
 // names of a package do not count methods, so without this a type would take
 // what no longer fits in its package. A new one that needs only the store is a
-// function of a package beside the engine.
-var maxMethods = map[string]int{"Engine": 38, "Worker": 5}
+// function of a package beside the engine. CheckSends is a method: it needs the
+// bodies registered with the engine and its log too.
+var maxMethods = map[string]int{"Engine": 39, "Worker": 5}
 
 // maxFuncLines is the longest function of a library package. A longer one is
 // in longFuncs with the reason it is one piece.

@@ -114,6 +114,20 @@ func newEngine(store *sqlstore.Store, server string, log io.Writer, more ...engi
 
 // snippet:end
 
+// snippet:web
+// order is all the web server knows of the flow: what it starts, and the
+// signals it sends. The body is in the worker's program.
+var order = workflow.Ref[string, string]("order", workflow.Accepts(Packed))
+
+// openWeb sets up the web server's engine. It fails when workers run and none
+// of them accepts a signal of the order.
+func openWeb(ctx context.Context, store *sqlstore.Store, server string, log io.Writer, more ...engine.Option) (*engine.Engine, error) {
+	eng := newEngine(store, server, log, append(more, engine.StartOnly())...)
+	return eng, eng.CheckSends(ctx, order)
+}
+
+// snippet:end
+
 // snippet:serve
 func serve(ctx context.Context, worker *engine.Worker) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)

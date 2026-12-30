@@ -9,6 +9,8 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
+const acceptsCase = "versions/keeps-what-a-body-accepts"
+
 const nodesListedCase, beatCase, beatFlowCase = "nodes/listed-with-what-they-serve", "nodes/heartbeat-counts", "nodes/heartbeat-leaves-the-flow-row"
 
 // eachNode changes every node of the list.
@@ -21,7 +23,24 @@ func eachNode(change func(*backend.NodeInfo)) on {
 	}}
 }
 
+// eachBody changes every body the flow row lists.
+func eachBody(change func(*backend.ServedVersion)) on {
+	return on{versions: func(v *backend.FlowVersions) {
+		for _, n := range v.Nodes {
+			for i := range n.Bodies[v.Flow] {
+				change(&n.Bodies[v.Flow][i])
+			}
+		}
+	}}
+}
+
 var nodeFaults = []fault{
+	{"the signals a body accepts are lost", []string{acceptsCase}, always(eachBody(func(v *backend.ServedVersion) { v.Accepts = nil }))},
+	{"a body that says nothing accepts nothing", []string{acceptsCase}, always(eachBody(func(v *backend.ServedVersion) {
+		if v.Accepts == nil {
+			v.Accepts = []string{}
+		}
+	}))},
 	{"the nodes are in no order", []string{nodesListedCase, beatCase}, always(on{nodes: func(ns []backend.NodeInfo) []backend.NodeInfo { slices.Reverse(ns); return ns }})},
 	{"a node says no bodies", []string{nodesListedCase, beatCase}, always(eachNode(func(n *backend.NodeInfo) { n.Bodies = nil }))},
 	{"a node says no versions", []string{nodesListedCase, beatFlowCase}, always(eachNode(func(n *backend.NodeInfo) { n.Flows = nil }))},

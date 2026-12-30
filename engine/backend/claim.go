@@ -41,6 +41,10 @@ type ServedVersion struct {
 	Priority     int
 	Timeout      time.Duration
 	SkipWhenFull bool
+	// Accepts are the names of the signals the body accepts, sorted: empty when
+	// it accepts none, and nil when that is not known, as from a worker of a
+	// release that did not say. A backend keeps the two apart.
+	Accepts []string
 }
 
 // Body is the version of the body in f that runs a run pinned to pin, and

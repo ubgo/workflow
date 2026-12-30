@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/versions"
 )
@@ -107,6 +109,80 @@ func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
 	for k := range now {
 		seen[k] = true
 	}
+}
+
+// CheckSends is for the start of a program that has only a Ref of a flow, such
+// as a web server: it asks whether the live workers take the signals the Ref
+// lists in Accepts. ErrUnknownSignal names each signal that no version they
+// serve accepts: sent now, it would be kept with the run and never taken. One
+// version that accepts it is enough, and so is a body registered with this
+// engine. It compares names, not payload types.
+//
+// What it cannot know it does not refuse, and logs: a flow no live worker
+// serves, and a worker of an older release, which does not say what it accepts.
+// So deploy the workers first, or take the error as a warning. It needs
+// backend.CapFlowVersions, and no worker.
+func (e *Engine) CheckSends(ctx context.Context, refs ...workflow.Definition) error {
+	if err := e.need(backend.CapFlowVersions); err != nil {
+		return err
+	}
+	var refused []error
+	for _, d := range refs {
+		if err := d.Err(); err != nil {
+			return err
+		}
+		sends := accepted(d)
+		if len(sends) == 0 {
+			continue
+		}
+		bodies, err := e.bodiesOf(ctx, d.Name())
+		if err != nil {
+			return err
+		}
+		if len(bodies) == 0 {
+			e.logf(slog.LevelWarn, "signals not checked: no live worker serves the flow", "flow", d.Name(), "signals", sends)
+			continue
+		}
+		var served, silent []int // the versions, and those that do not say what they accept
+		for _, b := range bodies {
+			served = append(served, b.Version)
+			if b.Accepts == nil {
+				silent = append(silent, b.Version)
+			}
+		}
+		slices.Sort(served)
+		served = slices.Compact(served)
+		for _, s := range sends {
+			switch {
+			case slices.ContainsFunc(bodies, func(b backend.ServedVersion) bool { return slices.Contains(b.Accepts, s) }):
+			case silent != nil:
+				e.logf(slog.LevelWarn, "signal not checked: a live worker does not say what it accepts", "flow", d.Name(), "signal", s, "versions", silent)
+			default:
+				refused = append(refused, fmt.Errorf("%w: flow %s, signal %s: the versions live workers serve are %v", workflow.ErrUnknownSignal, d.Name(), s, served))
+			}
+		}
+	}
+	return errors.Join(refused...)
+}
+
+// bodiesOf are the bodies of a flow that the live workers serve, and those
+// registered here.
+func (e *Engine) bodiesOf(ctx context.Context, flow string) ([]backend.ServedVersion, error) {
+	var fv backend.FlowVersions
+	err := e.backend(ctx, "FlowVersion", func(ctx context.Context) (err error) { fv, err = versions.Read(ctx, e.be, flow); return err })
+	if err != nil {
+		return nil, err
+	}
+	var out []backend.ServedVersion
+	for _, n := range fv.Nodes {
+		out = append(out, n.Bodies[flow]...)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for v, d := range e.defs[flow] {
+		out = append(out, backend.ServedVersion{Version: v, Accepts: accepted(d)})
+	}
+	return out, nil
 }
 
 // newest is the highest version registered here for a flow; 0: none.

@@ -19,7 +19,7 @@ Compare with `errors.Is`, never with `==` or by the text. The text says which ru
 | `ErrSkipped` | the flow's limit is full, and it says `SkipWhenFull` | usually nothing: the work was not started |
 | `ErrNotFound` | there is no such run, or no such call in it | check the id and the store |
 | `ErrRunEnded` | the run is there, but it is over | start a new run |
-| `ErrUnknownSignal` | the flow does not list this signal | add it to `Accepts` in `Define` |
+| `ErrUnknownSignal` | the flow does not list this signal; from `CheckSends`: no living worker accepts it | add it to `Accepts` in `Define`, and deploy the workers |
 | `ErrUnsupported` | the backend lacks something this start or operation needs; the text names it | see [Backends](../layers/backends.md) |
 | `ErrMisuse` | the library was used in a wrong way; the text says how | correct the code |
 
