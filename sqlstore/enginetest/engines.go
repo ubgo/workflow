@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers "pgx"
@@ -139,11 +141,11 @@ func DropPrefix(t testing.TB, dsn, prefix string) {
 		if err := rows.Scan(&n); err != nil {
 			t.Error(err)
 		}
-		names = append(names, n)
+		names = append(names, fmt.Sprintf("%q", n))
 	}
 	_ = rows.Close()
-	for _, n := range names {
-		if _, err := db.Exec(fmt.Sprintf("DROP TABLE IF EXISTS %q CASCADE", n)); err != nil {
+	for some := range slices.Chunk(names, 100) {
+		if _, err := db.Exec("DROP TABLE IF EXISTS " + strings.Join(some, ", ") + " CASCADE"); err != nil {
 			t.Error(err)
 		}
 	}

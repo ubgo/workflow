@@ -63,14 +63,29 @@ func TestKillSQLite(t *testing.T) {
 	})
 }
 
+// killPrefix names, for the processes that TestKillPostgres starts, what the
+// tables of its run start with.
+const killPrefix = "WFTEST_KILL_PREFIX"
+
 // TestKillPostgres is the same on Postgres, a table prefix per folder.
 func TestKillPostgres(t *testing.T) {
 	dsn := os.Getenv(enginetest.EnvPostgres)
 	if dsn == "" {
 		t.Skip(enginetest.EnvPostgres + " is not set")
 	}
+	run := os.Getenv(killPrefix)
+	if run == "" { // the test itself, not a process it kills
+		run = "k" + enginetest.NewPrefix()[1:7]
+		if err := os.Setenv(killPrefix, run); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = os.Unsetenv(killPrefix)
+			enginetest.DropPrefix(t, dsn, run)
+		})
+	}
 	workflowtest.KillSuite(t, func(dir string) (journal.InlineStore, error) {
 		h := sha256.Sum256([]byte(dir))
-		return enginetest.OpenPostgres(dsn, "k"+hex.EncodeToString(h[:6])+"_")
+		return enginetest.OpenPostgres(dsn, run+hex.EncodeToString(h[:3])+"_")
 	})
 }

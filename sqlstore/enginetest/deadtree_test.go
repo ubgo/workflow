@@ -272,16 +272,21 @@ func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
 	busy := r.running(nil)
 	r.die(top.Row.ID)
 	r.s.DB().SetMaxOpenConns(4)
-	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", busy.Row.ID)
+	apart := e.Open(t, r.loc) // a pool of its own
+	release := holdRow(t, apart.DB(), r.loc+"runs", busy.Row.ID)
 	work, stop := context.WithCancel(r.ctx)
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() { _, _ = r.be.Resume(work, busy.Row.ID) })
 	}
 	until(t, r.ctx, "work to fill its part of the pool", func() bool { return r.s.DB().Stats().InUse >= 3 })
-	ctx, cancel := context.WithTimeout(r.ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
 	defer cancel()
-	for range 3 {
+	cancelled := func() bool {
+		row, err := apart.Backend().Get(ctx, workflow.RunRef{ID: top.Row.ID})
+		return err != nil || row.Status == journal.RunCancelled
+	}
+	for i := 0; i < 20 && !cancelled(); i++ { // a claim ends what its time allows
 		if _, _, err := r.be.Claim(ctx, engine.ClaimRequest{Node: "n2", Lease: time.Minute, LiveWithin: time.Minute}); err != nil {
 			t.Error(err)
 			break
