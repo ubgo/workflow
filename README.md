@@ -144,6 +144,7 @@ You download only what you import. Each line is a Go module with a tag of its ow
 | `…/workflow/otel` | OpenTelemetry traces and metrics |
 | `…/workflow/sentry` | failures to Sentry |
 | `…/workflow/recorder` | a history of runs that you keep |
+| `…/workflow/recorder/sqlrecorder` | that history in SQLite, Postgres or MySQL |
 | `…/workflow/workflowvet` | finds mistakes in flows before a deploy |
 
 ## Status and the compatibility promise

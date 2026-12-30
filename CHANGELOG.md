@@ -33,7 +33,8 @@ Read this before you change the version, also if you use one small part only.
 
 ### Changed
 
-- `admin`, `cli`, `otel`, `sentry`, `recorder` and `sqlstore/outbox` keep their paths and have a new API.
+- `admin`, `cli`, `otel`, `sentry`, `recorder`, `recorder/sqlrecorder` and `sqlstore/outbox` keep their paths and have a new API.
+- `recorder/sqlrecorder` writes to new tables, `recorder_…` in place of `wf_rec_…`. It still runs on SQLite, Postgres and MySQL. The history that v0.2 recorded stays in the old tables, and the new code does not read it.
 - `cron` and `clock` keep their paths and their names.
 - A run that failed keeps its key and waits until somebody runs it again or cancels it.
 

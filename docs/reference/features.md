@@ -87,6 +87,6 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 | The same from a terminal | [Operations](../guides/operations.md) | [operations](../../examples/operations/main.go) |
 | Traces and metrics | [`otel`](https://pkg.go.dev/github.com/ubgo/workflow/otel) | - |
 | Failures in an error tracker | [`sentry`](https://pkg.go.dev/github.com/ubgo/workflow/sentry) | - |
-| Runs kept for reports after they are pruned | [`recorder`](https://pkg.go.dev/github.com/ubgo/workflow/recorder) | - |
+| Runs kept for reports after they are pruned | [`recorder`](https://pkg.go.dev/github.com/ubgo/workflow/recorder), [`sqlrecorder`](https://pkg.go.dev/github.com/ubgo/workflow/recorder/sqlrecorder) | - |
 | Secrets that are never saved | [Secrets](../concepts/secrets.md#mark-the-type) | [secrets](../../examples/secrets/main.go) |
 | Encrypted payloads | [Secrets](../concepts/secrets.md#encrypt-the-payloads) | [secrets](../../examples/secrets/main.go) |

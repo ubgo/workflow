@@ -28,7 +28,7 @@ After v1.0.0 the usual rule of Go holds: nothing is removed without a new major 
 - A history written by it can be read by every later version, v1 included. Your waiting runs go on.
 - Old and new workers may run side by side, unless the first line of the upgrade note says otherwise.
 
-**The modules beside it**: `sqlstore`, `lib`, `admin`, `cli`, `otel`, `sentry`, `recorder` and `workflowvet`.
+**The modules beside it**: `sqlstore`, `lib`, `admin`, `cli`, `otel`, `sentry`, `recorder`, `recorder/sqlrecorder` and `workflowvet`.
 
 - Within a minor version no exported name is removed, and no table changes.
 - Across a minor version the upgrade note says what to do. Old and new workers may run side by side, unless its first line says otherwise.

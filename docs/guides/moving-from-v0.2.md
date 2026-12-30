@@ -374,7 +374,7 @@ The other packages:
 
 | v0.2 package | In v0.3 |
 |---|---|
-| `admin`, `cli`, `otel`, `sentry`, `recorder` | rewritten for v0.3, under the same paths and with other names in them |
+| `admin`, `cli`, `otel`, `sentry`, `recorder`, `recorder/sqlrecorder` | rewritten for v0.3, under the same paths and with other names in them |
 | `sqlstore/outbox`, `EnqueueTx` | `sqlstore/outbox`, and [`Tx`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Tx) of the engine |
 | `middleware`: unique jobs | a `Key`, with `KeepKey` when it must hold after the end |
 | `middleware`: encryption, big payloads | a [`Codec`](../concepts/secrets.md) |
