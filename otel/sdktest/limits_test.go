@@ -44,20 +44,14 @@ func TestRunCounters(t *testing.T) {
 			return in, workflow.Sleep(ctx, "nap", time.Hour)
 		})
 	}
-	until := func(t *testing.T, ctx context.Context, eng *engine.Engine, ref workflow.RunRef, s workflow.RunStatus) {
+	// settled runs all that is due, and checks the status that leaves a run in
+	settled := func(t *testing.T, ctx context.Context, eng *engine.Engine, ref workflow.RunRef, s workflow.RunStatus) {
 		t.Helper()
-		for {
-			row, err := eng.Get(ctx, ref)
-			if err != nil && !errors.Is(err, workflow.ErrNotFound) {
-				t.Fatal(err)
-			}
-			if err == nil && row.Status == s {
-				break
-			}
-			time.Sleep(2 * time.Millisecond)
-		}
 		if err := eng.Idle(ctx); err != nil {
 			t.Fatal(err)
+		}
+		if row, err := eng.Get(ctx, ref); err != nil || row.Status != s {
+			t.Fatalf("the run is %q (%v), want %q", row.Status, err, s)
 		}
 	}
 
@@ -70,10 +64,7 @@ func TestRunCounters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for r.statusOf("lim-child", "waiting") == 0 && ctx.Err() == nil {
-			time.Sleep(2 * time.Millisecond)
-		}
-		until(t, ctx, eng, h.Ref(), workflow.StatusWaiting)
+		settled(t, ctx, eng, h.Ref(), workflow.StatusWaiting)
 		if err := eng.Cancel(ctx, h.Ref()); err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +87,7 @@ func TestRunCounters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		until(t, ctx, eng, h.Ref(), workflow.StatusWaiting)
+		settled(t, ctx, eng, h.Ref(), workflow.StatusWaiting)
 		if n, err := eng.CancelMatching(ctx, engine.RunQuery{Flow: "lim-match", Limit: 10}); n != 1 || err != nil {
 			t.Fatalf("cancelled %d, %v", n, err)
 		}
@@ -112,7 +103,7 @@ func TestRunCounters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		until(t, ctx, eng, h.Ref(), workflow.StatusFailed)
+		settled(t, ctx, eng, h.Ref(), workflow.StatusFailed)
 		if err := eng.Cancel(ctx, h.Ref()); err != nil {
 			t.Fatal(err)
 		}

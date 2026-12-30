@@ -105,6 +105,39 @@ func (s rig) while(t *testing.T, lock string, fn func() error, then string) {
 	}
 }
 
+// eventually asks ok, again and again, until it says yes or within is over,
+// and reports whether it did.
+func eventually(within time.Duration, ok func() bool) bool {
+	for end := time.Now().Add(within); !ok(); {
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond) // between two looks: no database tells that a session began or ended to wait
+	}
+	return true
+}
+
+// blocked returns once at least n sessions wait for a lock on the rig's
+// tables, or behind one that does.
+func (s rig) blocked(t *testing.T, n int) {
+	t.Helper()
+	q := "WITH RECURSIVE w AS (SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND strpos(query, '" + s.prefix + "') > 0 UNION " +
+		"SELECT a.pid FROM pg_stat_activity a JOIN w ON w.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.wait_event_type = 'Lock') SELECT COUNT(*) FROM w"
+	if s.dialect.Name() == "mysql" {
+		q = "SELECT COUNT(*) FROM (SELECT thread_id FROM performance_schema.data_locks WHERE lock_status = 'WAITING' AND object_name LIKE '" + s.prefix + "%' UNION " +
+			"SELECT owner_thread_id FROM performance_schema.metadata_locks WHERE lock_status = 'PENDING' AND object_name LIKE '" + s.prefix + "%') w"
+	}
+	var got int
+	if !eventually(10*time.Second, func() bool {
+		if err := s.db.QueryRow(q).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got >= n
+	}) {
+		t.Fatalf("%d sessions wait for a lock, want %d", got, n)
+	}
+}
+
 func (s rig) lockRun(id string) string {
 	return "SELECT id FROM " + s.prefix + "runs WHERE id = '" + id + "' FOR UPDATE"
 }

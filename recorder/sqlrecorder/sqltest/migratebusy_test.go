@@ -39,7 +39,7 @@ func TestMigrateLeavesARunningPruneAlone(t *testing.T) {
 		}
 		done := make(chan error, 1) // the prune deleted a, and waits for b's call
 		go func() { _, err := s.Prune(context.Background(), pruneAt, dropAfterHour); done <- err }()
-		time.Sleep(400 * time.Millisecond)
+		s.blocked(t, 1)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := s.Migrate(ctx); err != nil {
@@ -131,7 +131,7 @@ func TestMigrateBesideAPruneAndAWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		done := make(chan error, 3)
-		for _, fn := range []func() error{
+		for i, fn := range []func() error{
 			func() error { _, err := s.Prune(ctx, pruneAt, dropAfterHour); return err },
 			func() error {
 				return s.PutCalls(ctx, "ghost", []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusDone, At: at}})
@@ -139,7 +139,7 @@ func TestMigrateBesideAPruneAndAWrite(t *testing.T) {
 			func() error { return s.Migrate(ctx) },
 		} {
 			go func() { done <- fn() }()
-			time.Sleep(300 * time.Millisecond)
+			s.blocked(t, i+1)
 		}
 		start := time.Now()
 		_ = held.Rollback()
@@ -176,16 +176,15 @@ func TestWritesOpenEveryTableFirst(t *testing.T) {
 				// that first finds a waiter may have counted before it waited:
 				// the next one tells.
 				var n int
-				look := func() {
+				look := func() bool {
 					if err := s.db.QueryRow("SELECT COUNT(DISTINCT m.object_name) FROM performance_schema.metadata_locks m " +
 						"WHERE m.object_type = 'TABLE' AND m.lock_status = 'GRANTED' AND m.lock_type = 'SHARED_WRITE' AND m.object_name LIKE '" + s.prefix + "%' AND m.owner_thread_id IN " +
 						"(SELECT thread_id FROM performance_schema.data_locks WHERE lock_status = 'WAITING' AND object_name LIKE '" + s.prefix + "%')").Scan(&n); err != nil {
 						t.Fatal(err)
 					}
+					return n > 0
 				}
-				for end := time.Now().Add(10 * time.Second); n == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-					look()
-				}
+				eventually(10*time.Second, look)
 				look()
 				if n != 4 {
 					t.Errorf("it had %d tables when it waited for its first row, want 4", n)

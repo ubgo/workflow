@@ -60,7 +60,7 @@ func TestPruneIsOneTransactionPerRun(t *testing.T) {
 				done := make(chan error, 1)
 				go func() { _, err := s.Prune(context.Background(), pruneAt, c.ret); done <- err }()
 				for i, tx := range held {
-					time.Sleep(step)
+					time.Sleep(step) // the time itself is tested: three such waits are more than one write timeout
 					for n, id := range c.ids {
 						want := 1
 						if n < i {

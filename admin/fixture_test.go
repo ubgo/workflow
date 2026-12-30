@@ -68,6 +68,8 @@ type world struct {
 	stop  func()
 	// scheds are added to every worker serve starts.
 	scheds []workflow.ScheduleDef
+	// watch, when set, is told what the engine shows.
+	watch workflow.Observer
 }
 
 func newWorld(t *testing.T) *world {
@@ -85,7 +87,11 @@ func (wd *world) serve(defs ...workflow.Definition) *engine.Engine {
 	if wd.stop != nil {
 		wd.stop()
 	}
-	eng := engine.New(wd.be, engine.Clock(wd.clock), engine.Node("node-a"))
+	eng := engine.New(wd.be, engine.Clock(wd.clock), engine.Node("node-a"), engine.Observe(func(o workflow.Observed) {
+		if wd.watch != nil {
+			wd.watch(o)
+		}
+	}))
 	w := eng.Worker()
 	if err := w.Register(defs...); err != nil {
 		wd.t.Fatal(err)

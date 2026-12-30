@@ -3,7 +3,9 @@ package update_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -137,23 +139,28 @@ func init() {
 	}, workflow.Accepts(add))
 }
 
+// start runs fl until it waits for its first request, and returns what tells its
+// end.
 func start[In any](t *testing.T, h *host, fl workflow.Flow[In, int], in In, id workflow.RunID) <-chan error {
 	t.Helper()
-	done := make(chan error, 1)
+	done, waits := make(chan error, 1), make(chan struct{})
+	var once sync.Once
+	answers := func(ctx context.Context, w workflow.Waiting) ([]byte, error) {
+		once.Do(func() { close(waits) })
+		return h.answers(ctx, w)
+	}
 	go func() {
-		_, err := workflow.RunInline(context.Background(), fl, in, workflow.Store(h.store), workflow.RunIDOf(id), workflow.Answers(h.answers))
+		_, err := workflow.RunInline(context.Background(), fl, in, workflow.Store(h.store), workflow.RunIDOf(id), workflow.Answers(answers))
 		done <- err
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := h.store.View(context.Background(), id); err == nil {
-			return done
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the run never started")
-		}
-		time.Sleep(time.Millisecond)
+	select {
+	case <-waits:
+	case err := <-done:
+		t.Fatalf("the run ended before it waited for a request: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run never came to its first wait")
 	}
+	return done
 }
 
 func TestAskGetsTheReply(t *testing.T) {
@@ -320,8 +327,9 @@ func TestAskStopsAtAReplyAResetEnded(t *testing.T) {
 // askTwice is an action that asks the same request twice, as a try that runs
 // again would.
 type askTwice struct {
-	h   *host
-	ref workflow.RunRef
+	h     *host
+	ref   workflow.RunRef
+	ended func() error // waits for the run's end
 }
 
 func (askTwice) Name() string { return "ask" }
@@ -329,15 +337,8 @@ func (a askTwice) Run(ctx context.Context, q int) ([]int, error) {
 	var got []int
 	for i := range 2 {
 		if i == 1 { // the run has replied; let it end before the second try
-			for {
-				v, err := a.h.store.View(ctx, a.ref.ID)
-				if err != nil {
-					return nil, err
-				}
-				if v.Status.Stopped() {
-					break
-				}
-				time.Sleep(time.Millisecond)
+			if err := a.ended(); err != nil {
+				return nil, fmt.Errorf("the asked run: %w", err)
 			}
 		}
 		r, err := update.Ask[int, int](ctx, a.h, a.ref, add, q, update.Poll(time.Millisecond))
@@ -357,16 +358,14 @@ func TestAskInACallAsksOnce(t *testing.T) {
 	defer cancel()
 	h := &host{store: newStore(), ch: make(chan []byte)}
 	done := start(t, h, cart, 1, "cart-1")
+	ended := func() error { return <-done } // asked for once, between the two tries
 	ref := workflow.RunRef{Flow: "cart", ID: "cart-1"}
 	caller := workflow.Define("caller", func(ctx workflow.Ctx, q int) ([]int, error) {
-		return workflow.Do(ctx, "ask", askTwice{h, ref}, q)
+		return workflow.Do(ctx, "ask", askTwice{h, ref, ended}, q)
 	})
 	got, err := workflow.RunInline(ctx, caller, 3, workflow.Store(newStore()), workflow.RunIDOf("caller-1"))
 	if err != nil || len(got) != 2 || got[0] != 3 || got[1] != 3 {
 		t.Fatalf("asked twice in one call: %v %v, want [3 3]", got, err)
-	}
-	if err := <-done; err != nil {
-		t.Fatalf("the cart: %v", err)
 	}
 }
 

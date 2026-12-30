@@ -42,7 +42,7 @@ func TestFlushStuckTransport(t *testing.T) {
 // TestStartStuckTransport: Start returns when its ctx ends, though its send
 // is stuck in the transport.
 func TestStartStuckTransport(t *testing.T) {
-	tr := &transport{block: make(chan struct{})}
+	tr := &transport{block: make(chan struct{}), came: make(chan struct{}, 1)}
 	defer close(tr.block)
 	rep, err := sentry.New(newHub(t, tr))
 	if err != nil {
@@ -52,7 +52,7 @@ func TestStartStuckTransport(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- rep.Start(ctx) }()
 	rep.Observer()(failedRun("r"))
-	waitFor(t, func() bool { return sentry.QueueLen(rep) == 0 })
+	receive(t, tr.came, "the send reaches the transport")
 	cancel()
 	select {
 	case err := <-done:
@@ -108,12 +108,14 @@ func TestStartEndedSendsNothing(t *testing.T) {
 }
 
 // TestFlushWaitsForSlowSend: a send Start left running when its ctx ended,
-// in its label read, is waited for by Flush and goes out with its labels.
+// in its label read, is waited for by Flush, there and in WithEvent, and goes
+// out with its labels.
 func TestFlushWaitsForSlowSend(t *testing.T) {
 	tr := &transport{}
-	rep, err := sentry.New(newHub(t, tr), sentry.WithAllLabels(slowLabels{d: 200 * time.Millisecond}),
+	labels, event := newGate(), newGate()
+	rep, err := sentry.New(newHub(t, tr), sentry.WithAllLabels(slowLabels{at: labels}),
 		sentry.WithEvent(func(e *sentrygo.Event, _ sentry.Failure) *sentrygo.Event {
-			time.Sleep(100 * time.Millisecond)
+			event.pass()
 			return e
 		}))
 	if err != nil {
@@ -123,11 +125,24 @@ func TestFlushWaitsForSlowSend(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- rep.Start(ctx) }()
 	rep.Observer()(failedRun("r"))
-	waitFor(t, func() bool { return sentry.QueueLen(rep) == 0 })
+	receive(t, labels.came, "the label read begins")
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+	waits := func(where string) { // a Flush that did not wait would report done at once
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		if rep.Flush(ctx) {
+			t.Fatalf("Flush reported done with a send still in its %s", where)
+		}
+	}
+	waits("label read")
+	close(labels.open)
+	receive(t, event.came, "the event is built")
+	waits("WithEvent")
+	close(event.open)
 	fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer fcancel()
 	if !rep.Flush(fctx) {

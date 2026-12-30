@@ -73,24 +73,27 @@ func TestEngineResumedFailTwice(t *testing.T) {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- w.Start(ctx) }()
-	ticking, stopTicking := context.WithCancel(ctx)
-	defer stopTicking()
-	go func() {
-		for ticking.Err() == nil {
-			fk.Advance(100 * time.Millisecond)
-			time.Sleep(5 * time.Millisecond)
+	idle := func() { // all that is due has run, and its notices are told
+		t.Helper()
+		if err := w.Idle(ctx); err != nil {
+			t.Fatal(err)
 		}
-	}()
+	}
 	h, err := failing.Start(ctx, eng, card{Number: secret})
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return failed.Load() == 1 })
+	idle()
+	if n := failed.Load(); n != 1 {
+		t.Fatalf("the run failed %d times, want 1", n)
+	}
 	if err := eng.Resume(ctx, h.Ref()); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return failed.Load() == 2 })
-	stopTicking()
+	idle()
+	if n := failed.Load(); n != 2 {
+		t.Fatalf("the resumed run failed %d times in all, want 2", n)
+	}
 	ev := flushed(t, rep, tr)
 	if len(ev) != 2 {
 		t.Fatalf("events %d, want 2: the run failed, was resumed and failed again", len(ev))

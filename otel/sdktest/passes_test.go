@@ -138,8 +138,13 @@ func TestOverlappingPassesOnTheEngine(t *testing.T) {
 	defer cancel()
 	fk := clock.NewFake(t0)
 	r := newRig(t, wfotel.WithClock(fk))
+	left := make(chan journal.PassLeft, 2) // how each pass ended, once its span has
 	eng := engine.New(memory.New(memory.WithClock(fk)), engine.Poll(10*time.Millisecond), engine.Clock(fk), engine.Lease(lease),
-		engine.Observe(r.inst.Observer()), engine.Hook(r.inst.Hooks()))
+		engine.Observe(r.inst.Observer()), engine.Hook(r.inst.Hooks()), engine.Observe(func(o workflow.Observed) {
+			if o.Left != "" {
+				left <- o.Left
+			}
+		}))
 	var tries atomic.Int32
 	entered, release := make(chan struct{}), make(chan struct{})
 	fl := workflow.Define("overlap", func(ctx workflow.Ctx, in item) (item, error) {
@@ -174,32 +179,26 @@ func TestOverlappingPassesOnTheEngine(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("pass A never ran its call")
 	}
-	ended := func(left string) bool {
-		for _, s := range r.named("workflow.flow overlap") {
-			if v, ok := attr(s, wfotel.AttrRunLeft); ok && v.AsString() == left {
-				return true
-			}
-		}
-		return false
-	}
-	wait := func(left string) {
+	wait := func(want journal.PassLeft) {
 		t.Helper()
-		for !ended(left) {
-			if ctx.Err() != nil {
-				t.Fatalf("no run span ended %q: %v", left, r.ended())
+		select {
+		case got := <-left:
+			if got != want {
+				t.Fatalf("a pass ended %q, want %q next: %v", got, want, r.ended())
 			}
-			fk.Advance(10 * time.Millisecond) // the poll that claims the run again
-			time.Sleep(5 * time.Millisecond)
+		case <-ctx.Done():
+			t.Fatalf("no pass ended %q: %v", want, r.ended())
 		}
 	}
 	fk.Advance(lease + time.Second) // A fences itself; the store's lease ends
-	wait("settled")                 // pass B, while A still runs
+	eng.Wake()                      // to claim the run again, though the loop may have looked just before
+	wait(journal.PassSettled)       // pass B, while A still runs
 	if n := len(r.named("workflow.flow overlap")); n != 1 {
 		t.Fatalf("%d run spans ended while pass A runs, want B's alone", n)
 	}
 	fk.Advance(time.Second) // so A ends after B by the clock too
 	free()
-	wait("lease lost")
+	wait(journal.PassLeaseLost)
 	if err := eng.Idle(ctx); err != nil {
 		t.Fatal(err)
 	}

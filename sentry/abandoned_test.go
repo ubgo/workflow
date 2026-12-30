@@ -96,15 +96,20 @@ func TestAbandonedBothForms(t *testing.T) {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- w.Start(ctx) }()
-	ticking, stopTicking := context.WithCancel(ctx)
-	go func() { // small steps, so a node that renewed would keep its lease; the dead one's runs out
-		for ticking.Err() == nil {
-			fk.Advance(100 * time.Millisecond)
-			time.Sleep(5 * time.Millisecond)
+	for { // until the dead node's lease has run out and the other found the run
+		row, err := alive.Get(ctx, h.Ref())
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
+		if row.Status.Stopped() {
+			break
+		}
+		fk.Advance(100 * time.Millisecond)
+		if err := w.Idle(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, runErr := h.Result(ctx)
-	stopTicking()
 	var re *workflow.RunError
 	if !errors.As(runErr, &re) {
 		t.Fatalf("Result: %T %v", runErr, runErr)

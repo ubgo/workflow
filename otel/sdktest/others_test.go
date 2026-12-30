@@ -200,20 +200,19 @@ func (w *world) run(flow string) workflow.RunRef {
 	return workflow.RunRef{Flow: flow, ID: q.Runs[0].ID}
 }
 
-// until waits for the one run of a flow to reach a status, moving the clock
-// on so that every due run is polled for.
+// until runs all that is due, and moves the clock on in small steps while the
+// one run of a flow has not reached a status.
 func (w *world) until(flow string, s workflow.RunStatus) {
 	w.t.Helper()
 	for {
+		w.must(w.eng.Idle(w.ctx))
 		q, err := w.eng.Query(w.ctx, engine.RunQuery{Flow: flow})
 		w.must(err)
 		if len(q.Runs) == 1 && q.Runs[0].Status == s {
-			break
+			return
 		}
 		w.fk.Advance(5 * time.Millisecond)
-		time.Sleep(time.Millisecond)
 	}
-	w.must(w.eng.Idle(w.ctx))
 }
 
 // spans checks the run spans against the passes the engine showed: one span

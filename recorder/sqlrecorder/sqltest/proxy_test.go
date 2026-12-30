@@ -28,6 +28,7 @@ type proxy struct {
 	driver, dsn string
 	fired, dead atomic.Bool
 	heard       atomic.Pointer[time.Time] // when the server last heard from the client whose line broke
+	broke       chan struct{}             // closed as the line breaks, after heard is set
 	l           net.Listener
 	quit        chan struct{}
 }
@@ -44,7 +45,7 @@ func newProxy(t *testing.T, e engine, dsn string, f fault) *proxy {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &proxy{fault: f, driver: e.driver, l: l, quit: make(chan struct{})}
+	p := &proxy{fault: f, driver: e.driver, l: l, broke: make(chan struct{}), quit: make(chan struct{})}
 	p.dsn = strings.Replace(dsn, host, l.Addr().String()+host[len(host)-1:], 1)
 	t.Cleanup(func() { l.Close(); close(p.quit) })
 	go func() {
@@ -66,6 +67,7 @@ func (p *proxy) breaks(last *atomic.Pointer[time.Time]) bool {
 		return false
 	}
 	p.heard.Store(last.Load())
+	close(p.broke)
 	return true
 }
 

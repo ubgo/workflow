@@ -127,12 +127,12 @@ func TestOrphanPruneAndACallWriteDeadlock(t *testing.T) {
 		}
 		done := make(chan error, 2)
 		go func() { _, err := s.Prune(ctx, pruneAt, dropAfterHour); done <- err }()
-		time.Sleep(300 * time.Millisecond) // it holds a#0, and waits for b#0
-		go func() {                        // inserts Z#0, which sorts before a#0, and waits for that
+		s.blocked(t, 1) // it holds a#0, and waits for b#0
+		go func() {     // inserts Z#0, which sorts before a#0, and waits for that
 			done <- s.PutCalls(ctx, "ghost", []recorder.Call{{Instance: "i", Attempt: 1, Key: "Z#0", Status: journal.StatusDone, At: pruneAt},
 				{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusDone, At: pruneAt}})
 		}()
-		time.Sleep(300 * time.Millisecond)
+		s.blocked(t, 2)
 		_ = held.Rollback()
 		if err := errors.Join(<-done, <-done); err != nil {
 			t.Fatal(err)
@@ -170,9 +170,9 @@ func TestOrphanPruneWaitsForACallWrite(t *testing.T) {
 			wrote <- s.PutCalls(ctx, "ghost", []recorder.Call{{Instance: "i", Attempt: 1, Key: "b#0", Status: journal.StatusDone, At: pruneAt},
 				{Instance: "i", Attempt: 1, Key: "n#0", Status: journal.StatusDone, At: pruneAt}})
 		}()
-		time.Sleep(400 * time.Millisecond)
+		s.blocked(t, 1)
 		go func() { _, err := s.Prune(ctx, pruneAt, dropAfterHour); pruned <- err }()
-		time.Sleep(400 * time.Millisecond)
+		s.blocked(t, 2) // the prune behind the write
 		_ = held.Rollback()
 		if err := errors.Join(<-wrote, <-pruned); err != nil {
 			t.Fatal(err)

@@ -140,7 +140,7 @@ func TestFlushEndsWithCtx(t *testing.T) {
 // no Start sends the queue itself; Start sends while it runs and returns nil
 // when its ctx ends.
 func TestQueuedBeforeStart(t *testing.T) {
-	tr := &transport{}
+	tr := &transport{came: make(chan struct{}, 2)}
 	rep, err := sentry.New(newHub(t, tr))
 	if err != nil {
 		t.Fatal(err)
@@ -152,14 +152,18 @@ func TestQueuedBeforeStart(t *testing.T) {
 	if ev := flushed(t, rep, tr); len(ev) != 1 {
 		t.Fatalf("events after a Flush with no Start: %d, want 1", len(ev))
 	}
+	<-tr.came
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- rep.Start(ctx) }()
 	rep.Observer()(failedRun("r2"))
-	waitFor(t, func() bool { return len(tr.sent()) == 2 })
+	receive(t, tr.came, "Start sends the second failure")
 	stop()
 	if err := <-done; err != nil {
 		t.Errorf("Start: %v", err)
+	}
+	if ev := flushed(t, rep, tr); len(ev) != 2 { // the send may outlive Start
+		t.Fatalf("events after Start: %d, want 2", len(ev))
 	}
 }
 
@@ -231,17 +235,6 @@ func TestFingerprintSkipsDataIDs(t *testing.T) {
 	}
 }
 
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting")
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
 // TestTryAtEnded: a call that failed after its try (no TryErrs entry) is
 // timed by the record's end, not by an older try.
 func TestTryAtEnded(t *testing.T) {
@@ -268,10 +261,20 @@ func TestCodelessTryFingerprint(t *testing.T) {
 	}
 }
 
-// slowLabels is a LabelSource that takes d per read and answers under a live
-// ctx only; with panics set it panics instead.
+// gate stops whoever comes to it until it is opened.
+type gate struct{ came, open chan struct{} }
+
+func newGate() *gate { return &gate{make(chan struct{}, 1), make(chan struct{})} }
+
+func (g *gate) pass() {
+	g.came <- struct{}{}
+	<-g.open
+}
+
+// slowLabels is a LabelSource whose read stops at a gate, when it has one, and
+// answers under a live ctx only; with panics set it panics instead.
 type slowLabels struct {
-	d      time.Duration
+	at     *gate
 	panics bool
 }
 
@@ -279,7 +282,9 @@ func (s slowLabels) Info(ctx context.Context, _ workflow.RunRef) (workflow.RunIn
 	if s.panics {
 		panic("label store broke")
 	}
-	time.Sleep(s.d)
+	if s.at != nil {
+		s.at.pass()
+	}
 	if err := ctx.Err(); err != nil {
 		return workflow.RunInfo{}, err
 	}

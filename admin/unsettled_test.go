@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
@@ -47,6 +46,15 @@ func TestAdviceForAQuestionAboutAChild(t *testing.T) {
 	})
 	fl := workflow.Define("order", func(ctx workflow.Ctx, o order) (receipt, error) { return workflow.Call(ctx, "pay", pay, o) })
 	outer := workflow.Define("month", func(ctx workflow.Ctx, o order) (receipt, error) { return workflow.Call(ctx, "order", fl, o) })
+	parked := make(chan struct{}, 1) // the order waits for its payment
+	wd.watch = func(o workflow.Observed) {
+		if o.Flow == "order" && o.Status == workflow.StatusWaiting {
+			select {
+			case parked <- struct{}{}:
+			default:
+			}
+		}
+	}
 	eng := wd.serve(charge, pay, fl, outer)
 	h, err := outer.Start(wd.ctx, eng, order{ID: "o1"})
 	if err != nil {
@@ -60,14 +68,17 @@ func TestAdviceForAQuestionAboutAChild(t *testing.T) {
 	}
 	mid := workflow.RunRef{Flow: "order", ID: top.Children[0].Run}
 	phase = 1
-	reset = func() error { // the order's own pass may not have parked yet
-		for {
-			err := eng.Reset(wd.ctx, mid, journal.ResetRequest{From: "pay#0"})
-			if !errors.Is(err, journal.ErrLeaseLost) || wd.ctx.Err() != nil {
-				return err
-			}
-			time.Sleep(time.Millisecond)
+	select {
+	case <-parked: // of the first attempt, unless its payment ended before it could wait
+	default:
+	}
+	reset = func() error {
+		select {
+		case <-parked: // until then the order's own pass holds it
+		case <-wd.ctx.Done():
+			return wd.ctx.Err()
 		}
+		return eng.Reset(wd.ctx, mid, journal.ResetRequest{From: "pay#0"})
 	}
 	if err := eng.Reset(wd.ctx, h.Ref(), journal.ResetRequest{From: "order#0"}); err != nil {
 		t.Fatal(err)

@@ -95,10 +95,10 @@ func TestSilentLineAtTheDefaultTimeout(t *testing.T) {
 				done := make(chan error, 1)
 				go func() { _, err := s.Prune(ctx, pruneAt, dropAfterHour); done <- err }()
 				defer func() { cancel(); <-done }()
-				for end := time.Now().Add(most); r.line.heard.Load() == nil; time.Sleep(10 * time.Millisecond) {
-					if time.Now().After(end) {
-						t.Fatal("the line did not go silent: the server was not told 10 seconds, or the prune did not come so far")
-					}
+				select {
+				case <-r.line.broke:
+				case <-time.After(most):
+					t.Fatal("the line did not go silent: the server was not told 10 seconds, or the prune did not come so far")
 				}
 				heard := *r.line.heard.Load()
 				wait, stop := context.WithDeadline(context.Background(), heard.Add(most))
@@ -133,7 +133,7 @@ func TestPutCallsHasOneWriteTimeout(t *testing.T) {
 		}
 		db := sql.OpenDB(&hookConnector{r.db.Driver(), r.dsn, func(query string, do func() error) error {
 			if query == "commit" {
-				time.Sleep(bound * 3 / 5)
+				time.Sleep(bound * 3 / 5) // a slow database: its time is what the timeout counts
 			}
 			return do()
 		}})

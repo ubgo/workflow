@@ -138,7 +138,7 @@ func waitingAlter(t *testing.T, r rig, _ operation) func() {
 	done := make(chan error, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _, err := r.db.ExecContext(ctx, "ALTER TABLE "+r.prefix+"runs ADD COLUMN zz INT"); done <- err }()
-	time.Sleep(200 * time.Millisecond)
+	r.blocked(t, 1)
 	return func() {
 		end()
 		if err := <-done; err != nil {
@@ -334,7 +334,8 @@ func (r rig) nobodyLeft(t *testing.T, within time.Duration) {
 		return // the next write of another connection shows it
 	}
 	var left []string
-	for start := time.Now(); time.Since(start) < within; time.Sleep(50 * time.Millisecond) {
+	start := time.Now()
+	if !eventually(within, func() bool {
 		rows, err := r.db.Query(q)
 		if err != nil {
 			t.Fatal(err)
@@ -347,12 +348,12 @@ func (r rig) nobodyLeft(t *testing.T, within time.Duration) {
 			}
 			left = append(left, s)
 		}
-		if rows.Close(); len(left) == 0 {
-			t.Logf("nobody left after %s", time.Since(start).Round(time.Millisecond))
-			return
-		}
+		rows.Close()
+		return len(left) == 0
+	}) {
+		t.Fatalf("after %s sessions of the store are still at it: %q", within, left)
 	}
-	t.Fatalf("after %s sessions of the store are still at it: %q", within, left)
+	t.Logf("nobody left after %s", time.Since(start).Round(time.Millisecond))
 }
 
 // advisoryKey is the number of the store's advisory lock of a name.

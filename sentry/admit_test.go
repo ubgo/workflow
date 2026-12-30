@@ -63,22 +63,23 @@ func TestAdmissionFailResumedElsewhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return waiting.Load() == 1 })
-	bad.Store(true)
-	ticking, stopTicking := context.WithCancel(ctx)
-	defer stopTicking()
-	go func() {
-		for ticking.Err() == nil {
-			fk.Advance(100 * time.Millisecond)
-			time.Sleep(5 * time.Millisecond)
+	idle := func(count *atomic.Int32, want int32, what string) { // all that is due has run, and its notices are told
+		t.Helper()
+		if err := w.Idle(ctx); err != nil {
+			t.Fatal(err)
 		}
-	}()
-	waitFor(t, func() bool { return failed.Load() == 1 })
+		if n := count.Load(); n != want {
+			t.Fatalf("the run was told %s %d times, want %d", what, n, want)
+		}
+	}
+	idle(&waiting, 1, "waiting")
+	bad.Store(true)
+	fk.Advance(time.Second) // its nap is over
+	idle(&failed, 1, "failed")
 	if err := operator.Resume(ctx, h.Ref()); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return failed.Load() == 2 })
-	stopTicking()
+	idle(&failed, 2, "failed")
 	if got := len(flushed(t, rep, tr)); got != 2 {
 		t.Fatalf("events %d, want 2: the run failed at admission twice", got)
 	}

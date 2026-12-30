@@ -88,19 +88,15 @@ func TestRunCancelledDuringItsPass(t *testing.T) {
 			default:
 				close(asked) // before a renewal tells the pass of the cancel
 			}
-			for {
-				row, err := eng.Get(ctx, h.Ref())
-				if err != nil {
-					t.Fatal(err)
-				}
-				if row.Status == workflow.StatusCancelled {
-					break
-				}
-				time.Sleep(2 * time.Millisecond)
+			if err := eng.Idle(ctx); err != nil { // the pass ended, or the stopped worker did
+				t.Fatal(err)
 			}
 			stop()
 			if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
+			}
+			if row, err := eng.Get(ctx, h.Ref()); err != nil || row.Status != workflow.StatusCancelled {
+				t.Fatalf("the run is %q (%v), want cancelled", row.Status, err)
 			}
 
 			for _, s := range []string{"done", "failed", "changed", "cancelled"} {
