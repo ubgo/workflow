@@ -203,9 +203,13 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 // Resume implements engine.Backend.
 func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+		x.peekDown()
 		st, err := x.lockDown(id) // the lock order (design 6.5)
 		if err != nil {
 			return err
+		}
+		if st != nil {
+			x.upTo(st.Parent)
 		}
 		if err := x.lockParentGroup(st); err != nil {
 			return err

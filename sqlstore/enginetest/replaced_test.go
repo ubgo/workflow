@@ -250,3 +250,68 @@ func TestAStoppedChildAsksBesideItsSiblings(t *testing.T) {
 		t.Fatalf("the parent is %s, want changed", s)
 	}
 }
+
+// TestAFamilyIsReadWithoutLocks (Postgres; design 6.5): a parent gave back what
+// its child did. The refusal of a reset or a resume of that child lists the whole
+// family, and so does the parent's own reset, which is allowed: none waits for a
+// sibling whose row is in other hands.
+func TestAFamilyIsReadWithoutLocks(t *testing.T) {
+	r := newDeadRig(t, pgOnly(t))
+	p := r.running(nil)
+	var kids []engine.Claimed
+	for _, call := range []string{"a#0", "b#0"} {
+		putChildCall(t, r.ctx, r.be, p, call, journal.KindCall)
+		nr := childRun(p, call, string(p.Row.ID)+call, 0, 0)
+		if _, err := r.be.Create(r.ctx, nr); err != nil {
+			t.Fatal(err)
+		}
+		kids = append(kids, r.take(nr.ID)[0])
+	}
+	r.finish(kids[1])
+	if err := r.be.Put(r.ctx, kids[0].Row.ID, kids[0].Lease, journal.Record{Key: "card#0", ID: "card", Kind: journal.KindDo, Status: journal.StatusDone, Attempt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	failed := journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}}
+	settle := func(c engine.Claimed) {
+		t.Helper()
+		s := failed
+		s.Run = c.Row.ID
+		if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle(kids[0])
+	for _, rec := range []journal.Record{
+		{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Status: journal.StatusDone, Attempt: 1, Compensates: "a#0"},
+		{Key: "late#0", ID: "late", Kind: journal.KindDo, Status: journal.StatusFailed, Attempt: 1, Definite: true},
+	} {
+		if err := r.be.Put(r.ctx, p.Row.ID, p.Lease, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle(p)
+	defer holdRow(t, r.s.DB(), r.loc+"runs", kids[1].Row.ID)()
+	ctx, cancel := context.WithTimeout(r.ctx, 10*time.Second)
+	defer cancel()
+	reset := func(id workflow.RunID, from string) error {
+		l, err := r.be.AcquireForOperator(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.be.Reset(ctx, id, l, journal.ResetRequest{From: from})
+		if err != nil {
+			_, _ = r.be.Settle(r.ctx, l, journal.Settlement{Run: id, Abandon: true})
+		}
+		return err
+	}
+	var no *journal.ForwardError
+	if err := reset(kids[0].Row.ID, "card#0"); !errors.As(err, &no) {
+		t.Errorf("the child's reset: %v; want it refused over the refund", err)
+	}
+	if _, err := r.be.Resume(ctx, kids[0].Row.ID); !errors.As(err, &no) {
+		t.Errorf("the child's resume: %v; want it refused over the refund", err)
+	}
+	if err := reset(p.Row.ID, "late#0"); err != nil {
+		t.Errorf("the parent's reset: %v", err)
+	}
+}

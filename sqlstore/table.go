@@ -58,10 +58,12 @@ type sqlTx struct {
 	order []journal.RunID
 	// peeks: a run found below one this transaction read is read without a lock
 	// when it was not locked ahead (locked), since a lock taken down the tree is
-	// out of order (design 6.5). A write that changes such a run is run again,
+	// out of order (design 6.5). So is one above top, the parent the write goes up
+	// to: it is only asked about, and may be busy. A write that changes such a run is run again,
 	// with it locked first (relockError). Only for a write that can be.
 	peeks  bool
-	below  map[journal.RunID]bool // children of the runs it read, ended generations' too
+	below  map[journal.RunID]bool // the runs to read so: children of the ones it read, ended generations' too, and runs above top
+	top    map[journal.RunID]bool
 	locked map[journal.RunID]bool
 	relock []journal.RunID // the ones read without a lock that it changed
 	trees  []journal.RunID // the ones it locked with their live subtree
@@ -242,10 +244,18 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 	})
 }
 
-// peekDown lets the transaction read runs down the tree without a lock.
+// peekDown lets the transaction read runs down the tree without a lock, and with
+// upTo the ones above the run's parent.
 func (x *sqlTx) peekDown() {
 	if x.s.pg() && !x.readOnly {
 		x.peeks = true
+	}
+}
+
+// upTo says that the write changes nothing above the parent p names.
+func (x *sqlTx) upTo(p *journal.Parent) {
+	if p != nil {
+		x.top[p.Run] = true
 	}
 }
 
@@ -275,7 +285,7 @@ func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Contex
 
 func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
 	return &sqlTx{ctx: ctx, s: s, tx: tx, runs: map[journal.RunID]*journal.RunState{}, rows: map[journal.RunID]*rowMeta{}, wake: map[string]bool{},
-		below: map[journal.RunID]bool{}, locked: map[journal.RunID]bool{}}
+		below: map[journal.RunID]bool{}, top: map[journal.RunID]bool{}, locked: map[journal.RunID]bool{}}
 }
 
 // once is one try of inTx, in lane l of the gate.
@@ -573,6 +583,9 @@ func (x *sqlTx) track(id journal.RunID, st *journal.RunState, m *rowMeta) {
 	x.order = append(x.order, id)
 	if !x.peeks {
 		return
+	}
+	if st.Parent != nil && (x.top[id] || x.below[id]) {
+		x.below[st.Parent.Run] = true
 	}
 	for _, l := range st.Children {
 		x.below[l.Run] = true

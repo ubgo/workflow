@@ -95,11 +95,14 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 // Reset implements journal.Journal: it ends the operator lease, and the run
 // wins its limit slots again at its next claim.
 func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) (cs []journal.Change, err error) {
-	asked := b.planReads(ctx, run, req)
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		st, err := x.lockDown(run, asked...) // the lock order (design 6.5)
+		x.peekDown()
+		st, err := x.lockDown(run) // the lock order (design 6.5)
 		if err != nil {
 			return err
+		}
+		if st != nil {
+			x.upTo(st.Parent)
 		}
 		if err := x.lockParentGroup(st); err != nil {
 			return err
@@ -123,26 +126,6 @@ func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.L
 		return nil
 	})
 	return committed(cs, err)
-}
-
-// planReads are the runs below run whose effects a reset asks about, ended ones
-// included: the reset reads them, and writes an operator's word into some, so
-// it locks them ahead. It plans the reset once without a lock to find them; the
-// write plans it again and alone decides, so an error here says nothing. A run
-// that only the second plan meets is locked as it is met.
-func (b *Backend) planReads(ctx context.Context, run workflow.RunID, req journal.ResetRequest) (ids []journal.RunID) {
-	if !b.s.pg() {
-		return nil
-	}
-	v, err := b.View(ctx, run)
-	if err != nil {
-		return nil
-	}
-	_, _ = journal.PlanReset(v, req, func(id journal.RunID) (journal.View, error) {
-		ids = append(ids, id)
-		return b.View(ctx, id)
-	})
-	return ids
 }
 
 // committed is a write's answer: the status changes of the try that

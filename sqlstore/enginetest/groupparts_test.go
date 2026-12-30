@@ -444,7 +444,7 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 					time.Sleep(time.Duration(p%5) * time.Millisecond) // the reset lands before, at and after the ends
 					err := eng.Reset(ctx, g.ref, journal.ResetRequest{From: journal.FromBody})
 					g.resetOK = err == nil
-					if err != nil && !errors.Is(err, journal.ErrMisuse) && !errors.Is(err, journal.ErrRunEnded) {
+					if err != nil && !errors.Is(err, journal.ErrMisuse) && !errors.Is(err, journal.ErrRunEnded) && !errors.Is(err, journal.ErrLeaseLost) { // the last: the parent ended first, and cancelled it under the operator
 						t.Errorf("reset in group %d: %v", p, err)
 					}
 				}()

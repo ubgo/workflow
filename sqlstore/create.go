@@ -63,6 +63,7 @@ func (b *Backend) createIn(ctx context.Context, x *sqlTx, runs []engine.NewRun) 
 	}
 	out := make([]engine.Created, 0, len(runs))
 	for _, nr := range runs {
+		x.upTo(nr.Parent)
 		from := len(x.order)
 		c, err := b.create(ctx, x, nr)
 		if err != nil {
