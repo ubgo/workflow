@@ -1,0 +1,15 @@
+# snippet:rollback
+-- monday, the release with version 1
+charge order-1
+-- tuesday, the release with versions 1 and 2
+charge order-2
+-- an hour later, back to the release with version 1
+ship order-1
+-- six minutes later
+check: queue "": the oldest run is 6m0s late
+check: 1 run(s) of order version 2: no worker has this version
+-- wednesday, versions 1 and 2 again, repaired
+ship order-2
+mail order-2
+check: nothing to do
+# snippet:end

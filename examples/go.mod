@@ -3,7 +3,8 @@
 // reference). Each guide in docs/ has a package of its own here, whose code it
 // copies. A module of its own, so what an example needs never reaches the
 // library's dependencies: the SQL store and a SQLite driver are here for the
-// packages that keep runs in a database, and sqlstore/enginetest, which brings
+// packages that keep runs in a database, admin and its command for the pages
+// on production and operations, and sqlstore/enginetest, which brings
 // a Postgres driver, for the tests of package reference.
 //
 // The SQLite driver is older than the one an app should use (v1.46.1 or later,
@@ -16,6 +17,8 @@ go 1.25.0
 require (
 	github.com/ubgo/sqlb v0.1.20
 	github.com/ubgo/workflow v0.0.0
+	github.com/ubgo/workflow/admin v0.0.0
+	github.com/ubgo/workflow/cli v0.0.0
 	github.com/ubgo/workflow/lib v0.0.0
 	github.com/ubgo/workflow/sqlstore v0.0.0
 	github.com/ubgo/workflow/sqlstore/enginetest v0.0.0
@@ -45,6 +48,8 @@ require (
 
 replace (
 	github.com/ubgo/workflow => ../
+	github.com/ubgo/workflow/admin => ../admin
+	github.com/ubgo/workflow/cli => ../cli
 	github.com/ubgo/workflow/lib => ../lib
 	github.com/ubgo/workflow/sqlstore => ../sqlstore
 	github.com/ubgo/workflow/sqlstore/enginetest => ../sqlstore/enginetest

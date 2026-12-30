@@ -1,0 +1,209 @@
+# Production
+
+Maria's shop runs on one server. On Tuesday she deploys a new version of the order flow, which mails the buyer at the end. An hour later she sees that the mail is wrong, and takes the deploy back. One order was started by the new code meanwhile. It must not be lost, and it must not be finished by code that does not know it. The older orders must go on as if nothing had happened.
+
+This page is about the time after your first worker runs: a second process, a real database, deploys that you can take back, and the few numbers to watch. It builds on [Workers and storage](workers.md). The program is [examples/production](../../examples/production/main.go).
+
+## One program, three jobs
+
+A shop in production has three kinds of process. They can be one binary with three commands.
+
+| Process | How many | What it does |
+|---|---|---|
+| migrate | once in each deploy | calls [`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) and ends |
+| worker | one or more | registers the flows, runs them, fires the schedules |
+| web | as you need | starts runs and sends signals, with an engine that has [`StartOnly`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StartOnly) |
+
+You can run the worker inside the web process while the app is small. Split them when a heavy job makes the pages slow, or when you want to deploy one without the other. No flow changes for that.
+
+All processes set the engine up in one function, so that they agree:
+
+<!-- snippet: examples/production/main.go#engine -->
+```go
+// newEngine is the one place where the shop sets its engine up, so that all
+// its programs agree. server names the machine in the lists of the admin.
+func newEngine(store *sqlstore.Store, server string, log io.Writer, more ...engine.Option) *engine.Engine {
+	return engine.New(store.Backend(), append([]engine.Option{
+		engine.Node(fmt.Sprintf("%s-%d", server, os.Getpid())), // never the same for two processes
+		engine.Retention(30 * 24 * time.Hour),                  // delete what was done a month ago
+		engine.Log(log),                                        // one JSON object a line
+	}, more...)...)
+}
+```
+
+[`Node`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Node) is the name you will see beside a running run. Two processes must not have the same one. Without the option each start gets a random name, which works as well and tells you less.
+
+## Postgres
+
+SQLite is a good database for one machine. Move to Postgres when a second machine should run the work, or when many processes write at once: SQLite has one writer at a time.
+
+<!-- snippet: examples/production/main.go#postgres -->
+```go
+func openPostgres(dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
+	db, err := sql.Open("pgx", dsn) // import _ "github.com/jackc/pgx/v5/stdlib"
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(20)
+	db.SetMaxIdleConns(20)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	return sqlstore.Open(db, pg.Dialect{}, opts...)
+}
+```
+
+**How many connections?** Multiply before you deploy: 20 connections in each of 6 processes are 120, and a small Postgres allows 100. A worker needs at most about one for each run it executes at the same moment, which is [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots), 10 unless you say otherwise. Add some for the rest of your app. The store keeps a quarter of the pool free for taking runs and renewing leases, so that a busy app cannot make its own worker look dead. If the pool is too small, the work gets slow. It does not get wrong.
+
+**A pooler in between.** Let the workers connect to Postgres directly if you can. [`pgnotify`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgnotify) does not work behind a pooler in transaction mode. Without it, a worker sees what another process started at its next look, up to a second later. For the rest, your driver must keep no prepared statements from one transaction to the next, unless the pooler supports them. Try it with your own pooler before you rely on it: our tests run without one.
+
+**Where the tables are.** They start with `flow_` and live in your app's database, so [`eng.Tx`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Tx) can save an order and start its run together. [`WithSchema`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#WithSchema) puts them into a schema of their own.
+
+**Backups.** The runs are in your backup like every other table. After you restore one, each run goes on from where it was at that moment, and makes the calls since then a second time, with the same keys. A provider that still knows the keys does nothing twice. For one that takes no key, look first and start the workers afterwards.
+
+## Leases and timeouts
+
+A worker holds each run it executes by a lease, and renews it while it lives. The defaults suit most apps. What matters is that a few numbers fit together:
+
+| Number | Default | Set it so that |
+|---|---|---|
+| `Timeout` of a call | none | every call to the outside has one. Without it, a provider that never answers keeps a slot for ever |
+| [`Lease`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Lease) | 30 s | it is the longest pause you accept after a crash. It may be shorter than a call: it is renewed meanwhile |
+| the time limit of `Drain` | yours, 20 s in the example | most calls end within it |
+| [`Grace`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Grace) | 5 s | a call that was cut can clean up |
+| the stop time of your platform | often 10 or 30 s | it is longer than the two before together. Otherwise a stop is a kill |
+| [`Poll`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Poll) | 1 s | it is the delay you accept for work of another process |
+
+A run that waits or sleeps holds no lease, no slot and no connection. A million of them cost disk space.
+
+## Retention
+
+A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention). With 30 days, as above, the workers delete what ended more than a month ago, in small portions every few minutes.
+
+- Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is.
+- A child stays as long as its parent.
+- A key kept with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) is remembered for 90 days after the run ended, also when the run is gone. [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) changes that. If a payment must never be started twice, not even after a year, keep that fact in your own table.
+- What people should still see after a month belongs in your own tables too. A flow can write it as its last call.
+
+## A deploy, and taking it back
+
+Deploy in this order:
+
+1. **Migrate.** It only adds, and the old processes go on working beside it.
+2. **The workers.** Each stops as in [Workers and storage](workers.md#what-happens-at-a-stop-and-at-a-kill), and its runs go on elsewhere. One after the other is fine: old and new workers share the runs, and each takes only versions it has the code of.
+3. **The web processes.** They come last, because a run started with a flow value of your code gets that value's version. A web process that starts version 2 before a worker has it makes runs that wait.
+
+A flow whose calls changed needs a new [version](../concepts/versions.md), and the old body stays registered beside it: `worker.Register(v1, v2)`. That is also what makes a way back possible. This is Maria's Tuesday, run by the program:
+
+<!-- snippet: examples/production/output.txt#rollback -->
+```text
+-- monday, the release with version 1
+charge order-1
+-- tuesday, the release with versions 1 and 2
+charge order-2
+-- an hour later, back to the release with version 1
+ship order-1
+-- six minutes later
+check: queue "": the oldest run is 6m0s late
+check: 1 run(s) of order version 2: no worker has this version
+-- wednesday, versions 1 and 2 again, repaired
+ship order-2
+mail order-2
+check: nothing to do
+```
+
+Order 1 had started on version 1, so every release could finish it. Order 2 was on version 2. The old release left it alone, and it waited, with its charge saved, until the repaired release came back. Nothing was charged twice and nothing was lost.
+
+Three rules for the way back:
+
+- **Skip the migrate step of the older release.** If the newer one had changed the tables, it refuses with [`ErrSchemaTooNew`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#pkg-variables), and that is all it does.
+- **Repair forward soon.** The runs of the newer version wait until some worker has its code. If you cannot repair it, you can [move runs that have done nothing yet](../guides/operations.md#move-a-run-to-another-version), and cancel the others.
+- **Never give the repaired code the old number if its calls changed.** Runs of version 2 exist now. A different version 2 stops them as changed. If the repair makes other calls, it is version 3.
+
+Schedules follow by themselves. A tick starts the highest version that all living workers have, so the first new worker of a deploy does not change what the tick starts, and a way back takes it back. If you want to give a new version to a tenth of the ticks first, see [`RampVersion`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.RampVersion).
+
+Before you remove an old body, ask how many runs still need it: [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions), or `workflow versions` on the command line. The option [`StrictStrand`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StrictStrand) makes a worker refuse to start when it would leave such runs behind. Then the deploy fails, and not the runs.
+
+## What to alert on
+
+Two questions cover most of it: did something stop, and does something wait that should not? The store answers both:
+
+<!-- snippet: examples/production/main.go#check -->
+```go
+// check says what somebody should look at now. Nothing is good news.
+func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error) {
+	const patience = 5 * time.Minute
+	adm := admin.New(eng)
+	health, err := adm.Health(ctx) // fails when the database does not answer
+	if err != nil {
+		return nil, err
+	}
+	stats, err := adm.Queues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range stats.Queues {
+		if q.Failed+q.Changed > 0 {
+			alerts = append(alerts, fmt.Sprintf("queue %q: %d failed, %d changed", q.Name, q.Failed, q.Changed))
+		}
+		if late := health.At.Sub(q.OldestDue); !q.OldestDue.IsZero() && !q.Paused && late > patience {
+			alerts = append(alerts, fmt.Sprintf("queue %q: the oldest run is %s late", q.Name, late))
+		}
+	}
+	unserved, err := eng.Unserved(ctx, patience)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range unserved {
+		alerts = append(alerts, fmt.Sprintf("%d run(s) of %s version %d: no worker has this version", v.Runs, v.Flow, v.Pin))
+	}
+	nodes, err := adm.Nodes(ctx)
+	if err == nil && len(nodes) == 0 {
+		alerts = append(alerts, "no worker is alive")
+	}
+	return alerts, err
+}
+```
+
+Run it once a minute from any one process, also one with `StartOnly`, and send what it returns to where your team reads. In the story it said on Tuesday that order 2 had no worker.
+
+| It says | What it means | What to do |
+|---|---|---|
+| failed | a run stopped with an error and waits for a person | [look at the run](../guides/operations.md#a-failed-run) |
+| changed | the code no longer fits a run | [bring the old body back](../guides/operations.md#a-changed-run) |
+| the oldest run is late | too few slots, a limit that is full, or workers that hang | look at the queues, then at the calls without a `Timeout` |
+| no worker has this version | a deploy or a way back left runs behind | deploy a worker that has it |
+| no worker is alive | nothing runs at all | start one |
+| an error | the database does not answer | the workers go on by themselves when it is back |
+
+`late` also counts runs of a flow you paused, and runs that wait for a place under a limit. If a long line is normal for you, give that work a [queue](workers.md#queues-and-limits) of its own with more patience.
+
+**The log.** The engine writes one JSON object a line to stderr, or to the writer you give [`Log`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Log). Lines with the level `ERROR` are worth a message to somebody. `lease renewal failed` again and again means that the database is slow or far away.
+
+**Numbers and traces.** [`otel`](https://pkg.go.dev/github.com/ubgo/workflow/otel) counts ended runs by status and measures how long calls take, and draws a trace of each run. It sees what happens in its own process. What does *not* happen, such as a run without a worker, only the check above sees. [`sentry`](https://pkg.go.dev/github.com/ubgo/workflow/sentry) reports errors with their context.
+
+## Limits to know
+
+- **One run's history** holds 20,000 records and 32 MB of outputs. A loop that never ends goes on with [`ContinueAsNew`](../concepts/waiting.md#runs-that-live-for-months), and thousands of items are [children](../concepts/children.md).
+- **Large values** go into a file store or a table of your own, and the call returns the name. Every later pass of the run reads its saved values again.
+- **One limit key is one row.** All runs that share a key take turns at it, so a key that everybody shares slows everybody. Put the customer into the key where you can.
+- **Ten slots a worker** is a start, not advice. Work that waits for the network can have 50. Work that uses the processor should not have more than there are cores. Raise the pool together with the slots.
+
+## Checklist
+
+- [ ] Every call to the outside has a `Timeout`, and a `Retry` where trying again helps.
+- [ ] Every call that costs money sends its [`CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey).
+- [ ] `Migrate` is a step of the deploy, before the workers.
+- [ ] Workers are deployed before what starts runs.
+- [ ] The worker drains on SIGTERM, and the platform waits longer than that.
+- [ ] Processes × connections is below what Postgres allows, with room for a deploy that runs old and new together.
+- [ ] `Retention` is set.
+- [ ] The check runs each minute, and you have seen it say something: stop the workers once and wait.
+- [ ] [`workflowvet`](workflowvet.md) runs in CI, and its type snapshot is written at each release.
+- [ ] The admin is behind your login, see [Operations](../guides/operations.md#who-may-do-what).
+- [ ] Somebody has reset a failed run on a test system. Do not learn it on a Friday night.
+- [ ] You restored a backup once.
+
+## Next
+
+- [Operations](../guides/operations.md): find a run, and put it right.
+- [workflowvet](workflowvet.md): find mistakes before the deploy.
+- [Changing a flow](../concepts/versions.md): what needs a new version.

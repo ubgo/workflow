@@ -1,0 +1,294 @@
+// Command production is a shop on the way from one process to several: it
+// opens the engine as a server does, deploys a new version, takes it back, and
+// asks what somebody should look at. It is the code of docs/start/production.md.
+//
+// It runs on a SQLite file with a clock moved by hand. A real shop of this size
+// has Postgres, see openPostgres.
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/ubgo/sqlb/pg"
+	"github.com/ubgo/sqlb/sqlite"
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/admin"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/sqlstore"
+	_ "modernc.org/sqlite" // registers the driver "sqlite"
+)
+
+// Packed says that an order is packed.
+var Packed = workflow.NewSignal[string]("packed")
+
+// step is one thing the shop does for an order. It prints itself here. In a real
+// shop it is a call to somebody else.
+type step struct {
+	name string
+	w    io.Writer
+}
+
+func (s step) Name() string { return s.name }
+
+// Run implements workflow.Action.
+func (s step) Run(_ context.Context, order string) (string, error) {
+	fmt.Fprintf(s.w, "%s %s\n", s.name, order)
+	return s.name, nil
+}
+
+// orderV1 charges, waits until the order is packed, and ships it.
+func orderV1(w io.Writer) workflow.Flow[string, string] {
+	return workflow.Define("order", func(ctx workflow.Ctx, order string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", step{"charge", w}, order); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Wait(ctx, "packed", Packed); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "ship", step{"ship", w}, order)
+	}, workflow.Accepts(Packed))
+}
+
+// orderV2 also mails the buyer at the end.
+func orderV2(w io.Writer) workflow.Flow[string, string] {
+	return workflow.Define("order", func(ctx workflow.Ctx, order string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", step{"charge", w}, order); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Wait(ctx, "packed", Packed); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Do(ctx, "ship", step{"ship", w}, order); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "mail", step{"mail", w}, order)
+	}, workflow.Version(2), workflow.Accepts(Packed))
+}
+
+// snippet:postgres
+func openPostgres(dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
+	db, err := sql.Open("pgx", dsn) // import _ "github.com/jackc/pgx/v5/stdlib"
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(20)
+	db.SetMaxIdleConns(20)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	return sqlstore.Open(db, pg.Dialect{}, opts...)
+}
+
+// snippet:end
+
+func openSQLite(path string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return nil, err
+	}
+	return sqlstore.Open(db, sqlite.Dialect{}, opts...)
+}
+
+// snippet:engine
+// newEngine is the one place where the shop sets its engine up, so that all
+// its programs agree. server names the machine in the lists of the admin.
+func newEngine(store *sqlstore.Store, server string, log io.Writer, more ...engine.Option) *engine.Engine {
+	return engine.New(store.Backend(), append([]engine.Option{
+		engine.Node(fmt.Sprintf("%s-%d", server, os.Getpid())), // never the same for two processes
+		engine.Retention(30 * 24 * time.Hour),                  // delete what was done a month ago
+		engine.Log(log),                                        // one JSON object a line
+	}, more...)...)
+}
+
+// snippet:end
+
+// snippet:serve
+func serve(ctx context.Context, worker *engine.Worker) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ended := make(chan error, 1)
+	go func() { ended <- worker.Start(context.WithoutCancel(ctx)) }()
+	select {
+	case err := <-ended: // it could not start
+		return err
+	case <-ctx.Done():
+	}
+	limit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	return errors.Join(worker.Drain(limit), <-ended)
+}
+
+// snippet:end
+
+// snippet:check
+// check says what somebody should look at now. Nothing is good news.
+func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error) {
+	const patience = 5 * time.Minute
+	adm := admin.New(eng)
+	health, err := adm.Health(ctx) // fails when the database does not answer
+	if err != nil {
+		return nil, err
+	}
+	stats, err := adm.Queues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range stats.Queues {
+		if q.Failed+q.Changed > 0 {
+			alerts = append(alerts, fmt.Sprintf("queue %q: %d failed, %d changed", q.Name, q.Failed, q.Changed))
+		}
+		if late := health.At.Sub(q.OldestDue); !q.OldestDue.IsZero() && !q.Paused && late > patience {
+			alerts = append(alerts, fmt.Sprintf("queue %q: the oldest run is %s late", q.Name, late))
+		}
+	}
+	unserved, err := eng.Unserved(ctx, patience)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range unserved {
+		alerts = append(alerts, fmt.Sprintf("%d run(s) of %s version %d: no worker has this version", v.Runs, v.Flow, v.Pin))
+	}
+	nodes, err := adm.Nodes(ctx)
+	if err == nil && len(nodes) == 0 {
+		alerts = append(alerts, "no worker is alive")
+	}
+	return alerts, err
+}
+
+// snippet:end
+
+// monday is when the shop deploys version 1.
+var monday = time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC)
+
+// shop is the file, the clock and the printer of the example.
+type shop struct {
+	path string
+	clk  *clock.Fake
+	w    io.Writer
+}
+
+// release runs one worker process with flows while fn works.
+func (s shop) release(ctx context.Context, server string, fn func(ctx context.Context, eng *engine.Engine) error, flows ...workflow.Definition) (err error) {
+	store, err := openSQLite(s.path, sqlstore.WithClock(s.clk))
+	if err != nil {
+		return err
+	}
+	defer store.DB().Close()
+	// Its log lines go nowhere here: they hold times of the real clock.
+	eng := newEngine(store, server, nil, engine.Clock(s.clk))
+	worker := eng.Worker()
+	if err := worker.Register(flows...); err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	ended := make(chan error, 1)
+	go func() { ended <- serve(ctx, worker) }()
+	err = fn(ctx, eng)
+	stop()
+	return errors.Join(err, <-ended)
+}
+
+func (s shop) order(ctx context.Context, eng *engine.Engine, fl workflow.Flow[string, string], name string) error {
+	if _, err := fl.Start(ctx, eng, name, workflow.Key(name), workflow.KeepKey()); err != nil {
+		return err
+	}
+	return eng.Idle(ctx)
+}
+
+func (s shop) packed(ctx context.Context, eng *engine.Engine, name string) error {
+	if err := workflow.Send(ctx, eng, workflow.RunRef{Flow: "order", Key: name}, Packed, "maria"); err != nil {
+		return err
+	}
+	return eng.Idle(ctx)
+}
+
+func (s shop) look(ctx context.Context, eng *engine.Engine) error {
+	alerts, err := check(ctx, eng)
+	if err != nil {
+		return err
+	}
+	if len(alerts) == 0 {
+		fmt.Fprintln(s.w, "check: nothing to do")
+	}
+	for _, a := range alerts {
+		fmt.Fprintln(s.w, "check:", a)
+	}
+	return nil
+}
+
+func run(ctx context.Context, w io.Writer) error {
+	dir, err := os.MkdirTemp("", "production")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	s := shop{path: filepath.Join(dir, "shop.db"), clk: clock.NewFake(monday), w: w}
+	store, err := openSQLite(s.path)
+	if err != nil {
+		return err
+	}
+	// The step "migrate" of a deploy: before the first new process starts.
+	if err := errors.Join(store.Migrate(ctx), store.DB().Close()); err != nil {
+		return err
+	}
+	return s.rollback(ctx)
+}
+
+func (s shop) rollback(ctx context.Context) error {
+	v1, v2 := orderV1(s.w), orderV2(s.w)
+	fmt.Fprintln(s.w, "-- monday, the release with version 1")
+	if err := s.release(ctx, "server-a", func(ctx context.Context, eng *engine.Engine) error {
+		return s.order(ctx, eng, v1, "order-1")
+	}, v1); err != nil {
+		return err
+	}
+
+	s.clk.Advance(24 * time.Hour)
+	fmt.Fprintln(s.w, "-- tuesday, the release with versions 1 and 2")
+	if err := s.release(ctx, "server-a", func(ctx context.Context, eng *engine.Engine) error {
+		return s.order(ctx, eng, v2, "order-2")
+	}, v1, v2); err != nil {
+		return err
+	}
+
+	fmt.Fprintln(s.w, "-- an hour later, back to the release with version 1")
+	s.clk.Advance(time.Hour)
+	if err := s.release(ctx, "server-a", func(ctx context.Context, eng *engine.Engine) error {
+		if err := errors.Join(s.packed(ctx, eng, "order-1"), s.packed(ctx, eng, "order-2")); err != nil {
+			return err
+		}
+		fmt.Fprintln(s.w, "-- six minutes later")
+		s.clk.Advance(6 * time.Minute)
+		if err := eng.Idle(ctx); err != nil {
+			return err
+		}
+		return s.look(ctx, eng)
+	}, v1); err != nil {
+		return err
+	}
+
+	fmt.Fprintln(s.w, "-- wednesday, versions 1 and 2 again, repaired")
+	s.clk.Advance(24 * time.Hour)
+	return s.release(ctx, "server-a", func(ctx context.Context, eng *engine.Engine) error {
+		if err := eng.Idle(ctx); err != nil {
+			return err
+		}
+		return s.look(ctx, eng)
+	}, v1, v2)
+}
+
+func main() {
+	if err := run(context.Background(), os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}
