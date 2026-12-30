@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -179,6 +180,38 @@ func childCases(t *testing.T, h Harness) {
 		})
 		done(s, fl, "r", "")
 		s.equal("the child", s.view(s.child("r", "go#0")).Status, journal.RunWaiting)
+	})
+
+	h.run(t, "a parent that ends cancels the children it left, and its page names each", func(s *suite) {
+		child := workflow.Define("waits", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "ok", approve) }, workflow.Accepts(approve))
+		fl := workflow.Define("forgets", func(ctx workflow.Ctx, _ string) (string, error) {
+			if _, err := workflow.Spawn(ctx, "stays", child, []string{"x"}, workflow.Detach()); err != nil {
+				return "", err
+			}
+			_, err := workflow.Spawn(ctx, "go", child, []string{"x", "y"})
+			return "", err
+		})
+		done(s, fl, "r", "")
+		var want, got []string
+		for _, c := range s.view("r").Children {
+			status := journal.RunWaiting // the detached one goes on
+			if c.Record == "go#0" {
+				status = journal.RunCancelled
+				want = append(want, fmt.Sprintf("child %s cancelled with its parent", c.Run))
+			}
+			s.equal("child of "+c.Record, s.view(string(c.Run)).Status, status)
+		}
+		for _, r := range s.view("r").Page {
+			var line journal.EventLine
+			if err := json.Unmarshal(r.Output, &line); err != nil {
+				s.Fatal(err)
+			}
+			got = append(got, line.Msg)
+		}
+		slices.Sort(want)
+		slices.Sort(got)
+		s.equal("children cancelled", len(want), 2)
+		s.equal("the parent's page", fmt.Sprint(got), fmt.Sprint(want))
 	})
 
 	h.run(t, "a changed child stops the parent that waits on it, and wakes it when it goes on", func(s *suite) {
