@@ -309,7 +309,9 @@ func childCases(t *testing.T, h Harness) {
 			return r.Children[0].Out + " " + r.Children[1].Out, nil
 		})
 		err := stops(s, fl, "r", "", workflow.StatusWaiting)
-		s.equal("it says what it waits for", strings.HasSuffix(err.Error(), "for the children of sign#0"), true)
+		if s.h.Hosted == nil { // the words are RunInline's
+			s.equal("it says what it waits for", strings.HasSuffix(err.Error(), "for the children of sign#0"), true)
+		}
 		s.reopen()
 		for i, c := range s.view("r").Children {
 			s.mustSend(string(c.Run), "approve", fmt.Sprintf(`"%d"`, i))

@@ -17,7 +17,9 @@ import (
 // still is a fake clock RunInline does not move: a run that sleeps parks.
 type still struct{ clock.Clock }
 
-func (s *suite) still() workflow.InlineOption { return workflow.Clock(still{s.clock}) }
+func (s *suite) still() workflow.InlineOption {
+	return hostOption{workflow.Clock(still{s.clock}), func(w *Work) { w.Still = true }}
+}
 
 // stopping is an action during which the worker is asked to stop.
 type stopping struct {
@@ -73,7 +75,7 @@ func stoppedCases(t *testing.T, h Harness) {
 		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
 			return workflow.Do(ctx, "charge", stopping{s.keyed("charge"), stop}, in)
 		})
-		if _, err := workflow.RunInline(ctx, fl, "7", s.options("o", nil)...); !errors.Is(err, context.Canceled) {
+		if _, err := inlineUntil(ctx, s, fl, "o", "7"); !errors.Is(err, context.Canceled) {
 			s.Fatalf("stopped: %v", err)
 		}
 		v := s.view("o")
@@ -190,7 +192,7 @@ func stoppedCases(t *testing.T, h Harness) {
 						time.Sleep(time.Millisecond)
 					}
 				}()
-				_, err := workflow.RunInline(ctx, fl, "x", workflow.Store(s.store), s.still(), workflow.RunIDOf(workflow.RunID(c.run)))
+				_, err := inlineUntil(ctx, s, fl, c.run, "x", s.still())
 				stop()
 				if !errors.Is(err, context.Canceled) {
 					s.Fatalf("%s: %v", c.run, err)
@@ -243,7 +245,7 @@ func stoppedCases(t *testing.T, h Harness) {
 			}
 			return "", workflow.Sleep(ctx, "z", time.Hour)
 		})
-		done(s, fl, "p", "x", workflow.WithErrors(codes))
+		done(s, fl, "p", "x", withErrors(codes))
 		if len(seen) < 2 || slices.ContainsFunc(seen, func(v string) bool { return v != "acme" }) {
 			s.Fatalf("not the same on every pass: %q", seen)
 		}

@@ -239,9 +239,9 @@ func resetCases(t *testing.T, h Harness) {
 		stops(s, fl, "o", "42", workflow.StatusFailed)
 		stops(s, fl, "o", "42", workflow.StatusFailed) // a resume returns the saved failure again
 		s.equal("ships", s.world.asked("ship 42"), 1)
-		done(s, fl, "o", "42", workflow.ResetFrom("ship#0"))
+		done(s, fl, "o", "42", resetFrom("ship#0"))
 		s.equal("ships", s.world.asked("ship 42"), 2)
-		if _, err := inline(s, fl, "o", "43", workflow.ResetFrom("ship#0")); !errors.Is(err, workflow.ErrKeyConflict) {
+		if _, err := inline(s, fl, "o", "43", resetFrom("ship#0")); !errors.Is(err, workflow.ErrKeyConflict) {
 			s.Fatalf("a reset with another input: %v", err)
 		}
 	})

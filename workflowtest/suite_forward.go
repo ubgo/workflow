@@ -566,7 +566,7 @@ func goesForward(t *testing.T, h Harness) {
 		s.world.failNext("b", errBoom)
 		stops(s, mk(1), "r", "x", workflow.StatusFailed)
 		before := s.dump("r")
-		if _, err := inline(s, mk(2), "r", "x", workflow.ResetFrom("a#0")); !errors.Is(err, journal.ErrPinned) {
+		if _, err := inline(s, mk(2), "r", "x", resetFrom("a#0")); !errors.Is(err, journal.ErrPinned) {
 			s.Fatal(err)
 		}
 		s.equal("the run", s.dump("r"), before)

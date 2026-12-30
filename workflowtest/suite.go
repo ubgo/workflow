@@ -22,6 +22,9 @@ type Harness struct {
 	// Reopen returns a second store over the same data, as another process
 	// would open it after this one died. Nil for a store that forgets.
 	Reopen func(t *testing.T, s journal.InlineStore) journal.InlineStore
+	// Hosted, when set, is how FlowSuite runs its flows on a host with workers.
+	// New is not used then, and no other suite takes such a Harness.
+	Hosted *Hosted
 }
 
 // suite is one case's setting: a store, a clock and a provider outside.
@@ -38,7 +41,7 @@ var epoch = time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 
 func (h Harness) run(t *testing.T, name string, fn func(s *suite)) {
 	t.Run(name, func(t *testing.T) {
-		fn(&suite{T: t, h: h, store: h.New(t), clock: clock.NewFake(epoch), world: newProvider()})
+		fn(h.newSuite(t, name))
 	})
 }
 
@@ -48,10 +51,7 @@ func (s *suite) options(run string, opts []workflow.InlineOption) []workflow.Inl
 
 func inline[In, Out any](s *suite, fl workflow.Flow[In, Out], run string, in In, opts ...workflow.InlineOption) (Out, error) {
 	s.Helper()
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	defer time.AfterFunc(time.Minute, stop).Stop() // a wrong store may offer one signal for ever
-	return workflow.RunInline(ctx, fl, in, s.options(run, opts)...)
+	return inlineUntil(context.Background(), s, fl, run, in, opts...)
 }
 
 // done runs a flow and fails the case unless it ends done.
@@ -151,6 +151,9 @@ func (s *suite) send(run, signal, payload string, delivery ...string) error {
 	if len(delivery) > 0 {
 		r.DeliveryID = delivery[0]
 	}
+	if h := s.host(); h != nil {
+		return h.Deliver(context.Background(), workflow.RunRef{ID: workflow.RunID(run)}, workflow.Delivery{Signal: signal, Payload: r.Output, ID: r.DeliveryID})
+	}
 	return only(s.store.Deliver(context.Background(), journal.RunID(run), r))
 }
 
@@ -166,6 +169,9 @@ func only(_ []journal.Change, err error) error { return err }
 
 // reset is an operator's reset of a run.
 func (s *suite) reset(run string, req journal.ResetRequest) error {
+	if h := s.host(); h != nil {
+		return h.Reset(context.Background(), workflow.RunRef{ID: workflow.RunID(run)}, req)
+	}
 	ctx, id := context.Background(), journal.RunID(run)
 	b, err := s.store.Begin(ctx, journal.BeginRequest{Run: id, Operator: true, Now: s.clock.Now()})
 	if err != nil {
@@ -188,6 +194,12 @@ func (s *suite) mustReset(run string, req journal.ResetRequest) {
 // cancel ends a run no pass holds.
 func (s *suite) cancel(run string) {
 	s.Helper()
+	if h := s.host(); h != nil {
+		if err := h.Cancel(context.Background(), workflow.RunRef{ID: workflow.RunID(run)}); err != nil {
+			s.Fatalf("cancel of %s: %v", run, err)
+		}
+		return
+	}
 	ctx, id := context.Background(), journal.RunID(run)
 	b, err := s.store.Begin(ctx, journal.BeginRequest{Run: id, Operator: true, Now: s.clock.Now()})
 	if err == nil {
