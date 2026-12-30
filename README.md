@@ -114,7 +114,7 @@ Then follow the [Quickstart](docs/start/quickstart.md). It needs no database.
 
 - **One rule for every flow:** between saved calls, decide only on the input and on what calls returned. The time, a random number or a database read goes inside a call. [Decide only on what is saved](docs/concepts/determinism.md) shows why, and what finds a mistake.
 - **A call can run twice.** If the process dies after the bank took the money and before the result was saved, nobody can know, and the call runs again. Send the call's key to the provider, and it counts once. [Writing an action for a payment provider](docs/guides/payment-provider.md) shows how.
-- **It is not for the highest rates.** Every step is a row in your database. The [benchmarks](docs/reference/benchmarks.md) say what to expect.
+- **It is not for the highest rates.** Every step is a row in your database, so measure with your own load before you plan for thousands of runs a second.
 - **SQLite and Postgres are the only databases.** There is no MySQL, Redis or hosted engine in v0.3.
 - All known limits are on [one page](docs/reference/limits.md).
 

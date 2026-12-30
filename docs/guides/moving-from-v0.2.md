@@ -431,9 +431,7 @@ If the runs are in a SQL database, [the next part](#the-change-over-on-a-databas
 
 Maria's app keeps its runs in Postgres, and so will the new one. Nothing has to move: **the new tables stand beside the old ones, and nothing is copied.** Those of v0.2 begin with `wf_`, those of v0.3 with `flow_`. Each version reads and changes only its own.
 
-This makes the evening short. The new tables are there days before, the database counts for you what is left, and the old runs stay readable afterwards.
-
-**Days before.** Run [`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) of the new program on the live database. It adds its tables, and the old program does not notice. Then count what is open. This query tells you how long the pause would be if it were today:
+**Days before.** Run [`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) of the new program on the live database. The old program does not notice. Then count what is open. This tells you how long the pause would be today:
 
 <!-- snippet: examples/moving-from-v0.2/changeover_test.go#left -->
 ```go
@@ -476,7 +474,7 @@ opts = append(opts, sqlstore.WithoutScheduler()) // the last old worker: it fini
 4. **Stop the last old worker.** From here on nothing old can act.
 5. **Start the new workers, then the new web processes**, and switch the senders of events to `Send`.
 
-A test of this guide does these steps on one file: v0.2 leaves a refund that waits, v0.3 creates its tables beside it, the old worker finishes the refund, and v0.3 starts. It is in [changeover_test.go](../../examples/moving-from-v0.2/changeover_test.go).
+A test does these steps on one file with both versions: [changeover_test.go](../../examples/moving-from-v0.2/changeover_test.go).
 
 **What the new program does not know:**
 
@@ -486,7 +484,7 @@ A test of this guide does these steps on one file: v0.2 leaves a refund that wai
 
 **The way back.** Until step 5 you can start the old program again, and nothing has happened. After it, runs of v0.3 exist, and the old program does not know them. Then go back only in the same way: stop the starters, let v0.3 finish its runs, and start v0.2. Its tables are as it left them.
 
-**Afterwards.** Keep the `wf_` tables as long as somebody may ask about an old order. Nothing reads or prunes them any more. When you drop them, make a backup first, and check that no table of the new program is on your list.
+**Afterwards.** Keep the `wf_` tables as long as somebody may ask about an old order. When you drop them, make a backup first, and check that no table of the new program is on your list.
 
 ## Pitfalls
 

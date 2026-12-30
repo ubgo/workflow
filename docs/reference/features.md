@@ -48,10 +48,10 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 | Feature | Page | Example |
 |---|---|---|
 | Workers on one or many machines | [Workers](../start/workers.md#postgres-and-several-machines) | [workers](../../examples/workers/main.go) |
-| Schedules in a time zone | [Workers](../start/workers.md#schedules) | [workers](../../examples/workers/main.go) |
+| Schedules in a time zone | [Schedules and limits](../concepts/schedules-and-limits.md) | [schedules-and-limits](../../examples/schedules-and-limits/main.go) |
 | One run for one key | [Workers](../start/workers.md#start-a-run-from-your-app) | [workers](../../examples/workers/main.go) |
 | Start in your own transaction | [Workers](../start/workers.md#start-a-run-from-your-app) | [workers](../../examples/workers/main.go) |
-| Queues, and how many runs at once for each key | [Workers](../start/workers.md#queues-and-limits) | [workers](../../examples/workers/main.go) |
+| Queues, and how many runs at once for each key | [Schedules and limits](../concepts/schedules-and-limits.md) | [schedules-and-limits](../../examples/schedules-and-limits/main.go) |
 | Requests per second to another service | [Rate limits](../libraries/ratelimit.md) | [ratelimit](../../examples/ratelimit/main.go) |
 | No start without a source | [Guard](../libraries/guard.md) | [guard](../../examples/guard/main.go) |
 | Run in your process, with no server | [Inline](../concepts/inline.md) | [inline](../../examples/inline/main.go) |
@@ -66,7 +66,7 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 | Old runs finish on the old code | [Versions](../concepts/versions.md#a-new-version) | [versions](../../examples/versions/main.go) |
 | One function for old and new runs | [Versions](../concepts/versions.md#one-body-for-old-and-new-runs) | [versions](../../examples/versions/main.go) |
 | A check of saved histories before a deploy | [Testing](../start/testing.md#the-check-before-a-deploy) | [testing](../../examples/testing/main.go) |
-| `workflowvet`, which reads your code | [Testing](../start/testing.md#workflowvet) | [testing](../../examples/testing/main.go) |
+| `workflowvet`, which reads your code | [workflowvet](../start/workflowvet.md) | [workflowvet](../../examples/workflowvet) |
 
 ## Testing
 
@@ -83,8 +83,8 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 |---|---|---|
 | Be told of each change | [The engine](../layers/engine.md#what-it-does-with-one-order) | [engine](../../examples/engine/main.go) |
 | List and repair runs from code | [The engine](../layers/engine.md#which-method-for-which-question) | [engine](../../examples/engine/main.go) |
-| A web page and a JSON API for runs | [`admin`](https://pkg.go.dev/github.com/ubgo/workflow/admin) | - |
-| The same from a terminal | [`cli`](https://pkg.go.dev/github.com/ubgo/workflow/cli) | - |
+| A web page and a JSON API for runs | [Operations](../guides/operations.md) | [operations](../../examples/operations/main.go) |
+| The same from a terminal | [Operations](../guides/operations.md) | [operations](../../examples/operations/main.go) |
 | Traces and metrics | [`otel`](https://pkg.go.dev/github.com/ubgo/workflow/otel) | - |
 | Failures in an error tracker | [`sentry`](https://pkg.go.dev/github.com/ubgo/workflow/sentry) | - |
 | Runs kept for reports after they are pruned | [`recorder`](https://pkg.go.dev/github.com/ubgo/workflow/recorder) | - |
