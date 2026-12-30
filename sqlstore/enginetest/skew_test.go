@@ -46,12 +46,21 @@ type watched struct {
 	claims   map[journal.RunID][]time.Time // the database's time after each claim of the run
 	leaseEnd map[journal.RunID]time.Time   // the lease end of the last claim
 	noRenew  atomic.Bool
+	renewed  renewals
+}
+
+// renewals are a worker's good renewals so far, on the process's monotonic clock.
+type renewals struct {
+	good    int
+	sent    time.Time     // when the last one was sent, or the claim before any
+	slowest time.Duration // the longest round trip
 }
 
 func (b *watched) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 	if b.noRenew.Load() && b.took() {
 		return nil, nil, nil // out of reach: after its one claim it takes nothing more
 	}
+	sent := time.Now()
 	out, cs, err := b.Backend.Claim(ctx, req)
 	if len(out) == 0 {
 		return out, cs, err
@@ -59,6 +68,7 @@ func (b *watched) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 	now, nerr := b.Backend.Now(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.renewed.sent = sent
 	for _, c := range out {
 		if nerr == nil {
 			b.claims[c.Row.ID] = append(b.claims[c.Row.ID], now)
@@ -72,7 +82,20 @@ func (b *watched) Renew(ctx context.Context, run journal.RunID, l journal.Lease,
 	if b.noRenew.Load() {
 		return false, errors.New("the database is out of reach")
 	}
-	return b.Backend.Renew(ctx, run, l, d)
+	sent := time.Now()
+	cancel, err := b.Backend.Renew(ctx, run, l, d)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err == nil {
+		b.renewed = renewals{good: b.renewed.good + 1, sent: sent, slowest: max(b.renewed.slowest, time.Since(sent))}
+	}
+	return cancel, err
+}
+
+func (b *watched) renewals() renewals {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.renewed
 }
 
 func (b *watched) took() bool {
@@ -88,8 +111,13 @@ func (b *watched) claimed(run journal.RunID) ([]time.Time, time.Time) {
 }
 
 func newSkewWorker(t *testing.T, e enginetest.Engine, loc string, off time.Duration, flows ...workflow.Definition) *skewWorker {
-	be := &watched{Backend: e.Open(t, loc).Backend(), claims: map[journal.RunID][]time.Time{}, leaseEnd: map[journal.RunID]time.Time{}}
-	eng := engine.New(be, engine.Clock(skewed{off}), engine.Lease(skewLease), engine.Poll(20*time.Millisecond), engine.Node("skew"+off.String()))
+	return newClockWorker(t, e.Open(t, loc), flows, engine.Clock(skewed{off}), engine.Lease(skewLease), engine.Node("skew"+off.String()))
+}
+
+// newClockWorker is a worker on a store whose claims and renewals are recorded.
+func newClockWorker(t *testing.T, s *sqlstore.Store, flows []workflow.Definition, opts ...engine.Option) *skewWorker {
+	be := &watched{Backend: s.Backend(), claims: map[journal.RunID][]time.Time{}, leaseEnd: map[journal.RunID]time.Time{}}
+	eng := engine.New(be, append([]engine.Option{engine.Poll(20 * time.Millisecond)}, opts...)...)
 	w := eng.Worker()
 	if err := w.Register(flows...); err != nil {
 		t.Fatal(err)
