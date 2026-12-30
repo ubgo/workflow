@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,7 @@ type slowCreate struct {
 	perChild time.Duration
 	creates  atomic.Int64
 	before   func(nth int64) error
+	during   func(ctx context.Context, nth int64) // called with the ctx of each such Create, which then goes through
 }
 
 func (b *slowCreate) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
@@ -35,10 +37,15 @@ func (b *slowCreate) Create(ctx context.Context, runs ...backend.NewRun) ([]back
 	if n := len(runs); n > 100 {
 		return nil, fmt.Errorf("one Create of %d children", n)
 	}
-	if nth := b.creates.Add(1); b.before != nil {
+	nth := b.creates.Add(1)
+	if b.before != nil {
 		if err := b.before(nth); err != nil {
 			return nil, err
 		}
+	}
+	if b.during != nil {
+		b.during(ctx, nth)
+		ctx = context.WithoutCancel(ctx)
 	}
 	b.row.Lock()
 	defer b.row.Unlock()
@@ -251,4 +258,93 @@ func TestAGroupStartsPastAChildThatStillStops(t *testing.T) {
 	if got, err := h.Result(r.ctx); err != nil || got != all {
 		t.Fatalf("the parent saw %d of %d children done, %v", got, all, err)
 	}
+}
+
+// picky is an input its flow cannot read when it is negative.
+type picky int
+
+func (p *picky) UnmarshalJSON(b []byte) error {
+	n, err := strconv.Atoi(string(b))
+	if *p = picky(n); err == nil && n < 0 {
+		err = errors.New("a negative number")
+	}
+	return err
+}
+
+// One input the child's code cannot read stops the parent before any child has
+// started, wherever in a big group it stands.
+func TestAGroupWithAnUnreadableInputStartsNoChild(t *testing.T) {
+	for name, bad := range map[string][]int{"second part": {150}, "last": {249}, "more than a part": {240, 249, 7}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			var ran atomic.Int64
+			child := workflow.Define("kid", func(_ workflow.Ctx, i picky) (int, error) { ran.Add(1); return int(i), nil })
+			parent := workflow.Define("fan", func(ctx workflow.Ctx, _ int) (int, error) {
+				in := make([]picky, 250)
+				for i := range in {
+					in[i] = picky(i)
+				}
+				for _, i := range bad {
+					in[i] = -1
+				}
+				_, err := workflow.Spawn(ctx, "kids", child, in)
+				return 0, err
+			})
+			r.worker(r.eng, []workflow.Definition{parent, child}, engine.Slots(4))
+			h, err := parent.Start(r.ctx, r.eng, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.Result(r.ctx); !errors.Is(err, workflow.ErrChanged) {
+				t.Fatalf("the parent: %v, want ErrChanged", err)
+			}
+			if by := kidsBy(r); ran.Load() != 0 || len(by) != 0 {
+				t.Errorf("%d child bodies ran of the runs %v, want none", ran.Load(), by)
+			}
+		})
+	}
+}
+
+// A pass that was stopped during one part starts no other.
+func TestAStoppedPassStartsNoFurtherPart(t *testing.T) {
+	r := newRig(t)
+	in := make(chan struct{})
+	be := &slowCreate{Backend: r.be, during: func(ctx context.Context, nth int64) {
+		if nth == 2 {
+			close(in)
+			<-ctx.Done()
+		}
+	}}
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(3*time.Second)) // the cancel is seen at a renewal
+	var ran atomic.Int64
+	parent, _ := fanOut(&ran)
+	h, err := parent.Start(r.ctx, eng, 350)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.worker(eng, []workflow.Definition{parent})
+	recv(t, in, "the second part")
+	if err := eng.Cancel(r.ctx, h.Ref()); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("the parent is cancelled", func() bool { return r.status(h.Ref()) == journal.RunCancelled })
+	if n := be.creates.Load(); n != 2 {
+		t.Errorf("%d parts were started, want 2", n)
+	}
+}
+
+// When not even one part fits into the lease, no pass gets further. The log says so.
+func TestAPartLongerThanTheLeaseIsLogged(t *testing.T) {
+	const lease = time.Second
+	r := newRig(t)
+	be := &slowCreate{Backend: r.be, perChild: 2 * lease / 100}
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(lease))
+	var ran atomic.Int64
+	parent, _ := fanOut(&ran)
+	r.worker(eng, []workflow.Definition{parent})
+	if _, err := parent.Start(r.ctx, eng, 150); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("a line in the log", func() bool { return strings.Contains(r.log.String(), "lost its lease while it started children") })
 }

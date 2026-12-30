@@ -92,7 +92,7 @@ func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcom
 			t.Stop()
 			return workflow.Outcome{}, context.Cause(ctx)
 		case <-wake:
-			if err := pause(ctx, lookGap(looked.Sub(began))-time.Since(looked)); err != nil {
+			if err := pause(ctx, lookGap(looked.Sub(began))-time.Since(looked), t.C()); err != nil {
 				t.Stop()
 				return workflow.Outcome{}, err
 			}
@@ -102,8 +102,16 @@ func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcom
 	}
 }
 
-// pause waits d of real time, or answers why ctx ended.
-func pause(ctx context.Context, d time.Duration) error {
+// lastLook is how long before its ctx ends a Wait looks at once again: what a
+// notice told of is not lost to the pause after it.
+const lastLook = 10 * time.Millisecond
+
+// pause waits d of real time, but not past the poll nor the last look before ctx
+// ends, or answers why ctx ended.
+func pause(ctx context.Context, d time.Duration, poll <-chan time.Time) error {
+	if end, ok := ctx.Deadline(); ok {
+		d = min(d, time.Until(end)-lastLook)
+	}
 	if d <= 0 {
 		return nil
 	}
@@ -112,9 +120,10 @@ func pause(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():
 		return context.Cause(ctx)
+	case <-poll:
 	case <-t.C:
-		return nil
 	}
+	return nil
 }
 
 // outcomeOf is how a stopped run ended, its output opened through the codec.

@@ -259,10 +259,10 @@ func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error 
 		if errors.Is(err, journal.ErrStopping) {
 			return err
 		}
-		if errors.Is(err, ErrDecode) { // the input this code builds is not one the child's code reads: nothing was started
+		if errors.Is(err, ErrDecode) { // the input this code builds is not one the child's code reads: a host asks for these first, so nothing was started
 			return p.halt(fmt.Errorf("%w: %s: the input of child %s: %w", ErrChanged, r.Key, req.Child.Name(), err))
 		}
-		if errors.Is(err, journal.ErrUnsettled) { // nobody started it, and no path of this code may act on that
+		if errors.Is(err, journal.ErrUnsettled) { // nobody started it, and no path of this code may act on that; the parts of a big group before it go on
 			return p.halt(fmt.Errorf("%w: %s: %w", ErrChanged, r.Key, err))
 		}
 		return p.halt(asStoreError(fmt.Errorf("%s %s: %w", r.Kind, r.Key, err)))

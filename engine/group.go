@@ -16,11 +16,13 @@ import (
 
 // startChunk is how many children one Create makes. Each such call has a lease of
 // time (bounded), and the pass renews its lease between them: a store may hold the
-// parent's row while it writes them, and a renewal waits for it. So a group of any
-// size is started in one pass, and a pass that crashed goes on from the children
-// that are there. It is 100, whatever a store itself puts into one transaction,
-// since one Create has to end within a third of a lease on a slow store too: then a
-// renewal that waited for it still comes in time.
+// parent's row while it writes them, and a renewal waits for it. So the size of a
+// group sets no limit, and a pass that crashed goes on from the children that are
+// there. What has to fit is one Create: into a third of a lease, so that a renewal
+// that waited for it still comes in time. It is 100, whatever a store itself puts
+// into one transaction, since a slow store needs some milliseconds for a child, and
+// more for inputs of megabytes. When 100 children take longer than the lease, the
+// start begins again in each pass; the log says so (cutOff).
 const startChunk = 100
 
 // starter starts the children of one pass's Call or Spawn as runs of their
@@ -47,15 +49,20 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		}
 		runs = append(runs, nr)
 	}
+	s.unfitFirst(runs)
 	var stopping string
+	made := 0
 	for part := range slices.Chunk(runs, startChunk) {
 		if err := ctx.Err(); err != nil {
+			s.cutOff(ctx, err, made, len(runs))
 			return err
 		}
 		var cs []backend.Created
 		if err := s.e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = s.e.be.Create(ctx, part...); return err }); err != nil {
+			s.cutOff(ctx, err, made, len(runs))
 			return err
 		}
+		made += len(part)
 		s.e.noticeCreated(part, cs)
 		s.e.wake.Notify()
 		for i, c := range cs {
@@ -68,6 +75,34 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		return fmt.Errorf("%w: child %s", journal.ErrStopping, stopping)
 	}
 	return nil
+}
+
+// unfitFirst puts the children whose input their flow cannot read before the
+// others: the store refuses the write that would start one, and then no child may
+// have started in a part before it. The last item stays last after a reset, when
+// the store tells with it what stands of the attempt before.
+func (s *starter) unfitFirst(runs []backend.NewRun) {
+	if s.parent.Attempt > 1 {
+		runs = runs[:len(runs)-1]
+	}
+	slices.SortStableFunc(runs, func(a, b backend.NewRun) int {
+		switch {
+		case (a.Unfit != nil) == (b.Unfit != nil):
+			return 0
+		case a.Unfit != nil:
+			return -1
+		}
+		return 1
+	})
+}
+
+// cutOff says in the log that a pass lost its lease while it started a group: the
+// next one goes on from the children that are there, and when a part never fits
+// into the lease, nothing else tells.
+func (s *starter) cutOff(ctx context.Context, err error, made, all int) {
+	if errors.Is(context.Cause(ctx), errLeaseFenced) || errors.Is(err, journal.ErrLeaseLost) {
+		s.e.logf(slog.LevelWarn, "the pass lost its lease while it started children; the next one goes on from those that are there. If this comes again and again, use a longer Lease", "run", s.parent.ID, "flow", s.parent.Flow, "started", made, "of", all)
+	}
 }
 
 // refuses reports whether an interceptor's error is its no to a child, which
@@ -172,42 +207,55 @@ func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef, call 
 	return nil
 }
 
-// tooManyLeft says why a run does not end: its end, or its next generation,
-// also stops the children still at work, in the same write, and that write took
-// longer than the lease. The next pass tries the same again, so the line has
-// what a person can do about it. Below startChunk such children it says nothing:
-// they are not what took a lease.
+// tooManyLeft says why a run may not end: its end, or its next generation, also
+// stops the children still at work, in the same write, and the settle ran into the
+// lease. The next pass tries the same again, so the line has what a person can do.
+// With fewer than startChunk such children it says nothing: they do not take a
+// lease. Nor for a run that was asked to cancel: the claims end that one part by
+// part. The look at the children has a tenth of a lease: it only explains.
 func (e *Engine) tooManyLeft(ctx context.Context, run workflow.RunID, set journal.Settlement, err error) {
 	vw, ok := e.be.(backend.Viewer)
 	if !errors.Is(err, context.DeadlineExceeded) || !set.Status.Ended() && set.Continue == nil || !ok || !e.Has(backend.CapView) {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, e.opt.lease/10)
+	defer cancel()
 	var v journal.View
-	children, live := 0, 0
-	if err := e.backend(ctx, "View", func(ctx context.Context) (err error) {
-		if v, err = vw.View(ctx, run); err != nil {
-			return err
-		}
-		for _, l := range v.Children {
-			if l.Detached {
-				continue
-			}
-			children++
-			if live == startChunk { // enough to know
-				continue
-			}
-			row, err := e.be.Get(ctx, workflow.RunRef{ID: l.Run}) // the link stays when the child has ended
-			switch {
-			case errors.Is(err, workflow.ErrNotFound):
-			case err != nil:
-				return err
-			case !row.Status.Ended():
-				live++
-			}
-		}
-		return nil
-	}); err != nil || live < startChunk {
+	if err := e.backend(ctx, "View", func(ctx context.Context) (err error) { v, err = vw.View(ctx, run); return err }); err != nil || v.CancelAsked {
 		return // the settle's own error is logged already
 	}
-	e.logf(slog.LevelWarn, "the run cannot end: its end also stops those of its children that are still at work, and that takes longer than the lease; cancel them first with Engine.CancelMatching, or use a longer Lease", "run", run, "flow", v.Flow, "children", children)
+	started, live := 0, 0
+	flows := map[string]bool{}
+	var unread error
+	for _, l := range slices.Backward(v.Children) { // the youngest first: they are the likeliest to be at work
+		if l.Detached {
+			continue
+		}
+		started++
+		if live == startChunk || unread != nil { // enough to know, or no time to
+			continue
+		}
+		var row backend.RunRow
+		err := e.backend(ctx, "Get", func(ctx context.Context) (err error) {
+			row, err = e.be.Get(ctx, workflow.RunRef{ID: l.Run}) // the link stays when the child has ended
+			return err
+		})
+		switch {
+		case errors.Is(err, workflow.ErrNotFound):
+		case err != nil:
+			unread = err
+		case !row.Status.Ended():
+			live++
+			flows[row.Flow] = true
+		}
+	}
+	if live < startChunk && (unread == nil || started < startChunk) {
+		return
+	}
+	atWork := fmt.Sprintf("%d or more", live)
+	if unread != nil {
+		atWork = "not counted in time"
+	}
+	e.logf(slog.LevelWarn, "the run may not be able to end: its end also stops its children that are still at work, and that may take longer than the lease. Use a longer Lease, or cancel those children first: Engine.CancelMatching does it by flow, and takes the runs of that flow that other parents started too",
+		"run", run, "flow", v.Flow, "children_started", started, "at_work", atWork, "child_flows", slices.Sorted(maps.Keys(flows)))
 }

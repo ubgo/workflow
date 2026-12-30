@@ -15,17 +15,18 @@ import (
 
 // pass is one claimed run on its way through one pass.
 type pass struct {
-	w    *Worker
-	e    *Engine
-	c    backend.Claimed
-	def  workflow.Definition
-	id   workflow.RunID
-	then []journal.Change // what its settle changed of other runs: told after its own end
-	pid  string           // this pass's own id, fresh per claim, on every notice it sends
-	sent time.Time        // when the claim that leased it was sent
-	ran  bool             // a body began that no later answer speaks for (Settlement.BodyUnsure)
-	went bool             // a body began (Settlement.Unbegun)
-	read bool             // it is a plain job's and read its key (Settlement.BodyKeyed)
+	w     *Worker
+	e     *Engine
+	c     backend.Claimed
+	def   workflow.Definition
+	id    workflow.RunID
+	then  []journal.Change // what its settle changed of other runs: told after its own end
+	after func()           // nil, or what the log says of its settle, once its end was told
+	pid   string           // this pass's own id, fresh per claim, on every notice it sends
+	sent  time.Time        // when the claim that leased it was sent
+	ran   bool             // a body began that no later answer speaks for (Settlement.BodyUnsure)
+	went  bool             // a body began (Settlement.Unbegun)
+	read  bool             // it is a plain job's and read its key (Settlement.BodyKeyed)
 }
 
 // runPass runs the pass of one claimed run, and frees its slot.
@@ -96,10 +97,15 @@ func (p *pass) changed(o journal.Observed) {
 	p.others()
 }
 
-// others tells the observers of the other runs the pass's settle changed.
+// others tells the observers of the other runs the pass's settle changed, and
+// then the log what the settle left to say (after).
 func (p *pass) others() {
 	p.e.noticeChanges(p.then, p.id)
 	p.then = nil
+	if p.after != nil {
+		p.after()
+		p.after = nil
+	}
 }
 
 // gaveBack tells what a write that gave the run back changed. The run itself
@@ -213,7 +219,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 			return journal.Observed{Left: journal.PassLeaseLost}
 		}
 		p.e.logf(slog.LevelWarn, "settle failed", "run", p.id, "err", err)
-		p.e.tooManyLeft(ctx, p.id, set, err)
+		p.after = func() { p.e.tooManyLeft(ctx, p.id, set, err) }
 		return journal.Observed{Left: journal.PassSettleFailed}
 	}
 	p.e.wake.Notify()

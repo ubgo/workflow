@@ -22,13 +22,17 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		loc := e.Loc(t)
 		healthy := e.Open(t, loc)
+		perChild := 2 * time.Millisecond
+		if e.Name != "postgres" { // it is the faster one
+			perChild = 3 * time.Millisecond
+		}
 		dsn := loc + "?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)"
 		if e.Name == "postgres" {
 			dsn = os.Getenv(enginetest.EnvPostgres)
 		}
 		slow := faults{every: func(q string) {
-			if strings.HasPrefix(q, "INSERT INTO ") && strings.Contains(q, "runs ") && e.Name == "postgres" { // a new run; SQLite is slow enough under the race detector
-				<-time.After(2 * time.Millisecond)
+			if strings.HasPrefix(q, "INSERT INTO ") && strings.Contains(q, "runs ") { // a new run
+				<-time.After(perChild)
 			}
 		}}
 		var mu sync.Mutex

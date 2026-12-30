@@ -116,6 +116,9 @@ func TestACancelLongerThanALeaseEndsInParts(t *testing.T) {
 	default:
 		t.Error("the cancel fitted into one lease: this test shows nothing")
 	}
+	if s := log.String(); strings.Contains(s, "may not be able to end") {
+		t.Errorf("the log tells a person to act, and nobody has to:\n%s", s)
+	}
 }
 
 // A parent that returns while its children are at work cancels them in the write
@@ -124,7 +127,7 @@ func TestACancelLongerThanALeaseEndsInParts(t *testing.T) {
 // it ends with its own result.
 func TestAParentThatCannotEndSaysWhatToDo(t *testing.T) {
 	t.Parallel()
-	ctx, eng, h, log := leftMany(t, "children=2500", func(ready func()) func(context.Context) (int, error) {
+	ctx, eng, h, log := leftMany(t, "children_started=2500", func(ready func()) func(context.Context) (int, error) {
 		return func(context.Context) (int, error) { ready(); return 7, nil }
 	})
 	select {
@@ -132,7 +135,7 @@ func TestAParentThatCannotEndSaysWhatToDo(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatalf("no line with the number of children; log:\n%s", log)
 	}
-	if s := log.String(); !strings.Contains(s, "Engine.CancelMatching") || !strings.Contains(s, "run="+string(h.Ref().ID)) {
+	if s := log.String(); !strings.Contains(s, "Engine.CancelMatching") || !strings.Contains(s, "child_flows=[kid]") || !strings.Contains(s, "run="+string(h.Ref().ID)) {
 		t.Errorf("the line lacks the run or the way out:\n%s", s)
 	}
 	if n, err := eng.CancelMatching(ctx, backend.RunQuery{Flow: "kid"}); err != nil || n != 2500 {
