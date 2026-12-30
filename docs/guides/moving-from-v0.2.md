@@ -1,14 +1,14 @@
 # Moving from v0.2
 
-Maria runs a small shop. Her app has three v0.2 workflows: one mails a new customer, one charges an order and ships it, one pays money back after somebody at the desk said yes. After lunch she starts to move the app to v0.3. By the evening all three are flows, and a test shows that the new app does what the old one did, in the same order. Only the code moved that afternoon. The release waits for a quiet hour and follows the plan further down.
+Maria runs a small shop. Her app has three v0.2 workflows: one mails a new customer, one charges an order and ships it, one pays money back after somebody at the desk said yes. In one afternoon she turns all three into flows, and a test shows that the new app does what the old one did. The release waits for a quiet hour and follows the plan further down.
 
-This page shows her three changes, a table of names, and what behaves differently although it looks the same. The app is in [examples/moving-from-v0.2](../../examples/moving-from-v0.2/main.go), and the app before the move is in its folder [testdata/v02](../../examples/moving-from-v0.2/testdata/v02/main.go).
+This page shows her changes, the names, and what behaves differently although it looks the same. The app is in [examples/moving-from-v0.2](../../examples/moving-from-v0.2/main.go), and the app before the move is in its folder [testdata/v02](../../examples/moving-from-v0.2/testdata/v02/main.go).
 
 ## One app, one release
 
 Both versions have the same module path, `github.com/ubgo/workflow`. Go builds one version of a module into a program, so a program holds v0.2 or v0.3, never both. Two things follow:
 
-- **An app moves all its workflows in one release.** You cannot move the mail job this week and the refund next month.
+- **An app moves all its workflows in one release.** Not the mail job this week and the refund next month.
 - **Runs that have started are not copied.** v0.3 does not read them. The old binary finishes them.
 
 So the work has two parts: change the code, on a branch and with no hurry, and then change over, once.
@@ -296,8 +296,6 @@ func TestFlows(t *testing.T) {
 
 ## Names
 
-First what has another name or form, then what v0.3 does not have.
-
 | v0.2 | v0.3 | What differs |
 |---|---|---|
 | `Workflow` with one step | `Define` | with no saved call in it, it is a plain job |
@@ -332,6 +330,9 @@ First what has another name or form, then what v0.3 does not have.
 | `ConcurrencyDropNewest` | [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) | no run is made, and `Start` returns `ErrSkipped` |
 | `Workflow.Version`, `MinVersion` | [`Version`](https://pkg.go.dev/github.com/ubgo/workflow#Version), [`UpgradeFrom`](https://pkg.go.dev/github.com/ubgo/workflow#UpgradeFrom) | the default is the other way round, see below |
 | `RunInline`, `InlineEvents`, `InlineSleep` | [`RunInline`](https://pkg.go.dev/github.com/ubgo/workflow#RunInline), [`Answers`](https://pkg.go.dev/github.com/ubgo/workflow#Answers), [`Clock`](https://pkg.go.dev/github.com/ubgo/workflow#Clock) | returns the output |
+| `Workflow.CronSeconds`, `Schedule.Seconds` | `@every 5s` | a schedule takes five fields, or a fixed step |
+| `WithSource` | `Source` of [`StartRequest`](https://pkg.go.dev/github.com/ubgo/workflow#StartRequest) | set by a start interceptor |
+| `RecordEvent` | [`Event`](https://pkg.go.dev/github.com/ubgo/workflow#Event) | a call in the flow |
 | packages `clock` and `cron` | the same paths | the same code |
 
 `Start`, `Send`, limits and schedules work through a host, the part that runs flows on workers. See [Workers and storage](../start/workers.md).
@@ -343,12 +344,12 @@ First what has another name or form, then what v0.3 does not have.
 | memory | the package `memory` |
 | `sqlstore` on SQLite or Postgres | `sqlstore`, with tables of its own beside the old ones |
 | `sqlstore` on MySQL | none: `sqlstore` takes SQLite and Postgres. Stay on v0.2, or move to Postgres |
-| the driver for an outside workflow engine | none. Move to `sqlstore` on a Postgres of your own |
+| the driver for an outside workflow engine | none. Move to `sqlstore` on a Postgres of your own: [Leaving an outside engine](leaving-an-outside-engine.md) |
 | `redis` | none yet. Stay on v0.2, or move to `sqlstore` |
 
 ## What v0.3 does not have
 
-The code of v0.2 stays at its tags, so an app that needs one of these can stay there.
+An app that needs one of these can stay on v0.2.
 
 | v0.2 | What to do in v0.3 |
 |---|---|
@@ -379,12 +380,13 @@ The other packages:
 | `middleware`: unique jobs | a `Key`, with `KeepKey` when it must hold after the end |
 | `middleware`: encryption, big payloads | a [`Codec`](../concepts/secrets.md) |
 | `middleware`: logging, recovery, timeout | built in: a panic in an action is an error, and `Timeout` is an option |
+| `middleware.RequireSource`, `UpstreamLimit` | [`lib/guard`](https://pkg.go.dev/github.com/ubgo/workflow/lib/guard), [`lib/ratelimit`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit) |
 | `middleware`: debounce and the rest | none. Write it in your app, before `Start` |
 | `batch` | a [`Spawn`](../concepts/children.md), a `Wait` for its end, and then plain code |
 | `events`, `httprun`, `push` | none. An HTTP handler of your own calls `Start` or `Send`, and an action calls the endpoint |
 | `failover`, `hybrid` | none. One store holds the runs |
 
-If your app uses something that is in none of these tables, search for it on [pkg.go.dev](https://pkg.go.dev/github.com/ubgo/workflow) before you plan the move.
+Search for anything else on [pkg.go.dev](https://pkg.go.dev/github.com/ubgo/workflow) before you plan the move.
 
 ## It looks the same, but
 
@@ -413,8 +415,8 @@ If your app uses something that is in none of these tables, search for it on [pk
 
 1. **Write the flows** on a branch. Begin with a list of every workflow, and of every place that starts a run, sends an event or reads a status.
 2. **Test them side by side.** Keep the old code in a second checkout. Give both the same fake services and the same inputs, and compare what they did. Then add a `Check` for each path.
-3. **Stop what starts runs**: web handlers, schedules, message consumers, and other programs that enqueue. Leave one old binary at work, without its scheduler: the SQL and Redis drivers of v0.2 have the option `WithoutScheduler`. Do not stop what sends events to runs that wait, such as the desk's yes to a refund. With the memory driver there is nothing to leave at work: its runs live in the process and are gone when it stops, so let them finish before you stop it.
-4. **Write down the ticks you miss.** From now on no schedule fires until step 6. List what would have fired, and start by hand what is still wanted.
+3. **Stop what starts runs**: web handlers, schedules, message consumers, and other programs that enqueue. Leave one old binary at work, without its scheduler: the SQL and Redis drivers of v0.2 have the option `WithoutScheduler`. An outside engine fires its schedules [with no worker at all](leaving-an-outside-engine.md#the-evening). Do not stop what sends events to runs that wait, such as the desk's yes to a refund. The runs of the memory driver are gone when the process stops, so let them finish first.
+4. **Write down the ticks you miss.** From now on no schedule fires until step 6. List what would have fired, and start by hand what is still wanted ([code](leaving-an-outside-engine.md#the-evening)).
 5. **Let the old binary finish.** List its runs that are `scheduled`, `queued`, `running`, `waiting` or `retrying`, until there are none. Then settle the failed ones, because the new program does not know them. **Look before you retry one there**: by default v0.2 forgets what `Memo`, `Spawn` and `AwaitChild` did in a failed run, so `Retry` does that work again, the charge and the finished children included. Only an app that used `JournalKeepFailed` is safe from that.
 6. **Stop the old binary and start the new one.** First move what sends events to `Send`, and then switch on everything that starts runs. Keep the old binary and its tables: you may need them to look at an old run.
 
