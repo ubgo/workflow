@@ -153,6 +153,9 @@ func TestALateSaveLeavesNoTrace(t *testing.T) {
 			if be.saved != nil {
 				t.Error("no save was answered late: the case proves nothing")
 			}
+			if c.undo && rec.Started.IsZero() {
+				t.Error("the compensation has no start after its real try, so its Until would never end it")
+			}
 			if ran != c.tries || rec.Tries != c.tries || rec.Reclaims != 0 || rec.Unsure != c.unsure {
 				t.Errorf("the action ran %d times; the record has %d tries, %d dead workers, unsure %v; want %d, %d, 0, %v", ran, rec.Tries, rec.Reclaims, rec.Unsure, c.tries, c.tries, c.unsure)
 			}
