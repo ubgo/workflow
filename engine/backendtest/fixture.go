@@ -100,10 +100,16 @@ func poll(t *testing.T, limit time.Duration, what string, cond func() bool) {
 }
 
 // within is poll for a goroutine that may not end the test: it reports whether
-// cond held before limit was over. Its pause is what keeps every wait here from
-// spinning.
+// cond held before limit was over. cond is asked often, so it does little: it
+// reads a counter, or one run, or claims one. For more there is withinEvery.
 func within(limit time.Duration, cond func() bool) bool {
-	for end := time.Now().Add(limit); !cond(); time.Sleep(2 * time.Millisecond) {
+	return withinEvery(limit, 2*time.Millisecond, cond)
+}
+
+// withinEvery is within with pause between two looks. The pause is what keeps
+// every wait here from spinning.
+func withinEvery(limit, pause time.Duration, cond func() bool) bool {
+	for end := time.Now().Add(limit); !cond(); time.Sleep(pause) {
 		if time.Now().After(end) {
 			return false
 		}

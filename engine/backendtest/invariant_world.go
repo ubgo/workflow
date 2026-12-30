@@ -144,7 +144,9 @@ func (iw *invWorld) finish(ctx context.Context) {
 		}
 	}
 	var open []engine.RunRow
-	if within(invEndLimit, func() bool { open = iw.open(ctx); return len(open) == 0 }) {
+	// a look lists every run: looks close together would take the database from
+	// the workers, and leases would run out
+	if withinEvery(invEndLimit, 50*time.Millisecond, func() bool { open = iw.open(ctx); return len(open) == 0 }) {
 		return
 	}
 	for _, r := range open[:min(len(open), 10)] {
