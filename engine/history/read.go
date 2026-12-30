@@ -6,6 +6,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/internal/lookup"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -16,7 +17,7 @@ func Read(ctx context.Context, be backend.Backend, ref workflow.RunRef) (journal
 	if !ok || !backend.Has(be, backend.CapView) {
 		return journal.View{}, backend.Unsupported(backend.CapView)
 	}
-	row, err := backend.Find(ctx, be, ref)
+	row, err := lookup.Run(ctx, be, ref)
 	if err != nil {
 		return journal.View{}, err
 	}

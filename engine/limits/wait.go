@@ -5,6 +5,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/internal/lookup"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -47,7 +48,7 @@ const namedHolders = 10
 // zero Wait when it waits for none. It needs
 // backend.CapLimits.
 func WaitOf(ctx context.Context, be backend.Backend, ref workflow.RunRef) (Wait, error) {
-	row, err := backend.Find(ctx, be, ref)
+	row, err := lookup.Run(ctx, be, ref)
 	if err != nil {
 		return Wait{}, err
 	}

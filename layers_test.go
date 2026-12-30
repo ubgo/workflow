@@ -40,6 +40,7 @@ var layers = map[string]layer{
 	"engine/backend":                  engines,
 	"engine/backendtest":              engines,
 	"engine/history":                  engines,
+	"engine/internal/lookup":          engines,
 	"engine/internal/ticks":           engines,
 	"engine/limits":                   engines,
 	"engine/versions":                 engines,

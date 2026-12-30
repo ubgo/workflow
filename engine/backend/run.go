@@ -1,8 +1,6 @@
 package backend
 
 import (
-	"context"
-	"fmt"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -129,13 +127,4 @@ type RunRow struct {
 	Priority    int
 	Source      string
 	ChangedBy   workflow.RunID // changed: the child that stopped it, "" when its own code did
-}
-
-// Find reads the run a ref names, for a look: by its id, or whoever holds the
-// key now. A ref with neither is refused (ErrMisuse).
-func Find(ctx context.Context, be Backend, ref workflow.RunRef) (RunRow, error) {
-	if ref.ID == "" && (ref.Flow == "" || ref.Key == "") {
-		return RunRow{}, fmt.Errorf("%w: a ref names a run by its id, or by its flow and key", workflow.ErrMisuse)
-	}
-	return be.Get(ctx, ref)
 }

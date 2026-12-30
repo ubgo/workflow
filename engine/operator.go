@@ -8,7 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
-	"github.com/ubgo/workflow/engine/versions"
+	"github.com/ubgo/workflow/engine/internal/lookup"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -18,7 +18,7 @@ var ErrMovedOn = errors.New("engine: the run moved on since it was read")
 
 // Get reads a run's row.
 func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
-	return backend.Find(ctx, e.be, ref)
+	return lookup.Run(ctx, e.be, ref)
 }
 
 // Resume makes a changed or failed run due again as it stands (design
@@ -281,5 +281,5 @@ func (e *Engine) servedSomewhere(ctx context.Context, flow string, version int) 
 	if here {
 		return nil
 	}
-	return e.backend(ctx, "Nodes", func(ctx context.Context) error { return versions.OnLiveNode(ctx, e.be, flow, version) })
+	return e.backend(ctx, "Nodes", func(ctx context.Context) error { return lookup.NeedLiveNode(ctx, e.be, flow, version) })
 }

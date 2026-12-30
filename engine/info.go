@@ -8,13 +8,14 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/internal/lookup"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
 // Info implements workflow.Host.
 func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInfo, error) {
-	row, err := backend.Find(ctx, e.be, ref)
+	row, err := lookup.Run(ctx, e.be, ref)
 	if err != nil {
 		return workflow.RunInfo{}, err
 	}

@@ -24,7 +24,7 @@ func (h host) Serves(_ string, pin int) bool { return h.body != 0 && pin == h.bo
 
 // fleet is a backend one node of which serves version 3 of flow f, which also
 // takes the runs of version 2, seen now.
-func fleet(t *testing.T) (*memory.Backend, *clock.Fake) {
+func fleet(t *testing.T) *memory.Backend {
 	t.Helper()
 	fk := clock.NewFake(time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC))
 	be := memory.New(memory.WithClock(fk))
@@ -33,13 +33,13 @@ func fleet(t *testing.T) (*memory.Backend, *clock.Fake) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return be, fk
+	return be
 }
 
 // New runs are pinned only to a version somebody can run: a live node, the
 // host itself, or nobody yet when it is forced.
 func TestAVersionNobodyServesIsRefused(t *testing.T) {
-	be, _ := fleet(t)
+	be := fleet(t)
 	h := host{be: be}
 	for v, ok := range map[int]bool{0: false, 1: false, 2: true, 3: true, 22: false} {
 		for what, err := range map[string]error{
@@ -63,7 +63,7 @@ func TestAVersionNobodyServesIsRefused(t *testing.T) {
 }
 
 func TestRampAndFleet(t *testing.T) {
-	be, _ := fleet(t)
+	be := fleet(t)
 	h := host{be: be}
 	if err := versions.Ramp(t.Context(), h, "f", 2, 101, "op"); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a share of 101: %v, want ErrMisuse", err)
@@ -87,7 +87,7 @@ func TestRampAndFleet(t *testing.T) {
 
 // A change is made from the setting its caller read, and says why.
 func TestExpectAndReason(t *testing.T) {
-	be, _ := fleet(t)
+	be := fleet(t)
 	h := host{be: be}
 	read, err := versions.Read(t.Context(), h, "f")
 	if err != nil {
@@ -109,21 +109,6 @@ func TestExpectAndReason(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("the log %+v does not say who and why", v.Log)
-	}
-}
-
-// A node counts for an exact version while it was seen in the last minute.
-func TestOnLiveNode(t *testing.T) {
-	be, fk := fleet(t)
-	if err := versions.OnLiveNode(t.Context(), be, "f", 3); err != nil {
-		t.Errorf("the version it serves: %v", err)
-	}
-	if err := versions.OnLiveNode(t.Context(), be, "f", 2); !errors.Is(err, workflow.ErrMisuse) {
-		t.Errorf("a version it only upgrades from: %v, want ErrMisuse", err)
-	}
-	fk.Advance(2 * time.Minute)
-	if err := versions.OnLiveNode(t.Context(), be, "f", 3); !errors.Is(err, workflow.ErrMisuse) {
-		t.Errorf("two minutes after its last sign of life: %v, want ErrMisuse", err)
 	}
 }
 

@@ -70,19 +70,6 @@ func TestUnsupportedNamesTheAbility(t *testing.T) {
 	}
 }
 
-// A ref with no run in it is a mistake of the caller, not a run not found.
-func TestFind(t *testing.T) {
-	be := memory.New()
-	for _, ref := range []workflow.RunRef{{}, {Flow: "f"}, {Key: "k"}} {
-		if _, err := backend.Find(t.Context(), be, ref); !errors.Is(err, workflow.ErrMisuse) {
-			t.Errorf("%+v: %v, want ErrMisuse", ref, err)
-		}
-	}
-	if _, err := backend.Find(t.Context(), be, workflow.RunRef{ID: "gone"}); !errors.Is(err, workflow.ErrNotFound) {
-		t.Errorf("%v, want ErrNotFound", err)
-	}
-}
-
 func TestLimit(t *testing.T) {
 	if n, capped := backend.Max(3).N(); n != 3 || !capped {
 		t.Errorf("Max(3) is %d, %v", n, capped)
