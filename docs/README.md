@@ -19,16 +19,20 @@ Read these in order. Each builds on the one before it.
 | 9 | [Testing flows](start/testing.md) | Test a flow without waiting for real, and catch mistakes before a deploy |
 | 10 | [Changing a flow](concepts/versions.md) | Deploy new code while old runs still wait |
 | 11 | [Recovering a failed run](concepts/recovery.md) | Run a failed run again from a call, and undo what was done |
+| 12 | [Production](start/production.md) | Go from one process to several, take a deploy back, and know what to alert on |
 
 ## Other pages
 
 - [Run flows in one process](concepts/inline.md): `RunInline` with the file store, for a script, a command or a small tool.
+- [Schedules and limits](concepts/schedules-and-limits.md): which ticks start a run, and which runs may go on at once.
+- [workflowvet](start/workflowvet.md): what the tool finds in your source, what it cannot see, and how to run it in CI.
 - [Secrets and encryption](concepts/secrets.md): what is never saved, and what is saved encrypted.
 
 ## Guides
 
 - [Writing an action for a payment provider](guides/payment-provider.md): keys, lost replies, a definite no, and refunds, so that nobody pays twice.
-- [Moving from v0.2](guides/moving-from-v0.2.md): the same app before and after, the old and the new names, and what behaves differently.
+- [Operations](guides/operations.md): find a run that stopped, and resume, reset, move, cancel or undo it.
+- [Moving from v0.2](guides/moving-from-v0.2.md): the same app before and after, the old and the new names, what behaves differently, and the change-over on a database.
 
 ## Layers
 

@@ -423,18 +423,70 @@ Between steps 3 and 6 nothing new starts, so look first at how long your runs ta
 - **Waiting with no time limit, or polling for ever.** It may never end by itself. Send it the event it waits for, or note what it has done, cancel it, and finish its work by hand or with a flow written for that.
 - **Shown to your users.** A page that reads the result of an old run by its ref finds nothing in the new program. Copy the results you still show into your own tables.
 
-If the pause would be too long for your app, do not set a date yet, and wait for the part described below.
+If the runs are in a SQL database, [the next part](#the-change-over-on-a-database) makes the pause shorter, because most of the work is done before it. If the pause is still too long for your app, end the long runs one by one first, and set the date for a week in which few are open.
 
 **Do not make it a rolling deploy.** For some minutes both programs would start runs, and neither knows the runs of the other. An order sent twice could start one run in each, under the same key, and the card would be charged by both. A limit of one would let two through.
 
-## Still to come: the cutover on a database
+## The change-over on a database
 
-The part of the library that lets both versions work beside each other on one database is not built yet. When it is, this guide will show a change-over with a shorter pause:
+Maria's app keeps its runs in Postgres, and so will the new one. Nothing has to move: **the new tables stand beside the old ones, and nothing is copied.** Those of v0.2 begin with `wf_`, those of v0.3 with `flow_`. Each version reads and changes only its own.
 
-- **Keys**: how a key held by an old run stops a new run under the same key.
-- **Limits**: how the old runs count against the limits of the new ones.
-- **Schedules**: how no tick is lost, and none fires in both.
-- **The drain**: how to see that the old binary has nothing left to do.
+This makes the evening short. The new tables are there days before, the database counts for you what is left, and the old runs stay readable afterwards.
+
+**Days before.** Run [`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) of the new program on the live database. It adds its tables, and the old program does not notice. Then count what is open. This query tells you how long the pause would be if it were today:
+
+<!-- snippet: examples/moving-from-v0.2/changeover_test.go#left -->
+```go
+// left counts the runs of v0.2 that have not ended, by status.
+func left(ctx context.Context, db *sql.DB) (map[string]int, error) {
+	rows, err := db.QueryContext(ctx, `SELECT status, count(*) FROM wf_runs
+		WHERE status IN ('scheduled', 'pending', 'active', 'failing') GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	runs := map[string]int{}
+	for rows.Next() {
+		var status string
+		var n int
+		if err := rows.Scan(&status, &n); err != nil {
+			return nil, err
+		}
+		runs[status] = n
+	}
+	return runs, rows.Err()
+}
+```
+
+A run that waits for the desk counts as `active` here. When the result is empty, all runs are over. If you gave the old tables a prefix of your own, write it in place of `wf_`.
+
+v0.3 keeps runs in Postgres or SQLite. If your old runs are in another database, the new tables go into one of these two. The steps are the same, and only the counting is done where the old runs are.
+
+**The evening.**
+
+1. **Stop what starts runs**, as in step 3 above: the web handlers, the consumers and all old workers but one. This is the line that keeps the last one from firing schedules:
+
+<!-- snippet: examples/moving-from-v0.2/testdata/v02sql/main.go#drain -->
+```go
+opts = append(opts, sqlstore.WithoutScheduler()) // the last old worker: it finishes runs and fires no schedule
+```
+
+2. **Look at the outbox**, if you use the one of v0.2. Its entries are jobs that are not runs yet, so the query above does not see them. The relay must go on until the table `wf_outbox`, or `wf_outboxes` in the last releases, has no entry that is `pending`. An entry that is `dead` was given up: requeue it now, or start its work by hand later.
+3. **Wait until `left` is empty.** Runs that will not end by themselves need the decisions listed above. Settle the failed ones too.
+4. **Stop the last old worker.** From here on nothing old can act.
+5. **Start the new workers, then the new web processes**, and switch the senders of events to `Send`.
+
+A test of this guide does these steps on one file: v0.2 leaves a refund that waits, v0.3 creates its tables beside it, the old worker finishes the refund, and v0.3 starts. It is in [changeover_test.go](../../examples/moving-from-v0.2/changeover_test.go).
+
+**What the new program does not know:**
+
+- **Old keys.** An order that v0.2 has finished can be started again in v0.3 under the same key. If a sender may repeat an old message, as many webhooks do for days, check your own tables before you start a run.
+- **Old limits.** The new limits begin at zero. That is right only because no old run is left. It is the second reason not to let both work at once.
+- **Old schedules.** The new workers write theirs when they start, and the first tick is the next one from then on. The ticks between step 1 and step 5 are on your list.
+
+**The way back.** Until step 5 you can start the old program again, and nothing has happened. After it, runs of v0.3 exist, and the old program does not know them. Then go back only in the same way: stop the starters, let v0.3 finish its runs, and start v0.2. Its tables are as it left them.
+
+**Afterwards.** Keep the `wf_` tables as long as somebody may ask about an old order. Nothing reads or prunes them any more. When you drop them, make a backup first, and check that no table of the new program is on your list.
 
 ## Pitfalls
 
