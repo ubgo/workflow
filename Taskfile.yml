@@ -41,9 +41,9 @@ tasks:
     cmds: ['{{.LOCK}} ./part.sh {{.PART | default "1/1"}} -race -timeout 60m']
 
   test:measure:
-    desc: Run the measurements of the SQL store without the race detector - a fan-out of 10,000 children, the cost of a long history, reads beside big tables (WFTEST_PG_DSN)
+    desc: Run the measurements of the SQL store without the race detector - a fan-out of 10,000 children, fifty workers on 10,000 runs, the cost of a long history, reads beside big tables (WFTEST_PG_DSN)
     dir: sqlstore/enginetest
-    cmds: ['WFTEST_MEASURE=1 {{.LOCK}} go test -count=1 -v -timeout 60m -p 1 -run "^Test(Measure|FanOutSettles|PruneWalksNoKeptRows|QueryByLabelReadsTheIndex|ClaimPassesOverUnservedPins|VersionsWalksNoEndedRuns)" . ./outbox | grep -vE "^=== "']
+    cmds: ['WFTEST_MEASURE=1 {{.LOCK}} go test -count=1 -v -timeout 60m -p 1 -run "^Test(Measure|FanOutSettles|FiftyWorkers|PruneWalksNoKeptRows|QueryByLabelReadsTheIndex|ClaimPassesOverUnservedPins|VersionsWalksNoEndedRuns)" . ./outbox | grep -vE "^=== "']
 
   test:lives:
     desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once
