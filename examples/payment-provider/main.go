@@ -93,10 +93,10 @@ func open(ctx context.Context, w io.Writer, dir string) *desk {
 
 var alice = Order{ID: "o-17", Card: "card_alice", Cents: 4000}
 
-// run runs, or goes on with, Alice's order.
+// run runs, or goes on with, Alice's order; an id in opts names another run.
 func (d *desk) run(what string, fl workflow.Flow[Order, string], opts ...workflow.InlineOption) (string, error) {
 	fmt.Fprintln(d.w, what)
-	opts = append(opts, workflow.Store(filestore.Dir(d.dir)), workflow.RunIDOf("order-17"), workflow.Clock(d.clk))
+	opts = append([]workflow.InlineOption{workflow.Store(filestore.Dir(d.dir)), workflow.RunIDOf("order-17"), workflow.Clock(d.clk)}, opts...)
 	out, err := workflow.RunInline(d.ctx, fl, alice, opts...)
 	line := out
 	if err != nil {

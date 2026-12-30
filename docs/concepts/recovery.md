@@ -212,18 +212,18 @@ friday
   refund: key refund~h1079#0, done: refund-1
   => courier#0: no driver today
 monday, reset from the courier
-  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 gave back charge#0, or may have, and this reset would forget it; reset from the compensating call or a later one, or start a new run
+  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 gave back charge#0, and this reset would give it back a second time or forget that it was. What the run did: charge#0 given back by refund#0, courier#0 may stand. Ways on: start a new run, with a new RunIDOf; a new run sends again what still stands, or may: courier#0
 a new run
   charge: key charge~h1079#0, done: charge-2
   courier: key courier~h1079#0, done: courier-1
   => courier-1
 ```
 
-The rule has two halves. A run in which something was given back, or may have been, takes no reset that would **do the given-back thing again**, and none that would **forget that it was given back**. So neither the courier nor the charge is a place to start from any more. Nothing was changed by the refused reset, and the message says what was given back.
+The rule has two halves. A run in which something was given back, or may have been, takes no reset that would **do the given-back thing again**, and none that would **forget that it was given back**. So neither the courier nor the charge is a place to start from any more. The refused reset changed nothing. The message says what was given back, what may still stand, and how to go on. In code, [`errors.As`](https://pkg.go.dev/errors#As) with a [`*journal.ForwardError`](https://pkg.go.dev/github.com/ubgo/workflow/journal#ForwardError) gives you the same as fields.
 
 If Alice still wants the lamp, **start a new run**, with an id of its own. It charges her again, and that is right, because her first payment went back. The keys on this page are printed without the part that belongs to the run. In full, the two charges have different keys, so the bank saw a new request and answered `charge-2`.
 
-Look at the whole old run before you start a new one. **A new run does everything again, also what still stands.** Say an order pays three sellers, and only the third payment was given back. A new run pays the first two a second time. Two things protect you:
+Look at the whole old run before you start a new one. **A new run does everything again, also what still stands.** The end of the message lists it. Here it names the courier, because a call that failed without a clear no may have booked something. Say an order pays three sellers, and only the third payment was given back. A new run pays the first two a second time. Two things protect you:
 
 - Give back everything when you give back something, as the loop above does.
 - For a payment that must never be made twice, send the provider an id from your own data as well, such as the order and the seller. Before you pay, look for a payment with that id that was not given back. The key cannot do this, because a new run has new keys.
@@ -244,7 +244,7 @@ friday
   refund: key refund~h1079#0, NO: the connection broke
   => courier#0: no driver today, and refund#0: the connection broke
 monday, reset from the courier
-  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 gave back charge#0, or may have, and this reset would forget it; reset from the compensating call or a later one, or start a new run
+  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 may have given back charge#0, and this reset would forget that. What the run did: charge#0 may be given back by refund#0, courier#0 may stand. Ways on: reset from refund#0, which sends it again under its own key; or start a new run, with a new RunIDOf, but first ask the provider what became of charge#0; a new run sends again what still stands, or may: charge#0, courier#0
 ```
 
 The refund *may* have been done, so the rule holds. But one more reset is allowed: **from the refund itself**. It goes out again under its own key, so a provider that did it the first time only repeats its answer:

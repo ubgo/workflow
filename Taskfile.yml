@@ -156,6 +156,7 @@ tasks:
 
   docs:words:
     desc: Fail when a word of the private list (FORBIDDEN_WORDS or docsi/forbidden-words.txt) appears in a tracked Go or public Markdown file; skipped when neither exists
+    # bench/ is left out: it imports the queue it is compared with.
     # The list is handed to the checker in DOCCHECK_WORDS, never through a
     # Task variable or an argument, because Task echoes each command.
     cmds:
@@ -164,4 +165,4 @@ tasks:
         elif [ -f docsi/forbidden-words.txt ]; then DOCCHECK_WORDS=$(grep -v "^#" docsi/forbidden-words.txt | tr "\n" ",")
         else echo "docs:words: no word list, skipped"; exit 0; fi
         export DOCCHECK_WORDS
-        git ls-files --cached --others --exclude-standard -z -- '*.go' 'docs/*.md' README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md | xargs -0 go run ./examples/internal/doccheck/words -words-env DOCCHECK_WORDS
+        git ls-files --cached --others --exclude-standard -z -- '*.go' ':!bench/*' 'docs/*.md' README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md | xargs -0 go run ./examples/internal/doccheck/words -words-env DOCCHECK_WORDS

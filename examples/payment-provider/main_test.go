@@ -153,19 +153,23 @@ func TestTheSameKeyWithAnotherBody(t *testing.T) {
 	}
 }
 
-// Once a charge was given back, the order's next charge must not find the old
-// one, also when the provider breaks: the key tells them apart.
+// Once a charge was given back, the run takes no reset that would make it
+// again. A new run charges the order again, and must not find the old charge,
+// also when the provider breaks: the key tells them apart.
 func TestANewChargeAfterARefund(t *testing.T) {
 	d := open(t.Context(), io.Discard, t.TempDir())
 	courier := &Courier{noDriver}
 	sell := Sell(d.p, courier)
 	_, _ = d.run("", sell)
 	courier.down = nil
+	if _, err := d.run("", sell, workflow.ResetFrom("charge#0")); !errors.Is(err, workflow.ErrMisuse) || d.p.taken() != 1 {
+		t.Fatal("a reset over the refund:", err, d.p.taken())
+	}
 	d.p.faults = []fault{failBefore}
-	if out, err := d.run("", sell, workflow.ResetFrom("charge#0")); err == nil || d.p.taken() != 1 {
+	if out, err := d.run("", sell, workflow.RunIDOf("order-17-again")); err == nil || d.p.taken() != 1 {
 		t.Fatal("a lamp for a charge that was given back:", out, d.p.taken())
 	}
-	out, err := d.run("", sell, workflow.ResetFrom("charge#0"))
+	out, err := d.run("", sell, workflow.RunIDOf("order-17-again"), workflow.ResetFrom("charge#0"))
 	if err != nil || d.p.taken() != 2 || len(d.p.refunds) != 1 {
 		t.Fatal(out, err, d.p.taken(), len(d.p.refunds))
 	}

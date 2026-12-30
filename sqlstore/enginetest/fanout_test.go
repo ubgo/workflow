@@ -162,7 +162,7 @@ func TestFanOutSettles(t *testing.T) {
 	}
 	began := time.Now()
 	if os.Getenv("WFTEST_FANOUT_FLAT") != "" {
-		// A yardstick, not the criterion: n runs of their own with no
+		// A comparison, not the criterion: n runs of their own with no
 		// parent, so no settle waits on a group's lock; what this measures
 		// is how fast the store settles n runs that end at once.
 		var wg sync.WaitGroup
