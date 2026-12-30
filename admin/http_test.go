@@ -197,12 +197,15 @@ func TestAuthRefuses(t *testing.T) {
 }
 
 // Every route answers with an allow-all Auth, in order, on a changed run and
-// a schedule; the memory backend has no node heartbeats, so /nodes is 501.
+// a schedule; /nodes is 501 on a backend that keeps no workers.
 func TestEveryRoute(t *testing.T) {
 	wd, a, id := changedRunIn(t, scheduledWorld(t))
 	allow := &allowAll{}
 	h := newHandler(t, a, allow.auth())
-	want := map[string]int{"GET /nodes": http.StatusNotImplemented, "GET /": http.StatusFound, "GET /ui": http.StatusFound}
+	want := map[string]int{"GET /": http.StatusFound, "GET /ui": http.StatusFound}
+	if ok, _ := a.Supports(admin.OpNodes); !ok {
+		want["GET /nodes"] = http.StatusNotImplemented
+	}
 	// A route about one run first asks whether the caller may see it; a
 	// list asks it of each row; a change asks it again for its answer.
 	for _, r := range routesFor(id) {

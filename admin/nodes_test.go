@@ -25,10 +25,17 @@ func (k *keeper) Has(c engine.Capability) bool { return c == engine.CapNodes }
 
 func (k *keeper) Heartbeat(context.Context, engine.NodeInfo) error { return nil }
 
+func (k *keeper) Leave(context.Context, string) error { return nil }
+
 func (k *keeper) Nodes(_ context.Context, within time.Duration) ([]engine.NodeInfo, error) {
 	k.within = within
 	return k.nodes, nil
 }
+
+// forgetful is a backend that keeps no workers.
+type forgetful struct{ *memory.Backend }
+
+func (forgetful) Has(c engine.Capability) bool { return c != engine.CapNodes }
 
 // The workers list shows what a backend with NodeKeeper answers, over the time
 // NodesWithin sets, and names the missing ability on one without it.
@@ -50,7 +57,7 @@ func TestWorkersList(t *testing.T) {
 		t.Errorf("a worker with no flows: %s", rec.Body)
 	}
 
-	if rec := do(t, newHandler(t, admin.New(wd.serve(orderV1)), (&allowAll{}).auth()), "GET", "/nodes", ""); rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), string(engine.CapNodes)) {
+	if rec := do(t, newHandler(t, admin.New(engine.New(forgetful{wd.be})), (&allowAll{}).auth()), "GET", "/nodes", ""); rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), string(engine.CapNodes)) {
 		t.Fatalf("a backend that keeps no workers answered %d %s", rec.Code, rec.Body)
 	}
 }
