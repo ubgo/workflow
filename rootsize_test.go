@@ -13,8 +13,8 @@ import (
 // The root package stays small. Raising either number is a decision, made in
 // the pull request that needs it.
 const (
-	maxRootFiles = 21  // hook.go (2026-12-28): the one place host code is called from a pass
-	maxRootNames = 153 // ErrPinned (2026-12-29, design 18.42); NextKey for RunInline (2026-12-29, 4.7: a stop needs a way on there too); StartOrigin in, StartRequest.Origin out (2026-12-28); Hooks, CallResult and Hook for Interceptor and Intercept (2026-12-28, design 18.41); ErrRefused removed
+	maxRootFiles = 21  // hook.go is the 21st: the one place host code is called from a pass
+	maxRootNames = 153 // the list of what came and went since the first count is in design 9.3
 )
 
 func TestRootStaysSmall(t *testing.T) {

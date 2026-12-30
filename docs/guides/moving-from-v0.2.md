@@ -426,7 +426,7 @@ Between steps 3 and 6 nothing new starts, so look first at how long your runs ta
 
 If the runs are in a SQL database, [the next part](#the-change-over-on-a-database) makes the pause shorter, because most of the work is done before it.
 
-**Do not make it a rolling deploy.** Neither program knows the runs of the other. An order sent twice could start one run in each, under the same key, and the card would be charged by both. A limit of one would let two through.
+**Do not make it a rolling deploy.** Neither program knows the runs, keys and limits of the other, and there is no bridge. An order sent twice could start one run in each, and both would charge the card. A limit of one would let two through.
 
 ## The change-over on a database
 
