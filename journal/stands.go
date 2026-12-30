@@ -192,7 +192,7 @@ type Standing struct {
 }
 
 // Standings calls yield for all that stands or may in the run and in every run
-// below it (design 4.7, "What may stand"), the run's own first. A compensation of
+// below it, the run's own first. A compensation of
 // a call speaks for what the last attempt of its child did, in every generation,
 // and for the last attempt of each run that attempt called too: only of runs that
 // ended before it was made, and never for an effect that its own run tried to

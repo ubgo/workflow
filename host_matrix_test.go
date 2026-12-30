@@ -18,8 +18,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Host code inside a pass (design 4.4, hook.go). Reviews 3 to 5 found one
-// class of bug, case by case: host code (a hook's Before or After, an
+// Host code inside a pass (design 4.4, hook.go). It guards against
+// one class of bug: host code (a hook's Before or After, an
 // Observer, the answers, the codec, the clock, the store) panics, fails,
 // enters twice, re-enters the run or is slow, and the core makes an effect twice under a
 // new key, loses a saved one, or leaves the run held. This test runs one flow
@@ -386,8 +386,8 @@ func hmCount(point string) int64 {
 
 func TestHostCodeMatrix(t *testing.T) {
 	var cases []*hmFault
-	for _, target := range []string{"do", "run", "child do"} { // a job's body has no hook (review 7)
-		for _, mis := range []string{"panic", "reenter", "slow"} { // a hook has no error to give (review 8)
+	for _, target := range []string{"do", "run", "child do"} { // a job's body has no hook
+		for _, mis := range []string{"panic", "reenter", "slow"} { // a hook has no error to give
 			cases = append(cases, &hmFault{point: "before", target: target, mis: mis})
 		}
 		for _, mis := range []string{"panic", "reenter", "slow"} {

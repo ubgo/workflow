@@ -88,7 +88,7 @@ type Stretch struct {
 	Declines map[string]int `json:"declines,omitempty"`
 	// Pruned is all that is left of a generation whose Records and Children
 	// were pruned: a reader that must see its effects refuses, and never takes
-	// the empty lists for "it did nothing" (design 4.18).
+	// the empty lists for "it did nothing".
 	Pruned *PrunedStretch `json:"pruned,omitempty"`
 }
 

@@ -77,7 +77,7 @@ func (c valuesCtx) Value(key any) any {
 
 // cancelKey is the context package's own key for its cancel state, which
 // context.Cause and every child context look up, learned once by watching
-// what context.Cause asks a probe for (M1 blind review 9, I1).
+// what context.Cause asks a probe for.
 var cancelKey = func() any {
 	var key any
 	done, cancel := context.WithCancel(context.Background())

@@ -31,7 +31,7 @@ const misfireGrace = time.Minute
 func (e *Engine) misfireGrace() time.Duration { return max(misfireGrace, 2*e.opt.poll) }
 
 // Schedule adds schedules declared in code; Start writes each to the backend
-// under its Revision (design 6.7).
+// under its Revision.
 func (w *Worker) Schedule(defs ...workflow.ScheduleDef) error {
 	if err := w.e.need(CapSchedules); err != nil {
 		return err

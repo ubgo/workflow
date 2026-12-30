@@ -15,7 +15,7 @@ import (
 // start that carries a signal is refused (ErrMisuse): its delivery to a run
 // the key already names would be written outside tx. This engine's workers
 // are woken at once; call Wake after the commit to have the run picked up
-// before the next poll (design 6.2.1).
+// before the next poll.
 func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequest) (workflow.RunRef, error) {
 	ref := workflow.RunRef{Flow: req.Flow}
 	txb, ok := e.be.(TxBackend)

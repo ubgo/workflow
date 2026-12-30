@@ -10,7 +10,7 @@ import (
 )
 
 // Backend stores and claims runs; every rule of a run's life lives in the
-// engine and the pass (design 6.2). It is the whole interface a new storage
+// engine and the pass. It is the whole interface a new storage
 // technology implements: 15 methods, the 5 of the journal plus 10 for runs.
 // Everything else a backend may do is an optional ability (Lister, Mover,
 // Limiter, Scheduler, ...): an interface of its own that the engine finds by a
@@ -84,7 +84,7 @@ type Backend interface {
 	// ends in one claim.
 	//
 	// It answers the runs it ended itself, a run whose worker died before it
-	// saw its cancel request, and what their end changed (design 6.2.2).
+	// saw its cancel request, and what their end changed.
 	Claim(ctx context.Context, req ClaimRequest) ([]Claimed, []journal.Change, error)
 
 	// Versions counts live runs (not done, not cancelled; failed and changed
@@ -132,7 +132,7 @@ type Backend interface {
 	//
 	// It answers every run whose status the write changed, this one with the
 	// status it wrote, which a cancel request, a signal or a changed child
-	// may make another than the one asked for (design 6.2.2).
+	// may make another than the one asked for.
 	Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) ([]journal.Change, error)
 
 	// Get reads a run row, by id, or by flow and key (the run that holds the
@@ -158,7 +158,7 @@ type Backend interface {
 	// nil. A done or cancelled run is refused (ErrRunEnded).
 	//
 	// The answer holds the run as cancelled only when this call's own write
-	// ended it, and every other run that end changed (design 6.2.2).
+	// ended it, and every other run that end changed.
 	Cancel(ctx context.Context, id workflow.RunID) ([]journal.Change, error)
 }
 
@@ -208,7 +208,7 @@ type NewRun struct {
 	// Refused: this child will never start (a start interceptor's no, an
 	// ability the backend lacks, a limit key that fails); Unfit: its input does
 	// not pass its flow's check. What either comes to is journal.Store's
-	// decision (Store.Create, design 6.2.3): the backend hands them over in the
+	// decision (Store.Create): the backend hands them over in the
 	// BeginRequest, with ParentLease, LeaseOver (the child is running and its
 	// own lease has run out), Pruned (its kept key's run is gone) and PinNow
 	// (the version of a child whose call names none), and judges nothing.
@@ -523,7 +523,7 @@ func (l Limit) Valid() bool { return l.valid }
 
 // Admission asks a backend to admit one claimed run under its limit keys.
 // The engine computes Keys under the run's lease, after the claim, from the
-// body that serves its pin and its generation's input (design 6.8): a claim
+// body that serves its pin and its generation's input: a claim
 // and an Admit are two writes, and a refused Admit gives the run back with no
 // try counted. Keys the library reserved (starting with "~", a schedule's
 // SkipIfRunning slot) are not in Keys: the backend keeps them from
@@ -664,7 +664,7 @@ type TxBackend interface {
 }
 
 // Abilities is an optional interface: a backend that wraps another answers
-// for the abilities of the one it wraps (6.2.1).
+// for the abilities of the one it wraps.
 type Abilities interface {
 	Has(c Capability) bool
 }

@@ -8,8 +8,7 @@ import (
 )
 
 // Effect is one thing a run did or may have done, or a whole run that still runs
-// or is gone, in the list of a refusal and of a reset's preview (design 4.7,
-// "After a compensation a run only goes forward").
+// or is gone, in the list of a refusal and of a reset's preview.
 type Effect struct {
 	Run     workflow.RunID      `json:"run,omitempty"`
 	Name    string              `json:"name"` // the calls that lead to it from the top run, then its own

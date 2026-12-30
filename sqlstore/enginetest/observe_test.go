@@ -12,8 +12,7 @@ import (
 )
 
 // TestBucketsObserveKeepsPendingReservations: a reading of the upstream's
-// level never frees a slot already promised (design 7, ratelimit row; M4
-// fresh review 3, I1). Capacity 40, leak 2/s, 50 reservations: the last ten
+// level never frees a slot already promised (design 7, ratelimit row). Capacity 40, leak 2/s, 50 reservations: the last ten
 // are due at 0.5s .. 5s. A reading of 1 then must not let the 51st jump the
 // queue: it is due at 5.5s, after them. Nor does it once the queue is below
 // capacity: only the leak lowers a level.

@@ -1,7 +1,7 @@
 // Package update is a request with a reply into a running flow ("add this
 // item to the open cart and tell me the new total"), built only on the
 // contract: Send, Wait or Select, Run, and a host that exports a run's
-// history. It adds nothing to the journal (design 4.11).
+// history. It adds nothing to the journal.
 //
 // The caller's Ask sends a Request with a fresh id. The flow takes it with
 // Wait or Select and answers it with Reply, a Run whose id is

@@ -15,8 +15,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Versions counts the live runs per flow and pinned version (design 4.9
-// point 5): Served is true when a body registered with this engine runs that
+// Versions counts the live runs per flow and pinned version: Served is true when a body registered with this engine runs that
 // pin, or a node live within the backend's window serves it. A version with
 // 0 runs is not listed: its body can be deleted.
 func (e *Engine) Versions(ctx context.Context) ([]VersionCount, error) {

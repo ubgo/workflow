@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the benchmark of design 13.6, one system at a time, and prints
+# Runs the benchmark, one system at a time, and prints
 # Markdown rows. Each run creates its own database (or SQLite file) and
 # drops it after. The Postgres admin DSN comes from BENCH_PG_DSN, or from
 # the file named by BENCH_PG_DSN_FILE; it is never printed.

@@ -187,7 +187,7 @@ type snoozeError struct{ d time.Duration }
 
 func (e snoozeError) Error() string { return "workflow: snooze for " + e.d.String() }
 
-// Is gives a Snooze the built-in code snooze (design 4.6).
+// Is gives a Snooze the built-in code snooze.
 func (e snoozeError) Is(target error) bool { return target == errSnooze }
 
 // Snooze, returned from an action, a Run function or a job's body, tries

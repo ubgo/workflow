@@ -37,8 +37,7 @@ func newDBClock(db *sql.DB, engine string) *dbClock {
 }
 
 // nowQuery returns the server's time as Unix microseconds. On Postgres it
-// is clock_timestamp(), not now(), which is the transaction's start (fresh
-// review 3, M7). A SQLite file lives on one machine, whose clock it is.
+// is clock_timestamp(), not now(), which is the transaction's start. A SQLite file lives on one machine, whose clock it is.
 func nowQuery(engine string) string {
 	if engine == sqlb.DialectPostgres {
 		return "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000000 AS BIGINT)"

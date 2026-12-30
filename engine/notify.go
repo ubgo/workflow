@@ -9,8 +9,7 @@ import (
 // when another process may have made work due (Postgres LISTEN/NOTIFY, Redis
 // pub/sub). Listen blocks until ctx ends and calls wake each time; an error
 // before ctx ends is logged and Listen is called again after one poll.
-// Polling stays the fallback, so a lost notification costs at most one poll
-// (design 6.2.1, 6.6).
+// Polling stays the fallback, so a lost notification costs at most one poll.
 type Notifier interface {
 	Listen(ctx context.Context, wake func()) error
 }

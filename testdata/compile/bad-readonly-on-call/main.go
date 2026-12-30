@@ -1,5 +1,4 @@
-// ReadOnly on Call does not compile: a child run is a run, not a read
-// (fresh review 6, m4).
+// ReadOnly on Call does not compile: a child run is a run, not a read.
 package main
 
 import workflow "github.com/ubgo/workflow"

@@ -61,7 +61,7 @@ func TestRegressRefusedBeginKeepsTheCancel(t *testing.T) {
 }
 
 // Resume of a plain job is refused whether it failed or changed: it has no
-// saved call to continue over (design 4.7; M1 blind review 9, I2).
+// saved call to continue over (design 4.7).
 func TestResumeOfAPlainJobIsRefused(t *testing.T) {
 	for _, status := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
 		t.Run(string(status), func(t *testing.T) {

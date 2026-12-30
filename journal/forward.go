@@ -820,7 +820,7 @@ func (st *RunState) resumes(read ReadRun) error {
 
 // OwedCall is a call that an earlier attempt made to undo something, done or
 // maybe, which this attempt makes again as it was before it makes another in its
-// place (design 4.7, "A compensation is made again as it was, or not at all").
+// place.
 type OwedCall struct {
 	Effect  string // the effect it undoes; "": the whole run undoes one of a run above it
 	Key     string // the call

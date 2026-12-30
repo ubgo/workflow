@@ -23,8 +23,7 @@ import (
 )
 
 // TestGeneratedShapes makes random struct types from a seed, plants one secret
-// at a time, and compares the check with what encoding/json really writes
-// (design 4.10; M1 blind review 14, B1). What json writes also has every
+// at a time, and compares the check with what encoding/json really writes (design 4.10). What json writes also has every
 // required field. Go cannot make types with methods at
 // run time, so the types are written as source and compiled with this package
 // by an overlay; nothing is written into the repository.

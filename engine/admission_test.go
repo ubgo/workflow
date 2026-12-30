@@ -32,7 +32,7 @@ func twoWaits(v int, sig workflow.Signal[string]) workflow.Flow[in, out] {
 
 // A run moved to a version without LimitBy gives back the slot it held
 // under the old one at its next claim: a waiter of the key runs while the
-// moved run still waits (third blind review, finding 2).
+// moved run still waits.
 func TestMovedWithoutLimitsGivesBackSlots(t *testing.T) {
 	r := newRig(t)
 	sig := workflow.NewSignal[string]("go")
@@ -59,7 +59,7 @@ func TestMovedWithoutLimitsGivesBackSlots(t *testing.T) {
 
 // A run that waits for a full key still ends cancelled at its whole-run
 // timeout: the claim takes it again no later than the timeout's end, and
-// the timeout is checked before admission (third blind review, finding 9).
+// the timeout is checked before admission.
 func TestTimeoutWhileWaitingForASlot(t *testing.T) {
 	r := newFakeRig(t)
 	sig := workflow.NewSignal[string]("go")
@@ -98,7 +98,7 @@ func TestTimeoutWhileWaitingForASlot(t *testing.T) {
 
 // A run refused because HeldOutside fills its key is not claimed again at
 // every poll: the claim passes it over until its RecheckAt, then admits it
-// once the outside holders are gone (third blind review, finding 1).
+// once the outside holders are gone.
 func TestHeldOutsideWaitsForRecheck(t *testing.T) {
 	r := newFakeRig(t)
 	var held atomic.Int32
@@ -136,7 +136,7 @@ type wideIn struct{ ID int }
 
 // An input that the body of the pin cannot decode when the worker computes
 // the run's limit keys settles the run changed, as the body's own decode
-// would, not failed (third blind review, finding 5; design 4.9, 6.8).
+// would, not failed (design 4.9, 6.8).
 func TestLimitKeysDecodeMismatchIsChanged(t *testing.T) {
 	r := newRig(t)
 	v1 := workflow.Define("dm", func(ctx workflow.Ctx, x in) (out, error) { return out{N: 1}, nil }, workflow.Version(1))

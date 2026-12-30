@@ -2,7 +2,7 @@
 // the undo of every finished Do of the target, of its old attempts and of
 // every child run its Call and Spawn records started, newest first, each as
 // a run of its own. It is a library on the root package's exported names and the
-// journal seam, never part of the contract (design 4.7).
+// journal seam, never part of the contract.
 //
 // Undo is never automatic. It refuses, and undoes nothing, while any finished
 // Do has no undo action passed, or any Do may have happened with an unknown

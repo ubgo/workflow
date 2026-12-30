@@ -28,7 +28,7 @@ type openCard struct {
 
 // A type with its own MarshalJSON decides what it writes: a redacting one is
 // accepted; a type json writes field by field is still refused when a field
-// holds a secret (design 4.10; M1 blind review 11, B1).
+// holds a secret (design 4.10).
 func TestACustomMarshalerDecides(t *testing.T) {
 	echo := func(name string) rvAct {
 		return rvAct{name, func(_ context.Context, in string) (string, error) { return in, nil }}
@@ -57,7 +57,7 @@ func TestACustomMarshalerDecides(t *testing.T) {
 }
 
 // A run that returns another run's end has no failed call of its own: the
-// keys inside a RunError are that run's (design 4.6; M1 blind review 11, m1).
+// keys inside a RunError are that run's (design 4.6).
 func TestAnotherRunsCallIsNotThisRunsCall(t *testing.T) {
 	inner := workflow.Define("inner", func(ctx workflow.Ctx, _ string) (string, error) {
 		return workflow.Do(ctx, "charge", rvAct{"charge", func(context.Context, string) (string, error) {
@@ -76,7 +76,7 @@ func TestAnotherRunsCallIsNotThisRunsCall(t *testing.T) {
 }
 
 // A snooze that does not fit fails the call for good, and its After sees that
-// failure, not a snooze, with the real count (M1 blind review 11, I2).
+// failure, not a snooze, with the real count.
 func TestASnoozeThatDoesNotFitIsAFailure(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {

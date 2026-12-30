@@ -10,10 +10,9 @@ import (
 )
 
 // Buckets is a durable store of leaky buckets, shared by every process on
-// the database: the store lib/ratelimit's BucketStore names (design 7,
-// 16.1 M3). Its methods take the bucket's capacity and leak as numbers, so
+// the database: the store lib/ratelimit's BucketStore names. Its methods take the bucket's capacity and leak as numbers, so
 // this package does not import the library (a backend never imports a
-// library, design 9.3); an adapter of a few lines turns it into a
+// library); an adapter of a few lines turns it into a
 // ratelimit.BucketStore.
 //
 // Each call is one transaction that locks the bucket's row, so a check and
@@ -21,7 +20,7 @@ import (
 // is the store's own, read in that transaction (the database's clock, or
 // WithClock's), never the caller's: the now argument keeps the method
 // shapes of ratelimit.BucketStore, and two workers whose clocks are apart
-// never decide a leak (design 6.5). A bucket's time never moves backwards.
+// never decide a leak. A bucket's time never moves backwards.
 type Buckets struct{ s *Store }
 
 // Buckets returns the store's bucket store; its table is created by

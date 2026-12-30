@@ -11,8 +11,7 @@ import (
 )
 
 // A try that failed asks whether the pass is stopping before it reads the
-// clock, and its After gets its own error whatever the clock does (design
-// 4.2, 4.6; M1 blind review 13, m2).
+// clock, and its After gets its own error whatever the clock does (design 4.2, 4.6).
 func TestACancelledRunEndsCancelledWhenTheClockFails(t *testing.T) {
 	for _, stop := range []bool{true, false} {
 		st := journal.NewMemoryJournal()

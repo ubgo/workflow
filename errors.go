@@ -412,7 +412,7 @@ type CallError struct {
 	Attempts int // the tries the call made
 
 	// call and code are set only where the library builds the error, so an
-	// app can neither build nor edit a trusted one (design 4.6).
+	// app can neither build nor edit a trusted one.
 	call, code string
 	table      *ErrorCodes
 	typed      []byte

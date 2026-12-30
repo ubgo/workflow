@@ -25,7 +25,7 @@ const (
 
 // Reconciler fills what the Recorder's observer missed (the observer sees
 // each notice at most once, so a copy that must be complete reads the
-// journal too: design 4.2, D11). Each pass reads the engine's runs a page at
+// journal too). Each pass reads the engine's runs a page at
 // a time, going on from where the last pass stopped and starting again at
 // the first page after the last, and for each run:
 //

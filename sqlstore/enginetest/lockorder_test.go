@@ -13,8 +13,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestCancelAndChildEndsTakeOneLockOrder (design 6.5, "One lock order";
-// round 3 review class B): a cancel of a parent whose children end at the
+// TestCancelAndChildEndsTakeOneLockOrder (design 6.5, "One lock order"): a cancel of a parent whose children end at the
 // same moment locks the tree bottom-up, as each child's end does, so on
 // Postgres the two never wait on each other in opposite orders. Before the
 // order, the cancel held the parent and the group row (from a queued

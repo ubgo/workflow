@@ -15,7 +15,7 @@ import (
 var errStartPanicked = errors.New("engine: the start panicked")
 
 // InterceptStart wraps every Start, Call and Spawn of the engine with
-// interceptors, the first outermost (design 6.4): each may refuse, add
+// interceptors, the first outermost: each may refuse, add
 // labels or a source, or pass the request on.
 func InterceptStart(fns ...workflow.StartInterceptor) Option {
 	return optionFunc(func(o *options) { o.startIntercept = append(o.startIntercept, fns...) })

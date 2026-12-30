@@ -67,7 +67,7 @@ type config struct {
 
 // Listener hears a Postgres notification channel and calls wake for each
 // notification until ctx ends; pgnotify.Notifier is one. It is how a
-// worker hears that another process made work due (design 6.2.1, 6.6).
+// worker hears that another process made work due.
 type Listener interface {
 	Listen(ctx context.Context, channel string, wake func()) error
 }
@@ -116,7 +116,7 @@ func WithClock(c clock.Clock) Option {
 }
 
 // WithLogger sets where the store logs what it passes over without failing
-// a call: a claimed row whose saved state does not decode (design 6.4).
+// a call: a claimed row whose saved state does not decode.
 // Nothing is logged by default.
 func WithLogger(l *slog.Logger) Option {
 	return func(c *config) error {
@@ -136,7 +136,7 @@ const defaultNodeRows = 24 * time.Hour
 // (default 24 hours; never less than four times the flow's
 // LiveWithin). A worker process has a new node id at each start, and no call
 // tells the backend that a node stopped, so without this every restart
-// would add rows that each claim of the flow reads (6.9). A node's row is
+// would add rows that each claim of the flow reads. A node's row is
 // forgotten when another node first serves the flow after the window.
 func WithNodeRows(d time.Duration) Option {
 	return func(c *config) error {

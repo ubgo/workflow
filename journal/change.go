@@ -2,7 +2,7 @@ package journal
 
 import "context"
 
-// Change is one run whose status a committed write changed (design 6.2.2). A
+// Change is one run whose status a committed write changed. A
 // write that can change a run's status answers every run it changed: a cancel
 // ends its children, a child's end wakes its parent.
 type Change struct {

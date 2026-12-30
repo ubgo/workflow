@@ -22,7 +22,7 @@ func (f failed) String() string {
 
 // One failure reads the same on the live error, the RunError rebuilt from the
 // journal and the Observer's status notice, through %w wraps, and never from
-// the error's text (design 4.6, M4 sentry review 7).
+// the error's text (design 4.6).
 func TestFailureFieldsMatch(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {

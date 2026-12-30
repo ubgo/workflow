@@ -519,8 +519,7 @@ func (d *diff) schedule() {
 
 // reclaims reports whether a claim now may take a run whose lease ended
 // (a running run, or one an operator held). The memory backend orders such
-// a run by its due time, the SQL claim index by the lease's end (design
-// question in the M3 build notes), so the test then claims every
+// a run by its due time, the SQL claim index by the lease's end, so the test then claims every
 // candidate and compares the sets.
 func (d *diff) reclaims() bool {
 	now := d.clk.Now()

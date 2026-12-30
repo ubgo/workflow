@@ -94,7 +94,7 @@ func servedBy(n engine.NodeInfo) map[string]engine.ServedFlow {
 }
 
 // Nodes implements engine.NodeKeeper: one entry per node over its rows of all
-// flows. It reads every node row, which are those of the node-rows window (6.9).
+// flows. It reads every node row, which are those of the node-rows window.
 func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []engine.NodeInfo, err error) {
 	s := b.s
 	now, err := s.Now(ctx)

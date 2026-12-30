@@ -159,7 +159,7 @@ type (
 		sibJ
 	}
 	// One type embedded along two paths: its own fields hide each other, those
-	// of what it embeds do not (M1 blind review 14, B1).
+	// of what it embeds do not.
 	twoBase  struct{ jv_besideJSON }
 	twoLeft  struct{ twoBase }
 	twoRight struct{ twoBase }
@@ -218,8 +218,7 @@ func mxField(tag reflect.StructTag) func(reflect.Value) (reflect.Value, bool) {
 	}
 }
 
-// Whatever encoding/json really writes decides (design 4.10; M1 blind reviews
-// 12 and 13, B1 each). Every holder, in every way to sit in a struct, in every
+// Whatever encoding/json really writes decides (design 4.10). Every holder, in every way to sit in a struct, in every
 // position inside every position: when what json writes holds the secret, the
 // core refuses; and it refuses nothing else, but where the design says it is
 // stricter than json (an odd tag, a shadowed field).

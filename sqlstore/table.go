@@ -1026,7 +1026,7 @@ func wakeAt(st *journal.RunState, m *rowMeta) any {
 		// A queued run an operator holds is claimable at the later of
 		// the lease's end and its own due time: before its due time a
 		// claim's Begin refuses it, so an earlier claim time would only
-		// make a candidate no claim can take (claim review 2, I1).
+		// make a candidate no claim can take.
 		if d := nanos(st.DueAt); !st.DueAt.IsZero() && d > m.leaseUntil {
 			return d
 		}

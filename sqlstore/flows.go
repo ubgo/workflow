@@ -217,8 +217,7 @@ func (b *Backend) mark(flow, node, served string, within time.Duration) {
 }
 
 // renewGap is how often a renewal writes its node's time: a quarter of
-// LiveWithin, as a claim does, and at most once a second (round 3 review
-// M8: once a second whatever LiveWithin was).
+// LiveWithin, as a claim does, and at most once a second.
 func renewGap(last seenNode) time.Duration { return max(time.Second, last.within/4) }
 
 // serve writes a node's claim on a flow's row and, in fleet mode, moves

@@ -102,8 +102,7 @@ type Below struct {
 }
 
 // PruneOld leaves a line in place of each generation of a live run that ended
-// by continuing before the time (design 4.18, "How an ended generation is
-// pruned"), unless a run below it is not final or an older attempt needs it.
+// by continuing before the time, unless a run below it is not final or an older attempt needs it.
 // It changes st alone; the backend deletes the rest in the same write.
 func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 	var out PrunedPast

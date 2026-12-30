@@ -226,7 +226,7 @@ func ends(t *testing.T, name string, fn func()) {
 
 // A required field in or below a JSON object with a tag the Go versions read
 // differently is refused, whatever holds the type and wherever embedding
-// brings the two together (design 4.9; M1 blind review 15).
+// brings the two together (design 4.9).
 func TestRequiredNeedsPlainTags(t *testing.T) {
 	type gen[T any] struct{ Items []map[string]*T }
 	for _, c := range []struct {

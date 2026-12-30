@@ -108,8 +108,8 @@ type Features struct {
 	Operations []OperationInfo `json:"operations"`
 	Payloads   bool            `json:"payloads"` // inputs and outputs are shown
 	Labels     bool            `json:"labels"`   // run labels are shown
-	// Backend is the author-facing summary the engine gives (Engine.Features,
-	// design 8.2): schedules, zones, a transactional start, history.
+	// Backend is the author-facing summary the engine gives (Engine.Features):
+	// schedules, zones, a transactional start, history.
 	Backend journal.Features `json:"backend"`
 }
 

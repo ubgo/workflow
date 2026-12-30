@@ -1,5 +1,5 @@
 // Queue on Do does not compile: a queue routes a run, and a Do call is not
-// a run (fresh review 6, m4).
+// a run.
 package main
 
 import (

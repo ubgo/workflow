@@ -21,7 +21,7 @@ const createChunk = 500
 // transaction, so a crash leaves all of them or none; except the children of
 // a Spawn (every run has a Parent), which are written createChunk to a
 // transaction, in index order, so a crash between chunks leaves a prefix the
-// repeated Create finds by key and completes (6.2).
+// repeated Create finds by key and completes.
 func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Created, error) {
 	size := len(runs)
 	if size > createChunk && children(runs) {

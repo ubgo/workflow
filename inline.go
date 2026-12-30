@@ -54,7 +54,7 @@ func Observe(o Observer) InlineOption {
 }
 
 // Hook runs h before and after every real try of a call (Do, Run); the first
-// Before runs first, its After last. Hooks are watch-only (design 4.2).
+// Before runs first, its After last. Hooks are watch-only.
 func Hook(h Hooks) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.hooks = append(r.hooks, h) })
 }

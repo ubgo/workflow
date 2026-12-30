@@ -6,7 +6,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Features is what every store has (design 8.2), for a test at the desk with
+// Features is what every store has, for a test at the desk with
 // workflowtest.Requires. A backend with a listener (WithListener) also has
 // journal.InstantWake: Engine.Features says what a running one has.
 var Features = journal.Features{journal.Durable, journal.MultiNode, journal.Schedules, journal.ScheduleZones, journal.TxStart, journal.RunHistory}

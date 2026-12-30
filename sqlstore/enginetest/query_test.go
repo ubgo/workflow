@@ -28,8 +28,7 @@ func createRuns(t *testing.T, be *sqlstore.Backend, runs ...engine.NewRun) {
 }
 
 // TestCancelMatchingInChunks: CancelMatching cancels every matching run
-// across its chunks, and no more than Limit when one is given (round 3
-// review M6: it cancelled every match in one transaction).
+// across its chunks, and no more than Limit when one is given (once, it cancelled every match in one transaction).
 func TestCancelMatchingInChunks(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
@@ -57,8 +56,7 @@ func TestCancelMatchingInChunks(t *testing.T) {
 
 // TestQueryByLabelReadsTheIndex: a query by label reads the runs that
 // carry it through the label index, so 100,000 runs without it add
-// nothing to its cost (6.9; round 3 review M6: labels were matched in Go
-// over every run). Measured with WFTEST_MEASURE set.
+// nothing to its cost (6.9; once, labels were matched in Go over every run). Measured with WFTEST_MEASURE set.
 func TestQueryByLabelReadsTheIndex(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")

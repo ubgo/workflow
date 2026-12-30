@@ -214,7 +214,7 @@ type CallInfo struct {
 }
 
 // Hooks watch every try of a call (Do, Run) that really runs: a span, a log,
-// a metric. They are watch-only (design 4.2, M1 blind review 8): a hook never
+// a metric. They are watch-only: a hook never
 // refuses, holds, delays or fails a try, and never changes its deadline or
 // cancellation; a rate limit or a permission check is flow code before the
 // call (lib/ratelimit, lib/guard). A job's body has none: run-level spans and

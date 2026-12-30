@@ -246,7 +246,7 @@ type pvEqual struct{ N int }
 func (pvEqual) Equal(pvEqual) bool { boom("Equal"); return false }
 
 // One row per place the core runs app or host code on a value or an error
-// (design 4.6; the list is Round 15 of the design-fixes note). In each, the
+// (design 4.6). In each, the
 // code panics, or returns an error whose own method does: no panic of app code
 // reaches the caller, nothing is left running, every try has its one After,
 // and the run ends as the list says.
@@ -585,7 +585,7 @@ func pvRebuilt(t *testing.T, codes *workflow.ErrorCodes, bad error) {
 }
 
 // A call that was never sent stays a definite no when its policy's DelayFor
-// panics, as when it does not (M1 blind review 13, m1).
+// panics, as when it does not.
 func TestAnUnsentCallStaysDefinite(t *testing.T) {
 	for _, bad := range []bool{false, true} {
 		p := workflow.RetryPolicy{Until: time.Minute, Initial: time.Hour}
@@ -654,7 +654,7 @@ func TestOneJSONDoor(t *testing.T) {
 }
 
 // lateErr answers until its nth read, then panics: no read outside contained
-// is left, whichever it is (M1 blind review 14, m2).
+// is left, whichever it is.
 type lateErr struct{ left *int }
 
 func (e lateErr) read() {

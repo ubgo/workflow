@@ -14,7 +14,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
 )
 
-// TestUnpauseWakesOtherProcesses (design 6.6, round 3 review M7): an
+// TestUnpauseWakesOtherProcesses: an
 // unpause written by another process makes the runs it covers claimable,
 // so it sends the wake notification; a listening worker picks the run up
 // well before its poll.

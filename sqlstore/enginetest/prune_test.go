@@ -62,8 +62,7 @@ func (r *pruneRig) prune(n int) int {
 
 // TestPruneForgetsKeptKeysAfterTheWindow: a pruned run's kept key names it
 // for the kept-keys window only (design 4.5, D9); after that Prune deletes
-// its row and the key starts a new run (round 3 review I3: the rows of
-// kept keys were kept for ever).
+// its row and the key starts a new run (once, the rows of kept keys were kept for ever).
 func TestPruneForgetsKeptKeysAfterTheWindow(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
@@ -121,8 +120,7 @@ func TestPruneBoundsRunsAndKeysApart(t *testing.T) {
 
 // TestPruneWalksNoKeptRows: Prune reads final runs through the index
 // (pruned, status, ended_at), so the kept keys pruned already and failed
-// runs, however many, add nothing to a prune's cost (6.9; round 3 review
-// I3). Measured at 100,000 rows with WFTEST_MEASURE set.
+// runs, however many, add nothing to a prune's cost (6.9). Measured at 100,000 rows with WFTEST_MEASURE set.
 func TestPruneWalksNoKeptRows(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")

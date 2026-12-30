@@ -18,7 +18,7 @@ import (
 // reset and dies holds the run's key only for its lease (design 6.10). A
 // start of the key after the lease ends creates a new run, and the late
 // operator's reset and give-back are refused with ErrLeaseLost and change
-// nothing (round 3 review I1).
+// nothing.
 func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()

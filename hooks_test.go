@@ -48,7 +48,7 @@ func TestBeforeGivesValues(t *testing.T) {
 }
 
 // A Before's deadline, cancel or cause never reaches the try: its timeout is
-// the call's own, and the pass's stop is the only cancel (review 8, I2).
+// the call's own, and the pass's stop is the only cancel.
 func TestBeforeCannotChangeDeadlineOrCancel(t *testing.T) {
 	for name, before := range map[string]func(context.Context, workflow.CallInfo) context.Context{
 		"deadline": func(ctx context.Context, _ workflow.CallInfo) context.Context {
@@ -86,7 +86,7 @@ func TestBeforeCannotChangeDeadlineOrCancel(t *testing.T) {
 }
 
 // When the pass is stopped, the try's cause is the pass's, never one a
-// Before's ctx holds (review 8, I2).
+// Before's ctx holds.
 func TestBeforeCannotChangeTheCause(t *testing.T) {
 	started := make(chan struct{})
 	var seen error
@@ -143,7 +143,7 @@ func TestBlockingBeforeCountsAgainstNoClock(t *testing.T) {
 }
 
 // After runs once for every try whose Before ran: a failed try that is
-// retried, a snoozed try and the one that succeeds (review 8, I1).
+// retried, a snoozed try and the one that succeeds.
 func TestAfterOncePerTry(t *testing.T) {
 	n := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
@@ -172,7 +172,7 @@ func TestAfterOncePerTry(t *testing.T) {
 }
 
 // Afters run in reverse, when the try ends and before its end is saved; a
-// job's body has no hook (review 7).
+// job's body has no hook.
 func TestAfterSeesHowATryEnded(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	var order []string
@@ -273,7 +273,7 @@ func TestAfterThatPanics(t *testing.T) {
 // A Before that blocks while its pass is stopped holds the run (the pass
 // waits for its calls in flight), and once it returns nothing runs: the pass
 // was stopped. Its After still runs, once. The next pass makes the charge,
-// once (review 7, I2).
+// once.
 func TestBeforeThatBlocksWhileThePassStops(t *testing.T) {
 	charged := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
@@ -309,7 +309,7 @@ func TestBeforeThatBlocksWhileThePassStops(t *testing.T) {
 }
 
 // An Observer that changes the record it got changes nothing saved, nor what
-// the next Observer sees (review 6, I2; review 8, m1).
+// the next Observer sees.
 func TestObserverThatChangesWhatItGot(t *testing.T) {
 	spoil := workflow.Observe(func(o workflow.Observed) {
 		for i := range o.Record.Output {
@@ -343,7 +343,7 @@ func TestObserverThatChangesWhatItGot(t *testing.T) {
 }
 
 // An Answers that drives the run to its end itself leaves the outer RunInline
-// with the run's outcome, not ErrRunEnded (review 6, m2).
+// with the run's outcome, not ErrRunEnded.
 func TestAnswersThatDrivesTheRun(t *testing.T) {
 	sig := workflow.NewSignal[string]("go")
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", sig) }, workflow.Accepts(sig))
@@ -362,7 +362,7 @@ func TestAnswersThatDrivesTheRun(t *testing.T) {
 
 // A cancel with a cause that the core makes reaches the action with that
 // cause, whatever ctx a Before returned or WithValues took: one with no cancel
-// state of its own included (M1 blind review 9, I1).
+// state of its own included.
 func TestTheCoreCauseReachesTheAction(t *testing.T) {
 	for name, tc := range map[string]struct {
 		before func(context.Context, workflow.CallInfo) context.Context
@@ -401,7 +401,7 @@ func TestTheCoreCauseReachesTheAction(t *testing.T) {
 }
 
 // Two Befores, the first returning a ctx of a type Go cannot compare, leave
-// the call as it is (M1 blind review 9, m1).
+// the call as it is.
 func TestAnUncomparableCtxIsNoPanic(t *testing.T) {
 	ran := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {

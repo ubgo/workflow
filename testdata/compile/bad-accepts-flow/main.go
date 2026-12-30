@@ -1,5 +1,4 @@
-// Accepts of a Flow does not compile: Named is a Signal only (fresh review
-// 6, m5).
+// Accepts of a Flow does not compile: Named is a Signal only.
 package main
 
 import workflow "github.com/ubgo/workflow"

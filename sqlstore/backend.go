@@ -18,7 +18,7 @@ import (
 // operatorLease is how long an operator's lease lasts without a write.
 const operatorLease = 5 * time.Minute
 
-// Backend is the Store as an engine.Backend (design 6.2): the journal's
+// Backend is the Store as an engine.Backend: the journal's
 // rules are journal.Store's over the run tables, written once; this file
 // and its siblings add what a backend owns: the key index, leases on the
 // database's clock, the claim, the flow rows with their nodes and
@@ -219,7 +219,7 @@ func (s *Store) Reset(ctx context.Context, run workflow.RunID, lease journal.Lea
 }
 
 // Deliver is journal.Store's Deliver with the signal's arrival time read
-// in the delivery's own transaction (design 6.5), when it has none.
+// in the delivery's own transaction, when it has none.
 func (s *Store) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) (cs []journal.Change, err error) {
 	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		if _, err := x.Run(run); err != nil { // locked first: the wait for it is not the arrival

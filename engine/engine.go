@@ -82,7 +82,7 @@ func Observe(f workflow.Observer) Option {
 }
 
 // Hook adds watch-only hooks around every try of a call that really runs
-// (Do, Run): the first Before runs first, its After last (design 4.2).
+// (Do, Run): the first Before runs first, its After last.
 func Hook(h ...workflow.Hooks) Option {
 	return optionFunc(func(o *options) { o.hooks = append(o.hooks, h...) })
 }
@@ -140,7 +140,7 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 
 // Retention is how long a final run (done or cancelled) is kept after it
 // ended; every few minutes the worker loop prunes older ones in chunks, on
-// the engine's clock (design 6.4). 0, the default: never pruned. A worker
+// the engine's clock. 0, the default: never pruned. A worker
 // refuses to start when the backend cannot prune (ErrUnsupported).
 func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }
 

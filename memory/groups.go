@@ -9,7 +9,7 @@ import (
 )
 
 // WithGroupEnds keeps the ends of a Spawn's group apart from the parent's
-// state, through journal.GroupTx, the way a SQL backend does (design 6.13). It
+// state, through journal.GroupTx, the way a SQL backend does. It
 // is off by default; tests turn it on to run the journal's GroupTx path.
 func WithGroupEnds() Option { return func(b *Backend) { b.groups = map[groupID]*groupRow{} } }
 

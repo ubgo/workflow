@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// GroupTx is an optional ability of a Tx (design 5.2, 6.13): it keeps the
+// GroupTx is an optional ability of a Tx: it keeps the
 // ends of a Spawn's group apart from the parent's state, so a child's end
 // saves one end and never loads or rewrites the parent. Without it every end
 // rewrites the parent under its lock, which a fan-out of n children pays

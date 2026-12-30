@@ -76,7 +76,7 @@ func noEscape(t *testing.T, name string, fn func()) {
 // body's error (the error's Error, Unwrap, Is, As or Permanent, the codes
 // table's match, the policy's DelayFor) fails that try or that body once,
 // under its policy: no panic reaches the caller, no record is left running,
-// and each try's After runs once (design 4.6; M1 blind review 12, I1 and I2).
+// and each try's After runs once (design 4.6).
 func TestAPanickingCallbackIsOneFailedTry(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if err := workflow.RegisterErrorType[registeredErr](codes, "rev/r"); err != nil {

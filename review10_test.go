@@ -16,8 +16,7 @@ type apiError struct{ status int }
 func (e *apiError) Error() string { return fmt.Sprintf("api %d", e.status) } // panics on a nil pointer
 
 // An error whose Error method panics (a typed nil) is a panic in the action:
-// one failed try, retried under the call's policy, with its After (M1 blind
-// review 10, I1).
+// one failed try, retried under the call's policy, with its After.
 func TestAnErrorThatPanics(t *testing.T) {
 	n, befores, afters := 0, 0, 0
 	var firstErr string
@@ -58,7 +57,7 @@ func (secretErr) Error() string { return "secret" }
 func (statusErr) Error() string { return "status" }
 
 // When the first registered type that matches cannot keep its value (it
-// holds a secret), the next one keeps its own (M1 blind review 10, m2).
+// holds a secret), the next one keeps its own.
 func TestTheNextTypeKeepsItsValue(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if err := workflow.RegisterErrorType[secretErr](codes, "rev/a"); err != nil {
@@ -82,8 +81,7 @@ func TestTheNextTypeKeepsItsValue(t *testing.T) {
 	}
 }
 
-// An action that ends its goroutine gives its After that, not a park (M1
-// blind review 10, m3).
+// An action that ends its goroutine gives its After that, not a park.
 func TestAnActionThatEndsItsGoroutine(t *testing.T) {
 	var seen []string
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
