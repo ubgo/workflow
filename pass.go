@@ -682,10 +682,7 @@ func (p *pass) stoppedAt(out journal.PassResult, fault error) journal.PassResult
 			res.Anchor = p.anchor(err)
 		}
 		if res.End == journal.PassLost {
-			var missing *journal.MissingKeyError
-			if errors.As(err, &missing) {
-				res.NeedsKey = []string{missing.Need}
-			}
+			res.NeedsKey = lacks(err)
 		}
 		res.Err, res.Saved = err, p.save(err)
 		return res

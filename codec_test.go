@@ -408,6 +408,46 @@ func TestCodecFails(t *testing.T) {
 	}
 }
 
+// cannotSeal is a codec that reads all and cannot write one kind of payload.
+type cannotSeal struct {
+	Codec
+	what journal.Payload
+	key  string
+	why  error
+}
+
+func (c cannotSeal) Marshal(ctx context.Context, i CodecInfo, v any) ([]byte, error) {
+	if i.Payload == c.what && i.Key == c.key {
+		return nil, c.why
+	}
+	return c.Codec.Marshal(ctx, i, v)
+}
+
+// What cannot be sealed gives the run back, and asks for no key: another host
+// seals under its own.
+func TestCodecCannotSeal(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]cannotSeal{
+		"the result, an outage":          {what: journal.PayloadOutput, why: outage{}},
+		"the result, a key it lacks":     {what: journal.PayloadOutput, why: &journal.MissingKeyError{Need: "seal:k7"}},
+		"a call's input, a key it lacks": {what: journal.PayloadInput, key: "a#0", why: &journal.MissingKeyError{Need: "seal:k7"}},
+	} {
+		c.Codec = &xorCodec{key: 3, hash: "k"}
+		fl := Define("f", func(ctx Ctx, _ int) (int, error) {
+			return Do(ctx, "a", testAction[int, int]{"act", func(context.Context, int) (int, error) { return 1, nil }}, 1)
+		})
+		st := journal.NewMemoryJournal()
+		_, err := RunInline(ctx, fl, 0, Store(journal.WithCodec(st, c)), RunIDOf("r"))
+		v, verr := st.View(ctx, "r")
+		if verr != nil {
+			t.Fatal(verr)
+		}
+		if v.Status != journal.RunQueued || !errors.Is(err, c.why) || len(v.NeedsKey) != 0 {
+			t.Errorf("%s: the run is %s and needs %q (%v), want queued and nothing", name, v.Status, v.NeedsKey, err)
+		}
+	}
+}
+
 // Saved bytes that do not open, by why.
 func TestCodecCannotRead(t *testing.T) {
 	ctx := context.Background()

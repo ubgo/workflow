@@ -89,7 +89,7 @@ type PassResult struct {
 	Reached  []string // the records the pass reached, in order
 	Continue *Continue
 	Progress []byte
-	NeedsKey []string // with PassLost: the codec or key this host lacks (Settlement)
+	NeedsKey []string // with PassLost: the codec or key this host lacks to read or match the run (Settlement)
 	// A plain job's body.
 	BodyTries, BodySnoozes int
 	BodyDefinite           bool

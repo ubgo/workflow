@@ -84,7 +84,10 @@ func codecNamed(host Codec, name string) (Codec, error) {
 
 // giveBack is a codec that cannot work now, or not on this host: the run is
 // given back, for later or for another host, and nothing about it is saved.
-type giveBack struct{ err error }
+type giveBack struct {
+	err     error
+	sealing bool // the codec was asked to write
+}
 
 func (e giveBack) Error() string { return "workflow: the codec cannot work now: " + e.err.Error() }
 func (e giveBack) Unwrap() error { return e.err }
@@ -94,7 +97,7 @@ func (e giveBack) Unwrap() error { return e.err }
 func codecFailure(err error) error {
 	var missing *journal.MissingKeyError
 	if journal.Temporary(err) || errors.As(err, &missing) {
-		return giveBack{err}
+		return giveBack{err: err}
 	}
 	return err
 }
@@ -104,11 +107,28 @@ func isGiveBack(err error) bool {
 	return errors.As(err, &g)
 }
 
+// lacks is what this host lacked to read or match the run, so it waits for a
+// host that has it. A key for sealing is none of that: each host seals under its
+// own, so one without this key can go on with the run.
+func lacks(err error) []string {
+	var back giveBack
+	var missing *journal.MissingKeyError
+	if errors.As(err, &back) && back.sealing || !errors.As(err, &missing) {
+		return nil
+	}
+	return []string{missing.Need}
+}
+
 // sealPayload passes plain JSON through a codec.
 func sealPayload(ctx context.Context, c Codec, info CodecInfo, plain []byte) ([]byte, error) {
 	b, err := c.Marshal(ctx, info, json.RawMessage(plain))
 	if err != nil {
-		return nil, codecFailure(fmt.Errorf("codec %s: %w", c.Name(), err))
+		err = codecFailure(fmt.Errorf("codec %s: %w", c.Name(), err))
+		if back, ok := err.(giveBack); ok {
+			back.sealing = true
+			err = back
+		}
+		return nil, err
 	}
 	return b, nil
 }
