@@ -91,87 +91,132 @@ type victim struct {
 // runs the other asks after. progress reports whether it took or marked any,
 // so whether another step may find more.
 func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, err error) {
-	var vs []victim
-	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
-		got, err := x.victims(status, before)
-		if err != nil {
-			return 0, false, err
-		}
-		vs = append(vs, got...)
+	vs, err := x.oldestVictims(before)
+	if err != nil {
+		return 0, false, err
 	}
-	slices.SortFunc(vs, func(a, b victim) int {
-		if a.ended != b.ended {
-			return cmp.Compare(a.ended, b.ended)
-		}
-		return strings.Compare(a.id, b.id)
-	})
-	seen := map[string]presence{}
-	var wait []string            // children to mark
-	waitFor := map[string]bool{} // their parents
-	below := map[string]bool{}   // let-go runs this step deleted: it read their children before
+	p := pruning{x: x, seen: map[string]presence{}, waitFor: map[string]bool{}, below: map[string]bool{}}
 	for _, v := range vs {
 		if pruned == n {
 			break
 		}
-		parent, err := runGone, error(nil)
-		letGo := v.letGo.Int64 == 1 || below[v.parent.String]
-		if !letGo {
-			if parent, err = x.presence(v.parent, seen); err != nil {
-				return 0, false, err
-			}
-		}
-		switch parent {
-		case runHeld:
-			continue
-		case runThere:
-			wait, waitFor[v.parent.String], progress = append(wait, v.id), true, true
-			continue
-		}
-		maker := runGone
-		if v.kept { // the run that made it may ask for its key again
-			if maker, err = x.presence(v.madeBy, seen); err != nil {
-				return 0, false, err
-			}
-			if maker == runHeld {
-				continue
-			}
-		}
-		if free, err := x.groupsFree(v.id); err != nil {
-			return 0, false, err
-		} else if !free {
-			continue
-		}
-		if !v.kept && v.ref.Valid { // the run a Get by its key finds goes with the key's side of the older ones
-			if free, err := x.forgetKey(v.id, v.ref.String); err != nil {
-				return 0, false, err
-			} else if !free {
-				continue
-			}
-		}
-		if letGo {
-			below[v.id] = true
-			if err := x.letGoBelow(v.id); errors.Is(err, errHeld) {
-				continue
-			} else if err != nil {
-				return 0, false, err
-			}
-		}
-		if waitFor[v.id] { // its children are marked before it goes, so leaveGone finds them
-			if err := x.mark(wait); err != nil {
-				return 0, false, err
-			}
-			wait = nil
-		}
-		if err := x.prune(v, maker == runThere); err != nil {
+		took, err := p.take(v)
+		if err != nil {
 			return 0, false, err
 		}
-		seen[v.id] = runGone
-		pruned, progress = pruned+1, true
+		if took {
+			pruned++
+		}
 	}
-	if err := x.mark(wait); err != nil {
+	if err := p.markWaiting(); err != nil {
 		return 0, false, err
 	}
-	return pruned, progress, nil
+	return pruned, pruned > 0 || len(p.waitFor) > 0, nil
+}
+
+// oldestVictims are the final runs of a step, locked, the oldest first.
+func (x *sqlTx) oldestVictims(before time.Time) ([]victim, error) {
+	var vs []victim
+	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
+		got, err := x.victims(status, before)
+		if err != nil {
+			return nil, err
+		}
+		vs = append(vs, got...)
+	}
+	slices.SortFunc(vs, func(a, b victim) int {
+		return cmp.Or(cmp.Compare(a.ended, b.ended), strings.Compare(a.id, b.id))
+	})
+	return vs, nil
+}
+
+// pruning is what one step knows of the runs it met.
+type pruning struct {
+	x       *sqlTx
+	seen    map[string]presence
+	wait    []string        // children to mark
+	waitFor map[string]bool // their parents, the ones already marked too
+	below   map[string]bool // let-go runs this step deleted: it read their children before
+}
+
+// take prunes v if it may go now. v's own row is locked (victims); the rows
+// that say whether it may are locked here, each step after the one before it
+// said yes: its parent's, its maker's, its groups', the ones of its key, its
+// children's. None is waited for: v stays when another write holds one.
+func (p *pruning) take(v victim) (took bool, err error) {
+	letGo := v.letGo.Int64 == 1 || p.below[v.parent.String]
+	if !letGo {
+		if free, err := p.parentGone(v); err != nil || !free {
+			return false, err
+		}
+	}
+	maker, err := p.maker(v)
+	if err != nil || maker == runHeld {
+		return false, err
+	}
+	if free, err := p.x.groupsFree(v.id); err != nil || !free {
+		return false, err
+	}
+	if !v.kept && v.ref.Valid { // the run a Get by its key finds goes with the key's side of the older ones
+		if free, err := p.x.forgetKey(v.id, v.ref.String); err != nil || !free {
+			return false, err
+		}
+	}
+	if letGo {
+		if free, err := p.childrenLetGo(v); err != nil || !free {
+			return false, err
+		}
+	}
+	if p.waitFor[v.id] { // its children are marked before it goes, so leaveGone finds them
+		if err := p.markWaiting(); err != nil {
+			return false, err
+		}
+	}
+	if err := p.x.prune(v, maker == runThere); err != nil {
+		return false, err
+	}
+	p.seen[v.id] = runGone
+	return true, nil
+}
+
+// parentGone reports whether no parent keeps v. One that is there does, and v
+// is marked to wait for it.
+func (p *pruning) parentGone(v victim) (bool, error) {
+	parent, err := p.x.presence(v.parent, p.seen)
+	if err != nil {
+		return false, err
+	}
+	if parent == runThere {
+		p.wait, p.waitFor[v.parent.String] = append(p.wait, v.id), true
+	}
+	return parent == runGone, nil
+}
+
+// maker looks up the run that made v, which may ask for v's key again when it
+// is a kept one.
+func (p *pruning) maker(v victim) (presence, error) {
+	if !v.kept {
+		return runGone, nil
+	}
+	return p.x.presence(v.madeBy, p.seen)
+}
+
+// childrenLetGo lets the children of v, a let-go run, go before it. It reports
+// false when another write holds one.
+func (p *pruning) childrenLetGo(v victim) (bool, error) {
+	p.below[v.id] = true
+	err := p.x.letGoBelow(v.id)
+	if errors.Is(err, errHeld) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// markWaiting marks the children met since it last did.
+func (p *pruning) markWaiting() error {
+	err := p.x.mark(p.wait)
+	p.wait = nil
+	return err
 }
 
 // letGoBelow lets the children of a let-go run go before it is deleted: with it

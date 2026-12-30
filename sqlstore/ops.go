@@ -116,68 +116,16 @@ func (b *Backend) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage,
 // query reads a page of matching runs, without a lock and in chunks. only are
 // more conditions on the run row, without arguments.
 func (x *sqlTx) query(q engine.RunQuery, only ...string) (engine.RunPage, error) {
-	s := x.s
 	var page engine.RunPage
-	where := append([]string{"pruned = 0", "id > ?"}, only...)
-	args := []any{string(q.After)}
-	if q.Flow != "" {
-		where = append(where, "flow = ?")
-		args = append(args, q.Flow)
-	}
-	if len(q.Statuses) > 0 {
-		where = append(where, "status IN ("+marks(len(q.Statuses))+")")
-		for _, st := range q.Statuses {
-			args = append(args, string(st))
-		}
-	}
-	if !q.EndedBefore.IsZero() { // ended, and before the cut-off (an unended run stores 0)
-		where = append(where, "ended_at > 0", "ended_at < ?")
-		args = append(args, nanos(q.EndedBefore))
-	}
-	names := make([]string, 0, len(q.Labels))
-	for k := range q.Labels {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	// A query by labels is driven by the label index: the first label's
-	// rows, in run order, joined to their runs, so the read never walks the
-	// runs that lack it (a plain scan by id did, on SQLite; 6.9). Any other
-	// label is one more probe of the index per run found.
-	from, order := s.name(tblRuns)+" r", "id"
-	for i, k := range names {
-		if i == 0 {
-			from = s.name(tblLabels) + " l JOIN " + s.name(tblRuns) + " r ON r.id = l.run"
-			order = "l.run"
-			where[1] = "l.run > ?"
-			where = append(where, "l.name = ?", "l.value = ?")
-		} else {
-			where = append(where, "id IN (SELECT run FROM "+s.name(tblLabels)+" WHERE name = ? AND value = ?)")
-		}
-		args = append(args, k, q.Labels[k])
-	}
+	f := x.s.matching(q, only)
 	chunk := 200
 	if q.Limit > 0 {
 		chunk = q.Limit + 1
 	}
 	after := string(q.After)
 	for {
-		args[0] = after
-		rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT "+s.rowCols()+" FROM "+from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+order+" LIMIT ?"),
-			append(args, chunk)...)
+		got, err := x.readFiltered(f, after, chunk)
 		if err != nil {
-			return page, err
-		}
-		var got []engine.RunRow
-		for rows.Next() {
-			r, err := scanRow(rows)
-			if err != nil {
-				rows.Close()
-				return page, err
-			}
-			got = append(got, r)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return page, err
 		}
 		for _, r := range got {
@@ -195,6 +143,75 @@ func (x *sqlTx) query(q engine.RunQuery, only ...string) (engine.RunPage, error)
 			return page, nil
 		}
 	}
+}
+
+// runFilter is what a query reads: the tables, the column of the run's id it
+// goes by, and its conditions with their arguments.
+type runFilter struct {
+	from, id string
+	where    []string
+	args     []any
+}
+
+func (f *runFilter) and(cond string, args ...any) {
+	f.where, f.args = append(f.where, cond), append(f.args, args...)
+}
+
+// matching is the filter of q and the conditions only.
+func (s *Store) matching(q engine.RunQuery, only []string) *runFilter {
+	f := &runFilter{from: s.name(tblRuns) + " r", id: "id", where: slices.Clone(only)}
+	if q.Flow != "" {
+		f.and("flow = ?", q.Flow)
+	}
+	if len(q.Statuses) > 0 {
+		f.and("status IN (" + marks(len(q.Statuses)) + ")")
+		for _, st := range q.Statuses {
+			f.args = append(f.args, string(st))
+		}
+	}
+	if !q.EndedBefore.IsZero() { // ended, and before the cut-off (an unended run stores 0)
+		f.and("ended_at > 0")
+		f.and("ended_at < ?", nanos(q.EndedBefore))
+	}
+	s.byLabels(f, q.Labels)
+	return f
+}
+
+// byLabels adds the labels to f. A query by labels is driven by the label
+// index: the first label's rows, in run order, joined to their runs, so the
+// read never walks the runs that lack it (a plain scan by id did, on SQLite;
+// 6.9). Any other label is one more probe of the index per run found.
+func (s *Store) byLabels(f *runFilter, labels map[string]string) {
+	for i, k := range slices.Sorted(maps.Keys(labels)) {
+		if i == 0 {
+			f.from = s.name(tblLabels) + " l JOIN " + s.name(tblRuns) + " r ON r.id = l.run"
+			f.id = "l.run"
+			f.and("l.name = ?", k)
+			f.and("l.value = ?", labels[k])
+		} else {
+			f.and("id IN (SELECT run FROM "+s.name(tblLabels)+" WHERE name = ? AND value = ?)", k, labels[k])
+		}
+	}
+}
+
+// readFiltered reads the first n runs of f after the id, in the order of their ids.
+func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]engine.RunRow, error) {
+	where := append([]string{"pruned = 0", f.id + " > ?"}, f.where...)
+	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT "+x.s.rowCols()+" FROM "+f.from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+f.id+" LIMIT ?"),
+		slices.Concat([]any{after}, f.args, []any{n})...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var got []engine.RunRow
+	for rows.Next() {
+		r, err := scanRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		got = append(got, r)
+	}
+	return got, rows.Err()
 }
 
 func labelsMatch(have, want map[string]string) bool {

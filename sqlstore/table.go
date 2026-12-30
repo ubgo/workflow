@@ -182,7 +182,7 @@ type rowMeta struct {
 	ended      bool             // the run had stopped (ended, failed, changed) when its row was read
 	recs       map[int64][]byte // the record rows as read, by rev
 	read       *rowRead         // the row as read, while nothing was written since
-	written    []any            // the columns this transaction last wrote, in runCols order
+	written    []any            // the columns this transaction last wrote, in runRow's order
 }
 
 // rowRead is what a run's row held when it was read, so a run a transaction
@@ -863,98 +863,176 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 	return x.writeRecords(st.Run, m, recs)
 }
 
-// runCols are the columns writeRow writes, in its order; id is last.
-const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, woken, part, calls, made_by, recheck_at, outside, wake_at, claim_at, due_at, lease_until," +
-	" token, holder, holds, named, cancel_asked, dead_at, parent, source, tick, created_at, ended_at, pruned, prune_wait, old_gen, let_go, state, id"
-
 // writeRow inserts or updates the run row: the blob and the columns
 // statements select on, written from the state in the same statement.
 func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
-	s := x.s
-	var keyHash, keyRef, parent, holder, blocked, woken any
-	if st.Key != "" {
-		keyRef = hashKey(st.Flow, st.Key)
-		// An operator holding a done run (to reset it) keeps its key: a new
-		// run of the key beside the reset would be two runs of one key. A
-		// cancelled run is final, so its key is free.
-		if !st.Status.Ended() || m.kept() || st.Operator && st.Status == journal.RunDone {
-			keyHash = keyRef
-		}
-	}
-	if st.Parent != nil {
-		parent = string(st.Parent.Run)
-	}
-	if st.Status != journal.RunRunning && !st.Operator {
-		m.leaseUntil, m.holder = 0, ""
-	}
-	if m.holder != "" {
-		holder = m.holder
-	}
-	if st.Status.Stopped() { // a stopped run waits for no slot: it leaves the key's waiters
-		m.blocked = ""
-	}
-	var recheck any
-	if m.blocked != "" {
-		blocked = m.blocked
-		if m.recheck != 0 {
-			recheck = m.recheck
-		}
-	} else {
-		m.recheck, m.outside = 0, 0
-	}
-	if m.woken != "" && st.Status != journal.RunRunning { // the claim ended with no admission
-		x.passWake(m)
-	}
-	if m.woken != "" {
-		woken = m.woken
-	}
-	var madeBy any
-	if m.madeBy != "" {
-		madeBy = m.madeBy
-	}
-	var oldGen, letGo any
-	if at := st.OldestGeneration(); !at.IsZero() && !st.Status.Stopped() {
-		oldGen = nanos(at)
-	}
-	if st.LetGo {
-		letGo = 1
-	}
-	needs := needsOf(st)
-	wake := wakeAt(st, m)
-	dead := deadAt(st, m)
-	if m.deadAt, _ = dead.(int64); m.deadAt == heldDown {
-		wake = nil // nor is it among the waiters of a key: a freed slot is for one that can take it
-	}
-	claim := wake
-	if m.paused || dead != nil { // endDead ends the second, no claim hands it out
-		claim = nil
-	} else if m.blocked != "" {
-		claim = rechecked(wake, m.recheck) // until the save offers it a slot (wakeBlocked)
-	}
-	if c, ok := claim.(int64); ok && x.s.clock.dueBy(c) {
+	x.settleMeta(st, m)
+	at := claimTimes(st, m)
+	if c, ok := at.claim.(int64); ok && x.s.clock.dueBy(c) {
 		x.due = true
 	}
-	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needs, -m.priority,
-		boolInt(m.paused), blocked, woken, partOf(m.queue, needs, st.Flow, st.Pin), len(st.Calls), madeBy, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, m.namedCol(st), boolInt(st.CancelAsked), dead, parent, m.source, m.tick,
-		nanos(st.Created), nanos(st.Ended), 0, nil, oldGen, letGo, blob, string(st.Run)}
-	if !m.created && sameCols(m.written, cols) {
+	row := runRow(st, m, at, blob)
+	if !m.created && sameCols(m.written, row.vals) {
 		return nil // written by this transaction already, unchanged since
 	}
 	var q string
 	if m.created {
-		q = "INSERT INTO " + s.name(tblRuns) + " (" + runCols + ") VALUES (" + strings.Repeat("?, ", len(cols)-1) + "?)"
+		q = row.insert(x.s.name(tblRuns))
 	} else {
-		sets := strings.Split(runCols, ", ")
-		q = "UPDATE " + s.name(tblRuns) + " SET " + strings.Join(sets[:len(sets)-1], " = ?, ") + " = ? WHERE id = ?"
+		q = row.update(x.s.name(tblRuns))
 	}
-	if _, err := x.tx.ExecContext(x.ctx, s.sql(q), cols...); err != nil {
+	if _, err := x.tx.ExecContext(x.ctx, x.s.sql(q), row.vals...); err != nil {
 		return fmt.Errorf("sqlstore: write run %s: %w", st.Run, err)
 	}
 	if m.wasBlocked != "" && !m.taken {
 		x.wake[m.wasBlocked] = true
 	}
-	m.created, m.written, m.wasBlocked, m.taken = false, cols, m.blocked, false
+	m.created, m.written, m.wasBlocked, m.taken = false, row.vals, m.blocked, false
 	return nil
+}
+
+// settleMeta clears what the run no longer has in this state: a lease, a wait
+// for a slot, a wake.
+func (x *sqlTx) settleMeta(st *journal.RunState, m *rowMeta) {
+	if st.Status != journal.RunRunning && !st.Operator {
+		m.leaseUntil, m.holder = 0, ""
+	}
+	if st.Status.Stopped() { // a stopped run waits for no slot: it leaves the key's waiters
+		m.blocked = ""
+	}
+	if m.blocked == "" {
+		m.recheck, m.outside = 0, 0
+	}
+	if st.Status != journal.RunRunning { // the claim ended with no admission
+		x.passWake(m)
+	}
+}
+
+// rowTimes are the wake_at, claim_at and dead_at columns; nil is NULL.
+type rowTimes struct{ wake, claim, dead any }
+
+// claimTimes says when a claim may take the run, or end it.
+func claimTimes(st *journal.RunState, m *rowMeta) rowTimes {
+	at := rowTimes{wake: wakeAt(st, m), dead: deadAt(st, m)}
+	if m.deadAt, _ = at.dead.(int64); m.deadAt == heldDown {
+		at.wake = nil // nor is it among the waiters of a key: a freed slot is for one that can take it
+	}
+	switch {
+	case m.paused || at.dead != nil: // endDead ends the second, no claim hands it out
+	case m.blocked != "":
+		at.claim = rechecked(at.wake, m.recheck) // until the save offers it a slot (wakeBlocked)
+	default:
+		at.claim = at.wake
+	}
+	return at
+}
+
+// keyCols are the key_hash and key_ref columns of the run.
+func keyCols(st *journal.RunState, m *rowMeta) (hash, ref any) {
+	if st.Key == "" {
+		return nil, nil
+	}
+	ref = hashKey(st.Flow, st.Key)
+	// An operator holding a done run (to reset it) keeps its key: a new
+	// run of the key beside the reset would be two runs of one key. A
+	// cancelled run is final, so its key is free.
+	if !st.Status.Ended() || m.kept() || st.Operator && st.Status == journal.RunDone {
+		hash = ref
+	}
+	return hash, ref
+}
+
+// runRowCols is how many columns runRow has.
+const runRowCols = 40
+
+// rowVals are the columns of a run's row and their values, in the same order.
+// The names are an array, which costs no allocation in a write of a run.
+type rowVals struct {
+	names [runRowCols]string
+	vals  []any
+}
+
+func (r *rowVals) add(name string, val any) {
+	r.names[len(r.vals)] = name
+	r.vals = append(r.vals, val)
+}
+
+// insert is the statement that inserts the row.
+func (r *rowVals) insert(table string) string {
+	return "INSERT INTO " + table + " (" + strings.Join(r.names[:], ", ") + ") VALUES (" + marks(len(r.names)) + ")"
+}
+
+// update is the statement that writes the row whose key is the last column.
+func (r *rowVals) update(table string) string {
+	const key = runRowCols - 1
+	return "UPDATE " + table + " SET " + strings.Join(r.names[:key], " = ?, ") + " = ? WHERE " + r.names[key] + " = ?"
+}
+
+// runRow is the row of a run as it is written. id is last (update).
+func runRow(st *journal.RunState, m *rowMeta, at rowTimes, blob []byte) rowVals {
+	r := rowVals{vals: make([]any, 0, runRowCols)}
+	keyHash, keyRef := keyCols(st, m)
+	needs := needsOf(st)
+	var parent, oldGen, letGo any
+	if st.Parent != nil {
+		parent = string(st.Parent.Run)
+	}
+	if old := st.OldestGeneration(); !old.IsZero() && !st.Status.Stopped() {
+		oldGen = nanos(old)
+	}
+	if st.LetGo {
+		letGo = 1
+	}
+	r.add("flow", st.Flow)
+	r.add("run_key", st.Key)
+	r.add("key_hash", keyHash)
+	r.add("key_ref", keyRef)
+	r.add("keep_key", boolInt(m.keepKey))
+	r.add("library", boolInt(m.library))
+	r.add("status", string(st.Status))
+	r.add("pin", st.Pin)
+	r.add("queue", m.queue)
+	r.add("needs", needs)
+	r.add("rank", -m.priority)
+	r.add("paused", boolInt(m.paused))
+	r.add("blocked", orNull(m.blocked))
+	r.add("woken", orNull(m.woken))
+	r.add("part", partOf(m.queue, needs, st.Flow, st.Pin))
+	r.add("calls", len(st.Calls))
+	r.add("made_by", orNull(m.madeBy))
+	r.add("recheck_at", orNull(m.recheck))
+	r.add("outside", m.outside)
+	r.add("wake_at", at.wake)
+	r.add("claim_at", at.claim)
+	r.add("due_at", dueAt(st))
+	r.add("lease_until", m.leaseUntil)
+	r.add("token", st.Token)
+	r.add("holder", orNull(m.holder))
+	r.add("holds", m.holds)
+	r.add("named", m.namedCol(st))
+	r.add("cancel_asked", boolInt(st.CancelAsked))
+	r.add("dead_at", at.dead)
+	r.add("parent", parent)
+	r.add("source", m.source)
+	r.add("tick", m.tick)
+	r.add("created_at", nanos(st.Created))
+	r.add("ended_at", nanos(st.Ended))
+	r.add("pruned", 0)
+	r.add("prune_wait", nil)
+	r.add("old_gen", oldGen)
+	r.add("let_go", letGo)
+	r.add("state", blob)
+	r.add("id", string(st.Run))
+	return r
+}
+
+// orNull is v, or NULL for its zero value.
+func orNull[T comparable](v T) any {
+	var zero T
+	if v == zero {
+		return nil
+	}
+	return v
 }
 
 // partOf names the group of runs one worker can claim alike.
