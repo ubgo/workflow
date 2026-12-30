@@ -410,7 +410,8 @@ func (m *money) onward(no *journal.ForwardError) bool {
 			continue
 		}
 		from, _, _ = strings.Cut(from, ",")
-		if err := m.reset(journal.ResetRequest{From: from}); err != nil {
+		from, keep := strings.CutSuffix(from, " with KeepDone")
+		if err := m.reset(journal.ResetRequest{From: from, KeepDone: keep}); err != nil {
 			m.fault("way on", "%q is refused: %v", w, err)
 			return false
 		}

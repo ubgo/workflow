@@ -580,28 +580,43 @@ func (p *ResetPlan) ways(v, top View, calls []Record, x Record, effects []Effect
 	if err != nil {
 		return nil, err
 	}
-	open := func(r Record) (bool, error) {
-		if taken {
-			return false, nil
+	// open says how a reset from r reads when it is allowed as it reads, "" when
+	// it is not: what the refused request asked for besides is no part of it, so a
+	// KeepDone that it needs is named.
+	open := func(r Record) (string, error) {
+		if taken || r.Key == x.Key && r.Seq == p.fromSeq {
+			return "", nil
 		}
-		if r.Key == x.Key && r.Seq == p.fromSeq {
-			return false, nil
+		for _, keep := range []bool{false, true} {
+			if keep && !p.req.KeepDone {
+				break
+			}
+			q := &ResetPlan{req: ResetRequest{From: r.Key, KeepDone: keep}}
+			why, err := q.inTheWay(v, calls, r.Seq, r, nil, read)
+			if err != nil {
+				return "", err
+			}
+			if len(why) > 0 {
+				continue
+			}
+			if keep {
+				return "reset from " + r.Key + " with KeepDone", nil
+			}
+			return "reset from " + r.Key, nil
 		}
-		q := &ResetPlan{req: ResetRequest{From: r.Key, KeepDone: p.req.KeepDone}}
-		why, err := q.inTheWay(v, calls, r.Seq, r, nil, read)
-		return len(why) == 0, err
+		return "", nil
 	}
 	for _, u := range v.ofGeneration(v.Instance) {
 		i := slices.IndexFunc(calls, func(r Record) bool { return r.Key == u.Key && r.asks() == u.asks() })
 		switch {
 		case u.state == UndoneDone:
 		case i >= 0:
-			ok, err := open(calls[i])
+			reset, err := open(calls[i])
 			if err != nil {
 				return nil, err
 			}
-			if ok {
-				out = append(out, fmt.Sprintf("reset from %s, which sends it again under its own key", u.Key)+unless)
+			if reset != "" {
+				out = append(out, reset+", which sends it again under its own key"+unless)
 			}
 		case v.Status != RunDone && v.Status != RunCancelled && !taken:
 			if bare, err := v.unkeyed(read, u); err != nil {
@@ -619,12 +634,12 @@ func (p *ResetPlan) ways(v, top View, calls []Record, x Record, effects []Effect
 		if r.Seq <= last || last == 0 || !r.RunsOrWaits() {
 			continue
 		}
-		ok, err := open(r)
+		reset, err := open(r)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			out = append(out, fmt.Sprintf("reset from %s, which was made after the last compensation", r.Key)+unless)
+		if reset != "" {
+			out = append(out, reset+", which was made after the last compensation"+unless)
 			break
 		}
 	}

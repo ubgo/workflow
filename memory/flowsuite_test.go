@@ -24,3 +24,12 @@ func TestInteractForgetsDeadPasses(t *testing.T) {
 	t.Setenv(workflowtest.InteractSeedEnv, "13173256687730385024")
 	workflowtest.InteractSuite(t, onMemory())
 }
+
+// A refusal offered a reset that was refused as well: it was allowed only with
+// the KeepDone of the request before, and did not say so (seed found
+// 2026-12-30, in an hour's search).
+func TestInteractWayOnThatNeedsKeepDone(t *testing.T) {
+	t.Setenv(workflowtest.InteractEnv, "1ms")
+	t.Setenv(workflowtest.InteractSeedEnv, "8869887021806015889")
+	workflowtest.InteractSuite(t, onMemory())
+}

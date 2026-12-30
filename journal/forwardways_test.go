@@ -1,0 +1,128 @@
+package journal
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+// followed holds the refusal to each reset it offers, typed from its words
+// alone: a way on is named only where it is true (design 4.7).
+func followed(t *testing.T, name string, v View, no *ForwardError, read ReadRun) {
+	t.Helper()
+	for _, w := range no.Ways {
+		words, _, _ := strings.Cut(w, ", which ")
+		from, ok := strings.CutPrefix(words, "reset from ")
+		if !ok {
+			continue
+		}
+		from, keep := strings.CutSuffix(from, " with KeepDone")
+		if _, err := PlanReset(v, ResetRequest{From: from, KeepDone: keep}, read); err != nil {
+			t.Errorf("%s: %q is refused: %v", name, w, err)
+		}
+	}
+}
+
+// keptKid is a child that an earlier attempt called and that gave something of
+// its own back: done, it stays only with KeepDone.
+func keptKid(gaveBack bool) (View, Stretch) {
+	kid := View{Run: "kid", Status: RunDone, Instance: "k", Generation: 1, Attempt: 1, Records: []Record{rec(1, "part#0", StatusDone, keyed)}}
+	if gaveBack {
+		kid.Records = append(kid.Records, rec(2, "undo#0", StatusDone, undoes("part#0"), keyed))
+	}
+	return kid, Stretch{Instance: "i", Generation: 1, Attempt: 1, Children: []ChildLink{{Run: "kid", Record: "again#0", Identity: "id"}},
+		Records: []Record{rec(1, "again#0", StatusDone, kind(KindCall))}}
+}
+
+// TestForwardWaysSayKeepDone: a reset that is allowed only with the KeepDone of
+// the refused request says so, and one that is allowed without it stays plain
+// (found by InteractSuite, seed 8869887021806015889: the words named the call
+// alone, and that reset was refused).
+func TestForwardWaysSayKeepDone(t *testing.T) {
+	const again, after = ", which sends it again under its own key", ", which was made after the last compensation"
+	lost := []Record{rec(2, "a#0", StatusDone, keyed), rec(3, "ua#0", StatusFailed, undoes("a#0"), keyed)}
+	done := []Record{rec(2, "a#0", StatusDone, keyed), rec(3, "ua#0", StatusDone, undoes("a#0"), keyed), rec(4, "d#0", StatusFailed, keyed)}
+	for name, c := range map[string]struct {
+		calls    []Record
+		gaveBack bool // the child of an earlier attempt gave something back
+		keep     bool // the refused request has KeepDone
+		way      string
+	}{
+		"sent again, only with it":         {lost, true, true, "reset from ua#0 with KeepDone" + again},
+		"sent again, it was not asked for": {lost, true, false, ""},
+		"sent again, allowed without it":   {lost, false, true, "reset from ua#0" + again},
+		"made after, only with it":         {done, true, true, "reset from d#0 with KeepDone" + after},
+		"made after, it was not asked for": {done, true, false, ""},
+		"made after, allowed without it":   {done, false, true, "reset from d#0" + after},
+	} {
+		kid, earlier := keptKid(c.gaveBack)
+		v := view(c.calls...)
+		v.Attempt, v.Past = 2, []Stretch{earlier}
+		read := reader(map[RunID]View{"kid": kid})
+		_, err := PlanReset(v, ResetRequest{From: "a#0", KeepDone: c.keep}, read)
+		var no *ForwardError
+		if !errors.As(err, &no) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		switch {
+		case c.way == "" && len(no.Ways) != 1:
+			t.Errorf("%s: ways %q, want a new run alone", name, no.Ways)
+		case c.way != "" && no.Ways[0] != c.way:
+			t.Errorf("%s: ways %q, want %q first", name, no.Ways, c.way)
+		}
+		followed(t, name, v, no, read)
+	}
+}
+
+// TestForwardWaysOfARefusedChildStart: the write that starts a child refuses on
+// behalf of the run that calls it. The ways are resets of that run, and the
+// KeepDone in them is the one its attempt was begun with, which a next reset does
+// not have by itself.
+func TestForwardWaysOfARefusedChildStart(t *testing.T) {
+	for name, c := range map[string]struct {
+		gaveBack, keep bool
+		way            string
+	}{
+		"only with it":       {true, true, "reset from ua#0 with KeepDone, which sends it again under its own key"},
+		"begun without it":   {true, false, ""},
+		"allowed without it": {false, true, "reset from ua#0, which sends it again under its own key"},
+	} {
+		kid, earlier := keptKid(c.gaveBack)
+		pay := View{Run: "pay", Status: RunFailed, Instance: "p", Generation: 1, Attempt: 1,
+			Records: []Record{rec(1, "charge#0", StatusDone, keyed), rec(2, "refund#0", StatusDone, undoes("charge#0"), keyed)}}
+		state := func(v View) *RunState {
+			st := &RunState{Run: v.Run, Status: v.Status, Instance: v.Instance, FirstInstance: v.Instance, Generation: 1, Attempt: v.Attempt, Children: v.Children, Calls: map[string]*Stored{}}
+			for _, r := range v.Records {
+				st.Calls[r.Key] = &Stored{Record: r}
+			}
+			return st
+		}
+		v := view(rec(2, "a#0", StatusDone, keyed), rec(3, "pay#0", StatusWaiting, kind(KindCall)), rec(4, "ua#0", StatusFailed, undoes("a#0"), keyed))
+		v.Attempt = 2
+		order := state(v)
+		order.Status, order.KeepDone = RunRunning, c.keep
+		past := &PastState{Instance: "i", Generation: 1, Attempt: 1, Children: earlier.Children}
+		for _, r := range earlier.Records {
+			past.Records = append(past.Records, &Stored{Record: r})
+		}
+		order.Past = []*PastState{past}
+		runs := map[RunID]*RunState{"r": order, "kid": state(kid), "pay": state(pay)}
+		tx := plainTable{runs}
+		start := &childStart{tx: tx, parent: order, st: runs["pay"], req: BeginRequest{Parent: &Parent{Run: "r", Identity: "pid", Address: Address{Instance: "i", Attempt: 2, Key: "pay#0"}.String()}}}
+		err := start.forward()
+		var no *ForwardError
+		if !errors.As(err, &no) || !errors.Is(err, ErrUnsettled) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if no.Run != "r" {
+			t.Errorf("%s: the refusal is about run %s, want the run that calls", name, no.Run)
+		}
+		switch {
+		case c.way == "" && len(no.Ways) != 1:
+			t.Errorf("%s: ways %q, want a new run alone", name, no.Ways)
+		case c.way != "" && no.Ways[0] != c.way:
+			t.Errorf("%s: ways %q, want %q first", name, no.Ways, c.way)
+		}
+		followed(t, name, order.view(), no, readerOf(tx))
+	}
+}

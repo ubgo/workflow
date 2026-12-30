@@ -17,6 +17,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A refused reset that had `KeepDone` could offer "reset from X" where only that reset with `KeepDone` is allowed, so the offer was refused too. It now says "reset from X with KeepDone".
 - `journal.PlanReset` without a way to read other runs returns `ErrMisuse` for a run that has a parent or ever had a child. It panicked when an older attempt had children.
 
 ## [0.3.0, every module] - not released yet

@@ -645,7 +645,37 @@ var leftStanding = regexp.MustCompile(`which stands or may, and nothing says it 
 
 var offer = regexp.MustCompile(`(?:from (\S+) )?with NextKey\(([^)]*)\)`)
 
-var fromRefund = regexp.MustCompile(`reset from (\S+), which sends it again`)
+// offered is a way on that is a reset of the run asked about. One that may no
+// longer be open says "unless".
+var offered = regexp.MustCompile(`^reset from (\S+?)( with KeepDone)?, which (sends it again|was made after)`)
+
+// offers are the resets a refusal offers, each as a person would type it from
+// the words alone; again is the one that sends a refund once more. Every one of
+// them must be allowed: a way on is named only where it is true (design 4.7).
+func (s *story) offers(v journal.View, no *journal.ForwardError) (again *journal.ResetRequest) {
+	for _, w := range no.Ways {
+		m := offered.FindStringSubmatch(w)
+		if m == nil || strings.Contains(w, ", unless run ") {
+			if m == nil && strings.HasPrefix(w, "reset ") {
+				s.die("a way on nobody can read: %s", w)
+			}
+			continue
+		}
+		req := journal.ResetRequest{From: m[1], KeepDone: m[2] != ""}
+		var forward *journal.ForwardError
+		if _, err := journal.PlanReset(v, req, s.read); errors.As(err, &forward) {
+			s.die("a way on that is refused too: %q: %v", w, err)
+		}
+		s.count["way on"]++
+		if m[2] != "" {
+			s.count["way on, KeepDone"]++
+		}
+		if again == nil && m[3] == "sends it again" {
+			again = &req
+		}
+	}
+	return again
+}
 
 // decide asks the plan first, as an operator does. Something that stands in a
 // child which becomes a new one is accepted, by the request the refusal writes
@@ -656,12 +686,9 @@ func (s *story) decide(v journal.View, req journal.ResetRequest) journal.ResetRe
 		_, err := journal.PlanReset(v, req, s.read)
 		var forward *journal.ForwardError
 		if errors.As(err, &forward) {
-			if m := fromRefund.FindStringSubmatch(err.Error()); m != nil && s.r.IntN(3) > 0 {
+			if again := s.offers(v, forward); again != nil && s.r.IntN(3) > 0 {
 				s.count["from the refund"]++
-				if _, err := journal.PlanReset(v, journal.ResetRequest{From: m[1]}, s.read); errors.As(err, &forward) {
-					s.die("a way on that is refused too: %v", err)
-				}
-				return journal.ResetRequest{From: m[1]}
+				return *again
 			}
 			return req
 		}
