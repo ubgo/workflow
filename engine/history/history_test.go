@@ -108,15 +108,16 @@ func TestWriteLive(t *testing.T) {
 	create(t, be, 2, time.Time{})
 	old := workflow.Define("f", func(workflow.Ctx, struct{}) (struct{}, error) { return struct{}{}, nil }, workflow.Version(1))
 	for name, c := range map[string]struct {
-		opts []history.LiveOption
-		want int
+		bodies []workflow.Definition
+		opts   []history.LiveOption
+		want   int
 	}{
-		"live versions":     {nil, 3},
-		"one live, no done": {[]history.LiveOption{history.PerVersion(1), history.DoneSample(0)}, 1},
-		"and own bodies":    {[]history.LiveOption{history.Bodies(old)}, 4},
+		"live versions":     {nil, nil, 3},
+		"one live, no done": {nil, []history.LiveOption{history.PerVersion(1), history.DoneSample(0)}, 1},
+		"and own bodies":    {[]workflow.Definition{old}, nil, 4},
 	} {
 		dir := filepath.Join(t.TempDir(), "histories")
-		n, err := history.WriteLive(t.Context(), be, dir, c.opts...)
+		n, err := history.WriteLive(t.Context(), be, dir, c.bodies, c.opts...)
 		if err != nil || n != c.want {
 			t.Errorf("%s: wrote %d, %v, want %d", name, n, err, c.want)
 		}

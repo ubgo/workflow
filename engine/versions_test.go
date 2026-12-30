@@ -229,17 +229,17 @@ func TestReplayGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if n, err := history.WriteLive(r.ctx, r.eng.Backend(), dir, history.DoneSample(0)); err != nil || n != 1 {
+	if n, err := history.WriteLive(r.ctx, r.eng.Backend(), dir, nil, history.DoneSample(0)); err != nil || n != 1 {
 		t.Fatalf("WriteLive wrote %d live runs: %v", n, err)
 	}
-	if n, err := history.WriteLive(r.ctx, r.eng.Backend(), t.TempDir(), history.PerVersion(0)); err != nil || n != 1 {
+	if n, err := history.WriteLive(r.ctx, r.eng.Backend(), t.TempDir(), nil, history.PerVersion(0)); err != nil || n != 1 {
 		t.Fatalf("WriteLive wrote %d done runs: %v", n, err)
 	}
 	waits, err := workflowtest.LoadHistories(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := history.WriteLive(r.ctx, r.eng.Backend(), dir)
+	n, err := history.WriteLive(r.ctx, r.eng.Backend(), dir, nil)
 	if err != nil || n != 2 {
 		t.Fatalf("WriteLive wrote %d: %v", n, err)
 	}

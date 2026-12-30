@@ -18,7 +18,6 @@ type LiveOption interface{ liveOpt(*liveOptions) }
 
 type liveOptions struct {
 	live, done int
-	bodies     []workflow.Definition
 }
 
 type liveFunc func(*liveOptions)
@@ -33,20 +32,14 @@ func PerVersion(n int) LiveOption { return liveFunc(func(o *liveOptions) { o.liv
 // ended first; 5 by default.
 func DoneSample(n int) LiveOption { return liveFunc(func(o *liveOptions) { o.done = n }) }
 
-// Bodies are the flows the program has bodies for, as it registers them with
-// its worker: done runs of their versions are written though no live run is
-// pinned to them. Without it only versions with a live run are.
-func Bodies(defs ...workflow.Definition) LiveOption {
-	return liveFunc(func(o *liveOptions) { o.bodies = append(o.bodies, defs...) })
-}
-
 // WriteLive writes histories to dir for the replay check, as JSON files named as
 // workflowtest.WriteHistory names them: of every version with a live run and
-// every version named with Bodies, up to PerVersion live runs and
-// DoneSample done ones. A live run waits somewhere, so its history does not
+// every version in bodies, up to PerVersion live runs and DoneSample done ones.
+// bodies are the flows the program registers with its worker: of a version that
+// has done runs alone, only they tell. nil writes versions with a live run only. A live run waits somewhere, so its history does not
 // reach a call that was added after that place; a done one reaches every call.
 // It returns how many it wrote. It needs backend.CapLive and backend.CapView.
-func WriteLive(ctx context.Context, be backend.Backend, dir string, opts ...LiveOption) (int, error) {
+func WriteLive(ctx context.Context, be backend.Backend, dir string, bodies []workflow.Definition, opts ...LiveOption) (int, error) {
 	o := liveOptions{live: 20, done: 5}
 	for _, opt := range opts {
 		opt.liveOpt(&o)
@@ -63,7 +56,7 @@ func WriteLive(ctx context.Context, be backend.Backend, dir string, opts ...Live
 		return 0, err
 	}
 	n := 0
-	for _, v := range withBodies(vs, o.bodies) {
+	for _, v := range withBodies(vs, bodies) {
 		live, err := ls.Live(ctx, v.Flow, v.Pin, o.live)
 		if err != nil {
 			return n, err
