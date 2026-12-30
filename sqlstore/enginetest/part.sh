@@ -1,0 +1,17 @@
+#!/bin/sh
+# usage: part.sh <i>/<n> [go test flags]: runs one of n parts of this package's
+# tests, on SQLite and, with WFTEST_PG_DSN, on Postgres. Every test is in exactly
+# one part; the long ones come first, so they are spread. The money lives are not
+# here: task test:lives.
+set -eu
+i=${1%/*} n=${1#*/}
+shift
+long='EngineKill Differential ForwardDifferential Flows BackendConformance ClockSkew ForwardRace KillPostgres KillSQLite PrunesOfReusedKeys ChildStartsTakeOneLockOrder ResetTakesOneLockOrder PrunesAtOnce TheSecondTryTakesOneLockOrder Journal'
+all=$(go test -list '^Test' . | grep '^Test' | grep -v '^TestMoneyLives')
+names=$({
+	for t in $long; do echo "$all" | grep "^Test$t\$" || true; done
+	echo "$all" | grep -vE "^Test($(echo "$long" | tr ' ' '|'))\$"
+} | awk -v i="$i" -v n="$n" 'NR % n == i % n')
+[ -n "$names" ]
+echo "part $i of $n: $(echo "$names" | wc -l) of $(echo "$all" | wc -l) tests"
+exec go test "$@" -run "^($(echo "$names" | paste -sd '|' -))\$" .

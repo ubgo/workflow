@@ -25,6 +25,15 @@ jobs:
   check:
     name: task check
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # a throwaway server of this job
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      WFTEST_PG_DSN: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -42,11 +51,18 @@ jobs:
       # it the task runs its commands directly.
       - name: task check (gofmt, vet, race tests of every module, Go minimum per module, doc checks)
         env:
-          WF_LIVES: apart # the job below
+          WF_LIVES: apart # the jobs below
+          WF_STORE: apart
         run: task check
 
-  lives:
-    name: money lives over SQL
+  # The store's own suite on SQLite and Postgres, and what one job takes of it.
+  store:
+    name: store ${{ matrix.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ['test:store PART=1/5', 'test:store PART=2/5', 'test:store PART=3/5', 'test:store PART=4/5', 'test:store PART=5/5', 'test:lives', 'test:measure']
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -67,4 +83,4 @@ jobs:
         with:
           version: 3.x
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - run: task test:lives
+      - run: task ${{ matrix.run }}
