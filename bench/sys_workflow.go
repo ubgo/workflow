@@ -1,3 +1,5 @@
+//go:build !v02
+
 package main
 
 import (
@@ -5,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -183,10 +184,6 @@ func (w *wfStore) close(ctx context.Context) error {
 	}
 	return err
 }
-
-// engineLog receives the engine's own log lines (warnings such as a failed
-// admission) when -engine-log names a file; nil discards them.
-var engineLog io.Writer
 
 // newEngine is the engine every measured worker runs: the defaults (poll 1 s,
 // lease 30 s) and a node name.

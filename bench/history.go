@@ -1,3 +1,5 @@
+//go:build !v02
+
 package main
 
 import (
@@ -13,12 +15,6 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
-)
-
-// What -grow takes.
-const (
-	growFill  = "fill"
-	growCalls = "calls"
 )
 
 const flowLong = "bench-long" // one run of very many saved calls

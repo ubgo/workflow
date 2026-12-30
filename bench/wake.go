@@ -1,16 +1,14 @@
+//go:build !v02
+
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,58 +17,16 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// What -wake takes.
-const (
-	wakeNotify = "notify"
-	wakePoll   = "poll"
-)
-
 // flowWake parks on one signal, whose value is when it was sent.
 const flowWake = "bench-wake"
 
 var wakeSignal = workflow.NewSignal[int64]("wake")
 
-// envSender, when set, makes the program the process that sends the signals.
-const envSender = "BENCH_SENDER"
-
-// wakeTarget is the target of design 13.6, with LISTEN/NOTIFY.
-const wakeTarget = 100 * time.Millisecond
-
-// wakes are the pass starts and what the bodies took.
-type wakes struct {
-	mu      sync.Mutex
-	started map[workflow.RunID]time.Time // the latest pass of each run
-	took    []time.Duration
-	seen    map[workflow.RunID]bool
-	twice   int
-	want    int
-	all     chan struct{}
-}
-
 func (w *wakes) observe(o journal.Observed) {
 	if o.Status != journal.RunRunning || o.Left != "" {
 		return
 	}
-	now := time.Now()
-	w.mu.Lock()
-	w.started[o.Run] = now
-	w.mu.Unlock()
-}
-
-// signalled is called by the body that took the signal: its pass is the
-// latest one of its run.
-func (w *wakes) signalled(run workflow.RunID, sent int64) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.seen[run] {
-		w.twice++
-		return
-	}
-	w.seen[run] = true
-	w.took = append(w.took, w.started[run].Sub(time.Unix(0, sent)))
-	if len(w.took) == w.want {
-		close(w.all)
-	}
+	w.begins(string(o.Run))
 }
 
 // scenarioWake: p.parked runs wait for a signal; another process, this
@@ -84,13 +40,13 @@ func scenarioWake(ctx context.Context, p params, pgs *pgServer) (res result, err
 	if err != nil {
 		return res, err
 	}
-	seen := &wakes{started: map[workflow.RunID]time.Time{}, seen: map[workflow.RunID]bool{}, want: p.parked, all: make(chan struct{})}
+	seen := newWakes(p.parked)
 	fl := workflow.Define(flowWake, func(ctx workflow.Ctx, _ msg) (int, error) {
 		sent, err := workflow.Wait(ctx, "w", wakeSignal)
 		if err != nil {
 			return 0, err
 		}
-		seen.signalled(workflow.Info(ctx).Ref.ID, sent)
+		seen.signalled(string(workflow.Info(ctx).Ref.ID), sent)
 		return 0, nil
 	}, workflow.Accepts(wakeSignal))
 	const poll = time.Second // the engine's default
@@ -122,50 +78,10 @@ func scenarioWake(ctx context.Context, p params, pgs *pgServer) (res result, err
 	}
 	heard := w.woken.Load()
 	l0 := load()
-	if err := w.sendFromAnother(ctx, p, ids); err != nil {
+	if err := p.sendFromAnother(ctx, w.dbName, w.dir, ids); err != nil {
 		return res, err
 	}
-	select {
-	case <-seen.all:
-	case <-time.After(p.timeout):
-		seen.mu.Lock()
-		defer seen.mu.Unlock()
-		return res, fmt.Errorf("%d of %d signals started a pass within %s", len(seen.took), p.parked, p.timeout)
-	case <-ctx.Done():
-		return res, ctx.Err()
-	}
-	if p.wake == wakeNotify && w.woken.Load() == heard {
-		return res, errors.New("no notification was heard: the worker polled")
-	}
-	seen.mu.Lock()
-	defer seen.mu.Unlock()
-	if seen.twice > 0 {
-		return res, fmt.Errorf("%d signals were taken by two passes", seen.twice)
-	}
-	took := seen.took
-	slices.Sort(took)
-	quick, _ := slices.BinarySearch(took, wakeTarget)
-	by := map[string]string{wakeNotify: "LISTEN/NOTIFY", wakePoll: "polling only"}[p.wake]
-	return one(txt(by), count(p.parked), txt(poll.String()), txt(p.sendGap.String()), dur(percentile(took, 50)), dur(percentile(took, 95)), dur(percentile(took, 99)),
-		dur(took[len(took)-1]), num(100*float64(quick)/float64(len(took)), 1, " %"), loads(l0)), nil
-}
-
-// sendFromAnother runs this program again as the sender and waits for it to
-// end. The ids go through its stdin, and the DSN through the environment.
-func (w *wfStore) sendFromAnother(ctx context.Context, p params, ids []string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	cmd := exec.CommandContext(ctx, exe, "-system", w.engine, "-pg-env", p.pgEnv, "-db", w.dbName, "-dir", w.dir, "-wake", p.wake, "-send-gap", p.sendGap.String())
-	cmd.Env = append(os.Environ(), envSender+"=1")
-	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n"))
-	var said strings.Builder
-	cmd.Stdout, cmd.Stderr = &said, &said
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("the sending process: %w: %s", err, strings.TrimSpace(said.String()))
-	}
-	return nil
+	return p.measureWakes(ctx, seen, l0, poll, func() bool { return w.woken.Load() > heard })
 }
 
 // sendMain is the sending process: it sends each run named on stdin the time
@@ -192,13 +108,7 @@ func sendMain(ctx context.Context, args []string, ids io.Reader) (err error) {
 		return err
 	}
 	eng := w.newEngine(engineStartOnly()...)
-	const phases = 10 // pauses of 0.5 to 1.4 times the gap, so sends fall on every part of a poll
-	lines := bufio.NewScanner(ids)
-	for i := 0; lines.Scan(); i++ {
-		time.Sleep(*gap/2 + *gap*time.Duration(i*7%phases)/phases)
-		if err := workflow.Send(ctx, eng, workflow.RunRef{Flow: flowWake, ID: workflow.RunID(lines.Text())}, wakeSignal, time.Now().UnixNano()); err != nil {
-			return fmt.Errorf("signal %d: %w", i, err)
-		}
-	}
-	return lines.Err()
+	return sendEach(ctx, ids, *gap, func(ctx context.Context, id string, sent int64) error {
+		return workflow.Send(ctx, eng, workflow.RunRef{Flow: flowWake, ID: workflow.RunID(id)}, wakeSignal, sent)
+	})
 }

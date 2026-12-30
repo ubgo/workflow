@@ -1,3 +1,5 @@
+//go:build !v02
+
 package main
 
 import (

@@ -1,3 +1,5 @@
+//go:build !v02
+
 package main
 
 import (
@@ -14,15 +16,6 @@ import (
 
 func (p params) open(ctx context.Context, pgs *pgServer) (*wfStore, error) {
 	return openStore(ctx, p.system, pgs, storeOpts{sqliteDir: p.sqliteDir})
-}
-
-// dbCPU is the CPU time the Postgres server has used so far, an error on
-// SQLite, which runs inside this process.
-func (p params) dbCPU(ctx context.Context, pgs *pgServer) (time.Duration, error) {
-	if p.system == "sqlite" {
-		return 0, errors.New("no database server")
-	}
-	return pgs.cpu(ctx)
 }
 
 // scenarioInsert: p.jobs plain jobs inserted from p.producers goroutines,
@@ -49,15 +42,7 @@ func scenarioInsert(ctx context.Context, p params, pgs *pgServer) (res result, e
 		}
 		enqueue = starter(jobFlow(flowJob, rec), w.newEngine(engineStartOnly()...))
 	}
-	if _, err := enqueueAll(ctx, enqueue, p.warm, p.producers, p.payload, kindWarm); err != nil {
-		return res, fmt.Errorf("warm-up: %w", err)
-	}
-	l0 := load()
-	d, err := enqueueAll(ctx, enqueue, p.jobs, p.producers, p.payload, kindTput)
-	if err != nil {
-		return res, err
-	}
-	return one(count(p.jobs), count(p.producers), secs(d), num(float64(p.jobs)/d.Seconds(), 0, ""), loads(l0)), nil
+	return p.measureInsert(ctx, enqueue)
 }
 
 // scenarioE2E: a backlog of p.backlog ready rows no measured worker takes,
@@ -116,33 +101,7 @@ func scenarioE2E(ctx context.Context, p params, pgs *pgServer) (res result, err 
 			return fmt.Sprint(n), err
 		}
 	}
-	if err := warmup(ctx, enqueue, rec, p.warm, p.payload, p.timeout); err != nil {
-		return res, fmt.Errorf("warm-up: %w", err)
-	}
-	l0 := load()
-	cpu0, dbErr := p.dbCPU(ctx, pgs)
-	tp, err := throughput(ctx, enqueue, rec, p.jobs, p.producers, p.payload, p.timeout)
-	if err != nil {
-		return res, fmt.Errorf("throughput: %w", err)
-	}
-	dbCPU, cpuErr := p.dbCPU(ctx, pgs)
-	dbErr = errors.Join(dbErr, cpuErr)
-	dbCPU -= cpu0
-	lat, err := latency(ctx, enqueue, rec, p.probes, p.payload, p.gap, p.span, p.timeout)
-	if err != nil {
-		return res, fmt.Errorf("latency: %w", err)
-	}
-	left, cerr := check()
-	if n := rec.bad.Load(); n > 0 {
-		return res, fmt.Errorf("%d jobs had an unknown phase", n)
-	}
-	perJob, busy := na(), na()
-	if dbErr == nil {
-		perJob = micros(dbCPU / time.Duration(p.jobs))
-		busy = num(dbCPU.Seconds()/tp.Took.Seconds(), 2, "")
-	}
-	return one(count(p.backlog), count(p.jobs), count(p.producers), count(p.conc), num(tp.EnqueuePerS, 0, ""), num(tp.E2EPerS, 0, ""),
-		dur(lat.P50), dur(lat.P95), dur(lat.P99), dur(lat.Max), perJob, busy, num(float64(tp.Dups), 0, ""), txt(left), secs(seeded), loads(l0)), cerr
+	return p.measureE2E(ctx, pgs, enqueue, rec, seeded, check)
 }
 
 // scenarioClaim (C5): the cost of one Claim of p.batch runs with p.backlog
@@ -350,15 +309,4 @@ func (w *wfStore) writes(ctx context.Context) (tableWrites, error) {
 	q := "SELECT coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del) FILTER (WHERE relname = $1), 0), coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del) FILTER (WHERE relname = $2), 0) FROM pg_stat_user_tables"
 	err := w.db().QueryRowContext(ctx, q, prefix+"records", prefix+"runs").Scan(&tw.records, &tw.runs)
 	return tw, err
-}
-
-type closer interface{ close(context.Context) error }
-
-// closeIf closes c when it was opened far enough to need it.
-func closeIf[C closer](ctx context.Context, c C) error {
-	var zero C
-	if any(c) == any(zero) {
-		return nil
-	}
-	return c.close(context.WithoutCancel(ctx))
 }

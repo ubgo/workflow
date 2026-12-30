@@ -182,10 +182,10 @@ tasks:
   # bench is its own module outside go.work (it imports River and the
   # database drivers), so vet and test do not reach it.
   bench:check:
-    desc: Vet the benchmark and run each of its scenarios small, on SQLite
+    desc: Vet the benchmark, with the one of v0.2 beside it, and run each scenario small, on SQLite
     dir: bench
     env: { GOWORK: 'off' }
-    cmds: ['go vet ./...', 'go test -count=1 ./...']
+    cmds: ['go vet ./...', 'go vet -modfile=v02.mod -tags v02 .', 'go test -count=1 ./...']
 
   legacy:build:
     desc: Compile the v0.2 library kept in legacy/ (never released, never part of check)

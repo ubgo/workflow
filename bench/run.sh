@@ -10,7 +10,8 @@
 #   BENCH_FLAGS='-jobs 500 -backlog 500' ...        flags added to every step
 #
 # The parts, in the order they run: insert-100k insert-1m e2e claim
-# admission calls wake limits goroutines history fanout sqlite.
+# admission calls wake limits goroutines history fanout sqlite
+# upgrade. The last measures v0.3 and the last v0.2 release side by side.
 #
 # A step that fails prints a FAILED row and its reason on stderr, the other
 # steps still run, and the script then ends with status 1.
@@ -19,7 +20,7 @@
 # `testlock machine-limits run -- sh run.sh`.
 set -u
 cd "$(dirname "$0")" || exit 1
-PARTS='insert-100k insert-1m e2e claim admission calls wake limits goroutines history fanout sqlite'
+PARTS='insert-100k insert-1m e2e claim admission calls wake limits goroutines history fanout sqlite upgrade'
 if [ $# -eq 0 ]; then
 	# shellcheck disable=SC2086 # one word each
 	set -- $PARTS
@@ -59,6 +60,15 @@ step() {
 	}
 }
 head() { step -header "$@"; }
+# both runs one measurement on this tree, then on the last v0.2 release.
+both() {
+	step "$@"
+	this=$BIN
+	BIN=$OUT/v02
+	[ "$1" != -header=true ] || shift
+	step "$@"
+	BIN=$this
+}
 title() { printf '\n## %s\n\n' "$1"; }
 
 # inserts <jobs>: one and eight producers, sqlstore and River.
@@ -140,6 +150,20 @@ run() {
 		# tried again: more passes than -max-passes, or no end at all.
 		step -scenario fanout -system postgres -items 100000 -workers 4 -pool 20 -lease 15m
 		step -scenario fanout -system river
+		;;
+	upgrade)
+		GOWORK=off go build -modfile=v02.mod -tags v02 -o "$OUT/v02" . || exit 1
+		title 'v0.3 beside v0.2: insert'
+		both -header=true -scenario insert -system postgres -jobs 100000 -producers 1
+		both -scenario insert -system postgres -jobs 100000 -producers 8
+		title 'v0.3 beside v0.2: end-to-end jobs'
+		both -header=true -scenario e2e -system postgres -jobs 10000
+		both -scenario e2e -system postgres -jobs 100000
+		title 'v0.3 beside v0.2: one limit key'
+		both -header=true -scenario limits -system postgres -runs 10000 -limit 10 -workers 8
+		title 'v0.3 beside v0.2: wake latency'
+		both -header=true -scenario wake -system postgres -parked 1000 -wake notify
+		both -scenario wake -system postgres -parked 1000 -wake poll
 		;;
 	sqlite)
 		title 'SQLite: claim'
