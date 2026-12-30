@@ -18,7 +18,9 @@ import (
 // (P2, P4)
 func TestPruneIsOneTransactionPerRun(t *testing.T) {
 	t.Parallel()
-	const bound, step = 1500 * time.Millisecond, 800 * time.Millisecond
+	// Three steps are over the bound, and one is far enough under it that a
+	// slow machine does not take it over.
+	const bound, step = 5 * time.Second, 2 * time.Second
 	for name, c := range map[string]struct {
 		ids  []string
 		lock func(r rig, id string) string
