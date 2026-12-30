@@ -3,8 +3,10 @@ package history_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,22 +109,37 @@ func TestWriteLive(t *testing.T) {
 	create(t, be, 2, time.Time{})
 	create(t, be, 2, time.Time{})
 	old := workflow.Define("f", func(workflow.Ctx, struct{}) (struct{}, error) { return struct{}{}, nil }, workflow.Version(1))
+	none := []workflow.Definition{}
 	for name, c := range map[string]struct {
-		bodies []workflow.Definition
-		opts   []history.LiveOption
-		want   int
+		flows []workflow.Definition
+		opts  []history.LiveOption
+		want  int
 	}{
-		"live versions":     {nil, nil, 3},
-		"one live, no done": {nil, []history.LiveOption{history.PerVersion(1), history.DoneSample(0)}, 1},
-		"and own bodies":    {[]workflow.Definition{old}, nil, 4},
+		"live versions":     {none, nil, 3},
+		"one live, no done": {none, []history.LiveOption{history.PerVersion(1), nil, history.DoneSample(0)}, 1},
+		"and own flows":     {[]workflow.Definition{old}, nil, 4},
 	} {
 		dir := filepath.Join(t.TempDir(), "histories")
-		n, err := history.WriteLive(t.Context(), be, dir, c.bodies, c.opts...)
+		n, err := history.WriteLive(t.Context(), be, dir, c.flows, c.opts...)
 		if err != nil || n != c.want {
 			t.Errorf("%s: wrote %d, %v, want %d", name, n, err, c.want)
 		}
 		if fs, err := os.ReadDir(dir); err != nil || len(fs) != c.want {
 			t.Errorf("%s: %d files, %v, want %d", name, len(fs), err, c.want)
 		}
+	}
+}
+
+// A program that forgets its flows would check less and not know it.
+func TestWriteLiveWithoutFlows(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "histories")
+	be := memory.New()
+	create(t, be, 1, time.Time{})
+	n, err := history.WriteLive(t.Context(), be, dir, nil)
+	if n != 0 || !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "all the flows") {
+		t.Errorf("wrote %d, %v; want ErrMisuse and what to give", n, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the folder: %v, want none", err)
 	}
 }

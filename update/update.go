@@ -93,7 +93,8 @@ func Poll(d time.Duration) AskOption { return pollOption(d) }
 // replyID is the id of the Run that answers the request.
 func replyID(request string) string { return "reply-" + request }
 
-// Ask sends q to the run and waits for its reply. A reply that fails is
+// Ask sends q to the run and waits for its reply. With an engine, h is
+// history.Of(eng), of package engine/history. A reply that fails is
 // returned as an error; a run that ends without one, ErrNoReply. A run seen
 // stopped before the send gets no request: Ask returns ErrNoReply at once. A
 // run that stops after that look (even before the send lands) keeps the
