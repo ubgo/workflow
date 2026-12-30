@@ -15,6 +15,12 @@ type PrunedPast struct {
 // stay.
 const lookAgainMax = 24 * time.Hour
 
+// LookAgainAt is when a prune up to before looks again at a generation that ended
+// then and could not go.
+func LookAgainAt(ended, before time.Time) time.Time {
+	return before.Add(min(before.Sub(ended)/8, lookAgainMax))
+}
+
 // OldestGeneration is when the oldest generation of a live run that PruneOld
 // has not taken ended by continuing; zero: it has none. While one had to stay
 // it is later, so that a run nothing can be done about is not read by every
@@ -148,7 +154,7 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 		i -= gone
 	}
 	if !stays.IsZero() {
-		st.LookAgain = before.Add(min(before.Sub(stays)/8, lookAgainMax))
+		st.LookAgain = LookAgainAt(stays, before)
 	}
 	kept := map[RunID]bool{}
 	for _, l := range st.Children {
@@ -192,13 +198,17 @@ func (st *RunState) toLines(i int, gen []int, stood map[[2]int]bool, below func(
 		p := st.Past[j]
 		runs := runsOf(links[attempt])
 		gave := len(v.undoings(func(_ Record, s Stretch) bool { return s.Generation == p.Generation && s.Attempt == attempt })) > 0
+		undid := ""
+		if gave {
+			undid = p.Instance
+		}
 		if !gave && len(runs) > 0 {
 			if gave, err = below(runs); err != nil {
 				return 0, err
 			}
 		}
 		st.Past[j] = &PastState{Generation: p.Generation, Attempt: attempt, Offerable: p.Offerable, Ended: p.Ended,
-			Pruned: &PrunedStretch{Stood: stood[[2]int{p.Generation, attempt}], Children: len(runs), Took: j == i && took, GaveBack: gave}}
+			Pruned: &PrunedStretch{Undid: undid, Stood: stood[[2]int{p.Generation, attempt}], Children: len(runs), Took: j == i && took, GaveBack: gave}}
 	}
 	st.Past = slices.DeleteFunc(st.Past, func(p *PastState) bool { return gone[p] })
 	return before, nil

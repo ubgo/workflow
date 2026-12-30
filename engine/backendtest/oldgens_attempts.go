@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 )
@@ -256,8 +257,68 @@ func oldgensGaveBack(t *testing.T, h Harness) {
 	f.wait(time.Second)
 	f.prune(10)
 	f.done(f.claimOne("child", fam.child))
-	var no *journal.ForwardError
-	if _, err := f.be.Reset(f.ctx, fam.parent, f.operator(fam.parent), journal.ResetRequest{From: "pay#0"}); !errors.As(err, &no) {
-		t.Fatalf("a reset over a child whose pruned generation gave something back: %v; want it refused", err)
+	refused := func(id workflow.RunID, from, why string) {
+		t.Helper()
+		l := f.operator(id)
+		var no *journal.ForwardError
+		if _, err := f.be.Reset(f.ctx, id, l, journal.ResetRequest{From: from}); !errors.As(err, &no) {
+			t.Fatalf("%s: %v; want the reset refused", why, err)
+		}
+		f.no("give the run back", only(f.be.Settle(f.ctx, l, journal.Settlement{Run: id, Abandon: true})))
 	}
+	refused(fam.parent, "pay#0", "a child whose pruned generation gave something back")
+
+	// A child of a pruned generation that gave back what it did: nobody names it any more.
+	refund := call("refund#0", "kid#0", 1, journal.StatusDone, false)
+	id := f.one("above")
+	c := f.claimOne("above", id)
+	kid := f.callTo(c, "kid#0", "late", "kid", detached).ID
+	k = f.claimOne("late", kid)
+	f.no("put", f.be.Put(f.ctx, kid, k.Lease, pay))
+	f.no("put", f.be.Put(f.ctx, id, c.Lease, refund))
+	f.goOn(c)
+	cut := f.pastNow()
+	f.done(k)
+	refused(kid, journal.FromStart, "a child whose call was given back")
+	f.pruneTo(cut)
+	if past := f.history(id); past[0].Pruned == nil {
+		t.Fatalf("the history is %+v, want a line", past)
+	}
+	refused(kid, journal.FromStart, "a child whose call was given back in a generation pruned since")
+
+	// A run let go by a pruned generation gives something back later: it is still below.
+	id = f.one("over")
+	c = f.claimOne("over", id)
+	kid = f.callTo(c, "kid#0", "between", "kid", detached).ID
+	k = f.claimOne("between", kid)
+	low := f.callTo(k, "sub#0", "under", "sub", detached).ID
+	f.goOn(k)
+	cut = f.pastNow()
+	f.done(f.claimOne("under", low))
+	f.pruneTo(cut)
+	f.reset(low, journal.ResetRequest{From: journal.FromBody})
+	g := f.claimOne("under", low)
+	f.no("put", f.be.Put(f.ctx, low, g.Lease, pay, call("refund#0", "pay#0", 1, journal.StatusDone, false)))
+	f.done(g)
+	f.done(f.claimOne("between", kid))
+	f.goOn(c)
+	f.wait(time.Second)
+	f.prune(10)
+	if past := f.history(id); past[0].Pruned == nil || !past[0].Pruned.GaveBack {
+		t.Fatalf("the history is %+v (%+v), want a line that says something was given back", past, past[0].Pruned)
+	}
+}
+
+// pastNow is a time after all that was done and before what follows.
+func (f *fixture) pastNow() time.Time {
+	f.wait(time.Second)
+	defer f.wait(time.Second)
+	return f.now()
+}
+
+// pruneTo prunes what ended before the time.
+func (f *fixture) pruneTo(before time.Time) {
+	f.t.Helper()
+	_, err := f.pruner().Prune(f.ctx, engine.PruneRequest{Before: before, N: 10})
+	f.no("prune", err)
 }

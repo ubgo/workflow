@@ -11,6 +11,12 @@ import (
 // pruneOld prunes the old generations of up to N live runs, the oldest first.
 func (b *Backend) pruneOld(req engine.PruneRequest) error {
 	n, ids := 0, b.sortedIDs()
+	kids := map[workflow.RunID][]workflow.RunID{} // by the run that made them: a child let go has no link
+	for _, id := range ids {
+		if p := b.runs[id].Parent; p != nil {
+			kids[p.Run] = append(kids[p.Run], id)
+		}
+	}
 	slices.SortStableFunc(ids, func(x, y workflow.RunID) int {
 		return b.runs[x].OldestGeneration().Compare(b.runs[y].OldestGeneration())
 	})
@@ -20,10 +26,10 @@ func (b *Backend) pruneOld(req engine.PruneRequest) error {
 		}
 		got, err := journal.PruneOld(b.runs[id], req.Before, journal.Below{
 			Final: func(ids []workflow.RunID) (bool, error) {
-				return !b.anyBelow(ids, map[workflow.RunID]bool{}, func(st *journal.RunState) bool { return !st.Status.Ended() }), nil
+				return !b.anyBelow(kids, ids, map[workflow.RunID]bool{}, func(st *journal.RunState) bool { return !st.Status.Ended() }), nil
 			},
 			GaveBack: func(ids []workflow.RunID) (bool, error) {
-				return b.anyBelow(ids, map[workflow.RunID]bool{}, (*journal.RunState).GaveBack), nil
+				return b.anyBelow(kids, ids, map[workflow.RunID]bool{}, (*journal.RunState).GaveBack), nil
 			},
 		})
 		if err != nil {
@@ -43,7 +49,7 @@ func (b *Backend) pruneOld(req engine.PruneRequest) error {
 }
 
 // anyBelow reports whether one of the runs, or one below them, is so.
-func (b *Backend) anyBelow(ids []workflow.RunID, seen map[workflow.RunID]bool, so func(*journal.RunState) bool) bool {
+func (b *Backend) anyBelow(kids map[workflow.RunID][]workflow.RunID, ids []workflow.RunID, seen map[workflow.RunID]bool, so func(*journal.RunState) bool) bool {
 	for _, id := range ids {
 		st := b.runs[id]
 		if st == nil || seen[id] {
@@ -53,16 +59,7 @@ func (b *Backend) anyBelow(ids []workflow.RunID, seen map[workflow.RunID]bool, s
 		if so(st) {
 			return true
 		}
-		var below []workflow.RunID
-		for _, l := range st.Children {
-			below = append(below, l.Run)
-		}
-		for _, p := range st.Past {
-			for _, l := range p.Children {
-				below = append(below, l.Run)
-			}
-		}
-		if b.anyBelow(below, seen, so) {
+		if b.anyBelow(kids, kids[id], seen, so) {
 			return true
 		}
 	}

@@ -465,6 +465,11 @@ func (p *ResetPlan) gaveBackAbove(v View, read ReadRun) (why []string, err error
 		if err != nil {
 			return nil, err
 		}
+		for _, s := range up.Past { // the links of a pruned generation are gone, and all it gave back may be this run's
+			if named && s.Pruned != nil && s.Pruned.Undid == at.Instance {
+				why = append(why, fmt.Sprintf("generation %d of run %s, above this one, which made %s and was pruned, gave something back, or may have", s.Generation, up.Run, at.Key))
+			}
+		}
 		for _, s := range up.stretches() {
 			for _, l := range s.Children {
 				if l.Run != v.Run {

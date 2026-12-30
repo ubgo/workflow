@@ -20,11 +20,11 @@ var errHeld = errors.New("sqlstore: held by another write")
 // pruneOld prunes the old generations of up to N live runs (design 4.18), the
 // oldest first, each run in a transaction of its own. It takes at most half of
 // the time the call has, and one run at most a quarter: a run that fails, or is
-// too slow, is logged and left, and never stops the prune of the others or of
-// whole runs.
+// too slow, is logged and put off, and never stops the prune of the others, now or
+// at the next call, or of whole runs.
 func (b *Backend) pruneOld(ctx context.Context, req engine.PruneRequest) error {
 	s := b.s
-	one := time.Duration(0)
+	one, whole := time.Duration(0), ctx
 	if end, ok := ctx.Deadline(); ok {
 		one = time.Until(end) / 4
 		var cancel context.CancelFunc
@@ -60,13 +60,25 @@ func (b *Backend) pruneOld(ctx context.Context, req engine.PruneRequest) error {
 			switch {
 			case errors.Is(err, errHeld):
 			case err != nil:
-				s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a run's old generations stay until the next prune", slog.String("run", id), slog.String("error", err.Error()))
+				s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a run's old generations stay for now", slog.String("run", id), slog.String("error", err.Error()))
+				b.putOff(whole, id, ends[i], req.Before)
 			case took:
 				left--
 			}
 		}
 	}
 	return nil
+}
+
+// putOff leaves a run whose old generations could not be pruned for as long as
+// one whose generation had to stay (journal.PruneOld), or until its next write.
+func (b *Backend) putOff(ctx context.Context, id string, end int64, before time.Time) {
+	s := b.s
+	_ = s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+		_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRuns)+" SET old_gen = ? WHERE id IN (SELECT id FROM "+s.name(tblRuns)+" WHERE id = ? AND old_gen = ?"+s.skipLocked()+")"),
+			nanos(journal.LookAgainAt(time.Unix(0, end), before)), id, end)
+		return err
+	}) // best effort: it is tried again at the next call then
 }
 
 func (b *Backend) pruneRun(ctx context.Context, id journal.RunID, before time.Time, within time.Duration) (took bool, err error) {

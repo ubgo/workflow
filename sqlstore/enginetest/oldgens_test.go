@@ -167,6 +167,9 @@ func TestOneBadRunStopsNoPrune(t *testing.T) {
 		if n := r.prune(10); n != 2 || r.lines(good) != 1 {
 			t.Fatalf("beside a run nobody can read the prune took %d runs and left %d lines, want the let-go child and %s, and 1", n, r.lines(good), ended)
 		}
+		if n := r.count("SELECT COUNT(*) FROM " + runsTable(e, r.loc) + " WHERE id = '" + string(bad) + "' AND old_gen > " + strconv.FormatInt(r.clk.Now().UnixNano(), 10)); n != 1 {
+			t.Fatal("the next prune tries that run first again")
+		}
 	})
 }
 
