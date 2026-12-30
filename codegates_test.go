@@ -24,10 +24,6 @@ type long struct {
 }
 
 var longFuncs = map[string]long{
-	"..begin":                           {98, "the one decision table of a call: every state its record can be in"},
-	"..try":                             {130, "one try of an action, in order: the save before it, the action, the save after it"},
-	"..pass.ending":                     {85, "the one place that says how a pass ends"},
-	"..Spawn":                           {93, "checks every item before it saves anything"},
 	"journal.Store.Begin":               {104, "the lease step: one transaction whose order is the rule"},
 	"journal.Store.Settle":              {82, "the settle step: one transaction whose order is the rule"},
 	"journal.ResetPlan.describe":        {83, "one pass over the calls that sorts each into the plan's lists"},

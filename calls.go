@@ -285,6 +285,10 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 // try runs one try of a call and saves how it went. The call is in flight until
 // that is saved: a pass that is being stopped waits for it, so what ran is not
 // made again.
+//
+// The order is the rule: the Befores, the save that the try runs, the action,
+// the After, the save of how it ended. A worker that dies anywhere in it leaves
+// a record that says whether the action may have acted.
 func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	var zero T
 	p := sc.p
@@ -293,127 +297,175 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 		return zero, err
 	}
 	defer release()
+	t := p.newAttempt(ctx, sc, r, w.retry)
+	defer t.unwound()
+	if err := t.start(); err != nil {
+		return zero, err
+	}
+	t.running = true
+	v, terr := runTry(t.ctx, sc, w)
+	t.running = false
+	if terr != nil {
+		return zero, t.failed(terr)
+	}
+	if err := saveResult(t, v, w.timeout); err != nil {
+		return zero, err
+	}
+	kept, err := savedResult[T](p, t.r)
+	if probe := seal.ProbeOf(p.base); probe != nil && err == nil {
+		if field, lost := seal.Lost(v, kept); lost {
+			probe.Lossy(t.r.Key, field, v, kept)
+		}
+	}
+	return kept, err
+}
+
+// attempt is one try on its way from the Befores to the save of how it ended.
+// Its Afters run exactly once whatever ends it, before its end is saved or the
+// run parks (4.2).
+type attempt struct {
+	p       *pass
+	sc      *scope
+	r       journal.Record
+	policy  RetryPolicy
+	info    CallInfo
+	ctx     context.Context // the action's, with the values of the Befores
+	watched bool            // the Afters ran
+	running bool            // the action is running: if the try unwinds now, the action ended its goroutine
+	own     error           // what the try failed with
+}
+
+// newAttempt runs the Befores: before the try is marked running, and
+// watch-only like the Afters, so neither changes what the try does or how it is
+// saved (4.2).
+func (p *pass) newAttempt(ctx Ctx, sc *scope, r journal.Record, policy RetryPolicy) *attempt {
 	key := runCallKey(p.run.Instance, r.ID, r.Attempt)
 	if r.Kind == journal.KindDo {
 		key = journal.WithDecline(r.Request, p.run.Declines[r.Request])
 	}
-	// The Befores run before the try is marked running, and the Afters exactly
-	// once when it ends, before its end is saved or the run parks (4.2): hooks
-	// are watch-only, so neither changes what the try does or how it is saved.
-	info := CallInfo{Run: p.req.Run, Pass: p.req.Pass, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries}
-	hctx := p.before(callCtx{Context: ctx, cs: p.callState(key)}, info)
-	watched := false
-	afterSaved := func(saved *journal.SavedError) {
-		if !watched {
-			watched = true
-			p.after(hctx, info, saved)
-		}
+	t := &attempt{p: p, sc: sc, r: r, policy: policy,
+		info: CallInfo{Run: p.req.Run, Pass: p.req.Pass, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries}}
+	t.ctx = p.before(callCtx{Context: ctx, cs: p.callState(key)}, t.info)
+	return t
+}
+
+// after runs the Afters with the try's error as it is saved, unless they ran.
+func (t *attempt) after(saved *journal.SavedError) {
+	if !t.watched {
+		t.watched = true
+		t.p.after(t.ctx, t.info, saved)
 	}
-	ended := func(err error) {
-		if !watched {
-			saved, _ := p.saveAny(err, "in the try's error")
-			afterSaved(saved)
-		}
+}
+
+// ended is after for an error that is not saved with the call.
+func (t *attempt) ended(err error) {
+	if !t.watched {
+		saved, _ := t.p.saveAny(err, "in the try's error")
+		t.after(saved)
 	}
-	// failed ends a try that failed: its error is read once, before the After
-	// (judge), so the After sees what is saved and nothing later reads the
-	// live error again. A pass that is stopping saves nothing of it, and does
-	// not ask the clock; when the clock fails, the try unwinds, and its After
-	// still gets its own error.
-	var own error
-	failed := func(terr error) (T, error) {
-		own = terr
-		if ie := p.interrupted(); ie != nil {
-			ended(terr)
-			return zero, p.halt(ie)
-		}
-		now, err := p.clock()
-		if err != nil {
-			ended(terr)
-			return zero, err
-		}
-		v := p.judge(r, w.retry, now, terr)
-		afterSaved(v.saved)
-		if ie := p.interrupted(); ie != nil { // stopped while the After ran: the record stays running, and the call runs again under its key
-			return zero, p.halt(ie)
-		}
-		return zero, p.failedTry(sc, r, w.retry, v, now)
+}
+
+// unwound is deferred: a try that unwound past every end of its own (a store
+// error halted it) still runs its Afters, once.
+func (t *attempt) unwound() {
+	if t.watched {
+		return
 	}
-	running := false // the action is running: if the try unwinds now, the action ended its goroutine
-	defer func() {   // the try unwound past every end below (a store error halted it): its After still runs, once
-		if !watched {
-			switch {
-			case running:
-				ended(errOwnGoroutine)
-			case own != nil:
-				ended(own)
-			default:
-				ended(p.stopCause(nil))
-			}
-		}
-	}()
+	switch {
+	case t.running:
+		t.ended(errOwnGoroutine)
+	case t.own != nil:
+		t.ended(t.own)
+	default:
+		t.ended(t.p.stopCause(nil))
+	}
+}
+
+// start saves that the action runs, after everything that can still keep it
+// from running: a panic of host code, a stop of the pass, a clock that fails, a
+// policy whose Until has passed. Nothing runs before that save.
+func (t *attempt) start() error {
+	p := t.p
 	if hp := p.hooked.Load(); hp != nil {
-		ended(*hp)
-		return zero, p.halt(*hp)
+		t.ended(*hp)
+		return p.halt(*hp)
 	}
 	if ie := p.interrupted(); ie != nil || p.fault.Load() != nil { // the pass was stopped, or lost its run, while the Befores ran: nothing runs
-		ended(p.stopCause(ie))
-		return zero, p.halt(ie)
+		t.ended(p.stopCause(ie))
+		return p.halt(ie)
 	}
 	// The call's clocks start once the Befores returned: a Before may block
 	// (a person asked at a prompt, design 4.2), and that time counts against
 	// neither the call's Timeout (runTry starts it) nor its retry window.
 	start, err := p.clock()
 	if err != nil {
-		ended(err)
-		return zero, err
+		t.ended(err)
+		return err
 	}
-	if saved, over := p.tooLate(&r, w.retry, start); over { // the Befores blocked past Until
-		afterSaved(saved)
-		return zero, p.failSaved(r, saved, false)
+	if saved, over := p.tooLate(&t.r, t.policy, start); over { // the Befores blocked past Until
+		t.after(saved)
+		return p.failSaved(t.r, saved, false)
 	}
-	if r.Started.IsZero() {
-		r.Started = start
+	if t.r.Started.IsZero() {
+		t.r.Started = start
 	}
-	r.Unsure = r.Unsure || mayHaveActed(r)
-	r.Status, r.WakeAt, r.Definite = journal.StatusRunning, time.Time{}, false
-	if err := p.put(r); err != nil {
-		ended(err)
-		return zero, err
+	t.r.Unsure = t.r.Unsure || mayHaveActed(t.r) // reads the Status of the try before, so it comes before the next line
+	t.r.Status, t.r.WakeAt, t.r.Definite = journal.StatusRunning, time.Time{}, false
+	if err := p.put(t.r); err != nil {
+		t.ended(err)
+		return err
 	}
-	running = true
-	v, terr := runTry(hctx, sc, w)
-	running = false
-	if terr != nil {
-		return failed(terr)
+	return nil
+}
+
+// failed ends a try that failed: its error is read once, before the After
+// (judge), so the After sees what is saved and nothing later reads the
+// live error again. A pass that is stopping saves nothing of it, and does
+// not ask the clock; when the clock fails, the try unwinds, and its After
+// still gets its own error.
+func (t *attempt) failed(terr error) error {
+	p := t.p
+	t.own = terr
+	if ie := p.interrupted(); ie != nil {
+		t.ended(terr)
+		return p.halt(ie)
 	}
+	now, err := p.clock()
+	if err != nil {
+		t.ended(terr)
+		return err
+	}
+	v := p.judge(t.r, t.policy, now, terr)
+	t.after(v.saved)
+	if ie := p.interrupted(); ie != nil { // stopped while the After ran: the record stays running, and the call runs again under its key
+		return p.halt(ie)
+	}
+	return p.failedTry(t.sc, t.r, t.policy, v, now)
+}
+
+// saveResult saves the call as done with v, the After before the save. A
+// result nobody can keep is a failure of the call, never as a definite no,
+// since the work ran.
+func saveResult[T any](t *attempt, v T, timeout time.Duration) error {
+	p := t.p
 	b, err := encodeResult(v)
 	if err != nil {
-		r.Tries++
+		t.r.Tries++
 		saved, _ := p.saveAny(unsavedError{fmt.Errorf("the result: %w", err)}, "in the call's error")
-		afterSaved(saved)
-		return zero, p.failSaved(r, saved, false) // the work ran: no definite no
+		t.after(saved)
+		return p.failSaved(t.r, saved, false) // the work ran: no definite no
 	}
-	if err := p.sealOutput(&r, b, w.timeout); err != nil {
-		return failed(unsealedError(err))
+	if err := p.sealOutput(&t.r, b, timeout); err != nil {
+		return t.failed(unsealedError(err))
 	}
 	end, err := p.clock()
 	if err != nil {
-		ended(err)
-		return zero, err
+		t.ended(err)
+		return err
 	}
-	r.Status, r.Definite, r.Err, r.Ended, r.Tries, r.Writer = journal.StatusDone, true, nil, end, r.Tries+1, writerOf[T](p.flow, p.version)
-	ended(nil)
-	if err := p.put(r); err != nil {
-		return zero, err
-	}
-	kept, err := savedResult[T](p, r)
-	if probe := seal.ProbeOf(p.base); probe != nil && err == nil {
-		if field, lost := seal.Lost(v, kept); lost {
-			probe.Lossy(r.Key, field, v, kept)
-		}
-	}
-	return kept, err
+	t.r.Status, t.r.Definite, t.r.Err, t.r.Ended, t.r.Tries, t.r.Writer = journal.StatusDone, true, nil, end, t.r.Tries+1, writerOf[T](p.flow, p.version)
+	t.ended(nil)
+	return p.put(t.r)
 }
 
 // sealOutput seals a record's result under the host's codec, whatever codec

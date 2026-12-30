@@ -594,6 +594,9 @@ func (p *pass) ranAny() bool {
 	return false
 }
 
+// ending decides how the pass ended (p.mu held throughout). The first that holds
+// wins: a fault, whatever the body made of it; a history the code did not
+// follow; a park; what the body returned.
 func (p *pass) ending(end bodyEnd) journal.PassResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -606,75 +609,95 @@ func (p *pass) ending(end bodyEnd) journal.PassResult {
 	if ie := p.interrupted(); ie != nil && fault == nil && (!end.returned || end.err != nil) {
 		fault = &ie // the body stopped because its ctx did
 	}
-	fail := func(as journal.PassEnd, err error) journal.PassResult {
-		out.Saved, err = p.saveAny(err, "in the run's error")
-		out.End, out.Err = as, err
-		return out
-	}
 	if fault != nil {
-		res, _ := contained(*fault, "in the run's error", func(err error, _ bool) journal.PassResult {
-			res := out
-			res.End = faultEnd(err)
-			if res.End == journal.PassFailed && p.flowCall != "" {
-				res.Anchor = p.anchor(err)
-			}
-			if res.End == journal.PassLost {
-				res.GaveBack = isGiveBack(err)
-				var missing *journal.MissingKeyError
-				if errors.As(err, &missing) {
-					res.NeedsKey = []string{missing.Need}
-				}
-			}
-			res.Err, res.Saved = err, p.save(err)
-			return res
-		})
-		return res
+		return p.stoppedAt(out, *fault)
 	}
 	switch {
 	case p.parked > 0 && len(p.pending) > 0 && !p.abandoned:
-		return fail(journal.PassChanged, p.unreachedError("the flow parked while"))
+		return p.endedAs(out, journal.PassChanged, p.unreachedError("the flow parked while"))
 	case p.parked > 0 && !end.panicked: // one in a defer, after the park or a ContinueAsNew, fails the run
 		out.End, out.WakeAt, out.Waiting = journal.PassWaiting, p.wakeAt, p.waits
 		return out
 	case !end.returned && p.next == nil:
-		return fail(journal.PassFailed, errors.New("workflow: the flow's body ended its own goroutine"))
+		return p.endedAs(out, journal.PassFailed, errors.New("workflow: the flow's body ended its own goroutine"))
 	case len(p.pending) > 0:
-		return fail(journal.PassChanged, p.unreachedError("the flow returned while"))
+		return p.endedAs(out, journal.PassChanged, p.unreachedError("the flow returned while"))
 	case p.next != nil && !end.panicked:
 		if err := p.forgotten(); err != nil {
-			return fail(journal.PassChanged, err)
+			return p.endedAs(out, journal.PassChanged, err)
 		}
 		out.End, out.Continue = journal.PassContinued, p.next
 		return out
 	case end.err != nil && p.flowCall == "":
 		return p.jobFailed(out, end.err)
-	case end.err != nil: // the body's error is read only under contained
-		res, _ := contained(end.err, "in the flow's error", func(err error, _ bool) journal.PassResult {
-			res := out
+	case end.err != nil:
+		return p.flowFailed(out, end.err)
+	}
+	return p.returned(out, end.out)
+}
+
+// endedAs is the end of a pass with an error.
+func (p *pass) endedAs(out journal.PassResult, as journal.PassEnd, err error) journal.PassResult {
+	out.Saved, err = p.saveAny(err, "in the run's error")
+	out.End, out.Err = as, err
+	return out
+}
+
+// stoppedAt is the end of a pass that stopped at a fault (p.mu held).
+func (p *pass) stoppedAt(out journal.PassResult, fault error) journal.PassResult {
+	res, _ := contained(fault, "in the run's error", func(err error, _ bool) journal.PassResult {
+		res := out
+		res.End = faultEnd(err)
+		if res.End == journal.PassFailed && p.flowCall != "" {
 			res.Anchor = p.anchor(err)
-			if res.Anchor != "" && !wrapsCall(err, res.Anchor) {
-				err = fmt.Errorf("%w (this error wraps no failed call, so a reset starts from the last one that failed, %s; wrap a call's error with %%w)", err, res.Anchor)
+		}
+		if res.End == journal.PassLost {
+			res.GaveBack = isGiveBack(err)
+			var missing *journal.MissingKeyError
+			if errors.As(err, &missing) {
+				res.NeedsKey = []string{missing.Need}
 			}
-			res.End, res.Err, res.Saved = journal.PassFailed, err, p.save(err)
-			return res
-		})
+		}
+		res.Err, res.Saved = err, p.save(err)
 		return res
-	}
+	})
+	return res
+}
+
+// flowFailed is the end of a flow whose body returned an error, which is read
+// only under contained (p.mu held).
+func (p *pass) flowFailed(out journal.PassResult, err error) journal.PassResult {
+	res, _ := contained(err, "in the flow's error", func(err error, _ bool) journal.PassResult {
+		res := out
+		res.Anchor = p.anchor(err)
+		if res.Anchor != "" && !wrapsCall(err, res.Anchor) {
+			err = fmt.Errorf("%w (this error wraps no failed call, so a reset starts from the last one that failed, %s; wrap a call's error with %%w)", err, res.Anchor)
+		}
+		res.End, res.Err, res.Saved = journal.PassFailed, err, p.save(err)
+		return res
+	})
+	return res
+}
+
+// returned is the end of a body that returned its result, plain (p.mu held).
+// What is still owed is asked first: a run that forgot it does not end, whatever
+// the codec says of the result.
+func (p *pass) returned(out journal.PassResult, plain []byte) journal.PassResult {
 	if err := p.forgotten(); err != nil {
-		return fail(journal.PassChanged, err)
+		return p.endedAs(out, journal.PassChanged, err)
 	}
-	b, err := p.seal("", journal.PayloadOutput, end.out, 0)
+	b, err := p.seal("", journal.PayloadOutput, plain, 0)
 	if err != nil {
 		switch ie := p.interrupted(); {
 		case ie != nil:
-			return fail(faultEnd(ie), ie)
+			return p.endedAs(out, faultEnd(ie), ie)
 		case p.flowCall == "": // the job's work is done, and its result is not kept
 			return p.jobFailed(out, unsealedError(err))
 		case isGiveBack(err): // every call is saved: the next pass only returns again
 			out.GaveBack = true
-			return fail(journal.PassLost, err)
+			return p.endedAs(out, journal.PassLost, err)
 		}
-		return fail(journal.PassFailed, err)
+		return p.endedAs(out, journal.PassFailed, err)
 	}
 	out.End, out.Output, out.Codec, out.Writer = journal.PassDone, b, p.codec.Name(), p.writer
 	return out

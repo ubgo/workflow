@@ -50,38 +50,77 @@ const howToBump = "the history must match the code exactly: raise the flow's Ver
 // begin finds a call's record, or decides that the call is new and may run.
 // It returns an error only in a goroutine the pass did not start; in the
 // pass's own, a fault or a park unwinds.
+//
+// Its stages are in this order for a reason: a call the pass does not take
+// (admit) leaves no trace in what the pass counts; a call is new only once every
+// saved record was reached (place); and an input is hashed under this host's
+// key only for a call that has no record to compare it with.
 func begin(ctx Ctx, c call) (match, error) {
+	sc, err := admit(ctx, c)
+	if err != nil {
+		return match{}, err
+	}
+	p := sc.p
+	m, err := p.place(ctx, sc, c)
+	if err != nil {
+		return m, err
+	}
+	if m.found {
+		if err := p.sameCall(m, c); err != nil {
+			return m, p.halt(err)
+		}
+	} else if p.req.Replay { // the code needs more than the history holds
+		return m, p.halt(&journal.ReplayEnd{Key: m.key, Kind: c.kind})
+	}
+	if c.canon != nil && m.rec.InputFP == "" && !p.req.Replay { // new, or a call whose input could not be hashed yet
+		return p.hashInput(m, c)
+	}
+	return m, nil
+}
+
+// admit reports whether this goroutine may make the call now, and marks the
+// body as a flow. A pass that is stopping says so before anything is said of
+// the call itself: what is wrong with it then does not decide the run's end.
+func admit(ctx Ctx, c call) (*scope, error) {
 	if sc, ok := scopeIn(ctx); ok {
 		sc.tell() // before any answer that the run is stopping, or over
 	}
 	sc, err := scopeOf(ctx)
 	if err != nil {
-		return match{}, err
+		return nil, err
 	}
-	p, m := sc.p, match{sc: sc}
+	p := sc.p
 	switch {
 	case p.fault.Load() != nil || p.unwinding(sc):
-		return m, p.halt(nil) // the run is stopping: this call never runs
+		return nil, p.halt(nil) // the run is stopping: this call never runs
 	case p.interrupted() != nil:
-		return m, p.halt(p.interrupted())
+		return nil, p.halt(p.interrupted())
 	}
 	if err := sc.checkGoroutine(); err != nil {
-		return m, err
+		return nil, err
 	}
 	if err := sc.checkBusy(); err != nil {
-		return m, err
+		return nil, err
 	}
 	if err := validID("id", c.id); err != nil {
-		return m, p.halt(err)
+		return nil, p.halt(err)
 	}
 	if sc.branch && c.kind != journal.KindDo && c.kind != journal.KindRun && c.kind != journal.KindEvent {
-		return m, p.halt(fmt.Errorf("%w: %s %s inside a Go branch, which runs Do, Run and Event only: work that waits runs in a child run", ErrMisuse, c.kind, c.id))
+		return nil, p.halt(fmt.Errorf("%w: %s %s inside a Go branch, which runs Do, Run and Event only: work that waits runs in a child run", ErrMisuse, c.kind, c.id))
 	}
 	if c.kind != journal.KindEvent {
 		if err := p.becomeFlow(string(c.kind) + " " + c.id); err != nil {
-			return m, err
+			return nil, err
 		}
 	}
+	return sc, nil
+}
+
+// place gives the call its position and finds the record there. One with no
+// record waits here until the pass's other goroutines reached every saved
+// record, and is refused when the history is full.
+func (p *pass) place(ctx Ctx, sc *scope, c call) (match, error) {
+	m := match{sc: sc}
 	count := ""
 	if c.canon != nil { // never saved, so this process's own hash does
 		count = fmt.Sprintf("%s %s %x", c.kind, c.id, sha256.Sum256(c.canon))
@@ -127,25 +166,24 @@ func begin(ctx Ctx, c call) (match, error) {
 	if full {
 		return m, p.halt(fmt.Errorf("workflow: call %s would grow the history past its limit (%d records, %d bytes of results), which every pass reads: run the work in child runs (Call, Spawn), or continue as new", m.key, p.limits.Records, p.limits.Bytes))
 	}
-	if m.found {
-		if err := p.sameCall(m, c); err != nil {
-			return m, p.halt(err)
-		}
-	} else if p.req.Replay { // the code needs more than the history holds
-		return m, p.halt(&journal.ReplayEnd{Key: m.key, Kind: c.kind})
+	return m, nil
+}
+
+// hashInput gives a new call the hash and the fingerprint of its input. A codec
+// that fails while the pass is being stopped, or that cannot work now, says
+// nothing about the call; any other failure is the call's own (match.bad).
+func (p *pass) hashInput(m match, c call) (match, error) {
+	var err error
+	if m.hash, err = hashUnder(p.store, p.codec, p.run.KeyHash, c.canon); err == nil {
+		m.fp, err = fingerprint(p.store, p.codec, keyHashScheme(p.codec), c.canon)
 	}
-	if c.canon != nil && m.rec.InputFP == "" && !p.req.Replay { // new, or a call whose input could not be hashed yet
-		if m.hash, err = hashUnder(p.store, p.codec, p.run.KeyHash, c.canon); err == nil {
-			m.fp, err = fingerprint(p.store, p.codec, keyHashScheme(p.codec), c.canon)
-		}
-		if ie := p.interrupted(); err != nil && ie != nil {
-			return m, p.halt(ie)
-		}
-		if isGiveBack(err) {
-			return m, p.halt(err)
-		}
-		m.bad = err
+	if ie := p.interrupted(); err != nil && ie != nil {
+		return m, p.halt(ie)
 	}
+	if isGiveBack(err) {
+		return m, p.halt(err)
+	}
+	m.bad = err
 	return m, nil
 }
 

@@ -367,53 +367,19 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 	if undoes := compensates(ctx); undoes != "" { // it would count as done once its children exist, not once they undid anything
 		return none, misuse(ctx, fmt.Errorf("%w: Spawn %s on a Compensating ctx, to undo %s: make each item a Call", ErrMisuse, id, undoes))
 	}
-	canons := make([]json.RawMessage, len(ins))
-	for i, in := range ins {
-		c, err := canonical(in)
-		if err != nil {
-			return none, misuse(ctx, fmt.Errorf("item %d: %w", i, err))
-		}
-		canons[i] = c
-	}
-	list, err := marshal(canons)
+	canons, list, err := canonicalList(ins)
 	if err != nil {
-		return none, misuse(ctx, fmt.Errorf("%w: %w", ErrMisuse, err))
+		return none, misuse(ctx, err)
 	}
-	m, err := begin(ctx, call{id: id, kind: journal.KindSpawn, what: set.identity(child.Name()), canon: list})
+	c := call{id: id, kind: journal.KindSpawn, what: set.identity(child.Name()), canon: list}
+	m, err := begin(ctx, c)
 	if err != nil {
 		return none, err
 	}
-	p, r := m.sc.p, m.rec
-	if !m.found {
-		now, err := p.clock()
-		if err != nil {
-			return none, err
-		}
-		// The record keeps the inputs' fingerprint only: every pass reads it,
-		// and a thousand inputs would be read each time.
-		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindSpawn, Action: set.identity(child.Name()), Status: journal.StatusRunning, Attempt: p.run.Attempt,
-			InputFP: m.fp, Detached: set.detach, Started: now}
-	}
-	if m.found && r.Status == journal.StatusFailed {
-		return none, p.callError(r)
-	}
-	err = m.bad
-	var items []journal.SpawnItem
-	if err == nil { // one that fails names no child: the next pass does not come this far
-		items, err = p.spawnItems(id, canons)
-	}
-	switch {
-	case err != nil && !m.found:
-		return none, p.notStarted(r, err)
-	case err != nil:
-		return none, p.halt(p.stopOr(err))
-	case !m.found:
-		if err := p.anotherList(m.key, items); err != nil {
-			return none, p.halt(err)
-		}
-		if err := p.put(r); err != nil {
-			return none, err
-		}
+	p := m.sc.p
+	r, items, err := p.saveGroup(m, c, set.detach, canons) // before any child starts
+	if err != nil {
+		return none, err
 	}
 	p.madeItems(items)
 	g := Group[Out]{at: p.addressOf(r), each: set.each, refs: make([]RunRef, len(items))}
@@ -426,15 +392,8 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 	case p.req.Replay || r.Status == journal.StatusDone && p.groupDone(g.at):
 		return g, nil
 	}
-	req := p.spawnRequest(r, child, set, items, writerOf[In](child.Name(), child.Version()))
-	switch err := p.startChildren(&r, req); {
-	case errors.Is(err, journal.ErrStopping):
-		return none, p.park(m.sc, journal.Waiting{Kind: journal.KindSpawn, Key: r.Key})
-	case err != nil:
+	if err := p.startGroup(m.sc, &r, p.spawnRequest(r, child, set, items, writerOf[In](child.Name(), child.Version()))); err != nil {
 		return none, err
-	}
-	if err := p.refreshSignals(); err != nil {
-		return none, p.halt(err)
 	}
 	if r.Status == journal.StatusDone {
 		return g, nil
@@ -447,6 +406,77 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 		return none, p.halt(p.stopOr(err))
 	}
 	return g, p.put(r)
+}
+
+// canonicalList is a Spawn's inputs in canonical form, each and as one list.
+func canonicalList[In any](ins []In) (canons []json.RawMessage, list []byte, err error) {
+	canons = make([]json.RawMessage, len(ins))
+	for i, in := range ins {
+		c, err := canonical(in)
+		if err != nil {
+			return nil, nil, fmt.Errorf("item %d: %w", i, err)
+		}
+		canons[i] = c
+	}
+	if list, err = marshal(canons); err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrMisuse, err)
+	}
+	return canons, list, nil
+}
+
+// saveGroup names the children of a Spawn and saves the record of a new one as
+// running. Every item is checked before that save, and that save comes before
+// any child starts: a Spawn that fails here started nothing.
+func (p *pass) saveGroup(m match, c call, detached bool, canons []json.RawMessage) (journal.Record, []journal.SpawnItem, error) {
+	r := m.rec
+	if !m.found {
+		now, err := p.clock()
+		if err != nil {
+			return r, nil, err
+		}
+		// The record keeps the inputs' fingerprint only: every pass reads it,
+		// and a thousand inputs would be read each time.
+		r = journal.Record{Key: m.key, ID: c.id, Kind: c.kind, Action: c.what, Status: journal.StatusRunning, Attempt: p.run.Attempt,
+			InputFP: m.fp, Detached: detached, Started: now}
+	}
+	if m.found && r.Status == journal.StatusFailed {
+		return r, nil, p.callError(r)
+	}
+	err := m.bad
+	var items []journal.SpawnItem
+	if err == nil { // one that fails names no child: the next pass does not come this far
+		items, err = p.spawnItems(c.id, canons)
+	}
+	switch {
+	case err != nil && !m.found:
+		return r, nil, p.notStarted(r, err)
+	case err != nil:
+		return r, nil, p.halt(p.stopOr(err))
+	case !m.found:
+		if err := p.anotherList(m.key, items); err != nil {
+			return r, nil, p.halt(err)
+		}
+		if err := p.put(r); err != nil {
+			return r, nil, err
+		}
+	}
+	return r, items, nil
+}
+
+// startGroup starts the children of a saved Spawn, or parks while one still runs
+// its old attempt. The signals are read after the start: a child that ended at
+// once has sent its own by then.
+func (p *pass) startGroup(sc *scope, r *journal.Record, req journal.SpawnRequest) error {
+	switch err := p.startChildren(r, req); {
+	case errors.Is(err, journal.ErrStopping):
+		return p.park(sc, journal.Waiting{Kind: journal.KindSpawn, Key: r.Key})
+	case err != nil:
+		return err
+	}
+	if err := p.refreshSignals(); err != nil {
+		return p.halt(err)
+	}
+	return nil
 }
 
 // spawnItems names each item's child: by the item's own hash, and its place
