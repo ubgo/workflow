@@ -5,6 +5,10 @@
 // library's dependencies: the SQL store and a SQLite driver are here for the
 // packages that keep runs in a database, and sqlstore/enginetest, which brings
 // a Postgres driver, for the tests of package reference.
+//
+// The SQLite driver is older than the one an app should use (v1.46.1 or later,
+// see package sqlstore): go.work gives all modules one version, and the tests
+// in sqlstore/enginetest need an old one.
 module github.com/ubgo/workflow/examples
 
 go 1.25.0

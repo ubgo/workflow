@@ -30,10 +30,22 @@ Read these in order. Each builds on the one before it.
 - [Writing an action for a payment provider](guides/payment-provider.md): keys, lost replies, a definite no, and refunds, so that nobody pays twice.
 - [Moving from v0.2](guides/moving-from-v0.2.md): the same app before and after, the old and the new names, and what behaves differently.
 
-## Pages still to come
+## Layers
 
-The parts they describe are being built. Each page comes with its part.
+- [The engine](layers/engine.md): what it does with a run, its settings, and which method answers which question.
+- [Backends](layers/backends.md): memory, SQLite and Postgres, what each can do, and how to write one.
+- [Without an engine](layers/without-an-engine.md): the same flows in a small tool that keeps its runs in a folder.
 
-- Operations: watching runs, resuming and resetting them, previews, undoing a finished run, retention.
-- Production: what to set up, what to measure and what to alert on.
-- The last part of [Moving from v0.2](guides/moving-from-v0.2.md): the change-over on a database that holds runs of v0.2.
+## Libraries
+
+- [Rate limits](libraries/ratelimit.md): call another service no faster than it allows.
+- [Guard](libraries/guard.md): refuse a start that does not say where it comes from.
+- [Undo](libraries/undo.md): take back what a finished run did.
+- [Update](libraries/update.md): ask a running flow, and get an answer.
+
+## Reference
+
+- [Features](reference/features.md): each feature with its page and a program that runs.
+- [What a run can be](reference/run-states.md): the seven states, and what is allowed in each.
+- [Known limits](reference/limits.md): what the library does not do, and the numbers at which it stops.
+- [Upgrading](reference/upgrading.md): what a release may change, and how to take it.
