@@ -134,6 +134,16 @@ const (
 	externalTests = " (external test)"
 )
 
+// storageNeedsNoEngine is the rule for a backend's own files: of the engine's
+// layer they know the contract with storage alone, so an app that keeps runs in
+// a database and starts none loads no engine. Its tests may use the engine.
+func storageNeedsNoEngine(to string, a, b layer) string {
+	if a == backends && b == engines && to != "engine/backend" {
+		return "a backend knows the engine by engine/backend alone"
+	}
+	return ""
+}
+
 // violations is every import of p that breaks the rule, one line each, and
 // the test allowances it used. Test files are held to the same rule as the
 // package they test, so a rule a test breaks is found, not trusted. Imports
@@ -154,6 +164,9 @@ func violations(from string, a layer, p goPackage) (bad []string, used [][2]stri
 				continue
 			}
 			why := mayImport(from, to, a, b)
+			if why == "" && l.kind == ownFiles {
+				why = storageNeedsNoEngine(to, a, b)
+			}
 			if why == "" {
 				continue
 			}
@@ -226,11 +239,60 @@ func TestImportRulesCheckTests(t *testing.T) {
 		{"allowance on own files", "", contract, goPackage{Imports: []string{root + "/workflowtest"}}, 1},
 		{"allowance on an external test", "", contract, goPackage{XTestImports: []string{root + "/workflowtest"}}, 0},
 		{"allowance is one pair only", "", contract, goPackage{XTestImports: []string{root + "/engine"}}, 1},
+		{"backend into the engine", "sqlstore", backends, goPackage{Imports: []string{root + "/engine/backend", root + "/engine"}}, 1},
+		{"backend into the suite", "sqlstore/outbox", backends, goPackage{Imports: []string{root + "/engine/backendtest"}}, 1},
+		{"a backend's test into the engine", "sqlstore", backends, goPackage{TestImports: []string{root + "/engine"}, XTestImports: []string{root + "/engine/backendtest"}}, 0},
 		{"integration package", "engine/libtest", repository, goPackage{XTestImports: []string{root + "/engine", root + "/memory", root + "/update", root + "/lib/guard"}}, 0},
 	} {
 		if bad, _ := violations(c.from, c.a, c.p); len(bad) != c.bad {
 			t.Errorf("%s: %d violations %q, want %d", c.name, len(bad), bad, c.bad)
 		}
+	}
+}
+
+// engineSuites are the packages at the engine that are test tools: they import
+// what they test, and hold one file a rule.
+var engineSuites = []string{"engine/backendtest", "engine/libtest", "workflowtest"}
+
+// The engine and the packages beside it import what this table says and nothing
+// else of ours: the layer rule lets packages of one layer import each other, and
+// here that would undo the split. Storage knows engine/backend alone; who reads
+// the store for an operator does not know the engine, nor another reader. Test
+// files are free.
+func TestEngineImports(t *testing.T) {
+	const backend, lookup = "engine/backend", "engine/internal/lookup"
+	allowed := map[string][]string{
+		"engine":                {"", "clock", "journal", "internal/hostkit", "internal/seal", backend, lookup, "engine/internal/ticks", "engine/limits", "engine/versions"},
+		backend:                 {"", "journal"},
+		"engine/history":        {"", "journal", backend, lookup},
+		"engine/limits":         {"", "journal", backend, lookup},
+		"engine/versions":       {"", "journal", backend, lookup},
+		lookup:                  {"", backend},
+		"engine/internal/ticks": {"", "cron", backend},
+		"memory":                {"", "clock", "journal", backend},
+	}
+	for _, p := range listPackages(t, true, root+"/engine/...", root+"/memory") {
+		from := strings.TrimPrefix(p.ImportPath, root+"/")
+		if slices.Contains(engineSuites, from) {
+			continue
+		}
+		may, ok := allowed[from]
+		if !ok {
+			t.Errorf("package %s has no line in this table: say what it may import", from)
+			continue
+		}
+		delete(allowed, from)
+		for _, imp := range p.Imports {
+			if imp != root && !strings.HasPrefix(imp, root+"/") {
+				continue
+			}
+			if to := strings.TrimPrefix(strings.TrimPrefix(imp, root), "/"); !slices.Contains(may, to) {
+				t.Errorf("%s imports %q", from, to)
+			}
+		}
+	}
+	for from := range allowed {
+		t.Errorf("the table names %s, which is gone", from)
 	}
 }
 

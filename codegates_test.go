@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,12 @@ const (
 	maxPartFiles = 20
 	maxPartNames = 80 // exported types, functions, variables and constants
 )
+
+// maxMethods is how many exported methods the engine's two big types have. The
+// names of a package do not count methods, so without this a type would take
+// what no longer fits in its package. A new one that needs only the store is a
+// function of a package beside the engine.
+var maxMethods = map[string]int{"Engine": 38, "Worker": 5}
 
 // maxFuncLines is the longest function of a library package. A longer one is
 // in longFuncs with the reason it is one piece.
@@ -139,12 +146,14 @@ func calls(n ast.Node, pkg string, names ...string) (count int) {
 	return count
 }
 
-// The engine and each package below it stay one job each (exported counts them,
-// and asks for a comment on every name).
+// The engine, each package below it and the others of its layer stay one job
+// each (exported counts them, and asks for a comment on every name). Of the
+// packages at engine/ only the path counts: another layer in the table does not
+// get one out.
 func TestEnginePartsStaySmall(t *testing.T) {
 	seen := 0
-	for dir := range layers {
-		if !strings.HasPrefix(dir+"/", "engine/") || !library(dir+"/x.go") || dir == "engine/backendtest" { // a suite: one file a rule
+	for dir, l := range layers {
+		if l != engines && !strings.HasPrefix(dir+"/", "engine/") || slices.Contains(engineSuites, dir) {
 			continue
 		}
 		seen++
@@ -157,8 +166,28 @@ func TestEnginePartsStaySmall(t *testing.T) {
 		}
 		t.Logf("%s: %d files, %d exported names", dir, files, len(names))
 	}
-	if seen < 6 {
-		t.Errorf("checked %d packages, want the engine and the five below it", seen)
+	if seen < 8 {
+		t.Errorf("checked %d packages, want the engine, the six below it and memory", seen)
+	}
+}
+
+func TestEngineTypesStaySmall(t *testing.T) {
+	methods := map[string]int{}
+	source(t, func(name string, _ *token.FileSet, f *ast.File) {
+		if path.Dir(name) != "engine" || strings.HasSuffix(name, "_test.go") {
+			return
+		}
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv != nil && fn.Name.IsExported() {
+				recv, _, _ := strings.Cut(declName(d), ".")
+				methods[recv]++
+			}
+		}
+	})
+	for name, limit := range maxMethods {
+		if n := methods[name]; n > limit || n == 0 {
+			t.Errorf("engine.%s has %d exported methods, the limit is %d", name, n, limit)
+		}
 	}
 }
 
