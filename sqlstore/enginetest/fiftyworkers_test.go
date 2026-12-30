@@ -44,6 +44,7 @@ type fiftyLoad struct {
 	// The keys. Too many for the runs an engine ends in a second, and no key is
 	// ever full of runs that back off.
 	tenants, shared int
+	backoff         time.Duration
 	stores          int
 	slots           int           // of each worker: more in all than the shared keys give, so the caps hold runs back
 	poll            time.Duration // SQLite writes one thing at a time: fifty workers that ask often take all of it
@@ -57,10 +58,12 @@ func loadOf(e enginetest.Engine) fiftyLoad {
 	if e.Name == "sqlite" {
 		l = fiftyLoad{runs: 300, tenants: 6, shared: 2, stores: 1, slots: 1, poll: 500 * time.Millisecond}
 	}
+	l.backoff = fiftyBackoff
 	if os.Getenv(envMeasure) != "" {
 		l.runs, l.tenants, l.shared = 10_000, 40, 7
 		if e.Name == "sqlite" {
-			l.tenants, l.shared = 10, 3
+			// it ends some 50 a second: a tenant needs a longer backoff to fill
+			l.tenants, l.shared, l.backoff = 12, 4, 3*time.Second
 		}
 	}
 	return l
@@ -153,7 +156,7 @@ func fifty(t *testing.T, e enginetest.Engine) {
 			book.end(i, true)
 			ended.Add(1)
 			return i, nil
-		}, workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: fiftyBackoff}))
+		}, workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: load.backoff}))
 	}, workflow.Queue(fiftyQueue)).
 		LimitBy(tenantCap, func(i int) string { return "tenant:" + strconv.Itoa(i%tenants) }, workflow.ReleaseWhileWaiting()).
 		LimitBy(sharedCap, func(i int) string { return "shared:" + strconv.Itoa(i%shared) })
