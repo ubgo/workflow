@@ -20,9 +20,9 @@ const maxTicks = 10_000
 
 // snippet:missed
 // takeSchedule puts a schedule into the new tables and starts the ticks that
-// nobody fired since the closing of the old program. fired are those the old
-// program did, from the app's own table. Until the first new worker is up it
-// can be called again.
+// nobody fired since the closing of the old program. fired are those that
+// anybody did, the new program too, from the app's own table. Until the first
+// new worker is up it can be called again.
 func takeSchedule(ctx context.Context, eng *engine.Engine, report workflow.Flow[time.Time, string], def workflow.ScheduleDef, closed time.Time, fired func(time.Time) bool) error {
 	// PutSchedule keeps the next tick of a schedule that is there, from a call
 	// before or from a move that was called off. So delete it first.

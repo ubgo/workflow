@@ -35,7 +35,7 @@ We did not test how the new version takes over runs that the old one has left on
 
 Release the app once more on v0.2, with these five changes:
 
-1. **A row that says who has the desk:** `old`, `closed` or `new`, and when it was closed. The old program starts runs only under `old`, the new one only under `new`. A web handler reads the row with `FOR SHARE` in the transaction around its start, and answers 503 under any other word. So the program that closes the desk waits for the starts under way. A consumer stops reading its queue. **A step of a run that is open must still be able to start runs**, or its next job is lost: put the check into the handlers, not into the client. Closing the desk a second time keeps the first time.
+1. **A row that says who has the desk:** `old`, `closed` or `new`, and when it was closed. The old program starts runs only under `old`, the new one only under `new`. A web handler reads the row with `FOR SHARE` in the transaction around its start, and answers 503 under any other word. The old one takes a decision only under `old` and `closed`: under `new` it would send it to Hatchet, where nobody waits. So the program that closes the desk waits for the starts under way. A consumer stops reading its queue. **A step of a run that is open must still be able to start runs**, or its next job is lost: put the check into the handlers, not into the client. Closing the desk a second time keeps the first time.
 2. **Save each event before you send it.** `Signal` in v0.2 returns no error when nobody waits. A decision that comes while its run is being handed over would be lost, and the sender would read 200. Write the decision into the refund's row first. Let the hand-over lock the same row when it writes its note. Then one of the two wins, and the other knows it.
 3. **The hand-over**, as on the page about it. Do not go by the status `waiting` there: with this driver a run that waits may read `running` for as long as it waits. Decide by your own tables, for example "the question is sent, and no decision is saved". When a decision is saved and its run still waits, send it again: the program may have died before it was sent.
 4. **A list of what is open.** The query on `wf_runs` finds nothing here. The list has five parts:
@@ -60,24 +60,26 @@ Release the app once more on v0.2, with these five changes:
    	if !ours[s.Workflow] { // the names of this app's workflows
    		continue
    	}
-   	log.Info("removed", "workflow", s.Workflow, "name", s.Name, "cron", s.Cron)
+   	log.Info("removed", "workflow", s.Workflow, "name", s.Name, "cron", s.Cron, "paused", s.Paused, "labels", s.Labels)
    	if err := client.Unschedule(ctx, s.ID); err != nil {
    		return err
    	}
    }
    ```
 
+   The input of a schedule is not in the list. If you made some at run time, for example one per customer, keep their inputs in a table of your own.
+
    Do it again in each round of the next step: an old worker that restarts can bring one back.
 3. **Hand over what waits, and let the rest finish.** Leave out what is due within a minute: it ends by itself. Go on until the list is empty, and stays empty for a while. One empty answer is no proof, because Hatchet shows a new run some seconds late and may still fire a tick. We waited 15 seconds, which is a guess.
-4. **Stop everything old:** the worker, each web process, each consumer, the relay. An old web process that stays up and does not obey the row starts work on Hatchet that nobody does.
+4. **Stop everything old:** the worker, each web process, each consumer, the relay. An old web process that stays up and does not obey the row starts work on Hatchet that nobody does. Then look at `Schedules` once more: a worker that restarted late may have put one back.
 5. **Take the schedules over,** right before step 6. For each one, call this:
 
 <!-- snippet: examples/moving-from-v0.2/ticks_test.go#missed -->
 ```go
 // takeSchedule puts a schedule into the new tables and starts the ticks that
-// nobody fired since the closing of the old program. fired are those the old
-// program did, from the app's own table. Until the first new worker is up it
-// can be called again.
+// nobody fired since the closing of the old program. fired are those that
+// anybody did, the new program too, from the app's own table. Until the first
+// new worker is up it can be called again.
 func takeSchedule(ctx context.Context, eng *engine.Engine, report workflow.Flow[time.Time, string], def workflow.ScheduleDef, closed time.Time, fired func(time.Time) bool) error {
 	// PutSchedule keeps the next tick of a schedule that is there, from a call
 	// before or from a move that was called off. So delete it first.
@@ -133,14 +135,14 @@ func missed(row engine.ScheduleRow, closed time.Time, fired func(time.Time) bool
 }
 ```
 
-   A run started by hand has no `Tick`, so it gets the time in its input. If a tick has passed before step 6, do the schedules once more. Do not do them again after a new worker was up.
+   A run started by hand has no `Tick`, so it gets the time in its input. If a tick has passed before step 6, do the schedules once more. With a step of seconds that is not possible: where each tick has work of its own, give the schedule [`Misfire(FireAll, 0)`](../concepts/schedules-and-limits.md). **Do not call this once a new worker is up**, or ticks can be done twice.
 6. **[Take the notes over](handing-over-from-v0.2.md#the-new-program-takes-over), start the new workers and the new web processes, and set the row to `new`.**
 
 ## How long it takes
 
 The desk is closed from step 1 to step 6. The old program works until step 4, the new one from step 6, and never both. The longest run that you cannot hand over decides how long that is: for the help desk a reply with all its tries, about twelve minutes at worst. Without a hand-over it would be the refund, three days.
 
-We tried this by hand with a help desk of eight workflows on a real Hatchet engine, on v0.2.8, while requests kept coming. It was closed for about 80 seconds. Of 130 reminders and 48 decisions on refunds, each was done once, and no tick was done twice. It is not a test that runs with each release, so try your own move on a copy.
+We tried this by hand with a help desk of eight workflows on a real Hatchet engine, on v0.2.8, while requests kept coming. It was closed for about 80 seconds. Of 130 reminders and 48 decisions on refunds, each was done once, and no tick was done twice. That was our own program, and this page has become stricter since then: its steps were checked by reading, and only step 5 and its undoing are tested. So try your own move on a copy first.
 
 ## The way back
 
@@ -162,8 +164,8 @@ func leaveSchedule(ctx context.Context, eng *engine.Engine, def workflow.Schedul
 ```
 
 2. **A cron from `Workflow.Cron` does not come back by itself.** Hatchet makes its trigger only when the workflow's declaration changes, so after `Unschedule` the same worker brings none, and says nothing. Start the worker once without `Cron`, stop it, and start it with `Cron`. Make the named schedules again. Then compare `Schedules` with what you wrote down. Do this before you start any run, since a wait that is given to a worker about to stop can fail its run.
-3. **There is no `EnqueueTx`.** A crash between the enqueue and the note could start a refund twice. So give each run an `IdempotencyKey` and a label with your own id. After a crash wait a minute, since the list is late. Then look for a run with that label in any state but `cancelled`, and start one only if there is none. The key alone is not enough: Hatchet forgets it when the first step has ended.
-4. **The ticks of the pause are yours.** Compare the table of ticks with the schedule, and start what is missing by hand. Then set the row to `old`.
+3. **There is no `EnqueueTx`.** A crash between the enqueue and the note could start a refund twice. So give each run an `IdempotencyKey` and a label with the id of its note, not of the refund: an older run for the same refund may have ended well. After a crash wait a minute, since the list is late. Then look for a run with that label in any state but `cancelled`, and start one only if there is none. The key alone is not enough: Hatchet forgets it when the first step has ended.
+4. **The ticks of the pause are yours.** Compare the table of ticks with the schedule, and start what is missing with `Backfill` of v0.2, which gives each run its tick's time. Give it only the range that was missed. Then set the row to `old`, and clear the time of the closing, or the next evening keeps this one's.
 
 ## Pitfalls
 
