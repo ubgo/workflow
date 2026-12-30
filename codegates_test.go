@@ -36,7 +36,6 @@ var longFuncs = map[string]long{
 	"sqlstore.sqlTx.writeRow":           {93, "one statement and its forty columns in order"},
 	"sqlstore.sqlTx.query":              {85, "builds one statement, a filter at a time"},
 	"sqlstore.sqlTx.pruneStep":          {83, "one transaction whose lock order is the rule"},
-	"admin.adviceFor":                   {87, "one table: what to do about each kind of failure"},
 	"recorder/sqlrecorder.Store.schema": {87, "the DDL of its tables"},
 	"undo.planner.children":             {85, "one pass over the records that start children"},
 	"undo.planner.doEffects":            {97, "one pass over a group of effects, each kind in its place"},

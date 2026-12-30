@@ -29,32 +29,69 @@ type Step struct {
 	Supported bool           `json:"supported"`
 }
 
+// adviser is what the advice for one run is made from.
+type adviser struct {
+	d         RunDetail
+	f         Features
+	served    []string // the other versions of the flow a worker serves now, as text
+	pinServed bool     // a worker serves the run's own version
+}
+
 // adviceFor is the advice for a changed or failed run.
 func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
-	can := func(op Operation) bool {
-		for _, o := range f.Operations {
-			if o.Operation == op {
-				return o.Supported
-			}
-		}
-		return false
-	}
-	step := func(op Operation, title, detail string) Step {
-		return Step{Op: op, Title: title, Detail: detail, Supported: op == "" || can(op)}
-	}
-	var served []string
-	pinServed := false
+	ad := adviser{d: d, f: f}
 	for _, v := range vs {
 		if v.Flow != d.Flow || !v.Served {
 			continue
 		}
 		if v.Pin == d.Pin {
-			pinServed = true
+			ad.pinServed = true
 			continue
 		}
-		served = append(served, strconv.Itoa(v.Pin))
+		ad.served = append(ad.served, strconv.Itoa(v.Pin))
 	}
-	slices.Sort(served)
+	slices.Sort(ad.served)
+	a, again := &Advice{}, "resumed"
+	switch {
+	case d.Job:
+		again = "reset"
+		a.job(d, ad.served, ad.step, ad.cancel())
+	case d.unsettled():
+		ad.unsettled(a)
+	case d.Status == workflow.StatusChanged:
+		ad.changed(a)
+	case d.Status == workflow.StatusFailed && d.failed != "":
+		ad.failedCall(a)
+	case d.Status == workflow.StatusFailed:
+		a.Summary = "The run's code returned an error it did not handle. The run has not ended: it waits for an operator."
+		a.Steps = append(a.Steps, ad.step(OpResume, "Fix the cause, then resume it",
+			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again. A call that failed for good returns the same error again: to make it again, reset from it."),
+			ad.reset(), ad.cancel())
+	}
+	a.Summary += d.below()
+	if !ad.pinServed {
+		a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a %s run waits until one does.", d.Pin, d.Flow, again)
+	}
+	return a
+}
+
+// step is a step by op, supported when the backend can do it.
+func (ad adviser) step(op Operation, title, detail string) Step {
+	can := op == "" || slices.ContainsFunc(ad.f.Operations, func(o OperationInfo) bool { return o.Operation == op && o.Supported })
+	return Step{Op: op, Title: title, Detail: detail, Supported: can}
+}
+
+func (ad adviser) cancel() Step {
+	return ad.step(OpCancel, "Cancel it", "End the run here. If the work still has to happen, start a new run.")
+}
+
+// reset is the step that goes over a part of the run again, or what stands in
+// its place once the run gave something back.
+func (ad adviser) reset() Step {
+	d := ad.d
+	if len(d.undos) > 0 && !d.failedLater {
+		return d.forward(ad.step)
+	}
 	from := "the call that differs, or from the start"
 	if d.Status == workflow.StatusFailed {
 		from = "the call that failed"
@@ -62,60 +99,47 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 			from = d.failed + ", the call that failed"
 		}
 	}
-	reset := step(OpReset, "Reset it from "+from,
+	return ad.step(OpReset, "Reset it from "+from,
 		"Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had. It is refused when a child it would start again gave something back: the preview lists what stands then.")
-	if len(d.undos) > 0 && !d.failedLater {
-		reset = d.forward(step)
+}
+
+// unsettled is the advice for a run with a question about a child it has to
+// make again.
+func (ad adviser) unsettled(a *Advice) {
+	a.Summary = "This run has to make a child again, and what was done before stands, may stand or was given back: going over it again could charge someone twice. The code is not at fault, and nothing was made again. An operator decides how it goes on."
+	a.Steps = append(a.Steps, ad.step(OpReset, "Read the error, then go on the way it names",
+		"The run's error names each effect in question and the ways on: a reset, from which call and with which calls under a new key (NextKey), or a new run. A plain resume or reset stops at the same question while nothing about it changed."), ad.cancel())
+}
+
+// changed is the advice for a run whose code no longer makes its calls.
+func (ad adviser) changed(a *Advice) {
+	d := ad.d
+	a.Summary = fmt.Sprintf("The code deployed for flow %s version %d no longer makes the calls this run saved, so the run stopped at the first difference. Nothing after it ran, and nothing ran twice. A change to the calls a flow makes needs a new Version, with the old body kept for the runs that started on it.", d.Flow, d.Pin)
+	move := "No other version of this flow is served now. Once one is, move the run to a version whose body makes the same calls as its history, then resume it."
+	if len(ad.served) > 0 {
+		move = fmt.Sprintf("Versions served now: %s. Move the run to one whose body makes the same calls as its history, then resume it. A move that does not fit stops it as changed again, with nothing repeated.", strings.Join(ad.served, ", "))
 	}
-	cancel := step(OpCancel, "Cancel it",
-		"End the run here. If the work still has to happen, start a new run.")
-	a := &Advice{}
-	if d.Job {
-		a.job(d, served, step, cancel)
-		a.Summary += d.below()
-		if !pinServed {
-			a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a reset run waits until one does.", d.Pin, d.Flow)
-		}
-		return a
+	a.Steps = append(a.Steps,
+		ad.step("", "Deploy the old body again",
+			fmt.Sprintf("Put the body that started this run back as version %d of %s, beside the new code under a higher Version. Then resume this run: the old body finishes it.", d.Pin, d.Flow)),
+		ad.step(OpResume, "Resume it", "After the old body is deployed again, resume the run: its next pass runs on that body."),
+		ad.step(OpMove, "Move it to a version that fits", move),
+		ad.reset(), ad.cancel())
+}
+
+// failedCall is the advice for a run that failed by the error of a call that
+// failed. That call is final: a resume gives the body the same error again
+// (design 4.7), so what helps first is a reset.
+func (ad adviser) failedCall(a *Advice) {
+	failed, reset := ad.d.failed, ad.reset()
+	a.Summary = "The call " + failed + " failed for good and the run's code did not handle its error. The run has not ended: it waits for an operator."
+	if reset.Op == OpReset {
+		reset.Title = "Fix the cause, then reset it from " + strings.TrimPrefix(reset.Title, "Reset it from ")
+	} else {
+		reset.Title = strings.Replace(reset.Title, "Or start", "Start", 1)
 	}
-	switch {
-	case d.unsettled():
-		a.Summary = "This run has to make a child again, and what was done before stands, may stand or was given back: going over it again could charge someone twice. The code is not at fault, and nothing was made again. An operator decides how it goes on."
-		a.Steps = append(a.Steps, step(OpReset, "Read the error, then go on the way it names",
-			"The run's error names each effect in question and the ways on: a reset, from which call and with which calls under a new key (NextKey), or a new run. A plain resume or reset stops at the same question while nothing about it changed."), cancel)
-	case d.Status == workflow.StatusChanged:
-		a.Summary = fmt.Sprintf("The code deployed for flow %s version %d no longer makes the calls this run saved, so the run stopped at the first difference. Nothing after it ran, and nothing ran twice. A change to the calls a flow makes needs a new Version, with the old body kept for the runs that started on it.", d.Flow, d.Pin)
-		a.Steps = append(a.Steps, step("", "Deploy the old body again",
-			fmt.Sprintf("Put the body that started this run back as version %d of %s, beside the new code under a higher Version. Then resume this run: the old body finishes it.", d.Pin, d.Flow)))
-		a.Steps = append(a.Steps, step(OpResume, "Resume it", "After the old body is deployed again, resume the run: its next pass runs on that body."))
-		moveDetail := "No other version of this flow is served now. Once one is, move the run to a version whose body makes the same calls as its history, then resume it."
-		if len(served) > 0 {
-			moveDetail = fmt.Sprintf("Versions served now: %s. Move the run to one whose body makes the same calls as its history, then resume it. A move that does not fit stops it as changed again, with nothing repeated.", strings.Join(served, ", "))
-		}
-		a.Steps = append(a.Steps, step(OpMove, "Move it to a version that fits", moveDetail))
-		a.Steps = append(a.Steps, reset, cancel)
-	case d.Status == workflow.StatusFailed && d.failed != "":
-		// A failed call is final: a resume gives the body the same error again
-		// (design 4.7), so what helps first is a reset.
-		a.Summary = "The call " + d.failed + " failed for good and the run's code did not handle its error. The run has not ended: it waits for an operator."
-		if reset.Op == OpReset {
-			reset.Title = "Fix the cause, then reset it from " + strings.TrimPrefix(reset.Title, "Reset it from ")
-		} else {
-			reset.Title = strings.Replace(reset.Title, "Or start", "Start", 1)
-		}
-		a.Steps = append(a.Steps, reset, step(OpResume, "Or deploy code that handles the error, then resume it",
-			"A resume makes no failed call again: "+d.failed+" returns the error it saved, so on the code that failed the run fails again at once. It helps only after a deploy that changes what the code does after that error."), cancel)
-	case d.Status == workflow.StatusFailed:
-		a.Summary = "The run's code returned an error it did not handle. The run has not ended: it waits for an operator."
-		a.Steps = append(a.Steps, step(OpResume, "Fix the cause, then resume it",
-			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again. A call that failed for good returns the same error again: to make it again, reset from it."))
-		a.Steps = append(a.Steps, reset, cancel)
-	}
-	a.Summary += d.below()
-	if !pinServed {
-		a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a resumed run waits until one does.", d.Pin, d.Flow)
-	}
-	return a
+	a.Steps = append(a.Steps, reset, ad.step(OpResume, "Or deploy code that handles the error, then resume it",
+		"A resume makes no failed call again: "+failed+" returns the error it saved, so on the code that failed the run fails again at once. It helps only after a deploy that changes what the code does after that error."), ad.cancel())
 }
 
 // forward is the way on for a run that gave something back, or may have: it is
