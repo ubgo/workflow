@@ -92,13 +92,17 @@ func lateBesideTheNext(t *testing.T, e enginetest.Engine, admission bool) {
 	})
 	began, answered, release := make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
 	flow := func(node string, body func()) workflow.Flow[int, int] {
-		return workflow.Define("late-claim", func(ctx workflow.Ctx, i int) (int, error) {
+		fl := workflow.Define("late-claim", func(ctx workflow.Ctx, i int) (int, error) {
 			mu.Lock()
 			bodies = append(bodies, node)
 			mu.Unlock()
 			body()
 			return i, ctx.Err()
 		})
+		if admission { // a run without a limit is not admitted
+			return fl.LimitBy(2, func(int) string { return "late" })
+		}
+		return fl
 	}
 	get := func(ch <-chan struct{}, what string) {
 		select {

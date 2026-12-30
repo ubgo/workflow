@@ -106,6 +106,9 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (back
 	if err := x.skipWhenFull(nr.Limits); err != nil {
 		return backend.Created{}, err
 	}
+	if err := x.openStart(nr); err != nil {
+		return backend.Created{}, err
+	}
 	now, err := x.now()
 	if err != nil {
 		return backend.Created{}, err
@@ -149,11 +152,15 @@ func (b *Backend) fill(ctx context.Context, x *sqlTx, nr backend.NewRun, now tim
 		st.DueAt, st.TimeoutFrom = nr.DueAt, nr.DueAt // a delayed run's timeout counts from its due time
 	}
 	m.keepKey, m.library, m.madeBy, m.source, m.tick, m.queue, m.priority = nr.KeepKey, nr.LibraryKey, string(nr.MadeBy), nr.Source, nanos(nr.Tick), nr.Queue, int64(nr.Priority)
-	paused, err := x.pausedFor(nr.Flow, nr.Queue)
-	if err != nil {
-		return err
+	if o := x.start; o != nil && o.run == nr.ID {
+		m.paused, x.start = o.paused, nil // the run is there now
+	} else {
+		paused, err := x.pausedFor(nr.Flow, nr.Queue)
+		if err != nil {
+			return err
+		}
+		m.paused = paused
 	}
-	m.paused = paused
 	if err := x.nameLimits(nr.ID, nr.Limits); err != nil {
 		return err
 	}

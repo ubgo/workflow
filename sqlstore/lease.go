@@ -144,15 +144,15 @@ func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Set
 // when the transaction saves).
 //
 // A settle that goes down the tree locks the run's live subtree first (the
-// lock order, design 6.5). Whether it does is known from the settlement,
-// except a cancel asked after the caller looked: then the first try stops
-// before it writes, and the next try locks in order. relock is nil in the
-// app's own transaction, which cannot be run again, and the journal then
-// locks the children after the run; Postgres breaks the rare cycle that
-// makes.
+// lock order, design 6.5). Most runs have no child, and nobody can start one
+// without the run's lock, so the first try locks the run and looks: with none it
+// goes on, else it stops before it writes, and the next try locks in order.
+// relock is nil in the app's own transaction, which cannot be run again: it
+// locks the subtree first when the settlement says it goes down, and for a
+// cancel asked since, the journal locks the children after the run; Postgres
+// breaks the rare cycle that makes.
 func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s journal.Settlement, relock *bool) ([]journal.Change, error) {
-	down := goesDown(s, relock != nil && *relock)
-	if down {
+	if relock == nil && goesDown(s, false) || relock != nil && *relock {
 		if _, err := x.lockTree(s.Run); err != nil {
 			return nil, err
 		}
@@ -164,7 +164,7 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 	if st == nil {
 		return nil, notFound(s.Run)
 	}
-	if !down && st.CancelAsked && len(st.Children) > 0 && relock != nil && x.s.pg() {
+	if relock != nil && !*relock && goesDown(s, st.CancelAsked) && len(st.Children) > 0 && x.s.pg() {
 		*relock = true
 		return nil, errRelock
 	}

@@ -8,10 +8,12 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 - `engine`: `Engine.CheckSends` tells a program that has only a `Ref` of a flow, such as a web server, when it starts, that no living worker accepts a signal it sends. Before, such a signal was saved with the run and never taken, and nothing said so.
 - `engine/backend`: `ServedVersion.Accepts` has the signals a worker's body accepts, and `VersionCount.ForWorkers` counts the runs that wait for a worker. No table changes.
+- `engine/backend`: a backend sets `Claimed.NoLimits` on a run that never named a limit key, and the engine then asks for no `Admit`. One that does not set it is asked for every run, as before.
 
 ### Changed
 
 - Docs: `Progress` says when its value is seen: when the run waits or ends, not in the middle of a call. The code did this before too.
+- `sqlstore`: a job of a plain flow takes about 15 statements in its transactions in place of 26. No table changes.
 - A `Start` that fails with `ErrKeyConflict` returns the handle of the run that has the key, as it does with `ErrExists`.
 - A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.
 - The log line about unserved runs counts the runs that the metric `workflow.runs.unserved` counts: failed and changed runs are left out.

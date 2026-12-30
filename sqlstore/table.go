@@ -78,8 +78,16 @@ type sqlTx struct {
 	// skip are runs this transaction read as ended, or asked to cancel: a cancel
 	// that goes over all children of a run neither loads nor locks them.
 	skip map[journal.RunID]bool
+	// ahead are the runs readAhead read. together: writeRow keeps its updates in
+	// rowsLeft, which flushRows writes at the end of saveFrom.
+	ahead    map[journal.RunID]*aheadRow
+	together bool
+	rowsLeft []rowVals
 	// at is the database's time for this transaction, read once by now.
 	at time.Time
+	// pausesHeld: it has the pause lock, shared. start is what openStart read.
+	pausesHeld bool
+	start      *startRead
 }
 
 // forUpdate is the row lock of a read for change; a read-only transaction
@@ -546,27 +554,37 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	if st := x.runs[id]; st != nil {
 		return st, nil
 	}
-	if x.skip[id] {
+	if x.skip[id] || x.start != nil && x.start.run == id && x.start.free {
 		return nil, nil
 	}
-	var (
-		blob []byte
-		m    *rowMeta
-		recs map[int64]*journal.Stored
-		err  error
-	)
+	var st *journal.RunState
+	var m *rowMeta
 	if x.peeks && x.below[id] && !x.locked[id] {
-		blob, m, recs, err = x.peek(id)
-	} else if blob, m, err = x.lockRow(id); err == nil && m != nil {
-		x.held = append(x.held, id)
-		recs, err = x.loadRecords(id, m)
-	}
-	if err != nil || m == nil {
-		return nil, err
-	}
-	st, err := join(blob, recs)
-	if err != nil {
-		return nil, &unreadableError{run: id, err: err}
+		blob, meta, recs, err := x.peek(id)
+		if err != nil || meta == nil {
+			return nil, err
+		}
+		if st, err = join(blob, recs); err != nil {
+			return nil, &unreadableError{run: id, err: err}
+		}
+		m = meta
+	} else {
+		blob, meta, err := x.lockRow(id)
+		if err != nil || meta == nil {
+			return nil, err
+		}
+		x.held, m = append(x.held, id), meta
+		c, err := decode(blob)
+		if err != nil {
+			return nil, &unreadableError{run: id, err: err}
+		}
+		recs, err := x.loadRecords(id, m, c.saved())
+		if err != nil {
+			return nil, err
+		}
+		if st, err = c.join(recs); err != nil {
+			return nil, &unreadableError{run: id, err: err}
+		}
 	}
 	st.LetGo = m.letGo
 	m.pin, m.generation = st.Pin, st.Generation
@@ -621,26 +639,34 @@ func record(id journal.RunID, rev int64, data []byte) (*journal.Stored, error) {
 // lockRow reads and locks a run's row; nil when there is none or it was
 // pruned.
 func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
-	s := x.s
-	var (
-		blob                   []byte
-		m                      rowMeta
-		keep, lib, paused, pr  int64
-		named                  int64
-		blocked, woken, madeBy sql.NullString
-		holder, source         sql.NullString
-		recheck, dead, letGo   sql.NullInt64
-		claimAt                sql.NullInt64
-	)
-	var status string
-	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, named, source, tick, pruned, status, dead_at, let_go, claim_at FROM " +
-		s.name(tblRuns) + " WHERE id = ?" + x.forUpdate())
-	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &madeBy, &recheck, &m.outside, &m.leaseUntil,
-		&holder, &m.holds, &named, &source, &m.tick, &pr, &status, &dead, &letGo, &claimAt)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && pr == 1 {
+	if a := x.ahead[id]; a != nil {
+		return a.blob, a.meta, nil
+	}
+	blob, m, err := scanLocked(x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT "+lockCols+" FROM "+x.s.name(tblRuns)+" WHERE id = ?"+x.forUpdate()), string(id)).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, nil
 	}
-	if err != nil {
+	return blob, m, err
+}
+
+// lockCols are the columns scanLocked reads, in its order.
+const lockCols = "state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, named, source, tick, pruned, status, dead_at, let_go, claim_at"
+
+// scanLocked reads a run's row, the columns named before lockCols into first;
+// nil when the run was pruned.
+func scanLocked(scan func(...any) error, first ...any) ([]byte, *rowMeta, error) {
+	var (
+		blob                         []byte
+		m                            rowMeta
+		keep, lib, paused, named, pr int64
+		blocked, woken, madeBy       sql.NullString
+		holder, source               sql.NullString
+		recheck, dead, letGo, claim  sql.NullInt64
+		status                       string
+	)
+	err := scan(append(first, &blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &madeBy, &recheck, &m.outside, &m.leaseUntil,
+		&holder, &m.holds, &named, &source, &m.tick, &pr, &status, &dead, &letGo, &claim)...)
+	if err != nil || pr == 1 {
 		return nil, nil, err
 	}
 	m.priority = -m.priority
@@ -649,30 +675,45 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	m.stale = named == namedStale
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
 	m.deadAt, m.letGo = dead.Int64, letGo.Int64 == 1
-	m.wasBlocked, m.woken, m.madeBy, m.claimAt = m.blocked, woken.String, madeBy.String, claimAt.Int64
+	m.wasBlocked, m.woken, m.madeBy, m.claimAt = m.blocked, woken.String, madeBy.String, claim.Int64
 	m.read = &rowRead{blob: blob, meta: m}
 	return blob, &m, nil
 }
 
-// loadRecords reads every record row of a run.
-func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta) (map[int64]*journal.Stored, error) {
+// loadRecords reads every record row of a run, none of one that saved none.
+func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta, saved bool) (map[int64]*journal.Stored, error) {
+	m.recs = map[int64][]byte{}
+	out := map[int64]*journal.Stored{}
+	if !saved {
+		return out, nil
+	}
+	add := func(rev int64, data []byte) (err error) {
+		m.recs[rev] = data
+		out[rev], err = record(id, rev, data)
+		return err
+	}
+	if a := x.ahead[id]; a != nil {
+		for rev, data := range a.recs {
+			if err := add(rev, data); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
 	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT rev, data FROM "+x.s.name(tblRecords)+" WHERE run = ?"), string(id))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	m.recs = map[int64][]byte{}
-	out := map[int64]*journal.Stored{}
 	for rows.Next() {
 		var rev int64
 		var data []byte
 		if err := rows.Scan(&rev, &data); err != nil {
 			return nil, err
 		}
-		if out[rev], err = record(id, rev, data); err != nil {
+		if err := add(rev, data); err != nil {
 			return nil, err
 		}
-		m.recs[rev] = data
 	}
 	return out, rows.Err()
 }
@@ -747,7 +788,7 @@ func (x *sqlTx) saveFrom(i int) error {
 			return err
 		}
 	}
-	return nil
+	return x.flushRows()
 }
 
 // asOne is a write's answer err, unless the runs it read without a lock must be
@@ -868,8 +909,10 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 	}
 	if ended := st.Status.Stopped(); !m.created && ended != m.ended {
 		// the run stopped, or a resume or reset made it live again: its limit rows follow
-		if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRunLimits)+" SET live = ? WHERE run = ?"), boolInt(!ended), string(st.Run)); err != nil {
-			return err
+		if m.named {
+			if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRunLimits)+" SET live = ? WHERE run = ?"), boolInt(!ended), string(st.Run)); err != nil {
+				return err
+			}
 		}
 		m.ended = ended
 		x.due = x.due || ended // who waits for its result looks at once (6.2.1)
@@ -895,7 +938,9 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	} else {
 		q = row.update(x.s.name(tblRuns))
 	}
-	if _, err := x.tx.ExecContext(x.ctx, x.s.sql(q), row.vals...); err != nil {
+	if x.together && !m.created {
+		x.rowsLeft = append(x.rowsLeft, row)
+	} else if _, err := x.tx.ExecContext(x.ctx, x.s.sql(q), row.vals...); err != nil {
 		return fmt.Errorf("sqlstore: write run %s: %w", st.Run, err)
 	}
 	if m.wasBlocked != "" && !m.taken {

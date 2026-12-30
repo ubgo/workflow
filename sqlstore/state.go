@@ -77,10 +77,24 @@ func split(st *journal.RunState) ([]byte, map[int64]*journal.Stored, error) {
 
 // join is the inverse of split: the run from its blob and its records.
 func join(blob []byte, recs map[int64]*journal.Stored) (*journal.RunState, error) {
-	var c core
-	if err := json.Unmarshal(blob, &c); err != nil {
+	c, err := decode(blob)
+	if err != nil {
 		return nil, err
 	}
+	return c.join(recs)
+}
+
+// decode reads a state blob; the records it names are still to be joined.
+func decode(blob []byte) (*core, error) {
+	c := &core{}
+	return c, json.Unmarshal(blob, c)
+}
+
+// saved reports whether the run ever saved a record: each takes a rev of its
+// own, so at rev 0 it has no record row.
+func (c *core) saved() bool { return c.State.Rev > 0 }
+
+func (c *core) join(recs map[int64]*journal.Stored) (*journal.RunState, error) {
 	st := &c.State
 	used := map[int64]bool{}
 	find := func(rev int64) (*journal.Stored, error) { // a rev held in two places gets a copy in the second, as split found it

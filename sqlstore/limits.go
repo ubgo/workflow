@@ -143,6 +143,9 @@ type runLimit struct {
 // runLimits reads the keys a run names, by key hash.
 func (x *sqlTx) runLimits(run journal.RunID) (map[string]*runLimit, error) {
 	s := x.s
+	if !x.rows[run].named {
+		return map[string]*runLimit{}, nil
+	}
 	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT key_hash, lkey, max_runs, release_waiting, held FROM "+s.name(tblRunLimits)+" WHERE run = ?"), string(run))
 	if err != nil {
 		return nil, err

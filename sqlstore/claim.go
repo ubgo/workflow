@@ -3,7 +3,6 @@ package sqlstore
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 	"slices"
@@ -78,6 +77,7 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 // until their next poll beside due runs.
 func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req backend.ClaimRequest, now time.Time) (out []backend.Claimed, err error) {
 	seen := map[workflow.RunID]bool{}
+	x.together = x.s.pg()
 	n := req.Max + claimSlack
 	for range claimReads {
 		ids, err := b.candidates(x, req, now, n)
@@ -114,36 +114,21 @@ func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req backend.ClaimReques
 }
 
 // lockDue locks the first n of ids, in their order, that are still due and that
-// no other transaction has. On SQLite, where one transaction writes at a time,
-// that is the first n.
+// no other transaction has, and reads their rows and records for take (ahead):
+// two statements however many they are. On SQLite, where one transaction writes
+// at a time, that is the first n.
 func (x *sqlTx) lockDue(ids []workflow.RunID, now time.Time, n int) ([]workflow.RunID, error) {
-	if !x.s.pg() || len(ids) == 0 {
-		return ids[:min(n, len(ids))], nil
+	if len(ids) == 0 {
+		return nil, nil
 	}
 	s := x.s
-	size := 1 // a power of two, the last id repeated: a connection keeps a plan per statement text
-	for size < len(ids) {
-		size *= 2
-	}
-	args := make([]any, 0, size+2)
-	for i := range size {
-		args = append(args, string(ids[min(i, len(ids)-1)]))
-	}
-	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id FROM "+s.name(tblRuns)+" WHERE id IN ("+marks(size)+") AND claim_at <= ? ORDER BY rank, claim_at, id LIMIT ? FOR UPDATE SKIP LOCKED"),
+	args := padded(ids)
+	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id, "+lockCols+" FROM "+s.name(tblRuns)+" WHERE id IN ("+marks(len(args))+") AND claim_at <= ? ORDER BY rank, claim_at, id LIMIT ?"+s.skipLocked()),
 		append(args, nanos(now), n)...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []workflow.RunID
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, workflow.RunID(id))
-	}
-	return out, rows.Err()
+	return x.readAhead(rows)
 }
 
 // candidates reads up to n due runs a claim may take, by priority, then
@@ -264,58 +249,42 @@ func holdsNeeds(have []string, needs string) bool {
 }
 
 // distinct lists the distinct values of the text column col among the run
-// rows that match cond, in order: one index probe per value (a loose index
-// scan), however many rows each value has.
+// rows that match cond, in order.
 func (x *sqlTx) distinct(col, cond string, args []any) ([]string, error) {
-	s := x.s
-	base := "SELECT " + col + " FROM " + s.name(tblRuns) + " WHERE "
-	if cond != "" {
-		base += cond + " AND "
-	}
-	first := s.sql(strings.TrimSuffix(strings.TrimSuffix(base, " AND "), " WHERE ") + " ORDER BY " + col + " LIMIT 1")
-	next := s.sql(base + col + " > ? ORDER BY " + col + " LIMIT 1")
-	var out []string
-	for {
-		var v string
-		var err error
-		if len(out) == 0 {
-			err = x.tx.QueryRowContext(x.ctx, first, args...).Scan(&v)
-		} else {
-			err = x.tx.QueryRowContext(x.ctx, next, append(slices.Clone(args), out[len(out)-1])...).Scan(&v)
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			return out, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
+	return distinctOf[string](x, col, cond, args)
 }
 
 // distinctInt is distinct for an integer column.
 func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
+	return distinctOf[int64](x, col, cond, args)
+}
+
+// distinctOf walks an index from one value of col to the next: one statement
+// that probes it once per value (a loose index scan), however many rows each
+// value has.
+func distinctOf[T any](x *sqlTx, col, cond string, args []any) ([]T, error) {
 	s := x.s
-	base := "SELECT " + col + " FROM " + s.name(tblRuns) + " WHERE " + cond
-	first := s.sql(base + " ORDER BY " + col + " LIMIT 1")
-	next := s.sql(base + " AND " + col + " > ? ORDER BY " + col + " LIMIT 1")
-	var out []int64
-	for {
-		var v int64
-		var err error
-		if len(out) == 0 {
-			err = x.tx.QueryRowContext(x.ctx, first, args...).Scan(&v)
-		} else {
-			err = x.tx.QueryRowContext(x.ctx, next, append(slices.Clone(args), out[len(out)-1])...).Scan(&v)
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			return out, nil
-		}
-		if err != nil {
+	from := " FROM " + s.name(tblRuns) + " WHERE "
+	if cond != "" {
+		from += cond + " AND "
+	}
+	first := strings.TrimSuffix(strings.TrimSuffix(from, " AND "), " WHERE ")
+	q := s.sql("WITH RECURSIVE d(v) AS (SELECT * FROM (SELECT " + col + first + " ORDER BY " + col + " LIMIT 1) a UNION ALL SELECT (SELECT " + col + from + col + " > d.v ORDER BY " + col +
+		" LIMIT 1) FROM d WHERE d.v IS NOT NULL) SELECT v FROM d WHERE v IS NOT NULL ORDER BY v")
+	rows, err := x.tx.QueryContext(x.ctx, q, slices.Concat(args, args)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		var v T
+		if err := rows.Scan(&v); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
 	}
+	return out, rows.Err()
 }
 
 // servedFlow is one flow a claim serves and the condition "a body of this
@@ -408,7 +377,7 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req bac
 	}
 	m.leaseUntil, m.holder, m.blocked, m.recheck, m.outside = nanos(now.Add(req.Lease)), req.Node, "", 0, 0
 	m.taken = true // its admission passes the wake on (woken)
-	return backend.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg}, true, nil
+	return backend.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg, NoLimits: !m.named}, true, nil
 }
 
 // holds reports whether a worker holding these values can work on the

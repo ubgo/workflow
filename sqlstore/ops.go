@@ -327,7 +327,7 @@ func (s *Store) pauseCovers(r string) string {
 // does not see a row another transaction inserts after it began, so without
 // it a run created while a pause changed kept the old pause state for good.
 func (x *sqlTx) pauseLock(shared bool) error {
-	if !x.s.pg() {
+	if !x.s.pg() || shared && x.pausesHeld {
 		return nil
 	}
 	fn := "pg_advisory_xact_lock"
@@ -335,7 +335,45 @@ func (x *sqlTx) pauseLock(shared bool) error {
 		fn += "_shared"
 	}
 	_, err := x.tx.ExecContext(x.ctx, "SELECT "+fn+"(hashtext($1))", x.s.name(tblPauses))
+	x.pausesHeld = x.pausesHeld || shared && err == nil
 	return err
+}
+
+// openStart reads what the start of a root run needs before it is made, on
+// Postgres in two statements in place of four: the pause lock with the
+// database's time, then the pauses that cover the run with whether its id is
+// taken. The second is a statement of its own because a statement sees what
+// was committed when it began: one that waited for the lock would not see the
+// pause it waited for.
+func (x *sqlTx) openStart(nr backend.NewRun) error {
+	s := x.s
+	if !s.pg() || nr.Parent != nil {
+		return nil
+	}
+	if x.at.IsZero() && s.clock.fixed == nil && !x.pausesHeld {
+		var us int64
+		q := "SELECT o.us FROM (" + s.clock.query + " AS us) o, (SELECT pg_advisory_xact_lock_shared(hashtext($1))) l"
+		if err := x.tx.QueryRowContext(x.ctx, q, s.name(tblPauses)).Scan(&us); err != nil {
+			return fmt.Errorf("sqlstore: read the database clock: %w", err)
+		}
+		x.at, x.pausesHeld = time.UnixMicro(us).UTC(), true
+	}
+	if err := x.pauseLock(true); err != nil {
+		return err
+	}
+	var paused, taken bool
+	q := s.sql("SELECT EXISTS (SELECT 1 FROM " + s.name(tblPauses) + " WHERE (queue = '' AND flow = ?) OR (flow = '' AND queue = ?)), EXISTS (SELECT 1 FROM " + s.name(tblRuns) + " WHERE id = ?)")
+	if err := x.tx.QueryRowContext(x.ctx, q, nr.Flow, nr.Queue, string(nr.ID)).Scan(&paused, &taken); err != nil {
+		return err
+	}
+	x.start = &startRead{run: nr.ID, paused: paused, free: !taken}
+	return nil
+}
+
+// startRead is what openStart read for the run a start is about to make.
+type startRead struct {
+	run          journal.RunID
+	paused, free bool
 }
 
 // unendedStatuses are the statuses of a run that has not ended (not done,
