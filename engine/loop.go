@@ -207,8 +207,13 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 
 // claim takes due runs for the free slots and starts a pass for each. ended
 // says that the claim changed runs it did not hand out: one asked to cancel
-// ends there, which may wake its parent.
+// ends there, which may wake its parent. A worker that was told to stop claims
+// nothing: a backend need not look at ctx, and the run could be the very one that
+// the stop gave back.
 func (w *Worker) claim(ctx context.Context) (n int, ended bool, err error) {
+	if ctx.Err() != nil {
+		return 0, false, ctx.Err()
+	}
 	w.mu.Lock()
 	free := w.opt.slots - w.state.running
 	if w.state.draining {

@@ -38,6 +38,10 @@ func (w *Worker) runPass(ctx context.Context, c Claimed, sent time.Time) {
 		p.giveBack(ctx, 0, nil)
 		return
 	}
+	if ctx.Err() != nil { // the stop came while the claim was in flight: nothing starts here any more
+		p.giveBack(ctx, 0, nil)
+		return
+	}
 	p.def = def
 	p.run(ctx)
 }
