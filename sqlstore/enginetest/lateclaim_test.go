@@ -145,3 +145,55 @@ func lateBesideTheNext(t *testing.T, e enginetest.Engine, admission bool) {
 		t.Errorf("%d ends, bodies on %v; want one end and one body, on the second", n, bodies)
 	}
 }
+
+// heldSave holds the answer of the first save until the lease it was written under
+// is over.
+type heldSave struct {
+	*sqlstore.Backend
+	once  sync.Once
+	saves atomic.Int32
+	lease time.Duration
+}
+
+func (b *heldSave) Put(ctx context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
+	err := b.Backend.Put(ctx, run, l, recs...)
+	b.saves.Add(1)
+	b.once.Do(func() { <-time.After(b.lease + b.lease/10) })
+	return err
+}
+
+// The save that an action runs is answered after the lease: the action does not
+// start, the save is taken back under the token nobody has moved yet, and the next
+// claim runs the action once, with no dead worker and no doubt on the record.
+func TestALateSaveIsTakenBack(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		const poll, lease = 20 * time.Millisecond, time.Second
+		be := &heldSave{Backend: e.Open(t, e.Loc(t)).Backend(), lease: lease}
+		eng := engine.New(be, engine.Poll(poll), engine.Lease(lease), engine.Clock(unheard{from: 2 * poll}), engine.MaxReclaims(1))
+		var after []int32 // how many saves each start of the action came after
+		fl := workflow.Define("late-save", func(ctx workflow.Ctx, _ int) (int, error) {
+			return workflow.Run(ctx, "charge", func(context.Context) (int, error) { after = append(after, be.saves.Load()); return 1, nil })
+		})
+		h, err := fl.Start(ctx, eng, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := eng.Worker(engine.Slots(1))
+		if err := w.Register(fl); err != nil {
+			t.Fatal(err)
+		}
+		runWorker(t, ctx, w)
+		if _, err := h.Result(ctx); err != nil {
+			t.Fatal(err)
+		}
+		x, err := eng.Export(ctx, h.Ref())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := x.Records[0]; !slices.Equal(after, []int32{3}) || r.Tries != 1 || r.Reclaims != 0 || r.Unsure {
+			t.Errorf("the action started after %v saves; %d tries, %d dead workers, unsure %v; want once, after 3 (saved, taken back, saved), and 1, 0, false", after, r.Tries, r.Reclaims, r.Unsure)
+		}
+	})
+}

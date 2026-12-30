@@ -17,7 +17,8 @@ import (
 // the saves and the admissions of the first pass.
 type lateSave struct {
 	*lateAnswers
-	saved           func()
+	saved           func() // after the save lateAt, or the first
+	lateAt          int
 	saves, admitted int
 	down            error // what the store's clock answers once, from the first claim on
 }
@@ -27,7 +28,9 @@ func (b *lateSave) Put(ctx context.Context, run journal.RunID, l journal.Lease, 
 	if b.took.Load() == 1 {
 		b.saves++
 	}
-	b.first(&b.saved)
+	if b.saves >= b.lateAt {
+		b.first(&b.saved)
+	}
 	return err
 }
 
@@ -55,7 +58,7 @@ func TestALateSaveBeginsNoAction(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		saves int // of the first pass
-	}{{"the save is answered late", 1}, {"a Before takes long", 0}} {
+	}{{"the save is answered late, and taken back", 2}, {"a Before takes long", 0}} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newFakeRig(t)
 			be := &lateSave{lateAnswers: newLateAnswers(r.be)}
@@ -84,6 +87,93 @@ func TestALateSaveBeginsNoAction(t *testing.T) {
 				t.Errorf("the action ran under the claims %v after %d saves of the first pass, want once, under the second, after %d", under, be.saves, c.saves)
 			}
 		})
+	}
+}
+
+// A call whose action a late save kept from starting has no trace of it: no try,
+// no dead worker and no doubt are counted, so neither the call's Until nor
+// MaxReclaims ends the run for an action that never ran. What an earlier try left
+// stays.
+func TestALateSaveLeavesNoTrace(t *testing.T) {
+	declined := errors.New("the provider is busy")
+	for _, c := range []struct {
+		name   string
+		retry  workflow.RetryPolicy
+		fails  bool // the action's first try fails, and may have acted
+		late   int  // the save answered late: 1 is the first try's, 3 the second's
+		tries  int
+		unsure bool
+	}{
+		{"a first try", workflow.RetryPolicy{Attempts: 1}, false, 1, 1, false},
+		{"a policy whose Until passes meanwhile", workflow.RetryPolicy{Attempts: 3, Until: lateLease / 2}, false, 1, 1, false},
+		{"a try after one that may have acted", workflow.RetryPolicy{Attempts: 2}, true, 3, 2, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newFakeRig(t)
+			be := &lateSave{lateAnswers: newLateAnswers(r.be)}
+			be.lateAt, be.saved = c.late, func() { r.fk.Advance(lateLease + time.Second); be.over.Store(true) }
+			eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease), engine.MaxReclaims(1))
+			ran, fails := 0, c.fails
+			fl := workflow.Define("late-trace", func(ctx workflow.Ctx, _ in) (int, error) {
+				return workflow.Run(ctx, "charge", func(context.Context) (int, error) {
+					ran++
+					if fails {
+						fails = false
+						return 0, declined
+					}
+					return 1, nil
+				}, workflow.Retry(c.retry))
+			})
+			h, err := fl.Start(r.ctx, eng, in{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.worker(eng, defs(fl), engine.Slots(1))
+			if _, err := h.Result(r.ctx); err != nil {
+				t.Fatal(err)
+			}
+			x, err := eng.Export(r.ctx, h.Ref())
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := x.Records[0]
+			if ran != c.tries || rec.Tries != c.tries || rec.Reclaims != 0 || rec.Unsure != c.unsure {
+				t.Errorf("the action ran %d times; the record has %d tries, %d dead workers, unsure %v; want %d, %d, 0, %v", ran, rec.Tries, rec.Reclaims, rec.Unsure, c.tries, c.tries, c.unsure)
+			}
+		})
+	}
+}
+
+// A host that stops between the save and the action lets the action run, within
+// its grace: the lease still holds, and what is saved as running is not left so.
+func TestAStopAfterTheSaveLetsTheActionRun(t *testing.T) {
+	r := newFakeRig(t)
+	be := &lateSave{lateAnswers: newLateAnswers(r.be), lateAt: 1}
+	ctx, stop := context.WithCancel(r.ctx)
+	defer stop()
+	be.saved = stop
+	eng := engine.New(be, engine.Clock(r.fk), engine.Log(r.log), engine.Lease(lateLease))
+	ran := 0
+	fl := workflow.Define("stop-save", func(ctx workflow.Ctx, _ in) (int, error) {
+		return workflow.Run(ctx, "charge", func(context.Context) (int, error) { ran++; return 1, nil })
+	})
+	h, err := fl.Start(r.ctx, eng, in{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := eng.Worker(engine.Slots(1))
+	if err := w.Register(fl); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Start(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	x, err := eng.Export(r.ctx, h.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran != 1 || len(x.Records) != 1 || x.Records[0].Status != journal.StatusDone || x.Records[0].Reclaims != 0 {
+		t.Errorf("the action ran %d times, and the records are %+v; want it run once and saved as done", ran, x.Records)
 	}
 }
 

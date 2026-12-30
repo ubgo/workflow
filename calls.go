@@ -385,7 +385,7 @@ func (t *attempt) unwound() {
 // from running: a panic of host code, a stop of the pass, a clock that fails, a
 // policy whose Until has passed. Nothing runs before that save, and nothing
 // after it when the save took longer than the lease had: another worker may
-// have the run by then. The record then says that the action may have acted.
+// have the run by then.
 func (t *attempt) start() error {
 	p := t.p
 	if hp := p.hooked.Load(); hp != nil {
@@ -411,6 +411,7 @@ func (t *attempt) start() error {
 		t.after(saved)
 		return p.failSaved(t.r, saved, false)
 	}
+	was := t.before()
 	if t.r.Started.IsZero() {
 		t.r.Started = start
 	}
@@ -420,7 +421,31 @@ func (t *attempt) start() error {
 		t.ended(err)
 		return err
 	}
+	if p.judgeLease() != nil && p.hooked.Load() == nil {
+		// Nothing ran, so the record goes back to what it was: left as it is, the
+		// next pass takes the action for one that may have acted. The store refuses
+		// this once another worker has the run, which has then read the record
+		// already; that, or a store that is away, leaves it as a crash here would.
+		_ = p.req.Journal.Put(p.store, p.req.Run, p.req.Lease, was)
+	}
 	return t.leased()
+}
+
+// before is the call's record without this try: the saved one, or for a call that
+// has none a retry that is due and whose last outcome is a definite nothing.
+func (t *attempt) before() journal.Record {
+	t.p.mu.Lock()
+	was, made := t.p.recs[t.r.Key]
+	t.p.mu.Unlock()
+	if made {
+		return was
+	}
+	was = t.r
+	was.Status, was.Definite = journal.StatusRetry, true
+	if was.Codec == "" {
+		was.Codec = t.p.codec.Name()
+	}
+	return was
 }
 
 // leased stops the try when the pass has no lease any more.
