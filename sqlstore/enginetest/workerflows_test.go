@@ -16,6 +16,7 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 	"github.com/ubgo/workflow/workflowtest"
@@ -40,48 +41,65 @@ var notThroughAWorker = map[string]string{
 
 // TestFlowsThroughAWorker runs the flow suite the way an app does: every run
 // is started on an engine, and a worker claims it, runs its passes and its
-// children, over a real database.
+// children, over a real database and over the memory backend.
 func TestFlowsThroughAWorker(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
-		used := map[string]bool{}
-		h := workerHarness(e)
-		h.Hosted.Skip = func(name string) string {
-			used[name] = true
-			return notThroughAWorker[name]
-		}
-		workflowtest.FlowSuite(t, h)
-		if strings.Contains(flag.Lookup("test.run").Value.String(), "/") {
-			return // some of the cases only
-		}
-		for name := range notThroughAWorker {
-			if !used[name] && !t.Failed() {
-				t.Errorf("notThroughAWorker names %q, which is no case", name)
+	t.Run("memory", func(t *testing.T) {
+		flowsThroughAWorker(t, workerHarness(func(_ *testing.T, c *workedCase) workedStore {
+			if c.memory == nil { // a store that is opened again is the same one: it lives as long as the program
+				c.memory = memory.New(memory.WithClock(c.clock))
 			}
-		}
+			return workedStore{InlineStore: c.memory.Inline(), be: namedMemory{c.memory}, close: func() error { return nil }}
+		}))
+	})
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		flowsThroughAWorker(t, workerHarness(func(t *testing.T, c *workedCase) workedStore {
+			if c.loc == "" {
+				c.loc = e.Loc(t)
+			}
+			s := e.Open(t, c.loc, sqlstore.WithClock(c.clock))
+			return workedStore{InlineStore: s, be: namedRuns{s.Backend()}, close: s.DB().Close}
+		}))
 	})
 }
 
+func flowsThroughAWorker(t *testing.T, h workflowtest.Harness) {
+	used := map[string]bool{}
+	h.Hosted.Skip = func(name string) string {
+		used[name] = true
+		return notThroughAWorker[name]
+	}
+	workflowtest.FlowSuite(t, h)
+	if strings.Contains(flag.Lookup("test.run").Value.String(), "/") {
+		return // some of the cases only
+	}
+	for name := range notThroughAWorker {
+		if !used[name] && !t.Failed() {
+			t.Errorf("notThroughAWorker names %q, which is no case", name)
+		}
+	}
+}
+
 // workerHarness is harness with workers in place of RunInline.
-func workerHarness(e enginetest.Engine) workflowtest.Harness {
+func workerHarness(store func(*testing.T, *workedCase) workedStore) workflowtest.Harness {
 	cases := map[journal.InlineStore]*workedCase{}
 	open := func(t *testing.T, c *workedCase) journal.InlineStore {
-		s := workedStore{e.Open(t, c.loc, sqlstore.WithClock(c.clock))}
-		cases[s] = c
-		return s
+		s := store(t, c)
+		cases[&s] = c
+		return &s
 	}
 	return workflowtest.Harness{
 		Reopen: func(t *testing.T, s journal.InlineStore) journal.InlineStore {
-			if err := s.(workedStore).DB().Close(); err != nil {
+			if err := s.(*workedStore).close(); err != nil {
 				t.Fatal(err)
 			}
 			return open(t, cases[s])
 		},
 		Hosted: &workflowtest.Hosted{
 			New: func(t *testing.T, c *clock.Fake) journal.InlineStore {
-				return open(t, &workedCase{loc: e.Loc(t), clock: c, bodies: map[string]workflow.Definition{}})
+				return open(t, &workedCase{clock: c, bodies: map[string]workflow.Definition{}})
 			},
 			Host: func(s journal.InlineStore, c *clock.Fake) workflowtest.Operated {
-				return engine.New(s.(workedStore).Backend(), engine.Clock(c), engine.Log(nil))
+				return engine.New(s.(*workedStore).be, engine.Clock(c), engine.Log(nil))
 			},
 			Work: func(ctx context.Context, w workflowtest.Work) error { return cases[w.Store].work(ctx, w) },
 		},
@@ -90,7 +108,8 @@ func workerHarness(e enginetest.Engine) workflowtest.Harness {
 
 // workedCase is one case's place, and the children's bodies its workers met.
 type workedCase struct {
-	loc    string
+	loc    string          // of a database
+	memory *memory.Backend // or the store itself
 	clock  *clock.Fake
 	bodies map[string]workflow.Definition
 }
@@ -98,23 +117,38 @@ type workedCase struct {
 // workedStore gives a pass that a case begins itself, to leave it as a dead
 // process does, the lease of a worker's: RunInline's has no end, so no worker
 // would ever take the run.
-type workedStore struct{ *sqlstore.Store }
+type workedStore struct {
+	journal.InlineStore
+	be    backend.Backend
+	close func() error
+}
 
-func (s workedStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
-	b, err := s.Store.Begin(ctx, req)
+func (s *workedStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	b, err := s.InlineStore.Begin(ctx, req)
 	if err == nil && b.Lease != (journal.Lease{}) && !req.Operator {
-		_, err = s.Backend().Renew(ctx, req.Run, b.Lease, 30*time.Second)
+		_, err = s.be.Renew(ctx, req.Run, b.Lease, 30*time.Second)
 	}
 	return b, err
 }
 
 // namedRuns is a backend that creates a run under the id the ctx gives: the
 // suite finds a run again by a name of its own.
-type namedRuns struct{ *sqlstore.Backend }
+type (
+	namedRuns   struct{ *sqlstore.Backend }
+	namedMemory struct{ *memory.Backend }
+)
 
 type runName struct{}
 
 func (n namedRuns) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+	return n.Backend.Create(ctx, named(ctx, runs)...)
+}
+
+func (n namedMemory) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+	return n.Backend.Create(ctx, named(ctx, runs)...)
+}
+
+func named(ctx context.Context, runs []backend.NewRun) []backend.NewRun {
 	if id, ok := ctx.Value(runName{}).(workflow.RunID); ok {
 		runs = slices.Clone(runs)
 		runs[0].ID = id
@@ -130,7 +164,7 @@ func (n namedRuns) Create(ctx context.Context, runs ...backend.NewRun) ([]backen
 			runs[i].ID = ids[i]
 		}
 	}
-	return n.Backend.Create(ctx, runs...)
+	return runs
 }
 
 // fleet is the workers of one engine. The suite hands over the flow it starts
@@ -229,12 +263,11 @@ func (s learnerStarter) DriveChildren(_ context.Context, req journal.SpawnReques
 
 // work implements workflowtest.Hosted.
 func (c *workedCase) work(ctx context.Context, w workflowtest.Work) error {
-	be := namedRuns{w.Store.(workedStore).Backend()}
 	opts := []engine.Option{engine.Clock(c.clock), engine.Grace(200 * time.Millisecond), engine.Log(nil)}
 	if w.Codes != nil {
 		opts = append(opts, engine.Errors(w.Codes))
 	}
-	eng := engine.New(be, opts...)
+	eng := engine.New(w.Store.(*workedStore).be, opts...)
 	if err := begin(ctx, eng, w); err != nil {
 		return err
 	}
