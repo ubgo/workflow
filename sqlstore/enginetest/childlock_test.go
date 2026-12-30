@@ -2,7 +2,6 @@ package enginetest_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"os"
 	"strconv"
@@ -16,20 +15,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
-
-// countDeadlocks is the database's count of deadlocks, those of every other
-// test at work on it too. A session reports its own at most every ten seconds
-// while idle, so the callers wait before they read it (statsLag). For a new test
-// use enginetest.Deadlocks, which needs no wait.
-func countDeadlocks(t *testing.T, ctx context.Context, db *sql.DB) (n int64) {
-	t.Helper()
-	if err := db.QueryRowContext(ctx, "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
-const statsLag = 11 * time.Second
 
 // oldTree is a child whose parent asks for it again by another call, with
 // what the first call's attempt left running below it: ten children of a

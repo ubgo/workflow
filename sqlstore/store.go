@@ -95,7 +95,7 @@ func WithListener(l Listener) Option {
 }
 
 // WithoutNotify stops the store from sending a notification at the commit
-// of a write that made a run due. On Postgres it sends one by default, so
+// of a write that made a run due or ended one. On Postgres it sends one by default, so
 // a process with workers and a listener hears a start, a signal or an end
 // made by any process; SQLite never sends.
 func WithoutNotify() Option {

@@ -275,8 +275,7 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(statsLag)
-	before := countDeadlocks(t, ctx, r.s.DB())
+	before := enginetest.Deadlocks()
 	r.settle(h, doneSettle)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -298,7 +297,7 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 			}
 		})
 	}
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // the loops are under way: the cancels meet every step of theirs
 	if n, _, err := r.be.CancelMatching(ctx, engine.RunQuery{Flow: "bulk"}); err != nil || n != 60 {
 		t.Errorf("cancelled %d of 60 waiters: %v", n, err)
 	}
@@ -312,8 +311,7 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
-	time.Sleep(statsLag)
-	if got := countDeadlocks(t, ctx, r.s.DB()) - before; got != 0 {
+	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Fatalf("%d deadlocks between a freed slot and the writes of its waiters", got)
 	}
 }

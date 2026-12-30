@@ -71,7 +71,7 @@ type sqlTx struct {
 	held   []journal.RunID  // the ones it locked as it read them
 	wake   map[string]bool  // limit keys whose free slots or waiters this write changed; true: one may be offered too many (offer)
 	given  map[string]int64 // slots this write gave back whose key does not count them yet (takeCount)
-	due    bool             // the write made a run claimable now: notify at commit
+	due    bool             // the write made a run claimable now, or ended one: notify at commit
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
@@ -455,7 +455,7 @@ func (s *Store) begin(ctx context.Context) (tx *sql.Tx, release func(failed bool
 }
 
 // notifyDue sends the store's wake notification when the write made a run
-// claimable now. Postgres holds it until the commit and drops it on a
+// claimable now or ended one. Postgres holds it until the commit and drops it on a
 // rollback, so a listener never hears of work it cannot see.
 func (x *sqlTx) notifyDue() error {
 	if !x.due || !x.s.notify {
@@ -859,6 +859,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 			return err
 		}
 		m.ended = ended
+		x.due = x.due || ended // who waits for its result looks at once (6.2.1)
 	}
 	return x.writeRecords(st.Run, m, recs)
 }
