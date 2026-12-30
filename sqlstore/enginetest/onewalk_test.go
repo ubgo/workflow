@@ -139,3 +139,27 @@ func TestARetryLocksInOneWalk(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestAnEndThatGoesDownLocksTheChildrenFirst (Postgres; design 6.5): an end that
+// cancels the run's children finds out that it has some with the run locked, and
+// lets go of it before it locks them. While a child is in other hands, the end
+// does not hold the run.
+func TestAnEndThatGoesDownLocksTheChildrenFirst(t *testing.T) {
+	e := pgOnly(t)
+	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
+		r := newDeadRig(t, e)
+		top := r.running(nil)
+		kid := r.spawn(top, "m#0", 1, nil)[0]
+		release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", kid)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if _, err := r.be.Settle(r.ctx, top.Lease, journal.Settlement{Run: top.Row.ID, Status: status}); err != nil {
+				t.Errorf("the end %s: %v", status, err)
+			}
+		})
+		r.blocked(1)
+		r.free("the end", top.Row.ID)
+		release()
+		wg.Wait()
+	}
+}

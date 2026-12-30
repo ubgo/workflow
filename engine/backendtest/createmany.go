@@ -14,6 +14,26 @@ func init() {
 	register("create/several-runs-all-or-none", createAllOrNone)
 	register("create/a-group-all-or-none", createGroupAllOrNone)
 	register("create/racing-starts-of-one-key", createRace)
+	register("create/one-id-is-one-run", createSameID)
+}
+
+// createSameID: a start sent again with the id of a run that is there, as
+// after an answer that was lost, finds that run and leaves it as it is. With
+// another input it is refused.
+func createSameID(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	nr := newRun("id", "")
+	f.create(nr)
+	c := f.claimOne("id", nr.ID)
+	cs, err := f.be.Create(f.ctx, nr)
+	if err != nil || len(cs) != 1 || cs[0].ID != nr.ID || !cs[0].Existing || cs[0].Status != journal.RunRunning {
+		t.Fatalf("the start sent again: %+v, %v; want the run %s, existing and running", cs, err, nr.ID)
+	}
+	other := nr
+	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
+	_, err = f.be.Create(f.ctx, other)
+	f.is("the id with another input", err, journal.ErrKeyConflict)
+	f.settle(c, journal.Settlement{Status: journal.RunDone})
 }
 
 // gone fails the case when the backend has the run.

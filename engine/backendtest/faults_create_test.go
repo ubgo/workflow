@@ -56,6 +56,13 @@ var createFaults = []fault{
 			return out, nil
 		}}
 	}},
+	{"a start of an id that is there makes another run", []string{"create/one-id-is-one-run"}, func(b *memory.Backend) on {
+		return on{newRun: func(r *engine.NewRun) {
+			if _, err := b.Get(context.Background(), workflow.RunRef{ID: r.ID}); err == nil {
+				r.ID = journal.NewRunID()
+			}
+		}}
+	}},
 	{"a key is looked up before the write", []string{"create/racing-starts-of-one-key"}, func(b *memory.Backend) on {
 		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
 			for i, r := range runs {
