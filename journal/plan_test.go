@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -152,6 +153,34 @@ func TestSaidNo(t *testing.T) {
 		}
 		if got := st.saidNo(len(st.view().Stands()) == 0); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// A plan with no way to read other runs is made for a run that never had any,
+// and refused, before anything is worked out, for one with a child in whichever
+// attempt or with a run above it.
+func TestPlanResetWithNoReader(t *testing.T) {
+	link := []ChildLink{{Run: "kid", Record: "call#0", Identity: "c"}}
+	call := rec(1, "call#0", StatusDone, kind(KindCall))
+	for name, change := range map[string]func(*View){
+		"a child of an older attempt": func(v *View) {
+			v.Attempt, v.Past = 2, []Stretch{{Instance: "i", Generation: 1, Attempt: 1, Records: []Record{call}, Children: link}}
+		},
+		"a child of an older generation": func(v *View) {
+			v.Generation, v.Past = 2, []Stretch{{Instance: "old", Generation: 1, Attempt: 1, Continued: true, Records: []Record{call}, Children: link}}
+		},
+		"a child now":    func(v *View) { v.Children, v.Records = link, append(v.Records, call) },
+		"a run above it": func(v *View) { v.Parent = &Parent{Run: "top"} },
+		"no other run":   nil,
+	} {
+		v := view(rec(2, "a#0", StatusFailed))
+		if change != nil {
+			change(&v)
+		}
+		p, err := PlanReset(v, ResetRequest{From: "a#0"}, nil)
+		if change == nil && err != nil || change != nil && (!errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), "needs a way to read") || p.From != "") {
+			t.Errorf("%s: %+v, %v", name, p, err)
 		}
 	}
 }

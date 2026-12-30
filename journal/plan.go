@@ -80,8 +80,11 @@ type ReadRun func(RunID) (View, error)
 // PlanReset works out a reset of the run v shows. It refuses what the reset
 // would refuse, a *ForwardError when a compensation is in its way, and changes
 // nothing. read is asked for the runs below that would start again, and for those
-// above.
+// above; only a run that never had either can be planned without one.
 func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
+	if read == nil && v.hasFamily() {
+		return ResetPlan{}, fmt.Errorf("%w: the plan of a reset of run %s needs a way to read its children and the run above it", ErrMisuse, v.Run)
+	}
 	seen := map[RunID]bool{}
 	if from := read; from != nil {
 		read = func(id RunID) (View, error) {
@@ -95,6 +98,12 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 	p, err := planReset(v, req, read)
 	p.Read = slices.Sorted(maps.Keys(seen))
 	return p, err
+}
+
+// hasFamily reports whether a run called v, or v ever called one, in whichever
+// attempt or generation.
+func (v View) hasFamily() bool {
+	return v.Parent != nil || slices.ContainsFunc(v.stretches(), func(s Stretch) bool { return len(s.Children) > 0 })
 }
 
 func planReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {

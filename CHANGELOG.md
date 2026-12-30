@@ -14,6 +14,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - A `Start` that fails with `ErrKeyConflict` returns the handle of the run that has the key, as it does with `ErrExists`.
 - A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.
 
+### Fixed
+
+- `journal.PlanReset` without a way to read other runs returns `ErrMisuse` for a run that has a parent or ever had a child. It panicked when an older attempt had children.
+
 ## [0.3.0, every module] - not released yet
 
 Version 0.3 is a new library under the old name. A job, a schedule and a long workflow are now one thing: a Go function given to `workflow.Define`, whose saved calls (`Do`, `Run`, `Go`, `Call`, `Spawn`, `Sleep`, `Wait`, `Select`, `Event`) are kept when they are finished. A run that was stopped by a crash, a deploy or a wait goes on from there. The [README](README.md) shows it in one page.
