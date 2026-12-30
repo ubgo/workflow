@@ -150,7 +150,7 @@ func (w watchers) unserved(eng *engine.Engine) error {
 			slog.WarnContext(ctx, "which orders have no worker?", "error", err)
 		}
 		for _, v := range versions {
-			runs = append(runs, otel.UnservedRuns{Flow: v.Flow, Version: v.Pin, Runs: v.Waiting()})
+			runs = append(runs, otel.UnservedRuns{Flow: v.Flow, Version: v.Pin, Runs: v.ForWorkers()})
 		}
 		return runs
 	})

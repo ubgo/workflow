@@ -37,9 +37,9 @@ func TestCheckSends(t *testing.T) {
 		log   string
 	}{
 		"the workers take both":           {[][]backend.ServedVersion{{says(1, "paid", "stop")}}, ref, nil, ""},
-		"no worker takes one":             {[][]backend.ServedVersion{{says(1)}, {says(1), says(3, "paid")}}, ref, []string{"flow cs, signal stop", "[1 3]"}, ""},
+		"no worker takes one":             {[][]backend.ServedVersion{{says(1)}, {says(1), says(3, "paid")}}, ref, []string{"flow cs, signal stop", "[1 3]"}, `"signal":"paid","versions":[1]`},
 		"no worker takes any":             {[][]backend.ServedVersion{{says(2)}}, ref, []string{"signal paid", "signal stop", "[2]"}, ""},
-		"one version beside another does": {[][]backend.ServedVersion{{says(1, "paid")}, {says(2, "paid", "stop")}}, ref, nil, ""},
+		"one version beside another does": {[][]backend.ServedVersion{{says(1, "paid")}, {says(2, "paid", "stop")}}, ref, nil, `"signal":"stop","versions":[1]`},
 		"the version that takes over does": {[][]backend.ServedVersion{{{Version: 2, UpgradeFrom: 1, Accepts: []string{"paid", "stop"}}}},
 			workflow.Ref[in, out]("cs", workflow.Version(1), workflow.Accepts(csStop)), nil, ""},
 		"a worker does not say":      {[][]backend.ServedVersion{{says(2, "paid")}, {old(1)}}, ref, nil, "does not say what it accepts"},

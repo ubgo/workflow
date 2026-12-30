@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -103,6 +104,14 @@ func TestStartTx(t *testing.T) {
 	sig := workflow.NewSignal[in]("tx-sig")
 	if _, err := txFlow.Start(r.ctx, r.eng.Tx(tx), in{ID: "x"}, workflow.WithSignal(sig, in{ID: "s"})); !errors.Is(err, workflow.ErrMisuse) {
 		t.Fatalf("a start with a signal: %v, want ErrMisuse", err)
+	}
+	// Nor may an interceptor add one: it would outlive a rollback of the app's.
+	adds := engine.New(be, engine.Log(r.log), engine.InterceptStart(func(ctx context.Context, req workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+		req.Signal = &workflow.Delivery{}
+		return next(ctx, req)
+	}))
+	if _, err := txFlow.Start(r.ctx, adds.Tx(tx), in{ID: "x"}); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "with a signal") {
+		t.Fatalf("an interceptor that adds a signal: %v, want ErrMisuse", err)
 	}
 	if _, err := r.eng.StartTx(r.ctx, nil, workflow.StartRequest{Flow: "tx-flow", Input: []byte(`{}`)}); !errors.Is(err, workflow.ErrMisuse) {
 		t.Fatalf("a nil tx: %v, want ErrMisuse", err)

@@ -18,9 +18,9 @@ type VersionCount struct {
 	OldestDue time.Time // the due time of its oldest due run; zero: none due
 }
 
-// Waiting is how many of the runs wait for a worker: those that have not ended
-// but the failed and changed ones, which wait for a person.
-func (c VersionCount) Waiting() int { return c.Runs - c.Failed - c.Changed }
+// ForWorkers is how many of the runs are the workers' to go on with, whatever
+// their status: all but the failed and changed ones, which wait for a person.
+func (c VersionCount) ForWorkers() int { return c.Runs - c.Failed - c.Changed }
 
 // Mover is the optional ability CapMove names: an operator's Move.
 type Mover interface {

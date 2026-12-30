@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
@@ -81,12 +82,35 @@ func TestStartWithSignalWhoseRunEndsBetween(t *testing.T) {
 		}
 	})
 	t.Run("the key is kept", func(t *testing.T) {
-		r, _, first, again := setup(t, workflow.KeepKey())
+		r, be, first, again := setup(t, workflow.KeepKey())
 		if ref, err := again(); !errors.Is(err, workflow.ErrRunEnded) || ref.ID != first {
 			t.Fatalf("%v, %v; want ErrRunEnded of run %s", ref, err, first)
 		}
 		if n := kept(r, first); n != 0 {
 			t.Fatalf("the ended run keeps %d of the signal", n)
+		}
+		if len(be.came) != 2 { // the same run again says that the key is kept
+			t.Errorf("%d rounds, want 2", len(be.came))
+		}
+	})
+	t.Run("the ended run is pruned too", func(t *testing.T) {
+		for name, opts := range map[string][]workflow.StartOption{"free": nil, "kept": {workflow.KeepKey()}} {
+			r, be, first, again := setup(t, opts...)
+			be.after = func(journal.Record) {
+				be.after = nil
+				r.fk.Advance(time.Minute)
+				if n, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.fk.Now(), N: 10}); n != 1 || err != nil {
+					t.Fatalf("pruned %d runs, %v", n, err)
+				}
+			}
+			ref, err := again()
+			if opts != nil {
+				if !errors.Is(err, workflow.ErrRunEnded) || ref.ID != first {
+					t.Errorf("%s: %v, %v; want ErrRunEnded of run %s", name, ref, err, first)
+				}
+			} else if err != nil || ref.ID == first || kept(r, ref.ID) != 1 {
+				t.Errorf("%s: %v, %v; want a new run with the signal", name, ref, err)
+			}
 		}
 	})
 	t.Run("another start is always faster", func(t *testing.T) {

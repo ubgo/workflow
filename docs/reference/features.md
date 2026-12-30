@@ -27,6 +27,7 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 | Wait for a person or another system | [Waiting](../concepts/waiting.md#ask-a-person) | [waiting](../../examples/waiting/main.go) |
 | A deadline for an answer | [Waiting](../concepts/waiting.md#when-nobody-answers) | [waiting](../../examples/waiting/main.go) |
 | The first of several signals | [Waiting](../concepts/waiting.md#the-first-of-several-things) | [waiting](../../examples/waiting/main.go) |
+| Check at the start that the workers accept the signals you send | [Production](../start/production.md#when-the-web-server-is-a-program-of-its-own) | [production](../../examples/production/main.go) |
 | Ask a running flow and get an answer | [Update](../libraries/update.md) | [update](../../examples/update/main.go) |
 | Runs that live for years, in short histories | [Waiting](../concepts/waiting.md#runs-that-live-for-months) | [waiting](../../examples/waiting/main.go) |
 

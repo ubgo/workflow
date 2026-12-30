@@ -51,7 +51,7 @@ func openWeb(ctx context.Context, store *sqlstore.Store, server string, log io.W
 }
 ```
 
-It returns [`ErrUnknownSignal`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) for a signal that no version the living workers serve accepts. So **deploy the workers first**, then the web server. If you cannot, log the error and go on. When no worker lives, or a worker of an older release does not say what it accepts, there is a line in the log and no error. It knows only the signals the `Ref` lists in `Accepts`, and it compares names, not types.
+It returns [`ErrUnknownSignal`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) for a signal that no version the living workers serve accepts. So **deploy the workers first**, then the web server. If you cannot, log the error and go on. One version that accepts the signal is enough. If an older version runs beside it and does not accept the signal, the log names it: a run that is still on that version saves the signal and never takes it. When no worker lives, or a worker of an older release does not say what it accepts, there is a line in the log and no error. It knows only the signals the `Ref` lists in `Accepts`, and it compares names, not types.
 
 ## Postgres
 
@@ -244,7 +244,7 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 		return nil, err
 	}
 	for _, v := range unserved {
-		alerts = append(alerts, fmt.Sprintf("%d run(s) of %s version %d: no worker has this version", v.Waiting(), v.Flow, v.Pin))
+		alerts = append(alerts, fmt.Sprintf("%d run(s) of %s version %d: no worker has this version", v.ForWorkers(), v.Flow, v.Pin))
 	}
 	nodes, err := adm.Nodes(ctx)
 	if err == nil && len(nodes) == 0 {

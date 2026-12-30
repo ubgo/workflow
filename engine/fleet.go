@@ -55,7 +55,7 @@ func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 
 // Unserved are the version counts whose oldest due run has waited longer
 // than after with no body here and no live node serving it: page someone.
-// VersionCount.Waiting is how many of its runs wait for a worker.
+// VersionCount.ForWorkers is how many of its runs a worker has to go on with.
 func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]backend.VersionCount, error) {
 	vs, err := e.Versions(ctx)
 	if err != nil {
@@ -115,7 +115,7 @@ func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
 // it names counts.
 func (w *Worker) logUnserved(v backend.VersionCount) {
 	w.e.logf(slog.LevelError, "unserved runs: due and no live worker serves their version", "flow", v.Flow, "pin", v.Pin,
-		"runs", v.Waiting(), "oldest_due", v.OldestDue, "metric", "workflow.runs.unserved")
+		"runs", v.ForWorkers(), "oldest_due", v.OldestDue, "metric", "workflow.runs.unserved")
 }
 
 // CheckSends is for the start of a program that has only a Ref of a flow, such
@@ -123,7 +123,8 @@ func (w *Worker) logUnserved(v backend.VersionCount) {
 // lists in Accepts. ErrUnknownSignal names each signal that no version they
 // serve accepts: sent now, it would be kept with the run and never taken. One
 // version that accepts it is enough, and so is a body registered with this
-// engine. It compares names, not payload types.
+// engine; the versions beside it that do not are a line in the log, since their
+// runs lose the signal. It compares names, not payload types.
 //
 // What it cannot know it does not refuse, and logs: a flow no live worker
 // serves, and a worker of an older release, which does not say what it accepts.
@@ -150,18 +151,15 @@ func (e *Engine) CheckSends(ctx context.Context, refs ...workflow.Definition) er
 			e.logf(slog.LevelWarn, "signals not checked: no live worker serves the flow", "flow", d.Name(), "signals", sends)
 			continue
 		}
-		var served, silent []int // the versions, and those that do not say what they accept
-		for _, b := range bodies {
-			served = append(served, b.Version)
-			if b.Accepts == nil {
-				silent = append(silent, b.Version)
-			}
-		}
-		slices.Sort(served)
-		served = slices.Compact(served)
+		served := versionsWhere(bodies, func(backend.ServedVersion) bool { return true })
+		silent := versionsWhere(bodies, func(b backend.ServedVersion) bool { return b.Accepts == nil })
 		for _, s := range sends {
+			taken := slices.ContainsFunc(bodies, func(b backend.ServedVersion) bool { return slices.Contains(b.Accepts, s) })
+			without := versionsWhere(bodies, func(b backend.ServedVersion) bool { return b.Accepts != nil && !slices.Contains(b.Accepts, s) })
 			switch {
-			case slices.ContainsFunc(bodies, func(b backend.ServedVersion) bool { return slices.Contains(b.Accepts, s) }):
+			case taken && without != nil:
+				e.logf(slog.LevelWarn, "signal not accepted by every live version: a run of these keeps it and never takes it", "flow", d.Name(), "signal", s, "versions", without)
+			case taken:
 			case silent != nil:
 				e.logf(slog.LevelWarn, "signal not checked: a live worker does not say what it accepts", "flow", d.Name(), "signal", s, "versions", silent)
 			default:
@@ -170,6 +168,17 @@ func (e *Engine) CheckSends(ctx context.Context, refs ...workflow.Definition) er
 		}
 	}
 	return errors.Join(refused...)
+}
+
+// versionsWhere are the versions of the bodies that match, sorted, each once.
+func versionsWhere(bodies []backend.ServedVersion, match func(backend.ServedVersion) bool) (vs []int) {
+	for _, b := range bodies {
+		if match(b) {
+			vs = append(vs, b.Version)
+		}
+	}
+	slices.Sort(vs)
+	return slices.Compact(vs)
 }
 
 // bodiesOf are the bodies of a flow that the live workers serve, and those

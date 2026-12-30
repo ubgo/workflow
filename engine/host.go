@@ -97,6 +97,9 @@ func (e *Engine) startOnce(ctx context.Context, req workflow.StartRequest, origi
 	}
 	if nr.Signal != nil { // the signal goes to the run the key names
 		cs, err := e.be.Deliver(ctx, c.ID, *nr.Signal)
+		if errors.Is(err, workflow.ErrNotFound) { // it ended, and was pruned already
+			err = fmt.Errorf("%w: run %s", workflow.ErrRunEnded, c.ID)
+		}
 		if err != nil {
 			return ref, errors.Is(err, workflow.ErrRunEnded), err
 		}
@@ -107,9 +110,10 @@ func (e *Engine) startOnce(ctx context.Context, req workflow.StartRequest, origi
 }
 
 // keyHolder is the run that holds the key of a start refused with
-// ErrKeyConflict, read after the refusal. It is "" when that run has ended
-// since and gave the key back, or cannot be read: the refusal stands, and names
-// no run.
+// ErrKeyConflict, read after the refusal: who holds it now, which is a newer run
+// than the refusal speaks of when the key changed hands in between. It is ""
+// when nobody holds the key any more, or it cannot be read: the refusal stands,
+// and names no run.
 func keyHolder(ctx context.Context, get getRun, req workflow.StartRequest) workflow.RunID {
 	row, err := get(ctx, workflow.RunRef{Flow: req.Flow, Key: req.Key})
 	pruned := row.Instance == "" // only a kept key names a pruned run

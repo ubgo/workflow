@@ -42,7 +42,7 @@ var (
 	// handle.
 	ErrExists = journal.ErrExists
 	// ErrKeyConflict: the same key, or run id, with another input. It matches
-	// ErrExists too, and the handle names that run, unless it ended just then.
+	// ErrExists too, and the handle names the run that holds the key just after.
 	ErrKeyConflict = journal.ErrKeyConflict
 	// ErrSkipped: the limit is full, and it says SkipWhenFull.
 	ErrSkipped = errors.New("workflow: not started, the limit is full")

@@ -10,6 +10,9 @@ import (
 	"github.com/ubgo/workflow/internal/seal"
 )
 
+// errSignalTx refuses a start with a signal in the app's transaction.
+var errSignalTx = fmt.Errorf("%w: a start with a signal cannot be written in the app's transaction; start it with Start", workflow.ErrMisuse)
+
 // StartTx starts a run inside the app's own transaction (backend.CapTx): the
 // run is built as Start builds it, passes the same start interceptors, and is
 // written with the backend's StartTx, so it exists only if tx commits. A
@@ -27,9 +30,12 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 		return ref, fmt.Errorf("%w: StartTx needs the app's transaction", workflow.ErrMisuse)
 	}
 	if req.Signal != nil {
-		return ref, fmt.Errorf("%w: a start with a signal cannot be written in the app's transaction; start it with Start", workflow.ErrMisuse)
+		return ref, errSignalTx
 	}
 	return e.intercepted(ctx, req, originOf(ctx, req), func(ctx context.Context, req workflow.StartRequest, origin seal.Origin) (workflow.RunRef, error) {
+		if req.Signal != nil { // an interceptor may have added one
+			return ref, errSignalTx
+		}
 		get := func(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) { return txb.GetTx(ctx, tx, ref) }
 		return e.startWith(ctx, req, origin, get, func(ctx context.Context, nr backend.NewRun) ([]backend.Created, error) {
 			return txb.StartTx(ctx, tx, nr)

@@ -84,8 +84,8 @@ func setStart(set func(*StartRequest)) StartOption {
 
 // Key names the run: while a run with this key has not ended, Start returns
 // that run's handle and ErrExists, or ErrKeyConflict when the input differs:
-// its handle names that run too, or none when the run ended just then. A
-// failed run keeps its key. 1 to 255 bytes of letters, digits, "/" and
+// its handle names the run that holds the key just after, none when that is
+// free by then. A failed run keeps its key. 1 to 255 bytes of letters, digits, "/" and
 // ". _ - : @ + =".
 func Key(k string) StartOption {
 	return startFunc(func(r *StartRequest) error {
