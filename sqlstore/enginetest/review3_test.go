@@ -253,8 +253,9 @@ func TestRenewalLeavesAFullPoolInTime(t *testing.T) {
 	}
 }
 
-// TestResetLocksBelowARunningChild (Postgres; design 6.5): an ended run below a
-// running child is locked before both that child and the run being reset.
+// TestResetLocksBelowARunningChild (Postgres; design 6.5): a running child is
+// locked before the run being reset. An ended run below it is only read, so the
+// reset does not wait for the write that holds it.
 func TestResetLocksBelowARunningChild(t *testing.T) {
 	e := pgOnly(t)
 	r := newDeadRig(t, e)
@@ -283,25 +284,29 @@ func TestResetLocksBelowARunningChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := holdRow(t, r.s.DB(), r.loc+"runs", low.ID)
+	defer holdRow(t, r.s.DB(), r.loc+"runs", low.ID)()
+	release := holdRow(t, r.s.DB(), r.loc+"runs", kid.ID)
+	defer release()
+	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
+	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.be.Reset(r.ctx, p.Row.ID, lease, journal.ResetRequest{From: journal.FromStart, Now: r.clk.Now()})
+		_, err := r.be.Reset(ctx, p.Row.ID, lease, journal.ResetRequest{From: journal.FromStart, Now: r.clk.Now()})
 		done <- err
 	}()
 	time.Sleep(time.Second)
 	select {
 	case err := <-done:
-		t.Fatalf("reset did not wait: %v", err)
+		t.Fatalf("the reset did not wait for the running child: %v", err)
 	default:
 	}
-	root, mid := heldRow(t, r.s.DB(), r.loc+"runs", p.Row.ID), heldRow(t, r.s.DB(), r.loc+"runs", kid.ID)
+	root := heldRow(t, r.s.DB(), r.loc+"runs", p.Row.ID)
 	release()
 	if err := <-done; err != nil {
-		t.Fatal(err)
+		t.Errorf("with only the ended grandchild in other hands: %v", err)
 	}
-	if root || mid {
-		t.Errorf("the reset waits for the ended grandchild with the root locked: %v, its parent locked: %v", root, mid)
+	if root {
+		t.Error("the reset waits for the running child with the root locked")
 	}
 }
 

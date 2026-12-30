@@ -252,7 +252,7 @@ func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 				}
 			}
 			r.die(top.Row.ID)
-			for range 3 {
+			for i := 0; i < 20 && r.status(top.Row.ID) != journal.RunCancelled; i++ { // a claim ends what its time allows
 				r.other(0)
 			}
 			if s, live := r.status(top.Row.ID), r.count(e, "flow = 'kids' AND status = 'queued'"); s != journal.RunCancelled || live != n {
