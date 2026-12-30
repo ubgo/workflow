@@ -109,6 +109,14 @@ func TestAbandonedBothForms(t *testing.T) {
 	if !errors.As(runErr, &re) {
 		t.Fatalf("Result: %T %v", runErr, runErr)
 	}
+	// Result returns once the end is saved, and the observer is told after that:
+	// the worker is drained first, so the event is in.
+	if err := w.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
 	var live *sentrygo.Event
 	for _, e := range flushed(t, rep, tr) {
 		if e.Tags[sentry.TagWhat] == "run" {
@@ -122,11 +130,5 @@ func TestAbandonedBothForms(t *testing.T) {
 	sameEvents(t, bothCase{fl: hanging, call: "charge", kind: sentry.TypeCall, code: re.Code}, live, rebuilt)
 	if !slices.Contains(strings.Split(re.Code, "+"), "abandoned") {
 		t.Errorf("code %q, want abandoned", re.Code)
-	}
-	if err := w.Drain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errc; err != nil {
-		t.Fatal(err)
 	}
 }

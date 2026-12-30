@@ -62,10 +62,10 @@ func TestEngineResumedFailTwice(t *testing.T) {
 	rep, tr := started(t)
 	eng := engine.New(memory.New(memory.WithClock(fk)), engine.Clock(fk), engine.Poll(10*time.Millisecond),
 		engine.Observe(func(o workflow.Observed) {
+			rep.Observer()(o) // before the count the test waits for
 			if o.Status == workflow.StatusFailed && o.Left == journal.PassSettled {
 				failed.Add(1)
 			}
-			rep.Observer()(o)
 		}))
 	w := eng.Worker()
 	if err := w.Register(failing); err != nil {

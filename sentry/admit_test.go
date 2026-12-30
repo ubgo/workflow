@@ -44,13 +44,13 @@ func TestAdmissionFailResumedElsewhere(t *testing.T) {
 	opts := []engine.Option{engine.Clock(fk), engine.Poll(10 * time.Millisecond)}
 	rep, tr := started(t)
 	eng := engine.New(be, append(opts, engine.Observe(func(o workflow.Observed) {
+		rep.Observer()(o) // before the count the test waits for
 		switch {
 		case o.Status == workflow.StatusWaiting:
 			waiting.Add(1)
 		case o.Status == workflow.StatusFailed:
 			failed.Add(1)
 		}
-		rep.Observer()(o)
 	}))...)
 	operator := engine.New(be, opts...)
 	w := eng.Worker()

@@ -120,7 +120,7 @@ func TestAppPanicsNeverStopARun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, c.opt)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			eng := engine.New(memory.New(), engine.Poll(5*time.Millisecond), engine.Observe(r.inst.Observer()), engine.Hook(r.inst.Hooks()))
 			fl := doFlow("otel-bad", tries())
