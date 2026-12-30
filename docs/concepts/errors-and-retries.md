@@ -225,6 +225,8 @@ A panic in an action is a failed try, and the policy applies. A panic in the fun
 | `ErrUnknownSignal` | the flow does not list the signal | add it to `Accepts` in `Define` |
 | `ErrSkipped` | the flow's limit is full, and it says `SkipWhenFull` | usually fine: the work was not started |
 
+Workers, operators and the other modules have errors of their own. [Errors](../reference/errors.md) lists them all.
+
 ## Pitfalls
 
 - **A bare `err` check hides a no.** Handle the failures you know, and return the rest. A no that is an everyday answer, such as a declined card, is a result: the run is `done`. Return the error when a person must look or put something right, because only a `failed` run shows up in the list of failures.
