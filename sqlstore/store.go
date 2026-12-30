@@ -180,7 +180,7 @@ func WithSchema(s string) Option {
 //
 // On Postgres give db a limit of at least a few connections, and as many idle
 // ones as that limit (SetMaxOpenConns, SetMaxIdleConns): a quarter of the
-// limit is kept for claims and lease renewals, and database/sql keeps only two
+// limit, two at least, is kept for claims and lease renewals, and database/sql keeps only two
 // idle connections by default, so a busy worker would log in anew for most of
 // its statements, its renewals included.
 //

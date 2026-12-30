@@ -35,7 +35,7 @@ func (b *Backend) leaseOver(id workflow.RunID) bool {
 // current reports whether lease is the run's current one. A pass's lease is
 // until the next claim takes the run, an operator's until its time is up.
 func (b *Backend) current(st *journal.RunState, lease journal.Lease) bool {
-	return lease.Token != "" && strconv.Itoa(st.Token) == lease.Token && (!st.Operator || b.operatorHolds(st))
+	return lease.Token != "" && strconv.FormatInt(st.Token, 10) == lease.Token && (!st.Operator || b.operatorHolds(st))
 }
 
 // inPass reports whether lease is that of the pass that runs the run now.

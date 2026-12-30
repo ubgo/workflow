@@ -16,7 +16,7 @@ import (
 // sets the lease's end from the database's clock (C1, C2) and reads the
 // cancel request, without reading the run's state.
 func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.Lease, d time.Duration) (bool, error) {
-	token, err := strconv.Atoi(lease.Token)
+	token, err := strconv.ParseInt(lease.Token, 10, 64)
 	if err != nil || lease.Token == "" {
 		return false, journal.ErrLeaseLost
 	}

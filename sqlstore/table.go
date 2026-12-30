@@ -324,6 +324,9 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 	if err := s.lockWriteBy(ctx, tx, deadline); err != nil {
 		return err
 	}
+	if err := s.endWhenSilent(ctx, tx); err != nil {
+		return err
+	}
 	x := newTx(ctx, s, tx)
 	if err = fn(context.WithValue(ctx, txKey{s}, x), x); err == nil {
 		err = x.save()
@@ -336,6 +339,26 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 	}
 	err = tx.Commit()
 	done = err == nil
+	return err
+}
+
+// silentFor is how long a write transaction on Postgres may stand open with no
+// statement running: far longer than the work between two of its statements.
+const silentFor = "10s"
+
+// endWhenSilent makes Postgres end the transaction, and its session, once the
+// client has sent nothing for silentFor. A worker that stops dead inside a write
+// (a suspended machine, a lost network) looks alive to Postgres, for hours when
+// the peer is gone, and its row locks would hide its run from every claim long
+// after the lease; stopped in the first step of a claim, it would hold up every
+// claim of the flow. A statement that runs or waits for a lock is not silence.
+// A transaction of the app's own keeps the app's setting. SQLite has no session
+// to end: a process stopped inside a write holds the file's one write lock.
+func (s *Store) endWhenSilent(ctx context.Context, tx *sql.Tx) error {
+	if !s.pg() {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "SET LOCAL idle_in_transaction_session_timeout = '"+silentFor+"'")
 	return err
 }
 

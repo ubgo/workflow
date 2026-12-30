@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"sort"
 	"strconv"
@@ -397,15 +398,18 @@ func (st *RunState) same(req BeginRequest) error {
 	return nil
 }
 
-// lease gives the run to one holder; any older lease is stale from here on.
+// lease gives the run to one holder; any older lease is stale from here on. The
+// step to its token is random: a database that lost its last commit (a failover
+// to a replica that lagged, a restore) gives the run out again from the token
+// before, and the holder of the lost lease must not hold the new one too.
 func (st *RunState) lease(operator bool) Begun {
-	st.Token++
+	st.Token += 1 + rand.Int64N(1<<32)
 	st.Operator = operator
 	if !operator {
 		st.Status, st.Wake, st.Held = RunRunning, false, false
 	}
 	b := st.begun()
-	b.Lease = Lease{Token: strconv.Itoa(st.Token)}
+	b.Lease = Lease{Token: strconv.FormatInt(st.Token, 10)}
 	return b
 }
 

@@ -279,7 +279,7 @@ func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
 	for range 6 {
 		wg.Go(func() { _, _ = r.be.Resume(work, busy.Row.ID) })
 	}
-	until(t, r.ctx, "work to fill its part of the pool", func() bool { return r.s.DB().Stats().InUse >= 3 })
+	until(t, r.ctx, "work to fill its part of the pool", func() bool { return r.s.DB().Stats().InUse >= 2 })
 	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
 	defer cancel()
 	cancelled := func() bool {

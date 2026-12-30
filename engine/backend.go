@@ -338,19 +338,21 @@ type RunRow struct {
 	BodyUnsure    bool // an earlier try of it may have acted, and no later answer settles that
 	Declines      map[string]int
 	NeedsKey      []string
-	Waits         []journal.Waiting
-	Parent        *journal.Parent
-	Output        []byte // done
-	OutputCodec   string
-	Err           *journal.SavedError
-	Progress      []byte
-	Records       int // records and kept signals of the current attempt
-	Created       time.Time
-	Ended         time.Time
-	Queue         string
-	Priority      int
-	Source        string
-	ChangedBy     workflow.RunID // changed: the child that stopped it, "" when its own code did
+	// Waits is what the last pass that parked the run waits for. It stays set
+	// while the next pass runs: read it with Status RunWaiting.
+	Waits       []journal.Waiting
+	Parent      *journal.Parent
+	Output      []byte // done
+	OutputCodec string
+	Err         *journal.SavedError
+	Progress    []byte
+	Records     int // records and kept signals of the current attempt
+	Created     time.Time
+	Ended       time.Time
+	Queue       string
+	Priority    int
+	Source      string
+	ChangedBy   workflow.RunID // changed: the child that stopped it, "" when its own code did
 }
 
 // Lister is the optional ability CapLive names: the replay gate's sample.

@@ -93,7 +93,7 @@ func TestGateKeepsAReserve(t *testing.T) {
 		}()
 	}
 	g.waiting(10)
-	for _, l := range []lane{laneRenew, laneClaim} {
+	for _, l := range []lane{laneClaim, laneRenew} {
 		if err := g.enter(ctx, l); err != nil { // would hang if work held the reserve
 			t.Fatal(err)
 		}
@@ -102,12 +102,42 @@ func TestGateKeepsAReserve(t *testing.T) {
 		t.Fatalf("%d work transactions took the reserve", len(in))
 	}
 	for range 2 {
-		g.leave() // the renewal and the claim
+		g.leave() // the claim and the renewal
 	}
 	g.waiting(10) // the reserve is free, and still not for work
 	for range 10 {
 		g.leave()
 		<-in
+	}
+}
+
+// TestGateKeepsARenewalsPlace: claims leave the last place to renewals, however
+// many of them wait, since each may wait long for a row in other hands.
+func TestGateKeepsARenewalsPlace(t *testing.T) {
+	ctx := context.Background()
+	g := &gate{bounds: fixedBounds(3, 4)}
+	in := make(chan struct{}, 10)
+	for range 10 {
+		go func() {
+			if g.enter(ctx, laneClaim) == nil {
+				in <- struct{}{}
+			}
+		}()
+	}
+	for range 3 {
+		<-in
+	}
+	g.waiting(7)
+	if err := g.enter(ctx, laneRenew); err != nil { // would hang if a claim held the last place
+		t.Fatal(err)
+	}
+	g.leave()
+	g.waiting(7)
+	for range 10 {
+		g.leave()
+		if len(in) > 0 {
+			<-in
+		}
 	}
 }
 
@@ -143,10 +173,10 @@ func TestGateTurnIsNeverLost(t *testing.T) {
 	}
 }
 
-// TestPoolBounds: a quarter of the pool, at least one connection, is kept for
-// claims and renewals; a pool of one or without a limit has no reserve.
+// TestPoolBounds: a quarter of the pool, two connections at least, is kept for
+// claims and renewals; a pool of two keeps one, and a pool of one or without a limit has no reserve.
 func TestPoolBounds(t *testing.T) {
-	for open, want := range map[int]int{1: 1, 2: 1, 3: 2, 4: 3, 16: 12, 20: 15} {
+	for open, want := range map[int]int{1: 1, 2: 1, 3: 1, 4: 2, 8: 6, 16: 12, 20: 15} {
 		if work, all := poolBounds(open, 0); work != want || all != open {
 			t.Errorf("a pool of %d: %d for work, %d in all; want %d and %d", open, work, all, want, open)
 		}
@@ -154,7 +184,7 @@ func TestPoolBounds(t *testing.T) {
 	if work, all := poolBounds(0, 0); work < 1<<30 || all < 1<<30 {
 		t.Errorf("a pool without a limit is bounded: %d, %d", work, all)
 	}
-	if work, all := poolBounds(4, 1); work != 2 || all != 3 {
-		t.Errorf("a pool of 4 whose listener holds one: %d for work, %d in all; want 2 and 3", work, all)
+	if work, all := poolBounds(4, 1); work != 1 || all != 3 {
+		t.Errorf("a pool of 4 whose listener holds one: %d for work, %d in all; want 1 and 3", work, all)
 	}
 }

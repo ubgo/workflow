@@ -29,6 +29,7 @@ type keeper struct {
 	stopOnce sync.Once
 	isLost   atomic.Bool
 	slowest  time.Duration // the slowest renewal round trip seen
+	fence    time.Time     // when the pass must have stopped; read once done is closed
 }
 
 // errLeaseFenced is the cause of a pass the holder stopped itself.
@@ -59,6 +60,7 @@ func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok tim
 	for {
 		now := e.opt.clock.Now()
 		fence := ok.Add(d - k.margin(d))
+		k.fence = fence
 		wait := min(next.Sub(now), fence.Sub(now))
 		t := e.opt.clock.NewTimer(max(wait, 0))
 		select {

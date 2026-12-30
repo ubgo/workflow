@@ -146,7 +146,7 @@ func TestRenewalPassesAFullPool(t *testing.T) {
 		if err := other.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+runsTable(e, loc)+"%'").Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		if n >= pool-1 {
+		if n >= pool-2 { // all that work may hold
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

@@ -310,7 +310,7 @@ func (f *fz) child(id RunID) {
 	f.settle(id, set)
 }
 
-func tok(l Lease) int { var n int; fmt.Sscan(l.Token, &n); return n }
+func tok(l Lease) int64 { var n int64; fmt.Sscan(l.Token, &n); return n }
 
 func (f *fz) reset(id RunID, from string) {
 	s := f.runs[id]

@@ -110,7 +110,7 @@ type RunState struct {
 	Version       int                    `json:"version"`
 	PrevPin       int                    `json:"prevPin,omitempty"`
 	Status        RunStatus              `json:"status"`
-	Token         int                    `json:"token"`
+	Token         int64                  `json:"token"`
 	Operator      bool                   `json:"operator,omitempty"` // the lease is an operator's
 	CancelAsked   bool                   `json:"cancelAsked,omitempty"`
 	Wake          bool                   `json:"wake,omitempty"` // a signal arrived during the pass
@@ -161,7 +161,7 @@ type RunState struct {
 
 // Leased reports whether lease is the run's current one.
 func (st *RunState) leased(l Lease) bool {
-	return l.Token != "" && strconv.Itoa(st.Token) == l.Token
+	return l.Token != "" && strconv.FormatInt(st.Token, 10) == l.Token
 }
 
 // store wraps a record in a new version.

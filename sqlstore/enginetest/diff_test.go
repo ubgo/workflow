@@ -73,7 +73,8 @@ type diff struct {
 	sql    *sqlstore.Backend
 	ids    []workflow.RunID
 	leases map[workflow.RunID]journal.Lease
-	ops    map[workflow.RunID]time.Time // operator leases not given back, and when they end
+	inSQL  map[journal.Lease]journal.Lease // a lease of mem: the SQL store's of the same claim
+	ops    map[workflow.RunID]time.Time    // operator leases not given back, and when they end
 	next   int
 	log    []string
 }
@@ -81,7 +82,7 @@ type diff struct {
 func newDiff(t *testing.T, e enginetest.Engine, seed uint64) *diff {
 	clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 	return &diff{t: t, ctx: context.Background(), rnd: rand.New(rand.NewPCG(seed, 7)), clk: clk, mem: memory.New(memory.WithClock(clk)),
-		sql: e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), leases: map[workflow.RunID]journal.Lease{}, ops: map[workflow.RunID]time.Time{}}
+		sql: e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), leases: map[workflow.RunID]journal.Lease{}, inSQL: map[journal.Lease]journal.Lease{}, ops: map[workflow.RunID]time.Time{}}
 }
 
 func (d *diff) pick(xs ...string) string { return xs[d.rnd.IntN(len(xs))] }
@@ -91,6 +92,27 @@ func (d *diff) anyID() workflow.RunID {
 		return "nope"
 	}
 	return d.ids[d.rnd.IntN(len(d.ids))]
+}
+
+// took keeps the leases of a claim both answered alike. Tokens are random, so
+// each has its own for the same lease; a row claimed under one is named by it.
+func (d *diff) took(a, b []engine.Claimed) {
+	theirs := map[workflow.RunID]journal.Lease{}
+	for _, c := range b {
+		theirs[c.Row.ID] = c.Lease
+	}
+	for _, c := range a {
+		d.leases[c.Row.ID], d.inSQL[c.Lease] = c.Lease, theirs[c.Row.ID]
+	}
+}
+
+// sqlLease is the SQL store's lease of the claim that gave l; for a token no
+// claim gave, that token, which no run holds there either.
+func (d *diff) sqlLease(l journal.Lease) journal.Lease {
+	if its, ok := d.inSQL[l]; ok {
+		return its
+	}
+	return l
 }
 
 func (d *diff) anyLease() (workflow.RunID, journal.Lease, bool) {
@@ -105,8 +127,7 @@ func (d *diff) anyLease() (workflow.RunID, journal.Lease, bool) {
 	id := ids[d.rnd.IntN(len(ids))]
 	l := d.leases[id]
 	if d.rnd.IntN(15) == 0 { // a stale token
-		n, _ := strconv.Atoi(l.Token)
-		l.Token = strconv.Itoa(n - 1)
+		l.Token += "0"
 	}
 	return id, l, true
 }
@@ -227,9 +248,7 @@ func (d *diff) step(i int) {
 				sortClaims(b)
 			}
 			d.eq("claim", claimed(a), claimed(b))
-			for _, c := range a {
-				d.leases[c.Row.ID] = c.Lease
-			}
+			d.took(a, b)
 		}
 	case op < 47:
 		id, l, ok := d.anyLease()
@@ -259,7 +278,7 @@ func (d *diff) step(i int) {
 		}
 		d.note("settle %s token %s %+v", id, l.Token, s)
 		ca, ea := d.mem.Settle(ctx, l, s)
-		cb, eb := d.sql.Settle(ctx, l, s)
+		cb, eb := d.sql.Settle(ctx, d.sqlLease(l), s)
 		d.changes("settle", ca, cb)
 		d.same("settle", ea, eb)
 		delete(d.leases, id)
@@ -271,7 +290,7 @@ func (d *diff) step(i int) {
 		dur := time.Duration(1+d.rnd.IntN(4)) * time.Second
 		d.note("renew %s %s %v", id, l.Token, dur)
 		a, ea := d.mem.Renew(ctx, id, l, dur)
-		b, eb := d.sql.Renew(ctx, id, l, dur)
+		b, eb := d.sql.Renew(ctx, id, d.sqlLease(l), dur)
 		if d.same("renew", ea, eb) && ea == nil {
 			d.eq("renew", a, b)
 		}
@@ -302,6 +321,7 @@ func (d *diff) step(i int) {
 			return
 		}
 		x, ca, ea := d.mem.Admit(ctx, a)
+		a.Lease = d.sqlLease(l)
 		y, cb, eb := d.sql.Admit(ctx, a)
 		d.changes("admit", ca, cb)
 		if d.same("admit", ea, eb) && ea == nil {
@@ -449,7 +469,6 @@ func (d *diff) step(i int) {
 		a, ea := d.mem.AcquireForOperator(ctx, id)
 		b, eb := d.sql.AcquireForOperator(ctx, id)
 		if d.same("operator", ea, eb) && ea == nil {
-			d.eq("operator", a, b)
 			d.ops[id] = d.clk.Now().Add(5 * time.Minute)
 			if s := (journal.Settlement{Run: id, Abandon: true}); d.rnd.IntN(2) == 0 {
 				ca, ea := d.mem.Settle(ctx, a, s)
@@ -615,7 +634,8 @@ func (d *diff) eq(what string, a, b any) {
 func claimed(cs []engine.Claimed) []any {
 	out := make([]any, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, map[string]any{"row": norm(c.Row), "lease": c.Lease, "body": c.Body, "begun": norm(c.Begun)})
+		c.Begun.Lease = journal.Lease{} // its token is random
+		out = append(out, map[string]any{"row": norm(c.Row), "leased": c.Lease.Token != "", "body": c.Body, "begun": norm(c.Begun)})
 	}
 	return out
 }

@@ -214,7 +214,7 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 		p.load(snap)
 	}
 	if p.flowCall == "" && p.run.BodyReclaims >= p.req.MaxReclaims {
-		return p.refused(fmt.Errorf("%w: the job was running at %d crashes of its worker", errAbandoned, p.run.BodyReclaims))
+		return p.refused(fmt.Errorf("%w: %d workers that held the job died or lost it before it ended", errAbandoned, p.run.BodyReclaims))
 	}
 	if tried := p.run.BodyCut || p.run.BodyTries+p.run.BodySnoozes > 0; tried && p.job.Until > 0 && p.flowCall == "" && !p.req.Replay {
 		now, err := p.clock()
@@ -233,6 +233,9 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	defer stop()
 	res := make(chan bodyEnd, 1)
 	done := make(chan struct{})
+	if err := p.interrupted(); err != nil { // the lease ran out, or the run was cancelled, before the body began
+		return p.refused(err)
+	}
 	p.began = true
 	go p.root(body, res, done)
 	p.waitOrGrace(done)

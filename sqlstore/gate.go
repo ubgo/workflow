@@ -14,9 +14,9 @@ type lane int
 const (
 	// laneWork is every transaction but the two below.
 	laneWork lane = iota
-	// laneClaim is a claim: it may use the reserve, since a claim that waits
-	// long starts its passes with leases that are half gone. It has no
-	// precedence over work where there is no reserve.
+	// laneClaim is a claim: it may use the reserve but its last connection,
+	// since a claim that waits long starts its passes with leases that are half
+	// gone. It has no precedence over work where there is no reserve.
 	laneClaim
 	// laneRenew is a lease renewal: it may use the reserve, and it goes
 	// before everything else that waits. A late renewal stops its pass, any
@@ -29,7 +29,8 @@ const (
 // behind them (design 6.5, "Renewals always get through").
 //
 // On Postgres the bound is the pool's: work holds at most three quarters of
-// its connections, and the rest is a reserve only claims and renewals take.
+// its connections, and the rest is a reserve only claims and renewals take, its last
+// connection renewals alone: a claim may wait long for a row in other hands.
 // Without it, thousands of passes that end together hold and wait for every
 // connection, and the renewals of the passes still running wait in the same
 // crowd until their leases run out.
@@ -66,17 +67,14 @@ func oneWrite() (work, all int) { return 1, 1 }
 
 // poolBounds is the bounds of a pool of open connections (0: no limit), taken
 // of them held by listeners, a quarter of the rest kept for claims and
-// renewals. A pool of one has no reserve.
+// renewals: two at least, one of them for renewals alone, in a pool of three or
+// more. A pool of two keeps one, for renewals; a pool of one has no reserve.
 func poolBounds(open, taken int) (work, all int) {
 	if open <= 0 {
 		return math.MaxInt, math.MaxInt
 	}
 	open = max(open-taken, 1)
-	switch open {
-	case 1:
-		return 1, 1
-	}
-	return open - max(open/4, 1), open
+	return max(open-max(open/4, 2), 1), open
 }
 
 // enter waits until a transaction of lane l may begin; it is in until leave.
@@ -163,9 +161,13 @@ func (g *gate) leave() {
 // admit lets in every waiting transaction there is room for; mu is held.
 func (g *gate) admit() {
 	work, all := g.bounds()
+	claims := max(all-1, 1)
 	for g.in < all {
 		l := laneRenew
 		if len(g.lines[l]) == 0 {
+			if g.in >= claims {
+				return
+			}
 			l = g.next(g.in < work)
 		}
 		if len(g.lines[l]) == 0 {

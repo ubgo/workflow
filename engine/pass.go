@@ -193,8 +193,8 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 	}
 	p.timeoutDue(&set)
 	k.stop()
-	var cs []journal.Change
-	if err := p.e.backend(ctx, "Settle", func(ctx context.Context) (err error) { cs, err = p.e.be.Settle(ctx, p.c.Lease, set); return err }); err != nil {
+	cs, err := p.write(ctx, set, func() bool { return !stopped && p.e.opt.clock.Now().Before(k.fence) })
+	if err != nil {
 		if errors.Is(err, journal.ErrLeaseLost) {
 			return journal.Observed{Left: journal.PassLeaseLost}
 		}
@@ -215,6 +215,27 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 	}
 	return p.settled(wrote)
 }
+
+// write sends the settlement, and again while a try fails and held says that the
+// lease still has time: the body is over, and a run whose end is not saved runs
+// again, a plain job from its start. A try that was saved and whose answer was
+// lost moved the token, so the next one is refused as a lost lease.
+func (p *pass) write(ctx context.Context, set journal.Settlement, held func() bool) (cs []journal.Change, err error) {
+	for wait := settleAgain; ; wait *= 2 {
+		err = p.e.backend(ctx, "Settle", func(ctx context.Context) (err error) { cs, err = p.e.be.Settle(ctx, p.c.Lease, set); return err })
+		if err == nil || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, workflow.ErrMisuse) || errors.Is(err, workflow.ErrNotFound) || !held() {
+			return cs, err
+		}
+		p.e.logf(slog.LevelWarn, "settle failed; it is tried again while the lease holds", "run", p.id, "err", err)
+		<-p.e.opt.clock.NewTimer(min(wait, p.e.opt.lease/12)).C()
+		if !held() {
+			return nil, err
+		}
+	}
+}
+
+// settleAgain is the wait before a failed settle's second try; each one doubles.
+const settleAgain = 100 * time.Millisecond
 
 // settled is the notice that ends a pass whose settle wrote c: the status the
 // store wrote, which a cancel request, a signal or a changed child may have

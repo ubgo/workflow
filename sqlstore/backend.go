@@ -248,7 +248,7 @@ func (b *Backend) View(ctx context.Context, run workflow.RunID) (journal.View, e
 
 // leased reports whether lease is the run's current one.
 func leased(st *journal.RunState, lease journal.Lease) bool {
-	return lease.Token != "" && strconv.Itoa(st.Token) == lease.Token
+	return lease.Token != "" && strconv.FormatInt(st.Token, 10) == lease.Token
 }
 
 // notFound is the error for a run that is not there.

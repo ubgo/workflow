@@ -243,7 +243,7 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		}
 	case r.Reclaims >= p.req.MaxReclaims:
 		r.Tries++
-		return zero, p.fail(r, fmt.Errorf("%w: the call was running at %d crashes of its worker", errAbandoned, r.Reclaims))
+		return zero, p.fail(r, fmt.Errorf("%w: %d workers that held the run died or lost it while the call ran", errAbandoned, r.Reclaims))
 	}
 	if m.found && w.retry.Until > 0 {
 		now, err := p.clock()

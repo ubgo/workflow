@@ -290,8 +290,8 @@ func (t *table) began(id journal.RunID, lease journal.Lease) {
 
 // later reports whether a was given after b: leases count up.
 func later(a, b journal.Lease) bool {
-	x, _ := strconv.Atoi(a.Token)
-	y, _ := strconv.Atoi(b.Token)
+	x, _ := strconv.ParseInt(a.Token, 10, 64)
+	y, _ := strconv.ParseInt(b.Token, 10, 64)
 	return x > y
 }
 

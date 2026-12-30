@@ -155,14 +155,42 @@ func (l *passLog) saw(r *rig, want passEnd) {
 type settleFault struct {
 	*memory.Backend
 	err error
-	hit atomic.Bool
+	hit atomic.Bool // the error came once: later settles go through, unless down
+	// down: every settle of the first lease fails
+	down  bool
+	token atomic.Pointer[string]
 }
 
 func (f *settleFault) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	if f.err != nil && f.hit.CompareAndSwap(false, true) {
+		f.token.Store(&l.Token)
+		return nil, f.err
+	}
+	if first := f.token.Load(); f.down && first != nil && *first == l.Token {
 		return nil, f.err
 	}
 	return f.Backend.Settle(ctx, l, s)
+}
+
+// A settle that fails is sent again while the lease holds: the job is over, and
+// a run whose end is not saved does its work again.
+func TestAFailedSettleIsSentAgain(t *testing.T) {
+	r := newRig(t)
+	be := &settleFault{Backend: r.be, err: errors.New("connection reset by peer")}
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(6*time.Second))
+	var n atomic.Int32
+	fl := plain("again", &n)
+	r.worker(eng, defs(fl))
+	h, err := fl.Start(r.ctx, eng, in{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !be.hit.Load() || n.Load() != 1 {
+		t.Fatalf("a settle failed: %v; the job ran %d times, want once", be.hit.Load(), n.Load())
+	}
 }
 
 // Every way a pass can end tells its Observers exactly once, after the
@@ -315,7 +343,7 @@ func unsettledWays() map[string]func(r *rig, l *passLog) passEnd {
 		},
 		"settle failed": func(r *rig, l *passLog) passEnd {
 			var n atomic.Int32
-			be := &settleFault{Backend: r.be, err: errors.New("store unreachable")}
+			be := &settleFault{Backend: r.be, err: errors.New("store unreachable"), down: true}
 			wayStart(r, l, be, plain("unsettled", &n), in{}, engine.Lease(1500*time.Millisecond))
 			l.saw(r, passEnd{journal.PassSettled, journal.RunDone})
 			return passEnd{left: journal.PassSettleFailed}

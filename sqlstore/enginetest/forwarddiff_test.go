@@ -41,7 +41,7 @@ func TestForwardDifferential(t *testing.T) {
 				loc := e.Loc(t)
 				open := func() *sqlstore.Backend { return e.Open(t, loc, sqlstore.WithClock(clk)).Backend() }
 				d := &fdiff{diff: &diff{t: t, ctx: context.Background(), rnd: rand.New(rand.NewPCG(uint64(seed), 11)), clk: clk,
-					mem: memory.New(memory.WithClock(clk)), sql: open(), leases: map[workflow.RunID]journal.Lease{}}, begun: map[workflow.RunID]journal.Begun{}, depth: map[workflow.RunID]int{}, count: count}
+					mem: memory.New(memory.WithClock(clk)), sql: open(), leases: map[workflow.RunID]journal.Lease{}, inSQL: map[journal.Lease]journal.Lease{}}, begun: map[workflow.RunID]journal.Begun{}, depth: map[workflow.RunID]int{}, count: count}
 				for i := range steps {
 					d.step(i)
 					if i%60 == 59 {
@@ -183,8 +183,9 @@ func (d *fdiff) step(i int) {
 			sortClaims(a)
 			sortClaims(b)
 			d.eq("claim", claimed(a), claimed(b))
+			d.took(a, b)
 			for _, c := range a {
-				d.leases[c.Row.ID], d.begun[c.Row.ID] = c.Lease, c.Begun
+				d.begun[c.Row.ID] = c.Begun
 				if len(c.Begun.Owed) > 0 {
 					d.count["owed"]++
 				}
@@ -247,7 +248,7 @@ func (d *fdiff) step(i int) {
 func (d *fdiff) put(id workflow.RunID, r journal.Record) bool {
 	d.note("put %s %s %s %s definite %v keyed %v undoes %q", id, r.Key, r.Kind, r.Status, r.Definite, r.Keyed, r.Compensates)
 	ea := d.mem.Put(d.ctx, id, d.leases[id], r)
-	eb := d.sql.Put(d.ctx, id, d.leases[id], r)
+	eb := d.sql.Put(d.ctx, id, d.sqlLease(d.leases[id]), r)
 	return d.same("put", ea, eb) && ea == nil
 }
 
@@ -362,6 +363,9 @@ func (d *fdiff) child(id workflow.RunID) {
 	}
 	d.note("start %s of %s: %s", key, id, runs[0].ID)
 	x, ea := d.mem.Create(d.ctx, runs...)
+	for i := range runs {
+		runs[i].ParentLease = d.sqlLease(runs[i].ParentLease)
+	}
 	y, eb := d.sql.Create(d.ctx, runs...)
 	if !d.same("start", ea, eb) || ea != nil {
 		return
@@ -421,7 +425,7 @@ func (d *fdiff) settle(id workflow.RunID, i int) {
 	}
 	d.note("settle %s %s abandon %v continue %v", id, s.Status, s.Abandon, s.Continue != nil)
 	ca, ea := d.mem.Settle(d.ctx, d.leases[id], s)
-	cb, eb := d.sql.Settle(d.ctx, d.leases[id], s)
+	cb, eb := d.sql.Settle(d.ctx, d.sqlLease(d.leases[id]), s)
 	d.same("settle", ea, eb)
 	d.changes("settle", ca, cb)
 	delete(d.leases, id)
@@ -455,7 +459,6 @@ func (d *fdiff) reset(id workflow.RunID) {
 	if !d.diff.same("operator", ea, eb) || ea != nil {
 		return
 	}
-	d.eq("operator", la, lb)
 	ca, ea := d.mem.Reset(d.ctx, id, la, req)
 	cb, eb := d.sql.Reset(d.ctx, id, lb, req)
 	ok := d.same("reset", ea, eb)
