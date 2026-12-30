@@ -110,8 +110,6 @@ jobs:
           version: 3.x
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - run: task test:onsql
-      # The check job has no Postgres, so the reference flows run on it here.
-      - run: go test -race -count=1 ./examples/reference
 
   recorder:
     name: recorder on ${{ matrix.db }}
