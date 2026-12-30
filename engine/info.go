@@ -58,13 +58,24 @@ func waitingFor(ws []journal.Waiting) string {
 	return strings.Join(out, ", ")
 }
 
+// maxLookGap is the longest Wait puts off a look after a notice.
+const maxLookGap = 50 * time.Millisecond
+
+// lookGap is how long after its last look a Wait that began waited ago looks
+// again when it hears a notice: at once at first, so a short run's result is not
+// late, then an eighth of that time. A notice names no run, so on a busy database
+// each one would make every waiting caller read its run.
+func lookGap(waited time.Duration) time.Duration { return min(waited/8, maxLookGap) }
+
 // Wait implements workflow.Host: it returns once the run is done, cancelled,
-// failed or changed. A change in this process wakes it at once; another
-// process's change is seen at the next poll. A key that is not kept is refused
+// failed or changed. A notice wakes it, of a change in this process or, with a
+// backend that notifies and a worker here that listens, in another; without one
+// it looks at every poll. A key that is not kept is refused
 // (target): between two polls another run may take it.
 func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcome, error) {
+	began := time.Now() // real time, as lookGap: it paces reads, and a test's clock may stand still
 	for {
-		wake := e.wake.C()
+		wake, looked := e.wake.C(), time.Now()
 		row, err := e.target(ctx, ref, "wait for the result")
 		if err != nil {
 			return workflow.Outcome{}, err
@@ -81,9 +92,28 @@ func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcom
 			t.Stop()
 			return workflow.Outcome{}, context.Cause(ctx)
 		case <-wake:
+			if err := pause(ctx, lookGap(looked.Sub(began))-time.Since(looked)); err != nil {
+				t.Stop()
+				return workflow.Outcome{}, err
+			}
 		case <-t.C():
 		}
 		t.Stop()
+	}
+}
+
+// pause waits d of real time, or answers why ctx ended.
+func pause(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-t.C:
+		return nil
 	}
 }
 
