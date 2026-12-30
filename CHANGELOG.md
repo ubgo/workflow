@@ -25,6 +25,7 @@ Read this before you change the version, also if you use one small part only.
 - Flows as typed functions: input, result, signals and child runs are checked by the compiler.
 - `workflow.RunInline` with `filestore`: a flow that keeps its results in a folder, for scripts and command line tools.
 - `engine`: workers, leases, schedules, limits, versions, and the calls an operator needs. A failed run can be run again from the call you choose, after a preview of what that repeats.
+- `engine/backend`: the interface a new storage technology implements. `engine/history` reads the saved history of runs, `engine/limits` says who holds a full limit, and `engine/versions` sets which version new runs get.
 - `undo`: a plan for giving back what a run did, and the runs that do it.
 - `update`: a request to a running flow that gets an answer.
 - `codec`: what is saved can be encrypted, with keys that rotate.

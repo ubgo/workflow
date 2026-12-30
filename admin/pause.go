@@ -10,7 +10,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// Pause stops claims of a queue or a flow; engine.PauseTarget{} is the
+// Pause stops claims of a queue or a flow; backend.PauseTarget{} is the
 // default queue. A target naming both is refused by the engine.
 func (a *Admin) Pause(ctx context.Context, t backend.PauseTarget) error {
 	if err := a.pauseTarget(t); err != nil {

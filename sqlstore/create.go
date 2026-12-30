@@ -17,7 +17,7 @@ import (
 // createChunk is how many children of one Spawn one transaction writes.
 const createChunk = 500
 
-// Create implements engine.Backend: every run of the call in one
+// Create implements backend.Backend: every run of the call in one
 // transaction, so a crash leaves all of them or none; except the children of
 // a Spawn (every run has a Parent), which are written createChunk to a
 // transaction, in index order, so a crash between chunks leaves a prefix the

@@ -110,7 +110,7 @@ func runPruneCols() []decl.Column {
 		// Prune takes it as a run without a parent. NULL otherwise.
 		decl.Null("let_go", decl.Int),
 		// made_by is the run whose call or body made this one
-		// (engine.NewRun.MadeBy); key_until is when that run ended, set
+		// (backend.NewRun.MadeBy); key_until is when that run ended, set
 		// once it is pruned: a kept key lives as long after it.
 		decl.Null("made_by", decl.ID),
 		decl.Null("key_until", decl.Int),
@@ -137,7 +137,7 @@ func runWaitCols() []decl.Column {
 		decl.Col("calls", decl.Int),
 		// recheck_at: a run refused while its key's cap comes from a
 		// MaxOf is claimable again at this time even while the key is
-		// full (engine.Admission.RecheckAt); NULL when it waits only for
+		// full (backend.Admission.RecheckAt); NULL when it waits only for
 		// a slot or a new stored cap.
 		decl.Null("recheck_at", decl.Int),
 		// outside: the holders outside this engine (HeldOutside) the
@@ -370,7 +370,7 @@ func runLimitsTable() decl.Table {
 	}
 }
 
-// pausesTable: one row is one paused target, engine.PauseTarget as given:
+// pausesTable: one row is one paused target, backend.PauseTarget as given:
 // a flow (queue ""), or a queue (flow ""). A pause also sets the paused
 // column of the runs it covers, in the same write.
 func pausesTable() decl.Table {

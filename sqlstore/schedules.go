@@ -119,7 +119,7 @@ func (x *sqlTx) writeSched(r backend.ScheduleRow, insert bool) error {
 	return err
 }
 
-// PutSchedule implements engine.Scheduler, under the rules of the memory
+// PutSchedule implements backend.Scheduler, under the rules of the memory
 // backend: code writes under a higher revision only; an operator changes
 // spec, input and options and keeps revision, hash, pause and last tick, and
 // puts a name nobody declared at revision 0.
@@ -156,7 +156,7 @@ func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOp
 	})
 }
 
-// DeleteSchedule implements engine.Scheduler.
+// DeleteSchedule implements backend.Scheduler.
 func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
 	s := b.s
 	n, err := b.execSched(ctx, "DELETE FROM "+s.name(tblSchedules)+" WHERE flow = ? AND name = ?", flow, name)
@@ -166,13 +166,13 @@ func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
 	return err
 }
 
-// ListSchedules implements engine.Scheduler.
+// ListSchedules implements backend.Scheduler.
 func (b *Backend) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	s := b.s
 	return b.schedules(ctx, "SELECT "+schedCols+" FROM "+s.name(tblSchedules)+" ORDER BY flow, name")
 }
 
-// FireDue implements engine.Scheduler: by the database's clock.
+// FireDue implements backend.Scheduler: by the database's clock.
 func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
 	if n == 0 {
 		return nil, nil
@@ -222,7 +222,7 @@ func (b *Backend) execSched(ctx context.Context, q string, args ...any) (n int64
 	return n, err
 }
 
-// Advance implements engine.Scheduler: one compare-and-set statement on
+// Advance implements backend.Scheduler: one compare-and-set statement on
 // the next fire time.
 func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
 	s := b.s
@@ -240,7 +240,7 @@ func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, ti
 	return n == 1, err
 }
 
-// PauseSchedule implements engine.Scheduler.
+// PauseSchedule implements backend.Scheduler.
 func (b *Backend) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
 	s := b.s
 	n, err := b.execSched(ctx, "UPDATE "+s.name(tblSchedules)+" SET paused = ? WHERE flow = ? AND name = ?", boolInt(paused), flow, name)

@@ -261,12 +261,12 @@ With [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) 
 
 <!-- snippet: examples/schedules-and-limits/main.go#maxof -->
 ```go
-byPlan := engine.MaxOf("shop:", func(ctx context.Context, key string) (engine.Limit, error) {
+byPlan := engine.MaxOf("shop:", func(ctx context.Context, key string) (backend.Limit, error) {
 	n, err := readPlan(ctx, strings.TrimPrefix(key, "shop:")) // your own table
 	if err != nil {
-		return engine.Limit{}, err // the cap it had stays
+		return backend.Limit{}, err // the cap it had stays
 	}
-	return engine.Max(n), nil
+	return backend.Max(n), nil
 })
 ```
 
@@ -291,7 +291,7 @@ And [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots) is somet
 ## Pitfalls
 
 - **A flow that calls itself under its own limit.** The child waits for a place that its parent holds, for ever. Add `ReleaseWhileWaiting`.
-- **A flow that holds one limit and calls a child that needs another.** Say the parent holds the account, and its child needs the conversation. A run that holds the conversation wakes up and needs the account. Now all three wait for each other, and nobody gives way: the parent keeps its place to the end, as you asked. Put `ReleaseWhileWaiting` on the parent's limit, or put the limit on the child only. The worker looks for such waits every five minutes and logs the limit, the run, the holder and the child. `eng.LimitWait` tells you the same for one run.
+- **A flow that holds one limit and calls a child that needs another.** Say the parent holds the account, and its child needs the conversation. A run that holds the conversation wakes up and needs the account. Now all three wait for each other, and nobody gives way: the parent keeps its place to the end, as you asked. Put `ReleaseWhileWaiting` on the parent's limit, or put the limit on the child only. The worker looks for such waits every five minutes and logs the limit, the run, the holder and the child. `limits.WaitOf` tells you the same for one run.
 - **A limit of 1 on a flow that waits for people.** One person on holiday stops the whole line.
 - **One key for everything.** All starts and ends take turns at one row. Fine for hundreds of runs a minute, and slow for hundreds a second.
 - **The day of the report from the clock.** Take it from the tick, in your own zone.

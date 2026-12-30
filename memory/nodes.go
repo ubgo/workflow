@@ -35,7 +35,7 @@ func (b *Backend) makeFlow(name, mode string) *flowRow {
 	return row
 }
 
-// Heartbeat implements engine.NodeKeeper.
+// Heartbeat implements backend.NodeKeeper.
 func (b *Backend) Heartbeat(_ context.Context, n backend.NodeInfo) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -51,7 +51,7 @@ func (b *Backend) Heartbeat(_ context.Context, n backend.NodeInfo) error {
 	return nil
 }
 
-// Leave implements engine.NodeKeeper.
+// Leave implements backend.NodeKeeper.
 func (b *Backend) Leave(_ context.Context, node string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -61,7 +61,7 @@ func (b *Backend) Leave(_ context.Context, node string) error {
 	return nil
 }
 
-// Nodes implements engine.NodeKeeper.
+// Nodes implements backend.NodeKeeper.
 func (b *Backend) Nodes(_ context.Context, within time.Duration) ([]backend.NodeInfo, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

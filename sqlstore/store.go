@@ -84,7 +84,7 @@ type PoolListener interface {
 // WithListener has the backend listen on the store's wake channel with l,
 // so its workers pick up work another process made due, and Result returns
 // for a run another process ended, at once instead of at their next poll
-// (engine.CapNotify). The engine listens while it has a running worker. Each
+// (backend.CapNotify). The engine listens while it has a running worker. Each
 // notice makes every Result waiting in this process read its run once: with
 // hundreds waiting and many runs ending, leave the listener out of that process.
 // Postgres only.

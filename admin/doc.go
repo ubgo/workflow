@@ -67,7 +67,7 @@
 //
 // The HTTP prune (with a dry form) is checked and all or nothing: the
 // engine prunes by time only, so the handler first reads the runs it may
-// remove (done or cancelled, ended before the time: engine.RunQuery's
+// remove (done or cancelled, ended before the time: backend.RunQuery's
 // EndedBefore, so later runs are never read) and refuses with 403, naming
 // none, when one is a run the caller may not see. It answers 409 when more
 // than the bound (WithPruneBound) ended before the time: an earlier time

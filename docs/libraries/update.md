@@ -62,7 +62,7 @@ When the function returns an error, the one who asked gets it. This flow then go
 ask := func(it Item) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	total, err := update.Ask[Item, int](ctx, eng, cart.Ref(), Add, it)
+	total, err := update.Ask[Item, int](ctx, history.Of(eng), cart.Ref(), Add, it)
 	switch {
 	case errors.Is(err, update.ErrReplyFailed):
 		fmt.Fprintln(w, it.Name, "was refused")
@@ -85,7 +85,7 @@ paid 65.50
 the cart is closed
 ```
 
-[`Ask`](https://pkg.go.dev/github.com/ubgo/workflow/update#Ask) sends the question and waits for the answer. A worker has to take the run, so it takes a moment. `Ask` looks for the answer every 10 milliseconds. [`Poll`](https://pkg.go.dev/github.com/ubgo/workflow/update#Poll) changes that. Take a longer time when many people ask at once, since each look is a read of the database.
+[`Ask`](https://pkg.go.dev/github.com/ubgo/workflow/update#Ask) sends the question and waits for the answer. It reads the answer in the history of the run, so it takes the engine as [`history.Of(eng)`](https://pkg.go.dev/github.com/ubgo/workflow/engine/history#Of). A worker has to take the run, so it takes a moment. `Ask` looks for the answer every 10 milliseconds. [`Poll`](https://pkg.go.dev/github.com/ubgo/workflow/update#Poll) changes that. Take a longer time when many people ask at once, since each look is a read of the database.
 
 Four things can come back:
 

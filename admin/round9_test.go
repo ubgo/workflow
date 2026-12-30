@@ -114,7 +114,7 @@ type noEnd struct {
 	id workflow.RunID
 }
 
-// Query implements engine.Querier with the run's end time blanked.
+// Query implements backend.Querier with the run's end time blanked.
 func (b noEnd) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	p, err := b.Backend.Query(ctx, q)
 	for i := range p.Runs {

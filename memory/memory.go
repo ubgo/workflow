@@ -1,5 +1,5 @@
-// Package memory is an engine.Backend that keeps every run in this process: the rules of a run's records are journal.Store's, written
-// once; this package adds what a backend owns: the key index, leases that
+// Package memory is a backend.Backend that keeps every run in this process:
+// the rules of a run's records are journal.Store's, written once; this package adds what a backend owns: the key index, leases that
 // end on its clock, the claim, the flow rows with their nodes and versions,
 // limits, pauses and schedules. It loses everything when the process ends,
 // so it is for tests, tools and single-process apps.
@@ -91,7 +91,7 @@ func (b *Backend) locked(fn func() error) error {
 	return fn()
 }
 
-// Now implements engine.Backend.
+// Now implements backend.Backend.
 func (b *Backend) Now(context.Context) (time.Time, error) { return b.clock.Now(), nil }
 
 // Snapshot implements journal.Journal.
@@ -148,7 +148,7 @@ func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) (in
 	return in, err
 }
 
-// View implements engine.Viewer.
+// View implements backend.Viewer.
 func (b *Backend) View(ctx context.Context, run workflow.RunID) (v journal.View, err error) {
 	err = b.locked(func() error { v, err = b.store.View(ctx, run); v = clone(v); return err })
 	return v, err
@@ -175,7 +175,7 @@ func (b *Backend) row(st *journal.RunState) backend.RunRow {
 	return clone(r)
 }
 
-// Has implements engine.Abilities: every optional ability this package has,
+// Has implements backend.Abilities: every optional ability this package has,
 // and the reserved fields it keeps.
 func (b *Backend) Has(c backend.Capability) bool {
 	switch c {

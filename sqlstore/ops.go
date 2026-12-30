@@ -16,7 +16,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Move implements engine.Mover.
+// Move implements backend.Mover.
 func (b *Backend) Move(ctx context.Context, id workflow.RunID, version int) error {
 	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error { return x.move(id, version) })
 }
@@ -54,7 +54,7 @@ func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]stri
 	return x.strings(strings.Join(parts, " UNION ALL ")+" ORDER BY id LIMIT ?", append(args, n)...)
 }
 
-// MoveMatching implements engine.BulkMover: up to n runs, by id, in one
+// MoveMatching implements backend.BulkMover: up to n runs, by id, in one
 // transaction.
 func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
 	if n <= 0 {
@@ -100,7 +100,7 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 	return moved, err
 }
 
-// Query implements engine.Querier: a page by id, read in one snapshot
+// Query implements backend.Querier: a page by id, read in one snapshot
 // that takes no write lock (on SQLite a write transaction would hold the
 // database's write lock through the whole scan). Labels are read from the
 // label index.
@@ -229,7 +229,7 @@ func labelsMatch(have, want map[string]string) bool {
 // Cancel does, not one that holds every row (6.9).
 const cancelChunk = 500
 
-// CancelMatching implements engine.Querier: up to q.Limit matching runs
+// CancelMatching implements backend.Querier: up to q.Limit matching runs
 // (every one when 0), found by a read, then each cancelled as Cancel does, a
 // transaction per cancelChunk that reads only those runs. A run that ended
 // between the two is left alone; flow and labels never change, so a found
@@ -367,7 +367,7 @@ func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
 	return n > 0, err
 }
 
-// SetPaused implements engine.Pauser: the pause row and the paused column
+// SetPaused implements backend.Pauser: the pause row and the paused column
 // of every run it covers, in one write. A target that names both a queue
 // and a flow is kept and covers no run, as in the memory backend.
 func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
@@ -438,7 +438,7 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 	})
 }
 
-// Paused implements engine.Pauser.
+// Paused implements backend.Pauser.
 func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	s := b.s
 	var out []backend.PauseTarget

@@ -51,7 +51,7 @@ notify         wake at another process's start  no      no
 
 `notify` says no for `sqlstore` because the example opened it on SQLite, without a listener. With [`WithListener`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#WithListener) on Postgres it says yes.
 
-Your program can ask as well: [`Has`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Has) for a backend, `Has` for an engine. A method that needs a missing ability returns `engine.ErrUnsupported`, and a worker with [`Needs`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Needs) does not start without it. In a test, use `workflowtest.Requires`.
+Your program can ask as well: [`Has`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#Has) for a backend, `Has` for an engine. A method that needs a missing ability returns `workflow.ErrUnsupported`, and a worker with [`Needs`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Needs) does not start without it. In a test, use `workflowtest.Requires`.
 
 ## Put something around a backend
 
@@ -66,8 +66,8 @@ type Timed struct {
 	Took func(time.Duration)
 }
 
-// Claim implements engine.Backend.
-func (t Timed) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+// Claim implements backend.Backend.
+func (t Timed) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	defer func(began time.Time) { t.Took(time.Since(began)) }(time.Now())
 	return t.Backend.Claim(ctx, req)
 }
@@ -82,9 +82,9 @@ eng := engine.New(Timed{Backend: memory.New(), Took: func(d time.Duration) {
 }})
 ```
 
-Embed the backend's **own type**, here `*memory.Backend`. An ability is a Go interface, and the engine asks whether your value has its methods. If you embed `engine.Backend`, only the methods every backend has come along. The engine then sees a backend with no schedules, no limits and no list of runs.
+Embed the backend's **own type**, here `*memory.Backend`. An ability is a Go interface, and the engine asks whether your value has its methods. If you embed `backend.Backend`, only the methods every backend has come along. The engine then sees a backend with no schedules, no limits and no list of runs.
 
-Three abilities are more than methods: queues, priority and labels. A wrapper that keeps the backend in a field, and does not embed it, has to answer for them in [`Abilities`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Abilities).
+Three abilities are more than methods: queues, priority and labels. A wrapper that keeps the backend in a field, and does not embed it, has to answer for them in [`Abilities`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#Abilities).
 
 ## Write one
 
@@ -185,7 +185,7 @@ func TestOneFileIsAStore(t *testing.T) {
 
 ### Large: a backend for an engine
 
-[`Backend`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Backend) has 15 methods. Five are the store of above: `Snapshot`, `Put`, `Reset`, `Deliver` and `Input`. The other ten are about many runs and many workers.
+[`Backend`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#Backend) has 15 methods. Five are the store of above: `Snapshot`, `Put`, `Reset`, `Deliver` and `Input`. The other ten are about many runs and many workers.
 
 | Group | Methods | The hard part |
 |---|---|---|
@@ -196,7 +196,7 @@ func TestOneFileIsAStore(t *testing.T) {
 
 `Settle` is the largest. It ends a pass and, in the same write, tells the parent, frees the limit and wakes who waits. Again, `journal.NewStore` holds these rules. Build on it, as `memory` and `sqlstore` do. Read [`memory`](https://github.com/ubgo/workflow/tree/main/memory) first: it is the smallest complete backend.
 
-Then add abilities one by one. Each is an interface of its own, such as [`Querier`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Querier) or [`Scheduler`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Scheduler). Leave out what your storage cannot do well. An honest no is better than a slow yes.
+Then add abilities one by one. Each is an interface of its own, such as [`Querier`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#Querier) or [`Scheduler`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#Scheduler). Leave out what your storage cannot do well. An honest no is better than a slow yes.
 
 The test is one call:
 
@@ -204,7 +204,7 @@ The test is one call:
 ```go
 func TestTimedIsABackend(t *testing.T) {
 	backendtest.Suite(t, backendtest.Harness{
-		New: func(t *testing.T, c clock.Clock) engine.Backend {
+		New: func(t *testing.T, c clock.Clock) backend.Backend {
 			return Timed{Backend: memory.New(memory.WithClock(c)), Took: func(time.Duration) {}}
 		},
 	})

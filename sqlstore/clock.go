@@ -54,7 +54,7 @@ func (c *dbClock) read(ctx context.Context, q rowReader) (time.Time, error) {
 	return time.UnixMicro(us).UTC(), nil
 }
 
-// Now is the backend's clock (engine.Backend.Now): the database's, read in
+// Now is the backend's clock (backend.Backend.Now): the database's, read in
 // one statement. An error is a store error; the caller never falls back to
 // its own clock (M11).
 func (s *Store) Now(ctx context.Context) (time.Time, error) {

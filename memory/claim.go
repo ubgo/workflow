@@ -35,7 +35,7 @@ type nodeRow struct {
 // maxLog is how many version changes a flow keeps.
 const maxLog = 100
 
-// Claim implements engine.Backend.
+// Claim implements backend.Backend.
 func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -283,7 +283,7 @@ func (b *Backend) seen(flow, node string) {
 	}
 }
 
-// Versions implements engine.Backend.
+// Versions implements backend.Backend.
 func (b *Backend) Versions(context.Context) ([]backend.VersionCount, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -337,7 +337,7 @@ func (b *Backend) served(flow string, pin int, now time.Time) bool {
 	return false
 }
 
-// Live implements engine.Lister.
+// Live implements backend.Lister.
 func (b *Backend) Live(_ context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -354,7 +354,7 @@ func (b *Backend) Live(_ context.Context, flow string, pin, n int) ([]workflow.R
 	return out, nil
 }
 
-// Done implements engine.Lister.
+// Done implements backend.Lister.
 func (b *Backend) Done(_ context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

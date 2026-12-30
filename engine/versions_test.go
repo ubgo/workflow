@@ -172,7 +172,7 @@ func TestVersionTools(t *testing.T) {
 }
 
 // A Ref start is pinned to the flow's current version: the newest the fleet
-// serves, or what SetCurrentVersion set.
+// serves, or what versions.SetCurrent set.
 func TestRefStartPinnedToCurrent(t *testing.T) {
 	r := newFakeRig(t)
 	r.worker(r.eng, defs(verFlow(1), verFlow(2)))
@@ -193,7 +193,7 @@ func TestRefStartPinnedToCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p := r.pinOf(h.Ref()); p != 1 {
-		t.Fatalf("pin %d after SetCurrentVersion(1)", p)
+		t.Fatalf("pin %d after SetCurrent(1)", p)
 	}
 	fv, err := versions.Read(r.ctx, r.eng, "ver")
 	if err != nil || fv.Current != 1 || len(fv.Log) == 0 {
@@ -201,7 +201,7 @@ func TestRefStartPinnedToCurrent(t *testing.T) {
 	}
 }
 
-// Histories from Export and ExportLive replay clean on the same bodies, and
+// Histories from history.Read and WriteLive replay clean on the same bodies, and
 // a body that adds a call is caught.
 func TestReplayGate(t *testing.T) {
 	r := newRig(t)
@@ -230,10 +230,10 @@ func TestReplayGate(t *testing.T) {
 	}
 	dir := t.TempDir()
 	if n, err := history.WriteLive(r.ctx, r.eng.Backend(), dir, history.DoneSample(0)); err != nil || n != 1 {
-		t.Fatalf("ExportLive wrote %d live runs: %v", n, err)
+		t.Fatalf("WriteLive wrote %d live runs: %v", n, err)
 	}
 	if n, err := history.WriteLive(r.ctx, r.eng.Backend(), t.TempDir(), history.PerVersion(0)); err != nil || n != 1 {
-		t.Fatalf("ExportLive wrote %d done runs: %v", n, err)
+		t.Fatalf("WriteLive wrote %d done runs: %v", n, err)
 	}
 	waits, err := workflowtest.LoadHistories(dir)
 	if err != nil {
@@ -241,7 +241,7 @@ func TestReplayGate(t *testing.T) {
 	}
 	n, err := history.WriteLive(r.ctx, r.eng.Backend(), dir)
 	if err != nil || n != 2 {
-		t.Fatalf("ExportLive wrote %d: %v", n, err)
+		t.Fatalf("WriteLive wrote %d: %v", n, err)
 	}
 	hs, err := workflowtest.LoadHistories(dir)
 	if err != nil || len(hs) != 2 {

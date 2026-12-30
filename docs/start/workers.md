@@ -28,8 +28,8 @@ Three things run it. A backend stores the runs. An [engine](https://pkg.go.dev/g
 
 <!-- snippet: examples/workers/main.go#shop -->
 ```go
-func shop(ctx context.Context, w io.Writer, backend engine.Backend) error {
-	eng := engine.New(backend)
+func shop(ctx context.Context, w io.Writer, be backend.Backend) error {
+	eng := engine.New(be)
 	worker := eng.Worker()
 	if err := worker.Register(Fulfil); err != nil {
 		return err

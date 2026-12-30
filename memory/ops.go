@@ -12,7 +12,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Move implements engine.Mover.
+// Move implements backend.Mover.
 func (b *Backend) Move(_ context.Context, id workflow.RunID, version int) error {
 	return b.locked(func() error { return b.move(id, version) })
 }
@@ -31,7 +31,7 @@ func (b *Backend) move(id workflow.RunID, version int) error {
 	return nil
 }
 
-// MoveMatching implements engine.BulkMover.
+// MoveMatching implements backend.BulkMover.
 func (b *Backend) MoveMatching(_ context.Context, f backend.MoveFilter, version, n int) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -58,7 +58,7 @@ func (b *Backend) sortedIDs() []workflow.RunID {
 	return ids
 }
 
-// Query implements engine.Querier.
+// Query implements backend.Querier.
 func (b *Backend) Query(_ context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -96,7 +96,7 @@ func matches(st *journal.RunState, q backend.RunQuery) bool {
 	return true
 }
 
-// CancelMatching implements engine.Querier. Only a run it cancels counts
+// CancelMatching implements backend.Querier. Only a run it cancels counts
 // toward the limit, so 0 means that nothing is left to cancel. Each run is
 // judged as it is when its turn comes: a cancel before it may have ended it.
 func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
@@ -121,7 +121,7 @@ func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, 
 	return n, clone(changes), nil
 }
 
-// SetPaused implements engine.Pauser.
+// SetPaused implements backend.Pauser.
 func (b *Backend) SetPaused(_ context.Context, t backend.PauseTarget, paused bool) error {
 	return b.locked(func() error {
 		if paused {
@@ -133,7 +133,7 @@ func (b *Backend) SetPaused(_ context.Context, t backend.PauseTarget, paused boo
 	})
 }
 
-// Paused implements engine.Pauser.
+// Paused implements backend.Pauser.
 func (b *Backend) Paused(context.Context) ([]backend.PauseTarget, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -145,7 +145,7 @@ func (b *Backend) Paused(context.Context) ([]backend.PauseTarget, error) {
 	return out, nil
 }
 
-// Prune implements engine.Pruner. A kept key keeps its final status and what
+// Prune implements backend.Pruner. A kept key keeps its final status and what
 // tells a repeat of its start from another request, until KeysBefore. It goes
 // over the runs again while a parent it deleted freed its children.
 func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error) {
@@ -201,7 +201,7 @@ func (b *Backend) drop(st *journal.RunState) {
 	delete(b.meta, id)
 }
 
-// FlowVersion implements engine.FlowVersioner.
+// FlowVersion implements backend.FlowVersioner.
 func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -10,7 +10,7 @@ import (
 )
 
 // Read reads a run's whole history (its current generation), the form
-// workflowtest.Replay replays. It needs CapView.
+// workflowtest.Replay replays. It needs backend.CapView.
 func Read(ctx context.Context, be backend.Backend, ref workflow.RunRef) (journal.View, error) {
 	vw, ok := be.(backend.Viewer)
 	if !ok || !backend.Has(be, backend.CapView) {

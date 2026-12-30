@@ -1153,7 +1153,7 @@ func rechecked(wake any, recheck int64) any {
 }
 
 // needsOf is the run's needs column: what a worker must hold to open it
-// (engine.ClaimRequest.Holds), sorted, one per line; "" when nothing.
+// (backend.ClaimRequest.Holds), sorted, one per line; "" when nothing.
 func needsOf(st *journal.RunState) string {
 	var out []string
 	if scheme, ok := strings.CutPrefix(st.KeyHash, "hmac-sha256/"); ok {

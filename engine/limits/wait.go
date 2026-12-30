@@ -44,7 +44,8 @@ func (w Wait) Forever() bool {
 const namedHolders = 10
 
 // WaitOf says which full limit a queued run waits for and who holds it; the
-// zero Wait when it waits for none. It needs CapLimits.
+// zero Wait when it waits for none. It needs
+// backend.CapLimits.
 func WaitOf(ctx context.Context, be backend.Backend, ref workflow.RunRef) (Wait, error) {
 	row, err := backend.Find(ctx, be, ref)
 	if err != nil {

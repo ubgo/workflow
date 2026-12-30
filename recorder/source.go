@@ -18,7 +18,7 @@ type Source interface {
 }
 
 // FromEngine is an engine as a Source. Its backend must have the query and
-// view abilities (engine.CapQuery, engine.CapView); one without is refused
+// view abilities (backend.CapQuery, backend.CapView); one without is refused
 // with workflow.ErrUnsupported.
 func FromEngine(e *engine.Engine) (Source, error) {
 	if e == nil {

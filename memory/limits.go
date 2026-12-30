@@ -23,7 +23,7 @@ type limitRow struct {
 	byCode bool
 }
 
-// SetLimit implements engine.Limiter.
+// SetLimit implements backend.Limiter.
 func (b *Backend) SetLimit(_ context.Context, key string, l backend.Limit) error {
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
@@ -117,7 +117,7 @@ func (b *Backend) part(st *journal.RunState) string {
 	return fmt.Sprintf("%q %q %q %d", b.meta[st.Run].queue, slices.Sorted(slices.Values(needsOf(st))), st.Flow, st.Pin)
 }
 
-// Admit implements engine.Limiter.
+// Admit implements backend.Limiter.
 func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -241,7 +241,7 @@ func (b *Backend) capFor(k journal.LimitKey, answers map[string]backend.Limit) {
 	b.limits[k.Key] = &limitRow{max: backend.Max(k.Max), set: true, byCode: true}
 }
 
-// Holding implements engine.Limiter: the runs that name the key and are
+// Holding implements backend.Limiter: the runs that name the key and are
 // queued, running or waiting with its slot, for SkipWhenFull. It is the
 // engine's pre-check; Create judges SkipWhenFull again under its lock.
 func (b *Backend) Holding(_ context.Context, key string) (int, backend.Limit, error) {
@@ -251,7 +251,7 @@ func (b *Backend) Holding(_ context.Context, key string) (int, backend.Limit, er
 	return n, l, nil
 }
 
-// Holders implements engine.Limiter.
+// Holders implements backend.Limiter.
 func (b *Backend) Holders(_ context.Context, key string, n int) ([]backend.RunRow, int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -268,7 +268,7 @@ func (b *Backend) Holders(_ context.Context, key string, n int) ([]backend.RunRo
 	return out, total, nil
 }
 
-// Waiters implements engine.Limiter: the keys in text order.
+// Waiters implements backend.Limiter: the keys in text order.
 func (b *Backend) Waiters(_ context.Context, after string, n int) ([]backend.RunRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

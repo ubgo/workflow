@@ -7,5 +7,5 @@ import "github.com/ubgo/workflow/journal"
 // lives. It is not durable and serves one process.
 var Features = journal.Features{journal.Schedules, journal.ScheduleZones, journal.InstantWake, journal.RunHistory}
 
-// Features implements engine.FeatureLister.
+// Features implements backend.FeatureLister.
 func (b *Backend) Features() journal.Features { return Features }

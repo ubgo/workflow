@@ -1,4 +1,5 @@
-// Package backendtest is the conformance suite every engine.Backend passes: the journal's rules, claims and leases (stale writes,
+// Package backendtest is the conformance suite every backend.Backend passes:
+// the journal's rules, claims and leases (stale writes,
 // two claimers racing, a stalled pass), the signal race with the wake flag,
 // limits under concurrent claims, schedules with several callers, and the
 // flows run through the engine on the backend.
@@ -6,7 +7,7 @@
 // A backend's test calls Suite with a Harness:
 //
 //	func TestConformance(t *testing.T) {
-//		backendtest.Suite(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) engine.Backend {
+//		backendtest.Suite(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
 //			return memory.New(memory.WithClock(c))
 //		}})
 //	}

@@ -13,7 +13,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// Heartbeat implements engine.NodeKeeper on the node rows claims write. It
+// Heartbeat implements backend.NodeKeeper on the node rows claims write. It
 // writes nothing of a flow: its mode and versions move with the next claim,
 // which counts this node; so a heartbeat is never noted as that claim's write.
 func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
@@ -61,7 +61,7 @@ func (b *Backend) justSaid(flow, node string, versions []backend.ServedVersion) 
 	return slices.Equal(old.Versions, versions), err
 }
 
-// Leave implements engine.NodeKeeper.
+// Leave implements backend.NodeKeeper.
 func (b *Backend) Leave(ctx context.Context, node string) error {
 	err := b.s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
 		_, err := x.tx.ExecContext(x.ctx, x.s.sql("DELETE FROM "+x.s.name(tblNodes)+" WHERE node = ?"), node)
@@ -93,7 +93,7 @@ func servedBy(n backend.NodeInfo) map[string]backend.ServedFlow {
 	return out
 }
 
-// Nodes implements engine.NodeKeeper: one entry per node over its rows of all
+// Nodes implements backend.NodeKeeper: one entry per node over its rows of all
 // flows. It reads every node row, which are those of the node-rows window.
 func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backend.NodeInfo, err error) {
 	s := b.s

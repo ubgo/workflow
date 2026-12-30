@@ -56,7 +56,7 @@ func (b *Backend) fence(run workflow.RunID, lease journal.Lease) error {
 	return nil
 }
 
-// Renew implements engine.Backend.
+// Renew implements backend.Backend.
 func (b *Backend) Renew(_ context.Context, run workflow.RunID, lease journal.Lease, d time.Duration) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -73,7 +73,7 @@ func (b *Backend) Renew(_ context.Context, run workflow.RunID, lease journal.Lea
 	return st.CancelAsked, nil
 }
 
-// AcquireForOperator implements engine.Backend.
+// AcquireForOperator implements backend.Backend.
 func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (journal.Lease, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

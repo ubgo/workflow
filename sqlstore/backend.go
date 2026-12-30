@@ -18,7 +18,7 @@ import (
 // operatorLease is how long an operator's lease lasts without a write.
 const operatorLease = 5 * time.Minute
 
-// Backend is the Store as an engine.Backend: the journal's
+// Backend is the Store as a backend.Backend: the journal's
 // rules are journal.Store's over the run tables, written once; this file
 // and its siblings add what a backend owns: the key index, leases on the
 // database's clock, the claim, the flow rows with their nodes and
@@ -37,7 +37,7 @@ type seenNode struct {
 	within time.Duration // the LiveWithin of the claim that wrote it
 }
 
-// Backend returns the store as an engine.Backend.
+// Backend returns the store as a backend.Backend.
 func (s *Store) Backend() *Backend {
 	return &Backend{s: s, seen: map[string]seenNode{}}
 }
@@ -45,7 +45,7 @@ func (s *Store) Backend() *Backend {
 // Store is the store the backend runs on.
 func (b *Backend) Store() *Store { return b.s }
 
-// Has implements engine.Abilities: every optional ability this package has,
+// Has implements backend.Abilities: every optional ability this package has,
 // and the reserved fields it keeps.
 func (b *Backend) Has(c backend.Capability) bool {
 	switch c {
@@ -57,7 +57,7 @@ func (b *Backend) Has(c backend.Capability) bool {
 	return backend.Implements(b, c)
 }
 
-// Listen implements engine.Notifier with the store's Listener (WithListener)
+// Listen implements backend.Notifier with the store's Listener (WithListener)
 // on its wake channel; without one it refuses, and Has(CapNotify) is false.
 func (b *Backend) Listen(ctx context.Context, wake func()) error {
 	if b.s.listener == nil {
@@ -70,7 +70,7 @@ func (b *Backend) Listen(ctx context.Context, wake func()) error {
 	return b.s.listener.Listen(ctx, b.s.WakeChannel(), wake)
 }
 
-// Now implements engine.Backend: the database's clock.
+// Now implements backend.Backend: the database's clock.
 func (b *Backend) Now(ctx context.Context) (time.Time, error) { return b.s.Now(ctx) }
 
 // Snapshot implements journal.Journal.
@@ -241,7 +241,7 @@ func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) ([]
 	return b.s.Store.Input(reading(ctx), run, key)
 }
 
-// View implements engine.Viewer.
+// View implements backend.Viewer.
 func (b *Backend) View(ctx context.Context, run workflow.RunID) (journal.View, error) {
 	return b.s.Store.View(reading(ctx), run)
 }
@@ -306,7 +306,7 @@ func scanRowP(sc interface{ Scan(...any) error }) (backend.RunRow, bool, error) 
 	return r, false, nil
 }
 
-// Get implements engine.Backend.
+// Get implements backend.Backend.
 func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r backend.RunRow, err error) {
 	s := b.s
 	err = s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
@@ -316,7 +316,7 @@ func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r backend.RunRo
 	return r, err
 }
 
-// GetTx implements engine.TxBackend: Get on the app's connection alone.
+// GetTx implements backend.TxBackend: Get on the app's connection alone.
 func (b *Backend) GetTx(ctx context.Context, tx *sql.Tx, ref workflow.RunRef) (backend.RunRow, error) {
 	if tx == nil {
 		return backend.RunRow{}, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)

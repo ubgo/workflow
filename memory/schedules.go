@@ -13,7 +13,7 @@ import (
 
 func schedKey(flow, name string) string { return flow + "\x00" + name }
 
-// PutSchedule implements engine.Scheduler.
+// PutSchedule implements backend.Scheduler.
 func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOperator bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -42,7 +42,7 @@ func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOper
 	return nil
 }
 
-// DeleteSchedule implements engine.Scheduler.
+// DeleteSchedule implements backend.Scheduler.
 func (b *Backend) DeleteSchedule(_ context.Context, flow, name string) error {
 	return b.locked(func() error {
 		if b.sched[schedKey(flow, name)] == nil {
@@ -53,7 +53,7 @@ func (b *Backend) DeleteSchedule(_ context.Context, flow, name string) error {
 	})
 }
 
-// ListSchedules implements engine.Scheduler.
+// ListSchedules implements backend.Scheduler.
 func (b *Backend) ListSchedules(context.Context) ([]backend.ScheduleRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -76,7 +76,7 @@ func (b *Backend) schedules(keep func(*backend.ScheduleRow) bool, n int) []backe
 	return out
 }
 
-// FireDue implements engine.Scheduler.
+// FireDue implements backend.Scheduler.
 func (b *Backend) FireDue(_ context.Context, n int) ([]backend.ScheduleRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -84,7 +84,7 @@ func (b *Backend) FireDue(_ context.Context, n int) ([]backend.ScheduleRow, erro
 	return b.schedules(func(r *backend.ScheduleRow) bool { return !r.Paused && !r.Next.IsZero() && !r.Next.After(now) }, n), nil
 }
 
-// Advance implements engine.Scheduler.
+// Advance implements backend.Scheduler.
 func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -99,7 +99,7 @@ func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick
 	return true, nil
 }
 
-// PauseSchedule implements engine.Scheduler.
+// PauseSchedule implements backend.Scheduler.
 func (b *Backend) PauseSchedule(_ context.Context, flow, name string, paused bool) error {
 	return b.locked(func() error {
 		r := b.sched[schedKey(flow, name)]

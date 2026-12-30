@@ -50,13 +50,13 @@ func TestAParentThatHoldsALimitIsNamed(t *testing.T) {
 	}
 	if w.Key != "account" || w.Held != 1 || w.Max != backend.Max(1) || len(w.Holders) != 1 || w.Holders[0].Ref.ID != p.Ref().ID ||
 		w.Holders[0].Status != journal.RunWaiting || w.Holders[0].Child == "" || w.Holders[0].Ancestor || w.Forever() {
-		t.Errorf("LimitWait = %+v, want the account, held by the parent, which waits for its child", w)
+		t.Errorf("WaitOf = %+v, want the account, held by the parent, which waits for its child", w)
 	}
 	if info, err := r.eng.Info(r.ctx, q.Ref()); err != nil || info.WaitingFor != "a slot of limit account" {
 		t.Errorf("WaitingFor = %q, %v", info.WaitingFor, err)
 	}
 	if none, err := limits.WaitOf(r.ctx, r.eng.Backend(), p.Ref()); err != nil || none.Key != "" {
-		t.Errorf("LimitWait of a run that waits for no limit: %+v, %v", none, err)
+		t.Errorf("WaitOf of a run that waits for no limit: %+v, %v", none, err)
 	}
 	for range 2 {
 		if may, ever := warned(r); may != 1 || ever != 0 {
@@ -102,7 +102,7 @@ func TestAWaitForOnesOwnParentIsForEver(t *testing.T) {
 			}
 			w, err := limits.WaitOf(r.ctx, r.eng.Backend(), workflow.RunRef{ID: page.Runs[0].ID})
 			if err != nil || len(w.Holders) != 1 || w.Holders[0].Ref.ID != p.Ref().ID || w.Holders[0].Child == "" {
-				t.Fatalf("LimitWait = %+v, %v, want the parent as holder", w, err)
+				t.Fatalf("WaitOf = %+v, %v, want the parent as holder", w, err)
 			}
 			if w.Holders[0].Ancestor != c.ever || w.Forever() != c.ever {
 				t.Errorf("ancestor %v, for ever %v, want %v", w.Holders[0].Ancestor, w.Forever(), c.ever)

@@ -70,7 +70,7 @@ type Timed struct {
 	Took func(time.Duration)
 }
 
-// Claim implements engine.Backend.
+// Claim implements backend.Backend.
 func (t Timed) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	defer func(began time.Time) { t.Took(time.Since(began)) }(time.Now())
 	return t.Backend.Claim(ctx, req)

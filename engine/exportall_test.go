@@ -41,9 +41,9 @@ func replyIn(t *testing.T, v journal.View) (int, bool) {
 	return 0, false
 }
 
-// A reply saved before ContinueAsNew is read through ExportAll on the real
+// A reply saved before ContinueAsNew is read through history.All on the real
 // engine: the ended generation comes back as its own View, newest first, and
-// the first View is what Export returns.
+// the first View is what history.Read returns.
 func TestExportAllReplyThenContinue(t *testing.T) {
 	r := newRig(t)
 	r.worker(r.eng, defs(replyThenContinue))
@@ -63,7 +63,7 @@ func TestExportAllReplyThenContinue(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(all) != 2 || !reflect.DeepEqual(all[0], cur) {
-		t.Fatalf("got %d views (first equals Export: %v), want 2 with Export first", len(all), len(all) > 0 && reflect.DeepEqual(all[0], cur))
+		t.Fatalf("got %d views (first equals Read: %v), want 2 with Read first", len(all), len(all) > 0 && reflect.DeepEqual(all[0], cur))
 	}
 	g1 := all[1]
 	if g1.Generation != 1 || g1.Status != journal.RunContinued || g1.Run != cur.Run || g1.Instance == cur.Instance || len(g1.Past) != 0 {
@@ -82,7 +82,7 @@ func TestExportAllReplyThenContinue(t *testing.T) {
 	}
 }
 
-// A run that never continued exports one View, the same as Export.
+// A run that never continued has one View, the same as history.Read.
 func TestExportAllOneGeneration(t *testing.T) {
 	r := newRig(t)
 	r.worker(r.eng, defs(replyThenContinue))
@@ -99,6 +99,6 @@ func TestExportAllOneGeneration(t *testing.T) {
 	}
 	all, err := history.All(r.ctx, r.eng.Backend(), h.Ref())
 	if err != nil || len(all) != 1 || !reflect.DeepEqual(all[0], cur) {
-		t.Fatalf("got %d views, %v; want Export alone", len(all), err)
+		t.Fatalf("got %d views, %v; want Read alone", len(all), err)
 	}
 }

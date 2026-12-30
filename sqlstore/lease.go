@@ -12,7 +12,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Renew implements engine.Backend: one statement fenced by the lease token
+// Renew implements backend.Backend: one statement fenced by the lease token
 // sets the lease's end from the database's clock (C1, C2) and reads the
 // cancel request, without reading the run's state.
 func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.Lease, d time.Duration) (bool, error) {
@@ -72,7 +72,7 @@ func (b *Backend) lost(ctx context.Context, x *sqlTx, run workflow.RunID) error 
 	return journal.ErrLeaseLost
 }
 
-// AcquireForOperator implements engine.Backend.
+// AcquireForOperator implements backend.Backend.
 func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (journal.Lease, error) {
 	var lease journal.Lease
 	// Keyed: a reset of a done run takes its key back, and a start of the
@@ -128,7 +128,7 @@ func (b *Backend) keyFree(x *sqlTx, st *journal.RunState) error {
 	return fmt.Errorf("%w: run %s holds key %q now", journal.ErrExists, id, st.Key)
 }
 
-// Settle implements engine.Backend.
+// Settle implements backend.Backend.
 func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) (cs []journal.Change, err error) {
 	relock := false // set when a first try found the subtree must be locked first
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
@@ -200,7 +200,7 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 	return cs, nil
 }
 
-// Resume implements engine.Backend.
+// Resume implements backend.Backend.
 func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		x.peekDown()
@@ -226,7 +226,7 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.C
 	return committed(cs, err)
 }
 
-// Cancel implements engine.Backend.
+// Cancel implements backend.Backend.
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		if _, err := x.lockDown(id); err != nil { // the lock order (design 6.5)

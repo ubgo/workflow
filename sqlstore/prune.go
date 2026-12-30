@@ -18,7 +18,7 @@ import (
 // pruneRead is how many final runs one transaction of a Prune reads.
 const pruneRead = 500
 
-// Prune implements engine.Pruner: up to N final runs that ended before
+// Prune implements backend.Pruner: up to N final runs that ended before
 // Before, oldest first, and never a child while its parent's run exists: a
 // tree goes from its root down. A kept key keeps its row, marked pruned, with
 // its final status and its start input's fingerprint, until KeysBefore; any

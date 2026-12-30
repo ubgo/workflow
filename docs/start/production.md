@@ -98,7 +98,7 @@ A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/g
 // giveUp cancels the failed runs that were started before t and that nobody
 // has repaired. Retention deletes them later, like every cancelled run.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
-	q := engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
+	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
 	for {
 		page, err := eng.Query(ctx, q)
 		if err != nil {
@@ -159,7 +159,7 @@ Four rules for the way back:
 - **Repair forward soon.** The runs of the newer version wait until some worker has its code. If you cannot repair it, you can [move runs that have done nothing yet](../guides/operations.md#move-a-run-to-another-version), and cancel the others. A cancel gives nothing back: order 2 is charged, so [undo it](../guides/operations.md#undo-a-run-that-is-done) afterwards.
 - **Never give the repaired code the old number if its calls changed.** Runs of version 2 exist now. A different version 2 stops them as changed. If the repair makes other calls, it is version 3.
 
-Schedules follow by themselves. A tick starts the highest version that all living workers have, so the first new worker of a deploy does not change what the tick starts, and a way back takes it back. If you want to give a new version to a tenth of the ticks first, see [`RampVersion`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.RampVersion).
+Schedules follow by themselves. A tick starts the highest version that all living workers have, so the first new worker of a deploy does not change what the tick starts, and a way back takes it back. If you want to give a new version to a tenth of the ticks first, see [`versions.Ramp`](https://pkg.go.dev/github.com/ubgo/workflow/engine/versions#Ramp).
 
 Before you remove an old body, ask how many runs still need it: [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions), or `workflow versions` on the command line. The option [`StrictStrand`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StrictStrand) makes a worker refuse to start when it would leave such runs behind. Then the deploy fails, and not the runs. It looks at older versions only, so it does not stop a way back that leaves runs of a newer one waiting. The check below names those.
 
@@ -179,7 +179,7 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 	}
 	const many = 100
 	for _, status := range []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged} {
-		page, err := eng.Query(ctx, engine.RunQuery{Statuses: []workflow.RunStatus{status}, Limit: many})
+		page, err := eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{status}, Limit: many})
 		if err != nil {
 			return nil, err
 		}

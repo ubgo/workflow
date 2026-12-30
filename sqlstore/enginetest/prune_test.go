@@ -159,7 +159,7 @@ func TestPruneWalksNoKeptRows(t *testing.T) {
 }
 
 // TestPruneKeepsARunWithNoEndTime: a final run whose stored end time is
-// unknown (0) is never pruned, whatever the cut-off (engine.Pruner: fail
+// unknown (0) is never pruned, whatever the cut-off (backend.Pruner: fail
 // safe, a row whose end is unknown stays). An end of 0 sorts before every
 // cut-off, so without the guard it would be the first row taken.
 func TestPruneKeepsARunWithNoEndTime(t *testing.T) {

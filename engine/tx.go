@@ -10,8 +10,8 @@ import (
 	"github.com/ubgo/workflow/internal/seal"
 )
 
-// StartTx starts a run inside the app's own transaction (CapTx): the run is
-// built as Start builds it, passes the same start interceptors, and is
+// StartTx starts a run inside the app's own transaction (backend.CapTx): the
+// run is built as Start builds it, passes the same start interceptors, and is
 // written with the backend's StartTx, so it exists only if tx commits. A
 // start that carries a signal is refused (ErrMisuse): its delivery to a run
 // the key already names would be written outside tx. This engine's workers
@@ -41,7 +41,7 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 // transaction tx (StartTx), so a typed start works as usual:
 // fl.Start(ctx, eng.Tx(tx), in). Every other method is the engine's own and
 // works outside tx. A start on it fails with ErrUnsupported when the backend
-// has no CapTx.
+// has no backend.CapTx.
 func (e *Engine) Tx(tx *sql.Tx) workflow.Host { return txHost{Engine: e, tx: tx} }
 
 // txHost is an Engine whose Start is StartTx.

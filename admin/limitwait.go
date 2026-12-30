@@ -18,7 +18,7 @@ type LimitWait struct {
 	Holders []LimitHolder `json:"holders,omitempty"` // ten at most, and on the API only those the caller may see
 	Hidden  int           `json:"hidden,omitempty"`  // how many of the ten the caller may not see
 	// Forever: only runs that wait for this very run hold the limit, so the
-	// wait does not end by itself (engine.LimitWait.Forever). Summary says in
+	// wait does not end by itself (limits.Wait.Forever). Summary says in
 	// words how it goes on.
 	Forever bool   `json:"forever,omitempty"`
 	Summary string `json:"summary"`

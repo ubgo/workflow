@@ -67,7 +67,7 @@ The source is a field of the run's row:
 
 <!-- snippet: examples/guard/main.go#query -->
 ```go
-page, err := eng.Query(ctx, engine.RunQuery{Flow: "refund"})
+page, err := eng.Query(ctx, backend.RunQuery{Flow: "refund"})
 if err != nil {
 	return err
 }

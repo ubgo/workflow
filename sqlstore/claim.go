@@ -32,7 +32,7 @@ const (
 // once while a claim finds work and slots are free.
 const claimMax = 100
 
-// Claim implements engine.Backend. The node is recorded on each flow's row
+// Claim implements backend.Backend. The node is recorded on each flow's row
 // first, in its own write and at most once per quarter of LiveWithin;
 // then one transaction reads the due runs from the claim index, locks as many
 // as it takes (SKIP LOCKED on Postgres, so two claimers never wait), and
@@ -319,7 +319,7 @@ func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
 }
 
 // servedFlow is one flow a claim serves and the condition "a body of this
-// worker runs the run's pin" for it (engine.ServedFlow.Body, journal.Takes).
+// worker runs the run's pin" for it (backend.ServedFlow.Body, journal.Takes).
 type servedFlow struct {
 	name   string
 	exact  []int64    // pins a body runs as they are

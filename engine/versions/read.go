@@ -20,7 +20,8 @@ type Host interface {
 	Serves(flow string, pin int) bool
 }
 
-// Read reads a flow's version setting and its log. It needs CapFlowVersions.
+// Read reads a flow's version setting and its log. It needs
+// backend.CapFlowVersions.
 func Read(ctx context.Context, h Host, flow string) (backend.FlowVersions, error) {
 	return flowVersion(ctx, h.Backend(), backend.FlowVersionOp{Flow: flow})
 }

@@ -7,7 +7,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// Holders implements engine.Limiter. The slots held are read from the key's part
+// Holders implements backend.Limiter. The slots held are read from the key's part
 // of the index, so the runs that wait for the key cost nothing.
 func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend.RunRow, total int, err error) {
 	s := b.s
@@ -23,7 +23,7 @@ func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend
 	return out, total, err
 }
 
-// Waiters implements engine.Limiter: the keys in the order of their hashes. Each
+// Waiters implements backend.Limiter: the keys in the order of their hashes. Each
 // key is one probe of the waiters' index per group of runs one worker can claim
 // alike (wakeBlocked), however many runs wait.
 func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []backend.RunRow, err error) {

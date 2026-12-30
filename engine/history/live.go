@@ -45,7 +45,7 @@ func Bodies(defs ...workflow.Definition) LiveOption {
 // every version named with Bodies, up to PerVersion live runs and
 // DoneSample done ones. A live run waits somewhere, so its history does not
 // reach a call that was added after that place; a done one reaches every call.
-// It returns how many it wrote. It needs CapLive and CapView.
+// It returns how many it wrote. It needs backend.CapLive and backend.CapView.
 func WriteLive(ctx context.Context, be backend.Backend, dir string, opts ...LiveOption) (int, error) {
 	o := liveOptions{live: 20, done: 5}
 	for _, opt := range opts {

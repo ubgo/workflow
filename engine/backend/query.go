@@ -20,7 +20,7 @@ type Lister interface {
 }
 
 // Viewer is the optional ability CapView names: a whole run with its
-// history, for Export and the run page.
+// history, for package engine/history and an admin page.
 type Viewer interface {
 	View(ctx context.Context, id workflow.RunID) (journal.View, error)
 }

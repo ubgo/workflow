@@ -21,7 +21,7 @@ After v1.0.0 the usual rule of Go holds: nothing is removed without a new major 
 
 ## What is promised
 
-**The root module**, `github.com/ubgo/workflow`. It holds the contract, the engine, the memory backend, the file store, and the packages for clocks, cron and tests.
+**The root module**, `github.com/ubgo/workflow`. It holds the contract, the engine with the small packages below it, the memory backend, the file store, and the packages for clocks, cron and tests.
 
 - Within a minor version no exported name is removed or changed.
 - A flow written for it compiles and does the same on every later patch.

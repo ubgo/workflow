@@ -27,13 +27,13 @@ The engine is made from a backend and options. A **worker** of the engine runs t
 
 <!-- snippet: examples/engine/main.go#engine -->
 ```go
-eng := engine.New(backend,
+eng := engine.New(be,
 	engine.Clock(clk), // for this example only: a clock moved by hand
 	engine.Observe(watch(w)),
 	engine.Lease(time.Minute),
 	engine.Retention(30*24*time.Hour),
 )
-worker := eng.Worker(engine.Slots(4), engine.Needs(engine.CapPrune))
+worker := eng.Worker(engine.Slots(4), engine.Needs(backend.CapPrune))
 if err := worker.Register(fulfil); err != nil {
 	return err
 }
@@ -121,7 +121,7 @@ One database may serve several programs. Then give them the same `Codec`, `Error
 
 A worker has options of its own. [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots) is how many runs it works on at once, 10 by default. [`Queues`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Queues) limits it to some queues. [`Needs`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Needs) makes the start fail when the backend cannot do something you count on:
 
-- `engine.Needs(engine.CapPrune)` on a backend without pruning gives an error on the first day. Without it, you find out when the disk is full.
+- `engine.Needs(backend.CapPrune)` on a backend without pruning gives an error on the first day. Without it, you find out when the disk is full.
 
 An engine with [`StartOnly`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StartOnly) starts and reads runs and never works on them. A web server uses it, with the workers in another program.
 
@@ -142,9 +142,13 @@ An engine with [`StartOnly`](https://pkg.go.dev/github.com/ubgo/workflow/engine#
 | fire a schedule now | [`TriggerSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.TriggerSchedule) |
 | know if old code can go | [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions), [`Stranded`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Stranded) |
 | see which workers live | [`Nodes`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Nodes) |
-| keep a history for the check before a deploy | [`Export`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Export) |
+| see who holds a full limit | [`limits.WaitOf`](https://pkg.go.dev/github.com/ubgo/workflow/engine/limits#WaitOf) |
+| choose the version new runs get | [`versions.SetCurrent`](https://pkg.go.dev/github.com/ubgo/workflow/engine/versions#SetCurrent), [`versions.Ramp`](https://pkg.go.dev/github.com/ubgo/workflow/engine/versions#Ramp) |
+| keep histories for the check before a deploy | [`history.WriteLive`](https://pkg.go.dev/github.com/ubgo/workflow/engine/history#WriteLive), [`history.Read`](https://pkg.go.dev/github.com/ubgo/workflow/engine/history#Read) for one run |
 
-Some of these need an ability that a backend may lack. The method then returns `engine.ErrUnsupported`. It never does half of the work. [Backends](backends.md#what-each-backend-can-do) has the list.
+The last three are functions of small packages beside the engine, `engine/limits`, `engine/versions` and `engine/history`. Give them `eng.Backend()`, or `eng` itself where the version is set.
+
+Some of these need an ability that a backend may lack. The method then returns `workflow.ErrUnsupported`. It never does half of the work. [Backends](backends.md#what-each-backend-can-do) has the list.
 
 ## Repair a failed run
 
@@ -152,7 +156,7 @@ Bob has started the mail server again. He looks for failed runs, asks what a res
 
 <!-- snippet: examples/engine/main.go#repair -->
 ```go
-page, err := eng.Query(ctx, engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 50})
+page, err := eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 50})
 if err != nil {
 	return err
 }

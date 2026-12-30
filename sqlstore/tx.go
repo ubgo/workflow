@@ -12,7 +12,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// StartTx implements engine.TxBackend: the runs are written in the
+// StartTx implements backend.TxBackend: the runs are written in the
 // caller's transaction and exist when it commits, or never. A call that makes
 // no run, since one is refused, all exist or ctx ended, leaves nothing written
 // and, on Postgres, no row locked, and the transaction can go on. There it must
@@ -59,7 +59,7 @@ const undoWithin = 10 * time.Second
 // keeps it: a savepoint hides an older one of its name until it is released.
 const startPoint = "workflow_start"
 
-// SettleTx implements engine.TxBackend: the settlement commits with the
+// SettleTx implements backend.TxBackend: the settlement commits with the
 // caller's own writes, or not at all. So do the changes it answers.
 func (b *Backend) SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) (cs []journal.Change, err error) {
 	err = b.s.onTx(ctx, tx, func(ctx context.Context, x *sqlTx) error { cs, err = b.settle(ctx, x, lease, s, nil); return err })

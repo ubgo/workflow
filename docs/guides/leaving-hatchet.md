@@ -125,7 +125,7 @@ func takeSchedule[In, Out any](ctx context.Context, eng *engine.Engine, flow wor
 
 // missed returns the ticks after since and before the first one of the new
 // schedule that nobody fired.
-func missed(row engine.ScheduleRow, since time.Time, fired func(time.Time) bool) ([]time.Time, error) {
+func missed(row backend.ScheduleRow, since time.Time, fired func(time.Time) bool) ([]time.Time, error) {
 	if since.IsZero() || !since.Before(row.Next) {
 		return nil, fmt.Errorf("schedule %s: no ticks can be missed since %v", row.Def.Name, since)
 	}
@@ -191,7 +191,7 @@ func leaveSchedule(ctx context.Context, eng *engine.Engine, def workflow.Schedul
 	if err := eng.DeleteSchedule(ctx, def.Flow, def.Name); err != nil && !errors.Is(err, workflow.ErrNotFound) {
 		return err
 	}
-	_, err := eng.CancelMatching(ctx, engine.RunQuery{Flow: def.Flow, Statuses: []workflow.RunStatus{workflow.StatusQueued}})
+	_, err := eng.CancelMatching(ctx, backend.RunQuery{Flow: def.Flow, Statuses: []workflow.RunStatus{workflow.StatusQueued}})
 	return err
 }
 ```

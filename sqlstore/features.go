@@ -11,7 +11,7 @@ import (
 // journal.InstantWake: Engine.Features says what a running one has.
 var Features = journal.Features{journal.Durable, journal.MultiNode, journal.Schedules, journal.ScheduleZones, journal.TxStart, journal.RunHistory}
 
-// Features implements engine.FeatureLister.
+// Features implements backend.FeatureLister.
 func (b *Backend) Features() journal.Features {
 	f := slices.Clone(Features)
 	if b.s.listener != nil {

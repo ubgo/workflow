@@ -22,7 +22,7 @@ import (
 // changes the run (C4): admission, and every write that stops, parks,
 // resets or resumes a run.
 
-// SetLimit implements engine.Limiter. Runs waiting for a slot of the key
+// SetLimit implements backend.Limiter. Runs waiting for a slot of the key
 // are made due, so a raised cap admits them.
 func (b *Backend) SetLimit(ctx context.Context, key string, l backend.Limit) error {
 	if !l.Valid() {
@@ -467,7 +467,7 @@ func (x *sqlTx) strings(q string, args ...any) ([]string, error) {
 	return out, rows.Err()
 }
 
-// Admit implements engine.Limiter: all of the run's keys or none, in one
+// Admit implements backend.Limiter: all of the run's keys or none, in one
 // transaction under its lease. A refused run is given back queued in the
 // same transaction: its lease ends and no try is counted, and it ends there
 // when it was asked to cancel.
@@ -789,7 +789,7 @@ func holdingSQL(s *Store) string {
 		" WHERE l.key_hash = ? AND l.live = 1 AND r.status NOT IN ('done', 'cancelled', 'failed', 'changed') AND (l.held = 1 OR r.status IN ('queued', 'running'))"
 }
 
-// Holding implements engine.Limiter: the runs that name the key and are
+// Holding implements backend.Limiter: the runs that name the key and are
 // queued, running, or waiting with its slot, for SkipWhenFull.
 func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, error) {
 	s := b.s

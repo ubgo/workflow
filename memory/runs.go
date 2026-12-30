@@ -11,7 +11,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Create implements engine.Backend: every run of the call, or none.
+// Create implements backend.Backend: every run of the call, or none.
 func (b *Backend) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -182,7 +182,7 @@ func rampShare(id workflow.RunID) int {
 	return int(h % 100)
 }
 
-// Get implements engine.Backend.
+// Get implements backend.Backend.
 func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -205,19 +205,19 @@ func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (backend.RunRow, e
 	return backend.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
 }
 
-// Resume implements engine.Backend.
+// Resume implements backend.Backend.
 func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.locked(func() error { cs, err = b.store.Resume(ctx, id, b.clock.Now()); return err })
 	return clone(cs), err
 }
 
-// Cancel implements engine.Backend.
+// Cancel implements backend.Backend.
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.locked(func() error { cs, err = b.store.Cancel(ctx, id, b.clock.Now(), b.leaseOver(id)); return err })
 	return clone(cs), err
 }
 
-// Settle implements engine.Backend.
+// Settle implements backend.Backend.
 func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

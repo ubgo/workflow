@@ -336,7 +336,7 @@ func (a *Admin) Prune(ctx context.Context, before time.Time, n int) (int, error)
 // MaxPruneCheck is the default bound on the runs a checked prune may find
 // ended before its time: each one is checked against the caller, and the
 // prune is refused above it (pick an earlier time). Runs that ended after
-// the time are never read (engine.RunQuery.EndedBefore). WithPruneBound
+// the time are never read (backend.RunQuery.EndedBefore). WithPruneBound
 // changes it.
 const MaxPruneCheck = MaxPrune
 

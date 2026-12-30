@@ -319,7 +319,7 @@ func (b *Backend) renewedAt(flow, node string) {
 	b.mark(flow, node, last.served, last.within)
 }
 
-// Versions implements engine.Backend: one grouped read of the live runs,
+// Versions implements backend.Backend: one grouped read of the live runs,
 // and the node rows.
 func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) {
 	s := b.s
@@ -385,7 +385,7 @@ func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]
 	return out, err
 }
 
-// Live implements engine.Lister.
+// Live implements backend.Lister.
 func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []workflow.RunID, err error) {
 	if n <= 0 {
 		return nil, nil
@@ -400,7 +400,7 @@ func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []work
 	return out, err
 }
 
-// Done implements engine.Lister. It sorts every done run of the version.
+// Done implements backend.Lister. It sorts every done run of the version.
 func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []workflow.RunID, err error) {
 	if n <= 0 {
 		return nil, nil
@@ -416,7 +416,7 @@ func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []work
 	return out, err
 }
 
-// FlowVersion implements engine.FlowVersioner.
+// FlowVersion implements backend.FlowVersioner.
 func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
 	var out backend.FlowVersions
 	err := b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
