@@ -1,0 +1,148 @@
+# Undo
+
+Alice booked a trip for 120 euros. The run is done: the card was charged, seat 12A was booked, and a mail wished her a good trip. An hour later it turns out that she had picked the wrong day. The run did nothing wrong, so there is no error to repair. Somebody has to take back what it did.
+
+Bob could give back the money and free the seat by hand. For one trip that is fine. For the 400 trips of a wrong import he needs the package [`undo`](https://pkg.go.dev/github.com/ubgo/workflow/undo): it reads what a run did, and takes it back, newest first.
+
+This is for a run that has **stopped**. A flow that notices a problem while it runs should give things back itself, see [Undo what was done](../concepts/recovery.md#undo-what-was-done).
+
+## An action that can be taken back
+
+The action that did the work also knows how to undo it. Give it two more methods:
+
+<!-- snippet: examples/undo/main.go#action -->
+```go
+// Card charges a card, and can give the money back.
+type Card struct{}
+
+func (Card) Name() string { return "card.charge" }
+func (Card) Keyed() bool  { return true } // the bank gets workflow.CallKey
+
+// Run implements workflow.Action. It returns the bank's receipt.
+func (Card) Run(ctx context.Context, t Trip) (string, error) {
+	fmt.Fprintf(out, "bank: took %d EUR\n", t.Euros)
+	return "receipt-" + t.ID, nil
+}
+
+// CanUndo and Undo make it an undo.Undoer.
+func (Card) CanUndo() bool { return true }
+
+func (Card) Undo(ctx context.Context, t Trip, receipt string) error {
+	// A real one sends workflow.CallKey(ctx) along: an undo may run twice.
+	fmt.Fprintf(out, "bank: gave back %d EUR of %s\n", t.Euros, receipt)
+	return nil
+}
+```
+
+`Undo` gets the input of the call and its saved result, here the bank's receipt. `CanUndo` lets an action say no, for example when the settings for refunds are missing.
+
+`Undo` may run twice, after a crash. Send [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) along, just as in `Run`.
+
+## Look first
+
+Undo runs in your program, without a worker. So you pass the actions it may use:
+
+<!-- snippet: examples/undo/main.go#actions -->
+```go
+charge, _ := undo.Undoable(Card{})
+seat, _ := undo.Undoable(Seat{})
+actions := []undo.Action{charge, seat}
+```
+
+The seat has an undo as well. The mail has none: nothing takes a letter back.
+
+<!-- snippet: examples/undo/main.go#refused -->
+```go
+_, err = undo.Run(ctx, store, id, actions)
+var open *undo.NotCoveredError
+if errors.As(err, &open) {
+	fmt.Fprintln(w, "nothing undone, not covered:", open.Keys)
+}
+```
+
+<!-- snippet: examples/undo/output.txt#refused -->
+```text
+nothing undone, not covered: [mail#0]
+```
+
+Nothing was undone. The run did something that no action in the list can take back, so [`Run`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Run) refuses the whole job and names it. It never does a part and calls that a success.
+
+Bob decides that the mail does not matter. [`Skip`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Skip) says so, by the name of the call. [`Plan`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Plan) shows what would happen, and does nothing:
+
+<!-- snippet: examples/undo/main.go#plan -->
+```go
+plan, err := undo.Plan(ctx, store, id, actions, undo.Skip("mail#0"))
+if err != nil {
+	return err
+}
+for _, e := range plan.Effects {
+	fmt.Fprintln(w, "would undo", e.Key, "of", e.Action)
+}
+```
+
+<!-- snippet: examples/undo/output.txt#plan -->
+```text
+would undo seat#0 of seat.book
+would undo charge#0 of card.charge
+```
+
+The order is turned round. The seat was booked last, so it goes first.
+
+## Do it
+
+<!-- snippet: examples/undo/main.go#run -->
+```go
+done, err := undo.Run(ctx, store, id, actions, undo.Skip("mail#0"))
+if err != nil {
+	return err
+}
+fmt.Fprintln(w, "undone:", done.Undone)
+```
+
+The example does this twice:
+
+<!-- snippet: examples/undo/output.txt#run -->
+```text
+airline: freed seat 12A
+bank: gave back 120 EUR of receipt-7
+undone: [seat#0 charge#0]
+undone: [seat#0 charge#0]
+```
+
+The first round freed the seat and gave back the money. The second one found both done, called nobody, and gave the same answer. Each thing to undo is a run of its own, with the flow name `workflow.undo` and a name made from what it undoes. So if the program is killed in the middle, start it again. It goes on where it was.
+
+The original run does not change. It is still done, and its history still shows the charge.
+
+## What is counted
+
+- **Every finished `Do`**, also those of child runs and those from before a reset.
+- **Not what the flow gave back itself.** If the flow linked a refund to its charge with `Compensating`, and the refund is done, the charge is left alone.
+- **Not a `workflow.Run`.** It is a plain function and has no undo. The result lists such calls in `Passed`. Read that list. Work that touches the outside belongs in an action, and this is one of the reasons.
+
+## When it refuses
+
+| It says | Because | Do this |
+|---|---|---|
+| not covered | a call has no undo in your list | pass the action, or `Skip` the call after you took care of it |
+| not covered, and the call failed or crashed | nobody knows if it happened | ask the other side, then `Skip` it |
+| not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")` |
+| `ErrMisuse`, not stopped | the run is still working | cancel it, wait until it has stopped, then undo |
+| `ErrMisuse`, a child | its parent may have given back the same thing | undo the topmost run |
+
+A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call first. Take names from the refusal, not from memory. A reset can change them.
+
+## Many runs
+
+For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Query), and call `Plan` for each. Read the plans. Then call `Run` for each, and write down which ones returned an error. Because a second round undoes nothing twice, you can repeat the whole list until it is clean.
+
+## Pitfalls
+
+- **Skipping to make the error go away.** `Skip` means "I took care of it". A charge you skip stays charged, and nothing reminds you.
+- **An undo that needs today's data.** It gets what was saved then. If the price list changed since, that must not matter.
+- **Undo, then reset.** A reset makes calls again that were just taken back. Start a new run for the right day.
+- **Another codec.** On a store with encrypted payloads, `undo` must be able to read them, or it refuses. Pass a store with the same codec.
+
+## Next
+
+- [Recovering a failed run](../concepts/recovery.md): when the run should go on, not go back.
+- [Writing an action for a payment provider](../guides/payment-provider.md#the-refund): a refund that cannot be paid twice.

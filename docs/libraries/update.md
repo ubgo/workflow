@@ -1,0 +1,129 @@
+# Update: ask a running flow
+
+Alice's cart is a run. It lives as long as she shops, and her browser sends it a message for each thing she puts in. Now the page should show the new total next to the button. A signal brings the message in, but it brings nothing back. The page wants an answer.
+
+The package [`update`](https://pkg.go.dev/github.com/ubgo/workflow/update) is a signal with a reply. Your program asks, the flow answers, and the program gets the answer as a Go value.
+
+## The flow answers
+
+<!-- snippet: examples/update/main.go#flow -->
+```go
+// Item is what a customer puts into the cart.
+type Item struct {
+	Name  string `json:"name"`
+	Cents int    `json:"cents"`
+}
+
+var (
+	// Add is a question: put this in, and what is the total now?
+	Add = workflow.NewSignal[update.Request[Item]]("add")
+	Pay = workflow.NewSignal[string]("pay")
+)
+
+var Cart = workflow.Define("cart", func(ctx workflow.Ctx, customer string) (int, error) {
+	total, paid := 0, false
+	for !paid {
+		_, err := workflow.Select(ctx, "next",
+			workflow.On(Add, func(ctx workflow.Ctx, r update.Request[Item]) (int, error) {
+				sum, err := update.Reply(ctx, r, func(_ context.Context, it Item) (int, error) {
+					if it.Cents <= 0 {
+						return 0, errors.New(it.Name + " has no price")
+					}
+					return total + it.Cents, nil
+				})
+				if err == nil {
+					total = sum
+				}
+				return total, nil // a refused item does not end the cart
+			}),
+			workflow.On(Pay, func(workflow.Ctx, string) (int, error) { paid = true; return total, nil }),
+		)
+		if err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}, workflow.Accepts(Add, Pay))
+```
+
+Two things are different from a plain signal.
+
+- **The signal carries an [`Request`](https://pkg.go.dev/github.com/ubgo/workflow/update#Request)** around your type. It has the id that ties the answer to the question.
+- **The flow answers with [`Reply`](https://pkg.go.dev/github.com/ubgo/workflow/update#Reply).** It runs your function once and saves what it returns. That saved result is the answer.
+
+After it, `Reply` returns the same answer to the flow, on every pass. Here the flow takes the new total from there. Do not change `total` inside the function: it does not run again on the next pass, and the change would be lost.
+
+When the function returns an error, the one who asked gets it. This flow then goes on. An item without a price is not a reason to close the cart.
+
+## The program asks
+
+<!-- snippet: examples/update/main.go#ask -->
+```go
+ask := func(it Item) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	total, err := update.Ask[Item, int](ctx, eng, cart.Ref(), Add, it)
+	switch {
+	case errors.Is(err, update.ErrReplyFailed):
+		fmt.Fprintln(w, it.Name, "was refused")
+	case errors.Is(err, update.ErrNoReply):
+		fmt.Fprintln(w, "the cart is closed")
+	case err != nil:
+		fmt.Fprintln(w, "no answer yet:", err) // it may still be added
+	default:
+		fmt.Fprintf(w, "%s is in, the total is %d.%02d\n", it.Name, total/100, total%100)
+	}
+}
+```
+
+<!-- snippet: examples/update/output.txt#ask -->
+```text
+lamp is in, the total is 40.00
+chair is in, the total is 65.50
+gift was refused
+paid 65.50
+the cart is closed
+```
+
+[`Ask`](https://pkg.go.dev/github.com/ubgo/workflow/update#Ask) sends the question and waits for the answer. A worker has to take the run, so it takes a moment. `Ask` looks for the answer every 10 milliseconds. [`Poll`](https://pkg.go.dev/github.com/ubgo/workflow/update#Poll) changes that. Take a longer time when many people ask at once, since each look is a read of the database.
+
+Four things can come back:
+
+| Result | It means | Do |
+|---|---|---|
+| a value | the flow answered | show it |
+| [`ErrReplyFailed`](https://pkg.go.dev/github.com/ubgo/workflow/update#ErrReplyFailed) | the flow's function returned an error | show it. The error holds its text |
+| [`ErrNoReply`](https://pkg.go.dev/github.com/ubgo/workflow/update#ErrNoReply) | the run ended before it answered | the cart is closed. Start another one |
+| the error of your ctx | no answer in time | nobody knows yet, see below |
+
+## No answer in time
+
+A deadline ends the asking, not the question. The signal is saved. If all workers are down for a minute, the lamp goes into the cart when they are back, and Alice's page has given up long before.
+
+So do not ask again without thought. A second `Ask` is a second question, and Alice gets two lamps. Better:
+
+- read what the run says, and show that,
+- or put a number of your own into the question, and let the flow leave out one it has seen.
+
+Always give `Ask` a deadline. A flow that takes the signal and never calls `Reply` makes it wait for ever.
+
+Inside an action, `Ask` makes the id from the call. When the action is tried again, it asks the same question, and gets the same answer.
+
+## When a plain signal is enough
+
+Use [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) when nobody waits for the answer. It needs one write and no reading.
+
+If you only want to know how the cart is doing, do not ask at all. The flow can call [`Progress`](https://pkg.go.dev/github.com/ubgo/workflow#Progress), and your program reads the run. That works also when no worker is there.
+
+Each question makes two saved calls in the history. A cart that is asked thousands of times should go on in a fresh history now and then, see [Runs that live for months](../concepts/waiting.md#runs-that-live-for-months).
+
+## Pitfalls
+
+- **The signal is not in `Accepts`.** Then the send is refused, as with any signal.
+- **Encrypted payloads.** `Ask` reads the answer as plain JSON. With a codec that encrypts, it returns a decode error, although the flow did the work. Use a plain signal there, and read the result in another way.
+- **Work with an effect in the reply.** The function of `Reply` may run twice when a worker dies in it, like any `workflow.Run`. Charge a card in a `Do` before you reply.
+
+## Next
+
+- [Waiting](../concepts/waiting.md#the-first-of-several-things): `Select` and signals.
+- [The engine](../layers/engine.md): reading and listing runs.
