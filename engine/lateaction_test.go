@@ -19,8 +19,8 @@ import (
 // the saves and the admissions of the first pass.
 type lateSave struct {
 	*lateAnswers
-	saved           func() // after the save lateAt, or the first
-	lateAt          int
+	saved           func() // called once, after the save lateAt of all passes, or the first
+	lateAt, puts    int
 	saves, admitted int
 	down            error // what the store's clock answers once, from the first claim on
 }
@@ -30,8 +30,10 @@ func (b *lateSave) Put(ctx context.Context, run journal.RunID, l journal.Lease, 
 	if b.took.Load() == 1 {
 		b.saves++
 	}
-	if b.saves >= b.lateAt {
-		b.first(&b.saved)
+	if b.puts++; b.puts >= b.lateAt && b.saved != nil {
+		f := b.saved
+		b.saved = nil
+		f()
 	}
 	return err
 }
@@ -102,13 +104,15 @@ func TestALateSaveLeavesNoTrace(t *testing.T) {
 		name   string
 		retry  workflow.RetryPolicy
 		fails  bool // the action's first try fails, and may have acted
-		late   int  // the save answered late: 1 is the first try's, 3 the second's
+		undo   bool // the action is a compensation, whose start the store sets
+		late   int  // the save answered late, counted over all passes
 		tries  int
 		unsure bool
 	}{
-		{"a first try", workflow.RetryPolicy{Attempts: 1}, false, 1, 1, false},
-		{"a policy whose Until passes meanwhile", workflow.RetryPolicy{Attempts: 3, Until: lateLease / 2}, false, 1, 1, false},
-		{"a try after one that may have acted", workflow.RetryPolicy{Attempts: 2}, true, 3, 2, true},
+		{"a first try", workflow.RetryPolicy{Attempts: 1}, false, false, 1, 1, false},
+		{"a policy whose Until passes meanwhile", workflow.RetryPolicy{Attempts: 3, Until: lateLease / 2}, false, false, 1, 1, false},
+		{"a compensation whose Until passes meanwhile", workflow.RetryPolicy{Attempts: 3, Until: lateLease / 2}, false, true, 3, 1, false},
+		{"a try after one that may have acted", workflow.RetryPolicy{Attempts: 2}, true, false, 3, 2, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newFakeRig(t)
@@ -117,6 +121,13 @@ func TestALateSaveLeavesNoTrace(t *testing.T) {
 			eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease), engine.MaxReclaims(1))
 			ran, fails := 0, c.fails
 			fl := workflow.Define("late-trace", func(ctx workflow.Ctx, _ in) (int, error) {
+				if c.undo {
+					if _, err := workflow.Run(ctx, "pay", func(context.Context) (int, error) { return 1, nil }); err != nil {
+						return 0, err
+					}
+					ref, _ := workflow.LastCall(ctx)
+					ctx = workflow.Compensating(ctx, ref)
+				}
 				return workflow.Run(ctx, "charge", func(context.Context) (int, error) {
 					ran++
 					if fails {
@@ -138,7 +149,10 @@ func TestALateSaveLeavesNoTrace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rec := x.Records[0]
+			rec := x.Records[len(x.Records)-1]
+			if be.saved != nil {
+				t.Error("no save was answered late: the case proves nothing")
+			}
 			if ran != c.tries || rec.Tries != c.tries || rec.Reclaims != 0 || rec.Unsure != c.unsure {
 				t.Errorf("the action ran %d times; the record has %d tries, %d dead workers, unsure %v; want %d, %d, 0, %v", ran, rec.Tries, rec.Reclaims, rec.Unsure, c.tries, c.tries, c.unsure)
 			}

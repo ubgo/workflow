@@ -421,14 +421,19 @@ func (t *attempt) start() error {
 		t.ended(err)
 		return err
 	}
-	if p.judgeLease() != nil && p.hooked.Load() == nil {
+	err = p.judgeLease() // asked once: what it says decides the action and the record alike
+	if err == nil {
+		return nil
+	}
+	if p.hooked.Load() == nil {
 		// Nothing ran, so the record goes back to what it was: left as it is, the
 		// next pass takes the action for one that may have acted. The store refuses
 		// this once another worker has the run, which has then read the record
 		// already; that, or a store that is away, leaves it as a crash here would.
 		_ = p.req.Journal.Put(p.store, p.req.Run, p.req.Lease, was)
 	}
-	return t.leased()
+	t.ended(err)
+	return p.halt(err)
 }
 
 // before is the call's record without this try: the saved one, or for a call that

@@ -149,9 +149,13 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 				r.Seq = st.Seq
 			}
 			if s.opt.stamps && (r.Compensates != "" || r.Kind == KindCall || r.Kind == KindSpawn) { // compared with each other and with when runs ended, so all are read from one clock, not from the host's
-				r.Started = s.opt.Now()
-				if old != nil {
+				switch {
+				case r.Status == StatusRetry && r.Started.IsZero() && r.Tries == 0 && r.Snoozes == 0:
+					// put back by a pass whose action never ran: its start does not count
+				case old != nil && !old.Record.Started.IsZero():
 					r.Started = old.Record.Started
+				default:
+					r.Started = s.opt.Now()
 				}
 			}
 			st.Calls[r.Key] = st.stored(r, input)

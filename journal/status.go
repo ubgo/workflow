@@ -22,7 +22,7 @@ type Status string
 
 const (
 	StatusRunning Status = "running" // the work started: it may or may not have happened
-	StatusRetry   Status = "retry"   // a try failed; the next one is due at WakeAt
+	StatusRetry   Status = "retry"   // a try failed, or was taken back before it began; the next one is due at WakeAt
 	StatusSnooze  Status = "snooze"  // the call asked to be tried again at WakeAt
 	StatusWaiting Status = "waiting" // a sleep, a wait or a child that is not over
 	StatusDone    Status = "done"
