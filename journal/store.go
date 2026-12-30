@@ -146,7 +146,7 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 				st.Seq++
 				r.Seq = st.Seq
 			}
-			if r.Compensates != "" && s.opt.stamps { // compared with when runs ended, which is read from the same clock
+			if s.opt.stamps && (r.Compensates != "" || r.Kind == KindCall || r.Kind == KindSpawn) { // compared with each other and with when runs ended, so all are read from one clock, not from the host's
 				r.Started = s.opt.Now()
 				if old != nil {
 					r.Started = old.Record.Started
@@ -242,6 +242,10 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 		}
 	}()
 	changes, err := s.change(ctx, func(tx Tx) error {
+		if b.Lease != (Lease{}) { // a store may try its write again: nothing the last try took was written
+			s.release(req.Run, b.Lease)
+		}
+		b = Begun{}
 		st, err := tx.Run(req.Run)
 		if err != nil {
 			return err
@@ -293,6 +297,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 		}
 		if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
 			st.died(req.Now)
+			st.Token++ // a worker that only stalled writes nothing on the run it lost
 			if err := end(tx, st, RunCancelled, req.Now); err != nil {
 				return err
 			}
