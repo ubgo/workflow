@@ -396,7 +396,7 @@ func (u *unit) types(dir string, opt Options) error {
 	for _, key := range slices.Sorted(maps.Keys(old)) { // a version that is gone, while its runs may not be
 		flow, isInput := strings.CutSuffix(key, " in")
 		if isInput && strings.Count(key, " ") == 2 && // "report v1 in", not a call with the id "in"
-			alive[flow].key == "" && !slices.Contains(opt.Accept, key) {
+			alive[flow].key == "" && !u.takesOver(flow) && !slices.Contains(opt.Accept, key) {
 			broken = true
 			u.fail(u.files[0].Package, fmt.Sprintf("%s: this version is gone, and its runs with it: keep the body until none is live, or accept it", key))
 		}
@@ -405,6 +405,13 @@ func (u *unit) types(dir string, opt Options) error {
 	u.taken(old, now, places, tell)
 	if !opt.Update || broken || len(now) == 0 && old == nil {
 		return nil
+	}
+	for key, s := range old {
+		// Runs of a version that is taken over may live for many releases, so the
+		// next ones are held to what it saved too, until somebody accepts its end.
+		if flow := versionOf(key); now[key] == nil && u.takesOver(flow) && !slices.Contains(opt.Accept, flow+" in") {
+			now[key] = s
+		}
 	}
 	return now.write(dir)
 }

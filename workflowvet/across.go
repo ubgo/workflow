@@ -117,6 +117,22 @@ func (u *unit) taken(old, now snapshot, places map[string][]payload, tell func(p
 	}
 }
 
+// takesOver reports whether another body takes over the runs of "report v1".
+func (u *unit) takesOver(version string) bool {
+	return slices.ContainsFunc(u.flows, func(d *flowDef) bool {
+		number, mine := strings.CutPrefix(version, d.name+" v")
+		v, err := strconv.Atoi(number)
+		return mine && err == nil && !d.ref && d.upgrade > 0 && v >= d.upgrade && v < d.version
+	})
+}
+
+// versionOf is the "report v1" at the start of a snapshot's key.
+func versionOf(key string) string {
+	flow, rest, _ := strings.Cut(key, " ")
+	version, _, _ := strings.Cut(rest, " ")
+	return flow + " " + version
+}
+
 // unpaired says which results of a body with UpgradeFrom may be those of a call
 // of version v that taken could not find: an id that is an expression is known
 // by its text only, and one side wrote it another way.

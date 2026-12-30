@@ -209,6 +209,43 @@ var ReportV1 = workflow.Define("report", one)
 	}
 }
 
+// A version whose body is gone while another one takes over its runs is not
+// gone, and stays in the snapshot: its runs may outlive many releases.
+func TestSnapshotKeepsWhatIsTakenOver(t *testing.T) {
+	flow := func(typ, opts string) string {
+		return `
+type In struct { ` + typ + ` }
+var F = workflow.Define("f", func(workflow.Ctx, In) (int, error) { return 0, nil }` + opts + `)`
+	}
+	r := newRelease(t)
+	r.check(flow("A, B string", ""), Options{Update: true})
+	second := flow("A, B string", `, workflow.Version(2), workflow.UpgradeFrom(1)`)
+	for range 2 { // two releases on
+		if got := r.check(second, Options{Update: true}); got != "" {
+			t.Fatalf("version 2 takes over version 1: %q", got)
+		}
+	}
+	third := flow("A string", `, workflow.Version(3), workflow.UpgradeFrom(1)`)
+	if got := r.check(third, Options{Accept: []string{"f v3 in"}}); got != "" {
+		t.Fatalf("accepted: %q", got)
+	}
+	for _, v := range []string{"version 1", "version 2"} {
+		if got := r.check(third, Options{}); !strings.Contains(got, "takes over the runs of "+v) || strings.Contains(got, "this version is gone") {
+			t.Fatalf("version 3 without field B: %q", got)
+		}
+	}
+	apart := flow("A, B string", `, workflow.Version(3), workflow.UpgradeFrom(2)`)
+	if got := r.check(apart, Options{}); !strings.Contains(got, "f v1 in: this version is gone") || strings.Contains(got, "f v2 in: this version is gone") {
+		t.Fatalf("version 3 takes over version 2 only: %q", got)
+	}
+	if got := r.check(apart, Options{Update: true, Accept: []string{"f v1 in"}}); got != "" {
+		t.Fatalf("the end of version 1, accepted: %q", got)
+	}
+	if got := r.check(apart, Options{}); got != "" {
+		t.Fatalf("after it was accepted: %q", got)
+	}
+}
+
 func TestSnapshotUpdate(t *testing.T) {
 	const v1 = `
 type In struct { A, B string }
