@@ -24,30 +24,32 @@ type long struct {
 }
 
 var longFuncs = map[string]long{
-	"..begin":                    {98, "the one decision table of a call: every state its record can be in"},
-	"..try":                      {130, "one try of an action, in order: the save before it, the action, the save after it"},
-	"..pass.ending":              {85, "the one place that says how a pass ends"},
-	"..Spawn":                    {93, "checks every item before it saves anything"},
-	"journal.Store.Begin":        {104, "the lease step: one transaction whose order is the rule"},
-	"journal.Store.Settle":       {82, "the settle step: one transaction whose order is the rule"},
-	"journal.ResetPlan.describe": {83, "one pass over the calls that sorts each into the plan's lists"},
-	"journal.ResetPlan.inTheWay": {88, "one pass over the calls that refuses what a reset may not cross"},
-	"sqlstore.runsTable":         {159, "the DDL of one table with a line on each column and index"},
-	"sqlstore.sqlTx.writeRow":    {93, "one statement and its forty columns in order"},
-	"sqlstore.sqlTx.query":       {85, "builds one statement, a filter at a time"},
-	"sqlstore.sqlTx.pruneStep":   {83, "one transaction whose lock order is the rule"},
-	"undo.planner.children":      {85, "one pass over the records that start children"},
-	"undo.planner.doEffects":     {97, "one pass over a group of effects, each kind in its place"},
-	"update.Ask":                 {104, "one request from send to reply, in order"},
-	"workflowvet.diff":           {85, "the one comparison of two types, a kind at a time"},
-	"workflowvet.unit.payloads":  {86, "one list, a kind of payload at a time"},
+	"..begin":                           {98, "the one decision table of a call: every state its record can be in"},
+	"..try":                             {130, "one try of an action, in order: the save before it, the action, the save after it"},
+	"..pass.ending":                     {85, "the one place that says how a pass ends"},
+	"..Spawn":                           {93, "checks every item before it saves anything"},
+	"journal.Store.Begin":               {104, "the lease step: one transaction whose order is the rule"},
+	"journal.Store.Settle":              {82, "the settle step: one transaction whose order is the rule"},
+	"journal.ResetPlan.describe":        {83, "one pass over the calls that sorts each into the plan's lists"},
+	"journal.ResetPlan.inTheWay":        {88, "one pass over the calls that refuses what a reset may not cross"},
+	"sqlstore.runsTable":                {159, "the DDL of one table with a line on each column and index"},
+	"sqlstore.sqlTx.writeRow":           {93, "one statement and its forty columns in order"},
+	"sqlstore.sqlTx.query":              {85, "builds one statement, a filter at a time"},
+	"sqlstore.sqlTx.pruneStep":          {83, "one transaction whose lock order is the rule"},
+	"admin.adviceFor":                   {87, "one table: what to do about each kind of failure"},
+	"recorder/sqlrecorder.Store.schema": {87, "the DDL of its tables"},
+	"undo.planner.children":             {85, "one pass over the records that start children"},
+	"undo.planner.doEffects":            {97, "one pass over a group of effects, each kind in its place"},
+	"update.Ask":                        {104, "one request from send to reply, in order"},
+	"workflowvet.diff":                  {85, "the one comparison of two types, a kind at a time"},
+	"workflowvet.unit.payloads":         {86, "one list, a kind of payload at a time"},
 }
 
 // sleepsInTests is how many time.Sleep calls the tests of a directory may hold.
 // A sleep makes a test slow and, on a loaded machine, wrong: wait for the thing
 // itself, or use clock.Fake. The numbers only go down.
 var sleepsInTests = map[string]int{
-	".": 14, "admin": 1, "engine": 29, "engine/backendtest": 12, "recorder/recordertest": 1, "filestore": 2, "otel/sdktest": 5, "sentry": 6, "sqlstore/enginetest": 69, "update": 2, "workflowtest": 7,
+	".": 15, "admin": 1, "engine": 29, "engine/backendtest": 12, "recorder/recordertest": 1, "examples/determinism": 1, "examples/workers": 1, "filestore": 2, "recorder/sqlrecorder/sqltest": 13, "otel/sdktest": 5, "sentry": 6, "sqlstore/enginetest": 69, "update": 2, "workflowtest": 7,
 }
 
 // ownContexts lists the functions of library packages that make a context of

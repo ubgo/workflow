@@ -17,12 +17,18 @@ name: test
 
 on:
   workflow_dispatch:
+    inputs:
+      hours:
+        description: 'only the hour-long searches, for a frozen commit'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   check:
+    if: ${{ !inputs.hours }}
     name: task check
     runs-on: ubuntu-latest
     services:
@@ -59,6 +65,7 @@ jobs:
 
   # The store's own suite on SQLite and Postgres, and what one job takes of it.
   store:
+    if: ${{ !inputs.hours }}
     name: store ${{ matrix.run }}
     strategy:
       fail-fast: false
@@ -88,6 +95,7 @@ jobs:
       - run: task ${{ matrix.run }}
 
   onsql:
+    if: ${{ !inputs.hours }}
     name: the modules above the engine on SQL
     runs-on: ubuntu-latest
     services:
@@ -112,6 +120,7 @@ jobs:
       - run: task test:onsql
 
   recorder:
+    if: ${{ !inputs.hours }}
     name: recorder on ${{ matrix.db }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -139,3 +148,34 @@ jobs:
           go test -race -v -timeout 20m ./recorder/sqlrecorder/sqltest/... | tee out.txt
           ! grep -E -- "--- SKIP.*$DB" out.txt
         env: {DB: "${{ matrix.db }}"}
+
+  # An hour of search each, on a frozen commit (gh workflow run test.yml --ref <branch> -f hours=true).
+  hours:
+    if: ${{ inputs.hours }}
+    name: hour ${{ matrix.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [interact-memory, interact-files, interact-sqlite, invariants-memory, invariants-store-sqlite, invariants-store-postgres, money]
+    timeout-minutes: 100
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # a throwaway server of this job
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      WFTEST_PG_DSN: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: true
+      - uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: task test:hours RUN=${{ matrix.run }}

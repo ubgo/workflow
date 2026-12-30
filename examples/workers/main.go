@@ -3,6 +3,8 @@
 // the code of docs/start/workers.md.
 package main
 
+//lint:file-ignore U1000 the guide shows openPostgres
+
 import (
 	"bufio"
 	"context"

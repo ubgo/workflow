@@ -6,6 +6,8 @@
 // has Postgres, see openPostgres.
 package main
 
+//lint:file-ignore U1000 the guide shows openPostgres
+
 import (
 	"context"
 	"database/sql"

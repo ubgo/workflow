@@ -58,6 +58,30 @@ tasks:
     desc: Run the tests of the modules above the engine (undo, update, lib, admin, cli, otel, sentry, recorder) on sqlstore, SQLite and, with WFTEST_PG_DSN, Postgres
     cmds: ['{{.LOCK}} sh sqlstore/enginetest/onsql/run.sh']
 
+  test:hours:
+    desc: Search for one hour (FOR=1h) for a story that breaks a promise - RUN is interact-memory, interact-files, interact-sqlite, invariants-memory, invariants-store-sqlite, invariants-store-postgres (WFTEST_PG_DSN) or money; for a frozen commit, never part of check
+    vars:
+      FOR: '{{.FOR | default "1h"}}'
+    cmds:
+      - |
+        export WORKFLOWTEST_INTERACT={{.FOR}} WF_INVARIANT_FOR={{.FOR}}
+        t() { d=$1 n=$2; shift 2; cd "$d" && {{.LOCK}} go test -count=1 -timeout 90m -v -run "^$n\$" "$@" . 2>&1 | grep -vE "^=== |^ *--- PASS: .*/seed" | tail -300; }
+        case "{{.RUN}}" in
+          interact-memory) t memory TestInteractOnBackendStore;;
+          interact-files) t workflowtest TestInteractOnFiles;;
+          interact-sqlite) t workflowtest/sqlitetest TestInteractOnSQLite;;
+          invariants-memory) t memory TestInvariants -race;;
+          invariants-store-sqlite) t sqlstore/enginetest 'TestInvariants$/^sqlite' -race;;
+          invariants-store-postgres) [ -n "${WFTEST_PG_DSN:-}" ] && t sqlstore/enginetest 'TestInvariants$/^postgres' -race;;
+          money)
+            b=$(mktemp -d); trap 'rm -rf "$b"' EXIT; go test -c -o "$b/money.test" .
+            pids=; for i in 0 1 2 3; do
+              WF_LIVES=100000 WF_LIVES_FROM=$((2000000 + i * 100000)) GOMAXPROCS=1 "$b/money.test" -test.run '^TestMoneyLives$' -test.v -test.timeout 90m > "$b/$i.log" 2>&1 & pids="$pids $!"
+            done
+            rc=0; for p in $pids; do wait "$p" || rc=1; done; tail -n 40 "$b"/*.log; exit $rc;;
+          *) echo "RUN={{.RUN}} is none of them"; exit 1;;
+        esac
+
   vet:
     desc: Run go vet over every module in go.work
     cmds: ['go vet {{.MODS}}']
@@ -68,12 +92,13 @@ tasks:
       - 'go run ./workflowvet/cmd/workflowvet ./examples/...'
       - 'out=$(go run ./workflowvet/cmd/workflowvet ./examples/reference) || { echo "$out"; exit 1; }; [ -z "$out" ] || { echo "$out"; exit 1; }'
 
-  # shapes_test.go is the body of a test it generates and runs by itself.
+  # shapes_test.go is the body of a test it generates and runs by itself, onsql's
+  # memory.go stands in for the memory package there, and a guide shows openPostgres.
   lint:
     desc: Fail on what staticcheck finds, and on a function nothing reaches, tests included
     cmds:
       - go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 {{.MODS}}
-      - 'out=$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test {{.MODS}}) || exit 1; out=$(echo "$out" | grep -v "^shapes_test.go:" || true); [ -z "$out" ] || { echo "$out"; exit 1; }'
+      - 'out=$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test {{.MODS}}) || exit 1; out=$(echo "$out" | grep -vE "^shapes_test.go:|^sqlstore/enginetest/onsql/memory.go:|: openPostgres$" || true); [ -z "$out" ] || { echo "$out"; exit 1; }'
 
   fmt:
     desc: Format every Go file outside legacy/ with the gofmt of the Go release go.work pins
