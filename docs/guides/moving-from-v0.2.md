@@ -458,7 +458,7 @@ func left(ctx context.Context, db *sql.DB) (map[string]int, error) {
 
 A run that waits for the desk counts as `active` here. When the result is empty, all runs are over. If you gave the old tables a prefix of your own, write it in place of `wf_`.
 
-v0.3 keeps runs in Postgres or SQLite. If your old runs are in another database, the new tables go into one of these two. The steps are the same, and only the counting is done where the old runs are.
+v0.3 keeps runs in Postgres or SQLite. If your old runs are in another database, the new tables go into one of these two. Count where the old runs are.
 
 **The evening.**
 
@@ -479,10 +479,10 @@ A test does these steps on one file with both versions: [changeover_test.go](../
 **What the new program does not know:**
 
 - **Old keys.** An order that v0.2 has finished can be started again in v0.3 under the same key. If a sender may repeat an old message, as many webhooks do for days, check your own tables before you start a run.
-- **Old limits.** The new limits begin at zero. That is right only because no old run is left. It is the second reason not to let both work at once.
-- **Old schedules.** The new workers write theirs when they start, and the first tick is the next one from then on. The ticks between step 1 and step 5 are on your list.
+- **Old limits.** The new limits begin at zero. That is right only because no old run is left.
+- **Old schedules.** The new workers write theirs when they start, and the first tick is the next one from then on. You listed the ticks in between.
 
-**The way back.** Until step 5 you can start the old program again, and nothing has happened. After it, runs of v0.3 exist, and the old program does not know them. Then go back only in the same way: stop the starters, let v0.3 finish its runs, and start v0.2. Its tables are as it left them.
+**The way back.** Until step 5 you can start the old program again, and nothing has happened. After it, go back only in the same way: stop the starters, let v0.3 finish its runs, and start v0.2. Its tables are as it left them.
 
 **Afterwards.** Keep the `wf_` tables as long as somebody may ask about an old order. When you drop them, make a backup first, and check that no table of the new program is on your list.
 
