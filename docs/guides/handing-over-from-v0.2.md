@@ -259,7 +259,7 @@ A test goes through all of this on one file, with both versions: [handover_test.
 
 - **`StartedAt` for the end of a wait.** In v0.2 it is empty when the wait is the first step. Count from `EnqueuedAt` then, as above. If steps come before the wait, `StartedAt` is a little too early when one of them was tried again.
 - **A `Timeout` of 0.** It means "wait for ever". When the time is over, use a second instead.
-- **Old keys.** If the old run had a key, give the new one the same, so that a second click finds it. If two open runs would then have one key, `takeOver` stops with `ErrExists` and takes nothing: look at the two, and set one note to `over`.
+- **Old keys.** If the old run had a key, give the new one the same, so that a second click finds it. If two open runs would then have one key, `takeOver` stops with `ErrKeyConflict` and takes nothing: look at the two, and set one note to `over`.
 - **No rehearsal.** Try it on a copy of the live database, with the mail and the bank switched off, and count the notes.
 
 ## Next
