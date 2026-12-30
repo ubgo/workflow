@@ -87,8 +87,8 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 | Each team sees only its own runs | [The admin page](../guides/admin.md#say-who-it-is-and-what-they-may-do) | [admin](../../examples/admin/main.go) |
 | A record of who changed what | [The admin page](../guides/admin.md#who-changed-what) | [admin](../../examples/admin/main.go) |
 | The same from a terminal | [Operations](../guides/operations.md) | [operations](../../examples/operations/main.go) |
-| Traces and metrics | [`otel`](https://pkg.go.dev/github.com/ubgo/workflow/otel) | - |
-| Failures in an error tracker | [`sentry`](https://pkg.go.dev/github.com/ubgo/workflow/sentry) | - |
-| Runs kept for reports after they are pruned | [`recorder`](https://pkg.go.dev/github.com/ubgo/workflow/recorder), [`sqlrecorder`](https://pkg.go.dev/github.com/ubgo/workflow/recorder/sqlrecorder) | - |
+| Traces and metrics | [Observability](../guides/observability.md#numbers) | [observability](../../examples/observability/main.go) |
+| Failures in an error tracker | [Observability](../guides/observability.md#a-message-for-each-run-that-stopped) | [observability](../../examples/observability/main.go) |
+| Runs kept for reports after they are pruned | [Observability](../guides/observability.md#a-history-that-stays) | [observability](../../examples/observability/main.go) |
 | Secrets that are never saved | [Secrets](../concepts/secrets.md#mark-the-type) | [secrets](../../examples/secrets/main.go) |
 | Encrypted payloads | [Secrets](../concepts/secrets.md#encrypt-the-payloads) | [secrets](../../examples/secrets/main.go) |

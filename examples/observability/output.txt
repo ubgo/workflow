@@ -1,0 +1,33 @@
+== numbers
+# snippet:numbers
+workflow.call.records{call.action=bank.charge, call.kind=do, call.status=done, flow=order} 3
+workflow.call.records{call.action=courier.book, call.kind=do, call.status=done, flow=order} 2
+workflow.call.records{call.action=courier.book, call.kind=do, call.status=failed, flow=order} 1
+workflow.call.records{call.action=courier.book, call.kind=do, call.status=retry, flow=order} 1
+workflow.runs.ended{flow=order, run.status=done} 2
+workflow.runs.ended{flow=order, run.status=failed} 1
+# snippet:end
+== spans
+# snippet:spans
+09:00 workflow.flow order, waiting
+  workflow.do bank.charge, try 0: ok
+  workflow.do courier.book, try 0: error
+09:01 workflow.flow order, failed
+  workflow.do courier.book, try 1: error
+# snippet:end
+== sentry
+# snippet:sentry
+error: courier#0: the call failed; its text is not sent (see WithErrorText)
+  workflow.call = courier
+  workflow.flow = order
+  workflow.status = failed
+  workflow.version = 1
+  workflow.what = run
+# snippet:end
+== history
+# snippet:history
+the engine pruned 2 runs
+order-3: done, 2 calls
+order-2: failed, 2 calls
+order-1: done, 2 calls
+# snippet:end
