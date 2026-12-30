@@ -65,7 +65,7 @@ tasks:
     cmds:
       - |
         export WORKFLOWTEST_INTERACT={{.FOR}} WF_INVARIANT_FOR={{.FOR}}
-        t() { d=$1 n=$2; shift 2; cd "$d" && {{.LOCK}} go test -count=1 -timeout 90m -v -run "^$n\$" "$@" . 2>&1 | grep -vE "^=== |^ *--- PASS: .*/seed" | tail -300; }
+        t() { d=$1 n=$2; shift 2; cd "$d" && {{.LOCK}} go test -count=1 -timeout 90m -v -run "^$n\$" "$@" . 2>&1 | grep -vE "^=== |^ *--- PASS: .*/seed"; }
         case "{{.RUN}}" in
           interact-memory) t memory TestInteractOnBackendStore;;
           interact-files) t workflowtest TestInteractOnFiles;;

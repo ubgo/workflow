@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"math/rand"
 	"os"
@@ -68,16 +69,33 @@ func Invariants(t *testing.T, h Harness) {
 		}
 		seed = n
 	}
+	invariants(t, h, seed, total, invRound)
+}
+
+// invariants runs rounds of at most round each for total. A round is a test of
+// its own, so what h opened for it is closed before the next one: an hour of
+// rounds on Postgres, each with its pool still open, ran out of connections in
+// the seventh.
+func invariants(t *testing.T, h Harness, seed int64, total, round time.Duration) {
 	end := time.Now().Add(total)
 	rounds, runs := 0, 0
 	for i := int64(0); time.Now().Before(end) || rounds == 0; i++ {
-		d := min(invRound, time.Until(end))
-		n, errs := invRoundRun(t, h, seed+i, max(d, time.Second))
-		rounds, runs = rounds+1, runs+n
-		if len(errs) > 0 {
-			for _, e := range errs[:min(len(errs), 20)] {
+		d := max(min(round, time.Until(end)), min(round, time.Second))
+		var errs []string
+		skipped := false
+		t.Run(fmt.Sprintf("seed %d", seed+i), func(t *testing.T) {
+			defer func() { skipped = t.Skipped() }()
+			var n int
+			n, errs = invRoundRun(t, h, seed+i, d)
+			runs += n
+			for _, e := range errs {
 				t.Error(e)
 			}
+		})
+		if skipped {
+			t.SkipNow() // the round said why
+		}
+		if rounds++; t.Failed() {
 			t.Fatalf("randomised invariants: round %d failed with seed %d (WF_INVARIANT_SEED=%d), %d errors", rounds, seed+i, seed+i, len(errs))
 		}
 	}
