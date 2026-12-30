@@ -370,7 +370,21 @@ The code of v0.2 stays at its tags, so an app that needs one of these can stay t
 | `regional` | one store per region. Your code chooses which one gets the `Start` |
 | `cutover` | [the order of a move](#the-order-of-a-move) |
 
-If your app uses something that is in neither table, search for it on [pkg.go.dev](https://pkg.go.dev/github.com/ubgo/workflow) before you plan the move.
+The other packages:
+
+| v0.2 package | In v0.3 |
+|---|---|
+| `admin`, `cli`, `otel`, `sentry`, `recorder` | rewritten for v0.3, under the same paths and with other names in them |
+| `sqlstore/outbox`, `EnqueueTx` | `sqlstore/outbox`, and [`Tx`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Tx) of the engine |
+| `middleware`: unique jobs | a `Key`, with `KeepKey` when it must hold after the end |
+| `middleware`: encryption, big payloads | a [`Codec`](../concepts/secrets.md) |
+| `middleware`: logging, recovery, timeout | built in: a panic in an action is an error, and `Timeout` is an option |
+| `middleware`: debounce and the rest | none. Write it in your app, before `Start` |
+| `batch` | a [`Spawn`](../concepts/children.md), a `Wait` for its end, and then plain code |
+| `events`, `httprun`, `push` | none. An HTTP handler of your own calls `Start` or `Send`, and an action calls the endpoint |
+| `failover`, `hybrid` | none. One store holds the runs |
+
+If your app uses something that is in none of these tables, search for it on [pkg.go.dev](https://pkg.go.dev/github.com/ubgo/workflow) before you plan the move.
 
 ## It looks the same, but
 

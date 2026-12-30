@@ -6,7 +6,7 @@ Bob buys a lamp for 40 EUR. The shop takes the money, waits until Maria has pack
 
 ## The smallest program
 
-The flow is an ordinary one:
+The flow is an ordinary one. `Order` and the actions `bank` and `mail` are in the program:
 
 <!-- snippet: examples/workers/main.go#flow -->
 ```go
@@ -76,6 +76,8 @@ The SQL store is a module of its own, needs Go 1.25, and brings no driver:
 go get github.com/ubgo/workflow/sqlstore@v0.3 modernc.org/sqlite@latest
 ```
 
+The dialect comes from `github.com/ubgo/sqlb/sqlite`, or from `github.com/ubgo/sqlb/pg` for Postgres, and the driver is a blank import of `modernc.org/sqlite`.
+
 <!-- snippet: examples/workers/main.go#sqlite -->
 ```go
 func openSQLite(path string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
@@ -122,7 +124,7 @@ if err := workflow.Send(ctx, web, run.Ref(), Packed, "maria"); err != nil {
 }
 ```
 
-`ref` is what `run.Ref()` returned at the start, a small struct that you keep beside the order. On Tuesday another process starts a worker on the file:
+`ref` is what `run.Ref()` returned at the start, a small struct that you keep beside the order, for example as JSON. On Tuesday another process starts a worker on the file:
 
 <!-- snippet: examples/workers/output.txt#restart -->
 ```text
@@ -162,22 +164,32 @@ exists: true the same run: true
 conflict: true
 ```
 
-- **[`Key`](https://pkg.go.dev/github.com/ubgo/workflow#Key)** makes a double click start one run. The second `Start` returns the first run and [`ErrExists`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables), which you treat as success. The same key with another input is `ErrKeyConflict`. It matches `ErrExists` too, so check for it first.
+- **[`Key`](https://pkg.go.dev/github.com/ubgo/workflow#Key)** makes a double click start one run. The second `Start` returns the first run and [`ErrExists`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables), which you treat as success. The same key with another input is `ErrKeyConflict`, and then the handle names no run. It matches `ErrExists` too, so check for it first.
 - **[`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey)** keeps the key after the run has ended, for 90 days if you prune old runs. Without it, the key is free again when the run is done or cancelled. A failed run keeps its key.
 - **[`At`](https://pkg.go.dev/github.com/ubgo/workflow#At)** delays the start.
 - **[`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send)** goes to one run. Use its ref. By key, send only to runs started with `KeepKey`: otherwise a late signal can reach a later run that took the key. A signal may come before the flow waits for it: it is kept.
 - **[`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID)** makes a webhook that arrives twice count once.
 
-To save an order and start its run together, start with [`eng.Tx(tx)`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Tx) in place of `eng`: the run exists only if your transaction commits. If your tables live in another database than the runs, use [`outbox`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/outbox), and for pgx transactions [`pgxtx`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgxtx).
+To save an order and start its run together, start with [`eng.Tx(tx)`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Tx) in place of `eng`: the run exists only if your transaction commits. If your tables live in another database than the runs, use [`outbox`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/outbox), and for pgx transactions [`pgxtx`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgxtx), a module of its own.
 
 ## Schedules
 
-A schedule starts a run at set times, always with the same input. What differs is the planned time, which the flow reads from [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info), in UTC. Never take it from the clock: the run may start late.
+A schedule starts a run at set times, always with the same input. What differs is the planned time, which the flow reads from [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info). Never take it from the clock: the run may start late. It is in UTC, so ask for the day in your own zone, or a report made at half past midnight names the day before.
 
 <!-- snippet: examples/workers/main.go#report -->
 ```go
+var berlin = zone("Europe/Berlin")
+
+func zone(name string) *time.Location {
+	loc, err := cron.LoadZone(name)
+	if err != nil {
+		panic(err)
+	}
+	return loc
+}
+
 var Report = workflow.Define("report", func(ctx workflow.Ctx, shop string) (string, error) {
-	day := workflow.Info(ctx).Tick.Format(time.DateOnly)
+	day := workflow.Info(ctx).Tick.In(berlin).Format(time.DateOnly)
 	return workflow.Do(ctx, "mail", mail, "the report of "+shop+" for "+day)
 })
 ```
@@ -186,11 +198,7 @@ You give the schedule to the worker before `Start`:
 
 <!-- snippet: examples/workers/main.go#schedule -->
 ```go
-berlin, err := cron.LoadZone("Europe/Berlin")
-if err != nil {
-	return err
-}
-nightly := workflow.Schedule(Report, "nightly", cron.Spec{Expr: "0 2 * * *", Loc: berlin}, "acme", workflow.Revision(1))
+nightly := workflow.Schedule(Report, "nightly", cron.Spec{Expr: "30 0 * * *", Loc: berlin}, "acme", workflow.Revision(1))
 if err := errors.Join(worker.Register(Report), worker.Schedule(nightly)); err != nil {
 	return err
 }
@@ -206,7 +214,9 @@ mail: the report of acme for 2027-01-05
 mail: the report of acme for 2027-01-08
 ```
 
-[`Misfire`](https://pkg.go.dev/github.com/ubgo/workflow#Misfire) changes that to none or to every tick. [`SkipIfRunning`](https://pkg.go.dev/github.com/ubgo/workflow#SkipIfRunning) skips a tick while the run of an earlier one still goes on. When you edit a schedule, raise its [`Revision`](https://pkg.go.dev/github.com/ubgo/workflow#Revision), or the worker refuses to start.
+[`Misfire`](https://pkg.go.dev/github.com/ubgo/workflow#Misfire) changes that to none or to every tick. [`SkipIfRunning`](https://pkg.go.dev/github.com/ubgo/workflow#SkipIfRunning) skips a tick while the run of an earlier one still goes on. When you edit a schedule, raise its [`Revision`](https://pkg.go.dev/github.com/ubgo/workflow#Revision), or the worker refuses to start. The highest revision counts, so an old worker that starts again during a deploy changes nothing.
+
+**A schedule stays when you delete its line of code.** It is a row in the store, and it fires as long as any worker runs. Remove it with [`eng.DeleteSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.DeleteSchedule)`(ctx, "report", "nightly")`, after the last worker that declares it is gone. [`PauseSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.PauseSchedule) stops it for a while.
 
 ## Queues and limits
 
@@ -258,7 +268,7 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 }
 ```
 
-Runs that already wait occupy no worker, so they do not delay it. A call still running after 20 seconds is cut: its ctx ends, and the run is free for the next worker at once.
+Runs that already wait occupy no worker, so they do not delay it. A call still running after 20 seconds is cut: its ctx ends, and the run is free for the next worker at once. `serve` then returns `context.DeadlineExceeded`. Log it. It is no reason to call the deploy failed.
 
 **A kill** gives nobody time to say so. A worker holds each run it executes by a lease of 30 seconds, which it renews while it lives. After a kill the lease runs out, and another worker takes the run. The program moves a clock by hand to show it:
 
@@ -295,7 +305,7 @@ func openPostgres(dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) 
 The rest is the same. Start as many processes as you like, on any machine. The database's clock decides what is due and when a lease ends, so the machines' clocks need not agree.
 
 - **Pool.** Give each process enough connections, and as many idle ones as open ones. The store keeps a quarter of them for taking runs and renewing leases. `database/sql` keeps only two idle, and a busy worker would log in all the time.
-- **Notify.** A run started or signalled by another process is seen at the next look, up to a second later. The option `sqlstore.WithListener(pgnotify.New(db))` wakes the workers at once. [`pgnotify`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgnotify) needs the pgx driver, holds one connection, and does not work behind a pooler in transaction mode.
+- **Notify.** A run started or signalled by another process is seen at the next look, up to a second later. The option `sqlstore.WithListener(pgnotify.New(db))` wakes the workers at once. [`pgnotify`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgnotify) is a module of its own, so `go get` it too. It needs the pgx driver, holds one connection, and does not work behind a pooler in transaction mode.
 
 ## Which one
 

@@ -354,8 +354,18 @@ func starts(ctx context.Context, w io.Writer) error {
 }
 
 // snippet:report
+var berlin = zone("Europe/Berlin")
+
+func zone(name string) *time.Location {
+	loc, err := cron.LoadZone(name)
+	if err != nil {
+		panic(err)
+	}
+	return loc
+}
+
 var Report = workflow.Define("report", func(ctx workflow.Ctx, shop string) (string, error) {
-	day := workflow.Info(ctx).Tick.Format(time.DateOnly)
+	day := workflow.Info(ctx).Tick.In(berlin).Format(time.DateOnly)
 	return workflow.Do(ctx, "mail", mail, "the report of "+shop+" for "+day)
 })
 
@@ -366,11 +376,7 @@ func schedules(ctx context.Context, w io.Writer) error {
 	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk))
 	worker := eng.Worker()
 	// snippet:schedule
-	berlin, err := cron.LoadZone("Europe/Berlin")
-	if err != nil {
-		return err
-	}
-	nightly := workflow.Schedule(Report, "nightly", cron.Spec{Expr: "0 2 * * *", Loc: berlin}, "acme", workflow.Revision(1))
+	nightly := workflow.Schedule(Report, "nightly", cron.Spec{Expr: "30 0 * * *", Loc: berlin}, "acme", workflow.Revision(1))
 	if err := errors.Join(worker.Register(Report), worker.Schedule(nightly)); err != nil {
 		return err
 	}
