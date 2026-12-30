@@ -157,8 +157,8 @@ run() {
 		both -header=true -scenario insert -system postgres -jobs 100000 -producers 1
 		both -scenario insert -system postgres -jobs 100000 -producers 8
 		title 'v0.3 beside v0.2: end-to-end jobs'
+		# Not 100,000: v0.2.8 ran 39,050 of them in the 30 minutes one phase has.
 		both -header=true -scenario e2e -system postgres -jobs 10000
-		both -scenario e2e -system postgres -jobs 100000
 		title 'v0.3 beside v0.2: one limit key'
 		both -header=true -scenario limits -system postgres -runs 10000 -limit 10 -workers 8
 		title 'v0.3 beside v0.2: wake latency'
