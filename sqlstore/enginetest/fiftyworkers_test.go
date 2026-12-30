@@ -40,22 +40,28 @@ const (
 
 // fiftyLoad is how much of the case one engine gets.
 type fiftyLoad struct {
-	runs   int
-	stores int
-	slots  int           // of each worker: more in all than the shared keys give, so the caps hold runs back
-	poll   time.Duration // SQLite writes one thing at a time: fifty workers that ask often take all of it
+	runs int
+	// The keys. Too many for the runs an engine ends in a second, and no key is
+	// ever full of runs that back off.
+	tenants, shared int
+	stores          int
+	slots           int           // of each worker: more in all than the shared keys give, so the caps hold runs back
+	poll            time.Duration // SQLite writes one thing at a time: fifty workers that ask often take all of it
 }
 
 // loadOf is the design's 10,000 runs, which take minutes, under WFTEST_MEASURE
 // (task test:measure), and otherwise what a loaded machine does in half a
 // minute, on SQLite with the race detector the slowest.
 func loadOf(e enginetest.Engine) fiftyLoad {
-	l := fiftyLoad{runs: 1_000, stores: fiftyStores, slots: 4, poll: 100 * time.Millisecond}
+	l := fiftyLoad{runs: 1_000, tenants: 20, shared: 7, stores: fiftyStores, slots: 4, poll: 100 * time.Millisecond}
 	if e.Name == "sqlite" {
-		l = fiftyLoad{runs: 300, stores: 1, slots: 1, poll: 500 * time.Millisecond}
+		l = fiftyLoad{runs: 300, tenants: 6, shared: 2, stores: 1, slots: 1, poll: 500 * time.Millisecond}
 	}
 	if os.Getenv(envMeasure) != "" {
-		l.runs = 10_000
+		l.runs, l.tenants, l.shared = 10_000, 40, 7
+		if e.Name == "sqlite" {
+			l.tenants, l.shared = 10, 3
+		}
 	}
 	return l
 }
@@ -132,7 +138,7 @@ func fifty(t *testing.T, e enginetest.Engine) {
 	n := load.runs
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	tenants, shared := min(n/50, 40), min(n/140, 7) // enough runs a key to fill it
+	tenants, shared := load.tenants, load.shared
 	book := &slotBook{tenants: make([]slotCount, tenants), shared: make([]slotCount, shared), tries: make([]int, n), done: make([]int, n)}
 	var ended atomic.Int64
 	fl := workflow.Define("fifty", func(ctx workflow.Ctx, i int) (int, error) {
