@@ -1,0 +1,14 @@
+# snippet:days
+2027-03-01: start alice
+  mail: welcome, alice
+2027-03-03: start bob
+  mail: welcome, bob
+2027-03-08: wake, then list
+  mail: alice, do you like it?
+  trial-alice is done
+  trial-bob is waiting until 2027-03-10
+2027-03-13: wake, then list
+  mail: bob, do you like it?
+  trial-alice is done
+  trial-bob is done
+# snippet:end

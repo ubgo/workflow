@@ -1,0 +1,23 @@
+# snippet:abilities
+ability        for                              memory  sqlstore
+queue          a worker for some queues only    yes     yes
+limits         LimitBy, SetLimit                yes     yes
+schedules      schedules                        yes     yes
+pause          pause a queue or a flow          yes     yes
+query          list runs, cancel many           yes     yes
+view           a run's page, reset previews     yes     yes
+prune          Retention                        yes     yes
+move           move a run to a version          yes     yes
+flow-versions  set or ramp a flow's version     yes     yes
+nodes          the list of workers              yes     yes
+tx             start in your transaction        no      yes
+notify         wake at another process's start  no      no
+# snippet:end
+# snippet:wrapped
+hello alice, claims were timed: true
+# snippet:end
+# snippet:table
+greeting bob
+hello bob
+hello bob
+# snippet:end

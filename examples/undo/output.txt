@@ -1,0 +1,19 @@
+# snippet:booked
+bank: took 120 EUR
+airline: booked seat 12A
+mail: have a good trip
+# snippet:end
+-- it was the wrong day
+# snippet:refused
+nothing undone, not covered: [mail#0]
+# snippet:end
+# snippet:plan
+would undo seat#0 of seat.book
+would undo charge#0 of card.charge
+# snippet:end
+# snippet:run
+airline: freed seat 12A
+bank: gave back 120 EUR of receipt-7
+undone: [seat#0 charge#0]
+undone: [seat#0 charge#0]
+# snippet:end

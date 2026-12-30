@@ -1,0 +1,28 @@
+# snippet:story
+alice orders a lamp
+  pass begins
+    charge#0 is running
+    charge#0 is retry
+  pass ends, the run is waiting
+a minute later
+  pass begins
+    charge#0 is running
+    charge#0 is done
+    packed#0 is waiting
+  pass ends, the run is waiting
+maria packed the lamp
+  pass begins
+    packed#0 is done
+    mail#0 is running
+    mail#0 is failed
+  pass ends, the run is failed
+# snippet:end
+# snippet:repair
+bob repairs the mail server and looks for failed runs
+order-7 failed at mail#0: mail#0: the mail server is down
+a reset keeps [charge#0 packed#0] and makes 1 call again
+  pass begins
+    mail#0 is running
+    mail#0 is done
+  pass ends, the run is done
+# snippet:end

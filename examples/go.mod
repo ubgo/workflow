@@ -2,9 +2,9 @@
 // internal/depcheck, internal/doccheck) and the reference flows (package
 // reference). Each guide in docs/ has a package of its own here, whose code it
 // copies. A module of its own, so what an example needs never reaches the
-// library's dependencies: the SQL store and a SQLite driver are here for
-// package workers, and sqlstore/enginetest, which brings a Postgres driver,
-// for the tests of package reference.
+// library's dependencies: the SQL store and a SQLite driver are here for the
+// packages that keep runs in a database, and sqlstore/enginetest, which brings
+// a Postgres driver, for the tests of package reference.
 module github.com/ubgo/workflow/examples
 
 go 1.25.0
@@ -12,6 +12,7 @@ go 1.25.0
 require (
 	github.com/ubgo/sqlb v0.1.20
 	github.com/ubgo/workflow v0.0.0
+	github.com/ubgo/workflow/lib v0.0.0
 	github.com/ubgo/workflow/sqlstore v0.0.0
 	github.com/ubgo/workflow/sqlstore/enginetest v0.0.0
 	modernc.org/sqlite v1.39.0
@@ -40,6 +41,7 @@ require (
 
 replace (
 	github.com/ubgo/workflow => ../
+	github.com/ubgo/workflow/lib => ../lib
 	github.com/ubgo/workflow/sqlstore => ../sqlstore
 	github.com/ubgo/workflow/sqlstore/enginetest => ../sqlstore/enginetest
 	github.com/ubgo/workflow/sqlstore/pgnotify => ../sqlstore/pgnotify

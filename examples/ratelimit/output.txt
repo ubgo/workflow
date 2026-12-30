@@ -1,0 +1,17 @@
+# snippet:take
++0s lamp
++0s chair
++1s table
++2s clock
++3s mirror
+# snippet:end
+# snippet:inside
++0s lamp: busy
++10s lamp: busy
++20s lamp
+# snippet:end
+# snippet:shared
+request 1: must wait: false
+request 2: must wait: false
+request 3: must wait: true
+# snippet:end

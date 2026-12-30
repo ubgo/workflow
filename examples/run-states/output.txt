@@ -1,0 +1,10 @@
+# snippet:table
+          send    cancel  resume  reset   move
+queued    yes     yes     no      yes     yes
+running   yes     yes     no      no      yes
+waiting   yes     yes     no      yes     yes
+done      no      no      no      yes     no
+failed    yes     yes     yes     yes     yes
+changed   yes     yes     yes     yes     yes
+cancelled no      no      no      no      no
+# snippet:end

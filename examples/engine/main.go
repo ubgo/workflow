@@ -1,0 +1,165 @@
+// Command engine watches one order on an engine, from its start to its end,
+// and brings it on after its mail failed. It is the code of
+// docs/layers/engine.md.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
+)
+
+// service is a bank or a mail server. It answers with the errors it was given,
+// one for each try, and works after that.
+type service struct {
+	name  string
+	fails []error
+}
+
+func (s *service) Name() string { return s.name }
+
+// Keyed implements workflow.Keyed: a real one sends workflow.CallKey along.
+func (s *service) Keyed() bool { return true }
+
+// Run implements workflow.Action.
+func (s *service) Run(ctx context.Context, order string) (string, error) {
+	if len(s.fails) > 0 {
+		err := s.fails[0]
+		s.fails = s.fails[1:]
+		return "", err
+	}
+	return s.name + " did " + order, nil
+}
+
+var (
+	bank = &service{name: "bank.charge"}
+	mail = &service{name: "mail.send"}
+)
+
+var packed = workflow.NewSignal[string]("packed")
+
+// snippet:flow
+// fulfil takes the money, waits until the lamp is packed, and writes a mail.
+var fulfil = workflow.Define("order.fulfil", func(ctx workflow.Ctx, order string) (string, error) {
+	twice := workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Minute})
+	if _, err := workflow.Do(ctx, "charge", bank, order, twice); err != nil {
+		return "", err
+	}
+	if _, err := workflow.Wait(ctx, "packed", packed); err != nil {
+		return "", err
+	}
+	return workflow.Do(ctx, "mail", mail, order)
+}, workflow.Accepts(packed))
+
+// snippet:end
+
+// snippet:watch
+// watch prints what the engine does. It is told after each thing was saved.
+func watch(w io.Writer) workflow.Observer {
+	return func(o workflow.Observed) {
+		switch {
+		case o.Record.Key != "":
+			fmt.Fprintf(w, "    %s is %s\n", o.Record.Key, o.Record.Status)
+		case o.Status == workflow.StatusRunning:
+			fmt.Fprintln(w, "  pass begins")
+		case o.Left != "":
+			fmt.Fprintf(w, "  pass ends, the run is %s\n", o.Status)
+		}
+	}
+}
+
+// snippet:end
+
+func run(ctx context.Context, w io.Writer) error {
+	bank.fails = []error{errors.New("the bank is busy")}
+	mail.fails = []error{errors.New("the mail server is down")}
+	clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
+	backend := memory.New(memory.WithClock(clk))
+	// snippet:engine
+	eng := engine.New(backend,
+		engine.Clock(clk), // for this example only: a clock moved by hand
+		engine.Observe(watch(w)),
+		engine.Lease(time.Minute),
+		engine.Retention(30*24*time.Hour),
+	)
+	worker := eng.Worker(engine.Slots(4), engine.Needs(engine.CapPrune))
+	if err := worker.Register(fulfil); err != nil {
+		return err
+	}
+	// snippet:end
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+
+	fmt.Fprintln(w, "alice orders a lamp")
+	order, err := fulfil.Start(ctx, eng, "order 7", workflow.Key("order-7"))
+	if err != nil {
+		return err
+	}
+	ended := make(chan struct{})
+	go func() { defer close(ended); stop(worker.Start(ctx)) }()
+	defer func() { stop(nil); <-ended }()
+	if err := eng.Idle(ctx); err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "a minute later")
+	clk.Advance(time.Minute)
+	if err := eng.Idle(ctx); err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "maria packed the lamp")
+	if err := workflow.Send(ctx, eng, order.Ref(), packed, "maria"); err != nil {
+		return err
+	}
+	if err := eng.Idle(ctx); err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "bob repairs the mail server and looks for failed runs")
+	if err := repair(ctx, w, eng); err != nil {
+		return err
+	}
+	_, err = order.Result(ctx)
+	return errors.Join(err, eng.Idle(ctx))
+}
+
+func repair(ctx context.Context, w io.Writer, eng *engine.Engine) error {
+	// snippet:repair
+	page, err := eng.Query(ctx, engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 50})
+	if err != nil {
+		return err
+	}
+	for _, row := range page.Runs {
+		if row.Err.Call == "" {
+			continue // no call failed: the flow's own code did, and a reset does not mend that
+		}
+		run, from := workflow.RunRef{ID: row.ID}, journal.ResetRequest{From: row.Err.Call}
+		plan, err := eng.PlanReset(ctx, run, from)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "%s failed at %s: %s\n", row.Key, row.Err.Call, row.Err.Msg)
+		fmt.Fprintf(w, "a reset keeps %v and makes %d call again\n", plan.Kept, len(plan.Again))
+		// Only if nobody touched the run since we read it.
+		seen := engine.RunAt{Attempt: row.Attempt, Generation: row.Generation}
+		if err := eng.ResetAt(ctx, run, from, seen); err != nil {
+			return err
+		}
+	}
+	// snippet:end
+	return nil
+}
+
+func main() {
+	if err := run(context.Background(), os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}

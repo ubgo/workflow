@@ -1,0 +1,8 @@
+# snippet:starts
+support: <nil>
+nobody: guard: start refused for its source: workflow: misuse: a start of "refund" has no source
+a typo: true
+# snippet:end
+# snippet:query
+a run of refund started by support
+# snippet:end
