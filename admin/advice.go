@@ -60,7 +60,7 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 		from = "the call that failed"
 	}
 	reset := step(OpReset, "Reset it from "+from,
-		"Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had.")
+		"Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had. A run that gave something back goes only forward: such a reset is refused, the refusal lists what was done, given back and still stands, and the work goes on in a new run.")
 	cancel := step(OpCancel, "Cancel it",
 		"End the run here. If the work still has to happen, start a new run.")
 	a := &Advice{}
@@ -75,7 +75,7 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 	case d.unsettled():
 		a.Summary = "This run has to make a child again, and what the child did before stands, or may: doing it again could charge someone twice. The code is not at fault, and nothing was made again. An operator has to say what became of it."
 		a.Steps = append(a.Steps, step(OpReset, "Check what the error names, then reset with the answer it writes out",
-			"The run's error names each effect in question, and the reset to make: from which call, and which calls take a new key (NextKey) or are kept (KeepCompensated). A plain resume or reset stops at the same question while nothing about that child changed."), cancel)
+			"The run's error names each effect in question, and the reset to make: from which call, and which calls take a new key (NextKey). A plain resume or reset stops at the same question while nothing about that child changed."), cancel)
 	case d.Status == workflow.StatusChanged:
 		a.Summary = fmt.Sprintf("The code deployed for flow %s version %d no longer makes the calls this run saved, so the run stopped at the first difference. Nothing after it ran, and nothing ran twice. A change to the calls a flow makes needs a new Version, with the old body kept for the runs that started on it.", d.Flow, d.Pin)
 		a.Steps = append(a.Steps, step("", "Deploy the old body again",

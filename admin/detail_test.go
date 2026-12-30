@@ -120,7 +120,7 @@ func TestLaterPageCallsOnly(t *testing.T) {
 }
 
 // A reset sent with the attempt its preview saw is refused (409) once the
-// run moved on; an empty keepCompensated is refused as the journal does.
+// run moved on, and so is one with an option this version does not have (400).
 func TestResetChecksPreview(t *testing.T) {
 	_, a, id := changedRun(t)
 	h := newHandler(t, a, (&allowAll{}).auth())
@@ -132,8 +132,8 @@ func TestResetChecksPreview(t *testing.T) {
 	if rec := do(t, h, "POST", "/runs/"+string(id)+"/reset", string(stale)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "moved on") {
 		t.Fatalf("a stale reset answered %d %s", rec.Code, rec.Body)
 	}
-	if rec := do(t, h, "POST", "/runs/"+string(id)+"/reset", `{"from":"~start","keepCompensated":[]}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("an empty keepCompensated answered %d %s", rec.Code, rec.Body)
+	if rec := do(t, h, "POST", "/runs/"+string(id)+"/reset", `{"from":"~start","keepCompensated":["charge#0"]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("an option that is gone answered %d %s", rec.Code, rec.Body)
 	}
 	ok, _ := json.Marshal(map[string]any{"from": "~start", "attempt": p.Run.Attempt, "generation": p.Run.Generation})
 	if rec := do(t, h, "POST", "/runs/"+string(id)+"/reset", string(ok)); rec.Code != http.StatusOK {

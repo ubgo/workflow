@@ -201,11 +201,10 @@ func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {
 
 // resetBody is a reset's options, as the API takes them.
 type resetBody struct {
-	From            string   `json:"from"`
-	NextKey         []string `json:"nextKey,omitempty"`
-	KeepDone        bool     `json:"keepDone,omitempty"`
-	KeepCompensated []string `json:"keepCompensated,omitempty"`
-	DropSignals     bool     `json:"dropSignals,omitempty"`
+	From        string   `json:"from"`
+	NextKey     []string `json:"nextKey,omitempty"`
+	KeepDone    bool     `json:"keepDone,omitempty"`
+	DropSignals bool     `json:"dropSignals,omitempty"`
 	// Attempt and Generation, when set, are where the run was when the
 	// reset was previewed (ResetPlan.Run): a run that moved on is 409.
 	Attempt    int `json:"attempt,omitempty"`
@@ -217,20 +216,15 @@ func (b resetBody) request() journal.ResetRequest {
 	if len(b.NextKey) > 0 {
 		req.NextKey = b.NextKey
 	}
-	// An empty list is passed as it came: the journal refuses it, as it
-	// refuses a list that names nothing.
-	if b.KeepCompensated != nil {
-		req.KeepCompensated = b.KeepCompensated
-	}
 	return req
 }
 
 // planReset previews a reset; its options are in the URL: from, next_key
-// and keep (repeated), keep_done and drop_signals (1 or true).
+// (repeated), keep_done and drop_signals (1 or true).
 func (h *handler[P]) planReset(w http.ResponseWriter, r *http.Request) {
 	id := workflow.RunID(r.PathValue("id"))
 	v := r.URL.Query()
-	b := resetBody{From: v.Get("from"), NextKey: v["next_key"], KeepCompensated: v["keep"], KeepDone: truthy(v.Get("keep_done")),
+	b := resetBody{From: v.Get("from"), NextKey: v["next_key"], KeepDone: truthy(v.Get("keep_done")),
 		DropSignals: truthy(v.Get("drop_signals"))}
 	req := b.request()
 	if _, ok := h.runResource(w, r, id, ActionPlanReset, func(res *Resource) { res.Reset = &req }); !ok {

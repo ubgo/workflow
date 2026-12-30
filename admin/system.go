@@ -28,6 +28,9 @@ func (a *Admin) Nodes(ctx context.Context) ([]Node, error) {
 	}
 	out := make([]Node, 0, len(ns))
 	for _, n := range ns {
+		if n.Flows == nil { // it serves none: a reader of the list needs no check
+			n.Flows = map[string][]int{}
+		}
 		out = append(out, Node{Node: n.Node, Flows: n.Flows, Seen: n.Seen})
 	}
 	return out, nil

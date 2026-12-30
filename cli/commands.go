@@ -421,9 +421,8 @@ func multiList(m multiFlag) []string { return append([]string(nil), m...) }
 
 func resetCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 	from := fs.String("from", "", "the call to start again from: a call key such as charge#0, ~start or ~body")
-	var next, keep multiFlag
+	var next multiFlag
 	fs.Var(&next, "next-key", "a call that runs again takes a new key, repeatable")
-	fs.Var(&keep, "keep", "an effect settled outside (charge#0; pay#0 for that call alone; pay#0/charge#0 for an effect in its child, each by its own name): it keeps its key or its place although a compensation undid it or may have; repeatable")
 	keepDone := fs.Bool("keep-done", false, "for each call or spawn made again, keep each unchanged child that ended done")
 	drop := fs.Bool("drop-signals", false, "leave the signals that waits at or after --from took as taken in the old attempt (without it they are kept again, in their first order)")
 	attempt := fs.Int("attempt", 0, "refuse the reset (409) unless the run is still at this attempt, as its preview showed")
@@ -441,9 +440,6 @@ func resetCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 			q := url.Values{"from": {*from}}
 			for _, k := range next {
 				q.Add("next_key", k)
-			}
-			for _, k := range keep {
-				q.Add("keep", k)
 			}
 			if *keepDone {
 				q.Set("keep_done", "true")
@@ -467,9 +463,6 @@ func resetCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 		}
 		if len(next) > 0 {
 			body["nextKey"] = multiList(next)
-		}
-		if len(keep) > 0 {
-			body["keepCompensated"] = multiList(keep)
 		}
 		return doneCall(ctx, e, runPath(args[0], "reset"), body, "reset")
 	}
@@ -514,9 +507,6 @@ func printPlan(e *env, p planJSON) error {
 	}
 	for _, n := range p.Notes {
 		fprintf(e.out, "note: %s\n", n)
-	}
-	for _, k := range sortedKeys(p.Unsafe) {
-		fprintf(e.out, "unsafe: %s stays done, its compensation %s goes to history\n", k, strings.Join(p.Unsafe[k], ", "))
 	}
 	if len(p.Unknown) > 0 {
 		fprintf(e.out, "unknown outcome (older attempts): %s\n", strings.Join(p.Unknown, ", "))

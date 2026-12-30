@@ -272,7 +272,10 @@
     const clear = () => plan.replaceChildren();
     for (const f of [from, keepDone, dropSignals]) f.addEventListener('change', clear);
     const list = (xs) => (xs && xs.length ? xs.join(', ') : '');
-    const preview = button('Preview', async () => {
+    // A refusal can list everything the run did and gave back: it stays on the
+    // page, under the form, until the form changes.
+    const refused = (title, act) => act().catch((e) => { plan.replaceChildren(errorBox(title, { message: e.message })); });
+    const preview = button('Preview', () => refused('No preview of this reset', async () => {
       const frozen = { from: from.value, keepDone: keepDone.checked, dropSignals: dropSignals.checked };
       const q = new URLSearchParams({ from: frozen.from });
       if (frozen.keepDone) q.set('keep_done', '1');
@@ -283,11 +286,6 @@
       frozen.attempt = p.run.attempt;
       frozen.generation = p.run.generation;
       const warn = [];
-      const unsafe = Object.entries(p.unsafe || {});
-      if (unsafe.length) {
-        warn.push(el('div', { class: 'error-box' }, el('div', { class: 'title' }, 'Kept effects whose compensation goes to history'),
-          el('ul', {}, unsafe.map(([k, by]) => el('li', {}, el('span', { class: 'mono' }, k), ' stays done; compensated by ', el('span', { class: 'mono' }, by.join(', ')))))));
-      }
       if (p.unknown && p.unknown.length) {
         warn.push(el('div', { class: 'error-box' }, el('div', { class: 'title' }, 'Calls of older attempts whose outcome nobody knows'),
           el('div', { class: 'mono' }, p.unknown.join(', '))));
@@ -305,9 +303,11 @@
             c.noKey ? el('span', { class: 'err-text' }, 'sent again with nothing to dedupe it') : ''])),
         (p.notes || []).map((n) => el('p', { class: 'muted small' }, n)),
         el('div', { class: 'row' }, button('Reset now', async () => {
-          await api('POST', '/runs/' + enc(r.id) + '/reset', frozen); toast('Reset'); route();
+          await refused('The reset did not go through', async () => {
+            await api('POST', '/runs/' + enc(r.id) + '/reset', frozen); toast('Reset'); route();
+          });
         }, { op: 'reset', danger: true })));
-    }, { op: 'plan-reset' });
+    }), { op: 'plan-reset' });
     const addCalls = (calls) => {
       loaded += calls.length;
       from.append(...resettable(calls).map(fromOption));
@@ -382,9 +382,9 @@
       return table(['Flow', 'Pinned version', 'Live runs', 'Served', 'Oldest due'], d.versions.map((v) => [v.flow, 'v' + v.pin, String(v.runs),
         v.served ? 'yes' : el('span', { class: 'err-text' }, 'no body registered'), time(v.oldestDue)]));
     });
-    await part('Nodes', async () => {
+    await part('Workers', async () => {
       const d = await api('GET', '/nodes');
-      return table(['Node', 'Serves', 'Seen'], d.nodes.map((n) => [n.node, Object.entries(n.flows).map(([f, vs]) => f + ' v' + vs.join(',')).join('; '), time(n.seen)]));
+      return table(['Worker', 'Serves', 'Last seen'], d.nodes.map((n) => [n.node, Object.entries(n.flows).map(([f, vs]) => f + ' v' + vs.join(',')).join('; '), time(n.seen)]));
     });
     await part('Pauses', async () => {
       const d = await api('GET', '/pauses');

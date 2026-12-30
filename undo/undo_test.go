@@ -947,42 +947,6 @@ func operatorReset(t *testing.T, store *journal.MemoryJournal, run journal.RunID
 	}
 }
 
-// An effect a reset kept with KeepCompensated stands, although a
-// compensation once undid it: undo undoes it.
-func TestUndoUndoesWhatAResetKept(t *testing.T) {
-	ctx := context.Background()
-	b := &book{}
-	charge, refund := act{name: "charge", keyed: true, book: b}, act{name: "refund", keyed: true}
-	pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
-		return workflow.Do(ctx, "charge", charge, in)
-	})
-	giveBack := true
-	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := workflow.Call(ctx, "pay", pay, in); err != nil {
-			return "", err
-		}
-		if !giveBack {
-			return "shipped", nil
-		}
-		ref, _ := workflow.LastCall(ctx)
-		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in)
-		return "", errors.Join(err, workflow.Permanent(errors.New("carrier gone")))
-	})
-	store := journal.NewMemoryJournal()
-	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
-		t.Fatal("the order did not fail")
-	}
-	operatorReset(t, store, "order-1", journal.ResetRequest{From: "pay#0", KeepCompensated: []string{"pay#0"}})
-	giveBack = false
-	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
-		t.Fatal(err)
-	}
-	res, err := undo.Run(ctx, store, "order-1", actions(t, charge))
-	if err != nil || len(b.list()) != 1 {
-		t.Fatalf("undone %v (%v), book %v: the kept charge stands and is undone once", res, err, b.list())
-	}
-}
-
 // An action that became keyed between two tries: its effects cannot be
 // counted, so undo refuses.
 func TestUndoRefusesAnActionWhoseKeyingChanged(t *testing.T) {

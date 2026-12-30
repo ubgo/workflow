@@ -123,16 +123,15 @@ type planJSON struct {
 		Attempt    int `json:"attempt"`
 		Generation int `json:"generation"`
 	} `json:"run"`
-	Requested string              `json:"requested"`
-	From      string              `json:"from"`
-	Why       string              `json:"why"`
-	Attempt   int                 `json:"attempt"`
-	Again     []plannedJSON       `json:"again"`
-	Kept      []string            `json:"kept"`
-	Unsafe    map[string][]string `json:"unsafe"`
-	Notes     []string            `json:"notes"`
-	Unknown   []string            `json:"unknown"`
-	Raises    []string            `json:"raises"`
+	Requested string        `json:"requested"`
+	From      string        `json:"from"`
+	Why       string        `json:"why"`
+	Attempt   int           `json:"attempt"`
+	Again     []plannedJSON `json:"again"`
+	Kept      []string      `json:"kept"`
+	Notes     []string      `json:"notes"`
+	Unknown   []string      `json:"unknown"`
+	Raises    []string      `json:"raises"`
 }
 
 type doneJSON struct {

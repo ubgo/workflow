@@ -76,17 +76,16 @@ type ResetPlan struct {
 	// Run is the attempt and generation the run was at when the plan was
 	// read: send it with the reset (ResetAt) so a run that moved on since
 	// is refused.
-	Run       RunAt               `json:"run"`
-	Requested string              `json:"requested"`
-	From      string              `json:"from"`
-	Why       string              `json:"why,omitempty"`
-	Attempt   int                 `json:"attempt"`
-	Again     []PlannedCall       `json:"again"`
-	Kept      []string            `json:"kept"`
-	Unsafe    map[string][]string `json:"unsafe,omitempty"`
-	Notes     []string            `json:"notes,omitempty"`
-	Unknown   []string            `json:"unknown,omitempty"` // calls of older attempts whose outcome nobody knows
-	Raises    []string            `json:"raises,omitempty"`  // identities whose decline count the reset raises
+	Run       RunAt         `json:"run"`
+	Requested string        `json:"requested"`
+	From      string        `json:"from"`
+	Why       string        `json:"why,omitempty"`
+	Attempt   int           `json:"attempt"`
+	Again     []PlannedCall `json:"again"`
+	Kept      []string      `json:"kept"`
+	Notes     []string      `json:"notes,omitempty"`
+	Unknown   []string      `json:"unknown,omitempty"` // calls of older attempts whose outcome nobody knows
+	Raises    []string      `json:"raises,omitempty"`  // identities whose decline count the reset raises
 }
 
 // PlannedCall is one call a reset runs again.
@@ -126,7 +125,7 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 	if err != nil {
 		return ResetPlan{}, err
 	}
-	out := ResetPlan{Run: RunAt{Attempt: row.Attempt, Generation: row.Generation}, Requested: p.Requested, From: p.From, Why: p.Why, Attempt: p.Attempt, Kept: p.Kept, Unsafe: p.Unsafe,
+	out := ResetPlan{Run: RunAt{Attempt: row.Attempt, Generation: row.Generation}, Requested: p.Requested, From: p.From, Why: p.Why, Attempt: p.Attempt, Kept: p.Kept,
 		Notes: p.Notes, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}}
 	if out.Kept == nil {
 		out.Kept = []string{}
