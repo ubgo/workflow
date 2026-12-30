@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/undo"
 )
@@ -107,9 +108,9 @@ func undoOnTheEngine(t *testing.T, cancelled bool) {
 		}
 		return res
 	}
-	undoRuns := func() []engine.RunRow {
+	undoRuns := func() []backend.RunRow {
 		t.Helper()
-		p, err := eng.Query(ctx, engine.RunQuery{Flow: undo.FlowName})
+		p, err := eng.Query(ctx, backend.RunQuery{Flow: undo.FlowName})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +126,7 @@ func undoOnTheEngine(t *testing.T, cancelled bool) {
 		t.Fatalf("given back %v, want %v", got, back)
 	}
 	rows := undoRuns()
-	if len(rows) != len(back) || slices.ContainsFunc(rows, func(r engine.RunRow) bool { return r.Status != workflow.StatusDone }) {
+	if len(rows) != len(back) || slices.ContainsFunc(rows, func(r backend.RunRow) bool { return r.Status != workflow.StatusDone }) {
 		t.Fatalf("the undo runs %+v, want one that is done for each effect", rows)
 	}
 

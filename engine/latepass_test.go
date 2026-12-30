@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -63,7 +64,7 @@ type zombie struct {
 	hit    atomic.Bool
 }
 
-func (z *zombie) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (z *zombie) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	if ref.Flow == "latechild" && ref.Key != "" && !z.hit.Swap(true) {
 		close(z.frozen)
 		<-z.thaw
@@ -90,7 +91,7 @@ func (z *zombie) Renew(ctx context.Context, run workflow.RunID, l journal.Lease,
 }
 
 // Claim: a frozen process takes no run either.
-func (z *zombie) Claim(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (z *zombie) Claim(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if z.hit.Load() {
 		return nil, nil, nil
 	}
@@ -134,9 +135,9 @@ func TestALatePassLeavesTheNextAttemptsChild(t *testing.T) {
 	if err := e3.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: journal.FromStart}); err != nil {
 		t.Fatal(err)
 	}
-	var kid engine.RunRow
+	var kid backend.RunRow
 	r.eventually("the child's second attempt waits", func() bool {
-		p, _ := r.be.Query(r.ctx, engine.RunQuery{Flow: "latechild"})
+		p, _ := r.be.Query(r.ctx, backend.RunQuery{Flow: "latechild"})
 		if len(p.Runs) == 1 && p.Runs[0].Attempt == 2 && p.Runs[0].Status == journal.RunWaiting {
 			kid = p.Runs[0]
 			return true

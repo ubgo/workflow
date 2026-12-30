@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 )
 
@@ -44,7 +45,7 @@ type workerState struct {
 type workerOptions struct {
 	queues      []string
 	slots       int
-	needs       []Capability
+	needs       []backend.Capability
 	maxOf       []maxOf
 	outside     func(ctx context.Context, key string) (int, error)
 	liveWithin  time.Duration
@@ -56,7 +57,7 @@ type workerOptions struct {
 
 type maxOf struct {
 	prefix string
-	fn     func(ctx context.Context, key string) (Limit, error)
+	fn     func(ctx context.Context, key string) (backend.Limit, error)
 }
 
 // WorkerOption is an option of Engine.Worker.
@@ -79,7 +80,7 @@ func Slots(n int) WorkerOption { return workerFunc(func(o *workerOptions) { o.sl
 
 // Needs makes Register refuse (ErrUnsupported) on a backend without one of
 // the abilities.
-func Needs(caps ...Capability) WorkerOption {
+func Needs(caps ...backend.Capability) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.needs = append(o.needs, caps...) })
 }
 
@@ -87,7 +88,7 @@ func Needs(caps ...Capability) WorkerOption {
 // with the prefix, the answer is written to the key's row before room is
 // checked. An error, or an invalid Limit, keeps the stored cap (the LimitBy
 // maximum on a key's first admission) and is logged.
-func MaxOf(prefix string, fn func(ctx context.Context, key string) (Limit, error)) WorkerOption {
+func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limit, error)) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.maxOf = append(o.maxOf, maxOf{prefix: prefix, fn: fn}) })
 }
 
@@ -178,18 +179,18 @@ func (w *Worker) needs() error {
 }
 
 // served is what this worker declares with each claim.
-func (w *Worker) served() map[string]ServedFlow {
+func (w *Worker) served() map[string]backend.ServedFlow {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := map[string]ServedFlow{}
+	out := map[string]backend.ServedFlow{}
 	for name, vs := range w.defs {
-		f := ServedFlow{Since: w.since}
+		f := backend.ServedFlow{Since: w.since}
 		for v, d := range vs {
 			s := hostkit.SettingsOf(d)
-			f.Versions = append(f.Versions, ServedVersion{Version: v, UpgradeFrom: d.UpgradeFrom(), ContinueFrom: d.ContinueFrom(),
+			f.Versions = append(f.Versions, backend.ServedVersion{Version: v, UpgradeFrom: d.UpgradeFrom(), ContinueFrom: d.ContinueFrom(),
 				Queue: s.Queue, Timeout: s.Timeout, SkipWhenFull: s.SkipWhenFull})
 		}
-		slices.SortFunc(f.Versions, func(a, b ServedVersion) int { return a.Version - b.Version })
+		slices.SortFunc(f.Versions, func(a, b backend.ServedVersion) int { return a.Version - b.Version })
 		out[name] = f
 	}
 	return out

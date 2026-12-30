@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -258,7 +258,7 @@ func TestForwardRefundWaitsBelowAChild(t *testing.T) {
 			h, _ := order.Start(r.ctx, r.eng, in{ID: "o1"})
 			_, err := h.Result(r.ctx)
 			t.Log("attempt 1:", err)
-			pg, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "rc-back"})
+			pg, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "rc-back"})
 			if err != nil || len(pg.Runs) != 1 {
 				t.Fatal(err, len(pg.Runs))
 			}
@@ -327,7 +327,7 @@ func TestForwardOtherInputLeavesALiveRun(t *testing.T) {
 	if _, err := h.Result(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	pg, _ := r.eng.Query(r.ctx, engine.RunQuery{Flow: "rd-capture"})
+	pg, _ := r.eng.Query(r.ctx, backend.RunQuery{Flow: "rd-capture"})
 	for _, x := range pg.Runs {
 		_ = workflow.Send(r.ctx, r.eng, workflow.RunRef{Flow: "rd-capture", ID: x.ID}, sig, in{})
 	}

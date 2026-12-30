@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -35,25 +35,25 @@ const (
 
 // needs is what each operation needs of the backend, beyond the 15 methods
 // every backend has.
-var needs = map[Operation][]engine.Capability{
-	OpRuns:           {engine.CapQuery},
+var needs = map[Operation][]backend.Capability{
+	OpRuns:           {backend.CapQuery},
 	OpRun:            nil,
-	OpCalls:          {engine.CapView},
+	OpCalls:          {backend.CapView},
 	OpCancel:         nil,
-	OpCancelMatching: {engine.CapQuery},
+	OpCancelMatching: {backend.CapQuery},
 	OpResume:         nil,
-	OpResumeMatching: {engine.CapQuery},
+	OpResumeMatching: {backend.CapQuery},
 	OpReset:          nil,
-	OpPlanReset:      {engine.CapView},
-	OpMove:           {engine.CapMove},
+	OpPlanReset:      {backend.CapView},
+	OpMove:           {backend.CapMove},
 	OpSend:           nil,
-	OpPrune:          {engine.CapPrune},
-	OpPause:          {engine.CapPause},
-	OpQueues:         {engine.CapQuery},
-	OpSchedules:      {engine.CapSchedules},
-	OpNodes:          {engine.CapNodes},
+	OpPrune:          {backend.CapPrune},
+	OpPause:          {backend.CapPause},
+	OpQueues:         {backend.CapQuery},
+	OpSchedules:      {backend.CapSchedules},
+	OpNodes:          {backend.CapNodes},
 	OpVersions:       nil,
-	OpFlowVersions:   {engine.CapFlowVersions},
+	OpFlowVersions:   {backend.CapFlowVersions},
 }
 
 // Operations lists every operation, in a fixed order.
@@ -63,17 +63,17 @@ var Operations = []Operation{
 }
 
 // abilities are the engine's optional abilities, in a fixed order.
-var abilities = []engine.Capability{
-	engine.CapQuery, engine.CapView, engine.CapMove, engine.CapMoveMatching, engine.CapLive, engine.CapAcquire,
-	engine.CapNodes, engine.CapFlowVersions, engine.CapLimits, engine.CapPause, engine.CapPrune, engine.CapSchedules,
-	engine.CapTx, engine.CapQueue, engine.CapPriority, engine.CapLabels,
+var abilities = []backend.Capability{
+	backend.CapQuery, backend.CapView, backend.CapMove, backend.CapMoveMatching, backend.CapLive,
+	backend.CapNodes, backend.CapFlowVersions, backend.CapLimits, backend.CapPause, backend.CapPrune, backend.CapSchedules,
+	backend.CapTx, backend.CapQueue, backend.CapPriority, backend.CapLabels,
 }
 
 // UnsupportedError refuses an operation the backend has no ability for. It
 // matches workflow.ErrUnsupported.
 type UnsupportedError struct {
 	Operation Operation
-	Missing   engine.Capability
+	Missing   backend.Capability
 }
 
 func (e *UnsupportedError) Error() string {
@@ -85,7 +85,7 @@ func (e *UnsupportedError) Unwrap() error { return workflow.ErrUnsupported }
 
 // Supports reports whether the backend can do op, and the first ability it
 // lacks when it cannot.
-func (a *Admin) Supports(op Operation) (bool, engine.Capability) {
+func (a *Admin) Supports(op Operation) (bool, backend.Capability) {
 	for _, c := range needs[op] {
 		if !a.eng.Has(c) {
 			return false, c
@@ -115,15 +115,15 @@ type Features struct {
 
 // Ability is one optional ability of the backend.
 type Ability struct {
-	Name engine.Capability `json:"name"`
-	Has  bool              `json:"has"`
+	Name backend.Capability `json:"name"`
+	Has  bool               `json:"has"`
 }
 
 // OperationInfo says whether an operation can run, and what it lacks.
 type OperationInfo struct {
-	Operation Operation         `json:"operation"`
-	Supported bool              `json:"supported"`
-	Missing   engine.Capability `json:"missing,omitempty"`
+	Operation Operation          `json:"operation"`
+	Supported bool               `json:"supported"`
+	Missing   backend.Capability `json:"missing,omitempty"`
 }
 
 // Features lists the backend's abilities and every operation.

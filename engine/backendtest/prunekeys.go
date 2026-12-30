@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -61,13 +61,13 @@ func pruneForgetsKeys(t *testing.T, h Harness) {
 	f.done(f.claimOne("pf", id))
 	f.wait(10 * time.Millisecond)
 	for _, keys := range []time.Time{{}, before} {
-		_, err := p.Prune(f.ctx, engine.PruneRequest{Before: f.now(), KeysBefore: keys, N: 10})
+		_, err := p.Prune(f.ctx, backend.PruneRequest{Before: f.now(), KeysBefore: keys, N: 10})
 		f.no("prune", err)
 		if c, err := f.createOne(newRun("pf", "invoice-9")); err != nil || c.ID != id || !c.Pruned {
 			t.Fatalf("with KeysBefore %v the key names %+v, %v; want run %s, pruned", keys, c, err, id)
 		}
 	}
-	_, err := p.Prune(f.ctx, engine.PruneRequest{Before: f.now(), KeysBefore: f.now(), N: 10})
+	_, err := p.Prune(f.ctx, backend.PruneRequest{Before: f.now(), KeysBefore: f.now(), N: 10})
 	f.no("prune", err)
 	if c, err := f.createOne(newRun("pf", "invoice-9")); err != nil || c.Existing {
 		t.Fatalf("a start of a forgotten key: %+v, %v; want a new run", c, err)
@@ -80,7 +80,7 @@ func pruneForgetsKeys(t *testing.T, h Harness) {
 func pruneTree(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.pruner()
-	fam := f.family(func(nr *engine.NewRun) { nr.ID = "r_0" })
+	fam := f.family(func(nr *backend.NewRun) { nr.ID = "r_0" })
 	f.done(f.claimOne("child", fam.child))
 	f.wait(10 * time.Millisecond)
 	f.done(f.claimOne("parent", fam.parent))
@@ -119,7 +119,7 @@ func pruneMadeKey(t *testing.T, h Harness) {
 	f.wait(10 * time.Millisecond)
 	prune := func(keys time.Time) {
 		t.Helper()
-		_, err := p.Prune(f.ctx, engine.PruneRequest{Before: f.now(), KeysBefore: keys, N: 10})
+		_, err := p.Prune(f.ctx, backend.PruneRequest{Before: f.now(), KeysBefore: keys, N: 10})
 		f.no("prune", err)
 	}
 	names := func(when string, want bool) {
@@ -160,7 +160,7 @@ func pruneCutOff(t *testing.T, h Harness) {
 	f.wait(10 * time.Millisecond)
 	stay = append(stay, end(journal.RunDone))
 	for _, want := range []int{2, 1, 0} {
-		if n, err := p.Prune(f.ctx, engine.PruneRequest{Before: cut, N: 2}); err != nil || n != want {
+		if n, err := p.Prune(f.ctx, backend.PruneRequest{Before: cut, N: 2}); err != nil || n != want {
 			t.Fatalf("Prune of 3 runs, 2 at a time: %d, %v; want %d", n, err, want)
 		}
 	}

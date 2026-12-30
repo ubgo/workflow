@@ -7,7 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -16,13 +16,13 @@ func init() {
 }
 
 // namedSched is a schedule of flow sf called name, next due at next.
-func namedSched(name string, next time.Time) engine.ScheduleRow {
+func namedSched(name string, next time.Time) backend.ScheduleRow {
 	d := workflow.ScheduleDef{Flow: "sf", Name: name, Spec: cron.Spec{Expr: "0 * * * *"}, Input: []byte(`{}`), Revision: 1}
-	return engine.ScheduleRow{Def: d, Hash: "h-" + name, Next: next}
+	return backend.ScheduleRow{Def: d, Hash: "h-" + name, Next: next}
 }
 
 // names are the schedule names of rows.
-func names(rows []engine.ScheduleRow) []string {
+func names(rows []backend.ScheduleRow) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = r.Def.Name
@@ -37,7 +37,7 @@ func schedulesFireDue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc := f.scheduler()
 	now, _ := f.be.Now(f.ctx)
-	for _, r := range []engine.ScheduleRow{namedSched("due", now.Add(-time.Second)), namedSched("later", now.Add(time.Hour))} {
+	for _, r := range []backend.ScheduleRow{namedSched("due", now.Add(-time.Second)), namedSched("later", now.Add(time.Hour))} {
 		if err := sc.PutSchedule(f.ctx, r, false); err != nil {
 			t.Fatal(err)
 		}

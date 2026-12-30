@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -79,7 +80,7 @@ func scenarioGoroutines(ctx context.Context, p params, pgs *pgServer) (res resul
 // CPU time of this process per call, and the median journal write.
 func (p params) callCPU(ctx context.Context, pgs *pgServer, frames int, check bool) (perCall, write time.Duration, err error) {
 	var (
-		be engine.Backend
+		be backend.Backend
 		tb *timed
 	)
 	if p.system == "memory" {

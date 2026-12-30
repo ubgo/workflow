@@ -15,6 +15,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -111,9 +112,9 @@ type getFails struct {
 	id workflow.RunID
 }
 
-func (g *getFails) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (g *getFails) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	if ref.ID == g.id {
-		return engine.RunRow{}, errors.New("connection refused")
+		return backend.RunRow{}, errors.New("connection refused")
 	}
 	return g.Backend.Get(ctx, ref)
 }
@@ -166,7 +167,7 @@ func TestListCursorSkipsHidden(t *testing.T) {
 		}
 	}
 	a := admin.New(eng)
-	all, err := a.Runs(wd.ctx, engine.RunQuery{Flow: "order"})
+	all, err := a.Runs(wd.ctx, backend.RunQuery{Flow: "order"})
 	if err != nil || len(all.Runs) != 3 {
 		t.Fatalf("%+v %v", all, err)
 	}
@@ -210,7 +211,7 @@ type noFlow struct {
 	id workflow.RunID
 }
 
-func (n *noFlow) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (n *noFlow) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	row, err := n.Backend.Get(ctx, ref)
 	if ref.ID == n.id {
 		row.Flow = ""
@@ -218,7 +219,7 @@ func (n *noFlow) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, e
 	return row, err
 }
 
-func (n *noFlow) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage, error) {
+func (n *noFlow) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	p, err := n.Backend.Query(ctx, q)
 	for i := range p.Runs {
 		if p.Runs[i].ID == n.id {

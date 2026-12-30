@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -28,18 +28,18 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		keys  func(a string) []journal.LimitKey
-		setUp func(t *testing.T, ctx context.Context, be engine.Backend, first engine.Claimed)
+		setUp func(t *testing.T, ctx context.Context, be backend.Backend, first backend.Claimed)
 	}{
 		{"one key", accounts, nil},
 		{"two keys", func(a string) []journal.LimitKey {
 			return append(accounts(a), journal.LimitKey{Key: "all", Max: 5})
 		}, nil},
-		{"the slot is held between two tries", accounts, func(t *testing.T, ctx context.Context, be engine.Backend, first engine.Claimed) { // a job's retry
+		{"the slot is held between two tries", accounts, func(t *testing.T, ctx context.Context, be backend.Backend, first backend.Claimed) { // a job's retry
 			if _, err := be.Settle(ctx, first.Lease, journal.Settlement{Run: first.Row.ID, Status: journal.RunQueued, DueAt: time.Now().Add(time.Hour)}); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"beside a paused queue", accounts, func(t *testing.T, ctx context.Context, be engine.Backend, _ engine.Claimed) {
+		{"beside a paused queue", accounts, func(t *testing.T, ctx context.Context, be backend.Backend, _ backend.Claimed) {
 			for range 50 {
 				nr := reviewRun("backlog", "sha256")
 				nr.Queue = "shut"
@@ -47,7 +47,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := be.(engine.Pauser).SetPaused(ctx, engine.PauseTarget{Queue: "shut"}, true); err != nil {
+			if err := be.(backend.Pauser).SetPaused(ctx, backend.PauseTarget{Queue: "shut"}, true); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -59,7 +59,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 				be := e.Open(t, e.Loc(t)).Backend()
 				start := func(a string, n int) (last workflow.RunID) {
 					for ; n > 0; n -= 1_000 {
-						nrs := make([]engine.NewRun, min(n, 1_000))
+						nrs := make([]backend.NewRun, min(n, 1_000))
 						for i := range nrs {
 							nrs[i] = reviewRun("backlog", "sha256")
 							nrs[i].Limits = c.keys(a)
@@ -71,7 +71,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 					}
 					return last
 				}
-				turn := func(b workflow.RunID) (cl engine.Claimed, ok bool) { // a claim of one run, and its admission
+				turn := func(b workflow.RunID) (cl backend.Claimed, ok bool) { // a claim of one run, and its admission
 					req := reviewClaim("backlog", 1)
 					req.Lease = time.Hour // the long line takes minutes to write
 					cs, _, err := be.Claim(ctx, req)
@@ -82,7 +82,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 					if cs[0].Row.ID == b {
 						a = "b"
 					}
-					if ok, _, err = be.Admit(ctx, engine.Admission{Run: cs[0].Row.ID, Lease: cs[0].Lease, Keys: c.keys(a)}); err != nil {
+					if ok, _, err = be.Admit(ctx, backend.Admission{Run: cs[0].Row.ID, Lease: cs[0].Lease, Keys: c.keys(a)}); err != nil {
 						t.Fatal(err)
 					}
 					return cs[0], ok
@@ -124,7 +124,7 @@ func TestTwoRefusalsAtOnceMakeNoCircle(t *testing.T) {
 		key := func(k string) journal.LimitKey { return journal.LimitKey{Key: k, Max: 1} }
 		both := []journal.LimitKey{key("machine"), key("operator")}
 		for round := range 30 {
-			claim := func() []engine.Claimed {
+			claim := func() []backend.Claimed {
 				cs, _, err := bes[0].Claim(ctx, planClaim(10))
 				if err != nil {
 					t.Fatal(err)
@@ -140,7 +140,7 @@ func TestTwoRefusalsAtOnceMakeNoCircle(t *testing.T) {
 				}
 			}
 			for _, c := range claim() {
-				if ok, _, err := bes[0].Admit(ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: own[c.Row.ID]}); err != nil || !ok {
+				if ok, _, err := bes[0].Admit(ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: own[c.Row.ID]}); err != nil || !ok {
 					t.Fatalf("round %d: the first admission: %v, %v", round, ok, err)
 				}
 				if _, err := bes[0].Settle(ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunQueued}); err != nil {
@@ -160,7 +160,7 @@ func TestTwoRefusalsAtOnceMakeNoCircle(t *testing.T) {
 					wg.Go(func() {
 						<-gate
 						var err error
-						if oks[i], _, err = bes[i%2].Admit(ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: both}); err != nil {
+						if oks[i], _, err = bes[i%2].Admit(ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: both}); err != nil {
 							t.Error(err)
 						}
 					})

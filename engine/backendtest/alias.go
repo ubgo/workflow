@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -66,22 +66,22 @@ func (f *fixture) answers(id workflow.RunID) []any {
 	f.no("snapshot", err)
 	in, _ := f.be.Input(f.ctx, id, "a#0") // before its Put: none
 	out := []any{&row, &snap, &in}
-	if v, ok := f.be.(engine.Viewer); ok && engine.Has(f.be, engine.CapView) {
+	if v, ok := f.be.(backend.Viewer); ok && backend.Has(f.be, backend.CapView) {
 		view, err := v.View(f.ctx, id)
 		f.no("view", err)
 		out = append(out, &view)
 	}
-	if q, ok := f.be.(engine.Querier); ok && engine.Has(f.be, engine.CapQuery) {
-		p, err := q.Query(f.ctx, engine.RunQuery{Flow: "al"})
+	if q, ok := f.be.(backend.Querier); ok && backend.Has(f.be, backend.CapQuery) {
+		p, err := q.Query(f.ctx, backend.RunQuery{Flow: "al"})
 		f.no("query", err)
 		out = append(out, &p)
 	}
-	if v, ok := f.be.(engine.FlowVersioner); ok && engine.Has(f.be, engine.CapFlowVersions) {
-		vs, err := v.FlowVersion(f.ctx, engine.FlowVersionOp{Flow: "al"})
+	if v, ok := f.be.(backend.FlowVersioner); ok && backend.Has(f.be, backend.CapFlowVersions) {
+		vs, err := v.FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "al"})
 		f.no("flow versions", err)
 		out = append(out, &vs)
 	}
-	if s, ok := f.be.(engine.Scheduler); ok && engine.Has(f.be, engine.CapSchedules) {
+	if s, ok := f.be.(backend.Scheduler); ok && backend.Has(f.be, backend.CapSchedules) {
 		all, err := s.ListSchedules(f.ctx)
 		f.no("list schedules", err)
 		due, err := s.FireDue(f.ctx, 10)
@@ -92,13 +92,13 @@ func (f *fixture) answers(id workflow.RunID) []any {
 }
 
 // rich is a run that uses every field that is not a plain value.
-func (f *fixture) rich() engine.NewRun {
+func (f *fixture) rich() backend.NewRun {
 	nr := newRun("al", "rich")
 	nr.Signal = &journal.Record{ID: "first", Output: []byte(`"hello"`)}
-	if engine.Has(f.be, engine.CapLabels) {
+	if backend.Has(f.be, backend.CapLabels) {
 		nr.Labels = map[string]string{"tenant": "acme"}
 	}
-	if engine.Has(f.be, engine.CapLimits) {
+	if backend.Has(f.be, backend.CapLimits) {
 		nr.Limits = []journal.LimitKey{{Key: "~al", Max: 1}}
 	}
 	return nr
@@ -135,7 +135,7 @@ func aliasArguments(t *testing.T, h Harness) {
 		}
 	}
 	kept("NewRun", &nr)
-	if s, ok := f.be.(engine.Scheduler); ok && engine.Has(f.be, engine.CapSchedules) {
+	if s, ok := f.be.(backend.Scheduler); ok && backend.Has(f.be, backend.CapSchedules) {
 		row := namedSched("al", f.now().Add(-time.Second))
 		f.no("put schedule", s.PutSchedule(f.ctx, row, false))
 		kept("ScheduleRow", &row)
@@ -168,7 +168,7 @@ func aliasArguments(t *testing.T, h Harness) {
 func aliasAnswers(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(f.rich())[0]
-	if s, ok := f.be.(engine.Scheduler); ok && engine.Has(f.be, engine.CapSchedules) {
+	if s, ok := f.be.(backend.Scheduler); ok && backend.Has(f.be, backend.CapSchedules) {
 		f.no("put schedule", s.PutSchedule(f.ctx, namedSched("al", f.now().Add(-time.Second)), false))
 	}
 	kept := func(what string, answers ...any) {

@@ -6,11 +6,12 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 // Get reads a run's row.
-func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (RunRow, error) {
+func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	return e.find(ctx, ref)
 }
 
@@ -108,9 +109,9 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 // PlanReset previews a reset without changing anything: what runs again and
 // which effects have no key.
 func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) (journal.ResetPlan, error) {
-	vw, ok := e.be.(Viewer)
-	if !ok || !e.Has(CapView) {
-		return journal.ResetPlan{}, unsupported(CapView)
+	vw, ok := e.be.(backend.Viewer)
+	if !ok || !e.Has(backend.CapView) {
+		return journal.ResetPlan{}, backend.Unsupported(backend.CapView)
 	}
 	row, err := e.target(ctx, ref, "plan a reset") // refused where Reset is
 	if err != nil {
@@ -124,15 +125,19 @@ func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal
 }
 
 // Pause stops claims of a queue or a flow; Unpause lets them go on.
-func (e *Engine) Pause(ctx context.Context, t PauseTarget) error { return e.setPaused(ctx, t, true) }
+func (e *Engine) Pause(ctx context.Context, t backend.PauseTarget) error {
+	return e.setPaused(ctx, t, true)
+}
 
 // Unpause lets claims of a paused queue or flow go on.
-func (e *Engine) Unpause(ctx context.Context, t PauseTarget) error { return e.setPaused(ctx, t, false) }
+func (e *Engine) Unpause(ctx context.Context, t backend.PauseTarget) error {
+	return e.setPaused(ctx, t, false)
+}
 
-func (e *Engine) setPaused(ctx context.Context, t PauseTarget, paused bool) error {
-	p, ok := e.be.(Pauser)
-	if !ok || !e.Has(CapPause) {
-		return unsupported(CapPause)
+func (e *Engine) setPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
+	p, ok := e.be.(backend.Pauser)
+	if !ok || !e.Has(backend.CapPause) {
+		return backend.Unsupported(backend.CapPause)
 	}
 	if t.Queue != "" && t.Flow != "" {
 		// a backend matches one or the other: both would pause nothing
@@ -146,19 +151,19 @@ func (e *Engine) setPaused(ctx context.Context, t PauseTarget, paused bool) erro
 }
 
 // Paused lists the paused queues and flows.
-func (e *Engine) Paused(ctx context.Context) ([]PauseTarget, error) {
-	p, ok := e.be.(Pauser)
-	if !ok || !e.Has(CapPause) {
-		return nil, unsupported(CapPause)
+func (e *Engine) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
+	p, ok := e.be.(backend.Pauser)
+	if !ok || !e.Has(backend.CapPause) {
+		return nil, backend.Unsupported(backend.CapPause)
 	}
 	return p.Paused(ctx)
 }
 
 // Query reads a page of runs.
-func (e *Engine) Query(ctx context.Context, q RunQuery) (RunPage, error) {
-	qr, ok := e.be.(Querier)
-	if !ok || !e.Has(CapQuery) {
-		return RunPage{}, unsupported(CapQuery)
+func (e *Engine) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
+	qr, ok := e.be.(backend.Querier)
+	if !ok || !e.Has(backend.CapQuery) {
+		return backend.RunPage{}, backend.Unsupported(backend.CapQuery)
 	}
 	return qr.Query(ctx, q)
 }
@@ -168,10 +173,10 @@ const cancelChunk = 500
 
 // CancelMatching cancels up to q.Limit matching runs (0: every one), each as
 // Cancel does, chunk by chunk, and tells the observers after each chunk.
-func (e *Engine) CancelMatching(ctx context.Context, q RunQuery) (int, error) {
-	qr, ok := e.be.(Querier)
-	if !ok || !e.Has(CapQuery) {
-		return 0, unsupported(CapQuery)
+func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, error) {
+	qr, ok := e.be.(backend.Querier)
+	if !ok || !e.Has(backend.CapQuery) {
+		return 0, backend.Unsupported(backend.CapQuery)
 	}
 	total, limit := 0, q.Limit
 	for limit <= 0 || total < limit {
@@ -194,22 +199,22 @@ func (e *Engine) CancelMatching(ctx context.Context, q RunQuery) (int, error) {
 
 // Prune deletes up to n final runs that ended before the time.
 func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error) {
-	p, ok := e.be.(Pruner)
-	if !ok || !e.Has(CapPrune) {
-		return 0, unsupported(CapPrune)
+	p, ok := e.be.(backend.Pruner)
+	if !ok || !e.Has(backend.CapPrune) {
+		return 0, backend.Unsupported(backend.CapPrune)
 	}
 	now, err := e.now(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return p.Prune(ctx, PruneRequest{Before: before, KeysBefore: e.keysBefore(now), N: n})
+	return p.Prune(ctx, backend.PruneRequest{Before: before, KeysBefore: e.keysBefore(now), N: n})
 }
 
 // Nodes lists the worker processes seen within the window.
-func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]NodeInfo, error) {
-	nk, ok := e.be.(NodeKeeper)
-	if !ok || !e.Has(CapNodes) {
-		return nil, unsupported(CapNodes)
+func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.NodeInfo, error) {
+	nk, ok := e.be.(backend.NodeKeeper)
+	if !ok || !e.Has(backend.CapNodes) {
+		return nil, backend.Unsupported(backend.CapNodes)
 	}
 	return nk.Nodes(ctx, within)
 }

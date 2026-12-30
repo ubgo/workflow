@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 // limitRow is one limit key's cap.
 type limitRow struct {
-	max engine.Limit
+	max backend.Limit
 	set bool // a cap was stored: by SetLimit, a MaxOf answer, or an admission
 	// byCode: the cap is an admission's LimitBy maximum, not one a person or
 	// a MaxOf chose, so the next admission's maximum replaces it.
@@ -24,7 +24,7 @@ type limitRow struct {
 }
 
 // SetLimit implements engine.Limiter.
-func (b *Backend) SetLimit(_ context.Context, key string, l engine.Limit) error {
+func (b *Backend) SetLimit(_ context.Context, key string, l backend.Limit) error {
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
 	}
@@ -91,7 +91,7 @@ func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
 		case st == nil:
 		case st.Status == journal.RunRunning && m.offered == key:
 			taken[b.part(st)]++
-		case m.blocked == key && b.runnable(st, now) && !b.paused[engine.PauseTarget{Flow: st.Flow}] && !b.paused[engine.PauseTarget{Queue: m.queue}]:
+		case m.blocked == key && b.runnable(st, now) && !b.paused[backend.PauseTarget{Flow: st.Flow}] && !b.paused[backend.PauseTarget{Queue: m.queue}]:
 			waiting[b.part(st)] = append(waiting[b.part(st)], st)
 		}
 	}
@@ -118,7 +118,7 @@ func (b *Backend) part(st *journal.RunState) string {
 }
 
 // Admit implements engine.Limiter.
-func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := b.runs[a.Run]
@@ -199,7 +199,7 @@ func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta, offe
 			continue
 		}
 		if m == refused || st.Status != journal.RunQueued || len(m.held) > 0 || (m.blocked != "" && m.blocked != key) || !b.runnable(st, now) ||
-			b.paused[engine.PauseTarget{Flow: st.Flow}] || b.paused[engine.PauseTarget{Queue: m.queue}] {
+			b.paused[backend.PauseTarget{Flow: st.Flow}] || b.paused[backend.PauseTarget{Queue: m.queue}] {
 			continue
 		}
 		if slices.ContainsFunc(m.limits, func(l journal.LimitKey) bool { return l.Key == key }) {
@@ -230,7 +230,7 @@ func needsOf(st *journal.RunState) []string {
 // the cap SetLimit or an earlier answer stored, else this admission's LimitBy
 // maximum, also over the one an earlier admission wrote: a release that
 // changes LimitBy(1, ...) to LimitBy(5, ...) means it (design 6.8).
-func (b *Backend) capFor(k journal.LimitKey, answers map[string]engine.Limit) {
+func (b *Backend) capFor(k journal.LimitKey, answers map[string]backend.Limit) {
 	if l, ok := answers[k.Key]; ok && l.Valid() {
 		b.limits[k.Key] = &limitRow{max: l, set: true}
 		return
@@ -238,13 +238,13 @@ func (b *Backend) capFor(k journal.LimitKey, answers map[string]engine.Limit) {
 	if row := b.limits[k.Key]; row != nil && row.set && !row.byCode {
 		return
 	}
-	b.limits[k.Key] = &limitRow{max: engine.Max(k.Max), set: true, byCode: true}
+	b.limits[k.Key] = &limitRow{max: backend.Max(k.Max), set: true, byCode: true}
 }
 
 // Holding implements engine.Limiter: the runs that name the key and are
 // queued, running or waiting with its slot, for SkipWhenFull. It is the
 // engine's pre-check; Create judges SkipWhenFull again under its lock.
-func (b *Backend) Holding(_ context.Context, key string) (int, engine.Limit, error) {
+func (b *Backend) Holding(_ context.Context, key string) (int, backend.Limit, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n, l := b.holdingLocked(key)
@@ -252,10 +252,10 @@ func (b *Backend) Holding(_ context.Context, key string) (int, engine.Limit, err
 }
 
 // Holders implements engine.Limiter.
-func (b *Backend) Holders(_ context.Context, key string, n int) ([]engine.RunRow, int, error) {
+func (b *Backend) Holders(_ context.Context, key string, n int) ([]backend.RunRow, int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []engine.RunRow
+	var out []backend.RunRow
 	total := 0
 	for _, id := range b.sortedIDs() {
 		if !b.meta[id].held[key] {
@@ -269,7 +269,7 @@ func (b *Backend) Holders(_ context.Context, key string, n int) ([]engine.RunRow
 }
 
 // Waiters implements engine.Limiter: the keys in text order.
-func (b *Backend) Waiters(_ context.Context, after string, n int) ([]engine.RunRow, error) {
+func (b *Backend) Waiters(_ context.Context, after string, n int) ([]backend.RunRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	first := map[string]*journal.RunState{}
@@ -282,7 +282,7 @@ func (b *Backend) Waiters(_ context.Context, after string, n int) ([]engine.RunR
 			first[m.blocked] = st
 		}
 	}
-	var out []engine.RunRow
+	var out []backend.RunRow
 	for _, key := range slices.Sorted(maps.Keys(first)) {
 		if len(out) == n {
 			break
@@ -309,7 +309,7 @@ func (b *Backend) skipWhenFull(keys []journal.LimitKey) error {
 		}
 		n, l := b.holdingLocked(k.Key)
 		if !l.Valid() {
-			l = engine.Max(k.Max)
+			l = backend.Max(k.Max)
 		}
 		if c, capped := l.N(); capped && n >= c {
 			return fmt.Errorf("%w: %s holds %d of %d", workflow.ErrSkipped, k.Key, n, c)
@@ -320,7 +320,7 @@ func (b *Backend) skipWhenFull(keys []journal.LimitKey) error {
 
 // holdingLocked counts a key's queued, running and holding runs and reads
 // its stored cap, the zero Limit when none is stored; b.mu is held.
-func (b *Backend) holdingLocked(key string) (int, engine.Limit) {
+func (b *Backend) holdingLocked(key string) (int, backend.Limit) {
 	n := 0
 	for id, m := range b.meta {
 		st := b.runs[id]
@@ -338,7 +338,7 @@ func (b *Backend) holdingLocked(key string) (int, engine.Limit) {
 	}
 	row := b.limits[key]
 	if row == nil || !row.set {
-		return n, engine.Limit{} // no cap stored yet
+		return n, backend.Limit{} // no cap stored yet
 	}
 	return n, row.max
 }

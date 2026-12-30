@@ -19,6 +19,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -203,7 +204,7 @@ func (m *mortal) Settle(ctx context.Context, l journal.Lease, s journal.Settleme
 	return cs, err
 }
 
-func (m *mortal) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Created, error) {
+func (m *mortal) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
 	m.point()
 	out, err := m.Backend.Create(ctx, runs...)
 	m.point()
@@ -217,7 +218,7 @@ func (m *mortal) Deliver(ctx context.Context, run journal.RunID, sig journal.Rec
 	return cs, err
 }
 
-func (m *mortal) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+func (m *mortal) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	m.point()
 	ok, cs, err := m.Backend.Admit(ctx, a)
 	m.point()
@@ -226,7 +227,7 @@ func (m *mortal) Admit(ctx context.Context, a engine.Admission) (bool, []journal
 
 // Claim counts only a claim that took runs: an empty poll is not a point
 // another run of the case would meet at the same count.
-func (m *mortal) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (m *mortal) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	out, cs, err := m.Backend.Claim(ctx, req)
 	if len(out) > 0 {
 		m.point()

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -26,12 +26,12 @@ func init() {
 func versionsChange(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fv := f.versioner()
-	f.claimAs("n1", "vh", 0, engine.ServedVersion{Version: 1}, engine.ServedVersion{Version: 2})
+	f.claimAs("n1", "vh", 0, backend.ServedVersion{Version: 1}, backend.ServedVersion{Version: 2})
 	was := f.versions("vh")
-	set := engine.FlowVersionOp{Flow: "vh", Change: true, Rev: was.Rev, Mode: "set", Current: 1, Ramp: 2, RampPct: 10, By: "alice"}
+	set := backend.FlowVersionOp{Flow: "vh", Change: true, Rev: was.Rev, Mode: "set", Current: 1, Ramp: 2, RampPct: 10, By: "alice"}
 	got, err := fv.FlowVersion(f.ctx, set)
 	f.no("change", err)
-	for _, v := range []engine.FlowVersions{got, f.versions("vh")} {
+	for _, v := range []backend.FlowVersions{got, f.versions("vh")} {
 		f.all("the changed row", v, check{"mode", v.Mode == "set"}, check{"current", v.Current == 1}, check{"ramp", v.Ramp == 2 && v.RampPct == 10},
 			check{"revision", v.Rev != was.Rev}, check{"log", len(v.Log) == len(was.Log)+1})
 		last := v.Log[len(v.Log)-1]
@@ -41,11 +41,11 @@ func versionsChange(t *testing.T, h Harness) {
 	set.Current, set.By = 2, "bob"
 	_, err = fv.FlowVersion(f.ctx, set)
 	f.lost("a change on an old revision", err)
-	f.claimAs("n1", "vh", 0, engine.ServedVersion{Version: 1}, engine.ServedVersion{Version: 2}, engine.ServedVersion{Version: 3})
+	f.claimAs("n1", "vh", 0, backend.ServedVersion{Version: 1}, backend.ServedVersion{Version: 2}, backend.ServedVersion{Version: 3})
 	if v := f.versions("vh"); v.Current != 1 || v.Mode != "set" || v.Log[len(v.Log)-1].By != "alice" {
 		t.Fatalf("after a refused change and a claim the row is %+v, want version 1 as alice set it", v)
 	}
-	if v := f.change(engine.FlowVersionOp{Flow: "vh", Mode: "fleet", By: "alice"}); v.Current != 3 || v.Mode != "fleet" || v.Ramp != 0 {
+	if v := f.change(backend.FlowVersionOp{Flow: "vh", Mode: "fleet", By: "alice"}); v.Current != 3 || v.Mode != "fleet" || v.Ramp != 0 {
 		t.Fatalf("back to fleet mode the row is %+v, want the highest version every live node serves, 3", v)
 	}
 }
@@ -57,7 +57,7 @@ func versionsFleetEmpty(t *testing.T, h Harness) {
 	f.versioner()
 	f.serve("n1", "fe", 0, 1, 2)
 	f.wait(liveWithin + liveWithin/4)
-	if v := f.change(engine.FlowVersionOp{Flow: "fe", Mode: "fleet", By: "alice"}); v.Current != 2 || len(v.Nodes) != 0 {
+	if v := f.change(backend.FlowVersionOp{Flow: "fe", Mode: "fleet", By: "alice"}); v.Current != 2 || len(v.Nodes) != 0 {
 		t.Fatalf("fleet mode with no live node: %+v, want current 2 and no node", v)
 	}
 	if r := f.get(f.create(ref("fe", false))[0]); r.Pin != 2 {
@@ -69,7 +69,7 @@ func versionsFleetEmpty(t *testing.T, h Harness) {
 // id, up to n: failed and changed ones too, never an ended one.
 func versionsLive(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapLive)
+	f.need(backend.CapLive)
 	var want []workflow.RunID
 	for _, s := range []journal.Settlement{{Status: journal.RunFailed}, {Status: journal.RunChanged}, {Status: journal.RunWaiting}, {Status: journal.RunDone}, {Status: journal.RunCancelled}} {
 		id := f.one("lv")
@@ -85,7 +85,7 @@ func versionsLive(t *testing.T, h Harness) {
 	slices.Sort(want)
 	live := func(n int) []workflow.RunID {
 		t.Helper()
-		got, err := f.be.(engine.Lister).Live(f.ctx, "lv", 1, n)
+		got, err := f.be.(backend.Lister).Live(f.ctx, "lv", 1, n)
 		f.no("live", err)
 		return got
 	}
@@ -104,7 +104,7 @@ func versionsLive(t *testing.T, h Harness) {
 // first, up to n, and no other.
 func versionsDone(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapLive)
+	f.need(backend.CapLive)
 	var want []workflow.RunID
 	for _, st := range []journal.RunStatus{journal.RunDone, journal.RunFailed, journal.RunDone, journal.RunCancelled, journal.RunDone} {
 		id := f.one("dn")
@@ -119,7 +119,7 @@ func versionsDone(t *testing.T, h Harness) {
 	v2.Version = 2
 	f.create(v2)
 	for n, w := range map[int][]workflow.RunID{0: nil, 2: want[:2], 10: want} {
-		got, err := f.be.(engine.Lister).Done(f.ctx, "dn", 1, n)
+		got, err := f.be.(backend.Lister).Done(f.ctx, "dn", 1, n)
 		f.no("done", err)
 		if !slices.Equal(got, w) {
 			t.Fatalf("Done of %d lists %v, want %v", n, got, w)
@@ -131,8 +131,8 @@ func versionsDone(t *testing.T, h Harness) {
 // is ErrRunEnded.
 func moveOne(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapMove)
-	mv := f.be.(engine.Mover)
+	f.need(backend.CapMove)
+	mv := f.be.(backend.Mover)
 	id := f.one("mo")
 	f.no("move", mv.Move(f.ctx, id, 2))
 	if r := f.get(id); r.Pin != 2 {
@@ -141,7 +141,7 @@ func moveOne(t *testing.T, h Harness) {
 	if cs := f.claim("n1", 10, "mo"); len(cs) != 0 {
 		t.Fatal("a worker with version 1 alone took a run moved to 2")
 	}
-	cs := f.claimAs("n1", "mo", 10, engine.ServedVersion{Version: 2})
+	cs := f.claimAs("n1", "mo", 10, backend.ServedVersion{Version: 2})
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("a worker with version 2 took %v, want the moved run", ids(cs))
 	}
@@ -154,8 +154,8 @@ func moveOne(t *testing.T, h Harness) {
 // not ended, with NoRecords only those that saved nothing, and says how many.
 func moveMatching(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapMoveMatching)
-	bm := f.be.(engine.BulkMover)
+	f.need(backend.CapMoveMatching)
+	bm := f.be.(backend.BulkMover)
 	saved := f.one("mm")
 	c := f.claimOne("mm", saved)
 	f.no("put", f.be.Put(f.ctx, saved, c.Lease, rec("a#0", journal.StatusDone)))
@@ -168,19 +168,19 @@ func moveMatching(t *testing.T, h Harness) {
 	for range 3 {
 		f.one("mm")
 	}
-	move := func(flt engine.MoveFilter, n, want int) {
+	move := func(flt backend.MoveFilter, n, want int) {
 		t.Helper()
 		flt.Flow, flt.Pin = "mm", 1
 		if got, err := bm.MoveMatching(f.ctx, flt, 2, n); err != nil || got != want {
 			t.Fatalf("MoveMatching(%+v, n %d) moved %d runs, %v; want %d", flt, n, got, err, want)
 		}
 	}
-	move(engine.MoveFilter{NoRecords: true}, 2, 2)
-	move(engine.MoveFilter{NoRecords: true}, 10, 1)
+	move(backend.MoveFilter{NoRecords: true}, 2, 2)
+	move(backend.MoveFilter{NoRecords: true}, 10, 1)
 	if v := f.version("mm", 2); v.Runs != 3 {
 		t.Fatalf("version 2 has %d runs, want the 3 that saved nothing", v.Runs)
 	}
-	move(engine.MoveFilter{}, 10, 1)
+	move(backend.MoveFilter{}, 10, 1)
 	for id, pin := range map[workflow.RunID]int{saved: 2, ended: 1, other.ID: 5} {
 		if r := f.get(id); r.Pin != pin {
 			t.Fatalf("a %s run is pinned to %d, want %d", r.Status, r.Pin, pin)

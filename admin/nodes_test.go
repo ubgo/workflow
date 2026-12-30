@@ -11,23 +11,24 @@ import (
 
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
 // keeper is a backend that also keeps its workers.
 type keeper struct {
 	*memory.Backend
-	nodes  []engine.NodeInfo
+	nodes  []backend.NodeInfo
 	within time.Duration
 }
 
-func (k *keeper) Has(c engine.Capability) bool { return c == engine.CapNodes }
+func (k *keeper) Has(c backend.Capability) bool { return c == backend.CapNodes }
 
-func (k *keeper) Heartbeat(context.Context, engine.NodeInfo) error { return nil }
+func (k *keeper) Heartbeat(context.Context, backend.NodeInfo) error { return nil }
 
 func (k *keeper) Leave(context.Context, string) error { return nil }
 
-func (k *keeper) Nodes(_ context.Context, within time.Duration) ([]engine.NodeInfo, error) {
+func (k *keeper) Nodes(_ context.Context, within time.Duration) ([]backend.NodeInfo, error) {
 	k.within = within
 	return k.nodes, nil
 }
@@ -35,14 +36,14 @@ func (k *keeper) Nodes(_ context.Context, within time.Duration) ([]engine.NodeIn
 // forgetful is a backend that keeps no workers.
 type forgetful struct{ *memory.Backend }
 
-func (forgetful) Has(c engine.Capability) bool { return c != engine.CapNodes }
+func (forgetful) Has(c backend.Capability) bool { return c != backend.CapNodes }
 
 // The workers list shows what a backend with NodeKeeper answers, over the time
 // NodesWithin sets, and names the missing ability on one without it.
 func TestWorkersList(t *testing.T) {
 	wd := newWorld(t)
 	seen := wd.clock.Now()
-	k := &keeper{Backend: wd.be, nodes: []engine.NodeInfo{{Node: "web-1", Flows: map[string][]int{"order": {1, 2}}, Seen: seen}, {Node: "web-2", Seen: seen.Add(-time.Minute)}}}
+	k := &keeper{Backend: wd.be, nodes: []backend.NodeInfo{{Node: "web-1", Flows: map[string][]int{"order": {1, 2}}, Seen: seen}, {Node: "web-2", Seen: seen.Add(-time.Minute)}}}
 	eng := engine.New(k)
 	var got struct{ Nodes []admin.Node }
 	rec := do(t, newHandler(t, admin.New(eng, admin.NodesWithin(7*time.Minute)), (&allowAll{}).auth()), "GET", "/nodes", "")
@@ -57,7 +58,7 @@ func TestWorkersList(t *testing.T) {
 		t.Errorf("a worker with no flows: %s", rec.Body)
 	}
 
-	if rec := do(t, newHandler(t, admin.New(engine.New(forgetful{wd.be})), (&allowAll{}).auth()), "GET", "/nodes", ""); rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), string(engine.CapNodes)) {
+	if rec := do(t, newHandler(t, admin.New(engine.New(forgetful{wd.be})), (&allowAll{}).auth()), "GET", "/nodes", ""); rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), string(backend.CapNodes)) {
 		t.Fatalf("a backend that keeps no workers answered %d %s", rec.Code, rec.Body)
 	}
 }

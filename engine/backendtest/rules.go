@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -31,10 +31,10 @@ func (f *fixture) is(what string, err, want error) {
 }
 
 // createOne creates one run and returns what Create says of it.
-func (f *fixture) createOne(r engine.NewRun) (engine.Created, error) {
+func (f *fixture) createOne(r backend.NewRun) (backend.Created, error) {
 	cs, err := f.be.Create(f.ctx, r)
 	if err != nil {
-		return engine.Created{}, err
+		return backend.Created{}, err
 	}
 	return cs[0], nil
 }
@@ -60,7 +60,7 @@ func createExisting(t *testing.T, h Harness) {
 // one.
 func createLibraryKey(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	lib := func(fp string) engine.NewRun {
+	lib := func(fp string) backend.NewRun {
 		r := newRun("lk", "tick:1")
 		r.LibraryKey, r.InputFP, r.Input = true, fp, []byte(`{"fp":"`+fp+`"}`)
 		return r

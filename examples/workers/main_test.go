@@ -18,6 +18,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
@@ -81,7 +82,7 @@ func (s *slow) flow() workflow.Flow[string, string] {
 }
 
 // worker makes a worker of a new engine, as another process has one.
-func worker(t *testing.T, be engine.Backend, def workflow.Definition, opts ...engine.Option) (*engine.Engine, *engine.Worker) {
+func worker(t *testing.T, be backend.Backend, def workflow.Definition, opts ...engine.Option) (*engine.Engine, *engine.Worker) {
 	t.Helper()
 	eng := engine.New(be, append([]engine.Option{engine.Log(nil)}, opts...)...)
 	w := eng.Worker()
@@ -191,7 +192,7 @@ func (c cutOff) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, 
 	return c.Backend.Renew(ctx, run, l, d)
 }
 
-func (c cutOff) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (c cutOff) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if c.off.Load() {
 		return nil, nil, errNetwork
 	}
@@ -275,7 +276,7 @@ func TestTwoWorkersOnOneFile(t *testing.T) {
 			t.Errorf("run %s was done %d times", in, n)
 		}
 	}
-	page := must[engine.RunPage](t)(eng.Query(t.Context(), engine.RunQuery{Flow: "tick"}))
+	page := must[backend.RunPage](t)(eng.Query(t.Context(), backend.RunQuery{Flow: "tick"}))
 	seen := map[time.Time]bool{}
 	for _, r := range page.Runs {
 		if seen[r.Tick] {

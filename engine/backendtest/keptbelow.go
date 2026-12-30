@@ -3,7 +3,7 @@ package backendtest
 import (
 	"testing"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -40,6 +40,6 @@ func childKeptBelow(t *testing.T, h Harness) {
 	f.reset(top, journal.ResetRequest{From: "kid#0", KeepDone: true})
 	c = f.claimOne("top", top)
 	f.putCall(c, "kid#0", "mid", "kid")
-	_, err := f.createOne(f.child(c, "kid#0", "mid", "kid", func(nr *engine.NewRun) { nr.KeepDone = true }))
+	_, err := f.createOne(f.child(c, "kid#0", "mid", "kid", func(nr *backend.NewRun) { nr.KeepDone = true }))
 	f.no("the start that the plan and the reset took", err)
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -45,7 +46,7 @@ type heldAnswer struct {
 	held      func()
 }
 
-func (b *heldAnswer) Claim(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (b *heldAnswer) Claim(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	cs, ch, err := b.Backend.Claim(ctx, r)
 	if len(cs) > 0 && !b.admission {
 		b.once.Do(b.held)
@@ -53,7 +54,7 @@ func (b *heldAnswer) Claim(ctx context.Context, r engine.ClaimRequest) ([]engine
 	return cs, ch, err
 }
 
-func (b *heldAnswer) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+func (b *heldAnswer) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	ok, cs, err := b.Backend.Admit(ctx, a)
 	if b.admission {
 		b.once.Do(b.held)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -40,7 +41,7 @@ func TestUnpauseWakesOtherProcesses(t *testing.T) {
 	l := newHeard(listenDB)
 	a := e.Open(t, loc, sqlstore.WithListener(l))
 	b := e.Open(t, loc)
-	target := engine.PauseTarget{Flow: "unpause-wake"}
+	target := backend.PauseTarget{Flow: "unpause-wake"}
 	if err := b.Backend().SetPaused(ctx, target, true); err != nil {
 		t.Fatal(err)
 	}

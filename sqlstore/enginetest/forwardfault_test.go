@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -27,8 +27,8 @@ type family struct {
 	inst          map[workflow.RunID]string
 }
 
-func (f *family) claimFor(lease time.Duration) engine.ClaimRequest {
-	return engine.ClaimRequest{Node: "n", Max: 10, Lease: lease, Flows: map[string]engine.ServedFlow{f.flow: {Versions: []engine.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
+func (f *family) claimFor(lease time.Duration) backend.ClaimRequest {
+	return backend.ClaimRequest{Node: "n", Max: 10, Lease: lease, Flows: map[string]backend.ServedFlow{f.flow: {Versions: []backend.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
 }
 
 func (f *family) claim(b *sqlstore.Backend) error {
@@ -57,10 +57,10 @@ func (f *family) refund() journal.Record {
 }
 
 // kids are the runs up's call sub#0 makes.
-func (f *family) kids(up workflow.RunID, ids ...workflow.RunID) (runs []engine.NewRun) {
+func (f *family) kids(up workflow.RunID, ids ...workflow.RunID) (runs []backend.NewRun) {
 	for i, id := range ids {
 		identity := fmt.Sprintf("%s/sub/%d", f.inst[up], i)
-		runs = append(runs, engine.NewRun{ID: id, Instance: "i" + string(id), Flow: f.flow, Version: 1, Input: []byte(`1`), InputFP: "1", Codec: "json", Key: identity, LibraryKey: true, MadeBy: up, ParentLease: f.lease[up],
+		runs = append(runs, backend.NewRun{ID: id, Instance: "i" + string(id), Flow: f.flow, Version: 1, Input: []byte(`1`), InputFP: "1", Codec: "json", Key: identity, LibraryKey: true, MadeBy: up, ParentLease: f.lease[up],
 			Parent: &journal.Parent{Run: up, Identity: identity, Index: i, Size: len(ids), Detached: true, Address: journal.Address{Instance: f.inst[up], Attempt: 1, Key: "sub#0"}.String()}})
 	}
 	return runs
@@ -77,9 +77,9 @@ func newFamily(t *testing.T, b *sqlstore.Backend, name string, runs bool) *famil
 			t.Fatalf("family %s: %v", name, err)
 		}
 	}
-	make := func(runs ...engine.NewRun) { _, err := b.Create(f.ctx, runs...); must(err); must(f.claim(b)) }
+	make := func(runs ...backend.NewRun) { _, err := b.Create(f.ctx, runs...); must(err); must(f.claim(b)) }
 	sub := journal.Record{ID: "sub", Kind: journal.KindSpawn, Detached: true}
-	make(engine.NewRun{ID: f.o, Instance: "i" + string(f.o), Flow: f.flow, Version: 1, Input: []byte(`1`), InputFP: "1", Codec: "json"})
+	make(backend.NewRun{ID: f.o, Instance: "i" + string(f.o), Flow: f.flow, Version: 1, Input: []byte(`1`), InputFP: "1", Codec: "json"})
 	must(b.Put(f.ctx, f.o, f.lease[f.o], f.call(f.o, journal.Record{ID: "charge", Kind: journal.KindDo}), f.call(f.o, sub)))
 	make(f.kids(f.o, f.p, f.q)...)
 	must(b.Put(f.ctx, f.p, f.lease[f.p], f.call(f.p, sub)))

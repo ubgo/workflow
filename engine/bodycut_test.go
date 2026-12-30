@@ -7,12 +7,13 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 // gaveBacks keeps the give-backs a backend was sent.
 type gaveBacks struct {
-	engine.Backend
+	backend.Backend
 	sent chan journal.Settlement
 }
 

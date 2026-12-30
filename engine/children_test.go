@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -39,13 +39,13 @@ func TestChildResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.eventually("the parent to wait on its child", func() bool { return r.status(h.Ref()) == journal.RunWaiting })
-	if err := r.eng.Pause(r.ctx, engine.PauseTarget{Flow: "cr-parent"}); err != nil {
+	if err := r.eng.Pause(r.ctx, backend.PauseTarget{Flow: "cr-parent"}); err != nil {
 		t.Fatal(err)
 	}
 	close(gate)
 	var kid workflow.RunRef
 	r.eventually("the child to fail", func() bool {
-		p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "cr-child"})
+		p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "cr-child"})
 		if err != nil || len(p.Runs) == 0 {
 			return false
 		}
@@ -57,7 +57,7 @@ func TestChildResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.eventually("the child done", func() bool { return r.status(kid) == journal.RunDone })
-	if err := r.eng.Unpause(r.ctx, engine.PauseTarget{Flow: "cr-parent"}); err != nil {
+	if err := r.eng.Unpause(r.ctx, backend.PauseTarget{Flow: "cr-parent"}); err != nil {
 		t.Fatal(err)
 	}
 	o, err := h.Result(r.ctx)
@@ -108,7 +108,7 @@ func TestChildRecoveredByParentReset(t *testing.T) {
 	if err != nil || o.N != 3 {
 		t.Fatalf("parent after reset: %v %v", o, err)
 	}
-	p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "rr-child"})
+	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "rr-child"})
 	if err != nil || len(p.Runs) != 1 {
 		t.Fatalf("children: %d %v, want the same child started again", len(p.Runs), err)
 	}
@@ -132,7 +132,7 @@ func TestCancelCascade(t *testing.T) {
 	}
 	var kid workflow.RunRef
 	r.eventually("the child to wait", func() bool {
-		p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "cc-child"})
+		p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "cc-child"})
 		if err != nil || len(p.Runs) == 0 {
 			return false
 		}
@@ -170,7 +170,7 @@ func TestCallTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.eventually("the parent waits after the timeout", func() bool { return r.status(h.Ref()) == journal.RunWaiting && r.childCount("ct-child") == 1 })
-	p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "ct-child"})
+	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "ct-child"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestCallTimeout(t *testing.T) {
 
 // childCount is the number of runs of flow.
 func (r *rig) childCount(flow string) int {
-	p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: flow})
+	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: flow})
 	if err != nil {
 		r.t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // visRun is one run of the visibility data set.
@@ -161,7 +162,7 @@ func TestVisibilityClass(t *testing.T) {
 						t.Errorf("dry %s %s: %d %s, want %d matched", b.path, b.body, rec.Code, rec.Body, count(b.match))
 					}
 				}
-				before := map[workflow.RunID]engine.RunRow{}
+				before := map[workflow.RunID]backend.RunRow{}
 				for _, r := range runs {
 					row, err := eng.Get(wd.ctx, workflow.RunRef{ID: r.id})
 					if err != nil {

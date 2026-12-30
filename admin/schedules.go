@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // Schedule is a schedule as the admin shows it.
@@ -29,7 +29,7 @@ type Schedule struct {
 // misfireNames are the misfire policies' names.
 var misfireNames = map[workflow.MisfirePolicy]string{workflow.FireOnce: "fire-once", workflow.Skip: "skip", workflow.FireAll: "fire-all"}
 
-func scheduleOf(r engine.ScheduleRow) Schedule {
+func scheduleOf(r backend.ScheduleRow) Schedule {
 	s := Schedule{Flow: r.Def.Flow, Name: r.Def.Name, Expr: r.Def.Spec.Expr, Zone: "UTC", Misfire: misfireNames[r.Def.Misfire],
 		SkipIfRunning: r.Def.SkipIfRunning, Revision: r.Def.Revision, Next: r.Next, Paused: r.Paused, LastTick: r.LastTick, LastRun: r.LastRun}
 	if r.Def.Spec.Loc != nil {

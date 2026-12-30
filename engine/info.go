@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
@@ -21,7 +22,7 @@ func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInf
 }
 
 // infoOf describes a run from its row.
-func infoOf(row RunRow) workflow.RunInfo {
+func infoOf(row backend.RunRow) workflow.RunInfo {
 	return workflow.RunInfo{Ref: workflow.RunRef{Flow: row.Flow, ID: row.ID}, Flow: row.Flow, Version: row.Version, Tick: row.Tick.UTC(),
 		Labels: row.Labels, Generation: row.Generation, PrevPin: row.PrevPin, Instance: row.Instance, Attempt: row.Attempt, Pin: row.Pin,
 		Status: row.Status, WaitingFor: waitsFor(row), NextAt: row.DueAt, Records: row.Records, Progress: row.Progress,
@@ -29,7 +30,7 @@ func infoOf(row RunRow) workflow.RunInfo {
 }
 
 // waitsFor says what a run waits for, a full limit first.
-func waitsFor(row RunRow) string {
+func waitsFor(row backend.RunRow) string {
 	if row.FullKey != "" {
 		return "a slot of limit " + row.FullKey
 	}
@@ -86,7 +87,7 @@ func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcom
 }
 
 // outcomeOf is how a stopped run ended, its output opened through the codec.
-func (e *Engine) outcomeOf(ctx context.Context, row RunRow) (workflow.Outcome, error) {
+func (e *Engine) outcomeOf(ctx context.Context, row backend.RunRow) (workflow.Outcome, error) {
 	o := workflow.Outcome{Status: row.Status, Codes: e.opt.codes}
 	if row.Status == workflow.StatusDone {
 		info := journal.CodecInfo{Run: row.ID, RunKey: row.Key, Flow: row.Flow, Payload: journal.PayloadOutput, Labels: row.Labels}

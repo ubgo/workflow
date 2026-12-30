@@ -3,7 +3,7 @@ package backendtest
 import (
 	"testing"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -55,7 +55,7 @@ func continueLateEnd(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	p := f.one("parent")
 	c := f.claimOne("parent", p)
-	child := f.callTo(c, "pay#0", "child", "kid", func(nr *engine.NewRun) { nr.Parent.Detached = true }).ID
+	child := f.callTo(c, "pay#0", "child", "kid", func(nr *backend.NewRun) { nr.Parent.Detached = true }).ID
 	f.settle(c, next(journal.NewInstanceID()))
 	c = f.claimOne("parent", p)
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}})
@@ -70,10 +70,10 @@ func continueLateEnd(t *testing.T, h Harness) {
 // current version only when that is newer and every live node that serves it
 // declares ContinueFrom covering the pin (design 4.9 point 8).
 func continuePin(t *testing.T, h Harness) {
-	v2 := func(from int) engine.ServedVersion { return engine.ServedVersion{Version: 2, ContinueFrom: from} }
+	v2 := func(from int) backend.ServedVersion { return backend.ServedVersion{Version: 2, ContinueFrom: from} }
 	for _, tc := range []struct {
 		name string
-		a, b engine.ServedVersion // what two live nodes serve beside version 1
+		a, b backend.ServedVersion // what two live nodes serve beside version 1
 		want int
 	}{
 		{"no node opted in", v2(0), v2(0), 1},
@@ -83,8 +83,8 @@ func continuePin(t *testing.T, h Harness) {
 	} {
 		f := newFixture(t, h)
 		id := f.one("cp")
-		f.claimAs("n2", "cp", 0, engine.ServedVersion{Version: 1}, tc.b)
-		cs := f.claimAs("n1", "cp", 1, engine.ServedVersion{Version: 1}, tc.a)
+		f.claimAs("n2", "cp", 0, backend.ServedVersion{Version: 1}, tc.b)
+		cs := f.claimAs("n1", "cp", 1, backend.ServedVersion{Version: 1}, tc.a)
 		if len(cs) != 1 {
 			t.Fatalf("claim took %d runs, want 1", len(cs))
 		}

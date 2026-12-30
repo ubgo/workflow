@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -96,7 +96,7 @@ func changedWakes(t *testing.T, h Harness) {
 // one that is done stays done.
 func changedLeaves(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	detach := func(nr *engine.NewRun) { nr.Parent.Detached = true }
+	detach := func(nr *backend.NewRun) { nr.Parent.Detached = true }
 	p := f.one("parent")
 	pc := f.claimOne("parent", p)
 	a := f.callTo(pc, "pay#0", "child", "ka", detach).ID

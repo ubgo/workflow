@@ -15,6 +15,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -64,7 +65,7 @@ type shop struct {
 	stop func()
 }
 
-func open(ctx context.Context, be engine.Backend, fl workflow.Flow[string, string]) (shop, error) {
+func open(ctx context.Context, be backend.Backend, fl workflow.Flow[string, string]) (shop, error) {
 	eng := engine.New(be, engine.Log(nil))
 	worker := eng.Worker()
 	if err := worker.Register(fl); err != nil {

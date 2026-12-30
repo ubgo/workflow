@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -114,7 +115,7 @@ type noEnd struct {
 }
 
 // Query implements engine.Querier with the run's end time blanked.
-func (b noEnd) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage, error) {
+func (b noEnd) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	p, err := b.Backend.Query(ctx, q)
 	for i := range p.Runs {
 		if p.Runs[i].ID == b.id {
@@ -163,7 +164,7 @@ func TestPauseDefaultQueue(t *testing.T) {
 	if rec := do(t, h, "POST", "/pause", `{"default":true}`); rec.Code != http.StatusOK {
 		t.Fatalf("pause the default queue: %d %s", rec.Code, rec.Body)
 	}
-	if ps, _ := eng.Paused(wd.ctx); len(ps) != 1 || ps[0] != (engine.PauseTarget{}) {
+	if ps, _ := eng.Paused(wd.ctx); len(ps) != 1 || ps[0] != (backend.PauseTarget{}) {
 		t.Fatalf("paused %v, want the default queue", ps)
 	}
 	run, err := orderV1.Start(wd.ctx, eng, order{ID: "held"})

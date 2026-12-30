@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -17,7 +17,7 @@ func init() {
 }
 
 // schedule reads the one schedule of the backend.
-func (f *fixture) schedule() engine.ScheduleRow {
+func (f *fixture) schedule() backend.ScheduleRow {
 	f.t.Helper()
 	rows, err := f.scheduler().ListSchedules(f.ctx)
 	if err != nil || len(rows) != 1 {
@@ -45,7 +45,7 @@ func schedulesRow(t *testing.T, h Harness) {
 	if err != nil || len(due) != 1 {
 		t.Fatalf("FireDue: %d rows, %v; want 1", len(due), err)
 	}
-	for _, r := range []engine.ScheduleRow{f.schedule(), due[0]} {
+	for _, r := range []backend.ScheduleRow{f.schedule(), due[0]} {
 		g := r.Def
 		f.all("the schedule", r, check{"name", g.Flow == d.Flow && g.Name == d.Name}, check{"spec", g.Spec.Expr == d.Spec.Expr && g.Spec.Loc.String() == berlin.String()},
 			check{"input", string(g.Input) == string(d.Input) && g.Writer == d.Writer}, check{"misfire", g.Misfire == d.Misfire && g.Window == d.Window},

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -22,7 +22,7 @@ var errHeld = errors.New("sqlstore: held by another write")
 // the time the call has, and one run at most a quarter: a run that fails, or is
 // too slow, is logged and put off, and never stops the prune of the others, now or
 // at the next call, or of whole runs.
-func (b *Backend) pruneOld(ctx context.Context, req engine.PruneRequest) error {
+func (b *Backend) pruneOld(ctx context.Context, req backend.PruneRequest) error {
 	s := b.s
 	one, whole := time.Duration(0), ctx
 	if end, ok := ctx.Deadline(); ok {

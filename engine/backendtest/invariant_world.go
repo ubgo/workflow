@@ -11,13 +11,14 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // invWorld is one round: the engines, what the test started and what it
 // saw.
 type invWorld struct {
 	t    *testing.T
-	be   engine.Backend
+	be   backend.Backend
 	rnd  *rand.Rand
 	engs []*engine.Engine
 	defs []workflow.Definition
@@ -42,7 +43,7 @@ type invWorld struct {
 
 type invCap struct {
 	at time.Time
-	l  engine.Limit
+	l  backend.Limit
 }
 
 type invWorker struct {
@@ -125,9 +126,9 @@ func (iw *invWorld) sweep(ctx context.Context) {
 func (iw *invWorld) finish(ctx context.Context) {
 	for _, k := range invKeys {
 		iw.mu.Lock()
-		iw.caps[k] = append(iw.caps[k], invCap{at: time.Now(), l: engine.NoLimit})
+		iw.caps[k] = append(iw.caps[k], invCap{at: time.Now(), l: backend.NoLimit})
 		iw.mu.Unlock()
-		if err := iw.engs[0].SetLimit(ctx, k, engine.NoLimit); err != nil {
+		if err := iw.engs[0].SetLimit(ctx, k, backend.NoLimit); err != nil {
 			iw.failf("lift limit %s: %v", k, err)
 		}
 	}
@@ -143,7 +144,7 @@ func (iw *invWorld) finish(ctx context.Context) {
 			iw.failf("final signal %s: %v", id, err)
 		}
 	}
-	var open []engine.RunRow
+	var open []backend.RunRow
 	// a look lists every run: looks close together would take the database from
 	// the workers, and leases would run out
 	if withinEvery(invEndLimit, 50*time.Millisecond, func() bool { open = iw.open(ctx); return len(open) == 0 }) {
@@ -156,9 +157,9 @@ func (iw *invWorld) finish(ctx context.Context) {
 
 // open lists every run of the backend that has not ended. A failed or
 // changed run counts as open: nothing in this test fails.
-func (iw *invWorld) open(ctx context.Context) []engine.RunRow {
-	var out []engine.RunRow
-	q := engine.RunQuery{Limit: 500}
+func (iw *invWorld) open(ctx context.Context) []backend.RunRow {
+	var out []backend.RunRow
+	q := backend.RunQuery{Limit: 500}
 	for {
 		page, err := iw.engs[0].Query(ctx, q)
 		if err != nil {

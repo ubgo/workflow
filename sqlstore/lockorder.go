@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -316,7 +316,7 @@ func (x *sqlTx) lockIDs(q string, ids []string) error {
 // below it, and every child start writes the parent. So the live subtrees come
 // first, then the children, and the journal then locks the parent. Keys that
 // name no run, as all of a first Spawn, cost one read.
-func (x *sqlTx) lockChildren(runs []engine.NewRun) error {
+func (x *sqlTx) lockChildren(runs []backend.NewRun) error {
 	if !x.s.pg() {
 		return nil
 	}

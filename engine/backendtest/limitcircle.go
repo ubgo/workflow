@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -48,7 +48,7 @@ func limitsCircle(t *testing.T, h Harness) {
 			key := func(i int) journal.LimitKey { return journal.LimitKey{Key: string(rune('a' + i%c.n)), Max: c.max} }
 			if c.lower {
 				for i := range c.n {
-					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, engine.Max(2)))
+					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.Max(2)))
 				}
 			}
 			names := make([]string, c.n)
@@ -66,7 +66,7 @@ func limitsCircle(t *testing.T, h Harness) {
 			}
 			if c.lower {
 				for i := range c.n {
-					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, engine.Max(1)))
+					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.Max(1)))
 				}
 			}
 			ended := 0
@@ -136,14 +136,14 @@ func limitsBacklog(t *testing.T, h Harness) {
 			at = f.now().Add(time.Minute)
 		}
 		// next claims until a run is admitted and says how many were refused before it
-		next := func() (engine.Claimed, int) {
+		next := func() (backend.Claimed, int) {
 			t.Helper()
 			for refused := 0; refused <= backlog; refused++ {
 				cs := f.claim("n1", 1, "post")
 				if len(cs) == 0 {
 					t.Fatalf("no run is due after %d refusals", refused)
 				}
-				ok, _, err := f.limiter().Admit(f.ctx, engine.Admission{Run: cs[0].Row.ID, Lease: cs[0].Lease, RecheckAt: at,
+				ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: cs[0].Row.ID, Lease: cs[0].Lease, RecheckAt: at,
 					Keys: []journal.LimitKey{{Key: of[cs[0].Row.ID], Max: 1}}})
 				f.no("admit", err)
 				if ok {
@@ -151,7 +151,7 @@ func limitsBacklog(t *testing.T, h Harness) {
 				}
 			}
 			t.Fatal("every run was refused")
-			return engine.Claimed{}, 0
+			return backend.Claimed{}, 0
 		}
 		first, _ := next()
 		f.wait(time.Millisecond) // due after the backlog, not at the same moment
@@ -190,7 +190,7 @@ func limitsSnoozers(t *testing.T, h Harness) {
 		f.wait(time.Millisecond)
 	}
 	for left := runs * turns; left > 0; {
-		var working []engine.Claimed
+		var working []backend.Claimed
 		for _, c := range f.claim("n1", 3, "poller") { // one more than the key takes
 			if f.admit(c, nil, key) {
 				working = append(working, c)
@@ -219,7 +219,7 @@ func limitsSnoozers(t *testing.T, h Harness) {
 // another key may have been woken by it, and the wake would be lost.
 func limitsAsideOnly(t *testing.T, h Harness) {
 	m, o := journal.LimitKey{Key: "machine", Max: 1}, journal.LimitKey{Key: "operator", Max: 1}
-	setUp := func(t *testing.T) (f *fixture, start func(keys ...journal.LimitKey) workflow.RunID, turn func() (engine.Claimed, bool)) {
+	setUp := func(t *testing.T) (f *fixture, start func(keys ...journal.LimitKey) workflow.RunID, turn func() (backend.Claimed, bool)) {
 		f = newFixture(t, h)
 		f.limiter()
 		of := map[workflow.RunID][]journal.LimitKey{}
@@ -229,7 +229,7 @@ func limitsAsideOnly(t *testing.T, h Harness) {
 			of[r.ID] = keys
 			return f.create(r)[0]
 		}
-		turn = func() (engine.Claimed, bool) {
+		turn = func() (backend.Claimed, bool) {
 			t.Helper()
 			cs := f.claim("n1", 1, "job")
 			if len(cs) == 0 {
@@ -329,7 +329,7 @@ func limitsRandom(t *testing.T, h Harness) {
 			}
 			plans[f.one("mix")] = p
 		}
-		var open []engine.Claimed
+		var open []backend.Claimed
 		for ended, idle := 0, 0; ended < runs; {
 			if rnd.IntN(2) == 0 && len(open) < 4 {
 				cs := f.claim("n1", 1, "mix")

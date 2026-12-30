@@ -7,15 +7,15 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 // Create implements engine.Backend: every run of the call, or none.
-func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Created, error) {
+func (b *Backend) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([]engine.Created, 0, len(runs))
+	out := make([]backend.Created, 0, len(runs))
 	err := b.allOrNone(len(runs), func() error {
 		for _, nr := range runs {
 			c, err := b.create(ctx, clone(nr))
@@ -34,7 +34,7 @@ func (b *Backend) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.C
 
 // create makes one run, or finds the run its key names. What the start of a
 // child comes to is the journal's decision alone (design 6.2.3).
-func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created, error) {
+func (b *Backend) create(ctx context.Context, nr backend.NewRun) (backend.Created, error) {
 	var pruned *journal.PrunedChild
 	if nr.Key != "" {
 		c, done, err := b.byKey(nr)
@@ -57,11 +57,11 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 	if nr.Parent == nil {
 		var err error
 		if version, err = pin(); err != nil {
-			return engine.Created{}, err
+			return backend.Created{}, err
 		}
 	}
 	if err := b.skipWhenFull(nr.Limits); err != nil {
-		return engine.Created{}, err
+		return backend.Created{}, err
 	}
 	now := b.clock.Now()
 	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
@@ -70,7 +70,7 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 		ParentLease: nr.ParentLease, Refused: nr.Refused, Unfit: nr.Unfit, Pruned: pruned, PinNow: pin}
 	bg, existed, err := b.store.Create(ctx, req)
 	if err != nil {
-		return engine.Created{}, err
+		return backend.Created{}, err
 	}
 	if bg.Unstarted {
 		c := created(nr.ID, bg)
@@ -95,7 +95,7 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 			priority: nr.Priority, limits: nr.Limits, namedPin: st.Pin, namedGen: st.Generation, reserved: reservedKeys(nr.Limits)}
 		if nr.Signal != nil {
 			if _, err := b.store.Deliver(ctx, nr.ID, *nr.Signal); err != nil {
-				return engine.Created{}, err
+				return backend.Created{}, err
 			}
 		}
 	}
@@ -106,11 +106,11 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 		}
 		b.keys[k] = nr.ID
 	}
-	return engine.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: clone(bg.Changes)}, nil
+	return backend.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: clone(bg.Changes)}, nil
 }
 
 // childAgain is the create of a child whose key names the run id.
-func (b *Backend) childAgain(ctx context.Context, id workflow.RunID, nr engine.NewRun) (engine.Created, error) {
+func (b *Backend) childAgain(ctx context.Context, id workflow.RunID, nr backend.NewRun) (backend.Created, error) {
 	st := b.runs[id]
 	was := st.Attempt
 	nr.ID = id // the run that starts: its place in a ramp is its own, never that of the id the engine made for a new one
@@ -118,7 +118,7 @@ func (b *Backend) childAgain(ctx context.Context, id workflow.RunID, nr engine.N
 		Now: b.clock.Now(), Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
 		ParentLease: nr.ParentLease, LeaseOver: b.leaseOver(id), Refused: nr.Refused, Unfit: nr.Unfit, PinNow: func() (int, error) { return b.pinFor(nr) }})
 	if err != nil {
-		return engine.Created{}, err
+		return backend.Created{}, err
 	}
 	if st.Attempt != was { // started again: it wins its slots again
 		b.release(id, false)
@@ -129,16 +129,16 @@ func (b *Backend) childAgain(ctx context.Context, id workflow.RunID, nr engine.N
 
 // created is what Create answers of a run that existed, or of a child that is
 // not started, which no run stands for.
-func created(id workflow.RunID, bg journal.Begun) engine.Created {
+func created(id workflow.RunID, bg journal.Begun) backend.Created {
 	if bg.Unstarted {
 		id = ""
 	}
-	return engine.Created{ID: id, Existing: id != "" || bg.Unstarted, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: clone(bg.Changes)}
+	return backend.Created{ID: id, Existing: id != "" || bg.Unstarted, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: clone(bg.Changes)}
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or
 // the ramp's, for the share of runs a ramp takes).
-func (b *Backend) pinFor(nr engine.NewRun) (int, error) {
+func (b *Backend) pinFor(nr backend.NewRun) (int, error) {
 	if nr.Version > 0 {
 		return nr.Version, nil
 	}
@@ -158,7 +158,7 @@ func (b *Backend) pinFor(nr engine.NewRun) (int, error) {
 // of a version whose limits SkipWhenFull is refused, since only a host with
 // the body can judge it; a library start (a tick) queues and is admitted at
 // its first claim.
-func (b *Backend) rowDefaults(nr engine.NewRun, version int) (engine.NewRun, error) {
+func (b *Backend) rowDefaults(nr backend.NewRun, version int) (backend.NewRun, error) {
 	d := b.flows[nr.Flow].defaults[version]
 	if d.SkipWhenFull && !nr.LibraryKey {
 		return nr, fmt.Errorf("%w: flow %s limits its starts with SkipWhenFull, which a start without its body cannot judge: start it with its Flow value", journal.ErrUnsupported, nr.Flow)
@@ -183,7 +183,7 @@ func rampShare(id workflow.RunID) int {
 }
 
 // Get implements engine.Backend.
-func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	id := ref.ID
@@ -193,16 +193,16 @@ func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (engine.RunRow, er
 			id, ok = b.keys[keyOf(ref.Flow, ref.Key)]
 		}
 		if !ok {
-			return engine.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
+			return backend.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
 		}
 	}
 	if st := b.runs[id]; st != nil && (ref.Flow == "" || st.Flow == ref.Flow) {
 		return b.row(st), nil
 	}
 	if p, ok := b.pruned[id]; ok && (ref.Flow == "" || p.flow == ref.Flow) {
-		return engine.RunRow{ID: id, Flow: p.flow, Key: p.key, InputFP: p.inputFP, Status: p.status}, nil
+		return backend.RunRow{ID: id, Flow: p.flow, Key: p.key, InputFP: p.inputFP, Status: p.status}, nil
 	}
-	return engine.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
+	return backend.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
 }
 
 // Resume implements engine.Backend.

@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -29,7 +30,7 @@ func TestChangedChildLinksHidden(t *testing.T) {
 	}
 	wd.idle()
 	id := h.Ref().ID
-	kids, err := eng.Query(wd.ctx, engine.RunQuery{Flow: "order"})
+	kids, err := eng.Query(wd.ctx, backend.RunQuery{Flow: "order"})
 	if err != nil || len(kids.Runs) != 1 {
 		t.Fatalf("children %+v %v", kids, err)
 	}
@@ -102,12 +103,12 @@ type flaky struct {
 	down bool
 }
 
-func (f *flaky) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (f *flaky) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	f.mu.Lock()
 	down := f.down
 	f.mu.Unlock()
 	if down {
-		return engine.RunRow{}, errors.New("connection refused")
+		return backend.RunRow{}, errors.New("connection refused")
 	}
 	return f.Backend.Get(ctx, ref)
 }
@@ -121,7 +122,7 @@ func TestRunLookupFailsSafe(t *testing.T) {
 	if _, err := orderV1.Start(wd.ctx, eng, order{ID: "o-9"}); err != nil {
 		t.Fatal(err)
 	}
-	page, err := eng.Query(wd.ctx, engine.RunQuery{Flow: "order"})
+	page, err := eng.Query(wd.ctx, backend.RunQuery{Flow: "order"})
 	if err != nil || len(page.Runs) != 1 {
 		t.Fatalf("%+v %v", page, err)
 	}

@@ -3,7 +3,7 @@ package backendtest
 import (
 	"testing"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -34,8 +34,8 @@ func resetFromCall(t *testing.T, h Harness) {
 	if len(recs) != 2 || recs[0].Kind != journal.KindSignal || recs[1].Key != "a#0" {
 		t.Fatalf("after a reset from b#0 the pass reads %+v, want the signal and a#0", recs)
 	}
-	if engine.Has(f.be, engine.CapView) {
-		v, err := f.be.(engine.Viewer).View(f.ctx, id)
+	if backend.Has(f.be, backend.CapView) {
+		v, err := f.be.(backend.Viewer).View(f.ctx, id)
 		f.no("view", err)
 		if len(v.Past) != 1 || v.Past[0].Attempt != 1 || len(v.Past[0].Records) != 2 || len(v.Attempts) != 1 || v.Attempts[0].Status != journal.RunFailed {
 			t.Fatalf("the history after the reset is %+v, attempts %+v; want attempt 1, failed, with b#0 and go#0", v.Past, v.Attempts)
@@ -92,9 +92,9 @@ func resetFenced(t *testing.T, h Harness) {
 // back while its parent has not taken it, and the next end is a new delivery;
 // once the parent's Call took the end both are refused and change nothing.
 func resetChildAlone(t *testing.T, h Harness) {
-	acts := map[string]func(f *fixture, child engine.Claimed) error{
-		"Resume": func(f *fixture, c engine.Claimed) error { return only(f.be.Resume(f.ctx, c.Row.ID)) },
-		"Reset": func(f *fixture, c engine.Claimed) error {
+	acts := map[string]func(f *fixture, child backend.Claimed) error{
+		"Resume": func(f *fixture, c backend.Claimed) error { return only(f.be.Resume(f.ctx, c.Row.ID)) },
+		"Reset": func(f *fixture, c backend.Claimed) error {
 			lease := f.operator(c.Row.ID)
 			_, err := f.be.Reset(f.ctx, c.Row.ID, lease, journal.ResetRequest{From: journal.FromStart})
 			if err != nil {
@@ -110,7 +110,7 @@ func resetChildAlone(t *testing.T, h Harness) {
 			pc := f.claimOne("parent", p)
 			child := f.callTo(pc, "pay#0", "child", "kid", nil).ID
 			end := address(pc, "pay#0").EndSignal()
-			fail := func() engine.Claimed {
+			fail := func() backend.Claimed {
 				c := f.claimOne("child", child)
 				f.no("put", f.be.Put(f.ctx, child, c.Lease, rec("step#0", journal.StatusDone)))
 				f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})

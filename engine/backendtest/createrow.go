@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -43,13 +43,13 @@ func createKeepsFields(t *testing.T, h Harness) {
 	nr := newRun("kf", "order-1")
 	nr.KeepKey, nr.Dry, nr.Label, nr.Source, nr.Writer = true, true, "try-1", "alice", "v1 main.Order"
 	nr.Tick = start
-	if engine.Has(f.be, engine.CapLabels) {
+	if backend.Has(f.be, backend.CapLabels) {
 		nr.Labels = map[string]string{"tenant": "acme", "tier": "gold"}
 	}
-	if engine.Has(f.be, engine.CapQueue) {
+	if backend.Has(f.be, backend.CapQueue) {
 		nr.Queue = "slow"
 	}
-	if engine.Has(f.be, engine.CapPriority) {
+	if backend.Has(f.be, backend.CapPriority) {
 		nr.Priority = 7
 	}
 	id := f.create(nr)[0]
@@ -62,10 +62,10 @@ func createKeepsFields(t *testing.T, h Harness) {
 		check{"Dry", r.Dry}, check{"Labels", maps.Equal(r.Labels, nr.Labels)}, check{"Tick", r.Tick.Equal(nr.Tick)},
 		check{"Source", r.Source == nr.Source}, check{"Queue", r.Queue == nr.Queue}, check{"Priority", r.Priority == nr.Priority},
 		check{"Created", !r.Created.IsZero()}, check{"Ended", r.Ended.IsZero()}, check{"Parent", r.Parent == nil})
-	if !engine.Has(f.be, engine.CapView) {
+	if !backend.Has(f.be, backend.CapView) {
 		return
 	}
-	v, err := f.be.(engine.Viewer).View(f.ctx, id)
+	v, err := f.be.(backend.Viewer).View(f.ctx, id)
 	f.no("view", err)
 	f.all("the new run's view", v, check{"start input", string(v.StartInput) == string(nr.Input)}, check{"start fingerprint", v.StartFP == nr.InputFP},
 		check{"input", string(v.Input) == string(nr.Input)}, check{"codec", v.InputCodec == nr.Codec}, check{"writer", v.Writer == nr.Writer},
@@ -112,7 +112,7 @@ func createSignal(t *testing.T, h Harness) {
 // A failed run is not final, and holds its key until it is cancelled.
 func createKeyAfterEnd(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	start := func(keep bool) engine.Created {
+	start := func(keep bool) backend.Created {
 		t.Helper()
 		nr := newRun("ke", "order-1")
 		if keep {

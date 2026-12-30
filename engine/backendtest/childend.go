@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -48,7 +48,7 @@ func childCascade(t *testing.T, h Harness) {
 		running := f.callTo(pc, "a#0", "child", "ka", nil).ID
 		f.claimOne("child", running)
 		queued := f.callTo(pc, "b#0", "child", "kb", nil).ID
-		detached := f.callTo(pc, "c#0", "child", "kc", func(nr *engine.NewRun) { nr.Parent.Detached = true }).ID
+		detached := f.callTo(pc, "c#0", "child", "kc", func(nr *backend.NewRun) { nr.Parent.Detached = true }).ID
 		if end == journal.RunDone {
 			f.done(pc)
 		} else {

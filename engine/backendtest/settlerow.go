@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -20,7 +20,7 @@ func init() {
 func settleKeepsFields(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	due := f.now().Add(time.Hour).Truncate(time.Microsecond)
-	settled := func(s journal.Settlement) engine.RunRow {
+	settled := func(s journal.Settlement) backend.RunRow {
 		id := f.one("sk")
 		f.settle(f.claimOne("sk", id), s)
 		return f.get(id)

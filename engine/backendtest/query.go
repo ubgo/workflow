@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -16,14 +16,14 @@ func init() {
 }
 
 // querier is the backend's Querier, or the case is skipped.
-func (f *fixture) querier() engine.Querier {
+func (f *fixture) querier() backend.Querier {
 	f.t.Helper()
-	f.need(engine.CapQuery)
-	return f.be.(engine.Querier)
+	f.need(backend.CapQuery)
+	return f.be.(backend.Querier)
 }
 
 // query returns the ids of a page's runs and where the next one starts.
-func (f *fixture) query(q engine.RunQuery) ([]workflow.RunID, workflow.RunID) {
+func (f *fixture) query(q backend.RunQuery) ([]workflow.RunID, workflow.RunID) {
 	f.t.Helper()
 	p, err := f.querier().Query(f.ctx, q)
 	f.no("query", err)
@@ -39,7 +39,7 @@ func (f *fixture) query(q engine.RunQuery) ([]workflow.RunID, workflow.RunID) {
 func queryFilters(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.querier()
-	labels := engine.Has(f.be, engine.CapLabels)
+	labels := backend.Has(f.be, backend.CapLabels)
 	mk := func(flow string, l map[string]string) workflow.RunID {
 		nr := newRun(flow, "")
 		if labels {
@@ -50,7 +50,7 @@ func queryFilters(t *testing.T, h Harness) {
 	acme, gold := mk("qa", map[string]string{"tenant": "acme"}), mk("qa", map[string]string{"tenant": "acme", "tier": "gold"})
 	widgets, other := mk("qa", map[string]string{"tenant": "widgets", "tier": "gold"}), mk("qb", map[string]string{"tenant": "acme"})
 	f.cancel("a queued run", widgets, true, nil)
-	same := func(what string, q engine.RunQuery, want ...workflow.RunID) {
+	same := func(what string, q backend.RunQuery, want ...workflow.RunID) {
 		t.Helper()
 		got, next := f.query(q)
 		slices.Sort(want)
@@ -59,16 +59,16 @@ func queryFilters(t *testing.T, h Harness) {
 			t.Fatalf("query by %s: %v, next %q; want %v and no next page", what, got, next, want)
 		}
 	}
-	same("nothing", engine.RunQuery{}, acme, gold, widgets, other)
-	same("flow", engine.RunQuery{Flow: "qa"}, acme, gold, widgets)
-	same("status", engine.RunQuery{Statuses: []workflow.RunStatus{journal.RunCancelled, journal.RunDone}}, widgets)
-	same("two statuses", engine.RunQuery{Flow: "qa", Statuses: []workflow.RunStatus{journal.RunCancelled, journal.RunQueued}}, acme, gold, widgets)
+	same("nothing", backend.RunQuery{}, acme, gold, widgets, other)
+	same("flow", backend.RunQuery{Flow: "qa"}, acme, gold, widgets)
+	same("status", backend.RunQuery{Statuses: []workflow.RunStatus{journal.RunCancelled, journal.RunDone}}, widgets)
+	same("two statuses", backend.RunQuery{Flow: "qa", Statuses: []workflow.RunStatus{journal.RunCancelled, journal.RunQueued}}, acme, gold, widgets)
 	if !labels {
 		return
 	}
-	same("label", engine.RunQuery{Labels: map[string]string{"tenant": "acme"}}, acme, gold, other)
-	same("two labels", engine.RunQuery{Labels: map[string]string{"tenant": "acme", "tier": "gold"}}, gold)
-	same("flow and label", engine.RunQuery{Flow: "qb", Labels: map[string]string{"tenant": "acme"}}, other)
+	same("label", backend.RunQuery{Labels: map[string]string{"tenant": "acme"}}, acme, gold, other)
+	same("two labels", backend.RunQuery{Labels: map[string]string{"tenant": "acme", "tier": "gold"}}, gold)
+	same("flow and label", backend.RunQuery{Flow: "qb", Labels: map[string]string{"tenant": "acme"}}, other)
 }
 
 // queryPages: pages of Limit runs, each started after the last one's Next,
@@ -80,7 +80,7 @@ func queryPages(t *testing.T, h Harness) {
 	for range 5 {
 		want = append(want, f.one("qp"))
 	}
-	q := engine.RunQuery{Flow: "qp", Limit: 2}
+	q := backend.RunQuery{Flow: "qp", Limit: 2}
 	for page := 1; ; page++ {
 		ids, next := f.query(q)
 		got = append(got, ids...)
@@ -115,7 +115,7 @@ func queryCancel(t *testing.T, h Harness) {
 		queued = append(queued, f.one("qc"))
 	}
 	other := f.one("qd")
-	q := engine.RunQuery{Flow: "qc", Limit: 3}
+	q := backend.RunQuery{Flow: "qc", Limit: 3}
 	for _, want := range []int{3, 1, 0} {
 		if n, _, err := qr.CancelMatching(f.ctx, q); err != nil || n != want {
 			t.Fatalf("CancelMatching of 4 live runs in chunks of 3: %d, %v; want %d", n, err, want)

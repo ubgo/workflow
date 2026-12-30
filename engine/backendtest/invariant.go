@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // The randomised invariant test (design 12, C14; 13, "Randomised
@@ -91,13 +92,13 @@ func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []s
 		callCtx: map[workflow.RunID]context.Context{},
 		entered: map[int]bool{}, ids: map[int]workflow.RunID{}, waits: map[workflow.RunID]bool{},
 		done: map[workflow.RunID]int{}, outs: map[string]string{}}
-	for _, c := range []engine.Capability{engine.CapLimits, engine.CapQuery} {
-		if !engine.Has(iw.be, c) {
+	for _, c := range []backend.Capability{backend.CapLimits, backend.CapQuery} {
+		if !backend.Has(iw.be, c) {
 			t.Skipf("the backend lacks %s", c)
 		}
 	}
 	for _, k := range invKeys {
-		iw.caps[k] = []invCap{{l: engine.Max(2)}}
+		iw.caps[k] = []invCap{{l: backend.Max(2)}}
 		iw.live[k] = map[int]time.Time{}
 		iw.running[k] = map[workflow.RunID]int{}
 	}

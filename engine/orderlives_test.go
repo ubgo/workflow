@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -549,7 +549,7 @@ func oneLife(t *testing.T, seed int64) *life {
 			}
 		}
 		held := g.n(2) == 0
-		tgt := engine.PauseTarget{Flow: []string{"lf-order", "lf-top", "lf-pay"}[g.n(3)]}
+		tgt := backend.PauseTarget{Flow: []string{"lf-order", "lf-top", "lf-pay"}[g.n(3)]}
 		if held {
 			_ = r.eng.Pause(r.ctx, tgt)
 		}

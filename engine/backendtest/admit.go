@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -46,7 +46,7 @@ func limitsRefusedWaits(t *testing.T, h Harness) {
 	}
 	f.settle(hc, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 	again := f.claimOne("ra", waiter)
-	if !f.admit(again, map[string]engine.Limit{}, key) {
+	if !f.admit(again, map[string]backend.Limit{}, key) {
 		t.Fatal("the waiting run was refused after the slot was given back")
 	}
 	f.settle(again, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})

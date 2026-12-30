@@ -24,6 +24,7 @@ import (
 	"github.com/ubgo/workflow/cli"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/undo"
@@ -349,7 +350,7 @@ func (s *shop) pauseAndMove(ctx context.Context) error {
 func (s *shop) limit(ctx context.Context) error {
 	eng := s.eng
 	// snippet:limit
-	if err := eng.SetLimit(ctx, "open-orders", engine.Max(1)); err != nil {
+	if err := eng.SetLimit(ctx, "open-orders", backend.Max(1)); err != nil {
 		return err
 	}
 	// snippet:end
@@ -360,7 +361,7 @@ func (s *shop) limit(ctx context.Context) error {
 		return err
 	}
 	s.say("back to the hundred of the code")
-	if err := eng.SetLimit(ctx, "open-orders", engine.Max(100)); err != nil {
+	if err := eng.SetLimit(ctx, "open-orders", backend.Max(100)); err != nil {
 		return err
 	}
 	if err := s.idle(ctx); err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -20,7 +21,7 @@ import (
 
 // startFamily makes a running child whose parent waits for its end, with calls
 // of the backend alone, and returns the child as claimed.
-func startFamily(t *testing.T, ctx context.Context, be *sqlstore.Backend) (parent workflow.RunID, kid engine.Claimed) {
+func startFamily(t *testing.T, ctx context.Context, be *sqlstore.Backend) (parent workflow.RunID, kid backend.Claimed) {
 	t.Helper()
 	pr := planRun()
 	if _, err := be.Create(ctx, pr); err != nil {
@@ -201,15 +202,11 @@ func TestStartTxAnnouncesNothing(t *testing.T) {
 	})
 }
 
-// TestAbilitiesOfTheStore: the store claims each ability it has, and not
-// Acquirer, which it does not implement (design 6.2.1).
+// TestAbilitiesOfTheStore: the store claims each ability it has.
 func TestAbilitiesOfTheStore(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		be := e.Open(t, e.Loc(t)).Backend()
-		if be.Has(engine.CapAcquire) {
-			t.Errorf("the store claims %s, which nothing here tests: add its tests", engine.CapAcquire)
-		}
-		for _, c := range []engine.Capability{engine.CapTx, engine.CapLimits, engine.CapQuery, engine.CapPrune, engine.CapPause, engine.CapSchedules, engine.CapNodes} {
+		for _, c := range []backend.Capability{backend.CapTx, backend.CapLimits, backend.CapQuery, backend.CapPrune, backend.CapPause, backend.CapSchedules, backend.CapNodes} {
 			if !be.Has(c) {
 				t.Errorf("the store does not claim %s", c)
 			}

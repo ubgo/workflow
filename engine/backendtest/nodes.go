@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 func init() {
@@ -15,15 +15,15 @@ func init() {
 
 // serve records a node that serves the versions, live while it was seen
 // within a second.
-func (f *fixture) serve(node, flow string, max int, vs ...int) []engine.Claimed {
+func (f *fixture) serve(node, flow string, max int, vs ...int) []backend.Claimed {
 	f.t.Helper()
 	req := f.request(node, max)
 	req.LiveWithin = liveWithin
-	var sv []engine.ServedVersion
+	var sv []backend.ServedVersion
 	for _, v := range vs {
-		sv = append(sv, engine.ServedVersion{Version: v})
+		sv = append(sv, backend.ServedVersion{Version: v})
 	}
-	req.Flows[flow] = engine.ServedFlow{Versions: sv}
+	req.Flows[flow] = backend.ServedFlow{Versions: sv}
 	cs, _, err := f.be.Claim(f.ctx, req)
 	f.no("claim", err)
 	return cs

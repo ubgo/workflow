@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
@@ -22,7 +22,7 @@ func TestJournalWithGroupEnds(t *testing.T)  { workflowtest.JournalSuite(t, onGr
 func TestInteractWithGroupEnds(t *testing.T) { workflowtest.InteractSuite(t, onGroupEnds()) }
 
 func TestBackendConformanceWithGroupEnds(t *testing.T) {
-	backendtest.Suite(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) engine.Backend {
+	backendtest.Suite(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
 		return memory.New(memory.WithClock(c), memory.WithGroupEnds())
 	}})
 }

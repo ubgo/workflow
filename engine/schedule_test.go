@@ -9,6 +9,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
 )
@@ -24,9 +25,9 @@ func tickFlow(name string, opts ...workflow.DefineOption) workflow.Flow[in, out]
 }
 
 // runsOf lists the runs of a flow.
-func (r *rig) runsOf(flow string) []engine.RunRow {
+func (r *rig) runsOf(flow string) []backend.RunRow {
 	r.t.Helper()
-	p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: flow, Limit: 1000})
+	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: flow, Limit: 1000})
 	if err != nil {
 		r.t.Fatal(err)
 	}

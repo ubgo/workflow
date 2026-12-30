@@ -28,6 +28,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
 	_ "modernc.org/sqlite" // registers the driver "sqlite"
@@ -102,8 +103,8 @@ var Fulfil = workflow.Define("order.fulfil", func(ctx workflow.Ctx, o Order) (st
 // snippet:end
 
 // snippet:shop
-func shop(ctx context.Context, w io.Writer, backend engine.Backend) error {
-	eng := engine.New(backend)
+func shop(ctx context.Context, w io.Writer, be backend.Backend) error {
+	eng := engine.New(be)
 	worker := eng.Worker()
 	if err := worker.Register(Fulfil); err != nil {
 		return err

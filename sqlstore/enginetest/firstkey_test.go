@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -28,17 +28,17 @@ func TestFirstAdmissionsOfAKey(t *testing.T) {
 		for range procs {
 			bes = append(bes, e.Open(t, loc).Backend())
 		}
-		req := engine.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-			Flows: map[string]engine.ServedFlow{"first": {Versions: []engine.ServedVersion{{Version: 1}}}}}
+		req := backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+			Flows: map[string]backend.ServedFlow{"first": {Versions: []backend.ServedVersion{{Version: 1}}}}}
 		for k := range keys {
 			for range procs {
-				nr := engine.NewRun{ID: journal.NewRunID(), Flow: "first", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
+				nr := backend.NewRun{ID: journal.NewRunID(), Flow: "first", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 					InputFP: "sha256:first", Codec: "json", KeyHash: "sha256", Version: 1}
 				if _, err := bes[0].Create(ctx, nr); err != nil {
 					t.Fatal(err)
 				}
 			}
-			claimed := make([]engine.Claimed, procs)
+			claimed := make([]backend.Claimed, procs)
 			for i, b := range bes {
 				cs, _, err := b.Claim(ctx, req)
 				if err != nil || len(cs) != 1 {
@@ -53,7 +53,7 @@ func TestFirstAdmissionsOfAKey(t *testing.T) {
 			for i, b := range bes {
 				wg.Go(func() {
 					<-start
-					ok, _, err := b.Admit(ctx, engine.Admission{Run: claimed[i].Row.ID, Lease: claimed[i].Lease, Keys: []journal.LimitKey{key}})
+					ok, _, err := b.Admit(ctx, backend.Admission{Run: claimed[i].Row.ID, Lease: claimed[i].Lease, Keys: []journal.LimitKey{key}})
 					if err == nil && !ok {
 						err = errAdmitRefused
 					}

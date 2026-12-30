@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -14,7 +14,7 @@ import (
 // and is refused.
 func TestPauseNamingBothRefused(t *testing.T) {
 	r := newRig(t)
-	if err := r.eng.Pause(r.ctx, engine.PauseTarget{Queue: "q", Flow: "f"}); !errors.Is(err, workflow.ErrMisuse) {
+	if err := r.eng.Pause(r.ctx, backend.PauseTarget{Queue: "q", Flow: "f"}); !errors.Is(err, workflow.ErrMisuse) {
 		t.Fatalf("pause of a queue and a flow: %v, want ErrMisuse", err)
 	}
 	if got, _ := r.eng.Paused(r.ctx); len(got) != 0 {
@@ -39,7 +39,7 @@ func TestChangedByOnTheRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.eventually("the parent stopped as changed", func() bool { return r.status(h.Ref()) == journal.RunChanged })
-	kids, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "cb-child"})
+	kids, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "cb-child"})
 	if err != nil || len(kids.Runs) != 1 {
 		t.Fatalf("children: %d (%v)", len(kids.Runs), err)
 	}

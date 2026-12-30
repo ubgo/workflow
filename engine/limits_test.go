@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -119,7 +120,7 @@ func TestSetLimitStopsAndFrees(t *testing.T) {
 	g := &gauge{}
 	fl := busy("lim-set", g, b).LimitBy(1, func(in) string { return "lim-set:k" })
 	r.worker(r.eng, defs(fl))
-	if err := r.eng.SetLimit(r.ctx, "lim-set:k", engine.Max(0)); err != nil {
+	if err := r.eng.SetLimit(r.ctx, "lim-set:k", backend.Max(0)); err != nil {
 		t.Fatal(err)
 	}
 	hs := startAll(r, fl, "a", "b", "c")
@@ -132,14 +133,14 @@ func TestSetLimitStopsAndFrees(t *testing.T) {
 			t.Fatalf("a run under Max(0) is %s", s)
 		}
 	}
-	if err := r.eng.SetLimit(r.ctx, "lim-set:k", engine.NoLimit); err != nil {
+	if err := r.eng.SetLimit(r.ctx, "lim-set:k", backend.NoLimit); err != nil {
 		t.Fatal(err)
 	}
 	allDone(r, hs)
 	if g.max() < 2 {
 		t.Fatalf("NoLimit ran %d at once, want them together", g.max())
 	}
-	if err := r.eng.SetLimit(r.ctx, "lim-set:k", engine.Max(-1)); !errors.Is(err, workflow.ErrMisuse) {
+	if err := r.eng.SetLimit(r.ctx, "lim-set:k", backend.Max(-1)); !errors.Is(err, workflow.ErrMisuse) {
 		t.Fatalf("Max(-1): %v", err)
 	}
 }
@@ -156,15 +157,15 @@ func TestMaxOf(t *testing.T) {
 		})
 	}).LimitBy(1, func(v in) string { return "plan:" + v.ID[:len(v.ID)-1] })
 	var asked atomic.Int32
-	answer := func(_ context.Context, key string) (engine.Limit, error) {
+	answer := func(_ context.Context, key string) (backend.Limit, error) {
 		asked.Add(1)
 		switch key {
 		case "plan:free":
-			return engine.Max(0), nil
+			return backend.Max(0), nil
 		case "plan:pro":
-			return engine.NoLimit, nil
+			return backend.NoLimit, nil
 		}
-		return engine.Limit{}, errors.New("settings table down")
+		return backend.Limit{}, errors.New("settings table down")
 	}
 	free := startAll(r, fl, "free1") // all before the worker: they are due together
 	pro := startAll(r, fl, "pro1", "pro2", "pro3")

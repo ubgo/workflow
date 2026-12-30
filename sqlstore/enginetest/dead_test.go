@@ -8,7 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -33,7 +33,7 @@ func newDeadRig(t *testing.T, e enginetest.Engine) *deadRig {
 	return &deadRig{t: t, ctx: ctx, clk: clk, be: s.Backend(), s: s, loc: loc}
 }
 
-func (r *deadRig) running(edit func(*engine.NewRun)) engine.Claimed {
+func (r *deadRig) running(edit func(*backend.NewRun)) backend.Claimed {
 	r.t.Helper()
 	nr := planRun()
 	if edit != nil {
@@ -54,8 +54,8 @@ func (r *deadRig) running(edit func(*engine.NewRun)) engine.Claimed {
 // other is a claim of a worker that serves another flow alone.
 func (r *deadRig) other(max int) []journal.Change {
 	r.t.Helper()
-	cs, changes, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n2", Max: max, Lease: time.Minute, LiveWithin: time.Minute,
-		Flows: map[string]engine.ServedFlow{"else": {Versions: []engine.ServedVersion{{Version: 7}}}}})
+	cs, changes, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n2", Max: max, Lease: time.Minute, LiveWithin: time.Minute,
+		Flows: map[string]backend.ServedFlow{"else": {Versions: []backend.ServedVersion{{Version: 7}}}}})
 	if err != nil || len(cs) != 0 {
 		r.t.Fatalf("the other worker's claim: %d runs, %v", len(cs), err)
 	}
@@ -80,15 +80,15 @@ func (r *deadRig) status(id workflow.RunID) workflow.RunStatus {
 func TestAnyClaimEndsACancelledDeadRun(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		for name, tc := range map[string]struct {
-			edit  func(*engine.NewRun)
-			pause []engine.PauseTarget
+			edit  func(*backend.NewRun)
+			pause []backend.PauseTarget
 			max   int
 		}{
 			"another flow":     {max: 5},
 			"no free slot":     {max: 0},
-			"a paused flow":    {max: 5, pause: []engine.PauseTarget{{Flow: "plan"}}},
-			"a paused queue":   {max: 5, pause: []engine.PauseTarget{{Queue: "q1"}}, edit: func(nr *engine.NewRun) { nr.Queue = "q1" }},
-			"a key it has not": {max: 5, edit: func(nr *engine.NewRun) { nr.KeyHash = "hmac-sha256/k1" }},
+			"a paused flow":    {max: 5, pause: []backend.PauseTarget{{Flow: "plan"}}},
+			"a paused queue":   {max: 5, pause: []backend.PauseTarget{{Queue: "q1"}}, edit: func(nr *backend.NewRun) { nr.Queue = "q1" }},
+			"a key it has not": {max: 5, edit: func(nr *backend.NewRun) { nr.KeyHash = "hmac-sha256/k1" }},
 		} {
 			t.Run(name, func(t *testing.T) {
 				r := newDeadRig(t, e)
@@ -135,7 +135,7 @@ func TestADeadRunThatCannotBeReadStopsNoClaim(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		bad, good := r.running(nil), r.running(nil)
-		for _, c := range []engine.Claimed{bad, good} {
+		for _, c := range []backend.Claimed{bad, good} {
 			if _, err := r.be.Cancel(r.ctx, c.Row.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -186,8 +186,8 @@ func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 		for range cap(answers) {
 			w := e.Open(t, loc, sqlstore.WithClock(clk)).Backend()
 			go func() {
-				_, cs, err := w.Claim(ctx, engine.ClaimRequest{Node: "x", Max: 1, Lease: time.Minute, LiveWithin: time.Minute,
-					Flows: map[string]engine.ServedFlow{"else": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+				_, cs, err := w.Claim(ctx, backend.ClaimRequest{Node: "x", Max: 1, Lease: time.Minute, LiveWithin: time.Minute,
+					Flows: map[string]backend.ServedFlow{"else": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 				if err != nil {
 					t.Error(err)
 				}
@@ -265,7 +265,7 @@ func TestALateRenewalKeepsARunFromItsEnd(t *testing.T) {
 	first := r.running(nil)
 	r.clk.Advance(time.Second) // so its lease ends first
 	second := r.running(nil)
-	for _, c := range []engine.Claimed{first, second} {
+	for _, c := range []backend.Claimed{first, second} {
 		if _, err := r.be.Cancel(r.ctx, c.Row.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -283,7 +283,7 @@ func TestALateRenewalKeepsARunFromItsEnd(t *testing.T) {
 	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE") })
 	answer := make(chan []journal.Change, 1)
 	go func() {
-		_, cs, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n2", Lease: time.Minute, LiveWithin: time.Minute})
+		_, cs, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n2", Lease: time.Minute, LiveWithin: time.Minute})
 		if err != nil {
 			t.Error(err)
 		}

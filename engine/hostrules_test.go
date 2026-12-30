@@ -15,6 +15,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -54,11 +55,11 @@ type hasPanics struct {
 	n atomic.Int32
 }
 
-func (b *hasPanics) Has(c engine.Capability) bool {
-	if c == engine.CapQueue && b.n.Add(1) == 3 {
+func (b *hasPanics) Has(c backend.Capability) bool {
+	if c == backend.CapQueue && b.n.Add(1) == 3 {
 		panic("Has broke")
 	}
-	return engine.Has(b.Backend, c)
+	return backend.Has(b.Backend, c)
 }
 
 // A run a schedule's tick writes sends the created notice every start sends.
@@ -290,7 +291,7 @@ func TestLongPollLosesNoTick(t *testing.T) {
 		// what the minute made due is over and the loop waits for its next poll. An
 		// Idle would wake it, and the test is about a worker nothing wakes.
 		r.eventually("the loop parked", func() bool {
-			return r.fk.Pending() == 1 && !slices.ContainsFunc(r.runsOf("rv-poll"), func(w engine.RunRow) bool { return !w.Status.Ended() })
+			return r.fk.Pending() == 1 && !slices.ContainsFunc(r.runsOf("rv-poll"), func(w backend.RunRow) bool { return !w.Status.Ended() })
 		})
 	}
 	r.idle(eng)

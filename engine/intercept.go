@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/seal"
 )
 
@@ -63,7 +64,7 @@ func (e *Engine) intercepted(ctx context.Context, req workflow.StartRequest, ori
 // start whose ref is already known; what it may change is the child's
 // labels, source, queue and priority. A refusal fails the call that starts
 // it.
-func (e *Engine) interceptChild(ctx context.Context, nr *NewRun, input []byte, parent workflow.RunRef) error {
+func (e *Engine) interceptChild(ctx context.Context, nr *backend.NewRun, input []byte, parent workflow.RunRef) error {
 	if len(e.opt.startIntercept) == 0 {
 		return nil
 	}

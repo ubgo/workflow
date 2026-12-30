@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -15,37 +15,37 @@ import (
 // or a whole method. A nil field changes nothing.
 type on struct {
 	// before the call
-	newRun    func(*engine.NewRun)
-	request   func(*engine.ClaimRequest)
+	newRun    func(*backend.NewRun)
+	request   func(*backend.ClaimRequest)
 	settled   func(*journal.Settlement)
 	resetting func(*journal.ResetRequest)
 	signal    func(*journal.Record)
-	admission func(*engine.Admission)
-	query     func(*engine.RunQuery)
-	schedule  func(*engine.ScheduleRow)
-	op        func(*engine.FlowVersionOp)
+	admission func(*backend.Admission)
+	query     func(*backend.RunQuery)
+	schedule  func(*backend.ScheduleRow)
+	op        func(*backend.FlowVersionOp)
 
 	// after it
-	created  func(*engine.Created)
-	claimed  func(*engine.Claimed)
-	row      func(*engine.RunRow) // of Get, Query and Claim
+	created  func(*backend.Created)
+	claimed  func(*backend.Claimed)
+	row      func(*backend.RunRow) // of Get, Query and Claim
 	snapshot func(*journal.Snapshot)
 	view     func(*journal.View)
-	page     func(*engine.RunPage)
-	count    func(*engine.VersionCount)
-	versions func(*engine.FlowVersions)
-	listed   func(*engine.ScheduleRow)               // of ListSchedules and FireDue
+	page     func(*backend.RunPage)
+	count    func(*backend.VersionCount)
+	versions func(*backend.FlowVersions)
+	listed   func(*backend.ScheduleRow)              // of ListSchedules and FireDue
 	changes  func([]journal.Change) []journal.Change // of every write that answers them
 
-	nodes func([]engine.NodeInfo) []engine.NodeInfo
+	nodes func([]backend.NodeInfo) []backend.NodeInfo
 
 	// nothing names methods that write nothing and answer zero values;
 	// forgives names those that turn an error into success.
 	nothing, forgives string
 
 	// instead of the call
-	create      func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error)
-	claim       func(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error)
+	create      func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error)
+	claim       func(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error)
 	settle      func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error)
 	put         func(ctx context.Context, id workflow.RunID, l journal.Lease, recs []journal.Record) error
 	reset       func(ctx context.Context, id workflow.RunID, l journal.Lease, req journal.ResetRequest) ([]journal.Change, error)
@@ -54,19 +54,19 @@ type on struct {
 	renew       func(ctx context.Context, id workflow.RunID, l journal.Lease, d time.Duration) (bool, error)
 	resume      func(ctx context.Context, id workflow.RunID) ([]journal.Change, error)
 	cancel      func(ctx context.Context, id workflow.RunID) ([]journal.Change, error)
-	admit       func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error)
-	holding     func(ctx context.Context, key string) (int, engine.Limit, error)
+	admit       func(ctx context.Context, a backend.Admission) (bool, []journal.Change, error)
+	holding     func(ctx context.Context, key string) (int, backend.Limit, error)
 	move        func(ctx context.Context, id workflow.RunID, version int) error
-	moveAll     func(ctx context.Context, f engine.MoveFilter, version, n int) (int, error)
+	moveAll     func(ctx context.Context, f backend.MoveFilter, version, n int) (int, error)
 	live        func(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error)
 	done        func([]workflow.RunID)
-	cancels     func(ctx context.Context, q engine.RunQuery) (int, []journal.Change, error)
-	pause       func(ctx context.Context, t engine.PauseTarget, paused bool) error
+	cancels     func(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error)
+	pause       func(ctx context.Context, t backend.PauseTarget, paused bool) error
 	leave       func(ctx context.Context, node string) error
-	beat        func(ctx context.Context, n engine.NodeInfo) error
-	prune       func(ctx context.Context, req engine.PruneRequest) (int, error)
-	putSchedule func(ctx context.Context, row engine.ScheduleRow, byOperator bool) error
-	fire        func(ctx context.Context, n int) ([]engine.ScheduleRow, error)
+	beat        func(ctx context.Context, n backend.NodeInfo) error
+	prune       func(ctx context.Context, req backend.PruneRequest) (int, error)
+	putSchedule func(ctx context.Context, row backend.ScheduleRow, byOperator bool) error
+	fire        func(ctx context.Context, n int) ([]backend.ScheduleRow, error)
 	advance     func(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error)
 }
 
@@ -102,8 +102,8 @@ func (w *faulty) told(method string, cs []journal.Change, err error) ([]journal.
 	return cs, w.end(method, err)
 }
 
-func (w *faulty) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Created, error) {
-	runs = append([]engine.NewRun(nil), runs...)
+func (w *faulty) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+	runs = append([]backend.NewRun(nil), runs...)
 	for i := range runs {
 		if p := runs[i].Parent; p != nil { // a fault may change it
 			own := *p
@@ -113,7 +113,7 @@ func (w *faulty) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Cr
 	}
 	make := w.on.create
 	if make == nil {
-		make = func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		make = func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			return w.Backend.Create(ctx, runs...)
 		}
 	}
@@ -125,11 +125,11 @@ func (w *faulty) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Cr
 	return cs, err
 }
 
-func (w *faulty) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (w *faulty) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if w.on.request != nil {
-		flows := map[string]engine.ServedFlow{}
+		flows := map[string]backend.ServedFlow{}
 		for name, f := range req.Flows {
-			flows[name] = engine.ServedFlow{Since: f.Since, Versions: append([]engine.ServedVersion(nil), f.Versions...)}
+			flows[name] = backend.ServedFlow{Since: f.Since, Versions: append([]backend.ServedVersion(nil), f.Versions...)}
 		}
 		req.Flows = flows
 	}
@@ -194,7 +194,7 @@ func (w *faulty) Input(ctx context.Context, id workflow.RunID, key string) ([]by
 	return w.Backend.Input(ctx, id, key)
 }
 
-func (w *faulty) Versions(ctx context.Context) ([]engine.VersionCount, error) {
+func (w *faulty) Versions(ctx context.Context) ([]backend.VersionCount, error) {
 	vs, err := w.Backend.Versions(ctx)
 	for i := range vs {
 		edit(w.on.count, &vs[i])
@@ -217,7 +217,7 @@ func (w *faulty) AcquireForOperator(ctx context.Context, id workflow.RunID) (jou
 	return l, w.end("AcquireForOperator", err)
 }
 
-func (w *faulty) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (w *faulty) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	r, err := w.Backend.Get(ctx, ref)
 	edit(w.on.row, &r)
 	return r, err
@@ -241,14 +241,14 @@ func (w *faulty) Cancel(ctx context.Context, id workflow.RunID) ([]journal.Chang
 
 // grab claims the run id, which is due, as a worker would, and gives every
 // other run it took back.
-func grab(ctx context.Context, b *memory.Backend, id workflow.RunID) (engine.Claimed, bool) {
+func grab(ctx context.Context, b *memory.Backend, id workflow.RunID) (backend.Claimed, bool) {
 	row, err := b.Get(ctx, workflow.RunRef{ID: id})
 	if err != nil {
-		return engine.Claimed{}, false
+		return backend.Claimed{}, false
 	}
-	cs, _, _ := b.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1000, Lease: time.Minute,
-		Flows: map[string]engine.ServedFlow{row.Flow: {Versions: []engine.ServedVersion{{Version: row.Pin}}}}})
-	var got engine.Claimed
+	cs, _, _ := b.Claim(ctx, backend.ClaimRequest{Node: "n1", Max: 1000, Lease: time.Minute,
+		Flows: map[string]backend.ServedFlow{row.Flow: {Versions: []backend.ServedVersion{{Version: row.Pin}}}}})
+	var got backend.Claimed
 	for _, c := range cs {
 		if c.Row.ID == id {
 			got = c

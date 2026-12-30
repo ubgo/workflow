@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // LimitWait is the full limit a queued run waits for, and who holds it.
@@ -34,7 +34,7 @@ type LimitHolder struct {
 
 // limitWait says what a run refused at a full limit waits for; nil when it
 // waits for none, or no longer.
-func (a *Admin) limitWait(ctx context.Context, row engine.RunRow) (*LimitWait, error) {
+func (a *Admin) limitWait(ctx context.Context, row backend.RunRow) (*LimitWait, error) {
 	if row.FullKey == "" {
 		return nil, nil
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -434,19 +435,19 @@ func TestUIHeaders(t *testing.T) {
 }
 
 // bare offers only the base Backend: every optional ability is missing.
-type bare struct{ engine.Backend }
+type bare struct{ backend.Backend }
 
 // leaky is the memory backend whose Get fails with a detail the client must
 // never see.
 type leaky struct{ *memory.Backend }
 
-func (leaky) Get(context.Context, workflow.RunRef) (engine.RunRow, error) {
-	return engine.RunRow{}, errors.New("dial db: password hunter2 refused")
+func (leaky) Get(context.Context, workflow.RunRef) (backend.RunRow, error) {
+	return backend.RunRow{}, errors.New("dial db: password hunter2 refused")
 }
 
 // engineOver is an engine on be with the world's clock; it serves nothing.
-func engineOver(wd *world, be engine.Backend) *engine.Engine {
+func engineOver(wd *world, be backend.Backend) *engine.Engine {
 	return engine.New(be, engine.Clock(wd.clock), engine.Node("node-b"))
 }
 
-func engineQuery() engine.RunQuery { return engine.RunQuery{Flow: "order"} }
+func engineQuery() backend.RunQuery { return backend.RunQuery{Flow: "order"} }

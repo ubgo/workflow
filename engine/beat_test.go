@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -18,10 +19,10 @@ type beats struct {
 	*memory.Backend
 	n, left atomic.Int64
 	fail    bool
-	last    atomic.Pointer[engine.NodeInfo]
+	last    atomic.Pointer[backend.NodeInfo]
 }
 
-func (b *beats) Heartbeat(ctx context.Context, n engine.NodeInfo) error {
+func (b *beats) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 	b.n.Add(1)
 	b.last.Store(&n)
 	if b.fail {
@@ -41,7 +42,7 @@ func (b *beats) Leave(ctx context.Context, node string) error {
 // mute is a backend that says it lists no nodes.
 type mute struct{ *beats }
 
-func (mute) Has(c engine.Capability) bool { return c != engine.CapNodes }
+func (mute) Has(c backend.Capability) bool { return c != backend.CapNodes }
 
 var beatFlow = workflow.Define("beat", func(workflow.Ctx, in) (int, error) { return 1, nil }, workflow.Version(2))
 

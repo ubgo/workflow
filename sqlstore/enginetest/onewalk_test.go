@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -52,11 +52,11 @@ func TestCancelMatchingLocksItsPageInOneWalk(t *testing.T) {
 	r := newDeadRig(t, e)
 	top := r.running(nil)
 	ids := r.spawn(top, "m#0", 2, nil)
-	deep := r.spawn(r.take(ids[1])[0], "m#0", 1, func(k *engine.NewRun) { k.ID = "zz-" + k.ID })[0]
+	deep := r.spawn(r.take(ids[1])[0], "m#0", 1, func(k *backend.NewRun) { k.ID = "zz-" + k.ID })[0]
 	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", deep)
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		if _, _, err := r.be.CancelMatching(r.ctx, engine.RunQuery{}); err != nil {
+		if _, _, err := r.be.CancelMatching(r.ctx, backend.RunQuery{}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -82,11 +82,11 @@ func TestCancelMatchingLocksParentsInTheWalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.spawn(r.take(mid.ID)[0], "m#0", 1, nil)
-	r.spawn(top, "m#0", 1, func(k *engine.NewRun) { k.ID = "00-" + k.ID }) // of the shallow parent, and the page's first
+	r.spawn(top, "m#0", 1, func(k *backend.NewRun) { k.ID = "00-" + k.ID }) // of the shallow parent, and the page's first
 	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", mid.ID)
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		if n, _, err := r.be.CancelMatching(r.ctx, engine.RunQuery{Flow: "kids"}); err != nil || n != 2 {
+		if n, _, err := r.be.CancelMatching(r.ctx, backend.RunQuery{Flow: "kids"}); err != nil || n != 2 {
 			t.Errorf("the cancel: %d runs, %v; want 2", n, err)
 		}
 	})
@@ -103,7 +103,7 @@ func TestCancelMatchingLocksParentsInTheWalk(t *testing.T) {
 func TestARetryLocksInOneWalk(t *testing.T) {
 	e := pgOnly(t)
 	r := newDeadRig(t, e)
-	x := r.replace(func(engine.Claimed) {})
+	x := r.replace(func(backend.Claimed) {})
 	key := x.key + "2"
 	r.called(x.parent, "two#0", key)
 	two := childRun(x.parent, "two#0", key, 0, 0)

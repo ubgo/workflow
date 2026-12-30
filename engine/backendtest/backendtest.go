@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // Harness says how the suite makes and drives a backend.
@@ -25,7 +25,7 @@ type Harness struct {
 	// New returns an empty backend whose clock is c: every time it measures is
 	// c's, how long ago it last wrote a node's time included. A backend whose
 	// clock is its database's ignores c; set RealClock then.
-	New func(t *testing.T, c clock.Clock) engine.Backend
+	New func(t *testing.T, c clock.Clock) backend.Backend
 	// RealClock says the backend reads its own clock: the suite waits real
 	// time instead of advancing a fake one, and skips the cases that need to
 	// jump hours.
@@ -72,7 +72,7 @@ func register(name string, run func(t *testing.T, h Harness)) {
 
 // newBackend makes a backend on a fake clock (or the real one) and returns
 // both.
-func newBackend(t *testing.T, h Harness) (engine.Backend, clock.Clock) {
+func newBackend(t *testing.T, h Harness) (backend.Backend, clock.Clock) {
 	t.Helper()
 	var c clock.Clock = clock.Real{}
 	if !h.RealClock {

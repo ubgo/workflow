@@ -4,6 +4,7 @@ import (
 	"log/slog"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
@@ -32,7 +33,7 @@ func (e *Engine) saved(err error) *journal.SavedError {
 // noticeCreated tells the observers about each run a Create wrote; a run
 // the key already named was not created, and gets none. Version 0 is the
 // flow's current version, as the write read it.
-func (e *Engine) noticeCreated(runs []NewRun, cs []Created) {
+func (e *Engine) noticeCreated(runs []backend.NewRun, cs []backend.Created) {
 	if e.observer() == nil || len(cs) != len(runs) {
 		return
 	}

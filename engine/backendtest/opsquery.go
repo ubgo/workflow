@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -18,8 +18,8 @@ func init() {
 // before it; a live run never matches.
 func queryEndedBefore(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapQuery)
-	qr := f.be.(engine.Querier)
+	f.need(backend.CapQuery)
+	qr := f.be.(backend.Querier)
 	done := func() workflow.RunID {
 		id := f.one("eb")
 		f.settle(f.claimOne("eb", id), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
@@ -34,7 +34,7 @@ func queryEndedBefore(t *testing.T, h Harness) {
 	f.wait(time.Second)
 	done()
 	f.one("eb")
-	p, err := qr.Query(f.ctx, engine.RunQuery{Flow: "eb", EndedBefore: cut})
+	p, err := qr.Query(f.ctx, backend.RunQuery{Flow: "eb", EndedBefore: cut})
 	if err != nil || len(p.Runs) != 1 || p.Runs[0].ID != early {
 		t.Fatalf("EndedBefore matched %d runs (%v), want %s alone", len(p.Runs), err, early)
 	}
@@ -44,18 +44,18 @@ func queryEndedBefore(t *testing.T, h Harness) {
 // queue's; a named queue goes on.
 func pauseDefaultQueue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapPause)
-	f.need(engine.CapQueue)
-	p := f.be.(engine.Pauser)
+	f.need(backend.CapPause)
+	f.need(backend.CapQueue)
+	p := f.be.(backend.Pauser)
 	def, named := f.queued("pd", ""), f.queued("pd", "named")
-	if err := p.SetPaused(f.ctx, engine.PauseTarget{}, true); err != nil {
+	if err := p.SetPaused(f.ctx, backend.PauseTarget{}, true); err != nil {
 		t.Fatal(err)
 	}
 	cs := f.claim("n1", 10, "pd")
 	if len(cs) != 1 || cs[0].Row.ID != named {
 		t.Fatalf("with the default queue paused the claim took %v, want %s alone", ids(cs), named)
 	}
-	if err := p.SetPaused(f.ctx, engine.PauseTarget{}, false); err != nil {
+	if err := p.SetPaused(f.ctx, backend.PauseTarget{}, false); err != nil {
 		t.Fatal(err)
 	}
 	f.claimOne("pd", def)

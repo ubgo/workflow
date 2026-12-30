@@ -14,6 +14,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sentry"
@@ -31,7 +32,7 @@ func (d *deadNode) Renew(context.Context, workflow.RunID, journal.Lease, time.Du
 	return false, nil
 }
 
-func (d *deadNode) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (d *deadNode) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if d.claimed.Load() {
 		return nil, nil, nil
 	}

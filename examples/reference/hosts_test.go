@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/examples/reference"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
@@ -29,11 +30,11 @@ type host struct {
 // onHosts runs fn once on each backend: memory, SQLite in a file and, when
 // WFTEST_PG_DSN is set, Postgres.
 func onHosts(t *testing.T, fn func(t *testing.T, open func(defs []workflow.Definition, schedules ...workflow.ScheduleDef) host)) {
-	backends := map[string]func(t *testing.T, clk clock.Clock) engine.Backend{
-		"memory": func(_ *testing.T, clk clock.Clock) engine.Backend { return memory.New(memory.WithClock(clk)) },
+	backends := map[string]func(t *testing.T, clk clock.Clock) backend.Backend{
+		"memory": func(_ *testing.T, clk clock.Clock) backend.Backend { return memory.New(memory.WithClock(clk)) },
 	}
 	for _, e := range enginetest.Engines() {
-		backends[e.Name] = func(t *testing.T, clk clock.Clock) engine.Backend {
+		backends[e.Name] = func(t *testing.T, clk clock.Clock) backend.Backend {
 			return e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
 		}
 	}
@@ -86,7 +87,7 @@ func (h host) finish(t *testing.T, ref workflow.RunRef, answers []answer) {
 			answers = answers[1:]
 			continue
 		}
-		page, err := h.eng.Query(ctx, engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusWaiting, workflow.StatusQueued}, Limit: 1000})
+		page, err := h.eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusWaiting, workflow.StatusQueued}, Limit: 1000})
 		if err != nil {
 			t.Fatal(err)
 		}

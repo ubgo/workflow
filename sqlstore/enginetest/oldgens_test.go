@@ -7,23 +7,23 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // claimed is the next pass of a flow's run.
-func (r *pruneRig) claimed(flow string) engine.Claimed {
+func (r *pruneRig) claimed(flow string) backend.Claimed {
 	r.t.Helper()
-	got, _, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]engine.ServedFlow{flow: {Versions: []engine.ServedVersion{{Version: 1}}}}})
+	got, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+		Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(got) != 1 {
 		r.t.Fatalf("claim of %s: %d runs, %v", flow, len(got), err)
 	}
 	return got[0]
 }
 
-func (r *pruneRig) settled(c engine.Claimed, s journal.Settlement) {
+func (r *pruneRig) settled(c backend.Claimed, s journal.Settlement) {
 	r.t.Helper()
 	s.Run = c.Row.ID
 	if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
@@ -35,7 +35,7 @@ func (r *pruneRig) settled(c engine.Claimed, s journal.Settlement) {
 // ended by continuing.
 func (r *pruneRig) thinnable(flow string) (run, child workflow.RunID) {
 	r.t.Helper()
-	cs, err := r.be.Create(r.ctx, engine.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`), InputFP: "sha256:" + flow,
+	cs, err := r.be.Create(r.ctx, backend.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`), InputFP: "sha256:" + flow,
 		Codec: "json", KeyHash: "sha256", Version: 1})
 	if err != nil {
 		r.t.Fatal(err)
@@ -45,7 +45,7 @@ func (r *pruneRig) thinnable(flow string) (run, child workflow.RunID) {
 		r.t.Fatal(err)
 	}
 	at := journal.Address{Instance: c.Row.Instance, Attempt: 1, Key: "pay#0"}
-	kids, err := r.be.Create(r.ctx, engine.NewRun{ID: journal.NewRunID(), Flow: flow + "-kid", Key: "kid", LibraryKey: true, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
+	kids, err := r.be.Create(r.ctx, backend.NewRun{ID: journal.NewRunID(), Flow: flow + "-kid", Key: "kid", LibraryKey: true, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 		InputFP: "sha256:kid", Codec: "json", KeyHash: "sha256", Version: 1, ParentLease: c.Lease, MadeBy: c.Row.ID,
 		Parent: &journal.Parent{Run: c.Row.ID, Address: at.String(), Identity: "kid", Size: 1}})
 	if err != nil {
@@ -114,7 +114,7 @@ func TestAPruneOfOldGenerationsWaitsForNoRow(t *testing.T) {
 	defer release() // again is no harm
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 10})
+		_, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 10})
 		done <- err
 	}()
 	select {

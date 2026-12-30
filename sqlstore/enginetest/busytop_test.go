@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -16,7 +16,7 @@ import (
 // busyFamily: top (running) calls mid (running), which spawned two items: a
 // failed, b runs. side is another live child of top.
 type busyFamily struct {
-	top, mid, a, b engine.Claimed
+	top, mid, a, b backend.Claimed
 	side           workflow.RunID
 }
 
@@ -115,7 +115,7 @@ func TestTheSecondTryTakesOneLockOrder(t *testing.T) {
 			free()
 		})
 		r.blocked(2)
-		end := func(c engine.Claimed, s journal.Settlement) {
+		end := func(c backend.Claimed, s journal.Settlement) {
 			s.Run = c.Row.ID
 			if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
 				t.Errorf("the end of %s: %v", who, err)

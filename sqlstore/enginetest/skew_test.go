@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -57,7 +58,7 @@ type renewals struct {
 	taken   time.Time     // when the last claim that took a run came back
 }
 
-func (b *watched) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (b *watched) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if b.noRenew.Load() && b.took() {
 		return nil, nil, nil // out of reach: after its one claim it takes nothing more
 	}

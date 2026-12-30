@@ -3,7 +3,7 @@ package backendtest
 import (
 	"testing"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -42,7 +42,7 @@ func limitsFenced(t *testing.T, h Harness) {
 	f.settle(c, journal.Settlement{Abandon: true})
 	try := func(l journal.Lease) {
 		t.Helper()
-		ok, _, err := lim.Admit(f.ctx, engine.Admission{Run: id, Lease: l, Keys: []journal.LimitKey{key}})
+		ok, _, err := lim.Admit(f.ctx, backend.Admission{Run: id, Lease: l, Keys: []journal.LimitKey{key}})
 		if ok {
 			t.Fatal("a run was admitted under a stale lease")
 		}
@@ -67,7 +67,7 @@ func limitsFenced(t *testing.T, h Harness) {
 func limitsReserved(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
-	tick := func(flow string) engine.Claimed {
+	tick := func(flow string) backend.Claimed {
 		nr := newRun(flow, "")
 		nr.Limits = []journal.LimitKey{{Key: "~sched/nightly", Max: 1}}
 		return f.claimOne(flow, f.create(nr)[0])
@@ -91,14 +91,14 @@ func limitsReserved(t *testing.T, h Harness) {
 func limitsMoved(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
-	f.need(engine.CapMove)
-	f.no("set limit", lim.SetLimit(f.ctx, "a", engine.Max(0)))
+	f.need(backend.CapMove)
+	f.no("set limit", lim.SetLimit(f.ctx, "a", backend.Max(0)))
 	id := f.one("lm")
 	if f.admit(f.claimOne("lm", id), nil, journal.LimitKey{Key: "a", Max: 1}) {
 		t.Fatal("a run was admitted under Max(0)")
 	}
-	f.no("move", f.be.(engine.Mover).Move(f.ctx, id, 2))
-	cs := f.claimAs("n1", "lm", 10, engine.ServedVersion{Version: 2})
+	f.no("move", f.be.(backend.Mover).Move(f.ctx, id, 2))
+	cs := f.claimAs("n1", "lm", 10, backend.ServedVersion{Version: 2})
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("claim took %v, want the run moved to version 2, whose body names no limit", ids(cs))
 	}

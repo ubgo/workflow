@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -21,22 +21,22 @@ type flowRow struct {
 	rampPct    int
 	rev        int64
 	nodes      map[string]*nodeRow
-	defaults   map[int]engine.ServedVersion
+	defaults   map[int]backend.ServedVersion
 	since      map[int]time.Time // when the worker whose defaults a version keeps started
 	liveWithin time.Duration
-	log        []engine.VersionChange
+	log        []backend.VersionChange
 }
 
 type nodeRow struct {
 	seen time.Time
-	flow engine.ServedFlow
+	flow backend.ServedFlow
 }
 
 // maxLog is how many version changes a flow keeps.
 const maxLog = 100
 
 // Claim implements engine.Backend.
-func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
@@ -47,7 +47,7 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 	if err != nil || req.Max <= 0 {
 		return nil, clone(changes), err
 	}
-	var out []engine.Claimed
+	var out []backend.Claimed
 	for _, st := range b.due(req, now) {
 		if len(out) == req.Max {
 			break
@@ -99,7 +99,7 @@ func (b *Backend) endDead(ctx context.Context, now time.Time) ([]journal.Change,
 // due are the runs a claim may take, by priority, then by how long each has been
 // due, or, while its key is still full, since when it may ask again. Runs due at
 // the same instant, which a fake clock makes, go in the order they were made.
-func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunState {
+func (b *Backend) due(req backend.ClaimRequest, now time.Time) []*journal.RunState {
 	var out []*journal.RunState
 	since := map[workflow.RunID]time.Time{}
 	waits := b.waiters(now)
@@ -109,7 +109,7 @@ func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunStat
 			continue
 		}
 		m := b.meta[id]
-		if _, ok := f.Body(st.Pin); !ok || b.paused[engine.PauseTarget{Flow: st.Flow}] || b.paused[engine.PauseTarget{Queue: m.queue}] {
+		if _, ok := f.Body(st.Pin); !ok || b.paused[backend.PauseTarget{Flow: st.Flow}] || b.paused[backend.PauseTarget{Queue: m.queue}] {
 			continue
 		}
 		if len(req.Queues) > 0 && !slices.Contains(req.Queues, m.queue) {
@@ -179,7 +179,7 @@ func holds(have []string, st *journal.RunState) bool {
 }
 
 // take leases one run to the claiming worker.
-func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.ClaimRequest, now time.Time) (engine.Claimed, bool, error) {
+func (b *Backend) take(ctx context.Context, st *journal.RunState, req backend.ClaimRequest, now time.Time) (backend.Claimed, bool, error) {
 	f := req.Flows[st.Flow]
 	body, _ := f.Body(st.Pin)
 	up := 0
@@ -196,15 +196,15 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.Cla
 	bg, err := b.store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
 	if err != nil || bg.Lease == (journal.Lease{}) { // refused, or ended by the claim itself: its changes say so
-		return engine.Claimed{Begun: bg}, false, err
+		return backend.Claimed{Begun: bg}, false, err
 	}
 	m.leaseEnd, m.node, m.blocked, m.outside, m.offered = now.Add(req.Lease), req.Node, "", 0, offered
-	return engine.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: clone(bg)}, true, nil
+	return backend.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: clone(bg)}, true, nil
 }
 
 // serve records a node's claim on a flow's row and, in fleet mode, moves
 // the current version to the highest one every live node serves.
-func (b *Backend) serve(name string, f engine.ServedFlow, req engine.ClaimRequest, now time.Time) {
+func (b *Backend) serve(name string, f backend.ServedFlow, req backend.ClaimRequest, now time.Time) {
 	mode := "fleet"
 	if req.Manual {
 		mode = "set"
@@ -227,7 +227,7 @@ func (b *Backend) serve(name string, f engine.ServedFlow, req engine.ClaimReques
 	if v := row.fleetVersion(now); v != 0 && v != row.current {
 		row.current = v
 		row.rev++
-		row.log = appendLog(row.log, engine.VersionChange{At: now, By: "fleet", Current: v})
+		row.log = appendLog(row.log, backend.VersionChange{At: now, By: "fleet", Current: v})
 	}
 }
 
@@ -266,7 +266,7 @@ func (row *flowRow) live(n *nodeRow, now time.Time) bool {
 	return row.liveWithin <= 0 || now.Sub(n.seen) <= row.liveWithin
 }
 
-func appendLog(log []engine.VersionChange, c engine.VersionChange) []engine.VersionChange {
+func appendLog(log []backend.VersionChange, c backend.VersionChange) []backend.VersionChange {
 	log = append(log, c)
 	if len(log) > maxLog {
 		log = log[len(log)-maxLog:]
@@ -284,11 +284,11 @@ func (b *Backend) seen(flow, node string) {
 }
 
 // Versions implements engine.Backend.
-func (b *Backend) Versions(context.Context) ([]engine.VersionCount, error) {
+func (b *Backend) Versions(context.Context) ([]backend.VersionCount, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
-	counts := map[[2]any]*engine.VersionCount{}
+	counts := map[[2]any]*backend.VersionCount{}
 	for _, st := range b.runs {
 		if st.Status.Ended() {
 			continue
@@ -296,7 +296,7 @@ func (b *Backend) Versions(context.Context) ([]engine.VersionCount, error) {
 		k := [2]any{st.Flow, st.Pin}
 		c := counts[k]
 		if c == nil {
-			c = &engine.VersionCount{Flow: st.Flow, Pin: st.Pin, Served: b.served(st.Flow, st.Pin, now)}
+			c = &backend.VersionCount{Flow: st.Flow, Pin: st.Pin, Served: b.served(st.Flow, st.Pin, now)}
 			counts[k] = c
 		}
 		c.Runs++
@@ -310,7 +310,7 @@ func (b *Backend) Versions(context.Context) ([]engine.VersionCount, error) {
 			c.OldestDue = st.DueAt
 		}
 	}
-	out := make([]engine.VersionCount, 0, len(counts))
+	out := make([]backend.VersionCount, 0, len(counts))
 	for _, c := range counts {
 		out = append(out, *c)
 	}

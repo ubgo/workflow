@@ -9,7 +9,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -32,7 +32,7 @@ func TestJitterSpreadsTheTicksOfManySchedules(t *testing.T) {
 		clk := clock.NewFake(monday)
 		h := &engines{clk: clk}
 		be := memory.New(memory.WithClock(clk))
-		h.open = func(*testing.T) engine.Backend { return be }
+		h.open = func(*testing.T) backend.Backend { return be }
 		eng := h.engine(t)
 		defer h.work(t, eng, []workflow.Definition{fl}, defs...)()
 		idle := func() {
@@ -49,7 +49,7 @@ func TestJitterSpreadsTheTicksOfManySchedules(t *testing.T) {
 			clk.Set(at)
 			idle()
 			half := at.Add(jitter / 2)
-			page, err := eng.Query(t.Context(), engine.RunQuery{Flow: fl.Name(), Statuses: []workflow.RunStatus{workflow.StatusQueued}, Limit: 1000})
+			page, err := eng.Query(t.Context(), backend.RunQuery{Flow: fl.Name(), Statuses: []workflow.RunStatus{workflow.StatusQueued}, Limit: 1000})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +79,7 @@ func TestJitterSpreadsTheTicksOfManySchedules(t *testing.T) {
 			}
 			clk.Set(half) // the runs due by now start, and no other
 			idle()
-			left, err := eng.Query(t.Context(), engine.RunQuery{Flow: fl.Name(), Statuses: []workflow.RunStatus{workflow.StatusQueued}, Limit: 1000})
+			left, err := eng.Query(t.Context(), backend.RunQuery{Flow: fl.Name(), Statuses: []workflow.RunStatus{workflow.StatusQueued}, Limit: 1000})
 			if err != nil {
 				t.Fatal(err)
 			}

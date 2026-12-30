@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -213,7 +214,7 @@ func TestEveryPassEndsOnce(t *testing.T) {
 
 // wayFlow starts fl on a worker of an engine over be (r.be when nil) and
 // returns the handle.
-func wayStart[In, Out any](r *rig, l *passLog, be engine.Backend, fl workflow.Flow[In, Out], v In, opts ...engine.Option) workflow.Handle[Out] {
+func wayStart[In, Out any](r *rig, l *passLog, be backend.Backend, fl workflow.Flow[In, Out], v In, opts ...engine.Option) workflow.Handle[Out] {
 	r.t.Helper()
 	if be == nil {
 		be = r.be

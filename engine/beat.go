@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // beat tells a backend that lists nodes (CapNodes) that this worker lives and
@@ -11,8 +13,8 @@ import (
 // LiveWithin. A failure is logged and tried again when the next is due: it
 // never stops a worker, and is no failed step (Idle).
 func (w *Worker) beat(ctx context.Context) {
-	nk, ok := w.e.be.(NodeKeeper)
-	if !ok || !w.e.Has(CapNodes) {
+	nk, ok := w.e.be.(backend.NodeKeeper)
+	if !ok || !w.e.Has(backend.CapNodes) {
 		return
 	}
 	within := w.opt.liveWithin
@@ -24,7 +26,7 @@ func (w *Worker) beat(ctx context.Context) {
 		return
 	}
 	w.beaten = now
-	n := NodeInfo{Node: w.node, Flows: map[string][]int{}, Bodies: map[string][]ServedVersion{}}
+	n := backend.NodeInfo{Node: w.node, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{}}
 	for name, f := range w.served() {
 		n.Bodies[name] = f.Versions
 		for _, v := range f.Versions {
@@ -44,8 +46,8 @@ const leaveWithin = 5 * time.Second
 // backend's list, so it holds no flow's version back (design 4.9 point 7). When
 // that fails its time leaves the window by itself.
 func (w *Worker) leave(ctx context.Context) {
-	nk, ok := w.e.be.(NodeKeeper)
-	if !ok || !w.e.Has(CapNodes) {
+	nk, ok := w.e.be.(backend.NodeKeeper)
+	if !ok || !w.e.Has(backend.CapNodes) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaveWithin)

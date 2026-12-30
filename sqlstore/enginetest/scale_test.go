@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -332,7 +333,7 @@ func TestClaimPassesOverUnservedPins(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := engine.ClaimRequest{Node: "pins", Flows: map[string]engine.ServedFlow{"pins": {Versions: []engine.ServedVersion{{Version: 2}}}},
+		req := backend.ClaimRequest{Node: "pins", Flows: map[string]backend.ServedFlow{"pins": {Versions: []backend.ServedVersion{{Version: 2}}}},
 			Max: 10, Lease: time.Minute, LiveWithin: time.Minute}
 		claim := func() time.Duration {
 			const k = 20

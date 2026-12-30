@@ -14,6 +14,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -35,8 +36,8 @@ func TestReviewResetOfAnUnsureJobStartsTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, _, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "dies", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
-		Flows: map[string]engine.ServedFlow{"rv-job": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+	cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "dies", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+		Flows: map[string]backend.ServedFlow{"rv-job": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("%v %v", cs, err)
 	}
@@ -111,20 +112,20 @@ func TestReviewChildNeverBegun(t *testing.T) {
 func TestReviewAdmissionRefusedThenCancelled(t *testing.T) {
 	r := newFakeRig(t)
 	id := journal.NewRunID()
-	nr := engine.NewRun{ID: id, Flow: "f", Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}
+	nr := backend.NewRun{ID: id, Flow: "f", Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}
 	other := nr
 	other.ID, other.Instance = journal.NewRunID(), journal.NewInstanceID()
 	if _, err := r.be.Create(r.ctx, nr, other); err != nil {
 		t.Fatal(err)
 	}
-	cs, _, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
-		Flows: map[string]engine.ServedFlow{"f": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+	cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+		Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(cs) != 2 {
 		t.Fatal(cs, err)
 	}
 	key := []journal.LimitKey{{Key: "one", Max: 1}}
 	for _, c := range cs {
-		ok, _, err := r.be.Admit(r.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: key})
+		ok, _, err := r.be.Admit(r.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: key})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,8 +161,8 @@ func TestReviewClaimLeavesAnInlineRunAlone(t *testing.T) {
 	}
 	for _, flow := range []string{"other", "f"} {
 		r.fk.Advance(time.Hour)
-		cs, ch, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
-			Flows: map[string]engine.ServedFlow{flow: {Versions: []engine.ServedVersion{{Version: 1}}}}})
+		cs, ch, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+			Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +176,7 @@ func TestReviewClaimLeavesAnInlineRunAlone(t *testing.T) {
 
 // Design 6.2: "RunRow holds ... BodyUnsure".
 func TestReviewRunRowSaysBodyUnsure(t *testing.T) {
-	if _, ok := reflect.TypeFor[engine.RunRow]().FieldByName("BodyUnsure"); !ok {
+	if _, ok := reflect.TypeFor[backend.RunRow]().FieldByName("BodyUnsure"); !ok {
 		t.Error("RunRow has BodyDefinite and no BodyUnsure: a job that may have acted reads as a definite no")
 	}
 }

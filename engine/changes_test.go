@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -237,7 +238,7 @@ func TestOneWriteTellsEveryRun(t *testing.T) {
 		"cancel": {func(r *rig, h workflow.Handle[out], _ workflow.RunRef) error { return r.eng.Cancel(r.ctx, h.Ref()) },
 			[]workflow.RunStatus{journal.RunCancelled}, []workflow.RunStatus{journal.RunCancelled}},
 		"cancel matching": {func(r *rig, _ workflow.Handle[out], _ workflow.RunRef) error {
-			_, err := r.eng.CancelMatching(r.ctx, engine.RunQuery{Flow: "ch-par"})
+			_, err := r.eng.CancelMatching(r.ctx, backend.RunQuery{Flow: "ch-par"})
 			return err
 		}, []workflow.RunStatus{journal.RunCancelled}, []workflow.RunStatus{journal.RunCancelled}},
 		"signal": {func(r *rig, _ workflow.Handle[out], child workflow.RunRef) error {

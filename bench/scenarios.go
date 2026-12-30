@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 func (p params) open(ctx context.Context, pgs *pgServer) (*wfStore, error) {
@@ -135,7 +135,7 @@ func scenarioClaim(ctx context.Context, p params, pgs *pgServer) (res result, er
 		return res, err
 	}
 	be := w.store.Backend()
-	req := engine.ClaimRequest{Node: "bench", Flows: map[string]engine.ServedFlow{flowJob: {Versions: []engine.ServedVersion{{Version: 1}}}},
+	req := backend.ClaimRequest{Node: "bench", Flows: map[string]backend.ServedFlow{flowJob: {Versions: []backend.ServedVersion{{Version: 1}}}},
 		Max: p.batch, Lease: time.Hour, LiveWithin: time.Minute}
 	for range warmClaims {
 		if _, _, err := be.Claim(ctx, req); err != nil {

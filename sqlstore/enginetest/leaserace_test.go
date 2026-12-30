@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -24,7 +24,7 @@ func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 		defer cancel()
 		loc := e.Loc(t)
 		const stores, runs = 4, 60
-		var bes [stores]engine.Backend
+		var bes [stores]backend.Backend
 		for i := range bes {
 			bes[i] = e.Open(t, loc).Backend()
 		}

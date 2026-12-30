@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
@@ -20,23 +21,23 @@ func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow
 
 // start is Start past the interceptors.
 func (e *Engine) start(ctx context.Context, req workflow.StartRequest, origin seal.Origin) (workflow.RunRef, error) {
-	return e.startWith(ctx, req, origin, e.be.Get, func(ctx context.Context, nr NewRun) ([]Created, error) {
+	return e.startWith(ctx, req, origin, e.be.Get, func(ctx context.Context, nr backend.NewRun) ([]backend.Created, error) {
 		cs, err := e.be.Create(ctx, nr)
 		if err == nil {
-			e.noticeCreated([]NewRun{nr}, cs)
+			e.noticeCreated([]backend.NewRun{nr}, cs)
 		}
 		return cs, err
 	})
 }
 
 // getRun reads a run row.
-type getRun = func(ctx context.Context, ref workflow.RunRef) (RunRow, error)
+type getRun = func(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error)
 
 // startWith builds the run and writes it with create: the backend's Create,
 // or its StartTx in the app's transaction; get is the read that belongs to it,
 // Get or GetTx: a start in the app's transaction reads nothing beside it.
 // origin is the one taken at entry.
-func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun, create func(context.Context, NewRun) ([]Created, error)) (workflow.RunRef, error) {
+func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun, create func(context.Context, backend.NewRun) ([]backend.Created, error)) (workflow.RunRef, error) {
 	ref := workflow.RunRef{Flow: req.Flow}
 	nr, err := e.newRun(ctx, req, origin, get)
 	if err != nil {
@@ -79,41 +80,41 @@ func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origi
 // newRun is a start as the backend writes it: the input sealed through the
 // codec, its fingerprint and the run's ids; origin says whether the library
 // made its key and whether it is a dry run's.
-func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun) (NewRun, error) {
+func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun) (backend.NewRun, error) {
 	if req.Flow == "" || len(req.Input) == 0 {
-		return NewRun{}, fmt.Errorf("%w: a start needs a flow and an input", workflow.ErrMisuse)
+		return backend.NewRun{}, fmt.Errorf("%w: a start needs a flow and an input", workflow.ErrMisuse)
 	}
 	if err := e.reserved(req); err != nil {
-		return NewRun{}, err
+		return backend.NewRun{}, err
 	}
 	if err := e.startStrands(req.Flow, req.Version); err != nil {
-		return NewRun{}, err
+		return backend.NewRun{}, err
 	}
 	if d, ok := e.bodyOrAny(req.Flow, req.Version); ok {
 		if err := d.CheckInput(req.Input); err != nil {
-			return NewRun{}, err
+			return backend.NewRun{}, err
 		}
 	}
 	codec := e.opt.codec
-	nr := NewRun{ID: journal.NewRunID(), Flow: req.Flow, Key: req.Key, KeepKey: req.KeepKey, Instance: journal.NewInstanceID(),
+	nr := backend.NewRun{ID: journal.NewRunID(), Flow: req.Flow, Key: req.Key, KeepKey: req.KeepKey, Instance: journal.NewInstanceID(),
 		LibraryKey: origin.FromLibrary(), MadeBy: workflow.RunID(origin.MadeBy()), Writer: req.Writer, Version: req.Version, Dry: origin.Dry(), Labels: req.Labels,
 		Source: req.Source, DueAt: req.At, Queue: req.Queue, Priority: req.Priority, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec)}
 	scheme, err := schemeFor(ctx, get, req.Flow, req.Key, nr.KeyHash)
 	if err != nil {
-		return NewRun{}, err
+		return backend.NewRun{}, err
 	}
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, scheme, req.Input); err != nil {
-		return NewRun{}, err
+		return backend.NewRun{}, err
 	}
 	info := journal.CodecInfo{Run: nr.ID, RunKey: req.Key, Flow: req.Flow, Payload: journal.PayloadInput, Labels: req.Labels}
 	if nr.Input, err = hostkit.Seal(ctx, codec, info, req.Input); err != nil {
-		return NewRun{}, err
+		return backend.NewRun{}, err
 	}
 	if req.Signal != nil {
 		def, _ := e.bodyOrAny(req.Flow, req.Version)
 		rec, err := e.signalRecord(ctx, def, journal.CodecInfo{Run: nr.ID, RunKey: req.Key, Flow: req.Flow, Labels: req.Labels}, *req.Signal)
 		if err != nil {
-			return NewRun{}, err
+			return backend.NewRun{}, err
 		}
 		nr.Signal = &rec
 	}
@@ -123,12 +124,12 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 // reserved refuses a start field the backend would drop.
 func (e *Engine) reserved(req workflow.StartRequest) error {
 	switch {
-	case req.Queue != "" && !e.Has(CapQueue):
-		return unsupported(CapQueue)
-	case req.Priority != 0 && !e.Has(CapPriority):
-		return unsupported(CapPriority)
-	case len(req.Labels) > 0 && !e.Has(CapLabels):
-		return unsupported(CapLabels)
+	case req.Queue != "" && !e.Has(backend.CapQueue):
+		return backend.Unsupported(backend.CapQueue)
+	case req.Priority != 0 && !e.Has(backend.CapPriority):
+		return backend.Unsupported(backend.CapPriority)
+	case len(req.Labels) > 0 && !e.Has(backend.CapLabels):
+		return backend.Unsupported(backend.CapLabels)
 	}
 	return nil
 }
@@ -227,26 +228,26 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 // target is find for what acts on the run or waits for it. A key that is not
 // kept is refused: the run the caller means may have ended, and a later one
 // may hold its key by now.
-func (e *Engine) target(ctx context.Context, ref workflow.RunRef, what string) (RunRow, error) {
+func (e *Engine) target(ctx context.Context, ref workflow.RunRef, what string) (backend.RunRow, error) {
 	row, err := e.find(ctx, ref)
 	if err == nil && ref.ID == "" && row.Instance == "" { // pruned: its key is kept, its row no longer says so
-		return RunRow{}, prunedRun(row)
+		return backend.RunRow{}, prunedRun(row)
 	}
 	if err == nil && ref.ID == "" && !row.KeepKey && !row.LibraryKey {
-		return RunRow{}, fmt.Errorf("%w: %s by the key %q, which is not kept, so a later run may hold it by now: use the run's id, or start the run with KeepKey", workflow.ErrMisuse, what, ref.Key)
+		return backend.RunRow{}, fmt.Errorf("%w: %s by the key %q, which is not kept, so a later run may hold it by now: use the run's id, or start the run with KeepKey", workflow.ErrMisuse, what, ref.Key)
 	}
 	return row, err
 }
 
 // prunedRun is the answer about a run of which only the kept key is left.
-func prunedRun(row RunRow) error {
+func prunedRun(row backend.RunRow) error {
 	return fmt.Errorf("%w: run %s ended as %s, and its history is pruned", workflow.ErrRunEnded, row.ID, row.Status)
 }
 
 // find reads the run a ref names, for a look: whoever holds the key now.
-func (e *Engine) find(ctx context.Context, ref workflow.RunRef) (RunRow, error) {
+func (e *Engine) find(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	if ref.ID == "" && (ref.Flow == "" || ref.Key == "") {
-		return RunRow{}, fmt.Errorf("%w: a ref names a run by its id, or by its flow and key", workflow.ErrMisuse)
+		return backend.RunRow{}, fmt.Errorf("%w: a ref names a run by its id, or by its flow and key", workflow.ErrMisuse)
 	}
 	return e.be.Get(ctx, ref)
 }

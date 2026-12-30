@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
 )
@@ -47,7 +48,7 @@ func (r *rig) pinOf(ref workflow.RunRef) int {
 }
 
 // count is the live runs of "ver" pinned to pin.
-func count(r *rig, eng *engine.Engine, pin int) engine.VersionCount {
+func count(r *rig, eng *engine.Engine, pin int) backend.VersionCount {
 	r.t.Helper()
 	vs, err := eng.Versions(r.ctx)
 	if err != nil {
@@ -58,7 +59,7 @@ func count(r *rig, eng *engine.Engine, pin int) engine.VersionCount {
 			return v
 		}
 	}
-	return engine.VersionCount{}
+	return backend.VersionCount{}
 }
 
 // The version tools on one story: v1 runs wait when the only live worker
@@ -151,7 +152,7 @@ func TestVersionTools(t *testing.T) {
 	if p := r.pinOf(olds[0]); p != 1 {
 		t.Fatalf("pin %d after the move back", p)
 	}
-	n, err := eng2.MoveMatching(r.ctx, engine.MoveFilter{Flow: "ver", Pin: 1}, 2, 10)
+	n, err := eng2.MoveMatching(r.ctx, backend.MoveFilter{Flow: "ver", Pin: 1}, 2, 10)
 	if err != nil || n != 3 {
 		t.Fatalf("MoveMatching moved %d: %v", n, err)
 	}

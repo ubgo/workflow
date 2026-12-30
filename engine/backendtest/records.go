@@ -3,7 +3,7 @@ package backendtest
 import (
 	"testing"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -85,8 +85,8 @@ func journalDeliverStopped(t *testing.T, h Harness) {
 // started; an unknown run is ErrNotFound.
 func viewWhole(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapView)
-	vw := f.be.(engine.Viewer)
+	f.need(backend.CapView)
+	vw := f.be.(backend.Viewer)
 	id := f.one("parent")
 	c := f.claimOne("parent", id)
 	old := rec("old#0", journal.StatusDone)

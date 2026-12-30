@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -65,14 +66,14 @@ type failing struct {
 
 var errReset = errors.New("connection reset")
 
-func (f *failing) Claim(ctx context.Context, q engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (f *failing) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if f.claims.Add(-1) >= 0 {
 		return nil, nil, errReset
 	}
 	return f.Backend.Claim(ctx, q)
 }
 
-func (f *failing) FireDue(ctx context.Context, n int) ([]engine.ScheduleRow, error) {
+func (f *failing) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
 	if f.fires.Add(-1) >= 0 {
 		return nil, errReset
 	}
@@ -178,7 +179,7 @@ type slowFor struct {
 	slow atomic.Bool
 }
 
-func (b *slowFor) Claim(ctx context.Context, q engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (b *slowFor) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if q.Node == "n" && b.slow.Load() {
 		b.more(ctx, 2, "n/2")
 	}

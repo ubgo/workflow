@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
@@ -69,7 +70,7 @@ func TestFreedSlotPassesOverPausedWaiters(t *testing.T) {
 			_ = s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE flow = 'pw-b' AND blocked IS NOT NULL AND claim_at IS NULL").Scan(&c)
 			return c == 1
 		})
-		if err := waiter.Pause(ctx, engine.PauseTarget{Flow: "pw-a"}); err != nil {
+		if err := waiter.Pause(ctx, backend.PauseTarget{Flow: "pw-a"}); err != nil {
 			t.Fatal(err)
 		}
 		close(release)

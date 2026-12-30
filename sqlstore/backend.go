@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -47,14 +47,14 @@ func (b *Backend) Store() *Store { return b.s }
 
 // Has implements engine.Abilities: every optional ability this package has,
 // and the reserved fields it keeps.
-func (b *Backend) Has(c engine.Capability) bool {
+func (b *Backend) Has(c backend.Capability) bool {
 	switch c {
-	case engine.CapQueue, engine.CapPriority, engine.CapLabels:
+	case backend.CapQueue, backend.CapPriority, backend.CapLabels:
 		return true
-	case engine.CapNotify:
+	case backend.CapNotify:
 		return b.s.listener != nil
 	}
-	return engine.Implements(b, c)
+	return backend.Implements(b, c)
 }
 
 // Listen implements engine.Notifier with the store's Listener (WithListener)
@@ -263,15 +263,15 @@ func (s *Store) rowCols() string {
 
 // scanRow reads one row of rowCols into a RunRow, from the state blob
 // without its records.
-func scanRow(sc interface{ Scan(...any) error }) (engine.RunRow, error) {
+func scanRow(sc interface{ Scan(...any) error }) (backend.RunRow, error) {
 	r, _, err := scanRowP(sc)
 	return r, err
 }
 
 // scanRowP is scanRow that also says whether the row is a pruned kept key.
-func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
+func scanRowP(sc interface{ Scan(...any) error }) (backend.RunRow, bool, error) {
 	var (
-		r                    engine.RunRow
+		r                    backend.RunRow
 		id, status           string
 		keep, lib, pr, lease int64
 		tick, prio           int64
@@ -287,7 +287,7 @@ func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 		if err := json.Unmarshal(blob, &p); err != nil {
 			return r, false, fmt.Errorf("sqlstore: pruned run %s: %w", id, err)
 		}
-		return engine.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, InputFP: p.InputFP, Status: r.Status}, true, nil
+		return backend.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, InputFP: p.InputFP, Status: r.Status}, true, nil
 	}
 	var c core
 	if err := json.Unmarshal(blob, &c); err != nil {
@@ -307,7 +307,7 @@ func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 }
 
 // Get implements engine.Backend.
-func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r engine.RunRow, err error) {
+func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r backend.RunRow, err error) {
 	s := b.s
 	err = s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
 		r, err = b.get(ctx, q, ref)
@@ -317,22 +317,22 @@ func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r engine.RunRow
 }
 
 // GetTx implements engine.TxBackend: Get on the app's connection alone.
-func (b *Backend) GetTx(ctx context.Context, tx *sql.Tx, ref workflow.RunRef) (engine.RunRow, error) {
+func (b *Backend) GetTx(ctx context.Context, tx *sql.Tx, ref workflow.RunRef) (backend.RunRow, error) {
 	if tx == nil {
-		return engine.RunRow{}, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
+		return backend.RunRow{}, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
 	}
 	return b.get(b.s.whole(ctx), tx, ref)
 }
 
 // get reads a run row with statements of q alone, a pool or a transaction.
-func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (engine.RunRow, error) {
+func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (backend.RunRow, error) {
 	s := b.s
-	one := func(cond string, args ...any) (engine.RunRow, error) {
+	one := func(cond string, args ...any) (backend.RunRow, error) {
 		r, _, err := scanRowP(q.QueryRowContext(ctx, s.sql("SELECT "+s.rowCols()+" FROM "+s.name(tblRuns)+" r WHERE "+cond), args...))
 		return r, err
 	}
 	var (
-		r   engine.RunRow
+		r   backend.RunRow
 		err error
 	)
 	if ref.ID != "" {
@@ -344,7 +344,7 @@ func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (en
 			// An operator holds the done run and its key, while the lease lasts.
 			var now time.Time
 			if now, err = s.timeOn(ctx, q); err != nil {
-				return engine.RunRow{}, err
+				return backend.RunRow{}, err
 			}
 			r, err = one("lease_until > ? AND key_hash = ?", nanos(now), h)
 		}
@@ -353,24 +353,24 @@ func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (en
 		}
 	}
 	if errors.Is(err, sql.ErrNoRows) || err == nil && ref.Flow != "" && r.Flow != ref.Flow {
-		return engine.RunRow{}, notFound(ref)
+		return backend.RunRow{}, notFound(ref)
 	}
 	return r, err
 }
 
 var (
-	_ engine.Backend       = (*Backend)(nil)
-	_ engine.Abilities     = (*Backend)(nil)
-	_ engine.Notifier      = (*Backend)(nil)
-	_ engine.Lister        = (*Backend)(nil)
-	_ engine.Mover         = (*Backend)(nil)
-	_ engine.Viewer        = (*Backend)(nil)
-	_ engine.Limiter       = (*Backend)(nil)
-	_ engine.Scheduler     = (*Backend)(nil)
-	_ engine.Pauser        = (*Backend)(nil)
-	_ engine.Querier       = (*Backend)(nil)
-	_ engine.FlowVersioner = (*Backend)(nil)
-	_ engine.BulkMover     = (*Backend)(nil)
-	_ engine.Pruner        = (*Backend)(nil)
-	_ engine.TxBackend     = (*Backend)(nil)
+	_ backend.Backend       = (*Backend)(nil)
+	_ backend.Abilities     = (*Backend)(nil)
+	_ backend.Notifier      = (*Backend)(nil)
+	_ backend.Lister        = (*Backend)(nil)
+	_ backend.Mover         = (*Backend)(nil)
+	_ backend.Viewer        = (*Backend)(nil)
+	_ backend.Limiter       = (*Backend)(nil)
+	_ backend.Scheduler     = (*Backend)(nil)
+	_ backend.Pauser        = (*Backend)(nil)
+	_ backend.Querier       = (*Backend)(nil)
+	_ backend.FlowVersioner = (*Backend)(nil)
+	_ backend.BulkMover     = (*Backend)(nil)
+	_ backend.Pruner        = (*Backend)(nil)
+	_ backend.TxBackend     = (*Backend)(nil)
 )

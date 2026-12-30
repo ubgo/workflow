@@ -8,21 +8,21 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // planRun is a run of flow "plan" due now.
-func planRun() engine.NewRun {
-	return engine.NewRun{ID: journal.NewRunID(), Flow: "plan", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
+func planRun() backend.NewRun {
+	return backend.NewRun{ID: journal.NewRunID(), Flow: "plan", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 		InputFP: "sha256:plan", Codec: "json", KeyHash: "sha256", Version: 1}
 }
 
 // planClaim asks for up to n runs of flow "plan".
-func planClaim(n int) engine.ClaimRequest {
-	return engine.ClaimRequest{Node: "n1", Max: n, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]engine.ServedFlow{"plan": {Versions: []engine.ServedVersion{{Version: 1}}}}}
+func planClaim(n int) backend.ClaimRequest {
+	return backend.ClaimRequest{Node: "n1", Max: n, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+		Flows: map[string]backend.ServedFlow{"plan": {Versions: []backend.ServedVersion{{Version: 1}}}}}
 }
 
 // TestSettleReadsNoWholeTable (Postgres; design 6.13): with one parent
@@ -44,7 +44,7 @@ func TestSettleReadsNoWholeTable(t *testing.T) {
 	be, db := s.Backend(), s.DB()
 	db.SetMaxOpenConns(1) // one connection, whose counters the test flushes itself
 
-	settle := func(cs []engine.Claimed) {
+	settle := func(cs []backend.Claimed) {
 		t.Helper()
 		for _, c := range cs {
 			if _, err := be.Settle(ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
@@ -104,7 +104,7 @@ func TestClaimIsBounded(t *testing.T) {
 		defer cancel()
 		be := e.Open(t, e.Loc(t)).Backend()
 		const n, most = 230, 100
-		news := make([]engine.NewRun, n)
+		news := make([]backend.NewRun, n)
 		for i := range news {
 			news[i] = planRun()
 		}

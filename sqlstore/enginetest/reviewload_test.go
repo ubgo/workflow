@@ -12,7 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -59,7 +59,7 @@ func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.clk.Advance(time.Hour)
-		if got, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 1}); err != nil || got != 1 { // as one cut off right after the parent
+		if got, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 1}); err != nil || got != 1 { // as one cut off right after the parent
 			t.Fatalf("a prune of 1 took %d runs (%v)", got, err)
 		}
 		if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: parent.ID}); err == nil {
@@ -146,7 +146,7 @@ func TestMoveMatchingLeavesOthersAlone(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
 		defer cancel()
-		if n, err := r.be.MoveMatching(ctx, engine.MoveFilter{Flow: "plan", Pin: 1, NoRecords: true}, 2, 10); err != nil || n != 1 {
+		if n, err := r.be.MoveMatching(ctx, backend.MoveFilter{Flow: "plan", Pin: 1, NoRecords: true}, 2, 10); err != nil || n != 1 {
 			t.Fatalf("moved %d runs (%v), want the one with no saved call", n, err)
 		}
 		for id, want := range map[workflow.RunID]int{saved: 1, fresh: 2} {

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -51,7 +51,7 @@ func (f *fixture) line(s journal.Stretch, generation, attempt int, want journal.
 }
 
 // goOn ends the generation of the pass by continuing as new.
-func (f *fixture) goOn(c engine.Claimed) {
+func (f *fixture) goOn(c backend.Claimed) {
 	f.t.Helper()
 	f.settle(c, next(journal.NewInstanceID()))
 }
@@ -159,7 +159,7 @@ func oldgensCutOff(t *testing.T, h Harness) {
 	cut := f.now()
 	f.wait(time.Second)
 	put()
-	_, err := p.Prune(f.ctx, engine.PruneRequest{Before: cut, N: 10})
+	_, err := p.Prune(f.ctx, backend.PruneRequest{Before: cut, N: 10})
 	f.no("prune", err)
 	past := f.history(id)
 	if len(past) != 2 || past[0].Pruned == nil || past[1].Pruned != nil || len(past[1].Records) != 1 {
@@ -265,13 +265,13 @@ func oldgensHeldAgain(t *testing.T, h Harness) {
 	p := f.pruner()
 	id := f.one("parent")
 	c := f.claimOne("parent", id)
-	kid := f.callTo(c, "pay#0", "child", "old", func(nr *engine.NewRun) { nr.Parent.Detached = true }).ID
+	kid := f.callTo(c, "pay#0", "child", "old", func(nr *backend.NewRun) { nr.Parent.Detached = true }).ID
 	f.goOn(c)
 	f.wait(time.Second)
 	cut := f.now()
 	f.wait(time.Second)
 	f.done(f.claimOne("child", kid))
-	n, err := p.Prune(f.ctx, engine.PruneRequest{Before: cut, N: 10})
+	n, err := p.Prune(f.ctx, backend.PruneRequest{Before: cut, N: 10})
 	f.no("prune", err)
 	if past := f.history(id); n != 0 || past[0].Pruned == nil {
 		t.Fatalf("pruned %d runs, the history is %+v; want no run and a line", n, past)
@@ -335,7 +335,7 @@ func oldgensLostSignals(t *testing.T, h Harness) {
 		f.prune(10)
 		f.done(f.claimOne("child", fam.child))
 		c := f.again(fam)
-		cr, err := f.callAgain(c, func(nr *engine.NewRun) { nr.DropSignals = drop })
+		cr, err := f.callAgain(c, func(nr *backend.NewRun) { nr.DropSignals = drop })
 		f.no("the call made again", err)
 		r := f.get(fam.child)
 		if drop {
@@ -347,7 +347,7 @@ func oldgensLostSignals(t *testing.T, h Harness) {
 		if !cr.Unstarted || r.Attempt != 1 || r.Status != journal.RunDone {
 			t.Fatalf("%+v, the child %s at attempt %d; want no start and the child as it was", cr, r.Status, r.Attempt)
 		}
-		if _, err := f.callAgain(c, func(nr *engine.NewRun) { nr.DropSignals = true }); err != nil || f.get(fam.child).Attempt != 1 {
+		if _, err := f.callAgain(c, func(nr *backend.NewRun) { nr.DropSignals = true }); err != nil || f.get(fam.child).Attempt != 1 {
 			t.Fatalf("the call was answered, and asked again it started the child after all (%v)", err)
 		}
 		if e := f.endOf(fam, c); e.Code != "notfound" || e.Definite {

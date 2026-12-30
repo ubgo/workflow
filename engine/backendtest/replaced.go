@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -22,12 +22,12 @@ func init() {
 }
 
 // anew is the call made again when its child is to be a new one.
-func (f *fixture) anew(c engine.Claimed) (engine.Created, error) {
-	return f.createOne(f.child(c, "pay#0", "child", journal.WithDecline("kid", 1), func(nr *engine.NewRun) { nr.Parent.Identity = "kid" }))
+func (f *fixture) anew(c backend.Claimed) (backend.Created, error) {
+	return f.createOne(f.child(c, "pay#0", "child", journal.WithDecline("kid", 1), func(nr *backend.NewRun) { nr.Parent.Identity = "kid" }))
 }
 
 // charged is a call of the claimed child that took money.
-func charged(kid engine.Claimed) journal.Record {
+func charged(kid backend.Claimed) journal.Record {
 	return journal.Record{Key: "charge#0", ID: "charge", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Definite: true, Attempt: kid.Row.Attempt, Keyed: true,
 		Request: kid.Row.Instance + "/charge~h1#0"}
 }
@@ -35,8 +35,8 @@ func charged(kid engine.Claimed) journal.Record {
 // view is the run as an operator sees it, nil when the backend shows none.
 func (f *fixture) view(id workflow.RunID) *journal.View {
 	f.t.Helper()
-	b, ok := f.be.(engine.Viewer)
-	if !ok || !engine.Has(f.be, engine.CapView) {
+	b, ok := f.be.(backend.Viewer)
+	if !ok || !backend.Has(f.be, backend.CapView) {
 		return nil
 	}
 	v, err := b.View(f.ctx, id)

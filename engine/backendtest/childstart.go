@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -31,7 +31,7 @@ func childRefused(t *testing.T, h Harness) {
 	p := f.one("parent")
 	c := f.claimOne("parent", p)
 	f.putCall(c, "pay#0", "child", "kid")
-	no := f.child(c, "pay#0", "child", "kid", func(nr *engine.NewRun) { nr.Refused = &journal.SavedError{Msg: "not today", Code: "blocked"} })
+	no := f.child(c, "pay#0", "child", "kid", func(nr *backend.NewRun) { nr.Refused = &journal.SavedError{Msg: "not today", Code: "blocked"} })
 	for range 2 {
 		_, err := f.createOne(no)
 		f.no("a refused child", err)
@@ -58,7 +58,7 @@ func childRefusedLate(t *testing.T, h Harness) {
 	p := f.one("parent")
 	c := f.claimOne("parent", p)
 	id := f.callTo(c, "pay#0", "child", "kid", nil).ID
-	cr, err := f.createOne(f.child(c, "pay#0", "child", "kid", func(nr *engine.NewRun) { nr.Refused = &journal.SavedError{Msg: "no"} }))
+	cr, err := f.createOne(f.child(c, "pay#0", "child", "kid", func(nr *backend.NewRun) { nr.Refused = &journal.SavedError{Msg: "no"} }))
 	if err != nil || cr.ID != id || !cr.Existing {
 		t.Fatalf("a create repeated: %+v, %v; want the child %s", cr, err, id)
 	}
@@ -115,13 +115,13 @@ func childGone(t *testing.T, h Harness) {
 // lost its lease is ErrLeaseLost and makes no run, whatever became of the
 // parent.
 func childLate(t *testing.T, h Harness) {
-	for what, moved := range map[string]func(f *fixture, p workflow.RunID, c engine.Claimed){
-		"parked": func(f *fixture, _ workflow.RunID, c engine.Claimed) { f.park(c, "pay#0", "kid") },
-		"claimed by another": func(f *fixture, p workflow.RunID, _ engine.Claimed) {
+	for what, moved := range map[string]func(f *fixture, p workflow.RunID, c backend.Claimed){
+		"parked": func(f *fixture, _ workflow.RunID, c backend.Claimed) { f.park(c, "pay#0", "kid") },
+		"claimed by another": func(f *fixture, p workflow.RunID, _ backend.Claimed) {
 			f.wait(f.lease + f.lease/4)
 			f.claimOne("parent", p)
 		},
-		"cancelled, its worker dead": func(f *fixture, p workflow.RunID, _ engine.Claimed) {
+		"cancelled, its worker dead": func(f *fixture, p workflow.RunID, _ backend.Claimed) {
 			f.wait(f.lease + f.lease/4)
 			f.cancel("a run whose worker is dead", p, true, nil)
 		},
@@ -164,7 +164,7 @@ func childDeadWorker(t *testing.T, h Harness) {
 // would run.
 func childVersion(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	any := func(nr *engine.NewRun) { nr.Version = 0 }
+	any := func(nr *backend.NewRun) { nr.Version = 0 }
 	p := f.one("parent")
 	c := f.claimOne("parent", p)
 	f.putCall(c, "pay#0", "child", "kid")
@@ -173,12 +173,12 @@ func childVersion(t *testing.T, h Harness) {
 	if n := len(f.records(p)); n != 1 {
 		t.Fatalf("the start left %d records, want the call alone: it is no refusal", n)
 	}
-	f.claimAs("n1", "child", 0, engine.ServedVersion{Version: 1})
+	f.claimAs("n1", "child", 0, backend.ServedVersion{Version: 1})
 	kid, err := f.createOne(f.child(c, "pay#0", "child", "kid", any))
 	f.no("start the child", err)
 	f.park(c, "pay#0", "kid")
 	f.done(f.claimOne("child", kid.ID))
-	f.claimAs("n1", "child", 0, engine.ServedVersion{Version: 2}) // the release after it
+	f.claimAs("n1", "child", 0, backend.ServedVersion{Version: 2}) // the release after it
 	c = f.again(family{parent: p})
 	_, err = f.callAgain(c, any)
 	f.no("the call made again", err)
@@ -204,13 +204,13 @@ func cancelDeadWorker(t *testing.T, h Harness) {
 // and no later claim moves it; Manual changes no row that exists.
 func manualRow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapFlowVersions)
-	claim := func(flow string, v int, manual bool) engine.FlowVersions {
+	f.need(backend.CapFlowVersions)
+	claim := func(flow string, v int, manual bool) backend.FlowVersions {
 		req := f.request("n1", 1)
-		req.Flows[flow], req.Manual = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: v}}}, manual
+		req.Flows[flow], req.Manual = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: v}}}, manual
 		_, _, err := f.be.Claim(f.ctx, req)
 		f.no("claim", err)
-		got, err := f.be.(engine.FlowVersioner).FlowVersion(f.ctx, engine.FlowVersionOp{Flow: flow})
+		got, err := f.be.(backend.FlowVersioner).FlowVersion(f.ctx, backend.FlowVersionOp{Flow: flow})
 		f.no("read the setting", err)
 		return got
 	}
@@ -220,7 +220,7 @@ func manualRow(t *testing.T, h Harness) {
 	if v := claim("man", 2, true); v.Current != 1 {
 		t.Errorf("a claim moved a manual row to version %d", v.Current)
 	}
-	if v, err := f.be.(engine.FlowVersioner).FlowVersion(f.ctx, engine.FlowVersionOp{Flow: "read"}); err != nil || v.Mode != "fleet" {
+	if v, err := f.be.(backend.FlowVersioner).FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "read"}); err != nil || v.Mode != "fleet" {
 		t.Errorf("a read of a flow with no row: %+v, %v", v, err)
 	}
 	if v := claim("read", 1, true); v.Mode != "set" {
@@ -236,11 +236,11 @@ func manualRow(t *testing.T, h Harness) {
 // that started last, whichever claims last.
 func latestDefaults(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapQueue)
+	f.need(backend.CapQueue)
 	base := f.now()
 	claim := func(node, queue string, since int) {
 		req := f.request(node, 0)
-		req.Flows["def"] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1, Queue: queue}}, Since: base.Add(time.Duration(since) * time.Second)}
+		req.Flows["def"] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1, Queue: queue}}, Since: base.Add(time.Duration(since) * time.Second)}
 		_, _, err := f.be.Claim(f.ctx, req)
 		f.no("claim", err)
 	}

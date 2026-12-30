@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
@@ -19,7 +19,7 @@ import (
 // later is taken (design 6.5: every write is fenced).
 func TestALateWriteOnARunACallerCancelled(t *testing.T) {
 	check := func(t *testing.T, b interface {
-		engine.Backend
+		backend.Backend
 		View(context.Context, journal.RunID) (journal.View, error)
 	}, clk *clock.Fake) {
 		ctx := context.Background()
@@ -63,7 +63,7 @@ func TestALateWriteOnARunACallerCancelled(t *testing.T) {
 func TestALateWriteOnARunItsClaimCancelled(t *testing.T) {
 	const runs = 24
 	check := func(t *testing.T, b interface {
-		engine.Backend
+		backend.Backend
 		View(context.Context, journal.RunID) (journal.View, error)
 	}, clk *clock.Fake) {
 		ctx := context.Background()

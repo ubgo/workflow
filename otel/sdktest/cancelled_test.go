@@ -9,6 +9,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 	wfotel "github.com/ubgo/workflow/otel"
 )
@@ -63,8 +64,8 @@ func TestRunCancelledDuringItsPass(t *testing.T) {
 			done := make(chan error, 1)
 			start := func() { go func() { done <- w.Start(wctx) }() }
 			if c.how == "dead" { // a claim whose worker is never heard of again
-				cs, _, err := be.Claim(ctx, engine.ClaimRequest{Node: "dead", Max: 1, Lease: lease, Holds: []string{"codec:json"},
-					Flows: map[string]engine.ServedFlow{"mid": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+				cs, _, err := be.Claim(ctx, backend.ClaimRequest{Node: "dead", Max: 1, Lease: lease, Holds: []string{"codec:json"},
+					Flows: map[string]backend.ServedFlow{"mid": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 				if err != nil || len(cs) != 1 {
 					t.Fatalf("claimed %d runs, %v", len(cs), err)
 				}

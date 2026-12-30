@@ -5,13 +5,14 @@ import (
 	"log/slog"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 // LimitWait is what a queued run waits for at a full limit, and who holds it.
 type LimitWait struct {
 	Key     string // "": the run waits for no limit
-	Max     Limit
+	Max     backend.Limit
 	Held    int           // how many runs hold a slot
 	Holders []LimitHolder // the first of them by run id, ten at most
 }
@@ -53,16 +54,16 @@ func (e *Engine) LimitWait(ctx context.Context, ref workflow.RunRef) (LimitWait,
 	return e.limitWait(ctx, row)
 }
 
-func (e *Engine) limitWait(ctx context.Context, row RunRow) (LimitWait, error) {
-	lim, ok := e.be.(Limiter)
-	if !ok || !e.Has(CapLimits) {
-		return LimitWait{}, unsupported(CapLimits)
+func (e *Engine) limitWait(ctx context.Context, row backend.RunRow) (LimitWait, error) {
+	lim, ok := e.be.(backend.Limiter)
+	if !ok || !e.Has(backend.CapLimits) {
+		return LimitWait{}, backend.Unsupported(backend.CapLimits)
 	}
 	if row.FullKey == "" {
 		return LimitWait{}, nil
 	}
 	w := LimitWait{Key: row.FullKey}
-	var rows []RunRow
+	var rows []backend.RunRow
 	err := e.backend(ctx, "Holders", func(ctx context.Context) (err error) {
 		if _, w.Max, err = lim.Holding(ctx, w.Key); err != nil {
 			return err
@@ -85,7 +86,7 @@ func (e *Engine) limitWait(ctx context.Context, row RunRow) (LimitWait, error) {
 
 // childOf is the key of the child a parked run waits for, or of the Spawn whose
 // children it waits for; "" for none.
-func childOf(r RunRow) string {
+func childOf(r backend.RunRow) string {
 	if r.Status != journal.RunWaiting {
 		return ""
 	}
@@ -102,7 +103,7 @@ func childOf(r RunRow) string {
 
 // waitsOnlyFor reports whether a parked run waits for this child, or for the
 // group it is in, and for nothing else that could wake it.
-func waitsOnlyFor(up, child RunRow) bool {
+func waitsOnlyFor(up, child backend.RunRow) bool {
 	for _, w := range up.Waits {
 		at, group := journal.AddressOf(w.Signal)
 		if !w.Until.IsZero() || !(w.Child != "" && w.Child == child.Key || group && child.Parent.Answers(at)) {
@@ -115,14 +116,14 @@ func waitsOnlyFor(up, child RunRow) bool {
 // waitingAbove are the parents above the run that wait, each for the child on
 // the way down to it. The walk ends at the first that does not, and it is made
 // only when a holder waits for a child at all.
-func (e *Engine) waitingAbove(ctx context.Context, row RunRow, holders []RunRow) (map[workflow.RunID]bool, error) {
+func (e *Engine) waitingAbove(ctx context.Context, row backend.RunRow, holders []backend.RunRow) (map[workflow.RunID]bool, error) {
 	above := map[workflow.RunID]bool{}
 	waits := false
 	for _, h := range holders {
 		waits = waits || childOf(h) != ""
 	}
 	for waits && row.Parent != nil && !row.Parent.Detached {
-		var up RunRow
+		var up backend.RunRow
 		err := e.backend(ctx, "Get", func(ctx context.Context) (err error) {
 			up, err = e.be.Get(ctx, workflow.RunRef{ID: row.Parent.Run})
 			return err
@@ -147,12 +148,12 @@ const fullKeysARound = 100
 // run holds, and then all of them wait for ever. A holder is told once a key,
 // until it is seen no more. seen is what the last round told, updated in place.
 func (w *Worker) reportLimitWaits(ctx context.Context, seen map[string]bool) {
-	lim, ok := w.e.be.(Limiter)
-	if !ok || !w.e.Has(CapLimits) {
+	lim, ok := w.e.be.(backend.Limiter)
+	if !ok || !w.e.Has(backend.CapLimits) {
 		return
 	}
 	now := map[string]bool{}
-	var rows []RunRow
+	var rows []backend.RunRow
 	err := w.e.backend(ctx, "Waiters", func(ctx context.Context) (err error) { rows, err = lim.Waiters(ctx, "", fullKeysARound); return err })
 	for _, row := range rows {
 		if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -60,7 +61,7 @@ func takeSchedule[In, Out any](ctx context.Context, eng *engine.Engine, flow wor
 
 // missed returns the ticks after since and before the first one of the new
 // schedule that nobody fired.
-func missed(row engine.ScheduleRow, since time.Time, fired func(time.Time) bool) ([]time.Time, error) {
+func missed(row backend.ScheduleRow, since time.Time, fired func(time.Time) bool) ([]time.Time, error) {
 	if since.IsZero() || !since.Before(row.Next) {
 		return nil, fmt.Errorf("schedule %s: no ticks can be missed since %v", row.Def.Name, since)
 	}
@@ -88,7 +89,7 @@ func leaveSchedule(ctx context.Context, eng *engine.Engine, def workflow.Schedul
 	if err := eng.DeleteSchedule(ctx, def.Flow, def.Name); err != nil && !errors.Is(err, workflow.ErrNotFound) {
 		return err
 	}
-	_, err := eng.CancelMatching(ctx, engine.RunQuery{Flow: def.Flow, Statuses: []workflow.RunStatus{workflow.StatusQueued}})
+	_, err := eng.CancelMatching(ctx, backend.RunQuery{Flow: def.Flow, Statuses: []workflow.RunStatus{workflow.StatusQueued}})
 	return err
 }
 
@@ -224,7 +225,7 @@ func TestTakeScheduleBesideAnother(t *testing.T) {
 
 // A since that cannot be right is an error, not an empty list.
 func TestSinceMustBeRight(t *testing.T) {
-	row := engine.ScheduleRow{Next: quarter(1, 21, 0), Def: workflow.ScheduleDef{Name: "s", Spec: cron.Spec{Expr: "0 0 1 1 *"}}}
+	row := backend.ScheduleRow{Next: quarter(1, 21, 0), Def: workflow.ScheduleDef{Name: "s", Spec: cron.Spec{Expr: "0 0 1 1 *"}}}
 	for _, since := range []time.Time{{}, quarter(1, 21, 0), quarter(2, 20, 0)} {
 		if _, err := missed(row, since, func(time.Time) bool { return false }); err == nil {
 			t.Errorf("since %v: no error", since)
@@ -234,7 +235,7 @@ func TestSinceMustBeRight(t *testing.T) {
 
 // A limit that is reached is an error, not a shorter list.
 func TestTooManyMissedTicks(t *testing.T) {
-	row := engine.ScheduleRow{Next: quarter(1, 23, 0), Def: workflow.ScheduleDef{Name: "s", Spec: cron.Spec{Expr: "@every 1s"}}}
+	row := backend.ScheduleRow{Next: quarter(1, 23, 0), Def: workflow.ScheduleDef{Name: "s", Spec: cron.Spec{Expr: "@every 1s"}}}
 	if ticks, err := missed(row, quarter(1, 20, 0), func(time.Time) bool { return false }); err == nil {
 		t.Errorf("%d ticks and no error", len(ticks))
 	}

@@ -10,7 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -46,12 +46,12 @@ func (r *wakeRig) create(flow string) workflow.RunID {
 }
 
 // claim claims up to n runs of the flows.
-func (r *wakeRig) claim(n int, flows ...string) []engine.Claimed {
+func (r *wakeRig) claim(n int, flows ...string) []backend.Claimed {
 	r.t.Helper()
 	req := planClaim(n)
-	req.Flows = map[string]engine.ServedFlow{}
+	req.Flows = map[string]backend.ServedFlow{}
 	for _, f := range flows {
-		req.Flows[f] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}}}
+		req.Flows[f] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}
 	}
 	cs, _, err := r.be.Claim(r.ctx, req)
 	if err != nil {
@@ -60,9 +60,9 @@ func (r *wakeRig) claim(n int, flows ...string) []engine.Claimed {
 	return cs
 }
 
-func (r *wakeRig) admit(c engine.Claimed, keys ...string) bool {
+func (r *wakeRig) admit(c backend.Claimed, keys ...string) bool {
 	r.t.Helper()
-	a := engine.Admission{Run: c.Row.ID, Lease: c.Lease}
+	a := backend.Admission{Run: c.Row.ID, Lease: c.Lease}
 	for _, k := range keys {
 		a.Keys = append(a.Keys, journal.LimitKey{Key: k, Max: 1})
 	}
@@ -73,7 +73,7 @@ func (r *wakeRig) admit(c engine.Claimed, keys ...string) bool {
 	return ok
 }
 
-func (r *wakeRig) settle(c engine.Claimed, s journal.Settlement) {
+func (r *wakeRig) settle(c backend.Claimed, s journal.Settlement) {
 	r.t.Helper()
 	s.Run = c.Row.ID
 	if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
@@ -83,7 +83,7 @@ func (r *wakeRig) settle(c engine.Claimed, s journal.Settlement) {
 
 // holder makes a run of flow that holds "ws", then n waiters of flows[i%len]
 // in order, refused for "ws".
-func (r *wakeRig) holder(flow string, waiters ...string) engine.Claimed {
+func (r *wakeRig) holder(flow string, waiters ...string) backend.Claimed {
 	r.t.Helper()
 	r.create(flow)
 	h := r.claim(1, flow)
@@ -117,26 +117,26 @@ var doneSettle = journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)
 // tenant's key, admitted without the shared one, given back without an
 // admission, or failed before one, passes the wake on, until the last waiter runs.
 func TestRefusedWaiterPassesTheWakeOn(t *testing.T) {
-	leaves := map[string]func(r *wakeRig, c engine.Claimed){
-		"refused on its second key": func(r *wakeRig, c engine.Claimed) {
+	leaves := map[string]func(r *wakeRig, c backend.Claimed){
+		"refused on its second key": func(r *wakeRig, c backend.Claimed) {
 			if r.admit(c, "ws", "stopped") {
 				r.t.Fatal("a run was admitted under a cap of 0")
 			}
 		},
-		"names the key no more": func(r *wakeRig, c engine.Claimed) {
+		"names the key no more": func(r *wakeRig, c backend.Claimed) {
 			if r.admit(c, "stopped") {
 				r.t.Fatal("a run was admitted under a cap of 0")
 			}
 		},
-		"admitted without the key": func(r *wakeRig, c engine.Claimed) { // and runs on
+		"admitted without the key": func(r *wakeRig, c backend.Claimed) { // and runs on
 			if !r.admit(c, "own:"+string(c.Row.ID)) {
 				r.t.Fatal("a run was refused on a key of its own")
 			}
 		},
-		"given back for later": func(r *wakeRig, c engine.Claimed) {
+		"given back for later": func(r *wakeRig, c backend.Claimed) {
 			r.settle(c, journal.Settlement{Abandon: true, DueAt: time.Now().Add(time.Hour)})
 		},
-		"failed before its admission": func(r *wakeRig, c engine.Claimed) {
+		"failed before its admission": func(r *wakeRig, c backend.Claimed) {
 			r.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 		},
 	}
@@ -144,11 +144,11 @@ func TestRefusedWaiterPassesTheWakeOn(t *testing.T) {
 		for name, leave := range leaves {
 			t.Run(name, func(t *testing.T) {
 				r := newWakeRig(t, e)
-				if err := r.be.SetLimit(r.ctx, "stopped", engine.Max(0)); err != nil {
+				if err := r.be.SetLimit(r.ctx, "stopped", backend.Max(0)); err != nil {
 					t.Fatal(err)
 				}
 				h := r.holder("plan", append(times(20, "plan"), "plan")...)
-				page, err := r.be.Query(r.ctx, engine.RunQuery{Flow: "plan", Statuses: []workflow.RunStatus{journal.RunQueued}})
+				page, err := r.be.Query(r.ctx, backend.RunQuery{Flow: "plan", Statuses: []workflow.RunStatus{journal.RunQueued}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -206,7 +206,7 @@ func TestUnpauseRacesTheEndOfAHolder(t *testing.T) {
 	}
 	r := newWakeRig(t, enginetest.Postgres(dsn))
 	h := r.holder("other", "plan", "plan")
-	if err := r.be.SetPaused(r.ctx, engine.PauseTarget{Flow: "plan"}, true); err != nil {
+	if err := r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "plan"}, true); err != nil {
 		t.Fatal(err)
 	}
 	table := runsTable(r.e, r.loc)
@@ -222,7 +222,7 @@ func TestUnpauseRacesTheEndOfAHolder(t *testing.T) {
 		_, _ = r.s.DB().ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE")
 	})
 	unpaused := make(chan error, 1)
-	go func() { unpaused <- r.be.SetPaused(r.ctx, engine.PauseTarget{Flow: "plan"}, false) }()
+	go func() { unpaused <- r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "plan"}, false) }()
 	until(t, r.ctx, "the unpause to judge its waiters", func() bool {
 		var n int
 		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+table+"%'").Scan(&n)
@@ -272,7 +272,7 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 	r.ctx = ctx
 	const loops = 4
 	h := r.holder("plan", append(times(60, "bulk"), times(12, "one")...)...)
-	page, err := r.be.Query(ctx, engine.RunQuery{Flow: "one"})
+	page, err := r.be.Query(ctx, backend.RunQuery{Flow: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 		})
 	}
 	time.Sleep(100 * time.Millisecond) // the loops are under way: the cancels meet every step of theirs
-	if n, _, err := r.be.CancelMatching(ctx, engine.RunQuery{Flow: "bulk"}); err != nil || n != 60 {
+	if n, _, err := r.be.CancelMatching(ctx, backend.RunQuery{Flow: "bulk"}); err != nil || n != 60 {
 		t.Errorf("cancelled %d of 60 waiters: %v", n, err)
 	}
 	for i, row := range page.Runs {
@@ -438,7 +438,7 @@ func TestAWaiterLetGoInBetweenLosesNoOffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := make(chan error, 1)
-	go func() { set <- r.be.SetLimit(r.ctx, "ws", engine.Max(2)) }()
+	go func() { set <- r.be.SetLimit(r.ctx, "ws", backend.Max(2)) }()
 	until(t, r.ctx, "the offer", func() bool {
 		var n int
 		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+table+"%'").Scan(&n)
@@ -489,7 +489,7 @@ func TestALiftedCapWritesEachWaiterOnce(t *testing.T) {
 	}
 	r := newWakeRig(t, enginetest.Postgres(dsn))
 	r.holder("other", times(400, "plan")...)
-	if err := r.be.SetLimit(r.ctx, "ws", engine.NoLimit); err != nil {
+	if err := r.be.SetLimit(r.ctx, "ws", backend.NoLimit); err != nil {
 		t.Fatal(err)
 	}
 	cs := r.claim(1, "plan")

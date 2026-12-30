@@ -4,12 +4,12 @@ import (
 	"slices"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 // pruneOld prunes the old generations of up to N live runs, the oldest first.
-func (b *Backend) pruneOld(req engine.PruneRequest) error {
+func (b *Backend) pruneOld(req backend.PruneRequest) error {
 	n, ids := 0, b.sortedIDs()
 	kids := map[workflow.RunID][]workflow.RunID{} // by the run that made them: a child let go has no link
 	for _, id := range ids {

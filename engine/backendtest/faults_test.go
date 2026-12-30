@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/memory"
 )
@@ -37,7 +37,7 @@ var faults = slices.Concat(createFaults, childFaults, claimFaults, settleFaults,
 const faultEnv = "WF_BACKEND_FAULT"
 
 func suiteOf(t *testing.T, f fault) {
-	backendtest.Suite(t, backendtest.Harness{New: func(_ *testing.T, c clock.Clock) engine.Backend {
+	backendtest.Suite(t, backendtest.Harness{New: func(_ *testing.T, c clock.Clock) backend.Backend {
 		b := memory.New(memory.WithClock(c))
 		return &faulty{Backend: b, on: f.on(b)}
 	}})

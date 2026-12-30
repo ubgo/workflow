@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -23,7 +23,7 @@ import (
 // ends, and a run that holds a slot of it cannot end or renew its lease
 // meanwhile: commit well within the workers' lease. On SQLite this is so for
 // every start and every worker.
-func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRun) (out []engine.Created, err error) {
+func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRun) (out []backend.Created, err error) {
 	if tx == nil {
 		return nil, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
 	}
@@ -39,7 +39,7 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRun
 	// must still go, or the app's commit starts a run it was told it has not.
 	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWithin)
 	defer cancel()
-	if err != nil || !slices.ContainsFunc(out, func(c engine.Created) bool { return !c.Existing }) {
+	if err != nil || !slices.ContainsFunc(out, func(c backend.Created) bool { return !c.Existing }) {
 		if _, back := tx.ExecContext(after, "ROLLBACK TO SAVEPOINT "+startPoint); back != nil {
 			return nil, errors.Join(err, ignoreDone(back))
 		}

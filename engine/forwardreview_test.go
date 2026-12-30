@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -19,7 +19,7 @@ func bankAct(name string, fn func(string)) keyedFn {
 
 func (r *rig) only(flow string) workflow.RunRef {
 	r.t.Helper()
-	pg, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: flow})
+	pg, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: flow})
 	if err != nil || len(pg.Runs) != 1 {
 		r.t.Fatal(flow, err, len(pg.Runs))
 	}
@@ -69,7 +69,7 @@ func TestForwardParcelResetAloneAfterTheRefund(t *testing.T) {
 	h, _ := order.Start(r.ctx, r.eng, in{ID: "o1"}, workflow.Key("o1"))
 	var kid workflow.RunRef
 	r.eventually("a parcel fails", func() bool {
-		pg, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "f4-parcel"})
+		pg, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "f4-parcel"})
 		for _, x := range pg.Runs {
 			if err == nil && x.Status == journal.RunFailed {
 				kid = workflow.RunRef{Flow: "f4-parcel", ID: x.ID}

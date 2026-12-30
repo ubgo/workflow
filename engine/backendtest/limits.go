@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -22,16 +22,16 @@ func init() {
 }
 
 // limiter is the backend's Limiter, or the case is skipped.
-func (f *fixture) limiter() engine.Limiter {
+func (f *fixture) limiter() backend.Limiter {
 	f.t.Helper()
-	f.need(engine.CapLimits)
-	return f.be.(engine.Limiter)
+	f.need(backend.CapLimits)
+	return f.be.(backend.Limiter)
 }
 
 // admit asks for the claimed run's slots under the keys.
-func (f *fixture) admit(c engine.Claimed, max map[string]engine.Limit, keys ...journal.LimitKey) bool {
+func (f *fixture) admit(c backend.Claimed, max map[string]backend.Limit, keys ...journal.LimitKey) bool {
 	f.t.Helper()
-	ok, _, err := f.limiter().Admit(f.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: keys, Max: max})
+	ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: keys, Max: max})
 	if err != nil {
 		f.t.Fatalf("admit %s: %v", c.Row.ID, err)
 	}
@@ -56,7 +56,7 @@ func limitsConcurrent(t *testing.T, h Harness) {
 		go func() {
 			defer wg.Done()
 			for {
-				var cs []engine.Claimed
+				var cs []backend.Claimed
 				if !within(limit, func() bool {
 					cs, _, _ = f.be.Claim(f.ctx, f.request(fmt.Sprintf("w%d", i), 1, "lim"))
 					looks.Add(1)
@@ -65,7 +65,7 @@ func limitsConcurrent(t *testing.T, h Harness) {
 					return
 				}
 				c := cs[0]
-				ok, _, err := lim.Admit(f.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{key}})
+				ok, _, err := lim.Admit(f.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{key}})
 				if err != nil {
 					t.Error(err)
 					return
@@ -165,13 +165,13 @@ func limitsCancelled(t *testing.T, h Harness) {
 func limitsMaxOf(t *testing.T, h Harness) {
 	cases := []struct {
 		name  string
-		answr map[string]engine.Limit
+		answr map[string]backend.Limit
 		want  int
 	}{
-		{"no-limit", map[string]engine.Limit{"plan:a": engine.NoLimit}, 4},
-		{"max-0", map[string]engine.Limit{"plan:a": engine.Max(0)}, 0},
+		{"no-limit", map[string]backend.Limit{"plan:a": backend.NoLimit}, 4},
+		{"max-0", map[string]backend.Limit{"plan:a": backend.Max(0)}, 0},
 		{"no-answer", nil, 2},
-		{"invalid-answer", map[string]engine.Limit{"plan:a": engine.Max(-1)}, 2},
+		{"invalid-answer", map[string]backend.Limit{"plan:a": backend.Max(-1)}, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

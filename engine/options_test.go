@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -17,10 +18,10 @@ func TestNeedsRefusesABackendWithoutTheAbility(t *testing.T) {
 	var n atomic.Int32
 	fl := plain("needy", &n)
 	eng := engine.New(noPrune{memory.New()})
-	if err := eng.Worker(engine.Needs(engine.CapPrune)).Register(fl); !errors.Is(err, workflow.ErrUnsupported) {
+	if err := eng.Worker(engine.Needs(backend.CapPrune)).Register(fl); !errors.Is(err, workflow.ErrUnsupported) {
 		t.Fatalf("Register says %v, want ErrUnsupported", err)
 	}
-	if err := engine.New(memory.New()).Worker(engine.Needs(engine.CapPrune)).Register(fl); err != nil {
+	if err := engine.New(memory.New()).Worker(engine.Needs(backend.CapPrune)).Register(fl); err != nil {
 		t.Fatal(err)
 	}
 }

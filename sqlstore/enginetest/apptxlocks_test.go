@@ -10,13 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 )
 
 // oneAtATime is a run under a key that takes one run and refuses the next.
-func oneAtATime() engine.NewRun {
+func oneAtATime() backend.NewRun {
 	nr := planRun()
 	nr.Limits = []journal.LimitKey{{Key: "reindex", Max: 1, SkipWhenFull: true}}
 	return nr
@@ -31,19 +31,19 @@ func TestAStartThatMakesNothingLocksNothing(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		want error
-		runs func(running engine.NewRun) []engine.NewRun
+		runs func(running backend.NewRun) []backend.NewRun
 	}{
-		{"skipped", workflow.ErrSkipped, func(engine.NewRun) []engine.NewRun { return []engine.NewRun{oneAtATime()} }},
-		{"skipped after another", workflow.ErrSkipped, func(engine.NewRun) []engine.NewRun { return []engine.NewRun{planRun(), oneAtATime()} }},
-		{"the key's run", nil, func(running engine.NewRun) []engine.NewRun {
+		{"skipped", workflow.ErrSkipped, func(backend.NewRun) []backend.NewRun { return []backend.NewRun{oneAtATime()} }},
+		{"skipped after another", workflow.ErrSkipped, func(backend.NewRun) []backend.NewRun { return []backend.NewRun{planRun(), oneAtATime()} }},
+		{"the key's run", nil, func(running backend.NewRun) []backend.NewRun {
 			again := oneAtATime()
 			again.Key = running.Key
-			return []engine.NewRun{again}
+			return []backend.NewRun{again}
 		}},
-		{"the key's run with another input", journal.ErrKeyConflict, func(running engine.NewRun) []engine.NewRun {
+		{"the key's run with another input", journal.ErrKeyConflict, func(running backend.NewRun) []backend.NewRun {
 			again := oneAtATime()
 			again.Key, again.Input, again.InputFP = running.Key, []byte(`{"n":2}`), "sha256:other"
-			return []engine.NewRun{again}
+			return []backend.NewRun{again}
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -60,7 +60,7 @@ func TestAStartThatMakesNothingLocksNothing(t *testing.T) {
 			if err != nil || len(cs) != 1 {
 				t.Fatalf("claimed %d runs, %v", len(cs), err)
 			}
-			if ok, _, err := be.Admit(ctx, engine.Admission{Run: job.ID, Lease: cs[0].Lease, Keys: job.Limits}); err != nil || !ok {
+			if ok, _, err := be.Admit(ctx, backend.Admission{Run: job.ID, Lease: cs[0].Lease, Keys: job.Limits}); err != nil || !ok {
 				t.Fatalf("admit: %v, %v", ok, err)
 			}
 			tx, err := s.DB().BeginTx(ctx, nil)
@@ -135,7 +135,7 @@ func TestStartTxWantsReadCommitted(t *testing.T) {
 			if err := tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
-			if rows, err := be.Query(ctx, engine.RunQuery{}); err != nil || len(rows.Runs) != 1 {
+			if rows, err := be.Query(ctx, backend.RunQuery{}); err != nil || len(rows.Runs) != 1 {
 				t.Errorf("%d runs (%v), want the first alone", len(rows.Runs), err)
 			}
 		})

@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -47,7 +49,7 @@ func TestRetentionPrunes(t *testing.T) {
 }
 
 // noPrune hides the memory backend's Pruner.
-type noPrune struct{ engine.Backend }
+type noPrune struct{ backend.Backend }
 
 // A worker refuses to start with a retention its backend cannot prune.
 func TestRetentionNeedsPrune(t *testing.T) {
@@ -58,7 +60,7 @@ func TestRetentionNeedsPrune(t *testing.T) {
 	if err := w.Register(plain("p", &n)); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Start(r.ctx); !errors.Is(err, engine.ErrUnsupported) {
+	if err := w.Start(r.ctx); !errors.Is(err, workflow.ErrUnsupported) {
 		t.Fatalf("start with retention and no Pruner: %v, want ErrUnsupported", err)
 	}
 }

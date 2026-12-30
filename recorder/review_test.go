@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/recorder"
 )
@@ -60,8 +60,8 @@ func TestResumedFailureCopiesNewError(t *testing.T) {
 // Every part of a row that says it changed is in the fingerprint; the error
 // only as a hash.
 func TestFingerprintParts(t *testing.T) {
-	base := func() engine.RunRow {
-		return engine.RunRow{ID: "r", Pin: 1, Instance: "i1", Generation: 1, Attempt: 1, Records: 3, Status: workflow.StatusFailed,
+	base := func() backend.RunRow {
+		return backend.RunRow{ID: "r", Pin: 1, Instance: "i1", Generation: 1, Attempt: 1, Records: 3, Status: workflow.StatusFailed,
 			Err: &journal.SavedError{Msg: "card 4242 declined", Code: "permanent"}}
 	}
 	fp := recorder.Fingerprint(base())
@@ -71,17 +71,17 @@ func TestFingerprintParts(t *testing.T) {
 	if strings.Contains(fp, "4242") || len(fp) > 200 {
 		t.Fatalf("fingerprint %q", fp)
 	}
-	for name, change := range map[string]func(*engine.RunRow){
-		"status":     func(r *engine.RunRow) { r.Status = workflow.StatusChanged },
-		"version":    func(r *engine.RunRow) { r.Pin++ },
-		"instance":   func(r *engine.RunRow) { r.Instance = "i2" },
-		"generation": func(r *engine.RunRow) { r.Generation++ },
-		"attempt":    func(r *engine.RunRow) { r.Attempt++ },
-		"records":    func(r *engine.RunRow) { r.Records++ },
-		"ended":      func(r *engine.RunRow) { r.Ended = t0 },
-		"message":    func(r *engine.RunRow) { r.Err.Msg = "card 4243 declined" },
-		"code":       func(r *engine.RunRow) { r.Err.Code = "timeout" },
-		"no error":   func(r *engine.RunRow) { r.Err = nil },
+	for name, change := range map[string]func(*backend.RunRow){
+		"status":     func(r *backend.RunRow) { r.Status = workflow.StatusChanged },
+		"version":    func(r *backend.RunRow) { r.Pin++ },
+		"instance":   func(r *backend.RunRow) { r.Instance = "i2" },
+		"generation": func(r *backend.RunRow) { r.Generation++ },
+		"attempt":    func(r *backend.RunRow) { r.Attempt++ },
+		"records":    func(r *backend.RunRow) { r.Records++ },
+		"ended":      func(r *backend.RunRow) { r.Ended = t0 },
+		"message":    func(r *backend.RunRow) { r.Err.Msg = "card 4243 declined" },
+		"code":       func(r *backend.RunRow) { r.Err.Code = "timeout" },
+		"no error":   func(r *backend.RunRow) { r.Err = nil },
 	} {
 		row := base()
 		change(&row)
@@ -94,7 +94,7 @@ func TestFingerprintParts(t *testing.T) {
 // The error in a kept sync mark is hashed after redaction, so the mark cannot
 // be used to test guesses of what was redacted.
 func TestSyncedHashesRedactedError(t *testing.T) {
-	row := engine.RunRow{ID: "r1", Flow: "f", Status: workflow.StatusFailed, Err: &journal.SavedError{Msg: "card 4242 declined"}}
+	row := backend.RunRow{ID: "r1", Flow: "f", Status: workflow.StatusFailed, Err: &journal.SavedError{Msg: "card 4242 declined"}}
 	mask := recorder.RedactFunc(func(_ recorder.PayloadInfo, b []byte) []byte {
 		return []byte(strings.ReplaceAll(string(b), "4242", "****"))
 	})
@@ -288,7 +288,7 @@ func TestJSONPathsKeepsNumbers(t *testing.T) {
 // A line the library wrote on the run's page is copied, with no instance.
 func TestPageLinesCopied(t *testing.T) {
 	r := newRig(t, rigOpts{noWorker: true, rec: []recorder.Option{recorder.Events(1 << 10)}})
-	row := engine.RunRow{ID: "r1", Flow: "f", Instance: "i1", Status: workflow.StatusDone, Ended: t0}
+	row := backend.RunRow{ID: "r1", Flow: "f", Instance: "i1", Status: workflow.StatusDone, Ended: t0}
 	pass(t, r.rec, &viewSource{row: row, view: journal.View{Run: "r1", Flow: "f", Instance: "i1", Status: row.Status, Ended: t0,
 		Page: []journal.Record{{Key: "~page#0", Kind: journal.KindEvent, Status: journal.StatusDone, Attempt: 1, Output: []byte(`{"msg":"child r2 cancelled"}`)}}}})
 	line, ok := call(r.run("r1"), "~page#0")

@@ -7,18 +7,19 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 // stopInClaim ends the worker's ctx while a claim is in flight, and counts the
 // claims that are asked for afterwards.
 type stopInClaim struct {
-	engine.Backend
+	backend.Backend
 	stop  atomic.Pointer[context.CancelFunc]
 	after atomic.Int32
 }
 
-func (b *stopInClaim) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (b *stopInClaim) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if ctx.Err() != nil {
 		b.after.Add(1)
 	}

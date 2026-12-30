@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -21,9 +21,9 @@ func eachStretch(change func(v *journal.View, s *journal.Stretch)) func(*memory.
 }
 
 // oldPrune is a fault that changes what a prune is asked, or answers.
-func oldPrune(ask func(*engine.PruneRequest), answer func(int) int) func(*memory.Backend) on {
+func oldPrune(ask func(*backend.PruneRequest), answer func(int) int) func(*memory.Backend) on {
 	return func(b *memory.Backend) on {
-		return on{prune: func(ctx context.Context, req engine.PruneRequest) (int, error) {
+		return on{prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
 			ask(&req)
 			n, err := b.Prune(ctx, req)
 			return answer(n), err
@@ -35,7 +35,7 @@ func as(n int) int { return n }
 
 var oldgenFaults = []fault{
 	{"no old generation is pruned", []string{"oldgens/a-live-run-keeps-a-line", "oldgens/a-line-for-each-attempt", "oldgens/a-running-pass-notices-nothing", "oldgens/lets-its-children-go"},
-		oldPrune(func(r *engine.PruneRequest) { r.Before = time.Time{} }, as)},
+		oldPrune(func(r *backend.PruneRequest) { r.Before = time.Time{} }, as)},
 	{"a line does not say what stood", []string{"oldgens/a-live-run-keeps-a-line", "oldgens/a-line-for-each-attempt", "oldgens/not-while-a-run-below-is-not-final"}, eachStretch(func(_ *journal.View, s *journal.Stretch) {
 		if s.Pruned != nil {
 			s.Pruned.Stood = false
@@ -61,7 +61,7 @@ var oldgenFaults = []fault{
 	}})},
 	{"a prune ends the lease of the pass", []string{"oldgens/a-running-pass-notices-nothing"}, func(b *memory.Backend) on {
 		pruned := false
-		return on{prune: func(ctx context.Context, req engine.PruneRequest) (int, error) {
+		return on{prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
 			pruned = true
 			return b.Prune(ctx, req)
 		},
@@ -72,7 +72,7 @@ var oldgenFaults = []fault{
 				return b.Put(ctx, id, l, recs...)
 			}}
 	}},
-	{"a generation goes before the cut-off", []string{"oldgens/not-before-the-cut-off"}, oldPrune(func(r *engine.PruneRequest) { r.Before = r.Before.Add(time.Hour) }, as)},
+	{"a generation goes before the cut-off", []string{"oldgens/not-before-the-cut-off"}, oldPrune(func(r *backend.PruneRequest) { r.Before = r.Before.Add(time.Hour) }, as)},
 	{"a stopped run loses its generations", []string{"oldgens/not-of-a-run-that-stopped"}, eachStretch(func(v *journal.View, s *journal.Stretch) {
 		if v.Status == journal.RunFailed || v.Status == journal.RunChanged {
 			s.Records, s.Pruned = nil, &journal.PrunedStretch{}
@@ -85,12 +85,12 @@ var oldgenFaults = []fault{
 	})},
 	{"a view does not say that the run was let go", []string{"oldgens/what-it-called-stays-as-it-is"}, always(on{view: func(v *journal.View) { v.LetGo = false }})},
 	{"a run let go starts again on its own", []string{"oldgens/what-it-called-stays-as-it-is"}, always(on{forgives: "Reset"})},
-	{"a child let go is never held again", []string{"oldgens/a-child-asked-for-again-is-held-again"}, row(func(r *engine.RunRow) {
+	{"a child let go is never held again", []string{"oldgens/a-child-asked-for-again-is-held-again"}, row(func(r *backend.RunRow) {
 		if r.Parent != nil && r.Attempt == 2 && r.Status.Ended() {
 			r.Attempt = 0
 		}
 	})},
-	{"a child whose call failed is gone", []string{"oldgens/a-failed-call-still-names-its-child"}, row(func(r *engine.RunRow) {
+	{"a child whose call failed is gone", []string{"oldgens/a-failed-call-still-names-its-child"}, row(func(r *backend.RunRow) {
 		if r.Flow == "child" && r.Status.Ended() {
 			r.Instance = ""
 		}
@@ -107,7 +107,7 @@ var oldgenFaults = []fault{
 	}})},
 	{"a prune takes the answer an older attempt needs", []string{"oldgens/not-while-an-older-attempt-needs-it"}, func(b *memory.Backend) on {
 		pruned := false
-		return on{prune: func(ctx context.Context, req engine.PruneRequest) (int, error) {
+		return on{prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
 			pruned = true
 			return b.Prune(ctx, req)
 		},
@@ -117,7 +117,7 @@ var oldgenFaults = []fault{
 				}
 			}}
 	}},
-	{"a prune of old generations has no bound", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(r *engine.PruneRequest) { r.N = 1000 }, as)},
-	{"a prune counts generations", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(*engine.PruneRequest) {}, func(n int) int { return n + 1 })},
-	{"a start again forgets the signals it lost", []string{"child/lost-signals-fail-the-call"}, newRun(func(nr *engine.NewRun) { nr.DropSignals = true })},
+	{"a prune of old generations has no bound", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(r *backend.PruneRequest) { r.N = 1000 }, as)},
+	{"a prune counts generations", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(*backend.PruneRequest) {}, func(n int) int { return n + 1 })},
+	{"a start again forgets the signals it lost", []string{"child/lost-signals-fail-the-call"}, newRun(func(nr *backend.NewRun) { nr.DropSignals = true })},
 }

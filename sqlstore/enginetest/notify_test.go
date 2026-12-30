@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
@@ -122,8 +123,8 @@ func TestNotifyWakesOtherProcesses(t *testing.T) {
 	l := newHeard(listenDB)
 	a := e.Open(t, loc, sqlstore.WithListener(l))
 	b := e.Open(t, loc) // another process: it only writes
-	if !a.Backend().Has(engine.CapNotify) || b.Backend().Has(engine.CapNotify) {
-		t.Fatalf("CapNotify: with a listener %v, without %v", a.Backend().Has(engine.CapNotify), b.Backend().Has(engine.CapNotify))
+	if !a.Backend().Has(backend.CapNotify) || b.Backend().Has(backend.CapNotify) {
+		t.Fatalf("CapNotify: with a listener %v, without %v", a.Backend().Has(backend.CapNotify), b.Backend().Has(backend.CapNotify))
 	}
 	engA := engine.New(a.Backend(), engine.Poll(slowPoll), engine.Node("listener"))
 	wA := engA.Worker()
@@ -168,7 +169,7 @@ func TestStartTx(t *testing.T) {
 		fl := workflow.Define("start-tx", func(ctx workflow.Ctx, in string) (string, error) { return "did " + in, nil })
 		s := e.Open(t, e.Loc(t))
 		eng := engine.New(s.Backend(), engine.Poll(slowPoll), engine.Node("tx"))
-		if !eng.Has(engine.CapTx) {
+		if !eng.Has(backend.CapTx) {
 			t.Fatal("sqlstore does not claim CapTx")
 		}
 		w := eng.Worker()
@@ -254,7 +255,7 @@ func TestListenerOptions(t *testing.T) {
 		t.Fatalf("a nil Listener: %v, want ErrInvalid", err)
 	}
 	s := enginetest.SQLite().Open(t, path)
-	if s.Backend().Has(engine.CapNotify) {
+	if s.Backend().Has(backend.CapNotify) {
 		t.Fatal("a SQLite store claims CapNotify")
 	}
 	if err := s.Backend().Listen(context.Background(), func() {}); !errors.Is(err, sqlstore.ErrInvalid) {

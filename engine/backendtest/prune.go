@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -14,16 +14,16 @@ func init() {
 	register("prune/never-a-child-a-live-run-points-at", pruneChild)
 }
 
-func (f *fixture) pruner() engine.Pruner {
+func (f *fixture) pruner() backend.Pruner {
 	f.t.Helper()
-	f.need(engine.CapPrune)
-	return f.be.(engine.Pruner)
+	f.need(backend.CapPrune)
+	return f.be.(backend.Pruner)
 }
 
 func (f *fixture) prune(n int) int {
 	f.t.Helper()
 	now, _ := f.be.Now(f.ctx)
-	got, err := f.pruner().Prune(f.ctx, engine.PruneRequest{Before: now, N: n})
+	got, err := f.pruner().Prune(f.ctx, backend.PruneRequest{Before: now, N: n})
 	if err != nil {
 		f.t.Fatal(err)
 	}

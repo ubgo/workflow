@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -43,7 +43,7 @@ func TestNamedMarksRunsWithLimits(t *testing.T) {
 		}
 		for _, c := range cs {
 			if c.Row.ID == inBody.ID {
-				if ok, _, err := be.Admit(ctx, engine.Admission{Run: inBody.ID, Lease: c.Lease, Keys: key}); err != nil || !ok {
+				if ok, _, err := be.Admit(ctx, backend.Admission{Run: inBody.ID, Lease: c.Lease, Keys: key}); err != nil || !ok {
 					t.Fatalf("admit: %v, %v", ok, err)
 				}
 			}

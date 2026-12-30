@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -24,7 +24,7 @@ import (
 
 // SetLimit implements engine.Limiter. Runs waiting for a slot of the key
 // are made due, so a raised cap admits them.
-func (b *Backend) SetLimit(ctx context.Context, key string, l engine.Limit) error {
+func (b *Backend) SetLimit(ctx context.Context, key string, l backend.Limit) error {
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
 	}
@@ -40,7 +40,7 @@ func (b *Backend) SetLimit(ctx context.Context, key string, l engine.Limit) erro
 // limitRow is one limit key's row as locked.
 type limitRow struct {
 	hash string
-	max  engine.Limit
+	max  backend.Limit
 	held int
 
 	recapped bool // this write changed the cap
@@ -57,7 +57,7 @@ func (r limitRow) room(outside int) bool {
 // MaxOf (SetLimit, an answer) when byCode is false, else a LimitBy maximum,
 // which never replaces a stored one.
 type limitCap struct {
-	max    engine.Limit
+	max    backend.Limit
 	byCode bool
 }
 
@@ -95,9 +95,9 @@ func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 			return r, err
 		}
 	}
-	r.max = engine.Max(int(maxRuns))
+	r.max = backend.Max(int(maxRuns))
 	if none == 1 {
-		r.max = engine.NoLimit
+		r.max = backend.NoLimit
 	}
 	if keep || c.byCode && code == 0 || c.max == r.max && c.byCode == (code == 1) {
 		return r, nil
@@ -471,7 +471,7 @@ func (x *sqlTx) strings(q string, args ...any) ([]string, error) {
 // transaction under its lease. A refused run is given back queued in the
 // same transaction: its lease ends and no try is counted, and it ends there
 // when it was asked to cancel.
-func (b *Backend) Admit(ctx context.Context, a engine.Admission) (ok bool, cs []journal.Change, err error) {
+func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs []journal.Change, err error) {
 	relock := false // set when a first try found it must end the run
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		ok, cs = false, nil
@@ -500,7 +500,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (ok bool, cs []
 }
 
 // admit is Admit inside its transaction.
-func (x *sqlTx) admit(a engine.Admission) (bool, error) {
+func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 	offered := x.rows[a.Run].woken
 	x.passWake(x.rows[a.Run]) // whatever the answer: the run takes the slot it was woken for, or leaves it
 	before, err := x.runLimits(a.Run)
@@ -525,7 +525,7 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 	rows := make([]limitRow, len(keys))
 	for _, i := range order {
 		k := keys[i]
-		c := limitCap{max: engine.Max(k.Max), byCode: true}
+		c := limitCap{max: backend.Max(k.Max), byCode: true}
 		if l, ok := a.Max[k.Key]; ok && l.Valid() {
 			c = limitCap{max: l}
 		}
@@ -762,7 +762,7 @@ func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 		if !k.SkipWhenFull {
 			continue
 		}
-		r, err := x.lockLimit(k.Key, limitCap{max: engine.Max(k.Max), byCode: true}, true)
+		r, err := x.lockLimit(k.Key, limitCap{max: backend.Max(k.Max), byCode: true}, true)
 		if err != nil {
 			return err
 		}
@@ -791,14 +791,14 @@ func holdingSQL(s *Store) string {
 
 // Holding implements engine.Limiter: the runs that name the key and are
 // queued, running, or waiting with its slot, for SkipWhenFull.
-func (b *Backend) Holding(ctx context.Context, key string) (int, engine.Limit, error) {
+func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, error) {
 	s := b.s
 	h := hashKey(key)
 	var n int
 	if err := s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
 		return q.QueryRowContext(ctx, s.sql(holdingSQL(s)), h).Scan(&n)
 	}); err != nil {
-		return 0, engine.Limit{}, err
+		return 0, backend.Limit{}, err
 	}
 	var maxRuns, none int64
 	err := s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
@@ -806,11 +806,11 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, engine.Limit, e
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return n, engine.Limit{}, nil // no cap stored yet: the engine judges by the LimitBy maximum
+		return n, backend.Limit{}, nil // no cap stored yet: the engine judges by the LimitBy maximum
 	case err == nil && none == 1:
-		return n, engine.NoLimit, nil
+		return n, backend.NoLimit, nil
 	case err != nil:
-		return 0, engine.Limit{}, err
+		return 0, backend.Limit{}, err
 	}
-	return n, engine.Max(int(maxRuns)), nil
+	return n, backend.Max(int(maxRuns)), nil
 }

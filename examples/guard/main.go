@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/lib/guard"
 	"github.com/ubgo/workflow/memory"
 )
@@ -54,7 +55,7 @@ func run(ctx context.Context, w io.Writer) error {
 	fmt.Fprintln(w, "a typo:", errors.Is(err, guard.ErrSource))
 	// snippet:end
 	// snippet:query
-	page, err := eng.Query(ctx, engine.RunQuery{Flow: "refund"})
+	page, err := eng.Query(ctx, backend.RunQuery{Flow: "refund"})
 	if err != nil {
 		return err
 	}

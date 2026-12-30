@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -23,7 +23,7 @@ func init() {
 }
 
 // callAgain makes the family's call again in the pass c.
-func (f *fixture) callAgain(c engine.Claimed, edit func(*engine.NewRun)) (engine.Created, error) {
+func (f *fixture) callAgain(c backend.Claimed, edit func(*backend.NewRun)) (backend.Created, error) {
 	return f.createOne(f.child(c, "pay#0", "child", "kid", edit))
 }
 
@@ -41,7 +41,7 @@ func againStarts(t *testing.T, h Harness) {
 	f.done(f.claimOne("child", fam.child))
 	c := f.again(fam)
 	for range 2 {
-		cr, err := f.callAgain(c, func(nr *engine.NewRun) { nr.Version = 2 })
+		cr, err := f.callAgain(c, func(nr *backend.NewRun) { nr.Version = 2 })
 		if err != nil || cr.ID != fam.child || !cr.Existing || cr.Status != journal.RunQueued {
 			t.Fatalf("the call made again: %+v, %v; want child %s, existing, queued", cr, err, fam.child)
 		}
@@ -53,7 +53,7 @@ func againStarts(t *testing.T, h Harness) {
 	}
 	f.park(c, "pay#0", "kid")
 	f.status(fam.parent, journal.RunWaiting)
-	kids := f.claimAs("n1", "child", 10, engine.ServedVersion{Version: 2})
+	kids := f.claimAs("n1", "child", 10, backend.ServedVersion{Version: 2})
 	if len(kids) != 1 || string(kids[0].Begun.Input) != "{}" {
 		t.Fatalf("claim took %+v, want the child on its start input", kids)
 	}
@@ -71,7 +71,7 @@ func againKeepDone(t *testing.T, h Harness) {
 	fam := f.family(nil)
 	f.done(f.claimOne("child", fam.child))
 	c := f.again(fam)
-	cr, err := f.callAgain(c, func(nr *engine.NewRun) { nr.KeepDone = true })
+	cr, err := f.callAgain(c, func(nr *backend.NewRun) { nr.KeepDone = true })
 	if err != nil || cr.ID != fam.child || cr.Status != journal.RunDone {
 		t.Fatalf("the call made again with KeepDone: %+v, %v; want the done child", cr, err)
 	}
@@ -118,7 +118,7 @@ func againSignals(t *testing.T, h Harness) {
 			Took: f.signals(fam.child, "took")[0].Key}
 		f.no("put the wait", f.be.Put(f.ctx, fam.child, kid.Lease, wait))
 		f.done(kid)
-		if _, err := f.callAgain(f.again(fam), func(nr *engine.NewRun) { nr.DropSignals = drop }); err != nil {
+		if _, err := f.callAgain(f.again(fam), func(nr *backend.NewRun) { nr.DropSignals = drop }); err != nil {
 			t.Fatalf("the call made again: %v", err)
 		}
 		took, left := len(f.signals(fam.child, "took")), len(f.signals(fam.child, "left"))
@@ -134,9 +134,9 @@ func againSignals(t *testing.T, h Harness) {
 func againRamp(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.versioner()
-	f.claimAs("n1", "child", 0, engine.ServedVersion{Version: 1}, engine.ServedVersion{Version: 2})
-	f.change(engine.FlowVersionOp{Flow: "child", Mode: "set", Current: 1, Ramp: 2, RampPct: 50, By: "alice"})
-	current := func(nr *engine.NewRun) { nr.Version = 0 }
+	f.claimAs("n1", "child", 0, backend.ServedVersion{Version: 1}, backend.ServedVersion{Version: 2})
+	f.change(backend.FlowVersionOp{Flow: "child", Mode: "set", Current: 1, Ramp: 2, RampPct: 50, By: "alice"})
+	current := func(nr *backend.NewRun) { nr.Version = 0 }
 	fam := f.family(current)
 	first := f.get(fam.child).Pin
 	for n := range 12 { // by chance only one time in 4096
@@ -156,12 +156,12 @@ func againRamp(t *testing.T, h Harness) {
 // included, and also when its flow is paused: else the parent that waits for it
 // to stop would wait for ever.
 func deadEnds(t *testing.T, h Harness) {
-	serves := func(flow string, version, max int) func(*engine.ClaimRequest) {
-		return func(r *engine.ClaimRequest) {
-			r.Max, r.Flows = max, map[string]engine.ServedFlow{flow: {Versions: []engine.ServedVersion{{Version: version}}}}
+	serves := func(flow string, version, max int) func(*backend.ClaimRequest) {
+		return func(r *backend.ClaimRequest) {
+			r.Max, r.Flows = max, map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: version}}}}
 		}
 	}
-	for name, change := range map[string]func(*engine.ClaimRequest){
+	for name, change := range map[string]func(*backend.ClaimRequest){
 		"serves another version": serves("child", 2, 10), "serves another flow": serves("other", 1, 10),
 		"has no free slot": serves("child", 1, 0), "finds the flow paused": nil,
 	} {
@@ -170,12 +170,12 @@ func deadEnds(t *testing.T, h Harness) {
 		if change != nil {
 			change(&req)
 		} else {
-			p, ok := f.be.(engine.Pauser)
+			p, ok := f.be.(backend.Pauser)
 			if !ok {
 				continue
 			}
-			f.no("pause", p.SetPaused(f.ctx, engine.PauseTarget{Flow: "child"}, true))
-			f.no("unpause", p.SetPaused(f.ctx, engine.PauseTarget{Flow: "child"}, false))
+			f.no("pause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
+			f.no("unpause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, false))
 		}
 		fam := f.family(nil)
 		old := f.claimOne("child", fam.child)
@@ -186,7 +186,7 @@ func deadEnds(t *testing.T, h Harness) {
 		f.park(c, "pay#0", "kid")
 		f.status(fam.parent, journal.RunWaiting)
 		if change == nil {
-			f.no("pause", f.be.(engine.Pauser).SetPaused(f.ctx, engine.PauseTarget{Flow: "child"}, true))
+			f.no("pause", f.be.(backend.Pauser).SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
 		}
 		f.wait(f.lease + f.lease/4)
 		cs, changed, err := f.be.Claim(f.ctx, req)

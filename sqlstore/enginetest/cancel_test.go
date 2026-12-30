@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -28,7 +28,7 @@ func TestCancelledWritesFreeTheStore(t *testing.T) {
 				for i := range 150 {
 					ctx, cancel := context.WithCancel(context.Background())
 					go func() { time.Sleep(time.Duration(rand.IntN(400)) * time.Microsecond); cancel() }()
-					_, _ = be.Create(ctx, engine.NewRun{ID: journal.NewRunID(), Flow: "f", Key: "", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"})
+					_, _ = be.Create(ctx, backend.NewRun{ID: journal.NewRunID(), Flow: "f", Key: "", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"})
 					_ = g
 					_ = i
 					cancel()
@@ -38,7 +38,7 @@ func TestCancelledWritesFreeTheStore(t *testing.T) {
 		wg.Wait()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		last := engine.NewRun{ID: journal.NewRunID(), Flow: "f", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"}
+		last := backend.NewRun{ID: journal.NewRunID(), Flow: "f", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"}
 		_, err := be.Create(ctx, last)
 		for refusedLogin(err) && ctx.Err() == nil {
 			select {
@@ -72,7 +72,7 @@ func TestAWriteBegunOnSQLiteIsNotCutShort(t *testing.T) {
 	var fl faults
 	be := openFaulty(t, e, healthy, loc+"?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)", loc, &fl).Backend()
 	create := func(ctx context.Context) error {
-		_, err := be.Create(ctx, engine.NewRun{ID: journal.NewRunID(), Flow: "f", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"})
+		_, err := be.Create(ctx, backend.NewRun{ID: journal.NewRunID(), Flow: "f", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"})
 		return err
 	}
 	if err := create(context.Background()); err != nil { // the store reads the database's clock before its first write

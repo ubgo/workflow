@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
@@ -15,7 +16,7 @@ import (
 type pass struct {
 	w    *Worker
 	e    *Engine
-	c    Claimed
+	c    backend.Claimed
 	def  workflow.Definition
 	id   workflow.RunID
 	then []journal.Change // what its settle changed of other runs: told after its own end
@@ -27,7 +28,7 @@ type pass struct {
 }
 
 // runPass runs the pass of one claimed run, and frees its slot.
-func (w *Worker) runPass(ctx context.Context, c Claimed, sent time.Time) {
+func (w *Worker) runPass(ctx context.Context, c backend.Claimed, sent time.Time) {
 	defer w.passEnded()
 	p := &pass{w: w, e: w.e, c: c, id: c.Row.ID, pid: journal.NewPassID(), sent: sent}
 	// a panic that escapes the pass (a Backend method, a host hook the

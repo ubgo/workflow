@@ -8,7 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -17,7 +17,7 @@ import (
 type fixture struct {
 	t     *testing.T
 	ctx   context.Context
-	be    engine.Backend
+	be    backend.Backend
 	clk   clock.Clock
 	real  bool
 	lease time.Duration // the lease of every claim
@@ -74,9 +74,9 @@ func (f *fixture) no(what string, err error) {
 }
 
 // need skips the case on a backend without the ability.
-func (f *fixture) need(c engine.Capability) {
+func (f *fixture) need(c backend.Capability) {
 	f.t.Helper()
-	if !engine.Has(f.be, c) {
+	if !backend.Has(f.be, c) {
 		f.t.Skipf("the backend has no %s", c)
 	}
 }
@@ -118,13 +118,13 @@ func withinEvery(limit, pause time.Duration, cond func() bool) bool {
 }
 
 // newRun is a run of a flow pinned to version 1, keyed when key is not "".
-func newRun(flow, key string) engine.NewRun {
-	return engine.NewRun{ID: journal.NewRunID(), Flow: flow, Key: key, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
+func newRun(flow, key string) backend.NewRun {
+	return backend.NewRun{ID: journal.NewRunID(), Flow: flow, Key: key, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 		InputFP: "sha256:" + flow + "/" + key, Codec: "json", KeyHash: "sha256", Version: 1}
 }
 
 // create creates the runs and returns their ids.
-func (f *fixture) create(runs ...engine.NewRun) []workflow.RunID {
+func (f *fixture) create(runs ...backend.NewRun) []workflow.RunID {
 	f.t.Helper()
 	cs, err := f.be.Create(f.ctx, runs...)
 	if err != nil {
@@ -144,16 +144,16 @@ func (f *fixture) one(flow string) workflow.RunID {
 }
 
 // request is a claim of node for version 1 of the flows.
-func (f *fixture) request(node string, max int, flows ...string) engine.ClaimRequest {
-	fl := map[string]engine.ServedFlow{}
+func (f *fixture) request(node string, max int, flows ...string) backend.ClaimRequest {
+	fl := map[string]backend.ServedFlow{}
 	for _, name := range flows {
-		fl[name] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}}}
+		fl[name] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}
 	}
-	return engine.ClaimRequest{Node: node, Flows: fl, Max: max, Lease: f.lease, Holds: []string{"codec:json"}, LiveWithin: time.Minute}
+	return backend.ClaimRequest{Node: node, Flows: fl, Max: max, Lease: f.lease, Holds: []string{"codec:json"}, LiveWithin: time.Minute}
 }
 
 // claim claims up to max runs of the flows.
-func (f *fixture) claim(node string, max int, flows ...string) []engine.Claimed {
+func (f *fixture) claim(node string, max int, flows ...string) []backend.Claimed {
 	f.t.Helper()
 	cs, _, err := f.be.Claim(f.ctx, f.request(node, max, flows...))
 	if err != nil {
@@ -163,7 +163,7 @@ func (f *fixture) claim(node string, max int, flows ...string) []engine.Claimed 
 }
 
 // claimOne claims the one due run of flow, which must be id.
-func (f *fixture) claimOne(flow string, id workflow.RunID) engine.Claimed {
+func (f *fixture) claimOne(flow string, id workflow.RunID) backend.Claimed {
 	f.t.Helper()
 	cs := f.claim("n1", 10, flow)
 	if len(cs) != 1 || cs[0].Row.ID != id {
@@ -173,7 +173,7 @@ func (f *fixture) claimOne(flow string, id workflow.RunID) engine.Claimed {
 }
 
 // settle settles a pass and fails the case on an error.
-func (f *fixture) settle(c engine.Claimed, s journal.Settlement) {
+func (f *fixture) settle(c backend.Claimed, s journal.Settlement) {
 	f.t.Helper()
 	s.Run = c.Row.ID
 	if _, err := f.be.Settle(f.ctx, c.Lease, s); err != nil {
@@ -182,7 +182,7 @@ func (f *fixture) settle(c engine.Claimed, s journal.Settlement) {
 }
 
 // get reads a run's row.
-func (f *fixture) get(id workflow.RunID) engine.RunRow {
+func (f *fixture) get(id workflow.RunID) backend.RunRow {
 	f.t.Helper()
 	r, err := f.be.Get(f.ctx, workflow.RunRef{ID: id})
 	if err != nil {

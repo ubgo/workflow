@@ -18,7 +18,7 @@ import (
 	"github.com/ubgo/sqlb/pg"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -97,7 +97,7 @@ func TestASpawnReplacesManyRunningChildren(t *testing.T) {
 			}
 			p = r.take(p.Row.ID)[0]
 			putChildCall(t, r.ctx, r.be, p, "m#0", journal.KindSpawn)
-			var kids []engine.NewRun
+			var kids []backend.NewRun
 			for i := range n {
 				id := string(p.Row.ID) + "m#0" + strconv.Itoa(i)
 				k := childRun(p, "m#0", journal.WithDecline(id, 1), n, i)
@@ -125,17 +125,17 @@ func TestHeldDownRunsTakeNoWake(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, broken := range []bool{false, true} {
 			r := newDeadRig(t, e)
-			claim := func(n int, flow string) []engine.Claimed {
+			claim := func(n int, flow string) []backend.Claimed {
 				req := planClaim(n)
-				req.Flows = map[string]engine.ServedFlow{flow: planClaim(1).Flows["plan"]}
+				req.Flows = map[string]backend.ServedFlow{flow: planClaim(1).Flows["plan"]}
 				cs, _, err := r.be.Claim(r.ctx, req)
 				if err != nil {
 					t.Fatal(err)
 				}
 				return cs
 			}
-			admit := func(c engine.Claimed) bool {
-				ok, _, err := r.be.Admit(r.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{{Key: "ws", Max: 1, ReleaseWhileWaiting: true}}})
+			admit := func(c backend.Claimed) bool {
+				ok, _, err := r.be.Admit(r.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{{Key: "ws", Max: 1, ReleaseWhileWaiting: true}}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -149,7 +149,7 @@ func TestHeldDownRunsTakeNoWake(t *testing.T) {
 				t.Fatal(err)
 			}
 			top := r.running(nil)
-			mids := r.spawn(top, "m#0", 12, func(k *engine.NewRun) { k.Flow = "mid" })
+			mids := r.spawn(top, "m#0", 12, func(k *backend.NewRun) { k.Flow = "mid" })
 			got := claim(100, "mid")
 			var kids []workflow.RunID
 			for _, c := range got {
@@ -272,7 +272,7 @@ func TestReadsWithoutALockAreOneMoment(t *testing.T) {
 	for _, when := range []string{"never", "before", "between", "after"} {
 		r := newDeadRig(t, e)
 		var g, d workflow.RunID
-		x := r.replace(func(old engine.Claimed) {
+		x := r.replace(func(old backend.Claimed) {
 			putChildCall(t, r.ctx, r.be, old, "g#0", journal.KindCall)
 			ng := childRun(old, "g#0", "g", 0, 0)
 			ng.Parent.Detached = true
@@ -340,7 +340,7 @@ func TestAMoveSeesARunThatChangesStatus(t *testing.T) {
 			t.Error(err)
 		}
 	}})
-	if n, err := be.MoveMatching(r.ctx, engine.MoveFilter{Flow: "plan", Pin: 1}, 2, 10); err != nil || n != 1 {
+	if n, err := be.MoveMatching(r.ctx, backend.MoveFilter{Flow: "plan", Pin: 1}, 2, 10); err != nil || n != 1 {
 		t.Fatalf("moved %d runs, %v; want 1", n, err)
 	}
 	if s := r.status(id); s != journal.RunQueued {
@@ -356,7 +356,7 @@ func TestAStartGetsThroughBesideChanges(t *testing.T) {
 	e := pgOnly(t)
 	r := newDeadRig(t, e)
 	var below []workflow.RunID
-	x := r.replace(func(old engine.Claimed) {
+	x := r.replace(func(old backend.Claimed) {
 		below = r.spawn(old, "m#0", 10, nil)
 		for _, c := range r.take(below...) {
 			r.finish(c)

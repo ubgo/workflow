@@ -17,7 +17,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
@@ -98,7 +98,7 @@ func (d *diff) anyID() workflow.RunID {
 
 // took keeps the leases of a claim both answered alike. Tokens are random, so
 // each has its own for the same lease; a row claimed under one is named by it.
-func (d *diff) took(a, b []engine.Claimed) {
+func (d *diff) took(a, b []backend.Claimed) {
 	theirs := map[workflow.RunID]journal.Lease{}
 	for _, c := range b {
 		theirs[c.Row.ID] = c.Lease
@@ -145,11 +145,11 @@ func (d *diff) limits() []journal.LimitKey {
 	return out
 }
 
-func (d *diff) newRun() engine.NewRun {
+func (d *diff) newRun() backend.NewRun {
 	d.next++
 	id := workflow.RunID(fmt.Sprintf("r%04d", d.next))
 	in := []byte(fmt.Sprintf(`{"n":%d}`, d.rnd.IntN(2)))
-	nr := engine.NewRun{ID: id, Instance: "i" + string(id), Flow: d.pick("a", "b"), Input: in, InputFP: string(in), Codec: "json", Queue: d.pick("", "", "q1"),
+	nr := backend.NewRun{ID: id, Instance: "i" + string(id), Flow: d.pick("a", "b"), Input: in, InputFP: string(in), Codec: "json", Queue: d.pick("", "", "q1"),
 		Priority: d.rnd.IntN(3), Limits: d.limits(), Version: d.rnd.IntN(3)}
 	if d.rnd.IntN(2) == 0 {
 		nr.Key = d.pick("k1", "k2", "k3")
@@ -168,17 +168,17 @@ func (d *diff) newRun() engine.NewRun {
 	return nr
 }
 
-func (d *diff) served() map[string]engine.ServedFlow {
-	out := map[string]engine.ServedFlow{}
+func (d *diff) served() map[string]backend.ServedFlow {
+	out := map[string]backend.ServedFlow{}
 	for _, f := range []string{"a", "b"} {
 		switch d.rnd.IntN(4) {
 		case 0:
 		case 1:
-			out[f] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}}}
+			out[f] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}
 		case 2:
-			out[f] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 2, UpgradeFrom: 1}}}
+			out[f] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 2, UpgradeFrom: 1}}}
 		default:
-			out[f] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}, {Version: 2, ContinueFrom: 1}}}
+			out[f] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}, {Version: 2, ContinueFrom: 1}}}
 		}
 		if g, ok := out[f]; ok { // a worker's start, and the defaults its build declares
 			g.Since = time.Date(2027, 1, 4, 8, d.rnd.IntN(3), 0, 0, time.UTC)
@@ -196,7 +196,7 @@ func (d *diff) step(i int) {
 	ctx := d.ctx
 	switch op := d.rnd.IntN(108); {
 	case op < 15:
-		runs := []engine.NewRun{d.newRun()}
+		runs := []backend.NewRun{d.newRun()}
 		if d.rnd.IntN(4) == 0 {
 			runs = append(runs, d.newRun())
 		}
@@ -229,7 +229,7 @@ func (d *diff) step(i int) {
 			}
 		}
 	case op < 32:
-		req := engine.ClaimRequest{Node: d.pick("n1", "n2"), Flows: d.served(), Max: 1 + d.rnd.IntN(3),
+		req := backend.ClaimRequest{Node: d.pick("n1", "n2"), Flows: d.served(), Max: 1 + d.rnd.IntN(3),
 			Lease: time.Duration(1+d.rnd.IntN(4)) * time.Second, Manual: d.rnd.IntN(2) == 0}
 		// LiveWithin 0: every claim writes its node, where sqlstore otherwise
 		// writes one at most each quarter of it and memory at every claim.
@@ -301,14 +301,14 @@ func (d *diff) step(i int) {
 		if !ok {
 			return
 		}
-		a := engine.Admission{Run: id, Lease: l, Keys: nil}
+		a := backend.Admission{Run: id, Lease: l, Keys: nil}
 		for _, k := range []string{"L1", "L2"} {
 			if d.rnd.IntN(2) == 0 {
 				a.Keys = append(a.Keys, journal.LimitKey{Key: k, Max: d.rnd.IntN(3), ReleaseWhileWaiting: d.rnd.IntN(2) == 0})
 			}
 		}
 		if d.rnd.IntN(4) == 0 {
-			a.Max = map[string]engine.Limit{"L1": engine.Max(d.rnd.IntN(3))}
+			a.Max = map[string]backend.Limit{"L1": backend.Max(d.rnd.IntN(3))}
 		}
 		if d.rnd.IntN(6) == 0 {
 			a.Outside = map[string]int{"L2": 1}
@@ -359,7 +359,7 @@ func (d *diff) step(i int) {
 		d.note("advance %v", dur)
 		d.clk.Advance(dur)
 	case op < 88:
-		tg := engine.PauseTarget{}
+		tg := backend.PauseTarget{}
 		if d.rnd.IntN(2) == 0 {
 			tg.Flow = d.pick("a", "b")
 		} else {
@@ -374,9 +374,9 @@ func (d *diff) step(i int) {
 			d.eq("paused", a, b)
 		}
 	case op < 90:
-		k, l := d.pick("L1", "L2"), engine.Max(d.rnd.IntN(3))
+		k, l := d.pick("L1", "L2"), backend.Max(d.rnd.IntN(3))
 		if d.rnd.IntN(4) == 0 {
-			l = engine.NoLimit
+			l = backend.NoLimit
 		}
 		d.note("setlimit %s %+v", k, l)
 		d.same("setlimit", d.mem.SetLimit(ctx, k, l), d.sql.SetLimit(ctx, k, l))
@@ -394,7 +394,7 @@ func (d *diff) step(i int) {
 			d.eq("versions", a, b)
 		}
 	case op < 95:
-		q := engine.RunQuery{Flow: d.pick("", "a"), Limit: d.rnd.IntN(4)}
+		q := backend.RunQuery{Flow: d.pick("", "a"), Limit: d.rnd.IntN(4)}
 		a, ea := d.mem.Query(ctx, q)
 		b, eb := d.sql.Query(ctx, q)
 		if d.same("query", ea, eb) {
@@ -411,10 +411,10 @@ func (d *diff) step(i int) {
 		// id, sqlstore by end time, design 6.9), so the calls run until each
 		// takes fewer than n: then both pruned the same set, and the totals
 		// and every later read agree.
-		total := func(p func(context.Context, engine.PruneRequest) (int, error)) (int, error) {
+		total := func(p func(context.Context, backend.PruneRequest) (int, error)) (int, error) {
 			sum := 0
 			for range 10000 {
-				k, err := p(ctx, engine.PruneRequest{Before: before, KeysBefore: keys, N: n})
+				k, err := p(ctx, backend.PruneRequest{Before: before, KeysBefore: keys, N: n})
 				sum += k
 				if err != nil {
 					return sum, err
@@ -424,7 +424,7 @@ func (d *diff) step(i int) {
 				}
 			}
 			// sqlstore forgets up to n keys a call, memory all of them: a last call with room for all.
-			k, err := p(ctx, engine.PruneRequest{Before: before, KeysBefore: keys, N: 10000})
+			k, err := p(ctx, backend.PruneRequest{Before: before, KeysBefore: keys, N: 10000})
 			return sum + k, err
 		}
 		a, ea := total(d.mem.Prune)
@@ -437,7 +437,7 @@ func (d *diff) step(i int) {
 		d.note("move %s %d", id, v)
 		d.same("move", d.mem.Move(ctx, id, v), d.sql.Move(ctx, id, v))
 	case op < 102:
-		q := engine.RunQuery{Flow: d.pick("", "a", "b"), Limit: d.rnd.IntN(3)}
+		q := backend.RunQuery{Flow: d.pick("", "a", "b"), Limit: d.rnd.IntN(3)}
 		d.note("cancel matching %+v", q)
 		a, ca, ea := d.mem.CancelMatching(ctx, q)
 		b, cb, eb := d.sql.CancelMatching(ctx, q)
@@ -449,15 +449,15 @@ func (d *diff) step(i int) {
 		d.schedule()
 	case op < 106:
 		f := d.pick("a", "b")
-		cur, ea := d.mem.FlowVersion(ctx, engine.FlowVersionOp{Flow: f})
+		cur, ea := d.mem.FlowVersion(ctx, backend.FlowVersionOp{Flow: f})
 		if ea != nil {
 			d.t.Fatal(ea)
 		}
-		o := engine.FlowVersionOp{Flow: f, Change: d.rnd.IntN(2) == 0, Rev: cur.Rev, Mode: d.pick("fleet", "set"), Current: 1 + d.rnd.IntN(2), By: "ops", Reason: d.pick("", "why")}
+		o := backend.FlowVersionOp{Flow: f, Change: d.rnd.IntN(2) == 0, Rev: cur.Rev, Mode: d.pick("fleet", "set"), Current: 1 + d.rnd.IntN(2), By: "ops", Reason: d.pick("", "why")}
 		d.note("flow version %+v", o)
 		a, ea := d.mem.FlowVersion(ctx, o)
 		b, eb := d.sql.FlowVersion(ctx, o)
-		for _, v := range []engine.FlowVersions{a, b} { // a renewal writes the time at most once a second here, always in memory
+		for _, v := range []backend.FlowVersions{a, b} { // a renewal writes the time at most once a second here, always in memory
 			for i := range v.Nodes {
 				v.Nodes[i].Seen = time.Time{}
 			}
@@ -490,7 +490,7 @@ func (d *diff) schedule() {
 	name := d.pick("s1", "s2")
 	switch d.rnd.IntN(4) {
 	case 0, 1:
-		row := engine.ScheduleRow{Hash: d.pick("h1", "h2"), Next: now.Add(time.Duration(d.rnd.IntN(4)-1) * time.Second),
+		row := backend.ScheduleRow{Hash: d.pick("h1", "h2"), Next: now.Add(time.Duration(d.rnd.IntN(4)-1) * time.Second),
 			Def: workflow.ScheduleDef{Flow: "a", Name: name, Spec: cron.Spec{Expr: "* * * * *"}, Revision: d.rnd.IntN(3)}}
 		op := d.rnd.IntN(2) == 0
 		d.note("put schedule %+v by operator %v", row, op)
@@ -529,7 +529,7 @@ func (d *diff) reclaims() bool {
 		}
 		_ = id
 	}
-	page, _ := d.mem.Query(d.ctx, engine.RunQuery{Statuses: []workflow.RunStatus{journal.RunRunning}})
+	page, _ := d.mem.Query(d.ctx, backend.RunQuery{Statuses: []workflow.RunStatus{journal.RunRunning}})
 	for _, r := range page.Runs {
 		if !r.LeaseEnd.After(now) {
 			return true
@@ -538,7 +538,7 @@ func (d *diff) reclaims() bool {
 	return false
 }
 
-func sortClaims(cs []engine.Claimed) {
+func sortClaims(cs []backend.Claimed) {
 	sort.Slice(cs, func(i, j int) bool { return cs[i].Row.ID < cs[j].Row.ID })
 }
 
@@ -632,7 +632,7 @@ func (d *diff) eq(what string, a, b any) {
 
 // claimed is what a claim answers, minus the parts that are the same by
 // construction.
-func claimed(cs []engine.Claimed) []any {
+func claimed(cs []backend.Claimed) []any {
 	out := make([]any, 0, len(cs))
 	for _, c := range cs {
 		c.Begun.Lease = journal.Lease{} // its token is random

@@ -15,6 +15,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -84,15 +85,15 @@ func run(ctx context.Context, w io.Writer) error {
 	bank.fails = []error{errors.New("the bank is busy")}
 	mail.fails = []error{errors.New("the mail server is down")}
 	clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
-	backend := memory.New(memory.WithClock(clk))
+	be := memory.New(memory.WithClock(clk))
 	// snippet:engine
-	eng := engine.New(backend,
+	eng := engine.New(be,
 		engine.Clock(clk), // for this example only: a clock moved by hand
 		engine.Observe(watch(w)),
 		engine.Lease(time.Minute),
 		engine.Retention(30*24*time.Hour),
 	)
-	worker := eng.Worker(engine.Slots(4), engine.Needs(engine.CapPrune))
+	worker := eng.Worker(engine.Slots(4), engine.Needs(backend.CapPrune))
 	if err := worker.Register(fulfil); err != nil {
 		return err
 	}
@@ -133,7 +134,7 @@ func run(ctx context.Context, w io.Writer) error {
 
 func repair(ctx context.Context, w io.Writer, eng *engine.Engine) error {
 	// snippet:repair
-	page, err := eng.Query(ctx, engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 50})
+	page, err := eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 50})
 	if err != nil {
 		return err
 	}

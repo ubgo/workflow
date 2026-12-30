@@ -8,7 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -35,13 +35,13 @@ func newPruneRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *pr
 // done creates a run of key (kept when keep) and settles it done.
 func (r *pruneRig) done(key string, keep bool) workflow.RunID {
 	r.t.Helper()
-	cs, err := r.be.Create(r.ctx, engine.NewRun{ID: journal.NewRunID(), Flow: "pr", Key: key, KeepKey: keep, Instance: journal.NewInstanceID(),
+	cs, err := r.be.Create(r.ctx, backend.NewRun{ID: journal.NewRunID(), Flow: "pr", Key: key, KeepKey: keep, Instance: journal.NewInstanceID(),
 		Input: []byte(`{}`), InputFP: "sha256:pr/" + key, Codec: "json", KeyHash: "sha256", Version: 1})
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	got, _, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]engine.ServedFlow{"pr": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+	got, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+		Flows: map[string]backend.ServedFlow{"pr": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(got) != 1 || got[0].Row.ID != cs[0].ID {
 		r.t.Fatalf("claim: %d runs, %v", len(got), err)
 	}
@@ -53,7 +53,7 @@ func (r *pruneRig) done(key string, keep bool) workflow.RunID {
 
 func (r *pruneRig) prune(n int) int {
 	r.t.Helper()
-	got, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: n})
+	got, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: n})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -209,14 +209,14 @@ func TestPruneKeepsAChildUntilItsParentMayGo(t *testing.T) {
 			return err != nil
 		}
 		for i, want := range []int{1, 0, 0} {
-			if got, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: at, N: 10}); err != nil || got != want {
+			if got, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: at, N: 10}); err != nil || got != want {
 				t.Fatalf("prune %d at the parent's end took %d runs (%v), want %d", i+1, got, err, want)
 			}
 		}
 		if !gone(free) || gone(parent) || gone(kids[0]) || gone(kids[1]) || gone(kids[2]) {
 			t.Fatal("prune at the parent's end: want the run with no parent gone, and the family kept")
 		}
-		if got, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: at.Add(time.Second), N: 10}); err != nil || got != 4 {
+		if got, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: at.Add(time.Second), N: 10}); err != nil || got != 4 {
 			t.Fatalf("prune past the parent's end took %d runs (%v), want the family of 4", got, err)
 		}
 	})
@@ -303,7 +303,7 @@ func TestMadeKeyOutlivesItsMaker(t *testing.T) {
 			}
 			prune := func(keys time.Time) {
 				t.Helper()
-				if _, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: keys, N: 10}); err != nil {
+				if _, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: keys, N: 10}); err != nil {
 					t.Fatal(err)
 				}
 			}

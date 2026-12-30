@@ -14,6 +14,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -113,7 +114,7 @@ type namedRuns struct{ *sqlstore.Backend }
 
 type runName struct{}
 
-func (n namedRuns) Create(ctx context.Context, runs ...engine.NewRun) ([]engine.Created, error) {
+func (n namedRuns) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
 	if id, ok := ctx.Value(runName{}).(workflow.RunID); ok {
 		runs = slices.Clone(runs)
 		runs[0].ID = id
@@ -352,7 +353,7 @@ func (c *workedCase) moveOn(ctx context.Context, f *fleet, w workflowtest.Work) 
 	}
 	now := c.clock.Now()
 	var next time.Time
-	var left *engine.RunRow
+	var left *backend.RunRow
 	again := false
 	for i, r := range rows {
 		if r.Status == workflow.StatusRunning && r.LeaseEnd.After(now) { // its worker is dead: another takes it when its lease ends
@@ -402,7 +403,7 @@ func (c *workedCase) moveOn(ctx context.Context, f *fleet, w workflowtest.Work) 
 }
 
 // withChildren is a run and every run below it.
-func withChildren(ctx context.Context, eng *engine.Engine, s journal.InlineStore, id workflow.RunID) ([]engine.RunRow, error) {
+func withChildren(ctx context.Context, eng *engine.Engine, s journal.InlineStore, id workflow.RunID) ([]backend.RunRow, error) {
 	row, err := eng.Get(ctx, workflow.RunRef{ID: id})
 	if err != nil {
 		return nil, err
@@ -411,7 +412,7 @@ func withChildren(ctx context.Context, eng *engine.Engine, s journal.InlineStore
 	if err != nil {
 		return nil, err
 	}
-	rows := []engine.RunRow{row}
+	rows := []backend.RunRow{row}
 	for _, k := range v.Children {
 		below, err := withChildren(ctx, eng, s, k.Run)
 		if err != nil {

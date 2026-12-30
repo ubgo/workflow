@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -72,7 +73,7 @@ func (b *lateAnswers) first(f *func()) {
 	}
 }
 
-func (b *lateAnswers) Claim(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (b *lateAnswers) Claim(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if b.took.Load() == 1 && !b.over.Load() {
 		return nil, nil, nil
 	}
@@ -87,7 +88,7 @@ func (b *lateAnswers) Claim(ctx context.Context, r engine.ClaimRequest) ([]engin
 	return cs, ch, err
 }
 
-func (b *lateAnswers) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+func (b *lateAnswers) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	ok, cs, err := b.Backend.Admit(ctx, a)
 	b.first(&b.admitted)
 	return ok, cs, err

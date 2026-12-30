@@ -37,6 +37,7 @@ var layers = map[string]layer{
 	"filestore":                       contract,
 	"workflowtest":                    engines,
 	"engine":                          engines,
+	"engine/backend":                  engines,
 	"engine/backendtest":              engines,
 	"memory":                          engines,
 	"workflowtest/sqlitetest":         repository,

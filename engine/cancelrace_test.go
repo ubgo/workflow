@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -22,7 +23,7 @@ type raced struct {
 	settled bool
 }
 
-func (b *raced) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (b *raced) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	row, err := b.Backend.Get(ctx, ref)
 	if b.armed.CompareAndSwap(true, false) && b.between != nil {
 		b.between()

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -19,9 +19,9 @@ func changes(change func(cs []journal.Change) []journal.Change) func(*memory.Bac
 }
 
 // deadWaits is a claim of the second node that ends no dead run unless ok.
-func deadWaits(ok func(engine.ClaimRequest) bool) func(*memory.Backend) on {
+func deadWaits(ok func(backend.ClaimRequest) bool) func(*memory.Backend) on {
 	return func(b *memory.Backend) on {
-		return on{claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+		return on{claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 			if r.Node == "n2" && !ok(r) {
 				return nil, nil, nil
 			}
@@ -70,7 +70,7 @@ var changeFaults = []fault{
 // fields a claim, a prune and a schedule carry.
 var startFaults = []fault{
 	{"a late start makes a child", []string{"child/late-start-changes-nothing"}, func(b *memory.Backend) on {
-		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			cs, err := b.Create(ctx, runs...)
 			if errors.Is(err, journal.ErrLeaseLost) {
 				runs[0].Parent = nil
@@ -80,20 +80,20 @@ var startFaults = []fault{
 		}}
 	}},
 	{"a child with a dead worker is waited for", []string{"child/dead-workers-attempt-is-over"}, func(b *memory.Backend) on {
-		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			if r, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil && runs[0].Parent != nil && r.Status == journal.RunRunning {
-				return []engine.Created{{ID: r.ID, Existing: true, Status: r.Status, Stopping: true}}, nil
+				return []backend.Created{{ID: r.ID, Existing: true, Status: r.Status, Stopping: true}}, nil
 			}
 			return b.Create(ctx, runs...)
 		}}
 	}},
-	{"a dead run asked to cancel waits for a worker of its version", []string{"child/dead-and-cancelled-ends-at-any-claim"}, deadWaits(func(r engine.ClaimRequest) bool {
+	{"a dead run asked to cancel waits for a worker of its version", []string{"child/dead-and-cancelled-ends-at-any-claim"}, deadWaits(func(r backend.ClaimRequest) bool {
 		_, ok := r.Flows["child"].Body(1)
 		return ok
 	})},
-	{"a dead run asked to cancel waits for a free slot", []string{"child/dead-and-cancelled-ends-at-any-claim"}, deadWaits(func(r engine.ClaimRequest) bool { return r.Max > 0 })},
+	{"a dead run asked to cancel waits for a free slot", []string{"child/dead-and-cancelled-ends-at-any-claim"}, deadWaits(func(r backend.ClaimRequest) bool { return r.Max > 0 })},
 	{"a dead run asked to cancel waits for the end of a pause", []string{"child/dead-and-cancelled-ends-at-any-claim"}, func(b *memory.Backend) on {
-		return deadWaits(func(engine.ClaimRequest) bool { ts, _ := b.Paused(context.Background()); return len(ts) == 0 })(b)
+		return deadWaits(func(backend.ClaimRequest) bool { ts, _ := b.Paused(context.Background()); return len(ts) == 0 })(b)
 	}},
 	{"an unknown compensation is taken as a refused one", []string{"child/goes-no-further-after-a-refund"}, func(b *memory.Backend) on {
 		return on{put: func(ctx context.Context, id workflow.RunID, l journal.Lease, recs []journal.Record) error {
@@ -104,7 +104,7 @@ var startFaults = []fault{
 		}}
 	}},
 	{"a child started again keeps its old version", []string{"child/version-is-that-of-a-new-child"}, func(b *memory.Backend) on {
-		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			if r, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil && runs[0].Version == 0 {
 				runs[0].Version = r.Pin
 			}
@@ -119,20 +119,20 @@ var startFaults = []fault{
 			return b.Cancel(ctx, id)
 		}}
 	}},
-	{"a child goes before its parent", []string{"prune/a-tree-goes-from-its-root", "prune/never-a-child-a-live-run-points-at"}, row(func(r *engine.RunRow) {
+	{"a child goes before its parent", []string{"prune/a-tree-goes-from-its-root", "prune/never-a-child-a-live-run-points-at"}, row(func(r *backend.RunRow) {
 		if r.Parent != nil && r.Status.Ended() { // as a kept key reads once its run is gone
 			r.Instance = ""
 		}
 	})},
-	{"a made run's key is forgotten by its own age", []string{"prune/a-made-runs-key-outlives-its-maker"}, newRun(func(nr *engine.NewRun) { nr.MadeBy = "" })},
-	{"a refused child is started", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *engine.NewRun) { nr.Refused = nil })},
-	{"a refused child is not a definite no", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *engine.NewRun) {
+	{"a made run's key is forgotten by its own age", []string{"prune/a-made-runs-key-outlives-its-maker"}, newRun(func(nr *backend.NewRun) { nr.MadeBy = "" })},
+	{"a refused child is started", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *backend.NewRun) { nr.Refused = nil })},
+	{"a refused child is not a definite no", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *backend.NewRun) {
 		if nr.Refused != nil {
 			nr.Refused = &journal.SavedError{Msg: "refused"}
 		}
 	})},
 	{"a refusal ends a child that runs", []string{"child/refusal-of-a-started-child-is-ignored"}, func(b *memory.Backend) on {
-		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			if r, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil && runs[0].Refused != nil {
 				_, _ = b.Cancel(ctx, r.ID)
 			}
@@ -140,16 +140,16 @@ var startFaults = []fault{
 		}}
 	}},
 	{"a pruned child sends its parent nothing", []string{"child/run-is-gone-is-a-failed-end"}, func(b *memory.Backend) on {
-		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			if _, err := b.View(ctx, "r_0"); runs[0].Parent != nil && err != nil {
 				runs[0].Parent = nil
 			}
 			return b.Create(ctx, runs...)
 		}}
 	}},
-	{"a reset's kept children start again", []string{"child/every-pair-of-the-start-table"}, newRun(func(nr *engine.NewRun) { nr.KeepDone = false })},
+	{"a reset's kept children start again", []string{"child/every-pair-of-the-start-table"}, newRun(func(nr *backend.NewRun) { nr.KeepDone = false })},
 	{"a lifted refusal starts the child", []string{"child/every-pair-of-the-start-table"}, func(b *memory.Backend) on {
-		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			cs, err := b.Create(ctx, runs...)
 			if err == nil && runs[0].Refused == nil && cs[0].Unstarted && !cs[0].Pruned {
 				cs[0].Unstarted = false
@@ -158,11 +158,11 @@ var startFaults = []fault{
 		}}
 	}},
 	{"a refused start ends the child only", []string{"child/refused-over-an-old-run-is-a-failed-attempt"}, changes(func(cs []journal.Change) []journal.Change { return cs[:min(1, len(cs))] })},
-	{"a stopping child is said to be started", []string{"child/still-stopping-wakes-the-parent-to-ask-again"}, always(on{created: func(c *engine.Created) { c.Stopping = false }})},
-	{"a claim ignores Manual", []string{"versions/manual-row-keeps-its-version"}, always(on{request: func(r *engine.ClaimRequest) { r.Manual = false }})},
+	{"a stopping child is said to be started", []string{"child/still-stopping-wakes-the-parent-to-ask-again"}, always(on{created: func(c *backend.Created) { c.Stopping = false }})},
+	{"a claim ignores Manual", []string{"versions/manual-row-keeps-its-version"}, always(on{request: func(r *backend.ClaimRequest) { r.Manual = false }})},
 	{"an older build brings back its defaults", []string{"versions/defaults-are-the-latest-builds"}, func(*memory.Backend) on {
 		n := 0
-		return on{request: func(r *engine.ClaimRequest) { // every claim is the newest
+		return on{request: func(r *backend.ClaimRequest) { // every claim is the newest
 			n++
 			for name, f := range r.Flows {
 				f.Since = time.Unix(int64(n), 0)
@@ -171,19 +171,19 @@ var startFaults = []fault{
 		}}
 	}},
 	{"a kept key is never forgotten", []string{"prune/a-kept-key-is-forgotten-in-time"}, func(b *memory.Backend) on {
-		return on{prune: func(ctx context.Context, r engine.PruneRequest) (int, error) {
+		return on{prune: func(ctx context.Context, r backend.PruneRequest) (int, error) {
 			r.KeysBefore = time.Time{}
 			return b.Prune(ctx, r)
 		}}
 	}},
 	{"a kept key is forgotten at once", []string{"prune/a-kept-key-is-forgotten-in-time"}, func(b *memory.Backend) on {
-		return on{prune: func(ctx context.Context, r engine.PruneRequest) (int, error) {
+		return on{prune: func(ctx context.Context, r backend.PruneRequest) (int, error) {
 			r.KeysBefore = r.Before
 			return b.Prune(ctx, r)
 		}}
 	}},
 	{"an operator cannot make a schedule", []string{"schedules/an-operator-makes-one"}, func(b *memory.Backend) on {
-		return on{putSchedule: func(ctx context.Context, row engine.ScheduleRow, op bool) error {
+		return on{putSchedule: func(ctx context.Context, row backend.ScheduleRow, op bool) error {
 			if rows, _ := b.ListSchedules(ctx); op && len(rows) == 0 {
 				return journal.ErrNotFound
 			}
@@ -191,7 +191,7 @@ var startFaults = []fault{
 		}}
 	}},
 	{"a replaced schedule forgets the tick it owes", []string{"schedules/a-due-row-keeps-its-time"}, func(b *memory.Backend) on {
-		return on{putSchedule: func(ctx context.Context, row engine.ScheduleRow, op bool) error {
+		return on{putSchedule: func(ctx context.Context, row backend.ScheduleRow, op bool) error {
 			_ = b.DeleteSchedule(ctx, row.Def.Flow, row.Def.Name)
 			return b.PutSchedule(ctx, row, op)
 		}}

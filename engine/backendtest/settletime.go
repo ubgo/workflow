@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -17,7 +17,7 @@ func init() {
 // takes a run whose end committed after the cut-off.
 func settleCommitTime(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapQuery)
+	f.need(backend.CapQuery)
 	delay := 2 * time.Minute // past the prune margin, inside the lease
 	f.lease = 10 * time.Minute
 	if f.real {
@@ -35,7 +35,7 @@ func settleCommitTime(t *testing.T, h Harness) {
 		t.Fatalf("the run ended at %v, the engine reading; want the commit time, at or after %v", ended, t0.Add(delay))
 	}
 	cut := t0.Add(delay / 2)
-	p, err := f.be.(engine.Querier).Query(f.ctx, engine.RunQuery{Flow: "ct", EndedBefore: cut})
+	p, err := f.be.(backend.Querier).Query(f.ctx, backend.RunQuery{Flow: "ct", EndedBefore: cut})
 	if err != nil || len(p.Runs) != 0 {
 		t.Fatalf("EndedBefore %v matched %d runs (%v), want none: the end committed after it", cut, len(p.Runs), err)
 	}

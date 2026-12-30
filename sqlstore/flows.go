@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -28,14 +28,14 @@ type flowRow struct {
 	rev        int64
 	liveWithin time.Duration
 	defaults   map[int]keptVersion
-	log        []engine.VersionChange
+	log        []backend.VersionChange
 	created    bool
 }
 
 // keptVersion is a version's defaults as the flow row keeps them, with when
 // the worker they came from started (ServedFlow.Since).
 type keptVersion struct {
-	engine.ServedVersion
+	backend.ServedVersion
 	Since time.Time
 }
 
@@ -43,7 +43,7 @@ type keptVersion struct {
 type nodeRow struct {
 	node string
 	seen time.Time
-	flow engine.ServedFlow
+	flow backend.ServedFlow
 }
 
 // lockFlow reads and locks a flow's row, making it when there is none.
@@ -165,7 +165,7 @@ func (f *flowRow) everyLiveRuns(nodes []nodeRow, v int, now time.Time) bool {
 	return true
 }
 
-func appendLog(log []engine.VersionChange, c engine.VersionChange) []engine.VersionChange {
+func appendLog(log []backend.VersionChange, c backend.VersionChange) []backend.VersionChange {
 	log = append(log, c)
 	if len(log) > maxLog {
 		log = log[len(log)-maxLog:]
@@ -176,7 +176,7 @@ func appendLog(log []engine.VersionChange, c engine.VersionChange) []engine.Vers
 // serveAll records the claiming node on each flow's row, skipping a flow
 // this process recorded with the same versions within a quarter of
 // LiveWithin.
-func (b *Backend) serveAll(ctx context.Context, req engine.ClaimRequest) error {
+func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error {
 	names := make([]string, 0, len(req.Flows))
 	for name := range req.Flows {
 		names = append(names, name)
@@ -222,7 +222,7 @@ func renewGap(last seenNode) time.Duration { return max(time.Second, last.within
 
 // serve writes a node's claim on a flow's row and, in fleet mode, moves
 // the current version to the highest one every live node serves.
-func (x *sqlTx) serve(name string, f engine.ServedFlow, served string, req engine.ClaimRequest) error {
+func (x *sqlTx) serve(name string, f backend.ServedFlow, served string, req backend.ClaimRequest) error {
 	row, err := x.lockFlow(name)
 	if err != nil {
 		return err
@@ -258,7 +258,7 @@ func (x *sqlTx) serve(name string, f engine.ServedFlow, served string, req engin
 		if v := row.fleetVersion(nodes, now); v != 0 && v != row.current {
 			row.current = v
 			row.rev++
-			row.log = appendLog(row.log, engine.VersionChange{At: now, By: "fleet", Current: v})
+			row.log = appendLog(row.log, backend.VersionChange{At: now, By: "fleet", Current: v})
 		}
 	}
 	return x.saveFlow(row)
@@ -321,17 +321,17 @@ func (b *Backend) renewedAt(flow, node string) {
 
 // Versions implements engine.Backend: one grouped read of the live runs,
 // and the node rows.
-func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
+func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) {
 	s := b.s
 	now, err := s.Now(ctx) // a read: the database's time, in its own statement
 	if err != nil {
 		return nil, err
 	}
-	var out []engine.VersionCount
+	var out []backend.VersionCount
 	err = s.query(ctx, "SELECT flow, pin, COUNT(*), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM "+s.name(tblRuns)+
 		" WHERE status IN "+unendedStatuses+" AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin", []any{string(journal.RunFailed), string(journal.RunChanged), nanos(now)}, func(rows *sql.Rows) error {
 		var (
-			c      engine.VersionCount
+			c      backend.VersionCount
 			oldest sql.NullInt64
 		)
 		if err := rows.Scan(&c.Flow, &c.Pin, &c.Runs, &c.Failed, &c.Changed, &oldest); err != nil {
@@ -360,9 +360,9 @@ func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
 }
 
 // servedNodes is what every live node serves, per flow.
-func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]engine.ServedFlow, error) {
+func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]backend.ServedFlow, error) {
 	s := b.s
-	out := map[string][]engine.ServedFlow{}
+	out := map[string][]backend.ServedFlow{}
 	err := s.query(ctx, "SELECT n.node, n.seen, n.served, n.flow, f.live_within FROM "+s.name(tblNodes)+" n JOIN "+
 		s.name(tblFlows)+" f ON f.name = n.flow", nil, func(rows *sql.Rows) error {
 		var (
@@ -417,15 +417,15 @@ func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []work
 }
 
 // FlowVersion implements engine.FlowVersioner.
-func (b *Backend) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (engine.FlowVersions, error) {
-	var out engine.FlowVersions
+func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
+	var out backend.FlowVersions
 	err := b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
 		row, err := x.lockFlow(op.Flow)
 		if err != nil {
 			return err
 		}
 		if row.created && !op.Change { // a read stores nothing: the first claim makes the row, in the mode it asks for
-			out = engine.FlowVersions{Flow: op.Flow, Mode: row.mode}
+			out = backend.FlowVersions{Flow: op.Flow, Mode: row.mode}
 			return nil
 		}
 		nodes, err := x.nodes(op.Flow)
@@ -447,7 +447,7 @@ func (b *Backend) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (eng
 				row.current = v
 			}
 			row.rev++
-			row.log = appendLog(row.log, engine.VersionChange{At: now, By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
+			row.log = appendLog(row.log, backend.VersionChange{At: now, By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
 		}
 		if op.Change {
 			if err := x.saveFlow(row); err != nil {
@@ -460,13 +460,13 @@ func (b *Backend) FlowVersion(ctx context.Context, op engine.FlowVersionOp) (eng
 	return out, err
 }
 
-func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) engine.FlowVersions {
-	out := engine.FlowVersions{Flow: row.name, Mode: row.mode, Current: row.current, Ramp: row.ramp, RampPct: row.rampPct, Rev: row.rev, Log: slices.Clone(row.log)}
+func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) backend.FlowVersions {
+	out := backend.FlowVersions{Flow: row.name, Mode: row.mode, Current: row.current, Ramp: row.ramp, RampPct: row.rampPct, Rev: row.rev, Log: slices.Clone(row.log)}
 	for _, n := range nodes {
 		if !row.live(n, now) {
 			continue
 		}
-		info := engine.NodeInfo{Node: n.node, Seen: n.seen, Flows: map[string][]int{}, Bodies: map[string][]engine.ServedVersion{row.name: n.flow.Versions}}
+		info := backend.NodeInfo{Node: n.node, Seen: n.seen, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{row.name: n.flow.Versions}}
 		for _, v := range n.flow.Versions {
 			info.Flows[row.name] = append(info.Flows[row.name], v.Version)
 		}

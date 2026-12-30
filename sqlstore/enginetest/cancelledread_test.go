@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -35,7 +35,7 @@ func TestCancelledReadsLeaveNoOldSnapshot(t *testing.T) {
 				t.Errorf("create: %v", err)
 				return
 			}
-			if err := be.SetPaused(ctx, engine.PauseTarget{Flow: "paused"}, true); err != nil {
+			if err := be.SetPaused(ctx, backend.PauseTarget{Flow: "paused"}, true); err != nil {
 				t.Errorf("pause: %v", err)
 				return
 			}
@@ -43,7 +43,7 @@ func TestCancelledReadsLeaveNoOldSnapshot(t *testing.T) {
 			reads := []func(ctx context.Context){
 				func(ctx context.Context) { _, _ = be.Now(ctx) },
 				func(ctx context.Context) { _, _ = be.Paused(ctx) },
-				func(ctx context.Context) { _, _ = be.Query(ctx, engine.RunQuery{}) },
+				func(ctx context.Context) { _, _ = be.Query(ctx, backend.RunQuery{}) },
 				func(ctx context.Context) { _, _ = be.Get(ctx, workflow.RunRef{ID: last}) },
 			}
 			for i := 0; time.Now().Before(end); i++ {

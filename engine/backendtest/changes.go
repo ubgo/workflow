@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -56,7 +56,7 @@ func changesOfWrites(t *testing.T, h Harness) {
 	stop := func(s journal.RunStatus) journal.Settlement {
 		return journal.Settlement{Status: s, Err: &journal.SavedError{Msg: "why"}}
 	}
-	settle := func(f *fixture, c engine.Claimed, s journal.Settlement) func() []journal.Change {
+	settle := func(f *fixture, c backend.Claimed, s journal.Settlement) func() []journal.Change {
 		s.Run = c.Row.ID
 		return func() []journal.Change {
 			cs, err := f.be.Settle(f.ctx, c.Lease, s)
@@ -127,16 +127,16 @@ func changesOfWrites(t *testing.T, h Harness) {
 			}, fam.child)
 		},
 		"an admission that ends a run asked to cancel": func(f *fixture, fam family) {
-			f.need(engine.CapLimits)
+			f.need(backend.CapLimits)
 			key := journal.LimitKey{Key: "one", Max: 1}
 			held := f.claimOne("held", f.one("held"))
-			if ok, _, err := f.limiter().Admit(f.ctx, engine.Admission{Run: held.Row.ID, Lease: held.Lease, Keys: []journal.LimitKey{key}}); !ok || err != nil {
+			if ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: held.Row.ID, Lease: held.Lease, Keys: []journal.LimitKey{key}}); !ok || err != nil {
 				f.t.Fatalf("the holder: %v, %v", ok, err)
 			}
 			c := f.claimOne("child", fam.child)
 			f.cancel("the running child", fam.child, false, nil)
 			f.told(func() []journal.Change {
-				ok, cs, err := f.limiter().Admit(f.ctx, engine.Admission{Run: fam.child, Lease: c.Lease, Keys: []journal.LimitKey{key}})
+				ok, cs, err := f.limiter().Admit(f.ctx, backend.Admission{Run: fam.child, Lease: c.Lease, Keys: []journal.LimitKey{key}})
 				if ok {
 					f.t.Errorf("a full key admitted a run")
 				}
@@ -144,9 +144,9 @@ func changesOfWrites(t *testing.T, h Harness) {
 			}, fam.parent, fam.child)
 		},
 		"a cancel of every match": func(f *fixture, fam family) {
-			f.need(engine.CapQuery)
+			f.need(backend.CapQuery)
 			f.told(func() []journal.Change {
-				_, cs, err := f.be.(engine.Querier).CancelMatching(f.ctx, engine.RunQuery{Flow: "parent", Limit: 10})
+				_, cs, err := f.be.(backend.Querier).CancelMatching(f.ctx, backend.RunQuery{Flow: "parent", Limit: 10})
 				return answer(f, cs, err)
 			}, fam.parent, fam.child)
 		},

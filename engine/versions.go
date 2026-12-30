@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 // Versions counts the live runs per flow and pinned version: Served is true when a body registered with this engine runs that
 // pin, or a node live within the backend's window serves it. A version with
 // 0 runs is not listed: its body can be deleted.
-func (e *Engine) Versions(ctx context.Context) ([]VersionCount, error) {
+func (e *Engine) Versions(ctx context.Context) ([]backend.VersionCount, error) {
 	vs, err := e.be.Versions(ctx)
 	if err != nil {
 		return nil, err
@@ -34,12 +35,12 @@ func (e *Engine) Versions(ctx context.Context) ([]VersionCount, error) {
 // Stranded are the live runs of a flow this engine has bodies for, pinned to
 // an older version than its newest body here, that no body here and no live
 // node serves: a body was deleted too early. Each flow is judged on its own.
-func (e *Engine) Stranded(ctx context.Context) ([]VersionCount, error) {
+func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 	vs, err := e.Versions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var out []VersionCount
+	var out []backend.VersionCount
 	for _, v := range vs {
 		newest := e.newest(v.Flow)
 		if newest > 0 && v.Pin < newest && v.Runs > 0 && !v.Served {
@@ -51,7 +52,7 @@ func (e *Engine) Stranded(ctx context.Context) ([]VersionCount, error) {
 
 // Unserved are the version counts whose oldest due run has waited longer
 // than after with no body here and no live node serving it: page someone.
-func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]VersionCount, error) {
+func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]backend.VersionCount, error) {
 	vs, err := e.Versions(ctx)
 	if err != nil {
 		return nil, err
@@ -60,7 +61,7 @@ func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]VersionCo
 	if err != nil {
 		return nil, err
 	}
-	var out []VersionCount
+	var out []backend.VersionCount
 	for _, v := range vs {
 		if !v.Served && !v.OldestDue.IsZero() && now.Sub(v.OldestDue) >= after {
 			out = append(out, v)
@@ -79,7 +80,7 @@ type versionKey struct {
 // of the loop: once when a version crosses UnservedAfter, once when it clears.
 // seen holds what the last round reported and is updated in place.
 func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
-	var un []VersionCount
+	var un []backend.VersionCount
 	err := w.e.backend(ctx, "Versions", func(ctx context.Context) (err error) { un, err = w.e.Unserved(ctx, w.opt.unserved); return err })
 	if err != nil {
 		if ctx.Err() == nil {
@@ -127,7 +128,7 @@ func (w *Worker) strandCheck(ctx context.Context) error {
 		return err
 	}
 	mine := w.served()
-	var bad []VersionCount
+	var bad []backend.VersionCount
 	for _, v := range st {
 		if _, ok := mine[v.Flow]; ok {
 			bad = append(bad, v)
@@ -169,9 +170,9 @@ func (e *Engine) startStrands(flow string, version int) error {
 // body runs its next pass. It refuses a version no body of this engine, and
 // no node live within the last minute, serves (ErrMisuse).
 func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) error {
-	mv, ok := e.be.(Mover)
-	if !ok || !e.Has(CapMove) {
-		return unsupported(CapMove)
+	mv, ok := e.be.(backend.Mover)
+	if !ok || !e.Has(backend.CapMove) {
+		return backend.Unsupported(backend.CapMove)
 	}
 	row, err := e.target(ctx, ref, "move")
 	if err != nil {
@@ -189,10 +190,10 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 
 // MoveMatching moves up to n runs of a flow pinned to one version, as Move
 // does each.
-func (e *Engine) MoveMatching(ctx context.Context, f MoveFilter, version, n int) (int, error) {
-	mv, ok := e.be.(BulkMover)
-	if !ok || !e.Has(CapMoveMatching) {
-		return 0, unsupported(CapMoveMatching)
+func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
+	mv, ok := e.be.(backend.BulkMover)
+	if !ok || !e.Has(backend.CapMoveMatching) {
+		return 0, backend.Unsupported(backend.CapMoveMatching)
 	}
 	if err := e.servedSomewhere(ctx, f.Flow, version); err != nil {
 		return 0, err
@@ -240,13 +241,13 @@ func (e *Engine) runnable(ctx context.Context, flow string, version int) error {
 		}
 	}
 	e.mu.Unlock()
-	if fv, ok := e.be.(FlowVersioner); ok && e.Has(CapFlowVersions) {
-		cur, err := fv.FlowVersion(ctx, FlowVersionOp{Flow: flow})
+	if fv, ok := e.be.(backend.FlowVersioner); ok && e.Has(backend.CapFlowVersions) {
+		cur, err := fv.FlowVersion(ctx, backend.FlowVersionOp{Flow: flow})
 		if err != nil {
 			return err
 		}
 		for _, n := range cur.Nodes {
-			if _, ok := (ServedFlow{Versions: n.Bodies[flow]}).Body(version); ok {
+			if _, ok := (backend.ServedFlow{Versions: n.Bodies[flow]}).Body(version); ok {
 				return nil
 			}
 		}
@@ -256,15 +257,15 @@ func (e *Engine) runnable(ctx context.Context, flow string, version int) error {
 
 // liveNodes are the nodes of a flow seen within liveNodeWindow, from the flow
 // row, whose LiveWithin may be shorter, else from the node list.
-func (e *Engine) liveNodes(ctx context.Context, flow string) ([]NodeInfo, error) {
-	fv, ok := e.be.(FlowVersioner)
-	if !ok || !e.Has(CapFlowVersions) {
-		if nk, ok := e.be.(NodeKeeper); ok && e.Has(CapNodes) {
+func (e *Engine) liveNodes(ctx context.Context, flow string) ([]backend.NodeInfo, error) {
+	fv, ok := e.be.(backend.FlowVersioner)
+	if !ok || !e.Has(backend.CapFlowVersions) {
+		if nk, ok := e.be.(backend.NodeKeeper); ok && e.Has(backend.CapNodes) {
 			return nk.Nodes(ctx, liveNodeWindow)
 		}
 		return nil, nil
 	}
-	v, err := fv.FlowVersion(ctx, FlowVersionOp{Flow: flow})
+	v, err := fv.FlowVersion(ctx, backend.FlowVersionOp{Flow: flow})
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +273,7 @@ func (e *Engine) liveNodes(ctx context.Context, flow string) ([]NodeInfo, error)
 	if err != nil {
 		return nil, err
 	}
-	var out []NodeInfo
+	var out []backend.NodeInfo
 	for _, n := range v.Nodes {
 		if now.Sub(n.Seen) <= liveNodeWindow {
 			out = append(out, n)
@@ -282,8 +283,8 @@ func (e *Engine) liveNodes(ctx context.Context, flow string) ([]NodeInfo, error)
 }
 
 // FlowVersions reads a flow's version setting and its log.
-func (e *Engine) FlowVersions(ctx context.Context, flow string) (FlowVersions, error) {
-	return e.flowVersion(ctx, FlowVersionOp{Flow: flow})
+func (e *Engine) FlowVersions(ctx context.Context, flow string) (backend.FlowVersions, error) {
+	return e.flowVersion(ctx, backend.FlowVersionOp{Flow: flow})
 }
 
 // VersionOption is an option of SetCurrentVersion, RampVersion and FollowFleet.
@@ -314,8 +315,8 @@ func Force() VersionOption { return func(c *versionChange) { c.force = true } }
 // in manual mode, with no ramp. by names who changed it, for the log. A
 // version no live worker serves is refused (ErrMisuse) unless Force.
 func (e *Engine) SetCurrentVersion(ctx context.Context, flow string, v int, by string, opts ...VersionOption) error {
-	return e.changeVersion(ctx, flow, asked(v), opts, func(FlowVersions) FlowVersionOp {
-		return FlowVersionOp{Mode: "set", Current: v, By: by}
+	return e.changeVersion(ctx, flow, asked(v), opts, func(backend.FlowVersions) backend.FlowVersionOp {
+		return backend.FlowVersionOp{Mode: "set", Current: v, By: by}
 	})
 }
 
@@ -330,15 +331,15 @@ func (e *Engine) RampVersion(ctx context.Context, flow string, v, pct int, by st
 	if pct == 0 { // ending a ramp sends nothing to v
 		served = 0
 	}
-	return e.changeVersion(ctx, flow, served, opts, func(cur FlowVersions) FlowVersionOp {
-		return FlowVersionOp{Mode: "set", Current: cur.Current, Ramp: v, RampPct: pct, By: by}
+	return e.changeVersion(ctx, flow, served, opts, func(cur backend.FlowVersions) backend.FlowVersionOp {
+		return backend.FlowVersionOp{Mode: "set", Current: cur.Current, Ramp: v, RampPct: pct, By: by}
 	})
 }
 
 // FollowFleet makes the current version follow the newest version every
 // live node serves (fleet mode).
 func (e *Engine) FollowFleet(ctx context.Context, flow, by string, opts ...VersionOption) error {
-	return e.changeVersion(ctx, flow, 0, opts, func(FlowVersions) FlowVersionOp { return FlowVersionOp{Mode: "fleet", By: by} })
+	return e.changeVersion(ctx, flow, 0, opts, func(backend.FlowVersions) backend.FlowVersionOp { return backend.FlowVersionOp{Mode: "fleet", By: by} })
 }
 
 // asked is v as a version to check: one below 1 is no version, and -1 says so.
@@ -352,7 +353,7 @@ func asked(v int) int {
 // changeVersion makes one change of a flow's version setting under the
 // revision it read, or the one the caller expects. served is the version new
 // runs would be pinned to; 0: none to check.
-func (e *Engine) changeVersion(ctx context.Context, flow string, served int, opts []VersionOption, change func(FlowVersions) FlowVersionOp) error {
+func (e *Engine) changeVersion(ctx context.Context, flow string, served int, opts []VersionOption, change func(backend.FlowVersions) backend.FlowVersionOp) error {
 	var c versionChange
 	for _, o := range opts {
 		o(&c)
@@ -378,10 +379,10 @@ func (e *Engine) changeVersion(ctx context.Context, flow string, served int, opt
 	return err
 }
 
-func (e *Engine) flowVersion(ctx context.Context, op FlowVersionOp) (FlowVersions, error) {
-	fv, ok := e.be.(FlowVersioner)
-	if !ok || !e.Has(CapFlowVersions) {
-		return FlowVersions{}, unsupported(CapFlowVersions)
+func (e *Engine) flowVersion(ctx context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
+	fv, ok := e.be.(backend.FlowVersioner)
+	if !ok || !e.Has(backend.CapFlowVersions) {
+		return backend.FlowVersions{}, backend.Unsupported(backend.CapFlowVersions)
 	}
 	return fv.FlowVersion(ctx, op)
 }
@@ -389,9 +390,9 @@ func (e *Engine) flowVersion(ctx context.Context, op FlowVersionOp) (FlowVersion
 // Export reads a run's whole history (its current generation), the form
 // workflowtest.Replay replays.
 func (e *Engine) Export(ctx context.Context, ref workflow.RunRef) (journal.View, error) {
-	vw, ok := e.be.(Viewer)
-	if !ok || !e.Has(CapView) {
-		return journal.View{}, unsupported(CapView)
+	vw, ok := e.be.(backend.Viewer)
+	if !ok || !e.Has(backend.CapView) {
+		return journal.View{}, backend.Unsupported(backend.CapView)
 	}
 	row, err := e.find(ctx, ref)
 	if err != nil {
@@ -430,9 +431,9 @@ func (e *Engine) ExportLive(ctx context.Context, dir string, opts ...ExportOptio
 	for _, opt := range opts {
 		opt.exportOpt(&o)
 	}
-	ls, ok := e.be.(Lister)
-	if !ok || !e.Has(CapLive) {
-		return 0, unsupported(CapLive)
+	ls, ok := e.be.(backend.Lister)
+	if !ok || !e.Has(backend.CapLive) {
+		return 0, backend.Unsupported(backend.CapLive)
 	}
 	vs, err := e.be.Versions(ctx)
 	if err != nil {
@@ -462,14 +463,14 @@ func (e *Engine) ExportLive(ctx context.Context, dir string, opts ...ExportOptio
 }
 
 // withOwn is vs and the versions this engine has a body for that have no live run.
-func (e *Engine) withOwn(vs []VersionCount) []VersionCount {
+func (e *Engine) withOwn(vs []backend.VersionCount) []backend.VersionCount {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := slices.Clone(vs)
 	for flow, bodies := range e.defs {
 		for v := range bodies {
-			if !slices.ContainsFunc(vs, func(c VersionCount) bool { return c.Flow == flow && c.Pin == v }) {
-				out = append(out, VersionCount{Flow: flow, Pin: v})
+			if !slices.ContainsFunc(vs, func(c backend.VersionCount) bool { return c.Flow == flow && c.Pin == v }) {
+				out = append(out, backend.VersionCount{Flow: flow, Pin: v})
 			}
 		}
 	}

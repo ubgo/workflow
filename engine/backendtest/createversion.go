@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -16,7 +16,7 @@ func init() {
 
 // ref is a start that names no version: a Ref start, or with tick a
 // schedule's.
-func ref(flow string, tick bool) engine.NewRun {
+func ref(flow string, tick bool) backend.NewRun {
 	nr := newRun(flow, "")
 	nr.Version = 0
 	if tick {
@@ -26,22 +26,22 @@ func ref(flow string, tick bool) engine.NewRun {
 }
 
 // versioner is the backend's FlowVersioner, or the case is skipped.
-func (f *fixture) versioner() engine.FlowVersioner {
+func (f *fixture) versioner() backend.FlowVersioner {
 	f.t.Helper()
-	f.need(engine.CapFlowVersions)
-	return f.be.(engine.FlowVersioner)
+	f.need(backend.CapFlowVersions)
+	return f.be.(backend.FlowVersioner)
 }
 
 // versions reads a flow's version row.
-func (f *fixture) versions(flow string) engine.FlowVersions {
+func (f *fixture) versions(flow string) backend.FlowVersions {
 	f.t.Helper()
-	v, err := f.versioner().FlowVersion(f.ctx, engine.FlowVersionOp{Flow: flow})
+	v, err := f.versioner().FlowVersion(f.ctx, backend.FlowVersionOp{Flow: flow})
 	f.no("read flow versions", err)
 	return v
 }
 
 // change writes a flow's version row on its current revision.
-func (f *fixture) change(op engine.FlowVersionOp) engine.FlowVersions {
+func (f *fixture) change(op backend.FlowVersionOp) backend.FlowVersions {
 	f.t.Helper()
 	op.Change, op.Rev = true, f.versions(op.Flow).Rev
 	v, err := f.versioner().FlowVersion(f.ctx, op)
@@ -58,7 +58,7 @@ func createCurrent(t *testing.T, h Harness) {
 		_, err := f.createOne(ref("cv", tick))
 		f.is(fmt.Sprintf("a start with no version (tick %v) of a flow nobody serves", tick), err, journal.ErrUnsupported)
 	}
-	f.claimAs("n1", "cv", 0, engine.ServedVersion{Version: 2}, engine.ServedVersion{Version: 3})
+	f.claimAs("n1", "cv", 0, backend.ServedVersion{Version: 2}, backend.ServedVersion{Version: 3})
 	for _, tick := range []bool{false, true} {
 		id := f.create(ref("cv", tick))[0]
 		if r := f.get(id); r.Pin != 3 || r.Version != 3 {
@@ -73,9 +73,9 @@ func createCurrent(t *testing.T, h Harness) {
 // can judge it, and a tick of one is made.
 func createDefaults(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapQueue)
-	f.need(engine.CapPriority)
-	f.claimAs("n1", "df", 0, engine.ServedVersion{Version: 1, Queue: "slow", Priority: 4})
+	f.need(backend.CapQueue)
+	f.need(backend.CapPriority)
+	f.claimAs("n1", "df", 0, backend.ServedVersion{Version: 1, Queue: "slow", Priority: 4})
 	if r := f.get(f.create(ref("df", false))[0]); r.Queue != "slow" || r.Priority != 4 {
 		t.Fatalf("a start with no version is in queue %q with priority %d, want slow and 4", r.Queue, r.Priority)
 	}
@@ -84,7 +84,7 @@ func createDefaults(t *testing.T, h Harness) {
 	if r := f.get(f.create(own)[0]); r.Queue != "fast" || r.Priority != 9 {
 		t.Fatalf("a start that names queue fast and priority 9 got %q and %d", r.Queue, r.Priority)
 	}
-	f.claimAs("n1", "dg", 0, engine.ServedVersion{Version: 1, SkipWhenFull: true})
+	f.claimAs("n1", "dg", 0, backend.ServedVersion{Version: 1, SkipWhenFull: true})
 	_, err := f.createOne(ref("dg", false))
 	f.is("a Ref start of a version that skips when full", err, journal.ErrUnsupported)
 	if _, err := f.createOne(ref("dg", true)); err != nil {
@@ -97,10 +97,10 @@ func createDefaults(t *testing.T, h Harness) {
 func createRamp(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.versioner()
-	f.claimAs("n1", "rp", 0, engine.ServedVersion{Version: 1}, engine.ServedVersion{Version: 2})
+	f.claimAs("n1", "rp", 0, backend.ServedVersion{Version: 1}, backend.ServedVersion{Version: 2})
 	const starts = 200
 	for _, tc := range []struct{ pct, min, max int }{{0, 0, 0}, {100, starts, starts}, {50, starts / 4, 3 * starts / 4}} {
-		f.change(engine.FlowVersionOp{Flow: "rp", Mode: "set", Current: 1, Ramp: 2, RampPct: tc.pct, By: "alice"})
+		f.change(backend.FlowVersionOp{Flow: "rp", Mode: "set", Current: 1, Ramp: 2, RampPct: tc.pct, By: "alice"})
 		on := map[int]int{}
 		for range starts {
 			on[f.get(f.create(ref("rp", false))[0]).Pin]++

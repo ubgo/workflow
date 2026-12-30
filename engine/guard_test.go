@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -51,7 +52,7 @@ func (f *faulty) fault(ctx context.Context, method string) error {
 	return fmt.Errorf("%s: store unreachable", method)
 }
 
-func (f *faulty) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (f *faulty) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if err := f.fault(ctx, "Claim"); err != nil {
 		return nil, nil, err
 	}
@@ -78,7 +79,7 @@ func (f *faulty) Settle(ctx context.Context, l journal.Lease, s journal.Settleme
 	return cs, err
 }
 
-func (f *faulty) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+func (f *faulty) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	if err := f.fault(ctx, "Admit"); err != nil {
 		return false, nil, err
 	}
@@ -176,7 +177,7 @@ func TestStartInterceptorReentry(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.idle(r.eng)
-	p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "reentry"})
+	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "reentry"})
 	if err != nil || len(p.Runs) != 1 || n.Load() != 1 {
 		t.Fatalf("%d runs, %d effects, %v; want one of each", len(p.Runs), n.Load(), err)
 	}
@@ -206,7 +207,7 @@ func TestChildInterceptorPanics(t *testing.T) {
 	if got, err := h.Result(r.ctx); err != nil || got.N != 1 {
 		t.Fatalf("result %+v, %v", got, err)
 	}
-	p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "ip-child"})
+	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "ip-child"})
 	if err != nil || len(p.Runs) != 1 || !broke.Load() {
 		t.Fatalf("%d children, %v, panicked %v", len(p.Runs), err, broke.Load())
 	}

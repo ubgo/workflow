@@ -21,6 +21,7 @@ import (
 	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
 	_ "modernc.org/sqlite" // registers "sqlite"
@@ -191,7 +192,7 @@ func (w *wfStore) newEngine(opts ...engine.Option) *engine.Engine {
 	return newEngine(w.store.Backend(), opts...)
 }
 
-func newEngine(be engine.Backend, opts ...engine.Option) *engine.Engine {
+func newEngine(be backend.Backend, opts ...engine.Option) *engine.Engine {
 	base := []engine.Option{engine.Node("bench")}
 	if engineLog != nil {
 		base = append(base, engine.Log(engineLog))

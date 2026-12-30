@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // chaos runs random operations for d and returns how many runs it started.
@@ -143,9 +143,9 @@ func (iw *invWorld) signalOne(ctx context.Context) {
 func (iw *invWorld) changeLimit(ctx context.Context) {
 	iw.mu.Lock()
 	key := invKeys[iw.rnd.Intn(len(invKeys))]
-	l := engine.NoLimit
+	l := backend.NoLimit
 	if c := iw.rnd.Intn(10); c < 9 {
-		l = engine.Max(c % 4)
+		l = backend.Max(c % 4)
 	}
 	old := iw.caps[key][len(iw.caps[key])-1].l
 	iw.caps[key] = append(iw.caps[key], invCap{at: time.Now(), l: higher(old, l)})
@@ -159,11 +159,11 @@ func (iw *invWorld) changeLimit(ctx context.Context) {
 	}
 }
 
-func higher(a, b engine.Limit) engine.Limit {
+func higher(a, b backend.Limit) backend.Limit {
 	an, ac := a.N()
 	bn, bc := b.N()
 	if !ac || !bc {
-		return engine.NoLimit
+		return backend.NoLimit
 	}
-	return engine.Max(max(an, bn))
+	return backend.Max(max(an, bn))
 }

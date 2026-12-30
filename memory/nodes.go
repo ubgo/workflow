@@ -5,13 +5,13 @@ import (
 	"sort"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // newFlowRow is the row of a flow nobody served yet. Its mode is "" until a
 // claim or an operator makes the flow: a heartbeat only keeps its node there.
 func newFlowRow(mode string) *flowRow {
-	return &flowRow{mode: mode, nodes: map[string]*nodeRow{}, defaults: map[int]engine.ServedVersion{}, since: map[int]time.Time{}}
+	return &flowRow{mode: mode, nodes: map[string]*nodeRow{}, defaults: map[int]backend.ServedVersion{}, since: map[int]time.Time{}}
 }
 
 // flow is a flow's row; nil for one that has no more than heartbeats.
@@ -36,7 +36,7 @@ func (b *Backend) makeFlow(name, mode string) *flowRow {
 }
 
 // Heartbeat implements engine.NodeKeeper.
-func (b *Backend) Heartbeat(_ context.Context, n engine.NodeInfo) error {
+func (b *Backend) Heartbeat(_ context.Context, n backend.NodeInfo) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
@@ -62,18 +62,18 @@ func (b *Backend) Leave(_ context.Context, node string) error {
 }
 
 // Nodes implements engine.NodeKeeper.
-func (b *Backend) Nodes(_ context.Context, within time.Duration) ([]engine.NodeInfo, error) {
+func (b *Backend) Nodes(_ context.Context, within time.Duration) ([]backend.NodeInfo, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
-	at := map[string]*engine.NodeInfo{}
+	at := map[string]*backend.NodeInfo{}
 	for name, row := range b.flows {
 		for id, n := range row.nodes {
 			if now.Sub(n.seen) > within {
 				continue
 			}
 			if at[id] == nil {
-				at[id] = &engine.NodeInfo{Node: id, Flows: map[string][]int{}, Bodies: map[string][]engine.ServedVersion{}}
+				at[id] = &backend.NodeInfo{Node: id, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{}}
 			}
 			at[id].Bodies[name] = clone(n.flow.Versions)
 			for _, v := range n.flow.Versions {
@@ -84,7 +84,7 @@ func (b *Backend) Nodes(_ context.Context, within time.Duration) ([]engine.NodeI
 			}
 		}
 	}
-	out := make([]engine.NodeInfo, 0, len(at))
+	out := make([]backend.NodeInfo, 0, len(at))
 	for _, n := range at {
 		out = append(out, *n)
 	}
@@ -94,17 +94,17 @@ func (b *Backend) Nodes(_ context.Context, within time.Duration) ([]engine.NodeI
 
 // servedBy is what a node says it serves: the bodies it declares, and of a flow
 // it declares none of the versions alone.
-func servedBy(n engine.NodeInfo) map[string]engine.ServedFlow {
-	out := map[string]engine.ServedFlow{}
+func servedBy(n backend.NodeInfo) map[string]backend.ServedFlow {
+	out := map[string]backend.ServedFlow{}
 	for name, vs := range n.Flows {
-		var f engine.ServedFlow
+		var f backend.ServedFlow
 		for _, v := range vs {
-			f.Versions = append(f.Versions, engine.ServedVersion{Version: v})
+			f.Versions = append(f.Versions, backend.ServedVersion{Version: v})
 		}
 		out[name] = f
 	}
 	for name, vs := range n.Bodies {
-		out[name] = engine.ServedFlow{Versions: vs}
+		out[name] = backend.ServedFlow{Versions: vs}
 	}
 	return out
 }

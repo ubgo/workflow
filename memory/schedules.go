@@ -7,14 +7,14 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 func schedKey(flow, name string) string { return flow + "\x00" + name }
 
 // PutSchedule implements engine.Scheduler.
-func (b *Backend) PutSchedule(_ context.Context, row engine.ScheduleRow, byOperator bool) error {
+func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOperator bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	row = clone(row)
@@ -54,14 +54,14 @@ func (b *Backend) DeleteSchedule(_ context.Context, flow, name string) error {
 }
 
 // ListSchedules implements engine.Scheduler.
-func (b *Backend) ListSchedules(context.Context) ([]engine.ScheduleRow, error) {
+func (b *Backend) ListSchedules(context.Context) ([]backend.ScheduleRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.schedules(func(*engine.ScheduleRow) bool { return true }, -1), nil
+	return b.schedules(func(*backend.ScheduleRow) bool { return true }, -1), nil
 }
 
-func (b *Backend) schedules(keep func(*engine.ScheduleRow) bool, n int) []engine.ScheduleRow {
-	var out []engine.ScheduleRow
+func (b *Backend) schedules(keep func(*backend.ScheduleRow) bool, n int) []backend.ScheduleRow {
+	var out []backend.ScheduleRow
 	for _, r := range b.sched {
 		if keep(r) {
 			out = append(out, clone(*r))
@@ -77,11 +77,11 @@ func (b *Backend) schedules(keep func(*engine.ScheduleRow) bool, n int) []engine
 }
 
 // FireDue implements engine.Scheduler.
-func (b *Backend) FireDue(_ context.Context, n int) ([]engine.ScheduleRow, error) {
+func (b *Backend) FireDue(_ context.Context, n int) ([]backend.ScheduleRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
-	return b.schedules(func(r *engine.ScheduleRow) bool { return !r.Paused && !r.Next.IsZero() && !r.Next.After(now) }, n), nil
+	return b.schedules(func(r *backend.ScheduleRow) bool { return !r.Paused && !r.Next.IsZero() && !r.Next.After(now) }, n), nil
 }
 
 // Advance implements engine.Scheduler.

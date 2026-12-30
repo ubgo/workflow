@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/filestore"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
@@ -80,13 +81,13 @@ func eachEngine(t *testing.T, fn func(t *testing.T, h *engines)) {
 		t.Parallel()
 		clk := clock.NewFake(monday)
 		be := memory.New(memory.WithClock(clk))
-		fn(t, &engines{clk: clk, open: func(*testing.T) engine.Backend { return be }})
+		fn(t, &engines{clk: clk, open: func(*testing.T) backend.Backend { return be }})
 	})
 	for _, e := range enginetest.Engines() {
 		t.Run(e.Name, func(t *testing.T) {
 			t.Parallel()
 			clk, loc := clock.NewFake(monday), e.Loc(t)
-			fn(t, &engines{clk: clk, open: func(t *testing.T) engine.Backend { return e.Open(t, loc, sqlstore.WithClock(clk)).Backend() }})
+			fn(t, &engines{clk: clk, open: func(t *testing.T) backend.Backend { return e.Open(t, loc, sqlstore.WithClock(clk)).Backend() }})
 		})
 	}
 }
@@ -150,7 +151,7 @@ func (h *inline) view(t *testing.T, fl flow, run string) journal.View {
 // it opens the backend again, and its engine and its worker end with it.
 type engines struct {
 	clk  *clock.Fake
-	open func(t *testing.T) engine.Backend
+	open func(t *testing.T) backend.Backend
 	last *engine.Engine // of the newest drive, for what is asked between two
 }
 

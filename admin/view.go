@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -163,7 +163,7 @@ func errorOf(e *journal.SavedError) *Error {
 }
 
 // runOf is a run row as shown.
-func (a *Admin) runOf(row engine.RunRow) Run {
+func (a *Admin) runOf(row backend.RunRow) Run {
 	r := Run{ID: row.ID, Flow: row.Flow, Key: row.Key, Status: row.Status, Pin: row.Pin, Version: row.Version,
 		Generation: row.Generation, Attempt: row.Attempt, Queue: row.Queue, Priority: row.Priority,
 		Source: row.Source, Dry: row.Dry, Tick: row.Tick, DueAt: row.DueAt, Node: row.Node, LeaseEnd: row.LeaseEnd,
@@ -218,7 +218,7 @@ func payload(b []byte) json.RawMessage {
 
 // waitsFor says what a run waits for, a full limit first. Who holds that is
 // RunDetail.Limit's to say: it may be a run the caller may not see.
-func waitsFor(row engine.RunRow) string {
+func waitsFor(row backend.RunRow) string {
 	if row.FullKey != "" {
 		return "a slot of limit " + row.FullKey
 	}

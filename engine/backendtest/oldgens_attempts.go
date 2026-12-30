@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -28,7 +28,7 @@ func (f *fixture) allLines(past []journal.Stretch, want ...[2]int) {
 	}
 }
 
-func detached(nr *engine.NewRun) { nr.Parent.Detached = true }
+func detached(nr *backend.NewRun) { nr.Parent.Detached = true }
 
 // oldgensFailedCall: a child that was let go, and whose start again fails for
 // good, is named by the call that asked: it stays, and the reset the error names
@@ -55,7 +55,7 @@ func oldgensFailedCall(t *testing.T, h Harness) {
 	cut := f.now()
 	f.wait(time.Second)
 	f.done(f.claimOne("child", kid))
-	_, err := p.Prune(f.ctx, engine.PruneRequest{Before: cut, N: 10})
+	_, err := p.Prune(f.ctx, backend.PruneRequest{Before: cut, N: 10})
 	f.no("prune", err)
 	if past := f.history(par); len(past) != 1 || past[0].Pruned == nil {
 		t.Fatalf("the parent's history is %+v; want its first generation pruned, which lets the child go", past)
@@ -76,7 +76,7 @@ func oldgensFailedCall(t *testing.T, h Harness) {
 	f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}})
 	f.reset(par, journal.ResetRequest{From: "pay#0", DropSignals: true})
 	c = f.claimOne("parent", par)
-	if cr := f.callTo(c, "pay#0", "child", "kid", func(nr *engine.NewRun) { nr.DropSignals = true }); cr.Unstarted || f.get(kid).Attempt != 2 {
+	if cr := f.callTo(c, "pay#0", "child", "kid", func(nr *backend.NewRun) { nr.DropSignals = true }); cr.Unstarted || f.get(kid).Attempt != 2 {
 		t.Fatalf("the reset with DropSignals does not start the child: %+v", cr)
 	}
 }
@@ -204,7 +204,7 @@ func oldgensGaveBack(t *testing.T, h Harness) {
 			flow := func(d int) string { return fmt.Sprintf("flow-%d-%d-%d", i, depth, d) } // of its own: the runs before still wait
 			id := f.one(flow(0))
 			f.goOn(f.claimOne(flow(0), id)) // a generation that did nothing
-			passes := []engine.Claimed{f.claimOne(flow(0), id)}
+			passes := []backend.Claimed{f.claimOne(flow(0), id)}
 			for d := range min(depth, 2) {
 				kid := f.callTo(passes[d], "kid#0", flow(d+1), "kid", nil).ID
 				passes = append(passes, f.claimOne(flow(d+1), kid))
@@ -214,7 +214,7 @@ func oldgensGaveBack(t *testing.T, h Harness) {
 			if depth == 3 {
 				f.goOn(last)
 				f.wait(time.Second)
-				_, err := p.Prune(f.ctx, engine.PruneRequest{Before: f.now(), N: 10})
+				_, err := p.Prune(f.ctx, backend.PruneRequest{Before: f.now(), N: 10})
 				f.no("prune", err)
 				if past := f.history(last.Row.ID); len(past) != 1 || past[0].Pruned == nil {
 					t.Fatalf("%s, %d down: the history is %+v, want a line", tc.name, depth, past)
@@ -319,6 +319,6 @@ func (f *fixture) pastNow() time.Time {
 // pruneTo prunes what ended before the time.
 func (f *fixture) pruneTo(before time.Time) {
 	f.t.Helper()
-	_, err := f.pruner().Prune(f.ctx, engine.PruneRequest{Before: before, N: 10})
+	_, err := f.pruner().Prune(f.ctx, backend.PruneRequest{Before: before, N: 10})
 	f.no("prune", err)
 }

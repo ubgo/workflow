@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -67,8 +67,8 @@ func (h *handler[P]) features(w http.ResponseWriter, r *http.Request) {
 
 // queryOf reads a run filter from the URL: flow, status (repeated or comma
 // separated), label=key=value (repeated), after, limit.
-func queryOf(v url.Values) (engine.RunQuery, string) {
-	q := engine.RunQuery{Flow: v.Get("flow"), After: workflow.RunID(v.Get("after"))}
+func queryOf(v url.Values) (backend.RunQuery, string) {
+	q := backend.RunQuery{Flow: v.Get("flow"), After: workflow.RunID(v.Get("after"))}
 	for _, s := range v["status"] {
 		for _, one := range strings.Split(s, ",") {
 			if one = strings.TrimSpace(one); one != "" {
@@ -153,7 +153,7 @@ func (h *handler[P]) list(action Action, fixed []workflow.RunStatus) http.Handle
 // (visible): a hidden row is left out. Up to MaxScan rows are read; a page
 // may then be short, or empty with a next. Next is the last row read,
 // always sealed (cursorSealer), so it never names a run, shown or hidden.
-func (h *handler[P]) page(r *http.Request, q engine.RunQuery) (Page, error) {
+func (h *handler[P]) page(r *http.Request, q backend.RunQuery) (Page, error) {
 	if err := h.a.need(OpRuns); err != nil {
 		return Page{}, err
 	}
@@ -295,16 +295,16 @@ func (h *handler[P]) runResource(w http.ResponseWriter, r *http.Request, id work
 // lookup reads a run's row. A run that does not exist and an id the
 // backend does not read are errNoRun; any other lookup error is returned.
 // Whether the caller may see the row is visible's question.
-func (h *handler[P]) lookup(r *http.Request, id workflow.RunID) (engine.RunRow, error) {
+func (h *handler[P]) lookup(r *http.Request, id workflow.RunID) (backend.RunRow, error) {
 	if id == "" {
-		return engine.RunRow{}, errNoRun
+		return backend.RunRow{}, errNoRun
 	}
 	row, err := h.a.eng.Get(r.Context(), workflow.RunRef{ID: id})
 	switch {
 	case errors.Is(err, workflow.ErrNotFound), errors.Is(err, workflow.ErrMisuse):
-		return engine.RunRow{}, errNoRun
+		return backend.RunRow{}, errNoRun
 	case err != nil:
-		return engine.RunRow{}, err
+		return backend.RunRow{}, err
 	}
 	return row, nil
 }
@@ -315,18 +315,18 @@ func (h *handler[P]) lookup(r *http.Request, id workflow.RunID) (engine.RunRow, 
 // A row with no flow (pruned or foreign) is never visible, so a rule that
 // scopes by flow fails closed. Single reads, lists, bulk actions,
 // links, a change's answer and a trigger's answer all ask it.
-func (h *handler[P]) visible(r *http.Request, row engine.RunRow) bool {
+func (h *handler[P]) visible(r *http.Request, row backend.RunRow) bool {
 	return row.Flow != "" && h.may(r, ActionShowRun, resourceOfRow(row.ID, row.Flow, row.Labels))
 }
 
 // keep is visible as a row filter for scans.
-func (h *handler[P]) keep(r *http.Request) func(engine.RunRow) bool {
-	return func(row engine.RunRow) bool { return h.visible(r, row) }
+func (h *handler[P]) keep(r *http.Request) func(backend.RunRow) bool {
+	return func(row backend.RunRow) bool { return h.visible(r, row) }
 }
 
 // shows reports whether the caller may see run id: it exists, names a flow
 // and is visible.
-func (h *handler[P]) shows(r *http.Request, id workflow.RunID) (engine.RunRow, bool) {
+func (h *handler[P]) shows(r *http.Request, id workflow.RunID) (backend.RunRow, bool) {
 	row, err := h.lookup(r, id)
 	return row, err == nil && h.visible(r, row)
 }
@@ -421,13 +421,13 @@ type bulkBody struct {
 // The query Authorize sees is the one the operation runs: a filter without
 // statuses carries def (the statuses the operation picks then), and the
 // limit is the one the operation applies.
-func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx context.Context, q engine.RunQuery, dryRun bool, keep func(engine.RunRow) bool) (Bulk, error)) http.HandlerFunc {
+func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx context.Context, q backend.RunQuery, dryRun bool, keep func(backend.RunRow) bool) (Bulk, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var b bulkBody
 		if !readJSON(w, r, &b) {
 			return
 		}
-		q := engine.RunQuery{Flow: b.Flow, Statuses: b.Statuses, Labels: b.Labels, Limit: limitOf(b.Limit)}
+		q := backend.RunQuery{Flow: b.Flow, Statuses: b.Statuses, Labels: b.Labels, Limit: limitOf(b.Limit)}
 		if len(q.Statuses) == 0 {
 			q.Statuses = slices.Clone(def)
 		}
@@ -505,7 +505,7 @@ func (h *handler[P]) pauses(w http.ResponseWriter, r *http.Request) {
 	h.answer(w, r, http.StatusOK, map[string]any{"paused": ps})
 }
 
-func (h *handler[P]) pause(action Action, op func(ctx context.Context, t engine.PauseTarget) error) http.HandlerFunc {
+func (h *handler[P]) pause(action Action, op func(ctx context.Context, t backend.PauseTarget) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var b Pausing
 		if !readJSON(w, r, &b) {

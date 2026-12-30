@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
@@ -18,27 +18,27 @@ import (
 func always(o on) func(*memory.Backend) on { return func(*memory.Backend) on { return o } }
 
 // newRun is a fault that changes what Create is given.
-func newRun(change func(*engine.NewRun)) func(*memory.Backend) on { return always(on{newRun: change}) }
+func newRun(change func(*backend.NewRun)) func(*memory.Backend) on { return always(on{newRun: change}) }
 
 // row is a fault that changes every row read.
-func row(change func(*engine.RunRow)) func(*memory.Backend) on { return always(on{row: change}) }
+func row(change func(*backend.RunRow)) func(*memory.Backend) on { return always(on{row: change}) }
 
 var createFaults = []fault{
-	{"a delayed start is due now", []string{"create/delayed-start-waits-for-its-time"}, newRun(func(r *engine.NewRun) { r.DueAt = time.Time{} })},
-	{"a start's first signal is lost", []string{"create/first-signal-is-kept"}, newRun(func(r *engine.NewRun) { r.Signal = nil })},
-	{"a rehearsal is a real run", []string{"create/keeps-every-field"}, newRun(func(r *engine.NewRun) { r.Dry = false })},
-	{"a run's labels are lost", []string{"create/keeps-every-field", "query/filters"}, newRun(func(r *engine.NewRun) { r.Labels = nil })},
-	{"a run's writer is lost", []string{"create/keeps-every-field", "claim/begun-says-where-the-run-is"}, newRun(func(r *engine.NewRun) { r.Writer = "" })},
-	{"a rehearsal's name is lost", []string{"create/keeps-every-field"}, newRun(func(r *engine.NewRun) { r.Label = "" })},
-	{"a row does not say who started the run", []string{"create/keeps-every-field"}, row(func(r *engine.RunRow) { r.Source = "" })},
-	{"a row does not say which tick started the run", []string{"create/keeps-every-field"}, row(func(r *engine.RunRow) { r.Tick = time.Time{} })},
-	{"KeepKey is ignored", []string{"create/key-after-the-end", "prune/ended-runs-and-kept-keys"}, newRun(func(r *engine.NewRun) { r.KeepKey = false })},
-	{"every key is kept for good", []string{"create/key-after-the-end"}, newRun(func(r *engine.NewRun) { r.KeepKey = true })},
-	{"a key's input is not compared", []string{"create/existing-or-key-conflict"}, newRun(func(r *engine.NewRun) { r.LibraryKey = true })},
-	{"a library key's input is compared", []string{"create/library-key-holds-its-identity"}, newRun(func(r *engine.NewRun) { r.LibraryKey, r.KeepKey = false, true })},
-	{"version 0 is version 1", []string{"create/version-0-takes-the-current"}, newRun(func(r *engine.NewRun) { r.Version = max(r.Version, 1) })},
-	{"a ramp is ignored", []string{"create/version-0-follows-a-ramp"}, always(on{op: func(op *engine.FlowVersionOp) { op.Ramp = 0 }})},
-	{"a version's defaults are not kept", []string{"create/version-0-takes-the-defaults"}, always(on{request: func(r *engine.ClaimRequest) {
+	{"a delayed start is due now", []string{"create/delayed-start-waits-for-its-time"}, newRun(func(r *backend.NewRun) { r.DueAt = time.Time{} })},
+	{"a start's first signal is lost", []string{"create/first-signal-is-kept"}, newRun(func(r *backend.NewRun) { r.Signal = nil })},
+	{"a rehearsal is a real run", []string{"create/keeps-every-field"}, newRun(func(r *backend.NewRun) { r.Dry = false })},
+	{"a run's labels are lost", []string{"create/keeps-every-field", "query/filters"}, newRun(func(r *backend.NewRun) { r.Labels = nil })},
+	{"a run's writer is lost", []string{"create/keeps-every-field", "claim/begun-says-where-the-run-is"}, newRun(func(r *backend.NewRun) { r.Writer = "" })},
+	{"a rehearsal's name is lost", []string{"create/keeps-every-field"}, newRun(func(r *backend.NewRun) { r.Label = "" })},
+	{"a row does not say who started the run", []string{"create/keeps-every-field"}, row(func(r *backend.RunRow) { r.Source = "" })},
+	{"a row does not say which tick started the run", []string{"create/keeps-every-field"}, row(func(r *backend.RunRow) { r.Tick = time.Time{} })},
+	{"KeepKey is ignored", []string{"create/key-after-the-end", "prune/ended-runs-and-kept-keys"}, newRun(func(r *backend.NewRun) { r.KeepKey = false })},
+	{"every key is kept for good", []string{"create/key-after-the-end"}, newRun(func(r *backend.NewRun) { r.KeepKey = true })},
+	{"a key's input is not compared", []string{"create/existing-or-key-conflict"}, newRun(func(r *backend.NewRun) { r.LibraryKey = true })},
+	{"a library key's input is compared", []string{"create/library-key-holds-its-identity"}, newRun(func(r *backend.NewRun) { r.LibraryKey, r.KeepKey = false, true })},
+	{"version 0 is version 1", []string{"create/version-0-takes-the-current"}, newRun(func(r *backend.NewRun) { r.Version = max(r.Version, 1) })},
+	{"a ramp is ignored", []string{"create/version-0-follows-a-ramp"}, always(on{op: func(op *backend.FlowVersionOp) { op.Ramp = 0 }})},
+	{"a version's defaults are not kept", []string{"create/version-0-takes-the-defaults"}, always(on{request: func(r *backend.ClaimRequest) {
 		for _, f := range r.Flows {
 			for i := range f.Versions {
 				f.Versions[i].Queue, f.Versions[i].Priority, f.Versions[i].SkipWhenFull = "", 0, false
@@ -46,7 +46,7 @@ var createFaults = []fault{
 		}
 	}})},
 	{"a create makes its runs one by one", []string{"create/several-runs-all-or-none", "create/a-group-all-or-none"}, func(b *memory.Backend) on {
-		return on{create: func(ctx context.Context, runs []engine.NewRun) (out []engine.Created, err error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) (out []backend.Created, err error) {
 			for _, r := range runs {
 				cs, err := b.Create(ctx, r)
 				if err != nil {
@@ -58,7 +58,7 @@ var createFaults = []fault{
 		}}
 	}},
 	{"a start of an id that is there makes another run", []string{"create/one-id-is-one-run"}, func(b *memory.Backend) on {
-		return on{newRun: func(r *engine.NewRun) {
+		return on{newRun: func(r *backend.NewRun) {
 			if _, err := b.Get(context.Background(), workflow.RunRef{ID: r.ID}); err == nil {
 				r.ID = journal.NewRunID()
 			}
@@ -66,7 +66,7 @@ var createFaults = []fault{
 	}},
 	{"a key is looked up before the write", []string{"create/racing-starts-of-one-key"}, func(b *memory.Backend) on {
 		var looked atomic.Int32
-		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			for i, r := range runs {
 				if _, err := b.Get(ctx, workflow.RunRef{Flow: r.Flow, Key: r.Key}); errors.Is(err, journal.ErrNotFound) {
 					looked.Add(1)
@@ -79,7 +79,7 @@ var createFaults = []fault{
 	}},
 	{"a full limit is looked up before the write", []string{"create/skip-when-full-is-one-write"}, func(b *memory.Backend) on {
 		var looked atomic.Int32
-		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			if err := fullNow(ctx, b, runs); err != nil {
 				return nil, err
 			}
@@ -94,7 +94,7 @@ var createFaults = []fault{
 		}}
 	}},
 	{"a full limit is judged before the key", []string{"create/skip-when-full-reads-the-stored-cap"}, func(b *memory.Backend) on {
-		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			if err := fullNow(ctx, b, runs); err != nil {
 				return nil, err
 			}
@@ -103,11 +103,11 @@ var createFaults = []fault{
 	}},
 	{"the store keeps the caller's input", []string{"memory/arguments-are-copied"}, func(*memory.Backend) on {
 		held := map[workflow.RunID][]byte{}
-		return on{newRun: func(r *engine.NewRun) { held[r.ID] = r.Input }, view: func(v *journal.View) { v.StartInput = held[v.Run] }}
+		return on{newRun: func(r *backend.NewRun) { held[r.ID] = r.Input }, view: func(v *journal.View) { v.StartInput = held[v.Run] }}
 	}},
 	{"a row is the store's own", []string{"memory/answers-are-copies"}, func(*memory.Backend) on {
 		held := map[workflow.RunID][]journal.Waiting{}
-		return on{row: func(r *engine.RunRow) {
+		return on{row: func(r *backend.RunRow) {
 			if len(r.Waits) == 0 {
 				return
 			}
@@ -118,18 +118,18 @@ var createFaults = []fault{
 		}}
 	}},
 	{"a pruned kept key forgets its input", []string{"prune/kept-key-remembers-its-input"}, func(b *memory.Backend) on {
-		return on{newRun: func(r *engine.NewRun) {
+		return on{newRun: func(r *backend.NewRun) {
 			if was, err := b.Get(context.Background(), workflow.RunRef{Flow: r.Flow, Key: r.Key}); err == nil && was.Instance == "" {
 				r.InputFP = was.InputFP
 			}
 		}}
 	}},
 	{"a pruned run is not said to be pruned", []string{"child/pruned-starts-nothing", "child/run-is-gone-is-a-failed-end", "prune/ended-runs-and-kept-keys"},
-		always(on{created: func(c *engine.Created) { c.Pruned = false }})},
+		always(on{created: func(c *backend.Created) { c.Pruned = false }})},
 }
 
 // fullNow is a skip judged by a read of its own.
-func fullNow(ctx context.Context, b *memory.Backend, runs []engine.NewRun) error {
+func fullNow(ctx context.Context, b *memory.Backend, runs []backend.NewRun) error {
 	for _, r := range runs {
 		for _, k := range r.Limits {
 			n, l, err := b.Holding(ctx, k.Key)
@@ -137,7 +137,7 @@ func fullNow(ctx context.Context, b *memory.Backend, runs []engine.NewRun) error
 				return err
 			}
 			if !l.Valid() {
-				l = engine.Max(k.Max)
+				l = backend.Max(k.Max)
 			}
 			if c, capped := l.N(); k.SkipWhenFull && capped && n >= c {
 				return workflow.ErrSkipped
@@ -148,42 +148,42 @@ func fullNow(ctx context.Context, b *memory.Backend, runs []engine.NewRun) error
 }
 
 var childFaults = []fault{
-	{"a new child that waits for the old one is answered as made", []string{"child/a-new-one-waits-for-the-old-one"}, always(on{created: func(c *engine.Created) {
+	{"a new child that waits for the old one is answered as made", []string{"child/a-new-one-waits-for-the-old-one"}, always(on{created: func(c *backend.Created) {
 		if c.ID == "" {
 			c.Stopping = false
 		}
 	}})},
-	{"a new child that waits for the old one names a run", []string{"child/a-new-one-waits-for-the-old-one"}, always(on{created: func(c *engine.Created) {
+	{"a new child that waits for the old one names a run", []string{"child/a-new-one-waits-for-the-old-one"}, always(on{created: func(c *backend.Created) {
 		if c.ID == "" && c.Stopping {
 			c.ID = "r_none"
 		}
 	}})},
-	{"a call made again finds its child as it ended", []string{"child/started-again-by-its-call"}, newRun(func(r *engine.NewRun) { r.KeepDone = true })},
-	{"a row does not say who called the run", []string{"child/started-again-by-its-call"}, row(func(r *engine.RunRow) { r.Parent = nil })},
-	{"KeepDone is ignored", []string{"child/kept-done-delivers-its-end", "child/a-kept-run-below-is-not-asked"}, newRun(func(r *engine.NewRun) { r.KeepDone = false })},
+	{"a call made again finds its child as it ended", []string{"child/started-again-by-its-call"}, newRun(func(r *backend.NewRun) { r.KeepDone = true })},
+	{"a row does not say who called the run", []string{"child/started-again-by-its-call"}, row(func(r *backend.RunRow) { r.Parent = nil })},
+	{"KeepDone is ignored", []string{"child/kept-done-delivers-its-end", "child/a-kept-run-below-is-not-asked"}, newRun(func(r *backend.NewRun) { r.KeepDone = false })},
 	{"a child started again draws its side of a ramp anew", []string{"child/started-again-keeps-its-side-of-a-ramp"}, func(*memory.Backend) on {
 		n := 0
-		return on{newRun: func(r *engine.NewRun) {
+		return on{newRun: func(r *backend.NewRun) {
 			if r.Parent != nil && r.Version == 0 {
 				r.Version, n = 1+n%2, n+1
 			}
 		}}
 	}},
-	{"DropSignals is ignored", []string{"child/signals-taken-are-offered-again"}, newRun(func(r *engine.NewRun) { r.DropSignals = false })},
-	{"a child started again loses the signals it took", []string{"child/signals-taken-are-offered-again"}, newRun(func(r *engine.NewRun) { r.DropSignals = true })},
-	{"a running child is said to be queued", []string{"child/still-running-is-not-taken-over"}, always(on{created: func(c *engine.Created) {
+	{"DropSignals is ignored", []string{"child/signals-taken-are-offered-again"}, newRun(func(r *backend.NewRun) { r.DropSignals = false })},
+	{"a child started again loses the signals it took", []string{"child/signals-taken-are-offered-again"}, newRun(func(r *backend.NewRun) { r.DropSignals = true })},
+	{"a running child is said to be queued", []string{"child/still-running-is-not-taken-over"}, always(on{created: func(c *backend.Created) {
 		if c.Status == journal.RunRunning {
 			c.Status = journal.RunQueued
 		}
 	}})},
 	{"a child's end reaches no parent", []string{"child/end-wakes-its-parent", "prune/never-a-child-a-live-run-points-at"},
-		newRun(func(r *engine.NewRun) { r.Parent = nil })},
-	{"no cancel reaches the children", []string{"child/cancelled-with-its-parent"}, newRun(func(r *engine.NewRun) {
+		newRun(func(r *backend.NewRun) { r.Parent = nil })},
+	{"no cancel reaches the children", []string{"child/cancelled-with-its-parent"}, newRun(func(r *backend.NewRun) {
 		if r.Parent != nil {
 			r.Parent.Detached = true
 		}
 	})},
-	{"a detached child is cancelled too", []string{"child/cancelled-with-its-parent"}, newRun(func(r *engine.NewRun) {
+	{"a detached child is cancelled too", []string{"child/cancelled-with-its-parent"}, newRun(func(r *backend.NewRun) {
 		if r.Parent != nil {
 			r.Parent.Detached = false
 		}
@@ -194,7 +194,7 @@ var childFaults = []fault{
 			s.Status = journal.RunFailed
 		}
 	}})},
-	{"a changed run does not say which child stopped it", []string{"changed/child-stops-the-parent-waiting-on-it"}, row(func(r *engine.RunRow) { r.ChangedBy = "" })},
+	{"a changed run does not say which child stopped it", []string{"changed/child-stops-the-parent-waiting-on-it"}, row(func(r *backend.RunRow) { r.ChangedBy = "" })},
 	{"a changed child's resume leaves its parent changed", []string{"changed/acts-on-the-child-wake-the-parent"}, childResumedAlone},
 	{"a changed child stops every parent", []string{"changed/parent-not-waiting-on-it-goes-on"}, childStopsAll},
 	{"a group's Done comes twice", []string{"group/racing-ends-done-once", "group/report-each"}, always(on{snapshot: func(s *journal.Snapshot) {

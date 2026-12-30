@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -38,7 +38,7 @@ type adviser struct {
 }
 
 // adviceFor is the advice for a changed or failed run.
-func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
+func adviceFor(d RunDetail, vs []backend.VersionCount, f Features) *Advice {
 	ad := adviser{d: d, f: f}
 	for _, v := range vs {
 		if v.Flow != d.Flow || !v.Served {

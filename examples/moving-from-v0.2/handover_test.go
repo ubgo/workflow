@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 )
 
@@ -205,7 +206,7 @@ func TestHandover(t *testing.T) {
 	if rest := in.NextAt.Sub(begun); rest < 71*time.Hour || rest > 73*time.Hour {
 		t.Errorf("the refund waits until %v, %v after its first start", in.NextAt, rest)
 	}
-	page, err := eng.Query(ctx, engine.RunQuery{Flow: "remind", Limit: 10})
+	page, err := eng.Query(ctx, backend.RunQuery{Flow: "remind", Limit: 10})
 	if err != nil || len(page.Runs) != 1 {
 		t.Fatalf("%d reminders, %v", len(page.Runs), err)
 	}

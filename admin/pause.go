@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // Pause stops claims of a queue or a flow; engine.PauseTarget{} is the
 // default queue. A target naming both is refused by the engine.
-func (a *Admin) Pause(ctx context.Context, t engine.PauseTarget) error {
+func (a *Admin) Pause(ctx context.Context, t backend.PauseTarget) error {
 	if err := a.pauseTarget(t); err != nil {
 		return err
 	}
@@ -20,7 +20,7 @@ func (a *Admin) Pause(ctx context.Context, t engine.PauseTarget) error {
 }
 
 // Unpause lets claims of a paused queue or flow go on.
-func (a *Admin) Unpause(ctx context.Context, t engine.PauseTarget) error {
+func (a *Admin) Unpause(ctx context.Context, t backend.PauseTarget) error {
 	if err := a.pauseTarget(t); err != nil {
 		return err
 	}
@@ -28,7 +28,7 @@ func (a *Admin) Unpause(ctx context.Context, t engine.PauseTarget) error {
 }
 
 // pauseTarget checks the pause ability; the engine checks the target.
-func (a *Admin) pauseTarget(engine.PauseTarget) error {
+func (a *Admin) pauseTarget(backend.PauseTarget) error {
 	return a.need(OpPause)
 }
 
@@ -43,7 +43,7 @@ type Pausing struct {
 
 // target is the engine's pause target p names, or an error when it names
 // none or more than one.
-func (p Pausing) target() (engine.PauseTarget, error) {
+func (p Pausing) target() (backend.PauseTarget, error) {
 	n := 0
 	for _, set := range []bool{p.Queue != "", p.Flow != "", p.Default} {
 		if set {
@@ -51,14 +51,14 @@ func (p Pausing) target() (engine.PauseTarget, error) {
 		}
 	}
 	if n != 1 {
-		return engine.PauseTarget{}, fmt.Errorf("%w: a pause names exactly one of a queue, a flow or the default queue", workflow.ErrMisuse)
+		return backend.PauseTarget{}, fmt.Errorf("%w: a pause names exactly one of a queue, a flow or the default queue", workflow.ErrMisuse)
 	}
-	return engine.PauseTarget{Queue: p.Queue, Flow: p.Flow}, nil
+	return backend.PauseTarget{Queue: p.Queue, Flow: p.Flow}, nil
 }
 
 // pausingOf is how a pause target is shown.
-func pausingOf(t engine.PauseTarget) Pausing {
-	return Pausing{Queue: t.Queue, Flow: t.Flow, Default: t == engine.PauseTarget{}}
+func pausingOf(t backend.PauseTarget) Pausing {
+	return Pausing{Queue: t.Queue, Flow: t.Flow, Default: t == backend.PauseTarget{}}
 }
 
 // Paused lists the paused queues and flows.
@@ -102,7 +102,7 @@ func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 	if err := a.need(OpQueues); err != nil {
 		return QueueStats{}, err
 	}
-	q := engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusQueued, workflow.StatusRunning, workflow.StatusWaiting,
+	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusQueued, workflow.StatusRunning, workflow.StatusWaiting,
 		workflow.StatusFailed, workflow.StatusChanged}, Limit: MaxLimit}
 	by := map[string]*Queue{}
 	st := QueueStats{}

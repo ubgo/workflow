@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -94,8 +95,8 @@ func (w *Worker) begin(ctx context.Context) error {
 	if err := w.needs(); err != nil {
 		return err
 	}
-	if w.e.opt.retention > 0 && !w.e.Has(CapPrune) {
-		return fmt.Errorf("engine: a retention is set: %w", unsupported(CapPrune))
+	if w.e.opt.retention > 0 && !w.e.Has(backend.CapPrune) {
+		return fmt.Errorf("engine: a retention is set: %w", backend.Unsupported(backend.CapPrune))
 	}
 	w.mu.Lock()
 	if w.state.started {
@@ -158,7 +159,7 @@ func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
 // prune deletes final runs that ended more than the retention ago, by the
 // backend's clock, in chunks (design 6.4); off when no retention is set.
 func (w *Worker) prune(ctx context.Context) {
-	p, ok := w.e.be.(Pruner)
+	p, ok := w.e.be.(backend.Pruner)
 	if w.e.opt.retention <= 0 || !ok {
 		return
 	}
@@ -168,7 +169,7 @@ func (w *Worker) prune(ctx context.Context) {
 		return
 	}
 	before := now.Add(-w.e.opt.retention)
-	req := PruneRequest{Before: before, KeysBefore: w.e.keysBefore(now), N: pruneChunk}
+	req := backend.PruneRequest{Before: before, KeysBefore: w.e.keysBefore(now), N: pruneChunk}
 	ctx, cancel := w.e.bounded(ctx) // the round, not each call: a slow store never holds up claims and ticks for long
 	defer cancel()
 	for range pruneChunks {
@@ -237,13 +238,13 @@ func (w *Worker) claim(ctx context.Context) (n int, ended bool, err error) {
 		w.state.claiming--
 		w.mu.Unlock()
 	}()
-	req := ClaimRequest{Node: w.node, Manual: w.opt.manual, Flows: w.served(), Max: max(free, 0), Lease: w.e.opt.lease, Holds: w.holds(),
+	req := backend.ClaimRequest{Node: w.node, Manual: w.opt.manual, Flows: w.served(), Max: max(free, 0), Lease: w.e.opt.lease, Holds: w.holds(),
 		LiveWithin: w.opt.liveWithin}
-	if len(w.opt.queues) > 0 && w.e.Has(CapQueue) {
+	if len(w.opt.queues) > 0 && w.e.Has(backend.CapQueue) {
 		req.Queues = w.opt.queues
 	}
 	sent := w.e.opt.clock.Now()
-	var cs []Claimed
+	var cs []backend.Claimed
 	var changed []journal.Change
 	err = w.e.backend(ctx, "Claim", func(ctx context.Context) (err error) { cs, changed, err = w.e.be.Claim(ctx, req); return err })
 	if err != nil {

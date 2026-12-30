@@ -7,7 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // A write's body is one JSON value: anything after it is refused, space
@@ -37,7 +37,7 @@ func TestFixedStatusesIgnoreURL(t *testing.T) {
 			t.Errorf("%s answered %d %s", p, rec.Code, rec.Body)
 		}
 	}
-	var q *engine.RunQuery
+	var q *backend.RunQuery
 	for _, s := range allow.seen {
 		if s.Action == admin.ActionListChanged {
 			q = s.Resource.Query

@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/ubgo/sqlb/pg"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 )
@@ -64,7 +64,7 @@ func TestTransactionsUseNoParallelPlan(t *testing.T) {
 	be := s.Backend()
 	for what, use := range map[string]func() error{
 		"a write": func() error { _, err := be.Create(r.ctx, planRun()); return err },
-		"a read":  func() error { _, err := be.Query(r.ctx, engine.RunQuery{Flow: "plan"}); return err },
+		"a read":  func() error { _, err := be.Query(r.ctx, backend.RunQuery{Flow: "plan"}); return err },
 		"a view": func() error {
 			_, err := be.View(r.ctx, journal.RunID(r.create("plan")))
 			return err

@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/recorder"
 )
@@ -203,14 +204,14 @@ func call(run recorder.Run, key string) (recorder.Call, bool) {
 }
 
 // engineOnly is a backend with no optional ability.
-type engineOnly struct{ engine.Backend }
+type engineOnly struct{ backend.Backend }
 
-func engineNew(be engine.Backend) *engine.Engine { return engine.New(be) }
+func engineNew(be backend.Backend) *engine.Engine { return engine.New(be) }
 
 // noQuery is the memory backend declaring the query ability off.
 type noQuery struct{ *memory.Backend }
 
-func (b noQuery) Has(c engine.Capability) bool { return c != engine.CapQuery && b.Backend.Has(c) }
+func (b noQuery) Has(c backend.Capability) bool { return c != backend.CapQuery && b.Backend.Has(c) }
 
 // idler is an engine or one worker.
 type idler interface {

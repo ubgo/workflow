@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -26,7 +26,7 @@ func limitsOffered(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 2}
-	var holders []engine.Claimed
+	var holders []backend.Claimed
 	for range 2 {
 		c := f.claimOne("holder", f.one("holder"))
 		if !f.admit(c, nil, key) {
@@ -36,7 +36,7 @@ func limitsOffered(t *testing.T, h Harness) {
 	}
 	late := f.claimOne("late", f.one("late")) // its admission comes when a slot is offered to a waiter
 	var waiters []workflow.RunID
-	on := map[workflow.RunID]engine.Claimed{} // the latest claim of each
+	on := map[workflow.RunID]backend.Claimed{} // the latest claim of each
 	for range 5 {
 		r := newRun("job", "")
 		r.Limits = []journal.LimitKey{key}
@@ -114,7 +114,7 @@ func limitsAsker(t *testing.T, h Harness) {
 	if f.admit(first, nil, key) {
 		t.Fatal("a run was admitted past a full limit")
 	}
-	f.refuse(second, key, engine.Max(1), f.now().Add(time.Second))
+	f.refuse(second, key, backend.Max(1), f.now().Add(time.Second))
 	f.wait(2 * time.Second)
 	if cs := f.claim("n1", 10, "job"); len(cs) != 1 || cs[0].Row.ID != second.Row.ID {
 		t.Fatalf("a claim took %d runs, want the one whose time to ask again has come", len(cs))
@@ -151,7 +151,7 @@ func limitsRaised(t *testing.T, h Harness) {
 	if len(cs) == 0 {
 		t.Fatal("no waiter is due beside a free slot")
 	}
-	if !f.admit(cs[0], map[string]engine.Limit{key.Key: engine.Max(3)}, key) {
+	if !f.admit(cs[0], map[string]backend.Limit{key.Key: backend.Max(3)}, key) {
 		t.Fatal("the run was refused beside a free slot")
 	}
 	if cs := f.claim("n1", 10, "job"); len(cs) != 2 {

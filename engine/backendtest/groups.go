@@ -14,6 +14,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -38,7 +39,7 @@ type tally struct {
 type groupRig struct {
 	t    *testing.T
 	ctx  context.Context
-	be   engine.Backend
+	be   backend.Backend
 	eng  *engine.Engine
 	seen sync.Map // run id: the flow, for failed runs an Observer saw
 	runs sync.Map // run id: the flow, for every run an Observer saw

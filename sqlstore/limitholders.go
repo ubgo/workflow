@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // Holders implements engine.Limiter. The slots held are read from the key's part
 // of the index, so the runs that wait for the key cost nothing.
-func (b *Backend) Holders(ctx context.Context, key string, n int) (out []engine.RunRow, total int, err error) {
+func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend.RunRow, total int, err error) {
 	s := b.s
 	held := " FROM " + s.name(tblRunLimits) + " l WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1"
 	h := hashKey(key)
@@ -26,7 +26,7 @@ func (b *Backend) Holders(ctx context.Context, key string, n int) (out []engine.
 // Waiters implements engine.Limiter: the keys in the order of their hashes. Each
 // key is one probe of the waiters' index per group of runs one worker can claim
 // alike (wakeBlocked), however many runs wait.
-func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []engine.RunRow, err error) {
+func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []backend.RunRow, err error) {
 	s := b.s
 	last := ""
 	if after != "" {
@@ -53,7 +53,7 @@ func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []engin
 
 // firstWaiter is the first of the runs that wait for the key, in the claim's
 // order; none when a cancel already keeps every one from a claim.
-func (x *sqlTx) firstWaiter(hash string) (first []engine.RunRow, err error) {
+func (x *sqlTx) firstWaiter(hash string) (first []backend.RunRow, err error) {
 	var best candidate
 	for _, paused := range []int{0, 1} {
 		parts, err := x.distinct("part", "blocked = ? AND paused = ?", []any{hash, paused})
@@ -88,13 +88,13 @@ func (x *sqlTx) firstWaiter(hash string) (first []engine.RunRow, err error) {
 }
 
 // runRows reads the rows of the runs that match, without a lock.
-func (x *sqlTx) runRows(cond string, args ...any) ([]engine.RunRow, error) {
+func (x *sqlTx) runRows(cond string, args ...any) ([]backend.RunRow, error) {
 	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT "+x.s.rowCols()+" FROM "+x.s.name(tblRuns)+" r WHERE "+cond), args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []engine.RunRow
+	var out []backend.RunRow
 	for rows.Next() {
 		r, err := scanRow(rows)
 		if err != nil {

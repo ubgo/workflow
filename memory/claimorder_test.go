@@ -8,7 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -23,7 +23,7 @@ func TestAClaimTakesTheOldestFirst(t *testing.T) {
 	start := func(n int) (ids []workflow.RunID) {
 		for range n {
 			id := journal.NewRunID()
-			if _, err := be.Create(ctx, engine.NewRun{ID: id, Flow: "f", Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}); err != nil {
+			if _, err := be.Create(ctx, backend.NewRun{ID: id, Flow: "f", Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}); err != nil {
 				t.Fatal(err)
 			}
 			ids = append(ids, id)
@@ -31,8 +31,8 @@ func TestAClaimTakesTheOldestFirst(t *testing.T) {
 		return ids
 	}
 	claim := func(max int) (ids []workflow.RunID) {
-		cs, _, err := be.Claim(ctx, engine.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
-			Flows: map[string]engine.ServedFlow{"f": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+		cs, _, err := be.Claim(ctx, backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+			Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -56,7 +56,7 @@ func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]stri
 
 // MoveMatching implements engine.BulkMover: up to n runs, by id, in one
 // transaction.
-func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version, n int) (int, error) {
+func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
 	if n <= 0 {
 		return 0, nil
 	}
@@ -104,8 +104,8 @@ func (b *Backend) MoveMatching(ctx context.Context, f engine.MoveFilter, version
 // that takes no write lock (on SQLite a write transaction would hold the
 // database's write lock through the whole scan). Labels are read from the
 // label index.
-func (b *Backend) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage, error) {
-	var page engine.RunPage
+func (b *Backend) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
+	var page backend.RunPage
 	err := b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
 		var err error
 		page, err = x.query(q)
@@ -116,8 +116,8 @@ func (b *Backend) Query(ctx context.Context, q engine.RunQuery) (engine.RunPage,
 
 // query reads a page of matching runs, without a lock and in chunks. only are
 // more conditions on the run row, without arguments.
-func (x *sqlTx) query(q engine.RunQuery, only ...string) (engine.RunPage, error) {
-	var page engine.RunPage
+func (x *sqlTx) query(q backend.RunQuery, only ...string) (backend.RunPage, error) {
+	var page backend.RunPage
 	f := x.s.matching(q, only)
 	chunk := 200
 	if q.Limit > 0 {
@@ -159,7 +159,7 @@ func (f *runFilter) and(cond string, args ...any) {
 }
 
 // matching is the filter of q and the conditions only.
-func (s *Store) matching(q engine.RunQuery, only []string) *runFilter {
+func (s *Store) matching(q backend.RunQuery, only []string) *runFilter {
 	f := &runFilter{from: s.name(tblRuns) + " r", id: "id", where: slices.Clone(only)}
 	if q.Flow != "" {
 		f.and("flow = ?", q.Flow)
@@ -196,7 +196,7 @@ func (s *Store) byLabels(f *runFilter, labels map[string]string) {
 }
 
 // readFiltered reads the first n runs of f after the id, in the order of their ids.
-func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]engine.RunRow, error) {
+func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]backend.RunRow, error) {
 	where := append([]string{"pruned = 0", f.id + " > ?"}, f.where...)
 	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT "+x.s.rowCols()+" FROM "+f.from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+f.id+" LIMIT ?"),
 		slices.Concat([]any{after}, f.args, []any{n})...)
@@ -204,7 +204,7 @@ func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]engine.RunRow
 		return nil, err
 	}
 	defer rows.Close()
-	var got []engine.RunRow
+	var got []backend.RunRow
 	for rows.Next() {
 		r, err := scanRow(rows)
 		if err != nil {
@@ -236,7 +236,7 @@ const cancelChunk = 500
 // run still matches. Runs with nothing to cancel are not read, so 0 means
 // none is left. An error after an earlier transaction committed is not told:
 // the answer is what was cancelled, and the next call meets the error again.
-func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, []journal.Change, error) {
+func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
 	total, limit := 0, q.Limit
 	var changes []journal.Change
 	for {
@@ -261,8 +261,8 @@ func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, [
 
 // cancelPage cancels one page of matching runs in one transaction and
 // returns the id the next page starts after ("" after the last).
-func (b *Backend) cancelPage(ctx context.Context, q engine.RunQuery) (n int, next workflow.RunID, changes []journal.Change, err error) {
-	var page engine.RunPage
+func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, next workflow.RunID, changes []journal.Change, err error) {
+	var page backend.RunPage
 	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error { // the scan, outside the write
 		now, err := x.now()
 		if err != nil {
@@ -370,7 +370,7 @@ func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
 // SetPaused implements engine.Pauser: the pause row and the paused column
 // of every run it covers, in one write. A target that names both a queue
 // and a flow is kept and covers no run, as in the memory backend.
-func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bool) error {
+func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
 	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
 		s := x.s
 		if err := x.pauseLock(false); err != nil {
@@ -439,11 +439,11 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 }
 
 // Paused implements engine.Pauser.
-func (b *Backend) Paused(ctx context.Context) ([]engine.PauseTarget, error) {
+func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	s := b.s
-	var out []engine.PauseTarget
+	var out []backend.PauseTarget
 	err := s.query(ctx, "SELECT queue, flow FROM "+s.name(tblPauses), nil, func(rows *sql.Rows) error {
-		var t engine.PauseTarget
+		var t backend.PauseTarget
 		if err := rows.Scan(&t.Queue, &t.Flow); err != nil {
 			return err
 		}

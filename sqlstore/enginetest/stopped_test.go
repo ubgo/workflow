@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 )
@@ -34,7 +35,7 @@ func (f *frozen) Now() time.Time {
 	return time.Now()
 }
 
-func frozenClaim(node string, n int, lease time.Duration) engine.ClaimRequest {
+func frozenClaim(node string, n int, lease time.Duration) backend.ClaimRequest {
 	req := planClaim(n)
 	req.Node, req.Lease = node, lease
 	return req
@@ -212,7 +213,7 @@ func TestALostCommitGivesNoTokenTwice(t *testing.T) {
 				return "by " + string(rune('0'+n)), nil
 			})
 		})
-		start := func(be engine.Backend, node string) *engine.Engine {
+		start := func(be backend.Backend, node string) *engine.Engine {
 			eng := engine.New(be, engine.Node(node), engine.Lease(3*time.Second), engine.Poll(50*time.Millisecond), engine.Log(nil))
 			w := eng.Worker(engine.Slots(1))
 			if err := w.Register(flow); err != nil {

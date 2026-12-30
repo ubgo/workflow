@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -30,7 +30,7 @@ const pruneRead = 500
 // It is a run of short transactions, each of which keeps what it did: a call
 // that is cut off loses nothing, and no other run's row is held for long. With
 // an error the answer is what was pruned before it.
-func (b *Backend) Prune(ctx context.Context, req engine.PruneRequest) (int, error) {
+func (b *Backend) Prune(ctx context.Context, req backend.PruneRequest) (int, error) {
 	if err := b.pruneOld(ctx, req); err != nil {
 		return 0, err
 	}

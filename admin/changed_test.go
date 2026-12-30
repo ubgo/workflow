@@ -7,7 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -15,7 +15,7 @@ import (
 // difference and what to do, with each step's operation.
 func TestChangedRun(t *testing.T) {
 	wd, a, id := changedRun(t)
-	p, err := a.Changed(wd.ctx, engine.RunQuery{})
+	p, err := a.Changed(wd.ctx, backend.RunQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestChangedRun(t *testing.T) {
 		}
 	}
 	// The failures list does not hold it: changed is its own list.
-	f, err := a.Failures(wd.ctx, engine.RunQuery{})
+	f, err := a.Failures(wd.ctx, backend.RunQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestFailedRun(t *testing.T) {
 	}
 	wd.idle()
 	a := admin.New(eng)
-	f, err := a.Failures(wd.ctx, engine.RunQuery{})
+	f, err := a.Failures(wd.ctx, backend.RunQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}

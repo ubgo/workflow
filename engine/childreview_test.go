@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -241,28 +242,28 @@ func TestReviewUnknownTryThenNo(t *testing.T) {
 // child dies, and no live worker serves the version it is pinned to.
 func TestReviewDeadChildNobodyServes(t *testing.T) {
 	r := newFakeRig(t)
-	claim := func(flow string, v int) []engine.Claimed {
-		cs, _, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
-			Flows: map[string]engine.ServedFlow{flow: {Versions: []engine.ServedVersion{{Version: v}}}}})
+	claim := func(flow string, v int) []backend.Claimed {
+		cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+			Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: v}}}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return cs
 	}
-	mk := func(id journal.RunID, flow, key string) engine.NewRun {
-		return engine.NewRun{ID: id, Flow: flow, Key: key, Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}
+	mk := func(id journal.RunID, flow, key string) backend.NewRun {
+		return backend.NewRun{ID: id, Flow: flow, Key: key, Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}
 	}
 	pid := journal.NewRunID()
 	if _, err := r.be.Create(r.ctx, mk(pid, "par", "p")); err != nil {
 		t.Fatal(err)
 	}
-	child := func(c engine.Claimed) engine.NewRun {
+	child := func(c backend.Claimed) backend.NewRun {
 		nr := mk(journal.NewRunID(), "kid", "kkey")
 		nr.ParentLease = c.Lease
 		nr.Parent = &journal.Parent{Run: pid, Address: journal.Address{Instance: c.Begun.Instance, Attempt: c.Begun.Attempt, Key: "c#0"}.String(), Identity: "kkey"}
 		return nr
 	}
-	begin := func() engine.Claimed {
+	begin := func() backend.Claimed {
 		cs := claim("par", 1)
 		if len(cs) != 1 {
 			t.Fatalf("parent not due: %d", len(cs))

@@ -6,13 +6,13 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
 
 // query is a fault that changes what Query is given.
-func query(change func(*engine.RunQuery)) func(*memory.Backend) on { return always(on{query: change}) }
+func query(change func(*backend.RunQuery)) func(*memory.Backend) on { return always(on{query: change}) }
 
 // snapshot is a fault that changes what Snapshot answers.
 func snapshot(change func(*journal.Snapshot)) func(*memory.Backend) on {
@@ -20,16 +20,16 @@ func snapshot(change func(*journal.Snapshot)) func(*memory.Backend) on {
 }
 
 var readFaults = []fault{
-	{"a row does not say its key", []string{"get/by-flow-and-key"}, row(func(r *engine.RunRow) { r.Key = "" })},
-	{"a query ignores its labels", []string{"query/filters"}, query(func(q *engine.RunQuery) { q.Labels = nil })},
-	{"a query ignores its statuses", []string{"query/filters"}, query(func(q *engine.RunQuery) { q.Statuses = nil })},
-	{"a query ignores EndedBefore", []string{"query/ended-before"}, query(func(q *engine.RunQuery) { q.EndedBefore = time.Time{} })},
-	{"a query ignores its limit", []string{"query/pages"}, query(func(q *engine.RunQuery) { q.Limit = 0 })},
-	{"a page says it is the last", []string{"query/pages"}, always(on{page: func(p *engine.RunPage) { p.Next = "" }})},
+	{"a row does not say its key", []string{"get/by-flow-and-key"}, row(func(r *backend.RunRow) { r.Key = "" })},
+	{"a query ignores its labels", []string{"query/filters"}, query(func(q *backend.RunQuery) { q.Labels = nil })},
+	{"a query ignores its statuses", []string{"query/filters"}, query(func(q *backend.RunQuery) { q.Statuses = nil })},
+	{"a query ignores EndedBefore", []string{"query/ended-before"}, query(func(q *backend.RunQuery) { q.EndedBefore = time.Time{} })},
+	{"a query ignores its limit", []string{"query/pages"}, query(func(q *backend.RunQuery) { q.Limit = 0 })},
+	{"a page says it is the last", []string{"query/pages"}, always(on{page: func(p *backend.RunPage) { p.Next = "" }})},
 	{"CancelMatching writes nothing", []string{"query/cancel-matching-counts-what-it-cancels"}, always(on{
-		cancels: func(context.Context, engine.RunQuery) (int, []journal.Change, error) { return 0, nil, nil }})},
+		cancels: func(context.Context, backend.RunQuery) (int, []journal.Change, error) { return 0, nil, nil }})},
 	{"CancelMatching looks at one page of any runs", []string{"query/cancel-matching-counts-what-it-cancels"}, func(b *memory.Backend) on {
-		return on{cancels: func(ctx context.Context, q engine.RunQuery) (n int, cs []journal.Change, err error) {
+		return on{cancels: func(ctx context.Context, q backend.RunQuery) (n int, cs []journal.Change, err error) {
 			p, err := b.Query(ctx, q)
 			for _, r := range p.Runs {
 				if _, e := b.Cancel(ctx, r.ID); e == nil && !r.CancelAsked {
@@ -40,10 +40,10 @@ var readFaults = []fault{
 		}}
 	}},
 	{"Prune has no bound", []string{"prune/up-to-n-ended-before-the-cut-off"}, func(b *memory.Backend) on {
-		return on{prune: func(ctx context.Context, r engine.PruneRequest) (int, error) { r.N = 1000; return b.Prune(ctx, r) }}
+		return on{prune: func(ctx context.Context, r backend.PruneRequest) (int, error) { r.N = 1000; return b.Prune(ctx, r) }}
 	}},
 	{"Prune ignores the cut-off", []string{"prune/up-to-n-ended-before-the-cut-off"}, func(b *memory.Backend) on {
-		return on{prune: func(ctx context.Context, req engine.PruneRequest) (int, error) {
+		return on{prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
 			req.Before = time.Now().Add(1e6 * time.Hour)
 			return b.Prune(ctx, req)
 		}}
@@ -64,17 +64,17 @@ var readFaults = []fault{
 			return b.Advance(ctx, flow, name, prev, next, time.Time{}, "")
 		}}
 	}},
-	{"every deploy replaces a schedule", []string{"schedules/revision-rules"}, always(on{schedule: func(r *engine.ScheduleRow) { r.Def.Revision += int(counter.Add(100)) }})},
+	{"every deploy replaces a schedule", []string{"schedules/revision-rules"}, always(on{schedule: func(r *backend.ScheduleRow) { r.Def.Revision += int(counter.Add(100)) }})},
 	{"PauseSchedule writes nothing", []string{"schedules/firedue-skips-paused-and-not-due"}, always(on{nothing: "PauseSchedule"})},
 	{"DeleteSchedule writes nothing", []string{"schedules/delete"}, always(on{nothing: "DeleteSchedule"})},
 	{"FireDue has no bound", []string{"schedules/firedue-up-to-n"}, func(b *memory.Backend) on {
-		return on{fire: func(ctx context.Context, _ int) ([]engine.ScheduleRow, error) { return b.FireDue(ctx, 1000) }}
+		return on{fire: func(ctx context.Context, _ int) ([]backend.ScheduleRow, error) { return b.FireDue(ctx, 1000) }}
 	}},
 	{"FireDue returns every schedule", []string{"schedules/firedue-skips-paused-and-not-due"}, func(b *memory.Backend) on {
-		return on{fire: func(ctx context.Context, _ int) ([]engine.ScheduleRow, error) { return b.ListSchedules(ctx) }}
+		return on{fire: func(ctx context.Context, _ int) ([]backend.ScheduleRow, error) { return b.ListSchedules(ctx) }}
 	}},
-	{"a schedule's input is lost", []string{"schedules/row-keeps-every-field"}, always(on{listed: func(r *engine.ScheduleRow) { r.Def.Input = nil }})},
-	{"a schedule's zone is lost", []string{"schedules/row-keeps-every-field"}, always(on{listed: func(r *engine.ScheduleRow) { r.Def.Spec.Loc = time.UTC }})},
+	{"a schedule's input is lost", []string{"schedules/row-keeps-every-field"}, always(on{listed: func(r *backend.ScheduleRow) { r.Def.Input = nil }})},
+	{"a schedule's zone is lost", []string{"schedules/row-keeps-every-field"}, always(on{listed: func(r *backend.ScheduleRow) { r.Def.Spec.Loc = time.UTC }})},
 	{"a repeated delivery is kept", []string{"journal/deliver-repeat-dropped", "create/first-signal-is-kept"}, always(on{signal: func(r *journal.Record) { r.DeliveryID = "" }})},
 	{"a signal to an ended run is dropped in silence", []string{"journal/deliver-to-ended-run"}, always(on{forgives: "Deliver"})},
 	{"a signal wakes a stopped run", []string{"journal/signal-to-a-stopped-run"}, func(b *memory.Backend) on {

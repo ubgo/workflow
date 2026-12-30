@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
@@ -20,7 +21,7 @@ import (
 // Engine starts runs and runs their passes over a Backend. It is a
 // workflow.Host. One Engine serves any number of workers in its process.
 type Engine struct {
-	be   Backend
+	be   backend.Backend
 	opt  options
 	mu   sync.Mutex
 	defs map[string]map[int]workflow.Definition // every body a worker of this engine registered
@@ -178,7 +179,7 @@ func orDefault[N ~int | ~int64](n *N, def N) {
 }
 
 // New makes an engine over a backend.
-func New(be Backend, opts ...Option) *Engine {
+func New(be backend.Backend, opts ...Option) *Engine {
 	o := options{clock: clock.Real{}, codec: hostkit.JSON, log: slog.New(slog.NewJSONHandler(os.Stderr, nil))}
 	for _, op := range opts {
 		op.engineOpt(&o)
@@ -194,17 +195,17 @@ func New(be Backend, opts ...Option) *Engine {
 func (e *Engine) Sealed(seal.Token) {}
 
 // Backend is the backend the engine runs on.
-func (e *Engine) Backend() Backend { return e.be }
+func (e *Engine) Backend() backend.Backend { return e.be }
 
 // Has reports whether the backend has an ability.
-func (e *Engine) Has(c Capability) bool { return Has(e.be, c) }
+func (e *Engine) Has(c backend.Capability) bool { return backend.Has(e.be, c) }
 
 // need refuses an operation the backend cannot do.
-func (e *Engine) need(c Capability) error {
+func (e *Engine) need(c backend.Capability) error {
 	if e.Has(c) {
 		return nil
 	}
-	return unsupported(c)
+	return backend.Unsupported(c)
 }
 
 // define records a worker's bodies, for the checks Start and Send make.

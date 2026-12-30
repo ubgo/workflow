@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // Heartbeat implements engine.NodeKeeper on the node rows claims write. It
 // writes nothing of a flow: its mode and versions move with the next claim,
 // which counts this node; so a heartbeat is never noted as that claim's write.
-func (b *Backend) Heartbeat(ctx context.Context, n engine.NodeInfo) error {
+func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 	served := servedBy(n)
 	for _, name := range slices.Sorted(maps.Keys(served)) { // each its own write, as in a claim: no node waits for two flows' rows
 		if said, err := b.justSaid(name, n.Node, served[name].Versions); err != nil {
@@ -49,14 +49,14 @@ func (b *Backend) Heartbeat(ctx context.Context, n engine.NodeInfo) error {
 
 // justSaid reports whether a claim or a renewal of this process wrote the
 // node with these versions less than a quarter of LiveWithin ago.
-func (b *Backend) justSaid(flow, node string, versions []engine.ServedVersion) (bool, error) {
+func (b *Backend) justSaid(flow, node string, versions []backend.ServedVersion) (bool, error) {
 	b.mu.Lock()
 	last := b.seen[flow+"\x00"+node]
 	b.mu.Unlock()
 	if last.served == "" || b.due(flow, node, last.served, last.within) {
 		return false, nil
 	}
-	var old engine.ServedFlow
+	var old backend.ServedFlow
 	err := json.Unmarshal([]byte(last.served), &old)
 	return slices.Equal(old.Versions, versions), err
 }
@@ -78,24 +78,24 @@ func (b *Backend) Leave(ctx context.Context, node string) error {
 
 // servedBy is what a node says it serves: the bodies it declares, and of a flow
 // it declares none of the versions alone.
-func servedBy(n engine.NodeInfo) map[string]engine.ServedFlow {
-	out := map[string]engine.ServedFlow{}
+func servedBy(n backend.NodeInfo) map[string]backend.ServedFlow {
+	out := map[string]backend.ServedFlow{}
 	for name, vs := range n.Flows {
-		var f engine.ServedFlow
+		var f backend.ServedFlow
 		for _, v := range vs {
-			f.Versions = append(f.Versions, engine.ServedVersion{Version: v})
+			f.Versions = append(f.Versions, backend.ServedVersion{Version: v})
 		}
 		out[name] = f
 	}
 	for name, vs := range n.Bodies {
-		out[name] = engine.ServedFlow{Versions: vs}
+		out[name] = backend.ServedFlow{Versions: vs}
 	}
 	return out
 }
 
 // Nodes implements engine.NodeKeeper: one entry per node over its rows of all
 // flows. It reads every node row, which are those of the node-rows window.
-func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []engine.NodeInfo, err error) {
+func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backend.NodeInfo, err error) {
 	s := b.s
 	now, err := s.Now(ctx)
 	if err != nil {
@@ -105,7 +105,7 @@ func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []engine
 		var (
 			flow, node, served string
 			at                 int64
-			f                  engine.ServedFlow
+			f                  backend.ServedFlow
 		)
 		if err := rows.Scan(&flow, &node, &at, &served); err != nil {
 			return err
@@ -115,7 +115,7 @@ func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []engine
 			return nil // the others are listed
 		}
 		if len(out) == 0 || out[len(out)-1].Node != node {
-			out = append(out, engine.NodeInfo{Node: node, Flows: map[string][]int{}, Bodies: map[string][]engine.ServedVersion{}})
+			out = append(out, backend.NodeInfo{Node: node, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{}})
 		}
 		n := &out[len(out)-1]
 		n.Bodies[flow] = f.Versions

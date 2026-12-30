@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // deaf starts n calls at once that do not listen to their ctx: each returns
@@ -132,8 +133,8 @@ func TestCancelWaitOfADeadWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, _, err := wd.be.Claim(wd.ctx, engine.ClaimRequest{Node: "node-a", Max: 1, Lease: time.Minute, LiveWithin: time.Minute, Holds: []string{"codec:json"},
-		Flows: map[string]engine.ServedFlow{"deaf": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+	claimed, _, err := wd.be.Claim(wd.ctx, backend.ClaimRequest{Node: "node-a", Max: 1, Lease: time.Minute, LiveWithin: time.Minute, Holds: []string{"codec:json"},
+		Flows: map[string]backend.ServedFlow{"deaf": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(claimed) != 1 {
 		t.Fatal(claimed, err)
 	}

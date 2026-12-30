@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -200,7 +201,7 @@ func TestANewChildWaitsForTheOldOne(t *testing.T) {
 				row, err := r.eng.Get(r.ctx, child)
 				return err == nil && row.Status == journal.RunWaiting
 			})
-			if page, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "jd-job"}); err != nil || len(page.Runs) != 1 {
+			if page, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "jd-job"}); err != nil || len(page.Runs) != 1 {
 				t.Fatalf("%d jobs while the first still runs, want 1 (%v)", len(page.Runs), err)
 			}
 			close(release)

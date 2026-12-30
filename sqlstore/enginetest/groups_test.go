@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
@@ -84,7 +85,7 @@ func TestGroupEndsKeptApart(t *testing.T) {
 		if partRows != parts || partSize != n || partEnded != n {
 			t.Fatalf("%d part rows for %d children with %d ends; want %d, %d and %d", partRows, partSize, partEnded, parts, n, n)
 		}
-		if _, err := s.Backend().Prune(ctx, engine.PruneRequest{Before: time.Now().Add(time.Hour), N: 1000}); err != nil {
+		if _, err := s.Backend().Prune(ctx, backend.PruneRequest{Before: time.Now().Add(time.Hour), N: 1000}); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tableName(e, loc, "groups")+" WHERE parent = '"+string(h.Ref().ID)+"'").Scan(&rows); err != nil {

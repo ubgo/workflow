@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -52,7 +53,7 @@ func TestPlanNotesNameHiddenChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	wd.idle()
-	kids, err := eng.Query(wd.ctx, engine.RunQuery{Flow: "vault"})
+	kids, err := eng.Query(wd.ctx, backend.RunQuery{Flow: "vault"})
 	if err != nil || len(kids.Runs) != 1 {
 		t.Fatal(kids, err)
 	}
@@ -98,7 +99,7 @@ func TestPlanEffectsNameHiddenParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	wd.idle()
-	kids, err := eng.Query(wd.ctx, engine.RunQuery{Flow: "kid"})
+	kids, err := eng.Query(wd.ctx, backend.RunQuery{Flow: "kid"})
 	if err != nil || len(kids.Runs) != 1 {
 		t.Fatal(kids, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"maps"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
@@ -17,7 +18,7 @@ import (
 // already started.
 type starter struct {
 	e      *Engine
-	parent RunRow
+	parent backend.RunRow
 }
 
 // StartChildren implements journal.Starter.
@@ -27,7 +28,7 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		_, err := bounding{s.e}.Deliver(ctx, req.Parent, rec)
 		return err
 	}
-	runs := make([]NewRun, 0, len(req.Items))
+	runs := make([]backend.NewRun, 0, len(req.Items))
 	for i, it := range req.Items {
 		nr, err := s.child(ctx, req, i, it)
 		if err != nil {
@@ -35,7 +36,7 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		}
 		runs = append(runs, nr)
 	}
-	var cs []Created
+	var cs []backend.Created
 	if err := s.e.backend(ctx, "Create", func(ctx context.Context) error {
 		var err error
 		cs, err = s.e.be.Create(ctx, runs...)
@@ -61,7 +62,7 @@ func refuses(ctx context.Context, err error) bool {
 }
 
 // child is one child as the backend writes it.
-func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it journal.SpawnItem) (NewRun, error) {
+func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it journal.SpawnItem) (backend.NewRun, error) {
 	size := len(req.Items)
 	if req.Call {
 		size = 0
@@ -72,7 +73,7 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		version = d.Version() // 0 for a Ref defined without Version: the flow's current version
 	}
 	codec := s.e.opt.codec
-	nr := NewRun{ID: journal.NewRunID(), Flow: req.Child.Name(), Key: it.Key, Instance: journal.NewInstanceID(), LibraryKey: true,
+	nr := backend.NewRun{ID: journal.NewRunID(), Flow: req.Child.Name(), Key: it.Key, Instance: journal.NewInstanceID(), LibraryKey: true,
 		Codec: codec.Name(), Writer: req.Writer, KeyHash: req.KeyHash, Version: version, Dry: req.DryRun, Labels: maps.Clone(req.ParentTags),
 		Queue: req.Queue, KeepDone: req.KeepDone, DropSignals: req.DropTaken,
 		Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size,
@@ -80,12 +81,12 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 	if nr.KeyHash == "" {
 		nr.KeyHash = hostkit.KeyHashScheme(codec)
 	}
-	if nr.Queue != "" && !s.e.Has(CapQueue) {
+	if nr.Queue != "" && !s.e.Has(backend.CapQueue) {
 		nr.Queue = "" // a child's queue is a placement hint a backend without queues runs anywhere
 	}
 	var err error
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, it.Input); err != nil {
-		return NewRun{}, err
+		return backend.NewRun{}, err
 	}
 	if defined {
 		if err := d.CheckInput(it.Input); err != nil { // a mismatch of code, no refusal: it counts only where the child would run
@@ -99,7 +100,7 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 	}
 	if err := s.e.interceptChild(ctx, &nr, it.Input, workflow.RunRef{Flow: s.parent.Flow, ID: req.Parent}); err != nil {
 		if !refuses(ctx, err) {
-			return NewRun{}, err
+			return backend.NewRun{}, err
 		}
 		nr.Refused = s.e.saved(err)
 		return nr, nil
@@ -107,14 +108,14 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 	// sealed last: a codec may pick its key by the labels the interceptors settled
 	info := journal.CodecInfo{Run: nr.ID, RunKey: it.Key, Flow: nr.Flow, Payload: journal.PayloadInput, Labels: nr.Labels}
 	if nr.Input, err = hostkit.Seal(ctx, codec, info, it.Input); err != nil {
-		return NewRun{}, err
+		return backend.NewRun{}, err
 	}
 	return nr, nil
 }
 
 // checkChild sets a child's limit keys. A full limit makes the child queue whatever SkipWhenFull says: a
 // parent that starts a child wants it done (design 6.2.3).
-func (s *starter) checkChild(nr *NewRun, d workflow.Definition, input []byte) error {
+func (s *starter) checkChild(nr *backend.NewRun, d workflow.Definition, input []byte) error {
 	keys, err := limitKeysOf(d, input)
 	if err != nil {
 		return err
@@ -130,7 +131,7 @@ func (s *starter) checkChild(nr *NewRun, d workflow.Definition, input []byte) er
 // before the cancel, so a pass that froze past its lease does not stop the child
 // of a later attempt, but for a freeze between the two.
 func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef, call journal.Address) error {
-	var row RunRow
+	var row backend.RunRow
 	err := s.e.backend(ctx, "Get", func(ctx context.Context) (err error) {
 		row, err = s.e.be.Get(ctx, workflow.RunRef{Flow: child.Flow, ID: child.ID, Key: child.Key})
 		return err

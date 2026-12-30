@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -30,7 +31,7 @@ func TestQueryTakesNoWriteLock(t *testing.T) {
 	defer conn.ExecContext(context.Background(), "ROLLBACK")
 	qctx, qcancel := context.WithTimeout(ctx, 2*time.Second)
 	defer qcancel()
-	if _, err := s.Backend().Query(qctx, engine.RunQuery{}); err != nil {
+	if _, err := s.Backend().Query(qctx, backend.RunQuery{}); err != nil {
 		t.Fatalf("a query while another connection writes: %v", err)
 	}
 }

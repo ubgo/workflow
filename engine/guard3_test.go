@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -37,7 +38,7 @@ func (f *childFaulty) fault(ctx context.Context, method string) error {
 	return fmt.Errorf("%s: store unreachable", method)
 }
 
-func (f *childFaulty) Create(ctx context.Context, nr ...engine.NewRun) ([]engine.Created, error) {
+func (f *childFaulty) Create(ctx context.Context, nr ...backend.NewRun) ([]backend.Created, error) {
 	if len(nr) > 0 && nr[0].Parent != nil {
 		if err := f.fault(ctx, "Create"); err != nil {
 			return nil, err

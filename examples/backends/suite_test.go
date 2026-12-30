@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
@@ -16,7 +16,7 @@ import (
 // snippet:suite
 func TestTimedIsABackend(t *testing.T) {
 	backendtest.Suite(t, backendtest.Harness{
-		New: func(t *testing.T, c clock.Clock) engine.Backend {
+		New: func(t *testing.T, c clock.Clock) backend.Backend {
 			return Timed{Backend: memory.New(memory.WithClock(c)), Took: func(time.Duration) {}}
 		},
 	})

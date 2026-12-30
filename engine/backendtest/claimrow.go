@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -26,7 +26,7 @@ func claimRow(t *testing.T, h Harness) {
 	before := f.now()
 	c := f.claimOne("cw", id)
 	after := f.now()
-	for _, r := range []engine.RunRow{c.Row, f.get(id)} {
+	for _, r := range []backend.RunRow{c.Row, f.get(id)} {
 		f.all("a claimed run's row", r, check{"status", r.Status == journal.RunRunning}, check{"node", r.Node == "n1"},
 			check{"lease end", !r.LeaseEnd.Before(before.Add(f.lease)) && !r.LeaseEnd.After(after.Add(f.lease))})
 	}
@@ -46,7 +46,7 @@ func claimBegun(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	nr := newRun("bg", "order-1")
 	nr.Writer = "v1 main.Order"
-	if engine.Has(f.be, engine.CapLabels) {
+	if backend.Has(f.be, backend.CapLabels) {
 		nr.Labels = map[string]string{"tenant": "acme"}
 	}
 	id := f.create(nr)[0]
@@ -116,11 +116,11 @@ func claimReclaimsJob(t *testing.T, h Harness) {
 func claimUpgrade(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.one("up")
-	if cs := f.claimAs("n1", "up", 10, engine.ServedVersion{Version: 2}); len(cs) != 0 {
+	if cs := f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 2}); len(cs) != 0 {
 		t.Fatal("a worker with version 2 alone took a run pinned to 1")
 	}
-	upgrades := engine.ServedVersion{Version: 3, UpgradeFrom: 1}
-	cs := f.claimAs("n1", "up", 10, engine.ServedVersion{Version: 2}, upgrades)
+	upgrades := backend.ServedVersion{Version: 3, UpgradeFrom: 1}
+	cs := f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 2}, upgrades)
 	if len(cs) != 1 || cs[0].Row.ID != id || cs[0].Body != 3 || cs[0].Row.Pin != 1 {
 		t.Fatalf("a worker whose version 3 upgrades from 1 took %+v, want run %s with body 3, pinned to 1", cs, id)
 	}
@@ -128,7 +128,7 @@ func claimUpgrade(t *testing.T, h Harness) {
 	if !f.version("up", 1).Served {
 		t.Fatal("version 1 is not served, though a live node has a body that upgrades from it")
 	}
-	cs = f.claimAs("n1", "up", 10, engine.ServedVersion{Version: 1}, upgrades)
+	cs = f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 1}, upgrades)
 	if len(cs) != 1 || cs[0].Body != 1 {
 		t.Fatalf("a worker with bodies 1 and 3 took %+v, want body 1", cs)
 	}

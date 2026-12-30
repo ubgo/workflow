@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -47,7 +48,7 @@ func TestAParentThatHoldsALimitIsNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.Key != "account" || w.Held != 1 || w.Max != engine.Max(1) || len(w.Holders) != 1 || w.Holders[0].Ref.ID != p.Ref().ID ||
+	if w.Key != "account" || w.Held != 1 || w.Max != backend.Max(1) || len(w.Holders) != 1 || w.Holders[0].Ref.ID != p.Ref().ID ||
 		w.Holders[0].Status != journal.RunWaiting || w.Holders[0].Child == "" || w.Holders[0].Ancestor || w.Forever() {
 		t.Errorf("LimitWait = %+v, want the account, held by the parent, which waits for its child", w)
 	}
@@ -95,7 +96,7 @@ func TestAWaitForOnesOwnParentIsForEver(t *testing.T) {
 			r.worker(r.eng, defs(leaf, middle, top))
 			p := startAll(r, top, "p")[0]
 			r.idle(r.eng)
-			page, err := r.be.Query(r.ctx, engine.RunQuery{Flow: "lw-leaf"})
+			page, err := r.be.Query(r.ctx, backend.RunQuery{Flow: "lw-leaf"})
 			if err != nil || len(page.Runs) != 1 {
 				t.Fatalf("the leaf's runs: %v, %v", page.Runs, err)
 			}
@@ -121,12 +122,12 @@ func TestForeverNeedsEveryHolder(t *testing.T) {
 		w    engine.LimitWait
 		want bool
 	}{
-		"the parent":              {engine.LimitWait{Max: engine.Max(1), Held: 1, Holders: []engine.LimitHolder{up}}, true},
-		"no holder":               {engine.LimitWait{Max: engine.Max(0)}, false},
-		"a run beside the parent": {engine.LimitWait{Max: engine.Max(2), Held: 2, Holders: []engine.LimitHolder{up, other}}, false},
-		"more holders than named": {engine.LimitWait{Max: engine.Max(2), Held: 2, Holders: []engine.LimitHolder{up}}, false},
-		"a slot is held outside":  {engine.LimitWait{Max: engine.Max(2), Held: 1, Holders: []engine.LimitHolder{up}}, false},
-		"no limit any more":       {engine.LimitWait{Max: engine.NoLimit, Held: 1, Holders: []engine.LimitHolder{up}}, false},
+		"the parent":              {engine.LimitWait{Max: backend.Max(1), Held: 1, Holders: []engine.LimitHolder{up}}, true},
+		"no holder":               {engine.LimitWait{Max: backend.Max(0)}, false},
+		"a run beside the parent": {engine.LimitWait{Max: backend.Max(2), Held: 2, Holders: []engine.LimitHolder{up, other}}, false},
+		"more holders than named": {engine.LimitWait{Max: backend.Max(2), Held: 2, Holders: []engine.LimitHolder{up}}, false},
+		"a slot is held outside":  {engine.LimitWait{Max: backend.Max(2), Held: 1, Holders: []engine.LimitHolder{up}}, false},
+		"no limit any more":       {engine.LimitWait{Max: backend.NoLimit, Held: 1, Holders: []engine.LimitHolder{up}}, false},
 	} {
 		if got := c.w.Forever(); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)

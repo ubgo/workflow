@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -55,13 +55,13 @@ var settleFaults = []fault{
 			}
 		}}
 	}},
-	{"a run's output is lost", []string{"settle/keeps-every-field"}, row(func(r *engine.RunRow) { r.Output = nil })},
-	{"a run's error is lost", []string{"settle/keeps-every-field"}, row(func(r *engine.RunRow) { r.Err = nil })},
+	{"a run's output is lost", []string{"settle/keeps-every-field"}, row(func(r *backend.RunRow) { r.Output = nil })},
+	{"a run's error is lost", []string{"settle/keeps-every-field"}, row(func(r *backend.RunRow) { r.Err = nil })},
 	{"a run's progress is lost", []string{"settle/keeps-every-field"}, settled(func(s *journal.Settlement) { s.Progress = nil })},
-	{"a row does not say what the run waits for", []string{"settle/keeps-every-field"}, row(func(r *engine.RunRow) { r.Waits = nil })},
+	{"a row does not say what the run waits for", []string{"settle/keeps-every-field"}, row(func(r *backend.RunRow) { r.Waits = nil })},
 	{"a run ends when the engine says it did", []string{"settle/commit-time"}, func(*memory.Backend) on {
 		said := map[workflow.RunID]time.Time{}
-		return on{settled: func(s *journal.Settlement) { said[s.Run] = s.Now }, row: func(r *engine.RunRow) {
+		return on{settled: func(s *journal.Settlement) { said[s.Run] = s.Now }, row: func(r *backend.RunRow) {
 			if !r.Ended.IsZero() {
 				r.Ended = said[r.ID]
 			}
@@ -90,7 +90,7 @@ var settleFaults = []fault{
 	{"a continue gives the slots back", []string{"limits/continue-keeps-slots"}, func(b *memory.Backend) on {
 		return on{settle: func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 			if s.Continue != nil {
-				_, _, _ = b.Admit(ctx, engine.Admission{Run: s.Run, Lease: l})
+				_, _, _ = b.Admit(ctx, backend.Admission{Run: s.Run, Lease: l})
 			}
 			return b.Settle(ctx, l, s)
 		}}

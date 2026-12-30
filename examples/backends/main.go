@@ -18,6 +18,7 @@ import (
 	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
@@ -26,21 +27,21 @@ import (
 
 // capabilities are the optional abilities, with what each is for.
 var capabilities = []struct {
-	is  engine.Capability
+	is  backend.Capability
 	use string
 }{
-	{engine.CapQueue, "a worker for some queues only"},
-	{engine.CapLimits, "LimitBy, SetLimit"},
-	{engine.CapSchedules, "schedules"},
-	{engine.CapPause, "pause a queue or a flow"},
-	{engine.CapQuery, "list runs, cancel many"},
-	{engine.CapView, "a run's page, reset previews"},
-	{engine.CapPrune, "Retention"},
-	{engine.CapMove, "move a run to a version"},
-	{engine.CapFlowVersions, "set or ramp a flow's version"},
-	{engine.CapNodes, "the list of workers"},
-	{engine.CapTx, "start in your transaction"},
-	{engine.CapNotify, "wake at another process's start"},
+	{backend.CapQueue, "a worker for some queues only"},
+	{backend.CapLimits, "LimitBy, SetLimit"},
+	{backend.CapSchedules, "schedules"},
+	{backend.CapPause, "pause a queue or a flow"},
+	{backend.CapQuery, "list runs, cancel many"},
+	{backend.CapView, "a run's page, reset previews"},
+	{backend.CapPrune, "Retention"},
+	{backend.CapMove, "move a run to a version"},
+	{backend.CapFlowVersions, "set or ramp a flow's version"},
+	{backend.CapNodes, "the list of workers"},
+	{backend.CapTx, "start in your transaction"},
+	{backend.CapNotify, "wake at another process's start"},
 }
 
 func abilities(w io.Writer, dir string) error {
@@ -56,7 +57,7 @@ func abilities(w io.Writer, dir string) error {
 	say := map[bool]string{true: "yes", false: "no"}
 	fmt.Fprintf(w, "%-14s %-32s %-7s %s\n", "ability", "for", "memory", "sqlstore")
 	for _, c := range capabilities {
-		fmt.Fprintf(w, "%-14s %-32s %-7s %s\n", c.is, c.use, say[engine.Has(memory.New(), c.is)], say[engine.Has(store.Backend(), c.is)])
+		fmt.Fprintf(w, "%-14s %-32s %-7s %s\n", c.is, c.use, say[backend.Has(memory.New(), c.is)], say[backend.Has(store.Backend(), c.is)])
 	}
 	return nil
 }
@@ -70,7 +71,7 @@ type Timed struct {
 }
 
 // Claim implements engine.Backend.
-func (t Timed) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (t Timed) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	defer func(began time.Time) { t.Took(time.Since(began)) }(time.Now())
 	return t.Backend.Claim(ctx, req)
 }

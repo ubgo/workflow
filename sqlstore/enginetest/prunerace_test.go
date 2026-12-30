@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -85,7 +86,7 @@ func TestPrunesAtOnce(t *testing.T) {
 		be := e.Open(t, r.loc, sqlstore.WithClock(r.clk)).Backend()
 		wg.Go(func() {
 			for range 3 {
-				if _, err := be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 500}); err != nil {
+				if _, err := be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 500}); err != nil {
 					t.Errorf("prune: %v", err)
 				}
 			}
@@ -96,7 +97,7 @@ func TestPrunesAtOnce(t *testing.T) {
 		if r.count("SELECT COUNT(*) FROM "+runs+" WHERE pruned = 0") == 0 {
 			break
 		}
-		if _, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 500}); err != nil {
+		if _, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 500}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -113,7 +114,7 @@ func TestPrunesAtOnce(t *testing.T) {
 // the run is free, does what was left.
 func TestPruneBesideHeldRuns(t *testing.T) {
 	e := pgOnly(t)
-	quick := func(t *testing.T, r *pruneRig, req engine.PruneRequest) int {
+	quick := func(t *testing.T, r *pruneRig, req backend.PruneRequest) int {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
 		defer cancel()
@@ -129,16 +130,16 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 		r.clk.Advance(time.Hour)
 		parent := r.done("", false)
 		r.childOf(e, parent, kid)
-		if n := quick(t, r, engine.PruneRequest{Before: r.clk.Now(), N: 10}); n != 0 { // marks the child
+		if n := quick(t, r, backend.PruneRequest{Before: r.clk.Now(), N: 10}); n != 0 { // marks the child
 			t.Fatalf("pruned %d runs beside their parent", n)
 		}
 		r.clk.Advance(time.Hour)
 		release := r.hold(kid)
-		if n := quick(t, r, engine.PruneRequest{Before: r.clk.Now(), N: 10}); n != 1 {
+		if n := quick(t, r, backend.PruneRequest{Before: r.clk.Now(), N: 10}); n != 1 {
 			t.Fatalf("pruned %d runs, want the parent", n)
 		}
 		release()
-		if n := quick(t, r, engine.PruneRequest{Before: r.clk.Now(), N: 10}); n != 1 || r.count("SELECT COUNT(*) FROM "+r.loc+"gone") != 0 {
+		if n := quick(t, r, backend.PruneRequest{Before: r.clk.Now(), N: 10}); n != 1 || r.count("SELECT COUNT(*) FROM "+r.loc+"gone") != 0 {
 			t.Fatalf("the next prune took %d runs, want the child, and no note left", n)
 		}
 	})
@@ -149,11 +150,11 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 		r.childOf(e, parent, kid)
 		r.clk.Advance(time.Hour)
 		release := r.hold(parent)
-		if n := quick(t, r, engine.PruneRequest{Before: r.clk.Now(), N: 10}); n != 0 {
+		if n := quick(t, r, backend.PruneRequest{Before: r.clk.Now(), N: 10}); n != 0 {
 			t.Fatalf("pruned %d runs beside a parent another write holds", n)
 		}
 		release()
-		if n := quick(t, r, engine.PruneRequest{Before: r.clk.Now(), N: 10}); n != 2 {
+		if n := quick(t, r, backend.PruneRequest{Before: r.clk.Now(), N: 10}); n != 2 {
 			t.Fatalf("the next prune took %d runs, want both", n)
 		}
 	})
@@ -161,7 +162,7 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 		r := newPruneRig(t, e)
 		run := r.done("order-9", true)
 		first := r.clk.Now()
-		if n := quick(t, r, engine.PruneRequest{Before: first.Add(time.Second), N: 10}); n != 1 {
+		if n := quick(t, r, backend.PruneRequest{Before: first.Add(time.Second), N: 10}); n != 1 {
 			t.Fatalf("pruned %d runs, want the kept one", n)
 		}
 		r.clk.Advance(time.Hour)
@@ -169,18 +170,18 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 		r.madeBy(maker, run)
 		r.clk.Advance(time.Hour)
 		release := r.hold(run)
-		if n := quick(t, r, engine.PruneRequest{Before: r.clk.Now(), N: 1}); n != 1 {
+		if n := quick(t, r, backend.PruneRequest{Before: r.clk.Now(), N: 1}); n != 1 {
 			t.Fatalf("pruned %d runs, want the maker", n)
 		}
 		release()
 		// Told of its maker's end or not yet, the key is not forgotten between the ends.
 		release = r.hold(run)
-		quick(t, r, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: first.Add(time.Minute), N: 10})
+		quick(t, r, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: first.Add(time.Minute), N: 10})
 		release()
 		if r.count("SELECT COUNT(*) FROM "+r.loc+"gone") != 1 {
 			t.Fatal("the note of the maker is gone, though the run it made was never told")
 		}
-		quick(t, r, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: first.Add(time.Minute), N: 10})
+		quick(t, r, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: first.Add(time.Minute), N: 10})
 		if _, err := r.be.Get(r.ctx, workflow.RunRef{Flow: "pr", Key: "order-9"}); err != nil {
 			t.Fatalf("the key is forgotten before its maker's end is past the cut-off: %v", err)
 		}
@@ -211,17 +212,17 @@ func TestMarkRacesTheParentsPrune(t *testing.T) {
 		_, _ = r.s.DB().ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE")
 	})
 	marked := make(chan error, 1)
-	go func() { _, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: at, N: 10}); marked <- err }()
+	go func() { _, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: at, N: 10}); marked <- err }()
 	until(t, r.ctx, "the mark to be written", func() bool {
 		return r.count("SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+r.loc+"runs%'") > 0
 	})
-	if _, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 10}); err != nil {
+	if _, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 10}); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-marked; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 10}); err != nil {
+	if _, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 10}); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.count("SELECT COUNT(*) FROM " + r.loc + "runs"); n != 0 {

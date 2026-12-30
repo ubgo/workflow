@@ -15,6 +15,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
 )
@@ -90,7 +91,7 @@ func TestCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	alerts(t, eng, failed, `queue "slow": the oldest run is 6m0s late`)
-	if err := eng.Pause(ctx, engine.PauseTarget{Queue: "slow"}); err != nil {
+	if err := eng.Pause(ctx, backend.PauseTarget{Queue: "slow"}); err != nil {
 		t.Fatal(err)
 	}
 	alerts(t, eng, failed)

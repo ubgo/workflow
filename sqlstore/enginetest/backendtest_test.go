@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -20,7 +20,7 @@ func TestBackendConformance(t *testing.T) {
 		// The cases run side by side, each on tables of its own; at most 10 at
 		// once, so they stay under Postgres' default of 100 connections.
 		slots := caseSlots{room: make(chan struct{}, 10), stores: map[string]int{}}
-		backendtest.Suite(t, backendtest.Harness{Parallel: true, New: func(t *testing.T, c clock.Clock) engine.Backend {
+		backendtest.Suite(t, backendtest.Harness{Parallel: true, New: func(t *testing.T, c clock.Clock) backend.Backend {
 			slots.take(t)
 			s := e.Open(t, e.Loc(t), sqlstore.WithClock(c))
 			s.DB().SetMaxOpenConns(4)
@@ -62,7 +62,7 @@ func (s *caseSlots) take(t *testing.T) {
 // result changed. WF_INVARIANT_FOR runs it longer.
 func TestInvariants(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
-		backendtest.Invariants(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) engine.Backend {
+		backendtest.Invariants(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
 			return e.Open(t, e.Loc(t), sqlstore.WithClock(c)).Backend()
 		}})
 	})

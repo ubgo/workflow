@@ -12,7 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -28,8 +28,8 @@ type Backend struct {
 	lent   map[string]workflow.RunID    // by key: a run an operator holds, whose key it has only while that lease lasts
 	flows  map[string]*flowRow
 	limits map[string]*limitRow
-	paused map[engine.PauseTarget]bool
-	sched  map[string]*engine.ScheduleRow
+	paused map[backend.PauseTarget]bool
+	sched  map[string]*backend.ScheduleRow
 	store  *journal.Store        // over this table; every call holds mu
 	groups map[groupID]*groupRow // WithGroupEnds: the groups kept apart; nil: in the parents
 
@@ -72,7 +72,7 @@ func WithClock(c clock.Clock) Option { return func(b *Backend) { b.clock = c } }
 func New(opts ...Option) *Backend {
 	b := &Backend{clock: clock.Real{}, runs: map[workflow.RunID]*journal.RunState{}, meta: map[workflow.RunID]*meta{},
 		keys: map[string]workflow.RunID{}, pruned: map[workflow.RunID]prunedRun{}, lent: map[string]workflow.RunID{}, flows: map[string]*flowRow{},
-		limits: map[string]*limitRow{}, paused: map[engine.PauseTarget]bool{}, sched: map[string]*engine.ScheduleRow{}, touched: map[workflow.RunID]bool{}}
+		limits: map[string]*limitRow{}, paused: map[backend.PauseTarget]bool{}, sched: map[string]*backend.ScheduleRow{}, touched: map[workflow.RunID]bool{}}
 	for _, o := range opts {
 		o(b)
 	}
@@ -155,9 +155,9 @@ func (b *Backend) View(ctx context.Context, run workflow.RunID) (v journal.View,
 }
 
 // row is a run's RunRow, for a caller to keep.
-func (b *Backend) row(st *journal.RunState) engine.RunRow {
+func (b *Backend) row(st *journal.RunState) backend.RunRow {
 	m := b.meta[st.Run]
-	r := engine.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
+	r := backend.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
 		InputFP: st.StartFP, KeyHash: st.KeyHash, FirstInstance: st.FirstInstance, Instance: st.Instance, Generation: st.Generation,
 		Attempt: st.Attempt, Dry: st.Dry, Labels: st.Labels, DueAt: st.DueAt, CancelAsked: st.CancelAsked, BodyTries: st.BodyTries,
 		BodyDefinite: st.BodyDefinite, BodyUnsure: st.BodyUnsure, Declines: st.Declines, NeedsKey: st.NeedsKey, Waits: st.Waits, Parent: st.Parent,
@@ -177,24 +177,24 @@ func (b *Backend) row(st *journal.RunState) engine.RunRow {
 
 // Has implements engine.Abilities: every optional ability this package has,
 // and the reserved fields it keeps.
-func (b *Backend) Has(c engine.Capability) bool {
+func (b *Backend) Has(c backend.Capability) bool {
 	switch c {
-	case engine.CapQueue, engine.CapPriority, engine.CapLabels:
+	case backend.CapQueue, backend.CapPriority, backend.CapLabels:
 		return true
 	}
-	return engine.Implements(b, c)
+	return backend.Implements(b, c)
 }
 
 var (
-	_ engine.Backend       = (*Backend)(nil)
-	_ engine.Lister        = (*Backend)(nil)
-	_ engine.Mover         = (*Backend)(nil)
-	_ engine.Viewer        = (*Backend)(nil)
-	_ engine.Limiter       = (*Backend)(nil)
-	_ engine.Scheduler     = (*Backend)(nil)
-	_ engine.Pauser        = (*Backend)(nil)
-	_ engine.Querier       = (*Backend)(nil)
-	_ engine.FlowVersioner = (*Backend)(nil)
-	_ engine.BulkMover     = (*Backend)(nil)
-	_ engine.Pruner        = (*Backend)(nil)
+	_ backend.Backend       = (*Backend)(nil)
+	_ backend.Lister        = (*Backend)(nil)
+	_ backend.Mover         = (*Backend)(nil)
+	_ backend.Viewer        = (*Backend)(nil)
+	_ backend.Limiter       = (*Backend)(nil)
+	_ backend.Scheduler     = (*Backend)(nil)
+	_ backend.Pauser        = (*Backend)(nil)
+	_ backend.Querier       = (*Backend)(nil)
+	_ backend.FlowVersioner = (*Backend)(nil)
+	_ backend.BulkMover     = (*Backend)(nil)
+	_ backend.Pruner        = (*Backend)(nil)
 )

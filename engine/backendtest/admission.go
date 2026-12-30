@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -25,7 +25,7 @@ func init() {
 // outside holders are gone (design 6.8).
 func limitsOutside(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapLimits)
+	f.need(backend.CapLimits)
 	if f.real {
 		t.Skip("needs a fake clock")
 	}
@@ -36,7 +36,7 @@ func limitsOutside(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, _, err := f.limiter().Admit(f.ctx, engine.Admission{Run: id, Lease: c.Lease, Keys: []journal.LimitKey{key},
+	ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: id, Lease: c.Lease, Keys: []journal.LimitKey{key},
 		Outside: map[string]int{key.Key: 1}, RecheckAt: now.Add(10 * time.Second)})
 	if err != nil || ok {
 		t.Fatalf("admit under a key one outside holder fills: %v, %v; want refused", ok, err)
@@ -51,7 +51,7 @@ func limitsOutside(t *testing.T, h Harness) {
 	}
 	f.wait(11 * time.Second)
 	again := f.claimOne("lo", id)
-	ok, _, err = f.limiter().Admit(f.ctx, engine.Admission{Run: id, Lease: again.Lease, Keys: []journal.LimitKey{key}, Outside: map[string]int{key.Key: 0}})
+	ok, _, err = f.limiter().Admit(f.ctx, backend.Admission{Run: id, Lease: again.Lease, Keys: []journal.LimitKey{key}, Outside: map[string]int{key.Key: 0}})
 	if err != nil || !ok {
 		t.Fatalf("admit once the outside holder is gone: %v, %v; want admitted", ok, err)
 	}
@@ -74,7 +74,7 @@ func limitsFewerKeys(t *testing.T, h Harness) {
 	f.settle(hc, journal.Settlement{Status: journal.RunWaiting, DueAt: f.clk.Now()})
 	waiter := f.one("fk")
 	cs := f.claim("n1", 10, "fk")
-	var hc2 engine.Claimed
+	var hc2 backend.Claimed
 	for _, c := range cs {
 		switch c.Row.ID {
 		case holder:
@@ -147,23 +147,23 @@ func createSkipWhenFull(t *testing.T, h Harness) {
 // make 1 current, since the first runs no version 2 (design 4.9 point 7).
 func versionsFleet(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapFlowVersions)
-	fv, ok := f.be.(engine.FlowVersioner)
+	f.need(backend.CapFlowVersions)
+	fv, ok := f.be.(backend.FlowVersioner)
 	if !ok {
 		t.Fatal("CapFlowVersions without FlowVersioner")
 	}
 	serve := func(node string, vs ...int) {
-		f.claimWith("fv", func(r *engine.ClaimRequest) {
+		f.claimWith("fv", func(r *backend.ClaimRequest) {
 			r.Node = node
-			var sv []engine.ServedVersion
+			var sv []backend.ServedVersion
 			for _, v := range vs {
-				sv = append(sv, engine.ServedVersion{Version: v})
+				sv = append(sv, backend.ServedVersion{Version: v})
 			}
-			r.Flows["fv"] = engine.ServedFlow{Versions: sv}
+			r.Flows["fv"] = backend.ServedFlow{Versions: sv}
 		})
 	}
 	current := func() int {
-		r, err := fv.FlowVersion(f.ctx, engine.FlowVersionOp{Flow: "fv"})
+		r, err := fv.FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "fv"})
 		if err != nil {
 			t.Fatalf("read flow versions: %v", err)
 		}

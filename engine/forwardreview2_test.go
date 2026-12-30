@@ -7,14 +7,14 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 func (r *rig) failedOf(flow string) (ref workflow.RunRef) {
 	r.t.Helper()
 	r.eventually("a failed "+flow, func() bool {
-		pg, _ := r.eng.Query(r.ctx, engine.RunQuery{Flow: flow, Statuses: []journal.RunStatus{journal.RunFailed}})
+		pg, _ := r.eng.Query(r.ctx, backend.RunQuery{Flow: flow, Statuses: []journal.RunStatus{journal.RunFailed}})
 		for _, x := range pg.Runs {
 			ref = workflow.RunRef{Flow: flow, ID: x.ID}
 		}

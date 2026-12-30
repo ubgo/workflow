@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -26,7 +26,7 @@ func init() {
 }
 
 // endOf is the one end the family's call got from its child.
-func (f *fixture) endOf(fam family, c engine.Claimed) journal.ChildEnd {
+func (f *fixture) endOf(fam family, c backend.Claimed) journal.ChildEnd {
 	f.t.Helper()
 	ends := f.signals(fam.parent, address(c, "pay#0").EndSignal())
 	if len(ends) != 1 {
@@ -178,7 +178,7 @@ func savedGeneration(t *testing.T, h Harness) {
 	f.settle(kid, more)
 	f.settle(f.claimOne("child", fam.child), bodyNo) // page 3 is declined
 	f.ends("page 2 did its work", f.endOf(fam, c), false, false)
-	if v, ok := f.be.(engine.Viewer); ok && engine.Has(f.be, engine.CapView) {
+	if v, ok := f.be.(backend.Viewer); ok && backend.Has(f.be, backend.CapView) {
 		got, err := v.View(f.ctx, fam.child)
 		f.no("view", err)
 		i := slices.IndexFunc(got.Past, func(s journal.Stretch) bool { return s.Instance == kid.Row.Instance })
@@ -201,7 +201,7 @@ func savedOwed(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.one("order")
 	c := f.claimOne("order", id)
-	at := func(c engine.Claimed, key string, s journal.Status, of string) journal.Record {
+	at := func(c backend.Claimed, key string, s journal.Status, of string) journal.Record {
 		id := journal.SignalName(key)
 		return journal.Record{Key: key, ID: id, Kind: journal.KindDo, Action: id, Keyed: true, Status: s, Definite: s == journal.StatusDone, Attempt: c.Row.Attempt,
 			Request: c.Row.Instance + "/" + id + "~h1#0", Compensates: of}
@@ -263,7 +263,7 @@ func savedOwed(t *testing.T, h Harness) {
 // each once, however many there are, and leave a run whose lease was renewed.
 func savedDead(t *testing.T, h Harness) {
 	f := newExpiring(t, h)
-	var made []engine.NewRun
+	var made []backend.NewRun
 	for range 20 { // more than one claim may end (design 6.5)
 		made = append(made, newRun("dead", ""))
 	}

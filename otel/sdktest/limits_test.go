@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	wfotel "github.com/ubgo/workflow/otel"
@@ -68,7 +69,7 @@ func TestRunCounters(t *testing.T) {
 		if err := eng.Cancel(ctx, h.Ref()); err != nil {
 			t.Fatal(err)
 		}
-		q, err := eng.Query(ctx, engine.RunQuery{Flow: "lim-child"})
+		q, err := eng.Query(ctx, backend.RunQuery{Flow: "lim-child"})
 		if err != nil || len(q.Runs) != 1 || q.Runs[0].Status != workflow.StatusCancelled {
 			t.Fatalf("the child is not cancelled: %v %v", q.Runs, err)
 		}
@@ -88,7 +89,7 @@ func TestRunCounters(t *testing.T) {
 			t.Fatal(err)
 		}
 		settled(t, ctx, eng, h.Ref(), workflow.StatusWaiting)
-		if n, err := eng.CancelMatching(ctx, engine.RunQuery{Flow: "lim-match", Limit: 10}); n != 1 || err != nil {
+		if n, err := eng.CancelMatching(ctx, backend.RunQuery{Flow: "lim-match", Limit: 10}); n != 1 || err != nil {
 			t.Fatalf("cancelled %d, %v", n, err)
 		}
 		if n := r.endsOf("lim-match", "cancelled"); n != 1 {
@@ -131,7 +132,7 @@ func TestRunCounters(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		q, err := eng.Query(ctx, engine.RunQuery{Flow: "lim-tick"})
+		q, err := eng.Query(ctx, backend.RunQuery{Flow: "lim-tick"})
 		if err != nil {
 			t.Fatal(err)
 		}

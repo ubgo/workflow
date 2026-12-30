@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -78,12 +78,12 @@ func (b *Backend) holder(flow, key string) (workflow.RunID, bool) {
 // byKey finds the run that holds a new run's key: done is true when one
 // does, which the create returns. An author's key names the run of one start
 // input, also once that run is pruned; a key the library made compares none.
-func (b *Backend) byKey(nr engine.NewRun) (c engine.Created, done bool, err error) {
+func (b *Backend) byKey(nr backend.NewRun) (c backend.Created, done bool, err error) {
 	id, ok := b.holder(nr.Flow, nr.Key)
 	if !ok {
-		return engine.Created{}, false, nil
+		return backend.Created{}, false, nil
 	}
-	c = engine.Created{ID: id, Existing: true}
+	c = backend.Created{ID: id, Existing: true}
 	same := nr.LibraryKey
 	if st := b.runs[id]; st != nil {
 		c.Status = st.Status
@@ -94,7 +94,7 @@ func (b *Backend) byKey(nr engine.NewRun) (c engine.Created, done bool, err erro
 		same = same || nr.InputFP == p.inputFP
 	}
 	if !same {
-		return engine.Created{}, true, fmt.Errorf("%w (run %s)", journal.ErrKeyConflict, id)
+		return backend.Created{}, true, fmt.Errorf("%w (run %s)", journal.ErrKeyConflict, id)
 	}
 	return c, true, nil
 }

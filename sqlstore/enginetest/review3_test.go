@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -145,12 +145,12 @@ func TestPruneLeavesAKeyInOtherHands(t *testing.T) {
 	release := r.hold(old)
 	ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
 	defer cancel()
-	n, err := r.be.Prune(ctx, engine.PruneRequest{Before: r.clk.Now(), N: 10})
+	n, err := r.be.Prune(ctx, backend.PruneRequest{Before: r.clk.Now(), N: 10})
 	if err != nil || n != 0 {
 		t.Fatalf("beside the held row: %d pruned, %v; want none, at once", n, err)
 	}
 	release()
-	if n, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 10}); err != nil || n != 2 {
+	if n, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 10}); err != nil || n != 2 {
 		t.Fatalf("once it is free: %d pruned, %v; want 2", n, err)
 	}
 }
@@ -166,12 +166,12 @@ func TestForgetLeavesARowInOtherHands(t *testing.T) {
 	release := r.hold(old)
 	ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
 	defer cancel()
-	n, err := r.be.Prune(ctx, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 10})
+	n, err := r.be.Prune(ctx, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 10})
 	if err != nil || n != 0 {
 		t.Fatalf("beside the held row: %d pruned, %v; want none, at once", n, err)
 	}
 	release()
-	if n, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 10}); err != nil || n != 0 {
+	if n, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 10}); err != nil || n != 0 {
 		t.Fatalf("once it is free: %d pruned, %v; want no run", n, err)
 	}
 	if _, err := r.be.Get(r.ctx, workflow.RunRef{Flow: "pr", Key: "k"}); err == nil {
@@ -200,7 +200,7 @@ func TestPrunesOfReusedKeys(t *testing.T) {
 		be := e.Open(t, r.loc, sqlstore.WithClock(r.clk)).Backend()
 		wg.Go(func() {
 			for range 3 {
-				if _, err := be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 500}); err != nil {
+				if _, err := be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 500}); err != nil {
 					t.Errorf("prune: %v", err)
 				}
 			}
@@ -211,7 +211,7 @@ func TestPrunesOfReusedKeys(t *testing.T) {
 		t.Errorf("%d deadlocks between prunes", got)
 	}
 	for range 20 { // what the prunes left to each other goes too
-		if n, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: n}); err != nil {
+		if n, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: n}); err != nil {
 			t.Fatal(err)
 		} else if n == 0 {
 			break
@@ -308,7 +308,7 @@ func TestResetLocksBelowARunningChild(t *testing.T) {
 func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 	e := pgOnly(t)
 	r := newDeadRig(t, e)
-	if err := r.be.SetLimit(r.ctx, "lim", engine.Max(0)); err != nil {
+	if err := r.be.SetLimit(r.ctx, "lim", backend.Max(0)); err != nil {
 		t.Fatal(err)
 	}
 	p := r.running(nil)
@@ -323,7 +323,7 @@ func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 	release := holdRow(t, r.s.DB(), r.loc+"runs", kid.ID)
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := r.be.Admit(r.ctx, engine.Admission{Run: p.Row.ID, Lease: p.Lease, Keys: []journal.LimitKey{{Key: "lim", Max: 1}}})
+		_, _, err := r.be.Admit(r.ctx, backend.Admission{Run: p.Row.ID, Lease: p.Lease, Keys: []journal.LimitKey{{Key: "lim", Max: 1}}})
 		done <- err
 	}()
 	r.blocked(1)
@@ -338,8 +338,8 @@ func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 }
 
 // claimPr claims one run of the prune tests' flow.
-var claimPr = engine.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-	Flows: map[string]engine.ServedFlow{"pr": {Versions: []engine.ServedVersion{{Version: 1}}}}}
+var claimPr = backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+	Flows: map[string]backend.ServedFlow{"pr": {Versions: []backend.ServedVersion{{Version: 1}}}}}
 
 // TestPruneAfterAResetOfAnOlderRun: a run ends, its key is used again, and then
 // the first is reset and ends after the second. The second, the key's latest,
@@ -367,7 +367,7 @@ func TestPruneAfterAResetOfAnOlderRun(t *testing.T) {
 		}
 		r.done("other", false) // an unrelated run
 		r.clk.Advance(time.Hour)
-		if n, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now(), N: 100}); err != nil || n != 3 {
+		if n, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 100}); err != nil || n != 3 {
 			t.Fatalf("pruned %d, %v; want all 3", n, err)
 		}
 	})
@@ -382,7 +382,7 @@ func TestAWideDeadFamilyEnds(t *testing.T) {
 		const n = 2000
 		p := r.running(nil)
 		putChildCall(t, r.ctx, r.be, p, "m#0", journal.KindSpawn)
-		var kids []engine.NewRun
+		var kids []backend.NewRun
 		for i := range n {
 			k := childRun(p, "m#0", "k"+strconv.Itoa(i), n, i)
 			k.Flow = "kids"

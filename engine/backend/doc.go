@@ -1,0 +1,10 @@
+// Package backend is the contract between the engine and storage: what a
+// new storage technology implements to keep runs and hand them out.
+//
+// Backend is the part each one has. Everything else it may do is an optional
+// ability: a small interface of its own with a name (Capability), and Has says
+// whether a backend has it. The rows and requests the engine and a backend
+// hand each other are here too, and nothing else: a backend imports this
+// package and not the engine. The suite in engine/backendtest says what each
+// method must do, and proves that a backend does it.
+package backend

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -15,7 +15,7 @@ import (
 func TestADrainedStepKeepsItsLease(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		t.Parallel()
-		backendtest.TakeBack(t, backendtest.Harness{RealClock: true, New: func(t *testing.T, _ clock.Clock) engine.Backend {
+		backendtest.TakeBack(t, backendtest.Harness{RealClock: true, New: func(t *testing.T, _ clock.Clock) backend.Backend {
 			return e.Open(t, e.Loc(t)).Backend()
 		}})
 	})

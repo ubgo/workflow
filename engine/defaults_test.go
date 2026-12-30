@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -86,11 +87,11 @@ func TestRefStartRefusals(t *testing.T) {
 func TestMaxOfRaisedAdmitsWithoutSetLimit(t *testing.T) {
 	r := newFakeRig(t)
 	var open atomic.Bool
-	answer := func(context.Context, string) (engine.Limit, error) {
+	answer := func(context.Context, string) (backend.Limit, error) {
 		if open.Load() {
-			return engine.Max(1), nil
+			return backend.Max(1), nil
 		}
-		return engine.Max(0), nil
+		return backend.Max(0), nil
 	}
 	fl := tickFlow("def-maxof").LimitBy(5, func(in) string { return "plan:a" })
 	r.worker(r.eng, defs(fl), engine.MaxOf("plan:", answer))

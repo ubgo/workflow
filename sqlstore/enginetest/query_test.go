@@ -8,19 +8,19 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // queryRun is a queued run of flow "q", with labels.
-func queryRun(labels map[string]string) engine.NewRun {
-	return engine.NewRun{ID: journal.NewRunID(), Flow: "q", Instance: journal.NewInstanceID(), Input: []byte(`{}`), InputFP: "sha256:q",
+func queryRun(labels map[string]string) backend.NewRun {
+	return backend.NewRun{ID: journal.NewRunID(), Flow: "q", Instance: journal.NewInstanceID(), Input: []byte(`{}`), InputFP: "sha256:q",
 		Codec: "json", KeyHash: "sha256", Version: 1, Labels: labels}
 }
 
-func createRuns(t *testing.T, be *sqlstore.Backend, runs ...engine.NewRun) {
+func createRuns(t *testing.T, be *sqlstore.Backend, runs ...backend.NewRun) {
 	t.Helper()
 	if _, err := be.Create(context.Background(), runs...); err != nil {
 		t.Fatal(err)
@@ -33,21 +33,21 @@ func TestCancelMatchingInChunks(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		be := e.Open(t, e.Loc(t)).Backend()
-		var runs []engine.NewRun
+		var runs []backend.NewRun
 		for i := range 1200 {
 			runs = append(runs, queryRun(map[string]string{"team": "a", "n": strconv.Itoa(i)}))
 		}
 		runs = append(runs, queryRun(map[string]string{"team": "b"}))
 		createRuns(t, be, runs...)
-		n, _, err := be.CancelMatching(ctx, engine.RunQuery{Labels: map[string]string{"team": "a"}, Limit: 700})
+		n, _, err := be.CancelMatching(ctx, backend.RunQuery{Labels: map[string]string{"team": "a"}, Limit: 700})
 		if err != nil || n != 700 {
 			t.Fatalf("CancelMatching with Limit 700: %d, %v", n, err)
 		}
-		n, _, err = be.CancelMatching(ctx, engine.RunQuery{Labels: map[string]string{"team": "a"}})
+		n, _, err = be.CancelMatching(ctx, backend.RunQuery{Labels: map[string]string{"team": "a"}})
 		if err != nil || n != 500 {
 			t.Fatalf("CancelMatching of the rest: %d, %v; want 500", n, err)
 		}
-		left, err := be.Query(ctx, engine.RunQuery{Flow: "q", Statuses: []workflow.RunStatus{journal.RunQueued}})
+		left, err := be.Query(ctx, backend.RunQuery{Flow: "q", Statuses: []workflow.RunStatus{journal.RunQueued}})
 		if err != nil || len(left.Runs) != 1 || left.Runs[0].Labels["team"] != "b" {
 			t.Fatalf("queued after the cancels: %d runs, %v; want the one of team b", len(left.Runs), err)
 		}
@@ -69,7 +69,7 @@ func TestQueryByLabelReadsTheIndex(t *testing.T) {
 		be := s.Backend()
 		tmpl := queryRun(nil)
 		createRuns(t, be, tmpl)
-		var marked []engine.NewRun
+		var marked []backend.NewRun
 		for i := range 5 {
 			marked = append(marked, queryRun(map[string]string{"team": "a", "n": strconv.Itoa(i)}))
 		}
@@ -78,7 +78,7 @@ func TestQueryByLabelReadsTheIndex(t *testing.T) {
 			const k = 10
 			began := time.Now()
 			for range k {
-				page, err := be.Query(ctx, engine.RunQuery{Labels: map[string]string{"team": "a"}, Limit: 10})
+				page, err := be.Query(ctx, backend.RunQuery{Labels: map[string]string{"team": "a"}, Limit: 10})
 				if err != nil || len(page.Runs) != 5 {
 					t.Fatalf("query by label: %d runs, %v; want 5", len(page.Runs), err)
 				}

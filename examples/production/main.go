@@ -27,6 +27,7 @@ import (
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 	_ "modernc.org/sqlite" // registers the driver "sqlite"
 )
@@ -135,7 +136,7 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 // giveUp cancels the failed runs that were started before t and that nobody
 // has repaired. Retention deletes them later, like every cancelled run.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
-	q := engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
+	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
 	for {
 		page, err := eng.Query(ctx, q)
 		if err != nil {
@@ -170,7 +171,7 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 	}
 	const many = 100
 	for _, status := range []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged} {
-		page, err := eng.Query(ctx, engine.RunQuery{Statuses: []workflow.RunStatus{status}, Limit: many})
+		page, err := eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{status}, Limit: many})
 		if err != nil {
 			return nil, err
 		}

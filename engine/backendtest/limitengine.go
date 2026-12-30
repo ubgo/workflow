@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -78,7 +79,7 @@ func limitsSwap(t *testing.T, h Harness) {
 			f := newFixture(t, h)
 			f.limiter()
 			if how == "Move" {
-				f.need(engine.CapMove)
+				f.need(backend.CapMove)
 			}
 			ctx, cancel := context.WithCancel(f.ctx)
 			defer cancel()
@@ -176,9 +177,9 @@ func limitsMovedAside(t *testing.T, h Harness) {
 	for _, pin := range []int{1, 2} {
 		f := newFixture(t, h)
 		lim := f.limiter()
-		f.need(engine.CapMove)
+		f.need(backend.CapMove)
 		key := journal.LimitKey{Key: "account", Max: 1}
-		f.no("set limit", lim.SetLimit(f.ctx, key.Key, engine.Max(0)))
+		f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.Max(0)))
 		start := func(pin int) workflow.RunID {
 			r := newRun("post", "")
 			r.Version, r.Limits = pin, []journal.LimitKey{key}
@@ -186,15 +187,15 @@ func limitsMovedAside(t *testing.T, h Harness) {
 			return f.create(r)[0]
 		}
 		refused, moved := start(pin), start(1)
-		f.no("move", f.be.(engine.Mover).Move(f.ctx, moved, 2))
-		cs := f.claimAs("n1", "post", 1, engine.ServedVersion{Version: pin})
+		f.no("move", f.be.(backend.Mover).Move(f.ctx, moved, 2))
+		cs := f.claimAs("n1", "post", 1, backend.ServedVersion{Version: pin})
 		if len(cs) != 1 || cs[0].Row.ID != refused {
 			t.Fatalf("claim took %v, want the first run", ids(cs))
 		}
 		if f.admit(cs[0], nil, key) {
 			t.Fatal("a run was admitted under Max(0)")
 		}
-		cs = f.claimAs("n1", "post", 5, engine.ServedVersion{Version: 2})
+		cs = f.claimAs("n1", "post", 5, backend.ServedVersion{Version: 2})
 		if len(cs) != 1 || cs[0].Row.ID != moved {
 			t.Fatalf("claim took %v after a run of version %d was refused, want the moved run, whose version names no limit", ids(cs), pin)
 		}
@@ -216,7 +217,7 @@ func limitsContinuedAside(t *testing.T, h Harness) {
 		t.Fatal("the first run of the key was refused")
 	}
 	f.settle(on, next("i_second"))
-	f.no("set limit", lim.SetLimit(f.ctx, key.Key, engine.Max(0)))
+	f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.Max(0)))
 	if f.admit(refused, nil, key) {
 		t.Fatal("a run was admitted under Max(0)")
 	}
@@ -252,8 +253,8 @@ func limitsAskedAgain(t *testing.T, h Harness) {
 			return
 		}
 		f.wait(time.Second) // a slow worker
-		ok, _, err := f.limiter().Admit(f.ctx, engine.Admission{Run: c.Row.ID, Lease: c.Lease, RecheckAt: f.now().Add(2 * time.Second),
-			Keys: []journal.LimitKey{{Key: of[c.Row.ID], Max: 1}}, Max: map[string]engine.Limit{of[c.Row.ID]: engine.Max(0)}})
+		ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, RecheckAt: f.now().Add(2 * time.Second),
+			Keys: []journal.LimitKey{{Key: of[c.Row.ID], Max: 1}}, Max: map[string]backend.Limit{of[c.Row.ID]: backend.Max(0)}})
 		if f.no("admit", err); ok {
 			t.Fatal("a run was admitted under Max(0)")
 		}
@@ -324,7 +325,7 @@ func limitsWho(t *testing.T, h Harness) {
 	}
 }
 
-func rowIDs(rows []engine.RunRow) []workflow.RunID {
+func rowIDs(rows []backend.RunRow) []workflow.RunID {
 	var out []workflow.RunID
 	for _, r := range rows {
 		out = append(out, r.ID)

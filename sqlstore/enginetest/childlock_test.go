@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -20,19 +20,19 @@ import (
 // what the first call's attempt left running below it: ten children of a
 // group, and one below a child that has ended.
 type oldTree struct {
-	parent engine.Claimed
+	parent backend.Claimed
 	key    string // the child's
 	child  workflow.RunID
-	live   []engine.Claimed // the runs still working
+	live   []backend.Claimed // the runs still working
 }
 
-func claimID(t *testing.T, ctx context.Context, be *sqlstore.Backend, ids ...workflow.RunID) map[workflow.RunID]engine.Claimed {
+func claimID(t *testing.T, ctx context.Context, be *sqlstore.Backend, ids ...workflow.RunID) map[workflow.RunID]backend.Claimed {
 	t.Helper()
 	cs, _, err := be.Claim(ctx, planClaim(100))
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[workflow.RunID]engine.Claimed{}
+	out := map[workflow.RunID]backend.Claimed{}
 	for _, c := range cs {
 		out[c.Row.ID] = c
 	}
@@ -44,7 +44,7 @@ func claimID(t *testing.T, ctx context.Context, be *sqlstore.Backend, ids ...wor
 	return out
 }
 
-func childRun(c engine.Claimed, call, key string, size, index int) engine.NewRun {
+func childRun(c backend.Claimed, call, key string, size, index int) backend.NewRun {
 	nr := planRun()
 	nr.Key, nr.LibraryKey, nr.ParentLease, nr.MadeBy = key, true, c.Lease, c.Row.ID
 	nr.Parent = &journal.Parent{Run: c.Row.ID, Size: size, Index: index, Identity: key,
@@ -52,7 +52,7 @@ func childRun(c engine.Claimed, call, key string, size, index int) engine.NewRun
 	return nr
 }
 
-func putChildCall(t *testing.T, ctx context.Context, be *sqlstore.Backend, c engine.Claimed, call string, kind journal.Kind) {
+func putChildCall(t *testing.T, ctx context.Context, be *sqlstore.Backend, c backend.Claimed, call string, kind journal.Kind) {
 	t.Helper()
 	if err := be.Put(ctx, c.Row.ID, c.Lease, journal.Record{Key: call, ID: journal.SignalName(call), Kind: kind, Action: "plan",
 		Status: journal.StatusWaiting, Attempt: c.Begun.Attempt}); err != nil {
@@ -62,13 +62,13 @@ func putChildCall(t *testing.T, ctx context.Context, be *sqlstore.Backend, c eng
 
 func newOldTree(t *testing.T, ctx context.Context, be *sqlstore.Backend) oldTree {
 	t.Helper()
-	create := func(runs ...engine.NewRun) {
+	create := func(runs ...backend.NewRun) {
 		t.Helper()
 		if _, err := be.Create(ctx, runs...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	settle := func(c engine.Claimed, s journal.Settlement) {
+	settle := func(c backend.Claimed, s journal.Settlement) {
 		t.Helper()
 		s.Run = c.Row.ID
 		if _, err := be.Settle(ctx, c.Lease, s); err != nil {
@@ -86,7 +86,7 @@ func newOldTree(t *testing.T, ctx context.Context, be *sqlstore.Backend) oldTree
 	putChildCall(t, ctx, be, c, "many#0", journal.KindSpawn)
 	putChildCall(t, ctx, be, c, "one#0", journal.KindCall)
 	mid := childRun(c, "one#0", o.key+"/mid", 0, 0)
-	runs := []engine.NewRun{mid}
+	runs := []backend.NewRun{mid}
 	for i := range 10 {
 		runs = append(runs, childRun(c, "many#0", o.key+"/"+strconv.Itoa(i), 10, i))
 	}
@@ -131,7 +131,7 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 		refused := r%2 == 0
 		o := newOldTree(t, ctx, be)
 		putChildCall(t, ctx, be, o.parent, "again#0", journal.KindCall)
-		ask := func() engine.Created {
+		ask := func() backend.Created {
 			nr := childRun(o.parent, "again#0", o.key, 0, 0)
 			if refused {
 				nr.Refused = &journal.SavedError{Msg: "not today"}
@@ -139,7 +139,7 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 			cs, err := be.Create(ctx, nr)
 			if err != nil {
 				t.Errorf("round %d: the start: %v", r, err)
-				return engine.Created{}
+				return backend.Created{}
 			}
 			return cs[0]
 		}
@@ -199,7 +199,7 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 	s := e.Open(t, e.Loc(t))
 	be := s.Backend()
 	const rounds, kids = 16, 20
-	settle := func(c engine.Claimed, s journal.Settlement) {
+	settle := func(c backend.Claimed, s journal.Settlement) {
 		t.Helper()
 		s.Run = c.Row.ID
 		if _, err := be.Settle(ctx, c.Lease, s); err != nil {
@@ -214,7 +214,7 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 		}
 		pc := claimID(t, ctx, be, p.ID)[p.ID]
 		putChildCall(t, ctx, be, pc, "many#0", journal.KindSpawn)
-		var runs []engine.NewRun
+		var runs []backend.NewRun
 		var ids []workflow.RunID
 		for i := range kids {
 			nr := childRun(pc, "many#0", string(p.ID)+"/"+strconv.Itoa(i), kids, i)
@@ -258,7 +258,7 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 		}
 		close(start)
 		wg.Wait()
-		if _, _, err := be.CancelMatching(ctx, engine.RunQuery{Flow: "plan"}); err != nil {
+		if _, _, err := be.CancelMatching(ctx, backend.RunQuery{Flow: "plan"}); err != nil {
 			t.Fatal(err)
 		}
 		if t.Failed() {

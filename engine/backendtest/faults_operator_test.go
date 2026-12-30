@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -13,10 +13,10 @@ import (
 var operatorFaults = []fault{
 	{"a cancelled run an operator holds keeps its key", []string{"operator/a-cancelled-run-it-holds-frees-the-key"}, func(b *memory.Backend) on {
 		h := holds{}
-		return on{acquire: h.acquire(b), create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{acquire: h.acquire(b), create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			for id := range h {
 				if r, _ := b.Get(ctx, workflow.RunRef{ID: id}); r.Key == runs[0].Key && r.Status == journal.RunCancelled {
-					return []engine.Created{{ID: id, Existing: true, Status: r.Status}}, nil
+					return []backend.Created{{ID: id, Existing: true, Status: r.Status}}, nil
 				}
 			}
 			return b.Create(ctx, runs...)
@@ -25,16 +25,16 @@ var operatorFaults = []fault{
 	{"an operator takes any run", []string{"operator/acquire-refusals"}, always(on{forgives: "AcquireForOperator"})},
 	{"an operator does not hold a done run's key", []string{"operator/holds-the-key-of-a-done-run"}, func(b *memory.Backend) on {
 		h := holds{}
-		return on{acquire: h.acquire(b), create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{acquire: h.acquire(b), create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			h.giveBack(ctx, b)
 			return b.Create(ctx, runs...)
 		}}
 	}},
 	{"a dead operator holds the key for good", []string{"operator/lease-ends-by-itself"}, func(b *memory.Backend) on {
 		h := holds{}
-		return on{acquire: h.acquire(b), create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
+		return on{acquire: h.acquire(b), create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			if r, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil && h[r.ID] != (journal.Lease{}) {
-				return []engine.Created{{ID: r.ID, Existing: true, Status: r.Status}}, nil
+				return []backend.Created{{ID: r.ID, Existing: true, Status: r.Status}}, nil
 			}
 			return b.Create(ctx, runs...)
 		}}
@@ -42,7 +42,7 @@ var operatorFaults = []fault{
 	{"a late operator still writes", []string{"operator/late-writes-are-refused", "reset/ends-the-lease-it-ran-under"}, lateOperator},
 	{"a claim takes a run an operator holds", []string{"limits/a-run-an-operator-holds-is-offered-nothing", "operator/held-run-is-not-claimed"}, func(b *memory.Backend) on {
 		h := holds{}
-		return on{acquire: h.acquire(b), claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+		return on{acquire: h.acquire(b), claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 			h.giveBack(ctx, b)
 			return b.Claim(ctx, r)
 		}}
@@ -55,7 +55,7 @@ var operatorFaults = []fault{
 				since, _ = b.Now(ctx)
 				return h.acquire(b)(ctx, id)
 			},
-			claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+			claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 				if now, _ := b.Now(ctx); !since.IsZero() && now.Sub(since) > 5*time.Minute {
 					for id := range h {
 						l, _ := b.AcquireForOperator(ctx, id)
@@ -77,7 +77,7 @@ var operatorFaults = []fault{
 	}},
 	{"only the last run of a key is ever reset", []string{"operator/older-run-of-a-free-key"}, func(b *memory.Backend) on {
 		last := map[string]workflow.RunID{}
-		return on{newRun: func(r *engine.NewRun) { last[r.Flow+"/"+r.Key] = r.ID }, acquire: func(ctx context.Context, id workflow.RunID) (journal.Lease, error) {
+		return on{newRun: func(r *backend.NewRun) { last[r.Flow+"/"+r.Key] = r.ID }, acquire: func(ctx context.Context, id workflow.RunID) (journal.Lease, error) {
 			if r, _ := b.Get(ctx, workflow.RunRef{ID: id}); r.Key != "" && last[r.Flow+"/"+r.Key] != id {
 				return journal.Lease{}, journal.ErrExists
 			}
@@ -98,8 +98,8 @@ var operatorFaults = []fault{
 			return nil, err
 		}}
 	}},
-	{"a row does not count the declines", []string{"reset/counts-a-declined-body"}, row(func(r *engine.RunRow) { r.Declines = nil })},
-	{"a pass is not told the declines", []string{"reset/counts-a-declined-body"}, always(on{claimed: func(c *engine.Claimed) { c.Begun.Declines = nil }})},
+	{"a row does not count the declines", []string{"reset/counts-a-declined-body"}, row(func(r *backend.RunRow) { r.Declines = nil })},
+	{"a pass is not told the declines", []string{"reset/counts-a-declined-body"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.Declines = nil }})},
 	{"a snapshot does not count the declines", []string{"reset/counts-a-declined-body"}, always(on{snapshot: func(s *journal.Snapshot) { s.Declines = nil }})},
 }
 

@@ -10,7 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -35,13 +35,13 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 	be := e.Open(t, e.Loc(t), sqlstore.WithClock(c)).Backend()
 	create := func(ctx context.Context) workflow.RunID {
 		id := journal.NewRunID()
-		if _, err := be.Create(ctx, engine.NewRun{ID: id, Flow: "wq", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
+		if _, err := be.Create(ctx, backend.NewRun{ID: id, Flow: "wq", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 			InputFP: "sha256:wq", Codec: "json", KeyHash: "sha256", Version: 1}); err != nil {
 			t.Error(err)
 		}
 		return id
 	}
-	row := func(id workflow.RunID) engine.RunRow {
+	row := func(id workflow.RunID) backend.RunRow {
 		r, err := be.Get(ctx, workflow.RunRef{ID: id})
 		if err != nil {
 			t.Fatal(err)
@@ -49,8 +49,8 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 		return r
 	}
 	create(ctx)
-	got, _, err := be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: time.Hour, Holds: []string{"codec:json"}, LiveWithin: time.Hour,
-		Flows: map[string]engine.ServedFlow{"wq": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+	got, _, err := be.Claim(ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: time.Hour, Holds: []string{"codec:json"}, LiveWithin: time.Hour,
+		Flows: map[string]backend.ServedFlow{"wq": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("claim: %d runs, %v", len(got), err)
 	}

@@ -5,15 +5,15 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
 const nodesListedCase, beatCase, beatFlowCase = "nodes/listed-with-what-they-serve", "nodes/heartbeat-counts", "nodes/heartbeat-leaves-the-flow-row"
 
 // eachNode changes every node of the list.
-func eachNode(change func(*engine.NodeInfo)) on {
-	return on{nodes: func(ns []engine.NodeInfo) []engine.NodeInfo {
+func eachNode(change func(*backend.NodeInfo)) on {
+	return on{nodes: func(ns []backend.NodeInfo) []backend.NodeInfo {
 		for i := range ns {
 			change(&ns[i])
 		}
@@ -22,12 +22,12 @@ func eachNode(change func(*engine.NodeInfo)) on {
 }
 
 var nodeFaults = []fault{
-	{"the nodes are in no order", []string{nodesListedCase, beatCase}, always(on{nodes: func(ns []engine.NodeInfo) []engine.NodeInfo { slices.Reverse(ns); return ns }})},
-	{"a node says no bodies", []string{nodesListedCase, beatCase}, always(eachNode(func(n *engine.NodeInfo) { n.Bodies = nil }))},
-	{"a node says no versions", []string{nodesListedCase, beatFlowCase}, always(eachNode(func(n *engine.NodeInfo) { n.Flows = nil }))},
-	{"a node says no time", []string{nodesListedCase}, always(eachNode(func(n *engine.NodeInfo) { n.Seen = time.Time{} }))},
+	{"the nodes are in no order", []string{nodesListedCase, beatCase}, always(on{nodes: func(ns []backend.NodeInfo) []backend.NodeInfo { slices.Reverse(ns); return ns }})},
+	{"a node says no bodies", []string{nodesListedCase, beatCase}, always(eachNode(func(n *backend.NodeInfo) { n.Bodies = nil }))},
+	{"a node says no versions", []string{nodesListedCase, beatFlowCase}, always(eachNode(func(n *backend.NodeInfo) { n.Flows = nil }))},
+	{"a node says no time", []string{nodesListedCase}, always(eachNode(func(n *backend.NodeInfo) { n.Seen = time.Time{} }))},
 	{"a silent node stays listed", []string{nodesListedCase}, func(b *memory.Backend) on {
-		return on{nodes: func([]engine.NodeInfo) []engine.NodeInfo {
+		return on{nodes: func([]backend.NodeInfo) []backend.NodeInfo {
 			ns, _ := b.Nodes(context.Background(), time.Hour)
 			return ns
 		}}
@@ -42,12 +42,12 @@ var nodeFaults = []fault{
 			return err
 		}}
 	}},
-	{"a heartbeat is ignored", []string{beatCase, beatFlowCase}, always(on{beat: func(context.Context, engine.NodeInfo) error { return nil }})},
+	{"a heartbeat is ignored", []string{beatCase, beatFlowCase}, always(on{beat: func(context.Context, backend.NodeInfo) error { return nil }})},
 	{"a heartbeat makes the flow row", []string{beatFlowCase}, func(b *memory.Backend) on {
-		return on{beat: func(ctx context.Context, n engine.NodeInfo) error {
-			req := engine.ClaimRequest{Node: n.Node, LiveWithin: time.Minute, Flows: map[string]engine.ServedFlow{}}
+		return on{beat: func(ctx context.Context, n backend.NodeInfo) error {
+			req := backend.ClaimRequest{Node: n.Node, LiveWithin: time.Minute, Flows: map[string]backend.ServedFlow{}}
 			for name := range n.Flows {
-				req.Flows[name] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}}}
+				req.Flows[name] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}
 			}
 			_, _, err := b.Claim(ctx, req)
 			return err

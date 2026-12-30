@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -39,7 +39,7 @@ const claimMax = 100
 // leases each until the database's now plus the lease. One call takes at most
 // claimMax runs. Before that it finishes what writes that died left behind
 // (finishOthers), whatever the worker serves and also when Max is 0.
-func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if err := b.serveAll(ctx, req); err != nil {
 		return nil, nil, err
 	}
@@ -52,7 +52,7 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 		return nil, ended, nil
 	}
 	req.Max = min(req.Max, claimMax)
-	var out []engine.Claimed
+	var out []backend.Claimed
 	err = b.s.inTxLane(ctx, laneClaim, func(ctx context.Context, x *sqlTx) error {
 		out = nil
 		now, err := x.now()
@@ -76,7 +76,7 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 // on Postgres past the ones other claims have: every run it locked and did not
 // take would be hidden from the other workers, which then find nothing and sleep
 // until their next poll beside due runs.
-func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req engine.ClaimRequest, now time.Time) (out []engine.Claimed, err error) {
+func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req backend.ClaimRequest, now time.Time) (out []backend.Claimed, err error) {
 	seen := map[workflow.RunID]bool{}
 	n := req.Max + claimSlack
 	for range claimReads {
@@ -160,7 +160,7 @@ func (x *sqlTx) lockDue(ids []workflow.RunID, now time.Time, n int) ([]workflow.
 // run, is never scanned, so a claim costs the same with a million of them
 // as with none (6.9); a due run at a pin no body here runs is never read
 // either. The parts' rows are merged by rank, due time and id.
-func (b *Backend) candidates(x *sqlTx, req engine.ClaimRequest, now time.Time, n int) ([]workflow.RunID, error) {
+func (b *Backend) candidates(x *sqlTx, req backend.ClaimRequest, now time.Time, n int) ([]workflow.RunID, error) {
 	s := b.s
 	queues := slices.Clone(req.Queues)
 	if len(queues) == 0 {
@@ -346,7 +346,7 @@ func (x *sqlTx) servedPins(q, needs string, f servedFlow, rank int64) ([]int64, 
 
 // servedFlows lists the flows a claim serves, by name, with the pins each
 // runs; a flow with no version is left out.
-func servedFlows(req engine.ClaimRequest) []servedFlow {
+func servedFlows(req backend.ClaimRequest) []servedFlow {
 	names := make([]string, 0, len(req.Flows))
 	for name := range req.Flows {
 		names = append(names, name)
@@ -374,19 +374,19 @@ func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), "
 // take leases one candidate to the claiming worker, under the journal's
 // Begin rule. A run whose dead worker left a cancel request is never a
 // candidate: endDead ends it.
-func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req engine.ClaimRequest, now time.Time) (engine.Claimed, bool, error) {
+func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req backend.ClaimRequest, now time.Time) (backend.Claimed, bool, error) {
 	st, err := x.Run(id)
 	var bad *unreadableError
 	if errors.As(err, &bad) {
-		return engine.Claimed{}, false, b.passOver(x, bad, now)
+		return backend.Claimed{}, false, b.passOver(x, bad, now)
 	}
 	if err != nil || st == nil || !holds(req.Holds, st) {
-		return engine.Claimed{}, false, err
+		return backend.Claimed{}, false, err
 	}
 	f := req.Flows[st.Flow]
 	body, ok := f.Body(st.Pin)
 	if !ok {
-		return engine.Claimed{}, false, nil
+		return backend.Claimed{}, false, nil
 	}
 	up := 0
 	for _, v := range f.Versions {
@@ -397,7 +397,7 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req eng
 	bg, err := b.s.Store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
 	if err != nil || bg.Lease == (journal.Lease{}) { // refused
-		return engine.Claimed{}, false, err
+		return backend.Claimed{}, false, err
 	}
 	m := x.rows[id]
 	x.passWake(m) // a dead worker's: a run that kills each worker keeps no slot from the others
@@ -408,7 +408,7 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req eng
 	}
 	m.leaseUntil, m.holder, m.blocked, m.recheck, m.outside = nanos(now.Add(req.Lease)), req.Node, "", 0, 0
 	m.taken = true // its admission passes the wake on (woken)
-	return engine.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg}, true, nil
+	return backend.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg}, true, nil
 }
 
 // holds reports whether a worker holding these values can work on the
@@ -427,8 +427,8 @@ func holds(have []string, st *journal.RunState) bool {
 
 // stateRow is the part of a RunRow its journal state holds: the one list
 // of those fields, shared by every read (TestStateRowCarriesEveryField).
-func stateRow(st *journal.RunState, records int) engine.RunRow {
-	return engine.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
+func stateRow(st *journal.RunState, records int) backend.RunRow {
+	return backend.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
 		InputFP: st.StartFP, KeyHash: st.KeyHash, FirstInstance: st.FirstInstance, Instance: st.Instance, Generation: st.Generation,
 		Attempt: st.Attempt, Dry: st.Dry, Labels: st.Labels, DueAt: st.DueAt, CancelAsked: st.CancelAsked, BodyTries: st.BodyTries,
 		BodyDefinite: st.BodyDefinite, BodyUnsure: st.BodyUnsure, Declines: st.Declines, NeedsKey: st.NeedsKey, Waits: st.Waits, Parent: st.Parent,
@@ -437,7 +437,7 @@ func stateRow(st *journal.RunState, records int) engine.RunRow {
 }
 
 // rowOf is a run's RunRow from its loaded state.
-func rowOf(st *journal.RunState, m *rowMeta) engine.RunRow {
+func rowOf(st *journal.RunState, m *rowMeta) backend.RunRow {
 	r := stateRow(st, len(st.Calls)+len(st.Signals))
 	r.KeepKey, r.LibraryKey, r.Tick, r.Queue, r.Priority, r.Source = m.keepKey, m.library, fromNanos(m.tick), m.queue, int(m.priority), m.source
 	if st.Status == journal.RunRunning {

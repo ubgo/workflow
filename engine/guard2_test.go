@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -31,14 +32,14 @@ func (f *faulty) Put(ctx context.Context, run journal.RunID, l journal.Lease, re
 	return f.Backend.Put(ctx, run, l, recs...)
 }
 
-func (f *faulty) Create(ctx context.Context, nr ...engine.NewRun) ([]engine.Created, error) {
+func (f *faulty) Create(ctx context.Context, nr ...backend.NewRun) ([]backend.Created, error) {
 	if err := f.fault(ctx, "Create"); err != nil {
 		return nil, err
 	}
 	return f.Backend.Create(ctx, nr...)
 }
 
-func (f *faulty) FireDue(ctx context.Context, n int) ([]engine.ScheduleRow, error) {
+func (f *faulty) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
 	if err := f.fault(ctx, "FireDue"); err != nil {
 		return nil, err
 	}

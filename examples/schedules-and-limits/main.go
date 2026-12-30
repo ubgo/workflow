@@ -19,6 +19,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -184,7 +185,7 @@ func overlap(ctx context.Context, w io.Writer) error {
 				return err
 			}
 		}
-		page, err := t.eng.Query(ctx, engine.RunQuery{Flow: "stock", Statuses: []workflow.RunStatus{workflow.StatusWaiting}, Limit: 1})
+		page, err := t.eng.Query(ctx, backend.RunQuery{Flow: "stock", Statuses: []workflow.RunStatus{workflow.StatusWaiting}, Limit: 1})
 		if err != nil {
 			return err
 		}
@@ -325,12 +326,12 @@ func plans(ctx context.Context, w io.Writer) error {
 	plan := map[string]int{"acme": 2, "globex": 1}
 	readPlan := func(_ context.Context, shop string) (int, error) { return plan[shop], nil }
 	// snippet:maxof
-	byPlan := engine.MaxOf("shop:", func(ctx context.Context, key string) (engine.Limit, error) {
+	byPlan := engine.MaxOf("shop:", func(ctx context.Context, key string) (backend.Limit, error) {
 		n, err := readPlan(ctx, strings.TrimPrefix(key, "shop:")) // your own table
 		if err != nil {
-			return engine.Limit{}, err // the cap it had stays
+			return backend.Limit{}, err // the cap it had stays
 		}
-		return engine.Max(n), nil
+		return backend.Max(n), nil
 	})
 	// snippet:end
 	t := newTown(w, friday, byPlan)

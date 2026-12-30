@@ -9,7 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -20,15 +20,15 @@ func init() {
 	register("schedules/a-due-row-keeps-its-time", schedulesKeepDue)
 }
 
-func (f *fixture) scheduler() engine.Scheduler {
+func (f *fixture) scheduler() backend.Scheduler {
 	f.t.Helper()
-	f.need(engine.CapSchedules)
-	return f.be.(engine.Scheduler)
+	f.need(backend.CapSchedules)
+	return f.be.(backend.Scheduler)
 }
 
-func schedRow(rev int, expr, hash string, next time.Time) engine.ScheduleRow {
+func schedRow(rev int, expr, hash string, next time.Time) backend.ScheduleRow {
 	d := workflow.ScheduleDef{Flow: "sc", Name: "nightly", Spec: cron.Spec{Expr: expr}, Input: []byte(`{}`), Revision: rev}
-	return engine.ScheduleRow{Def: d, Hash: hash, Next: next}
+	return backend.ScheduleRow{Def: d, Hash: hash, Next: next}
 }
 
 // schedulesAdvance: several callers fire one due tick; exactly one moves
@@ -112,7 +112,7 @@ func schedulesRevision(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc := f.scheduler()
 	now, _ := f.be.Now(f.ctx)
-	put := func(r engine.ScheduleRow, op bool) error { return sc.PutSchedule(f.ctx, r, op) }
+	put := func(r backend.ScheduleRow, op bool) error { return sc.PutSchedule(f.ctx, r, op) }
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

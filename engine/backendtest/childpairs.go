@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -29,8 +29,8 @@ type kin struct {
 	size   int // 0: a Call
 	each   bool
 	parent workflow.RunID
-	pass   engine.Claimed
-	nr     engine.NewRun // the start the case makes last
+	pass   backend.Claimed
+	nr     backend.NewRun // the start the case makes last
 }
 
 func (k *kin) call() {
@@ -42,18 +42,18 @@ func (k *kin) call() {
 	}
 	k.no("put the call", k.be.Put(k.ctx, k.parent, k.pass.Lease, journal.Record{Key: "pay#0", ID: "pay", Kind: kind, Action: "child",
 		Status: journal.StatusRunning, Attempt: k.pass.Row.Attempt}))
-	k.nr = k.child(k.pass, "pay#0", "child", "kid", func(nr *engine.NewRun) { nr.ID, nr.Parent.Size, nr.Parent.Each = "r_0", k.size, k.each })
+	k.nr = k.child(k.pass, "pay#0", "child", "kid", func(nr *backend.NewRun) { nr.ID, nr.Parent.Size, nr.Parent.Each = "r_0", k.size, k.each })
 }
 
 // start makes the start and returns its answer.
-func (k *kin) start() engine.Created {
+func (k *kin) start() backend.Created {
 	k.t.Helper()
 	c, err := k.createOne(k.nr)
 	k.no("start the child", err)
 	return c
 }
 
-func (k *kin) work() engine.Claimed { return k.claimOne("child", "r_0") }
+func (k *kin) work() backend.Claimed { return k.claimOne("child", "r_0") }
 
 // callAgain resets the parent from its call, which makes it again.
 func (k *kin) callAgain() {
@@ -79,7 +79,7 @@ func (k *kin) gone() {
 	k.create(old)
 	k.fixture.done(k.work())
 	k.wait(10 * time.Millisecond)
-	if n, err := p.Prune(k.ctx, engine.PruneRequest{Before: k.now(), N: 10}); n != 1 || err != nil {
+	if n, err := p.Prune(k.ctx, backend.PruneRequest{Before: k.now(), N: 10}); n != 1 || err != nil {
 		k.t.Fatalf("prune: %d, %v", n, err)
 	}
 	if k.pass.Lease == (journal.Lease{}) {
@@ -148,7 +148,7 @@ func childPairs(t *testing.T, h Harness) {
 				k := k
 				k.fixture = newFixture(t, h)
 				if strings.Contains(state, "gone") {
-					k.need(engine.CapPrune)
+					k.need(backend.CapPrune)
 				}
 				k.parent = k.one("parent")
 				k.call()
@@ -181,11 +181,11 @@ func (k *kin) ends() (out []journal.ChildEnd) {
 	return out
 }
 
-func (k *kin) answers(row string, refused bool, c engine.Created) {
+func (k *kin) answers(row string, refused bool, c backend.Created) {
 	k.t.Helper()
 	ends := k.ends()
 	one := func(s workflow.RunStatus) bool { return len(ends) == 1 && ends[0].Status == s }
-	var kid engine.RunRow
+	var kid backend.RunRow
 	if row == "here" || row == "stopping" || row == "kept" || row == "again" {
 		kid = k.get("r_0")
 	}
@@ -234,7 +234,7 @@ func childRefusedOverOld(t *testing.T, h Harness) {
 	f.settle(k.pass, journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{Input: []byte(`{}`), Codec: journal.JSONCodec, Instance: "i_2"}})
 	k.call()
 	k.refuse()
-	var cr engine.Created
+	var cr backend.Created
 	f.told(func() []journal.Change { cr = k.start(); return cr.Changes }, "r_0", grand)
 	f.status("r_0", journal.RunFailed)
 	f.status(grand, journal.RunCancelled)

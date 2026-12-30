@@ -12,21 +12,21 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // reviewRun is a queued run of flow f on version 1.
-func reviewRun(flow, keyHash string) engine.NewRun {
-	return engine.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
+func reviewRun(flow, keyHash string) backend.NewRun {
+	return backend.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 		InputFP: "sha256:r", Codec: "json", KeyHash: keyHash, Version: 1}
 }
 
-func reviewClaim(flow string, max int) engine.ClaimRequest {
-	return engine.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]engine.ServedFlow{flow: {Versions: []engine.ServedVersion{{Version: 1}}}}}
+func reviewClaim(flow string, max int) backend.ClaimRequest {
+	return backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+		Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}}
 }
 
 // TestClaimSkipsRunsItCannotOpen: many older runs need a key this worker
@@ -193,7 +193,7 @@ func pauseRacesCreate(t *testing.T, e enginetest.Engine) {
 		}
 		wg.Go(func() {
 			<-start
-			if err := b.SetPaused(ctx, engine.PauseTarget{Queue: q}, true); err != nil {
+			if err := b.SetPaused(ctx, backend.PauseTarget{Queue: q}, true); err != nil {
 				t.Error(err)
 			}
 		})
@@ -251,9 +251,9 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 		ctx := context.Background()
 		be := e.Open(t, e.Loc(t)).Backend()
 		req := reviewClaim("plain", 1)
-		req.Flows = map[string]engine.ServedFlow{
-			"plain": {Versions: []engine.ServedVersion{{Version: 1, Queue: "slow", Priority: 3}}},
-			"skip":  {Versions: []engine.ServedVersion{{Version: 1, SkipWhenFull: true}}},
+		req.Flows = map[string]backend.ServedFlow{
+			"plain": {Versions: []backend.ServedVersion{{Version: 1, Queue: "slow", Priority: 3}}},
+			"skip":  {Versions: []backend.ServedVersion{{Version: 1, SkipWhenFull: true}}},
 		}
 		if _, _, err := be.Claim(ctx, req); err != nil {
 			t.Fatal(err)
@@ -358,7 +358,7 @@ func TestAdmitNeedsARunningRun(t *testing.T) {
 		if _, _, err := be.Claim(ctx, req); err != nil {
 			t.Fatal(err)
 		}
-		_, _, err = be.Admit(ctx, engine.Admission{Run: nr.ID, Lease: cs[0].Lease, Keys: nr.Limits})
+		_, _, err = be.Admit(ctx, backend.Admission{Run: nr.ID, Lease: cs[0].Lease, Keys: nr.Limits})
 		if !errors.Is(err, journal.ErrLeaseLost) {
 			t.Fatalf("an admission under the dead holder's lease: %v, want ErrLeaseLost", err)
 		}

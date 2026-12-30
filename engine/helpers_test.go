@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -197,7 +198,7 @@ type looks struct {
 	by    map[string]int // begun, by node
 }
 
-func (b *looks) Claim(ctx context.Context, q engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+func (b *looks) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	b.begun.Add(1)
 	if q.Max == 0 {
 		b.full.Add(1)

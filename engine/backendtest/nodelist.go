@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 func init() {
@@ -15,14 +15,14 @@ func init() {
 }
 
 // keeper is the backend's node list; a backend without one skips the case.
-func (f *fixture) keeper() engine.NodeKeeper {
+func (f *fixture) keeper() backend.NodeKeeper {
 	f.t.Helper()
-	f.need(engine.CapNodes)
-	return f.be.(engine.NodeKeeper)
+	f.need(backend.CapNodes)
+	return f.be.(backend.NodeKeeper)
 }
 
 // nodes are the nodes seen within LiveWithin.
-func (f *fixture) nodes() []engine.NodeInfo {
+func (f *fixture) nodes() []backend.NodeInfo {
 	f.t.Helper()
 	ns, err := f.keeper().Nodes(f.ctx, liveWithin)
 	f.no("nodes", err)
@@ -39,8 +39,8 @@ func nodesListed(t *testing.T, h Harness) {
 	id := f.one("la")
 	req := f.request("n2", 1, "la", "lb")
 	req.LiveWithin = liveWithin
-	body := engine.ServedVersion{Version: 3, UpgradeFrom: 1, Queue: "q"}
-	req.Flows["la"] = engine.ServedFlow{Versions: []engine.ServedVersion{body, {Version: 1}}}
+	body := backend.ServedVersion{Version: 3, UpgradeFrom: 1, Queue: "q"}
+	req.Flows["la"] = backend.ServedFlow{Versions: []backend.ServedVersion{body, {Version: 1}}}
 	cs, _, err := f.be.Claim(f.ctx, req)
 	f.no("claim", err)
 	f.serve("n1", "lb", 0, 2)
@@ -69,7 +69,7 @@ func nodesHeartbeat(t *testing.T, h Harness) {
 	f.versioner()
 	f.serve("old", "hb", 0, 1)
 	f.wait(3 * liveWithin / 4)
-	f.no("heartbeat", nk.Heartbeat(f.ctx, engine.NodeInfo{Node: "old", Flows: map[string][]int{"hb": {1}, "hc": {4}}, Bodies: map[string][]engine.ServedVersion{"hb": {{Version: 1, ContinueFrom: 7}}}}))
+	f.no("heartbeat", nk.Heartbeat(f.ctx, backend.NodeInfo{Node: "old", Flows: map[string][]int{"hb": {1}, "hc": {4}}, Bodies: map[string][]backend.ServedVersion{"hb": {{Version: 1, ContinueFrom: 7}}}}))
 	f.wait(liveWithin / 2)
 	f.serve("new", "hb", 0, 2)
 	if v := f.versions("hb"); v.Current != 1 {
@@ -93,7 +93,7 @@ func nodesHeartbeatFlow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	nk := f.keeper()
 	f.versioner()
-	f.no("heartbeat", nk.Heartbeat(f.ctx, engine.NodeInfo{Node: "n1", Flows: map[string][]int{"hf": {1}}}))
+	f.no("heartbeat", nk.Heartbeat(f.ctx, backend.NodeInfo{Node: "n1", Flows: map[string][]int{"hf": {1}}}))
 	if ns := f.nodes(); len(ns) != 1 || !slices.Equal(ns[0].Flows["hf"], []int{1}) {
 		t.Fatalf("the nodes are %+v, want n1 with hf", ns)
 	}

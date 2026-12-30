@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -375,11 +376,11 @@ func TestVersionZeroIsRefused(t *testing.T) {
 func TestKeyAfterALapsedOperator(t *testing.T) {
 	r := newFakeRig(t)
 	mk := func() journal.RunID {
-		nr := engine.NewRun{ID: journal.NewRunID(), Flow: "f", Key: "k", Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}
+		nr := backend.NewRun{ID: journal.NewRunID(), Flow: "f", Key: "k", Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}
 		if _, err := r.be.Create(r.ctx, nr); err != nil {
 			t.Fatal(err)
 		}
-		cs, _, err := r.be.Claim(r.ctx, engine.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, Holds: []string{"codec:json"}, Flows: map[string]engine.ServedFlow{"f": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+		cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, Holds: []string{"codec:json"}, Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 		if err != nil || len(cs) != 1 {
 			t.Fatal(cs, err)
 		}

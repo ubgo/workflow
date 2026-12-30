@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
@@ -15,7 +15,7 @@ func TestIdleClaimsShareTheDueRuns(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		const workers, rounds = 9, 12
 		ctx, loc := t.Context(), e.Loc(t)
-		var bes []engine.Backend
+		var bes []backend.Backend
 		for range workers {
 			be := e.Open(t, loc).Backend()
 			if _, _, err := be.Claim(ctx, planClaim(0)); err != nil { // its first connection

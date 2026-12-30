@@ -9,16 +9,17 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
 // SetLimit sets a limit key's cap: Max(n) admits n runs at once, Max(0)
 // none, NoLimit every run. It is data: every worker reads it at admission.
-func (e *Engine) SetLimit(ctx context.Context, key string, l Limit) error {
-	lim, ok := e.be.(Limiter)
-	if !ok || !e.Has(CapLimits) {
-		return unsupported(CapLimits)
+func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) error {
+	lim, ok := e.be.(backend.Limiter)
+	if !ok || !e.Has(backend.CapLimits) {
+		return backend.Unsupported(backend.CapLimits)
 	}
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: Max of a negative number", workflow.ErrMisuse, key)
@@ -33,12 +34,12 @@ func (e *Engine) SetLimit(ctx context.Context, key string, l Limit) error {
 // limitStart puts a start's limit keys on it. The backend's Create judges
 // the SkipWhenFull ones in its own write, after the start's key: a key that
 // names a run finds that run, however full its limit is (design 6.8).
-func (e *Engine) limitStart(nr *NewRun, keys []journal.LimitKey) error {
+func (e *Engine) limitStart(nr *backend.NewRun, keys []journal.LimitKey) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	if _, ok := e.be.(Limiter); !ok || !e.Has(CapLimits) {
-		return unsupported(CapLimits)
+	if _, ok := e.be.(backend.Limiter); !ok || !e.Has(backend.CapLimits) {
+		return backend.Unsupported(backend.CapLimits)
 	}
 	nr.Limits = keys
 	return nil
@@ -68,8 +69,8 @@ func (p *pass) admit(k *keeper) bool {
 		p.refuse(k, err)
 		return false
 	}
-	lim, ok := p.e.be.(Limiter)
-	if !ok || !p.e.Has(CapLimits) {
+	lim, ok := p.e.be.(backend.Limiter)
+	if !ok || !p.e.Has(backend.CapLimits) {
 		if len(keys) == 0 && p.c.Row.Tick.IsZero() {
 			return true
 		}
@@ -77,7 +78,7 @@ func (p *pass) admit(k *keeper) bool {
 		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 		return false
 	}
-	a := Admission{Run: p.id, Lease: p.c.Lease, Keys: keys, Max: p.w.caps(k.ctx, keys)}
+	a := backend.Admission{Run: p.id, Lease: p.c.Lease, Keys: keys, Max: p.w.caps(k.ctx, keys)}
 	if a.Outside, err = p.w.outside(k.ctx, keys); err != nil {
 		p.notAdmitted(k, "HeldOutside failed: nothing admitted under the key", err)
 		return false
@@ -195,8 +196,8 @@ func (u unopened) Unwrap() error { return u.error }
 
 // caps asks MaxOf for each key with its prefix. An error or an invalid
 // Limit leaves the key out, so its stored cap stays.
-func (w *Worker) caps(ctx context.Context, keys []journal.LimitKey) map[string]Limit {
-	out := map[string]Limit{}
+func (w *Worker) caps(ctx context.Context, keys []journal.LimitKey) map[string]backend.Limit {
+	out := map[string]backend.Limit{}
 	for _, k := range keys {
 		for _, m := range w.opt.maxOf {
 			if !strings.HasPrefix(k.Key, m.prefix) {

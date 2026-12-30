@@ -13,7 +13,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
@@ -151,7 +151,7 @@ func (d *fdiff) step(i int) {
 	case op < 3 || len(d.ids) == 0:
 		d.next++
 		id := workflow.RunID(fmt.Sprintf("r%03d", d.next))
-		nr := engine.NewRun{ID: id, Instance: "i" + string(id), Flow: "a", Version: 1, Input: []byte(`1`), InputFP: "f", Codec: "json"}
+		nr := backend.NewRun{ID: id, Instance: "i" + string(id), Flow: "a", Version: 1, Input: []byte(`1`), InputFP: "f", Codec: "json"}
 		if d.chance(2) {
 			nr.Key = "k" + string(id)
 		}
@@ -167,7 +167,7 @@ func (d *fdiff) step(i int) {
 		if d.chance(12) {
 			lease = time.Second
 		}
-		req := engine.ClaimRequest{Node: "n", Max: 1000, Lease: lease, Flows: map[string]engine.ServedFlow{"a": {Versions: []engine.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
+		req := backend.ClaimRequest{Node: "n", Max: 1000, Lease: lease, Flows: map[string]backend.ServedFlow{"a": {Versions: []backend.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
 		d.note("claim")
 		a, ca, ea := d.mem.Claim(ctx, req)
 		b, cb, eb := d.sql.Claim(ctx, req)
@@ -234,7 +234,7 @@ func (d *fdiff) step(i int) {
 		d.changes("deliver", ca, cb)
 	case op < 97 && d.chance(3):
 		d.note("prune")
-		req := engine.PruneRequest{Before: d.clk.Now(), N: 1000}
+		req := backend.PruneRequest{Before: d.clk.Now(), N: 1000}
 		a, ea := d.mem.Prune(ctx, req)
 		b, eb := d.sql.Prune(ctx, req)
 		if d.same("prune", ea, eb) {
@@ -345,7 +345,7 @@ func (d *fdiff) child(id workflow.RunID) {
 			return
 		}
 	}
-	var runs []engine.NewRun
+	var runs []backend.NewRun
 	for x := range max(size, 1) {
 		identity := r.Request
 		if size > 0 {
@@ -353,7 +353,7 @@ func (d *fdiff) child(id workflow.RunID) {
 		}
 		d.next++
 		kid := workflow.RunID(fmt.Sprintf("r%03d", d.next))
-		runs = append(runs, engine.NewRun{ID: kid, Instance: "i" + string(kid), Flow: "a", Version: 1, Input: []byte(in), InputFP: in, Codec: "json",
+		runs = append(runs, backend.NewRun{ID: kid, Instance: "i" + string(kid), Flow: "a", Version: 1, Input: []byte(in), InputFP: in, Codec: "json",
 			Key: journal.WithDecline(identity, b.Declines[identity]), LibraryKey: true, MadeBy: id, ParentLease: d.leases[id], KeepDone: b.KeepDone, DropSignals: b.DropSignals,
 			Parent: &journal.Parent{Run: id, Identity: identity, Index: x, Size: size, Detached: r.Detached,
 				Address: journal.Address{Instance: b.Instance, Attempt: r.Attempt, Key: key}.String()}})

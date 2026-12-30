@@ -14,6 +14,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
@@ -42,7 +43,7 @@ type looked struct {
 	at chan struct{}
 }
 
-func (l looked) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, error) {
+func (l looked) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	row, err := l.Backend.Get(ctx, ref)
 	select {
 	case l.at <- struct{}{}:

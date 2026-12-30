@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // Node is one worker process and the versions it serves, per flow.
@@ -56,7 +56,7 @@ func (a *Admin) Versions(ctx context.Context) ([]VersionCount, error) {
 	return versionsOf(vs), nil
 }
 
-func versionsOf(vs []engine.VersionCount) []VersionCount {
+func versionsOf(vs []backend.VersionCount) []VersionCount {
 	out := make([]VersionCount, 0, len(vs))
 	for _, v := range vs {
 		out = append(out, VersionCount{Flow: v.Flow, Pin: v.Pin, Runs: v.Runs, Served: v.Served, OldestDue: v.OldestDue})

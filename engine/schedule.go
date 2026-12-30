@@ -14,6 +14,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
@@ -33,7 +34,7 @@ func (e *Engine) misfireGrace() time.Duration { return max(misfireGrace, 2*e.opt
 // Schedule adds schedules declared in code; Start writes each to the backend
 // under its Revision.
 func (w *Worker) Schedule(defs ...workflow.ScheduleDef) error {
-	if err := w.e.need(CapSchedules); err != nil {
+	if err := w.e.need(backend.CapSchedules); err != nil {
 		return err
 	}
 	w.mu.Lock()
@@ -85,12 +86,12 @@ func (w *Worker) putSchedules(ctx context.Context) error {
 
 // scheduleRow is a declaration as the backend keeps it, its next fire time
 // the first tick after now.
-func scheduleRow(d workflow.ScheduleDef, now time.Time) (ScheduleRow, error) {
+func scheduleRow(d workflow.ScheduleDef, now time.Time) (backend.ScheduleRow, error) {
 	s, err := cron.Parse(d.Spec.Expr)
 	if err != nil {
-		return ScheduleRow{}, fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
+		return backend.ScheduleRow{}, fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
 	}
-	return ScheduleRow{Def: d, Hash: declHash(d), Next: s.Next(now, zone(d.Spec))}, nil
+	return backend.ScheduleRow{Def: d, Hash: declHash(d), Next: s.Next(now, zone(d.Spec))}, nil
 }
 
 // declHash is the hash of everything code declares of a schedule.
@@ -111,10 +112,10 @@ func zone(s cron.Spec) *time.Location {
 	return s.Loc
 }
 
-func (e *Engine) scheduler() (Scheduler, error) {
-	sc, ok := e.be.(Scheduler)
-	if !ok || !e.Has(CapSchedules) {
-		return nil, unsupported(CapSchedules)
+func (e *Engine) scheduler() (backend.Scheduler, error) {
+	sc, ok := e.be.(backend.Scheduler)
+	if !ok || !e.Has(backend.CapSchedules) {
+		return nil, backend.Unsupported(backend.CapSchedules)
 	}
 	return boundedScheduler{e: e, sc: sc}, nil
 }
@@ -161,7 +162,7 @@ func (w *Worker) fireDue(ctx context.Context) (n int, failed error) {
 
 // fireOne fires the ticks of one due schedule its misfire policy picks and
 // moves its next fire time past them.
-func (e *Engine) fireOne(ctx context.Context, sc Scheduler, r ScheduleRow) (bool, error) {
+func (e *Engine) fireOne(ctx context.Context, sc backend.Scheduler, r backend.ScheduleRow) (bool, error) {
 	now, err := e.now(ctx)
 	if err != nil {
 		return false, err
@@ -192,7 +193,7 @@ func (e *Engine) fireOne(ctx context.Context, sc Scheduler, r ScheduleRow) (bool
 // grace of now is on time under every policy; older ones are missed:
 // Skip fires none, FireOnce the latest, FireAll each (at most fireBatch per
 // step, the rest at the next). A Window drops missed ticks older than it.
-func dueTicks(r ScheduleRow, now time.Time, grace time.Duration) ([]time.Time, time.Time, error) {
+func dueTicks(r backend.ScheduleRow, now time.Time, grace time.Duration) ([]time.Time, time.Time, error) {
 	s, err := cron.Parse(r.Def.Spec.Expr)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -278,21 +279,21 @@ func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.T
 // tickRun is the run of one tick: under the tick's key, kept, pinned to the
 // flow's current version (Version 0). createTick seals its input, once the
 // interceptors have settled the labels a codec may pick its key by.
-func (e *Engine) tickRun(ctx context.Context, d workflow.ScheduleDef, t time.Time) (nr NewRun, err error) {
+func (e *Engine) tickRun(ctx context.Context, d workflow.ScheduleDef, t time.Time) (nr backend.NewRun, err error) {
 	codec := e.opt.codec
 	key := d.TickKey(t)
-	nr = NewRun{ID: journal.NewRunID(), Flow: d.Flow, Key: key, LibraryKey: true, Instance: journal.NewInstanceID(),
+	nr = backend.NewRun{ID: journal.NewRunID(), Flow: d.Flow, Key: key, LibraryKey: true, Instance: journal.NewInstanceID(),
 		Writer: d.Writer, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec), Tick: t, Source: "schedule:" + d.Name,
 		DueAt: t.Add(jitter(key, d.Jitter))}
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, d.Input); err != nil {
-		return NewRun{}, err
+		return backend.NewRun{}, err
 	}
 	return nr, nil
 }
 
 // createTick writes the run of one tick. A tick of a SkipIfRunning schedule
 // whose slot is held makes no run.
-func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.Time, nr NewRun) (workflow.RunID, bool, error) {
+func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.Time, nr backend.NewRun) (workflow.RunID, bool, error) {
 	var err error
 	info := journal.CodecInfo{Run: nr.ID, RunKey: nr.Key, Flow: d.Flow, Payload: journal.PayloadInput, Labels: nr.Labels}
 	if nr.Input, err = hostkit.Seal(ctx, e.opt.codec, info, d.Input); err != nil {
@@ -303,7 +304,7 @@ func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.
 			return "", false, err
 		}
 	}
-	var cs []Created
+	var cs []backend.Created
 	err = e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = e.be.Create(ctx, nr); return err })
 	if d.SkipIfRunning && errors.Is(err, workflow.ErrSkipped) {
 		return e.skippedTick(ctx, d, t, nr.Key)
@@ -314,7 +315,7 @@ func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.
 	if len(cs) != 1 {
 		return "", false, fmt.Errorf("engine: the backend answered one tick with %d runs", len(cs))
 	}
-	e.noticeCreated([]NewRun{nr}, cs)
+	e.noticeCreated([]backend.NewRun{nr}, cs)
 	e.wake.Notify()
 	return cs[0].ID, cs[0].Existing, nil
 }
@@ -323,7 +324,7 @@ func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.
 // it may be this tick's own, created before a crash stopped the step ahead of
 // Advance: then that run is the tick's, and Advance records it.
 func (e *Engine) skippedTick(ctx context.Context, d workflow.ScheduleDef, t time.Time, key string) (workflow.RunID, bool, error) {
-	var row RunRow
+	var row backend.RunRow
 	err := e.backend(ctx, "Get", func(ctx context.Context) (err error) {
 		row, err = e.be.Get(ctx, workflow.RunRef{Flow: d.Flow, Key: key})
 		return err
@@ -371,7 +372,7 @@ func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error 
 }
 
 // Schedules lists every schedule.
-func (e *Engine) Schedules(ctx context.Context) ([]ScheduleRow, error) {
+func (e *Engine) Schedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	sc, err := e.scheduler()
 	if err != nil {
 		return nil, err

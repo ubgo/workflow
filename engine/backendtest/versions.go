@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -81,7 +81,7 @@ func limitsContinue(t *testing.T, h Harness) {
 	nb.Limits = []journal.LimitKey{key}
 	b := f.create(nb)[0]
 	cs := f.claim("n1", 10, "ct")
-	byID := map[workflow.RunID]engine.Claimed{}
+	byID := map[workflow.RunID]backend.Claimed{}
 	for _, c := range cs {
 		byID[c.Row.ID] = c
 	}

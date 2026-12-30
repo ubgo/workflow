@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -47,7 +48,7 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 			return kid != "" && err == nil && row.Status == journal.RunWaiting
 		})
 		later := time.Now().Add(time.Hour)
-		if n, err := be.Prune(ctx, engine.PruneRequest{Before: later, N: 10}); err != nil || n != 0 {
+		if n, err := be.Prune(ctx, backend.PruneRequest{Before: later, N: 10}); err != nil || n != 0 {
 			t.Fatalf("prune beside a live parent took %d runs (%v), want none", n, err)
 		}
 		marked := func() int {
@@ -70,7 +71,7 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 			var total time.Duration
 			for range k {
 				began := time.Now()
-				if got, err := be.Prune(ctx, engine.PruneRequest{Before: later, N: 1}); err != nil || got != 0 {
+				if got, err := be.Prune(ctx, backend.PruneRequest{Before: later, N: 1}); err != nil || got != 0 {
 					t.Fatalf("prune: %d, %v", got, err)
 				}
 				total += time.Since(began)
@@ -87,7 +88,7 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 			row, err := eng.Get(ctx, p.Ref())
 			return err == nil && row.Status == journal.RunCancelled
 		})
-		if n, err := be.Prune(ctx, engine.PruneRequest{Before: later, N: 10}); err != nil || n != 2 {
+		if n, err := be.Prune(ctx, backend.PruneRequest{Before: later, N: 10}); err != nil || n != 2 {
 			t.Fatalf("prune after the parent ended took %d runs (%v), want the parent and the child", n, err)
 		}
 	})

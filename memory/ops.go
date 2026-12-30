@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -32,7 +32,7 @@ func (b *Backend) move(id workflow.RunID, version int) error {
 }
 
 // MoveMatching implements engine.BulkMover.
-func (b *Backend) MoveMatching(_ context.Context, f engine.MoveFilter, version, n int) (int, error) {
+func (b *Backend) MoveMatching(_ context.Context, f backend.MoveFilter, version, n int) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	moved := 0
@@ -59,14 +59,14 @@ func (b *Backend) sortedIDs() []workflow.RunID {
 }
 
 // Query implements engine.Querier.
-func (b *Backend) Query(_ context.Context, q engine.RunQuery) (engine.RunPage, error) {
+func (b *Backend) Query(_ context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.query(q), nil
 }
 
-func (b *Backend) query(q engine.RunQuery) engine.RunPage {
-	var page engine.RunPage
+func (b *Backend) query(q backend.RunQuery) backend.RunPage {
+	var page backend.RunPage
 	for _, id := range b.sortedIDs() {
 		st := b.runs[id]
 		if id <= q.After || !matches(st, q) {
@@ -81,7 +81,7 @@ func (b *Backend) query(q engine.RunQuery) engine.RunPage {
 	return page
 }
 
-func matches(st *journal.RunState, q engine.RunQuery) bool {
+func matches(st *journal.RunState, q backend.RunQuery) bool {
 	if q.Flow != "" && st.Flow != q.Flow || len(q.Statuses) > 0 && !slices.Contains(q.Statuses, st.Status) {
 		return false
 	}
@@ -99,7 +99,7 @@ func matches(st *journal.RunState, q engine.RunQuery) bool {
 // CancelMatching implements engine.Querier. Only a run it cancels counts
 // toward the limit, so 0 means that nothing is left to cancel. Each run is
 // judged as it is when its turn comes: a cancel before it may have ended it.
-func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, []journal.Change, error) {
+func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n := 0
@@ -122,7 +122,7 @@ func (b *Backend) CancelMatching(ctx context.Context, q engine.RunQuery) (int, [
 }
 
 // SetPaused implements engine.Pauser.
-func (b *Backend) SetPaused(_ context.Context, t engine.PauseTarget, paused bool) error {
+func (b *Backend) SetPaused(_ context.Context, t backend.PauseTarget, paused bool) error {
 	return b.locked(func() error {
 		if paused {
 			b.paused[t] = true
@@ -134,10 +134,10 @@ func (b *Backend) SetPaused(_ context.Context, t engine.PauseTarget, paused bool
 }
 
 // Paused implements engine.Pauser.
-func (b *Backend) Paused(context.Context) ([]engine.PauseTarget, error) {
+func (b *Backend) Paused(context.Context) ([]backend.PauseTarget, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []engine.PauseTarget
+	var out []backend.PauseTarget
 	for t := range b.paused {
 		out = append(out, t)
 	}
@@ -148,7 +148,7 @@ func (b *Backend) Paused(context.Context) ([]engine.PauseTarget, error) {
 // Prune implements engine.Pruner. A kept key keeps its final status and what
 // tells a repeat of its start from another request, until KeysBefore. It goes
 // over the runs again while a parent it deleted freed its children.
-func (b *Backend) Prune(_ context.Context, req engine.PruneRequest) (int, error) {
+func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.pruneOld(req); err != nil {
@@ -202,19 +202,19 @@ func (b *Backend) drop(st *journal.RunState) {
 }
 
 // FlowVersion implements engine.FlowVersioner.
-func (b *Backend) FlowVersion(_ context.Context, op engine.FlowVersionOp) (engine.FlowVersions, error) {
+func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	row := b.flow(op.Flow)
 	if row == nil && !op.Change { // a read stores nothing: the first claim makes the row, in the mode it asks for
-		return engine.FlowVersions{Flow: op.Flow, Mode: "fleet"}, nil
+		return backend.FlowVersions{Flow: op.Flow, Mode: "fleet"}, nil
 	}
 	if row == nil {
 		row = b.makeFlow(op.Flow, "fleet")
 	}
 	if op.Change {
 		if op.Rev != row.rev {
-			return engine.FlowVersions{}, fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
+			return backend.FlowVersions{}, fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
 		}
 		row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
 		if op.Mode != "fleet" {
@@ -223,19 +223,19 @@ func (b *Backend) FlowVersion(_ context.Context, op engine.FlowVersionOp) (engin
 			row.current = v
 		}
 		row.rev++
-		row.log = appendLog(row.log, engine.VersionChange{At: b.clock.Now(), By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
+		row.log = appendLog(row.log, backend.VersionChange{At: b.clock.Now(), By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
 	}
 	return b.versionsOf(op.Flow, row), nil
 }
 
-func (b *Backend) versionsOf(flow string, row *flowRow) engine.FlowVersions {
-	out := engine.FlowVersions{Flow: flow, Mode: row.mode, Current: row.current, Ramp: row.ramp, RampPct: row.rampPct, Rev: row.rev, Log: slices.Clone(row.log)}
+func (b *Backend) versionsOf(flow string, row *flowRow) backend.FlowVersions {
+	out := backend.FlowVersions{Flow: flow, Mode: row.mode, Current: row.current, Ramp: row.ramp, RampPct: row.rampPct, Rev: row.rev, Log: slices.Clone(row.log)}
 	now := b.clock.Now()
 	for id, n := range row.nodes {
 		if !row.live(n, now) {
 			continue
 		}
-		info := engine.NodeInfo{Node: id, Seen: n.seen, Flows: map[string][]int{}, Bodies: map[string][]engine.ServedVersion{flow: clone(n.flow.Versions)}}
+		info := backend.NodeInfo{Node: id, Seen: n.seen, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{flow: clone(n.flow.Versions)}}
 		for _, v := range n.flow.Versions {
 			info.Flows[flow] = append(info.Flows[flow], v.Version)
 		}

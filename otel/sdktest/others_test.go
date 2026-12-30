@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	wfotel "github.com/ubgo/workflow/otel"
@@ -193,7 +194,7 @@ func (w *world) must(err error) {
 // run is the one run of a flow.
 func (w *world) run(flow string) workflow.RunRef {
 	w.t.Helper()
-	q, err := w.eng.Query(w.ctx, engine.RunQuery{Flow: flow})
+	q, err := w.eng.Query(w.ctx, backend.RunQuery{Flow: flow})
 	if err != nil || len(q.Runs) != 1 {
 		w.t.Fatalf("runs of %s: %v, %v", flow, q.Runs, err)
 	}
@@ -206,7 +207,7 @@ func (w *world) until(flow string, s workflow.RunStatus) {
 	w.t.Helper()
 	for {
 		w.must(w.eng.Idle(w.ctx))
-		q, err := w.eng.Query(w.ctx, engine.RunQuery{Flow: flow})
+		q, err := w.eng.Query(w.ctx, backend.RunQuery{Flow: flow})
 		w.must(err)
 		if len(q.Runs) == 1 && q.Runs[0].Status == s {
 			return

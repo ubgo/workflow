@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/seal"
 )
 
@@ -18,9 +19,9 @@ import (
 // before the next poll.
 func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequest) (workflow.RunRef, error) {
 	ref := workflow.RunRef{Flow: req.Flow}
-	txb, ok := e.be.(TxBackend)
-	if !ok || !e.Has(CapTx) {
-		return ref, unsupported(CapTx)
+	txb, ok := e.be.(backend.TxBackend)
+	if !ok || !e.Has(backend.CapTx) {
+		return ref, backend.Unsupported(backend.CapTx)
 	}
 	if tx == nil {
 		return ref, fmt.Errorf("%w: StartTx needs the app's transaction", workflow.ErrMisuse)
@@ -29,8 +30,10 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 		return ref, fmt.Errorf("%w: a start with a signal cannot be written in the app's transaction; start it with Start", workflow.ErrMisuse)
 	}
 	return e.intercepted(ctx, req, originOf(ctx, req), func(ctx context.Context, req workflow.StartRequest, origin seal.Origin) (workflow.RunRef, error) {
-		get := func(ctx context.Context, ref workflow.RunRef) (RunRow, error) { return txb.GetTx(ctx, tx, ref) }
-		return e.startWith(ctx, req, origin, get, func(ctx context.Context, nr NewRun) ([]Created, error) { return txb.StartTx(ctx, tx, nr) })
+		get := func(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) { return txb.GetTx(ctx, tx, ref) }
+		return e.startWith(ctx, req, origin, get, func(ctx context.Context, nr backend.NewRun) ([]backend.Created, error) {
+			return txb.StartTx(ctx, tx, nr)
+		})
 	})
 }
 

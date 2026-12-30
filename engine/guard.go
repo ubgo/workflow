@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -106,10 +107,10 @@ func (b bounding) Input(ctx context.Context, run journal.RunID, key string) (in 
 // by one lease and a panic is its error.
 type boundedScheduler struct {
 	e  *Engine
-	sc Scheduler
+	sc backend.Scheduler
 }
 
-func (b boundedScheduler) PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error {
+func (b boundedScheduler) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOperator bool) error {
 	return b.e.backend(ctx, "PutSchedule", func(ctx context.Context) error { return b.sc.PutSchedule(ctx, row, byOperator) })
 }
 
@@ -117,12 +118,12 @@ func (b boundedScheduler) DeleteSchedule(ctx context.Context, flow, name string)
 	return b.e.backend(ctx, "DeleteSchedule", func(ctx context.Context) error { return b.sc.DeleteSchedule(ctx, flow, name) })
 }
 
-func (b boundedScheduler) ListSchedules(ctx context.Context) (rows []ScheduleRow, err error) {
+func (b boundedScheduler) ListSchedules(ctx context.Context) (rows []backend.ScheduleRow, err error) {
 	err = b.e.backend(ctx, "ListSchedules", func(ctx context.Context) (err error) { rows, err = b.sc.ListSchedules(ctx); return err })
 	return rows, err
 }
 
-func (b boundedScheduler) FireDue(ctx context.Context, n int) (rows []ScheduleRow, err error) {
+func (b boundedScheduler) FireDue(ctx context.Context, n int) (rows []backend.ScheduleRow, err error) {
 	err = b.e.backend(ctx, "FireDue", func(ctx context.Context) (err error) { rows, err = b.sc.FireDue(ctx, n); return err })
 	return rows, err
 }

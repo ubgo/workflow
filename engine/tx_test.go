@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -54,11 +55,11 @@ type txMemory struct {
 	txs []*sql.Tx
 }
 
-func (m *txMemory) GetTx(ctx context.Context, _ *sql.Tx, ref workflow.RunRef) (engine.RunRow, error) {
+func (m *txMemory) GetTx(ctx context.Context, _ *sql.Tx, ref workflow.RunRef) (backend.RunRow, error) {
 	return m.Backend.Get(ctx, ref)
 }
 
-func (m *txMemory) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRun) ([]engine.Created, error) {
+func (m *txMemory) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRun) ([]backend.Created, error) {
 	m.mu.Lock()
 	m.txs = append(m.txs, tx)
 	m.mu.Unlock()
@@ -107,7 +108,7 @@ func TestStartTx(t *testing.T) {
 		t.Fatalf("a nil tx: %v, want ErrMisuse", err)
 	}
 	plain := engine.New(memory.New())
-	if _, err := txFlow.Start(r.ctx, plain.Tx(tx), in{ID: "x"}); !errors.Is(err, engine.ErrUnsupported) {
+	if _, err := txFlow.Start(r.ctx, plain.Tx(tx), in{ID: "x"}); !errors.Is(err, workflow.ErrUnsupported) {
 		t.Fatalf("no CapTx: %v, want ErrUnsupported", err)
 	}
 }
@@ -137,7 +138,7 @@ func TestNotifierWakes(t *testing.T) {
 	r := newFakeRig(t)
 	be := &listening{Backend: r.be}
 	r.eng = engine.New(be, engine.Poll(time.Second), engine.Log(r.log), engine.Clock(r.fk))
-	if !r.eng.Has(engine.CapNotify) {
+	if !r.eng.Has(backend.CapNotify) {
 		t.Fatal("CapNotify not found")
 	}
 	r.worker(r.eng, defs(txFlow))
@@ -162,10 +163,10 @@ func TestNotifierWakes(t *testing.T) {
 }
 
 // Has adds CapTx to what memory declares (memory answers through Abilities).
-func (m *txMemory) Has(c engine.Capability) bool { return c == engine.CapTx || m.Backend.Has(c) }
+func (m *txMemory) Has(c backend.Capability) bool { return c == backend.CapTx || m.Backend.Has(c) }
 
 // Has adds CapNotify to what memory declares.
-func (l *listening) Has(c engine.Capability) bool { return c == engine.CapNotify || l.Backend.Has(c) }
+func (l *listening) Has(c backend.Capability) bool { return c == backend.CapNotify || l.Backend.Has(c) }
 
 // usedUp is a backend whose pool the app's transaction has used up: every
 // call that is not made in that transaction would wait for ever.
@@ -179,14 +180,14 @@ func (u *usedUp) blocked(what string) error {
 	return errors.New("no connection")
 }
 
-func (u *usedUp) Get(context.Context, workflow.RunRef) (engine.RunRow, error) {
-	return engine.RunRow{}, u.blocked("Get")
+func (u *usedUp) Get(context.Context, workflow.RunRef) (backend.RunRow, error) {
+	return backend.RunRow{}, u.blocked("Get")
 }
 func (u *usedUp) Now(context.Context) (time.Time, error) { return time.Time{}, u.blocked("Now") }
-func (u *usedUp) Versions(context.Context) ([]engine.VersionCount, error) {
+func (u *usedUp) Versions(context.Context) ([]backend.VersionCount, error) {
 	return nil, u.blocked("Versions")
 }
-func (u *usedUp) Create(context.Context, ...engine.NewRun) ([]engine.Created, error) {
+func (u *usedUp) Create(context.Context, ...backend.NewRun) ([]backend.Created, error) {
 	return nil, u.blocked("Create")
 }
 func (u *usedUp) Deliver(context.Context, journal.RunID, journal.Record) ([]journal.Change, error) {

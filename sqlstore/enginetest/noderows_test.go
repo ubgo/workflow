@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -26,8 +26,8 @@ func TestNodeRowsAreForgottenAfterTheWindow(t *testing.T) {
 		be := s.Backend()
 		claim := func(node string) {
 			t.Helper()
-			if _, _, err := be.Claim(ctx, engine.ClaimRequest{Node: node, Max: 0, Lease: 30 * time.Second, LiveWithin: time.Minute,
-				Flows: map[string]engine.ServedFlow{"nr": {Versions: []engine.ServedVersion{{Version: 1}}}}}); err != nil {
+			if _, _, err := be.Claim(ctx, backend.ClaimRequest{Node: node, Max: 0, Lease: 30 * time.Second, LiveWithin: time.Minute,
+				Flows: map[string]backend.ServedFlow{"nr": {Versions: []backend.ServedVersion{{Version: 1}}}}}); err != nil {
 				t.Fatal(err)
 			}
 		}

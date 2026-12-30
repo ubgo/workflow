@@ -11,16 +11,16 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // spawn makes n queued children of a run by one Spawn, the flow "kids".
-func (r *deadRig) spawn(c engine.Claimed, call string, n int, edit func(*engine.NewRun)) []workflow.RunID {
+func (r *deadRig) spawn(c backend.Claimed, call string, n int, edit func(*backend.NewRun)) []workflow.RunID {
 	r.t.Helper()
 	putChildCall(r.t, r.ctx, r.be, c, call, journal.KindSpawn)
-	var kids []engine.NewRun
+	var kids []backend.NewRun
 	var ids []workflow.RunID
 	for i := range n {
 		k := childRun(c, call, string(c.Row.ID)+call+strconv.Itoa(i), n, i)
@@ -37,7 +37,7 @@ func (r *deadRig) spawn(c engine.Claimed, call string, n int, edit func(*engine.
 }
 
 // take claims these children, in their order.
-func (r *deadRig) take(ids ...workflow.RunID) (out []engine.Claimed) {
+func (r *deadRig) take(ids ...workflow.RunID) (out []backend.Claimed) {
 	r.t.Helper()
 	req := planClaim(10)
 	req.Flows["mid"], req.Flows["kids"] = req.Flows["plan"], req.Flows["plan"]
@@ -46,7 +46,7 @@ func (r *deadRig) take(ids ...workflow.RunID) (out []engine.Claimed) {
 		r.t.Fatal(err)
 	}
 	for _, id := range ids {
-		i := slices.IndexFunc(cs, func(c engine.Claimed) bool { return c.Row.ID == id })
+		i := slices.IndexFunc(cs, func(c backend.Claimed) bool { return c.Row.ID == id })
 		if i < 0 {
 			r.t.Fatalf("run %s was not claimed", id)
 		}
@@ -56,7 +56,7 @@ func (r *deadRig) take(ids ...workflow.RunID) (out []engine.Claimed) {
 }
 
 // between makes a running run whose one child waits for n children of its own.
-func (r *deadRig) between(n int) (top engine.Claimed, mid workflow.RunID, kids []workflow.RunID) {
+func (r *deadRig) between(n int) (top backend.Claimed, mid workflow.RunID, kids []workflow.RunID) {
 	r.t.Helper()
 	top = r.running(nil)
 	putChildCall(r.t, r.ctx, r.be, top, "c#0", journal.KindCall)
@@ -141,7 +141,7 @@ func TestARunBetweenIsNotTaken(t *testing.T) {
 	if s := r.status(mid); s != journal.RunQueued {
 		t.Fatalf("the run between is %s, want queued", s)
 	}
-	for _, target := range []engine.PauseTarget{{}, {Flow: "mid"}} { // a pause and its end write its claim time again
+	for _, target := range []backend.PauseTarget{{}, {Flow: "mid"}} { // a pause and its end write its claim time again
 		if target.Flow != "" {
 			for _, on := range []bool{true, false} {
 				if err := r.be.SetPaused(r.ctx, target, on); err != nil {
@@ -169,7 +169,7 @@ func TestADeadRunStaysTaken(t *testing.T) {
 	e := pgOnly(t)
 	r := newDeadRig(t, e)
 	top := r.running(nil)
-	var kids []engine.NewRun
+	var kids []backend.NewRun
 	var ids []workflow.RunID
 	for i := range 450 {
 		call := "c#" + strconv.Itoa(i)
@@ -203,7 +203,7 @@ func TestADeadEndTouchesNoOtherChild(t *testing.T) {
 		top := r.running(nil)
 		r.spawn(top, "m#0", n, nil)
 		ended := r.spawn(top, "e#0", 2, nil)[0]
-		apart := r.spawn(top, "d#0", 2, func(k *engine.NewRun) { k.Parent.Detached = true })
+		apart := r.spawn(top, "d#0", 2, func(k *backend.NewRun) { k.Parent.Detached = true })
 		if _, err := r.be.Cancel(r.ctx, ended); err != nil {
 			t.Fatal(err)
 		}
@@ -287,7 +287,7 @@ func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
 		return err != nil || row.Status == journal.RunCancelled
 	}
 	for i := 0; i < 20 && !cancelled(); i++ { // a claim ends what its time allows
-		if _, _, err := r.be.Claim(ctx, engine.ClaimRequest{Node: "n2", Lease: time.Minute, LiveWithin: time.Minute}); err != nil {
+		if _, _, err := r.be.Claim(ctx, backend.ClaimRequest{Node: "n2", Lease: time.Minute, LiveWithin: time.Minute}); err != nil {
 			t.Error(err)
 			break
 		}
@@ -301,17 +301,17 @@ func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
 }
 
 // ending is a finished run with two detached children, both running.
-func (r *deadRig) ending() (a, b engine.Claimed) {
+func (r *deadRig) ending() (a, b backend.Claimed) {
 	r.t.Helper()
 	top := r.running(nil)
-	ids := r.spawn(top, "m#0", 2, func(k *engine.NewRun) { k.Parent.Detached = true })
+	ids := r.spawn(top, "m#0", 2, func(k *backend.NewRun) { k.Parent.Detached = true })
 	got := r.take(ids...)
 	r.finish(top)
 	r.clk.Advance(time.Hour)
 	return got[0], got[1]
 }
 
-func (r *deadRig) finish(c engine.Claimed) {
+func (r *deadRig) finish(c backend.Claimed) {
 	r.t.Helper()
 	s := doneSettle
 	s.Run = c.Row.ID
@@ -342,7 +342,7 @@ func TestPruneLeavesAGroupInOtherHands(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
 		defer cancel()
-		n, err := r.be.Prune(ctx, engine.PruneRequest{Before: r.clk.Now().Add(-time.Minute), N: 10})
+		n, err := r.be.Prune(ctx, backend.PruneRequest{Before: r.clk.Now().Add(-time.Minute), N: 10})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -383,7 +383,7 @@ func TestAChildEndsBesideItsParentsPrune(t *testing.T) {
 			t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE") })
 			pruned := make(chan error, 1)
 			go func() {
-				_, err := r.be.Prune(r.ctx, engine.PruneRequest{Before: r.clk.Now().Add(-time.Minute), N: 10})
+				_, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now().Add(-time.Minute), N: 10})
 				pruned <- err
 			}()
 			until(t, r.ctx, "the prune to delete the run", func() bool {
@@ -436,7 +436,7 @@ func TestLiveAndMoveReadOnePin(t *testing.T) {
 	if ids, err := r.be.Live(r.ctx, "pr", 1, 10); err != nil || len(ids) != 0 {
 		t.Fatalf("live: %v, %v", ids, err)
 	}
-	if n, err := r.be.MoveMatching(r.ctx, engine.MoveFilter{Flow: "pr", Pin: 1}, 2, 10); err != nil || n != 0 {
+	if n, err := r.be.MoveMatching(r.ctx, backend.MoveFilter{Flow: "pr", Pin: 1}, 2, 10); err != nil || n != 0 {
 		t.Fatalf("moved %d, %v", n, err)
 	}
 	if n := read() - before; n > 50 {

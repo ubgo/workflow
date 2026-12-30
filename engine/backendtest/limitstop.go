@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -27,7 +27,7 @@ func limitsStopped(t *testing.T, h Harness) {
 				f := newFixture(t, h)
 				f.limiter()
 				key := journal.LimitKey{Key: "conv:1", Max: 1}
-				pass := map[string]engine.Claimed{}
+				pass := map[string]backend.Claimed{}
 				claim := func(flow string, id workflow.RunID) {
 					c := f.claimOne(flow, id)
 					pass[flow] = c
@@ -136,7 +136,7 @@ func limitsParked(t *testing.T, h Harness) {
 func limitsTwoKeys(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	a, b := journal.LimitKey{Key: "acct:1", Max: 1}, journal.LimitKey{Key: "bank:1", Max: 1}
-	holds := func(flow string, k journal.LimitKey) engine.Claimed {
+	holds := func(flow string, k journal.LimitKey) backend.Claimed {
 		c := f.claimOne(flow, f.one(flow))
 		if !f.admit(c, nil, k) {
 			t.Fatalf("the first run of %s was refused", k.Key)

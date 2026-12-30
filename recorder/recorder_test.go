@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/recorder"
 	"github.com/ubgo/workflow/recorder/recordertest"
@@ -785,10 +785,10 @@ func TestNoticeWritesNoGenerationOrAttempt(t *testing.T) {
 }
 
 // rowSource is an engine with one run, as its row says.
-type rowSource struct{ row engine.RunRow }
+type rowSource struct{ row backend.RunRow }
 
-func (s *rowSource) Query(context.Context, engine.RunQuery) (engine.RunPage, error) {
-	return engine.RunPage{Runs: []engine.RunRow{s.row}}, nil
+func (s *rowSource) Query(context.Context, backend.RunQuery) (backend.RunPage, error) {
+	return backend.RunPage{Runs: []backend.RunRow{s.row}}, nil
 }
 
 func (s *rowSource) View(context.Context, workflow.RunID) (journal.View, error) {
@@ -804,22 +804,22 @@ func TestReconcileLiveRunMovedOn(t *testing.T) {
 	if err := r.rec.Flush(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	src := &rowSource{row: engine.RunRow{ID: "r_live", Flow: "greet", Pin: 1, Instance: "i1", Generation: 1, Attempt: 1, Status: journal.RunRunning, Created: t0}}
+	src := &rowSource{row: backend.RunRow{ID: "r_live", Flow: "greet", Pin: 1, Instance: "i1", Generation: 1, Attempt: 1, Status: journal.RunRunning, Created: t0}}
 	rc, err := r.rec.Reconciler(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []struct {
 		name    string
-		move    func(*engine.RunRow)
+		move    func(*backend.RunRow)
 		updated int
 	}{
-		{"the numbers a notice left unknown", func(*engine.RunRow) {}, 1},
-		{"generation", func(row *engine.RunRow) { row.Generation = 2 }, 1},
-		{"instance", func(row *engine.RunRow) { row.Instance = "i2" }, 1},
-		{"attempt", func(row *engine.RunRow) { row.Attempt = 2 }, 1},
-		{"version", func(row *engine.RunRow) { row.Pin = 2 }, 1},
-		{"records", func(row *engine.RunRow) { row.Records = 9 }, 0},
+		{"the numbers a notice left unknown", func(*backend.RunRow) {}, 1},
+		{"generation", func(row *backend.RunRow) { row.Generation = 2 }, 1},
+		{"instance", func(row *backend.RunRow) { row.Instance = "i2" }, 1},
+		{"attempt", func(row *backend.RunRow) { row.Attempt = 2 }, 1},
+		{"version", func(row *backend.RunRow) { row.Pin = 2 }, 1},
+		{"records", func(row *backend.RunRow) { row.Records = 9 }, 0},
 	} {
 		step.move(&src.row)
 		for pass, want := range []int{step.updated, 0} {
@@ -839,7 +839,7 @@ func TestReconcileLiveRunMovedOn(t *testing.T) {
 // pass brings the engine's instance and numbers back.
 func TestStaleInstanceNoticeCorrected(t *testing.T) {
 	r := newRig(t, rigOpts{noWorker: true})
-	src := &rowSource{row: engine.RunRow{ID: "r_late", Flow: "greet", Pin: 1, Instance: "i2", Generation: 2, Attempt: 1, Status: journal.RunRunning, Created: t0}}
+	src := &rowSource{row: backend.RunRow{ID: "r_late", Flow: "greet", Pin: 1, Instance: "i2", Generation: 2, Attempt: 1, Status: journal.RunRunning, Created: t0}}
 	rc, err := r.rec.Reconciler(src)
 	if err != nil {
 		t.Fatal(err)
@@ -862,7 +862,7 @@ func TestStaleInstanceNoticeCorrected(t *testing.T) {
 
 // A failed run an operator moved to another version is copied again.
 func TestFingerprintNamesVersion(t *testing.T) {
-	row := engine.RunRow{ID: "r", Pin: 1, Status: workflow.StatusFailed}
+	row := backend.RunRow{ID: "r", Pin: 1, Status: workflow.StatusFailed}
 	moved := row
 	moved.Pin = 2
 	if recorder.Fingerprint(row) == recorder.Fingerprint(moved) {

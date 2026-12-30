@@ -19,7 +19,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/recorder"
 )
@@ -285,12 +285,12 @@ func (c *captured) PutCalls(ctx context.Context, run workflow.RunID, calls []rec
 
 // viewSource is an engine with one run, its row and its whole view.
 type viewSource struct {
-	row  engine.RunRow
+	row  backend.RunRow
 	view journal.View
 }
 
-func (s *viewSource) Query(context.Context, engine.RunQuery) (engine.RunPage, error) {
-	return engine.RunPage{Runs: []engine.RunRow{s.row}}, nil
+func (s *viewSource) Query(context.Context, backend.RunQuery) (backend.RunPage, error) {
+	return backend.RunPage{Runs: []backend.RunRow{s.row}}, nil
 }
 
 func (s *viewSource) View(context.Context, workflow.RunID) (journal.View, error) { return s.view, nil }
@@ -315,7 +315,7 @@ var matrixPaths = []struct {
 		return len(recs)
 	}},
 	{"live-row", func(t *testing.T, v *vault, rec *recorder.Recorder, _ []journal.Record) int {
-		row := engine.RunRow{ID: "r1", Flow: "f", Instance: "i1", Status: workflow.StatusQueued, Err: v.savedErr(recorder.PayloadError)}
+		row := backend.RunRow{ID: "r1", Flow: "f", Instance: "i1", Status: workflow.StatusQueued, Err: v.savedErr(recorder.PayloadError)}
 		v.fillBytes(&row)
 		pass(t, rec, &viewSource{row: row})
 		return 0
@@ -351,7 +351,7 @@ func pass(t *testing.T, rec *recorder.Recorder, src recorder.Source) {
 // payload.
 func fullCopy(t *testing.T, v *vault, rec *recorder.Recorder, set func(*journal.View)) {
 	t.Helper()
-	row := engine.RunRow{ID: "r1", Flow: "f", Instance: "i1", Status: workflow.StatusFailed, Err: v.savedErr(recorder.PayloadError)}
+	row := backend.RunRow{ID: "r1", Flow: "f", Instance: "i1", Status: workflow.StatusFailed, Err: v.savedErr(recorder.PayloadError)}
 	v.fillBytes(&row)
 	view := journal.View{Run: "r1", Flow: "f", Instance: "i1", Status: workflow.StatusFailed, Err: v.savedErr(recorder.PayloadError),
 		StartInput: v.json(recorder.PayloadInput), Output: v.json(recorder.PayloadOutput), BodyErrs: []journal.SavedError{*v.savedErr(never)},

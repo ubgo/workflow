@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -24,7 +24,7 @@ type Page struct {
 }
 
 // Runs reads a page of runs.
-func (a *Admin) Runs(ctx context.Context, q engine.RunQuery) (Page, error) {
+func (a *Admin) Runs(ctx context.Context, q backend.RunQuery) (Page, error) {
 	if err := a.need(OpRuns); err != nil {
 		return Page{}, err
 	}
@@ -51,14 +51,14 @@ const MaxScan = 1000
 // scanned is what scan read: the rows kept, the last row read and whether
 // rows may follow it.
 type scanned struct {
-	rows []engine.RunRow
+	rows []backend.RunRow
 	last workflow.RunID
 	more bool
 }
 
 // scan reads the runs q matches, after q.After, until want rows are kept
 // (keep nil keeps every row), MaxScan rows are read, or none are left.
-func (a *Admin) scan(ctx context.Context, q engine.RunQuery, want int, keep func(engine.RunRow) bool) (scanned, error) {
+func (a *Admin) scan(ctx context.Context, q backend.RunQuery, want int, keep func(backend.RunRow) bool) (scanned, error) {
 	var s scanned
 	read := 0
 	for {
@@ -86,14 +86,14 @@ func (a *Admin) scan(ctx context.Context, q engine.RunQuery, want int, keep func
 }
 
 // Failures reads a page of failed runs.
-func (a *Admin) Failures(ctx context.Context, q engine.RunQuery) (Page, error) {
+func (a *Admin) Failures(ctx context.Context, q backend.RunQuery) (Page, error) {
 	q.Statuses = []workflow.RunStatus{workflow.StatusFailed}
 	return a.Runs(ctx, q)
 }
 
 // Changed reads a page of changed runs: runs whose code no longer makes the
 // calls their history saved. Each carries its error.
-func (a *Admin) Changed(ctx context.Context, q engine.RunQuery) (Page, error) {
+func (a *Admin) Changed(ctx context.Context, q backend.RunQuery) (Page, error) {
 	q.Statuses = []workflow.RunStatus{workflow.StatusChanged}
 	return a.Runs(ctx, q)
 }

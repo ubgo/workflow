@@ -10,7 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -61,9 +61,9 @@ func decodeDef(b []byte) (workflow.ScheduleDef, error) {
 
 const schedCols = "def, hash, revision, next_at, paused, last_tick, last_run"
 
-func scanSched(sc interface{ Scan(...any) error }) (engine.ScheduleRow, error) {
+func scanSched(sc interface{ Scan(...any) error }) (backend.ScheduleRow, error) {
 	var (
-		r                       engine.ScheduleRow
+		r                       backend.ScheduleRow
 		def                     []byte
 		defText                 string
 		rev, next, paused, tick int64
@@ -86,7 +86,7 @@ func schedNotFound(flow, name string) error {
 }
 
 // lockSched reads and locks one schedule row; nil when there is none.
-func (x *sqlTx) lockSched(flow, name string) (*engine.ScheduleRow, error) {
+func (x *sqlTx) lockSched(flow, name string) (*backend.ScheduleRow, error) {
 	s := x.s
 	q := s.sql("SELECT " + schedCols + " FROM " + s.name(tblSchedules) + " WHERE flow = ? AND name = ?" + s.forUpdate())
 	r, err := scanSched(x.tx.QueryRowContext(x.ctx, q, flow, name))
@@ -100,7 +100,7 @@ func (x *sqlTx) lockSched(flow, name string) (*engine.ScheduleRow, error) {
 }
 
 // writeSched inserts or rewrites a schedule row.
-func (x *sqlTx) writeSched(r engine.ScheduleRow, insert bool) error {
+func (x *sqlTx) writeSched(r backend.ScheduleRow, insert bool) error {
 	s := x.s
 	def, err := encodeDef(r.Def)
 	if err != nil {
@@ -123,7 +123,7 @@ func (x *sqlTx) writeSched(r engine.ScheduleRow, insert bool) error {
 // backend: code writes under a higher revision only; an operator changes
 // spec, input and options and keeps revision, hash, pause and last tick, and
 // puts a name nobody declared at revision 0.
-func (b *Backend) PutSchedule(ctx context.Context, row engine.ScheduleRow, byOperator bool) error {
+func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOperator bool) error {
 	return b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
 		old, err := x.lockSched(row.Def.Flow, row.Def.Name)
 		if err != nil {
@@ -167,13 +167,13 @@ func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
 }
 
 // ListSchedules implements engine.Scheduler.
-func (b *Backend) ListSchedules(ctx context.Context) ([]engine.ScheduleRow, error) {
+func (b *Backend) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	s := b.s
 	return b.schedules(ctx, "SELECT "+schedCols+" FROM "+s.name(tblSchedules)+" ORDER BY flow, name")
 }
 
 // FireDue implements engine.Scheduler: by the database's clock.
-func (b *Backend) FireDue(ctx context.Context, n int) ([]engine.ScheduleRow, error) {
+func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
 	if n == 0 {
 		return nil, nil
 	}
@@ -191,9 +191,9 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]engine.ScheduleRow, err
 	return b.schedules(ctx, q, args...)
 }
 
-func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]engine.ScheduleRow, error) {
+func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]backend.ScheduleRow, error) {
 	s := b.s
-	var out []engine.ScheduleRow
+	var out []backend.ScheduleRow
 	err := s.query(ctx, q, args, func(rows *sql.Rows) error {
 		r, err := scanSched(rows)
 		if err != nil {

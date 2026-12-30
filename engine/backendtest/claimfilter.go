@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -18,7 +18,7 @@ func init() {
 }
 
 // claimWith claims up to 10 runs of flow with the request changed by edit.
-func (f *fixture) claimWith(flow string, edit func(*engine.ClaimRequest)) []engine.Claimed {
+func (f *fixture) claimWith(flow string, edit func(*backend.ClaimRequest)) []backend.Claimed {
 	f.t.Helper()
 	req := f.request("n1", 10, flow)
 	edit(&req)
@@ -30,7 +30,7 @@ func (f *fixture) claimWith(flow string, edit func(*engine.ClaimRequest)) []engi
 }
 
 // ids are the claimed run ids.
-func ids(cs []engine.Claimed) []workflow.RunID {
+func ids(cs []backend.Claimed) []workflow.RunID {
 	out := make([]workflow.RunID, len(cs))
 	for i, c := range cs {
 		out[i] = c.Row.ID
@@ -49,7 +49,7 @@ func claimHolds(t *testing.T, h Harness) {
 	if cs := f.claim("n1", 10, "hk"); len(cs) != 0 {
 		t.Fatal("a worker without hash:k1 took a run keyed under hmac-sha256/k1")
 	}
-	cs := f.claimWith("hk", func(r *engine.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1") })
+	cs := f.claimWith("hk", func(r *backend.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1") })
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("a worker holding hash:k1 took %v, want %s", ids(cs), id)
 	}
@@ -59,10 +59,10 @@ func claimHolds(t *testing.T, h Harness) {
 	if got := f.get(id).NeedsKey; !slices.Contains(got, "seal:s1") {
 		t.Fatalf("the row's NeedsKey is %v, want it to name seal:s1", got)
 	}
-	if cs := f.claimWith("hk", func(r *engine.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1") }); len(cs) != 0 {
+	if cs := f.claimWith("hk", func(r *backend.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1") }); len(cs) != 0 {
 		t.Fatal("a worker without seal:s1 took a run given back for it")
 	}
-	cs = f.claimWith("hk", func(r *engine.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1", "seal:s1") })
+	cs = f.claimWith("hk", func(r *backend.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1", "seal:s1") })
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("a worker holding seal:s1 took %v, want %s", ids(cs), id)
 	}
@@ -79,9 +79,9 @@ func (f *fixture) queued(flow, q string) workflow.RunID {
 // claimQueue: a claim that names queues takes runs of those queues only.
 func claimQueue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapQueue)
+	f.need(backend.CapQueue)
 	a, _ := f.queued("qf", "a"), f.queued("qf", "b")
-	cs := f.claimWith("qf", func(r *engine.ClaimRequest) { r.Queues = []string{"a"} })
+	cs := f.claimWith("qf", func(r *backend.ClaimRequest) { r.Queues = []string{"a"} })
 	if len(cs) != 1 || cs[0].Row.ID != a {
 		t.Fatalf("a claim of queue a took %v, want %s alone", ids(cs), a)
 	}
@@ -94,31 +94,31 @@ func claimQueue(t *testing.T, h Harness) {
 // what is paused, and unpausing makes the runs claimable again.
 func claimPaused(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapPause)
-	f.need(engine.CapQueue)
-	p := f.be.(engine.Pauser)
-	set := func(tg engine.PauseTarget, on bool) {
+	f.need(backend.CapPause)
+	f.need(backend.CapQueue)
+	p := f.be.(backend.Pauser)
+	set := func(tg backend.PauseTarget, on bool) {
 		t.Helper()
 		if err := p.SetPaused(f.ctx, tg, on); err != nil {
 			t.Fatal(err)
 		}
 	}
 	slow, fast := f.queued("pz", "slow"), f.queued("pz", "fast")
-	set(engine.PauseTarget{Flow: "pz"}, true)
+	set(backend.PauseTarget{Flow: "pz"}, true)
 	if cs := f.claim("n1", 10, "pz"); len(cs) != 0 {
 		t.Fatalf("a paused flow's runs were claimed: %v", ids(cs))
 	}
-	set(engine.PauseTarget{Queue: "slow"}, true)
+	set(backend.PauseTarget{Queue: "slow"}, true)
 	got, err := p.Paused(f.ctx)
-	if err != nil || len(got) != 2 || !slices.Contains(got, engine.PauseTarget{Flow: "pz"}) || !slices.Contains(got, engine.PauseTarget{Queue: "slow"}) {
+	if err != nil || len(got) != 2 || !slices.Contains(got, backend.PauseTarget{Flow: "pz"}) || !slices.Contains(got, backend.PauseTarget{Queue: "slow"}) {
 		t.Fatalf("Paused: %v, %v; want the flow pz and the queue slow", got, err)
 	}
-	set(engine.PauseTarget{Flow: "pz"}, false)
+	set(backend.PauseTarget{Flow: "pz"}, false)
 	cs := f.claim("n1", 10, "pz")
 	if len(cs) != 1 || cs[0].Row.ID != fast {
 		t.Fatalf("with the queue slow paused the claim took %v, want %s alone", ids(cs), fast)
 	}
-	set(engine.PauseTarget{Queue: "slow"}, false)
+	set(backend.PauseTarget{Queue: "slow"}, false)
 	if got, _ := p.Paused(f.ctx); len(got) != 0 {
 		t.Fatalf("Paused after both were resumed: %v", got)
 	}
@@ -129,7 +129,7 @@ func claimPaused(t *testing.T, h Harness) {
 // creation order.
 func claimPriority(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(engine.CapPriority)
+	f.need(backend.CapPriority)
 	mk := func(p int) workflow.RunID {
 		nr := newRun("pr", "")
 		nr.Priority = p
@@ -170,7 +170,7 @@ func claimMaxZero(t *testing.T, h Harness) {
 }
 
 // version is the Versions count of one flow and pin; zero when not listed.
-func (f *fixture) version(flow string, pin int) engine.VersionCount {
+func (f *fixture) version(flow string, pin int) backend.VersionCount {
 	f.t.Helper()
 	vs, err := f.be.Versions(f.ctx)
 	if err != nil {
@@ -181,5 +181,5 @@ func (f *fixture) version(flow string, pin int) engine.VersionCount {
 			return v
 		}
 	}
-	return engine.VersionCount{}
+	return backend.VersionCount{}
 }

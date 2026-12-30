@@ -6,6 +6,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -27,7 +28,7 @@ func TestStartGuardRefusesBeforeARunExists(t *testing.T) {
 	if _, err := kid.Start(r.ctx, r.eng, in{ID: "x"}); err != errBlocked {
 		t.Fatalf("an outside start of the child: %v, want the refusal", err)
 	}
-	if p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "sg-child"}); err != nil || len(p.Runs) != 0 {
+	if p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "sg-child"}); err != nil || len(p.Runs) != 0 {
 		t.Fatalf("a refused start left %d runs (%v)", len(p.Runs), err)
 	}
 	ns.mu.Lock()
@@ -43,7 +44,7 @@ func TestStartGuardRefusesBeforeARunExists(t *testing.T) {
 	if o, err := h.Result(r.ctx); err != nil || o.N != 2 {
 		t.Fatalf("the parent: %v %v; its child must pass a guard on outside starts", o, err)
 	}
-	p, err := r.eng.Query(r.ctx, engine.RunQuery{Flow: "sg-child"})
+	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "sg-child"})
 	if err != nil || len(p.Runs) != 1 || ns.count(p.Runs[0].ID, journal.RunCreated) != 1 {
 		t.Fatalf("the child: %d runs (%v), want one with one created notice", len(p.Runs), err)
 	}

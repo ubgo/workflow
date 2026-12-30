@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -37,7 +37,7 @@ func TestForwardRace(t *testing.T) {
 		for range 5 {
 			bs = append(bs, e.Open(t, loc).Backend())
 		}
-		req := engine.ClaimRequest{Node: "n", Max: 10, Lease: time.Minute, Flows: map[string]engine.ServedFlow{"a": {Versions: []engine.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
+		req := backend.ClaimRequest{Node: "n", Max: 10, Lease: time.Minute, Flows: map[string]backend.ServedFlow{"a": {Versions: []backend.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
 		var allowed, refused, after atomic.Int64
 		if e.Name == "postgres" { // one lock order (design 6.5)
 			before := enginetest.Deadlocks()
@@ -76,17 +76,17 @@ func TestForwardRace(t *testing.T) {
 				}
 				return r
 			}
-			kids := func(b *sqlstore.Backend, up workflow.RunID, ids ...workflow.RunID) ([]engine.Created, error) {
-				var runs []engine.NewRun
+			kids := func(b *sqlstore.Backend, up workflow.RunID, ids ...workflow.RunID) ([]backend.Created, error) {
+				var runs []backend.NewRun
 				for i, id := range ids {
 					identity := fmt.Sprintf("%s/sub/%d", inst[up], i)
-					runs = append(runs, engine.NewRun{ID: id, Instance: "i" + string(id), Flow: "a", Version: 1, Input: []byte(`1`), InputFP: "1", Codec: "json", Key: identity, LibraryKey: true, MadeBy: up, ParentLease: lease[up],
+					runs = append(runs, backend.NewRun{ID: id, Instance: "i" + string(id), Flow: "a", Version: 1, Input: []byte(`1`), InputFP: "1", Codec: "json", Key: identity, LibraryKey: true, MadeBy: up, ParentLease: lease[up],
 						Parent: &journal.Parent{Run: up, Identity: identity, Index: i, Size: len(ids), Detached: true, Address: journal.Address{Instance: inst[up], Attempt: 1, Key: "sub#0"}.String()}})
 				}
 				return b.Create(ctx, runs...)
 			}
 			o, p, k, k2 := name("o"), name("p"), name("k"), name("l")
-			_, err := bs[0].Create(ctx, engine.NewRun{ID: o, Instance: "i" + string(o), Flow: "a", Version: 1, Input: []byte(`1`), InputFP: "1", Codec: "json"})
+			_, err := bs[0].Create(ctx, backend.NewRun{ID: o, Instance: "i" + string(o), Flow: "a", Version: 1, Input: []byte(`1`), InputFP: "1", Codec: "json"})
 			must(err)
 			claim()
 			must(bs[0].Put(ctx, o, lease[o], call(o, journal.Record{ID: "charge", Kind: journal.KindDo})))

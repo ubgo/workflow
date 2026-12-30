@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -77,8 +77,8 @@ func createGroupAllOrNone(t *testing.T, h Harness) {
 	f.no("put the spawn", f.be.Put(f.ctx, p, pc.Lease, journal.Record{Key: "kids#0", ID: "kids", Kind: journal.KindSpawn, Action: "child",
 		Status: journal.StatusWaiting, Attempt: 1}))
 	full := journal.LimitKey{Key: "am:full", Max: 0, SkipWhenFull: true}
-	kid := func(i int, key string, limits ...journal.LimitKey) engine.NewRun {
-		return f.child(pc, "kids#0", "child", key, func(nr *engine.NewRun) {
+	kid := func(i int, key string, limits ...journal.LimitKey) backend.NewRun {
+		return f.child(pc, "kids#0", "child", key, func(nr *backend.NewRun) {
 			nr.Parent.Index, nr.Parent.Size, nr.Limits = i, 2, limits
 		})
 	}

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -137,7 +137,7 @@ func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 	var errs []error
 	for range rc.pages {
 		readAt := rc.rec.opt.clock.Now()
-		p, err := rc.src.Query(ctx, engine.RunQuery{Flow: rc.flow, After: rc.cursor, Limit: rc.page})
+		p, err := rc.src.Query(ctx, backend.RunQuery{Flow: rc.flow, After: rc.cursor, Limit: rc.page})
 		if err != nil {
 			return rep, errors.Join(append(errs, fmt.Errorf("recorder: query: %w", err))...)
 		}
@@ -154,7 +154,7 @@ func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 }
 
 // handlePage compares one page of rows with the history.
-func (rc *Reconciler) handlePage(ctx context.Context, rows []engine.RunRow, readAt time.Time, rep *Report) error {
+func (rc *Reconciler) handlePage(ctx context.Context, rows []backend.RunRow, readAt time.Time, rep *Report) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -236,7 +236,7 @@ func (rc *Reconciler) landed(ctx context.Context, id workflow.RunID, want func(H
 // inStep reports whether the history holds a live run as the engine's row
 // has it. The record count is left out: it grows with every saved call, and
 // would have each pass write every busy run again.
-func inStep(h Head, row engine.RunRow) bool {
+func inStep(h Head, row backend.RunRow) bool {
 	return h.Status == row.Status && h.Instance == row.Instance && h.Generation == row.Generation && h.Attempt == row.Attempt &&
 		h.Version == row.Pin
 }
@@ -246,7 +246,7 @@ func inStep(h Head, row engine.RunRow) bool {
 // differ in its error alone, so the error is in it, as a hash. The Reconciler
 // takes it of the row with its error redacted, so a hash kept in the history
 // tells nothing the history does not.
-func Fingerprint(row engine.RunRow) string {
+func Fingerprint(row backend.RunRow) string {
 	saved := ""
 	if row.Err != nil {
 		h := sha256.Sum256([]byte(row.Err.Msg + "\x00" + row.Err.Code))
@@ -257,7 +257,7 @@ func Fingerprint(row engine.RunRow) string {
 }
 
 // fingerprint is Fingerprint of the row as the history keeps it.
-func (rc *Reconciler) fingerprint(row engine.RunRow) string {
+func (rc *Reconciler) fingerprint(row backend.RunRow) string {
 	if row.Err != nil {
 		e := rc.rec.opt.errText(row.Flow, "", row.Err.Msg, row.Err.Code)
 		row.Err = &journal.SavedError{Msg: e.Msg, Code: e.Code}
@@ -266,7 +266,7 @@ func (rc *Reconciler) fingerprint(row engine.RunRow) string {
 }
 
 // rowRun is an engine row as a status write.
-func (rc *Reconciler) rowRun(row engine.RunRow, readAt time.Time) Run {
+func (rc *Reconciler) rowRun(row backend.RunRow, readAt time.Time) Run {
 	o := &rc.rec.opt
 	w := Run{ID: row.ID, Flow: row.Flow, Key: row.Key, Version: row.Pin, Instance: row.Instance, Generation: row.Generation,
 		Attempt: row.Attempt, Labels: row.Labels, Source: row.Source, Status: row.Status, Created: row.Created, Ended: row.Ended, At: readAt, Copied: readAt, Wrote: o.clock.Now()}
@@ -278,7 +278,7 @@ func (rc *Reconciler) rowRun(row engine.RunRow, readAt time.Time) Run {
 
 // copyRun copies a run in full from the engine's view of it, the calls
 // first, so a run row marked synced always has its calls.
-func (rc *Reconciler) copyRun(ctx context.Context, row engine.RunRow, readAt time.Time) (int, error) {
+func (rc *Reconciler) copyRun(ctx context.Context, row backend.RunRow, readAt time.Time) (int, error) {
 	o := &rc.rec.opt
 	v, err := rc.src.View(ctx, row.ID)
 	if err != nil {

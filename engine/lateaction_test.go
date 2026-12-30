@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -34,7 +35,7 @@ func (b *lateSave) Put(ctx context.Context, run journal.RunID, l journal.Lease, 
 	return err
 }
 
-func (b *lateSave) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+func (b *lateSave) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	if b.took.Load() == 1 {
 		b.admitted++
 	}

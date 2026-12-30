@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -196,13 +197,13 @@ type Bulk struct {
 // filter may also name changed runs, and refuses a status that has ended,
 // since such a run cannot be cancelled and would only take a place in the
 // limit. A dry run counts the same runs the real run would cancel.
-func (a *Admin) CancelMatching(ctx context.Context, q engine.RunQuery, dryRun bool) (Bulk, error) {
+func (a *Admin) CancelMatching(ctx context.Context, q backend.RunQuery, dryRun bool) (Bulk, error) {
 	return a.cancelMatching(ctx, q, dryRun, nil)
 }
 
 // cancelMatching is CancelMatching over the matching runs keep keeps (nil:
 // all); a dry run counts the same runs.
-func (a *Admin) cancelMatching(ctx context.Context, q engine.RunQuery, dryRun bool, keep func(engine.RunRow) bool) (Bulk, error) {
+func (a *Admin) cancelMatching(ctx context.Context, q backend.RunQuery, dryRun bool, keep func(backend.RunRow) bool) (Bulk, error) {
 	if err := a.need(OpCancelMatching); err != nil {
 		return Bulk{}, err
 	}
@@ -219,13 +220,13 @@ func (a *Admin) cancelMatching(ctx context.Context, q engine.RunQuery, dryRun bo
 // ResumeMatching resumes up to q.Limit failed or changed runs the filter
 // matches. A filter without statuses matches both; any other status is
 // refused. A dry run only counts them.
-func (a *Admin) ResumeMatching(ctx context.Context, q engine.RunQuery, dryRun bool) (Bulk, error) {
+func (a *Admin) ResumeMatching(ctx context.Context, q backend.RunQuery, dryRun bool) (Bulk, error) {
 	return a.resumeMatching(ctx, q, dryRun, nil)
 }
 
 // resumeMatching is ResumeMatching over the matching runs keep keeps (nil:
 // all); a dry run counts the same runs.
-func (a *Admin) resumeMatching(ctx context.Context, q engine.RunQuery, dryRun bool, keep func(engine.RunRow) bool) (Bulk, error) {
+func (a *Admin) resumeMatching(ctx context.Context, q backend.RunQuery, dryRun bool, keep func(backend.RunRow) bool) (Bulk, error) {
 	if err := a.need(OpResumeMatching); err != nil {
 		return Bulk{}, err
 	}
@@ -269,7 +270,7 @@ func onlyStatuses(in, allowed, def []workflow.RunStatus, op string) ([]workflow.
 // done, the backend unreachable, an error the library does not name)
 // stops the loop: each returns it with the counts so far, since counting
 // it against every remaining run would report an outage as refusals.
-func (a *Admin) each(ctx context.Context, q engine.RunQuery, dryRun bool, keep func(engine.RunRow) bool, do func(workflow.RunID) error) (Bulk, error) {
+func (a *Admin) each(ctx context.Context, q backend.RunQuery, dryRun bool, keep func(backend.RunRow) bool, do func(workflow.RunID) error) (Bulk, error) {
 	s, err := a.scan(ctx, q, limitOf(q.Limit), keep)
 	if err != nil {
 		return Bulk{}, err
@@ -363,7 +364,7 @@ var errPruneTooMany = errors.New("prune refused")
 // one. A dry run counts the runs it may remove (up to n) and removes
 // nothing. The time must be at least PruneMargin before the backend's
 // clock.
-func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRun bool, bound int, keep func(engine.RunRow) bool) (Bulk, error) {
+func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRun bool, bound int, keep func(backend.RunRow) bool) (Bulk, error) {
 	if err := a.need(OpPrune); err != nil {
 		return Bulk{}, err
 	}
@@ -380,7 +381,7 @@ func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRu
 	if before.After(now.Add(-PruneMargin)) {
 		return Bulk{}, fmt.Errorf("%w: prune needs a time at least %s in the past", workflow.ErrMisuse, PruneMargin)
 	}
-	q := engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusDone, workflow.StatusCancelled}, EndedBefore: before, Limit: MaxLimit}
+	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusDone, workflow.StatusCancelled}, EndedBefore: before, Limit: MaxLimit}
 	matched := 0
 	for {
 		p, err := a.eng.Query(ctx, q)

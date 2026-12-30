@@ -3,16 +3,9 @@ package engine
 import (
 	"context"
 	"log/slog"
-)
 
-// Notifier is the optional ability CapNotify names: a backend that hears
-// when another process may have made work due (Postgres LISTEN/NOTIFY, Redis
-// pub/sub). Listen blocks until ctx ends and calls wake each time; an error
-// before ctx ends is logged and Listen is called again after one poll.
-// Polling stays the fallback, so a lost notification costs at most one poll.
-type Notifier interface {
-	Listen(ctx context.Context, wake func()) error
-}
+	"github.com/ubgo/workflow/engine/backend"
+)
 
 // Wake wakes this process's workers and Idle waiters at once, as a local
 // start does: for an app that started a run in its own transaction
@@ -22,8 +15,8 @@ func (e *Engine) Wake() { e.wake.Notify() }
 // listen runs the backend's notifier until ctx ends. A failure, a panic
 // included, is logged and Listen is called again after one poll.
 func (w *Worker) listen(ctx context.Context) {
-	n, ok := w.e.be.(Notifier)
-	if !ok || !w.e.Has(CapNotify) {
+	n, ok := w.e.be.(backend.Notifier)
+	if !ok || !w.e.Has(backend.CapNotify) {
 		return
 	}
 	for ctx.Err() == nil {

@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // called saves a call as a pass does once it named its child.
-func (r *deadRig) called(c engine.Claimed, call, key string) {
+func (r *deadRig) called(c backend.Claimed, call, key string) {
 	r.t.Helper()
 	if err := r.be.Put(r.ctx, c.Row.ID, c.Lease, journal.Record{Key: call, ID: journal.SignalName(call), Kind: journal.KindCall, Action: "plan",
 		Request: key, Child: key, Status: journal.StatusWaiting, Attempt: c.Begun.Attempt}); err != nil {
@@ -27,24 +27,24 @@ func (r *deadRig) called(c engine.Claimed, call, key string) {
 // with the call made again: anew starts it.
 type replacing struct {
 	*deadRig
-	parent engine.Claimed
-	old    engine.Claimed
+	parent backend.Claimed
+	old    backend.Claimed
 	key    string
 }
 
-func (r replacing) anew() (engine.Created, error) {
+func (r replacing) anew() (backend.Created, error) {
 	nr := childRun(r.parent, "pay#0", journal.WithDecline(r.key, 1), 0, 0)
 	nr.Parent.Identity = r.key
 	cs, err := r.be.Create(r.ctx, nr)
 	if err != nil {
-		return engine.Created{}, err
+		return backend.Created{}, err
 	}
 	return cs[0], nil
 }
 
 // replace makes a parent and a running child of it, lets before work on the
 // child, and resets the parent for a new one.
-func (r *deadRig) replace(before func(old engine.Claimed)) replacing {
+func (r *deadRig) replace(before func(old backend.Claimed)) replacing {
 	r.t.Helper()
 	p := r.running(nil)
 	out := replacing{deadRig: r, parent: p, key: string(p.Row.ID) + "/kid"}
@@ -77,7 +77,7 @@ func TestANewChildLocksNoneItReplaces(t *testing.T) {
 	e := pgOnly(t)
 	r := newDeadRig(t, e)
 	var below workflow.RunID
-	x := r.replace(func(old engine.Claimed) {
+	x := r.replace(func(old backend.Claimed) {
 		below = r.spawn(old, "m#0", 1, nil)[0]
 		r.finish(r.take(below)[0])
 		r.finish(old)
@@ -100,7 +100,7 @@ func TestANewChildLocksNoneItReplaces(t *testing.T) {
 func TestANewChildAsksToBeWoken(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
-		x := r.replace(func(engine.Claimed) {})
+		x := r.replace(func(backend.Claimed) {})
 		if c, err := x.anew(); err != nil || !c.Stopping || c.ID != "" || c.Existing {
 			t.Fatalf("a new child while the old one runs: %+v, %v; want it to wait, and no run", c, err)
 		}
@@ -125,8 +125,8 @@ func TestNewChildrenTakeOneLockOrder(t *testing.T) {
 	r := newDeadRig(t, pgOnly(t))
 	before := enginetest.Deadlocks()
 	for round := range 16 {
-		var kids []engine.Claimed
-		x := r.replace(func(old engine.Claimed) { kids = r.take(r.spawn(old, "m#0", 8, nil)...) })
+		var kids []backend.Claimed
+		x := r.replace(func(old backend.Claimed) { kids = r.take(r.spawn(old, "m#0", 8, nil)...) })
 		start := make(chan struct{})
 		var wg sync.WaitGroup
 		for _, c := range append(kids, x.old) {
@@ -150,7 +150,7 @@ func TestNewChildrenTakeOneLockOrder(t *testing.T) {
 		if c, err := x.anew(); !errors.Is(err, journal.ErrUnsettled) { // they ended after the operator's yes, done
 			t.Fatalf("round %d: the start asked again: %+v, %v; want the question what became of the old runs", round, c, err)
 		}
-		if _, _, err := r.be.CancelMatching(r.ctx, engine.RunQuery{}); err != nil {
+		if _, _, err := r.be.CancelMatching(r.ctx, backend.RunQuery{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -215,7 +215,7 @@ func TestAStoppedChildAsksBesideItsSiblings(t *testing.T) {
 	e := pgOnly(t)
 	r := newDeadRig(t, e)
 	p := r.running(nil)
-	var kids []engine.Claimed
+	var kids []backend.Claimed
 	var waits []journal.Waiting
 	for _, call := range []string{"a#0", "b#0"} {
 		r.called(p, call, string(p.Row.ID)+call)
@@ -256,7 +256,7 @@ func TestAStoppedChildAsksBesideItsSiblings(t *testing.T) {
 func TestAFamilyIsReadWithoutLocks(t *testing.T) {
 	r := newDeadRig(t, pgOnly(t))
 	p := r.running(nil)
-	var kids []engine.Claimed
+	var kids []backend.Claimed
 	for _, call := range []string{"a#0", "b#0"} {
 		putChildCall(t, r.ctx, r.be, p, call, journal.KindCall)
 		nr := childRun(p, call, string(p.Row.ID)+call, 0, 0)
@@ -270,7 +270,7 @@ func TestAFamilyIsReadWithoutLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}}
-	settle := func(c engine.Claimed) {
+	settle := func(c backend.Claimed) {
 		t.Helper()
 		s := failed
 		s.Run = c.Row.ID

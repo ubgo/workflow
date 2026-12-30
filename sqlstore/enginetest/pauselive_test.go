@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -53,7 +54,7 @@ func TestPauseWritesLiveRunsOnly(t *testing.T) {
 			row, err := eng.Get(ctx, h.Ref())
 			return err == nil && row.Status == journal.RunFailed
 		})
-		if err := eng.Pause(ctx, engine.PauseTarget{Flow: "pl"}); err != nil {
+		if err := eng.Pause(ctx, backend.PauseTarget{Flow: "pl"}); err != nil {
 			t.Fatal(err)
 		}
 		var touched int
@@ -74,7 +75,7 @@ func TestPauseWritesLiveRunsOnly(t *testing.T) {
 		if n := ran.Load(); n != before {
 			t.Fatalf("the reset run ran %d times while its flow was paused", n-before)
 		}
-		if err := eng.Unpause(ctx, engine.PauseTarget{Flow: "pl"}); err != nil {
+		if err := eng.Unpause(ctx, backend.PauseTarget{Flow: "pl"}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := h.Result(ctx); err != nil || got != 7 {

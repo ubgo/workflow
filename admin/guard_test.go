@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // pfail calls failing (flow charge) as a child: the child fails, then the
@@ -33,7 +34,7 @@ type guardCase struct {
 // onlyRun returns the one run of flow.
 func onlyRun(t *testing.T, eng *engine.Engine, wd *world, flow string) workflow.RunID {
 	t.Helper()
-	p, err := eng.Query(wd.ctx, engine.RunQuery{Flow: flow})
+	p, err := eng.Query(wd.ctx, backend.RunQuery{Flow: flow})
 	if err != nil || len(p.Runs) != 1 {
 		t.Fatalf("runs of %s: %+v %v", flow, p, err)
 	}

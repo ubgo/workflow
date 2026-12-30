@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -20,7 +20,7 @@ func init() {
 
 // behind makes a holder of the key's one slot and one waiter for it per flow
 // named, in that order.
-func (f *fixture) behind(key journal.LimitKey, flows ...string) (holder engine.Claimed, waiters []workflow.RunID) {
+func (f *fixture) behind(key journal.LimitKey, flows ...string) (holder backend.Claimed, waiters []workflow.RunID) {
 	f.t.Helper()
 	holder = f.claimOne("holder", f.one("holder"))
 	if !f.admit(holder, nil, key) {
@@ -53,7 +53,7 @@ func limitsLifted(t *testing.T, h Harness) {
 		flows[i] = "job"
 	}
 	f.behind(key, flows...)
-	f.no("lift the limit", lim.SetLimit(f.ctx, key.Key, engine.NoLimit))
+	f.no("lift the limit", lim.SetLimit(f.ctx, key.Key, backend.NoLimit))
 	started := 0
 	for cs := f.claim("n1", 100, "job"); len(cs) > 0; cs = f.claim("n1", 100, "job") {
 		for _, c := range cs {
@@ -74,7 +74,7 @@ func limitsLifted(t *testing.T, h Harness) {
 func limitsMovedOffer(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
-	m, ok := f.be.(engine.Mover)
+	m, ok := f.be.(backend.Mover)
 	if !ok {
 		t.Skip("moves no runs")
 	}
