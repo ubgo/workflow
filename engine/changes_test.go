@@ -252,7 +252,8 @@ func TestOneWriteTellsEveryRun(t *testing.T) {
 			var ns notices
 			r := newRig(t, engine.Observe(func(o journal.Observed) {
 				if o.Status == journal.RunQueued {
-					time.Sleep(20 * time.Millisecond) // whoever woke the run tells it late
+					// whoever woke the run tells it late: after the pass it woke
+					within(waitMax, func() bool { return ns.count(o.Run, journal.RunRunning) >= 2 })
 				}
 				ns.observe(o)
 			}))

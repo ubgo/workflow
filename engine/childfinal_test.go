@@ -85,8 +85,8 @@ func TestRefusalIsFinal(t *testing.T) {
 	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "s#0"}); err != nil {
 		t.Fatal(err)
 	}
-	r.eventually("refused", func() bool { return refusals.Load() >= 1 })
-	time.Sleep(50 * time.Millisecond)
+	// the pass that was refused is over: it waits for a's end
+	r.eventually("refused", func() bool { return refusals.Load() >= 1 && r.status(h.Ref()) == journal.RunWaiting })
 	close(release)
 	if _, err := h.Result(r.ctx); err != nil {
 		t.Fatal(err)
@@ -294,7 +294,8 @@ func TestRefusedWhileTheOldAttemptRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.eventually("the child asked to stop", func() bool { return r.runsOf("rr-k3")[0].CancelAsked })
-	time.Sleep(100 * time.Millisecond) // passes of the parent that would tell it too soon
+	// the reset made the parent due: its pass, which would tell it too soon, is over
+	r.eventually("the parent's pass", func() bool { s := r.status(h.Ref()); return s == journal.RunWaiting || s.Stopped() })
 	if s := r.status(h.Ref()); s.Stopped() {
 		t.Errorf("the parent is %s while its child still works", s)
 	}

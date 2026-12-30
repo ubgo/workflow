@@ -32,12 +32,11 @@ func (b *raced) Get(ctx context.Context, ref workflow.RunRef) (engine.RunRow, er
 
 func (b *raced) Cancel(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
 	cs, err := b.Backend.Cancel(ctx, id)
-	for b.settled && err == nil && ctx.Err() == nil {
-		row, gerr := b.Backend.Get(ctx, workflow.RunRef{ID: id})
-		if gerr != nil || row.Status == journal.RunCancelled {
-			break
-		}
-		time.Sleep(time.Millisecond)
+	if b.settled && err == nil {
+		within(waitMax, func() bool {
+			row, gerr := b.Backend.Get(ctx, workflow.RunRef{ID: id})
+			return gerr != nil || row.Status == journal.RunCancelled || ctx.Err() != nil
+		})
 	}
 	return cs, err
 }

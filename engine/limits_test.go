@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
@@ -38,13 +37,20 @@ func (g *gauge) max() int {
 	return g.most
 }
 
-// busy is a flow whose one call sits in the gauge for a while.
-func busy(name string, g *gauge) workflow.Flow[in, out] {
+// sit stays in the gauge until another comes in beside it, or the worker looked
+// for one three times: then none that is due may come.
+func (g *gauge) sit(ctx context.Context, b *looks) {
+	g.in()
+	defer g.out()
+	from := b.of("n")
+	within(waitMax, func() bool { return g.max() > 1 || b.of("n") >= from+3 || ctx.Err() != nil })
+}
+
+// busy is a flow whose one call sits in the gauge.
+func busy(name string, g *gauge, b *looks) workflow.Flow[in, out] {
 	return workflow.Define(name, func(ctx workflow.Ctx, v in) (out, error) {
-		return workflow.Run(ctx, "work", func(context.Context) (out, error) {
-			g.in()
-			defer g.out()
-			time.Sleep(30 * time.Millisecond)
+		return workflow.Run(ctx, "work", func(ctx context.Context) (out, error) {
+			g.sit(ctx, b)
 			return out{N: 1}, nil
 		})
 	})
@@ -74,11 +80,12 @@ func allDone(r *rig, hs []workflow.Handle[out]) {
 
 // A LimitBy cap of 1 runs the runs of one key one at a time.
 func TestLimitOneAtATime(t *testing.T) {
-	r := newRig(t)
+	r, b := newLooksRig(t)
 	g := &gauge{}
-	fl := busy("lim-one", g).LimitBy(1, func(in) string { return "lim-one:k" })
+	fl := busy("lim-one", g, b).LimitBy(1, func(in) string { return "lim-one:k" })
+	hs := startAll(r, fl, "a", "b", "c", "d", "e") // before the worker: all are due when the first one works
 	r.worker(r.eng, defs(fl))
-	allDone(r, startAll(r, fl, "a", "b", "c", "d", "e"))
+	allDone(r, hs)
 	if g.max() != 1 {
 		t.Fatalf("%d ran at once under a limit of 1", g.max())
 	}
@@ -108,16 +115,18 @@ func TestSkipWhenFull(t *testing.T) {
 
 // SetLimit Max(0) stops a key; NoLimit frees it.
 func TestSetLimitStopsAndFrees(t *testing.T) {
-	r := newRig(t)
+	r, b := newLooksRig(t)
 	g := &gauge{}
-	fl := busy("lim-set", g).LimitBy(1, func(in) string { return "lim-set:k" })
+	fl := busy("lim-set", g, b).LimitBy(1, func(in) string { return "lim-set:k" })
 	r.worker(r.eng, defs(fl))
 	if err := r.eng.SetLimit(r.ctx, "lim-set:k", engine.Max(0)); err != nil {
 		t.Fatal(err)
 	}
 	hs := startAll(r, fl, "a", "b", "c")
 	r.idle(r.eng)
-	time.Sleep(100 * time.Millisecond)
+	if !b.more(r.ctx, 5, "n") {
+		t.Fatal("the worker looks no more")
+	}
 	for _, h := range hs {
 		if s := r.status(h.Ref()); s != journal.RunQueued {
 			t.Fatalf("a run under Max(0) is %s", s)
@@ -138,14 +147,11 @@ func TestSetLimitStopsAndFrees(t *testing.T) {
 // MaxOf answers per key at admission: NoLimit admits every run, Max(0) none,
 // and an error keeps the LimitBy maximum on a key's first admission.
 func TestMaxOf(t *testing.T) {
-	r := newRig(t)
+	r, b := newLooksRig(t)
 	gs := map[string]*gauge{"free": {}, "pro": {}, "err": {}}
 	fl := workflow.Define("lim-maxof", func(ctx workflow.Ctx, v in) (out, error) {
-		return workflow.Run(ctx, "work", func(context.Context) (out, error) {
-			g := gs[v.ID[:len(v.ID)-1]]
-			g.in()
-			defer g.out()
-			time.Sleep(40 * time.Millisecond)
+		return workflow.Run(ctx, "work", func(ctx context.Context) (out, error) {
+			gs[v.ID[:len(v.ID)-1]].sit(ctx, b)
 			return out{}, nil
 		})
 	}).LimitBy(1, func(v in) string { return "plan:" + v.ID[:len(v.ID)-1] })
@@ -160,10 +166,10 @@ func TestMaxOf(t *testing.T) {
 		}
 		return engine.Limit{}, errors.New("settings table down")
 	}
-	r.worker(r.eng, defs(fl), engine.MaxOf("plan:", answer))
-	free := startAll(r, fl, "free1")
+	free := startAll(r, fl, "free1") // all before the worker: they are due together
 	pro := startAll(r, fl, "pro1", "pro2", "pro3")
 	bad := startAll(r, fl, "err1", "err2", "err3")
+	r.worker(r.eng, defs(fl), engine.MaxOf("plan:", answer))
 	allDone(r, pro)
 	allDone(r, bad)
 	if gs["pro"].max() < 2 {
@@ -201,7 +207,7 @@ func TestReleaseWhileWaiting(t *testing.T) {
 		release bool
 	}{{"release", true}, {"hold", false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t)
+			r, looked := newLooksRig(t)
 			approve := workflow.NewSignal[string]("approve")
 			var opts []workflow.LimitOption
 			if tc.release {
@@ -216,7 +222,9 @@ func TestReleaseWhileWaiting(t *testing.T) {
 				allDone(r, []workflow.Handle[out]{b})
 			} else {
 				r.idle(r.eng)
-				time.Sleep(100 * time.Millisecond)
+				if !looked.more(r.ctx, 5, "n") {
+					t.Fatal("the worker looks no more")
+				}
 				if s := r.status(b.Ref()); s != journal.RunQueued {
 					t.Fatalf("the second run is %s while the first holds the slot", s)
 				}

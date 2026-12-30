@@ -224,8 +224,9 @@ func groupTakeBack(t *testing.T, h Harness) {
 		t.Fatalf("reset of a failed child before Done: %v", err)
 	}
 	close(gates[1]) // the other child ends while the reset one runs again
+	// the write that ends a child wakes the parent whose group it closes: from
+	// here on the parent waits, or it never will again
 	r.until("the other child to end", func() bool { return r.doneChildren("grp-tb-child") == 1 })
-	time.Sleep(50 * time.Millisecond)
 	if row, err := r.eng.Get(r.ctx, hd.Ref()); err != nil || row.Status != journal.RunWaiting {
 		t.Fatalf("the parent is %s (%v) while a child it waits for runs again, want waiting: the withdrawn end closed the group", row.Status, err)
 	}

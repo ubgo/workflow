@@ -118,7 +118,7 @@ func TestForwardVoidAskedAgainAfterALateCharge(t *testing.T) {
 	v, _ := r.eng.Export(r.ctx, h.Ref())
 	child := workflow.RunRef{Flow: "ra-pay", ID: v.Children[0].Run}
 	r.eventually("the child stops", func() bool { s := r.status(child); return s == workflow.StatusCancelled || s == workflow.StatusDone })
-	time.Sleep(5 * time.Millisecond)
+	r.idle(r.eng)
 
 	refused := func(when string) {
 		err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "pay#0"})
@@ -178,8 +178,9 @@ func TestForwardChargeBetweenTwoCompensations(t *testing.T) {
 				k, _ := workflow.CallKey(ctx)
 				b.void(k)
 				close(release)
-				r.eventually("tip", func() bool { return b.standing() == 1 })
-				time.Sleep(50 * time.Millisecond)
+				if !within(waitMax, func() bool { return b.standing() == 1 && r.runsOf("rb-tip")[0].Status == journal.RunDone }) {
+					t.Error("the tip was not charged")
+				}
 				return out{}, nil
 			}}, v)
 			_, _ = workflow.Do(c, "points", keyedFn{"points", func(ctx context.Context, v in) (out, error) { return out{}, nil }}, v)
@@ -191,7 +192,7 @@ func TestForwardChargeBetweenTwoCompensations(t *testing.T) {
 	h, _ := order.Start(r.ctx, r.eng, in{ID: "o1"})
 	_, err := h.Result(r.ctx)
 	t.Log("attempt 1:", err)
-	time.Sleep(20 * time.Millisecond)
+	r.idle(r.eng)
 	err = r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "courier#0"})
 	var no *journal.ForwardError
 	if !errors.As(err, &no) || len(no.Why) != 2 {

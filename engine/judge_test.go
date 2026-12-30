@@ -103,13 +103,10 @@ func TestAChildThatWentOnAfterTheReset(t *testing.T) {
 		paid, _ := workflow.LastCall(ctx)
 		if _, err = workflow.Run(ctx, "courier", func(ctx context.Context) (out, error) {
 			if phase.Load() == 1 && armed.CompareAndSwap(0, 1) {
-				for { // the order's own pass may not have parked yet
+				within(waitMax, func() bool { // the order's own pass may not have parked yet
 					resetErr = r.eng.Reset(r.ctx, ref, journal.ResetRequest{From: "pay#0"})
-					if !errors.Is(resetErr, journal.ErrLeaseLost) || r.ctx.Err() != nil {
-						break
-					}
-					time.Sleep(time.Millisecond)
-				}
+					return !errors.Is(resetErr, journal.ErrLeaseLost)
+				})
 			}
 			return fails(1)(ctx)
 		}, workflow.ReadOnly()); err != nil {

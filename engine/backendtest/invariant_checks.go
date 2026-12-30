@@ -45,10 +45,9 @@ func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Cont
 			iw.mu.Lock()
 			iw.stalls++
 			iw.mu.Unlock()
-			time.Sleep(invStall)
-		} else {
-			time.Sleep(pause)
+			pause = invStall
 		}
+		time.Sleep(pause) // work that takes time: a stall outlives a lease that runs out on the real clock
 		leave()
 		close(left)
 		invSeq.Lock()

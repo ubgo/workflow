@@ -87,18 +87,28 @@ func (f *fixture) wait(d time.Duration) {
 		fc.Advance(d)
 		return
 	}
-	time.Sleep(d)
+	time.Sleep(d) // the backend reads a clock of its own, which only time moves
 }
 
 // poll waits on the wall clock until cond holds: what it waits for is done by
 // an engine's workers.
 func poll(t *testing.T, limit time.Duration, what string, cond func() bool) {
 	t.Helper()
+	if !within(limit, cond) {
+		t.Fatalf("still not so after %s: %s", limit, what)
+	}
+}
+
+// within is poll for a goroutine that may not end the test: it reports whether
+// cond held before limit was over. Its pause is what keeps every wait here from
+// spinning.
+func within(limit time.Duration, cond func() bool) bool {
 	for end := time.Now().Add(limit); !cond(); time.Sleep(2 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("still not so after %s: %s", limit, what)
+			return false
 		}
 	}
+	return true
 }
 
 // newRun is a run of a flow pinned to version 1, keyed when key is not "".

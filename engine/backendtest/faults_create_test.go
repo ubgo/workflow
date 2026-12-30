@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -64,22 +65,26 @@ var createFaults = []fault{
 		}}
 	}},
 	{"a key is looked up before the write", []string{"create/racing-starts-of-one-key"}, func(b *memory.Backend) on {
+		var looked atomic.Int32
 		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
 			for i, r := range runs {
 				if _, err := b.Get(ctx, workflow.RunRef{Flow: r.Flow, Key: r.Key}); errors.Is(err, journal.ErrNotFound) {
-					time.Sleep(20 * time.Millisecond)
-					runs[i].Key = "" // it saw no run of the key, so it makes one
+					looked.Add(1)
+					backendtest.Within(20*time.Second, func() bool { return looked.Load() > 1 }) // another start of the race looks before this one writes
+					runs[i].Key = ""                                                             // it saw no run of the key, so it makes one
 				}
 			}
 			return b.Create(ctx, runs...)
 		}}
 	}},
 	{"a full limit is looked up before the write", []string{"create/skip-when-full-is-one-write"}, func(b *memory.Backend) on {
+		var looked atomic.Int32
 		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
 			if err := fullNow(ctx, b, runs); err != nil {
 				return nil, err
 			}
-			time.Sleep(20 * time.Millisecond)
+			looked.Add(1)
+			backendtest.Within(20*time.Second, func() bool { return looked.Load() > 1 }) // as above
 			for i := range runs {
 				for j := range runs[i].Limits {
 					runs[i].Limits[j].SkipWhenFull = false

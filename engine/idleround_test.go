@@ -19,18 +19,21 @@ import (
 // already found quiet: whichever of them is asked first.
 func TestIdleOverSeveralWorkers(t *testing.T) {
 	for _, servesNextFirst := range []bool{true, false} {
-		r := newRig(t)
-		var done atomic.Bool
+		r, b := newLooksRig(t)
+		var done, asked atomic.Bool
+		// Idle was asked, and each worker looked a few times since: an Idle that
+		// does not see the work under way has returned, or taken a worker for quiet.
+		looked := func(c context.Context) { within(waitMax, asked.Load); b.more(c, 3, "n", "n/2") }
 		next := workflow.Define("next", func(ctx workflow.Ctx, _ string) (string, error) {
-			return workflow.Run(ctx, "s", func(context.Context) (string, error) {
-				time.Sleep(100 * time.Millisecond)
+			return workflow.Run(ctx, "s", func(c context.Context) (string, error) {
+				looked(c)
 				done.Store(true)
 				return "x", nil
 			})
 		})
 		first := workflow.Define("first", func(ctx workflow.Ctx, _ string) (string, error) {
 			return workflow.Run(ctx, "s", func(c context.Context) (string, error) {
-				time.Sleep(50 * time.Millisecond)
+				looked(c)
 				_, err := next.Start(c, r.eng, "x")
 				return "", err
 			})
@@ -45,6 +48,7 @@ func TestIdleOverSeveralWorkers(t *testing.T) {
 		if _, err := first.Start(r.ctx, r.eng, "x"); err != nil {
 			t.Fatal(err)
 		}
+		asked.Store(true)
 		r.idle(r.eng)
 		if !done.Load() {
 			t.Errorf("next served first %v: Idle returned with work due or executing", servesNextFirst)
@@ -141,17 +145,6 @@ func TestIdleWaitsOutAFailedTick(t *testing.T) {
 	}
 }
 
-// looks is a backend that tells when a claim begins.
-type looks struct {
-	*memory.Backend
-	begun atomic.Int64
-}
-
-func (b *looks) Claim(ctx context.Context, q engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
-	b.begun.Add(1)
-	return b.Backend.Claim(ctx, q)
-}
-
 // Once Idle returned on a fake clock no worker looks for work by itself: a
 // clock moved then never jumps past a claim under way, which would take the
 // lease of the run it claims with it and leave that run running.
@@ -170,7 +163,7 @@ func TestIdleLeavesNoLookUnderWay(t *testing.T) {
 			}
 			r.idle(r.eng)
 			n := b.begun.Load()
-			time.Sleep(time.Millisecond) // a look left behind begins in this time
+			time.Sleep(time.Millisecond) // nothing tells of a look that does not come: one left behind begins in this time
 			if more := b.begun.Load() - n; more != 0 {
 				t.Fatalf("%d workers, call %d: %d looks began after Idle returned", workers, i, more)
 			}
@@ -178,41 +171,46 @@ func TestIdleLeavesNoLookUnderWay(t *testing.T) {
 	}
 }
 
-// slowFor is a backend whose claims for one flow take a while.
+// slowFor is a backend on which, once slow is set, a claim of the node "n"
+// takes as long as two looks of the node "n/2".
 type slowFor struct {
-	*memory.Backend
-	flow string
+	*looks
+	slow atomic.Bool
 }
 
-func (b slowFor) Claim(ctx context.Context, q engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
-	if _, ok := q.Flows[b.flow]; ok {
-		time.Sleep(30 * time.Millisecond)
+func (b *slowFor) Claim(ctx context.Context, q engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+	if q.Node == "n" && b.slow.Load() {
+		b.more(ctx, 2, "n/2")
 	}
-	return b.Backend.Claim(ctx, q)
+	return b.looks.Claim(ctx, q)
 }
 
 // A pass that ran before Idle was called starts a run for a worker already
 // found quiet, whose claim has not come back when the pass's own worker is.
 func TestIdleAfterAPassThatWasRunning(t *testing.T) {
 	r := newRig(t)
-	r.eng = engine.New(slowFor{r.be, "next"}, engine.Poll(5*time.Millisecond), engine.Log(r.log))
+	b := &slowFor{looks: &looks{Backend: r.be}}
+	r.eng = engine.New(b, engine.Poll(5*time.Millisecond), engine.Log(r.log), engine.Node("n"))
 	entered := make(chan struct{})
-	var done atomic.Bool
+	var done, asked atomic.Bool
 	next := workflow.Define("next", func(workflow.Ctx, string) (string, error) { done.Store(true); return "", nil })
 	first := workflow.Define("first", func(ctx workflow.Ctx, _ string) (string, error) {
 		return workflow.Run(ctx, "s", func(c context.Context) (string, error) {
 			close(entered)
-			time.Sleep(200 * time.Millisecond)
+			within(waitMax, asked.Load)
+			b.more(c, 3, "n", "n/2") // Idle was asked, and has found next's worker quiet
+			b.slow.Store(true)
 			_, err := next.Start(c, r.eng, "x")
 			return "", err
 		})
 	})
-	r.worker(r.eng, []workflow.Definition{next})
-	r.worker(r.eng, []workflow.Definition{first})
+	r.worker(r.eng, []workflow.Definition{next})  // the node n
+	r.worker(r.eng, []workflow.Definition{first}) // the node n/2
 	if _, err := first.Start(r.ctx, r.eng, "x"); err != nil {
 		t.Fatal(err)
 	}
 	recv(t, entered, "the step")
+	asked.Store(true)
 	r.idle(r.eng)
 	if !done.Load() {
 		t.Error("Idle returned while the run the pass started was due")

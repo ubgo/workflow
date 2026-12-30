@@ -172,7 +172,8 @@ func TestResetWhileTheChildRuns(t *testing.T) {
 				if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: from}); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(50 * time.Millisecond) // the parent's next pass finds the child running
+				// the parent's next pass finds the child running, and waits for it
+				r.eventually("the parent's pass", func() bool { s := r.status(h.Ref()); return s == journal.RunWaiting || s.Stopped() })
 				close(release)
 				if got, err := h.Result(r.ctx); err != nil || got.N != 2 {
 					t.Fatalf("result %+v, %v; want both done", got, err)

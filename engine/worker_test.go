@@ -86,7 +86,7 @@ func TestStartOnly(t *testing.T) {
 // Drain lets the running pass finish while claiming nothing new, then
 // Start returns nil.
 func TestDrain(t *testing.T) {
-	r := newRig(t)
+	r, b := newLooksRig(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var n atomic.Int32
 	fl := workflow.Define("drain", func(ctx workflow.Ctx, v in) (out, error) {
@@ -111,12 +111,14 @@ func TestDrain(t *testing.T) {
 	recv(t, entered, "the step")
 	drained := make(chan error, 1)
 	go func() { drained <- w.Drain(r.ctx) }()
-	time.Sleep(20 * time.Millisecond)
+	r.eventually("the drain to stop claims", func() bool { return b.full.Load() > 0 })
 	h2, err := fl.Start(r.ctx, r.eng, in{ID: "b"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(80 * time.Millisecond)
+	if !b.more(r.ctx, 5, "n") {
+		t.Fatal("the worker looks no more while it drains")
+	}
 	select {
 	case err := <-drained:
 		t.Fatalf("Drain returned %v while a pass ran", err)

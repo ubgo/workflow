@@ -143,19 +143,12 @@ func (iw *invWorld) finish(ctx context.Context) {
 			iw.failf("final signal %s: %v", id, err)
 		}
 	}
-	deadline := time.Now().Add(invEndLimit)
-	for {
-		open := iw.open(ctx)
-		if len(open) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			for _, r := range open[:min(len(open), 10)] {
-				iw.failf("run lost: %s (%s) is %s, due %v, waits %v, needs %v", r.ID, r.Flow, r.Status, r.DueAt, r.Waits, r.NeedsKey)
-			}
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+	var open []engine.RunRow
+	if within(invEndLimit, func() bool { open = iw.open(ctx); return len(open) == 0 }) {
+		return
+	}
+	for _, r := range open[:min(len(open), 10)] {
+		iw.failf("run lost: %s (%s) is %s, due %v, waits %v, needs %v", r.ID, r.Flow, r.Status, r.DueAt, r.Waits, r.NeedsKey)
 	}
 }
 

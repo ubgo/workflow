@@ -21,7 +21,10 @@ func (iw *invWorld) chaos(ctx context.Context, d time.Duration) int {
 		defer close(swept)
 		for sctx.Err() == nil {
 			iw.sweep(sctx)
-			time.Sleep(50 * time.Millisecond)
+			select {
+			case <-sctx.Done():
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
 	}()
 	defer func() { stop(); <-swept }()
@@ -46,7 +49,7 @@ func (iw *invWorld) chaos(ctx context.Context, d time.Duration) int {
 		default:
 			iw.signalOne(ctx)
 		}
-		time.Sleep(time.Duration(1+op%4) * time.Millisecond)
+		time.Sleep(time.Duration(1+op%4) * time.Millisecond) // the pace of the operations: they come at random times of the passes
 	}
 	return n
 }

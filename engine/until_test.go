@@ -123,14 +123,17 @@ func TestAWaitForASlotIsNoLateTry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond) // twenty polls: b is claimed and refused
+	r.eventually("b claimed and refused", func() bool {
+		row, err := r.eng.Get(r.ctx, b.Ref())
+		return err == nil && row.FullKey != "" && row.Status == journal.RunQueued
+	})
 	r.fk.Advance(66 * time.Minute)
 	close(free)
 	recv(t, began, "b")
-	for i := 0; tries.Load() < 2 && i < 200; i++ { // each round lets its second try come due
-		time.Sleep(20 * time.Millisecond)
+	r.eventually("b's second try", func() bool { // each round lets it come due
 		r.fk.Advance(time.Second)
-	}
+		return tries.Load() >= 2
+	})
 	for h, want := range map[workflow.Handle[string]]string{a: "ok a", b: "ok b"} {
 		if out, err := h.Result(r.ctx); out != want || err != nil {
 			t.Errorf("%q %v, want %q", out, err, want)

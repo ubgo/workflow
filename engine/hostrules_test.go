@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -259,19 +260,20 @@ func TestStopDuringAdmissionIsDueNow(t *testing.T) {
 // Two workers of one engine that serve different versions of a flow do not
 // overwrite each other's record, so the current version stands still.
 func TestTwoWorkersOfOneEngineAreTwoNodes(t *testing.T) {
-	r := newRig(t)
+	r, b := newLooksRig(t)
 	mk := func(v int) workflow.Definition {
 		return workflow.Define("rv-v", func(ctx workflow.Ctx, i in) (out, error) { return out{N: v}, nil }, workflow.Version(v))
 	}
 	r.worker(r.eng, defs(mk(1)))
 	r.worker(r.eng, defs(mk(2)))
-	time.Sleep(300 * time.Millisecond)
+	const rounds = 30 // looks of the two together: each says which versions its node serves
+	r.eventually("the looks of both workers", func() bool { return b.begun.Load() >= rounds })
 	fv, err := r.eng.FlowVersions(r.ctx, "rv-v")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(fv.Log) > 3 {
-		t.Errorf("the current version flapped %d times in 300ms", len(fv.Log))
+		t.Errorf("the current version flapped %d times in %d looks", len(fv.Log), rounds)
 	}
 }
 
@@ -285,7 +287,11 @@ func TestLongPollLosesNoTick(t *testing.T) {
 	r.idle(eng)
 	for range 120 {
 		r.fk.Advance(time.Minute)
-		time.Sleep(3 * time.Millisecond)
+		// what the minute made due is over and the loop waits for its next poll. An
+		// Idle would wake it, and the test is about a worker nothing wakes.
+		r.eventually("the loop parked", func() bool {
+			return r.fk.Pending() == 1 && !slices.ContainsFunc(r.runsOf("rv-poll"), func(w engine.RunRow) bool { return !w.Status.Ended() })
+		})
 	}
 	r.idle(eng)
 	if n := len(r.runsOf("rv-poll")); n != 2 {
