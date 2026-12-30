@@ -13,7 +13,7 @@ import (
 // from the state by stateRow.
 var rowFromMeta = map[string]bool{
 	"Records": true, "KeepKey": true, "LibraryKey": true, "Tick": true, "Queue": true,
-	"Priority": true, "Source": true, "LeaseEnd": true, "Node": true,
+	"Priority": true, "Source": true, "LeaseEnd": true, "Node": true, "FullKey": true,
 }
 
 // rowStateName maps a RunRow field to the RunState field it is read from,

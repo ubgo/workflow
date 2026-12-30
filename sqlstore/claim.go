@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -217,15 +218,7 @@ func (b *Backend) candidates(x *sqlTx, req engine.ClaimRequest, now time.Time, n
 			}
 		}
 	}
-	slices.SortFunc(got, func(a, b candidate) int {
-		if a.rank != b.rank {
-			return cmp(a.rank, b.rank)
-		}
-		if a.at != b.at {
-			return cmp(a.at, b.at)
-		}
-		return strings.Compare(a.id, b.id)
-	})
+	slices.SortFunc(got, candidate.compare)
 	out := make([]workflow.RunID, 0, min(n, len(got)))
 	for _, c := range got[:min(n, len(got))] {
 		out = append(out, workflow.RunID(c.id))
@@ -240,14 +233,9 @@ type candidate struct {
 	at   int64
 }
 
-func cmp(a, b int64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
+// compare is the order runs are claimed in.
+func (c candidate) compare(d candidate) int {
+	return cmp.Or(cmp.Compare(c.rank, d.rank), cmp.Compare(c.at, d.at), strings.Compare(c.id, d.id))
 }
 
 // better counts the rows already read whose rank comes before r.

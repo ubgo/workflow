@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -100,7 +101,7 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 	}
 	slices.SortFunc(vs, func(a, b victim) int {
 		if a.ended != b.ended {
-			return cmp(a.ended, b.ended)
+			return cmp.Compare(a.ended, b.ended)
 		}
 		return strings.Compare(a.id, b.id)
 	})

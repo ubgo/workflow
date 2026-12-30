@@ -142,6 +142,12 @@ var limitFaults = []fault{
 			s.DueAt = time.Unix(0, 0).UTC()
 		}
 	}})},
+	{"a run that went on with another input is not claimed", []string{"limits/a-refusal-leaves-a-continued-run-alone"}, func(b *memory.Backend) on {
+		return on{claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+			cs, gone, err := b.Claim(ctx, r)
+			return slices.DeleteFunc(cs, func(c engine.Claimed) bool { return c.Row.Generation > 1 }), gone, err
+		}}
+	}},
 	{"a second worker of an engine finds no run", []string{"worker/stops-claiming-and-is-taken-back"}, func(b *memory.Backend) on {
 		return on{claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 			if strings.HasSuffix(r.Node, "/2") {

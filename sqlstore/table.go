@@ -170,6 +170,9 @@ type rowMeta struct {
 	holder     string
 	holds      int64 // limit slots held
 	named      bool  // the run named a limit key once (the named column)
+	stale      bool  // and its version or its generation is another since (namedStale)
+	pin        int   // the state's, as last read or written, for stale
+	generation int
 	source     string
 	letGo      bool   // the let_go column (journal.RunState.LetGo)
 	madeBy     string // the run whose call or body made this one; "" none
@@ -194,7 +197,30 @@ func (m *rowMeta) untouched(blob []byte) bool {
 	}
 	now := *m
 	now.read, now.recs, now.written = nil, nil, nil
+	now.pin, now.generation = m.read.meta.pin, m.read.meta.generation // in the blob
 	return reflect.DeepEqual(now, m.read.meta)
+}
+
+// The values of the named column beside 0 (tables.go).
+const (
+	namedOnce = 1
+	// namedStale: a move, an upgrade or a new generation came since, so the keys
+	// in the run's limit rows may not be its keys any more. Its next admission
+	// names them again.
+	namedStale = 2
+)
+
+// namedCol is the run's named column, as st is written.
+func (m *rowMeta) namedCol(st *journal.RunState) int64 {
+	m.stale = m.named && (m.stale || !m.created && (m.pin != st.Pin || m.generation != st.Generation))
+	m.pin, m.generation = st.Pin, st.Generation
+	switch {
+	case m.stale:
+		return namedStale
+	case m.named:
+		return namedOnce
+	}
+	return 0
 }
 
 // kept reports whether the run's key names it after it ends.
@@ -528,6 +554,7 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 		return nil, &unreadableError{run: id, err: err}
 	}
 	st.LetGo = m.letGo
+	m.pin, m.generation = st.Pin, st.Generation
 	x.track(id, st, m)
 	return st, nil
 }
@@ -602,7 +629,8 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	}
 	m.priority = -m.priority
 	m.ended = journal.RunStatus(status).Stopped()
-	m.keepKey, m.library, m.paused, m.named = keep == 1, lib == 1, paused == 1, named == 1
+	m.keepKey, m.library, m.paused, m.named = keep == 1, lib == 1, paused == 1, named != 0
+	m.stale = named == namedStale
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
 	m.deadAt, m.letGo = dead.Int64, letGo.Int64 == 1
 	m.wasBlocked, m.woken, m.madeBy = m.blocked, woken.String, madeBy.String
@@ -910,7 +938,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 		x.due = true
 	}
 	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needs, -m.priority,
-		boolInt(m.paused), blocked, woken, partOf(m.queue, needs, st.Flow, st.Pin), len(st.Calls), madeBy, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(m.named), boolInt(st.CancelAsked), dead, parent, m.source, m.tick,
+		boolInt(m.paused), blocked, woken, partOf(m.queue, needs, st.Flow, st.Pin), len(st.Calls), madeBy, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, m.namedCol(st), boolInt(st.CancelAsked), dead, parent, m.source, m.tick,
 		nanos(st.Created), nanos(st.Ended), 0, nil, oldGen, letGo, blob, string(st.Run)}
 	if !m.created && sameCols(m.written, cols) {
 		return nil // written by this transaction already, unchanged since

@@ -17,6 +17,7 @@ func init() {
 	register("limits/who-waits-and-who-holds", limitsWho)
 	register("limits/a-parent-that-gives-way-blocks-no-child", limitsParent)
 	register("limits/a-refusal-leaves-a-moved-run-alone", limitsMovedAside)
+	register("limits/a-refusal-leaves-a-continued-run-alone", limitsContinuedAside)
 	register("limits/runs-asked-again-let-others-pass", limitsAskedAgain)
 }
 
@@ -200,6 +201,31 @@ func limitsMovedAside(t *testing.T, h Harness) {
 		if !f.admit(cs[0], nil) {
 			t.Fatal("the moved run was refused with no key")
 		}
+	}
+}
+
+// limitsContinuedAside: nor for a run that went on with another input
+// (ContinueAsNew) since it named its keys: that input may name others.
+func limitsContinuedAside(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lim := f.limiter()
+	key := journal.LimitKey{Key: "account", Max: 1, ReleaseWhileWaiting: true}
+	refused := f.claimOne("post", f.one("post"))
+	on := f.claimOne("post", f.one("post"))
+	if !f.admit(on, nil, key) {
+		t.Fatal("the first run of the key was refused")
+	}
+	f.settle(on, next("i_second"))
+	f.no("set limit", lim.SetLimit(f.ctx, key.Key, engine.Max(0)))
+	if f.admit(refused, nil, key) {
+		t.Fatal("a run was admitted under Max(0)")
+	}
+	cs := f.claim("n1", 5, "post")
+	if len(cs) != 1 || cs[0].Row.ID != on.Row.ID {
+		t.Fatalf("claim took %v after a run of the key was refused, want the run that went on with another input", ids(cs))
+	}
+	if !f.admit(cs[0], nil) {
+		t.Fatal("a run was refused with no key")
 	}
 }
 

@@ -138,9 +138,9 @@ func runsTable() decl.Table {
 			decl.Null("holder", decl.Name),
 			// holds counts the limit slots the run holds (run_limits.held).
 			decl.Col("holds", decl.Int),
-			// named is 1 on a run that ever named a limit key. Nothing reads it
-			// yet: a later release leaves the limit rows of any other run alone,
-			// and may only trust it if every release before it wrote it.
+			// named is 0 on a run that never named a limit key (else namedOnce or
+			// namedStale). A later release leaves the limit rows of such a run
+			// alone, and may only trust it if every release before it wrote it.
 			decl.Col("named", decl.Int),
 			decl.Col("cancel_asked", decl.Int),
 			// dead_at is the lease's end of a running run that was asked to
@@ -319,7 +319,7 @@ func runLimitsTable() decl.Table {
 			decl.Col("live", decl.Int), // 1 while the run has not stopped: SkipWhenFull counts only these
 		},
 		Key:     decl.Keys("run", "key_hash"),
-		Indexes: []decl.Index{decl.Ix("key_hash", "live")},
+		Indexes: []decl.Index{decl.Ix("key_hash", "live", "held")},
 	}
 }
 

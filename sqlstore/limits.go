@@ -448,6 +448,7 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	x.rows[a.Run].stale = false
 	// Every cap is written before room is checked, the rows locked in key
 	// hash order so two admissions never wait on each other; room is then
 	// checked in the admission's own order, so the run waits for the first
@@ -515,9 +516,11 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 // key hash as waiting for it, as run is: a claim passes over them, and a free
 // slot wakes them in their order. Else a claim would take each of them, and have
 // each refused, before it got to a run of another key (design 6.8). Beside means
-// the same queue, needs, flow and priority: that is where the next claim looks,
-// and it is read from the claim index, so a refusal costs the same however many
-// runs wait for the key already. A run that holds a slot is left to its own
+// the same queue, needs, flow, priority and pin: that is where the next claim
+// looks, and it is read from the claim index, so a refusal costs the same however
+// many runs wait for the key already. A run of another pin may not be limited by
+// that key at all, and neither may one that was moved or went on with another
+// input since it named its keys (namedStale). A run that holds a slot is left to its own
 // admission (giveWay), one that waits for another key may be the one that key
 // woke, and one that is not due yet must not take a wake.
 func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
@@ -528,33 +531,23 @@ func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
 	s := x.s
 	t := s.name(tblRuns)
 	st := x.runs[run]
-	beside := "queue = ? AND needs = ? AND flow = ? AND rank = ?"
-	part := []any{m.queue, needsOf(st), st.Flow, -m.priority}
-	pins, err := x.distinctInt("pin", beside, part)
-	if err != nil {
-		return err
-	}
 	var recheck any
 	claim, args := "NULL", []any{hash}
 	if m.recheck != 0 {
 		recheck, claim = m.recheck, "CASE WHEN wake_at > ? THEN wake_at ELSE CAST(? AS BIGINT) END"
 		args = append(args, m.recheck, m.recheck)
 	}
-	args = append(append(args, recheck, m.outside), part...)
+	args = append(args, recheck, m.outside, m.queue, needsOf(st), st.Flow, -m.priority, st.Pin, nanos(now), setAsideMax, hash, hash, nanos(now))
 	of := ""
 	if s.pg() { // the marked rows alone: another claim may want the rest
 		of = " FOR UPDATE OF r SKIP LOCKED"
 	}
 	q := s.sql("UPDATE " + t + " SET blocked = ?, claim_at = " + claim + ", recheck_at = ?, outside = ? WHERE id IN (SELECT r.id FROM" +
-		" (SELECT id FROM " + t + " WHERE " + beside + " AND pin = ? AND claim_at <= ? ORDER BY claim_at, id LIMIT ?) d" +
+		" (SELECT id FROM " + t + " WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ? ORDER BY claim_at, id LIMIT ?) d" +
 		" JOIN " + s.name(tblRunLimits) + " l ON l.run = d.id AND l.key_hash = ? AND l.live = 1 AND l.held = 0 JOIN " + t + " r ON r.id = d.id" +
-		" WHERE r.status = 'queued' AND (r.blocked IS NULL OR r.blocked = ?) AND r.holds = 0 AND r.claim_at <= ?" + of + ")")
-	for _, pin := range pins {
-		if _, err := x.tx.ExecContext(x.ctx, q, append(slices.Clone(args), pin, nanos(now), setAsideMax, hash, hash, nanos(now))...); err != nil {
-			return err
-		}
-	}
-	return nil
+		" WHERE r.status = 'queued' AND (r.blocked IS NULL OR r.blocked = ?) AND r.holds = 0 AND r.named = 1 AND r.claim_at <= ?" + of + ")")
+	_, err = x.tx.ExecContext(x.ctx, q, args...)
+	return err
 }
 
 // setAsideMax bounds one setAside, which runs with the key's row locked.

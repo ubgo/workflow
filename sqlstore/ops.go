@@ -32,7 +32,9 @@ func (x *sqlTx) move(id workflow.RunID, version int) error {
 		return fmt.Errorf("%w: run %s", journal.ErrRunEnded, id)
 	}
 	st.Pin = version
-	x.rows[id].unblock() // the body of the new version may name other keys, or none
+	m := x.rows[id]
+	m.stale = m.named // the body of the new version may name other keys, or none
+	m.unblock()
 	return nil
 }
 
@@ -141,7 +143,7 @@ func (x *sqlTx) query(q engine.RunQuery, only ...string) (engine.RunPage, error)
 	// rows, in run order, joined to their runs, so the read never walks the
 	// runs that lack it (a plain scan by id did, on SQLite; 6.9). Any other
 	// label is one more probe of the index per run found.
-	from, order := s.name(tblRuns), "id"
+	from, order := s.name(tblRuns)+" r", "id"
 	for i, k := range names {
 		if i == 0 {
 			from = s.name(tblLabels) + " l JOIN " + s.name(tblRuns) + " r ON r.id = l.run"
@@ -153,10 +155,6 @@ func (x *sqlTx) query(q engine.RunQuery, only ...string) (engine.RunPage, error)
 		}
 		args = append(args, k, q.Labels[k])
 	}
-	cols := rowCols
-	if len(names) > 0 {
-		cols = "r." + strings.ReplaceAll(rowCols, ", ", ", r.")
-	}
 	chunk := 200
 	if q.Limit > 0 {
 		chunk = q.Limit + 1
@@ -164,7 +162,7 @@ func (x *sqlTx) query(q engine.RunQuery, only ...string) (engine.RunPage, error)
 	after := string(q.After)
 	for {
 		args[0] = after
-		rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT "+cols+" FROM "+from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+order+" LIMIT ?"),
+		rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT "+s.rowCols()+" FROM "+from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+order+" LIMIT ?"),
 			append(args, chunk)...)
 		if err != nil {
 			return page, err

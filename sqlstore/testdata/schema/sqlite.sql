@@ -30,7 +30,7 @@ CREATE INDEX "flowrunlabel_name_value_run" ON "flow_run_labels" ("name", "value"
 
 CREATE TABLE "flow_run_limits" ("run" TEXT NOT NULL, "key_hash" TEXT NOT NULL, "lkey" TEXT NOT NULL, "max_runs" INTEGER NOT NULL, "release_waiting" INTEGER NOT NULL, "held" INTEGER NOT NULL, "live" INTEGER NOT NULL, PRIMARY KEY ("run", "key_hash"));
 
-CREATE INDEX "flowrunlimit_key_hash_live" ON "flow_run_limits" ("key_hash", "live");
+CREATE INDEX "flowrunlimit_key_hash_live_held" ON "flow_run_limits" ("key_hash", "live", "held");
 
 CREATE TABLE "flow_runs" ("id" TEXT NOT NULL, "flow" TEXT NOT NULL, "run_key" TEXT NOT NULL, "key_hash" TEXT, "key_ref" TEXT, "keep_key" INTEGER NOT NULL, "library" INTEGER NOT NULL, "status" TEXT NOT NULL, "pin" INTEGER NOT NULL, "queue" TEXT NOT NULL, "rank" INTEGER NOT NULL, "paused" INTEGER NOT NULL, "prune_wait" INTEGER, "old_gen" INTEGER, "let_go" INTEGER, "made_by" TEXT, "key_until" INTEGER, "blocked" TEXT, "woken" TEXT, "part" TEXT NOT NULL, "calls" INTEGER NOT NULL, "recheck_at" INTEGER, "outside" INTEGER NOT NULL, "needs" TEXT NOT NULL, "wake_at" INTEGER, "claim_at" INTEGER, "due_at" INTEGER, "lease_until" INTEGER NOT NULL, "token" INTEGER NOT NULL, "holder" TEXT, "holds" INTEGER NOT NULL, "named" INTEGER NOT NULL, "cancel_asked" INTEGER NOT NULL, "dead_at" INTEGER, "parent" TEXT, "source" TEXT NOT NULL, "tick" INTEGER NOT NULL, "created_at" INTEGER NOT NULL, "ended_at" INTEGER NOT NULL, "pruned" INTEGER NOT NULL, "state" BLOB NOT NULL, PRIMARY KEY ("id"));
 

@@ -254,8 +254,12 @@ func leased(st *journal.RunState, lease journal.Lease) bool {
 // notFound is the error for a run that is not there.
 func notFound(ref any) error { return fmt.Errorf("%w: run %v", journal.ErrNotFound, ref) }
 
-// rowCols are the columns Get, Query and the claim read to build a RunRow.
-const rowCols = "id, flow, run_key, keep_key, library, status, queue, rank, lease_until, holder, source, tick, pruned, state"
+// rowCols are the columns a read of the runs table as r takes to build a RunRow
+// (scanRow). The last is the text of the key the run waits for.
+func (s *Store) rowCols() string {
+	return "r.id, r.flow, r.run_key, r.keep_key, r.library, r.status, r.queue, r.rank, r.lease_until, r.holder, r.source, r.tick, r.pruned, r.state," +
+		" (SELECT k.lkey FROM " + s.name(tblLimits) + " k WHERE k.key_hash = r.blocked)"
+}
 
 // scanRow reads one row of rowCols into a RunRow, from the state blob
 // without its records.
@@ -271,10 +275,10 @@ func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 		id, status           string
 		keep, lib, pr, lease int64
 		tick, prio           int64
-		holder, source       sql.NullString
+		holder, source, full sql.NullString
 		blob                 []byte
 	)
-	if err := sc.Scan(&id, &r.Flow, &r.Key, &keep, &lib, &status, &r.Queue, &prio, &lease, &holder, &source, &tick, &pr, &blob); err != nil {
+	if err := sc.Scan(&id, &r.Flow, &r.Key, &keep, &lib, &status, &r.Queue, &prio, &lease, &holder, &source, &tick, &pr, &blob, &full); err != nil {
 		return r, false, err
 	}
 	r.ID, r.Status = workflow.RunID(id), journal.RunStatus(status)
@@ -295,6 +299,9 @@ func scanRowP(sc interface{ Scan(...any) error }) (engine.RunRow, bool, error) {
 	r.Queue, r.Priority, r.KeepKey, r.LibraryKey, r.Source, r.Tick = queue, int(-prio), keep == 1, lib == 1, source.String, fromNanos(tick)
 	if st.Status == journal.RunRunning {
 		r.LeaseEnd, r.Node = fromNanos(lease), holder.String
+	}
+	if st.Status == journal.RunQueued {
+		r.FullKey = full.String
 	}
 	return r, false, nil
 }
@@ -321,7 +328,7 @@ func (b *Backend) GetTx(ctx context.Context, tx *sql.Tx, ref workflow.RunRef) (e
 func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (engine.RunRow, error) {
 	s := b.s
 	one := func(cond string, args ...any) (engine.RunRow, error) {
-		r, _, err := scanRowP(q.QueryRowContext(ctx, s.sql("SELECT "+rowCols+" FROM "+s.name(tblRuns)+" WHERE "+cond), args...))
+		r, _, err := scanRowP(q.QueryRowContext(ctx, s.sql("SELECT "+s.rowCols()+" FROM "+s.name(tblRuns)+" r WHERE "+cond), args...))
 		return r, err
 	}
 	var (
