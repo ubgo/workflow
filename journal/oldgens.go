@@ -11,20 +11,33 @@ type PrunedPast struct {
 	LetGo     []RunID  // runs that no attempt or generation still kept names
 }
 
+// OldestGeneration is when the oldest generation of a live run that PruneOld
+// has not taken ended by continuing; zero: it has none.
+func (st *RunState) OldestGeneration() time.Time {
+	var out time.Time
+	for _, p := range st.Past {
+		if p.old() && (out.IsZero() || p.Ended.Before(out)) {
+			out = p.Ended
+		}
+	}
+	return out
+}
+
+// old reports whether the stretch ended a generation that is not pruned.
+func (p *PastState) old() bool { return p.Offerable && p.Pruned == nil && !p.Ended.IsZero() }
+
 // PruneOld leaves a line in place of each generation of a live run that ended
 // by continuing before the time (design 4.18, "How an ended generation is
 // pruned"), unless a run below it is not final. It changes st alone; the
 // backend deletes the rest in the same write.
 func PruneOld(tx Tx, st *RunState, before time.Time) (PrunedPast, error) {
 	var out PrunedPast
-	switch st.Status {
-	case RunQueued, RunRunning, RunWaiting:
-	default:
+	if st.Status.Stopped() {
 		return out, nil
 	}
 	var old [][2]int // from, to in st.Past
 	for i, p := range st.Past {
-		if !p.Offerable || p.Pruned != nil || p.Ended.IsZero() || !p.Ended.Before(before) {
+		if !p.old() || !p.Ended.Before(before) {
 			continue
 		}
 		from := i // with the attempts made inside the generation

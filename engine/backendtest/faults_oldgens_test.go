@@ -73,6 +73,11 @@ var oldgenFaults = []fault{
 			s.Children, s.Records, s.Pruned = nil, nil, &journal.PrunedStretch{Stood: true, Children: 1}
 		}
 	})},
+	{"a child let go is never held again", []string{"oldgens/a-child-asked-for-again-is-held-again"}, row(func(r *engine.RunRow) {
+		if r.Parent != nil && r.Attempt == 2 && r.Status.Ended() {
+			r.Attempt = 0
+		}
+	})},
 	{"a prune of old generations has no bound", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(r *engine.PruneRequest) { r.N = 1000 }, as)},
 	{"a prune counts generations", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(*engine.PruneRequest) {}, func(n int) int { return n + 1 })},
 	{"a start again forgets the signals it lost", []string{"child/lost-signals-fail-the-call"}, newRun(func(nr *engine.NewRun) { nr.DropSignals = true })},

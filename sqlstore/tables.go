@@ -73,6 +73,14 @@ func runsTable() decl.Table {
 			// is pruned (goneTable) (6.9). Any write of the run clears it. NULL
 			// otherwise.
 			decl.Null("prune_wait", decl.Int),
+			// old_gen is when the oldest generation of a live run that is not
+			// pruned yet ended, NULL when there is none: a prune reads only the
+			// runs that have something old.
+			decl.Null("old_gen", decl.Int),
+			// let_go is 1 on a final run whose parent has pruned the generation
+			// that started it: Prune takes it as a run without a parent. NULL
+			// otherwise.
+			decl.Null("let_go", decl.Int),
 			// made_by is the run whose call or body made this one
 			// (engine.NewRun.MadeBy); key_until is when that run ended, set
 			// once it is pruned: a kept key lives as long after it.
@@ -182,6 +190,8 @@ func runsTable() decl.Table {
 			// a prune walks neither the kept keys already pruned, nor failed
 			// runs, nor the children that wait for their parent.
 			decl.Ix("pruned", "status", "prune_wait", "ended_at", "id"),
+			// Prune: the live runs with old generations, oldest first.
+			decl.Ix("old_gen", "id"),
 		},
 	}
 }

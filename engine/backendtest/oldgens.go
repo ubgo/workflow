@@ -20,6 +20,7 @@ func init() {
 	register("oldgens/not-of-a-run-that-stopped", oldgensStopped)
 	register("oldgens/not-while-a-run-below-is-not-final", oldgensBelow)
 	register("oldgens/lets-its-children-go", oldgensLetGo)
+	register("oldgens/a-child-asked-for-again-is-held-again", oldgensHeldAgain)
 	register("oldgens/up-to-n-runs-and-not-counted", oldgensBound)
 	register("child/lost-signals-fail-the-call", oldgensLostSignals)
 }
@@ -214,7 +215,9 @@ func oldgensBelow(t *testing.T, h Harness) {
 	kept("the grandchild failed")
 	f.cancel("the grandchild", grand, true, nil)
 	f.wait(time.Second)
-	f.prune(10)
+	if n := f.prune(10); n != 2 {
+		t.Fatalf("pruned %d runs, want the child and the grandchild, which earlier prunes passed over", n)
+	}
 	past := f.history(id)
 	if len(past) != 2 {
 		t.Fatalf("the history is %+v, want two lines: the child's late end went with its generation", past)
@@ -247,6 +250,35 @@ func oldgensLetGo(t *testing.T, h Harness) {
 	nr := f.child(c, "pay#1", "child", "old", nil)
 	if cr, err := f.createOne(nr); err != nil || cr.ID != old || !cr.Pruned {
 		t.Fatalf("a call for the pruned child: %+v, %v; want run %s, pruned", cr, err, old)
+	}
+}
+
+// oldgensHeldAgain: a child that was let go, and is not past the window itself,
+// starts again when its key is asked for, and is the parent's child once more.
+func oldgensHeldAgain(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	p := f.pruner()
+	id := f.one("parent")
+	c := f.claimOne("parent", id)
+	kid := f.callTo(c, "pay#0", "child", "old", func(nr *engine.NewRun) { nr.Parent.Detached = true }).ID
+	f.goOn(c)
+	f.wait(time.Second)
+	cut := f.now()
+	f.wait(time.Second)
+	f.done(f.claimOne("child", kid))
+	n, err := p.Prune(f.ctx, engine.PruneRequest{Before: cut, N: 10})
+	f.no("prune", err)
+	if past := f.history(id); n != 0 || past[0].Pruned == nil {
+		t.Fatalf("pruned %d runs, the history is %+v; want no run and a line", n, past)
+	}
+	c = f.claimOne("parent", id)
+	if cr := f.callTo(c, "pay#0", "child", "old", nil); cr.ID != kid || cr.Pruned {
+		t.Fatalf("the key asked for again gives %+v, want run %s", cr, kid)
+	}
+	f.done(f.claimOne("child", kid))
+	f.wait(time.Second)
+	if n := f.prune(10); n != 0 || f.get(kid).Attempt != 2 {
+		t.Fatalf("pruned %d runs: the child a call of the generation that runs started must stay", n)
 	}
 }
 

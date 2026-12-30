@@ -22,13 +22,17 @@ const pruneRead = 500
 // tree goes from its root down. A kept key keeps its row, marked pruned, with
 // its final status and its start input's fingerprint, until KeysBefore; any
 // other run's rows are deleted.
-// Up to N kept keys past KeysBefore are forgotten as well; the answer counts
-// runs alone.
+// Before that it takes the old generations of up to N live runs (oldgens.go),
+// and after it up to N kept keys past KeysBefore are forgotten; the answer
+// counts whole runs alone.
 //
 // It is a run of short transactions, each of which keeps what it did: a call
 // that is cut off loses nothing, and no other run's row is held for long. With
 // an error the answer is what was pruned before it.
 func (b *Backend) Prune(ctx context.Context, req engine.PruneRequest) (int, error) {
+	if err := b.pruneOld(ctx, req); err != nil {
+		return 0, err
+	}
 	pruned := 0
 	for more := true; more && pruned < req.N; {
 		freed, err := b.tellAll(ctx) // the children of pruned parents are free to go
@@ -73,6 +77,7 @@ type victim struct {
 	parent sql.NullString
 	madeBy sql.NullString
 	kept   bool // its key names it for good
+	letGo  sql.NullInt64
 	ref    sql.NullString
 	ended  int64
 }
@@ -106,9 +111,11 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 		if pruned == n {
 			break
 		}
-		parent, err := x.presence(v.parent, seen)
-		if err != nil {
-			return 0, false, err
+		parent, err := runGone, error(nil)
+		if v.letGo.Int64 != 1 {
+			if parent, err = x.presence(v.parent, seen); err != nil {
+				return 0, false, err
+			}
 		}
 		switch parent {
 		case runHeld:
@@ -175,7 +182,7 @@ func (x *sqlTx) mark(ids []string) error {
 // it, or to the next prune.
 func (x *sqlTx) victims(status journal.RunStatus, before time.Time) ([]victim, error) {
 	s := x.s
-	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id, parent, made_by, keep_key, library, key_ref, ended_at FROM "+s.name(tblRuns)+
+	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id, parent, made_by, keep_key, library, let_go, key_ref, ended_at FROM "+s.name(tblRuns)+
 		" WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY prune_wait, ended_at, id LIMIT ?"+s.skipLocked()), string(status), nanos(before), pruneRead)
 	if err != nil {
 		return nil, err
@@ -187,7 +194,7 @@ func (x *sqlTx) victims(status journal.RunStatus, before time.Time) ([]victim, e
 			v         victim
 			keep, lib int64
 		)
-		if err := rows.Scan(&v.id, &v.parent, &v.madeBy, &keep, &lib, &v.ref, &v.ended); err != nil {
+		if err := rows.Scan(&v.id, &v.parent, &v.madeBy, &keep, &lib, &v.letGo, &v.ref, &v.ended); err != nil {
 			return nil, err
 		}
 		v.kept = keep == 1 || lib == 1

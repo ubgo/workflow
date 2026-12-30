@@ -158,6 +158,8 @@ type rowMeta struct {
 	holder     string
 	holds      int64 // limit slots held
 	source     string
+	letGo      string // the address its parent let it go from (let_go); "" not
+	freed      bool   // the let_go column
 	madeBy     string // the run whose call or body made this one; "" none
 	tick       int64
 	ended      bool             // the run had stopped (ended, failed, changed) when its row was read
@@ -466,6 +468,12 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	if err != nil {
 		return nil, &unreadableError{run: id, err: err}
 	}
+	if m.freed && st.Parent != nil {
+		m.letGo = st.Parent.Address
+		if m.read != nil {
+			m.read.meta.letGo = m.letGo
+		}
+	}
 	x.track(id, st, m)
 	return st, nil
 }
@@ -523,13 +531,13 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 		keep, lib, paused, pr  int64
 		blocked, woken, madeBy sql.NullString
 		holder, source         sql.NullString
-		recheck, dead          sql.NullInt64
+		recheck, dead, letGo   sql.NullInt64
 	)
 	var status string
-	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, source, tick, pruned, status, dead_at FROM " +
+	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, source, tick, pruned, status, dead_at, let_go FROM " +
 		s.name(tblRuns) + " WHERE id = ?" + x.forUpdate())
 	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &madeBy, &recheck, &m.outside, &m.leaseUntil,
-		&holder, &m.holds, &source, &m.tick, &pr, &status, &dead)
+		&holder, &m.holds, &source, &m.tick, &pr, &status, &dead, &letGo)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && pr == 1 {
 		return nil, nil, nil
 	}
@@ -540,7 +548,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	m.ended = journal.RunStatus(status).Stopped()
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
-	m.deadAt = dead.Int64
+	m.deadAt, m.freed = dead.Int64, letGo.Int64 == 1
 	m.wasBlocked, m.woken, m.madeBy = m.blocked, woken.String, madeBy.String
 	m.read = &rowRead{blob: blob, meta: m}
 	return blob, &m, nil
@@ -770,7 +778,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 
 // runCols are the columns writeRow writes, in its order; id is last.
 const runCols = "flow, run_key, key_hash, key_ref, keep_key, library, status, pin, queue, needs, rank, paused, blocked, woken, part, calls, made_by, recheck_at, outside, wake_at, claim_at, due_at, lease_until," +
-	" token, holder, holds, cancel_asked, dead_at, parent, source, tick, created_at, ended_at, pruned, prune_wait, state, id"
+	" token, holder, holds, cancel_asked, dead_at, parent, source, tick, created_at, ended_at, pruned, prune_wait, old_gen, let_go, state, id"
 
 // writeRow inserts or updates the run row: the blob and the columns
 // statements select on, written from the state in the same statement.
@@ -817,6 +825,13 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	if m.madeBy != "" {
 		madeBy = m.madeBy
 	}
+	var oldGen, letGo any
+	if at := st.OldestGeneration(); !at.IsZero() && !st.Status.Stopped() {
+		oldGen = nanos(at)
+	}
+	if m.letGo != "" && st.Parent != nil && st.Parent.Address == m.letGo { // a call that asks for it again links it anew
+		letGo = 1
+	}
 	needs := needsOf(st)
 	wake := wakeAt(st, m)
 	dead := deadAt(st, m)
@@ -840,7 +855,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	}
 	cols := []any{st.Flow, st.Key, keyHash, keyRef, boolInt(m.keepKey), boolInt(m.library), string(st.Status), st.Pin, m.queue, needs, -m.priority,
 		boolInt(m.paused), blocked, woken, partOf(m.queue, needs, st.Flow, st.Pin), len(st.Calls), madeBy, recheck, m.outside, wake, claim, dueAt(st), m.leaseUntil, st.Token, holder, m.holds, boolInt(st.CancelAsked), dead, parent, m.source, m.tick,
-		nanos(st.Created), nanos(st.Ended), 0, nil, blob, string(st.Run)}
+		nanos(st.Created), nanos(st.Ended), 0, nil, oldGen, letGo, blob, string(st.Run)}
 	if !m.created && sameCols(m.written, cols) {
 		return nil // written by this transaction already, unchanged since
 	}

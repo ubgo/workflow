@@ -8,10 +8,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// pruneOld prunes the old generations of up to N live runs.
+// pruneOld prunes the old generations of up to N live runs, the oldest first.
 func (b *Backend) pruneOld(req engine.PruneRequest) error {
-	n := 0
-	for _, id := range b.sortedIDs() {
+	n, ids := 0, b.sortedIDs()
+	slices.SortStableFunc(ids, func(x, y workflow.RunID) int {
+		return b.runs[x].OldestGeneration().Compare(b.runs[y].OldestGeneration())
+	})
+	for _, id := range ids {
 		if n == req.N {
 			break
 		}

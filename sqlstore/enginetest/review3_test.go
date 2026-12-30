@@ -493,6 +493,7 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 		far := strconv.FormatInt(r.clk.Now().Add(time.Hour).UnixNano(), 10)
 		fresh()
 		plan("prune", "SELECT id, parent, made_by, keep_key, library, key_ref, ended_at FROM "+runs+" WHERE pruned = 0 AND status = 'done' AND prune_wait IS NULL AND ended_at > 0 AND ended_at < "+far+" ORDER BY prune_wait, ended_at, id LIMIT 500")
+		plan("prune of old generations", "SELECT id, old_gen FROM "+runs+" WHERE old_gen >= 0 AND old_gen < "+far+" AND (old_gen > 0 OR id > '') ORDER BY old_gen, id LIMIT 500")
 		exec("UPDATE " + runs + " SET status = 'queued', claim_at = ended_at, wake_at = ended_at WHERE id LIKE 'c%'")
 		fresh()
 		var needs string
