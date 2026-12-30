@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
@@ -13,14 +14,15 @@ import (
 
 // StartTx implements engine.TxBackend: the runs are written in the
 // caller's transaction and exist when it commits, or never. A call that makes
-// no run, since one is refused or all exist, leaves the transaction as it was:
-// nothing written, no row locked. On Postgres the transaction must be read
-// committed.
+// no run, since one is refused, all exist or ctx ended, leaves nothing written
+// and, on Postgres, no row locked, and the transaction can go on. There it must
+// be read committed. On SQLite the call takes the file's one write lock also
+// when it makes no run, and keeps it until the transaction ends.
 //
 // A start under a limit with SkipWhenFull locks the limit until the transaction
 // ends, and a run that holds a slot of it cannot end or renew its lease
-// meanwhile: commit well within the workers' lease. On SQLite any write
-// transaction holds up every worker, so there this is so for every start.
+// meanwhile: commit well within the workers' lease. On SQLite this is so for
+// every start and every worker.
 func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRun) (out []engine.Created, err error) {
 	if tx == nil {
 		return nil, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
@@ -33,17 +35,25 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...engine.NewRun
 		out, err = b.createIn(ctx, x, runs)
 		return err
 	})
+	// ctx may be over while the app's transaction goes on: what was written then
+	// must still go, or the app's commit starts a run it was told it has not.
+	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWithin)
+	defer cancel()
 	if err != nil || !slices.ContainsFunc(out, func(c engine.Created) bool { return !c.Existing }) {
-		if _, back := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+startPoint); back != nil {
+		if _, back := tx.ExecContext(after, "ROLLBACK TO SAVEPOINT "+startPoint); back != nil {
 			return nil, errors.Join(err, ignoreDone(back))
 		}
 	}
 	if err != nil {
 		out = nil
 	}
-	_, free := tx.ExecContext(ctx, "RELEASE SAVEPOINT "+startPoint)
+	_, free := tx.ExecContext(after, "RELEASE SAVEPOINT "+startPoint)
 	return out, errors.Join(err, free)
 }
+
+// undoWithin bounds the end of StartTx's savepoint, which no ctx of the caller
+// bounds: it waits for no lock.
+const undoWithin = 10 * time.Second
 
 // startPoint is the savepoint of StartTx. An app that has one of the same name
 // keeps it: a savepoint hides an older one of its name until it is released.

@@ -2,6 +2,7 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
 	"os"
@@ -48,18 +49,25 @@ func (*before) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) 
 // traced is the rig's store again, on connections of its own that tr watches.
 func (r *deadRig) traced(tr *before) *sqlstore.Backend {
 	r.t.Helper()
-	cfg, err := pgx.ParseConfig(os.Getenv(enginetest.EnvPostgres))
-	if err != nil {
-		r.t.Fatal("the test database's address cannot be read") // the error may hold it
-	}
-	cfg.Tracer = tr
-	db := stdlib.OpenDB(*cfg)
-	r.t.Cleanup(func() { _ = db.Close() })
+	db := tracedDB(r.t, tr)
 	s, err := sqlstore.Open(db, pg.Dialect{}, sqlstore.WithTablePrefix(r.loc), sqlstore.WithClock(r.clk))
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	return s.Backend()
+}
+
+// tracedDB is a pool of the test database whose statements tr sees.
+func tracedDB(t *testing.T, tr pgx.QueryTracer) *sql.DB {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(os.Getenv(enginetest.EnvPostgres))
+	if err != nil {
+		t.Fatal("the test database's address cannot be read") // the error may hold it
+	}
+	cfg.Tracer = tr
+	db := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
 // TestASpawnReplacesManyRunningChildren (design 6.2.3): an operator asked for a

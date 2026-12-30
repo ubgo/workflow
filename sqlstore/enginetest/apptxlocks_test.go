@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
@@ -137,6 +139,66 @@ func TestStartTxWantsReadCommitted(t *testing.T) {
 				t.Errorf("%d runs (%v), want the first alone", len(rows.Runs), err)
 			}
 		})
+	}
+}
+
+// nth is a tracer that calls fn before the nth statement from its making on.
+type nth struct {
+	left int
+	fn   func()
+}
+
+func (n *nth) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	if n.left--; n.left == 0 {
+		n.fn()
+	}
+	return ctx
+}
+
+func (*nth) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TestACancelledStartTxLeavesNoRun (Postgres): the ctx of the call ends before
+// each of its statements in turn, and the app's transaction, which has a ctx of
+// its own, commits. A run exists only when the call said so.
+func TestACancelledStartTxLeavesNoRun(t *testing.T) {
+	e := pgOnly(t)
+	loc := e.Loc(t)
+	e.Open(t, loc)
+	tr := &nth{}
+	db := tracedDB(t, tr)
+	db.SetMaxOpenConns(1) // the tracer counts the statements of one connection at a time
+	s, err := sqlstore.Open(db, pg.Dialect{}, sqlstore.WithTablePrefix(loc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	be, commits := s.Backend(), 0
+	for k := 1; ; k++ {
+		tx, err := db.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nr := planRun()
+		nr.Limits = []journal.LimitKey{{Key: string(nr.ID), Max: 1, SkipWhenFull: true}}
+		ctx, cancel := context.WithCancel(t.Context())
+		tr.left, tr.fn = k, cancel
+		_, started := be.StartTx(ctx, tx, nr)
+		over := tr.left > 0 // the call has fewer statements
+		tr.left = 0
+		cancel()
+		committed := tx.Commit()
+		if committed == nil {
+			commits++
+		}
+		_, there := be.Get(t.Context(), workflow.RunRef{ID: nr.ID})
+		if want := started == nil && committed == nil; (there == nil) != want {
+			t.Fatalf("cancelled at statement %d: the start says %v, the commit %v, and reading the run %v", k, started, committed, there)
+		}
+		if over {
+			if started != nil || k < 8 || commits < 3 {
+				t.Fatalf("%d statements, %d commits, the last start: %v", k, commits, started)
+			}
+			return
+		}
 	}
 }
 
