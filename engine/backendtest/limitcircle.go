@@ -15,6 +15,7 @@ func init() {
 	register("limits/a-refused-run-keeps-a-default-limit", limitsKept)
 	register("limits/a-full-key-hides-no-other-key", limitsBacklog)
 	register("limits/a-snoozing-backlog-takes-turns", limitsSnoozers)
+	register("limits/a-refusal-leaves-other-waits-alone", limitsAsideOnly)
 	register("limits/random-keys-all-end", limitsRandom)
 }
 
@@ -210,6 +211,95 @@ func limitsSnoozers(t *testing.T, h Harness) {
 			f.wait(2 * time.Millisecond) // no two wake at the same moment
 		}
 	}
+}
+
+// limitsAsideOnly: what a refusal says of the other runs of its key counts for
+// two kinds of run not. One that holds a slot would then wait and never give it
+// back, though the run it waits for waits for that slot. One that waits for
+// another key may have been woken by it, and the wake would be lost.
+func limitsAsideOnly(t *testing.T, h Harness) {
+	m, o := journal.LimitKey{Key: "machine", Max: 1}, journal.LimitKey{Key: "operator", Max: 1}
+	setUp := func(t *testing.T) (f *fixture, start func(keys ...journal.LimitKey) workflow.RunID, turn func() (engine.Claimed, bool)) {
+		f = newFixture(t, h)
+		f.limiter()
+		of := map[workflow.RunID][]journal.LimitKey{}
+		start = func(keys ...journal.LimitKey) workflow.RunID {
+			r := newRun("job", "")
+			r.Limits = keys
+			of[r.ID] = keys
+			return f.create(r)[0]
+		}
+		turn = func() (engine.Claimed, bool) {
+			t.Helper()
+			cs := f.claim("n1", 1, "job")
+			if len(cs) == 0 {
+				t.Fatal("no run is due beside a free slot, or one its holder would give back")
+			}
+			return cs[0], f.admit(cs[0], nil, of[cs[0].Row.ID]...)
+		}
+		return f, start, turn
+	}
+	t.Run("a holder", func(t *testing.T) {
+		f, start, turn := setUp(t)
+		loose := m
+		loose.ReleaseWhileWaiting = true
+		start(m)
+		speaker := f.claim("n1", 1, "job")[0] // its admission comes last
+		id := start(o, loose)                 // it sleeps with the operator's slot, and wants both when it wakes
+		c, ok := turn()
+		if !ok {
+			t.Fatal("the first run was refused")
+		}
+		f.settle(c, journal.Settlement{Status: journal.RunQueued, DueAt: f.now()})
+		other := f.holds("holder", m)
+		if f.admit(f.claimOne("holder", other), nil, m, o) { // it waits with the machine's slot
+			t.Fatal("a run was admitted past a full limit")
+		}
+		if f.admit(speaker, nil, m) { // refused, for every run that waits for the machine alone
+			t.Fatal("a run was admitted past a full limit")
+		}
+		if c, ok := turn(); ok || c.Row.ID != id { // it gives way
+			t.Fatalf("run %s: admitted %v, want the one that slept, refused", c.Row.ID, ok)
+		}
+		if !f.admit(f.claimOne("holder", other), nil, m, o) {
+			t.Fatal("the run that got both slots was refused")
+		}
+	})
+	t.Run("a woken run", func(t *testing.T) {
+		f, start, turn := setUp(t)
+		start(m)
+		speaker := f.claim("n1", 1, "job")[0] // its admission comes last
+		start(m)
+		if _, ok := turn(); !ok {
+			t.Fatal("the first run was refused")
+		}
+		start(o)
+		holder, ok := turn()
+		if !ok {
+			t.Fatal("the first run was refused")
+		}
+		for range 12 { // more than one free slot wakes
+			start(o, m)
+			f.wait(time.Millisecond)
+		}
+		last := start(o)
+		if _, ok := turn(); ok { // all of them wait for the operator now
+			t.Fatal("a run was admitted past a full limit")
+		}
+		f.done(holder)
+		if f.admit(speaker, nil, m) {
+			t.Fatal("a run was admitted past a full limit")
+		}
+		for range 15 {
+			if c, ok := turn(); ok {
+				if c.Row.ID != last {
+					t.Fatalf("run %s was admitted past a full limit", c.Row.ID)
+				}
+				return
+			}
+		}
+		t.Fatal("the run of the free key alone got no turn")
+	})
 }
 
 // limitsRandom: runs with one to three keys of four, which change at each of

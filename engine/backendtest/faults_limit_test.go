@@ -57,7 +57,7 @@ var limitFaults = []fault{
 			return ok, cs, err
 		}}
 	}},
-	{"a waiter refused on its second key keeps the others waiting", []string{"limits/refused-on-another-key-hides-no-waiter"}, func(b *memory.Backend) on {
+	{"a waiter refused on its second key keeps the others waiting", []string{"limits/refused-on-another-key-hides-no-waiter", "limits/a-refusal-leaves-other-waits-alone"}, func(b *memory.Backend) on {
 		refused := map[workflow.RunID]int{}
 		return on{
 			admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
