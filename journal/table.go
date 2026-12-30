@@ -56,8 +56,7 @@ type PastState struct {
 	// request is the key its provider saw.
 	Declines map[string]int `json:"declines,omitempty"`
 	// Pruned is the line a pruned generation leaves in place of its Records
-	// and Children, for as long as the run's row exists (design 4.18). Nothing
-	// writes it yet: no store prunes a generation of a run that still exists.
+	// and Children, for as long as the run's row exists (design 4.18; PruneOld writes it).
 	Pruned *PrunedStretch `json:"pruned,omitempty"`
 }
 

@@ -38,6 +38,7 @@ var childRules = []childRule{
 	{"still stopping", (*childStart).stopping, (*childStart).askToStop},
 	{"kept done", (*childStart).keptDone, (*childStart).deliverKept},
 	{"run is gone", func(c *childStart) bool { return c.req.Pruned != nil }, (*childStart).endMissing},
+	{"its signals are gone", (*childStart).lostSignals, (*childStart).endLost},
 	{"starts again", func(c *childStart) bool { return c.st != nil }, (*childStart).again},
 	{"refused, never made", func(c *childStart) bool { return c.req.Refused != nil }, (*childStart).endRefused},
 	{"new", func(*childStart) bool { return true }, (*childStart).create},
@@ -128,6 +129,29 @@ func (c *childStart) endMissing() error {
 	p := c.req.Pruned
 	return c.endUnstarted(p.Run, false, &SavedError{Code: "notfound",
 		Msg: fmt.Sprintf("%v: child run %s was pruned after it ended %s, so it cannot start again", ErrNotFound, p.Run, p.Status)})
+}
+
+// lostSignals reports whether a start again would need signals that a pruned
+// generation of the child's last attempt took.
+func (c *childStart) lostSignals() bool {
+	return c.st != nil && !c.req.DropSignals && c.st.lost() != nil
+}
+
+// lost is the first pruned generation whose signals a start again would offer.
+func (st *RunState) lost() *PastState {
+	for _, p := range st.Past {
+		if p.Offerable && p.Pruned != nil && p.Pruned.Took {
+			return p
+		}
+	}
+	return nil
+}
+
+// Row 6. The child is not changed: a reset with DropTakenSignals starts it.
+func (c *childStart) endLost() error {
+	return c.endUnstarted(c.st.Run, false, &SavedError{Code: "notfound",
+		Msg: fmt.Sprintf("%v: generation %d of child run %s was pruned with the signals it took, so it cannot start again as it ran: reset with DropTakenSignals()",
+			ErrNotFound, c.st.lost().Generation, c.st.Run)})
 }
 
 // Row 7: the child starts again, and when the start is refused its new

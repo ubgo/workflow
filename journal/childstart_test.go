@@ -160,6 +160,21 @@ func (w *world) grandchild(l Lease, detached bool) {
 		Parent: &Parent{Run: "k", Address: Address{Instance: k.Instance, Attempt: k.Attempt, Key: "g#0"}.String(), Identity: "gkey", Detached: detached}})
 }
 
+// thinned lets the child take a signal and continue as new, and prunes the
+// generation that did.
+func (w *world) thinned() {
+	w.t.Helper()
+	l := w.work("k")
+	_, err := w.st.Deliver(bg, "k", Record{ID: "ev", Output: []byte(`1`), At: w.now})
+	w.no(err)
+	k := w.runs["k"]
+	w.no(w.st.Put(bg, "k", l, Record{Key: "ev#0", ID: "ev", Kind: KindWait, Status: StatusDone, Attempt: 1, Took: k.Signals[0].Record.Key}))
+	w.settle("k", l, Settlement{Status: RunQueued, Continue: &Continue{Input: []byte(`{}`), Codec: JSONCodec, Instance: "i_2"}})
+	if got, err := PruneOld(&memTable{runs: w.runs}, k, w.now.Add(time.Second)); err != nil || len(got.Instances) != 1 {
+		w.t.Fatalf("prune the old generation: %+v, %v", got, err)
+	}
+}
+
 // ends are the ends the parent's current call holds.
 func (w *world) ends() []ChildEnd {
 	w.t.Helper()
@@ -192,6 +207,7 @@ const (
 	stopping = "still stopping"
 	kept     = "kept done"
 	missing  = "run is gone"
+	lost     = "its signals are gone"
 	again    = "starts again"
 	never    = "refused, never made"
 	made     = "new"
@@ -202,6 +218,8 @@ func stillRuns(w *world) { w.create(w.req); w.work("k"); w.resetParent() }
 func oldDone(w *world)   { w.create(w.req); w.done("k"); w.resetParent() }
 func keepOld(w *world)   { oldDone(w); w.req.KeepDone = true }
 func wasPruned(w *world) { w.req.Pruned = &PrunedChild{Run: "gone", Status: RunDone} }
+func lostHere(w *world)  { w.create(w.req); w.thinned(); w.done("k") }
+func lostOld(w *world)   { lostHere(w); w.resetParent() }
 func startHere(w *world) { w.create(w.req) }
 func with(fs ...func(*world)) func(*world) {
 	return func(w *world) {
@@ -219,6 +237,7 @@ var childStates = map[string]func(w *world){
 	stopping: stillRuns,
 	kept:     keepOld,
 	missing:  wasPruned,
+	lost:     lostOld,
 	again:    oldDone,
 	never:    not,
 	made:     func(*world) {},
@@ -226,14 +245,21 @@ var childStates = map[string]func(w *world){
 	here + "+" + stopping:    func(w *world) { w.create(w.req); w.work("k") },
 	here + "+" + kept:        func(w *world) { w.create(w.req); w.done("k"); w.req.KeepDone = true },
 	here + "+" + again:       func(w *world) { w.create(w.req); w.done("k") },
+	here + "+" + lost:        lostHere,
 	here + "+" + never:       with(startHere, not),
 	answered + "+" + missing: with(wasPruned, startHere),
+	answered + "+" + lost:    with(lostOld, startHere),
+	answered + "+" + again:   with(lostOld, startHere),
 	answered + "+" + never:   with(not, startHere),
+	stopping + "+" + lost:    with(startHere, (*world).thinned, func(w *world) { w.work("k"); w.resetParent() }),
 	stopping + "+" + again:   stillRuns,
 	stopping + "+" + never:   with(stillRuns, not),
+	kept + "+" + lost:        with(lostOld, func(w *world) { w.req.KeepDone = true }),
 	kept + "+" + again:       keepOld,
 	kept + "+" + never:       with(keepOld, not),
 	missing + "+" + never:    with(wasPruned, not),
+	lost + "+" + again:       lostOld,
+	lost + "+" + never:       with(lostOld, not),
 	again + "+" + never:      with(oldDone, not),
 }
 
@@ -241,12 +267,12 @@ var childStates = map[string]func(w *world){
 var childNever = map[string]string{
 	here + "+" + answered:     "a call that started the child was never answered no: the run would not be its own",
 	here + "+" + missing:      "a run that exists is not gone",
-	answered + "+" + stopping: "a call is answered no only for a child with no run, and then starts none",
-	answered + "+" + kept:     "the same",
-	answered + "+" + again:    "the same",
+	answered + "+" + stopping: "a call answered no started none, and only an operator could set an old child of it going",
+	answered + "+" + kept:     "a child kept done is never answered no: its row comes first",
 	stopping + "+" + kept:     "a child that runs has not ended done",
 	stopping + "+" + missing:  "a run that exists is not gone",
 	kept + "+" + missing:      "a run that exists is not gone",
+	missing + "+" + lost:      "a run that is gone does not exist",
 	missing + "+" + again:     "a run that is gone does not exist",
 }
 
@@ -320,13 +346,16 @@ func (w *world) decided(row string, b Begun) {
 	case here:
 		ok = !b.Unstarted && !b.Stopping && k.Attempt == 1 && len(ends) <= 1 && !failed && links("k") == 1
 	case answered:
-		ok = b.Unstarted && failed && k == nil
+		ok = b.Unstarted && failed && (k == nil || k.Attempt == 1 && k.Status == RunDone)
 	case stopping:
 		ok = b.Stopping && len(ends) == 0 && k.CancelAsked && len(k.AskedBy) == 1
 	case kept:
 		ok = !b.Unstarted && len(ends) == 1 && ends[0].Status == RunDone && k.Attempt == 1 && links("k") == 1 && k.Parent.Address == w.req.Parent.Address
 	case missing:
 		ok = b.Unstarted && failed && !ends[0].Definite && ends[0].Ref.ID == "gone" && ends[0].Code == "notfound" && links("gone") == 1
+	case lost: // the child as it was: with DropSignals the call would start it
+		ok = b.Unstarted && failed && !ends[0].Definite && ends[0].Ref.ID == "k" && ends[0].Code == "notfound" && links("k") == 1 &&
+			k.Attempt == 1 && k.Status == RunDone && strings.Contains(ends[0].Err, "generation 1 of child run k")
 	case again:
 		ok = !b.Unstarted && !b.Stopping && k.Attempt == 2 && links("k") == 1
 		if w.req.Refused == nil {
@@ -357,14 +386,16 @@ func TestChildStartPairsInline(t *testing.T) {
 				w.no(err)
 				ends, k := w.ends(), w.runs["k"]
 				failed := len(ends) == 1 && ends[0].Status == RunFailed
-				if row == stopping {
-					row = again
+				if row == stopping { // the next row that holds
+					if row = again; state == stopping+"+"+lost {
+						row = lost
+					}
 				}
 				var ok bool
 				switch row {
 				case here:
 					ok = !b.Unstarted && k.Attempt == 1
-				case answered, missing, never:
+				case answered, missing, lost, never:
 					ok = b.Unstarted && b.Lease == (Lease{}) && failed
 				case kept:
 					ok = b.Lease == (Lease{}) && len(ends) == 1 && ends[0].Status == RunDone

@@ -150,6 +150,9 @@ func (b *Backend) Paused(context.Context) ([]engine.PauseTarget, error) {
 func (b *Backend) Prune(_ context.Context, req engine.PruneRequest) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.pruneOld(req); err != nil {
+		return 0, err
+	}
 	pruned := 0
 	for more := true; more && pruned < req.N; {
 		more = false
@@ -169,7 +172,7 @@ func (b *Backend) Prune(_ context.Context, req engine.PruneRequest) (int, error)
 // mayGo reports whether a run ended before the time and no parent is left
 // that may ask for it again.
 func (b *Backend) mayGo(st *journal.RunState, before time.Time) bool {
-	return st.Status.Ended() && !st.Ended.IsZero() && st.Ended.Before(before) && (st.Parent == nil || b.runs[st.Parent.Run] == nil)
+	return st.Status.Ended() && !st.Ended.IsZero() && st.Ended.Before(before) && (st.Parent == nil || !b.names(st.Parent.Run, st.Run))
 }
 
 // drop deletes a run, but what its kept key still says of it.
