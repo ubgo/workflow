@@ -156,6 +156,26 @@ func onSQLite(ctx context.Context, w io.Writer, path string) error {
 	// snippet:end
 }
 
+// snippet:status
+// status is what a page says about one order.
+func status(ctx context.Context, eng *engine.Engine, id workflow.RunID) (string, error) {
+	run := Fulfil.Attach(eng, workflow.RunRef{ID: id})
+	info, err := run.Info(ctx)
+	if err != nil {
+		return "", err // workflow.ErrNotFound for an id nobody knows
+	}
+	if !info.Status.Stopped() { // queued, running or waiting
+		return string(info.Status), nil
+	}
+	result, err := run.Result(ctx) // returns at once: the run has stopped
+	if err != nil {
+		return string(info.Status), nil // err is for your log, and not for the buyer
+	}
+	return string(info.Status) + ", " + result, nil
+}
+
+// snippet:end
+
 // snippet:postgres
 func openPostgres(dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
 	db, err := sql.Open("pgx", dsn) // import _ "github.com/jackc/pgx/v5/stdlib"
@@ -248,13 +268,20 @@ func restart(ctx context.Context, w io.Writer, path string) error {
 		return err
 	}
 	// snippet:end
+	page, err := status(ctx, web, ref.ID)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "the page says:", page)
 
 	fmt.Fprintln(w, "-- tuesday, another process")
 	clk.Advance(24 * time.Hour)
 	return process(ctx, path, clk, func(ctx context.Context, eng *engine.Engine) error {
 		result, err := Fulfil.Attach(eng, ref).Result(ctx)
 		fmt.Fprintf(w, "result: %q, error: %v\n", result, err)
-		return err
+		page, perr := status(ctx, eng, ref.ID)
+		fmt.Fprintln(w, "the page says:", page)
+		return errors.Join(err, perr)
 	})
 }
 

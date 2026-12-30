@@ -128,7 +128,7 @@ Four rules for the way back:
 
 Schedules follow by themselves. A tick starts the highest version that all living workers have, so the first new worker of a deploy does not change what the tick starts, and a way back takes it back. If you want to give a new version to a tenth of the ticks first, see [`RampVersion`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.RampVersion).
 
-Before you remove an old body, ask how many runs still need it: [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions), or `workflow versions` on the command line. The option [`StrictStrand`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StrictStrand) makes a worker refuse to start when it would leave such runs behind. Then the deploy fails, and not the runs.
+Before you remove an old body, ask how many runs still need it: [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions), or `workflow versions` on the command line. The option [`StrictStrand`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StrictStrand) makes a worker refuse to start when it would leave such runs behind. Then the deploy fails, and not the runs. It looks at older versions only, so it does not stop a way back that leaves runs of a newer one waiting. The check below names those.
 
 ## What to alert on
 

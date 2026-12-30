@@ -15,9 +15,11 @@ result: "sent", error: <nil>
 bank: took 40 EUR for order 43
 -- monday evening, no worker runs
 order 43 is waiting for signal packed
+the page says: queued
 -- tuesday, another process
 mail: bob, your lamp was packed by maria
 result: "sent", error: <nil>
+the page says: done, sent
 # snippet:end
 == takeover
 # snippet:takeover

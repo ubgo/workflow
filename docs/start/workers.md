@@ -131,9 +131,11 @@ if err := workflow.Send(ctx, web, run.Ref(), Packed, "maria"); err != nil {
 bank: took 40 EUR for order 43
 -- monday evening, no worker runs
 order 43 is waiting for signal packed
+the page says: queued
 -- tuesday, another process
 mail: bob, your lamp was packed by maria
 result: "sent", error: <nil>
+the page says: done, sent
 ```
 
 The bank was not called again. Any worker that registered the flow can go on with the run, and no worker owns it.
@@ -165,12 +167,36 @@ conflict: true
 ```
 
 - **[`Key`](https://pkg.go.dev/github.com/ubgo/workflow#Key)** makes a double click start one run. The second `Start` returns the first run and [`ErrExists`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables), which you treat as success. The same key with another input is `ErrKeyConflict`, and then the handle names no run. It matches `ErrExists` too, so check for it first.
-- **[`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey)** keeps the key after the run has ended, for 90 days if you prune old runs. Without it, the key is free again when the run is done or cancelled. A failed run keeps its key.
+- **[`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey)** keeps the key after the run has ended, for 90 days if you prune old runs. Without it, the key is free again when the run is done or cancelled. A failed run keeps its key. Take `KeepKey` when the thing happens once, such as paying order 45. Leave it out when it may happen again, such as lending the same drill to Bob a second time. Then keep the ref, and send with that.
 - **[`At`](https://pkg.go.dev/github.com/ubgo/workflow#At)** delays the start.
 - **[`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send)** goes to one run. Use its ref. By key it works only for runs started with `KeepKey`. For others it returns [`ErrMisuse`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables): the run you mean may be over, and a later one may hold its key, so a late "packed" would send the wrong lamp. `Cancel` follows the same rule. `Info` by key always works, and names the run it found. A signal may come before the flow waits for it: it is kept.
-- **[`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID)** makes a webhook that arrives twice count once.
+- **[`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID)** makes a webhook that arrives twice count once. The second `Send` returns no error, also when the run has ended meanwhile.
 
 To save an order and start its run together, start with [`eng.Tx(tx)`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Tx) in place of `eng`: the run exists only if your transaction commits. If your tables live in another database than the runs, use [`outbox`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/outbox), and for pgx transactions [`pgxtx`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgxtx), a module of its own.
+
+**A page that shows a run.** `Info` has the status and what the run waits for, but not the result. `Result` waits for the end, so ask only when there is one:
+
+<!-- snippet: examples/workers/main.go#status -->
+```go
+// status is what a page says about one order.
+func status(ctx context.Context, eng *engine.Engine, id workflow.RunID) (string, error) {
+	run := Fulfil.Attach(eng, workflow.RunRef{ID: id})
+	info, err := run.Info(ctx)
+	if err != nil {
+		return "", err // workflow.ErrNotFound for an id nobody knows
+	}
+	if !info.Status.Stopped() { // queued, running or waiting
+		return string(info.Status), nil
+	}
+	result, err := run.Result(ctx) // returns at once: the run has stopped
+	if err != nil {
+		return string(info.Status), nil // err is for your log, and not for the buyer
+	}
+	return string(info.Status) + ", " + result, nil
+}
+```
+
+The id is enough to find a run: `workflow.RunRef{ID: id}` works for the one in a URL. Check first that the person asking may see it.
 
 ## Schedules
 

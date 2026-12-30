@@ -227,7 +227,7 @@ A panic in an action is a failed try, and the policy applies. A panic in the fun
 
 ## Pitfalls
 
-- **A bare `err` check hides a no.** Handle the failures you know, and return the rest.
+- **A bare `err` check hides a no.** Handle the failures you know, and return the rest. A no that is an everyday answer, such as a declined card, is a result: the run is `done`. Return the error when a person must look or put something right, because only a `failed` run shows up in the list of failures.
 - **Marking everything `Permanent`.** Then no try follows a network error, and a repeat is sent under a new key although the first may have worked.
 - **Data in error text.** Error text is saved as it is, also in an encrypted store.
 - **Comparing with your own error without a code.** `errors.Is` is then always false. `workflowtest.Check` writes a note about it in the test's log.

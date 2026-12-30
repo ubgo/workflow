@@ -18,6 +18,9 @@ drop order-42: not paid in three days
 # snippet:sleep
 2026-03-09: how is it going, maria?
 # snippet:end
+# snippet:until
+2026-03-31 00:00: ended
+# snippet:end
 # snippet:forgot
 approval#0: workflow: the flow does not accept this signal: approval (add it to the flow's Accepts)
 # snippet:end

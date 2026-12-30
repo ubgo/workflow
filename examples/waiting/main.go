@@ -258,6 +258,59 @@ func runSleep(ctx context.Context, w io.Writer) error {
 	return err
 }
 
+// snippet:until
+// Contract ends on a date.
+type Contract struct {
+	Customer string    `json:"customer"`
+	Ends     time.Time `json:"ends"`
+}
+
+// Renewed says that a customer signed again.
+var Renewed = workflow.NewSignal[string]("renewed")
+
+// Renewal reminds a customer three days before the contract ends, and waits
+// for the signature until the end. now is time.Now, or a test's clock.
+func Renewal(now func() time.Time) workflow.Flow[Contract, string] {
+	// left is the time until a date. It asks the clock in a saved call, so every
+	// later pass gets the same answer.
+	left := func(ctx workflow.Ctx, id string, date time.Time) (time.Duration, error) {
+		t, err := workflow.Run(ctx, id, func(context.Context) (time.Time, error) { return now(), nil }, workflow.ReadOnly())
+		return max(date.Sub(t), time.Millisecond), err // never 0: Timeout(0) waits for ever
+	}
+	return workflow.Define("contract.renewal", func(ctx workflow.Ctx, c Contract) (string, error) {
+		d, err := left(ctx, "now", c.Ends.AddDate(0, 0, -3))
+		if err != nil {
+			return "", err
+		}
+		if err := workflow.Sleep(ctx, "until-reminder", d); err != nil {
+			return "", err
+		}
+		if err := workflow.Event(ctx, "reminded", c.Customer+", your contract ends soon"); err != nil {
+			return "", err
+		}
+		if d, err = left(ctx, "now-again", c.Ends); err != nil {
+			return "", err
+		}
+		by, err := workflow.Wait(ctx, "renewed", Renewed, workflow.Timeout(d))
+		if errors.Is(err, workflow.ErrTimeout) {
+			return "ended", nil
+		}
+		return "renewed by " + by, err
+	}, workflow.Accepts(Renewed))
+}
+
+// snippet:end
+
+func runUntil(ctx context.Context, w io.Writer) error {
+	// snippet:until-run
+	clk := clock.NewFake(time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC))
+	c := Contract{Customer: "acme", Ends: time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC)}
+	out, err := workflow.RunInline(ctx, Renewal(clk.Now), c, workflow.Clock(clk))
+	fmt.Fprintf(w, "%s: %s\n", clk.Now().Format("2006-01-02 15:04"), out)
+	// snippet:end
+	return err
+}
+
 func run(ctx context.Context, w io.Writer) error {
 	dir, err := os.MkdirTemp("", "waiting")
 	if err != nil {
@@ -277,7 +330,7 @@ func run(ctx context.Context, w io.Writer) error {
 	if err := runSelect(ctx, w); err != nil {
 		return err
 	}
-	if err := runSleep(ctx, w); err != nil {
+	if err := errors.Join(runSleep(ctx, w), runUntil(ctx, w)); err != nil {
 		return err
 	}
 	_, err = workflow.RunInline(ctx, Forgot, "")

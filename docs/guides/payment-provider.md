@@ -354,7 +354,7 @@ func Sell(p *provider, courier *Courier) workflow.Flow[Order, string] {
 
 **Give the money back only after a clear no.** The three answers of the table hold for the courier too. If its reply was lost, the parcel may be on its way, and a refund would make it a present. So the flow returns the error, and a reset from `courier#0` asks again under the same key. This works only if the courier's action marks its clear no with `Permanent`, as every action should.
 
-[LastCall](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) stands directly after the charge and names it. [Compensating](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) saves with the refund which charge it gives back. A later reset reads this link and is refused, so no lamp goes out whose money went back. If Alice still wants it, start a new run with a new id. [Recovery](../concepts/recovery.md#after-a-refund-a-run-only-goes-forward) shows that.
+[LastCall](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) stands directly after the charge and names it. [Compensating](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) saves with the refund which charge it gives back. A later reset reads this link and is refused, so no lamp goes out whose money went back. If Alice still wants it, start a new run with a new id. Link money that goes back at a good end in the same way, such as a deposit. [Recovery](../concepts/recovery.md#after-a-refund-a-run-only-goes-forward) shows that.
 
 The refund has its own key, so a lost reply is as harmless as before:
 
@@ -432,7 +432,7 @@ This page has no tested example of such a flow. Test yours with a debit that bou
 ## Pitfalls
 
 - **Two equal lines.** Two calls with the same input both run, but only their order tells them apart. After a reset with one line less, a key can belong to the other line. Put the line's id in the input. [`workflowtest.Check`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Check) fails a test over this.
-- **A second run for the same order.** Its keys are new, so the provider sees new requests, and `LateCharge` finds nothing, because it looks for the new key. Use the order's id as the run's id, and reset the run you have. Start a second one only when the first charge was given back, by the flow or by hand, and the provider's page shows it.
+- **A second run for the same order.** Its keys are new, and `LateCharge` finds nothing, because it looks for the new key. Use the order's id as the run's id, and reset the run you have. Start a second one only when the provider's page shows the first charge as given back.
 - **Going on after an unknown charge.** When the charge fails and [IsPermanent](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent) says false, the money may be gone. Return the error, and reset the run later. Do not tell Alice that she was not charged.
 - **A reset from an earlier call that decides the amount.** Say a call `rate#0` reads today's rate, and the charge after it is unknown. A reset from `rate#0` reads another rate, so the charge has another input, a new key, and Alice pays twice. `LateCharge` does not help, because it looks for the new key. Settle the charge first: reset from `charge#0`.
 - **A refund of a part.** The provider may accept two of them. Put the amount and an id of your own in the input, send the key as a reference, and look for that before you ask, as `LateCharge` does. Looking only after an error is not enough here.

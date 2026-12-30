@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -46,6 +47,57 @@ func TestCheck(t *testing.T) {
 		}
 	}
 }
+
+// stopped is a clock that RunInline cannot move, like the real one.
+type stopped struct{ clock.Clock }
+
+// The reminder and the end stay on their dates, also when nothing ran for a
+// while: the wait is as long as is left then, and not as long as was planned.
+func TestTheDatesHoldAfterAnOutage(t *testing.T) {
+	begin := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
+	c := Contract{Customer: "acme", Ends: begin.AddDate(0, 0, 29)}
+	for name, back := range map[string]time.Time{"in time": begin.AddDate(0, 0, 28), "after the end": c.Ends.AddDate(0, 0, 2)} {
+		t.Run(name, func(t *testing.T) {
+			opts := []workflow.InlineOption{workflow.Store(filestore.Dir(t.TempDir())), workflow.RunIDOf("r")}
+			if _, err := workflow.RunInline(t.Context(), Renewal(func() time.Time { return begin }), c, append(opts, workflow.Clock(stopped{clock.NewFake(begin)}))...); !errors.Is(err, workflow.ErrWaiting) {
+				t.Fatal(err)
+			}
+			clk := clock.NewFake(back)
+			out, err := workflow.RunInline(t.Context(), Renewal(clk.Now), c, append(opts, workflow.Clock(clk))...)
+			if err != nil || out != "ended" {
+				t.Fatal(out, err)
+			}
+			want := c.Ends
+			if back.After(want) {
+				want = back
+			}
+			if late := clk.Now().Sub(want); late < 0 || late > time.Second {
+				t.Fatalf("it ended at %s, want %s", clk.Now(), want)
+			}
+		})
+	}
+	out, err := workflowtest.Check(t, Renewal(func() time.Time { return begin }), c, workflowtest.Answers(Renewed, "ann"))
+	if err != nil || out != "renewed by ann" {
+		t.Fatal(out, err)
+	}
+}
+
+// snippet:late
+// Nobody sends the figures of January, and those of February come.
+func TestTheFirstMonthIsMissing(t *testing.T) {
+	figures := workflow.Answers(func(_ context.Context, asked workflow.Waiting) ([]byte, error) {
+		if asked.Key == "figures#0" {
+			return nil, workflow.ErrWaiting // no answer: this wait runs into its time limit
+		}
+		return json.Marshal(200)
+	})
+	out, err := workflowtest.Check(t, Report, []string{"jan", "feb"}, workflowtest.With(figures))
+	if err != nil || out != "jan: missing. feb: 200. " {
+		t.Fatalf("%q, %v", out, err)
+	}
+}
+
+// snippet:end
 
 // send keeps a signal for a run, as a host's Send does.
 func send(t *testing.T, s journal.InlineStore, run workflow.RunID, signal, payload string) {

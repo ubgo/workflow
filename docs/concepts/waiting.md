@@ -246,6 +246,62 @@ fmt.Fprintf(w, "%s: %s\n", monday.Now().Format(time.DateOnly), out)
 
 With the real clock and no store, `RunInline` really waits that week. With a store it returns `ErrWaiting`, and somebody has to run it again after the date. A server does that by itself.
 
+## Until a date
+
+`Sleep` and `Timeout` take a length of time. For "three days before the contract ends", ask the clock in a saved call and wait for the difference. A flow must not ask it anywhere else, because the next pass would get another answer.
+
+<!-- snippet: examples/waiting/main.go#until -->
+```go
+// Contract ends on a date.
+type Contract struct {
+	Customer string    `json:"customer"`
+	Ends     time.Time `json:"ends"`
+}
+
+// Renewed says that a customer signed again.
+var Renewed = workflow.NewSignal[string]("renewed")
+
+// Renewal reminds a customer three days before the contract ends, and waits
+// for the signature until the end. now is time.Now, or a test's clock.
+func Renewal(now func() time.Time) workflow.Flow[Contract, string] {
+	// left is the time until a date. It asks the clock in a saved call, so every
+	// later pass gets the same answer.
+	left := func(ctx workflow.Ctx, id string, date time.Time) (time.Duration, error) {
+		t, err := workflow.Run(ctx, id, func(context.Context) (time.Time, error) { return now(), nil }, workflow.ReadOnly())
+		return max(date.Sub(t), time.Millisecond), err // never 0: Timeout(0) waits for ever
+	}
+	return workflow.Define("contract.renewal", func(ctx workflow.Ctx, c Contract) (string, error) {
+		d, err := left(ctx, "now", c.Ends.AddDate(0, 0, -3))
+		if err != nil {
+			return "", err
+		}
+		if err := workflow.Sleep(ctx, "until-reminder", d); err != nil {
+			return "", err
+		}
+		if err := workflow.Event(ctx, "reminded", c.Customer+", your contract ends soon"); err != nil {
+			return "", err
+		}
+		if d, err = left(ctx, "now-again", c.Ends); err != nil {
+			return "", err
+		}
+		by, err := workflow.Wait(ctx, "renewed", Renewed, workflow.Timeout(d))
+		if errors.Is(err, workflow.ErrTimeout) {
+			return "ended", nil
+		}
+		return "renewed by " + by, err
+	}, workflow.Accepts(Renewed))
+}
+```
+
+<!-- snippet: examples/waiting/output.txt#until -->
+```text
+2026-03-31 00:00: ended
+```
+
+- **Ask again before each wait.** A length counts from the moment the run reaches the wait. If no worker ran for a week, two waits of 26 and 3 days end a week late. With the clock read anew, the second one is shorter and the end stays on its date.
+- **Never give `Timeout` a zero.** `Timeout(0)`, and anything below, means "wait for ever". A date that is over gives such a value, so the example takes a millisecond at least. `Sleep` with zero or less goes on at once.
+- **Work by the day in a place** needs a [zone](schedules-and-limits.md#the-night-the-clock-changes). Compute the date first, then the difference.
+
 ## Runs that live for months
 
 Every time a run wakes it reads its whole history. A subscription that charges once a month for years would read more each time, and a run has a limit on how much it saves. So let it start afresh now and then with [`ContinueAsNew`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.ContinueAsNew).

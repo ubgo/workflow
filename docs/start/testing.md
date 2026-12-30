@@ -145,6 +145,8 @@ func TestTrialSurvivesAKill(t *testing.T) {
 
 Cancelling the context stands in for the kill. It works only because the action then returns no result: a call that still returns its result is saved, also when the run is being stopped.
 
+To test a real kill with a worker, start your test's own binary as a child process, let it die inside the action, and open the same file in the test. Give both the store option [`sqlstore.WithClock`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#WithClock) and the engine option [`engine.Clock`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Clock) with a fake clock. Then the test moves it past the lease of the dead worker instead of waiting 30 seconds. [examples/workers](../../examples/workers/main.go) does this, in `die`, `killed` and `takeover`.
+
 ## Check the flow, not only its result
 
 A flow in production does not run once from top to bottom. It stops, and later its function runs again from the top over the saved calls. A mistake that shows only then passes a normal test. [`workflowtest.Check`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Check) runs the flow to its end in memory, with a fake clock of its own. Then it runs the function ten more times over the saved results, without executing any action, and fails the test when the function does something else.
@@ -168,8 +170,29 @@ func TestTrial(t *testing.T) {
 
 Two options appear here:
 
-- [`workflowtest.Answers`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Answers) gives the values that arrive when the flow waits for a signal, one per wait. When there is none left, the wait runs into its time limit. A wait with no limit and no answer fails the test, and the message says to use `Answers`.
+- [`workflowtest.Answers`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Answers) gives the values that arrive when the flow waits for a signal, one per wait. When there is none left, the wait runs into its time limit. A wait with no limit and no answer fails the test, and the message says to use `Answers`. For a path where one wait gets nothing and a later one does, see [below](#one-wait-without-an-answer).
 - [`workflowtest.Errors`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Errors) passes the table of error codes. The error of a failed call is saved too, and what comes back is not the same Go value. With a code in the table, `errors.Is(err, ErrDeclined)` is true when the failure is live and when it is read back. In production, give your host the same table.
+
+### One wait without an answer
+
+Nobody reacts to the first question, and somebody to the second. `workflowtest.Answers` cannot say that, because it gives its values to the first waits. [`workflow.Answers`](https://pkg.go.dev/github.com/ubgo/workflow#Answers) can: it is asked at each wait. Return `ErrWaiting` for the one that gets nothing, and the test's clock moves on to its time limit. [`workflowtest.With`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#With) passes it on. This tests the monthly report of [Waiting](../concepts/waiting.md#early-signals-late-signals):
+
+<!-- snippet: examples/waiting/main_test.go#late -->
+```go
+// Nobody sends the figures of January, and those of February come.
+func TestTheFirstMonthIsMissing(t *testing.T) {
+	figures := workflow.Answers(func(_ context.Context, asked workflow.Waiting) ([]byte, error) {
+		if asked.Key == "figures#0" {
+			return nil, workflow.ErrWaiting // no answer: this wait runs into its time limit
+		}
+		return json.Marshal(200)
+	})
+	out, err := workflowtest.Check(t, Report, []string{"jan", "feb"}, workflowtest.With(figures))
+	if err != nil || out != "jan: missing. feb: 200. " {
+		t.Fatalf("%q, %v", out, err)
+	}
+}
+```
 
 ### What it finds
 
@@ -266,7 +289,11 @@ replay gate: trial v1: the history of check: workflow: the code no longer matche
 
 ## Does the host have what the flow needs?
 
-[`workflowtest.Requires`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Requires) fails a test when a flow or a schedule needs something your production host does not have, such as a schedule on a host that fires none.
+[`workflowtest.Requires`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Requires) fails a test when a flow or a schedule needs something your production host does not have, such as a schedule on a host that fires none. Give it what your engine says of itself:
+
+```go
+workflowtest.Requires(t, eng.Features(), Trial, Nightly) // eng is made as in production
+```
 
 ## workflowvet
 

@@ -149,7 +149,7 @@ The runs that wait for their payment have saved a number, and the new code could
 - **A new field** in a result is no error: old data reads it as empty. In the *input* of a call it is one, unless its tag has `omitempty` or `omitzero`, because the input of a finished call must come out the same.
 - **A field that is gone or has a new name** is an error. During a deploy, old and new workers read each other's data.
 - **`-types-update` does not write over a break.** It fails with the same lines and leaves the file as it is. If no run of the old kind is left, accept the break by its name: `-accept "bill v1 out,bill v1 result write"`.
-- **It speaks up when a version disappears** from the code, too. Look with [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions) whether a run still needs it, and then accept it in the same way.
+- **It speaks up when a version disappears** from the code, too. Look with [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions) whether a run still needs it, and then accept it in the same way. A version that another body takes over with `UpgradeFrom` is not gone. Its types stay in the snapshot and are checked against the new body, until you take `UpgradeFrom` out.
 
 Write the snapshot when you release, not with each commit. It should describe what production has.
 
