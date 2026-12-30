@@ -167,11 +167,11 @@ tasks:
 
   docs:snippets:
     desc: Fail when a Go block of a guide differs from the example it is copied from
-    cmds: ['go run ./examples/internal/doccheck/snippets docs/README.md docs/start docs/concepts docs/guides']
+    cmds: ['go run ./examples/internal/doccheck/snippets docs/README.md docs/start docs/concepts docs/guides README.md']
 
   docs:snippets:sync:
     desc: Copy the example regions into the guides again
-    cmds: ['go run ./examples/internal/doccheck/snippets -sync docs/README.md docs/start docs/concepts docs/guides']
+    cmds: ['go run ./examples/internal/doccheck/snippets -sync docs/README.md docs/start docs/concepts docs/guides README.md']
 
   docs:wrap:
     desc: Fail on hard-wrapped prose in any Markdown file git tracks or would track
