@@ -27,6 +27,7 @@ type timed struct {
 	gate  *atomic.Bool // set once every child runs: only settles after it count
 	mu    sync.Mutex
 	took  []time.Duration
+	times map[workflow.RunID]int // the counted settles by run
 	renew []time.Duration
 	first time.Time // the first counted settle's start
 	last  time.Time // the last counted settle's end
@@ -39,6 +40,10 @@ func (b *timed) Settle(ctx context.Context, l journal.Lease, s journal.Settlemen
 		end := time.Now()
 		b.mu.Lock()
 		b.took = append(b.took, end.Sub(start))
+		if b.times == nil {
+			b.times = map[workflow.RunID]int{}
+		}
+		b.times[s.Run]++
 		if b.first.IsZero() || start.Before(b.first) {
 			b.first = start
 		}
@@ -215,8 +220,27 @@ func TestFanOutSettles(t *testing.T) {
 	if got := running.Load(); got != int64(n) {
 		t.Fatalf("the children's call ran %d times, want %d: a child ran again", got, n)
 	}
-	if c := settleCount(backs); c > n+1 {
-		t.Fatalf("%d settles counted, want at most %d (each child and the parent once)", c, n+1)
+	settles := map[workflow.RunID]int{}
+	for _, b := range backs {
+		b.mu.Lock()
+		for run, c := range b.times {
+			settles[run] += c
+		}
+		b.mu.Unlock()
+	}
+	// The parent's end, and its wait for the group when the last children began
+	// before the pass that made them was over.
+	if c := settles[h.Ref().ID]; c < 1 || c > 2 {
+		t.Errorf("the parent settled %d times, want 1 or 2", c)
+	}
+	delete(settles, h.Ref().ID)
+	for run, c := range settles {
+		if c != 1 {
+			t.Errorf("child %s settled %d times, want once", run, c)
+		}
+	}
+	if len(settles) != n {
+		t.Errorf("%d children settled, want %d", len(settles), n)
 	}
 	if slowest >= lease {
 		t.Fatalf("the slowest settle took %s, past the lease of %s", slowest, lease)
