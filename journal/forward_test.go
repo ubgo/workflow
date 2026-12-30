@@ -6,9 +6,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func attempt(n int) func(*Record) { return func(r *Record) { r.Attempt = n } }
+
+// begun is when a call was first made.
+func begun(n int64) func(*Record) { return func(r *Record) { r.Started = time.Unix(n, 0) } }
 
 // want holds a plan to a part of its refusal, "" for a plan that goes ahead.
 func want(t *testing.T, name string, err error, part string) {
@@ -49,7 +53,7 @@ func TestForward(t *testing.T) {
 		"unknown, from before it":                   {[]Record{lost(5, "ub#0", "b#0", keyed)}, ResetRequest{From: "c#0"}, "ub#0 may have given back b#0, " + forget, "reset from ub#0, which sends it again under its own key; or start"},
 		"unknown, from what it may have given back": {[]Record{lost(5, "ub#0", "b#0", keyed)}, ResetRequest{From: "b#0"}, "make b#0 again", "reset from ub#0"},
 		"unknown, from itself":                      {[]Record{lost(5, "ub#0", "b#0", keyed)}, ResetRequest{From: "ub#0"}, "", ""},
-		"unknown and without a key, from itself":    {[]Record{lost(5, "ub#0", "b#0")}, ResetRequest{From: "ub#0"}, "ub#0 has no key. Check the provider", "once the provider shows what became of b#0"},
+		"unknown and without a key, from itself":    {[]Record{lost(5, "ub#0", "b#0")}, ResetRequest{From: "ub#0"}, "ub#0 has no key. Check the provider", "ask the provider what became of b#0"},
 		"an unknown Run, from itself":               {[]Record{lost(5, "ub#0", "b#0", kind(KindRun), keyed)}, ResetRequest{From: "ub#0"}, "ub#0 has no key. Check the provider", ""},
 		"one done, from an unknown one after it":    {[]Record{done(5, "ub#0", "b#0"), lost(6, "ua#0", "a#0", keyed)}, ResetRequest{From: "ua#0"}, "", ""},
 		"one done, from before both":                {[]Record{done(5, "ub#0", "b#0"), lost(6, "ua#0", "a#0", keyed)}, ResetRequest{From: "ub#0"}, twice, "reset from ua#0"},
@@ -88,7 +92,7 @@ func TestForwardPast(t *testing.T) {
 		no   string
 	}{
 		"given back by the attempt before":      {[]Record{a, rec(2, "b#0", StatusFailed)}, Stretch{Instance: "i", Attempt: 1, Records: []Record{rec(3, "ua#0", StatusDone, undoes("a#0"), keyed)}}, "b#0", "ua#0 of attempt 1 gave back a#0"},
-		"unknown there":                         {[]Record{a, rec(2, "b#0", StatusFailed)}, Stretch{Instance: "i", Attempt: 1, Records: []Record{rec(3, "ua#0", StatusFailed, undoes("a#0"), keyed)}}, "b#0", "resume the run, or leave it queued, so its path makes ua#0 again"},
+		"unknown there":                         {[]Record{a, rec(2, "b#0", StatusFailed)}, Stretch{Instance: "i", Attempt: 1, Records: []Record{rec(3, "ua#0", StatusFailed, undoes("a#0"), keyed)}}, "b#0", "resume the run on code whose path makes ua#0 again"},
 		"unknown there, and a no since":         {[]Record{a, rec(2, "ua#0", StatusFailed, undoes("a#0"), keyed, definite, attempt(2))}, Stretch{Instance: "i", Attempt: 1, Records: []Record{rec(3, "ua#0", StatusFailed, undoes("a#0"), keyed)}}, "a#0", ""},
 		"unknown there without a key, and a no": {[]Record{a, rec(2, "ua#0", StatusFailed, undoes("a#0"), definite, attempt(2))}, Stretch{Instance: "i", Attempt: 1, Records: []Record{rec(3, "ua#0", StatusFailed, undoes("a#0"))}}, "a#0", "may have given back a#0"},
 		"done there, and unknown since":         {[]Record{a, rec(2, "ua#0", StatusFailed, undoes("a#0"), keyed, attempt(2))}, Stretch{Instance: "i", Attempt: 1, Records: []Record{rec(3, "ua#0", StatusDone, undoes("a#0"), keyed)}}, "ua#0", "a second time"},
@@ -170,13 +174,15 @@ func TestForwardAbove(t *testing.T) {
 		undo []Record
 		no   string
 	}{
-		"nothing":        {nil, ""},
-		"given back":     {[]Record{rec(2, "void#0", StatusDone, undoes("pay#0"), keyed)}, "void#0 of run top, above this one, gave back pay#0, which leads here"},
-		"unknown":        {[]Record{rec(2, "void#0", StatusFailed, undoes("pay#0"), keyed)}, "may have given back pay#0"},
-		"a no":           {[]Record{rec(2, "void#0", StatusFailed, undoes("pay#0"), keyed, definite)}, ""},
-		"something else": {[]Record{rec(2, "void#0", StatusDone, undoes("other#0"), keyed)}, ""},
+		"nothing":                         {nil, ""},
+		"given back":                      {[]Record{rec(2, "void#0", StatusDone, undoes("pay#0"), keyed)}, "void#0 of run top, above this one, gave back pay#0, which leads here"},
+		"unknown":                         {[]Record{rec(2, "void#0", StatusFailed, undoes("pay#0"), keyed)}, "may have given back pay#0"},
+		"a no":                            {[]Record{rec(2, "void#0", StatusFailed, undoes("pay#0"), keyed, definite)}, ""},
+		"something else, before the call": {[]Record{rec(2, "void#0", StatusDone, undoes("other#0"), keyed, begun(1))}, ""},
+		"something else, since the call":  {[]Record{rec(2, "void#0", StatusDone, undoes("other#0"), keyed, begun(3))}, "void#0 of run top, above this one, gave back other#0 after it made pay#0, which leads here"},
+		"something else, nobody knows":    {[]Record{rec(2, "void#0", StatusFailed, undoes("other#0"), keyed, begun(3))}, "may have given back other#0"},
 	} {
-		top := view(append([]Record{rec(1, "pay#0", StatusFailed, kind(KindCall))}, c.undo...)...)
+		top := view(append([]Record{rec(1, "pay#0", StatusFailed, kind(KindCall), begun(2))}, c.undo...)...)
 		top.Run, top.Children = "top", []ChildLink{{Run: "kid", Record: "pay#0", Identity: "id"}}
 		_, err := PlanReset(kid, ResetRequest{From: "a#0"}, reader(map[RunID]View{"top": top}))
 		want(t, name, err, c.no)
@@ -242,13 +248,13 @@ func TestForwardEffects(t *testing.T) {
 	}
 	v.Key = "o1"
 	_, err = PlanReset(v, ResetRequest{From: "a#0"}, reader(map[RunID]View{"kid": kid}))
-	if err == nil || !strings.Contains(err.Error(), "start a new run, after a cancel of this one, which holds the key o1") {
+	if err == nil || !strings.Contains(err.Error(), "start a new run, but first cancel this one, which holds the key o1") {
 		t.Error(err)
 	}
 	v.Key = ""
 	kid.Parent = &Parent{Run: "r", Undoing: true} // the same run, as part of a compensation: it is let end
 	_, err = PlanReset(v, ResetRequest{From: "a#0"}, reader(map[RunID]View{"kid": kid}))
-	if !errors.As(err, &f) || !strings.Contains(strings.Join(f.Ways, "; "), "once this has ended, which still gives something back: pay#0 (run kid)") {
+	if !errors.As(err, &f) || !strings.Contains(strings.Join(f.Ways, "; "), "let this end, which still gives something back: pay#0 (run kid)") {
 		t.Error(err)
 	}
 	kid.Parent = nil
@@ -329,5 +335,74 @@ func TestForwardUnrepeatable(t *testing.T) {
 		v.Children, v.Parent = []ChildLink{{Run: "kid", Record: "back#0", Identity: "id"}}, &Parent{Run: "above", Undoing: true}
 		_, err = PlanReset(v, ResetRequest{From: "back#0"}, reader(runs))
 		want(t, name+", below a run that gives something back", err, c.no)
+	}
+}
+
+// A run that gives something back had a child only in an earlier attempt, and
+// that child did a thing without a key. The plan does not look there; the write
+// does, and stops.
+func TestForwardPlanOfAnUndoingRunSkipsEarlierChildren(t *testing.T) {
+	v := view(rec(1, "how#0", StatusFailed, kind(KindRun), readOnly))
+	v.Parent, v.Attempt = &Parent{Run: "gone", Undoing: true}, 2
+	v.Past = []Stretch{{Instance: "i", Generation: 1, Attempt: 1, Called: true,
+		Records:  []Record{func() Record { r := rec(2, "sub#0", StatusFailed, kind(KindCall)); r.Request = "s"; return r }()},
+		Children: []ChildLink{{Run: "sub", Record: "sub#0", Identity: "s"}}}}
+	sub := View{Run: "sub", Key: "s", Status: RunCancelled, Instance: "x", Generation: 1, Attempt: 1, Records: []Record{rec(1, "back#0", StatusDone)}}
+	_, err := PlanReset(v, ResetRequest{From: "how#0"}, reader(map[RunID]View{"sub": sub}))
+	what, _ := unrepeatable(reader(map[RunID]View{"sub": sub}), "sub", "sub#0")
+	if err == nil && what != "" {
+		t.Errorf("the plan says yes, and the write that starts sub#0 will stop: %s", what)
+	}
+}
+
+// A read on a Compensating ctx is no compensation, so a reset from it is no
+// reset from one, and it forgets the unknown refund after it.
+func TestForwardReadOnACompensatingCtxIsNoException(t *testing.T) {
+	v := view(rec(1, "a#0", StatusDone, keyed), rec(2, "look#0", StatusDone, kind(KindRun), undoes("a#0"), readOnly), rec(3, "ua#0", StatusFailed, undoes("a#0"), keyed))
+	if _, err := PlanReset(v, ResetRequest{From: "look#0"}, nil); !errors.As(err, new(*ForwardError)) {
+		t.Errorf("allowed: %v", err)
+	}
+}
+
+// TestForwardOwedBody: the work of a plain job's body is owed by a run that gives
+// something back, until the same key got a definite no.
+func TestForwardOwedBody(t *testing.T) {
+	past := func(attempt int, end BodyEnd) *PastState {
+		return &PastState{Instance: "i", Attempt: attempt, Generation: 1, BodyKey: BodyKey("i"), BodyEnd: end, BodyKeyed: true}
+	}
+	for want, ends := range map[int][]BodyEnd{1: {BodyUnknown}, 0: {BodyUnknown, BodyNo}} {
+		st := &RunState{Run: "r", Instance: "i", Attempt: len(ends) + 1, Parent: &Parent{Run: "p", Undoing: true}, Calls: map[string]*Stored{}}
+		for i, e := range ends {
+			st.Past = append(st.Past, past(i+1, e))
+		}
+		if got := st.owed(); len(got) != want || want == 1 && got[0] != (OwedCall{Key: FromBody, Request: BodyKey("i"), Attempt: 1}) {
+			t.Errorf("after %v it owes %+v", ends, got)
+		}
+	}
+}
+
+// TestForwardWaysOfAChild: a way on that resets a child alone is named only while
+// its caller has not taken its end, and for an item of a Spawn it says so.
+func TestForwardWaysOfAChild(t *testing.T) {
+	kid := view(rec(1, "a#0", StatusDone, keyed), rec(2, "b#0", StatusFailed, keyed), rec(3, "ua#0", StatusFailed, undoes("a#0"), keyed))
+	kid.Run = "kid"
+	call := rec(1, "pay#0", StatusWaiting, kind(KindCall))
+	for name, c := range map[string]struct {
+		status Status
+		size   int
+		way    string
+	}{
+		"not taken": {StatusWaiting, 0, "reset from ua#0, which sends it again under its own key; or"},
+		"taken":     {StatusFailed, 0, "Ways on: start a new run"},
+		"an item":   {StatusDone, 2, "under its own key, unless run top took the end of this one; or"},
+	} {
+		call.Status = c.status
+		top := view(call)
+		top.Run, top.Children = "top", []ChildLink{{Run: "kid", Record: "pay#0", Identity: "id"}}
+		kid.Parent = &Parent{Run: "top", Size: c.size, Address: Address{Instance: top.Instance, Attempt: top.Attempt, Key: "pay#0"}.String()}
+		_, err := PlanReset(kid, ResetRequest{From: "b#0"}, reader(map[RunID]View{"top": top}))
+		if err == nil || !strings.Contains(err.Error(), c.way) {
+			t.Errorf("%s: %v, want %q", name, err, c.way)
+		}
 	}
 }

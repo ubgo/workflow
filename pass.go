@@ -72,6 +72,7 @@ type pass struct {
 	bytes     int64     // of saved results
 	seq       int64     // of the latest record, as this pass counts them
 	flowCall  string    // the first call that made the body a flow
+	unmade    bool      // a call was refused, since it is not what an earlier attempt gave back
 	began     bool      // the body was started
 	jobUse    string    // what the body did as a job's one call
 	parked    int
@@ -534,8 +535,8 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out.Began = p.began
-	if p.began && p.flowCall == "" { // a plain job's: exactly one of the two, however the pass ended
+	out.Began = p.began && !(p.unmade && len(p.recs) == 0) // stopped at its first call or key: it sent nothing
+	if out.Began && p.flowCall == "" {                     // a plain job's: exactly one of the two, however the pass ended
 		out.BodyKeyed = p.body.read.Load()
 		out.BodyUnsure = !out.BodyKeyed
 	}
@@ -637,19 +638,27 @@ func unsealedError(err error) error {
 
 // forgotten reports what earlier attempts gave back, or may have, on a path that
 // does not give it back again: the run would end as if the effect stood (p.mu
-// held). What a run below a compensation did before is not asked for: its flow
-// decides what is left to undo.
+// held). A run below a compensation makes again all it did before, else it would
+// end as if it had given back what nobody knows about, and its next generation
+// would give it back under another key.
 func (p *pass) forgotten() error {
 	for _, o := range p.run.Owed {
-		if o.Effect != "" && !p.isMade(o) {
-			return owes(o, "the code would now end as if "+o.Effect+" stood")
+		if p.isMade(o) {
+			continue
 		}
+		if o.Effect == "" {
+			return owes(o, "the code would now end without it")
+		}
+		return owes(o, "the code would now end as if "+o.Effect+" stood")
 	}
 	return nil
 }
 
 // isMade reports whether this attempt made an owed call again (p.mu held).
 func (p *pass) isMade(o journal.OwedCall) bool {
+	if o.Key == journal.FromBody { // the body that did it runs again, unless it is a flow now
+		return p.flowCall == ""
+	}
 	if o.Request == "" {
 		return false
 	}
@@ -677,6 +686,7 @@ func (p *pass) another(key, undoes string, asks ...string) error {
 	}
 	for _, a := range asks {
 		if !slices.ContainsFunc(p.run.Owed, func(o journal.OwedCall) bool { return mine(o) && o.Request == a && a != "" }) {
+			p.unmade = true
 			return owes(left[0], key+" now asks for something else")
 		}
 	}

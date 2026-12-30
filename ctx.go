@@ -294,12 +294,17 @@ func (p *pass) asJob(what string) (*callState, error) {
 	}
 	p.mu.Lock()
 	flow := p.flowCall
+	var owed error
 	if flow == "" {
 		p.jobUse = what
+		owed = p.another(journal.FromBody, "", p.body.key) // a job now, and a flow when it gave something back
 	}
 	p.mu.Unlock()
 	if flow != "" {
 		return nil, p.halt(fmt.Errorf("%w: %s in a flow's body after its call %s: it is not a saved call, so every pass would make it again (start a run with Spawn or Call; send, start or read CallKey inside a Do or Run)", ErrMisuse, what, flow))
+	}
+	if owed != nil {
+		return nil, p.halt(fmt.Errorf("%w: %w", ErrChanged, owed))
 	}
 	if p.req.Replay { // the history of a plain job says nothing about what its body asked a host
 		return nil, p.halt(&journal.ReplayEnd{Key: what, Kind: journal.KindBody})

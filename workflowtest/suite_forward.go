@@ -199,7 +199,7 @@ func goesForward(t *testing.T, h Harness) {
 		s.equal("the plan, and its list", fmt.Sprint(len(plan.Again), len(plan.Effects), err), "1 2 <nil>")
 		s.mustReset("o", journal.ResetRequest{From: "refund#0"})
 		for _, from := range []string{"courier#0", "charge#0", journal.FromStart} { // before anything ran: only the history holds it
-			s.forward("o", journal.ResetRequest{From: from}, "refund#0 of attempt 1 may have given back charge#0", "leave it queued, so its path makes refund#0 again")
+			s.forward("o", journal.ResetRequest{From: from}, "refund#0 of attempt 1 may have given back charge#0", "let the run go on: it stops unless its path makes refund#0 again")
 		}
 		stops(s, s.order(), "o", "7", workflow.StatusFailed)
 		s.equal("refunds", s.keys("refund 7"), "1 effects, one key")

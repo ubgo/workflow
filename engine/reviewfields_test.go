@@ -327,7 +327,7 @@ func refundInFlight(t *testing.T, cancel bool) {
 	close(release)
 	r.eventually("the refund's run ends", func() bool { return r.status(ref).Ended() })
 	no := refused("after it ended", journal.EffectMayBeGivenBack)
-	if !strings.Contains(no.Error(), "once the provider shows what became of pay#0/charge#0") {
+	if !strings.Contains(no.Error(), "ask the provider what became of pay#0/charge#0") {
 		t.Errorf("it does not say what to look up: %v", no)
 	}
 	again, err := order.Start(r.ctx, r.eng, in{ID: "o2"})

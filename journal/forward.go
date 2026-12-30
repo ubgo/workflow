@@ -297,7 +297,10 @@ func unrepeatable(read ReadRun, run RunID, at string) (what string, err error) {
 				what = fmt.Sprintf("generation %d of %s was pruned", s.Generation, at)
 			case why != "":
 				what = at + "/" + why
-			case s.Instance != v.FirstInstance && (len(s.Children) > 0 || slices.ContainsFunc(s.Records, Record.acted)):
+			case s.Instance != v.FirstInstance && (slices.ContainsFunc(s.Records, Record.acted) ||
+				slices.ContainsFunc(s.Children, func(l ChildLink) bool {
+					return !slices.ContainsFunc(s.Records, func(r Record) bool { return r.Key == l.Record })
+				})):
 				what = at + " continued as new after it did something, and may ask for that in another generation, under another key"
 			default:
 				continue
@@ -371,7 +374,7 @@ func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next m
 		case !forgets:
 		case u.state == UndoneDone:
 			say("give it back a second time or forget that it was")
-		case x.Compensates == "":
+		case x.Compensates == "" || x.noEffect():
 			say("forget that")
 		default:
 			bare, err := v.unkeyed(read, u)
@@ -422,12 +425,14 @@ func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next m
 			}
 			bare = v.bare(now)
 		}
-		for _, l := range v.Children {
-			if bare != "" || stays(func(r Record) bool { return r.Key == l.Record }) {
-				continue
-			}
-			if bare, err = unrepeatable(read, l.Run, l.Record); err != nil {
-				return nil, err
+		for _, s := range v.stretches() { // a call only an earlier attempt made may be made again too
+			for _, l := range s.Children {
+				if bare != "" || s.Instance != v.Instance || stays(func(r Record) bool { return r.Key == l.Record }) {
+					continue
+				}
+				if bare, err = unrepeatable(read, l.Run, l.Record); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if bare != "" {
@@ -438,9 +443,12 @@ func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next m
 	return union(nil, append(why, above...)), nil
 }
 
-// gaveBackAbove names what a run above v gave back, or may have, of the call that
-// leads to it: a child started again alone would act for a call that no longer
-// counts.
+// gaveBackAbove names what a run above v gave back, or may have, since it made the
+// call that leads to v: a child started again alone would act for an order that no
+// longer counts, a parcel sent after the card was refunded. What was given back
+// before that call its run knew of. A run that is itself part of a compensation is
+// held to its own call alone: other things given back beside it are no reason to
+// leave it half done.
 func (p *ResetPlan) gaveBackAbove(v View, read ReadRun) (why []string, err error) {
 	for v.Parent != nil {
 		if read == nil {
@@ -459,8 +467,19 @@ func (p *ResetPlan) gaveBackAbove(v View, read ReadRun) (why []string, err error
 				if l.Run != v.Run {
 					continue
 				}
-				for _, u := range up.undoneBy(s.record(l.Record), s) {
+				call := s.record(l.Record)
+				own := up.undoneBy(call, s)
+				for _, u := range own {
 					why = append(why, fmt.Sprintf("%s of run %s, above this one, %s %s, which leads here", u.Key, up.Run, u.said(), l.Record))
+				}
+				if v.Parent.Undoing || call.Compensates != "" {
+					continue
+				}
+				for _, u := range up.ofGeneration(s.Instance) {
+					before := !u.first.IsZero() && u.first.Before(call.Started)
+					if !before && !slices.ContainsFunc(own, func(o undoing) bool { return o.Key == u.Key && o.asks() == u.asks() }) {
+						why = append(why, fmt.Sprintf("%s of run %s, above this one, %s %s after it made %s, which leads here", u.Key, up.Run, u.said(), u.Compensates, l.Record))
+					}
 				}
 			}
 		}
@@ -499,7 +518,14 @@ func (p *ResetPlan) ways(v, top View, calls []Record, x Record, effects []Effect
 			last = max(last, r.Seq)
 		}
 	}
+	taken, unless, err := v.endTaken(read)
+	if err != nil {
+		return nil, err
+	}
 	open := func(r Record) (bool, error) {
+		if taken {
+			return false, nil
+		}
 		if r.Key == x.Key && r.Seq == p.fromSeq {
 			return false, nil
 		}
@@ -517,13 +543,17 @@ func (p *ResetPlan) ways(v, top View, calls []Record, x Record, effects []Effect
 				return nil, err
 			}
 			if ok {
-				out = append(out, fmt.Sprintf("reset from %s, which sends it again under its own key", u.Key))
+				out = append(out, fmt.Sprintf("reset from %s, which sends it again under its own key", u.Key)+unless)
 			}
-		case v.Status != RunDone && v.Status != RunCancelled:
+		case v.Status != RunDone && v.Status != RunCancelled && !taken:
 			if bare, err := v.unkeyed(read, u); err != nil {
 				return nil, err
 			} else if bare == "" {
-				out = append(out, fmt.Sprintf("resume the run, or leave it queued, so its path makes %s again", u.Key))
+				if v.Status == RunFailed || v.Status == RunChanged {
+					out = append(out, fmt.Sprintf("resume the run on code whose path makes %s again", u.Key)+unless)
+				} else {
+					out = append(out, fmt.Sprintf("let the run go on: it stops unless its path makes %s again", u.Key))
+				}
 			}
 		}
 	}
@@ -536,11 +566,35 @@ func (p *ResetPlan) ways(v, top View, calls []Record, x Record, effects []Effect
 			return nil, err
 		}
 		if ok {
-			out = append(out, fmt.Sprintf("reset from %s, which was made after the last compensation", r.Key))
+			out = append(out, fmt.Sprintf("reset from %s, which was made after the last compensation", r.Key)+unless)
 			break
 		}
 	}
 	return append(union(nil, out), p.newRun(v, top, effects)), nil
+}
+
+// endTaken reports whether the run above v took v's end, so v is not reset or
+// resumed alone. Whether it took the end of an item of a Spawn is known only when
+// that is asked: unless says so.
+func (v View) endTaken(read ReadRun) (taken bool, unless string, err error) {
+	if v.Parent == nil || read == nil {
+		return false, "", nil
+	}
+	up, err := read(v.Parent.Run)
+	if errors.Is(err, ErrNotFound) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	a, ok := ParseAddress(v.Parent.Address)
+	switch {
+	case up.Status == RunCancelled || !ok || a.Instance != up.Instance || a.Attempt != up.Attempt:
+		return false, "", nil
+	case v.Parent.Size > 0:
+		return false, fmt.Sprintf(", unless run %s took the end of this one", up.Run), nil
+	}
+	return up.stretches()[0].record(a.Key).Finished(), "", nil
 }
 
 // newRun is the way on that is always there, and its price.
@@ -565,20 +619,28 @@ func (p *ResetPlan) newRun(v, top View, effects []Effect) string {
 		one = "run " + string(top.Run)
 		s += " in the place of " + one
 	}
-	switch {
-	case p.req.Inline:
+	if p.req.Inline {
 		s += ", with a new RunIDOf"
-	case top.Key != "" && !top.Status.Ended():
-		s += ", after a cancel of " + one + ", which holds the key " + top.Key
 	}
-	if len(runs) > 0 {
-		s += ", but first cancel what still runs: " + some(runs, ", ")
-	}
-	if len(gives) > 0 { // a cancel would leave it half done
-		s += ", once this has ended, which still gives something back: " + some(gives, ", ")
+	var first []string  // in the order in which they are safe
+	if len(gives) > 0 { // a cancel, also of the run above it, would leave it half done
+		first = append(first, "let this end, which still gives something back: "+some(gives, ", "))
 	}
 	if len(unsure) > 0 {
-		s += ", once the provider shows what became of " + some(unsure, ", ")
+		first = append(first, "ask the provider what became of "+some(unsure, ", "))
+	}
+	switch {
+	case p.req.Inline:
+	case top.Key != "" && !top.Status.Ended():
+		first = append(first, "cancel "+one+", which holds the key "+top.Key)
+	case top.Status.live():
+		first = append(first, "cancel "+one+", which has not ended")
+	}
+	if len(runs) > 0 {
+		first = append(first, "cancel what still runs: "+some(runs, ", "))
+	}
+	if len(first) > 0 {
+		s += ", but first " + strings.Join(first, ", then ")
 	}
 	if len(stands) > 0 {
 		s += "; a new run sends again what still stands, or may: " + some(stands, ", ")
@@ -618,7 +680,7 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 		switch {
 		case s.Gone:
 			e.State = EffectGone
-		case s.Live && (s.Run == v.Run || s.Run == top): // the run that is asked about, and the one a new run takes the place of
+		case s.Live && s.Run == top: // the run a new one takes the place of: the way on says to cancel it
 			return nil
 		case s.Live:
 			e.State = EffectRuns
@@ -658,7 +720,7 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 	// What a compensation did is told with the effect it undid, but its run may
 	// still be at it.
 	_, err = below(root, top, "", map[RunID]bool{}, func(x View, at string) bool {
-		if x.Status.live() && x.Parent != nil && x.Parent.Undoing && x.Run != v.Run && x.Run != top {
+		if x.Status.live() && x.Parent != nil && x.Parent.Undoing && x.Run != top {
 			out = append(out, Effect{Run: x.Run, Path: at, Attempt: x.Attempt, State: EffectGivesBack})
 		}
 		return false
@@ -779,8 +841,14 @@ func (st *RunState) owed() []OwedCall {
 				no[WithDecline(r.Request, s.Declines[r.Request])] = true
 			}
 		}
+		if s.Trace() == BodyNo && s.BodyKeyed {
+			no[s.BodyKey] = true
+		}
 		if s.Instance != v.Instance || s.Attempt >= v.Attempt {
 			continue
+		}
+		if end := s.Trace(); (end == BodyDone || end == BodyUnknown) && !no[s.BodyKey] {
+			add(OwedCall{Key: FromBody, Request: s.BodyKey, Attempt: s.Attempt})
 		}
 		for _, r := range s.Records {
 			switch {
