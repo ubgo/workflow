@@ -397,7 +397,8 @@ type RunQuery struct {
 	After    workflow.RunID // a page starts after this id
 	Limit    int
 	// EndedBefore, when set, keeps only runs whose end time is set and before
-	// it: a run with no end time never matches (admin's checked prune reads
+	// it: a run with no end time never matches, and a failed or changed run has
+	// none, since a person can still continue it (admin's checked prune reads
 	// only its candidates).
 	EndedBefore time.Time
 }

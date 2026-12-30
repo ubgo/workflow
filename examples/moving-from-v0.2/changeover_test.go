@@ -46,7 +46,7 @@ func left(ctx context.Context, db *sql.DB) (map[string]int, error) {
 func TestChangeOver(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
 	path := filepath.Join(dir, "shop.db")
-	old := oldShop(t, dir)
+	old := oldShop(t, dir, "v02sql")
 
 	old("shop", path) // v0.2 has a refund that waits for the desk
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)")
@@ -99,8 +99,9 @@ func TestChangeOver(t *testing.T) {
 	}
 }
 
-// oldShop builds testdata/v02sql on the v0.2 library and returns a call of it.
-func oldShop(t *testing.T, dir string) func(args ...string) string {
+// oldShop builds a program of testdata on the v0.2 library and returns a call
+// of it.
+func oldShop(t *testing.T, dir, program string) func(args ...string) string {
 	t.Helper()
 	work, err := filepath.Abs("../../legacy/go.work")
 	if err != nil {
@@ -109,11 +110,11 @@ func oldShop(t *testing.T, dir string) func(args ...string) string {
 	if _, err := os.Stat(work); err != nil {
 		t.Skip("the v0.2 library is not in this tree")
 	}
-	src, err := filepath.Abs("testdata/v02sql/main.go")
+	src, err := filepath.Abs("testdata/" + program + "/main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(dir, "v02")
+	bin := filepath.Join(dir, program)
 	build := exec.Command("go", "build", "-o", bin, src)
 	build.Dir = filepath.Join(filepath.Dir(work), "examples") // the module that has a SQLite driver
 	build.Env = append(os.Environ(), "GOWORK="+work)

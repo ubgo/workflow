@@ -91,7 +91,8 @@ func Hook(h ...workflow.Hooks) Option {
 func Grace(d time.Duration) Option { return optionFunc(func(o *options) { o.grace = d }) }
 
 // GiveBackDelay is how long a run waits when its pass gave it back because
-// the codec could not work, so an outage does not run it in circles.
+// the codec could not work, so an outage does not run it in circles; 0:
+// thirty seconds.
 func GiveBackDelay(d time.Duration) Option { return optionFunc(func(o *options) { o.giveBack = d }) }
 
 // MaxReclaims is how often one call may be found running after a crash
@@ -106,13 +107,24 @@ func History(records int, bytes int64) Option {
 
 // Log sends the engine's own log lines (claim errors, stranded runs, a
 // failed renewal) to w as JSON; without it they go to stderr, and nil
-// discards them.
+// discards them. An app with a slog.Logger gives it to Logger.
 func Log(w io.Writer) Option {
 	return optionFunc(func(o *options) {
 		if w == nil {
 			w = io.Discard
 		}
 		o.log = slog.New(slog.NewJSONHandler(w, nil))
+	})
+}
+
+// Logger sends the engine's own log lines to l, the app's logger; nil
+// discards them. Log and Logger set the same thing, and the last one counts.
+func Logger(l *slog.Logger) Option {
+	return optionFunc(func(o *options) {
+		if l == nil {
+			l = slog.New(slog.DiscardHandler)
+		}
+		o.log = l
 	})
 }
 
@@ -144,13 +156,34 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // refuses to start when the backend cannot prune (ErrUnsupported).
 func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }
 
+// fill gives each number that is not set, or not above 0, its default. It runs
+// after the options, so an app may pass a setting of its own that nobody set.
+func (o *options) fill() {
+	orDefault(&o.poll, time.Second)
+	orDefault(&o.lease, 30*time.Second)
+	orDefault(&o.giveBack, 30*time.Second)
+	orDefault(&o.keptKeys, 90*24*time.Hour)
+	orDefault(&o.grace, 0)       // the pass has the default
+	orDefault(&o.maxReclaims, 0) // the pass has the default
+	orDefault(&o.history.Records, 0)
+	orDefault(&o.history.Bytes, 0)
+	orDefault(&o.retention, 0) // never pruned
+}
+
+// orDefault sets a number that is not above 0 to def.
+func orDefault[N ~int | ~int64](n *N, def N) {
+	if *n <= 0 {
+		*n = def
+	}
+}
+
 // New makes an engine over a backend.
 func New(be Backend, opts ...Option) *Engine {
-	o := options{clock: clock.Real{}, codec: hostkit.JSON, poll: time.Second, lease: 30 * time.Second, giveBack: 30 * time.Second,
-		keptKeys: 90 * 24 * time.Hour, log: slog.New(slog.NewJSONHandler(os.Stderr, nil))}
+	o := options{clock: clock.Real{}, codec: hostkit.JSON, log: slog.New(slog.NewJSONHandler(os.Stderr, nil))}
 	for _, op := range opts {
 		op.engineOpt(&o)
 	}
+	o.fill()
 	if o.node == "" {
 		o.node = "node-" + journal.NewInstanceID()
 	}

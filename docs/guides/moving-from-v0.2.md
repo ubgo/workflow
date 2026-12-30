@@ -296,7 +296,7 @@ func TestFlows(t *testing.T) {
 
 ## Names
 
-The first table has what v0.3 has under another name or in another form. The second has what v0.3 does not have, and what to write instead. An app that only wants to try v0.3 can start with `RunInline`.
+First what has another name or form, then what v0.3 does not have.
 
 | v0.2 | v0.3 | What differs |
 |---|---|---|
@@ -317,7 +317,7 @@ The first table has what v0.3 has under another name or in another form. The sec
 | `RetryAfter(err, d)` | [`RetryAfter(d, err)`](https://pkg.go.dev/github.com/ubgo/workflow#RetryAfter) | needs no `DelayFor` |
 | `Permanent`, `IsPermanent` | [`Permanent`](https://pkg.go.dev/github.com/ubgo/workflow#Permanent), [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent) | the same use; it also says that nothing was done |
 | `Snooze` | [`Snooze`](https://pkg.go.dev/github.com/ubgo/workflow#Snooze) | at most 100 times for one call |
-| `Step.Timeout` | [`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) on the call | each try, as before |
+| `Step.Timeout` | [`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) on the call | each try, as before. A plain job has no call: put its work into a `Do` if each try needs a limit |
 | `Workflow.RunTimeout` | `Timeout` on `Define` | the run ends as cancelled, not as failed, and no code of the flow runs |
 | `StepInfoFrom(ctx)` | [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info) in the flow, `CallKey` in an action | see below for `Attempt` |
 | `ReportProgress` | [`Progress`](https://pkg.go.dev/github.com/ubgo/workflow#Progress) | `workflow.Progress(ctx, value)` in the flow, with any value |
@@ -393,6 +393,7 @@ If your app uses something that is in none of these tables, search for it on [pk
 - **The function runs again from its top.** A v0.2 step ran, and its output was passed on. A flow starts over after each wait, and only its calls are remembered. Code that moves out of a step into the flow must [decide only on what is saved](../concepts/determinism.md): put the clock, random numbers and database reads into a `Run`.
 - **A `defer` runs at each pause.** In a step it ran once per try. Keep it for closing things, and put a message into a call.
 - **`Retry` does not repeat the function.** In v0.2 the workflow's policy applied to a single step too. In v0.3 `Retry` on `Define` is for calls, and a job without calls is tried once. Give a plain job `JobRetry`. As soon as it makes its first call, it needs `Retry`.
+- **`Jitter` goes both ways.** In v0.2 a `Jitter` of 0.2 made a delay up to 20% shorter. In v0.3 it is up to 20% shorter or longer, so a try can come later than before.
 - **Delays double.** In v0.2 a `Backoff` without a `Factor` stayed the same. For a constant delay set `Max` to the same value as `Initial`, as Maria did.
 - **`Until` also holds after a stop.** In v0.3 no try starts later than that, even when the program was down in between. The run then fails and waits for a person, see [Late tries](../concepts/errors-and-retries.md#late-tries). For work that may be late, use `Attempts` alone.
 - **Snoozes are counted.** A v0.2 step could snooze for ever, up to 30 days at a time. In v0.3 the 101st snooze of a call or a job fails it. If you poll for days, snooze longer, or write a loop with `Sleep` and a `Do`.
@@ -406,12 +407,12 @@ If your app uses something that is in none of these tables, search for it on [pk
 - **A signal has one receiver.** One v0.2 event woke every run that waited for its name and key, and an event nobody waited for was no error. `Send` names one run, and returns `ErrNotFound` or `ErrRunEnded` when it cannot reach it. Keep the run's ref beside your refund, or start the run with a key and [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) and send to that. A key without `KeepKey` is refused.
 - **Equal limit keys share a limit.** A v0.2 limit belonged to its workflow unless it had a `Scope`. In v0.3 two flows whose keys are both `acct-7` share the slots. Put the flow's name into the key if you do not want that.
 - **A run stays on its version.** A v0.2 worker took runs of all older versions unless you set `MinVersion`. In v0.3 only a body with the run's version takes it, or one with `UpgradeFrom`. Read [Versions](../concepts/versions.md) before the first change after the move.
-- **Names must stay, and must be simple.** A flow's name, the ids of its calls and the names of its actions are how a saved run is found again. Choose them now. A flow's name has letters, digits and `. _ - : @ + =`; a run's key may also have `/`. A v0.2 name such as `billing/sync` needs another one.
+- **Names must stay, and must be simple.** A flow's name, the ids of its calls and the names of its actions are how a saved run is found again. A flow's name has letters, digits and `. _ - : @ + =`; a run's key may also have `/`. A v0.2 name such as `billing/sync` needs another one.
 
 ## The order of a move
 
 1. **Write the flows** on a branch. Begin with a list of every workflow, and of every place that starts a run, sends an event or reads a status.
-2. **Test them side by side.** Keep the old code in a second checkout. Give both the same fake services and the same inputs, and compare what they did, as Maria's test does. Then add a `Check` for each path.
+2. **Test them side by side.** Keep the old code in a second checkout. Give both the same fake services and the same inputs, and compare what they did. Then add a `Check` for each path.
 3. **Stop what starts runs**: web handlers, schedules, message consumers, and other programs that enqueue. Leave one old binary at work, without its scheduler: the SQL and Redis drivers of v0.2 have the option `WithoutScheduler`. Do not stop what sends events to runs that wait, such as the desk's yes to a refund. With the memory driver there is nothing to leave at work: its runs live in the process and are gone when it stops, so let them finish before you stop it.
 4. **Write down the ticks you miss.** From now on no schedule fires until step 6. List what would have fired, and start by hand what is still wanted.
 5. **Let the old binary finish.** List its runs that are `scheduled`, `queued`, `running`, `waiting` or `retrying`, until there are none. Then settle the failed ones, because the new program does not know them. **Look before you retry one there**: by default v0.2 forgets what `Memo`, `Spawn` and `AwaitChild` did in a failed run, so `Retry` does that work again, the charge and the finished children included. Only an app that used `JournalKeepFailed` is safe from that.
@@ -419,11 +420,11 @@ If your app uses something that is in none of these tables, search for it on [pk
 
 Between steps 3 and 6 nothing new starts, so look first at how long your runs take. Three kinds of run need a decision of yours:
 
-- **Delayed to a far date.** Write down its input, key and date, and cancel it in the old program. Then read its status: `Cancel` in v0.2 also returns no error for a run that is already over. Only if it is `cancelled` and never started, start it in the new program with `At`, after step 6.
+- **Delayed for days, or waiting for days.** A reminder for next week or a refund that waits three days for the desk would hold up the evening. Hand them over: [Handing over work that waits](handing-over-from-v0.2.md) has the code for both programs.
 - **Waiting with no time limit, or polling for ever.** It may never end by itself. Send it the event it waits for, or note what it has done, cancel it, and finish its work by hand or with a flow written for that.
 - **Shown to your users.** A page that reads the result of an old run by its ref finds nothing in the new program. Copy the results you still show into your own tables.
 
-If the runs are in a SQL database, [the next part](#the-change-over-on-a-database) makes the pause shorter, because most of the work is done before it. If the pause is still too long for your app, end the long runs one by one first.
+If the runs are in a SQL database, [the next part](#the-change-over-on-a-database) makes the pause shorter, because most of the work is done before it.
 
 **Do not make it a rolling deploy.** Neither program knows the runs of the other. An order sent twice could start one run in each, under the same key, and the card would be charged by both. A limit of one would let two through.
 
@@ -431,7 +432,7 @@ If the runs are in a SQL database, [the next part](#the-change-over-on-a-databas
 
 Maria's app keeps its runs in Postgres, and so will the new one. Nothing has to move: **the new tables stand beside the old ones, and nothing is copied.** Those of v0.2 begin with `wf_`, those of v0.3 with `flow_`. Each version reads and changes only its own.
 
-**Days before.** Run [`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) of the new program on the live database. The old program does not notice. Then count what is open. This tells you how long the pause would be today:
+**Days before.** Release the old program once more, still on v0.2, with a way to start its worker without the scheduler (step 1 below) and, if you need it, the hand-over. Then run [`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) of the new program on the live database. Then count what is open. This tells you how long the pause would be today:
 
 <!-- snippet: examples/moving-from-v0.2/changeover_test.go#left -->
 ```go
@@ -458,8 +459,6 @@ func left(ctx context.Context, db *sql.DB) (map[string]int, error) {
 
 A run that waits for the desk counts as `active` here. When the result is empty, all runs are over. If you gave the old tables a prefix of your own, write it in place of `wf_`.
 
-v0.3 keeps runs in Postgres or SQLite. If your old runs are in another database, the new tables go into one of these two. Count where the old runs are.
-
 **The evening.**
 
 1. **Stop what starts runs**, as in step 3 above: the web handlers, the consumers and all old workers but one. This is the line that keeps the last one from firing schedules:
@@ -470,7 +469,7 @@ opts = append(opts, sqlstore.WithoutScheduler()) // the last old worker: it fini
 ```
 
 2. **Look at the outbox**, if you use the one of v0.2. Its entries are jobs that are not runs yet, so the query above does not see them. The relay must go on until the table `wf_outbox`, or `wf_outboxes` in the last releases, has no entry that is `pending`. An entry that is `dead` was given up: requeue it now, or start its work by hand later. **Look at open batches** too, if you use them: `Then` and `Finally` start only after the last job has ended, and are tried again later when that fails. `left` can be empty while one is still owed.
-3. **Wait until `left` is empty.** Runs that will not end by themselves need the decisions listed above. Settle the failed ones too.
+3. **Wait until `left` is empty.** Runs that will not end by themselves need the decisions listed above. Settle the failed ones too: `SELECT workflow, id, err FROM wf_runs WHERE status = 'failed'`.
 4. **Stop the last old worker.** From here on nothing old can act.
 5. **Start the new workers, then the new web processes**, and switch the senders of events to `Send`.
 
@@ -480,18 +479,18 @@ A test does these steps on one file with both versions: [changeover_test.go](../
 
 - **Old keys.** An order that v0.2 has finished can be started again in v0.3 under the same key. If a sender may repeat an old message, as many webhooks do for days, check your own tables before you start a run.
 - **Old limits.** The new limits begin at zero. That is right only because no old run is left.
-- **Old schedules.** The new workers write theirs when they start, and the first tick is the next one from then on. You listed the ticks in between.
+- **Old schedules.** The new workers write theirs when they start, and the first tick is the next one from then on.
 
-**The way back.** Until step 5 you can start the old program again, and nothing has happened. After it, go back only in the same way: stop the starters, let v0.3 finish its runs, and start v0.2. Its tables are as it left them.
+**The way back.** Until step 5 you can start the old program again. Runs you cancelled stay cancelled, so what you handed over must be [taken back](handing-over-from-v0.2.md#calling-it-off). After it, go back only in the same way: stop the starters, let v0.3 finish its runs, and start v0.2.
 
 **Afterwards.** Keep the `wf_` tables as long as somebody may ask about an old order. When you drop them, make a backup first, and check that no table of the new program is on your list.
 
 ## Pitfalls
 
-- **Repeating an old order in the new app.** An order that was charged by v0.2 and failed at the courier has a different idempotency key in v0.3, because it is a new run. The bank would charge again. Finish it by hand or with the old binary, after a look at the bank's page.
+- **Repeating an old order in the new app.** An order that was charged by v0.2 and failed at the courier has a different idempotency key in v0.3, because it is a new run. The bank would charge again. Finish it by hand or with the old binary, after a look at the bank's page. An app that sends the bank a key of its own, such as the order's number, in both versions is safe from this.
 - **`RetryPolicy{Max: 2}` left as it was.** It compiles, but in v0.3 `Max` is the longest delay, here two nanoseconds, and with no `Attempts` nothing is tried again. Search for every `RetryPolicy`, and write `Attempts` as the old `Max` plus one.
 - **An effect left between the calls.** A mail sent from a line of the flow is sent again after each wait. Everything that was a step stays a call.
-- **Moving and improving at once.** Keep the behaviour the same, compare, release, and improve later. Otherwise you cannot tell a mistake from a change.
+- **Moving and improving at once.** Keep the behaviour the same, compare, release, and improve later.
 
 ## Next
 

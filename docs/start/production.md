@@ -88,10 +88,40 @@ A run that waits or sleeps holds no lease, no slot and no connection. A million 
 
 A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention). With 30 days, as above, the workers delete what ended more than a month ago, in small portions every few minutes.
 
-- Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is.
+- Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is. If nobody will come for the old ones, cancel them once a night, for example with the function below.
 - A child stays as long as its parent.
 - A key kept with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) is remembered for 90 days after the run ended, also when the run is gone. [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) changes that. If a payment must never be started twice, not even after a year, keep that fact in your own table.
 - What people should still see after a month belongs in your own tables too. A flow can write it as its last call.
+
+<!-- snippet: examples/production/main.go#giveup -->
+```go
+// giveUp cancels the failed runs that were started before t and that nobody
+// has repaired. Retention deletes them later, like every cancelled run.
+func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
+	q := engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
+	for {
+		page, err := eng.Query(ctx, q)
+		if err != nil {
+			return n, err
+		}
+		for _, r := range page.Runs {
+			if !r.Created.Before(t) {
+				continue
+			}
+			if err := eng.Cancel(ctx, workflow.RunRef{ID: r.ID}); err != nil && !errors.Is(err, workflow.ErrRunEnded) {
+				return n, err
+			}
+			n++
+		}
+		if page.Next == "" {
+			return n, nil
+		}
+		q.After = page.Next
+	}
+}
+```
+
+A failed run has no end time, because a person can still continue it. So this goes by the day it was started.
 
 ## A deploy, and taking it back
 
@@ -200,7 +230,7 @@ Run it once a minute from any one process, also one with `StartOnly`, and send w
 
 `late` also counts runs of a flow you paused, and runs that wait for a place under a limit. If a long line is normal for you, give that work a [queue](workers.md#queues-and-limits) of its own with more patience.
 
-**The log.** The engine writes one JSON object a line to stderr, or to the writer you give [`Log`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Log). Lines with the level `ERROR` are worth a message to somebody. `lease renewal failed` again and again means that the database is slow or far away.
+**The log.** The engine writes one JSON object a line to stderr, or to the writer you give [`Log`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Log). If your app has a `slog.Logger`, give it to [`Logger`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Logger) instead. Lines with the level `ERROR` are worth a message to somebody. `lease renewal failed` again and again means that the database is slow or far away.
 
 **Numbers and traces.** [`otel`](https://pkg.go.dev/github.com/ubgo/workflow/otel) counts ended runs by status and measures how long calls take, and draws a trace of each run. It sees what happens in its own process. What does *not* happen, such as a run without a worker, only the check above sees. [`sentry`](https://pkg.go.dev/github.com/ubgo/workflow/sentry) reports errors with their context.
 

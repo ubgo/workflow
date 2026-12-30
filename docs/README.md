@@ -35,6 +35,7 @@ Read these in order. Each builds on the one before it.
 - [The admin page](guides/admin.md): put the web page into your app, say who may see and change which run, and read what it shows.
 - [Watch your flows](guides/observability.md): numbers and traces with OpenTelemetry, a message in Sentry for each run that stopped, and a history that stays after a run is pruned.
 - [Moving from v0.2](guides/moving-from-v0.2.md): the same app before and after, the old and the new names, what behaves differently, and the change-over on a database.
+- [Handing over work that waits](guides/handing-over-from-v0.2.md): give reminders and waits of days from v0.2 to v0.3, with the time they have left, and take them back.
 
 ## Layers
 

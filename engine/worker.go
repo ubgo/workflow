@@ -66,7 +66,10 @@ type workerFunc func(*workerOptions)
 
 func (f workerFunc) workerOpt(o *workerOptions) { f(o) }
 
-// Queues are the queues the worker claims from; none: every queue.
+// Queues are the queues the worker claims from; none: every queue. The
+// default queue, where runs go that name none, is "": one worker with
+// Queues("photos") and one with Queues("") keep slow photos from holding up
+// the rest.
 func Queues(names ...string) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.queues = append(o.queues, names...) })
 }
@@ -115,10 +118,13 @@ func UnservedAfter(d time.Duration) WorkerOption {
 
 // Worker makes a worker on the engine.
 func (e *Engine) Worker(opts ...WorkerOption) *Worker {
-	o := workerOptions{slots: 10, liveWithin: time.Minute, unserved: 5 * time.Minute}
+	var o workerOptions
 	for _, op := range opts {
 		op.workerOpt(&o)
 	}
+	orDefault(&o.slots, 10)
+	orDefault(&o.liveWithin, time.Minute)
+	orDefault(&o.unserved, 5*time.Minute)
 	w := &Worker{e: e, opt: o, defs: map[string]map[int]workflow.Definition{}, freed: newWaker(), looped: newWaker()}
 	e.mu.Lock()
 	w.node = e.opt.node

@@ -263,6 +263,8 @@ if err := photos.Register(Resize); err != nil {
 }
 ```
 
+A worker without `Queues` takes from every queue, so it may be busy with photos too. The default queue, where runs go that name none, has the name `""`: a worker with `engine.Queues("")` leaves the photos to the others. Both may be in one program.
+
 [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) lets at most two runs of one shop go on at once, over all workers. The others wait their turn. With [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) they are not started, and `Start` returns `ErrSkipped`. A run holds its place to its end, also while it waits for a signal. [`ReleaseWhileWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#ReleaseWhileWaiting) gives it back meanwhile.
 
 <!-- snippet: examples/workers/output.txt#limits -->

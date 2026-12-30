@@ -131,6 +131,34 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 
 // snippet:end
 
+// snippet:giveup
+// giveUp cancels the failed runs that were started before t and that nobody
+// has repaired. Retention deletes them later, like every cancelled run.
+func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
+	q := engine.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
+	for {
+		page, err := eng.Query(ctx, q)
+		if err != nil {
+			return n, err
+		}
+		for _, r := range page.Runs {
+			if !r.Created.Before(t) {
+				continue
+			}
+			if err := eng.Cancel(ctx, workflow.RunRef{ID: r.ID}); err != nil && !errors.Is(err, workflow.ErrRunEnded) {
+				return n, err
+			}
+			n++
+		}
+		if page.Next == "" {
+			return n, nil
+		}
+		q.After = page.Next
+	}
+}
+
+// snippet:end
+
 // snippet:check
 // check says what somebody should look at now. Nothing is good news.
 func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error) {

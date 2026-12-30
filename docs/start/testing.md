@@ -112,6 +112,8 @@ func TestTrialIsChargedAfterTwoWeeks(t *testing.T) {
 
 The fake clock drives the library's timers only. An action that calls `time.Now` sees the real time, and the `Timeout` of a `Do` or a `Run` counts real time too.
 
+With a worker and an engine on a fake clock, call [`eng.Idle`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Idle) before each jump. A jump of two days also ends the lease of a run that is just being worked on, as if its worker had died, and the run is then taken a second time.
+
 ## Kill it in the middle
 
 What if the program dies while it charges the card? Keep the run in a temporary folder, stop it inside the call, and start it again:

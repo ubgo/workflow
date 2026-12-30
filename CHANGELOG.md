@@ -14,7 +14,7 @@ Read this before you change the version, also if you use one small part only.
 
 - **The API is new.** Code written for v0.2 does not compile. [Moving from v0.2](docs/guides/moving-from-v0.2.md) shows the same app before and after, and names what replaces each old name.
 - **One app, one release.** Both versions have the same module path, so a program holds one of them. All its workflows move together.
-- **The tables are new, and nothing is copied.** `sqlstore` makes tables of its own beside the old ones and never touches those. v0.3 does not see the runs, keys, locks and limits of v0.2. Stop starting work on v0.2, let it finish what it has, then start on v0.3. An old and a new worker do not share work.
+- **The tables are new, and nothing is copied.** `sqlstore` makes tables of its own beside the old ones and never touches those. v0.3 does not see the runs, keys, locks and limits of v0.2. Stop starting work on v0.2, let it finish what it has, then start on v0.3. An old and a new worker do not share work. Work that waits for days can be [handed over](docs/guides/handing-over-from-v0.2.md).
 - **To go back**, deploy the old version again. Its tables are as they were. Runs started on v0.3 stay there until v0.3 runs again.
 - **`sqlstore` needs Go 1.25.** The root module still needs 1.24.
 - **To stay on v0.2**, ask for it by name, with the modules you use: `go get github.com/ubgo/workflow@v0.2 github.com/ubgo/workflow/sqlstore@v0.2`. A plain `go get -u` takes v0.3, and the same command brings you back.
