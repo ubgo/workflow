@@ -90,6 +90,11 @@ func TestQueryByLabelReadsTheIndex(t *testing.T) {
 		base := measure()
 		n := scaleN()
 		cloneRun(t, s, runsTable(e, loc), string(tmpl.ID), n)
+		if e.Name == "postgres" { // what autovacuum does soon after: until then a connection keeps the plan it made for a tiny table
+			if _, err := s.DB().ExecContext(ctx, "ANALYZE "+runsTable(e, loc)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		backlog := measure()
 		t.Logf("a query by label: %s beside one other run, %s beside %d", base.Round(time.Microsecond), backlog.Round(time.Microsecond), n+1)
 		if backlog > 10*base+50*time.Millisecond {
