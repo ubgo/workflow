@@ -26,6 +26,27 @@ func TestNeedsRefusesABackendWithoutTheAbility(t *testing.T) {
 	}
 }
 
+// forwardsHas says yes for the backend inside, but has only the methods every
+// backend has.
+type forwardsHas struct {
+	backend.Backend
+	inside *memory.Backend
+}
+
+func (f forwardsHas) Has(c backend.Capability) bool { return f.inside.Has(c) }
+
+// Needs refuses a wrapper that claims what it cannot do, before the first run
+// does.
+func TestNeedsRefusesAWrapperWithoutTheMethods(t *testing.T) {
+	var n atomic.Int32
+	be := memory.New()
+	for _, c := range []backend.Capability{backend.CapLimits, backend.CapQuery} {
+		if err := engine.New(forwardsHas{be, be}).Worker(engine.Needs(c)).Register(plain("needy", &n)); !errors.Is(err, workflow.ErrUnsupported) {
+			t.Errorf("%s: Register says %v, want ErrUnsupported", c, err)
+		}
+	}
+}
+
 // A kept key names its pruned run for as long as KeptKeys says, and is free
 // for a new run after it.
 func TestKeptKeysEnd(t *testing.T) {

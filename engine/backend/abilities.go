@@ -9,8 +9,12 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Abilities is an optional interface: a backend that wraps another answers
-// for the abilities of the one it wraps.
+// Abilities is an optional interface: a backend that says itself which
+// abilities it has. It can take away one whose methods it has, such as a store
+// opened without a listener, and only here can it claim CapQueue, CapPriority
+// and CapLabels, which have no methods. It cannot add an ability whose methods
+// it lacks (Has): a wrapper that forwards this method to the backend inside
+// must have that backend's methods too, best by embedding its own type.
 type Abilities interface {
 	Has(c Capability) bool
 }
@@ -42,49 +46,58 @@ const (
 	CapLabels   Capability = "labels"
 )
 
-// Has reports whether be has the ability c names: a backend with Abilities
-// answers for itself (a wrapper for the one it wraps); any other is judged by
-// a type assertion.
+// Has reports whether be has the ability c names. An ability with methods is
+// there when be has the methods (Implements) and does not say otherwise in
+// Abilities; one without methods only when Abilities claims it.
 func Has(be Backend, c Capability) bool {
-	if a, ok := be.(Abilities); ok {
-		return a.Has(c)
+	a, says := be.(Abilities)
+	if says && !a.Has(c) {
+		return false
 	}
-	return Implements(be, c)
+	has, methods := implements(be, c)
+	return has || !methods && says
 }
 
-// Implements reports whether be implements the interface c names. A reserved
-// field capability is never implied: it must be declared through Abilities.
+// Implements reports whether be has the methods of the interface c names. It
+// is false for an ability without methods, such as CapQueue.
 func Implements(be Backend, c Capability) bool {
-	var ok bool
+	has, _ := implements(be, c)
+	return has
+}
+
+// implements is Implements, and whether c names an interface at all.
+func implements(be Backend, c Capability) (has, methods bool) {
 	switch c {
 	case CapLive:
-		_, ok = be.(Lister)
+		_, has = be.(Lister)
 	case CapMove:
-		_, ok = be.(Mover)
+		_, has = be.(Mover)
 	case CapView:
-		_, ok = be.(Viewer)
+		_, has = be.(Viewer)
 	case CapQuery:
-		_, ok = be.(Querier)
+		_, has = be.(Querier)
 	case CapNodes:
-		_, ok = be.(NodeKeeper)
+		_, has = be.(NodeKeeper)
 	case CapFlowVersions:
-		_, ok = be.(FlowVersioner)
+		_, has = be.(FlowVersioner)
 	case CapMoveMatching:
-		_, ok = be.(BulkMover)
+		_, has = be.(BulkMover)
 	case CapLimits:
-		_, ok = be.(Limiter)
+		_, has = be.(Limiter)
 	case CapPause:
-		_, ok = be.(Pauser)
+		_, has = be.(Pauser)
 	case CapPrune:
-		_, ok = be.(Pruner)
+		_, has = be.(Pruner)
 	case CapSchedules:
-		_, ok = be.(Scheduler)
+		_, has = be.(Scheduler)
 	case CapTx:
-		_, ok = be.(TxBackend)
+		_, has = be.(TxBackend)
 	case CapNotify:
-		_, ok = be.(Notifier)
+		_, has = be.(Notifier)
+	default:
+		return false, false
 	}
-	return ok
+	return has, true
 }
 
 // TxBackend is the optional ability CapTx names (SQL backends only).

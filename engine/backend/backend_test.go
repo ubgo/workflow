@@ -16,31 +16,45 @@ import (
 // bare is a backend with the interface and no ability.
 type bare struct{ backend.Backend }
 
-// wrapped answers for the abilities of another backend.
-type wrapped struct {
-	backend.Backend
-	has []backend.Capability
-}
-
-func (w wrapped) Has(c backend.Capability) bool { return slices.Contains(w.has, c) }
-
 type viewer struct{ bare }
 
 func (viewer) View(context.Context, workflow.RunID) (journal.View, error) {
 	return journal.View{}, nil
 }
 
-// An ability is what a backend says of itself, else what it implements, and a
-// field ability is never implied.
+// An ability with methods needs them, whatever the backend says of itself; it
+// may say no to one it has the methods of. A field ability is never implied.
 func TestHas(t *testing.T) {
-	if be := (viewer{bare{memory.New()}}); !backend.Has(be, backend.CapView) || backend.Has(be, backend.CapQuery) || backend.Has(be, backend.CapQueue) {
-		t.Error("a backend that implements Viewer alone has CapView alone")
-	}
-	be := wrapped{has: []backend.Capability{backend.CapQueue}}
-	if !backend.Has(be, backend.CapQueue) || backend.Has(be, backend.CapView) {
-		t.Error("a backend with Abilities answers for itself")
+	inside := memory.New()
+	all := []backend.Capability{backend.CapView, backend.CapQuery, backend.CapLimits, backend.CapQueue}
+	for name, c := range map[string]struct {
+		be   backend.Backend
+		want []backend.Capability
+	}{
+		"it has the methods of one, and says nothing": {viewer{bare{inside}}, []backend.Capability{backend.CapView}},
+		"it embeds the type of another":               {struct{ *memory.Backend }{inside}, all},
+		"it forwards Has and not the methods":         {forwards{inside, inside}, []backend.Capability{backend.CapQueue}},
+		"it says no to one it has the methods of":     {denies{inside}, []backend.Capability{backend.CapView, backend.CapLimits, backend.CapQueue}},
+	} {
+		for _, a := range all {
+			if got, want := backend.Has(c.be, a), slices.Contains(c.want, a); got != want {
+				t.Errorf("%s: Has(%s) is %v", name, a, got)
+			}
+		}
 	}
 }
+
+// forwards answers for the backend inside, whose optional methods it has not.
+type forwards struct {
+	backend.Backend
+	inside *memory.Backend
+}
+
+func (f forwards) Has(c backend.Capability) bool { return f.inside.Has(c) }
+
+type denies struct{ *memory.Backend }
+
+func (d denies) Has(c backend.Capability) bool { return c != backend.CapQuery && d.Backend.Has(c) }
 
 type told struct{ bare }
 
@@ -54,7 +68,11 @@ func TestFeatures(t *testing.T) {
 	if f := backend.Features(viewer{}); !slices.Equal(f, journal.Features{journal.RunHistory}) {
 		t.Errorf("a viewer: %v", f)
 	}
-	be := wrapped{has: []backend.Capability{backend.CapSchedules, backend.CapTx}}
+	be := struct {
+		bare
+		backend.Scheduler
+		backend.TxBackend
+	}{}
 	if f := backend.Features(be); !slices.Equal(f, journal.Features{journal.Schedules, journal.ScheduleZones, journal.TxStart}) {
 		t.Errorf("schedules and transactions: %v", f)
 	}
