@@ -317,6 +317,10 @@ func (w *childWalk) visit(parent View, l ChildLink, at string) error {
 	if err != nil || w.keepDone && v.Status == RunDone { // kept: nothing of it runs again
 		return err
 	}
+	if i := slices.IndexFunc(v.Past, func(s Stretch) bool { return s.Continued && s.Pruned != nil && s.Pruned.Took }); i >= 0 && !w.p.req.DropSignals {
+		w.p.Notes = slices.Insert(w.p.Notes, 0, fmt.Sprintf("child %s: generation %d (%s) was pruned: the signals it took cannot be offered again; the call will fail, or reset with DropTakenSignals()", at, v.Past[i].Generation, l.Run))
+		return nil // so nothing of it runs again
+	}
 	w.p.keyless(v, at)
 	for _, g := range v.generations() {
 		in := v.as(g)
