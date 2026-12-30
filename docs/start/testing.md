@@ -287,6 +287,18 @@ func TestReplayGate(t *testing.T) {
 replay gate: trial v1: the history of check: workflow: the code no longer matches this run's history: mail#0 was saved with another input (fields template) (the history must match the code exactly: raise the flow's Version and keep the old body for waiting runs)
 ```
 
+Runs of real customers find what your tests forgot. [`history.WriteLive`](https://pkg.go.dev/github.com/ubgo/workflow/engine/history#WriteLive) saves some of them from the store, of each version:
+
+<!-- snippet: examples/operator-tool/main.go#save -->
+```go
+// save writes histories of the runs in the store to dir, for the replay check.
+func save(ctx context.Context, eng *engine.Engine, dir string) (int, error) {
+	return history.WriteLive(ctx, eng.Backend(), dir, Flows())
+}
+```
+
+Give it the same flows as `ReplayDir`. If a version is missing here, its done runs are left out, and the gate cannot say so. The files hold the data of your customers, so think before you commit them.
+
 [Versions](../concepts/versions.md) shows how to make such a change with both bodies side by side. Do not make the gate green by saving the histories again: the old files stand for runs that are still waiting. An empty folder fails the gate as well.
 
 ## Does the host have what the flow needs?

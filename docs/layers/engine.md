@@ -146,7 +146,7 @@ An engine with [`StartOnly`](https://pkg.go.dev/github.com/ubgo/workflow/engine#
 | choose the version new runs get | [`versions.SetCurrent`](https://pkg.go.dev/github.com/ubgo/workflow/engine/versions#SetCurrent), [`versions.Ramp`](https://pkg.go.dev/github.com/ubgo/workflow/engine/versions#Ramp) |
 | keep histories for the check before a deploy | [`history.WriteLive`](https://pkg.go.dev/github.com/ubgo/workflow/engine/history#WriteLive), [`history.Read`](https://pkg.go.dev/github.com/ubgo/workflow/engine/history#Read) for one run |
 
-The last three are functions of small packages beside the engine, `engine/limits`, `engine/versions` and `engine/history`. Give them `eng.Backend()`, or `eng` itself where the version is set.
+The last three are functions of small packages beside the engine, `engine/limits`, `engine/versions` and `engine/history`. Give them `eng.Backend()`, or `eng` itself where the version is set. `WriteLive` also takes the flows you deploy.
 
 Some of these need an ability that a backend may lack. The method then returns `workflow.ErrUnsupported`. It never does half of the work. [Backends](backends.md#what-each-backend-can-do) has the list.
 

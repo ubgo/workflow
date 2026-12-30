@@ -66,6 +66,7 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 | Old runs finish on the old code | [Versions](../concepts/versions.md#a-new-version) | [versions](../../examples/versions/main.go) |
 | One function for old and new runs | [Versions](../concepts/versions.md#one-body-for-old-and-new-runs) | [versions](../../examples/versions/main.go) |
 | A check of saved histories before a deploy | [Testing](../start/testing.md#the-check-before-a-deploy) | [testing](../../examples/testing/main.go) |
+| New runs move to a new version in steps | [Production](../start/production.md#a-deploy-and-taking-it-back) | [operator-tool](../../examples/operator-tool/main.go) |
 | `workflowvet`, which reads your code | [workflowvet](../start/workflowvet.md) | [workflowvet](../../examples/workflowvet) |
 
 ## Testing
@@ -86,6 +87,7 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 | A web page and a JSON API for runs | [The admin page](../guides/admin.md) | [admin](../../examples/admin/main.go) |
 | Each team sees only its own runs | [The admin page](../guides/admin.md#say-who-it-is-and-what-they-may-do) | [admin](../../examples/admin/main.go) |
 | A record of who changed what | [The admin page](../guides/admin.md#who-changed-what) | [admin](../../examples/admin/main.go) |
+| Who holds a full limit, from code | [Operations](../guides/operations.md) | [operator-tool](../../examples/operator-tool/main.go) |
 | The same from a terminal | [Operations](../guides/operations.md) | [operations](../../examples/operations/main.go) |
 | Traces and metrics | [Observability](../guides/observability.md#numbers) | [observability](../../examples/observability/main.go) |
 | Failures in an error tracker | [Observability](../guides/observability.md#a-message-for-each-run-that-stopped) | [observability](../../examples/observability/main.go) |
