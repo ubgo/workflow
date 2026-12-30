@@ -34,8 +34,11 @@ func WithLabels() Option { return func(o *options) { o.labels = true } }
 // 10,000. A count that reached the bound says so (Queue.Truncated).
 func QueueScan(n int) Option { return func(o *options) { o.queueScan = n } }
 
-// NodesWithin is how recent a node's heartbeat must be for Nodes to list it;
-// 0: one minute.
+// NodesWithin is how far back Nodes looks for a worker's last sign of life (1
+// minute by default). A worker writes one at most once per quarter of its
+// engine.LiveWithin, so with a LiveWithin over 4 minutes set this to the same
+// time, or a healthy worker drops out of the list. One that crashed stays
+// listed until its last sign is older than this.
 func NodesWithin(d time.Duration) Option { return func(o *options) { o.nodesWithin = d } }
 
 // New makes the operator surface of an engine.

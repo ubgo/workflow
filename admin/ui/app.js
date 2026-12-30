@@ -173,7 +173,7 @@
   async function runView(id) {
     const r = await api('GET', '/runs/' + encodeURIComponent(id));
     const out = [el('h1', {}, 'Run ', el('span', { class: 'mono' }, r.id), ' ', badge(r.status))];
-    if (r.error) out.push(errorBox(r.status === 'changed' ? 'Changed: the code no longer matches this run' : 'Error', r.error));
+    if (r.error) out.push(errorBox(stopTitle(r), r.error));
     if (r.advice) out.push(adviceBox(r));
     out.push(el('div', { class: 'panel' }, el('dl', { class: 'kv' },
       kv('Flow', r.flow), kv('Key', r.key), kv('Pinned to', 'version ' + r.pin), kv('Started on', 'version ' + r.version),
@@ -213,6 +213,13 @@
     return el('div', { class: 'advice' }, el('div', { class: 'title' }, 'What to do'), el('div', {}, a.summary),
       el('ol', {}, a.steps.map((s) => el('li', { class: s.supported ? '' : 'off' }, el('span', { class: 'step' }, s.title), ': ', s.detail,
         s.supported ? '' : el('span', { class: 'muted' }, ' (this backend cannot do it)')))));
+  }
+
+  // stopTitle is what a run's error is about: a changed run stopped over its
+  // code, or over a question only an operator answers.
+  function stopTitle(r) {
+    if (r.status !== 'changed') return 'Error';
+    return (r.error.code || '').split('+').includes('unsettled') ? 'Stopped: an operator decides how it goes on' : 'Changed: the code no longer matches this run';
   }
 
   // doubt says what a call's status leaves out: a no that is not sure, or an
@@ -384,7 +391,8 @@
     });
     await part('Workers', async () => {
       const d = await api('GET', '/nodes');
-      return table(['Worker', 'Serves', 'Last seen'], d.nodes.map((n) => [n.node, Object.entries(n.flows).map(([f, vs]) => f + ' v' + vs.join(',')).join('; '), time(n.seen)]));
+      return el('div', {}, table(['Worker', 'Serves', 'Last seen'], d.nodes.map((n) => [n.node, Object.entries(n.flows).map(([f, vs]) => f + ' v' + vs.join(',')).join('; '), time(n.seen)])),
+        el('p', { class: 'muted small' }, 'A healthy worker writes its time every 15 seconds by default. One that crashed stays in the list until its time is too old.'));
     });
     await part('Pauses', async () => {
       const d = await api('GET', '/pauses');
