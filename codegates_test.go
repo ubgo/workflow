@@ -36,8 +36,6 @@ var longFuncs = map[string]long{
 	"undo.planner.children":             {85, "one pass over the records that start children"},
 	"undo.planner.doEffects":            {97, "one pass over a group of effects, each kind in its place"},
 	"update.Ask":                        {104, "one request from send to reply, in order"},
-	"workflowvet.diff":                  {85, "the one comparison of two types, a kind at a time"},
-	"workflowvet.unit.payloads":         {86, "one list, a kind of payload at a time"},
 }
 
 // sleepsInTests is how many time.Sleep calls the tests of a directory may hold.

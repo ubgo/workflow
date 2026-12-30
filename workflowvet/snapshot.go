@@ -255,6 +255,14 @@ func diff(old, now *shape, path string, input bool) []string {
 		}
 		return append(out, diff(old.Elem, now.Elem, path+"[]", input)...)
 	}
+	return append(out, diffFields(old, now, path, input)...)
+}
+
+// diffFields compares the fields of two structs: the old ones by name, each
+// with the new one of its name or the one it seems to be called now, then the
+// new ones.
+func diffFields(old, now *shape, path string, input bool) (out []string) {
+	at := func(name string) string { return strings.TrimPrefix(path+"."+name, ".") }
 	var added []string
 	for _, name := range slices.Sorted(maps.Keys(now.Fields)) {
 		if _, ok := old.Fields[name]; !ok {
@@ -263,46 +271,20 @@ func diff(old, now *shape, path string, input bool) []string {
 	}
 	renamed := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(old.Fields)) {
-		was, p := old.Fields[name], strings.TrimPrefix(path+"."+name, ".")
-		is, ok := now.Fields[name]
-		if !ok {
-			if i := slices.IndexFunc(added, func(a string) bool { return !renamed[a] && len(diff(was.Type, now.Fields[a].Type, "", false)) == 0 }); i >= 0 {
-				renamed[added[i]] = true
-				out = append(out, fmt.Sprintf("field %s (%s) is now called %s, so each side reads the other's as empty: %s", p, was.Type.Kind, added[i], fixVersion))
-				continue
-			}
-			out = append(out, fmt.Sprintf("field %s (%s) is gone, so older code reads it as empty: %s", p, was.Type.Kind, fixVersion))
+		was := old.Fields[name]
+		if is, ok := now.Fields[name]; ok {
+			out = append(out, diffField(was, is, at(name), input)...)
 			continue
 		}
-		if is.Required && !was.Required {
-			out = append(out, fmt.Sprintf("field %s is now workflow:\"required\", so a saved payload without it stops its run: %s", p, fixRequired))
-		}
-		if was.Quoted != is.Quoted {
-			out = append(out, fmt.Sprintf("field %s changed the string option of its json tag, so neither side reads the other's: %s", p, fixVersion))
+		if i := slices.IndexFunc(added, func(a string) bool { return !renamed[a] && len(diff(was.Type, now.Fields[a].Type, "", false)) == 0 }); i >= 0 {
+			renamed[added[i]] = true
+			out = append(out, fmt.Sprintf("field %s (%s) is now called %s, so each side reads the other's as empty: %s", at(name), was.Type.Kind, added[i], fixVersion))
 			continue
 		}
-		if input && !was.OmitZero && is.OmitZero {
-			out = append(out, fmt.Sprintf("field %s now leaves its zero value out of a saved call input, which stops waiting runs: %s", p, fixInput))
-		}
-		if input && was.OmitZero && !is.OmitZero {
-			out = append(out, fmt.Sprintf("field %s no longer leaves its zero value out of a saved call input, which stops waiting runs: %s", p, fixOmit))
-		}
-		if input && was.Under != is.Under && !(was.OmitZero && is.OmitZero) {
-			out = append(out, fmt.Sprintf("field %s moved into or out of an embedded pointer, which leaves it out of a saved call input when nil and stops waiting runs: %s", p, fixInput))
-		}
-		then := was.Type
-		if was.OmitZero && is.OmitZero && then.null() != is.Type.null() { // unset, it is in the bytes on neither side
-			if input && then.Pointer {
-				out = append(out, fmt.Sprintf("field %s wrote a zero that was set in a saved call input and now leaves it out, which stops waiting runs: %s", p, fixInput))
-			}
-			same := *then
-			same.Pointer = is.Type.null()
-			then = &same
-		}
-		out = append(out, diff(then, is.Type, p, input)...)
+		out = append(out, fmt.Sprintf("field %s (%s) is gone, so older code reads it as empty: %s", at(name), was.Type.Kind, fixVersion))
 	}
 	for _, name := range added {
-		f, p := now.Fields[name], strings.TrimPrefix(path+"."+name, ".")
+		f, p := now.Fields[name], at(name)
 		if f.Required {
 			out = append(out, fmt.Sprintf("field %s is new and workflow:\"required\", so a saved payload without it stops its run: %s", p, fixRequired))
 		}
@@ -311,6 +293,36 @@ func diff(old, now *shape, path string, input bool) []string {
 		}
 	}
 	return out
+}
+
+// diffField compares a field, at path p, with the last release's of the same
+// name: first what its tags say, then its type.
+func diffField(was, is field, p string, input bool) (out []string) {
+	if is.Required && !was.Required {
+		out = append(out, fmt.Sprintf("field %s is now workflow:\"required\", so a saved payload without it stops its run: %s", p, fixRequired))
+	}
+	if was.Quoted != is.Quoted { // its type says nothing more: neither side reads the value
+		return append(out, fmt.Sprintf("field %s changed the string option of its json tag, so neither side reads the other's: %s", p, fixVersion))
+	}
+	if input && !was.OmitZero && is.OmitZero {
+		out = append(out, fmt.Sprintf("field %s now leaves its zero value out of a saved call input, which stops waiting runs: %s", p, fixInput))
+	}
+	if input && was.OmitZero && !is.OmitZero {
+		out = append(out, fmt.Sprintf("field %s no longer leaves its zero value out of a saved call input, which stops waiting runs: %s", p, fixOmit))
+	}
+	if input && was.Under != is.Under && !(was.OmitZero && is.OmitZero) {
+		out = append(out, fmt.Sprintf("field %s moved into or out of an embedded pointer, which leaves it out of a saved call input when nil and stops waiting runs: %s", p, fixInput))
+	}
+	then := was.Type
+	if was.OmitZero && is.OmitZero && then.null() != is.Type.null() { // unset, it is in the bytes on neither side
+		if input && then.Pointer {
+			out = append(out, fmt.Sprintf("field %s wrote a zero that was set in a saved call input and now leaves it out, which stops waiting runs: %s", p, fixInput))
+		}
+		same := *then
+		same.Pointer = is.Type.null()
+		then = &same
+	}
+	return append(out, diff(then, is.Type, p, input)...)
 }
 
 // bits are the sizes of the number kinds.

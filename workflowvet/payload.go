@@ -30,90 +30,113 @@ func versioned(d *flowDef) string { return fmt.Sprintf("%s v%d", d.name, d.versi
 // flow of the package reaches are kept under the function's name: a flow of
 // another package may call it.
 func (u *unit) payloads() []payload {
-	var out []payload
-	add := func(flow, role string, pos token.Pos, t types.Type, input bool) {
-		if t != nil {
-			out = append(out, payload{key: flow + " " + role, flow: flow, pos: pos, typ: t, input: input})
-		}
-	}
-	reached := map[ast.Node]bool{} // the functions some flow of the package calls
-	calls := func(who string, b ast.Node) {
-		reached[b] = true
-		fed := u.feeding(b)
-		built := func(id ast.Expr, from int) { // marks what was listed since
-			_, constant := u.constString(id)
-			for i := range out[from:] {
-				out[from+i].built = !constant
-			}
-		}
-		ast.Inspect(b, func(n ast.Node) bool {
-			c, ok := n.(*ast.CallExpr)
-			if !ok || len(c.Args) < 2 {
-				return true
-			}
-			from := len(out)
-			switch u.saved(c) {
-			case "Do":
-				id := u.idText(c.Args[1])
-				add(who, "input "+id, c.Args[3].Pos(), u.info.TypeOf(c.Args[3]), true)
-				add(who, "result "+id, c.Pos(), first(u.info.TypeOf(c)), fed[c])
-			case "Run":
-				add(who, "result "+u.idText(c.Args[1]), c.Pos(), first(u.info.TypeOf(c)), fed[c])
-			case "Call", "Spawn":
-				id := u.idText(c.Args[1])
-				if in, res, ok := flowTypes(u.info.TypeOf(c.Args[2])); ok {
-					add(who, "child input "+id, c.Args[2].Pos(), in, true)
-					add(who, "child result "+id, c.Args[2].Pos(), res, fed[c])
-				}
-			}
-			built(c.Args[1], from)
-			return true
-		})
-	}
+	l := &payloadList{unit: u, reached: map[ast.Node]bool{}}
 	for _, d := range u.flows {
-		if d.name == "" || d.ref {
-			if d.body != nil {
-				for _, b := range u.reach(d.body) {
-					reached[b] = true // said once, at the Define
-				}
-			}
-			continue
-		}
-		who := versioned(d)
-		add(who, "in", d.call.Pos(), d.in, false)
-		add(who, "out", d.call.Pos(), d.out, false)
-		for _, s := range d.signals {
-			add(who, "signal "+s.name, d.call.Pos(), s.typ, false)
-		}
-		if d.body == nil {
-			continue
-		}
-		for _, b := range u.reach(d.body) {
-			calls(who, b)
-		}
+		l.flow(d)
 	}
-	for _, f := range u.files { // the rest are helpers and bodies for flows of other packages
+	l.helpers()
+	l.schedules()
+	return l.out
+}
+
+// payloadList is the list payloads makes.
+type payloadList struct {
+	*unit
+	out     []payload
+	reached map[ast.Node]bool // the functions some flow of the package calls
+}
+
+func (l *payloadList) add(flow, role string, pos token.Pos, t types.Type, input bool) {
+	if t != nil {
+		l.out = append(l.out, payload{key: flow + " " + role, flow: flow, pos: pos, typ: t, input: input})
+	}
+}
+
+// flow lists what one version of a flow takes, returns and accepts, and its
+// calls.
+func (l *payloadList) flow(d *flowDef) {
+	if d.name == "" || d.ref {
+		if d.body != nil {
+			for _, b := range l.reach(d.body) {
+				l.reached[b] = true // said once, at the Define
+			}
+		}
+		return
+	}
+	who := versioned(d)
+	l.add(who, "in", d.call.Pos(), d.in, false)
+	l.add(who, "out", d.call.Pos(), d.out, false)
+	for _, s := range d.signals {
+		l.add(who, "signal "+s.name, d.call.Pos(), s.typ, false)
+	}
+	if d.body == nil {
+		return
+	}
+	for _, b := range l.reach(d.body) {
+		l.calls(who, b)
+	}
+}
+
+// calls lists what the calls in one function are given and give back.
+func (l *payloadList) calls(who string, b ast.Node) {
+	l.reached[b] = true
+	fed := l.feeding(b)
+	ast.Inspect(b, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || len(c.Args) < 2 {
+			return true
+		}
+		from := len(l.out)
+		switch l.saved(c) {
+		case "Do":
+			id := l.idText(c.Args[1])
+			l.add(who, "input "+id, c.Args[3].Pos(), l.info.TypeOf(c.Args[3]), true)
+			l.add(who, "result "+id, c.Pos(), first(l.info.TypeOf(c)), fed[c])
+		case "Run":
+			l.add(who, "result "+l.idText(c.Args[1]), c.Pos(), first(l.info.TypeOf(c)), fed[c])
+		case "Call", "Spawn":
+			id := l.idText(c.Args[1])
+			if in, res, ok := flowTypes(l.info.TypeOf(c.Args[2])); ok {
+				l.add(who, "child input "+id, c.Args[2].Pos(), in, true)
+				l.add(who, "child result "+id, c.Args[2].Pos(), res, fed[c])
+			}
+		}
+		_, constant := l.constString(c.Args[1])
+		for i := range l.out[from:] { // what this call listed
+			l.out[from+i].built = !constant
+		}
+		return true
+	})
+}
+
+// helpers lists the calls of the functions no flow reached, so it comes after
+// every flow: they are helpers and bodies for flows of other packages.
+func (l *payloadList) helpers() {
+	for _, f := range l.files {
 		for _, dl := range f.Decls {
-			if fd, ok := dl.(*ast.FuncDecl); ok && fd.Body != nil && u.takesCtx(fd.Type) && !reached[fd.Body] {
-				calls("func "+funcName(fd), fd.Body)
+			if fd, ok := dl.(*ast.FuncDecl); ok && fd.Body != nil && l.takesCtx(fd.Type) && !l.reached[fd.Body] {
+				l.calls("func "+funcName(fd), fd.Body)
 			}
 		}
 	}
-	for _, f := range u.files {
+}
+
+// schedules lists the inputs the package's schedules start their flows with.
+func (l *payloadList) schedules() {
+	for _, f := range l.files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			c, ok := n.(*ast.CallExpr)
-			if !ok || u.callee(c) != "Schedule" {
+			if !ok || l.callee(c) != "Schedule" {
 				return true
 			}
-			_, flow := u.flowNamed(c.Args[0])
-			name, constant := u.constString(c.Args[1])
-			if in, _, ok := flowTypes(u.info.TypeOf(c.Args[0])); ok && constant && flow != "" {
-				add(flow, "schedule "+name, c.Pos(), in, false)
+			_, flow := l.flowNamed(c.Args[0])
+			name, constant := l.constString(c.Args[1])
+			if in, _, ok := flowTypes(l.info.TypeOf(c.Args[0])); ok && constant && flow != "" {
+				l.add(flow, "schedule "+name, c.Pos(), in, false)
 			}
 			return true
 		})
 	}
-	return out
 }
 
 // funcName is a function's name in its package, with a method's type.
