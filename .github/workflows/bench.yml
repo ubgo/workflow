@@ -1,0 +1,77 @@
+# Manual only, on purpose: a full run takes many hours of runner time, so it
+# never starts by itself. When there is budget for it, the lines to add under
+# `on:` are:
+#
+#     push:
+#       branches: [main]
+#
+# Each part of bench/run.sh is a job of its own, with a Postgres of its own.
+# Inside a job sqlstore and River run one after the other on the same
+# runner, so their rows compare; rows of two jobs come from two machines.
+
+name: bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: The part of the benchmark to run
+        type: choice
+        default: all
+        options: [all, insert-100k, insert-1m, e2e, claim, admission, calls, wake, limits, goroutines, history, fanout, sqlite]
+      repeats:
+        description: Runs of each measurement; a number is then the median with its range
+        type: choice
+        default: '3'
+        options: ['1', '3', '5']
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: bench ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3 # the tests of other branches need runners too
+      matrix:
+        part: ${{ fromJSON(inputs.scenario == 'all' && '["insert-100k","insert-1m","e2e","claim","admission","calls","wake","limits","goroutines","history","fanout","sqlite"]' || format('["{0}"]', inputs.scenario)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # a throwaway server of this job
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30 --shm-size 1g
+    env:
+      BENCH_PG_DSN: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+      BENCH_REPEATS: ${{ inputs.repeats }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: bench/go.sum
+      # A failed check still leaves its rows: they are printed first, and the
+      # steps below run whatever this one says.
+      - name: Run
+        shell: bash
+        # Outside the checkout, or the header would call it changed.
+        run: |
+          mkdir "$RUNNER_TEMP/bench"
+          export BENCH_ENGINE_LOG="$RUNNER_TEMP/bench/engine.log"
+          sh bench/run.sh "$PART" | tee "$RUNNER_TEMP/bench/rows.md"
+      - name: Rows into the summary
+        if: always()
+        run: cat "$RUNNER_TEMP/bench/rows.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: bench-${{ matrix.part }}
+          path: ${{ runner.temp }}/bench
