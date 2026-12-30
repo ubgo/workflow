@@ -337,7 +337,7 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 		db := s.DB()
 		type gate struct {
 			open    chan struct{}
-			held    atomic.Int64  // of the two last children, how many wait
+			held    atomic.Int64  // of the two last children, how many wait now
 			failed  chan struct{} // child 0 failed once
 			ref     workflow.RunRef
 			again   atomic.Bool
@@ -359,6 +359,7 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 					return i, nil
 				}
 				g.held.Add(1)
+				defer g.held.Add(-1) // a body that lost its lease waits no more; the run's next one does
 				select {
 				case <-g.open:
 					return i, nil
