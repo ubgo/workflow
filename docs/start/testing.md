@@ -245,7 +245,7 @@ Run it once for a release, and commit the files:
 go test -run TestSaveHistories . -update
 ```
 
-It sits behind a flag because every run writes new files, with new names. Then the gate is one line, and it runs with your other tests. `flows` is every flow you deploy:
+There is one file for each input and path. A file that is there is never replaced, so new code cannot overwrite what the released code did. The flag keeps code that is not released from adding files of its own. If you changed a version before its release, delete its files and save them anew. Then the gate is one line, and it runs with your other tests. `flows` is every flow you deploy:
 
 <!-- snippet: examples/testing/main_test.go#gate -->
 ```go

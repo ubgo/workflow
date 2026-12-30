@@ -311,26 +311,28 @@ func TestKeys(t *testing.T) {
 		}
 		first := must[workflow.Handle[string]](t)(twice.Start(ctx, eng, "x", opts...))
 		byKey := workflow.RunRef{Flow: "twice", Key: fmt.Sprint("k-", kept)}
-		if err := errors.Join(send(byKey, "a", workflow.DeliveryID("1")), send(byKey, "a", workflow.DeliveryID("1")), send(byKey, "b")); err != nil {
-			t.Fatal(err)
-		}
-		if out, err := first.Result(ctx); err != nil || out != "ab" {
-			t.Fatal(out, err)
-		}
-		if err := send(byKey, "late"); !errors.Is(err, workflow.ErrRunEnded) {
-			t.Fatal(err)
-		}
-		second, err := twice.Start(ctx, eng, "x", opts...)
-		if errors.Is(err, workflow.ErrExists) != kept || (second.Ref() == first.Ref()) != kept {
-			t.Fatalf("kept %v: %v, %v after %v", kept, err, second.Ref(), first.Ref())
-		}
-		if !kept { // the late signal now reaches the new run, and a cancel by this key is refused
-			if err := errors.Join(send(byKey, "c"), send(first.Ref(), "c")); !errors.Is(err, workflow.ErrRunEnded) {
+		to := byKey
+		if !kept { // a later run may hold this key, so it names no run to send to or to cancel; a look by it does
+			if err := send(byKey, "a"); !errors.Is(err, workflow.ErrMisuse) {
 				t.Fatal(err)
 			}
 			if err := eng.Cancel(ctx, byKey); !errors.Is(err, workflow.ErrMisuse) {
 				t.Fatal(err)
 			}
+			to = must[workflow.RunInfo](t)(eng.Info(ctx, byKey)).Ref
+		}
+		if err := errors.Join(send(to, "a", workflow.DeliveryID("1")), send(to, "a", workflow.DeliveryID("1")), send(to, "b")); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := first.Result(ctx); err != nil || out != "ab" {
+			t.Fatal(out, err)
+		}
+		if err := send(to, "late"); !errors.Is(err, workflow.ErrRunEnded) {
+			t.Fatal(err)
+		}
+		second, err := twice.Start(ctx, eng, "x", opts...)
+		if errors.Is(err, workflow.ErrExists) != kept || (second.Ref() == first.Ref()) != kept {
+			t.Fatalf("kept %v: %v, %v after %v", kept, err, second.Ref(), first.Ref())
 		}
 	}
 	if !errors.Is(workflow.ErrKeyConflict, workflow.ErrExists) {
