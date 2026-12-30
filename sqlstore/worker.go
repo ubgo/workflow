@@ -57,7 +57,12 @@ func (c *Client) worker() {
 			<-c.ctx.Done()
 			return
 		}
-		a, err := c.claim(c.ctx)
+		var a *attempt
+		var err error
+		if c.beginClaim() { // false while claims are held (claims.go)
+			a, err = c.claim(c.ctx)
+			c.endClaim()
+		}
 		if err != nil && c.ctx.Err() == nil {
 			c.log.Error("sqlstore: claim a step", "error", err)
 		}

@@ -4,6 +4,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 ## [Unreleased]
 
+### Added
+
+- `workflow`, `memory` and `sqlstore`: `ClaimHolder` (`HoldClaims`, `ResumeClaims`, `ClaimsHeld`), a new capability `CapHoldClaims`, and the option `WithClaimsHeld`. One client stops claiming new step attempts while the ones it runs go on (leases renewed, checkpoints and results written) and claims again when told. Use case: a deploy whose steps run for hours. The new workers start beside the old ones, the old ones hold their claims and finish what they run with no deadline, and are stopped when they run nothing, so no step is cut off and started again. Nothing did that: `Drain` has a deadline and ends the client, `Pause(PauseAll())` is stored and stops every client of the database, the new workers included, and `SetWorkers` keeps at least one worker. `failover`, `cutover`, `regional`, `hybrid` and `Forward` forward it. No migration. Redis and Hatchet do not declare it.
+
 ## [0.2.8] - 2026-12-28
 
 ### Fixed

@@ -1289,7 +1289,7 @@ func (c *Client) worker() {
 		c.mu.Lock()
 		var t *task
 		for !c.stopped {
-			if !c.draining {
+			if !c.draining && !c.claimsHeld {
 				if t = c.pickLocked(); t != nil {
 					break
 				}

@@ -41,7 +41,7 @@ var caps = workflow.CapsOf(
 	workflow.CapSlotCost,
 	workflow.CapWaitOwnRun,
 	workflow.CapRoundRobin, workflow.CapKeyWeights,
-	workflow.CapConcurrencyLimits, workflow.CapHoldWhileRunning, workflow.CapMaxRunsOf,
+	workflow.CapConcurrencyLimits, workflow.CapHoldWhileRunning, workflow.CapMaxRunsOf, workflow.CapHoldClaims,
 	workflow.CapScheduleKey, workflow.CapCheckpoint, workflow.CapCoalesce,
 	workflow.CapConcurrencyScope,
 )
@@ -262,6 +262,7 @@ type Client struct {
 	pauses         map[workflow.PauseTarget]bool // targets in force
 	schedPaused    bool                          // PauseSchedule(All) in force
 	draining       bool                          // Drain called: claim nothing more
+	claimsHeld     bool                          // ClaimHolder: claim nothing until ResumeClaims
 	drained        chan struct{}                 // closed when draining and nothing executes
 	drainTrack     workflow.DrainTracker         // what a drain finished and cut off; see DrainWithReport
 	done           chan struct{}                 // closed once fully stopped

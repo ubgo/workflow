@@ -26,6 +26,7 @@ var (
 	_ workflow.ScheduleTriggerer  = (*Client)(nil)
 	_ workflow.TickNotifier       = (*Client)(nil)
 	_ workflow.Drainer            = (*Client)(nil)
+	_ workflow.ClaimHolder        = (*Client)(nil)
 	_ workflow.ReportingDrainer   = (*Client)(nil)
 	_ workflow.StopCauser         = (*Client)(nil)
 	_ workflow.RunForcer          = (*Client)(nil)
@@ -694,6 +695,43 @@ func (c *Client) parallel(fn func(name string) error) map[string]error {
 	}
 	wg.Wait()
 	return errs
+}
+
+// HoldClaims holds every region's claims at once (workflow.ClaimHolder);
+// the error joins each region's. Needs CapHoldClaims. To hold one region,
+// call it on that region's client (Region).
+//
+//ds:def id=regional-client-holdclaims-f7c9tw2k owner=@khanakia stability=stable
+func (c *Client) HoldClaims(ctx context.Context) error {
+	return c.eachHolder("HoldClaims", func(h workflow.ClaimHolder) error { return h.HoldClaims(ctx) })
+}
+
+// ResumeClaims lets every region claim again.
+func (c *Client) ResumeClaims(ctx context.Context) error {
+	return c.eachHolder("ResumeClaims", func(h workflow.ClaimHolder) error { return h.ResumeClaims(ctx) })
+}
+
+// ClaimsHeld is true when every region holds its claims: while one still
+// claims, this client takes work.
+func (c *Client) ClaimsHeld() bool {
+	hs, err := every[workflow.ClaimHolder](c, "ClaimsHeld", workflow.CapHoldClaims)
+	if err != nil {
+		return false
+	}
+	for _, h := range hs {
+		if !h.ClaimsHeld() {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Client) eachHolder(op string, fn func(workflow.ClaimHolder) error) error {
+	hs, err := every[workflow.ClaimHolder](c, op, workflow.CapHoldClaims)
+	if err != nil {
+		return err
+	}
+	return joinRegions(op, c.names, c.parallel(func(name string) error { return fn(hs[name]) }))
 }
 
 // Done is closed once every region has stopped. Without CapDrain it

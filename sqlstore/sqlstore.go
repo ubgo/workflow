@@ -91,6 +91,7 @@ var p5Caps = workflow.CapsOf(
 	workflow.CapHoldWhileRunning,  // run_holds (migration 013)
 	workflow.CapMaxRunsOf,         // ConcurrencyLimit.MaxRunsOf, asked per admission pass (climits.go)
 	workflow.CapConcurrencyScope,  // run_scopes (migration 015)
+	workflow.CapHoldClaims,        // this client's claims, held in memory (claims.go)
 )
 
 // Run states as stored in runs.status. Scheduled, the three terminal ones
@@ -583,6 +584,12 @@ type Client struct {
 	// drainTrack records the attempts a drain finished and cut off.
 	drainTrack workflow.DrainTracker
 	drained    chan struct{}
+	// claimsHeld is ClaimHolder's state (WithClaimsHeld, HoldClaims);
+	// claiming counts claim transactions under way, and claimsIdle, when
+	// set, is closed as it reaches zero (HoldClaims waits on it). All c.mu.
+	claimsHeld bool
+	claiming   int
+	claimsIdle chan struct{}
 	// idleGrace is WithStopWhenIdle (0: off); idleSince is when the client
 	// was first seen idle, Unix nanoseconds on the scheduling clock (0: not
 	// idle; dispatcher goroutine only).

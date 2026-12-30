@@ -110,6 +110,7 @@ func allGroups() []suiteGroup {
 		{"pause", pauseCases},
 		{"schedule", scheduleCases},
 		{"drain", drainCases},
+		{"holdclaims", holdClaimsCases},
 		{"runstates", runStateCases},
 		{"chain", chainCases},
 		{"scale", scaleCases},

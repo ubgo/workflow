@@ -51,7 +51,7 @@ var fakeDefaultCaps = workflow.CapsOf(
 // fakeUnserved are the capabilities the Fake never claims, whatever
 // FakeCaps says: it reports no run ends (no RunNotifier), and it answers
 // the run query (with its label prefix and payload filters), bulk cancel, schedule pause, schedule listing, tick and
-// drain and worker-scaling interfaces only by forwarding to a pass-through
+// drain, claim-holding and worker-scaling interfaces only by forwarding to a pass-through
 // client, or refusing without one, so claiming them would be false. It
 // also keeps no schedule history or error history (nothing fires or
 // fails), cannot be stopped mid-step, and has no enqueue-only mode. Nor
@@ -63,7 +63,7 @@ var fakeDefaultCaps = workflow.CapsOf(
 var fakeUnserved = workflow.CapsOf(
 	workflow.CapRunFinished, workflow.CapRunQuery, workflow.CapCancelAll,
 	workflow.CapSchedulePause, workflow.CapScheduleList, workflow.CapTickEvents, workflow.CapDrain,
-	workflow.CapWorkerScale, workflow.CapLabelPrefix,
+	workflow.CapWorkerScale, workflow.CapHoldClaims, workflow.CapLabelPrefix,
 	workflow.CapScheduleHistory, workflow.CapErrorHistory, workflow.CapShutdownRequeue, workflow.CapEnqueueOnly,
 	workflow.CapSnooze, workflow.CapNodeIdentity, workflow.CapDueQuery, workflow.CapResult, workflow.CapTickTime,
 	workflow.CapQueueLimitGlobal, workflow.CapDrainReport, workflow.CapPayloadSearch,
