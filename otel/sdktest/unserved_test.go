@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/ubgo/workflow/memory"
 	wfotel "github.com/ubgo/workflow/otel"
 	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
@@ -47,14 +47,14 @@ func (r *rig) unservedNow() (map[wfotel.UnservedRuns]bool, error) {
 }
 
 // ask answers WatchUnserved from an engine, as an app does.
-func ask(eng *engine.Engine) func(context.Context) ([]wfotel.UnservedRuns, error) {
-	return func(ctx context.Context) ([]wfotel.UnservedRuns, error) {
-		vs, err := eng.Unserved(ctx, 5*time.Minute)
+func ask(eng *engine.Engine) func(context.Context) []wfotel.UnservedRuns {
+	return func(ctx context.Context) []wfotel.UnservedRuns {
+		vs, _ := eng.Unserved(ctx, 5*time.Minute)
 		var out []wfotel.UnservedRuns
 		for _, v := range vs {
 			out = append(out, wfotel.UnservedRuns{Flow: v.Flow, Version: v.Pin, Runs: v.Runs - v.Failed - v.Changed})
 		}
-		return out, err
+		return out
 	}
 }
 
@@ -100,32 +100,82 @@ func TestUnservedRunsOnTheEngine(t *testing.T) {
 	}
 }
 
-// A question that fails or panics is an error of the collection and gives no
-// number, the next one is asked again, and Unregister ends the asking.
+// While list has no answer, panics or hangs until its ctx ends, the app's other
+// metrics are still collected, with no error, after which a periodic reader
+// would send nothing at all, and with time left to send them; and the next
+// question is asked again.
 func TestUnservedQuestionFails(t *testing.T) {
+	one := wfotel.UnservedRuns{Flow: "order", Version: 1, Runs: 4}
+	for name, list := range map[string]func(context.Context) []wfotel.UnservedRuns{
+		"no answer": func(context.Context) []wfotel.UnservedRuns { return nil },
+		"panics":    func(context.Context) []wfotel.UnservedRuns { panic("a bug of the app") },
+		"hangs":     func(ctx context.Context) []wfotel.UnservedRuns { <-ctx.Done(); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader := sdkmetric.NewManualReader()
+			mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			requests, err := mp.Meter("the app").Int64Counter("http.requests")
+			if err != nil {
+				t.Fatal(err)
+			}
+			requests.Add(context.Background(), 1)
+			inst, err := wfotel.New(wfotel.WithMeterProvider(mp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer := list
+			if _, err := inst.WatchUnserved(func(ctx context.Context) []wfotel.UnservedRuns { return answer(ctx) }); err != nil {
+				t.Fatal(err)
+			}
+			collected := func() map[string]bool {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				defer cancel()
+				var rm metricdata.ResourceMetrics
+				if err := errors.Join(reader.Collect(ctx, &rm), ctx.Err()); err != nil {
+					t.Fatalf("the reader would send nothing: %v", err)
+				}
+				names := map[string]bool{}
+				for _, s := range rm.ScopeMetrics {
+					for _, m := range s.Metrics {
+						names[m.Name] = true
+					}
+				}
+				return names
+			}
+			if got := collected(); !got["http.requests"] || got["workflow.runs.unserved"] {
+				t.Fatalf("collected %v, want the app's metric alone", got)
+			}
+			answer = func(context.Context) []wfotel.UnservedRuns { return []wfotel.UnservedRuns{one} }
+			if got := collected(); !got["http.requests"] || !got["workflow.runs.unserved"] {
+				t.Fatalf("the next question: collected %v", got)
+			}
+		})
+	}
+}
+
+// A reader without a deadline still gives list one, Unregister ends the
+// asking, and no function to ask is refused.
+func TestUnservedAsksForATimeAndStops(t *testing.T) {
 	r := newRig(t)
-	asked, answer := 0, func() ([]wfotel.UnservedRuns, error) { return nil, errors.New("the store is away") }
-	reg, err := r.inst.WatchUnserved(func(context.Context) ([]wfotel.UnservedRuns, error) { asked++; return answer() })
+	asked := 0
+	reg, err := r.inst.WatchUnserved(func(ctx context.Context) []wfotel.UnservedRuns {
+		asked++
+		if end, ok := ctx.Deadline(); !ok || time.Until(end) > 5*time.Second {
+			t.Errorf("the question may take until %v", end)
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.unservedNow(); err == nil || !strings.Contains(err.Error(), "workflow.runs.unserved: the store is away") || len(got) != 0 {
-		t.Fatalf("a failed question: %v %v", got, err)
-	}
-	answer = func() ([]wfotel.UnservedRuns, error) { panic("a bug of the app") }
-	if got, err := r.unservedNow(); err == nil || !strings.Contains(err.Error(), "panicked") || len(got) != 0 {
-		t.Fatalf("a panic: %v %v", got, err)
-	}
-	one := wfotel.UnservedRuns{Flow: "order", Version: 1, Runs: 4}
-	answer = func() ([]wfotel.UnservedRuns, error) { return []wfotel.UnservedRuns{one}, nil }
-	if got, err := r.unservedNow(); err != nil || !got[one] {
-		t.Fatalf("the next question: %v %v", got, err)
+	if _, err := r.unservedNow(); err != nil {
+		t.Fatal(err)
 	}
 	if err := reg.Unregister(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.unservedNow(); err != nil || asked != 3 {
-		t.Fatalf("asked %d times, want 3: not after Unregister (%v)", asked, err)
+	if _, err := r.unservedNow(); err != nil || asked != 1 {
+		t.Fatalf("asked %d times, want once: not after Unregister (%v)", asked, err)
 	}
 	if _, err := r.inst.WatchUnserved(nil); err == nil {
 		t.Fatal("no function to ask was accepted")
@@ -138,9 +188,9 @@ func TestUnservedWithoutAMeter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := inst.WatchUnserved(func(context.Context) ([]wfotel.UnservedRuns, error) {
+	reg, err := inst.WatchUnserved(func(context.Context) []wfotel.UnservedRuns {
 		t.Error("asked without a meter provider")
-		return nil, nil
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)

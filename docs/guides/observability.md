@@ -121,18 +121,21 @@ One number is missing so far: orders that nobody works on. A deploy forgot the o
 // unserved measures the orders that no worker can take, whichever process they
 // were started from. Call it in one process.
 func (w watchers) unserved(eng *engine.Engine) error {
-	_, err := w.otel.WatchUnserved(func(ctx context.Context) (runs []otel.UnservedRuns, err error) {
+	_, err := w.otel.WatchUnserved(func(ctx context.Context) (runs []otel.UnservedRuns) {
 		versions, err := eng.Unserved(ctx, 5*time.Minute)
+		if err != nil {
+			slog.WarnContext(ctx, "which orders have no worker?", "error", err)
+		}
 		for _, v := range versions {
 			runs = append(runs, otel.UnservedRuns{Flow: v.Flow, Version: v.Pin, Runs: v.Runs - v.Failed - v.Changed})
 		}
-		return runs, err
+		return runs
 	})
 	return err
 }
 ```
 
-`workflow.runs.unserved` then has one line for each flow and version that has waited more than five minutes for a worker. Set an alarm on "more than 0". The line ends when a worker with this version is there, and also while the store does not answer. The answer is about all processes, so one of them is enough. If several ask, take the largest number and do not add them up.
+`workflow.runs.unserved` then has one line for each flow and version that has waited more than five minutes for a worker. Set an alarm on "more than 0". The line ends when a worker with this version is there, and also while the store does not answer: then only the log tells you. The other metrics go on. The answer is about all processes, so one of them is enough. If several ask, take the largest number and do not add them up.
 
 No run id, no key and no label becomes part of a number. With them, each order would make a new line in your metrics store, and the bill would show it.
 

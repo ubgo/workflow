@@ -157,7 +157,9 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 	if page.From > 0 {
 		return d, nil // a later page carries the row and its calls only
 	}
-	d.CancelWait = cancelWait(row, d.History, d.running)
+	if d.CancelWait, err = a.cancelWait(ctx, row, d.History, d.running); err != nil {
+		return RunDetail{}, err
+	}
 	if d.Limit, err = a.limitWait(ctx, row); err != nil {
 		return RunDetail{}, err
 	}

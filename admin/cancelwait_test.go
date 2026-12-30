@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
@@ -119,6 +120,47 @@ func TestCancelWaitCountsManyCalls(t *testing.T) {
 	}
 	if w := d.CancelWait; w == nil || len(w.Calls) != admin.MaxCancelCalls || w.Running != admin.MaxCancelCalls+2 || !strings.Contains(w.Summary, " and 2 more have returned.") {
 		t.Fatalf("%+v", w)
+	}
+}
+
+// Once the worker of a cancelled run is dead, its lease over, the page no
+// longer says that its call or its worker ends the run: any worker does.
+func TestCancelWaitOfADeadWorker(t *testing.T) {
+	wd := newWorld(t)
+	web := engine.New(wd.be, engine.Clock(wd.clock), engine.Node("web"), engine.StartOnly())
+	run, err := workflow.Define("deaf", func(workflow.Ctx, order) (receipt, error) { return receipt{}, nil }).Start(wd.ctx, web, order{ID: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, _, err := wd.be.Claim(wd.ctx, engine.ClaimRequest{Node: "node-a", Max: 1, Lease: time.Minute, LiveWithin: time.Minute, Holds: []string{"codec:json"},
+		Flows: map[string]engine.ServedFlow{"deaf": {Versions: []engine.ServedVersion{{Version: 1}}}}})
+	if err != nil || len(claimed) != 1 {
+		t.Fatal(claimed, err)
+	}
+	if err := run.Cancel(wd.ctx); err != nil {
+		t.Fatal(err)
+	}
+	summary := func() string {
+		t.Helper()
+		d, err := admin.New(web).Run(wd.ctx, run.Ref().ID)
+		if err != nil || d.CancelWait == nil {
+			t.Fatal(d.CancelWait, err)
+		}
+		return d.CancelWait.Summary
+	}
+	if got := summary(); !strings.HasPrefix(got, "No call is running.") {
+		t.Fatalf("while its lease holds: %s", got)
+	}
+	wd.clock.Advance(time.Minute)
+	if got, want := summary(), "Its worker (node-a) no longer answers. The run ends as soon as any worker runs."; got != want {
+		t.Fatalf("after its lease: %s", got)
+	}
+	wd.serve(workflow.Define("deaf", func(workflow.Ctx, order) (receipt, error) { return receipt{}, nil }))
+	if err := wd.eng.Idle(wd.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := wd.eng.Get(wd.ctx, run.Ref()); err != nil || row.Status != workflow.StatusCancelled {
+		t.Fatalf("the next worker did not end it: %s %v", row.Status, err)
 	}
 }
 

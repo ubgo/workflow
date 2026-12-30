@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -143,12 +144,15 @@ func (w watchers) stop(ctx context.Context) error {
 // unserved measures the orders that no worker can take, whichever process they
 // were started from. Call it in one process.
 func (w watchers) unserved(eng *engine.Engine) error {
-	_, err := w.otel.WatchUnserved(func(ctx context.Context) (runs []otel.UnservedRuns, err error) {
+	_, err := w.otel.WatchUnserved(func(ctx context.Context) (runs []otel.UnservedRuns) {
 		versions, err := eng.Unserved(ctx, 5*time.Minute)
+		if err != nil {
+			slog.WarnContext(ctx, "which orders have no worker?", "error", err)
+		}
 		for _, v := range versions {
 			runs = append(runs, otel.UnservedRuns{Flow: v.Flow, Version: v.Pin, Runs: v.Runs - v.Failed - v.Changed})
 		}
-		return runs, err
+		return runs
 	})
 	return err
 }

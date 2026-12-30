@@ -805,11 +805,18 @@ func pruneConcurrent(t *testing.T, s recorder.Store) {
 	for i := range 40 {
 		ended(t, s, workflow.RunID(fmt.Sprintf("r%02d", i)), "f", workflow.StatusDone, t0)
 	}
-	// no archive takes its batch before every prune has begun, so they overlap
+	// Each archive waits a moment for another prune's, so that two that hold
+	// one batch at once, which no store may allow, both go on to delete it.
 	var wg, begun sync.WaitGroup
 	begun.Add(4)
+	meet := make(chan struct{})
 	ret := recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}, Batch: 7, Archive: func(context.Context, []recorder.Run) error {
 		begun.Wait()
+		select {
+		case meet <- struct{}{}:
+		case <-meet:
+		case <-time.After(20 * time.Millisecond):
+		}
 		return nil
 	}}
 	var mu sync.Mutex

@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
@@ -29,10 +31,20 @@ func inFlight(r journal.Record) bool {
 // cancelWait is what row's cancel waits for; nil when nobody asked for one, or
 // the run has stopped since, which ends the asking. running are the calls in
 // flight, when history says they were read.
-func cancelWait(row engine.RunRow, history bool, running []string) *CancelWait {
+func (a *Admin) cancelWait(ctx context.Context, row engine.RunRow, history bool, running []string) (*CancelWait, error) {
 	if !row.CancelAsked {
-		return nil
+		return nil, nil
 	}
+	now, err := a.eng.Backend().Now(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cancelWaitAt(now, row, history, running), nil
+}
+
+// cancelWaitAt is cancelWait at the backend's time now: a run whose lease is
+// over has no worker of its own that could end it, only the next one that runs.
+func cancelWaitAt(now time.Time, row engine.RunRow, history bool, running []string) *CancelWait {
 	w := &CancelWait{Calls: running[:min(len(running), MaxCancelCalls)], Running: len(running)}
 	node := ""
 	if row.Node != "" {
@@ -40,6 +52,8 @@ func cancelWait(row engine.RunRow, history bool, running []string) *CancelWait {
 	}
 	hold := fmt.Sprintf(" A call that does not listen to its ctx keeps the run and its key until it returns. Only stopping the worker%s ends the run sooner: soon after its lease is over.", node)
 	switch {
+	case !row.LeaseEnd.IsZero() && !now.Before(row.LeaseEnd):
+		w.Summary = fmt.Sprintf("Its worker%s no longer answers. The run ends as soon as any worker runs.", node)
 	case !history:
 		w.Summary = "The run ends when the calls it makes now have returned. This backend cannot show which calls run." + hold
 	case w.Running == 0:
