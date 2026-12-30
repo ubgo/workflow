@@ -38,6 +38,7 @@ var (
 	_ workflow.TickNotifier     = (*Client)(nil)
 	_ workflow.Drainer          = (*Client)(nil)
 	_ workflow.ReportingDrainer = (*Client)(nil)
+	_ workflow.ClaimHolder      = (*Client)(nil)
 	_ workflow.StopCauser       = (*Client)(nil)
 )
 
@@ -584,6 +585,41 @@ func (f *Client) DrainWithReport(ctx context.Context) (workflow.DrainReport, err
 		merged.Cut = append(merged.Cut, c)
 	}
 	return merged, joinSides("DrainWithReport", perr, serr)
+}
+
+// HoldClaims holds the claims of both backends at once
+// (workflow.ClaimHolder); the error joins each backend's. Needs
+// CapHoldClaims on both.
+//
+//ds:def id=failover-client-holdclaims-x2m7gk5t owner=@khanakia stability=stable
+func (f *Client) HoldClaims(ctx context.Context) error {
+	return f.eachHolder("HoldClaims", func(h workflow.ClaimHolder) error { return h.HoldClaims(ctx) })
+}
+
+// ResumeClaims lets both backends claim again.
+func (f *Client) ResumeClaims(ctx context.Context) error {
+	return f.eachHolder("ResumeClaims", func(h workflow.ClaimHolder) error { return h.ResumeClaims(ctx) })
+}
+
+// ClaimsHeld is true when both backends hold their claims: while one still
+// claims, this client takes work.
+func (f *Client) ClaimsHeld() bool {
+	p, s, err := both[workflow.ClaimHolder](f, "ClaimsHeld", workflow.CapHoldClaims)
+	return err == nil && p.ClaimsHeld() && s.ClaimsHeld()
+}
+
+func (f *Client) eachHolder(op string, fn func(workflow.ClaimHolder) error) error {
+	p, s, err := both[workflow.ClaimHolder](f, op, workflow.CapHoldClaims)
+	if err != nil {
+		return err
+	}
+	var wg sync.WaitGroup
+	var perr, serr error
+	wg.Add(2)
+	go func() { defer wg.Done(); perr = fn(p) }()
+	go func() { defer wg.Done(); serr = fn(s) }()
+	wg.Wait()
+	return joinSides(op, perr, serr)
 }
 
 // Done is closed once both backends have stopped. Without CapDrain on both

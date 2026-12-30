@@ -339,6 +339,10 @@ var (
 	// pass without a restart or a new Register.
 	//ds:def id=capmaxrunsof-4wq8nk3t owner=@khanakia stability=stable
 	CapMaxRunsOf = defineCap(73, "MaxRunsOf")
+	// CapHoldClaims: the client implements ClaimHolder: it can stop taking
+	// new step attempts while the ones it runs finish, and take them again.
+	//ds:def id=capholdclaims-j6v3zp8d owner=@khanakia stability=stable
+	CapHoldClaims = defineCap(74, "HoldClaims")
 )
 
 // Requires computes the capabilities a driver needs to run wf as written.

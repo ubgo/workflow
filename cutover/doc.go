@@ -65,8 +65,8 @@
 //   - Shared capabilities: CapCancel, CapRunQuery, CapRetryRun,
 //     CapDeleteRun, CapCancelAll, CapRunStates, CapErrorHistory,
 //     CapLabelPrefix, CapDueQuery, CapResult, CapPauseWorkflow,
-//     CapPauseQueue, CapDrain, CapNodeIdentity and CapRunFinished need
-//     both backends, because the runs and workers they reach may sit on
+//     CapPauseQueue, CapDrain, CapHoldClaims, CapNodeIdentity and
+//     CapRunFinished need both backends, because the runs and workers they reach may sit on
 //     either (CapRunFinished also needs both to implement
 //     workflow.RunNotifier).
 //   - Schedule capabilities: CapCron, CapCronZone, CapCronSeconds,

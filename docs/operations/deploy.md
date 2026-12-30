@@ -167,6 +167,18 @@ fmt.Println("  the v2 run on a fleet of v1 workers:", st) // queued until a v2 w
 
 `RunInfo.Version` shows each run's version in the admin API and `Runs`. The [memory](ds:block?id=memory-caps-yxkuq583), [SQL](ds:block?id=sql-p5caps-wggh6esn) and [Redis](ds:block?id=redis-caps-bfgdst9t) drivers declare `CapWorkflowVersion`; the SQL driver keeps the version in `<prefix>run_versions` (migration `010_run_version`, [`queueTables`](ds:block?id=sql-queuetables-k4w8dn2p)), the Redis driver in the run and in per-version keys. Hatchet refuses a versioned workflow at [`Register`](ds:block?id=hatchet-client-register-zg59b2j4) ([`workflow.Requires`](ds:block?id=requires-6tcjbcfj) asks for `CapWorkflowVersion`, which [Hatchet](ds:block?id=hatchet-caps-d6x9fv8z) lacks): it hands a run to any worker that registered the workflow's name.
 
+## Replace workers without cutting a long step
+
+A drain has a deadline, and a step that runs for hours does not fit in one: what is still running when the grace ends is handed back and starts again somewhere else. When the old and the new workers can run beside each other, do not drain. Stop the old ones taking work and let them finish, however long that takes. [`workflow.ClaimHolder`](ds:block?id=claimholder-h8tq3w5n) ([`CapHoldClaims`](ds:block?id=capholdclaims-j6v3zp8d)) does that for one client; [`Pause`](../drivers/sqlstore.md#queues-pauses-and-run-admin) does not, because a pause is stored in the database and stops every worker, the new ones included.
+
+1. Start the new workers with their claims held ([`sqlstore.WithClaimsHeld()`](ds:block?id=sql-withclaimsheld-t4k9mz2r)), so a build that fails its checks has taken nothing.
+2. When a new worker is ready, call `ResumeClaims` on it ([sqlstore](ds:block?id=sql-client-resumeclaims-c5rn7y4b)), then `HoldClaims` on the old ones ([sqlstore](ds:block?id=sql-client-holdclaims-p6xw8d3v)). When `HoldClaims` returns nil, an old worker claims nothing more; the steps it runs keep their leases, save their checkpoints and end as usual, and the run's next step goes to a new worker.
+3. Stop an old worker once it runs nothing. Its `Drain` then returns at once with nothing cut off.
+
+If the new workers turn out to be broken, call `ResumeClaims` on the old ones: they never stopped, so they take work again at once.
+
+The hold is this client's own and is not stored: a restarted process claims again unless it was built with `WithClaimsHeld`, so keep the decision (which workers may take work) somewhere every process can read it. A held client still enqueues, fires schedules and admits runs for the others. [`cutover`](ds:block?id=cutover-client-holdclaims-n8w4pb6j), [`failover`](ds:block?id=failover-client-holdclaims-x2m7gk5t) and [`regional`](ds:block?id=regional-client-holdclaims-f7c9tw2k) hold every backend they are built from. The [memory driver](ds:block?id=memory-client-holdclaims-m3f8kt9z) has it too, for tests. Redis and Hatchet do not declare it.
+
 ## Shut down cleanly
 
 On SIGTERM, cancel the context you passed to `Start` and call [`Stop`](ds:block?id=sql-client-stop-p9pcyebp). `Stop` waits until every goroutine the client started has exited. Steps that were still running are handed back at once ([`release`](ds:block?id=sql-client-release-psd7yyay)), so another worker takes them without waiting for their lease to expire; the runs stay in the database for the next client.

@@ -46,6 +46,7 @@ var (
 	_ StopCauser       = Forward{}
 	_ WorkerScaler     = Forward{}
 	_ ClosureEnqueuer  = Forward{}
+	_ ClaimHolder      = Forward{}
 
 	_ ScheduleTriggerer = Forward{}
 	_ RunForcer         = Forward{}
@@ -196,6 +197,29 @@ func (f Forward) QueueLoads(ctx context.Context) ([]QueueLoad, error) {
 		return i.QueueLoads(ctx)
 	}
 	return nil, lacks("QueueLoads", CapWorkerScale)
+}
+
+// HoldClaims forwards to Inner's ClaimHolder.
+func (f Forward) HoldClaims(ctx context.Context) error {
+	if i, ok := f.Inner.(ClaimHolder); ok {
+		return i.HoldClaims(ctx)
+	}
+	return lacks("HoldClaims", CapHoldClaims)
+}
+
+// ResumeClaims forwards to Inner's ClaimHolder.
+func (f Forward) ResumeClaims(ctx context.Context) error {
+	if i, ok := f.Inner.(ClaimHolder); ok {
+		return i.ResumeClaims(ctx)
+	}
+	return lacks("ResumeClaims", CapHoldClaims)
+}
+
+// ClaimsHeld forwards to Inner's ClaimHolder, and is false without one: a
+// client that cannot hold claims never holds them.
+func (f Forward) ClaimsHeld() bool {
+	i, ok := f.Inner.(ClaimHolder)
+	return ok && i.ClaimsHeld()
 }
 
 // SetWorkers forwards to Inner's WorkerScaler.

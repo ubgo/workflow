@@ -17,7 +17,7 @@ var (
 	sharedCaps = workflow.CapsOf(workflow.CapCancel, workflow.CapRunQuery, workflow.CapRetryRun, workflow.CapDeleteRun,
 		workflow.CapCancelAll, workflow.CapRunStates, workflow.CapErrorHistory, workflow.CapLabelPrefix,
 		workflow.CapDueQuery, workflow.CapResult, workflow.CapPauseWorkflow, workflow.CapPauseQueue,
-		workflow.CapDrain, workflow.CapRunFinished, workflow.CapNodeIdentity)
+		workflow.CapDrain, workflow.CapHoldClaims, workflow.CapRunFinished, workflow.CapNodeIdentity)
 
 	// scheduleCaps are the schedule backend's alone.
 	//ds:def id=cutover-schedulecaps-u6qn43gw owner=@khanakia stability=stable

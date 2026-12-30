@@ -76,6 +76,6 @@
 // and a cursor that records each feed's position; Retry, Delete,
 // ForceComplete, ForceFail, Reschedule, CancelStep, Result and
 // TriggerSchedule go to the region the ref or ID names; CancelAll, Pause,
-// Resume and Drain go to every region (Paused lists the union);
+// Resume, Drain, HoldClaims and ResumeClaims go to every region (Paused lists the union);
 // PauseSchedule goes to the region the ID names, or every region for All.
 package regional

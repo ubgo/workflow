@@ -23,6 +23,7 @@ var (
 	_ workflow.SchedulePauser     = (*Client)(nil)
 	_ workflow.ScheduleLister     = (*Client)(nil)
 	_ workflow.Drainer            = (*Client)(nil)
+	_ workflow.ClaimHolder        = (*Client)(nil)
 	_ workflow.NodeLister         = (*Client)(nil)
 	_ workflow.HealthChecker      = (*Client)(nil)
 	_ workflow.RunEditor          = (*Client)(nil)
@@ -455,6 +456,40 @@ func (c *Client) Drain(ctx context.Context) error {
 	go func() { defer wg.Done(); nerr = nd.Drain(ctx) }()
 	wg.Wait()
 	return joinSides("Drain", oerr, nerr)
+}
+
+// HoldClaims holds the claims of both backends at once
+// (workflow.ClaimHolder). Needs CapHoldClaims on both.
+//
+//ds:def id=cutover-client-holdclaims-n8w4pb6j owner=@khanakia stability=stable
+func (c *Client) HoldClaims(ctx context.Context) error {
+	return c.eachHolder("HoldClaims", func(h workflow.ClaimHolder) error { return h.HoldClaims(ctx) })
+}
+
+// ResumeClaims lets both backends claim again.
+func (c *Client) ResumeClaims(ctx context.Context) error {
+	return c.eachHolder("ResumeClaims", func(h workflow.ClaimHolder) error { return h.ResumeClaims(ctx) })
+}
+
+// ClaimsHeld is true when both backends hold their claims: while one still
+// claims, this client takes work.
+func (c *Client) ClaimsHeld() bool {
+	o, n, err := both[workflow.ClaimHolder](c, "ClaimsHeld", workflow.CapHoldClaims)
+	return err == nil && o.ClaimsHeld() && n.ClaimsHeld()
+}
+
+func (c *Client) eachHolder(op string, fn func(workflow.ClaimHolder) error) error {
+	o, n, err := both[workflow.ClaimHolder](c, op, workflow.CapHoldClaims)
+	if err != nil {
+		return err
+	}
+	var wg sync.WaitGroup
+	var oerr, nerr error
+	wg.Add(2)
+	go func() { defer wg.Done(); oerr = fn(o) }()
+	go func() { defer wg.Done(); nerr = fn(n) }()
+	wg.Wait()
+	return joinSides(op, oerr, nerr)
 }
 
 // Done is closed once both backends have stopped. Without CapDrain on

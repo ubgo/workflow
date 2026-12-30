@@ -75,7 +75,8 @@
 // backends' feeds newest first with prefixed refs and a cursor that
 // records each feed's position; Retry and Delete go to the backend the
 // ref names; CancelAll, Pause and Resume go to both (Paused lists the
-// union); Drain drains both.
+// union); Drain drains both, and HoldClaims and ResumeClaims hold and
+// resume both.
 //
 // # Schedules
 //

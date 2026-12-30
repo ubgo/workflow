@@ -33,7 +33,8 @@
 // CapShutdownRequeue and CapForceRun, and CapTenant, CapResult,
 // CapDueQuery, CapNodeIdentity, CapSnooze, CapHeartbeat, CapRunTimeout,
 // CapKeyFIFO, CapCronSeconds, CapScheduleActive, CapScheduleKeep and
-// CapTickTime (see Run facts and schedules below). CapClosure is not declared: a
+// CapTickTime (see Run facts and schedules below), and CapHoldClaims
+// (this client alone stops claiming; nothing is stored). CapClosure is not declared: a
 // Go function cannot be stored, so it could not survive the restart this
 // driver exists for, and workflow.EnqueueClosure refuses the client with
 // an UnsupportedError; register a workflow instead. Keys are Go functions
