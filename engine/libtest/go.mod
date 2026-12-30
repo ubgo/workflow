@@ -2,7 +2,7 @@
 // backend. The libraries are tested on the contract alone (design 9.1); this
 // test-only module proves they also hold on a host, and is never released. It
 // is a module of its own because it imports both the root module (engine,
-// memory, update) and the lib module (guard), and the root module may require
+// memory, undo, update) and the lib module (guard), and the root module may require
 // nothing.
 module github.com/ubgo/workflow/engine/libtest
 
