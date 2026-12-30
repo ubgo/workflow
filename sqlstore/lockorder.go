@@ -37,11 +37,12 @@ import (
 var errRelock = errors.New("sqlstore: the run's subtree must be locked first")
 
 // relockError says a write changed runs it had read without a lock
-// (sqlTx.peeks). It runs again and locks them first.
-type relockError struct{ ids []journal.RunID }
+// (sqlTx.peeks), or that others did since (moved). It runs again and locks them
+// first: the ones it changes with what is live below them, the others alone.
+type relockError struct{ ids, moved []journal.RunID }
 
 func (e *relockError) Error() string {
-	return fmt.Sprintf("sqlstore: %d runs below must be locked first", len(e.ids))
+	return fmt.Sprintf("sqlstore: %d runs must be locked first", len(e.ids)+len(e.moved))
 }
 
 // lockChunk bounds the ids of one locking statement.

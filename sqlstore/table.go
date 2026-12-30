@@ -67,6 +67,7 @@ type sqlTx struct {
 	locked map[journal.RunID]bool
 	relock []journal.RunID // the ones read without a lock that it changed
 	trees  []journal.RunID // the ones it locked with their live subtree
+	held   []journal.RunID // the ones it locked as it read them
 	wake   map[string]bool // limit keys whose free slots this write changed
 	due    bool            // the write made a run claimable now: notify at commit
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
@@ -223,15 +224,15 @@ func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(ctx context.C
 }
 
 // again runs a transaction until it is through or fails for a reason of its own.
-// The runs a try changed without their lock are locked first in the next, in one
-// walk with the subtrees it did lock: any of them may be deeper than another.
+// The runs a try read without a lock and must not are locked first in the next, in
+// one walk with all it did lock: any of them may be deeper than another.
 func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func(ctx context.Context, x *sqlTx) error) error {
-	var trees []journal.RunID
+	var trees, alone []journal.RunID
 	return retry(ctx, may, func() error {
 		var try *sqlTx
 		err := s.once(ctx, l, func(ctx context.Context, x *sqlTx) error {
 			try = x
-			if err := x.lockFirst(trees, nil); err != nil {
+			if err := x.lockFirst(trees, alone); err != nil {
 				return err
 			}
 			return fn(ctx, x)
@@ -239,6 +240,7 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 		var re *relockError
 		if errors.As(err, &re) {
 			trees = append(append(trees, re.ids...), try.trees...)
+			alone = append(append(alone, re.moved...), try.held...)
 		}
 		return err
 	})
@@ -454,6 +456,7 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	if x.peeks && x.below[id] && !x.locked[id] {
 		blob, m, recs, err = x.peek(id)
 	} else if blob, m, err = x.lockRow(id); err == nil && m != nil {
+		x.held = append(x.held, id)
 		recs, err = x.loadRecords(id, m)
 	}
 	if err != nil || m == nil {
@@ -699,13 +702,14 @@ func (x *sqlTx) sameAsRead(ids []string) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	var moved []journal.RunID
 	for _, id := range ids {
 		if id := journal.RunID(id); same[id] != 1+len(x.rows[id].recs) {
-			x.relock = append(x.relock, id)
+			moved = append(moved, id)
 		}
 	}
-	if len(x.relock) > 0 {
-		return &relockError{ids: x.relock}
+	if len(moved) > 0 {
+		return &relockError{moved: moved}
 	}
 	return nil
 }
