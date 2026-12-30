@@ -34,10 +34,9 @@ func keptKid(gaveBack bool) (View, Stretch) {
 		Records: []Record{rec(1, "again#0", StatusDone, kind(KindCall))}}
 }
 
-// TestForwardWaysSayKeepDone: a reset that is allowed only with the KeepDone of
-// the refused request says so, and one that is allowed without it stays plain
-// (found by InteractSuite, seed 8869887021806015889: the words named the call
-// alone, and that reset was refused).
+// TestForwardWaysSayKeepDone: an offered reset has the KeepDone of the refused
+// request, in its words too (found by InteractSuite, seed 8869887021806015889:
+// the words named the call alone, and that reset was refused).
 func TestForwardWaysSayKeepDone(t *testing.T) {
 	const again, after = ", which sends it again under its own key", ", which was made after the last compensation"
 	lost := []Record{rec(2, "a#0", StatusDone, keyed), rec(3, "ua#0", StatusFailed, undoes("a#0"), keyed)}
@@ -48,12 +47,14 @@ func TestForwardWaysSayKeepDone(t *testing.T) {
 		keep     bool // the refused request has KeepDone
 		way      string
 	}{
-		"sent again, only with it":         {lost, true, true, "reset from ua#0 with KeepDone" + again},
+		"sent again":                       {lost, true, true, "reset from ua#0 with KeepDone" + again},
 		"sent again, it was not asked for": {lost, true, false, ""},
-		"sent again, allowed without it":   {lost, false, true, "reset from ua#0" + again},
-		"made after, only with it":         {done, true, true, "reset from d#0 with KeepDone" + after},
+		"sent again, allowed either way":   {lost, false, true, "reset from ua#0 with KeepDone" + again},
+		"sent again, plainly asked":        {lost, false, false, "reset from ua#0" + again},
+		"made after":                       {done, true, true, "reset from d#0 with KeepDone" + after},
 		"made after, it was not asked for": {done, true, false, ""},
-		"made after, allowed without it":   {done, false, true, "reset from d#0" + after},
+		"made after, allowed either way":   {done, false, true, "reset from d#0 with KeepDone" + after},
+		"made after, plainly asked":        {done, false, false, "reset from d#0" + after},
 	} {
 		kid, earlier := keptKid(c.gaveBack)
 		v := view(c.calls...)
@@ -83,9 +84,10 @@ func TestForwardWaysOfARefusedChildStart(t *testing.T) {
 		gaveBack, keep bool
 		way            string
 	}{
-		"only with it":       {true, true, "reset from ua#0 with KeepDone, which sends it again under its own key"},
-		"begun without it":   {true, false, ""},
-		"allowed without it": {false, true, "reset from ua#0, which sends it again under its own key"},
+		"begun with it":                      {true, true, "reset from ua#0 with KeepDone, which sends it again under its own key"},
+		"begun without it, and it is needed": {true, false, ""},
+		"begun with it, allowed either way":  {false, true, "reset from ua#0 with KeepDone, which sends it again under its own key"},
+		"begun without it, and not needed":   {false, false, "reset from ua#0, which sends it again under its own key"},
 	} {
 		kid, earlier := keptKid(c.gaveBack)
 		pay := View{Run: "pay", Status: RunFailed, Instance: "p", Generation: 1, Attempt: 1,
@@ -124,5 +126,32 @@ func TestForwardWaysOfARefusedChildStart(t *testing.T) {
 			t.Errorf("%s: ways %q, want %q first", name, no.Ways, c.way)
 		}
 		followed(t, name, order.view(), no, readerOf(tx))
+	}
+}
+
+// TestForwardWaysKeepADoneChild: a done child made something that has no key. A
+// request with KeepDone is refused for another reason, and its offer keeps the
+// child: typed without KeepDone it would be allowed too, and make that thing a
+// second time.
+func TestForwardWaysKeepADoneChild(t *testing.T) {
+	kid := View{Run: "kid", Status: RunDone, Instance: "k", Generation: 1, Attempt: 1, Records: []Record{rec(1, "print#0", StatusDone)}}
+	v := view(rec(1, "a#0", StatusDone, keyed), rec(2, "ua#0", StatusFailed, undoes("a#0"), keyed), rec(3, "label#0", StatusDone, kind(KindCall)))
+	v.Children = []ChildLink{{Run: "kid", Record: "label#0", Identity: "id"}}
+	read := reader(map[RunID]View{"kid": kid})
+	_, err := PlanReset(v, ResetRequest{From: "a#0", KeepDone: true}, read)
+	var no *ForwardError
+	if !errors.As(err, &no) || !strings.HasPrefix(no.Ways[0], "reset from ua#0 with KeepDone, ") {
+		t.Fatalf("%v, want an offer that keeps the child", err)
+	}
+	followed(t, "keyless", v, no, read)
+	const twice = "print#0 is done, and is made again with no key"
+	for keep, again := range map[bool]bool{true: false, false: true} {
+		p, err := PlanReset(v, ResetRequest{From: "ua#0", KeepDone: keep}, read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(strings.Join(p.Notes, "; "), twice); got != again {
+			t.Errorf("KeepDone %v: made again %v, want %v: %q", keep, got, again, p.Notes)
+		}
 	}
 }

@@ -372,7 +372,7 @@ func (g *life) reset(run workflow.RunID, req journal.ResetRequest) error {
 }
 
 var offersAny = regexp.MustCompile(`reset (?:run (\S+) )?from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(KeepDone)?`)
-var sendsAgain = regexp.MustCompile(`reset from (\S+), which (?:sends it again|was made after)`)
+var sendsAgain = regexp.MustCompile(`reset from (\S+)( with KeepDone)?, which (?:sends it again|was made after)`)
 
 func unq(s string) (o []string) {
 	for _, q := range strings.Split(s, ", ") {
@@ -394,7 +394,7 @@ func (g *life) follow(run workflow.RunID, msg string) bool {
 		var all []of
 		if strings.Contains(msg, "only goes forward") {
 			for _, m := range sendsAgain.FindAllStringSubmatch(msg, -1) {
-				all = append(all, of{run, journal.ResetRequest{From: m[1]}})
+				all = append(all, of{run, journal.ResetRequest{From: m[1], KeepDone: m[2] != ""}})
 			}
 			if len(all) == 0 || g.n(3) == 0 {
 				g.mu.Lock()

@@ -580,31 +580,23 @@ func (p *ResetPlan) ways(v, top View, calls []Record, x Record, effects []Effect
 	if err != nil {
 		return nil, err
 	}
-	// open says how a reset from r reads when it is allowed as it reads, "" when
-	// it is not: what the refused request asked for besides is no part of it, so a
-	// KeepDone that it needs is named.
+	// open is a reset from r in words, "" when it is not allowed. A KeepDone that
+	// the refused request had is part of the look and of the words: whoever typed
+	// the words without it would be refused where a child that gave something back
+	// is in the way, and would start a done child again where none is.
 	open := func(r Record) (string, error) {
 		if taken || r.Key == x.Key && r.Seq == p.fromSeq {
 			return "", nil
 		}
-		for _, keep := range []bool{false, true} {
-			if keep && !p.req.KeepDone {
-				break
-			}
-			q := &ResetPlan{req: ResetRequest{From: r.Key, KeepDone: keep}}
-			why, err := q.inTheWay(v, calls, r.Seq, r, nil, read)
-			if err != nil {
-				return "", err
-			}
-			if len(why) > 0 {
-				continue
-			}
-			if keep {
-				return "reset from " + r.Key + " with KeepDone", nil
-			}
-			return "reset from " + r.Key, nil
+		q := &ResetPlan{req: ResetRequest{From: r.Key, KeepDone: p.req.KeepDone}}
+		why, err := q.inTheWay(v, calls, r.Seq, r, nil, read)
+		switch {
+		case err != nil || len(why) > 0:
+			return "", err
+		case p.req.KeepDone:
+			return "reset from " + r.Key + " with KeepDone", nil
 		}
-		return "", nil
+		return "reset from " + r.Key, nil
 	}
 	for _, u := range v.ofGeneration(v.Instance) {
 		i := slices.IndexFunc(calls, func(r Record) bool { return r.Key == u.Key && r.asks() == u.asks() })
