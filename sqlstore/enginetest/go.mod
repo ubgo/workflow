@@ -9,6 +9,7 @@ require (
 	github.com/jackc/pgx/v5 v5.7.5
 	github.com/ubgo/sqlb v0.1.20
 	github.com/ubgo/workflow v0.0.0
+	github.com/ubgo/workflow/lib v0.0.0
 	github.com/ubgo/workflow/sqlstore v0.0.0
 	github.com/ubgo/workflow/sqlstore/pgnotify v0.0.0
 	github.com/ubgo/workflow/sqlstore/pgxtx v0.0.0
@@ -21,3 +22,5 @@ replace (
 	github.com/ubgo/workflow/sqlstore/pgnotify => ../pgnotify
 	github.com/ubgo/workflow/sqlstore/pgxtx => ../pgxtx
 )
+
+replace github.com/ubgo/workflow/lib => ../../lib
