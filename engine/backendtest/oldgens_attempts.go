@@ -1,6 +1,7 @@
 package backendtest
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -188,5 +189,75 @@ func oldgensSettled(t *testing.T, h Harness) {
 	}
 	if s := f.view(fam.child).Stands(); len(s) != 0 {
 		t.Fatalf("after the prune %+v stands, of a charge that a later no settled", s)
+	}
+}
+
+// oldgensGaveBack: the line says that something was given back, or may have
+// been, by the attempt itself, by a run any depth below it, or by a generation
+// of one that was pruned before; and a run it says so of is not started again
+// over it.
+func oldgensGaveBack(t *testing.T, h Harness) {
+	call := func(key, of string, attempt int, s journal.Status, definite bool) journal.Record {
+		return journal.Record{Key: key, ID: journal.SignalName(key), Kind: journal.KindDo, Action: "act", Request: "req-" + key, Keyed: true, Compensates: of, Attempt: attempt, Status: s, Definite: definite}
+	}
+	pay := call("pay#0", "", 1, journal.StatusDone, false)
+	f := newFixture(t, h)
+	p := f.pruner()
+	for i, tc := range []struct {
+		name   string
+		refund journal.Record
+		want   bool
+	}{
+		{"done", call("refund#0", "pay#0", 1, journal.StatusDone, false), true},
+		{"unknown", call("refund#0", "pay#0", 1, journal.StatusFailed, false), true},
+		{"a definite no", call("refund#0", "pay#0", 1, journal.StatusFailed, true), false},
+		{"no refund", call("refund#0", "", 1, journal.StatusDone, false), false},
+	} {
+		for depth := range 4 { // 3: the run below is two down, and its own generation was pruned before
+			flow := func(d int) string { return fmt.Sprintf("flow-%d-%d-%d", i, depth, d) } // of its own: the runs before still wait
+			id := f.one(flow(0))
+			f.goOn(f.claimOne(flow(0), id)) // a generation that did nothing
+			passes := []engine.Claimed{f.claimOne(flow(0), id)}
+			for d := range min(depth, 2) {
+				kid := f.callTo(passes[d], "kid#0", flow(d+1), "kid", nil).ID
+				passes = append(passes, f.claimOne(flow(d+1), kid))
+			}
+			last := passes[len(passes)-1]
+			f.no("put", f.be.Put(f.ctx, last.Row.ID, last.Lease, pay, tc.refund))
+			if depth == 3 {
+				f.goOn(last)
+				f.wait(time.Second)
+				_, err := p.Prune(f.ctx, engine.PruneRequest{Before: f.now(), N: 10})
+				f.no("prune", err)
+				if past := f.history(last.Row.ID); len(past) != 1 || past[0].Pruned == nil {
+					t.Fatalf("%s, %d down: the history is %+v, want a line", tc.name, depth, past)
+				}
+				passes[2] = f.claimOne(flow(2), last.Row.ID)
+			}
+			for i := len(passes) - 1; i > 0; i-- {
+				f.done(passes[i])
+			}
+			f.goOn(passes[0])
+			f.wait(time.Second)
+			f.prune(10)
+			past := f.history(id)
+			if len(past) != 2 || past[0].Pruned == nil || past[1].Pruned == nil || past[0].Pruned.GaveBack {
+				t.Fatalf("%s, %d down: the history is %+v, want two lines, the first with nothing given back", tc.name, depth, past)
+			}
+			if got := past[1].Pruned.GaveBack; got != tc.want {
+				t.Fatalf("%s, %d down: the line says given back %v, want %v", tc.name, depth, got, tc.want)
+			}
+		}
+	}
+	fam := f.family(nil)
+	k := f.claimOne("child", fam.child)
+	f.no("put", f.be.Put(f.ctx, fam.child, k.Lease, pay, call("refund#0", "pay#0", 1, journal.StatusDone, false)))
+	f.goOn(k)
+	f.wait(time.Second)
+	f.prune(10)
+	f.done(f.claimOne("child", fam.child))
+	var no *journal.ForwardError
+	if _, err := f.be.Reset(f.ctx, fam.parent, f.operator(fam.parent), journal.ResetRequest{From: "pay#0"}); !errors.As(err, &no) {
+		t.Fatalf("a reset over a child whose pruned generation gave something back: %v; want it refused", err)
 	}
 }

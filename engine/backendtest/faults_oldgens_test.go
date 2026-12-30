@@ -46,6 +46,16 @@ var oldgenFaults = []fault{
 			s.Pruned.Took = false
 		}
 	})},
+	{"a line does not say that something was given back", []string{"oldgens/a-line-says-what-was-given-back"}, eachStretch(func(_ *journal.View, s *journal.Stretch) {
+		if s.Pruned != nil {
+			s.Pruned.GaveBack = false
+		}
+	})},
+	{"a line says of every effect that it was given back", []string{"oldgens/a-line-says-what-was-given-back", "oldgens/a-live-run-keeps-a-line", "oldgens/a-line-for-each-attempt"}, eachStretch(func(_ *journal.View, s *journal.Stretch) {
+		if s.Pruned != nil && s.Pruned.Stood {
+			s.Pruned.GaveBack = true
+		}
+	})},
 	{"a generation leaves one line", []string{"oldgens/a-line-for-each-attempt"}, always(on{view: func(v *journal.View) {
 		v.Past = slices.CompactFunc(v.Past, func(a, b journal.Stretch) bool { return a.Generation == b.Generation })
 	}})},

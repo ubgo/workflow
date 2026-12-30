@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow/engine"
@@ -94,7 +95,7 @@ func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, erro
 	if err != nil || st == nil {
 		return false, err
 	}
-	got, err := journal.PruneOld(st, before, x.allFinal)
+	got, err := journal.PruneOld(st, before, journal.Below{Final: x.allFinal, GaveBack: x.gaveBack})
 	if err != nil || len(got.Instances) == 0 {
 		return false, err
 	}
@@ -171,22 +172,68 @@ func (x *sqlTx) groupsOf(run journal.RunID, instances []string) ([]string, error
 	return out, nil
 }
 
+// belowAll is a recursive query of every run at and below n given ones, but the
+// pruned ones. The plus: SQLite reads the children by parent, not every run by
+// pruned.
+func (x *sqlTx) belowAll(n int) string {
+	r := x.s.name(tblRuns)
+	return "WITH RECURSIVE below (id, status) AS (SELECT id, status FROM " + r + " WHERE id IN (" + marks(n) + ") AND pruned = 0" +
+		" UNION SELECT c.id, c.status FROM below b JOIN " + r + " c ON c.parent = b.id WHERE +c.pruned = 0)"
+}
+
 // allFinal reports whether every one of the runs, and every run below them, is
 // final or gone. It locks none: a done run that an operator resets at the same
 // moment is reset after this prune.
 func (x *sqlTx) allFinal(ids []journal.RunID) (bool, error) {
-	r := x.s.name(tblRuns)
 	for part := range slices.Chunk(ids, lockChunk) {
-		args := make([]any, len(part))
-		for i, id := range part {
-			args[i] = string(id)
-		}
-		live, err := x.strings("WITH RECURSIVE below (id, status) AS (SELECT id, status FROM "+r+" WHERE id IN ("+marks(len(part))+") AND pruned = 0"+
-			" UNION SELECT c.id, c.status FROM below b JOIN "+r+" c ON c.parent = b.id WHERE +c.pruned = 0)"+ // the plus: SQLite reads the children by parent, not every run by pruned
-			" SELECT id FROM below WHERE status NOT IN ('"+string(journal.RunDone)+"', '"+string(journal.RunCancelled)+"') LIMIT 1", args...)
+		live, err := x.strings(x.belowAll(len(part))+" SELECT id FROM below WHERE status NOT IN ('"+string(journal.RunDone)+"', '"+string(journal.RunCancelled)+"') LIMIT 1", runArgs(part)...)
 		if err != nil || len(live) > 0 {
 			return false, err
 		}
 	}
 	return true, nil
+}
+
+// gaveBack reports whether one of the runs, or one below them, gave something
+// back or may have. The database finds the runs that speak of a compensation at
+// all, which are few; the journal judges those. It locks none, as allFinal.
+func (x *sqlTx) gaveBack(ids []journal.RunID) (bool, error) {
+	s := x.s
+	has := "instr(%s, ?) > 0"
+	if s.pg() {
+		has = "position(CAST(? AS bytea) in %s) > 0"
+	}
+	for part := range slices.Chunk(ids, lockChunk) {
+		some, err := x.strings(x.belowAll(len(part))+" SELECT b.id FROM below b WHERE EXISTS (SELECT 1 FROM "+s.name(tblRecords)+" c WHERE c.run = b.id AND "+strings.Replace(has, "%s", "c.data", 1)+
+			") OR EXISTS (SELECT 1 FROM "+s.name(tblRuns)+" r WHERE r.id = b.id AND "+strings.Replace(has, "%s", "r.state", 1)+")",
+			append(runArgs(part), []byte(`"compensates":`), []byte(`"gaveBack":`))...)
+		if err != nil {
+			return false, err
+		}
+		for _, id := range some {
+			blob, _, recs, err := x.peek(journal.RunID(id))
+			if err != nil {
+				return false, err
+			}
+			if blob == nil {
+				continue // pruned since
+			}
+			st, err := join(blob, recs)
+			if err != nil {
+				return false, err
+			}
+			if st.GaveBack() {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func runArgs(ids []journal.RunID) []any {
+	out := make([]any, len(ids))
+	for i, id := range ids {
+		out[i] = string(id)
+	}
+	return out
 }

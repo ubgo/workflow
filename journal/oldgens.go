@@ -88,12 +88,24 @@ func (st *RunState) answersFor(gen []int) bool {
 	return found
 }
 
+// GaveBack reports whether the run holds a compensation that is or may be done,
+// or a pruned generation that did. It says nothing of the runs below it.
+func (st *RunState) GaveBack() bool {
+	return len(st.view().undoings(func(Record, Stretch) bool { return true })) > 0 ||
+		slices.ContainsFunc(st.Past, func(p *PastState) bool { return p.Pruned != nil && p.Pruned.GaveBack })
+}
+
+// Below is what PruneOld asks of a set of runs and every run below them.
+type Below struct {
+	Final    func([]RunID) (bool, error) // each is final or gone
+	GaveBack func([]RunID) (bool, error) // one that is there gave something back, or may have (RunState.GaveBack)
+}
+
 // PruneOld leaves a line in place of each generation of a live run that ended
 // by continuing before the time (design 4.18, "How an ended generation is
 // pruned"), unless a run below it is not final or an older attempt needs it.
-// final reports whether each of the runs, and every run below them, is final or
-// gone. It changes st alone; the backend deletes the rest in the same write.
-func PruneOld(st *RunState, before time.Time, final func([]RunID) (bool, error)) (PrunedPast, error) {
+// It changes st alone; the backend deletes the rest in the same write.
+func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 	var out PrunedPast
 	if oldest := st.OldestGeneration(); st.Status.Stopped() || oldest.IsZero() || !oldest.Before(before) {
 		return out, nil
@@ -117,7 +129,7 @@ func PruneOld(st *RunState, before time.Time, final func([]RunID) (bool, error))
 		}
 		ok, err := true, error(nil)
 		if len(below) > 0 {
-			if ok, err = final(runsOf(below)); err != nil {
+			if ok, err = runs.Final(runsOf(below)); err != nil {
 				return out, err
 			}
 		}
@@ -129,7 +141,11 @@ func PruneOld(st *RunState, before time.Time, final func([]RunID) (bool, error))
 		}
 		links = append(links, below...)
 		out.Instances = append(out.Instances, end.Instance)
-		i -= st.toLines(i, gen, stood)
+		gone, err := st.toLines(i, gen, stood, runs.GaveBack)
+		if err != nil {
+			return out, err
+		}
+		i -= gone
 	}
 	if !stays.IsZero() {
 		st.LookAgain = before.Add(min(before.Sub(stays)/8, lookAgainMax))
@@ -153,7 +169,7 @@ func PruneOld(st *RunState, before time.Time, final func([]RunID) (bool, error))
 
 // toLines leaves one line for each attempt of the generation that the i-th
 // stretch ended, and answers how many stretches before the i-th are gone.
-func (st *RunState) toLines(i int, gen []int, stood map[[2]int]bool) (before int) {
+func (st *RunState) toLines(i int, gen []int, stood map[[2]int]bool, below func([]RunID) (bool, error)) (before int, err error) {
 	at := map[int]int{st.Past[i].Attempt: i} // where an attempt's line stands
 	links := map[int][]ChildLink{}
 	gone := map[*PastState]bool{}
@@ -171,13 +187,21 @@ func (st *RunState) toLines(i int, gen []int, stood map[[2]int]bool) (before int
 			}
 		}
 	}
+	v := st.view() // before any line replaces what it says
 	for attempt, j := range at {
 		p := st.Past[j]
+		runs := runsOf(links[attempt])
+		gave := len(v.undoings(func(_ Record, s Stretch) bool { return s.Generation == p.Generation && s.Attempt == attempt })) > 0
+		if !gave && len(runs) > 0 {
+			if gave, err = below(runs); err != nil {
+				return 0, err
+			}
+		}
 		st.Past[j] = &PastState{Generation: p.Generation, Attempt: attempt, Offerable: p.Offerable, Ended: p.Ended,
-			Pruned: &PrunedStretch{Stood: stood[[2]int{p.Generation, attempt}], Children: len(runsOf(links[attempt])), Took: j == i && took}}
+			Pruned: &PrunedStretch{Stood: stood[[2]int{p.Generation, attempt}], Children: len(runs), Took: j == i && took, GaveBack: gave}}
 	}
 	st.Past = slices.DeleteFunc(st.Past, func(p *PastState) bool { return gone[p] })
-	return before
+	return before, nil
 }
 
 // runsOf are the runs of the links, each once.

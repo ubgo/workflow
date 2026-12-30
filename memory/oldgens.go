@@ -18,7 +18,14 @@ func (b *Backend) pruneOld(req engine.PruneRequest) error {
 		if n == req.N {
 			break
 		}
-		got, err := journal.PruneOld(b.runs[id], req.Before, func(below []workflow.RunID) (bool, error) { return b.allFinal(below, map[workflow.RunID]bool{}), nil })
+		got, err := journal.PruneOld(b.runs[id], req.Before, journal.Below{
+			Final: func(ids []workflow.RunID) (bool, error) {
+				return !b.anyBelow(ids, map[workflow.RunID]bool{}, func(st *journal.RunState) bool { return !st.Status.Ended() }), nil
+			},
+			GaveBack: func(ids []workflow.RunID) (bool, error) {
+				return b.anyBelow(ids, map[workflow.RunID]bool{}, (*journal.RunState).GaveBack), nil
+			},
+		})
 		if err != nil {
 			return err
 		}
@@ -35,16 +42,16 @@ func (b *Backend) pruneOld(req engine.PruneRequest) error {
 	return nil
 }
 
-// allFinal reports whether every one of the runs and below them is final or gone.
-func (b *Backend) allFinal(ids []workflow.RunID, seen map[workflow.RunID]bool) bool {
+// anyBelow reports whether one of the runs, or one below them, is so.
+func (b *Backend) anyBelow(ids []workflow.RunID, seen map[workflow.RunID]bool, so func(*journal.RunState) bool) bool {
 	for _, id := range ids {
 		st := b.runs[id]
 		if st == nil || seen[id] {
 			continue
 		}
 		seen[id] = true
-		if !st.Status.Ended() {
-			return false
+		if so(st) {
+			return true
 		}
 		var below []workflow.RunID
 		for _, l := range st.Children {
@@ -55,11 +62,11 @@ func (b *Backend) allFinal(ids []workflow.RunID, seen map[workflow.RunID]bool) b
 				below = append(below, l.Run)
 			}
 		}
-		if !b.allFinal(below, seen) {
-			return false
+		if b.anyBelow(below, seen, so) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // names reports whether a run is there and a generation or attempt it still
