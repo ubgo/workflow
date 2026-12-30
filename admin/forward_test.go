@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -81,6 +82,93 @@ func TestAdviceAfterACompensation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A run that failed because a saved call did is told to reset from that call
+// first: a resume gives its code the same error again (design 4.7). A refund
+// made after that call leaves no reset; one made before it does.
+func TestAdviceAfterAFailedCall(t *testing.T) {
+	mail := giver{"mail", true, workflow.Permanent(errors.New("no address"))}
+	for name, c := range map[string]struct {
+		refund string // "", "before" or "after" the call that fails
+		lost   error  // how the refund ends
+		op     admin.Operation
+		title  string
+	}{
+		"nothing given back":                   {"", nil, admin.OpReset, "Fix the cause, then reset it from mail#0, the call that failed"},
+		"a refund before it":                   {"before", nil, admin.OpReset, "Fix the cause, then reset it from mail#0, the call that failed"},
+		"a refund after it":                    {"after", nil, "", "Start a new run"},
+		"nobody knows of the refund before it": {"before", errors.New("reply lost"), admin.OpReset, "Fix the cause, then reset it from refund#0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wd := newWorld(t)
+			sent := 0
+			fl := workflow.Define("order", func(ctx workflow.Ctx, o order) (receipt, error) {
+				if _, err := workflow.Do(ctx, "card", payCard{}, o); err != nil {
+					return receipt{}, err
+				}
+				paid, _ := workflow.LastCall(ctx)
+				refund := func(when string) {
+					if c.refund == when {
+						_, _ = workflow.Do(workflow.Compensating(ctx, paid), "refund", giver{"refund", true, c.lost}, o, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+					}
+				}
+				refund("before")
+				_, err := workflow.Do(ctx, "mail", counted{mail, &sent}, o)
+				refund("after")
+				if err != nil {
+					err = fmt.Errorf("the order: %w", err)
+				}
+				return receipt{}, err
+			})
+			eng := wd.serve(fl)
+			h, err := fl.Start(wd.ctx, eng, order{ID: "o1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wd.idle()
+			a := admin.New(eng)
+			d, err := a.Run(wd.ctx, h.Ref().ID)
+			if err != nil || d.Status != workflow.StatusFailed || len(d.Advice.Steps) != 3 || !strings.HasPrefix(d.Advice.Summary, "The call mail#0 failed for good") {
+				t.Fatalf("%s %+v %v", d.Status, d.Advice, err)
+			}
+			if s := d.Advice.Steps[0]; s.Op != c.op || s.Title != c.title {
+				t.Fatalf("first step %+v", s)
+			}
+			if s := d.Advice.Steps[1]; s.Op != admin.OpResume || !strings.Contains(s.Detail, "mail#0 returns the error it saved") {
+				t.Fatalf("second step %+v", s)
+			}
+			// What it says is what happens: a resume sends nothing and fails
+			// again, and the reset sends it again or is refused.
+			if err := a.Resume(wd.ctx, d.ID); err != nil {
+				t.Fatal(err)
+			}
+			wd.idle()
+			if d, err = a.Run(wd.ctx, d.ID); err != nil || d.Status != workflow.StatusFailed || sent != 1 {
+				t.Fatalf("after a resume: %s, sent %d, %v", d.Status, sent, err)
+			}
+			var fe *journal.ForwardError
+			err = a.Reset(wd.ctx, d.ID, journal.ResetRequest{From: "mail#0"})
+			if errors.As(err, &fe) != (c.op == "") || (err == nil) != (c.op != "") {
+				t.Fatalf("a reset from the failed call: %v", err)
+			}
+			wd.idle()
+			if want := map[bool]int{true: 2, false: 1}[c.op != ""]; sent != want {
+				t.Fatalf("sent %d, want %d", sent, want)
+			}
+		})
+	}
+}
+
+// counted counts what a giver sends.
+type counted struct {
+	giver
+	n *int
+}
+
+func (c counted) Run(ctx context.Context, o order) (receipt, error) {
+	*c.n++
+	return c.giver.Run(ctx, o)
 }
 
 // A failed child is told that a refund above it holds it where it is, and the

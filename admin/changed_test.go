@@ -124,7 +124,7 @@ func TestFailedRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Advice == nil || d.Advice.Steps[0].Op != admin.OpResume || !strings.Contains(d.Advice.Summary, "returned an error") {
+	if d.Advice == nil || d.Advice.Steps[0].Op != admin.OpReset || !strings.Contains(d.Advice.Summary, "card#0 failed for good") {
 		t.Fatalf("advice %+v", d.Advice)
 	}
 	if err := a.Cancel(wd.ctx, h.Ref().ID); err != nil {

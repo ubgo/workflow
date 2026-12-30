@@ -58,10 +58,13 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 	from := "the call that differs, or from the start"
 	if d.Status == workflow.StatusFailed {
 		from = "the call that failed"
+		if d.failed != "" {
+			from = d.failed + ", the call that failed"
+		}
 	}
 	reset := step(OpReset, "Reset it from "+from,
 		"Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had. It is refused when a child it would start again gave something back: the preview lists what stands then.")
-	if len(d.undos) > 0 {
+	if len(d.undos) > 0 && !d.failedLater {
 		reset = d.forward(step)
 	}
 	cancel := step(OpCancel, "Cancel it",
@@ -91,10 +94,21 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 		}
 		a.Steps = append(a.Steps, step(OpMove, "Move it to a version that fits", moveDetail))
 		a.Steps = append(a.Steps, reset, cancel)
+	case d.Status == workflow.StatusFailed && d.failed != "":
+		// A failed call is final: a resume gives the body the same error again
+		// (design 4.7), so what helps first is a reset.
+		a.Summary = "The call " + d.failed + " failed for good and the run's code did not handle its error. The run has not ended: it waits for an operator."
+		if reset.Op == OpReset {
+			reset.Title = "Fix the cause, then reset it from " + strings.TrimPrefix(reset.Title, "Reset it from ")
+		} else {
+			reset.Title = strings.Replace(reset.Title, "Or start", "Start", 1)
+		}
+		a.Steps = append(a.Steps, reset, step(OpResume, "Or deploy code that handles the error, then resume it",
+			"A resume makes no failed call again: "+d.failed+" returns the error it saved, so on the code that failed the run fails again at once. It helps only after a deploy that changes what the code does after that error."), cancel)
 	case d.Status == workflow.StatusFailed:
 		a.Summary = "The run's code returned an error it did not handle. The run has not ended: it waits for an operator."
 		a.Steps = append(a.Steps, step(OpResume, "Fix the cause, then resume it",
-			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again."))
+			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again. A call that failed for good returns the same error again: to make it again, reset from it."))
 		a.Steps = append(a.Steps, reset, cancel)
 	}
 	a.Summary += d.below()

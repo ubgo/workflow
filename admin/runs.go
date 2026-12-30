@@ -143,6 +143,9 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 		return RunDetail{}, err
 	}
 	d := RunDetail{Run: a.runOf(row)}
+	if row.Status == workflow.StatusFailed && row.Err != nil {
+		d.failed = row.Err.Call
+	}
 	if ok, _ := a.Supports(OpCalls); ok {
 		v, err := a.eng.Export(ctx, ref)
 		if err != nil {
@@ -196,6 +199,10 @@ func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	for _, r := range recs {
 		if r.Compensates != "" && (r.Status == journal.StatusDone || r.Unknown()) {
 			d.undos = append(d.undos, r)
+			d.failedLater = false
+		}
+		if d.failed != "" && r.Key == d.failed {
+			d.failedLater = !slices.ContainsFunc(d.undos, journal.Record.Unknown)
 		}
 	}
 	from := min(page.From, len(recs))

@@ -73,7 +73,7 @@ func TestAdviceForAPlainJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	wd.idle()
-	if d, err := admin.New(eng).Run(wd.ctx, h.Ref().ID); err != nil || d.Job || d.Advice.Steps[0].Op != admin.OpResume {
+	if d, err := admin.New(eng).Run(wd.ctx, h.Ref().ID); err != nil || d.Job || d.Advice.Steps[1].Op != admin.OpResume {
 		t.Fatalf("a run with calls: %+v %v", d, err)
 	}
 }

@@ -15,8 +15,9 @@
 // draws inside its action with Limit.TakeOrSnooze, so every try draws.
 //
 // The bucket levels live in a BucketStore: MemoryBuckets in this process,
-// or a shared store (design 7.2 plans one in sqlstore) so several workers
-// draw from one bucket.
+// or a shared store so several workers draw from one bucket. sqlstore.Buckets
+// is one, on the app's database, behind a small adapter the app writes: its
+// methods take plain numbers, since sqlstore does not import this package.
 package ratelimit
 
 import (

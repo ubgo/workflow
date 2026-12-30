@@ -142,6 +142,12 @@ type RunDetail struct {
 	Advice        *Advice         `json:"advice,omitempty"`
 
 	undos []journal.Record // the compensations that are done, or may be, in the order they were made
+	// failed is the key of the failed call a failed run's error came from ("":
+	// its code returned an error of its own). failedLater: that call was made
+	// after everything in undos, and all of those are done, so a reset from it
+	// goes only forward.
+	failed      string
+	failedLater bool
 }
 
 // errorOf is a saved error as shown.
