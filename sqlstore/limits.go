@@ -209,7 +209,7 @@ func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
 	if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRunLimits)+" SET held = 0 WHERE run = ? AND key_hash = ?"), string(run), hash); err != nil {
 		return err
 	}
-	x.wake[hash] = true
+	x.freed(hash)
 	return nil
 }
 
@@ -218,21 +218,28 @@ func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
 // so the next are woken as the ones before them are claimed and end.
 const wakeWithoutCap = 256
 
-// wakeBlocked brings the claim index up to date for the runs waiting for a
-// key whose free slots this write changed, or whose wake it passes on. It
-// rewrites the claim time of the first waiters only, by priority, then due
-// time, then id (the claim's order): as many as the key has free slots plus
-// claimSlack, in each part (the runs one worker can claim alike, so waiters no
-// worker serves hide no other). It goes through the index (blocked, paused,
-// part, rank, wake_at, id), so a freed slot costs the same with 100,000
-// waiters as with ten (6.9, C4), and a paused waiter is never read. Each of
-// them gets the claim time its own columns give (claimSQL): due now while the
-// key has room, the rechecked time while it is full again, which also takes
-// back the waiters an earlier wake made claimable. The rest keep their claim
-// time until a later wake reaches them. A woken waiter that does not take the
-// slot wakes the next: at its admission, or by the write that ends its claim
-// without one (passWake), or, unclaimed, by the write that takes it off the
-// key (writeRow); a pause covers whole parts, so it takes no wake from another.
+// freed notes that a key may have a slot for one more waiter than before, and
+// for no fewer: the waiters offered a slot already keep theirs.
+func (x *sqlTx) freed(hash string) { x.wake[hash] = x.wake[hash] }
+
+// wakeBlocked offers the free slots of the keys this write changed (x.wake) to
+// the runs that wait for them: it makes the first waiters claimable, by
+// priority, then due time, then id (the claim's order), in each part (the runs
+// one worker can claim alike, so waiters no worker serves hide no other). A key
+// offers a part as many slots as it has free, less the runs of that part a claim
+// took for one and whose admission has not come yet (woken): a waiter more would
+// be claimed only to be refused, under the lock every other run of the key needs
+// (6.8). It goes through the index (blocked, paused, part, rank, wake_at, id),
+// so a freed slot costs the same with 100,000 waiters as with ten (6.9, C4), and
+// a paused waiter is never read.
+//
+// An offer ends in one of three ways, and then the next waiter gets it: the run's
+// admission took another key's slot or none (admit), the write that ended its
+// claim without one, or, unclaimed, the write that took it off the key (writeRow).
+// An admission that takes the slot it was offered changes nothing for the others.
+// A worker that dies in between leaves the offer with its run until the lease
+// ends; the claim that takes that run on is one that could have taken any waiter
+// of its part. A pause covers whole parts, so it takes no offer from another.
 //
 // The key's row is locked first, so the count of its slots holds until the
 // commit. From then on this never waits for a waiter's row: a write that holds
@@ -241,64 +248,111 @@ const wakeWithoutCap = 256
 // holds it wakes the key when it commits, and the key is marked for the case
 // that it does not (finishWakes).
 func (x *sqlTx) wakeBlocked() error {
-	if len(x.wake) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(x.wake))
-	for k := range x.wake {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	s := x.s
-	t := s.name(tblRuns)
-	const waiting = "blocked = ? AND paused = 0"
-	first := "SELECT id FROM " + t + " WHERE " + waiting + " AND part = ? AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT ?"
-	skip := ""
-	if s.pg() {
-		skip = " FOR UPDATE SKIP LOCKED"
-	}
-	q := s.sql("UPDATE " + t + " SET claim_at = " + s.claimSQL() + " WHERE id IN (" + first + skip + ")")
-	for _, k := range keys {
-		free, err := x.freeSlots(k)
-		if err != nil {
+	for _, k := range slices.Sorted(maps.Keys(x.wake)) {
+		if err := x.offer(k, x.wake[k]); err != nil {
 			return err
-		}
-		parts, err := x.distinct("part", waiting, []any{k})
-		if err != nil {
-			return err
-		}
-		passed := false
-		for _, part := range parts {
-			res, err := x.tx.ExecContext(x.ctx, q, k, part, free+claimSlack)
-			if err != nil {
-				return err
-			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if free == 0 {
-				continue
-			}
-			if n > 0 {
-				x.due = true // runs waiting for the key may be claimed now
-			}
-			if s.pg() && !passed {
-				var want int64
-				if err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT COUNT(*) FROM ("+first+") w"), k, part, free+claimSlack).Scan(&want); err != nil {
-					return err
-				}
-				passed = n < want
-			}
-		}
-		if passed {
-			if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET rewake = 1 WHERE key_hash = ?"), k); err != nil {
-				return err
-			}
 		}
 	}
 	clear(x.wake)
 	return nil
+}
+
+// waitersSQL are the waiters of one key in one part, first come first, to be
+// followed by the bounds of the read.
+func (s *Store) waitersSQL(cols string) string {
+	return "SELECT " + cols + " FROM " + s.name(tblRuns) + " WHERE blocked = ? AND paused = 0 AND part = ? AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT ?"
+}
+
+// offer is wakeBlocked for one key. With fewer the key may have fewer slots to
+// offer than before, or other first waiters: those behind them lose theirs.
+func (x *sqlTx) offer(k string, fewer bool) error {
+	s := x.s
+	free, err := x.freeSlots(k)
+	if err != nil {
+		return err
+	}
+	parts, err := x.distinct("part", "blocked = ? AND paused = 0", []any{k})
+	if err != nil || len(parts) == 0 {
+		return err
+	}
+	taken := map[string]int64{}
+	if free > 0 && free < wakeWithoutCap {
+		if taken, err = x.offersTaken(k); err != nil {
+			return err
+		}
+	}
+	skip := ""
+	if s.pg() {
+		skip = " FOR UPDATE SKIP LOCKED"
+	}
+	update := "UPDATE " + s.name(tblRuns) + " SET claim_at = "
+	passed := false
+	for _, part := range parts {
+		n := max(free-taken[part], 0)
+		if n > 0 {
+			missed, err := x.offerFirst(s.sql(update+s.claimSQL()+" WHERE id IN ("+s.waitersSQL("id")+skip+")"), k, part, n)
+			if err != nil {
+				return err
+			}
+			passed = passed || missed
+		}
+		if fewer {
+			q := s.sql(update + recheckedSQL + " WHERE claim_at = wake_at AND id IN (" + s.waitersSQL("id") + " OFFSET ?" + skip + ")")
+			if _, err := x.tx.ExecContext(x.ctx, q, k, part, takeBackMax, n); err != nil {
+				return err
+			}
+		}
+	}
+	if passed {
+		_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET rewake = 1 WHERE key_hash = ?"), k)
+	}
+	return err
+}
+
+// takeBackMax bounds how many waiters one write takes an offer back from. One
+// that keeps its offer too long is refused at its admission, no more.
+const takeBackMax = 16
+
+// offerFirst runs the statement q, which makes the first n waiters of a key in a
+// part claimable, and reports whether it passed over one that another write holds.
+func (x *sqlTx) offerFirst(q, k, part string, n int64) (missed bool, err error) {
+	res, err := x.tx.ExecContext(x.ctx, q, k, part, n)
+	if err != nil {
+		return false, err
+	}
+	made, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if made > 0 {
+		x.due = true // runs waiting for the key may be claimed now
+	}
+	if !x.s.pg() || made == n {
+		return false, nil
+	}
+	var want int64
+	err = x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT COUNT(*) FROM ("+x.s.waitersSQL("id")+") w"), k, part, n).Scan(&want)
+	return made < want, err
+}
+
+// offersTaken counts, by part, the runs a claim took for a slot of the key that
+// were not admitted yet.
+func (x *sqlTx) offersTaken(k string) (map[string]int64, error) {
+	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT part, COUNT(*) FROM "+x.s.name(tblRuns)+" WHERE woken = ? GROUP BY part"), k)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var part string
+		var n int64
+		if err := rows.Scan(&part, &n); err != nil {
+			return nil, err
+		}
+		out[part] = n
+	}
+	return out, rows.Err()
 }
 
 // wakeOnly is wakeBlocked for one key, now; the others wait for the commit.
@@ -371,21 +425,6 @@ func (s *Store) notFull() string {
 	return "(blocked IS NULL OR NOT EXISTS (SELECT 1 FROM " + s.name(tblLimits) + " l WHERE l.key_hash = blocked AND l.no_limit = 0 AND l.held + outside >= l.max_runs))"
 }
 
-// full reports whether a key has no free slot: a cap is stored, it is not
-// "no limit", and the slots held here plus outside holders reach it.
-func (x *sqlTx) full(hash string, outside int64) (bool, error) {
-	s := x.s
-	var maxRuns, noLimit, held int64
-	err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT max_runs, no_limit, held FROM "+s.name(tblLimits)+" WHERE key_hash = ?"), hash).Scan(&maxRuns, &noLimit, &held)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, err
-	}
-	return noLimit == 0 && held+outside >= maxRuns, nil
-}
-
 // strings runs a query of one text column.
 func (x *sqlTx) strings(q string, args ...any) ([]string, error) {
 	rows, err := x.tx.QueryContext(x.ctx, x.s.sql(q), args...)
@@ -438,6 +477,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (ok bool, cs []
 
 // admit is Admit inside its transaction.
 func (x *sqlTx) admit(a engine.Admission) (bool, error) {
+	offered := x.rows[a.Run].woken
 	x.passWake(x.rows[a.Run]) // whatever the answer: the run takes the slot it was woken for, or leaves it
 	before, err := x.runLimits(a.Run)
 	if err != nil {
@@ -507,7 +547,11 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 			return false, err
 		}
 		m.holds++
-		x.wake[h] = true // the slot taken may fill the key: its waiting runs leave the claim index
+		if h == offered && !rows[i].recapped {
+			delete(x.wake, h) // one slot and one offer fewer: the same as before for its other waiters
+			continue
+		}
+		x.wake[h] = true // the slot taken may have been offered to a waiter
 	}
 	return true, nil
 }

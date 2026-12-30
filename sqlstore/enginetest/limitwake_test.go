@@ -371,7 +371,7 @@ func TestUnreadableWaitersHideNoOther(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.settle(h, doneSettle)
-		for range 5 {
+		for range 13 { // each claim passes over one, and the slot is the next one's
 			if cs := r.claim(10, "plan"); len(cs) == 1 {
 				if !r.admit(cs[0], "ws") {
 					t.Fatal("the healthy waiter was refused beside a free slot")

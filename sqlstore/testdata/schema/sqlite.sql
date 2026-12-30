@@ -46,6 +46,8 @@ CREATE INDEX "flowrun_queue_status" ON "flow_runs" ("queue", "status");
 
 CREATE INDEX "flowrun_blocked_paused_part_rank_wake_at_id" ON "flow_runs" ("blocked", "paused", "part", "rank", "wake_at", "id");
 
+CREATE INDEX "flowrun_woken_part" ON "flow_runs" ("woken", "part") WHERE "woken" IS NOT NULL;
+
 CREATE INDEX "flowrun_dead_at_id" ON "flow_runs" ("dead_at", "id");
 
 CREATE INDEX "flowrun_parent_prune_wait_id" ON "flow_runs" ("parent", "prune_wait", "id");

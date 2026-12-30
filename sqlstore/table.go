@@ -69,7 +69,7 @@ type sqlTx struct {
 	relock []journal.RunID // the ones read without a lock that it changed
 	trees  []journal.RunID // the ones it locked with their live subtree
 	held   []journal.RunID // the ones it locked as it read them
-	wake   map[string]bool // limit keys whose free slots this write changed
+	wake   map[string]bool // limit keys whose free slots or waiters this write changed; true: one may be offered too many (offer)
 	due    bool            // the write made a run claimable now: notify at commit
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
@@ -165,6 +165,7 @@ type rowMeta struct {
 	woken      string // the key the run was woken for, until the wake is passed on; "" none
 	recheck    int64  // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
 	outside    int64  // the HeldOutside count of blocked at the refusal
+	claimAt    int64  // the claim_at column as read; 0 none
 	leaseUntil int64
 	deadAt     int64 // the dead_at column (deadAt); 0 none
 	holder     string
@@ -615,12 +616,13 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 		blocked, woken, madeBy sql.NullString
 		holder, source         sql.NullString
 		recheck, dead, letGo   sql.NullInt64
+		claimAt                sql.NullInt64
 	)
 	var status string
-	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, named, source, tick, pruned, status, dead_at, let_go FROM " +
+	q := s.sql("SELECT state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, named, source, tick, pruned, status, dead_at, let_go, claim_at FROM " +
 		s.name(tblRuns) + " WHERE id = ?" + x.forUpdate())
 	err := x.tx.QueryRowContext(x.ctx, q, string(id)).Scan(&blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &madeBy, &recheck, &m.outside, &m.leaseUntil,
-		&holder, &m.holds, &named, &source, &m.tick, &pr, &status, &dead, &letGo)
+		&holder, &m.holds, &named, &source, &m.tick, &pr, &status, &dead, &letGo, &claimAt)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && pr == 1 {
 		return nil, nil, nil
 	}
@@ -633,7 +635,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	m.stale = named == namedStale
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
 	m.deadAt, m.letGo = dead.Int64, letGo.Int64 == 1
-	m.wasBlocked, m.woken, m.madeBy = m.blocked, woken.String, madeBy.String
+	m.wasBlocked, m.woken, m.madeBy, m.claimAt = m.blocked, woken.String, madeBy.String, claimAt.Int64
 	m.read = &rowRead{blob: blob, meta: m}
 	return blob, &m, nil
 }
@@ -926,13 +928,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	if m.paused || dead != nil { // endDead ends the second, no claim hands it out
 		claim = nil
 	} else if m.blocked != "" {
-		full, err := x.full(m.blocked, m.outside)
-		if err != nil {
-			return err
-		}
-		if full {
-			claim = rechecked(wake, m.recheck)
-		}
+		claim = rechecked(wake, m.recheck) // until the save offers it a slot (wakeBlocked)
 	}
 	if c, ok := claim.(int64); ok && x.s.clock.dueBy(c) {
 		x.due = true
@@ -969,7 +965,8 @@ func partOf(queue, needs, flow string, pin int) string {
 // next ones are woken when the transaction saves, if a slot is still free.
 func (x *sqlTx) passWake(m *rowMeta) {
 	if m.woken != "" {
-		x.wake[m.woken], m.woken = true, ""
+		x.freed(m.woken)
+		m.woken = ""
 	}
 }
 

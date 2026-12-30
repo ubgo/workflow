@@ -112,7 +112,7 @@ func until(t *testing.T, ctx context.Context, what string, cond func() bool) {
 
 // TestFreedSlotWakesFewWaiters (C4): a key with a cap of one and n runs
 // waiting for it. When the holder ends, only as many waiters as there are
-// free slots (and a small slack) become claimable, not all n: a slot's cost
+// free slots become claimable, not all n: a slot's cost
 // does not grow with the waiters.
 func TestFreedSlotWakesFewWaiters(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
@@ -168,8 +168,8 @@ func TestFreedSlotWakesFewWaiters(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Logf("%d waiters: the holder's end made %d claimable; from its release to its result %s", n, woken, took.Round(time.Millisecond))
-		if woken > 1+8 {
-			t.Fatalf("one freed slot made %d of %d waiters claimable, want at most 9", woken, n)
+		if woken != 1 {
+			t.Fatalf("one freed slot made %d of %d waiters claimable, want 1", woken, n)
 		}
 	})
 }

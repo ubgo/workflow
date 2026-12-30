@@ -393,15 +393,14 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 		if _, err := x.tx.ExecContext(x.ctx, s.sql(q), arg); err != nil {
 			return err
 		}
-		q = "UPDATE " + r + " SET claim_at = " + s.claimSQL() + " WHERE " + cover
+		q = "UPDATE " + r + " SET claim_at = CASE WHEN paused = 1 OR dead_at IS NOT NULL THEN NULL WHEN blocked IS NULL THEN wake_at ELSE " + recheckedSQL + " END WHERE " + cover
 		res, err := x.tx.ExecContext(x.ctx, s.sql(q), arg)
 		if err != nil {
 			return err
 		}
 		if !paused {
-			// The covered runs that wait for a limit key were judged on counts
-			// another write may be changing: the save judges the first waiters
-			// of each key again, under the key's lock.
+			// The save offers the free slots of each key to its first waiters,
+			// under the key's lock.
 			keys, err := x.strings("SELECT DISTINCT blocked FROM "+r+" WHERE "+cover+" AND blocked IS NOT NULL", arg)
 			if err != nil {
 				return err

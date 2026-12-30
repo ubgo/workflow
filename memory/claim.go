@@ -115,7 +115,7 @@ func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunStat
 		if len(req.Queues) > 0 && !slices.Contains(req.Queues, m.queue) {
 			continue
 		}
-		waiting, asks := waits(m)
+		waiting, asks := waits(id)
 		if waiting {
 			continue
 		}
@@ -188,13 +188,20 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.Cla
 			up = v.UpgradeFrom
 		}
 	}
+	m := b.meta[st.Run]
+	offered := m.offered // what a dead worker's claim took stays with the run
+	if st.Status != journal.RunRunning {
+		offered = ""
+		if b.offers(m.blocked, now)[st.Run] {
+			offered = m.blocked
+		}
+	}
 	bg, err := b.store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
 	if err != nil || bg.Lease == (journal.Lease{}) { // refused, or ended by the claim itself: its changes say so
 		return engine.Claimed{Begun: bg}, false, err
 	}
-	m := b.meta[st.Run]
-	m.leaseEnd, m.node, m.blocked, m.outside = now.Add(req.Lease), req.Node, "", 0
+	m.leaseEnd, m.node, m.blocked, m.outside, m.offered = now.Add(req.Lease), req.Node, "", 0, offered
 	return engine.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: clone(bg)}, true, nil
 }
 

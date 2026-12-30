@@ -53,6 +53,15 @@ func Serial(name string) Column { return Column{Name: name, Kind: Int, Serial: t
 // type in lower case under the prefix, then its columns (Builder.IndexName).
 type Index struct {
 	Cols []string
+	// Only names a column: a row in which it is NULL is not in the index.
+	// MySQL has no such index and keeps every row.
+	Only string
+}
+
+// Where leaves the rows whose column col is NULL out of the index.
+func (i Index) Where(col string) Index {
+	i.Only = col
+	return i
 }
 
 // Ix is an Index over cols.
@@ -202,7 +211,11 @@ func (b Builder) Build(t Table) migrate.Table {
 		ct := pg.CreateTable(st).Columns(specs).Clause(cls...)
 		for _, i := range t.Indexes {
 			r := colRefs(st, i.Cols)
-			ct = ct.Index(pg.CreateIndex(pg.Index{Name: b.IndexName(t, i.Cols)}, st).OnColumns(r[0], r[1:]...))
+			ix := pg.CreateIndex(pg.Index{Name: b.IndexName(t, i.Cols)}, st).OnColumns(r[0], r[1:]...)
+			if i.Only != "" {
+				ix = ix.Where(sqlb.IsNotNull(sqlb.Col[string](st, i.Only)))
+			}
+			ct = ct.Index(ix)
 		}
 		return ct
 	case sqlb.DialectMySQL:
@@ -240,7 +253,11 @@ func (b Builder) Build(t Table) migrate.Table {
 	}
 	for _, i := range t.Indexes {
 		r := colRefs(st, i.Cols)
-		ct = ct.Index(sqlite.CreateIndex(sqlite.Index{Name: b.IndexName(t, i.Cols)}, st).OnColumns(r[0], r[1:]...))
+		ix := sqlite.CreateIndex(sqlite.Index{Name: b.IndexName(t, i.Cols)}, st).OnColumns(r[0], r[1:]...)
+		if i.Only != "" {
+			ix = ix.Where(sqlb.IsNotNull(sqlb.Col[string](st, i.Only)))
+		}
+		ct = ct.Index(ix)
 	}
 	return ct
 }

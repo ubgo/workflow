@@ -2,6 +2,7 @@ package backendtest_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -135,6 +136,40 @@ var limitFaults = []fault{
 			ok, _, err := b.Admit(ctx, a)
 			return ok || leaseLost(err), nil, nil
 		}}
+	}},
+	{"a waiter keeps the slot it was offered and did not take", []string{"limits/a-free-slot-is-offered-once"}, func(b *memory.Backend) on {
+		given := map[workflow.RunID]bool{}
+		return on{claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+			cs, ch, err := b.Claim(ctx, r)
+			for _, c := range cs {
+				if given[c.Row.ID] { // one asked already: the others wait on beside the free slot
+					return cs[:0], ch, err
+				}
+				given[c.Row.ID] = true
+			}
+			return cs, ch, err
+		}}
+	}},
+	{"a free slot is offered to every waiter", []string{"limits/a-free-slot-is-offered-once"}, func(b *memory.Backend) on {
+		var full engine.Limit
+		var key string
+		return on{
+			admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+				ok, cs, err := b.Admit(ctx, a)
+				if ok && len(a.Keys) > 0 {
+					key, full = a.Keys[0].Key, engine.Max(a.Keys[0].Max)
+				}
+				return ok, cs, err
+			},
+			claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+				cs, ch, err := b.Claim(ctx, r)
+				if len(cs) == 0 || key == "" || b.SetLimit(ctx, key, engine.NoLimit) != nil {
+					return cs, ch, err
+				}
+				more, _, err := b.Claim(ctx, r)
+				return append(cs, more...), ch, errors.Join(err, b.SetLimit(ctx, key, full))
+			},
+		}
 	}},
 	{"a refusal says nothing about the other runs of its key", []string{"limits/a-full-key-hides-no-other-key"}, newRun(func(r *engine.NewRun) { r.Limits = nil })},
 	{"a run that snoozed comes back at its old place", []string{"limits/a-snoozing-backlog-takes-turns"}, always(on{settled: func(s *journal.Settlement) {

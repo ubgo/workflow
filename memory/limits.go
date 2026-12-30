@@ -46,31 +46,75 @@ func (b *Backend) holders(key string) int {
 	return n
 }
 
-// waiters returns the question what a full key does to a run: whether the
-// claim passes over it, since the key it was refused for still has no free slot
-// and its time to ask again has not come, and, when that time has come, since
-// when it may ask. outside is the HeldOutside count of its refusal, which only its
-// RecheckAt reads again. The holders of a key are counted once, however many runs
-// wait for it, so the question is good for one call under one lock.
-func (b *Backend) waiters(now time.Time) func(*meta) (waits bool, asks time.Time) {
-	held := map[string]int{}
-	return func(m *meta) (bool, time.Time) {
-		row := b.limits[m.blocked]
-		if m.blocked == "" || row == nil || !row.set {
+// waiters returns the question what the key a run was refused for does to it:
+// whether the claim passes over it, since the key offers it no free slot and its
+// time to ask again has not come, and, when that time has come, since when it may
+// ask. outside is the HeldOutside count of its refusal, which only its RecheckAt
+// reads again. The offers of a key are worked out once, however many runs wait for
+// it, so the question is good for one call under one lock.
+func (b *Backend) waiters(now time.Time) func(workflow.RunID) (waits bool, asks time.Time) {
+	offers := map[string]map[workflow.RunID]bool{}
+	return func(id workflow.RunID) (bool, time.Time) {
+		m := b.meta[id]
+		if m.blocked == "" {
 			return false, time.Time{}
 		}
-		n, capped := row.max.N()
-		if !capped {
-			return false, time.Time{}
+		if _, ok := offers[m.blocked]; !ok {
+			offers[m.blocked] = b.offers(m.blocked, now)
 		}
-		if _, ok := held[m.blocked]; !ok {
-			held[m.blocked] = b.holders(m.blocked)
-		}
-		if held[m.blocked]+m.outside < n {
+		if offers[m.blocked][id] {
 			return false, time.Time{}
 		}
 		return m.recheck.IsZero() || now.Before(m.recheck), m.recheck
 	}
+}
+
+// offers are the runs waiting for a key that its free slots are for: in each part
+// (the runs one worker can claim alike, so waiters no worker serves hide no other)
+// the first ones, by priority and then due time, as many as the key has free
+// slots, less the runs of that part a claim took for one and whose admission has
+// not come yet. One more would be claimed only to be refused (design 6.8). A key
+// without a cap has room for all.
+func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
+	if key == "" {
+		return nil
+	}
+	n, capped := 0, false
+	if row := b.limits[key]; row != nil && row.set {
+		n, capped = row.max.N()
+	}
+	held := b.holders(key)
+	waiting, taken := map[string][]*journal.RunState{}, map[string]int{}
+	for id, m := range b.meta {
+		st := b.runs[id]
+		switch {
+		case st == nil:
+		case st.Status == journal.RunRunning && m.offered == key:
+			taken[b.part(st)]++
+		case m.blocked == key && b.runnable(st, now) && !b.paused[engine.PauseTarget{Flow: st.Flow}] && !b.paused[engine.PauseTarget{Queue: m.queue}]:
+			waiting[b.part(st)] = append(waiting[b.part(st)], st)
+		}
+	}
+	out := map[workflow.RunID]bool{}
+	for part, sts := range waiting {
+		slices.SortFunc(sts, func(x, y *journal.RunState) int {
+			if b.before(x, y) {
+				return -1
+			}
+			return 1
+		})
+		for i, st := range sts {
+			if !capped || i < n-held-taken[part] && held+b.meta[st.Run].outside < n {
+				out[st.Run] = true
+			}
+		}
+	}
+	return out
+}
+
+// part names the runs one worker can claim alike.
+func (b *Backend) part(st *journal.RunState) string {
+	return fmt.Sprintf("%q %q %q %d", b.meta[st.Run].queue, slices.Sorted(slices.Values(needsOf(st))), st.Flow, st.Pin)
 }
 
 // Admit implements engine.Limiter.
@@ -101,19 +145,20 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journa
 		if capped && b.holders(k.Key)+a.Outside[k.Key] >= n {
 			// full: the run goes back queued, no try counted, and the claim
 			// passes over it until a slot of the key is given back
-			giveAll := b.refusedHolder(k.Key)
+			giveAll, offers := b.refusedHolder(k.Key), b.offers(k.Key, b.clock.Now())
 			cs, err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true, Now: b.clock.Now()})
 			if err != nil {
 				return false, nil, err
 			}
-			m.leaseEnd, m.blocked, m.recheck, m.outside = time.Time{}, k.Key, a.RecheckAt, a.Outside[k.Key]
+			m.leaseEnd, m.offered, m.blocked, m.recheck, m.outside = time.Time{}, "", k.Key, a.RecheckAt, a.Outside[k.Key]
 			if giveAll {
 				clear(m.held)
 			}
-			b.waitToo(k.Key, st, m)
+			b.waitToo(k.Key, st, m, offers)
 			return false, clone(cs), nil
 		}
 	}
+	m.offered = ""
 	if m.held == nil {
 		m.held = map[string]bool{}
 	}
@@ -146,9 +191,8 @@ func (b *Backend) refusedHolder(key string) bool {
 // So is one refused for another key, which a free slot of that key may have
 // just made due. And so is one whose version or generation changed since
 // its keys were noted: they may be others now.
-func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta) {
+func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta, offers map[workflow.RunID]bool) {
 	now := b.clock.Now()
-	waits := b.waiters(now)
 	for id, m := range b.meta {
 		st := b.runs[id]
 		if st.Flow != run.Flow || st.Pin != run.Pin || m.namedPin != st.Pin || m.namedGen != st.Generation || m.queue != refused.queue || m.priority != refused.priority || !sameNeeds(st, run) {
@@ -159,8 +203,8 @@ func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta) {
 			continue
 		}
 		if slices.ContainsFunc(m.limits, func(l journal.LimitKey) bool { return l.Key == key }) {
-			if already, _ := waits(m); already {
-				continue
+			if m.blocked == key && !offers[id] && (m.recheck.IsZero() || now.Before(m.recheck)) {
+				continue // it waits already
 			}
 			m.blocked, m.recheck, m.outside = key, refused.recheck, refused.outside
 		}

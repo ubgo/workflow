@@ -184,6 +184,9 @@ func runsTable() decl.Table {
 			// of each part in the claim's order, past the paused ones
 			// (wakeBlocked).
 			decl.Ix("blocked", "paused", "part", "rank", "wake_at", "id"),
+			// The runs claimed for a slot of a key and not admitted yet
+			// (offersTaken): few at any moment, so the others are left out.
+			decl.Ix("woken", "part").Where("woken"),
 			// The runs any claim ends.
 			decl.Ix("dead_at", "id"),
 			// A parent's children, and the ones marked to wait for it.
