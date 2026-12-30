@@ -173,6 +173,39 @@ func TestWhatNeverBeganIsNotLate(t *testing.T) {
 	}
 }
 
+// A JobRetry is not the policy of a flow that has made its call, also when the
+// run was stopped once before it: the wait after the call may take days.
+func TestAFlowIsNoLateJobAfterItsCall(t *testing.T) {
+	l, st, clk := &late{}, journal.NewMemoryJournal(), clock.NewFake(time.Now())
+	ctx, cancel := context.WithCancel(bg)
+	first, yes := true, workflow.NewSignal[string]("yes")
+	fl := workflow.Define("flow", func(ctx workflow.Ctx, _ string) (string, error) {
+		if first {
+			first = false
+			cancel()
+			return "", ctx.Err()
+		}
+		out, err := workflow.Run(ctx, "pay", l.work)
+		if err != nil {
+			return "", err
+		}
+		_, err = workflow.Wait(ctx, "yes", yes)
+		return out, err
+	}, workflow.JobRetry(anHour), workflow.Accepts(yes))
+	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("f"), workflow.Clock(clk)}
+	if _, err := workflow.RunInline(ctx, fl, "42", opts...); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := workflow.RunInline(bg, fl, "42", opts...); !errors.Is(err, workflow.ErrWaiting) {
+		t.Fatal(err)
+	}
+	clk.Advance(5 * time.Hour)
+	say := workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"yes"`), nil })
+	if out, err := workflow.RunInline(bg, fl, "42", append(opts, say)...); out != "paid" || err != nil || len(l.keys) != 1 {
+		t.Fatalf("%q %v, %d tries", out, err, len(l.keys))
+	}
+}
+
 // A job's bound is read when its body is about to start, not when the pass
 // began: opening the input may take long.
 func TestASlowCodecMakesAJobLate(t *testing.T) {

@@ -58,9 +58,10 @@ func AllowEqual(ids ...string) CheckOption {
 // histories of a released version in the repository: they are how the gate
 // sees a call added after a flow's last wait.
 //
-// A file is named by the flow, its version and the path the run took: its calls
-// and how each ended. A path that has a file writes none, so a test may run
-// again and again, and new code never replaces what the released code saved.
+// A file is named by the flow, its version, the run's input and the path it
+// took: its calls and how each ended. What has a file writes none, so a test
+// with a fixed input may run again and again, and new code never replaces what
+// the released code saved. A run that Check finds a fault in is not saved.
 // Delete the file of a version you did not release yet to save it anew.
 func SaveHistory(dir string) CheckOption {
 	return checkFunc(func(s *checkSettings) { s.saveDir = dir })
@@ -170,6 +171,7 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 // checkGeneration replays and reviews one generation of a run.
 func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.Definition, h History) {
 	t.Helper()
+	sound := true
 	for i := range replays {
 		order := journal.BranchesForward
 		if i%2 == 1 {
@@ -184,11 +186,12 @@ func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.D
 			t.Errorf("workflowtest: the flow decides on something outside its calls (the time, a random number, a variable its branches share): %s", n)
 		}
 		if len(ds)+len(notes) > 0 {
+			sound = false
 			break
 		}
 	}
 	s.review(t, h)
-	if s.saveDir != "" {
+	if s.saveDir != "" && sound {
 		if err := savePath(s.saveDir, h); err != nil {
 			t.Errorf("workflowtest: %v", err)
 		}

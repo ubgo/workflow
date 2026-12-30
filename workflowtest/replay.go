@@ -354,15 +354,19 @@ func WriteHistory(dir string, h History) error {
 	return writeHistory(dir, string(h.Instance), h, os.O_TRUNC)
 }
 
-// savePath is WriteHistory under a name that is the same each time the run
-// takes the same path, and it keeps the file that has the name.
+// savePath is WriteHistory under a name that is the same each time the same
+// input takes the same path, and it keeps the file that has the name.
 func savePath(dir string, h History) error {
 	var calls []string
 	for _, r := range h.Records {
 		calls = append(calls, fmt.Sprintf("%s %s %s %s", r.Kind, r.Key, r.Action, r.Status))
 	}
 	slices.Sort(calls) // branches end in any order
-	path := sha256.Sum256([]byte(string(h.Status) + "\n" + strings.Join(calls, "\n")))
+	name := fmt.Sprintf("%s %d %s\n%s", h.StartFP, h.Generation, h.Status, strings.Join(calls, "\n"))
+	if h.Instance != "" { // a child's end is a record that names the run's instance, which is random
+		name = strings.ReplaceAll(name, string(h.Instance), "")
+	}
+	path := sha256.Sum256([]byte(name))
 	err := writeHistory(dir, hex.EncodeToString(path[:8]), h, os.O_EXCL)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
@@ -379,10 +383,14 @@ func writeHistory(dir, name string, h History, how int) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, name)), os.O_WRONLY|os.O_CREATE|how, 0o644)
+	file := filepath.Join(dir, fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, name))
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|how, 0o644)
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(append(b, '\n'))
-	return errors.Join(err, f.Close())
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(err, os.Remove(file)) // half a history would be kept as the saved one
+	}
+	return nil
 }

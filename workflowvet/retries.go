@@ -2,6 +2,8 @@ package workflowvet
 
 import (
 	"go/ast"
+	"go/constant"
+	"go/token"
 	"go/types"
 
 	"golang.org/x/tools/go/ast/astutil"
@@ -10,20 +12,32 @@ import (
 
 // retries finds policies that never retry, and a Retry with nothing to retry.
 func (u *unit) retries() {
-	bounded := u.boundedLater()
-	for _, f := range u.files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			if l, ok := n.(*ast.CompositeLit); ok && isPolicy(u.info.TypeOf(l)) && !bounded[l] {
-				u.unbounded(l)
-			}
-			return true
-		})
+	for _, l := range u.policies() {
+		u.unbounded(l)
 	}
 	for _, d := range u.flows {
-		if d.retry != nil && d.body != nil && !u.retriable(d.body) {
-			u.advise(d.retry.Pos(), "flow "+d.name+" has Retry and makes no Do or Run, so nothing is retried: use JobRetry to run a plain job's body again")
+		if d.retry == nil || d.body == nil || u.retriable(d.body) {
+			continue
 		}
+		hint := "use JobRetry to run a plain job's body again"
+		if u.savesCalls(d.body) {
+			hint = "it is the policy of Do and Run only, and a child has its own"
+		}
+		u.advise(d.retry.Pos(), "flow "+d.name+" has Retry and makes no Do or Run, so nothing is retried: "+hint)
 	}
+}
+
+func (u *unit) savesCalls(body ast.Node) bool {
+	found := false
+	for _, n := range u.reach(body) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok && u.saved(c) != "" {
+				found = true
+			}
+			return !found
+		})
+	}
+	return found
 }
 
 func isPolicy(t types.Type) bool {
@@ -43,7 +57,9 @@ func (u *unit) unbounded(l *ast.CompositeLit) {
 		switch k, _ := kv.Key.(*ast.Ident); {
 		case k == nil:
 		case k.Name == "Attempts" || k.Name == "Until":
-			return
+			if v := u.info.Types[kv.Value].Value; v == nil || constant.Sign(v) != 0 {
+				return
+			}
 		case delay == "":
 			delay = k.Name
 		}
@@ -53,45 +69,67 @@ func (u *unit) unbounded(l *ast.CompositeLit) {
 	}
 }
 
-// boundedLater are the policies kept in a variable whose Attempts or Until the
-// package sets by itself.
-func (u *unit) boundedLater() map[*ast.CompositeLit]bool {
-	lits, set := map[*ast.CompositeLit]types.Object{}, map[types.Object]bool{}
-	keep := func(id *ast.Ident, v ast.Expr) {
-		if e, ok := astutil.Unparen(v).(*ast.UnaryExpr); ok {
-			v = e.X
+// policies are the literals that are a policy as it is used: what Retry or
+// JobRetry gets, or the one value of a variable they get that nothing changes.
+// Any other literal may be finished elsewhere.
+func (u *unit) policies() []*ast.CompositeLit {
+	var out []*ast.CompositeLit
+	used, value, changed := map[types.Object]bool{}, map[types.Object]*ast.CompositeLit{}, map[types.Object]bool{}
+	literal := func(e ast.Expr) *ast.CompositeLit {
+		l, _ := astutil.Unparen(e).(*ast.CompositeLit)
+		if l == nil || !isPolicy(u.info.TypeOf(l)) {
+			return nil
 		}
-		if l, ok := astutil.Unparen(v).(*ast.CompositeLit); ok {
-			lits[l] = u.info.ObjectOf(id)
+		return l
+	}
+	change := func(e ast.Expr) {
+		if id := rootIdent(e); id != nil {
+			changed[u.info.ObjectOf(id)] = true
 		}
 	}
 	for _, f := range u.files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch n := n.(type) {
+			case *ast.CallExpr:
+				if k := u.callee(n); (k != "Retry" && k != "JobRetry") || len(n.Args) != 1 {
+					break
+				}
+				if l := literal(n.Args[0]); l != nil {
+					out = append(out, l)
+				} else if id, ok := astutil.Unparen(n.Args[0]).(*ast.Ident); ok {
+					used[u.info.ObjectOf(id)] = true
+				}
 			case *ast.ValueSpec:
 				for i, v := range n.Values {
-					if len(n.Names) == len(n.Values) {
-						keep(n.Names[i], v)
+					if l := literal(v); l != nil && len(n.Names) == len(n.Values) {
+						value[u.info.ObjectOf(n.Names[i])] = l
 					}
 				}
 			case *ast.AssignStmt:
 				for i, l := range n.Lhs {
-					if id, ok := l.(*ast.Ident); ok && len(n.Lhs) == len(n.Rhs) {
-						keep(id, n.Rhs[i])
-					}
-					if s, ok := l.(*ast.SelectorExpr); ok && (s.Sel.Name == "Attempts" || s.Sel.Name == "Until") {
-						if id := rootIdent(s); id != nil {
-							set[u.info.ObjectOf(id)] = true
+					id, _ := l.(*ast.Ident)
+					if id != nil && u.info.Defs[id] != nil && len(n.Lhs) == len(n.Rhs) {
+						if v := literal(n.Rhs[i]); v != nil {
+							value[u.info.Defs[id]] = v
 						}
+						continue
 					}
+					change(l)
+				}
+			case *ast.IncDecStmt:
+				change(n.X)
+			case *ast.UnaryExpr:
+				if n.Op == token.AND {
+					change(n.X)
 				}
 			}
 			return true
 		})
 	}
-	out := map[*ast.CompositeLit]bool{}
-	for l, obj := range lits {
-		out[l] = obj != nil && set[obj]
+	for obj, l := range value {
+		if used[obj] && !changed[obj] {
+			out = append(out, l)
+		}
 	}
 	return out
 }
@@ -109,6 +147,8 @@ func (u *unit) retriable(body ast.Node) bool {
 			switch k := u.callee(c); {
 			case k == "Do" || k == "Run":
 				found = true
+			case k == "Go" && len(c.Args) > 1:
+				found = !u.readable(c.Args[1])
 			case k == "":
 				found = u.handsCtxOn(c)
 			}
@@ -118,12 +158,32 @@ func (u *unit) retriable(body ast.Node) bool {
 	return found
 }
 
+// readable reports whether a function given to Go is one reach looks into.
+func (u *unit) readable(e ast.Expr) bool {
+	var id *ast.Ident
+	switch x := astutil.Unparen(e).(type) {
+	case *ast.FuncLit:
+		return true
+	case *ast.Ident:
+		id = x
+	case *ast.SelectorExpr:
+		id = x.Sel
+	}
+	f, _ := u.info.ObjectOf(id).(*types.Func)
+	return f != nil && u.funcs[f.Origin()] != nil
+}
+
 // handsCtxOn reports whether a call gives a Ctx to a function whose body this
 // package does not have, other than as a plain context.
 func (u *unit) handsCtxOn(c *ast.CallExpr) bool {
 	if f, _ := typeutil.Callee(u.info, c).(*types.Func); f != nil {
 		if fd := u.funcs[f.Origin()]; fd != nil && fd.Body != nil && u.takesCtx(fd.Type) {
 			return false // reach goes into it
+		}
+	}
+	if s, ok := astutil.Unparen(c.Fun).(*ast.SelectorExpr); ok {
+		if t := u.info.TypeOf(s.X); t != nil && !isCtx(t) && holdsCtx(t) {
+			return true // the receiver has it
 		}
 	}
 	sig, ok := u.info.TypeOf(c.Fun).Underlying().(*types.Signature)

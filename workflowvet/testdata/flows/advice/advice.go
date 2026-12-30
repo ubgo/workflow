@@ -157,10 +157,18 @@ var Method = workflow.Define("method", service{}.body)
 // Max was the number of tries in v0.2.
 var old = workflow.RetryPolicy{Max: 2} // want "sets Max and neither Attempts nor Until, so it never retries"
 
-var slow = &workflow.RetryPolicy{Initial: 5, Jitter: 0.2} // want "sets Initial and neither Attempts nor Until"
+var _ = []workflow.DefineOption{
+	workflow.JobRetry(old),
+	workflow.Retry(workflow.RetryPolicy{Attempts: 0, Initial: 5}), // want "sets Initial and neither Attempts nor Until"
+}
 
 // A plain job: Retry is for its calls, and it has none.
 var Mailer = workflow.Define("mailer", func(ctx workflow.Ctx, in string) (string, error) {
 	notify(ctx)
 	return in, ctx.Err()
 }, workflow.Retry(workflow.RetryPolicy{Attempts: 3})) // want "flow mailer has Retry and makes no Do or Run"
+
+// Retry does nothing for a child, and JobRetry would not either.
+var Parent = workflow.Define("parent", func(ctx workflow.Ctx, in string) (string, error) {
+	return workflow.Call(ctx, "child", Mailer, in)
+}, workflow.Retry(workflow.RetryPolicy{Attempts: 3})) // want "nothing is retried: it is the policy of Do and Run only"

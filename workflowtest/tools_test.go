@@ -389,6 +389,7 @@ func TestRequires(t *testing.T) {
 // a history of released code is never replaced by what new code saves.
 func TestSaveHistoryKeepsOneFilePerPath(t *testing.T) {
 	dir := t.TempDir()
+	child := workflow.Define("paths-child", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
 	fl := workflow.Define("paths", func(ctx workflow.Ctx, in string) (string, error) {
 		var bs []*workflow.Future[string]
 		for _, id := range []string{"a", "b", "c", "d"} {
@@ -399,8 +400,16 @@ func TestSaveHistoryKeepsOneFilePerPath(t *testing.T) {
 				return "", err
 			}
 		}
-		if in == "long" {
-			return send(ctx, "last", in)
+		if in == "long" { // a child's end names the run's random instance
+			if _, err := workflow.Call(ctx, "one", child, in); err != nil {
+				return "", err
+			}
+			g, err := workflow.Spawn(ctx, "many", child, []string{"x", "y"})
+			if err != nil {
+				return "", err
+			}
+			_, err = workflow.Wait(ctx, "done", g.Done())
+			return in, err
 		}
 		return in, nil
 	})
@@ -416,11 +425,52 @@ func TestSaveHistoryKeepsOneFilePerPath(t *testing.T) {
 	for range 5 {
 		save("first", 1)
 	}
-	save("another", 1)
-	hs, _ := workflowtest.LoadHistories(dir)
-	if string(hs[0].Output) != `"first"` {
-		t.Fatalf("the saved history was replaced: %s", hs[0].Output)
+	save("another", 2) // the same path of another scenario
+	for range 3 {
+		save("long", 3)
 	}
-	save("long", 2)
 	workflowtest.ReplayDir(t, dir, []workflow.Definition{fl})
+}
+
+// New code that breaks one of two scenarios of one path fails the gate, and
+// does not replace what the released code saved.
+func TestTheGateKeepsBothScenariosOfOnePath(t *testing.T) {
+	dir := t.TempDir()
+	bill := func(fee string) workflow.Flow[string, string] {
+		return workflow.Define("bill", func(ctx workflow.Ctx, in string) (string, error) {
+			if in == "EUR" {
+				in += fee
+			}
+			return send(ctx, "charge", in)
+		})
+	}
+	for _, fee := range []string{"", " with a fee"} {
+		for _, in := range []string{"USD", "EUR"} {
+			if _, err := workflowtest.Check(t, bill(fee), in, workflowtest.SaveHistory(dir)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	hs, err := workflowtest.LoadHistories(dir)
+	if err != nil || len(hs) != 2 {
+		t.Fatal(len(hs), err)
+	}
+	if ds := workflowtest.Replay(t.Context(), []workflow.Definition{bill(" with a fee")}, hs); len(ds) != 1 {
+		t.Fatalf("the gate found %v", ds)
+	}
+}
+
+// A run that does not repeat its own calls is not saved: the gate would fail
+// the corrected code over it.
+func TestSaveHistoryKeepsNoFaultyRun(t *testing.T) {
+	dir, n := t.TempDir(), 0
+	fl := workflow.Define("counts", func(ctx workflow.Ctx, _ string) (string, error) {
+		n++
+		return send(ctx, "a", fmt.Sprint(n))
+	})
+	var r tb
+	_, _ = workflowtest.Check(&r, fl, "x", workflowtest.SaveHistory(dir))
+	if hs, err := workflowtest.LoadHistories(dir); err != nil || len(hs) != 0 || len(r.errs) == 0 {
+		t.Fatalf("%d files, %v, faults %q", len(hs), err, r.errs)
+	}
 }

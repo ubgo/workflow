@@ -184,7 +184,7 @@ func (p *pass) madeTwice(r journal.Record) string {
 	case r.Unknown():
 		how = "may have been done"
 	}
-	return "; the saved request " + how + ", and a reset that makes this call again sends a new one with a new key: look at the provider first"
+	return "; the saved request " + how + ": unless the flow still makes that request at another place, a reset, where one is allowed, sends this one beside it, under a new key: look at the provider first"
 }
 
 // differs names the fields of an input that changed, for the message only. The

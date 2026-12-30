@@ -3,6 +3,7 @@ package clean
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"log/slog"
 	"net/smtp"
@@ -111,4 +112,43 @@ type step func(workflow.Ctx, string) (string, error)
 
 func stepped(s step) workflow.Flow[string, string] {
 	return workflow.Define("stepped", func(ctx workflow.Ctx, in string) (string, error) { return s(ctx, in) }, workflow.Retry(thrice))
+}
+
+type config struct{ Retry workflow.RetryPolicy }
+
+func base() workflow.RetryPolicy { return workflow.RetryPolicy{Initial: time.Second, Max: time.Minute} }
+
+func withTries(p workflow.RetryPolicy, n int) workflow.RetryPolicy { p.Attempts = n; return p }
+
+// Finished has policies whose number of tries is set after the literal.
+func Finished(b []byte, n int) []workflow.DefineOption {
+	var c config
+	c.Retry = workflow.RetryPolicy{Initial: time.Second}
+	c.Retry.Attempts = n
+	d := config{Retry: workflow.RetryPolicy{Initial: time.Second}}
+	d.Retry.Attempts = n
+	p := base()
+	p.Attempts = n
+	q := workflow.RetryPolicy{Initial: time.Second}
+	_ = json.Unmarshal(b, &q)
+	list := []workflow.RetryPolicy{{Initial: time.Second}}
+	list[0].Attempts = n
+	r := workflow.RetryPolicy{Initial: time.Second}
+	r.Attempts++
+	return []workflow.DefineOption{workflow.Retry(c.Retry), workflow.Retry(d.Retry), workflow.Retry(p), workflow.Retry(q), workflow.Retry(list[0]),
+		workflow.Retry(r), workflow.Retry(withTries(workflow.RetryPolicy{Initial: time.Second}, n))}
+}
+
+type bag struct{ workflow.Ctx }
+
+func (b bag) pay() (string, error) {
+	return workflow.Run(b.Ctx, "pay", func(context.Context) (string, error) { return "", nil })
+}
+
+// Bagged keeps its Ctx in a receiver.
+var Bagged = workflow.Define("bagged", func(ctx workflow.Ctx, _ string) (string, error) { return bag{ctx}.pay() }, workflow.Retry(thrice))
+
+// Branched gives Go a function this check cannot read.
+func Branched(s func(workflow.Ctx) (string, error)) workflow.Flow[string, string] {
+	return workflow.Define("branched", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Go(ctx, s).Get(ctx) }, workflow.Retry(thrice))
 }
