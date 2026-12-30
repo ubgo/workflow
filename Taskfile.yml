@@ -62,6 +62,12 @@ tasks:
     desc: Run go vet over every module in go.work
     cmds: ['go vet {{.MODS}}']
 
+  vet:flows:
+    desc: Run workflowvet over the examples, where an error fails and the reference flows may not even have an advice
+    cmds:
+      - 'go run ./workflowvet/cmd/workflowvet ./examples/...'
+      - 'out=$(go run ./workflowvet/cmd/workflowvet ./examples/reference) || { echo "$out"; exit 1; }; [ -z "$out" ] || { echo "$out"; exit 1; }'
+
   fmt:
     desc: Format every Go file outside legacy/ with the gofmt of the Go release go.work pins
     cmds: ['git ls-files --cached --others --exclude-standard -z -- "*.go" ":!legacy" | xargs -0 "{{.GOFMT}}" -w']
@@ -93,11 +99,12 @@ tasks:
         done
 
   check:
-    desc: The gate - gofmt, no compiled program in the tree, vet, race tests, the Go minimum per module, the API and the tables against the last tag, the checks of the docs
+    desc: The gate - gofmt, no compiled program in the tree, vet, workflowvet over the examples, race tests, the Go minimum per module, the API and the tables against the last tag, the checks of the docs
     cmds:
       - task: fmt:check
       - task: bin:check
       - task: vet
+      - task: vet:flows
       - task: test
       - cmd: '[ "${WF_LIVES:-}" = apart ] || task test:lives' # apart: a CI job of their own
       - task: bench:check
