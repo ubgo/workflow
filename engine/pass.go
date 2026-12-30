@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"flag"
 	"log/slog"
 	"time"
 
@@ -378,3 +379,7 @@ func (p *pass) fill(o journal.Observed) journal.Observed {
 	}
 	return o
 }
+
+// inTest reports whether this program is a test binary: there the goroutine
+// check runs on every pass.
+func inTest() bool { return flag.Lookup("test.v") != nil }

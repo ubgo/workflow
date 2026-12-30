@@ -2,13 +2,19 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/versions"
 	"github.com/ubgo/workflow/journal"
 )
+
+// ErrMovedOn refuses a ResetAt whose run is no longer at the attempt and
+// generation the caller read: the plan it previewed may not hold.
+var ErrMovedOn = errors.New("engine: the run moved on since it was read")
 
 // Get reads a run's row.
 func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
@@ -225,4 +231,55 @@ func (e *Engine) keysBefore(now time.Time) time.Time {
 		return time.Time{}
 	}
 	return now.Add(-e.opt.keptKeys)
+}
+
+// Move pins a run that has not ended to another version: that version's
+// body runs its next pass. It refuses a version no body of this engine, and
+// no node live within the last minute, serves (ErrMisuse).
+func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) error {
+	mv, ok := e.be.(backend.Mover)
+	if !ok || !e.Has(backend.CapMove) {
+		return backend.Unsupported(backend.CapMove)
+	}
+	row, err := e.target(ctx, ref, "move")
+	if err != nil {
+		return err
+	}
+	if err := e.servedSomewhere(ctx, row.Flow, version); err != nil {
+		return err
+	}
+	if err := mv.Move(ctx, row.ID, version); err != nil {
+		return err
+	}
+	e.wake.Notify()
+	return nil
+}
+
+// MoveMatching moves up to n runs of a flow pinned to one version, as Move
+// does each.
+func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
+	mv, ok := e.be.(backend.BulkMover)
+	if !ok || !e.Has(backend.CapMoveMatching) {
+		return 0, backend.Unsupported(backend.CapMoveMatching)
+	}
+	if err := e.servedSomewhere(ctx, f.Flow, version); err != nil {
+		return 0, err
+	}
+	moved, err := mv.MoveMatching(ctx, f, version, n)
+	if moved > 0 {
+		e.wake.Notify()
+	}
+	return moved, err
+}
+
+// servedSomewhere refuses a version that neither a body here nor a live node
+// serves exactly, so a typo never strands a run.
+func (e *Engine) servedSomewhere(ctx context.Context, flow string, version int) error {
+	e.mu.Lock()
+	_, here := e.defs[flow][version]
+	e.mu.Unlock()
+	if here {
+		return nil
+	}
+	return e.backend(ctx, "Nodes", func(ctx context.Context) error { return versions.OnLiveNode(ctx, e.be, flow, version) })
 }

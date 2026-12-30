@@ -69,3 +69,43 @@ func (e *Engine) noticeChanges(cs []journal.Change, own workflow.RunID) {
 		}
 	}
 }
+
+// observer is the engine's observers as one, or nil. Each gets every notice:
+// one that panics is passed over, and its panic raised after the last.
+func (e *Engine) observer() journal.Observer {
+	obs := e.opt.observers
+	if len(obs) == 0 {
+		return nil
+	}
+	return func(o journal.Observed) {
+		var first any
+		for _, f := range obs {
+			if v := panicOf(f, o); v != nil && first == nil {
+				first = v
+			}
+		}
+		if first != nil {
+			panic(first)
+		}
+	}
+}
+
+// panicOf calls an observer and returns the value it panicked with, or nil.
+func panicOf(f journal.Observer, o journal.Observed) (v any) {
+	defer func() { v = recover() }()
+	f(o)
+	return nil
+}
+
+// hooksOf gives a pass the engine's hooks, wrapped by the core's own wrapper
+// (hostkit.WatchHooks, the one RunInline uses): hooks are watch-only (design
+// 4.2), so a hook's panic is recovered there, logged at Error once and
+// changes nothing. A Before that panicked leaves the ctx as it got it.
+func (e *Engine) hooksOf() []journal.Hooks {
+	if len(e.opt.hooks) == 0 {
+		return nil
+	}
+	return hostkit.WatchHooks(e.opt.hooks, func(what string, c journal.CallInfo, v any) {
+		e.logf(slog.LevelError, "a hook panicked", "hook", what, "run", c.Run, "pass", c.Pass, "call", c.Key, "panic", v)
+	})
+}

@@ -200,6 +200,10 @@ func (e *Engine) Backend() backend.Backend { return e.be }
 // Has reports whether the backend has an ability.
 func (e *Engine) Has(c backend.Capability) bool { return backend.Has(e.be, c) }
 
+// Features is what the engine's backend offers the author of a flow
+// (backend.Features).
+func (e *Engine) Features() journal.Features { return backend.Features(e.be) }
+
 // need refuses an operation the backend cannot do.
 func (e *Engine) need(c backend.Capability) error {
 	if e.Has(c) {

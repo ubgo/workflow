@@ -2,14 +2,18 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
-	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/versions"
 )
+
+// ErrWouldStrand refuses a worker under StrictStrand while live runs of one
+// of its flows are pinned to an older version it has no body for.
+var ErrWouldStrand = errors.New("engine: live runs are pinned to a version no body here serves")
 
 // The engine is the program whose bodies count when a version is set.
 var _ versions.Host = (*Engine)(nil)
@@ -163,53 +167,52 @@ func (e *Engine) startStrands(flow string, version int) error {
 	return fmt.Errorf("%w: flow %s version %d: no body here serves it and version %d is newer", ErrWouldStrand, flow, version, newest)
 }
 
-// Move pins a run that has not ended to another version: that version's
-// body runs its next pass. It refuses a version no body of this engine, and
-// no node live within the last minute, serves (ErrMisuse).
-func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) error {
-	mv, ok := e.be.(backend.Mover)
-	if !ok || !e.Has(backend.CapMove) {
-		return backend.Unsupported(backend.CapMove)
+// beat tells a backend that lists nodes (CapNodes) that this worker lives and
+// what it serves, after a claim of the loop and at most once per quarter of
+// LiveWithin. A failure is logged and tried again when the next is due: it
+// never stops a worker, and is no failed step (Idle).
+func (w *Worker) beat(ctx context.Context) {
+	nk, ok := w.e.be.(backend.NodeKeeper)
+	if !ok || !w.e.Has(backend.CapNodes) {
+		return
 	}
-	row, err := e.target(ctx, ref, "move")
+	within := w.opt.liveWithin
+	if within <= 0 {
+		within = time.Minute
+	}
+	now := w.e.opt.clock.Now()
+	if !w.beaten.IsZero() && now.Sub(w.beaten) < within/4 {
+		return
+	}
+	w.beaten = now
+	n := backend.NodeInfo{Node: w.node, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{}}
+	for name, f := range w.served() {
+		n.Bodies[name] = f.Versions
+		for _, v := range f.Versions {
+			n.Flows[name] = append(n.Flows[name], v.Version)
+		}
+	}
+	err := w.e.backend(ctx, "Heartbeat", func(ctx context.Context) error { return nk.Heartbeat(ctx, n) })
+	if err != nil && ctx.Err() == nil {
+		w.e.logf(slog.LevelWarn, "heartbeat failed", "node", w.node, "err", err)
+	}
+}
+
+// leaveWithin bounds how long a clean stop waits for a backend that is down.
+const leaveWithin = 5 * time.Second
+
+// leave takes a worker that stopped cleanly, its passes ended, off the
+// backend's list, so it holds no flow's version back (design 4.9 point 7). When
+// that fails its time leaves the window by itself.
+func (w *Worker) leave(ctx context.Context) {
+	nk, ok := w.e.be.(backend.NodeKeeper)
+	if !ok || !w.e.Has(backend.CapNodes) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaveWithin)
+	defer cancel()
+	err := w.e.backend(ctx, "Leave", func(ctx context.Context) error { return nk.Leave(ctx, w.node) })
 	if err != nil {
-		return err
+		w.e.logf(slog.LevelWarn, "a stopped worker stays listed until its last sign of life is old", "node", w.node, "err", err)
 	}
-	if err := e.servedSomewhere(ctx, row.Flow, version); err != nil {
-		return err
-	}
-	if err := mv.Move(ctx, row.ID, version); err != nil {
-		return err
-	}
-	e.wake.Notify()
-	return nil
-}
-
-// MoveMatching moves up to n runs of a flow pinned to one version, as Move
-// does each.
-func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
-	mv, ok := e.be.(backend.BulkMover)
-	if !ok || !e.Has(backend.CapMoveMatching) {
-		return 0, backend.Unsupported(backend.CapMoveMatching)
-	}
-	if err := e.servedSomewhere(ctx, f.Flow, version); err != nil {
-		return 0, err
-	}
-	moved, err := mv.MoveMatching(ctx, f, version, n)
-	if moved > 0 {
-		e.wake.Notify()
-	}
-	return moved, err
-}
-
-// servedSomewhere refuses a version that neither a body here nor a live node
-// serves exactly, so a typo never strands a run.
-func (e *Engine) servedSomewhere(ctx context.Context, flow string, version int) error {
-	e.mu.Lock()
-	_, here := e.defs[flow][version]
-	e.mu.Unlock()
-	if here {
-		return nil
-	}
-	return e.backend(ctx, "Nodes", func(ctx context.Context) error { return versions.OnLiveNode(ctx, e.be, flow, version) })
 }

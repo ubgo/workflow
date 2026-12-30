@@ -11,8 +11,13 @@ import (
 	"testing"
 )
 
-// maxEngineFiles bounds the engine package (design 9.3): each file has one job.
-const maxEngineFiles = 30
+// maxPartFiles and maxPartNames bound the engine and each package below it: a
+// package has one job, and a file one part of it. What does not fit is the job
+// of another package.
+const (
+	maxPartFiles = 20
+	maxPartNames = 80 // exported types, functions, variables and constants
+)
 
 // maxFuncLines is the longest function of a library package. A longer one is
 // in longFuncs with the reason it is one piece.
@@ -134,8 +139,30 @@ func calls(n ast.Node, pkg string, names ...string) (count int) {
 	return count
 }
 
+// The engine and each package below it stay one job each (exported counts them,
+// and asks for a comment on every name).
+func TestEnginePartsStaySmall(t *testing.T) {
+	seen := 0
+	for dir := range layers {
+		if !strings.HasPrefix(dir+"/", "engine/") || !library(dir+"/x.go") || dir == "engine/backendtest" { // a suite: one file a rule
+			continue
+		}
+		seen++
+		files, names := exported(t, dir)
+		if files > maxPartFiles {
+			t.Errorf("%s has %d files, the limit is %d", dir, files, maxPartFiles)
+		}
+		if len(names) > maxPartNames {
+			t.Errorf("%s has %d exported names, the limit is %d", dir, len(names), maxPartNames)
+		}
+		t.Logf("%s: %d files, %d exported names", dir, files, len(names))
+	}
+	if seen < 6 {
+		t.Errorf("checked %d packages, want the engine and the five below it", seen)
+	}
+}
+
 func TestCodeStaysReadable(t *testing.T) {
-	engineFiles := 0
 	seenLong, seenCtx, sleeps := map[string]bool{}, map[string]bool{}, map[string]int{}
 	source(t, func(name string, fset *token.FileSet, f *ast.File) {
 		dir := path.Dir(name)
@@ -144,9 +171,6 @@ func TestCodeStaysReadable(t *testing.T) {
 		if strings.HasSuffix(name, "_test.go") || suite {
 			sleeps[dir] += calls(f, "time", "Sleep")
 			return
-		}
-		if dir == "engine" {
-			engineFiles++
 		}
 		if !library(name) {
 			return
@@ -169,9 +193,6 @@ func TestCodeStaysReadable(t *testing.T) {
 			}
 		}
 	})
-	if engineFiles > maxEngineFiles {
-		t.Errorf("the engine has %d files, the limit is %d", engineFiles, maxEngineFiles)
-	}
 	for id := range longFuncs {
 		if !seenLong[id] {
 			t.Errorf("longFuncs lists %s, which is gone or short: take it out", id)
