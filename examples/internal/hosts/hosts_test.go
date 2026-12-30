@@ -180,8 +180,9 @@ func (h *engines) drive(t *testing.T, fl flow, run string) end {
 	t.Helper()
 	eng, ctx := h.engine(t), t.Context()
 	h.last = eng
-	defer h.work(t, eng, []workflow.Definition{fl})()
+	// asked before the worker runs: a run that fails in this drive is not one to resume
 	info, err := eng.Info(ctx, fl.Key(run))
+	defer h.work(t, eng, []workflow.Definition{fl})()
 	switch {
 	case errors.Is(err, workflow.ErrNotFound):
 		var started workflow.Handle[string]
