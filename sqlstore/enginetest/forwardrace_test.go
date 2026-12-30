@@ -39,6 +39,17 @@ func TestForwardRace(t *testing.T) {
 		}
 		req := engine.ClaimRequest{Node: "n", Max: 10, Lease: time.Minute, Flows: map[string]engine.ServedFlow{"a": {Versions: []engine.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
 		var allowed, refused, after atomic.Int64
+		if e.Name == "postgres" { // one lock order (design 6.5)
+			db := bs[0].Store().DB()
+			time.Sleep(statsLag)
+			before := countDeadlocks(t, ctx, db)
+			defer func() {
+				time.Sleep(statsLag)
+				if n := countDeadlocks(t, ctx, db) - before; n > 0 {
+					t.Errorf("%d deadlocks: the writes do not take one lock order", n)
+				}
+			}()
+		}
 		for round := range rounds {
 			name := func(s string) workflow.RunID { return workflow.RunID(fmt.Sprintf("%s%04d", s, round)) }
 			lease, inst := map[workflow.RunID]journal.Lease{}, map[workflow.RunID]string{}

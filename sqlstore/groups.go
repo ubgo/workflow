@@ -170,7 +170,7 @@ func (x *sqlTx) replaceEnd(g groupRow, e journal.GroupChildEnd, data []byte) err
 // TakeBackEnd implements journal.GroupTx.
 func (x *sqlTx) TakeBackEnd(parent journal.RunID, group string, index int) error {
 	g, err := x.group(parent, group)
-	if err != nil {
+	if err != nil || g.closed {
 		return err
 	}
 	if err := x.lockPart(g, index); err != nil {

@@ -16,7 +16,8 @@ const (
 	deadMax = 16
 	// deadPart is how many runs below such a one a transaction cancels.
 	deadPart = 200
-	// deadBudget is how long one claim works on them: no part begins later.
+	// deadBudget is how long one claim works on them: no part begins later,
+	// but after one that saved nothing.
 	deadBudget = time.Second
 	// deadWait is how long one of those writes waits for a row another write
 	// holds, on Postgres.
@@ -205,10 +206,11 @@ func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err
 		before := f.asked + len(f.other)
 		for d := len(t.levels) - 1; d >= 1; d-- {
 			for ids := range slices.Chunk(t.levels[d], deadPart) {
+				asked := f.asked
 				if dead, err := f.endPart(ctx, t, ids); err != nil || !dead {
 					return err == nil, err
 				}
-				if spent() {
+				if spent() && f.asked > asked { // a part that only passed over runs saved nothing: the next claim would begin with it again
 					return false, nil
 				}
 			}

@@ -107,12 +107,14 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 	seen := map[string]presence{}
 	var wait []string            // children to mark
 	waitFor := map[string]bool{} // their parents
+	below := map[string]bool{}   // let-go runs this step deleted: it read their children before
 	for _, v := range vs {
 		if pruned == n {
 			break
 		}
 		parent, err := runGone, error(nil)
-		if v.letGo.Int64 != 1 {
+		letGo := v.letGo.Int64 == 1 || below[v.parent.String]
+		if !letGo {
 			if parent, err = x.presence(v.parent, seen); err != nil {
 				return 0, false, err
 			}
@@ -145,7 +147,8 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 				continue
 			}
 		}
-		if v.letGo.Int64 == 1 {
+		if letGo {
+			below[v.id] = true
 			if err := x.letGoBelow(v.id); errors.Is(err, errHeld) {
 				continue
 			} else if err != nil {

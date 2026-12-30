@@ -365,6 +365,9 @@ func (x *sqlTx) lockParentGroup(st *journal.RunState) error {
 		return nil
 	}
 	g, err := x.group(st.Parent.Run, st.Parent.Address)
+	if err == nil && g.closed { // it takes no end back; and a second try, which locks no closed group ahead, holds the parent by now
+		return nil
+	}
 	if err == nil {
 		err = x.lockPart(g, st.Parent.Index)
 	}
