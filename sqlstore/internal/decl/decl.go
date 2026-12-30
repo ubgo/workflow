@@ -176,30 +176,6 @@ func (b Builder) IndexName(t Table, cols []string) string {
 	return b.typeBase(t) + "_" + strings.Join(cols, "_")
 }
 
-// index is ix as the engine's CREATE INDEX on st, unique when unique.
-func (b Builder) index(st sqlb.Table, name string, cols []string, unique bool) migrate.NamedIndex {
-	r := colRefs(st, cols)
-	switch b.Engine {
-	case sqlb.DialectPostgres:
-		q := pg.CreateIndex(pg.Index{Name: name}, st)
-		if unique {
-			q = q.Unique()
-		}
-		return q.OnColumns(r[0], r[1:]...)
-	case sqlb.DialectMySQL:
-		q := mysql.CreateIndex(mysql.Index{Name: name}, st)
-		if unique {
-			q = q.Unique()
-		}
-		return q.OnColumns(r[0], r[1:]...)
-	}
-	q := sqlite.CreateIndex(sqlite.Index{Name: name}, st)
-	if unique {
-		q = q.Unique()
-	}
-	return q.OnColumns(r[0], r[1:]...)
-}
-
 // Build is t's CREATE TABLE builder.
 func (b Builder) Build(t Table) migrate.Table {
 	st := b.Table(t.Stem)

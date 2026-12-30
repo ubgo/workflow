@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/workflowtest"
 )
 
 // replyThenContinue replies to one request in each generation (as
@@ -71,6 +73,11 @@ func TestExportAllReplyThenContinue(t *testing.T) {
 	}
 	if n, ok := replyIn(t, all[0]); !ok || n != 80 {
 		t.Fatalf("generation 2's reply: %d %v, want 80", n, ok)
+	}
+	// The input an ended generation ran with is not kept: a replay says so, and
+	// does not call the body changed.
+	if out := workflowtest.Replay(r.ctx, defs(replyThenContinue), all); len(out) != 1 || !strings.Contains(out[0].Reason, "its input is not kept") {
+		t.Fatalf("a replay of every generation says %v, want generation 1 alone, for its input", out)
 	}
 }
 

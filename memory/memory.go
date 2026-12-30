@@ -34,12 +34,14 @@ type Backend struct {
 	store  *journal.Store        // over this table; every call holds mu
 	groups map[groupID]*groupRow // WithGroupEnds: the groups kept apart; nil: in the parents
 
+	made    int64                   // the runs made so far
 	touched map[workflow.RunID]bool // the runs the current write of the store reads or changes
 	undo    *undoLog                // a Create of several runs: what it found
 }
 
 // meta is what the backend keeps about a run beside its journal state.
 type meta struct {
+	seq      int64 // how many runs were made before it, and it
 	leaseEnd time.Time
 	node     string
 	keepKey  bool
@@ -56,7 +58,6 @@ type meta struct {
 	blocked  string             // a full key it waits for
 	recheck  time.Time          // when a blocked run is claimed again anyway (Admission.RecheckAt)
 	outside  int                // the HeldOutside count of the blocked key at its refusal
-	ended    time.Time          // when a key that is not kept was freed
 }
 
 // Option sets up a Backend.

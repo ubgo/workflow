@@ -91,7 +91,7 @@ func (b *Backend) create(ctx context.Context, nr engine.NewRun) (engine.Created,
 		if nr.DueAt.After(now) {
 			st.DueAt, st.TimeoutFrom = nr.DueAt, nr.DueAt // a delayed run's timeout counts from its due time
 		}
-		b.meta[nr.ID] = &meta{keepKey: nr.KeepKey, library: nr.LibraryKey, madeBy: nr.MadeBy, source: nr.Source, tick: nr.Tick, queue: nr.Queue,
+		b.meta[nr.ID] = &meta{seq: b.meta[nr.ID].seq, keepKey: nr.KeepKey, library: nr.LibraryKey, madeBy: nr.MadeBy, source: nr.Source, tick: nr.Tick, queue: nr.Queue,
 			priority: nr.Priority, limits: nr.Limits, reserved: reservedKeys(nr.Limits)}
 		if nr.Signal != nil {
 			if _, err := b.store.Deliver(ctx, nr.ID, *nr.Signal); err != nil {

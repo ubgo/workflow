@@ -474,3 +474,39 @@ func TestSaveHistoryKeepsNoFaultyRun(t *testing.T) {
 		t.Fatalf("%d files, %v, faults %q", len(hs), err, r.errs)
 	}
 }
+
+// With hands Check's run a RunInline option, and WriteHistory keeps a history
+// taken by other means than Check, which ReplayDir then reads.
+func TestWithAndWriteHistory(t *testing.T) {
+	fl := flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "a", in) })
+	seen := 0
+	watch := workflow.Observe(func(o workflow.Observed) {
+		if o.Record.Key == "a#0" {
+			seen++
+		}
+	})
+	if _, err := workflowtest.Check(t, fl, "x", workflowtest.With(watch)); err != nil || seen == 0 {
+		t.Fatalf("Check: %v; its observer saw the call %d times", err, seen)
+	}
+	store, ctx := journal.NewMemoryJournal(), context.Background()
+	if _, err := workflow.RunInline(ctx, fl, "x", workflow.Store(store), workflow.RunIDOf("r")); err != nil {
+		t.Fatal(err)
+	}
+	h, err := store.View(ctx, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := workflowtest.WriteHistory(dir, h); err != nil {
+		t.Fatal(err)
+	}
+	rec := &tb{}
+	workflowtest.ReplayDir(rec, dir, []workflow.Definition{fl})
+	if len(rec.errs)+len(rec.logs) != 0 {
+		t.Fatalf("%q %q", rec.errs, rec.logs)
+	}
+	edited := flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "b", in) })
+	if workflowtest.ReplayDir(rec, dir, []workflow.Definition{edited}); len(rec.errs) != 1 {
+		t.Fatalf("a body with another call: %q", rec.errs)
+	}
+}

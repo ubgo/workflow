@@ -141,6 +141,9 @@ func replayOne(ctx context.Context, defs []workflow.Definition, h History, set r
 			return fmt.Sprintf("kept %s: %v", r.Key, err)
 		}
 	}
+	if h.Status == journal.RunContinued && h.InputCodec == "" && len(h.Input) == 0 {
+		return fmt.Sprintf("generation %d ended in ContinueAsNew and its input is not kept: only a run's last generation can be replayed", h.Generation)
+	}
 	input, err := set.open(ctx, h, h.InputCodec, journal.PayloadInput, h.Input)
 	if err != nil {
 		return fmt.Sprintf("the run's input: %v", err)

@@ -309,10 +309,10 @@ func TestPayloadsHidden(t *testing.T) {
 		if show {
 			opts = append(opts, admin.WithPayloads())
 		}
-		wd, a, id := changedRun(t, opts...)
+		wd, _, id := changedRun(t, opts...)
 		// The run ends done on the old body, so it has an output too.
 		wd.serve(orderV1)
-		a = admin.New(wd.eng, opts...)
+		a := admin.New(wd.eng, opts...)
 		if err := a.Resume(wd.ctx, id); err != nil {
 			t.Fatal(err)
 		}

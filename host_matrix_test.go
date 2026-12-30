@@ -260,7 +260,6 @@ type hmResult struct {
 	ledger  map[string]map[string]bool
 	passes  int
 	errs    []string
-	stack   string
 	fired   bool
 	reenter error
 	ranIn   bool

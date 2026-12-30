@@ -143,7 +143,6 @@ type call[P any] struct {
 	action  Action
 	res     Resource
 	allowed bool
-	status  int
 	err     string
 	// bare is set when the request path was empty: the handler is mounted
 	// with http.StripPrefix on a prefix without a trailing slash and was

@@ -96,7 +96,9 @@ func (b *Backend) endDead(ctx context.Context, now time.Time) ([]journal.Change,
 	return changes, nil
 }
 
-// due are the runs a claim may take, by priority, then due time.
+// due are the runs a claim may take, by priority, then by how long each has been
+// due. Runs due at the same instant, which a fake clock makes, go in the order
+// they were made.
 func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunState {
 	var out []*journal.RunState
 	for id, st := range b.runs {
@@ -117,16 +119,25 @@ func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunStat
 		out = append(out, st)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		pi, pj := b.meta[out[i].Run].priority, b.meta[out[j].Run].priority
-		if pi != pj {
-			return pi > pj
+		x, y := b.meta[out[i].Run], b.meta[out[j].Run]
+		if x.priority != y.priority {
+			return x.priority > y.priority
 		}
-		if !out[i].DueAt.Equal(out[j].DueAt) {
-			return out[i].DueAt.Before(out[j].DueAt)
+		if dx, dy := b.dueSince(out[i]), b.dueSince(out[j]); !dx.Equal(dy) {
+			return dx.Before(dy)
 		}
-		return out[i].Run < out[j].Run
+		return x.seq < y.seq
 	})
 	return out
+}
+
+// dueSince is when a runnable run became due: its due time, or the end of its
+// dead worker's lease.
+func (b *Backend) dueSince(st *journal.RunState) time.Time {
+	if st.Status == journal.RunRunning {
+		return b.meta[st.Run].leaseEnd
+	}
+	return st.DueAt
 }
 
 // runnable reports whether a claim may take the run now: due and not held by

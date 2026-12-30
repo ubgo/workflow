@@ -307,7 +307,7 @@ func (g *gen) flow() workflow.Flow[string, string] {
 					_, _ = workflow.Call(c, "back", backFlow, it)
 				}
 			}
-			if g.r.Intn(1) == 0 && g.conf.shape == 1 { // it goes on without this one
+			if g.conf.shape == 1 { // it goes on without this one
 				continue
 			}
 			return "", err

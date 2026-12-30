@@ -75,17 +75,6 @@ func (e *Engine) recovered(what string, then func()) {
 	}
 }
 
-// pause waits d or until ctx ends, so a failing call is not retried in a
-// tight loop.
-func (e *Engine) pause(ctx context.Context, d time.Duration) {
-	t := e.opt.clock.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C():
-	case <-ctx.Done():
-	}
-}
-
 // bounding is the Journal a pass is given: each call is bounded by one lease
 // and a panic is its error, so a store that hangs or panics under the
 // contract's pass ends that pass instead of holding its slot for good.

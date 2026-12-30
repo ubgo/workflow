@@ -96,8 +96,7 @@ type step struct {
 // program is one version's body.
 type program struct {
 	steps    []step
-	rounds   int // generations
-	perWait  bool
+	rounds   int  // generations
 	carries  bool // ContinueFrom(1)
 	upgrades bool // UpgradeFrom the version before
 }
@@ -902,7 +901,7 @@ func (s *story) sealed(v journal.View, r journal.Record) {
 	if _, ok := journal.AddressOf(strings.TrimPrefix(r.Key, "~in/")); ok || isEnd(r.ID) {
 		var g journal.GroupEnd
 		var e journal.ChildEnd
-		ends := []journal.ChildEnd{}
+		var ends []journal.ChildEnd
 		if json.Unmarshal(r.Output, &g) == nil && g.Children != nil {
 			ends = g.Children
 		} else if json.Unmarshal(r.Output, &e) == nil {

@@ -12,6 +12,8 @@ import (
 // View is what Export returns; each generation a ContinueAsNew ended follows
 // as its own View, with that generation's final attempt in Records and its
 // older attempts in Past, so a reply saved before ContinueAsNew is found.
+// The input of an ended generation is not kept, so workflowtest.Replay takes
+// the first View alone and refuses the others.
 // No interface lists it, so it may gain a trailing option later.
 func (e *Engine) ExportAll(ctx context.Context, ref workflow.RunRef) ([]journal.View, error) {
 	cur, err := e.Export(ctx, ref)

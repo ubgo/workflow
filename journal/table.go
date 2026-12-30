@@ -182,11 +182,6 @@ func (st *RunState) plainJob() bool {
 	return true
 }
 
-// address is where a delivery to one of the current records goes.
-func (st *RunState) address(key string, attempt int) Address {
-	return Address{Instance: st.Instance, Attempt: attempt, Key: key}
-}
-
 // open returns the current Call or Spawn record an address names, nil when a
 // reset or a new generation closed it.
 func (st *RunState) open(a Address) *Record {

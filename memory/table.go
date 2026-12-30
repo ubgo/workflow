@@ -23,7 +23,8 @@ func (t table) Create(st *journal.RunState) error {
 	t.b.touch(st.Run)
 	t.b.runs[st.Run] = st
 	if t.b.meta[st.Run] == nil {
-		t.b.meta[st.Run] = &meta{}
+		t.b.made++
+		t.b.meta[st.Run] = &meta{seq: t.b.made}
 	}
 	return nil
 }

@@ -113,21 +113,6 @@ func (s *suite) pay() workflow.Flow[string, string] {
 	})
 }
 
-// courier is a charge that a child gives back when the courier fails.
-func (s *suite) courier(back workflow.Flow[string, string]) workflow.Flow[string, string] {
-	return workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
-			return "", err
-		}
-		ref, _ := workflow.LastCall(ctx)
-		if _, err := do(ctx, "courier", s.keyed("courier"), in); err != nil {
-			_, e := workflow.Call(workflow.Compensating(ctx, ref), "back", back, in)
-			return "", errors.Join(err, e)
-		}
-		return "shipped", nil
-	})
-}
-
 // refund is an order whose undo step is fn, made on a Compensating ctx when the
 // courier fails.
 func (s *suite) refund(fn func(ctx workflow.Ctx, in string) error) workflow.Flow[string, string] {

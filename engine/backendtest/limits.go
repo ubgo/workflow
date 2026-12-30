@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 )
@@ -202,11 +201,10 @@ func limitsHolding(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
 	key := journal.LimitKey{Key: "repo:7", Max: 1} // not SkipWhenFull: Create would skip the second start
-	var ids []workflow.RunID
 	for range 2 {
 		nr := newRun("hd", "")
 		nr.Limits = []journal.LimitKey{key}
-		ids = append(ids, f.create(nr)...)
+		f.create(nr)
 	}
 	if n, _, err := lim.Holding(f.ctx, key.Key); err != nil || n != 2 {
 		t.Fatalf("two queued runs: Holding %d, %v; want 2", n, err)

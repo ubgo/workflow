@@ -231,9 +231,6 @@ func TestFingerprintSkipsDataIDs(t *testing.T) {
 	}
 }
 
-// queueEmptied reports whether Start has taken every queued failure.
-func queueEmptied(rep *sentry.Reporter) bool { return sentry.QueueLen(rep) == 0 }
-
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -243,18 +240,6 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-}
-
-// cancelOnRead is a LabelSource that ends Start's ctx while it reads, and
-// answers only under a live ctx.
-type cancelOnRead struct{ cancel context.CancelFunc }
-
-func (s cancelOnRead) Info(ctx context.Context, _ workflow.RunRef) (workflow.RunInfo, error) {
-	s.cancel()
-	if err := ctx.Err(); err != nil {
-		return workflow.RunInfo{}, err
-	}
-	return workflow.RunInfo{Labels: map[string]string{"tenant": "t1"}}, nil
 }
 
 // TestTryAtEnded: a call that failed after its try (no TryErrs entry) is
@@ -299,25 +284,6 @@ func (s slowLabels) Info(ctx context.Context, _ workflow.RunRef) (workflow.RunIn
 		return workflow.RunInfo{}, err
 	}
 	return workflow.RunInfo{Labels: map[string]string{"tenant": "t1"}}, nil
-}
-
-// steady queues failures faster than they are sent until stop is closed.
-func steady(rep *sentry.Reporter, stop <-chan struct{}) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 0; ; i++ {
-			select {
-			case <-stop:
-				return
-			case <-time.After(2 * time.Millisecond):
-				for j := range 5 { // faster than any send, even on a loaded machine
-					rep.Observer()(failedRun(fmt.Sprintf("later-%d-%d", i, j)))
-				}
-			}
-		}
-	}()
-	return done
 }
 
 var (

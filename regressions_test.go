@@ -394,8 +394,7 @@ func TestRegressCodesDeadlock(t *testing.T) {
 
 // A second ContinueAsNew in a deferred function replaces the first.
 func TestRegressContinueInDefer(t *testing.T) {
-	var fl workflow.Flow[int, int]
-	fl = workflow.Define("f", func(ctx workflow.Ctx, n int) (int, error) {
+	fl := workflow.Define("f", func(ctx workflow.Ctx, n int) (int, error) {
 		if n > 0 {
 			return n, nil
 		}

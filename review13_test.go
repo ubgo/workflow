@@ -218,7 +218,7 @@ type pvCodec struct{ which string }
 func (pvCodec) Name() string { return "pv" }
 func (c pvCodec) Marshal(_ context.Context, i workflow.CodecInfo, v any) ([]byte, error) {
 	if i.Key == "d#0" && i.Payload == journal.PayloadOutput {
-		return nil, pvErr{c.which}
+		return nil, pvErr(c)
 	}
 	return json.Marshal(v)
 }

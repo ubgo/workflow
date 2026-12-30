@@ -30,7 +30,6 @@ type fz struct {
 	now    time.Time
 	leases map[RunID]Lease
 	acted  map[RunID]bool // truth: an effect of the run is done or may be
-	keep   bool
 	log    []string
 	drain  bool
 	told   map[string]bool
@@ -299,7 +298,7 @@ func (f *fz) child(id RunID) {
 	}
 	set := Settlement{Status: st, Err: &SavedError{Msg: "e"}, Anchor: "z#0"}
 	if st == RunDone {
-		set.Err, set.Output, f.acted[id] = nil, []byte("1"), f.acted[id]
+		set.Err, set.Output = nil, []byte("1")
 	}
 	if st == RunQueued && f.r.Intn(2) == 0 {
 		set.Continue = &Continue{Input: []byte("2"), Instance: NewInstanceID()}

@@ -214,12 +214,6 @@ func (s snapshot) write(dir string) error {
 	return os.WriteFile(filepath.Join(dir, SnapshotFile), append(b, '\n'), 0o644)
 }
 
-// change is one difference that old or new code would misread.
-type change struct {
-	key  string
-	what string
-}
-
 const (
 	fixVersion  = "raise the flow's Version and keep the old body with its types, or keep the field"
 	fixRequired = "tag it only once no saved payload without it can reach a reader"

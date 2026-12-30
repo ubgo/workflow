@@ -17,31 +17,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// replyBank is a provider that keeps its answers by key.
-type replyBank struct {
-	mu    sync.Mutex
-	name  string
-	acts  map[string]int // key: how often it was asked
-	lose  func(in) bool  // the reply is lost, and nothing happened
-	order []string
-}
-
-func (c *replyBank) Name() string { return c.name }
-func (c *replyBank) Keyed() bool  { return true }
-func (c *replyBank) Run(ctx context.Context, v in) (out, error) {
-	k, _ := workflow.CallKey(ctx)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.lose != nil && c.lose(v) {
-		return out{}, errors.New("reply lost")
-	}
-	if c.acts[k] == 0 {
-		c.order = append(c.order, k)
-	}
-	c.acts[k]++
-	return out{N: len(c.order)}, nil
-}
-
 // A job starts an order and its worker dies; the next try says a definite no.
 // The operator resets the job: the start must go out under its old key.
 // (A start again by a parent's call keeps it: journal/children.go:100.)
