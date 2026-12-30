@@ -20,9 +20,9 @@ const maxTicks = 10_000
 
 // snippet:missed
 // takeSchedule puts a schedule into the new tables and starts the ticks after
-// since that nobody fired. input makes a run's input from its tick. fired says
-// what anybody did, the new program too, from the app's own table. Until the
-// first new worker is up it can be called again.
+// since that nobody fired. input makes a run's input from its tick, the same one
+// at each call. fired says what anybody did, the new program too, from the
+// app's own table. Until the first new worker is up it can be called again.
 func takeSchedule[In, Out any](ctx context.Context, eng *engine.Engine, flow workflow.Flow[In, Out], def workflow.ScheduleDef, input func(tick time.Time) In, since time.Time, fired func(time.Time) bool) error {
 	// PutSchedule keeps the next tick of a schedule that is there, from a call
 	// before or from a move that was called off. So delete it first.
@@ -61,6 +61,9 @@ func takeSchedule[In, Out any](ctx context.Context, eng *engine.Engine, flow wor
 // missed returns the ticks after since and before the first one of the new
 // schedule that nobody fired.
 func missed(row engine.ScheduleRow, since time.Time, fired func(time.Time) bool) ([]time.Time, error) {
+	if since.IsZero() || !since.Before(row.Next) {
+		return nil, fmt.Errorf("schedule %s: no ticks can be missed since %v", row.Def.Name, since)
+	}
 	s, err := cron.Parse(row.Def.Spec.Expr)
 	if err != nil {
 		return nil, err
@@ -191,6 +194,42 @@ func TestTakeScheduleThatIsYoung(t *testing.T) {
 	e := newEvening(t, quarter(1, 20, 40))
 	e.takeSince(1, quarter(1, 19, 50), quarter(1, 19, 15), quarter(1, 19, 30), quarter(1, 19, 45), quarter(1, 20, 0))
 	e.work(quarter(1, 20, 46), "1 20:00, 1 20:15, 1 20:30, 1 20:45")
+}
+
+// Two schedules of one flow, one of them in a zone where the full hour is half
+// past here. It was looked at from 19:30 on, which is itself a tick and does
+// not count. The other schedule's ticks are not touched.
+func TestTakeScheduleBesideAnother(t *testing.T) {
+	ctx := context.Background()
+	e := newEvening(t, quarter(1, 21, 20))
+	india, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hours := workflow.Schedule(e.report, "hours", cron.Spec{Expr: "0 * * * *", Loc: india}, time.Time{})
+	if err := e.eng.PutSchedule(ctx, e.def); err != nil {
+		t.Fatal(err)
+	}
+	none := func(time.Time) bool { return false }
+	if err := takeSchedule(ctx, e.eng, e.report, hours, func(tick time.Time) time.Time { return tick }, quarter(1, 19, 30), none); err != nil {
+		t.Fatal(err)
+	}
+	// Another input for a tick that was started is an error, not "started".
+	later := func(tick time.Time) time.Time { return tick.Add(time.Second) }
+	if err := takeSchedule(ctx, e.eng, e.report, hours, later, quarter(1, 19, 30), none); !errors.Is(err, workflow.ErrKeyConflict) {
+		t.Errorf("another input: %v, want ErrKeyConflict", err)
+	}
+	e.work(quarter(1, 21, 21), "1 20:30")
+}
+
+// A since that cannot be right is an error, not an empty list.
+func TestSinceMustBeRight(t *testing.T) {
+	row := engine.ScheduleRow{Next: quarter(1, 21, 0), Def: workflow.ScheduleDef{Name: "s", Spec: cron.Spec{Expr: "0 0 1 1 *"}}}
+	for _, since := range []time.Time{{}, quarter(1, 21, 0), quarter(2, 20, 0)} {
+		if _, err := missed(row, since, func(time.Time) bool { return false }); err == nil {
+			t.Errorf("since %v: no error", since)
+		}
+	}
 }
 
 // A limit that is reached is an error, not a shorter list.
