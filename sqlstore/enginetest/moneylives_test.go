@@ -601,6 +601,9 @@ type life struct {
 // reports each fault, each difference, and each story that no life had.
 func compareLives(t *testing.T, n int64, stories []string, live func(*testing.T, journal.InlineStore, int64) life) {
 	const workers = 8
+	if os.Getenv("WF_LIVES") == "apart" {
+		t.Skip("task test:lives runs them apart")
+	}
 	if v, err := strconv.ParseInt(os.Getenv("WF_LIVES"), 10, 64); err == nil {
 		n = v
 	}

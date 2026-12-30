@@ -31,8 +31,17 @@ tasks:
     cmds: ['go build -o /dev/null {{.MODS}}']
 
   test:
-    desc: Run the tests of every module in go.work with the race detector, two packages at a time
-    cmds: ['{{.LOCK}} go test -race -p 2 -timeout 30m {{.MODS}}']
+    desc: Run the tests of every module in go.work with the race detector, two packages at a time, but the money lives over SQL (test:lives)
+    cmds: ['WF_LIVES=apart {{.LOCK}} go test -race -p 2 -timeout 30m {{.MODS}}']
+
+  test:lives:
+    desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once
+    dir: sqlstore/enginetest
+    cmds:
+      - |
+        {{.LOCK}} sh -c 'go test -race -timeout 60m -run "^TestMoneyLives$" . & a=$!
+        go test -race -timeout 60m -run "^TestMoneyLivesOverThreeLevels$" .; b=$?
+        wait $a && exit $b'
 
   vet:
     desc: Run go vet over every module in go.work
@@ -75,6 +84,7 @@ tasks:
       - task: bin:check
       - task: vet
       - task: test
+      - cmd: '[ "${WF_LIVES:-}" = apart ] || task test:lives' # apart: a CI job of their own
       - task: bench:check
       - task: gomin
       - task: docs:wrap
