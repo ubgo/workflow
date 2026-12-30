@@ -266,7 +266,7 @@ Now the refund is certain. The run still ended with the courier's error, since n
 - **A refund that sends no key is not sent again.** Look at the provider's page. If the money did not go back, send it by hand.
 - **A refund that is done is not made again**, also not when you reset from it.
 
-A preview of a reset, and undoing a run that is already done, come with the page "Operations".
+To see what a reset would do before you do it, and to undo a run that is already done, see [Operations](../guides/operations.md).
 
 ## Pitfalls
 

@@ -1,0 +1,169 @@
+== failed
+bank: took 40 EUR for order-1
+$ workflow send r_93b885adfe0da089cdf634904fd59f71 packed '"bob"'
+send: r_93b885adfe0da089cdf634904fd59f71 is queued
+# snippet:failures
+$ workflow failures
+RUN                                 FLOW   STATUS  PIN  ATTEMPT  DUE  ERROR
+r_93b885adfe0da089cdf634904fd59f71  order  failed  1    1        -    courier#0: no driver today
+# snippet:end
+$ workflow inspect r_93b885adfe0da089cdf634904fd59f71
+run          r_93b885adfe0da089cdf634904fd59f71
+flow         order
+status       failed
+pin          1
+attempt      1
+queue        -
+key          order-1
+waiting for  -
+parent       -
+created      2027-01-04T09:00:00Z
+ended        -
+
+error (-): courier#0: no driver today
+
+what to do: The run's code returned an error it did not handle. The run has not ended: it waits for an operator.
+  1. Fix the cause, then resume it
+     Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again.
+  2. Reset it from the call that failed
+     Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had. It is refused when a child it would start again gave something back: the preview lists what stands then.
+  3. Cancel it
+     End the run here. If the work still has to happen, start a new run.
+
+# snippet:calls
+CALL          KIND    STATUS                      TRIES  ENDED                 ERROR
+charge#0      do      done                        1      2027-01-04T09:00:00Z  -
+packed#0      wait    done                        0      2027-01-04T09:00:00Z  -
+~in/packed#0  signal  done                        0      -                     -
+courier#0     do      failed (may have happened)  1      2027-01-04T09:00:00Z  no driver today
+# snippet:end
+# snippet:preview
+$ workflow reset r_93b885adfe0da089cdf634904fd59f71 --from courier#0 --preview
+reset from courier#0, attempt 2
+the run is at attempt 1, generation 1: pass --attempt 1 --generation 1 to the reset to refuse it if the run moves on
+RUNS AGAIN  KIND  WAS     NEW KEY                                                         NOTE
+courier#0   do    failed  i_55a54008ad1ba589aa210d2629c1df41/courier~h059198192cd0bba5#0  outcome unknown; sent again with no key to dedupe it
+kept: charge#0, packed#0
+# snippet:end
+# snippet:reset
+-- the courier has a driver again
+$ workflow reset r_93b885adfe0da089cdf634904fd59f71 --from courier#0 --attempt 1 --generation 1
+reset: r_93b885adfe0da089cdf634904fd59f71 is queued
+courier: booked for order-1
+$ workflow runs --status done
+RUN                                 FLOW   STATUS  PIN  ATTEMPT  DUE  ERROR
+r_93b885adfe0da089cdf634904fd59f71  order  done    1    2        -    -
+# snippet:end
+# snippet:undo
+-- Alice sends the lamp back
+not covered: [a1/courier#0 courier#0]
+undone: [charge#0] error: <nil>
+bank: gave 40 EUR back for order-1
+# snippet:end
+== changed
+bank: took 15 EUR for order-2
+# snippet:changed
+-- a deploy with one call more, still called version 1
+$ workflow send r_9e688c58a5487b8eaf69c9e1005ad0bf packed '"bob"'
+send: r_9e688c58a5487b8eaf69c9e1005ad0bf is queued
+$ workflow changed
+RUN                                 FLOW   STATUS   PIN  ATTEMPT  DUE  ERROR
+r_9e688c58a5487b8eaf69c9e1005ad0bf  order  changed  1    1        -    workflow: the code no longer matches this run's history: new call note#0 while saved call charge#0 was not reached (the history must match the code exactly: raise the flow's Version and keep the old body for waiting runs)
+# snippet:end
+$ workflow inspect r_9e688c58a5487b8eaf69c9e1005ad0bf
+run          r_9e688c58a5487b8eaf69c9e1005ad0bf
+flow         order
+status       changed
+pin          1
+attempt      1
+queue        -
+key          order-2
+waiting for  -
+parent       -
+created      2027-01-04T10:00:00Z
+ended        -
+
+error (changed): workflow: the code no longer matches this run's history: new call note#0 while saved call charge#0 was not reached (the history must match the code exactly: raise the flow's Version and keep the old body for waiting runs)
+
+what to do: The code deployed for flow order version 1 no longer makes the calls this run saved, so the run stopped at the first difference. Nothing after it ran, and nothing ran twice. A change to the calls a flow makes needs a new Version, with the old body kept for the runs that started on it.
+  1. Deploy the old body again
+     Put the body that started this run back as version 1 of order, beside the new code under a higher Version. Then resume this run: the old body finishes it.
+  2. Resume it
+     After the old body is deployed again, resume the run: its next pass runs on that body.
+  3. Move it to a version that fits
+     No other version of this flow is served now. Once one is, move the run to a version whose body makes the same calls as its history, then resume it.
+  4. Reset it from the call that differs, or from the start
+     Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had. It is refused when a child it would start again gave something back: the preview lists what stands then.
+  5. Cancel it
+     End the run here. If the work still has to happen, start a new run.
+
+CALL          KIND    STATUS   TRIES  ENDED                 ERROR
+charge#0      do      done     1      2027-01-04T10:00:00Z  -
+packed#0      wait    waiting  0      -                     -
+~in/packed#0  signal  done     0      -                     -
+# snippet:resume
+-- a deploy with the old code as version 1 and the new one as version 2
+$ workflow resume --all --status changed --dry-run
+dry run: 1 runs match, nothing changed
+$ workflow resume r_9e688c58a5487b8eaf69c9e1005ad0bf
+resume: r_9e688c58a5487b8eaf69c9e1005ad0bf is queued
+courier: booked for order-2
+$ workflow changed
+RUN  FLOW  STATUS  PIN  ATTEMPT  DUE  ERROR
+# snippet:end
+== pause
+# snippet:pause
+$ workflow pause --flow order
+pause: flow order
+$ workflow queues
+QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
+       1       0        0        0       0        2027-01-04T11:00:00Z  false
+# snippet:end
+# snippet:move
+$ workflow versions
+FLOW   PIN  RUNS  SERVED  OLDEST DUE
+order  1    1     true    2027-01-04T11:00:00Z
+$ workflow move r_8666683506aacd900bbd5a74ac4edf68 2
+move: r_8666683506aacd900bbd5a74ac4edf68 is queued
+$ workflow versions
+FLOW   PIN  RUNS  SERVED  OLDEST DUE
+order  2    1     true    2027-01-04T11:00:00Z
+# snippet:end
+$ workflow pauses
+QUEUE  FLOW
+-      order
+# snippet:unpause
+$ workflow unpause --flow order
+unpause: flow order
+bank: took 5 EUR for order-3
+$ workflow queues
+QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
+       0       0        1        0       0        -           false
+# snippet:end
+== limit
+# snippet:limit
+$ workflow queues
+QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
+       1       0        1        0       0        2027-01-04T12:00:00Z  false
+# snippet:end
+-- back to the hundred of the code
+bank: took 7 EUR for order-4
+$ workflow queues
+QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
+       0       0        2        0       0        -           false
+== cancel
+# snippet:cancel
+$ workflow cancel --all --flow order --status waiting --dry-run
+dry run: 2 runs match, nothing changed
+$ workflow cancel --all --flow order --status waiting
+2 matched, 2 changed, 0 failed
+$ workflow queues
+QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
+# snippet:end
+# snippet:nodes
+$ workflow nodes
+NODE    SEEN                  FLOWS
+desk-1  2027-01-04T13:00:00Z  order[1 2]
+$ workflow health
+ok: true at 2027-01-04T13:00:00Z
+# snippet:end
