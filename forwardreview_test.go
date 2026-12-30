@@ -252,3 +252,187 @@ func TestForwardDeclinedRefundOfTwoGenerations(t *testing.T) {
 		t.Errorf("the plan said yes, and the write stops: %v\n%s", v.Err.Msg, z.dump())
 	}
 }
+
+// again runs an order, resets it from its refund and runs it once more.
+func (z *scripted) again(t *testing.T, order workflow.Flow[string, string]) {
+	t.Helper()
+	_, _ = z.run(order)
+	if err := z.reset(journal.ResetRequest{From: "refund#0"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = z.run(order)
+}
+
+// A refund that is a plain job: made again it finds the bank closed,
+// never reads its key and ends done; the order gives a credit too.
+func TestForwardRefundJobLeftOutThenACredit(t *testing.T) {
+	z := newScripted(t)
+	refund := workflow.Define("refund", func(ctx workflow.Ctx, v string) (string, error) {
+		if z.next("bank") == "closed" {
+			return "closed", nil
+		}
+		return z.act(ctx, "back", v)
+	})
+	order := z.chargeThen(func(ctx workflow.Ctx, v string) error {
+		how, err := workflow.Call(ctx, "refund", refund, v)
+		if err == nil && how == "closed" {
+			_, err = z.do(ctx, "credit", v)
+		}
+		return err
+	})
+	z.script("courier", "no")
+	z.script("bank", "open", "closed")
+	z.script("back", "made, lost")
+	z.again(t, order)
+	v, _ := z.st.View(bg, "o")
+	if n := z.count("back 1") + z.count("credit 1"); n != 1 {
+		t.Errorf("given back %d times, the order is %s: %v\n%s", n, v.Status, v.Err, z.dump())
+	}
+}
+
+// A refund job that continues as new.
+func TestForwardRefundJobOfALaterGeneration(t *testing.T) {
+	z := newScripted(t)
+	self := workflow.Ref[string, string]("refund")
+	refund := workflow.Define("refund", func(ctx workflow.Ctx, v string) (string, error) {
+		if a := z.next("list" + v); a != "" {
+			if _, err := z.act(ctx, "back", a); err != nil {
+				return "", err
+			}
+		}
+		if v == "1" {
+			return "", self.ContinueAsNew(ctx, "2")
+		}
+		return "", nil
+	})
+	order := z.chargeThen(func(ctx workflow.Ctx, v string) error {
+		_, err := workflow.Call(ctx, "refund", refund, "1")
+		return err
+	})
+	z.script("courier", "no")
+	z.script("list1", "90", "")
+	z.script("list2", "90")
+	z.script("back", "made, lost")
+	z.again(t, order)
+	v, _ := z.st.View(bg, "o")
+	if n := z.count("back 90"); n != 1 {
+		t.Errorf("refunded %d times, the order is %s: %v\n%s", n, v.Status, v.Err, z.dump())
+	}
+}
+
+// The new shape writes an Event first. It is stopped before it sends anything,
+// and rolled back it can never be made again.
+func TestForwardStoppedAfterAnEventThenRolledBack(t *testing.T) {
+	for _, jobFirst := range []bool{true, false} {
+		z := newScripted(t)
+		job := func(say bool) workflow.Flow[string, string] {
+			return workflow.Define("refund", func(ctx workflow.Ctx, v string) (string, error) {
+				if say {
+					_ = workflow.Event(ctx, "note", "refunding")
+				}
+				return z.act(ctx, "back", v)
+			})
+		}
+		flow := func(say bool) workflow.Flow[string, string] {
+			return workflow.Define("refund", func(ctx workflow.Ctx, v string) (string, error) {
+				if say {
+					_ = workflow.Event(ctx, "note", "refunding")
+				}
+				return z.do(ctx, "back", v)
+			})
+		}
+		was, next := job(false), flow(true)
+		if !jobFirst {
+			was, next = flow(false), job(true)
+		}
+		refund := was
+		order := z.chargeThen(func(ctx workflow.Ctx, v string) error {
+			_, err := workflow.Call(ctx, "refund", refund, v)
+			return err
+		})
+		z.script("courier", "no")
+		z.script("back", "made, lost")
+		_, _ = z.run(order)
+		refund = next
+		if err := z.reset(journal.ResetRequest{From: "refund#0"}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = z.run(order)
+		refund = was
+		if err := z.reset(journal.ResetRequest{From: "refund#0"}); err != nil {
+			t.Errorf("job first %v: rolled back, and the refund cannot be made again: %v\n%s", jobFirst, err, z.dump())
+		}
+	}
+}
+
+// The way on of a child after the parent was reset from a later call: the payment's call stays
+// from attempt 1, and its end is taken all the same.
+func TestForwardWayOnOfAChildTakenInAnOlderAttempt(t *testing.T) {
+	z := newScripted(t)
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
+		if _, err := z.do(ctx, "card", v); err != nil {
+			return "", err
+		}
+		ref, _ := workflow.LastCall(ctx)
+		if _, err := z.step(ctx, "label"); err != nil {
+			_, _ = z.do(workflow.Compensating(ctx, ref), "back", v)
+			return "", err
+		}
+		return "", nil
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) {
+		_, _ = workflow.Call(ctx, "pay", pay, v)
+		return z.step(ctx, "close")
+	})
+	z.script("label", "no")
+	z.script("back", "lost")
+	z.script("close", "no", "no")
+	_, _ = z.run(order)
+	if err := z.reset(journal.ResetRequest{From: "close#0"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = z.run(order)
+	v, _ := z.st.View(bg, "o")
+	id := v.Children[0].Run
+	k, _ := z.st.View(bg, id)
+	read := func(id workflow.RunID) (journal.View, error) { return z.st.View(bg, id) }
+	_, err := journal.PlanReset(k, journal.ResetRequest{From: "label#0"}, read)
+	var no *journal.ForwardError
+	if !errors.As(err, &no) {
+		t.Fatal(err)
+	}
+	b, err := z.st.Begin(bg, journal.BeginRequest{Run: id, Operator: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := z.st.Reset(bg, id, b.Lease, journal.ResetRequest{From: "back#0"}); err != nil && len(no.Ways) > 1 {
+		t.Errorf("way on %q, and following it: %v", no.Ways[0], err)
+	}
+}
+
+// A refund flow that stopped as changed is told to be let end, and never does.
+func TestForwardLetThisEndOfARunThatStopped(t *testing.T) {
+	z := newScripted(t)
+	refund := workflow.Define("refund", func(ctx workflow.Ctx, v string) (string, error) {
+		much, err := z.step(ctx, "much")
+		if err != nil {
+			return "", err
+		}
+		return z.do(ctx, "back", much)
+	})
+	order := z.chargeThen(func(ctx workflow.Ctx, v string) error {
+		_, err := workflow.Call(ctx, "refund", refund, v)
+		return err
+	})
+	z.script("courier", "no")
+	z.script("much", "90", "85")
+	z.script("back", "made, lost")
+	z.again(t, order)
+	_, err := z.plan(journal.ResetRequest{From: "courier#0"})
+	v, _ := z.st.View(bg, "o")
+	for _, l := range v.Children {
+		if k, _ := z.st.View(bg, l.Run); k.Status != journal.RunChanged || !strings.Contains(err.Error(), "finish by hand, or on code that fits its history, what stopped before it had given something back: refund#0") {
+			t.Errorf("the refund stopped as changed and ends only by a person: %v", err)
+		}
+	}
+}

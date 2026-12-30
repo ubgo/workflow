@@ -535,12 +535,22 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out.Began = p.began && !(p.unmade && len(p.recs) == 0) // stopped at its first call or key: it sent nothing
-	if out.Began && p.flowCall == "" {                     // a plain job's: exactly one of the two, however the pass ended
+	out.Began = p.began && !(p.unmade && !p.ranAny()) // stopped at its first call or key: it sent nothing
+	if out.Began && p.flowCall == "" {                // a plain job's: exactly one of the two, however the pass ended
 		out.BodyKeyed = p.body.read.Load()
 		out.BodyUnsure = !out.BodyKeyed
 	}
 	return out
+}
+
+// ranAny reports whether a call that runs or waits is saved (p.mu held).
+func (p *pass) ranAny() bool {
+	for _, r := range p.recs {
+		if r.RunsOrWaits() {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *pass) ending(end bodyEnd) journal.PassResult {
@@ -657,7 +667,7 @@ func (p *pass) forgotten() error {
 // isMade reports whether this attempt made an owed call again (p.mu held).
 func (p *pass) isMade(o journal.OwedCall) bool {
 	if o.Key == journal.FromBody { // the body that did it runs again, unless it is a flow now
-		return p.flowCall == ""
+		return p.flowCall == "" && p.body.read.Load()
 	}
 	if o.Request == "" {
 		return false

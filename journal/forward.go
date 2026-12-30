@@ -30,13 +30,14 @@ const (
 	EffectMayStand       EffectState = "may stand"
 	EffectGivenBack      EffectState = "given back"
 	EffectMayBeGivenBack EffectState = "may be given back"
-	EffectRuns           EffectState = "still runs"                         // a run that may still act
-	EffectGivesBack      EffectState = "still runs, to give something back" // a run of a compensation that has not ended
-	EffectGone           EffectState = "gone"                               // a run nobody can read any more
+	EffectRuns           EffectState = "still runs"                                 // a run that may still act
+	EffectGivesBack      EffectState = "still runs, to give something back"         // a run of a compensation that has not ended
+	EffectHalfGivenBack  EffectState = "stopped before it had given something back" // one that stopped as changed: it goes on only on code that fits
+	EffectGone           EffectState = "gone"                                       // a run nobody can read any more
 )
 
 // Effect is one thing a run, or a run below it, did or may have done, or, with
-// EffectRuns, EffectGivesBack and EffectGone, a whole run there.
+// EffectRuns, EffectGivesBack, EffectHalfGivenBack and EffectGone, a whole run there.
 type Effect struct {
 	Run  RunID
 	Path string // the calls that lead to the run; "" for the run itself
@@ -450,7 +451,9 @@ func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next m
 // held to its own call alone: other things given back beside it are no reason to
 // leave it half done.
 func (p *ResetPlan) gaveBackAbove(v View, read ReadRun) (why []string, err error) {
+	part := v.Parent != nil && v.Parent.Undoing
 	for v.Parent != nil {
+		at, named := ParseAddress(v.Parent.Address)
 		if read == nil {
 			return nil, fmt.Errorf("%w: a plan of a child needs a way to read the run above it", ErrMisuse)
 		}
@@ -472,11 +475,11 @@ func (p *ResetPlan) gaveBackAbove(v View, read ReadRun) (why []string, err error
 				for _, u := range own {
 					why = append(why, fmt.Sprintf("%s of run %s, above this one, %s %s, which leads here", u.Key, up.Run, u.said(), l.Record))
 				}
-				if v.Parent.Undoing || call.Compensates != "" {
+				if part || call.Compensates != "" || named && (at.Key != call.Key || at.Attempt != call.Attempt) {
 					continue
 				}
 				for _, u := range up.ofGeneration(s.Instance) {
-					before := !u.first.IsZero() && u.first.Before(call.Started)
+					before := u.first.Before(call.Started) && !u.first.IsZero() || u.Seq != 0 && u.Seq < call.Seq
 					if !before && !slices.ContainsFunc(own, func(o undoing) bool { return o.Key == u.Key && o.asks() == u.asks() }) {
 						why = append(why, fmt.Sprintf("%s of run %s, above this one, %s %s after it made %s, which leads here", u.Key, up.Run, u.said(), u.Compensates, l.Record))
 					}
@@ -589,7 +592,7 @@ func (v View) endTaken(read ReadRun) (taken bool, unless string, err error) {
 	}
 	a, ok := ParseAddress(v.Parent.Address)
 	switch {
-	case up.Status == RunCancelled || !ok || a.Instance != up.Instance || a.Attempt != up.Attempt:
+	case up.Status == RunCancelled || !ok || a.Instance != up.Instance || up.stretches()[0].record(a.Key).Attempt != a.Attempt:
 		return false, "", nil
 	case v.Parent.Size > 0:
 		return false, fmt.Sprintf(", unless run %s took the end of this one", up.Run), nil
@@ -599,7 +602,7 @@ func (v View) endTaken(read ReadRun) (taken bool, unless string, err error) {
 
 // newRun is the way on that is always there, and its price.
 func (p *ResetPlan) newRun(v, top View, effects []Effect) string {
-	var stands, runs, gives, unsure []string
+	var stands, runs, gives, half, unsure []string
 	called := names(effects)
 	for i, e := range effects {
 		if e.State == EffectMayBeGivenBack {
@@ -612,6 +615,8 @@ func (p *ResetPlan) newRun(v, top View, effects []Effect) string {
 			runs = append(runs, called[i])
 		case EffectGivesBack:
 			gives = append(gives, called[i])
+		case EffectHalfGivenBack:
+			half = append(half, called[i])
 		}
 	}
 	s, one := "start a new run", "this one"
@@ -625,6 +630,9 @@ func (p *ResetPlan) newRun(v, top View, effects []Effect) string {
 	var first []string  // in the order in which they are safe
 	if len(gives) > 0 { // a cancel, also of the run above it, would leave it half done
 		first = append(first, "let this end, which still gives something back: "+some(gives, ", "))
+	}
+	if len(half) > 0 {
+		first = append(first, "finish by hand, or on code that fits its history, what stopped before it had given something back: "+some(half, ", "))
 	}
 	if len(unsure) > 0 {
 		first = append(first, "ask the provider what became of "+some(unsure, ", "))
@@ -721,7 +729,11 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 	// still be at it.
 	_, err = below(root, top, "", map[RunID]bool{}, func(x View, at string) bool {
 		if x.Status.live() && x.Parent != nil && x.Parent.Undoing && x.Run != top {
-			out = append(out, Effect{Run: x.Run, Path: at, Attempt: x.Attempt, State: EffectGivesBack})
+			state := EffectGivesBack
+			if x.Status == RunChanged {
+				state = EffectHalfGivenBack
+			}
+			out = append(out, Effect{Run: x.Run, Path: at, Attempt: x.Attempt, State: state})
 		}
 		return false
 	}, func(RunID, string) bool { return false })
