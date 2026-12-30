@@ -1,0 +1,75 @@
+# Known limits
+
+What the library does not do, and the numbers at which it stops. Read it once before you choose it, and again before you go to production. Every line was checked against the code.
+
+## Numbers
+
+| What | Limit | Can you change it |
+|---|---|---|
+| Records in the history of a run | 20,000 | [`History`](https://pkg.go.dev/github.com/ubgo/workflow/engine#History), up to 99,999 |
+| Size of that history | 32 MB | [`History`](https://pkg.go.dev/github.com/ubgo/workflow/engine#History) |
+| Length of a call's id | 128 bytes | no |
+| Length of a run's key | 255 bytes | no |
+| How often a call may be put off with `Snooze` | 100 times | no |
+| Crashes while a call runs, until it fails | 5 | [`MaxReclaims`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxReclaims) |
+| Missed ticks started at once by `FireAll` | 32, the rest right after | no |
+| How long a kept key is kept, when runs are pruned | 90 days | [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) |
+| Payloads encrypted with one key | 2^32 | change the key before |
+
+A run that reaches the size of its history fails, and says so. There is no warning before. A flow that lives for months should go on in a fresh history now and then, see [Runs that live for months](../concepts/waiting.md#runs-that-live-for-months).
+
+## A call can happen twice
+
+- **A worker that dies in a call** leaves it open. Nobody knows whether the work happened, so the next worker does it again. Send the [call key](../concepts/flows-and-calls.md#callkey-why-a-call-can-run-twice) to the other side, and it can drop the repeat. When it knows no keys, the work can be done twice.
+- **A provider forgets keys**, often after a day. A retry that comes later is a new request there. See [After the provider forgot](../guides/payment-provider.md#after-the-provider-forgot).
+- **A reset makes calls again.** Its preview names the calls that did something outside.
+- **Work outside a saved call is not protected.** A mail sent from the flow function itself goes out on every pass.
+
+## Calls and time
+
+- **A timeout ends the waiting, not the work.** Go cannot stop a function from outside. An action that ignores its ctx works on after the timeout, and its goroutine stays until it returns. Pass the ctx on to everything that takes one.
+- **The timeout of an action counts real time**, also in a test with a fake clock.
+- **A long history is slow.** Every pass reads all of it, so each new call costs a little more than the one before. A few hundred calls are no problem. For thousands of items, use [child runs](../concepts/children.md#many-children-spawn).
+
+## Flows
+
+- **The code between calls must decide the same each time.** If it does not, the run stops as `changed`. [Determinism](../concepts/determinism.md) has the rule, and the tools find most mistakes, not all.
+- **A branch made with `Go` cannot wait.** No sleep, no signal, no child in it. Use child runs.
+- **A `defer` runs at every pause**, not only at the end.
+- **No cleanup after a cancel.** A cancelled run ends where it is, and the flow does not run once more to tidy up. When a stop must give something back, use a signal for it, and `Select`.
+- **A group of children cannot be given back as one.** `Compensating` refuses a `Spawn`. Let each child give back its own work. The same goes for two different child flows that run side by side, since both need a `Spawn`.
+- **After something was given back, a run only goes forward.** No reset goes back over a refund. Start a new run.
+- **A rehearsal cannot become the real run.** It is a run of its own.
+
+## Failed runs
+
+- **They wait for a person.** Nothing starts a failed or changed run again by itself, and the retention does not delete it. It keeps its key all that time.
+- **Old code has to stay.** While runs of an old version wait, their code must be in a worker. After a rollback, runs that the new version started wait until it is back, or until somebody moves them.
+
+## Storage
+
+- **Memory, files, SQLite and Postgres.** Nothing else, and MySQL is refused. You can [write a backend](../layers/backends.md#write-one).
+- **Memory keeps nothing** after the process.
+- **The file store needs Unix**, wakes nothing by itself, and runs a run in one process at a time.
+- **Runs do not move** from one backend to another. Let them finish first.
+- **SQLite with `modernc.org/sqlite`** needs v1.46.1 or later.
+- **Listening on Postgres** needs the pgx driver and a connection of its own, and does not work behind a pooler in transaction mode. Without it, workers look once a second.
+- **One busy key goes through one row.** All runs with the same key in [`LimitBy`](../start/workers.md#queues-and-limits) take turns at one row of the database. For very many short runs a second, use more keys, or no limit.
+- **A start in your own transaction can meet a deadlock**, as any two transactions on a database can. The library repeats its own transactions. It cannot repeat yours, so run it again.
+- **The outbox may deliver a start twice.** The key makes one run of it, for as long as the run or its kept key is there.
+- **Without retention nothing is deleted.** Set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention).
+
+## Security
+
+- **Histories saved for the check before a deploy are not encrypted.** Make them in tests, with made-up people.
+- **Error texts are saved in plain**, also when payloads are encrypted. See [Secrets](../concepts/secrets.md#error-text-is-saved-in-plain).
+- **An old encryption key must stay** as long as a run that was saved with it.
+
+## Tools
+
+- `workflowvet` does not see that the keys of a map were collected into a list and used unsorted. Silence from it is not a proof.
+- `workflowtest.Check` sees only the path that the test takes.
+
+## From v0.2
+
+Both versions have the same module path, so a program moves all its flows in one release. Runs, keys and locks of v0.2 are not seen by v0.3. The steps are in [Moving from v0.2](../guides/moving-from-v0.2.md#the-order-of-a-move), with the list of what v0.3 does not have.
