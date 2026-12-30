@@ -108,3 +108,32 @@ jobs:
           version: 3.x
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - run: task test:onsql
+
+  recorder:
+    name: recorder on ${{ matrix.db }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {db: postgres, image: "postgres:18", port: "5432:5432", health: "pg_isready -U postgres"}
+          - {db: mysql, image: "mysql:8", port: "3306:3306", health: "mysqladmin ping -h localhost -pworkflow"}
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env: {POSTGRES_PASSWORD: workflow, POSTGRES_DB: workflow_test, MYSQL_ROOT_PASSWORD: workflow, MYSQL_DATABASE: workflow}
+        ports: ["${{ matrix.port }}"]
+        options: --health-cmd "${{ matrix.health }}" --health-interval 2s --health-retries 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with: {go-version-file: go.work, cache: true}
+      - name: tests, none of this database skipped
+        shell: bash
+        run: |
+          [ "$DB" = postgres ] && export WFTEST_PG_DSN='postgres://postgres:workflow@localhost:5432/workflow_test?sslmode=disable'
+          [ "$DB" = mysql ] && export WFTEST_MYSQL_DSN='root:workflow@tcp(localhost:3306)/workflow?parseTime=true'
+          go test -race -v -timeout 20m ./recorder/sqlrecorder/sqltest/... | tee out.txt
+          ! grep -E -- "--- SKIP.*$DB" out.txt
+        env: {DB: "${{ matrix.db }}"}
