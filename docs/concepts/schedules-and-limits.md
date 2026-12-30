@@ -223,7 +223,7 @@ A run takes all its places or none when it first starts. The second payout of al
 
 Later it may hold some and need others: it slept and gave one back, or it continues with another input. If a place it needs is taken, it keeps those it has and waits, so no other run of its conversation gets in between. There is one exception. If a run that has the needed place is itself stuck waiting for another one, the first run gives back everything it holds and starts to wait anew. So two runs never wait for each other for ever.
 
-Many waiting runs of one key do not hold up a run of another key.
+Many waiting runs of one key do not hold up a run of another key. A run that found its key full keeps its turn: it goes before the runs that came or woke later.
 
 **A key is shared by every flow that makes the same text.** That is useful when two flows call the same bank. It is a surprise when two flows both use the bare number of a customer. Put a word in front, as in `"seller:"`.
 

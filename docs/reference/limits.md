@@ -56,6 +56,8 @@ A run that reaches the size of its history fails, and says so. There is no warni
 - **Listening on Postgres** needs the pgx driver and a connection of its own, and does not work behind a pooler in transaction mode. Without it, workers look once a second.
 - **One busy key goes through one row.** All runs with the same key in [`LimitBy`](../start/workers.md#queues-and-limits) take turns at one row of the database. For very many short runs a second, use more keys, or no limit.
 - **A start in your own transaction can meet a deadlock**, as any two transactions on a database can. The library repeats its own transactions. It cannot repeat yours, so run it again.
+- **Keep the transaction you start a run in much shorter than the workers' lease** (30 seconds by default). A start with [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) locks its limit until you commit, and a run that has a place there cannot renew its lease or end meanwhile. A start that makes no run locks nothing. On SQLite any open write transaction holds up every worker.
+- **On Postgres that transaction must be read committed**, the default. With repeatable read or serializable the start is refused: it would read the limit as it was before.
 - **The outbox may deliver a start twice.** The key makes one run of it, for as long as the run or its kept key is there.
 - **Without retention nothing is deleted.** Set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention).
 
