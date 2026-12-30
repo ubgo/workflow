@@ -213,6 +213,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 			return journal.Observed{Left: journal.PassLeaseLost}
 		}
 		p.e.logf(slog.LevelWarn, "settle failed", "run", p.id, "err", err)
+		p.e.tooManyLeft(ctx, p.id, set, err)
 		return journal.Observed{Left: journal.PassSettleFailed}
 	}
 	p.e.wake.Notify()
