@@ -125,10 +125,15 @@
 /workflowvet/cmd/workflowvet/workflowvet
 /examples/internal/bincheck/bincheck
 /examples/internal/depcheck/depcheck
+/examples/internal/doccheck/mdcells/mdcells
 /examples/internal/doccheck/mdlinks/mdlinks
 /examples/internal/doccheck/mdwrap/mdwrap
+/examples/internal/doccheck/pagewords/pagewords
+/examples/internal/doccheck/readmeversion/readmeversion
+/examples/internal/doccheck/retired/retired
 /examples/internal/doccheck/snippets/snippets
 /examples/internal/doccheck/words/words
+/examples/internal/tagdiff/tagdiff
 /legacy/examples/job-guards/job-guards
 /legacy/examples/label-search/label-search
 /legacy/examples/latest-only/latest-only

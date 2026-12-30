@@ -36,6 +36,8 @@ jobs:
       WFTEST_PG_DSN: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # api:compare and migrations:compare read the last tags
       - uses: actions/setup-go@v6
         with:
           # setup-go takes go.work's toolchain line (go1.27.4), the release

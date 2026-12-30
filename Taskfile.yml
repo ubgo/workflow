@@ -93,7 +93,7 @@ tasks:
         done
 
   check:
-    desc: The gate - gofmt, no compiled program in the tree, vet, race tests, the Go minimum per module, unwrapped Markdown, forbidden words
+    desc: The gate - gofmt, no compiled program in the tree, vet, race tests, the Go minimum per module, the API and the tables against the last tag, the checks of the docs
     cmds:
       - task: fmt:check
       - task: bin:check
@@ -102,10 +102,27 @@ tasks:
       - cmd: '[ "${WF_LIVES:-}" = apart ] || task test:lives' # apart: a CI job of their own
       - task: bench:check
       - task: gomin
+      - task: api:compare
+      - task: migrations:compare
       - task: docs:wrap
       - task: docs:links
       - task: docs:snippets
       - task: docs:words
+      - task: docs:cells
+      - task: docs:length
+      - task: docs:retired
+      - task: docs:version
+
+  # Both compare with the last tag from v0.3.0 on; before that there is nothing
+  # to compare. A change that breaks passes once CHANGELOG.md has an "### Upgrade"
+  # heading for it and no patch version.
+  api:compare:
+    desc: Fail when an exported name was removed or changed since the last tag and the changelog does not prepare a new minor version
+    cmds: ['go run ./examples/internal/tagdiff api']
+
+  migrations:compare:
+    desc: Fail when the tables (testdata/schema of each package that owns some) changed since the last tag and the changelog does not prepare a new minor version
+    cmds: ['go run ./examples/internal/tagdiff schema']
 
   bench:
     desc: Run the benchmark of sqlstore against River on one Postgres (BENCH_PG_DSN or BENCH_PG_DSN_FILE), Markdown rows on stdout; never part of check
@@ -166,3 +183,20 @@ tasks:
         else echo "docs:words: no word list, skipped"; exit 0; fi
         export DOCCHECK_WORDS
         git ls-files --cached --others --exclude-standard -z -- '*.go' ':!bench/*' 'docs/*.md' README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md | xargs -0 go run ./examples/internal/doccheck/words -words-env DOCCHECK_WORDS
+
+  docs:cells:
+    desc: Fail when a table row has another number of cells than its header, or a cell has more words than a table can carry
+    cmds: ['go run ./examples/internal/doccheck/mdcells docs examples README.md CONTRIBUTING.md SECURITY.md']
+
+  docs:length:
+    desc: Fail when a page has more than twice the words it was planned with
+    cmds: ['go run ./examples/internal/doccheck/pagewords docs examples README.md']
+
+  docs:retired:
+    desc: Fail when a page or a Go comment uses a name of v0.2 that is gone, or states a rule the library dropped
+    cmds:
+      - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!legacy' ':!*/testdata/*' ':!.lore' ':!.ds' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' | xargs -0 go run ./examples/internal/doccheck/retired
+
+  docs:version:
+    desc: Fail when the README names another version of a module than the newest in the changelog
+    cmds: ['go run ./examples/internal/doccheck/readmeversion README.md']

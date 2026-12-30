@@ -1,5 +1,7 @@
 # Contributing to ubgo/workflow
 
+> **v0.3 is being built on this branch.** This page still describes v0.2 in many places, and some tasks it names are now only in [legacy/](legacy/README.md). `task --list` prints the tasks of today.
+
 ## The gate
 
 ```sh
@@ -62,6 +64,17 @@ The backend suites need their server, so a change to a driver is also run agains
 | `task sqlstore:test:mysql` | sqlstore race tests on SQLite and MySQL 8 (a throwaway server from `sqlstore/compose.yml` on 127.0.0.1:33072, removed after the run, pass or fail) |
 | `task hatchet:test:live` | The conformance suite plus the run-finished, batch, batch coordinator and crash live tests against a running Hatchet engine |
 
+### Compare with the last release
+
+A patch release takes nothing away: a removed or changed exported name, and any change of the tables, needs a new minor version and an `### Upgrade` heading in `CHANGELOG.md` that says what to do.
+
+| Command | What it does | When |
+|---|---|---|
+| `task api:compare` | Compares the exported API of each tagged module with its last tag, and fails on a removal the changelog does not prepare | After changing an exported name; `check` runs it |
+| `task migrations:compare` | The same for the tables, read from `testdata/schema` of each package that owns some | After changing a table; `check` runs it |
+
+Both compare with tags from v0.3.0 on, and say so when there is none. After a change of a table, write its files again with `WFTEST_UPDATE_SCHEMA=1 go test -run TestSchemaFiles . ./outbox` in `sqlstore`, and raise the package's `Generation` when the last tag has other tables.
+
 ### Step 3: check the docs
 
 The guides copy their Go code from the example programs, so a snippet cannot drift from code that compiles and runs. An example marks a region with `// snippet:<name>` and `// snippet:end`; a guide puts `<!-- snippet: examples/<name>/main.go#<region> -->` on the line before the code fence.
@@ -73,6 +86,10 @@ The guides copy their Go code from the example programs, so a snippet cannot dri
 | `task docs:wrap` | Fails on hard-wrapped Markdown: every paragraph, bullet and table row is one physical line | After editing Markdown |
 | `task docs:links` | Fails when a relative link or `#anchor` in `README.md`, `docs/` or `examples/` does not resolve | After renaming a heading or moving a page |
 | `task docs:words` | Fails when a word from a private list appears in the public Markdown or Go files; skipped when no list is set | Run by the maintainers |
+| `task docs:cells` | Fails when a table row has another number of cells than its header (write `\|` for a bar inside a cell), or a cell has more than 40 words | After editing a table; `check` runs it |
+| `task docs:length` | Fails when a page has more than twice the words it was planned with; the plan is in `examples/internal/doccheck/pagewords` | After writing on a page; `check` runs it |
+| `task docs:retired` | Fails when a page or a Go comment uses a name of v0.2 that is gone, or states a rule the library dropped. A line that says "v0.2" is about that version and passes | After writing a page or a comment; `check` runs it |
+| `task docs:version` | Fails when `README.md` names another version of a module than the newest in `CHANGELOG.md` | With a release; `check` runs it |
 | `task docs:drift` | Fails when code a doc sentence cites changed since the sentence was checked (needs `ds`) | Before proposing; `check` runs it |
 | `task docs:def -- <file>#<Symbol> [stable\|api] [--label <label>]` | Gives the declaration a docsync id (a `//ds:def` directive, which godoc hides) and prints it; idempotent, one writer at a time under `flock` (needs `ds`) | When a sentence you write states what library code does: link the name it already uses to that id with a `ds:block` link, as the guides do; `stable` for behaviour, defaults and lists, `api` for a type's or function's shape |
 
@@ -84,7 +101,7 @@ go run ./examples/internal/doccheck/snippets -root . -sync docs/reliability/fail
 
 ## The gate in detail
 
-`task check` runs, in order: `fmt:check`, `bin:check`, `vet`, `test`, `gomin`, `deps:check`, `docs:wrap`, `docs:links`, `docs:snippets`, `docs:words`, `docs:drift`. It stops at the first failure.
+`task check` runs, in order: `fmt:check`, `bin:check`, `vet`, `test`, `test:lives`, `bench:check`, `gomin`, `api:compare`, `migrations:compare`, `docs:wrap`, `docs:links`, `docs:snippets`, `docs:words`, `docs:cells`, `docs:length`, `docs:retired`, `docs:version`. It stops at the first failure.
 
 ## The rules a change is reviewed against
 
