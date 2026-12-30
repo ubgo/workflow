@@ -1,0 +1,254 @@
+package engine_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
+)
+
+// slowCreate is a backend that takes perChild for each child, and as a store with
+// row locks does, lets no renewal through while it writes. before, when not nil, is called
+// at each Create of children, from 1, and refuses it with an error.
+type slowCreate struct {
+	*memory.Backend
+	row      sync.Mutex // the parent's
+	perChild time.Duration
+	creates  atomic.Int64
+	before   func(nth int64) error
+}
+
+func (b *slowCreate) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+	if runs[0].Parent == nil {
+		return b.Backend.Create(ctx, runs...)
+	}
+	if n := len(runs); n > 100 {
+		return nil, fmt.Errorf("one Create of %d children", n)
+	}
+	if nth := b.creates.Add(1); b.before != nil {
+		if err := b.before(nth); err != nil {
+			return nil, err
+		}
+	}
+	b.row.Lock()
+	defer b.row.Unlock()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(time.Duration(len(runs)) * b.perChild):
+	}
+	return b.Backend.Create(ctx, runs...)
+}
+
+func (b *slowCreate) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+	b.row.Lock()
+	defer b.row.Unlock()
+	return b.Backend.Renew(ctx, run, l, d)
+}
+
+// fanOut spawns n children and answers how many were done.
+func fanOut(ran *atomic.Int64) (parent, child workflow.Flow[int, int]) {
+	child = workflow.Define("kid", func(_ workflow.Ctx, i int) (int, error) { ran.Add(1); return i, nil })
+	return workflow.Define("fan", func(ctx workflow.Ctx, n int) (int, error) {
+		in := make([]int, n)
+		for i := range in {
+			in[i] = i
+		}
+		g, err := workflow.Spawn(ctx, "kids", child, in, workflow.CountsOnly())
+		if err != nil {
+			return 0, err
+		}
+		all, err := workflow.Wait(ctx, "all", g.Done())
+		return all.Succeeded, err
+	}), child
+}
+
+// The start of a group may take longer than the lease: the pass renews it
+// meanwhile, and starts every child. In one Create it would be cut off after a
+// lease, and never get further than that.
+func TestAGroupStartsLongerThanALease(t *testing.T) {
+	const lease, n = 3 * time.Second, 1500
+	r := newRig(t, engine.Lease(lease))
+	be := &slowCreate{Backend: r.be, perChild: 2 * lease / n}
+	var left []journal.PassLeft
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(lease), engine.GiveBackDelay(time.Millisecond),
+		engine.Observe(func(o journal.Observed) {
+			if o.Flow == "fan" && o.Left != "" {
+				left = append(left, o.Left)
+			}
+		}))
+	var ran atomic.Int64
+	parent, child := fanOut(&ran)
+	r.worker(eng, []workflow.Definition{parent, child}, engine.Slots(4))
+	h, err := parent.Start(r.ctx, eng, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.Result(r.ctx); err != nil || got != n {
+		t.Fatalf("the parent saw %d of %d children done, %v; its passes ended: %v; log:\n%s", got, n, err, left, r.log)
+	}
+	if ran.Load() != n {
+		t.Errorf("%d child bodies ran, want %d", ran.Load(), n)
+	}
+	if s := r.log.String(); strings.Contains(s, "gave the run back") {
+		t.Errorf("a pass was cut off while it started the children:\n%s", s)
+	}
+}
+
+// interrupted is a rig whose nth Create of children first does what during says.
+func interrupted(t *testing.T, n int64, giveBack time.Duration, during func() error) (*rig, *engine.Engine) {
+	r := newRig(t)
+	be := &slowCreate{Backend: r.be, before: func(nth int64) error {
+		if nth == n {
+			return during()
+		}
+		return nil
+	}}
+	return r, engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.GiveBackDelay(giveBack))
+}
+
+// kidsBy counts the runs of the children by status.
+func kidsBy(r *rig) map[journal.RunStatus]int {
+	by := map[journal.RunStatus]int{}
+	var after workflow.RunID
+	for {
+		p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "kid", After: after})
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		for _, k := range p.Runs {
+			by[k.Status]++
+		}
+		if after = p.Next; after == "" {
+			return by
+		}
+	}
+}
+
+var errNetwork = errors.New("the network is gone")
+
+// A pass that ends between two parts of a group leaves the children it made; the
+// next one makes the rest, and no child twice.
+func TestAGroupGoesOnFromTheChildrenThatAreThere(t *testing.T) {
+	const n = 450
+	r, eng := interrupted(t, 3, 300*time.Millisecond, func() error { return errNetwork })
+	var ran atomic.Int64
+	parent, child := fanOut(&ran)
+	r.worker(eng, []workflow.Definition{parent, child}, engine.Slots(4))
+	h, err := parent.Start(r.ctx, eng, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.Result(r.ctx); err != nil || got != n {
+		t.Fatalf("the parent saw %d of %d children done, %v", got, n, err)
+	}
+	if by := kidsBy(r); ran.Load() != n || by[journal.RunDone] != n || len(by) != 1 {
+		t.Errorf("%d child bodies ran of the runs %v, want %d, all done", ran.Load(), by, n)
+	}
+}
+
+// A parent cancelled between two parts of a group leaves no child alive.
+func TestAGroupCancelledWhileItStarts(t *testing.T) {
+	var h workflow.Handle[int]
+	var eng *engine.Engine
+	started := make(chan struct{})
+	r, eng := interrupted(t, 2, time.Millisecond, func() error {
+		<-started
+		return eng.Cancel(context.Background(), h.Ref())
+	})
+	var ran atomic.Int64
+	parent, _ := fanOut(&ran)
+	r.worker(eng, []workflow.Definition{parent}) // no worker runs a child
+	h, err := parent.Start(r.ctx, eng, 350)
+	close(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("the parent is cancelled", func() bool { return r.status(h.Ref()) == journal.RunCancelled })
+	if by := kidsBy(r); by[journal.RunCancelled] < 100 || len(by) != 1 {
+		t.Errorf("the children of a cancelled parent: %v, want all cancelled", by)
+	}
+}
+
+// A parent reset between two parts of a group: its new attempt gets every child,
+// and none twice.
+func TestAGroupResetWhileItStarts(t *testing.T) {
+	const n = 350
+	r, eng := interrupted(t, 3, time.Hour, func() error { return errNetwork })
+	var ran atomic.Int64
+	parent, child := fanOut(&ran)
+	r.worker(eng, []workflow.Definition{parent, child}, engine.Slots(4))
+	h, err := parent.Start(r.ctx, eng, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("the first two parts ran", func() bool { return kidsBy(r)[journal.RunDone] == 200 })
+	r.eventually("the pass gave the run back", func() bool { return r.status(h.Ref()) != journal.RunRunning })
+	if err := eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "kids#0", KeepDone: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.Result(r.ctx); err != nil || got != n {
+		t.Fatalf("the parent saw %d of %d children done, %v", got, n, err)
+	}
+	if by := kidsBy(r); ran.Load() != n || by[journal.RunDone] != n || len(by) != 1 {
+		t.Errorf("%d child bodies ran of the runs %v, want %d, all done", ran.Load(), by, n)
+	}
+}
+
+// A child of the first part that still runs its old attempt holds up the parent,
+// not the start of the children after it.
+func TestAGroupStartsPastAChildThatStillStops(t *testing.T) {
+	r := newRig(t)
+	const few, all = 2, 250
+	var size atomic.Int64
+	size.Store(few)
+	entered, release := make(chan struct{}, 9), make(chan struct{})
+	var first atomic.Bool
+	child := workflow.Define("kid", func(ctx workflow.Ctx, i int) (int, error) {
+		return workflow.Run(ctx, "work", func(context.Context) (int, error) {
+			if i == 0 && first.CompareAndSwap(false, true) {
+				entered <- struct{}{}
+				hold(t, release)
+			}
+			return i, nil
+		})
+	})
+	parent := workflow.Define("fan", func(ctx workflow.Ctx, _ int) (int, error) {
+		in := make([]int, size.Load())
+		for i := range in {
+			in[i] = i
+		}
+		g, err := workflow.Spawn(ctx, "kids", child, in, workflow.CountsOnly())
+		if err != nil {
+			return 0, err
+		}
+		got, err := workflow.Wait(ctx, "all", g.Done())
+		return got.Succeeded, err
+	})
+	r.worker(r.eng, []workflow.Definition{parent, child}, engine.Slots(4))
+	h, err := parent.Start(r.ctx, r.eng, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recv(t, entered, "the first child")
+	r.eventually("the parent waits", func() bool { return r.status(h.Ref()) == journal.RunWaiting })
+	size.Store(all)
+	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "kids#0"}); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("every other child is done", func() bool { return kidsBy(r)[journal.RunDone] == all-1 })
+	close(release)
+	if got, err := h.Result(r.ctx); err != nil || got != all {
+		t.Fatalf("the parent saw %d of %d children done, %v", got, all, err)
+	}
+}

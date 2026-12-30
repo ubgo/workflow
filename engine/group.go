@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -12,8 +13,17 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// startChunk is how many children one Create makes. Each such call has a lease of
+// time (bounded), and the pass renews its lease between them: a store may hold the
+// parent's row while it writes them, and a renewal waits for it. So a group of any
+// size is started in one pass, and a pass that crashed goes on from the children
+// that are there. It is 100, whatever a store itself puts into one transaction,
+// since one Create has to end within a third of a lease on a slow store too: then a
+// renewal that waited for it still comes in time.
+const startChunk = 100
+
 // starter starts the children of one pass's Call or Spawn as runs of their
-// own, in one Create. The backend links each child to its parent's call in
+// own, startChunk to a Create. The backend links each child to its parent's call in
 // the write that creates it, and finds the children a call made again
 // already started.
 type starter struct {
@@ -36,20 +46,25 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		}
 		runs = append(runs, nr)
 	}
-	var cs []backend.Created
-	if err := s.e.backend(ctx, "Create", func(ctx context.Context) error {
-		var err error
-		cs, err = s.e.be.Create(ctx, runs...)
-		return err
-	}); err != nil {
-		return err
-	}
-	s.e.noticeCreated(runs, cs)
-	s.e.wake.Notify()
-	for i, c := range cs {
-		if c.Stopping {
-			return fmt.Errorf("%w: child %s", journal.ErrStopping, runs[i].Key)
+	var stopping string
+	for part := range slices.Chunk(runs, startChunk) {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
+		var cs []backend.Created
+		if err := s.e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = s.e.be.Create(ctx, part...); return err }); err != nil {
+			return err
+		}
+		s.e.noticeCreated(part, cs)
+		s.e.wake.Notify()
+		for i, c := range cs {
+			if c.Stopping && stopping == "" {
+				stopping = part[i].Key
+			}
+		}
+	}
+	if stopping != "" {
+		return fmt.Errorf("%w: child %s", journal.ErrStopping, stopping)
 	}
 	return nil
 }

@@ -33,8 +33,9 @@ type faults struct {
 	mu    sync.Mutex
 	at, n int
 	how   string
-	hit   string // the statement that broke
-	do    func() // called just before the at-th statement, which then does not break
+	hit   string            // the statement that broke
+	every func(what string) // called before each statement, armed or not
+	do    func()            // called just before the at-th statement, which then does not break
 }
 
 func (f *faults) arm(at int, how string) {
@@ -61,6 +62,9 @@ func (f *faults) off() string {
 
 // next counts a statement, and answers how it breaks, if it does.
 func (f *faults) next(what string) string {
+	if f.every != nil {
+		f.every(what)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.at == 0 {
