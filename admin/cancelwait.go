@@ -27,8 +27,8 @@ func inFlight(r journal.Record) bool {
 }
 
 // cancelWait is what row's cancel waits for; nil when nobody asked for one, or
-// the run has stopped since, which ends the asking. running are the calls in flight, when history says they
-// were read.
+// the run has stopped since, which ends the asking. running are the calls in
+// flight, when history says they were read.
 func cancelWait(row engine.RunRow, history bool, running []string) *CancelWait {
 	if !row.CancelAsked {
 		return nil

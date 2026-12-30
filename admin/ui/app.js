@@ -272,7 +272,7 @@
 
   function callsTable(calls) {
     return table(['Key', 'Kind', 'Action', 'Status', 'Attempt', 'Tries', 'Error', 'Started', 'Ended'],
-      calls.map((c) => [el('span', { class: 'mono' }, c.key), c.kind, c.action || '', [badge(c.status), doubt(c)], String(c.attempt), c.tries ? String(c.tries) : '',
+      calls.map((c) => [el('span', { class: 'mono key' }, c.key), c.kind, c.action || '', [badge(c.status), doubt(c)], String(c.attempt), c.tries ? String(c.tries) : '',
         c.error ? el('span', { class: 'err-text' }, c.error.message) : '', time(c.started || c.at), time(c.ended)]));
   }
 
