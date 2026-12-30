@@ -3,6 +3,8 @@ package workflowtest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -349,6 +351,26 @@ func LoadHistories(dir string) ([]History, error) {
 // instance id, so two stores' runs of one name never overwrite each other. The
 // run's older attempts are left out: a replay never reads them.
 func WriteHistory(dir string, h History) error {
+	return writeHistory(dir, string(h.Instance), h, os.O_TRUNC)
+}
+
+// savePath is WriteHistory under a name that is the same each time the run
+// takes the same path, and it keeps the file that has the name.
+func savePath(dir string, h History) error {
+	var calls []string
+	for _, r := range h.Records {
+		calls = append(calls, fmt.Sprintf("%s %s %s %s", r.Kind, r.Key, r.Action, r.Status))
+	}
+	slices.Sort(calls) // branches end in any order
+	path := sha256.Sum256([]byte(string(h.Status) + "\n" + strings.Join(calls, "\n")))
+	err := writeHistory(dir, hex.EncodeToString(path[:8]), h, os.O_EXCL)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	return err
+}
+
+func writeHistory(dir, name string, h History, how int) error {
 	h.Past, h.Page = nil, nil
 	b, err := json.MarshalIndent(h, "", "  ")
 	if err != nil {
@@ -357,5 +379,10 @@ func WriteHistory(dir string, h History) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, h.Instance)), append(b, '\n'), 0o644)
+	f, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, name)), os.O_WRONLY|os.O_CREATE|how, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(b, '\n'))
+	return errors.Join(err, f.Close())
 }

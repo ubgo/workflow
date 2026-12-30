@@ -384,3 +384,43 @@ func TestRequires(t *testing.T) {
 		}
 	}
 }
+
+// A test that runs again adds no file, whatever order its branches end in, and
+// a history of released code is never replaced by what new code saves.
+func TestSaveHistoryKeepsOneFilePerPath(t *testing.T) {
+	dir := t.TempDir()
+	fl := workflow.Define("paths", func(ctx workflow.Ctx, in string) (string, error) {
+		var bs []*workflow.Future[string]
+		for _, id := range []string{"a", "b", "c", "d"} {
+			bs = append(bs, workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return send(ctx, id, in) }))
+		}
+		for _, b := range bs {
+			if _, err := b.Get(ctx); err != nil {
+				return "", err
+			}
+		}
+		if in == "long" {
+			return send(ctx, "last", in)
+		}
+		return in, nil
+	})
+	save := func(in string, files int) {
+		t.Helper()
+		if _, err := workflowtest.Check(t, fl, in, workflowtest.SaveHistory(dir)); err != nil {
+			t.Fatal(err)
+		}
+		if hs, err := workflowtest.LoadHistories(dir); err != nil || len(hs) != files {
+			t.Fatalf("%q: %d files, want %d (%v)", in, len(hs), files, err)
+		}
+	}
+	for range 5 {
+		save("first", 1)
+	}
+	save("another", 1)
+	hs, _ := workflowtest.LoadHistories(dir)
+	if string(hs[0].Output) != `"first"` {
+		t.Fatalf("the saved history was replaced: %s", hs[0].Output)
+	}
+	save("long", 2)
+	workflowtest.ReplayDir(t, dir, []workflow.Definition{fl})
+}

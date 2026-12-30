@@ -57,6 +57,11 @@ func AllowEqual(ids ...string) CheckOption {
 // SaveHistory writes the run's history into dir, for the replay gate. Keep the
 // histories of a released version in the repository: they are how the gate
 // sees a call added after a flow's last wait.
+//
+// A file is named by the flow, its version and the path the run took: its calls
+// and how each ended. A path that has a file writes none, so a test may run
+// again and again, and new code never replaces what the released code saved.
+// Delete the file of a version you did not release yet to save it anew.
 func SaveHistory(dir string) CheckOption {
 	return checkFunc(func(s *checkSettings) { s.saveDir = dir })
 }
@@ -184,7 +189,7 @@ func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.D
 	}
 	s.review(t, h)
 	if s.saveDir != "" {
-		if err := WriteHistory(s.saveDir, h); err != nil {
+		if err := savePath(s.saveDir, h); err != nil {
 			t.Errorf("workflowtest: %v", err)
 		}
 	}
