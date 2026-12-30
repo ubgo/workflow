@@ -154,7 +154,7 @@ func deep(n int) {
 		return
 	}
 	var m map[string]int
-	m["x"]++
+	m["x"]++ //lint:ignore SA5000 the panic is the test
 }
 
 // pointing panics with a fresh pointer in its message.

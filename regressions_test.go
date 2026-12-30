@@ -859,8 +859,8 @@ func TestRegressJitterMax(t *testing.T) {
 }
 
 type rvNode struct {
-	ID string `workflow:"required"`
-	*rvNode
+	ID      string `workflow:"required"`
+	*rvNode        //lint:ignore U1000 a type that embeds itself is the test
 }
 
 type rvNodeAct struct{}

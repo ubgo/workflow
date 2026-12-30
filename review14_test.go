@@ -1,3 +1,6 @@
+//lint:file-ignore SA5008 the odd tags are the test
+//lint:file-ignore U1000 types that name themselves are the test
+
 package workflow
 
 import (

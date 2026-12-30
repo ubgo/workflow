@@ -1,3 +1,5 @@
+//lint:file-ignore U1000 the generated test this file writes calls the rest
+
 package workflow
 
 import (

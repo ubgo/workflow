@@ -1,3 +1,5 @@
+//lint:file-ignore SA5008 the odd tags are the test
+
 package workflow_test
 
 import (

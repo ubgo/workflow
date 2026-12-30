@@ -68,6 +68,13 @@ tasks:
       - 'go run ./workflowvet/cmd/workflowvet ./examples/...'
       - 'out=$(go run ./workflowvet/cmd/workflowvet ./examples/reference) || { echo "$out"; exit 1; }; [ -z "$out" ] || { echo "$out"; exit 1; }'
 
+  # shapes_test.go is the body of a test it generates and runs by itself.
+  lint:
+    desc: Fail on what staticcheck finds, and on a function nothing reaches, tests included
+    cmds:
+      - go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 {{.MODS}}
+      - 'out=$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test {{.MODS}}) || exit 1; out=$(echo "$out" | grep -v "^shapes_test.go:" || true); [ -z "$out" ] || { echo "$out"; exit 1; }'
+
   fmt:
     desc: Format every Go file outside legacy/ with the gofmt of the Go release go.work pins
     cmds: ['git ls-files --cached --others --exclude-standard -z -- "*.go" ":!legacy" | xargs -0 "{{.GOFMT}}" -w']
@@ -99,12 +106,13 @@ tasks:
         done
 
   check:
-    desc: The gate - gofmt, no compiled program in the tree, vet, workflowvet over the examples, race tests, the Go minimum per module, the API and the tables against the last tag, the checks of the docs
+    desc: The gate - gofmt, no compiled program in the tree, vet, workflowvet over the examples, staticcheck and dead code, race tests, the Go minimum per module, the API and the tables against the last tag, the checks of the docs
     cmds:
       - task: fmt:check
       - task: bin:check
       - task: vet
       - task: vet:flows
+      - task: lint
       - task: test
       - cmd: '[ "${WF_LIVES:-}" = apart ] || task test:lives' # apart: a CI job of their own
       - task: bench:check

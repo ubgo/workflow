@@ -27,6 +27,7 @@ func TestSecretsAreRefused(t *testing.T) {
 	type deep struct {
 		M map[string][]any
 	}
+	//lint:ignore U1000 a field nothing reads is the test
 	type hidden struct{ v vault }
 	type skipped struct {
 		V vault `json:"-"`
