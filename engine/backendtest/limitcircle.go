@@ -14,6 +14,7 @@ func init() {
 	register("limits/runs-that-wait-for-each-other-all-end", limitsCircle)
 	register("limits/a-refused-run-keeps-a-default-limit", limitsKept)
 	register("limits/a-full-key-hides-no-other-key", limitsBacklog)
+	register("limits/a-snoozing-backlog-takes-turns", limitsSnoozers)
 	register("limits/random-keys-all-end", limitsRandom)
 }
 
@@ -152,6 +153,7 @@ func limitsBacklog(t *testing.T, h Harness) {
 			return engine.Claimed{}, 0
 		}
 		first, _ := next()
+		f.wait(time.Millisecond) // due after the backlog, not at the same moment
 		b := start("b")
 		of[b] = "b"
 		other, refused := next()
@@ -168,6 +170,44 @@ func limitsBacklog(t *testing.T, h Harness) {
 				break
 			}
 			c, _ = next()
+		}
+	}
+}
+
+// limitsSnoozers: more runs than the key has slots, and each does a little and
+// snoozes, giving its slot back. A run that wakes comes after the ones that
+// waited longer, so each gets its turn before any gets a second one; at its old
+// place the first few would share the slot for ever.
+func limitsSnoozers(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "account", Max: 2, ReleaseWhileWaiting: true}
+	const runs, turns = 7, 4
+	had := map[workflow.RunID]int{}
+	for range runs {
+		had[f.one("poller")] = 0
+		f.wait(time.Millisecond)
+	}
+	for left := runs * turns; left > 0; {
+		var working []engine.Claimed
+		for _, c := range f.claim("n1", 3, "poller") { // one more than the key takes
+			if f.admit(c, nil, key) {
+				working = append(working, c)
+			}
+		}
+		if len(working) == 0 {
+			t.Fatalf("no run works, and %d turns are left", left)
+		}
+		for _, c := range working {
+			for id, n := range had {
+				if n < had[c.Row.ID] {
+					t.Fatalf("run %s starts again after %d turns, and run %s had %d", c.Row.ID, had[c.Row.ID], id, n)
+				}
+			}
+			had[c.Row.ID]++
+			left--
+			f.settle(c, journal.Settlement{Status: journal.RunQueued, DueAt: f.now().Add(time.Millisecond)})
+			f.wait(2 * time.Millisecond) // no two wake at the same moment
 		}
 	}
 }

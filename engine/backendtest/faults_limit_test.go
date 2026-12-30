@@ -137,6 +137,11 @@ var limitFaults = []fault{
 		}}
 	}},
 	{"a refusal says nothing about the other runs of its key", []string{"limits/a-full-key-hides-no-other-key"}, newRun(func(r *engine.NewRun) { r.Limits = nil })},
+	{"a run that snoozed comes back at its old place", []string{"limits/a-snoozing-backlog-takes-turns"}, always(on{settled: func(s *journal.Settlement) {
+		if s.Status == journal.RunQueued && !s.DueAt.IsZero() {
+			s.DueAt = time.Unix(0, 0).UTC()
+		}
+	}})},
 	{"a second worker of an engine finds no run", []string{"worker/stops-claiming-and-is-taken-back"}, func(b *memory.Backend) on {
 		return on{claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 			if strings.HasSuffix(r.Node, "/2") {

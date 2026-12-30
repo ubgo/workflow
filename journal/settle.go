@@ -115,7 +115,11 @@ func (st *RunState) giveBack(tx Tx, set Settlement) error {
 			st.NeedsKey = append(st.NeedsKey, k)
 		}
 	}
-	st.Status, st.DueAt, st.Held, st.Wake, st.Waits = RunQueued, set.Now, false, false, nil
+	due := set.Now
+	if set.Unbegun && !st.DueAt.IsZero() && st.DueAt.Before(due) {
+		due = st.DueAt // it did nothing with its turn, so it keeps its place in the queue
+	}
+	st.Status, st.DueAt, st.Held, st.Wake, st.Waits = RunQueued, due, false, false, nil
 	if set.DueAt.After(set.Now) {
 		st.DueAt, st.Held = set.DueAt, true
 	}
