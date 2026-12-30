@@ -338,9 +338,10 @@ func (s *Store) takeForOperator(st *RunState, req BeginRequest) (Begun, error) {
 }
 
 // takeForPass gives a run to a pass, or answers without a lease when it stopped
-// or is not due. The order is the rule: a run that another pass of this process
-// holds is refused before anything else, a cancel its dead worker never saw comes
-// before its status is looked at, and its version before a resume.
+// or is not due. The order is the rule: a root run that another inline
+// pass of this process holds is refused before anything else, a cancel its dead
+// worker never saw comes before its status is looked at, and its version before a
+// resume.
 func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error) {
 	if st.Status == RunRunning && req.Inline && req.Parent == nil && s.holds(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first (design question 40)
 		return Begun{}, fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
