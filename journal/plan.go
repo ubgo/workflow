@@ -412,43 +412,16 @@ func (v View) generations() []Stretch {
 
 // describe fills the calls that run again and the unknown ones of the past.
 func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop bool, read ReadRun) error {
-	untaken := map[string]string{} // signal name: the oldest kept record free after the reset
-	took := map[string]bool{}
-	for _, r := range calls {
-		if (r.Seq < p.fromSeq || drop) && r.Took != "" { // dropped: the signals it took stay taken
-			took[r.Took] = true
-		}
+	if err := p.noteLeft(v, calls, read); err != nil {
+		return err
 	}
-	for _, r := range v.Records {
-		if r.Kind == KindSignal && !took[r.Key] && untaken[r.ID] == "" {
-			untaken[r.ID] = r.Key
-		}
-	}
-	seen := map[string]bool{}
+	free := p.freeSignals(v, calls, drop)
 	var before []string
-	for _, r := range calls { // what the plan says of a call whose input may change
-		if r.Kind != KindCall && r.Kind != KindSpawn || r.Seq < p.fromSeq || read == nil || !slices.ContainsFunc(calls, func(o Record) bool {
-			return p.fromSeq <= o.Seq && o.Seq < r.Seq && o.RunsOrWaits() && o.Kind != KindSleep
-		}) {
-			continue
-		}
-		_, kids, more, err := v.leaves(read, r.Key, func(ChildLink) bool { return true })
-		switch {
-		case err != nil:
-			return err
-		case len(kids) == 0:
-		case r.Kind == KindSpawn:
-			p.Notes = append(p.Notes, fmt.Sprintf("%s with another list leaves the items that are not in it as they are: %s", r.Key, itemsLeft(kids, more)))
-		default:
-			p.Notes = append(p.Notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, kids[0].run, kids[0].left))
-		}
-	}
 	for _, r := range calls {
-		seen[r.Key] = true
 		if r.Seq < p.fromSeq {
 			continue
 		}
-		c := PlannedCall{Key: r.Key, Kind: r.Kind, Action: r.Action, DependsOn: slices.Clone(before), Status: r.Status, Unknown: r.Unknown(), Ended: r.Ended}
+		c := PlannedCall{Key: r.Key, Kind: r.Kind, Action: r.Action, DependsOn: slices.Clone(before), Status: r.Status, Unknown: r.Unknown(), Ended: r.Ended, EqualTo: p.equalTo(r, calls)}
 		switch r.Kind {
 		case KindDo:
 			n := v.Declines[r.Request]
@@ -467,30 +440,97 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 				}
 			}
 		case KindWait, KindSelect:
-			for _, name := range strings.Split(r.Action, " | ") {
-				name, _, _ = strings.Cut(name, " ")
-				if k := untaken[name]; k != "" {
-					c.Signal = k
-					break
-				}
-			}
+			c.Signal = r.wouldTake(free)
 		}
-		for _, o := range calls {
-			if o.Key != r.Key && o.Kind == r.Kind && o.ID == r.ID && r.InputFP != "" && o.InputFP == r.InputFP && o.Seq >= p.fromSeq {
-				c.EqualTo = append(c.EqualTo, o.Key)
-			}
-		}
-		if r.RunsOrWaits() && r.Kind != KindSleep {
+		if r.answers() {
 			before = append(before, r.Key)
 		}
 		p.Again = append(p.Again, c)
 	}
+	p.unknownBefore(v, calls)
+	return nil
+}
+
+// noteLeft says of each Call and Spawn whose input may change what its children
+// leave behind then: with another input it starts others beside them.
+func (p *ResetPlan) noteLeft(v View, calls []Record, read ReadRun) error {
+	for _, r := range calls {
+		if r.Kind != KindCall && r.Kind != KindSpawn || r.Seq < p.fromSeq || read == nil || !slices.ContainsFunc(calls, func(o Record) bool {
+			return p.fromSeq <= o.Seq && o.Seq < r.Seq && o.answers()
+		}) {
+			continue
+		}
+		_, kids, more, err := v.leaves(read, r.Key, func(ChildLink) bool { return true })
+		switch {
+		case err != nil:
+			return err
+		case len(kids) == 0:
+		case r.Kind == KindSpawn:
+			p.Notes = append(p.Notes, fmt.Sprintf("%s with another list leaves the items that are not in it as they are: %s", r.Key, itemsLeft(kids, more)))
+		default:
+			p.Notes = append(p.Notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, kids[0].run, kids[0].left))
+		}
+	}
+	return nil
+}
+
+// answers reports whether the call gives the flow something that a later call's
+// input may depend on.
+func (r Record) answers() bool { return r.RunsOrWaits() && r.Kind != KindSleep }
+
+// freeSignals are the kept signals no call holds after the reset: by name, the
+// key of the oldest. With drop, those the calls that run again took stay taken.
+func (p *ResetPlan) freeSignals(v View, calls []Record, drop bool) map[string]string {
+	took := map[string]bool{}
+	for _, r := range calls {
+		if (r.Seq < p.fromSeq || drop) && r.Took != "" {
+			took[r.Took] = true
+		}
+	}
+	free := map[string]string{}
+	for _, r := range v.Records {
+		if r.Kind == KindSignal && !took[r.Key] && free[r.ID] == "" {
+			free[r.ID] = r.Key
+		}
+	}
+	return free
+}
+
+// wouldTake is the signal among the free ones that a Wait or a Select takes at
+// once: that of its first case with one, "" when it has to wait.
+func (r Record) wouldTake(free map[string]string) string {
+	for _, name := range strings.Split(r.Action, " | ") {
+		name, _, _ = strings.Cut(name, " ")
+		if k := free[name]; k != "" {
+			return k
+		}
+	}
+	return ""
+}
+
+// equalTo are the other calls that run again and ask for the same as r.
+func (p *ResetPlan) equalTo(r Record, calls []Record) []string {
+	var out []string
+	for _, o := range calls {
+		if o.Key != r.Key && o.Kind == r.Kind && o.ID == r.ID && r.InputFP != "" && o.InputFP == r.InputFP && o.Seq >= p.fromSeq {
+			out = append(out, o.Key)
+		}
+	}
+	return out
+}
+
+// unknownBefore fills the calls of the generation's older attempts whose outcome
+// nobody knows and that the current attempt has not made.
+func (p *ResetPlan) unknownBefore(v View, calls []Record) {
+	made := map[string]bool{}
+	for _, r := range calls {
+		made[r.Key] = true
+	}
 	for _, s := range v.Past {
 		for _, r := range s.Records {
-			if s.Generation == v.Generation && r.Unknown() && !seen[r.Key] && !slices.Contains(p.Unknown, r.Key) {
+			if s.Generation == v.Generation && r.Unknown() && !made[r.Key] && !slices.Contains(p.Unknown, r.Key) {
 				p.Unknown = append(p.Unknown, r.Key)
 			}
 		}
 	}
-	return nil
 }

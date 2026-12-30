@@ -23,12 +23,7 @@ type long struct {
 	why   string
 }
 
-var longFuncs = map[string]long{
-	"journal.Store.Begin":        {104, "the lease step: one transaction whose order is the rule"},
-	"journal.Store.Settle":       {82, "the settle step: one transaction whose order is the rule"},
-	"journal.ResetPlan.describe": {83, "one pass over the calls that sorts each into the plan's lists"},
-	"journal.ResetPlan.inTheWay": {88, "one pass over the calls that refuses what a reset may not cross"},
-}
+var longFuncs = map[string]long{}
 
 // sleepsInTests is how many time.Sleep calls the tests of a directory may hold.
 // A sleep makes a test slow and, on a loaded machine, wrong: wait for the thing

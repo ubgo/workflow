@@ -279,91 +279,104 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 		if err != nil {
 			return err
 		}
+		if req.Operator {
+			b, err = s.takeForOperator(st, req)
+			return err
+		}
+		if st != nil {
+			if err := st.same(req); err != nil {
+				return err
+			}
+		}
 		switch {
-		case st == nil && req.Operator:
-			return fmt.Errorf("%w: run %s", ErrNotFound, req.Run)
-		case st == nil && req.Parent == nil:
+		case req.Parent != nil:
+			c, err := startChild(tx, st, req)
+			if err != nil {
+				return err
+			}
+			if c.b.Unstarted || c.b.Stopping {
+				b = c.b
+				return nil
+			}
+			st = c.st
+		case st == nil:
 			if st, err = create(tx, req); err != nil {
 				return err
 			}
-		case req.Operator:
-			if req.InputFP != "" {
-				if err := st.same(req); err != nil {
-					return err
-				}
-				if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the reset it asks for, which a refusal after it would leave behind
-					return pinned(st, req)
-				}
-			}
-			if st.Status == RunRunning && !s.opt.Exclusive {
-				return fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", ErrLeaseLost, st.Run)
-			}
-			if st.Status == RunRunning { // no pass of this process has it: its worker is dead
-				st.died(req.Now)
-			}
-			b = st.lease(true)
-			return nil
-		default:
-			if st != nil {
-				if err := st.same(req); err != nil {
-					return err
-				}
-			}
-			if req.Parent != nil {
-				c, err := startChild(tx, st, req)
-				if err != nil {
-					return err
-				}
-				if c.b.Unstarted || c.b.Stopping {
-					b = c.b
-					return nil
-				}
-				st = c.st
-			}
 		}
-		if st.Status == RunRunning && req.Inline && req.Parent == nil && s.holds(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first (design question 40)
-			return fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
-		}
-		if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
-			st.died(req.Now)
-			st.Token++ // a worker that only stalled writes nothing on the run it lost
-			if err := end(tx, st, RunCancelled, req.Now); err != nil {
-				return err
-			}
-		}
-		again := st.Status == RunQueued // not one that stopped, which goes on over what it saved
-		resumes := req.Resume && (st.Status == RunFailed || st.Status == RunChanged)
-		if st.Status.Stopped() && !resumes {
-			b = st.begun()
-			return nil
-		}
-		if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the resume, so a refusal changes nothing
-			return pinned(st, req)
-		}
-		if resumes {
-			if err := resume(tx, st, req.Now); err != nil {
-				return err
-			}
-		}
-		if st.Status == RunQueued && (st.Held || st.BodyTries+st.BodySnoozes > 0) && st.DueAt.After(req.Now) && !req.Overdue { // a job between tries, or a run given back for later
-			b = st.begun()
-			return nil
-		}
-		st.reclaim(again, req.Now)
-		if st.BodyNew = st.BodyStarted.IsZero(); st.BodyNew {
-			st.BodyStarted = req.Now
-		}
-		b = st.lease(false)
-		if req.Inline {
-			s.held(req.Run, b.Lease) // in the same write as the check above, so two passes of this process never both take it
-		}
-		return nil
+		b, err = s.takeForPass(tx, st, req)
+		return err
 	})
 	if err != nil && b.Lease != (Lease{}) {
 		s.release(req.Run, b.Lease) // the write did not happen
 	}
 	b.Changes = changes
 	return b, err
+}
+
+// takeForOperator gives a run to an operator, for a change and not for a pass:
+// it is never made, resumed or judged due here. st is nil when there is none.
+func (s *Store) takeForOperator(st *RunState, req BeginRequest) (Begun, error) {
+	if st == nil {
+		return Begun{}, fmt.Errorf("%w: run %s", ErrNotFound, req.Run)
+	}
+	if req.InputFP != "" {
+		if err := st.same(req); err != nil {
+			return Begun{}, err
+		}
+		if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the reset it asks for, which a refusal after it would leave behind
+			return Begun{}, pinned(st, req)
+		}
+	}
+	if st.Status == RunRunning && !s.opt.Exclusive {
+		return Begun{}, fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", ErrLeaseLost, st.Run)
+	}
+	if st.Status == RunRunning { // no pass of this process has it: its worker is dead
+		st.died(req.Now)
+	}
+	return st.lease(true), nil
+}
+
+// takeForPass gives a run to a pass, or answers without a lease when it stopped
+// or is not due. The order is the rule: a run that another pass of this process
+// holds is refused before anything else, a cancel its dead worker never saw comes
+// before its status is looked at, and its version before a resume.
+func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error) {
+	if st.Status == RunRunning && req.Inline && req.Parent == nil && s.holds(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first (design question 40)
+		return Begun{}, fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
+	}
+	if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
+		st.died(req.Now)
+		st.Token++ // a worker that only stalled writes nothing on the run it lost
+		if err := end(tx, st, RunCancelled, req.Now); err != nil {
+			return Begun{}, err
+		}
+	}
+	again := st.Status == RunQueued // not one that stopped, which goes on over what it saved
+	resumes := req.Resume && (st.Status == RunFailed || st.Status == RunChanged)
+	if st.Status.Stopped() && !resumes {
+		return st.begun(), nil
+	}
+	if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the resume, so a refusal changes nothing
+		return Begun{}, pinned(st, req)
+	}
+	if resumes {
+		if err := resume(tx, st, req.Now); err != nil {
+			return Begun{}, err
+		}
+	}
+	if st.Status == RunQueued && (st.Held || st.BodyTries+st.BodySnoozes > 0) && st.DueAt.After(req.Now) && !req.Overdue { // a job between tries, or a run given back for later
+		return st.begun(), nil
+	}
+	st.reclaim(again, req.Now)
+	if st.BodyNew = st.BodyStarted.IsZero(); st.BodyNew {
+		st.BodyStarted = req.Now
+	}
+	b := st.lease(false)
+	if req.Inline {
+		s.held(req.Run, b.Lease) // in the same write as the check above, so two passes of this process never both take it
+	}
+	return b, nil
 }
 
 func pinned(st *RunState, req BeginRequest) error {

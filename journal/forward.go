@@ -353,24 +353,70 @@ func (v View) unkeyed(read ReadRun, u undoing) (string, error) {
 	return "", nil
 }
 
-// inTheWay names every compensation that a reset of v at seq would go back over.
-// x is the call at the reset point, the zero Record for the start.
-func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next map[string]bool, read ReadRun) (why []string, err error) {
-	stays := func(is func(Record) bool) bool {
-		return slices.ContainsFunc(calls, func(r Record) bool { return r.Seq < seq && is(r) })
+// inTheWay names every compensation that a reset of v at seq would go back over,
+// and then those of the runs above it. x is the call at the reset point, the zero
+// Record for the start.
+func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next map[string]bool, read ReadRun) ([]string, error) {
+	b := goingBack{v: v, calls: calls, seq: seq, read: read}
+	own, err := b.overOwn(x)
+	if err != nil {
+		return nil, err
 	}
-	for _, u := range v.ofGeneration(v.Instance) {
-		again := !stays(func(r Record) bool { return r.Key == u.Compensates })
-		forgets := !stays(func(r Record) bool { return r.Compensates == u.Compensates && r.asks() == u.asks() })
+	below, err := b.overChildren(next, p.req.KeepDone)
+	if err != nil {
+		return nil, err
+	}
+	above, err := p.gaveBackAbove(v, read)
+	if err != nil {
+		return nil, err
+	}
+	why := append(own, below...)
+	if v.Parent != nil && v.Parent.Undoing { // it undoes an effect above, and is not to do that twice
+		bare, err := b.twice()
+		if err != nil {
+			return nil, err
+		}
+		if bare != "" {
+			why = append(why, "this run is part of giving something back, and this reset could do it twice: "+bare+". Check the provider")
+		}
+	}
+	slices.Reverse(why)
+	return union(nil, append(why, above...)), nil
+}
+
+// goingBack is one reset of a run as the forward rule looks at it: the calls
+// before seq stay, the others are made again.
+type goingBack struct {
+	v     View
+	calls []Record
+	seq   int64
+	read  ReadRun
+}
+
+// stays reports whether a call that is holds for stays.
+func (b goingBack) stays(is func(Record) bool) bool {
+	return slices.ContainsFunc(b.calls, func(r Record) bool { return r.Seq < b.seq && is(r) })
+}
+
+// keeps reports whether the call with this key stays.
+func (b goingBack) keeps(key string) bool {
+	return b.stays(func(r Record) bool { return r.Key == key })
+}
+
+// overOwn names the compensations of the run's own generation in the way. x is
+// the call at the reset point.
+func (b goingBack) overOwn(x Record) (why []string, err error) {
+	for _, u := range b.v.ofGeneration(b.v.Instance) {
+		forgets := !b.stays(func(r Record) bool { return r.Compensates == u.Compensates && r.asks() == u.asks() })
 		say := func(what string) {
 			by := u.Key
-			if u.Attempt != v.Attempt {
+			if u.Attempt != b.v.Attempt {
 				by = fmt.Sprintf("%s of attempt %d", u.Key, u.Attempt)
 			}
 			why = append(why, fmt.Sprintf("%s %s %s, and this reset would %s", by, u.said(), u.Compensates, what))
 		}
 		switch {
-		case again:
+		case !b.keeps(u.Compensates):
 			say("make " + u.Compensates + " again")
 		case !forgets:
 		case u.state == UndoneDone:
@@ -378,7 +424,7 @@ func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next m
 		case x.Compensates == "" || x.noEffect():
 			say("forget that")
 		default:
-			bare, err := v.unkeyed(read, u)
+			bare, err := b.v.unkeyed(b.read, u)
 			if err != nil {
 				return nil, err
 			}
@@ -387,24 +433,31 @@ func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next m
 			}
 		}
 	}
-	for _, s := range v.stretches() {
+	return why, nil
+}
+
+// overChildren names what the runs below gave back whose call is made again:
+// those of every attempt of the generation, but for a child that ended done and
+// is kept so. next are the identities that get a new child.
+func (b goingBack) overChildren(next map[string]bool, keepDone bool) (why []string, err error) {
+	for _, s := range b.v.stretches() {
 		for _, l := range s.Children {
-			if s.Instance != v.Instance || stays(func(r Record) bool { return r.Key == l.Record }) {
+			if s.Instance != b.v.Instance || b.keeps(l.Record) {
 				continue
 			}
-			if read == nil {
+			if b.read == nil {
 				return nil, fmt.Errorf("%w: a plan of a run with children needs a way to read them", ErrMisuse)
 			}
-			if p.req.KeepDone && !next[l.Identity] {
-				c, err := read(l.Run)
+			if keepDone && !next[l.Identity] {
+				c, err := b.read(l.Run)
 				if err != nil && !errors.Is(err, ErrNotFound) {
 					return nil, err
 				}
-				if err == nil && c.Status == RunDone && c.startsAs(v, l) { // nothing of it runs again
+				if err == nil && c.Status == RunDone && c.startsAs(b.v, l) { // nothing of it runs again
 					continue
 				}
 			}
-			what, err := gaveBack(read, l.Run, v.pathTo("", s, l))
+			what, err := gaveBack(b.read, l.Run, b.v.pathTo("", s, l))
 			if err != nil {
 				return nil, err
 			}
@@ -413,35 +466,33 @@ func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next m
 			}
 		}
 	}
-	above, err := p.gaveBackAbove(v, read)
-	if err != nil {
-		return nil, err
-	}
-	if v.Parent != nil && v.Parent.Undoing { // it undoes an effect above, and is not to do that twice
-		bare := ""
-		if moved := slices.DeleteFunc(slices.Clone(calls), func(r Record) bool { return r.Seq < seq }); len(moved) > 0 || len(calls) == 0 {
-			now := v.stretches()[0]
-			if now.Records = moved; len(calls) > 0 {
-				now.BodyKey, now.BodyEnd = "", ""
-			}
-			bare = v.bare(now)
+	return why, nil
+}
+
+// twice says what a run that is part of a compensation would do a second time
+// with nothing to match it by, "" when there is nothing: of its own work first,
+// then of the runs below it.
+func (b goingBack) twice() (bare string, err error) {
+	if again := slices.DeleteFunc(slices.Clone(b.calls), func(r Record) bool { return r.Seq < b.seq }); len(again) > 0 || len(b.calls) == 0 {
+		now := b.v.stretches()[0]
+		if now.Records = again; len(b.calls) > 0 {
+			now.BodyKey, now.BodyEnd = "", ""
 		}
-		for _, s := range v.stretches() { // a call only an earlier attempt made may be made again too
-			for _, l := range s.Children {
-				if bare != "" || s.Instance != v.Instance || stays(func(r Record) bool { return r.Key == l.Record }) {
-					continue
-				}
-				if bare, err = unrepeatable(read, l.Run, l.Record); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if bare != "" {
-			why = append(why, "this run is part of giving something back, and this reset could do it twice: "+bare+". Check the provider")
+		if bare = b.v.bare(now); bare != "" {
+			return bare, nil
 		}
 	}
-	slices.Reverse(why)
-	return union(nil, append(why, above...)), nil
+	for _, s := range b.v.stretches() { // a call only an earlier attempt made may be made again too
+		for _, l := range s.Children {
+			if s.Instance != b.v.Instance || b.keeps(l.Record) {
+				continue
+			}
+			if bare, err = unrepeatable(b.read, l.Run, l.Record); bare != "" || err != nil {
+				return bare, err
+			}
+		}
+	}
+	return "", nil
 }
 
 // gaveBackAbove names what a run above v gave back, or may have, since it made the

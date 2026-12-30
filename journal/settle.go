@@ -52,43 +52,55 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 			status = RunCancelled
 		}
 		st.Err, st.Output, st.Anchor, st.Waits, st.DueAt = set.Err, nil, "", nil, time.Time{}
-		switch status {
-		case RunDone:
-			st.Output, st.OutputCodec, st.OutputWriter = set.Output, set.Codec, set.Writer
-			return end(tx, st, RunDone, set.Now)
-		case RunCancelled:
-			if set.Status == RunFailed { // cancelled while its last try failed: a reset of its parent asks how
-				st.body(set)
-			}
-			return end(tx, st, RunCancelled, set.Now)
-		case RunFailed:
-			st.Status, st.Anchor = RunFailed, set.Anchor
-			st.body(set)
-			return deliverEnd(tx, st, set.Now)
-		case RunChanged:
-			st.Status, st.ChangedAt = RunChanged, set.Now
-			return markParent(tx, st, set.Now)
-		case RunWaiting:
-			if child, why := st.changedChild(set.Waits); child != "" {
-				if err := st.stopFor(tx, child, why, set.Now); err != nil {
-					return err
-				}
-				return markParent(tx, st, set.Now)
-			}
-			st.Status, st.DueAt, st.Waits = RunWaiting, set.DueAt, set.Waits
-			if st.Wake {
-				st.Status, st.DueAt, st.Waits = RunQueued, set.Now, nil
-			}
-			return nil
-		case RunQueued:
-			if set.Continue != nil {
-				return continueAs(tx, st, *set.Continue, set.Now)
-			}
-			st.body(set)
-			st.Status, st.DueAt = RunQueued, set.DueAt
-		}
-		return nil
+		return st.leave(tx, status, set)
 	})
+}
+
+// leave puts the run in the status its pass ended with and tells the runs above
+// and below it. status is not set.Status when a cancel was asked for meanwhile.
+func (st *RunState) leave(tx Tx, status RunStatus, set Settlement) error {
+	switch status {
+	case RunDone:
+		st.Output, st.OutputCodec, st.OutputWriter = set.Output, set.Codec, set.Writer
+		return end(tx, st, RunDone, set.Now)
+	case RunCancelled:
+		if set.Status == RunFailed { // cancelled while its last try failed: a reset of its parent asks how
+			st.body(set)
+		}
+		return end(tx, st, RunCancelled, set.Now)
+	case RunFailed:
+		st.Status, st.Anchor = RunFailed, set.Anchor
+		st.body(set)
+		return deliverEnd(tx, st, set.Now)
+	case RunChanged:
+		st.Status, st.ChangedAt = RunChanged, set.Now
+		return markParent(tx, st, set.Now)
+	case RunWaiting:
+		return st.park(tx, set)
+	case RunQueued:
+		if set.Continue != nil {
+			return continueAs(tx, st, *set.Continue, set.Now)
+		}
+		st.body(set)
+		st.Status, st.DueAt = RunQueued, set.DueAt
+	}
+	return nil
+}
+
+// park leaves the run waiting, unless what it waits for cannot come (a child
+// stopped as changed, and so does this run) or came during the pass.
+func (st *RunState) park(tx Tx, set Settlement) error {
+	if child, why := st.changedChild(set.Waits); child != "" {
+		if err := st.stopFor(tx, child, why, set.Now); err != nil {
+			return err
+		}
+		return markParent(tx, st, set.Now)
+	}
+	st.Status, st.DueAt, st.Waits = RunWaiting, set.DueAt, set.Waits
+	if st.Wake {
+		st.Status, st.DueAt, st.Waits = RunQueued, set.Now, nil
+	}
+	return nil
 }
 
 // settles are the statuses a pass may leave a run in.
