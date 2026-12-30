@@ -48,10 +48,23 @@ func TestChangeTriggerLive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, q := range append(append(ins.Create, upd.Create...), ins.Create...) { // twice: Create replaces
-			if _, err := db.ExecContext(r.ctx, q); err != nil {
-				t.Fatalf("%v\n%s", err, q)
+		begin := "BEGIN"
+		if e.Name == "sqlite" {
+			begin = "BEGIN IMMEDIATE" // else a write of the engine after the DROP refuses the CREATE
+		}
+		conn, err := db.Conn(r.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, trg := range []outbox.TriggerSQL{ins, upd, ins} { // twice: Create replaces
+			for _, q := range append(append([]string{begin}, trg.Create...), "COMMIT") {
+				if _, err := conn.ExecContext(r.ctx, q); err != nil {
+					t.Fatalf("%v\n%s", err, q)
+				}
 			}
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
 		}
 		t.Cleanup(func() {
 			for _, q := range append(ins.Drop, upd.Drop...) {

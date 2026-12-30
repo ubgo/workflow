@@ -80,7 +80,11 @@ type TriggerSQL struct {
 	// Create installs the trigger, in order. Running it again replaces the
 	// trigger (each CREATE follows a DROP ... IF EXISTS; the Postgres
 	// function is CREATE OR REPLACE), so it is safe in a migration that may
-	// run again. Apply it after the outbox table exists.
+	// run again. Apply it after the outbox table exists, and in one
+	// transaction, on SQLite begun with BEGIN IMMEDIATE: between a DROP and
+	// its CREATE no change is written down, and on SQLite the CREATE can be
+	// refused, by another connection of a pool that still knows the dropped
+	// trigger or by a write that came between the two.
 	Create []string
 	// Drop removes what Create installed.
 	Drop []string
