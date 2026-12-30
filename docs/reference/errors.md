@@ -48,7 +48,7 @@ A failed call returns a `*workflow.CallError`. Your own errors can be compared a
 | `engine.ErrMovedOn` | the run went on after you looked at it, so your preview may be wrong | look again, then decide |
 | `journal.ErrUnsettled` | a child may have done something, and only a person can say what became of it | see [Recovery](../concepts/recovery.md) |
 | `journal.ErrStopping` | a child still runs an attempt that a reset has ended | wait; the run goes on by itself |
-| `journal.ErrLeaseLost` | another worker has the run now, and nothing was saved | nothing: that worker goes on with it |
+| `journal.ErrLeaseLost` | from a run: another worker has it now, and nothing was saved. From `versions.SetCurrent`, `Ramp` or `FollowFleet`: somebody changed the setting since you read it, and your change was not made | a run: nothing, that worker goes on with it. A version setting: read it again with `versions.Read`, and repeat your change if it is still right |
 | `sqlstore.ErrSchemaTooNew` | a newer release has changed this database | deploy that release or a newer one |
 | `sqlstore.ErrInvalid` | `Open` or a call was given something it cannot use | correct the setting the text names |
 
