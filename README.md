@@ -14,7 +14,7 @@
 
 > **v0.3 is being built on this branch.** This page still describes v0.2, whose code, guides and examples are in [legacy/](legacy/README.md). The guides of v0.3 that are ready are in [docs/](docs/README.md).
 
-Status: early (`v0.x`). The API is not stable yet. Every module is tagged on its own: `v0.2.5` for the core, `sqlstore/v0.2.5` for the `sqlstore` module, and the same for the others.
+Status: early (`v0.x`). The API is not stable yet. Every module is tagged on its own: `v0.2.7` for the core, `sqlstore/v0.2.17` for the `sqlstore` module, and in the same way for the others.
 
 **Start here.** New to it: follow the [learning path](legacy/docs/README.md#learning-path), thirteen steps from a first job to a production setup, each with a guide and a runnable example. Deciding what to use: the [choosing guides](legacy/docs/choosing/README.md) answer which driver, which method and which setup for your kind of app. Looking for one feature: the [feature index](legacy/docs/reference/features.md) lists every one with its guide section and example.
 
