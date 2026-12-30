@@ -159,7 +159,7 @@ func TestRollingDeploy(t *testing.T) {
 				return err
 			}
 			// Both run: a start that names no version still gets the old one.
-			v, err := versions.Read(ctx, eng, "order")
+			v, err := versions.Read(ctx, eng.Backend(), "order")
 			if err == nil && v.Current != 1 {
 				t.Errorf("current is version %d", v.Current)
 			}

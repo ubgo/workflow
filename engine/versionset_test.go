@@ -25,7 +25,7 @@ func TestVersionSettingIsGuarded(t *testing.T) {
 	if err := versions.Ramp(r.ctx, admin, "vs-a", 22, 10, "op"); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a ramp to a version nobody serves: %v, want ErrMisuse", err)
 	}
-	read, err := versions.Read(r.ctx, admin, "vs-a")
+	read, err := versions.Read(r.ctx, admin.Backend(), "vs-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestVersionSettingIsGuarded(t *testing.T) {
 	if err := versions.SetCurrent(r.ctx, admin, "vs-a", 22, "op", versions.Force()); err != nil {
 		t.Errorf("forced: %v", err)
 	}
-	got, err := versions.Read(r.ctx, admin, "vs-a")
+	got, err := versions.Read(r.ctx, admin.Backend(), "vs-a")
 	if err != nil || got.Current != 22 || got.Mode != "set" {
 		t.Fatalf("%+v, %v", got, err)
 	}
@@ -65,7 +65,7 @@ func TestManualVersionsHoldsTheVersion(t *testing.T) {
 	_ = w.Drain(r.ctx)
 	r.worker(r.eng, defs(v(2)), engine.ManualVersions(), engine.LiveWithin(time.Millisecond))
 	r.idle(r.eng)
-	got, err := versions.Read(r.ctx, r.eng, "vs-m")
+	got, err := versions.Read(r.ctx, r.eng.Backend(), "vs-m")
 	if err != nil || got.Mode != "set" || got.Current != 1 {
 		t.Fatalf("%+v, %v; want manual mode at version 1", got, err)
 	}

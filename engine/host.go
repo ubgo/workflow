@@ -226,7 +226,7 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 	return nil
 }
 
-// target is lookup.Run, for what acts on the run or waits for it. A key that
+// target is lookup.Run for what acts on the run or waits for it. A key that
 // is not kept is refused: the run the caller means may have ended, and a later
 // one may hold its key by now.
 func (e *Engine) target(ctx context.Context, ref workflow.RunRef, what string) (backend.RunRow, error) {

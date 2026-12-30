@@ -270,7 +270,7 @@ func TestTwoWorkersOfOneEngineAreTwoNodes(t *testing.T) {
 	r.worker(r.eng, defs(mk(2)))
 	const rounds = 30 // looks of the two together: each says which versions its node serves
 	r.eventually("the looks of both workers", func() bool { return b.begun.Load() >= rounds })
-	fv, err := versions.Read(r.ctx, r.eng, "rv-v")
+	fv, err := versions.Read(r.ctx, r.eng.Backend(), "rv-v")
 	if err != nil {
 		t.Fatal(err)
 	}

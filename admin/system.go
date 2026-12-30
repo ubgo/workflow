@@ -101,7 +101,7 @@ func (a *Admin) FlowVersions(ctx context.Context, flow string) (FlowVersions, er
 	if err := a.need(OpFlowVersions); err != nil {
 		return FlowVersions{}, err
 	}
-	v, err := versions.Read(ctx, a.eng, flow)
+	v, err := versions.Read(ctx, a.eng.Backend(), flow)
 	if err != nil {
 		return FlowVersions{}, err
 	}

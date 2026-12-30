@@ -16,7 +16,7 @@ import (
 var ErrWouldStrand = errors.New("engine: live runs are pinned to a version no body here serves")
 
 // The engine is the program whose bodies count when a version is set.
-var _ versions.Host = (*Engine)(nil)
+var _ versions.Program = (*Engine)(nil)
 
 // Versions counts the live runs per flow and pinned version: Served is true
 // when a body registered with this engine runs that pin, or a node live within

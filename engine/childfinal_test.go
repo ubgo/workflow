@@ -312,14 +312,14 @@ func TestRefusedWhileTheOldAttemptRuns(t *testing.T) {
 // Reading a flow's versions before its first worker leaves the mode to it.
 func TestManualVersionsAfterARead(t *testing.T) {
 	r := newRig(t)
-	if _, err := versions.Read(r.ctx, r.eng, "rr-mv"); err != nil {
+	if _, err := versions.Read(r.ctx, r.eng.Backend(), "rr-mv"); err != nil {
 		t.Fatal(err)
 	}
 	_ = versions.SetCurrent(r.ctx, r.eng, "rr-mv", 7, "alice") // refused: no worker
 	fl := workflow.Define("rr-mv", func(ctx workflow.Ctx, v in) (out, error) { return out{}, nil })
 	r.worker(r.eng, defs(fl), engine.ManualVersions())
 	r.idle(r.eng)
-	v, err := versions.Read(r.ctx, r.eng, "rr-mv")
+	v, err := versions.Read(r.ctx, r.eng.Backend(), "rr-mv")
 	if err != nil || v.Mode != "set" {
 		t.Errorf("mode %q, %v; want set: only the worker created the row", v.Mode, err)
 	}
@@ -364,7 +364,7 @@ func TestVersionZeroIsRefused(t *testing.T) {
 	r.worker(r.eng, defs(fl))
 	r.idle(r.eng)
 	err := versions.SetCurrent(r.ctx, r.eng, "rr-z", 0, "alice")
-	v, _ := versions.Read(r.ctx, r.eng, "rr-z")
+	v, _ := versions.Read(r.ctx, r.eng.Backend(), "rr-z")
 	if err == nil {
 		t.Errorf("version 0, which nobody serves, was set: %+v", v)
 	}

@@ -7,20 +7,20 @@ import (
 	"github.com/ubgo/workflow/engine/internal/lookup"
 )
 
-// Host is whose bodies count beside those of the live nodes: an
-// *engine.Engine.
-type Host interface {
+// Program is what makes a change: its bodies count beside those of the live
+// nodes. An *engine.Engine is one.
+type Program interface {
 	// Backend is where the setting is kept.
 	Backend() backend.Backend
-	// Serves reports whether a body registered with the host runs a run of the
+	// Serves reports whether a body registered with the program runs a run of the
 	// flow pinned to pin: one of that version, or one that upgrades from it.
 	Serves(flow string, pin int) bool
 }
 
 // Read reads a flow's version setting and its log. It needs
 // backend.CapFlowVersions.
-func Read(ctx context.Context, h Host, flow string) (backend.FlowVersions, error) {
-	return flowVersion(ctx, h.Backend(), backend.FlowVersionOp{Flow: flow})
+func Read(ctx context.Context, be backend.Backend, flow string) (backend.FlowVersions, error) {
+	return flowVersion(ctx, be, backend.FlowVersionOp{Flow: flow})
 }
 
 func flowVersion(ctx context.Context, be backend.Backend, op backend.FlowVersionOp) (backend.FlowVersions, error) {
@@ -33,8 +33,8 @@ func flowVersion(ctx context.Context, be backend.Backend, op backend.FlowVersion
 
 // runnable refuses a version that no body here and no live node can run: a
 // body of that version, or one that upgrades from it.
-func runnable(ctx context.Context, h Host, cur backend.FlowVersions, flow string, version int) error {
-	if h.Serves(flow, version) {
+func runnable(ctx context.Context, p Program, cur backend.FlowVersions, flow string, version int) error {
+	if p.Serves(flow, version) {
 		return nil
 	}
 	for _, n := range cur.Nodes {
@@ -42,5 +42,5 @@ func runnable(ctx context.Context, h Host, cur backend.FlowVersions, flow string
 			return nil
 		}
 	}
-	return lookup.NeedLiveNode(ctx, h.Backend(), flow, version)
+	return lookup.NeedLiveNode(ctx, p.Backend(), flow, version)
 }

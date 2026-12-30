@@ -2,6 +2,7 @@ package versions_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,14 +14,14 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
-// host is a program with a backend and the bodies it says it has.
-type host struct {
+// program has a backend and the bodies it says it has.
+type program struct {
 	be   backend.Backend
 	body int
 }
 
-func (h host) Backend() backend.Backend      { return h.be }
-func (h host) Serves(_ string, pin int) bool { return h.body != 0 && pin == h.body }
+func (h program) Backend() backend.Backend      { return h.be }
+func (h program) Serves(_ string, pin int) bool { return h.body != 0 && pin == h.body }
 
 // fleet is a backend one node of which serves version 3 of flow f, which also
 // takes the runs of version 2, seen now.
@@ -37,10 +38,10 @@ func fleet(t *testing.T) *memory.Backend {
 }
 
 // New runs are pinned only to a version somebody can run: a live node, the
-// host itself, or nobody yet when it is forced.
+// program itself, or nobody yet when it is forced.
 func TestAVersionNobodyServesIsRefused(t *testing.T) {
 	be := fleet(t)
-	h := host{be: be}
+	h := program{be: be}
 	for v, ok := range map[int]bool{0: false, 1: false, 2: true, 3: true, 22: false} {
 		for what, err := range map[string]error{
 			"set":  versions.SetCurrent(t.Context(), h, "f", v, "op"),
@@ -51,27 +52,27 @@ func TestAVersionNobodyServesIsRefused(t *testing.T) {
 			}
 		}
 	}
-	if err := versions.SetCurrent(t.Context(), host{be: be, body: 22}, "f", 22, "op"); err != nil {
-		t.Errorf("a version the host serves: %v", err)
+	if err := versions.SetCurrent(t.Context(), program{be: be, body: 22}, "f", 22, "op"); err != nil {
+		t.Errorf("a version the program serves: %v", err)
 	}
 	if err := versions.SetCurrent(t.Context(), h, "f", 23, "op", versions.Force()); err != nil {
 		t.Errorf("forced: %v", err)
 	}
-	if v, err := versions.Read(t.Context(), h, "f"); err != nil || v.Current != 23 || v.Mode != "set" {
+	if v, err := versions.Read(t.Context(), h.Backend(), "f"); err != nil || v.Current != 23 || v.Mode != "set" {
 		t.Errorf("%+v, %v; want version 23", v, err)
 	}
 }
 
 func TestRampAndFleet(t *testing.T) {
 	be := fleet(t)
-	h := host{be: be}
+	h := program{be: be}
 	if err := versions.Ramp(t.Context(), h, "f", 2, 101, "op"); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a share of 101: %v, want ErrMisuse", err)
 	}
 	if err := versions.Ramp(t.Context(), h, "f", 2, 25, "op"); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := versions.Read(t.Context(), h, "f"); err != nil || v.Current != 3 || v.Ramp != 2 || v.RampPct != 25 {
+	if v, err := versions.Read(t.Context(), h.Backend(), "f"); err != nil || v.Current != 3 || v.Ramp != 2 || v.RampPct != 25 {
 		t.Errorf("%+v, %v; want 25%% to version 2 beside version 3", v, err)
 	}
 	if err := versions.Ramp(t.Context(), h, "f", 99, 0, "op"); err != nil {
@@ -80,7 +81,7 @@ func TestRampAndFleet(t *testing.T) {
 	if err := versions.FollowFleet(t.Context(), h, "f", "op"); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := versions.Read(t.Context(), h, "f"); err != nil || v.Mode != "fleet" || v.Current != 3 {
+	if v, err := versions.Read(t.Context(), h.Backend(), "f"); err != nil || v.Mode != "fleet" || v.Current != 3 {
 		t.Errorf("%+v, %v; want fleet mode at version 3", v, err)
 	}
 }
@@ -88,18 +89,19 @@ func TestRampAndFleet(t *testing.T) {
 // A change is made from the setting its caller read, and says why.
 func TestExpectAndReason(t *testing.T) {
 	be := fleet(t)
-	h := host{be: be}
-	read, err := versions.Read(t.Context(), h, "f")
+	h := program{be: be}
+	read, err := versions.Read(t.Context(), h.Backend(), "f")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := versions.SetCurrent(t.Context(), h, "f", 2, "op", versions.Expect(read.Rev), versions.Reason("canary")); err != nil {
+	if err := versions.SetCurrent(t.Context(), h, "f", 2, "op", versions.Expect(read.Rev), nil, versions.Reason("canary")); err != nil {
 		t.Fatal(err)
 	}
-	if err := versions.SetCurrent(t.Context(), h, "f", 3, "other", versions.Expect(read.Rev)); !errors.Is(err, journal.ErrLeaseLost) {
-		t.Errorf("a change from a stale read: %v, want ErrLeaseLost", err)
+	if err := versions.SetCurrent(t.Context(), h, "f", 3, "other", versions.Expect(read.Rev)); !errors.Is(err, journal.ErrLeaseLost) ||
+		!strings.Contains(err.Error(), "changed since revision") || strings.Contains(err.Error(), "another worker") {
+		t.Errorf("a change from a stale read: %v, want ErrLeaseLost and a text on the setting", err)
 	}
-	v, err := versions.Read(t.Context(), h, "f")
+	v, err := versions.Read(t.Context(), h.Backend(), "f")
 	if err != nil || v.Current != 2 || len(v.Log) == 0 {
 		t.Fatalf("%+v, %v; want version 2", v, err)
 	}
@@ -113,8 +115,8 @@ func TestExpectAndReason(t *testing.T) {
 }
 
 func TestABackendWithoutFlowVersions(t *testing.T) {
-	h := host{be: struct{ backend.Backend }{memory.New()}}
-	if _, err := versions.Read(t.Context(), h, "f"); !errors.Is(err, workflow.ErrUnsupported) {
+	h := program{be: struct{ backend.Backend }{memory.New()}}
+	if _, err := versions.Read(t.Context(), h.Backend(), "f"); !errors.Is(err, workflow.ErrUnsupported) {
 		t.Errorf("read: %v, want ErrUnsupported", err)
 	}
 	if err := versions.SetCurrent(t.Context(), h, "f", 1, "op"); !errors.Is(err, workflow.ErrUnsupported) {

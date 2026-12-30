@@ -195,7 +195,7 @@ func TestRefStartPinnedToCurrent(t *testing.T) {
 	if p := r.pinOf(h.Ref()); p != 1 {
 		t.Fatalf("pin %d after SetCurrent(1)", p)
 	}
-	fv, err := versions.Read(r.ctx, r.eng, "ver")
+	fv, err := versions.Read(r.ctx, r.eng.Backend(), "ver")
 	if err != nil || fv.Current != 1 || len(fv.Log) == 0 {
 		t.Fatalf("flow versions %+v %v", fv, err)
 	}
