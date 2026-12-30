@@ -7,7 +7,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Added
 
 - `engine`: `Engine.CheckSends` tells a program that has only a `Ref` of a flow, such as a web server, when it starts, that no living worker accepts a signal it sends. Before, such a signal was saved with the run and never taken, and nothing said so.
-- `engine/backend`: `ServedVersion.Accepts` has the signals a worker's body accepts, and `VersionCount.Waiting` counts the runs that wait for a worker. No table changes.
+- `engine/backend`: `ServedVersion.Accepts` has the signals a worker's body accepts, and `VersionCount.ForWorkers` counts the runs that wait for a worker. No table changes.
 
 ### Changed
 
