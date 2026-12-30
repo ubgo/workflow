@@ -1,6 +1,8 @@
 package enginetest_test
 
 import (
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ubgo/workflow/clock"
@@ -15,16 +17,42 @@ import (
 // (sqlstore.WithClock), so the cases that move time run on a fake clock.
 func TestBackendConformance(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
-		// The cases run side by side, each on tables of its own; at most 12
-		// stores of 4 connections, so they stay under Postgres' default of 100.
-		slots := make(chan struct{}, 12)
+		// The cases run side by side, each on tables of its own; at most 10 at
+		// once, so they stay under Postgres' default of 100 connections.
+		slots := caseSlots{room: make(chan struct{}, 10), stores: map[string]int{}}
 		backendtest.Suite(t, backendtest.Harness{Parallel: true, New: func(t *testing.T, c clock.Clock) engine.Backend {
-			slots <- struct{}{}
-			t.Cleanup(func() { <-slots })
+			slots.take(t)
 			s := e.Open(t, e.Loc(t), sqlstore.WithClock(c))
 			s.DB().SetMaxOpenConns(4)
 			return s.Backend()
 		}})
+	})
+}
+
+// caseSlots bounds how many cases have a store open. A case with one open gets
+// its next without waiting: cases that each held one and waited for a second
+// would wait for each other for ever.
+type caseSlots struct {
+	room   chan struct{}
+	mu     sync.Mutex
+	stores map[string]int // open stores by case
+}
+
+func (s *caseSlots) take(t *testing.T) {
+	name := strings.Join(strings.SplitN(t.Name(), "/", 5)[:4], "/") // test, engine, area, case
+	add := func(n int) int {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.stores[name] += n
+		return s.stores[name]
+	}
+	if add(1) == 1 {
+		s.room <- struct{}{}
+	}
+	t.Cleanup(func() {
+		if add(-1) == 0 {
+			<-s.room
+		}
 	})
 }
 
