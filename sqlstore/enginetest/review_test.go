@@ -3,7 +3,9 @@ package enginetest_test
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -147,9 +149,27 @@ func TestRenewKeepsItsDeadline(t *testing.T) {
 // TestPauseRacesCreate: on Postgres a run created while its queue is being
 // paused must end paused or be created before the pause, never claimable
 // in a paused queue.
+// Also on a server, role or database whose default isolation is repeatable read.
 func TestPauseRacesCreate(t *testing.T) {
 	dsn := enginetestDSN(t)
-	e := enginetest.Postgres(dsn)
+	t.Run("read committed", func(t *testing.T) { pauseRacesCreate(t, enginetest.Postgres(dsn)) })
+	t.Run("repeatable read by default", func(t *testing.T) { pauseRacesCreate(t, enginetest.Postgres(withDefaultIsolation(t, dsn))) })
+}
+
+// withDefaultIsolation is the DSN with sessions that are repeatable read unless
+// they say otherwise.
+func withDefaultIsolation(t *testing.T, dsn string) string {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Skip("the test database's address is not a URL") // the error may hold it
+	}
+	q := u.Query()
+	q.Set("default_transaction_isolation", "repeatable read")
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
+	return u.String()
+}
+
+func pauseRacesCreate(t *testing.T, e enginetest.Engine) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	loc := e.Loc(t)

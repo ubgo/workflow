@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,8 +129,19 @@ func (s *Store) read(ctx context.Context, l lane, fn func(ctx context.Context, x
 		if rb := ignoreDone(tx.Rollback()); err == nil {
 			err = rb
 		}
+		err = cutShort(ctx, err)
 	}()
 	return fn(ctx, x)
+}
+
+// cutShort names the caller's ctx as the reason of a transaction that ended
+// under a statement: database/sql rolls it back when the ctx ends, and the next
+// statement then only hears that it is over, or that its connection is gone.
+func cutShort(ctx context.Context, err error) error {
+	if ctx.Err() != nil && (errors.Is(err, sql.ErrTxDone) || errors.Is(err, driver.ErrBadConn)) {
+		return fmt.Errorf("%w: %w", ctx.Err(), err)
+	}
+	return err
 }
 
 // rowMeta is what a transaction knows of a run row beyond the state: the
@@ -270,6 +282,9 @@ func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Contex
 		return fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
 	}
 	ctx = s.whole(ctx)
+	if err := s.needsReadCommitted(ctx, tx); err != nil {
+		return err
+	}
 	if err := s.lockWrite(ctx, tx); err != nil {
 		return err
 	}
@@ -285,6 +300,24 @@ func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Contex
 		return err
 	}
 	return x.notifyDue()
+}
+
+// needsReadCommitted refuses an app's transaction on Postgres that reads from a
+// snapshot (repeatable read, serializable). It would lock a limit's row or the
+// pauses, and then read them as they were before the lock: a run would start
+// past a full limit, or in a paused flow.
+func (s *Store) needsReadCommitted(ctx context.Context, tx *sql.Tx) error {
+	if !s.pg() {
+		return nil
+	}
+	var level string
+	if err := tx.QueryRowContext(ctx, "SELECT current_setting('transaction_isolation')").Scan(&level); err != nil {
+		return err
+	}
+	if level != "read committed" && level != "read uncommitted" { // the same on Postgres
+		return fmt.Errorf("%w: the transaction is %s, and a run can only start or settle in one that is read committed: begin it with sql.LevelReadCommitted", ErrInvalid, level)
+	}
+	return nil
 }
 
 func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
@@ -320,6 +353,7 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 			err = errors.Join(err, ignoreDone(tx.Rollback()))
 		}
 		release(!done)
+		err = cutShort(ctx, err)
 	}()
 	ctx = s.whole(ctx)
 	if err := s.lockWriteBy(ctx, tx, deadline); err != nil {
@@ -369,7 +403,9 @@ func (s *Store) endWhenSilent(ctx context.Context, tx *sql.Tx) error {
 // a refused COMMIT keeps the transaction (sqliteconn).
 func (s *Store) begin(ctx context.Context) (tx *sql.Tx, release func(failed bool), err error) {
 	if s.pg() {
-		tx, err = s.db.BeginTx(ctx, nil)
+		// Whatever the server's default is: a statement that waited for a lock
+		// must see what the one before it wrote (needsReadCommitted).
+		tx, err = s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 		return tx, func(bool) {}, err
 	}
 	conn, err := s.db.Conn(ctx)
