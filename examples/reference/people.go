@@ -195,8 +195,11 @@ type Step struct {
 // CanDryRun implements workflow.DryRunner.
 func (Step) CanDryRun() bool { return true }
 
-// DryRun implements workflow.DryRunner: it says what it would do.
+// DryRun implements workflow.DryRunner: it says what it would do. Branches
+// rehearse at the same time, so it takes the shop's lock.
 func (s Step) DryRun(_ context.Context, r Release) (string, error) {
+	s.shop.mu.Lock()
+	defer s.shop.mu.Unlock()
 	*s.Rehearsed = append(*s.Rehearsed, fmt.Sprintf("would %s %s:%s", s.name, r.App, r.Version))
 	return "", nil
 }
