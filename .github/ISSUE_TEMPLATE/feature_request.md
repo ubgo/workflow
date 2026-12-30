@@ -11,12 +11,12 @@ Describe the job, schedule or workflow in terms of what it should do, not how. A
 
 **What you tried**
 
-The Go you wrote, and where it stopped. If a driver refused it with `ErrUnsupported`, paste the error.
+The Go you wrote, and where it stopped. If the library refused it, paste the error.
 
-**Which drivers need it**
+**Where it has to run**
 
-memory, sqlstore (which database), Hatchet, or all. A capability is declared by a driver only when the conformance suite proves it on the real backend, so saying which drivers you need narrows where it lands.
+In one process, or on workers with SQLite or Postgres.
 
 **Anything else**
 
-How another library or engine does it, with a link, or why the workaround is worse.
+How another library does it, with a link, or why the way around it is worse.

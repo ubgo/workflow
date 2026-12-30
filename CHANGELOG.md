@@ -1,8 +1,53 @@
 # Changelog
 
-All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli`, `hatchet`, `otel`, `recorder`, `recorder/sqlrecorder`, `redis`, `sentry`, `sqlstore`, `sqlstore/pgnotify`, `sqlstore/pgxtx`) are documented here. The format follows Keep a Changelog, and versioning is SemVer with the pre-GA convention that `v0.x` may break. Every module is tagged on its own: `vX.Y.Z` for the core, `<module>/vX.Y.Z` (for example `sqlstore/v0.1.0`) for a separate module.
+All notable changes to `github.com/ubgo/workflow` and its modules are documented here. Before v1, a patch release adds and corrects, and a minor release may remove a name or change a table and then has an "Upgrade" heading. Every module is tagged on its own: `vX.Y.Z` for the root module, `<module>/vX.Y.Z` (for example `sqlstore/v0.3.0`) for the others.
 
 ## [Unreleased]
+
+## [0.3.0] - not released yet
+
+Version 0.3 is a new library under the old name. A job, a schedule and a long workflow are now one thing: a Go function given to `workflow.Define`, whose saved calls (`Do`, `Run`, `Go`, `Call`, `Spawn`, `Sleep`, `Wait`, `Select`, `Event`) are kept when they are finished. A run that was stopped by a crash, a deploy or a wait goes on from there. The [README](README.md) shows it in one page.
+
+### Upgrade
+
+Read this before you change the version, also if you use one small part only.
+
+- **The API is new.** Code written for v0.2 does not compile. [Moving from v0.2](docs/guides/moving-from-v0.2.md) shows the same app before and after, and names what replaces each old name.
+- **One app, one release.** Both versions have the same module path, so a program holds one of them. All its workflows move together.
+- **The tables are new, and nothing is copied.** `sqlstore` makes tables of its own beside the old ones and never touches those. v0.3 does not see the runs, keys, locks and limits of v0.2. Stop starting work on v0.2, let it finish what it has, then start on v0.3. An old and a new worker do not share work.
+- **To go back**, deploy the old version again. Its tables are as they were. Runs started on v0.3 stay there until v0.3 runs again.
+- **`sqlstore` needs Go 1.25.** The root module still needs 1.24.
+- **There is no MySQL, Redis or outside engine.** The Redis module and the driver module for an outside workflow engine get no v0.3, and their last versions do not compile with this root module. An app that needs one of them stays on v0.2.
+
+### Added
+
+- Flows as typed functions: input, result, signals and child runs are checked by the compiler.
+- `workflow.RunInline` with `filestore`: a flow that keeps its results in a folder, for scripts and command line tools.
+- `engine`: workers, leases, schedules, limits, versions, and the calls an operator needs. A failed run can be run again from the call you choose, after a preview of what that repeats.
+- `undo`: a plan for giving back what a run did, and the runs that do it.
+- `update`: a request to a running flow that gets an answer.
+- `codec`: what is saved can be encrypted, with keys that rotate.
+- `lib`, a new module: `ratelimit` for outside APIs, `guard` for who may start what.
+- `workflowvet`, a new module: finds mistakes in flows, and changed types that would break waiting runs, before a deploy.
+- `workflowtest`: `Check` finds code that decides differently the second time, `Replay` tries new code on saved runs.
+
+### Changed
+
+- `admin`, `cli`, `otel`, `sentry`, `recorder` and `sqlstore/outbox` keep their paths and have a new API.
+- `cron` and `clock` keep their paths and their names.
+- A run that failed keeps its key and waits until somebody runs it again or cancels it.
+
+### Removed
+
+These have no home in v0.3. [What v0.3 does not have](docs/guides/moving-from-v0.2.md#what-v03-does-not-have) says what to do instead.
+
+- Parts of the old core: job chains, closures, the data store of a run, signals that are not kept, virtual objects, partitions, datasets and lineage, endpoint disable stores, forcing a run to an end, editing or moving a delayed run, worker balancing and recycling, and schedules bound to an environment or to one process.
+- Packages: `batch`, `events`, `middleware`, `httprun`, `push`, `failover`, `hybrid`, `regional`, `cutover`, `dsl`, `schedexport`.
+- Modules: `redis`, and the driver for an outside workflow engine.
+
+### Known limits
+
+They are on [one page](docs/reference/limits.md). The ones that surprise people: a call can run twice when a process dies inside it, so send its key to your provider; and code between saved calls must decide the same every time.
 
 ## [0.2.8] - 2026-12-28
 

@@ -13,7 +13,7 @@ Please include:
 
 - A description of the vulnerability and its impact.
 - Steps to reproduce (proof-of-concept if possible).
-- The commit or version, the driver (memory, sqlstore and its database, Hatchet) and the environment.
+- The version, where runs are kept (memory, files, SQLite or Postgres) and the environment.
 
 We will acknowledge your report within a few days and keep you updated on remediation. We ask that you give us a reasonable window to release a fix before any public disclosure, and we're happy to credit you in the advisory.
 
@@ -21,15 +21,19 @@ We will acknowledge your report within a few days and keep you updated on remedi
 
 | Version | Supported |
 |---|---|
-| latest `v0.x` | ✅ |
-| any earlier `v0.x` | ❌ |
+| the newest `v0.3.x` | ✅ |
+| the newest `v0.2.x` | only faults that lose work or do it twice |
+| older | ❌ |
 
-The library is pre-GA. Under SemVer a `v0.x` release may break, so the only supported version is the newest one; fixes are not backported. Each module is tagged on its own, so "newest" means the newest tag of the module you use.
-
-Once releases exist, fixes are applied to the latest `v0.x`; under SemVer a `v0.x` release may break, so fixes are not backported to an earlier `v0.x`.
+Each module is tagged on its own, so "newest" means the newest tag of the module you use.
 
 ## Scope
 
-In scope: an input, result, signal or schedule input reaching SQL text instead of a bound parameter in `sqlstore` or `sqlstore/outbox`; a run, lease or lock claimed by two workers when the backend says it is claimed once; a value sealed by `codec.Encrypted` that leaves the process unsealed.
+In scope:
 
-Out of scope: what a step handler does with its payload, which is application code, and the security of the backend itself (the database server, the Hatchet engine) and of its credentials.
+- An input, a result, a signal or a schedule's input that reaches SQL text instead of a bound parameter.
+- A run that two workers hold at the same time and both write.
+- A value that is saved in the clear although the host was given an encrypting codec, or a value whose type is marked with `WorkflowSecret` that is saved at all.
+- An answer of the `admin` handler to a caller that your `Auth` did not let in.
+
+Out of scope: what your own actions do with their input, and the safety of the database server and its passwords.

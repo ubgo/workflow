@@ -15,13 +15,12 @@ Closes #
 
 ## Checklist
 
-- [ ] `task check` is green. That is the gofmt check, vet and race tests of every module, the Go minimum per module, and the docs drift check.
-- [ ] A driver change was also run against its real backend: `task sqlstore:test:pg`, `task sqlstore:test:mysql` or `task hatchet:test:live`, as it applies.
-- [ ] New logic has a test that would fail without it; a change to a driver's semantics has a case in the `workflowtest` conformance suite.
-- [ ] The core still imports only the standard library (`deps_test.go`).
-- [ ] No capability declared that the conformance suite does not prove; a field a driver cannot honour returns `ErrUnsupported` naming it, and the refusal is listed in the driver's `doc.go`.
-- [ ] Time comes from the injected clock, schedules from an explicit time zone.
-- [ ] Every new closed-set value is a named constant; every new export has a doc comment saying why it exists and what stays true.
-- [ ] No suppressed diagnostics. No `//nolint`, no skipped test, no loosened assertion.
-- [ ] README tables, the driver's `doc.go` and CHANGELOG updated for anything user-facing.
-- [ ] No unrelated changes or formatting churn.
+- [ ] `task check` is green.
+- [ ] A change to `sqlstore` was also tested on Postgres (`WFTEST_PG_DSN`).
+- [ ] New logic has a test that fails without it. A rule of storage has a case in `engine/backendtest`, a rule of flows one in `workflowtest`.
+- [ ] The root module still imports only the standard library, and no lower layer imports a higher one.
+- [ ] Time comes from the given clock, and a schedule from a named time zone.
+- [ ] No exported name, table or saved record changed its meaning, or the changelog has an "Upgrade" heading for it.
+- [ ] No skipped test, no weaker assertion, no `//nolint`.
+- [ ] The guide, the doc comments and `CHANGELOG.md` say what changed.
+- [ ] No unrelated changes.

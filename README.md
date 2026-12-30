@@ -1,251 +1,175 @@
 <h1 align="center">ubgo/workflow</h1>
-<p align="center"><strong>Cron, delayed jobs, background queues and multi-step workflows for Go, behind one interface</strong></p>
-<p align="center">One embeddable Go library for cron schedules, delayed jobs, background jobs with retries and multi-step workflows, behind one <code>Client</code> interface with swappable drivers.</p>
+<p align="center"><strong>Background jobs, schedules and long workflows for Go, written as plain functions</strong></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
   <img alt="Go 1.24+" src="https://img.shields.io/badge/go-1.24%2B-00ADD8?logo=go&logoColor=white">
-  <img alt="Drivers: memory, SQLite, Postgres, MySQL, Redis, Hatchet" src="https://img.shields.io/badge/drivers-memory%20%7C%20SQLite%20%7C%20Postgres%20%7C%20MySQL%20%7C%20Redis%20%7C%20Hatchet-555">
+  <img alt="Runs on: memory, files, SQLite, Postgres" src="https://img.shields.io/badge/runs%20on-memory%20%7C%20files%20%7C%20SQLite%20%7C%20Postgres-555">
   <img alt="Core: standard library only" src="https://img.shields.io/badge/core-stdlib%20only-success">
-  <img alt="Status: early, v0.x" src="https://img.shields.io/badge/status-early%2C%20v0.x-orange">
 </p>
 
-`ubgo/workflow` is an open-source Go job queue, cron scheduler and durable workflow library in one. The same handlers run on an in-memory driver in tests, on SQLite, Postgres or MySQL 8 through `database/sql` and [`ubgo/sqlb`](https://github.com/ubgo/sqlb), on Redis, or on the [Hatchet](https://github.com/hatchet-dev/hatchet) engine, and changing the backend is a constructor change rather than a rewrite. It covers cron with time zones, delayed and one-off jobs, retries with backoff, idempotency keys, concurrency keys and rate limits, durable sleeps and wait-for-event steps, batches with callbacks, unique and debounced jobs, transactional enqueue and a transactional outbox, failover between two backends, cron overlap control and trigger-now, failure alerts and Sentry reporting, an admin API and web UI, and OpenTelemetry tracing and metrics.
+Bob buys a lamp. The shop charges his card, waits until somebody has packed the lamp, which may take two days, and then mails him. Meanwhile the shop is deployed twice, and once its server dies in the middle. Bob must still pay once and get one mail.
 
-> **v0.3 is being built on this branch.** This page still describes v0.2, whose code, guides and examples are in [legacy/](legacy/README.md). The guides of v0.3 that are ready are in [docs/](docs/README.md).
+With `ubgo/workflow` that is one Go function:
 
-Status: early (`v0.x`). The API is not stable yet. Every module is tagged on its own: `v0.2.7` for the core, `sqlstore/v0.2.17` for the `sqlstore` module, and in the same way for the others.
+<!-- snippet: examples/workers/main.go#flow -->
+```go
+var Packed = workflow.NewSignal[string]("packed")
 
-**Start here.** New to it: follow the [learning path](legacy/docs/README.md#learning-path), thirteen steps from a first job to a production setup, each with a guide and a runnable example. Deciding what to use: the [choosing guides](legacy/docs/choosing/README.md) answer which driver, which method and which setup for your kind of app. Looking for one feature: the [feature index](legacy/docs/reference/features.md) lists every one with its guide section and example.
+var Fulfil = workflow.Define("order.fulfil", func(ctx workflow.Ctx, o Order) (string, error) {
+	if _, err := workflow.Do(ctx, "charge", bank, o); err != nil {
+		return "", err
+	}
+	who, err := workflow.Wait(ctx, "packed", Packed)
+	if err != nil {
+		return "", err
+	}
+	return workflow.Do(ctx, "mail", mail, o.Buyer+", your lamp was packed by "+who)
+}, workflow.Accepts(Packed))
+```
+
+Each `Do`, `Wait` and `Sleep` is a **saved call**. When it is finished, its result is kept. If the process stops, another one runs the function again from the top, and every finished call returns its saved result at once. The card is not charged again, and while the run waits it holds no goroutine and no worker.
+
+A function with no saved call in it is a plain background job. So there is one thing to learn for a mail that should go out in the background, a report every night at 2, and an order that takes a week.
+
+> **Version 0.3 is new from the ground up.** It has another API and other tables than v0.2. If you use v0.2, read [Moving from v0.2](docs/guides/moving-from-v0.2.md) before you upgrade. The code and guides of v0.2 stay at its tags.
 
 ## Contents
 
-- [Why ubgo/workflow?](#why-ubgoworkflow)
-- [Documentation](#documentation)
+- [Where it runs](#where-it-runs)
 - [Install](#install)
-- [Packages](#packages)
-- [Example](#example)
+- [What you get](#what-you-get)
+- [What to know before you choose it](#what-to-know-before-you-choose-it)
+- [Documentation](#documentation)
+- [Modules](#modules)
+- [Status and the compatibility promise](#status-and-the-compatibility-promise)
 - [Development](#development)
-- [FAQ](#faq)
-- [Contributing](#contributing)
-- [Security](#security)
-- [License](#license)
 
-## Why ubgo/workflow?
+## Where it runs
 
-Every Go app that does work outside a request rebuilds the same stack: a cron runner, a job queue tied to one backend (Redis, Postgres only, or a cloud queue with hand-written polling), retries and uniqueness per app, and a workflow engine server for anything multi-step. Each choice locks the app into one backend, and code written against a workflow server cannot run without one. `ubgo/workflow` puts schedules, jobs and workflows behind one `Client` interface, so the backend becomes a deployment choice.
+The same function runs in four places. Only the code around it changes.
 
-- **One interface, several drivers.** In-memory for tests and local runs, SQLite for a single binary, Postgres or MySQL 8 for many workers over one database, Redis when that is the store you run, Hatchet when a managed engine is wanted.
-- **Honest capabilities.** A driver declares what it can really do ([`Caps`](ds:block?id=caps-ssth52ga)); [`Register`](ds:block?id=client-register-2bax7y5t) (Hatchet) or [`Start`](ds:block?id=client-start-qges69hj) (the other drivers) refuses a workflow that needs a capability the driver lacks, and a field the driver cannot honour returns an error wrapping [`ErrUnsupported`](ds:block?id=errunsupported-wacxcsch) that names it.
-- **Proven, not claimed.** Every driver runs the shared [`workflowtest`](ds:block?id=workflowtest-run-2dxkjk9h) conformance suite against the real backend; the SQL driver adds multi-client tests ([each step claimed once](ds:block?id=enginetest-clusterclaimseachsteponce-pwh749d8), [one cron tick per schedule across three clients](ds:block?id=enginetest-clustercrontickfiresonce-q6htg6xb), a dead worker's [lease](ds:block?id=sql-withlease-gtcuhgcm) reclaimed), and the Hatchet live suite kills a worker process mid-batch.
-- **Your database, your transaction.** The SQL driver writes a run inside the app's own `*sql.Tx` ([`EnqueueTx`](ds:block?id=sql-client-enqueuetx-8tdebvcq)), and the [outbox](ds:block?id=outbox-outbox-write-pxkp6pag) does the same for any other driver.
-- **Correct scheduling.** Its own [cron parser](ds:block?id=cron-parse-85dsvh6b), evaluated in an explicit time zone with written DST rules, and an injected [clock](ds:block?id=clock-clock-mw5ene3w), so tests advance time instead of sleeping.
-- **A small core.** The core module imports only the standard library, enforced by [`deps_test.go`](ds:block?id=testguard-coremoduleisstdlibonly-pje3bjqj); the SQL driver, Hatchet driver and OpenTelemetry middleware are separate modules.
-- **Batteries as optional packages.** Batches with Then, Catch and Finally callbacks, unique and debounced jobs, claim check for big payloads, failover between backends, regional routing of jobs to one backend per region, retention of finished runs, and test doubles with fluent assertions.
+| Where | Good for | After a crash |
+|---|---|---|
+| In the calling process, with nothing saved: `workflow.RunInline` | tests, dry runs | gone |
+| In the calling process, saved in a folder: `RunInline` with `filestore` | scripts, command line tools, a deploy from a laptop | run it again with the same id, and it goes on |
+| An engine on `memory` | tests, and work you can lose | gone |
+| An engine on SQLite or Postgres: `sqlstore` | apps, with one worker or many | another worker goes on |
 
-| | **ubgo/workflow** | Cron libraries | Single-backend job queues | Workflow engine servers |
-|---|---|---|---|---|
-| Cron in an explicit time zone | ✅ | ✅ | ⚠️ varies | ⚠️ varies |
-| Durable background jobs with retries | ✅ | ❌ | ✅ | ✅ |
-| Multi-step workflows, durable sleep, wait for event | ✅ | ❌ | ⚠️ varies | ✅ |
-| Runs in-process with no extra server | ✅ memory, SQLite | ✅ | ⚠️ needs Redis or Postgres in most | ❌ |
-| Same code on memory, SQLite, Postgres, MySQL, Redis and a hosted engine | ✅ | ❌ | ❌ | ❌ |
-| Enqueue inside the app's own SQL transaction | ✅ SQL driver, outbox | ❌ | ⚠️ varies | ❌ |
+There is no server to install. An engine and its workers are values in your own program, on a database you already have:
 
-If you want a single backend you already run and never expect to change, a dedicated queue for it exists; if you want the same job and workflow code to run in tests, on one SQLite file and on a cluster, that is `ubgo/workflow`.
+<!-- snippet: examples/workers/main.go#shop -->
+```go
+func shop(ctx context.Context, w io.Writer, backend engine.Backend) error {
+	eng := engine.New(backend)
+	worker := eng.Worker()
+	if err := worker.Register(Fulfil); err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	ended := make(chan struct{})
+	go func() { defer close(ended); stop(worker.Start(ctx)) }()
+	defer func() { stop(nil); <-ended }()
 
-## Documentation
+	run, err := Fulfil.Start(ctx, eng, Order{ID: "42", Buyer: "bob", Euros: 40}, workflow.Key("order-42"))
+	if err != nil {
+		return err
+	}
+	if err := workflow.Send(ctx, eng, run.Ref(), Packed, "maria"); err != nil {
+		return err
+	}
+	result, err := run.Result(ctx)
+	fmt.Fprintf(w, "result: %q, error: %v\n", result, err)
+	return err
+}
+```
 
-![Architecture: your app calls one workflow.Client; enqueue and step middleware, batches, failover and the outbox layer over any client; the memory, SQL, Redis and Hatchet drivers implement it](legacy/docs/assets/architecture.svg)
-
-- **[Learning path](legacy/docs/README.md#learning-path)**: thirteen steps from a first job on the memory driver to the full production setup (several workers on one database, one fire node, clean shutdown, retention, health probes, failover), each with its guide and a runnable example.
-- **[Start from your goal](legacy/docs/README.md#start-from-your-goal)**: about a hundred tasks an app has ("retry a flaky API call", "fire crons on one node", "test code that forks runs"), each with the guide and the program that does it.
-- **[Choosing](legacy/docs/choosing/README.md)**: decision tables for [which driver or wrapper](legacy/docs/choosing/drivers.md), [which method](legacy/docs/choosing/methods.md) (a job, a workflow, a schedule, a batch, a state machine or events; waits, signals or promises; retries, snooze or release; `Enqueue`, `EnqueueTx` or the outbox) and [which setup for your kind of app](legacy/docs/choosing/app-types.md) (one binary, a web fleet with workers, several regions or tenants, tests).
-- **[Feature index](legacy/docs/reference/features.md)**: every feature, 562 rows across the API, the `workflow` command, the admin HTTP routes and the repository tasks, each with its package, guide section and a runnable example.
-- **[Examples](legacy/examples/README.md)**: 165 runnable programs, each run by `go test`; every Go block in the guides is copied from one of them and checked by `task docs:snippets`.
-- **[Run history](legacy/docs/observability/run-recorder.md)**: the `recorder` module keeps a runs table your app owns on any driver, with each run's [trigger source](legacy/docs/concepts/trigger-source.md), every step attempt with its [events](legacy/docs/concepts/step-events.md), and the [outcome](legacy/docs/concepts/run-outcome.md), kept after the engine prunes the run ([what differs per driver](legacy/docs/observability/run-recorder.md#per-driver)).
-- **[Benchmarks](legacy/docs/reference/benchmarks.md)**: enqueue throughput, end-to-end throughput and pickup latency for each driver, and how to reproduce them. On one laptop with 10 workers and a separate producer, sqlstore on Postgres picks up a new job in 7 ms median with LISTEN/NOTIFY against 415 ms when it only polls, and runs about 1,100 to 1,200 jobs/s end to end at 10 to 100 workers; the Redis driver picks up in under 1 ms and runs about 5,500 jobs/s end to end; Hatchet picks up in about 13 ms.
-- **[All guides](legacy/docs/README.md#all-pages)**: jobs, schedules, workflows, drivers, middleware, observability, batches, reliability, testing, operations, admin and extending.
+`backend` is `memory.New()` in a test and `store.Backend()` on a database. The whole program is [examples/workers](examples/workers/main.go), and [Workers and storage](docs/start/workers.md) explains it.
 
 ## Install
 
-The core module (which holds `clock`, `cron`, `memory`, `middleware`, `batch`, `failover`, `workflowtest`, `regional`, `schedexport`, `cutover`, `httprun` and `push`) needs only the standard library:
-
 ```sh
-go get github.com/ubgo/workflow@latest
+go get github.com/ubgo/workflow@v0.3
+go get github.com/ubgo/workflow/sqlstore@v0.3   # only for SQLite or Postgres
 ```
 
-Each separate module (`sqlstore`, `sqlstore/pgnotify`, `sqlstore/pgxtx`, `redis`, `hatchet`, `otel`, `sentry`, `admin`, `cli`, `recorder`, `recorder/sqlrecorder`) has its own tag and requires a tagged core (`pgnotify` and `pgxtx` require only pgx). A module requires only what its library code imports, so an app never downloads a package it does not use: `sqlstore` requires no database driver (the app brings the one it opens its pool with), `otel` requires only the OpenTelemetry API, and the tests that need more live in never-released test modules (`sqlstore/enginetest`, `otel/sdktest`). `task deps:check` enforces it. so `go get github.com/ubgo/workflow/sqlstore@latest` adds the module and the core it needs. Inside a clone of this repository, the committed `go.work` wires every module together.
+The first module needs Go 1.24 and imports the standard library only. `sqlstore` needs Go 1.25. It brings no driver: you give it your own `*sql.DB`. The file store needs Linux, macOS or another Unix.
 
-## Packages
+Then follow the [Quickstart](docs/start/quickstart.md). It needs no database.
 
-| Package | What it is |
+## What you get
+
+- **Typed from end to end.** A flow is bound to its input and its result, a signal to its value. A wrong type does not compile.
+- **Retries where they belong.** Each call has its own retry policy, and one idempotency key for all its tries, to send to your payment provider. See [Errors and retries](docs/concepts/errors-and-retries.md).
+- **Waiting for days.** `Sleep` until a date, `Wait` for a person or a webhook, `Select` whichever comes first. See [Waiting](docs/concepts/waiting.md).
+- **Work side by side.** `Go` for a few things at once, `Call` and `Spawn` for one or thousands of child runs. See [Branches and child runs](docs/concepts/children.md).
+- **Schedules and limits.** Cron in a time zone you name, with a rule for missed ticks, and limits such as five runs at a time for each customer. See [Schedules and limits](docs/concepts/schedules-and-limits.md).
+- **Your own transaction.** Start a run inside the `*sql.Tx` that saves the order, so both happen or neither does. With the outbox this also works when the runs live in another database.
+- **New code while old runs wait.** A run stays on the version of the flow that started it. If the code no longer fits what was saved, the run stops and says so. It never guesses. See [Changing a flow](docs/concepts/versions.md).
+- **A way back from a failure.** Look at a failed run, correct the code, and run it again from the call you choose. A preview shows first what would run twice. See [Recovering a failed run](docs/concepts/recovery.md).
+- **Tests that do not wait.** A fake clock turns three days into nothing, and `workflowtest.Check` finds code that would decide differently the second time. See [Testing flows](docs/start/testing.md).
+- **Tools for the people who run it.** A web page, a JSON API and a command to find, cancel, resume and reset runs, with OpenTelemetry and Sentry. See [Operations](docs/guides/operations.md).
+
+## What to know before you choose it
+
+- **One rule for every flow:** between saved calls, decide only on the input and on what calls returned. The time, a random number or a database read goes inside a call. [Decide only on what is saved](docs/concepts/determinism.md) shows why, and what finds a mistake.
+- **A call can run twice.** If the process dies after the bank took the money and before the result was saved, nobody can know, and the call runs again. Send the call's key to the provider, and it counts once. [Writing an action for a payment provider](docs/guides/payment-provider.md) shows how.
+- **It is not for the highest rates.** Every step is a row in your database. The [benchmarks](docs/reference/benchmarks.md) say what to expect.
+- **SQLite and Postgres are the only databases.** There is no MySQL, Redis or hosted engine in v0.3.
+- All known limits are on [one page](docs/reference/limits.md).
+
+## Documentation
+
+- **[The learning path](docs/README.md#learning-path)**: from a first job to several workers, in order.
+- **[Production](docs/start/production.md)**: what to set up, what to measure and what to alert on.
+- **[Features](docs/reference/features.md)**: every feature with its page and its example.
+- **[Reference flows](examples/reference)**: an order, a nightly sync, a support ticket, a deploy and more, each one complete and tested.
+- **[API reference](https://pkg.go.dev/github.com/ubgo/workflow)** on pkg.go.dev.
+
+Every Go block in the guides, and on this page, is copied from a program in [examples/](examples) that runs in the tests.
+
+## Modules
+
+You download only what you import. Each line is a Go module with a tag of its own.
+
+| Module | What it is |
 |---|---|
-| `github.com/ubgo/workflow` | The contract: `Client`, `Workflow`, `Step` (run, wait for event, sleep), `Job`, `Schedule`, retry and concurrency policies (one key with `Concurrency`, more with `ConcurrencyLimits`, a limit shared by several workflows through `ConcurrencyLimit.Scope`, each holding its slot for the whole run or only while the run executes: `Hold`), capabilities (`Caps`), errors, `Define` for typed JSON handlers, `StepInfo` on the step context, the run-finished hook (`RunNotifier`, `RunEvent`), plugins (`Plugin`, `Use`: step middleware, enqueue middleware and run-finished observers bundled behind one name, each an optional interface). Retry jitter (`Backoff.Jitter`) and per-error delays (`RetryPolicy.DelayFor`, `RetryAfter`, `RetryAfterDelay`), resolved by one `RetryPolicy.NextDelay`; cron misfire policies (`Misfire{Policy, Within, Max}` with `MisfireSkip`, `MisfireFireOnce` or `MisfireFireAll` on `Workflow` and `Schedule`, applied by `Misfire.Due`; `MisfireGrace` 1m); `Workflow.CronLocation` (nil = UTC); capabilities `CapRetryJitter`, `CapRetryDelay`, `CapMisfireSkip`, `CapMisfireFireOnce`, `CapMisfireFireAll` and `CapCronZone`, checked by `Requires` and by `RequiresSchedule`/`CheckScheduleCaps`; `ErrUnavailable` with `Unavailable`/`IsUnavailable` for backend outages; the reserved label prefixes in one list ([`ReservedLabelPrefixes`](ds:block?id=reservedlabelprefixes-s6pnbs6s), [`ReservedLabel`](ds:block?id=reservedlabel-be47d7qr), [`ValidateLabels`](ds:block?id=validatelabels-henfu882); [`LabelPrefixInternal`](ds:block?id=labelprefixinternal-mvjqh2yy) `ubgo.workflow/`, [`LabelPrefixBatch`](ds:block?id=labelprefixbatch-vq6yb5d4) `workflow.batch.`, [`LabelPrefixOTel`](ds:block?id=labelprefixotel-8avw4pw8) `otel.`), refused on `Schedule.Labels`. Standard library only. Optional operator and scheduling contracts, each interface behind its own capability: named queues (`Workflow.Queue`, `Job.Queue`, `QueueConfig` with a per-client `Workers` cap and a cluster-wide `Limit`), per-job and bounded retries with one precedence rule (`Job.Retry` over `Step.Retry` over `Workflow.Retry` over `DefaultRetryMax`, resolved by `EffectiveRetriesFor`; `RetryPolicy.Until`, `MaxErrors`, `Discard`, and `DiscardOnExhaust` to end a run that ran out of retries discarded instead of failed), `RunQuerier` (with `RunQuery.Ref`), `RunRetrier`, `RunDeleter`, `BulkCanceller`, `Pauser`, `TickNotifier`, `ScheduleLister`, `SchedulePauser`, `Drainer` (with `DrainTimeout`, `ReportingDrainer` and `DrainReport` listing the attempts a drain cut off, and `ShutdownHook`, a plain `func(context.Context) error` for any phased shutdown manager), schedule conditions (`ScheduleWhen`, `Schedule.Windows`, `CronWindows`), `AttachScheduleHooks`, `RunInline`, and `Forward` for wrappers; the retrying and discarded run states (`StatusRetrying`, `StatusDiscarded`, `CapRunStates`) with the whole state machine as data (`Transitions`), chains of jobs edited from a running step (`Job.Chain`, `PrependToChain`, `AppendToChain`, `CapChain`), worker balancing (`WorkerScaler`, `Balancer`, `ByDepth`, `ByWait`, `BalanceLoop`, `CapWorkerScale`), in-process closures (`EnqueueClosure`, `CapClosure`), and deferred dispatch (`Deferred`, `DeferEnqueue`, `DeferHTTP`), which holds a request's enqueues until it succeeds. Durable closures by name (`NewFunc`, `Func`, `RegisterFunc`, `FuncJob`, `FuncStep`, `FuncQueue`/`FuncRetry`/`FuncTimeout`/`FuncCatch`: a one-step workflow, so every driver runs it); worker recycling (`Recycle`, `ErrRecycle`, `RecycleError`, `RecycleWatch`, `StopCauser`, `Serve`); label prefix search (`RunQuery.LabelPrefixes`, `CapLabelPrefix`, `CheckRunQuery`). Cron overlap policy (`OverlapSkip`), trigger-now (`ScheduleTriggerer`), last fire (`ScheduleInfo.Last`), per-attempt error history (`RunInfo.Errors`), force complete and fail (`RunForcer`), the `Reporter` interface for error trackers, and the capabilities behind them (`CapOverlapSkip`, `CapScheduleTrigger`, `CapScheduleHistory`, `CapEnqueueOnly`, `CapErrorHistory`, `CapShutdownRequeue`, `CapForceRun`, and the three added with the queue cap, discard-on-exhaust and drain report: `CapQueueLimitGlobal`, `CapDiscardExhausted`, `CapDrainReport`). Also, each behind its own capability: snooze (`Snooze`, `CapSnooze`), heartbeats (`Heartbeat`, `Step.HeartbeatTimeout`), tenants (`Job.Tenant`, `Schedule.Tenant`), run timeouts (`Workflow.RunTimeout`, `OnTimeout`, the `ErrTimeout` family), results (`ResultReader`, `Await`, `AwaitResult`), `ReportProgress`, `LifecycleNotifier`, node identity and `HealthChecker`, `RunRescheduler`, `StepCanceller`, due-time queries, FIFO per concurrency key, payload limits and versioning (`JobOf`, `DefineVersioned`, `Upcaster`), `AwaitChild` and `AwaitChildren`, `Memo` with `JournalStore`, `Choice`, `Loop`, `MapEach`, `Spawn`, run data, `UpstreamLimit` with `BucketStore`, `SecretGuard`, `PeriodKey` and `OncePerPeriod`, `ProcessChunks`, schedule specs as data (`Schedule` JSON, `cron.Calendar`, `NextRuns`, `Schedule.Seconds`, `Active`, `KeepRuns`, `InEnvironment`, `LocalCron`, `LabelTickAt`) and `Supports`, with the capabilities `CapSnooze`, `CapHeartbeat`, `CapTenant`, `CapRunTimeout`, `CapNodeIdentity`, `CapKeyFIFO`, `CapDueQuery`, `CapResult`, `CapCronSeconds`, `CapScheduleActive`, `CapScheduleKeep` and `CapTickTime`. Run metadata for a run history: the trigger source in two app-settable reserved labels ([`WithSource`](ds:block?id=withsource-g5xwt2m5), [`SourceOf`](ds:block?id=sourceof-7mrryr2k), [`ValidateSource`](ds:block?id=validatesource-73nzwq5k), [`LabelSource`](ds:block?id=labelsource-m6wjahhr), [`LabelSourceRef`](ds:block?id=labelsourceref-qfv7bbhp), the derived [`SourceSchedule`](ds:block?id=sourceschedule-q6meeq7a), [`SourceScheduleManual`](ds:block?id=sourceschedulemanual-rjzgkf9k), [`SourceChild`](ds:block?id=sourcechild-yqm4kgby), [`SourceBatch`](ds:block?id=sourcebatch-3pgw8v9a), [`SourceEvent`](ds:block?id=sourceevent-4czra9fx), [`SourceExternal`](ds:block?id=sourceexternal-pq4saxv5)), step events ([`RecordEvent`](ds:block?id=recordevent-k3aqhnwy), [`RecordEventLevel`](ds:block?id=recordeventlevel-b9kyju7j), [`StepEventSink`](ds:block?id=stepeventsink-f4enzkvf), [`WithStepEventSink`](ds:block?id=withstepeventsink-ehcpt8xf)) and the run outcome ([`SetOutcome`](ds:block?id=setoutcome-p5kkstu4), `Outcome`, [`DefaultOutcome`](ds:block?id=defaultoutcome-qffu2upr), [`OutcomeSetter`](ds:block?id=outcomesetter-333q6fdk)). Also step checkpoints (`SaveCheckpoint`, `DefineCheckpoint`), `TxCompleter` (complete a step in the caller's unit of work), `Workflow.Coalesce` and `Schedule.IdempotencyKey`. |
-| `clock` | The injected time source: `Real`, and `Fake` for tests (timers fire on `Advance`). |
-| `cron` | Own five-field cron parser and next-run maths in an explicit time zone. `cron.Parser` (`Parse` is the default) for drivers that accept a custom dialect. `Builder` writes expressions from named frequencies (`cron.DailyAt("9:00").Weekdays()`, `EveryMinutes(15)`), wrapping `ErrBuilder`. Six-field expressions with seconds (`ParseSeconds`), structured calendar specs (`cron.Calendar`), `LoadZone` with zone validation; `cron/tzdata` embeds the time zone database (opt-in, about 450 KB). Seven-field expressions with a year (`ParseYear`, `Fields`, `FieldsOf`), the extended `L`, `W` and `#` dialect (`ParseExtended`), `Hash` for H spread and `Describe` in English. |
-| `memory` | In-process driver: every capability except durability, enqueue-only mode and shutdown requeue (`CapDurable`, `CapEnqueueOnly`, `CapShutdownRequeue`). For tests, local runs and work that may be lost on exit. `WithCronParser` (an opt-in custom dialect, which gives up the same-spec-on-every-driver promise) and `WithJitterSource`; the default misfire policy is fire-once. Implements every optional interface; `WithQueues` (with `Workers` and `Limit` caps), `WithStopWhenIdle`, `DrainWithReport`, and `WithRunRetention` (by default finished runs are kept 24 hours, at most 10,000). `WithRecycle` and `StopCause`; declares `CapLabelPrefix`. Overlap, trigger-now, last fire, error history (`WithErrorHistory`) and force; no enqueue-only mode or shutdown requeue, since its runs live in the process. `WithScheduleHeap` runs every schedule from one goroutine and one timer. |
-| `middleware` | Step middleware (logging, recovery, timeout, codec, error throttling), enqueue middleware (unique, unique until the run finishes, debounce, route) and the `WithCodec` client wrapper that seals payloads, schedule inputs and Signal payloads; claim check for big payloads (`NewClaimCheck(store, threshold)` with `Enqueue`, `Step` and `CleanupOnFinish`: payloads and step outputs above the threshold go to a pluggable `BlobStore`, with `MemoryBlobStore` built in, and a reference travels in their place). Debounce and ThrottleErrors keep their state in pluggable stores (`DebounceStore` via `WithDebounceStore`, `CircuitStore` via `ThrottleConfig.Store`; in-process `MemoryDebounce`/`MemoryCircuit` by default), so a shared store makes them fleet-wide; `Logging` takes `WithLogLevel`; `Encrypt(key, oldKeys...)` decrypts with retired keys for rotation. `Release` puts a step back without running it (`ErrReleased`); `UniqueUntilStarted` and `ReleaseUniqueOnStart` free a unique lock when the run starts; `Pinger` sends heartbeat pings from schedule hooks; `WrapClient` and `WithCodec` forward every optional client interface. Task output: [`CaptureOutput`](ds:block?id=mw-captureoutput-fk79ecqu) with [`OutputLogger`](ds:block?id=mw-outputlogger-r8mzkh57) and an [`OutputSink`](ds:block?id=mw-outputsink-hvdavs34) ([`WriterSink`](ds:block?id=mw-writersink-83q2bj4g), [`FileSink`](ds:block?id=mw-filesink-9kuvzn2m) replace or append, [`OutputSinkFunc`](ds:block?id=mw-outputsinkfunc-r8g32sem) for a mailer), result only with [`CaptureResult`](ds:block?id=mw-captureresult-ndqzbck8), and the step events a step records captured with its log. [`RequireSource`](ds:block?id=mw-requiresource-3tsntxp2) refuses a job without a trigger source, or with one outside an allow-list. `UniqueByArgs` (unique by workflow and arguments); failure alerts with dedup and rate limits (`Alerts`, `AlertPlugin`, `AlertLimiter`); failure reporting (`Report`, `ReportFailures`, `ReportAttempts`). |
-| `batch` | Batches of jobs with Then, Catch and Finally callbacks and progress, on any `Client`: run ends arrive through pluggable `Source`s (run-finished hook, `Client.Status` poller); a callback whose enqueue fails stays pending and is retried on the poller's tick, the next job end, or a retry loop Attach starts when no poller runs (`WithManualCallbackRetry` turns it off) under the batch's idempotency key; a client implementing `batch.GroupRunner` starts a batch's jobs as one native group; `Store` interface plus `MemoryStore`; a client implementing `batch.GroupSpawner` (Hatchet with `Config.BatchCoordinator`) starts the batch as one coordinator run whose children are tracked by label, which needs a `LabelSource`; a dispatch whose process died is resumed by `Manager.ResumeDispatches` (called by the poller, the retry loop and the Hatchet BatchSource) once its lease (`WithDispatchLease`) ends: it starts again only jobs known never to have started (a `RunFinder` on the client, or the per-job path's order) whose specs were kept (always on the group paths, `WithResumableDispatch` on the per-job path) and records the rest as cancelled. `Batch.Labels` are saved in State and copied onto Then, Catch and Finally jobs (reserved batch labels are refused); `WithIDFunc` for UUIDv7 or ULID batch IDs. `Manager.Add`, `RetryFailed` (`WithRetryableJobs`), `Before` and `Progress` callbacks, `Prune` through an optional `Pruner`, `AwaitStep`, `EnqueueMany`. |
-| `failover` | A `workflow.Client` over a primary and a secondary backend (`failover.New(primary, secondary, opts...)`): Enqueue goes to the primary and, when an injectable `Classifier` calls its error "unavailable" (the default never fails over on a cancelled caller ctx, core sentinels such as `ErrInvalid`/`ErrUnsupported`/`ErrNotFound`/`ErrNotStarted`, or `Permanent` errors), to the secondary; a job without `IdempotencyKey` is refused with `ErrKeyRequired` (matches `ErrInvalid`) unless `AllowWithoutKey`, since an ambiguous primary failure can run it on both and a key dedups within one backend only; RunRefs, RunEvents and StepInfo carry a `primary:`/`secondary:` prefix in front of the driver's own ID so Status and Cancel reach the backend holding the run; Capabilities are the intersection (`CapCron` the primary's alone, since `Workflow.Cron` and `Schedule` live on the primary unless `WithSchedulesOnBoth`, to avoid double fires); Signal and OnRunFinished go to both (`CapRunFinished` only when both guarantee it); `WithCoolOff(n, d)` skips the primary for d after n consecutive failovers on an injected clock. `DefaultClassifier` also fails over on errors marked `workflow.Unavailable`, even when they wrap `context.DeadlineExceeded`; `StrictClassifier` fails over only on those; `WithObserver` reports failovers, primary skips and cool-off start and end. Implements the optional run and schedule interfaces: `Runs` merged across backends with prefixed refs, `Retry`/`Delete` by prefix, `CancelAll`/`Pause` on both, the schedule family the primary's unless `WithSchedulesOnBoth`. Passes `StopCause` through, joining both sides; `CapLabelPrefix` only when both backends have it. `TriggerSchedule` on the primary and `ForceComplete`/`ForceFail` by ref prefix; fired runs' `LabelSchedule` is the prefixed ID. |
-| `workflowtest` | The conformance suite every driver runs (`workflowtest.Run`), plus app-test doubles: `Fake`, a recording client that runs nothing and refuses what a real driver refuses, with fluent assertions (`AssertEnqueued(t, wf, ...matchers)`, `AssertEnqueuedTimes`, `AssertNotEnqueued`, `AssertNothingEnqueued`, `AssertScheduled`, `AssertSignalled`, `AssertCancelled`); and `Recorder`, which wraps a real client and records its enqueues (its standalone mode, `NewRecorder(nil)`, is kept for compatibility; use `Fake` instead). `FakeCronParser`; the Fake enforces `CheckScheduleCaps`; conformance groups `retryseam` and `misfire`. `AssertBatched`/`AssertBatchCount`/`AssertNothingBatched`/`AssertChained`, `FakeExcept`/`FakeOnly` pass-through, `RunStep`; the Fake records `Retry`, `Delete` and `Pause` (`AssertRetried`, `AssertDeleted`, `AssertPaused`, `AssertEnqueuedOn`). Conformance groups `func`, `retryingerror`, `labelprefix` and `done`. The Fake records `TriggerSchedule`, `ForceComplete` and `ForceFail` (`AssertTriggered`, `AssertForced`); `Instance.EnqueueOnly`; conformance groups `overlap`, `trigger`, `schedhistory`, `enqueueonly`, `errorhistory`, `shutdownrequeue` and `force`; `Harness.StepTimeoutHandshake` for a driver that keeps the step-timeout handshake without `CapRunTimeout`. |
-| `events` | Same module as the core: `events.Bus`, publish and subscribe inside the library (a published event becomes one `Enqueue` per matching subscription, deduplicated by event ID; not a message broker), `events.NewWebhook` (an inbound handler that verifies a signature and enqueues) and HMAC signing schemes (`events.HMAC`, `events.StandardWebhooks`). |
-| `hybrid` | Same module as the core: `hybrid.New(scheduler, jobs)` fires crons on one client (usually memory) and keeps the runs on another (a durable driver), with an idempotency key per tick. |
-| `regional` | Same module as the core: `regional.New(regions, router, opts...)`, one client per region, each job routed by a pluggable `Router` (`ByLabel`, `RouterFunc`), region-prefixed refs; an unknown region is refused, never sent to a default. |
-| `schedexport` | Same module as the core: a Schedule written as a Kubernetes CronJob, systemd timer, launchd plist or Task Scheduler task, and one-shot NextFire forms; refusals typed as `NotExpressibleError`. |
-| `dsl` | Same module as the core, standard library only: workflow and state-machine definitions as strict JSON (`Parse`, `Build`, `Load`, `Marshal`; `ParseMachine`, `BuildMachine`), built at run time against a `Registry` of handler names (and `MachineRegistry` of guards and actions); refusals are `*FieldError` with the JSON path. |
-| `cutover` | Same module as the core: move to a new backend while running; new jobs go to the new client, old refs still answer, `Remaining` and `MoveSchedules`. |
-| `httprun` | Same module as the core: start a run over HTTP (202 and `Location`), read its status and result, follow it with Server-Sent Events and streamed step output; closed by default. |
-| `push` | Same module as the core: deliver a job to an HTTP endpoint signed with Standard Webhooks (`push.Deliver`), and `push.Handler` to run it on the receiving side. |
-| `github.com/ubgo/workflow/cli` | Separate module (standard library only): the `workflow` command over the admin JSON API (`runs`, `inspect`, `retry`, `cancel`, `pause`, `trigger`, `drain`, `metrics`, `health`, `nodes`, `reset`, `fork`, `signal-waiting`, with `--json` and `--dry-run`), and `cli.Run` to embed it in your own binary. |
-| `github.com/ubgo/workflow/hatchet` | Separate module (go 1.26): the Hatchet driver on the Hatchet Go SDK `sdks/go`; declares Durable, DelayedStart, WaitForEvent, DurableSleep, ConcurrencyKey, RateLimit, IdempotencyKey, Cron, Cancel, Queue, RunQuery, RetryRun, CancelAll, ScheduleList, Drain, DrainReport (PauseWorkflow and SchedulePause only with `Config.API`); refuses a non-zero `QueueConfig.Limit` and `RetryPolicy.DiscardOnExhaust`; implements RunNotifier best-effort (no CapRunFinished); quirks and refusals in `hatchet/doc.go`; implements `batch.GroupRunner` as bulk triggers (one RunMany per chunk of up to 1000 jobs of one workflow and about 2 MiB of input) and offers `Client.BatchSource(store, interval, logger)`, a batch completion source that makes one run-list call per open batch, filtered by its batch label, instead of one Status call per job; implements `batch.RunFinder` (`FindBatchRuns`, by label) for resumed dispatches; with `Config.BatchCoordinator` implements `batch.GroupSpawner`: one coordinator run per batch spawns the jobs as children keyed by index (a retried coordinator gets existing children back, proven by a SIGKILL test), `CancelGroup` cancels by label because the engine does not cascade a parent cancel to children, over about 2 MiB of input falls back to bulk triggers. `Config` tunings with today's defaults: `GroupChunkRuns`/`GroupChunkBytes` (bulk chunk of at most 1000 runs and 2 MiB, refused above), `BatchCoordinatorMaxInput`, `BatchCoordinatorRetry` (a `*workflow.RetryPolicy` on Hatchet's factor^n formula), `RegisterTimeout`, `VisibilityLag`; `Config.Logger` (nil discards) gets background errors (run-finished polls, observer panics, worker stop) and is BatchSource's default logger; `Config.Clock` drives poll tickers, the delivered-run window and the FinishedAt of a delayed start cancelled before it fired, while engine-compared times stay wall-clock; workflows are refused at Register; refuses a non-UTC `CronLocation`/`Schedule.Location`, any `Misfire` policy (Hatchet never catches up), `Backoff.Jitter` and `RetryPolicy.DelayFor`, and declares none of their capabilities; errors from an unreachable engine (gRPC Unavailable, network errors, HTTP 502/503/504) match `workflow.ErrUnavailable`. Named queues (`Config.Queues`: one Hatchet worker per queue), `Runs`, `Retry` (Hatchet replay), `CancelAll`, `Schedules`, `Drain`; a named `Schedule` upserts by name; `Config.API` adds workflow and schedule pause. Refuses run states, `Job.Chain`, worker scaling and closures (no `CapRunStates`, `CapChain`, `CapWorkerScale` or `CapClosure`): a run in backoff reads queued and a discarded run failed. `Config.Recycle` (worker recycling: workers paused on the engine, up to `Slots` attempts may start past `MaxJobs`) and `StopCause`; refuses `RunQuery.LabelPrefixes`; runs `Func`s with no driver change. `TriggerSchedule`, `ScheduleInfo.Last` read from the engine's run list (`Config.ScheduleHistoryWindow`) and `Config.EnqueueOnly`, each proven live; refuses `OverlapSkip`; no error history, shutdown requeue or force. Also: `CapTenant`, `CapTickTime`, `CapDueQuery`, `CapResult`, `CapCronSeconds` and `CapKeyFIFO` proven live, plus `Reschedule`, `Nodes`, `Health` and `Config.PayloadLimit`; refuses `Snooze`, heartbeats, run timeouts, `Active`, `KeepRuns`, queue weights and `Workflow.ConcurrencyLimits` (scoped or not), and keeps no per-attempt node history. The worker enforces `Step.Timeout` with the timeout handshake (`ErrStepTimeout`, tolerated steps record `FailureTimeout`), a wait timeout fails with `ErrWaitTimeout`, and a delayed start with an idempotency key (so a delayed `Spawn`) runs on the workflow's delayed variant behind a durable start gate (refused with a `Concurrency`). Every refusal and difference, with the engine fact behind it: the guide's [Limitations](legacy/docs/drivers/hatchet.md#limitations) table. |
-| `github.com/ubgo/workflow/otel` | Separate module (go 1.25): OpenTelemetry step and enqueue middleware: a span per step attempt and per Enqueue, trace context carried from Enqueue to step in `otel.`-prefixed job labels, step duration and outcome metrics and an enqueue counter; job labels recorded as span attributes only on opt-in (`WithLabelFilter`, `WithAllLabels`); injected TracerProvider and MeterProvider. `WithParenting(ParentChild, ParentLink or ParentNewRootLink)` for span links instead of parent and child; `WithStepSpanName`/`WithEnqueueSpanName`; `WithMetricLabels(keys...)` for opt-in, named-only label dimensions on metrics; `Enqueue` refuses incoming `otel.`-prefixed labels. The `workflow.queue` attribute, the `workflow.queue.wait` histogram and the `workflow.queue.depth` gauge (`ObserveQueueDepth`). `RunFinished()` counts run ends on `workflow.runs.finished` by `workflow.run.status`; the step outcome `discarded`. Step spans carry `workflow.node`; `WithTenant()` records `workflow.tenant` on spans, never on metrics. |
-| `github.com/ubgo/workflow/admin` | Separate module (go 1.24, standard library and the core only): operations over any driver (runs, failures, discarded runs, retry, delete, cancel, pause, schedules, queue stats with workers per queue on a scaling driver, each refused when the driver lacks it), a closed-by-default JSON API (`NewHandler` with typed `Identify` and `Authorize` hooks, JSON-only writes, payloads hidden unless `WithPayloads`) and a queue threshold `Monitor`. A web UI at `ui/` under the handler's mount (embedded, no third-party code, strict CSP, read-only `ActionUI`; Identify must accept the app's session cookie): queues, runs with filters and numbered pages, run detail, failures and discarded, schedules, pause and resume; `CountRuns` and `count=1`; schedule pause and resume routes (`PauseSchedule`, `ResumeSchedule`, `OpSchedulePause`); `label=key=prefix*`. Schedule inspect and Run now, force complete and fail, per-attempt errors (stacks with `WithStacks`) and captured output (`WithOutputs`, `OutputSourceFunc`, `MemoryOutputs`) in the API and the UI. Bulk retry and delete by filter with a dry run (`RetryAll`, `DeleteAll`), historical charts from a pluggable `MetricsSource` (`MemoryMetrics` by default), nodes, health, reschedule and cancel-step routes, and the Charts and System screens. |
-| `github.com/ubgo/workflow/sqlstore` | Separate module (go 1.24, no database driver: it takes the app's `*sql.DB` and a dialect): Durable SQL driver on `database/sql` through `ubgo/sqlb`. SQLite, Postgres and MySQL 8 are proven by the conformance suite, with every capability but `CapClosure` (a Go function cannot be stored), including `CapDurable` and `CapRunFinished`. Explicit `Migrate(ctx)`: every table declared once and brought to the database by sqlb's `contrib/migrate` auto mode (`<prefix>sqlb_migrations` ledger, engine lock; `Contributions`, `MigrateConfig` and `LegacyLedgers` put it in an app's one `migrate.Auto` call; a database the numbered releases migrated is adopted with nothing run again; refuses a newer schema with `ErrSchemaTooNew`); expiring leases; one row per cron tick; a step whose lease expires more than `WithMaxReclaims` times (default 5) fails its attempt with `ErrAbandoned`, then the retry policy applies; `Client.BatchStore()` is a durable `batch.Store`; opt-in retention of finished runs (`WithRetention`, `Prune`, `WithArchive`); `Client.EnqueueTx(ctx, tx, job)` writes a run inside the app's own `*sql.Tx` (commits or rolls back with the app's writes; idempotency keys under a savepoint so a duplicate never aborts the caller's tx; admitted after commit within the poll interval, or at once after `Client.Wake()`; enqueue middleware does not run); `UniqueStore` is a durable `middleware.UniqueStore` (ADR-0005) on `<prefix>unique_locks`. It has MemoryUnique's semantics exactly and is atomic across processes: an upsert on Postgres and SQLite; on MySQL, delete-expired then insert, decided by the primary key. Build it from a client (`Client.UniqueStore()`, created by `Client.Migrate`) or standalone with `NewUniqueStore(db, dialect, WithTablePrefix, WithClock)` plus `UniqueStore.Migrate`, so a Hatchet app with a database gets it without running the SQL driver. Expired locks are pruned by the dispatcher or by `PruneExpired`. Every capability includes retry jitter and `RetryAfter`, cron zones and all three misfire policies; `Schedule` with a Name upserts by (Workflow, Name); pluggable error classifier (`WithErrorClassifier`, `DefaultErrorClassifier`, `ErrorClass`; connection failures match `workflow.ErrUnavailable`), ID generator (`WithIDGenerator`, `IDKind`), Postgres schema (`WithSchema`), cron dialect (`WithCronParser`), jitter source (`WithJitterSource`) and tunings (`WithTxAttempts`, `WithTickRetention`, `WithHousekeepingEvery`, `WithPruneChunk`); `Retention.KeepLast`; `InstallScript` exports the DDL of an empty database for goose, Atlas or DBA pipelines (Start needs only the tables); migration `002_schedule_misfire`. `DebounceStore` is a durable `middleware.DebounceStore` on `<prefix>debounces` (`Client.DebounceStore` or standalone `NewDebounceStore`; its own migration list `ubgo/workflow/sqlstore/debounce`, `001_debounce`; Swap is atomic across processes; started bursts are pruned by the dispatcher or `PruneExpired`). Queues and operations: named queues (`WithQueues`, per-queue workers and priority), durable pauses shared by every client, `Runs`/`Retry`/`Delete`/`CancelAll`, schedule list, pause, windows and tick events, `Drain` and `WithStopWhenIdle`, `EnqueueMany` in one transaction and `BatchStore.Prune`; migration `003_queues_admin`; the retrying and discarded run states, `Job.Chain` stored with the run and edited from a running step, and `WorkerScaler` per process (migration `004_run_states_chain`). Label index (migration `005_run_labels`, `<prefix>run_labels`; `Client.IndexLabels` backfill, run by `Migrate`, needed once after `InstallScript` on a database holding runs) behind `CapLabelPrefix` and `RunQuery.Labels`; `WithRecycle` and `StopCause`. Overlap, trigger-now and last fire, `WithEnqueueOnly`, `WithErrorHistory`, force, shutdown requeue proven by the suite (migration `006_schedule_history`); wake-ups between clients (`WithNotifier`, `pgnotify` on Postgres LISTEN/NOTIFY); `OutputStore` for captured output (`001_output`). Also: tenants, results, progress, snooze, heartbeats, run timeouts, node identity (`Nodes`, `Health`, `WithNodeID`, `WithSchedulerOnly`, `WithoutScheduler`), `Reschedule`, `CancelStep`, due-time queries, FIFO per key, queue weights, lifecycle events and `WithPayloadLimit` (migrations `007_leader_archive`, `008_run_info_nodes`, `009_schedule_tenant`); `WithLeaderElection`/`WithElector` for one cron fire node, `WithDatabaseClock`, `WithLeaseSkew` and `ErrLeaseLost` for nodes whose clocks disagree, `WithFetchBatch`, `WithArchiveTable` with `ArchivedRuns` (hot/cold tables), durable `JournalStore` and `BucketStore`, `Schedule.Tenant`; fair turns and weights between concurrency keys (migration `011_fair_turns`); several concurrency keys per workflow, `Workflow.ConcurrencyLimits` (migration `012_concurrency_limits`); slots given back while a run waits, `HoldWhileRunning` (migration `013_run_hold`); limits shared by several workflows, `ConcurrencyLimit.Scope` (migration `015_run_scopes`); caps read per key at run time, `ConcurrencyLimit.MaxRunsOf` (no migration); step checkpoints, coalescing workflows and schedule idempotency keys, and `CompleteInTx` behind the core `workflow.TxCompleter` (migration `014_checkpoints_coalesce_schedule_idempotency`); `DisableStore` (`<prefix>disabled_endpoints`) and `LineageStore` (`<prefix>lineages`), each migrated by its own `Migrate`. |
-| `github.com/ubgo/workflow/sqlstore/outbox` | Same module as sqlstore: Transactional outbox for any `workflow.Client` (Hatchet, memory, a middleware-wrapped client): `Outbox.Write(ctx, tx, job)` inserts an entry inside the app's tx; a `Relay` (`NewRelay(target)`, `Start`/`Stop`/`Notify`/`Flush`) claims entries under a lease (SKIP LOCKED on Postgres/MySQL, conditional UPDATE on SQLite), enqueues each with the job's key or the entry ID as idempotency key, deletes it once accepted, and retries failures with backoff (`WithBackoff`, `WithMaxAttempts` → dead). At-least-once. Its table is a contribution of its own (owner `ubgo/workflow/sqlstore/outbox`) on the same `<prefix>sqlb_migrations` ledger; explicit `Migrate`, or `Contribution` in an app's `migrate.Auto` call. `NewRelay` refuses a target without `CapIdempotencyKey` unless `AllowDuplicates`; dead entries reach `WithOnDead`, are read by `ListDead` (`DeadQuery`) and replayed by `Requeue`; `WithSchema`, `WithIDGenerator`, `InstallScript`. |
-| `github.com/ubgo/workflow/sqlstore/pgnotify` | Separate module (go 1.24, pgx only): a `sqlstore.Notifier` on Postgres LISTEN/NOTIFY (`pgnotify.New(db)`), so an enqueue wakes idle workers on every machine at once; `Listen` needs the pgx stdlib driver (`ErrDriver` otherwise). |
-| `github.com/ubgo/workflow/sqlstore/pgxtx` | Separate module (go 1.24, pgx only): `pgxtx.Run` hands `EnqueueTx` and `outbox.Write` a `*sql.Tx` that runs on the app's `pgx.Tx` (Postgres only). |
-| `github.com/ubgo/workflow/redis` | Separate module (go 1.24): durable Redis driver on go-redis v9. Runs claimed whole under a renewed lease with fenced writes, reclaim after a crash, cron once across clients, idempotency keys, retries with jitter, misfire policies and zones, run list and delete, overlap, trigger-now, last fire, enqueue-only, error history, shutdown requeue and force, each proven by the conformance suite; Redis declares every capability but `CapClosure`, `CapQueueLimitGlobal`, `CapSlotCost`, `CapConcurrencyLimits`, `CapConcurrencyScope`, `CapMaxRunsOf` and `CapHoldWhileRunning`: wait steps and `Signal`, concurrency keys (with FIFO), rate limits, named queues with weights, pauses, chains, run-finished events, retry and bulk cancel, schedule conditions and tick events, tenants, results, progress, snooze, heartbeats, run timeouts, node identity, `Health`, scheduler-only and worker-only processes, worker scaling, and stores for the journal, the leaky bucket, debounce and uniqueness, `DisableStore` and `LineageStore`. |
-| `github.com/ubgo/workflow/sentry` | Separate module (go 1.25): a `workflow.Reporter` on sentry-go, one event per failure with workflow, step and status tags, never the payload, labels only on opt-in. |
-| `github.com/ubgo/workflow/recorder` | Separate module (go 1.24, standard library and the core only): a run history the app owns, on any driver, built from enqueue middleware, step middleware and the run-finished hook. [`recorder.New(store, opts...)`](ds:block?id=rec-new-wrqg5nug) and `workflow.Use(client, rec.Plugin())`, or [`rec.EnqueuePlugin()`](ds:block?id=rec-recorder-enqueueplugin-rn5k8npv) on a web node that only enqueues; the [`Store`](ds:block?id=rec-store-pgu7xhxs) contract with its merge rules (`Apply*`), [`MemoryStore`](ds:block?id=rec-memorystore-smz35v44), two-stage [`Retention`](ds:block?id=rec-retention-gz6xhhm8) with an archive hook, [`Redactor`](ds:block?id=rec-redactor-x3e2p5bt) ([`JSONPaths`](ds:block?id=rec-jsonpaths-66ph5w5h), [`PerWorkflow`](ds:block?id=rec-perworkflow-vx8puukg), [`Chain`](ds:block?id=rec-chain-ryg3zfvp)) and payload bounds, [`Query`](ds:block?id=rec-query-7ufc7wgu) (sources, outcomes, search, stale) on top of `workflow.RunQuery`, the [`Reconciler`](ds:block?id=rec-reconciler-55m8wpc9) (stale and missing runs, backfill of runs started past the recorder), and [`recordertest.RunStore`](ds:block?id=rectest-runstore-w3fd43ef) and [`RunDriver`](ds:block?id=rectest-rundriver-y5s57z34) to prove a store or a driver. |
-| `github.com/ubgo/workflow/recorder/sqlrecorder` | Separate module (go 1.24, `database/sql` only, no database driver): the recorder's store on [Postgres, MySQL 8 and SQLite](ds:block?id=sqlrec-dialect-kbxe8aw4): `runs`, `steps`, `events` and `labels` tables under a [prefix](ds:block?id=sqlrec-defaulttableprefix-af54bca4), idempotent [`Migrate`](ds:block?id=sqlrec-store-migrate-63gjrdbn) and [`MigrationScripts`](ds:block?id=sqlrec-store-migrationscripts-xbepgg67), retried [row-locked writes](ds:block?id=sqlrec-store-3zs4cjtw), [`Prune`](ds:block?id=sqlrec-store-prune-843j2gjz) with the two retention stages; opt-in `WithArchiveTable` moves each pruned run into `<prefix>archives` in the delete's transaction, exactly once, read back with `ArchivedRun` and `ArchivedRuns`. |
-| `github.com/ubgo/workflow/bench` | Separate module (go 1.26), not a library: the benchmark harness ([benchmarks](legacy/docs/reference/benchmarks.md)). |
+| `github.com/ubgo/workflow` | flows and saved calls, `engine`, `memory`, `filestore`, `codec`, `workflowtest`, `undo`, `update`, `clock`, `cron` |
+| `…/workflow/sqlstore` | the backend for SQLite and Postgres, and the `outbox` |
+| `…/workflow/sqlstore/pgnotify` | wakes workers at once through Postgres LISTEN/NOTIFY |
+| `…/workflow/sqlstore/pgxtx` | starts a run inside a pgx transaction |
+| `…/workflow/lib` | `ratelimit` for outside APIs, `guard` for who may start what |
+| `…/workflow/admin` | operator calls, a JSON API and a web page |
+| `…/workflow/cli` | the `workflow` command, a client of that API |
+| `…/workflow/otel` | OpenTelemetry traces and metrics |
+| `…/workflow/sentry` | failures to Sentry |
+| `…/workflow/recorder` | a history of runs that you keep |
+| `…/workflow/workflowvet` | finds mistakes in flows before a deploy |
 
-A driver declares what it can really do. `Register` (Hatchet) or `Start` (the other drivers) refuses a workflow that needs a capability the driver lacks, and a field the driver cannot honour returns an error wrapping `workflow.ErrUnsupported` that names it; nothing is silently dropped. The Hatchet driver's refusals and differences are listed in its guide's [Limitations](legacy/docs/drivers/hatchet.md#limitations) table and in `hatchet/doc.go`.
+## Status and the compatibility promise
 
-## Example
+The library is at v0.x. This is what a version number means until v1:
 
-```go
-type greet struct{ Name string }
+- **A patch release** (v0.3.1 to v0.3.2) removes and renames nothing and changes no table. Your code compiles and behaves as before. Old and new workers can run side by side.
+- **A minor release** (v0.3 to v0.4) may remove a name or change a table. Its entry in the [changelog](CHANGELOG.md) has an "Upgrade" heading that says what to do. A name is marked as deprecated for at least one minor release before it goes.
+- **What was saved stays readable.** A run saved by v0.3 can go on under every later version, v1 included.
+- **Not promised:** speed, the text of log lines, how the web page looks, and packages under `x/`.
 
-c := memory.New()
-err := c.Register(workflow.Workflow{
-	Name: "greet",
-	Steps: []workflow.Step{{
-		Name: "say",
-		Run: workflow.Define(func(ctx context.Context, in greet) (string, error) {
-			return "hello " + in.Name, nil
-		}),
-	}},
-})
-// handle err
-
-ctx, cancel := context.WithCancel(context.Background())
-defer cancel() // cancelling the Start context stops the workers
-if err := c.Start(ctx); err != nil {
-	// handle err
-}
-ref, err := c.Enqueue(ctx, workflow.Job{Workflow: "greet", Payload: []byte(`{"Name":"Ada"}`)})
-```
-
-A runnable version is [examples/quickstart](legacy/examples/quickstart/) (and `Example` in `example_test.go`); the [Quickstart](legacy/docs/start/quickstart.md) walks through it.
+[Upgrading](docs/reference/upgrading.md) has the details.
 
 ## Development
 
-Commands use [Task](https://taskfile.dev). The heavy tasks (`test`, `vet`, `check`, `gomin`, `examples:test` and the driver suites) run under `testlock`, a machine-wide lock, when it is on your `PATH`, and run directly when it is not.
+Commands use [Task](https://taskfile.dev).
 
 | Command | What it does |
 |---|---|
-| `task check` | The gate: gofmt check, `bin:check`, vet, race tests of every module (the examples module included), `gomin`, `deps:check`, then the doc checks `docs:wrap`, `docs:links`, `docs:snippets`, `docs:words` and `docs:drift` |
-| `task build` | Compile every package of every module in `go.work` |
-| `task vet` | `go vet` over every module in `go.work` |
-| `task fmt` | Format every Go file with gofmt; `task fmt:check` fails when one is not gofmt clean |
-| `task bin:check` | Fail when a file git tracks or would track is a compiled program (ELF, Mach-O, PE or WebAssembly), such as the binary a `go build` in a main folder leaves behind |
-| `task test` | Race tests of every module in `go.work` (the Hatchet live suite skips without a token) |
-| `task gomin` | Vet each module, test files included, under the Go version its `go.mod` declares (1.24 for the core, sqlstore, admin, redis and cli; 1.25 for otel and sentry; 1.26 for hatchet, bench and examples) |
-| `task deps:check` | Fail when a released module's `go.mod` is not tidy without `go.work`, or requires a module none of its library packages import |
-| `task examples:test` | Vet and test the examples module alone (every program under `examples/` and the doc checkers) |
-| `task sqlstore:test` | SQL driver race tests on SQLite (the Postgres cases skip without `WFTEST_PG_DSN`) |
-| `task sqlstore:test:pg` | The same on SQLite and a throwaway Postgres 18 (`sqlstore/compose.yml` postgres profile, removed after the run, pass or fail) |
-| `task sqlstore:test:mysql` | The same on SQLite and a throwaway MySQL 8 (`sqlstore/compose.yml` mysql profile on 127.0.0.1:33072, removed after the run, pass or fail) |
-| `task redis:test` | Redis driver race tests against a throwaway Redis (`compose.yml` redis profile on 127.0.0.1:36379, removed after the run), each test under its own key prefix; `WFTEST_REDIS_URL` points it at another Redis and starts nothing |
-| `task hatchet:test:live` | The conformance suite plus the run-finished, batch, group-run, coordinator, crash and parity live tests against a throwaway Hatchet engine |
-| `task recorder:test` | Race tests of `recorder`, `sqlrecorder` and `recorder/e2e` (the live cases skip); `task recorder:e2e:all` runs every live recorder suite, one service at a time |
-| `task bench` | The benchmarks, one system at a time, printing a results table; not part of `check` ([benchmarks](legacy/docs/reference/benchmarks.md)) |
-| `task docs:wrap` | Fail on hard-wrapped prose in any tracked Markdown file |
-| `task docs:links` | Fail when a relative link or `#anchor` in `README.md`, `docs/` or `examples/` does not resolve |
-| `task docs:snippets` | Fail when a marked code block in the docs differs from its source region in an example; `task docs:snippets:sync` rewrites stale blocks |
-| `task docs:words` | Fail when a forbidden word (the list comes from FORBIDDEN_WORDS or the private docsi/forbidden-words.txt and reaches the checker through the environment, never in the output) appears in the Markdown under `docs/` and `examples/`, the top-level public Markdown files or any Go file git tracks |
-| `task docs:drift` | Fail when code a doc sentence cites (its `ds:block` links) changed since the sentence was acked; needs the `ds` CLI |
-| `task docs:def -- <file>#<Symbol> [stable\|api] [--label <label>]` | Give a library declaration a docsync id (a `//ds:def` directive, which godoc hides) and print it for a `ds:block` citation; one writer at a time under `flock`; needs the `ds` CLI |
-| `task docs:screenshots` | Capture the admin UI screenshots into `docs/assets/admin-ui` with a headless Chrome; never part of `check` |
+| `task check` | the gate: format, vet, race tests of every module, the oldest Go of each module, and the checks of the guides |
+| `task test` | the race tests alone |
+| `task docs:snippets:sync` | copies the examples into the guides again |
+| `task --list` | everything else |
 
-[CONTRIBUTING.md](CONTRIBUTING.md#tasks-while-you-work) says which of these to run for which change.
-
-## FAQ
-
-**Is ubgo/workflow ready for production?**
-
-Not yet. The API is not stable: the drivers pass the conformance suite, but expect breaking changes while the version is `v0.x`.
-
-**Does it need a server?**
-
-No. The memory and SQLite drivers run inside your process; the Postgres and MySQL drivers need only the database, and the Redis driver only Redis. Hatchet is an optional driver for apps that already run a Hatchet engine.
-
-**Can I switch backends later?**
-
-Yes. `ubgo/workflow` is one interface over several backends, including MySQL, Redis and in-memory, and an app can move between them without rewriting its handlers.
-
-**Will a cron job fire on every replica?**
-
-Not on the SQL or Redis drivers: on SQL [each cron tick is one row](ds:block?id=sql-client-fireone-mfjemgus), and on Redis a [compare-and-set](ds:block?id=redis-client-fire-47d4zjqj) moves the schedule's last tick, so a schedule declared on several clients fires once per tick, which tests run on three clients ([SQL](ds:block?id=enginetest-clustercrontickfiresonce-q6htg6xb), [Redis](ds:block?id=redis-testcrontickfiresonceacrossclients-2vzftmxg)). On Hatchet the engine owns cron. To also skip a tick while the previous run is still going, set `Schedule.Overlap` to [`workflow.OverlapSkip`](ds:block?id=overlapskip-s9mmau5k). The memory driver is one process.
-
-**Can I make a schedule fire on one chosen node?**
-
-Yes, in two ways. On the SQL driver, [`WithLeaderElection`](ds:block?id=sql-withleaderelection-unfdnw9m) (or [`WithElector`](ds:block?id=sql-withelector-kr5pvbzd) with your own lock) limits cron firing to one elected node, and [`WithSchedulerOnly`](ds:block?id=sql-withscheduleronly-af8r5q7m) / [`WithoutScheduler`](ds:block?id=sql-withoutscheduler-nbbxc2s8) split processes into schedulers and workers (Redis has the same [two](ds:block?id=redis-withscheduleronly-psx5q54d) [options](ds:block?id=redis-withoutscheduler-mdn69ca3)). To fire crons in the process and run the jobs on a durable driver, put both behind [`hybrid.New`](ds:block?id=hybrid-new-2d822hfp). See [Nodes and health](legacy/docs/operations/nodes.md) and [Hybrid placement](legacy/docs/drivers/hybrid.md).
-
-**What delivery guarantee does it give?**
-
-At least once. A step whose worker dies is run again after its [lease](ds:block?id=sql-withlease-gtcuhgcm) expires, so handlers should be idempotent; idempotency keys deduplicate enqueues within one backend.
-
-**What happens when my backend does not support a feature?**
-
-[`Register`](ds:block?id=client-register-2bax7y5t) (Hatchet) or [`Start`](ds:block?id=client-start-qges69hj) (the other drivers) refuses a workflow that needs a capability the driver lacks, and a field the driver cannot honour returns an error wrapping [`workflow.ErrUnsupported`](ds:block?id=errunsupported-wacxcsch) that names it. Nothing is silently dropped or emulated.
-
-**Can I enqueue a job inside my database transaction?**
-
-Yes. On the SQL driver, [`Client.EnqueueTx(ctx, tx, job)`](ds:block?id=sql-client-enqueuetx-8tdebvcq) writes the run in your `*sql.Tx`, so it commits or rolls back with your writes. For any other driver, [`sqlstore/outbox`](ds:block?id=outbox-outbox-write-pxkp6pag) writes an outbox entry in your transaction and a relay enqueues it after commit.
-
-**Can I send a job only if the HTTP request that made it succeeds?**
-
-Yes. Wrap your handler with [`workflow.DeferHTTP`](ds:block?id=deferhttp-46csut5g) and enqueue through a client wrapped with [`workflow.DeferEnqueue()`](ds:block?id=deferenqueue-n94f3gz2): the request's jobs are held and sent after the handler answers below 400, and dropped on an error status or a panic. It is not a transaction; when the job must follow a database commit, use `EnqueueTx` or the outbox. See [Deferred dispatch](legacy/docs/jobs/deferred.md).
-
-**Do unique jobs and debounce work across several processes?**
-
-Yes, with a shared store. [`middleware.Unique`](ds:block?id=mw-unique-pgzepgu6) and [`Debounce`](ds:block?id=mw-debounce-5g2ska6s) keep their state in a [`UniqueStore`](ds:block?id=mw-uniquestore-udbnz7hp) and a [`DebounceStore`](ds:block?id=mw-debouncestore-gp9rakek), in-process by default; [`sqlstore.UniqueStore`](ds:block?id=sql-uniquestore-u4xwy2j4) and [`sqlstore.DebounceStore`](ds:block?id=sql-debouncestore-jsm48sbx) make them hold across every process that shares the database, and work beside any driver, Hatchet included.
-
-**Is there a dashboard?**
-
-Yes. The `admin` module's [handler](ds:block?id=admin-newhandler-np68g63j) serves a web UI (queues, runs with filters and pages, run detail, failures, schedules, pause and resume) beside its JSON API, behind your own login: it is closed until you give it [`Identify`](ds:block?id=admin-handler-identify-f3xep7c4) and [`Authorize`](ds:block?id=admin-handler-authorize-yub6n963), embeds its [three files](ds:block?id=admin-uifiles-r5cepbub), and fetches nothing from the internet.
-
-**Can I enqueue a plain Go function?**
-
-Yes. [`workflow.EnqueueClosure`](ds:block?id=enqueueclosure-ngugsmdf) runs a closure in process on the [memory driver](ds:block?id=memory-client-enqueueclosure-ygdye9qq); for work that must survive a restart, register the function under a name with [`workflow.NewFunc`](ds:block?id=newfunc-r3c7u2fq) and enqueue it with a JSON argument, which runs on every driver.
-
-**Do workers on Postgres pick up new jobs at once?**
-
-With [`sqlstore.WithNotifier`](ds:block?id=sql-withnotifier-zmpj2dtv)([`pgnotify.New(db)`](ds:block?id=pgnotify-new-ubnvrfme)), yes: an enqueue sends a Postgres NOTIFY and idle workers on other machines start at once (measured p50 38 ms against 591 ms with a one-second poll). Polling stays as the fallback, so a lost notification only delays work.
-
-**Can web servers enqueue without running workers?**
-
-Yes. A client built with [`sqlstore.WithEnqueueOnly()`](ds:block?id=sql-withenqueueonly-z8xgtkdr) (or the [Redis driver's](ds:block?id=redis-withenqueueonly-wt5y2y49)) enqueues and reads status without `Start`, and runs nothing; worker processes over the same database run the work.
-
-**How do I get told when jobs fail?**
-
-[`middleware.AlertPlugin`](ds:block?id=mw-alertplugin-ghaegmgy) calls your own sender (Slack, email, a pager) on final failures, deduplicated per workflow and step; [`middleware.Report`](ds:block?id=mw-report-2f8kksvg) hands failures to an error tracker, and the [`sentry`](ds:block?id=sentry-new-4kj4dgh8) module sends them to Sentry without the payload.
-
-**How do I test code that enqueues jobs?**
-
-Use [`workflowtest.Fake`](ds:block?id=workflowtest-newfake-5kxdhuwb), a recording client that runs nothing, with assertions such as [`AssertEnqueued`](ds:block?id=workflowtest-fake-assertenqueued-n5676er6) and [`AssertScheduled`](ds:block?id=workflowtest-fake-assertscheduled-yr8ajjxt), or run the real handlers on the `memory` driver with the [fake clock](ds:block?id=clock-newfake-3fjcs7pm) from `clock`.
-
-## Contributing
-
-`task check` is the gate; see [CONTRIBUTING.md](CONTRIBUTING.md) for the rules a change is reviewed against, and [CHANGELOG.md](CHANGELOG.md) for what is in `main`.
-
-## Security
-
-Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change. Please report a security problem as [SECURITY.md](SECURITY.md) says, not in an issue.
 
 ## License
 
-[Apache-2.0](LICENSE).
+[Apache-2.0](LICENSE)
