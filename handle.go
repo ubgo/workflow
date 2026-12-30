@@ -117,7 +117,8 @@ func Labels(m map[string]string) StartOption {
 
 // WithSignal gives the run its first signal, in the write that creates it.
 // When the key names a run that has not ended and was started with the same
-// input, the signal goes to that run and Start returns ErrExists; when a kept
+// input, the signal goes to that run and Start returns ErrExists; when that run
+// ends just then and its key is not kept, a new run gets the signal. When a kept
 // key's run has ended, nothing is kept and Start returns ErrRunEnded, unless
 // that run already has the DeliveryID.
 func WithSignal[T any](s Signal[T], v T, opts ...SendOption) StartOption {

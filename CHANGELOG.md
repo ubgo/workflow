@@ -12,6 +12,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Changed
 
 - A `Start` that fails with `ErrKeyConflict` returns the handle of the run that has the key, as it does with `ErrExists`.
+- A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.
 
 ## [0.3.0, every module] - not released yet
 

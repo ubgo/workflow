@@ -34,51 +34,76 @@ func (e *Engine) start(ctx context.Context, req workflow.StartRequest, origin se
 // getRun reads a run row.
 type getRun = func(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error)
 
+// createRun writes one new run.
+type createRun = func(context.Context, backend.NewRun) ([]backend.Created, error)
+
+// startAgain is how often a start with a signal is made again because the run
+// that held its key ended before the signal reached it.
+const startAgain = 3
+
 // startWith builds the run and writes it with create: the backend's Create,
 // or its StartTx in the app's transaction; get is the read that belongs to it,
 // Get or GetTx: a start in the app's transaction reads nothing beside it.
 // origin is the one taken at entry.
-func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun, create func(context.Context, backend.NewRun) ([]backend.Created, error)) (workflow.RunRef, error) {
-	ref := workflow.RunRef{Flow: req.Flow}
+//
+// The signal of a start whose key is held goes to that run in a second write.
+// When the run ended between the two, it kept nothing of the signal, and the
+// start is made again: the key is free now, unless it is kept, which the same
+// run holding it again says.
+func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun, create createRun) (workflow.RunRef, error) {
+	var ended workflow.RunID
+	for again := 0; ; again++ {
+		ref, late, err := e.startOnce(ctx, req, origin, get, create)
+		if !late || ref.ID == ended || again == startAgain {
+			return ref, err
+		}
+		ended = ref.ID
+	}
+}
+
+// startOnce is one round of startWith. late says that the run that held the
+// key had ended when the signal came to it, which err says too.
+func (e *Engine) startOnce(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun, create createRun) (ref workflow.RunRef, late bool, err error) {
+	ref = workflow.RunRef{Flow: req.Flow}
 	nr, err := e.newRun(ctx, req, origin, get)
 	if err != nil {
-		return ref, err
+		return ref, false, err
 	}
 	keys, err := e.startKeys(req)
 	if err != nil {
-		return ref, err
+		return ref, false, err
 	}
 	if err := e.limitStart(&nr, keys); err != nil {
-		return ref, err
+		return ref, false, err
 	}
 	cs, err := create(ctx, nr)
 	if errors.Is(err, workflow.ErrKeyConflict) {
 		ref.ID = keyHolder(ctx, get, req)
 	}
 	if err != nil {
-		return ref, err
+		return ref, false, err
 	}
 	if len(cs) != 1 {
-		return ref, fmt.Errorf("engine: the backend answered one start with %d runs", len(cs))
+		return ref, false, fmt.Errorf("engine: the backend answered one start with %d runs", len(cs))
 	}
 	e.wake.Notify()
 	c := cs[0]
 	ref.ID = c.ID
 	if !c.Existing {
-		return ref, nil
+		return ref, false, nil
 	}
-	if nr.Signal != nil && !c.Pruned { // the signal goes to the run the key names
+	if c.Pruned && nr.Signal != nil {
+		return ref, false, fmt.Errorf("%w: run %s", workflow.ErrRunEnded, c.ID)
+	}
+	if nr.Signal != nil { // the signal goes to the run the key names
 		cs, err := e.be.Deliver(ctx, c.ID, *nr.Signal)
 		if err != nil {
-			return ref, err
+			return ref, errors.Is(err, workflow.ErrRunEnded), err
 		}
 		e.noticeChanges(cs, "")
 		e.wake.Notify()
 	}
-	if c.Pruned && nr.Signal != nil {
-		return ref, fmt.Errorf("%w: run %s", workflow.ErrRunEnded, c.ID)
-	}
-	return ref, fmt.Errorf("%w: run %s holds the key %q", workflow.ErrExists, c.ID, req.Key)
+	return ref, false, fmt.Errorf("%w: run %s holds the key %q", workflow.ErrExists, c.ID, req.Key)
 }
 
 // keyHolder is the run that holds the key of a start refused with
