@@ -10,17 +10,18 @@ import (
 )
 
 // ErrRunAllStalled is returned by RunAll when runs are left that nothing
-// it can hurry will move: a paused workflow or queue, a rate limit or
-// timeout waiting on a fake clock, a concurrency slot held by a run that
-// waits for an event.
+// it can hurry will move: a paused workflow or queue, a rate limit waiting
+// on a fake clock, a concurrency slot held by a run that waits for an
+// event. A step still executing is never a stall, however long it takes.
 //
 //ds:def id=memory-errrunallstalled-gd4qrw79 owner=@khanakia stability=stable
 var ErrRunAllStalled = errors.New("memory: RunAll stalled")
 
 // runAllPoll is how often RunAll looks at the runs, and runAllStall how
-// many looks without progress make it give up. These are real-time waits
-// for the client's goroutines to catch up, not schedule logic, so they
-// use the wall clock even under a fake clock.
+// many looks in a row that find no progress and no step executing make it
+// give up. These are real-time waits for the client's goroutines to catch
+// up, not schedule logic, so they use the wall clock even under a fake
+// clock.
 const (
 	//ds:def id=memory-runallpoll-pb4sk4m5 owner=@khanakia stability=stable
 	runAllPoll = time.Millisecond
@@ -55,6 +56,11 @@ type RunAllReport struct {
 // a fake clock), it returns the report with an error wrapping
 // ErrRunAllStalled; ctx ending returns ctx's error.
 //
+// It waits for an executing step as long as the step takes: a slow step
+// and one that never returns look the same from here. Give ctx a deadline
+// when a step may block, on a channel or on a timeout of a fake clock
+// nobody advances.
+//
 //ds:def id=memory-client-runall-zdkrjb96 owner=@khanakia stability=stable
 func (c *Client) RunAll(ctx context.Context) (RunAllReport, error) {
 	c.mu.Lock()
@@ -74,7 +80,7 @@ func (c *Client) RunAll(ctx context.Context) (RunAllReport, error) {
 	still, lastProgress := 0, -1
 	for {
 		c.mu.Lock()
-		busy, progress := c.runAllStateLocked(covered, startSeq)
+		busy, executing, progress := c.runAllStateLocked(covered, startSeq)
 		close(c.hurry)
 		c.hurry = make(chan struct{})
 		var rep RunAllReport
@@ -88,7 +94,9 @@ func (c *Client) RunAll(ctx context.Context) (RunAllReport, error) {
 		case still >= runAllStall:
 			return rep, fmt.Errorf("%w: runs are left that only the clock, a resume or a free slot can move", ErrRunAllStalled)
 		}
-		if progress != lastProgress {
+		// A step at work is movement: only looks that find none executing
+		// count towards a stall.
+		if executing || progress != lastProgress {
 			still, lastProgress = 0, progress
 		} else {
 			still++
@@ -103,10 +111,11 @@ func (c *Client) RunAll(ctx context.Context) (RunAllReport, error) {
 	}
 }
 
-// runAllStateLocked reports whether a covered run can still move, and a
-// progress counter that changes whenever any run moves (an attempt made, a
-// run finished). Callers hold c.mu.
-func (c *Client) runAllStateLocked(covered map[*run]bool, startSeq uint64) (busy bool, progress int) {
+// runAllStateLocked reports whether a covered run can still move, whether
+// one is executing a step (or has a returned attempt whose result is not
+// applied yet), and a progress counter that changes whenever any run moves
+// (an attempt made, a run finished). Callers hold c.mu.
+func (c *Client) runAllStateLocked(covered map[*run]bool, startSeq uint64) (busy, executing bool, progress int) {
 	for _, r := range c.allRunsLocked() {
 		if !covered[r] && r.seq <= startSeq {
 			continue
@@ -116,11 +125,14 @@ func (c *Client) runAllStateLocked(covered map[*run]bool, startSeq uint64) (busy
 			progress += 1 << 20
 			continue
 		}
+		if r.executing > 0 || r.resultsPending > 0 {
+			executing = true
+		}
 		if st := r.statusLocked(); st != workflow.StatusWaiting || r.suspended > r.awaiting {
 			busy = true
 		}
 	}
-	return busy, progress
+	return busy, executing, progress
 }
 
 // runAllReportLocked counts the covered runs by outcome. Callers hold c.mu.
