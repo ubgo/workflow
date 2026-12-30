@@ -140,7 +140,10 @@ type RunDetail struct {
 	EventsTotal   int             `json:"eventsTotal,omitempty"`
 	Input         json.RawMessage `json:"input,omitempty"` // only WithPayloads
 	Advice        *Advice         `json:"advice,omitempty"`
-	Limit         *LimitWait      `json:"limit,omitempty"` // a queued run that waits at a full limit
+	Limit         *LimitWait      `json:"limit,omitempty"`      // a queued run that waits at a full limit
+	CancelWait    *CancelWait     `json:"cancelWait,omitempty"` // a running run that was asked to cancel
+
+	running []string // the keys of the calls in flight, in the order they were made
 
 	undos []journal.Record // the compensations that are done, or may be, in the order they were made
 	// failed is the key of the failed call a failed run's error came from ("":

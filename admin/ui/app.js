@@ -198,6 +198,7 @@
     if (r.error) out.push(errorBox(stopTitle(r), r.error));
     if (r.advice) out.push(adviceBox(r));
     if (r.limit) out.push(limitBox(r.limit));
+    if (r.cancelWait) out.push(cancelBox(r.cancelWait));
     out.push(el('div', { class: 'panel' }, el('dl', { class: 'kv' },
       kv('Flow', r.flow), kv('Key', r.key), kv('Pinned to', 'version ' + r.pin), kv('Started on', 'version ' + r.version),
       kv('Generation', r.generation), kv('Attempt', r.attempt), kv('Queue', r.queue), kv('Source', r.source),
@@ -248,6 +249,11 @@
     if (w.hidden) box.append(el('div', { class: 'muted small' }, w.hidden + ' more that you may not see'));
     if (more > 0) box.append(el('div', { class: 'muted small' }, more + ' more not listed'));
     return box;
+  }
+
+  // cancelBox says which running calls a cancel waits for.
+  function cancelBox(w) {
+    return el('div', { class: 'advice' }, el('div', { class: 'title' }, 'Asked to cancel'), el('div', {}, w.summary));
   }
 
   // stopTitle is what a run's error is about: a changed run stopped over its

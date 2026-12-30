@@ -341,6 +341,9 @@ func printDetail(e *env, d detailJSON) error {
 	if err := printLimit(e, d); err != nil {
 		return err
 	}
+	if d.CancelWait != nil {
+		fprintf(e.out, "\nasked to cancel: %s\n", d.CancelWait.Summary)
+	}
 	if !d.History {
 		fprintf(e.out, "\ncalls: the backend does not show history\n")
 		return nil

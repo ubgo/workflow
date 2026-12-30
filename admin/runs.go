@@ -121,8 +121,8 @@ type CallPage struct {
 }
 
 // Run reads one run with the first page of its calls, when the backend can
-// show them, the advice for a changed or failed run, and who holds the full
-// limit a queued run waits for.
+// show them, the advice for a changed or failed run, who holds the full limit a
+// queued run waits for, and the running calls a cancel waits for.
 func (a *Admin) Run(ctx context.Context, id workflow.RunID) (RunDetail, error) {
 	return a.RunWith(ctx, id, CallPage{})
 }
@@ -130,7 +130,7 @@ func (a *Admin) Run(ctx context.Context, id workflow.RunID) (RunDetail, error) {
 // RunWith is Run with a page of the run's calls. RunDetail.CallsTotal is
 // how many it has and CallsNext the From of the next page, 0 when none. A
 // later page (From > 0) carries the run and that page of calls only: no
-// children, past attempts, events, advice or limit.
+// children, past attempts, events, advice, limit or cancel wait.
 func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (RunDetail, error) {
 	if page.From < 0 {
 		return RunDetail{}, fmt.Errorf("%w: a call page starts at 0 or later", workflow.ErrMisuse)
@@ -157,6 +157,7 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 	if page.From > 0 {
 		return d, nil // a later page carries the row and its calls only
 	}
+	d.CancelWait = cancelWait(row, d.History, d.running)
 	if d.Limit, err = a.limitWait(ctx, row); err != nil {
 		return RunDetail{}, err
 	}
@@ -201,6 +202,9 @@ func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	slices.SortStableFunc(recs, func(x, y journal.Record) int { return int(x.Seq - y.Seq) })
 	d.CallsTotal = len(recs)
 	for _, r := range recs {
+		if inFlight(r) {
+			d.running = append(d.running, r.Key)
+		}
 		if r.Compensates != "" && (r.Status == journal.StatusDone || r.Unknown()) {
 			d.undos = append(d.undos, r)
 			d.failedLater = false

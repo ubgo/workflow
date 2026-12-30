@@ -241,7 +241,7 @@ $ workflow queues
 QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
 ```
 
-A cancelled run is over. It gives nothing back: what it did stays done, and no later line of the flow runs, also none that would take something back. If something must be taken back, [undo the run](#undo-a-run-that-is-done) afterwards. A run that waits is cancelled at once. For one that a worker executes, cancel is a request: the ctx of its call ends, and the run ends with it.
+A cancelled run is over. It gives nothing back: what it did stays done, and no later line of the flow runs, also none that would take something back. If something must be taken back, [undo the run](#undo-a-run-that-is-done) afterwards. A run that waits is cancelled at once. For one that a worker executes, cancel is a request: the ctx of its call ends, and the run ends when the call returns. Until then `workflow inspect` and the admin page name the call it waits for. A call that does not listen to its ctx keeps the run, and its key, so give calls a `Timeout` and pass the ctx on.
 
 `--all` needs at least one filter, and takes nothing back. Always look at the dry run.
 

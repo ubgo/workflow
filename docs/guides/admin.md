@@ -127,7 +127,7 @@ The page `System` answers the question for a run that is `queued` and does not m
 
 ![The system page in dark colours: the health of the database, the live runs of each version, and two workers.](../screenshots/admin-system.png)
 
-`Served: no body registered` means that no living worker has the code. A run that waits at a full limit says so on its own page: which limit, who holds it, and in red when the wait can never end by itself. Holders that you may not see are only counted. The other reasons are in [When nothing moves](operations.md#when-nothing-moves).
+`Served: no body registered` means that no living worker has the code. A run that waits at a full limit says so on its own page: which limit, who holds it, and in red when the wait can never end by itself. Holders that you may not see are only counted. A run that somebody cancelled may still be `running`: its page then names the call that has not returned, because the run ends only with it. The other reasons are in [When nothing moves](operations.md#when-nothing-moves).
 
 ## What is hidden
 

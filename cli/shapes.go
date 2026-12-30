@@ -114,6 +114,9 @@ type detailJSON struct {
 			Child  string `json:"child"`
 		} `json:"holders"`
 	} `json:"limit"`
+	CancelWait *struct {
+		Summary string `json:"summary"`
+	} `json:"cancelWait"`
 }
 
 type plannedJSON struct {

@@ -136,6 +136,16 @@ func TestInspectTellsTheLimit(t *testing.T) {
 	}
 }
 
+// inspect names the call a cancel waits for.
+func TestInspectTellsWhatACancelWaitsFor(t *testing.T) {
+	_, srv := newFake(t, map[string]answer{"GET /runs/r_1": {body: `{"id":"r_1","status":"running","cancelAsked":true,"history":true,
+"cancelWait":{"calls":["charge#0"],"running":1,"summary":"The run ends when charge#0 has returned."}}`}})
+	code, out, errw := runCLI(t, srv, nil, "inspect", "r_1")
+	if want := "\nasked to cancel: The run ends when charge#0 has returned.\n"; code != ExitOK || !strings.Contains(out, want) {
+		t.Errorf("exit %d, output lacks %q:\n%s%s", code, want, out, errw)
+	}
+}
+
 // inspect prints the changed run's error, what to do, and its calls.
 func TestInspectChanged(t *testing.T) {
 	f, srv := newFake(t, map[string]answer{"GET /runs/r_1": {body: changedDetail}})
