@@ -148,8 +148,10 @@ type Waiting struct {
 // child's end (Store.EndUnstarted), and ErrStopping one that cannot start yet.
 type Starter interface {
 	StartChildren(ctx context.Context, req SpawnRequest) error
-	// CancelChild asks a child to stop: its Call timed out.
-	CancelChild(ctx context.Context, child ChildRef) error
+	// CancelChild asks a child to stop: its Call, the record at call, timed out.
+	// A child that a later attempt of the parent started again under the same
+	// key answers to another record and is left alone.
+	CancelChild(ctx context.Context, child ChildRef, call Address) error
 }
 
 // Driver is an optional interface of a Starter that runs children in the

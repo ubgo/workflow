@@ -206,7 +206,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 		return zero, p.callError(r)
 	case due:
 		if !set.detach {
-			if err := p.req.Starter.CancelChild(p.store, journal.ChildRef{Flow: flow, Key: r.Child}); err != nil {
+			if err := p.req.Starter.CancelChild(p.store, journal.ChildRef{Flow: flow, Key: r.Child}, p.addressOf(r)); err != nil {
 				return zero, p.halt(asStoreError(err))
 			}
 		}

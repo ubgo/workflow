@@ -281,8 +281,8 @@ func (h hostStarter) StartChildren(ctx context.Context, req journal.SpawnRequest
 	return h.p.host("the Starter", func() error { return h.s.StartChildren(ctx, req) })
 }
 
-func (h hostStarter) CancelChild(ctx context.Context, child journal.ChildRef) error {
-	return h.p.host("the Starter", func() error { return h.s.CancelChild(ctx, child) })
+func (h hostStarter) CancelChild(ctx context.Context, child journal.ChildRef, call journal.Address) error {
+	return h.p.host("the Starter", func() error { return h.s.CancelChild(ctx, child, call) })
 }
 
 // hostDriver is a hostStarter over a Starter that drives children here.

@@ -653,7 +653,7 @@ func (r *inlineRun) DriveChildren(ctx context.Context, req journal.SpawnRequest)
 }
 
 // CancelChild implements journal.Starter.
-func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef) error {
+func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef, call journal.Address) error {
 	id := inlineChildID(child.Flow, child.Key)
 	b, err := r.store.Begin(ctx, journal.BeginRequest{Run: id, Operator: true, Now: r.clock.Now()})
 	if errors.Is(err, ErrNotFound) {
@@ -664,8 +664,12 @@ func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef) err
 	}
 	told := b.Changes
 	err = r.leased(ctx, id, b.Lease, nil, nil, func() error {
+		v, err := r.store.View(ctx, id)
+		if err != nil {
+			return err
+		}
 		set := journal.Settlement{Run: id, Status: StatusCancelled, Now: r.clock.Now()}
-		set.Abandon = b.Status.Ended()
+		set.Abandon = b.Status.Ended() || !v.Parent.Answers(call)
 		changes, err := r.store.Settle(ctx, b.Lease, set)
 		told = append(told, changes...)
 		return err

@@ -126,8 +126,10 @@ func (s *starter) checkChild(nr *NewRun, d workflow.Definition, input []byte) er
 }
 
 // CancelChild implements journal.Starter: a Call's timeout asks its child to
-// stop. A child that is gone or ended has nothing to stop.
-func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef) error {
+// stop. A child that is gone or ended has nothing to stop. The row is read right
+// before the cancel, so a pass that froze past its lease does not stop the child
+// of a later attempt, but for a freeze between the two (design 6.5).
+func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef, call journal.Address) error {
 	var row RunRow
 	err := s.e.backend(ctx, "Get", func(ctx context.Context) (err error) {
 		row, err = s.e.be.Get(ctx, workflow.RunRef{Flow: child.Flow, ID: child.ID, Key: child.Key})
@@ -138,6 +140,9 @@ func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef) error
 	}
 	if err != nil {
 		return err
+	}
+	if !row.Parent.Answers(call) {
+		return nil
 	}
 	_, err = s.e.write(ctx, "Cancel", func(ctx context.Context) ([]journal.Change, error) { return s.e.be.Cancel(ctx, row.ID) })
 	if errors.Is(err, workflow.ErrRunEnded) {

@@ -88,6 +88,10 @@ type Parent struct {
 	Undoing bool `json:"undoing,omitempty"`
 }
 
+// Answers reports whether the child was started by the call at this address: a
+// parent's later attempt starts the child again under another one.
+func (p *Parent) Answers(call Address) bool { return p != nil && p.Address == call.String() }
+
 // Begun is what a pass is told about its run.
 type Begun struct {
 	Stopping      bool     // Store.Create: work of the child's old attempt still runs; the parent asks again when it ended

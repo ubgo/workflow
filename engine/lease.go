@@ -85,16 +85,35 @@ func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok tim
 }
 
 // renew sends one renewal, bounded by the fence: a call that hangs (a store
-// cut off by the network) is given up when the fence comes, and the pass is
-// fenced, so it stops before the store lets another worker take the run
-// (6.5). It reports whether the keeper is done (the lease was lost or
+// cut off by the network), whether it honours its ctx or not, is given up when
+// the fence comes, and the pass is fenced, so it stops before the store lets
+// another worker take the run (6.5). It reports whether the keeper is done (the lease was lost or
 // fenced) and whether the renewal succeeded.
 func (k *keeper) renew(e *Engine, run workflow.RunID, lease journal.Lease, d time.Duration, fence time.Time, ok *time.Time) (done, renewed bool) {
 	sent := e.opt.clock.Now()
 	rctx, stop := context.WithTimeout(k.base, fence.Sub(sent))
+	defer stop()
+	type answer struct {
+		cancel bool
+		err    error
+	}
+	ans := make(chan answer, 1)
+	go func() { // apart, since a call that ignores its ctx would hold up the fence
+		var a answer
+		a.err = guard("Renew", func() (err error) { a.cancel, err = e.be.Renew(rctx, run, lease, d); return err })
+		ans <- a
+	}()
+	late := e.opt.clock.NewTimer(fence.Sub(sent))
+	defer late.Stop()
 	var cancel bool
-	err := guard("Renew", func() (err error) { cancel, err = e.be.Renew(rctx, run, lease, d); return err })
-	stop()
+	var err error
+	select {
+	case a := <-ans:
+		cancel, err = a.cancel, a.err
+	case <-late.C():
+		k.lose(errLeaseFenced)
+		return true, false
+	}
 	k.slowest = max(k.slowest, e.opt.clock.Now().Sub(sent))
 	switch {
 	case errors.Is(err, journal.ErrLeaseLost), errors.Is(err, workflow.ErrNotFound):
