@@ -318,14 +318,21 @@ func (st *RunState) stopFor(tx Tx, child RunID, why string, now time.Time) error
 	st.Status, st.ChangedAt, st.ChangedBy, st.Waits, st.DueAt = RunChanged, now, child, nil, time.Time{}
 	st.Err = &SavedError{Msg: "child " + string(child) + " stopped as changed: " + why, Code: "changed"}
 	c, err := tx.Run(child)
-	if err != nil || c == nil || c.Err == nil || !slices.Contains(strings.Split(c.Err.Code, "+"), CodeUnsettled) {
+	if err != nil || c == nil || c.Err == nil {
 		return err
+	}
+	codes := strings.Split(c.Err.Code, "+")
+	if slices.Contains(codes, codeDecode) { // the parent matches it as the child does
+		st.Err.Code += "+" + codeDecode
+	}
+	if !slices.Contains(codes, CodeUnsettled) {
+		return nil
 	}
 	on, err := st.instead(tx, child)
 	if err != nil {
 		return err
 	}
-	st.Err.Msg, st.Err.Code = st.Err.Msg+on, "changed+"+CodeUnsettled
+	st.Err.Msg, st.Err.Code = st.Err.Msg+on, st.Err.Code+"+"+CodeUnsettled
 	return nil
 }
 

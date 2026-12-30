@@ -37,6 +37,9 @@ var (
 // operator has to answer something before the run goes on.
 const CodeUnsettled = "unsettled"
 
+// codeDecode is the code ErrDecode is saved under.
+const codeDecode = "decode"
+
 // SavedError is an error as the journal keeps it.
 type SavedError struct {
 	Msg  string    `json:"msg"`
