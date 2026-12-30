@@ -120,13 +120,12 @@ func waitOver(over, leak float64, at, now time.Time) time.Duration {
 	return w + ahead
 }
 
-// Observe sets key's level to what the upstream reported, clamped to
-// 0..capacity, but never frees a slot already promised (design 7, the
-// ratelimit row): units above capacity are reservations still pending, each
-// due after the ones before it, and they sit on a full bucket, so while the
-// leaked level is above capacity a reading changes nothing. Once it is at
-// most capacity, nothing is pending and the reading sets the level, lower or
-// higher. One transaction that locks the row, on the store's clock.
+// Observe takes in what the upstream reported for key, clamped to
+// 0..capacity. A reading may raise the level and never lowers it, the rule of
+// every ratelimit.BucketStore: the level holds reservations whose calls the
+// upstream has not seen yet, below capacity too, and a lower reading would
+// free slots already promised. One transaction that locks the row, on the
+// store's clock.
 func (b *Buckets) Observe(ctx context.Context, key string, capacity, leakPerSecond, level float64, _ time.Time) error {
 	if err := validBucket(capacity, leakPerSecond); err != nil {
 		return err
@@ -139,10 +138,7 @@ func (b *Buckets) Observe(ctx context.Context, key string, capacity, leakPerSeco
 		if err != nil {
 			return err
 		}
-		if !(n > capacity) {
-			n = min(max(level, 0), capacity)
-		}
-		return x.writeBucket(key, n, at, found)
+		return x.writeBucket(key, max(n, min(level, capacity)), at, found)
 	})
 }
 

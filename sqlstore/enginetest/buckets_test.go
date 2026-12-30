@@ -54,8 +54,19 @@ func TestBucketsLeak(t *testing.T) {
 		if err := m.Observe(ctx, "shop", capacity, leak, -3, fk.Now()); err != nil {
 			t.Fatal(err)
 		}
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); w != time.Second {
+			t.Fatalf("a lower reading freed what is promised: wait %v, want 1s", w)
+		}
+		fk.Advance(1500 * time.Millisecond) // the level is 0.5: under the capacity it is promised as much
+		if err := m.Observe(ctx, "shop", capacity, leak, 0, fk.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 2, fk.Now()); w != 500*time.Millisecond {
+			t.Fatalf("a lower reading freed a slot under the capacity: wait %v, want 500ms", w)
+		}
+		fk.Advance(500 * time.Millisecond)
 		if w, _ := m.Take(ctx, "shop", capacity, leak, 2, fk.Now()); w != 0 {
-			t.Fatalf("after a level below 0 was clamped: wait %v, want 0", w)
+			t.Fatalf("drained: wait %v, want 0", w)
 		}
 
 		// The caller's clock decides nothing: a now an hour ahead leaks

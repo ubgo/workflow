@@ -15,8 +15,8 @@ import (
 // level never frees a slot already promised (design 7, ratelimit row; M4
 // fresh review 3, I1). Capacity 40, leak 2/s, 50 reservations: the last ten
 // are due at 0.5s .. 5s. A reading of 1 then must not let the 51st jump the
-// queue: it is due at 5.5s, after them. Once the queue has drained, a
-// reading sets the level again.
+// queue: it is due at 5.5s, after them. Nor does it once the queue is below
+// capacity: only the leak lowers a level.
 func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
@@ -41,13 +41,13 @@ func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
 			t.Fatalf("the 51st reservation after a reading of 1: wait %v, err %v; want 5.5s, after the queued ones", w, err)
 		}
 		// The queue drains: 51 units at 2/s is below capacity after 6s
-		// (51 - 12 = 39), so nothing is pending and a reading lowers it.
+		// (51 - 12 = 39). Those 39 are promised too: a reading of 1 leaves them.
 		fk.Advance(6 * time.Second)
 		if err := m.Observe(ctx, "q", capacity, leak, 1, fk.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if w, _ := m.Take(ctx, "q", capacity, leak, 39, fk.Now()); w != 0 {
-			t.Fatalf("a take of 39 after the drained queue read 1: wait %v, want 0", w)
+		if w, _ := m.Take(ctx, "q", capacity, leak, 39, fk.Now()); w != 19*time.Second {
+			t.Fatalf("a take of 39 on a level of 39 after a reading of 1: wait %v, want 19s", w)
 		}
 		// A reading may raise the level, up to capacity.
 		if err := m.Observe(ctx, "q", capacity, leak, 1000, fk.Now()); err != nil {
@@ -63,7 +63,7 @@ func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
 // of 40 by one fixed clock, so the 41st is promised at 0.5s; then readings of
 // 0 from another connection, as fast as they go, race 39 more reservations.
 // Each reading and each reservation is one locked write on the leaked
-// level, so no reading lowers a level past capacity: the waits rise by
+// level, so no reading lowers a level: the waits rise by
 // exactly 0.5s each, with no slot handed out twice and none skipped.
 func TestBucketsObserveRacesReserve(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
