@@ -39,7 +39,7 @@ func TestUndoGivesBackWhatARefundDoesNotSpeakFor(t *testing.T) {
 		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in)
 		return "", errors.Join(err, workflow.Permanent(errors.New("no carrier")))
 	})
-	mem := journal.NewMemoryJournal()
+	mem := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(mem), workflow.RunIDOf("o")); err == nil {
 		t.Fatal("the first attempt did not fail")
 	}

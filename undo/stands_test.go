@@ -109,7 +109,7 @@ func TestBodiesOutsideCalls(t *testing.T) {
 				t.Run(name+"/"+string(end)+map[bool]string{true: "/skipped"}[skip], func(t *testing.T) {
 					b := &book{}
 					charge := act{name: "charge", keyed: true, book: b}
-					mem := journal.NewMemoryJournal()
+					mem := newStore()
 					p.run(t, mem, charge)
 					store := traced{mem, end}
 					var opts []undo.Option
@@ -169,7 +169,7 @@ func TestRealPlainJobs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pay := workflow.Define("pay", func(workflow.Ctx, string) (string, error) { return "", c.err }, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
 			order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "pay", pay, in) })
-			store := journal.NewMemoryJournal()
+			store := newStore()
 			if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("r")); (err != nil) != (c.err != nil) {
 				t.Fatal(err)
 			}
@@ -198,7 +198,7 @@ func TestPassedRuns(t *testing.T) {
 		_, _ = workflow.Run(workflow.Compensating(ctx, held), "release", ok)
 		return workflow.Call(ctx, "child", child, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("r")); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestNotCoveredKeys(t *testing.T) {
 		}
 		return workflow.Do(ctx, "mail", mail, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("r")); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func (s rerun) View(ctx context.Context, run journal.RunID) (journal.View, error
 // A plain job that ran again since the plan stops the undo, though its status
 // and attempt are the same and it has no records to tell.
 func TestPlainJobRanAgain(t *testing.T) {
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	places()["the target"].run(t, store, act{})
 	var reads int
 	if _, err := undo.Run(context.Background(), rerun{store, "r", &reads}, "r", nil, undo.Skip("~body")); !errors.Is(err, workflow.ErrMisuse) {
@@ -313,7 +313,7 @@ func TestAnUnsureCallIsRefused(t *testing.T) {
 		t.Run(string(status), func(t *testing.T) {
 			b := &book{}
 			mail := act{name: "mail", book: b}
-			mem := journal.NewMemoryJournal()
+			mem := newStore()
 			fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "mail", mail, in) })
 			if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(mem), workflow.RunIDOf("r")); err != nil {
 				t.Fatal(err)

@@ -1,0 +1,10 @@
+package undo_test
+
+import (
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
+)
+
+type testStore = journal.InlineStore
+
+func newStore() testStore { return memory.New().Inline() }

@@ -44,6 +44,7 @@ var layers = map[string]layer{
 	"sqlstore/internal/decl":       backends,
 	"sqlstore/internal/sqliteconn": backends,
 	"sqlstore/enginetest":          repository,
+	"sqlstore/enginetest/onsql":    repository,
 	"sqlstore/enginetest/outbox":   repository,
 	"sqlstore/outbox":              backends,
 	"sqlstore/pgnotify":            backends,

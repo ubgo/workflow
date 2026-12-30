@@ -196,6 +196,7 @@ func TestChangedRun(t *testing.T) {
 // The operations around a run work against the real handler.
 func TestOperations(t *testing.T) {
 	s := newServer(t)
+	s.idle() // the worker has written its schedules
 	s.must("nightly", "schedules")
 	s.must("0 3 * * *", "schedule", "order", "nightly")
 	out := s.must("started ", "trigger", "order", "nightly")

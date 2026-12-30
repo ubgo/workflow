@@ -54,6 +54,10 @@ tasks:
         go test -race -timeout 60m -run "^TestMoneyLivesOverThreeLevels$" .; b=$?
         wait $a && exit $b'
 
+  test:onsql:
+    desc: Run the tests of the modules above the engine (undo, update, lib, admin, cli, otel, sentry, recorder) on sqlstore, SQLite and, with WFTEST_PG_DSN, Postgres
+    cmds: ['{{.LOCK}} sh sqlstore/enginetest/onsql/run.sh']
+
   vet:
     desc: Run go vet over every module in go.work
     cmds: ['go vet {{.MODS}}']

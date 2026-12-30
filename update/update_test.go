@@ -16,7 +16,7 @@ import (
 // host is a test double: deliveries go to a RunInline that answers its waits
 // from them, and Export reads its store.
 type host struct {
-	store *journal.MemoryJournal
+	store testStore
 	ch    chan []byte
 	// moved makes Deliver return only once the run has left its generation,
 	// so Ask meets a run that continued as new.
@@ -159,7 +159,7 @@ func start[In any](t *testing.T, h *host, fl workflow.Flow[In, int], in In, id w
 func TestAskGetsTheReply(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte)}
+	h := &host{store: newStore(), ch: make(chan []byte)}
 	done := start(t, h, cart, 2, "cart-1")
 	ref := workflow.RunRef{Flow: "cart", ID: "cart-1"}
 	for _, c := range []struct{ add, want int }{{3, 3}, {4, 7}} {
@@ -183,7 +183,7 @@ func TestAskGetsTheReply(t *testing.T) {
 func TestAskFollowsContinueAsNew(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte), moved: true}
+	h := &host{store: newStore(), ch: make(chan []byte), moved: true}
 	done := start(t, h, ticket, 2, "ticket-1")
 	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-1"}
 	got, err := update.Ask[int, int](ctx, allHost{h}, ref, add, 5, update.Poll(time.Millisecond))
@@ -204,7 +204,7 @@ func TestAskFollowsContinueAsNew(t *testing.T) {
 func TestAskStopsWhereItCannotFollow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte), moved: true}
+	h := &host{store: newStore(), ch: make(chan []byte), moved: true}
 	done := start(t, h, ticket, 2, "ticket-2")
 	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-2"}
 	if _, err := update.Ask[int, int](ctx, h, ref, add, 5, update.Poll(time.Millisecond)); !errors.Is(err, update.ErrNoReply) {
@@ -239,7 +239,7 @@ var grumpy = workflow.Define("grumpy", func(ctx workflow.Ctx, _ int) (int, error
 func TestAskReportsAFailedReplyAndAStoppedRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte)}
+	h := &host{store: newStore(), ch: make(chan []byte)}
 	done := start(t, h, grumpy, 0, "grumpy-1")
 	_, err := update.Ask[int, int](ctx, h, workflow.RunRef{Flow: "grumpy", ID: "grumpy-1"}, add, -1, update.Poll(time.Millisecond))
 	if !errors.Is(err, update.ErrReplyFailed) {
@@ -305,7 +305,7 @@ func (h resettingHost) Export(ctx context.Context, ref workflow.RunRef) (journal
 func TestAskStopsAtAReplyAResetEnded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte)}
+	h := &host{store: newStore(), ch: make(chan []byte)}
 	done := start(t, h, cart, 1, "cart-1")
 	rh := resettingHost{h, new(int)}
 	_, err := update.Ask[int, int](ctx, rh, workflow.RunRef{Flow: "cart", ID: "cart-1"}, add, 3, update.Poll(time.Millisecond))
@@ -355,13 +355,13 @@ func (a askTwice) Run(ctx context.Context, q int) ([]int, error) {
 func TestAskInACallAsksOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte)}
+	h := &host{store: newStore(), ch: make(chan []byte)}
 	done := start(t, h, cart, 1, "cart-1")
 	ref := workflow.RunRef{Flow: "cart", ID: "cart-1"}
 	caller := workflow.Define("caller", func(ctx workflow.Ctx, q int) ([]int, error) {
 		return workflow.Do(ctx, "ask", askTwice{h, ref}, q)
 	})
-	got, err := workflow.RunInline(ctx, caller, 3, workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("caller-1"))
+	got, err := workflow.RunInline(ctx, caller, 3, workflow.Store(newStore()), workflow.RunIDOf("caller-1"))
 	if err != nil || len(got) != 2 || got[0] != 3 || got[1] != 3 {
 		t.Fatalf("asked twice in one call: %v %v, want [3 3]", got, err)
 	}
@@ -416,13 +416,13 @@ func (a askAgain) Run(ctx context.Context, q int) ([]int, error) {
 func TestAskInACallFindsAReplyInAnEndedGeneration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte), moved: true}
+	h := &host{store: newStore(), ch: make(chan []byte), moved: true}
 	done := start(t, h, ticket, 3, "ticket-3")
 	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-3"}
 	caller := workflow.Define("caller", func(ctx workflow.Ctx, q int) ([]int, error) {
 		return workflow.Do(ctx, "ask", askAgain{&onceHost{allHost{h}, map[string]bool{}}, ref}, q, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
 	})
-	got, err := workflow.RunInline(ctx, caller, 5, workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("caller-3"))
+	got, err := workflow.RunInline(ctx, caller, 5, workflow.Store(newStore()), workflow.RunIDOf("caller-3"))
 	if err != nil || len(got) != 2 || got[0] != 50 || got[1] != 50 {
 		t.Fatalf("asked again after a continue: %v %v, want [50 50]", got, err)
 	}
@@ -439,7 +439,7 @@ func TestAskInACallFindsAReplyInAnEndedGeneration(t *testing.T) {
 func TestAskInACallStopsWhereItCannotSeeEndedGenerations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: journal.NewMemoryJournal(), ch: make(chan []byte), moved: true}
+	h := &host{store: newStore(), ch: make(chan []byte), moved: true}
 	done := start(t, h, ticket, 2, "ticket-4")
 	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-4"}
 	if got, err := update.Ask[int, int](ctx, allHost{h}, ref, add, 5, update.Poll(time.Millisecond)); err != nil || got != 50 {
@@ -450,7 +450,7 @@ func TestAskInACallStopsWhereItCannotSeeEndedGenerations(t *testing.T) {
 		return workflow.Do(ctx, "ask", askOnce{h, ref}, q, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
 	})
 	// The call saves Ask's error as text, so its message is what is checked.
-	if _, err := workflow.RunInline(ctx, caller, 6, workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("caller-4")); err == nil || !strings.Contains(err.Error(), update.ErrNoReply.Error()) {
+	if _, err := workflow.RunInline(ctx, caller, 6, workflow.Store(newStore()), workflow.RunIDOf("caller-4")); err == nil || !strings.Contains(err.Error(), update.ErrNoReply.Error()) {
 		t.Fatalf("got %v, want ErrNoReply", err)
 	}
 	// Nothing was sent: the run still waits for its next request.

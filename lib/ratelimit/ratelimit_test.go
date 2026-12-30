@@ -239,7 +239,7 @@ func TestTakeHoldsCalls(t *testing.T) {
 		return n, nil
 	})
 	var k takes
-	got, err := workflow.RunInline(ctx, fl, 3, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), k.observe())
+	got, err := workflow.RunInline(ctx, fl, 3, workflow.Store(newStore()), workflow.Clock(clk), k.observe())
 	if err != nil || got != 3 {
 		t.Fatalf("got %v, err %v; want 3", got, err)
 	}
@@ -288,7 +288,7 @@ func TestTakeBurst(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = workflow.RunInline(ctx, fl, i, workflow.Store(journal.NewMemoryJournal()), ks[i].observe())
+			_, errs[i] = workflow.RunInline(ctx, fl, i, workflow.Store(newStore()), ks[i].observe())
 		}()
 	}
 	wg.Wait()
@@ -352,7 +352,7 @@ func TestTakeInBranches(t *testing.T) {
 		return x + y, err
 	})
 	var k takes
-	got, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), k.observe())
+	got, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore()), workflow.Clock(clk), k.observe())
 	if err != nil || got != 3 {
 		t.Fatalf("got %v, err %v; want 3", got, err)
 	}
@@ -393,7 +393,7 @@ func TestTakeOwnPolicies(t *testing.T) {
 		}
 		return 1, nil
 	}, workflow.Retry(workflow.RetryPolicy{Attempts: 3, Until: 5 * time.Second}))
-	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk)); err != nil {
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore()), workflow.Clock(clk)); err != nil {
 		t.Fatalf("a 10s slot under a flow whose Until is 5s: %v", err)
 	}
 	if waited := clk.Now().Sub(t0); waited != 10*time.Second {
@@ -407,7 +407,7 @@ func TestTakeOwnPolicies(t *testing.T) {
 		fl := workflow.Define("crm.flaky", func(ctx workflow.Ctx, _ int) (int, error) {
 			return 1, ratelimit.Take(ctx, "limit", l, "crm", 1)
 		})
-		_, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk))
+		_, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore()), workflow.Clock(clk))
 		return err
 	}
 	if err := once(); err != nil {
@@ -432,7 +432,7 @@ func TestWaitIDLimitIsTheCore(t *testing.T) {
 			got = ratelimit.Take(ctx, id, l, "crm", 0)
 			return 0, nil
 		})
-		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal())); err != nil {
+		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore())); err != nil {
 			return err
 		}
 		return got
@@ -453,7 +453,7 @@ func TestWaitIDLimitIsTheCore(t *testing.T) {
 		fl := workflow.Define("crm.core", func(ctx workflow.Ctx, _ int) (int, error) {
 			return workflow.Do(ctx, strings.Repeat("a", n), noop, 1)
 		})
-		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal())); (err == nil) != ok {
+		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore())); (err == nil) != ok {
 			t.Fatalf("a core call id of %d bytes: %v; the limit Take checks is no longer the core's", n, err)
 		}
 	}
@@ -479,7 +479,7 @@ func TestTakeIsSaved(t *testing.T) {
 		return 1, nil
 	})
 	var k takes
-	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), k.observe()); err != nil {
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore()), workflow.Clock(clk), k.observe()); err != nil {
 		t.Fatal(err)
 	}
 	if passes.Load() < 2 || store.draws.Load() != 1 {
@@ -510,7 +510,7 @@ func TestTakeReplayAfterALoweredCapacity(t *testing.T) {
 		}
 		return 1, nil
 	})
-	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk)); err != nil {
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore()), workflow.Clock(clk)); err != nil {
 		t.Fatalf("the replay after a lowered Capacity: %v", err)
 	}
 }
@@ -559,7 +559,7 @@ func TestTakeRefusesWhatCanNeverFit(t *testing.T) {
 				saved++
 			}
 		})
-		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), watch); err != nil {
+		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore()), watch); err != nil {
 			t.Fatalf("cost %v: the run failed: %v", c.cost, err)
 		}
 		if !errors.Is(got, workflow.ErrMisuse) || !workflow.IsPermanent(got) || saved != c.saved || store.draws.Load() != 0 {
@@ -666,7 +666,7 @@ func TestTakeCoversOnePass(t *testing.T) {
 			}
 			return workflow.Do(ctx, "get", call, 1)
 		})
-		st := journal.NewMemoryJournal()
+		st := newStore()
 		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(st), workflow.RunIDOf("r")); err != nil {
 			t.Fatal(err)
 		}
@@ -722,7 +722,7 @@ func TestTakeCostAboveCapacityIsSaved(t *testing.T) {
 			mu.Unlock()
 		}
 	})
-	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(journal.NewMemoryJournal()), workflow.Clock(clk), watch); err != nil {
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore()), workflow.Clock(clk), watch); err != nil {
 		t.Fatalf("the run: %v", err)
 	}
 	mu.Lock()

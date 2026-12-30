@@ -106,7 +106,7 @@ func TestUndoNewestFirst(t *testing.T) {
 		}
 		return workflow.Do(ctx, "mail", mail, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestUndoRefusesWhatItCannotCover(t *testing.T) {
 		}
 		return workflow.Do(ctx, "mail", mail, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestUndoRefusesAnUnknownOutcome(t *testing.T) {
 		}
 		return workflow.Do(ctx, "label", label, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("the label did not fail")
 	}
@@ -219,7 +219,7 @@ func TestUndoCountsByKey(t *testing.T) {
 		}
 		return workflow.Do(ctx, "ship", ship, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail")
 	}
@@ -265,7 +265,7 @@ func TestUndoSkipsWhatACompensationUndid(t *testing.T) {
 		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in)
 		return "", errors.Join(err, errors.New("carrier gone"))
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("the order did not fail")
 	}
@@ -295,7 +295,7 @@ func TestUndoCoversChildren(t *testing.T) {
 		}
 		return workflow.Do(ctx, "mail", mail, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestUndoCoversChildren(t *testing.T) {
 
 func TestUndoRefusesARehearsal(t *testing.T) {
 	ctx := context.Background()
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	v, err := store.View(ctx, "nothing")
 	if !errors.Is(err, journal.ErrNotFound) {
 		t.Fatalf("view of no run: %v %v", v, err)
@@ -338,7 +338,7 @@ func (readOnly) ReadOnly() bool                                   { return true 
 func (readOnly) Run(_ context.Context, in string) (string, error) { return in, nil }
 
 // dryRuns finds the rehearsal's run id by its label through the Observer.
-func dryRuns(t *testing.T, store *journal.MemoryJournal) []workflow.RunID {
+func dryRuns(t *testing.T, store testStore) []workflow.RunID {
 	t.Helper()
 	var ids []workflow.RunID
 	fl := workflow.Define("probe", func(ctx workflow.Ctx, in string) (string, error) {
@@ -361,7 +361,7 @@ func TestUndoNeedsNoUndoForAReadOnlyCall(t *testing.T) {
 	fl := workflow.Define("probe", func(ctx workflow.Ctx, in string) (string, error) {
 		return workflow.Do(ctx, "read", readOnly{}, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "x", workflow.Store(store), workflow.RunIDOf("probe-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestUndoNeedsNoUndoForANoEffectCall(t *testing.T) {
 		}
 		return workflow.Do(ctx, "charge", charge, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "x", workflow.Store(store), workflow.RunIDOf("probe-2")); err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestUndoRefusesAnUnknownCompensation(t *testing.T) {
 		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in)
 		return "", errors.Join(err, errors.New("carrier gone"))
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("the order did not fail")
 	}
@@ -458,7 +458,7 @@ func TestUndoKeepsAChildsCompensationAcrossAttempts(t *testing.T) {
 		}
 		return workflow.Do(ctx, "ship", ship, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail")
 	}
@@ -479,7 +479,7 @@ func TestUndoKeepsAChildsCompensationAcrossAttempts(t *testing.T) {
 func TestUndoRefusesTwoActionsOfOneName(t *testing.T) {
 	b := &book{}
 	charge := act{name: "charge", book: b}
-	_, err := undo.Run(context.Background(), journal.NewMemoryJournal(), "order-1", actions(t, charge, charge))
+	_, err := undo.Run(context.Background(), newStore(), "order-1", actions(t, charge, charge))
 	if !errors.Is(err, workflow.ErrMisuse) {
 		t.Fatalf("two actions named charge: %v", err)
 	}
@@ -497,7 +497,7 @@ func TestUndoRefusesARunThatHasNotStopped(t *testing.T) {
 		}
 		return workflow.Wait(ctx, "go", go_)
 	}, workflow.Accepts(go_))
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); !errors.Is(err, workflow.ErrWaiting) {
 		t.Fatalf("the order did not wait: %v", err)
 	}
@@ -537,7 +537,7 @@ func TestUndoRefusesAGenerationItCannotSee(t *testing.T) {
 		return workflow.Do(ctx, "charge", charge, "o1")
 	})
 	run := func(id workflow.RunID) journal.InlineStore {
-		store := journal.NewMemoryJournal()
+		store := newStore()
 		if _, err := workflow.RunInline(ctx, fl, 2, workflow.Store(store), workflow.RunIDOf(id)); err != nil {
 			t.Fatal(err)
 		}
@@ -602,7 +602,7 @@ func TestUndoRefusesAPrunedGeneration(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			*b = book{}
-			mem := journal.NewMemoryJournal()
+			mem := newStore()
 			if _, err := workflow.RunInline(ctx, fl, 2, workflow.Store(mem), workflow.RunIDOf("loop-1")); err != nil {
 				t.Fatal(err)
 			}
@@ -642,7 +642,7 @@ func TestUndoOfAChildOfAPrunedGeneration(t *testing.T) {
 		}
 		return "", fl.ContinueAsNew(ctx, n-1)
 	})
-	mem := journal.NewMemoryJournal()
+	mem := newStore()
 	if _, err := workflow.RunInline(ctx, fl, 2, workflow.Store(mem), workflow.RunIDOf("months-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +673,7 @@ func TestUndoNamesCallsByGeneration(t *testing.T) {
 		}
 		return "", fl.ContinueAsNew(ctx, n-1)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, 2, workflow.Store(store), workflow.RunIDOf("loop-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -699,7 +699,7 @@ func TestUndoRunsAgainForOtherOptionsOrNewEffects(t *testing.T) {
 		}
 		return workflow.Do(ctx, "ship", ship, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail")
 	}
@@ -743,7 +743,7 @@ func TestUndoRefusesAChildThatHasNotStopped(t *testing.T) {
 	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
 		return workflow.Call(ctx, "pay", pay, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -785,7 +785,7 @@ func TestUndoRefusesPayloadsItCannotOpen(t *testing.T) {
 		}
 		return workflow.Do(ctx, "mail", mail, in)
 	})
-	mem := journal.NewMemoryJournal()
+	mem := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(journal.WithCodec(mem, sealed{})), workflow.RunIDOf("order-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -821,7 +821,7 @@ func TestUndoRefusesATryANextKeyMayHaveHidden(t *testing.T) {
 		}
 		return workflow.Do(ctx, "ship", ship, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail")
 	}
@@ -871,7 +871,7 @@ func TestUndoLeavesACompensatingChildAlone(t *testing.T) {
 		_, err := workflow.Call(workflow.Compensating(ctx, ref), "back", back, in)
 		return "", errors.Join(err, errors.New("carrier gone"))
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("the order did not fail")
 	}
@@ -904,7 +904,7 @@ func TestUndoResumesAFailedUndoRun(t *testing.T) {
 		}
 		return "", workflow.Permanent(errors.New("carrier gone"))
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("the order did not fail")
 	}
@@ -926,7 +926,7 @@ func TestUndoResumesAFailedUndoRun(t *testing.T) {
 }
 
 // operatorReset resets a stopped run as an operator would.
-func operatorReset(t *testing.T, store *journal.MemoryJournal, run journal.RunID, req journal.ResetRequest) {
+func operatorReset(t *testing.T, store testStore, run journal.RunID, req journal.ResetRequest) {
 	t.Helper()
 	ctx := context.Background()
 	b, err := store.Begin(ctx, journal.BeginRequest{Run: run, Operator: true, Now: time.Now()})
@@ -953,7 +953,7 @@ func TestUndoRefusesAnActionWhoseKeyingChanged(t *testing.T) {
 		}
 		return workflow.Do(ctx, "ship", ship, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail")
 	}
@@ -991,7 +991,7 @@ func TestUndoNeverUndoesTwiceAcrossCalls(t *testing.T) {
 		}
 		return "", workflow.Permanent(errors.New("carrier gone"))
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("the order did not fail")
 	}
@@ -1030,7 +1030,7 @@ func TestUndoRefusesEachTryWhoseKeyCannotBeTold(t *testing.T) {
 		}
 		return workflow.Do(ctx, "ship", ship, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail")
 	}
@@ -1061,7 +1061,7 @@ func TestUndoUndoesAKeyedEffectOnceAcrossResets(t *testing.T) {
 		}
 		return workflow.Do(ctx, "ship", ship, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail")
 	}
@@ -1102,7 +1102,7 @@ func TestUndoRefusesAChildAnUnknownCompensationReached(t *testing.T) {
 		_, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in)
 		return "", errors.Join(err, errors.New("carrier gone"))
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("the order did not fail")
 	}
@@ -1130,7 +1130,7 @@ func TestUndoRefusesARetriedCallThatIsNotKeyed(t *testing.T) {
 	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
 		return workflow.Do(ctx, "mail", mail, in, workflow.Retry(workflow.RetryPolicy{Attempts: 2}))
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -1166,7 +1166,7 @@ func TestUndoOpensEveryPayloadBeforeUndoing(t *testing.T) {
 		}
 		return workflow.Do(ctx, "mail", mail, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -1185,7 +1185,7 @@ func TestUndoOpensEveryPayloadBeforeUndoing(t *testing.T) {
 func TestUndoStopsWhenTheTargetMoves(t *testing.T) {
 	ctx := context.Background()
 	b := &book{}
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	mail := act{name: "mail", book: b, undoFail: func() error {
 		operatorReset(t, store, "order-1", journal.ResetRequest{From: "mail#0"})
 		return nil
@@ -1208,11 +1208,11 @@ func TestUndoStopsWhenTheTargetMoves(t *testing.T) {
 
 // resumedOrder fails after charge and mail, and also ships once resumed on
 // changed code. Undoing the effect named by at resumes it.
-func resumedOrder(t *testing.T, at string) (*journal.MemoryJournal, []undo.Action, *book) {
+func resumedOrder(t *testing.T, at string) (testStore, []undo.Action, *book) {
 	t.Helper()
 	ctx := context.Background()
 	b := &book{}
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	changed := false
 	var fl workflow.Flow[string, string]
 	resume := func() error {
@@ -1302,7 +1302,7 @@ func TestUndoStopsWhenAChildMoves(t *testing.T) {
 		}
 		return workflow.Do(ctx, "mail", mail, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
 		t.Fatal(err)
 	}
@@ -1341,7 +1341,7 @@ func TestUndoOfAChildKeepsItsParentsCompensation(t *testing.T) {
 			}
 			return "", workflow.Permanent(errors.New("no carrier"))
 		})
-		store := journal.NewMemoryJournal()
+		store := newStore()
 		if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 			t.Fatal("the run did not fail")
 		}
@@ -1397,7 +1397,7 @@ func TestUndoNeverUndoesTwiceAcrossANextKeyReset(t *testing.T) {
 		}
 		return workflow.Do(ctx, "ship", ship, in)
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail")
 	}
@@ -1437,7 +1437,7 @@ func TestUndoOfAGrandchildKeepsItsAncestorsCompensation(t *testing.T) {
 		}
 		return "", workflow.Permanent(errors.New("no carrier"))
 	})
-	store := journal.NewMemoryJournal()
+	store := newStore()
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("the run did not fail")
 	}
