@@ -2,6 +2,7 @@ package backendtest_test
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -15,7 +16,28 @@ func settled(change func(*journal.Settlement)) func(*memory.Backend) on {
 	return always(on{settled: change})
 }
 
+const callTimeoutCase = "child/call-gives-up-at-its-timeout"
+
 var settleFaults = []fault{
+	{"a Call's Timeout is not kept", []string{callTimeoutCase}, func(b *memory.Backend) on {
+		return on{put: func(ctx context.Context, id workflow.RunID, l journal.Lease, recs []journal.Record) error {
+			recs = slices.Clone(recs)
+			for i := range recs {
+				if recs[i].Kind == journal.KindCall {
+					recs[i].WakeAt = time.Time{}
+				}
+			}
+			return b.Put(ctx, id, l, recs...)
+		}}
+	}},
+	{"a waiting child is not cancelled", []string{callTimeoutCase}, func(b *memory.Backend) on {
+		return on{cancel: func(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+			if r, err := b.Get(ctx, workflow.RunRef{ID: id}); err == nil && r.Parent != nil && r.Status == journal.RunWaiting {
+				return nil, nil
+			}
+			return b.Cancel(ctx, id)
+		}}
+	}},
 	{"a signal has no time", []string{"signal/is-stamped-when-it-is-kept"}, always(on{snapshot: func(s *journal.Snapshot) {
 		for i := range s.Records {
 			s.Records[i].At = time.Time{}
@@ -38,7 +60,7 @@ var settleFaults = []fault{
 			s.Records[i].Reclaims++
 		}
 	}})},
-	{"a wait's deadline is lost", []string{"settle/waits-until-its-time", "settle/keeps-every-field", "settle/a-snooze-ends-at-the-timeout"}, settled(func(s *journal.Settlement) {
+	{"a wait's deadline is lost", []string{"settle/waits-until-its-time", "settle/keeps-every-field", "settle/a-snooze-ends-at-the-timeout", callTimeoutCase}, settled(func(s *journal.Settlement) {
 		if s.Status == journal.RunWaiting && s.Waits != nil {
 			s.DueAt = time.Time{}
 		}

@@ -20,6 +20,12 @@ func snapshot(change func(*journal.Snapshot)) func(*memory.Backend) on {
 }
 
 var readFaults = []fault{
+	{"nobody is told that a history is long", []string{"view/a-long-history-is-said-once"}, always(on{view: func(v *journal.View) { v.Page = nil }})},
+	{"every write says that the history is long", []string{"view/a-long-history-is-said-once"}, always(on{view: func(v *journal.View) {
+		for range len(v.Records) {
+			v.Page = append(v.Page, journal.Record{Output: []byte("the history is getting long")})
+		}
+	}})},
 	{"a row does not say its key", []string{"get/by-flow-and-key"}, row(func(r *backend.RunRow) { r.Key = "" })},
 	{"a query ignores its labels", []string{"query/filters"}, query(func(q *backend.RunQuery) { q.Labels = nil })},
 	{"a query ignores its statuses", []string{"query/filters"}, query(func(q *backend.RunQuery) { q.Statuses = nil })},

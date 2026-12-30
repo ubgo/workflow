@@ -1,6 +1,8 @@
 package backendtest
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow/engine/backend"
@@ -12,6 +14,7 @@ func init() {
 	register("journal/put-all-or-none", journalPutAll)
 	register("journal/signal-to-a-stopped-run", journalDeliverStopped)
 	register("view/whole-run", viewWhole)
+	register("view/a-long-history-is-said-once", viewLongHistory)
 }
 
 // journalRecords: Snapshot returns the current records and signals in the
@@ -108,4 +111,30 @@ func viewWhole(t *testing.T, h Harness) {
 			v.Past[0].Records[0].Key == "old#0" && string(v.Past[0].Records[0].Input) == `{"n":1}`})
 	_, err = vw.View(f.ctx, "r_missing")
 	f.is("view of an unknown run", err, journal.ErrNotFound)
+}
+
+// viewLongHistory: the write with which a run's history grows long, here by the
+// bytes of its results, puts one line on the run's page. A shorter history has
+// none, and the next write adds no second one.
+func viewLongHistory(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapView)
+	id := f.one("lh")
+	c := f.claimOne("lh", id)
+	for i, want := range []int{0, 0, 0, 1, 1} { // it is long at 4 MB
+		r := rec(fmt.Sprintf("big%d#0", i), journal.StatusDone)
+		r.Output = []byte(`"` + strings.Repeat("x", 1<<20) + `"`)
+		f.no("put", f.be.Put(f.ctx, id, c.Lease, r))
+		v, err := f.be.(backend.Viewer).View(f.ctx, id)
+		f.no("view", err)
+		lines := 0
+		for _, l := range v.Page {
+			if strings.Contains(string(l.Output), "the history is getting long") {
+				lines++
+			}
+		}
+		if lines != want {
+			t.Fatalf("%d lines about the history after %d MB, want %d: %+v", lines, i+1, want, v.Page)
+		}
+	}
 }
