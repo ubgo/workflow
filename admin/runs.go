@@ -193,6 +193,11 @@ func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	recs := slices.Clone(v.Records)
 	slices.SortStableFunc(recs, func(x, y journal.Record) int { return int(x.Seq - y.Seq) })
 	d.CallsTotal = len(recs)
+	for _, r := range recs {
+		if r.Compensates != "" && (r.Status == journal.StatusDone || r.Unknown()) {
+			d.undos = append(d.undos, r)
+		}
+	}
 	from := min(page.From, len(recs))
 	to := min(from+limitOf(page.Limit), len(recs))
 	d.CallsFrom = from

@@ -60,7 +60,10 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 		from = "the call that failed"
 	}
 	reset := step(OpReset, "Reset it from "+from,
-		"Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had. A run that gave something back goes only forward: such a reset is refused, the refusal lists what was done, given back and still stands, and the work goes on in a new run.")
+		"Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had. It is refused when a child it would start again gave something back: the preview lists what stands then.")
+	if len(d.undos) > 0 {
+		reset = d.forward(step)
+	}
 	cancel := step(OpCancel, "Cancel it",
 		"End the run here. If the work still has to happen, start a new run.")
 	a := &Advice{}
@@ -73,9 +76,9 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 	}
 	switch {
 	case d.unsettled():
-		a.Summary = "This run has to make a child again, and what the child did before stands, or may: doing it again could charge someone twice. The code is not at fault, and nothing was made again. An operator has to say what became of it."
-		a.Steps = append(a.Steps, step(OpReset, "Check what the error names, then reset with the answer it writes out",
-			"The run's error names each effect in question, and the reset to make: from which call, and which calls take a new key (NextKey). A plain resume or reset stops at the same question while nothing about that child changed."), cancel)
+		a.Summary = "This run has to make a child again, and what was done before stands, may stand or was given back: going over it again could charge someone twice. The code is not at fault, and nothing was made again. An operator decides how it goes on."
+		a.Steps = append(a.Steps, step(OpReset, "Read the error, then go on the way it names",
+			"The run's error names each effect in question and the ways on: a reset, from which call and with which calls under a new key (NextKey), or a new run. A plain resume or reset stops at the same question while nothing about it changed."), cancel)
 	case d.Status == workflow.StatusChanged:
 		a.Summary = fmt.Sprintf("The code deployed for flow %s version %d no longer makes the calls this run saved, so the run stopped at the first difference. Nothing after it ran, and nothing ran twice. A change to the calls a flow makes needs a new Version, with the old body kept for the runs that started on it.", d.Flow, d.Pin)
 		a.Steps = append(a.Steps, step("", "Deploy the old body again",
@@ -97,6 +100,31 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 		a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a resumed run waits until one does.", d.Pin, d.Flow)
 	}
 	return a
+}
+
+// forward is the way on for a run that gave something back, or may have: it is
+// never reset to before that (design 4.7, "After a compensation a run only goes
+// forward").
+func (d RunDetail) forward(step func(op Operation, title, detail string) Step) Step {
+	done := func(r journal.Record) bool { return r.Status == journal.StatusDone }
+	i := slices.IndexFunc(d.undos, func(r journal.Record) bool { return !done(r) })
+	fresh := "To do the work after all, cancel this run and start a new one. A new run sends again what still stands of this one: preview a reset first, its refusal lists that."
+	if i < 0 {
+		var gave []string
+		for _, r := range d.undos {
+			gave = append(gave, r.Key+" gave back "+r.Compensates)
+		}
+		return step("", "Or start a new run", "This run gave something back ("+strings.Join(gave, ", ")+"), so it is not reset to a call before that. "+fresh)
+	}
+	u := d.undos[i]
+	may := "Nobody knows whether " + u.Key + " gave back " + u.Compensates + ". "
+	if u.Kind == journal.KindDo && !u.Keyed || u.Kind == journal.KindRun {
+		return step("", "Check whether "+u.Key+" happened", may+"It sends no key, so it is not sent again by itself: look at the provider, and finish it by hand. "+fresh)
+	}
+	if slices.ContainsFunc(d.undos[i:], done) {
+		return step("", "Check whether "+u.Key+" happened", may+"What was given back after it is never given back again, so the run is not reset from it: look at the provider, and finish it by hand. "+fresh)
+	}
+	return step(OpReset, "Reset it from "+u.Key, may+"A reset from it sends it again under the same key, and nothing before it. An earlier point is refused. "+fresh)
 }
 
 // unsettled reports whether the run stopped with a question about a child it

@@ -140,6 +140,8 @@ type RunDetail struct {
 	EventsTotal   int             `json:"eventsTotal,omitempty"`
 	Input         json.RawMessage `json:"input,omitempty"` // only WithPayloads
 	Advice        *Advice         `json:"advice,omitempty"`
+
+	undos []journal.Record // the compensations that are done, or may be, in the order they were made
 }
 
 // errorOf is a saved error as shown.
