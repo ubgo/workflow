@@ -35,18 +35,14 @@ var sleepsInTests = map[string]int{
 // ownContexts lists the functions of library packages that make a context of
 // their own, and why the caller's does not do.
 var ownContexts = map[string]string{
-	"..cancelKey":                    "asks the context package, once, what it looks up; ends at once",
-	"..cancelState":                  "as cancelKey",
-	"cli.Main":                       "is the program",
-	"engine.Engine.giveBackOperator": "gives a lease back after the caller's ctx ended; ten seconds at most",
-	"engine.Engine.logf":             "a log line has no caller",
-	"engine.Worker.Drain":            "waits for passes it stopped, which end by themselves",
-	"otel.Instrumentation.record":    "an Observed carries no ctx",
-	"otel.Instrumentation.runSpan":   "as record: the span is a root",
-	"otel.Instrumentation.status":    "as record",
-	"sqlstore.Backend.passOver":      "logs only",
-	"sqlstore/outbox.Relay.release":  "gives entries back after the relay's ctx ended; bounded",
-	"sqlstore/pgxtx.conn.Begin":      "the driver interface gives it no ctx",
+	"..cancelKey":                  "asks the context package, once, what it looks up; ends at once",
+	"..cancelState":                "as cancelKey",
+	"cli.Main":                     "is the program",
+	"engine.Engine.logf":           "most lines come from a loop or a renewal, which serve no caller",
+	"otel.Instrumentation.record":  "an Observed carries no ctx",
+	"otel.Instrumentation.runSpan": "as record: the span is a root",
+	"otel.Instrumentation.status":  "as record",
+	"sqlstore/pgxtx.conn.Begin":    "the driver interface gives it no ctx",
 }
 
 // source calls fn for each Go file of the repository but legacy/ and the tools.

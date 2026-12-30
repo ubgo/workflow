@@ -91,7 +91,7 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 	sent := 0
 	for i, e := range batch {
 		if ctx.Err() != nil || o.clk.Now().Add(r.timeout).After(leaseEnd) {
-			return sent, r.release(batch[i:], token)
+			return sent, r.release(ctx, batch[i:], token)
 		}
 		opts, lerr := e.startOptions()
 		if lerr != nil {
@@ -102,7 +102,7 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		cancel()
 		if !delivered(err) && ctx.Err() != nil {
 			// Stopping: the failure is the relay's, not the entry's.
-			return sent, r.release(batch[i:], token)
+			return sent, r.release(ctx, batch[i:], token)
 		}
 		if !delivered(err) {
 			if ferr := r.fail(ctx, e, token, err); ferr != nil {
@@ -154,12 +154,12 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) e
 }
 
 // release hands entries back unclaimed so any relay takes them at once. It
-// runs on a fresh context, because the relay's own may be done.
-func (r *Relay) release(rest []*entry, token string) error {
+// outlives the relay's ctx, which may be done, and has releaseTimeout instead.
+func (r *Relay) release(ctx context.Context, rest []*entry, token string) error {
 	if len(rest) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
 	if _, err := r.o.db.ExecContext(r.o.whole(ctx), r.o.sql("UPDATE {t} SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?"), token); err != nil {
 		return fmt.Errorf("outbox: release claimed entries: %w", err)

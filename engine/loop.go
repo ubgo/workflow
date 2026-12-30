@@ -280,7 +280,7 @@ func (w *Worker) Drain(ctx context.Context) error {
 	if stop != nil {
 		stop(errDrained)
 	}
-	w.waitPasses(context.Background())
+	w.waitPasses(context.WithoutCancel(ctx)) // no bound: Drain returns once every pass has, and a stopped pass ends by itself
 	return ctx.Err()
 }
 

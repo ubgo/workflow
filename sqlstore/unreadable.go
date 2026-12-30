@@ -1,7 +1,6 @@
 package sqlstore
 
 import (
-	"context"
 	"database/sql"
 	"log/slog"
 	"time"
@@ -50,7 +49,7 @@ func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error 
 	if _, err := x.tx.ExecContext(x.ctx, q, nanos(now.Add(passOverFor)), string(bad.run)); err != nil {
 		return err
 	}
-	s.log.LogAttrs(context.Background(), slog.LevelWarn, "sqlstore: a claim passed over a run it cannot read",
+	s.log.LogAttrs(x.ctx, slog.LevelWarn, "sqlstore: a claim passed over a run it cannot read",
 		slog.String("run", string(bad.run)), slog.String("error", bad.err.Error()))
 	return nil
 }

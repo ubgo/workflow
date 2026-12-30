@@ -61,18 +61,18 @@ func (e *Engine) reset(ctx context.Context, ref workflow.RunRef, req journal.Res
 		return err
 	}
 	if err := e.stillAt(ctx, row.ID, at); err != nil {
-		e.giveBackOperator(row.ID, lease)
+		e.giveBackOperator(ctx, row.ID, lease)
 		return err
 	}
 	if req.Now.IsZero() {
 		if req.Now, err = e.now(ctx); err != nil {
-			e.giveBackOperator(row.ID, lease)
+			e.giveBackOperator(ctx, row.ID, lease)
 			return err
 		}
 	}
 	cs, err := e.be.Reset(ctx, row.ID, lease, req)
 	if err != nil {
-		e.giveBackOperator(row.ID, lease)
+		e.giveBackOperator(ctx, row.ID, lease)
 		return err
 	}
 	e.wake.Notify()
@@ -97,9 +97,10 @@ func (e *Engine) stillAt(ctx context.Context, id workflow.RunID, at *RunAt) erro
 }
 
 // giveBackOperator ends an operator lease whose change failed, the run left
-// as it was.
-func (e *Engine) giveBackOperator(run workflow.RunID, lease journal.Lease) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+// as it was. It has ten seconds of its own: the change may have failed because
+// the caller's ctx ended, whose values (a trace) still go with it.
+func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease journal.Lease) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	_, _ = e.be.Settle(ctx, lease, journal.Settlement{Run: run, Abandon: true})
 }
