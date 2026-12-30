@@ -628,6 +628,11 @@ func (x *sqlTx) saveFrom(i int) error {
 	}
 	for _, id := range x.order[i:] {
 		st, m := x.runs[id], x.rows[id]
+		if m.letGo != "" {
+			if p := x.runs[st.Parent.Run]; p != nil && slices.ContainsFunc(p.Children, func(l journal.ChildLink) bool { return l.Run == id }) {
+				m.letGo = "" // the parent's call names it again, whatever that call came to
+			}
+		}
 		if m.peeked {
 			same, err := m.unchanged(st)
 			if err != nil {

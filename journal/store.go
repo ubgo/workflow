@@ -463,7 +463,9 @@ func (st *RunState) deliver(sig Record) error {
 	sig.Key, sig.Kind, sig.Status, sig.Seq, sig.Attempt = SignalKey(sig.ID, n), KindSignal, StatusDone, st.Seq, st.Attempt
 	kept := st.stored(sig, nil)
 	if internal && (st.Status == RunCancelled || st.open(addr) == nil) { // a done run may be reset, and its open group read again
-		st.Past = append(st.Past, &PastState{Instance: addr.Instance, Generation: st.generationOf(addr.Instance), Attempt: addr.Attempt, Records: []*Stored{kept}})
+		if g := st.generationOf(addr.Instance); g > 0 { // else that generation is pruned: nothing reads what reaches it now
+			st.Past = append(st.Past, &PastState{Instance: addr.Instance, Generation: g, Attempt: addr.Attempt, Records: []*Stored{kept}})
+		}
 		return nil
 	}
 	st.Signals = append(st.Signals, kept)

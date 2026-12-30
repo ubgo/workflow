@@ -105,6 +105,7 @@ type RunState struct {
 	Generation    int                    `json:"generation"`
 	Attempt       int                    `json:"attempt"`
 	Attempts      []AttemptEnd           `json:"attempts,omitempty"`
+	LookAgain     time.Time              `json:"lookAgain,omitzero"` // an old generation had to stay: not before it does a prune look again (PruneOld)
 	Pin           int                    `json:"pin"`
 	Version       int                    `json:"version"`
 	PrevPin       int                    `json:"prevPin,omitempty"`

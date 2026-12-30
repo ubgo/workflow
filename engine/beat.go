@@ -37,6 +37,9 @@ func (w *Worker) beat(ctx context.Context) {
 	}
 }
 
+// leaveWithin bounds how long a clean stop waits for a backend that is down.
+const leaveWithin = 5 * time.Second
+
 // leave takes a worker that stopped cleanly, its passes ended, off the
 // backend's list, so it holds no flow's version back (design 4.9 point 7). When
 // that fails its time leaves the window by itself.
@@ -45,7 +48,9 @@ func (w *Worker) leave(ctx context.Context) {
 	if !ok || !w.e.Has(CapNodes) {
 		return
 	}
-	err := w.e.backend(context.WithoutCancel(ctx), "Leave", func(ctx context.Context) error { return nk.Leave(ctx, w.node) })
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaveWithin)
+	defer cancel()
+	err := w.e.backend(ctx, "Leave", func(ctx context.Context) error { return nk.Leave(ctx, w.node) })
 	if err != nil {
 		w.e.logf(slog.LevelWarn, "a stopped worker stays listed until its last sign of life is old", "node", w.node, "err", err)
 	}

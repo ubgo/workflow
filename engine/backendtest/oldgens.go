@@ -21,6 +21,10 @@ func init() {
 	register("oldgens/not-while-a-run-below-is-not-final", oldgensBelow)
 	register("oldgens/lets-its-children-go", oldgensLetGo)
 	register("oldgens/a-child-asked-for-again-is-held-again", oldgensHeldAgain)
+	register("oldgens/a-failed-call-still-names-its-child", oldgensFailedCall)
+	register("oldgens/every-attempt-whatever-came-between", oldgensBetween)
+	register("oldgens/a-late-end-goes-with-its-generation", oldgensLateEnd)
+	register("oldgens/not-while-an-older-attempt-needs-it", oldgensSettled)
 	register("oldgens/up-to-n-runs-and-not-counted", oldgensBound)
 	register("child/lost-signals-fail-the-call", oldgensLostSignals)
 }
@@ -185,7 +189,6 @@ func oldgensStopped(t *testing.T, h Harness) {
 func oldgensBelow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.pruner()
-	detached := func(nr *engine.NewRun) { nr.Parent.Detached = true }
 	id := f.one("parent")
 	c := f.claimOne("parent", id)
 	kid := f.callTo(c, "pay#0", "child", "kid", detached).ID

@@ -170,7 +170,7 @@ func (w *world) thinned() {
 	k := w.runs["k"]
 	w.no(w.st.Put(bg, "k", l, Record{Key: "ev#0", ID: "ev", Kind: KindWait, Status: StatusDone, Attempt: 1, Took: k.Signals[0].Record.Key}))
 	w.settle("k", l, Settlement{Status: RunQueued, Continue: &Continue{Input: []byte(`{}`), Codec: JSONCodec, Instance: "i_2"}})
-	if got, err := PruneOld(&memTable{runs: w.runs}, k, w.now.Add(time.Second)); err != nil || len(got.Instances) != 1 {
+	if got, err := PruneOld(k, w.now.Add(time.Second), func([]RunID) (bool, error) { return true, nil }); err != nil || len(got.Instances) != 1 {
 		w.t.Fatalf("prune the old generation: %+v, %v", got, err)
 	}
 }

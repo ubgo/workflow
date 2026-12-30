@@ -1,6 +1,7 @@
 package enginetest_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -105,8 +106,11 @@ func TestAPruneOfOldGenerationsWaitsForNoRow(t *testing.T) {
 	a, _ := r.thinnable("oga")
 	b, kid := r.thinnable("ogb")
 	c, _ := r.thinnable("ogc")
+	d, _ := r.thinnable("ogd")
+	e, _ := r.thinnable("oge")
 	r.clk.Advance(time.Hour)
-	release := r.hold(a, kid)
+	releaseRuns, releaseGroup, releasePart := r.hold(a, kid), r.holdGroup("groups", d), r.holdGroup("group_parts", e)
+	release := func() { releaseRuns(); releaseGroup(); releasePart() }
 	defer release() // again is no harm
 	done := make(chan error, 1)
 	go func() {
@@ -122,12 +126,80 @@ func TestAPruneOfOldGenerationsWaitsForNoRow(t *testing.T) {
 		release()
 		t.Fatal("the prune waits for a row another write holds")
 	}
-	if la, lb, lc := r.lines(a), r.lines(b), r.lines(c); la != 0 || lb != 0 || lc != 1 {
-		t.Fatalf("beside the held rows the runs have %d, %d and %d lines, want 0, 0 and 1", la, lb, lc)
+	if la, lb, lc, ld, le := r.lines(a), r.lines(b), r.lines(c), r.lines(d), r.lines(e); la+lb+ld+le != 0 || lc != 1 {
+		t.Fatalf("with its run, child, group and part held the runs have %d, %d, %d and %d lines, and the free one %d; want 0 and 1", la, lb, ld, le, lc)
 	}
 	release()
 	r.prune(10)
-	if la, lb := r.lines(a), r.lines(b); la != 1 || lb != 1 {
-		t.Fatalf("the next prune left %d and %d lines, want 1 each", la, lb)
+	for _, id := range []workflow.RunID{a, b, d, e} {
+		if n := r.lines(id); n != 1 {
+			t.Errorf("the next prune left run %s %d lines, want 1", id, n)
+		}
 	}
+}
+
+// holdGroup locks a run's rows of a group table, as the end of a child does.
+func (r *pruneRig) holdGroup(table string, run workflow.RunID) (release func()) {
+	r.t.Helper()
+	tx, err := r.s.DB().BeginTx(r.ctx, nil)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(r.ctx, "SELECT 1 FROM "+r.loc+table+" WHERE parent = $1 FOR UPDATE", string(run)); err != nil {
+		r.t.Fatal(err)
+	}
+	return func() { _ = tx.Rollback() }
+}
+
+// TestOneBadRunStopsNoPrune: a run whose old generation cannot be pruned is
+// passed over: the others are pruned, and so are whole runs.
+func TestOneBadRunStopsNoPrune(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newPruneRig(t, e)
+		bad, _ := r.thinnable("oga")
+		good, _ := r.thinnable("ogb")
+		r.clk.Advance(time.Hour)
+		ended := r.done("", false)
+		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+runsTable(e, r.loc)+" SET state = '{' WHERE id = '"+string(bad)+"'"); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Advance(time.Hour)
+		if n := r.prune(10); n != 2 || r.lines(good) != 1 {
+			t.Fatalf("beside a run nobody can read the prune took %d runs and left %d lines, want the let-go child and %s, and 1", n, r.lines(good), ended)
+		}
+	})
+}
+
+// TestARunThatMustStayIsNotReadByEveryPrune: a run whose old generation has a
+// child nobody ended is off the prune's index for a while, and back on it later.
+func TestARunThatMustStayIsNotReadByEveryPrune(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newPruneRig(t, e)
+		id, kid := r.thinnable("og")
+		set := func(status string) {
+			t.Helper()
+			if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+runsTable(e, r.loc)+" SET status = '"+status+"' WHERE id = '"+string(kid)+"'"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		due := func() int {
+			t.Helper()
+			return r.count("SELECT COUNT(*) FROM " + runsTable(e, r.loc) + " WHERE old_gen < " + strconv.FormatInt(r.clk.Now().UnixNano(), 10))
+		}
+		set("failed")
+		r.clk.Advance(8 * time.Hour)
+		if due() != 1 {
+			t.Fatal("the run is not on the index: the test shows nothing")
+		}
+		r.prune(10)
+		if r.lines(id) != 0 || due() != 0 {
+			t.Fatalf("a prune left %d lines and %d runs to read again at once, want 0 and 0", r.lines(id), due())
+		}
+		set("done")
+		r.clk.Advance(61 * time.Minute) // an eighth of its age later
+		r.prune(10)
+		if n := r.lines(id); n != 1 {
+			t.Fatalf("%d lines once its child ended and it was looked at again, want 1", n)
+		}
+	})
 }

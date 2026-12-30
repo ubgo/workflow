@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -111,7 +111,8 @@ func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []engine
 			return err
 		}
 		if err := json.Unmarshal([]byte(served), &f); err != nil {
-			return fmt.Errorf("sqlstore: node %s of flow %s: %w", node, flow, err)
+			s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a worker's row could not be read", slog.String("node", node), slog.String("flow", flow), slog.String("error", err.Error()))
+			return nil // the others are listed
 		}
 		if len(out) == 0 || out[len(out)-1].Node != node {
 			out = append(out, engine.NodeInfo{Node: node, Flows: map[string][]int{}, Bodies: map[string][]engine.ServedVersion{}})

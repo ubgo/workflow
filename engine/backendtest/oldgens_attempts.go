@@ -1,0 +1,192 @@
+package backendtest
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+)
+
+// The harder histories of oldgens.go: resets, late ends and starts again
+// between the generations.
+
+// allLines fails the case unless the history is one line per wanted attempt,
+// each given as generation and attempt.
+func (f *fixture) allLines(past []journal.Stretch, want ...[2]int) {
+	f.t.Helper()
+	said, ok := "", len(past) == len(want)
+	for i, s := range past {
+		said += fmt.Sprintf(" [generation %d attempt %d, pruned %v, %d records, %d children]", s.Generation, s.Attempt, s.Pruned != nil, len(s.Records), len(s.Children))
+		ok = ok && s.Pruned != nil && want[i] == [2]int{s.Generation, s.Attempt}
+	}
+	if !ok {
+		f.t.Fatalf("the history is%s; want one line each for %v", said, want)
+	}
+}
+
+func detached(nr *engine.NewRun) { nr.Parent.Detached = true }
+
+// oldgensFailedCall: a child that was let go, and whose start again fails for
+// good, is named by the call that asked: it stays, and the reset the error names
+// starts it.
+func oldgensFailedCall(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	p := f.pruner()
+	top := f.one("top")
+	g := f.claimOne("top", top)
+	par := f.callTo(g, "pay#0", "parent", "par", nil).ID
+	f.park(g, "pay#0", "par")
+	c := f.claimOne("parent", par)
+	kid := f.callTo(c, "pay#0", "child", "kid", detached).ID
+	f.no("deliver", only(f.be.Deliver(f.ctx, kid, journal.Record{ID: "ev", Output: []byte(`1`)})))
+	k := f.claimOne("child", kid)
+	took := rec("ev#0", journal.StatusDone)
+	took.Kind, took.ID, took.Took = journal.KindWait, "ev", f.signals(kid, "ev")[0].Key
+	f.no("put", f.be.Put(f.ctx, kid, k.Lease, took))
+	f.goOn(k)
+	f.goOn(c)
+	f.wait(time.Second)
+	f.prune(10) // the child's first generation; the parent's stays: its child runs
+	f.wait(time.Second)
+	cut := f.now()
+	f.wait(time.Second)
+	f.done(f.claimOne("child", kid))
+	_, err := p.Prune(f.ctx, engine.PruneRequest{Before: cut, N: 10})
+	f.no("prune", err)
+	if past := f.history(par); len(past) != 1 || past[0].Pruned == nil {
+		t.Fatalf("the parent's history is %+v; want its first generation pruned, which lets the child go", past)
+	}
+	f.done(f.claimOne("parent", par))
+	f.reset(top, journal.ResetRequest{From: "pay#0"})
+	g = f.claimOne("top", top)
+	f.callTo(g, "pay#0", "parent", "par", nil)
+	c = f.claimOne("parent", par)
+	if cr := f.callTo(c, "pay#0", "child", "kid", nil); !cr.Unstarted {
+		t.Fatalf("the child's lost signals do not fail its call: %+v", cr)
+	}
+	f.wait(time.Second)
+	f.prune(10)
+	if r := f.get(kid); r.Instance == "" {
+		t.Fatal("the child that the parent's call names was pruned")
+	}
+	f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}})
+	f.reset(par, journal.ResetRequest{From: "pay#0", DropSignals: true})
+	c = f.claimOne("parent", par)
+	if cr := f.callTo(c, "pay#0", "child", "kid", func(nr *engine.NewRun) { nr.DropSignals = true }); cr.Unstarted || f.get(kid).Attempt != 2 {
+		t.Fatalf("the reset with DropSignals does not start the child: %+v", cr)
+	}
+}
+
+// oldgensBetween: a generation's attempts are one, also when a late end of the
+// generation before was kept between them: each leaves its line, and a child of
+// each keeps them all.
+func oldgensBetween(t *testing.T, h Harness) {
+	for _, live := range []bool{false, true} {
+		f := newFixture(t, h)
+		f.pruner()
+		id := f.one("parent")
+		c := f.claimOne("parent", id)
+		kid := f.callTo(c, "pay#0", "child", "kid", detached).ID
+		f.goOn(c)
+		c = f.claimOne("parent", id)
+		if live {
+			slow := f.callTo(c, "pay#0", "slow", "slow", nil).ID
+			f.park(c, "pay#0", "slow")
+			f.claimOne("slow", slow) // it runs on, whatever the reset asks
+		} else {
+			f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
+			f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}})
+		}
+		f.reset(id, journal.ResetRequest{From: journal.FromStart})
+		f.done(f.claimOne("child", kid)) // its end lands between the attempts of generation 2
+		f.goOn(f.claimOne("parent", id))
+		f.wait(time.Second)
+		f.prune(10)
+		past := f.history(id)
+		if !live {
+			f.allLines(past, [2]int{1, 1}, [2]int{2, 1}, [2]int{2, 2})
+			continue
+		}
+		if past[0].Pruned == nil || past[len(past)-1].Pruned != nil {
+			t.Fatalf("the history is %+v; want a line for the first generation, and all of the second, whose first attempt has a child that runs", past)
+		}
+	}
+}
+
+// oldgensLateEnd: the end of a child that an earlier attempt of the generation
+// started goes with the generation and is no line of its own, whether it came
+// before the generation ended, after that, or after the prune.
+func oldgensLateEnd(t *testing.T, h Harness) {
+	for _, inside := range []bool{true, false} {
+		f := newFixture(t, h)
+		f.pruner()
+		fam := f.family(nil)
+		k := f.claimOne("child", fam.child)
+		f.reset(fam.parent, journal.ResetRequest{From: "pay#0"})
+		if inside {
+			f.settle(k, journal.Settlement{Status: journal.RunCancelled})
+		}
+		f.goOn(f.claimOne("parent", fam.parent))
+		if !inside {
+			f.settle(k, journal.Settlement{Status: journal.RunCancelled})
+		}
+		f.wait(time.Second)
+		f.prune(10)
+		f.allLines(f.history(fam.parent), [2]int{1, 1}, [2]int{1, 2})
+	}
+	f := newFixture(t, h)
+	p := f.pruner()
+	id := f.one("parent")
+	c := f.claimOne("parent", id)
+	kid := f.callTo(c, "pay#0", "child", "kid", detached).ID
+	f.goOn(c)
+	f.wait(time.Second)
+	cut := f.now()
+	f.wait(time.Second)
+	f.done(f.claimOne("child", kid))
+	_, err := p.Prune(f.ctx, engine.PruneRequest{Before: cut, N: 10})
+	f.no("prune", err)
+	f.reset(kid, journal.ResetRequest{From: journal.FromBody})
+	f.done(f.claimOne("child", kid))
+	f.allLines(f.history(id), [2]int{1, 1})
+}
+
+// oldgensSettled: a generation that made a request an older attempt left
+// unknown says what became of it, so it stays while that attempt does, and what
+// stands of the run does not change with a prune.
+func oldgensSettled(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.pruner()
+	fam := f.family(nil)
+	k := f.claimOne("child", fam.child)
+	charge := rec("charge#0", journal.StatusFailed)
+	charge.Kind, charge.Request, charge.Keyed = journal.KindDo, "charge", true
+	f.no("put", f.be.Put(f.ctx, fam.child, k.Lease, charge)) // nobody knows
+	f.goOn(k)
+	k = f.claimOne("child", fam.child)
+	read := rec("r#0", journal.StatusDone)
+	read.ReadOnly = true
+	f.no("put", f.be.Put(f.ctx, fam.child, k.Lease, read))
+	f.done(k)
+	_, err := f.callAgain(f.again(fam), nil)
+	f.no("the call made again", err)
+	k = f.claimOne("child", fam.child)
+	charge.Attempt, charge.Definite = 2, true
+	f.no("put", f.be.Put(f.ctx, fam.child, k.Lease, charge)) // the same key: a definite no
+	f.goOn(k)
+	if v := f.view(fam.child); v == nil {
+		t.Skip("the backend shows no whole run")
+	} else if s := v.Stands(); len(s) != 0 {
+		t.Fatalf("before the prune %+v stands: the case shows nothing", s)
+	}
+	f.wait(time.Second)
+	f.prune(10)
+	if past := f.history(fam.child); past[0].Attempt != 1 || past[0].Pruned != nil || len(past[0].Records) != 1 {
+		t.Fatalf("the history is %+v; want the attempt from before the start again whole", past)
+	}
+	if s := f.view(fam.child).Stands(); len(s) != 0 {
+		t.Fatalf("after the prune %+v stands, of a charge that a later no settled", s)
+	}
+}
