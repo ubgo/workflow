@@ -4,26 +4,28 @@ How fast v0.3 is on Postgres and SQLite, beside v0.2.8 of this library and besid
 
 ## In short
 
-- **Moving from v0.2.8:** v0.3 was not slower in any test on the same machine. End to end it ran about twice as many jobs. One busy limit key is about equal.
+- **Moving from v0.2.8:** v0.3 was not slower in any test on the same machine. End to end the middle run was 2.4 times as fast. One busy limit key is about equal.
 - **Against River, plain jobs:** River writes jobs 2 to 3 times as fast. With its pause between two fetches set to 2 ms, it runs them 8 times as fast.
-- **Why:** v0.3 sends about 28 statements to the database for one job. It saves the run, its history and its end, and asks for cancels and limits in between.
-- **What comes next:** v0.3.1 is planned to send about half as many statements. A first version ran 2.7 times as many jobs on a shared, busy machine. That is not a promise.
-- **A long queue costs little.** With 1,000,000 other jobs waiting, v0.3 ran 16 % fewer jobs a second.
+- **Why:** v0.3 sends about 32 statements to the database for one job, `BEGIN` and `COMMIT` included. It writes the run, takes it, asks for its limits and a cancel, and saves its end, each in a transaction of its own, and it reads the run again each time.
+- **What comes next:** v0.3.1 is planned to send about half as many. A first version ran at best 2.7 times as many jobs, on a shared and busy machine. That is not a promise, and River would still be about 3 times as fast.
+- **A long queue costs some speed.** With 1,000,000 other jobs waiting, v0.3 ran 16 % fewer jobs a second, and a single job took twice as long to start (17.6 ms, not 8.7 ms).
+- **A signal wakes a run in about 5 ms**, but on a machine with a slow disk 1 in 20 took longer than 100 ms.
 
-What this means for you depends on your jobs. 16 slots with jobs of 50 ms can run at most 320 a second, and v0.3 ran more empty jobs than that here. If you need thousands of small jobs a second on one database, River is the better choice today.
+With longer jobs the difference to River shrinks. 16 slots with jobs of 50 ms can run at most 320 a second in any library. v0.3 stays below that, since a slot is also busy while the job is taken and saved. More slots help until the database is full. We did not measure this. If you need thousands of small jobs a second on one database, River is the better choice today.
 
 ## How it was measured
 
 - **Machine:** runners of GitHub Actions with 4 CPUs and 16 GB of memory. The benchmark, the workers and Postgres share these 4 CPUs.
-- **Versions:** v0.3 at commit `fa3db3f7`, River v0.51.3, Postgres 18.7 with its default settings, Go 1.27.4, on 2026-12-30.
-- **Three runs each.** A number is the middle one, with the lowest and the highest in brackets.
+- **Versions:** v0.3 at commit `fa3db3f7`, River v0.51.3, Postgres 18.7 with its default settings, Go 1.27.4, on 2026-12-30. The SQLite part ran later, at commit `5b723656`, through `modernc.org/sqlite` v1.46.1.
+- **Three runs each.** A number is the middle one, with the lowest and the highest in brackets. A number without brackets was the same in all three.
 - **Compare inside a table, not between tables.** Each part ran on a machine of its own, and these differ by more than two times: v0.3 wrote 474 jobs a second on one and 1,049 on another. The list is [at the end](#the-machines).
 - **The job does nothing**, unless a section says so. It has 256 bytes of input. So these numbers show the cost of the queue alone, not of your work.
-- **Settings:** one worker with 16 slots (`MaxWorkers` 16 in River), 16 database connections, and 8 goroutines that write jobs.
+- **Settings**, unless a section says something else: one worker with 16 slots (`MaxWorkers` 16 in River), 16 database connections, and 8 goroutines that write jobs.
+- **Waiting for the disk:** Postgres waits for it at each commit. SQLite does not here (`synchronous=NORMAL` in WAL mode), so do not compare the two.
 
 ## v0.3 beside v0.2.8
 
-These ran one after the other on the same machine, v0.3 first each time.
+These ran on the same machine. In each test the three runs of v0.3 came first, then the three of v0.2.8.
 
 ### Write jobs
 
@@ -41,22 +43,22 @@ These ran one after the other on the same machine, v0.3 first each time.
 | v0.3 | 776 (530 to 891) | 1.89 ms (1.31 ms to 3.75 ms) |
 | v0.2.8 | 319 (233 to 560) | 10.00 ms (4.81 ms to 14.36 ms) |
 
-There are 10,000 jobs here and not 100,000, because v0.2.8 did not finish 100,000 in 30 minutes. The three runs lie far apart, so read this as about twice as fast, not more exactly.
+There are 10,000 jobs here and not 100,000, because v0.2.8 did not finish 100,000 in 30 minutes. The three runs lie far apart: the slowest of v0.3 was no faster than the best of v0.2.8.
 
 ### One limit key
 
-10,000 jobs share one key that lets 10 run at once. Each job takes 10 ms. There are 8 workers with 16 slots each.
+10,000 jobs share one key that lets 10 run at once. Each job takes 10 ms. There are 8 workers with 16 slots and 10 connections each.
 
 | Version | Jobs a second | Most at once |
 |---|---|---|
 | v0.3 | 157 (156 to 159) | 10 |
 | v0.2.8 | 131 (117 to 131) | 10 |
 
-In an earlier test on two different machines, v0.3 was the slower one here, 93 jobs a second against 121. Take the two as about equal. One busy key is slow in both versions: 10 at once with 10 ms each could reach 1,000 jobs a second.
+In an earlier test, with each version on a machine of its own, v0.3 was the slower one, 93 jobs a second against 121. Take the two as about equal. One busy key is slow in both versions: 10 at once with 10 ms each could reach 1,000 jobs a second.
 
 ### Wake a waiting run
 
-A signal comes from another process to one of 1,000 waiting runs. The time is from the send to the start of the run.
+A signal comes from another process to one of 1,000 waiting runs. The time is from just before the send until the run goes on. For v0.3 it ends when a worker has taken the run up again. For v0.2.8 it ends a little later, when the step after the wait begins, so a part of the difference comes from the measurement.
 
 | Version | Woken by | p50 | p95 | p99 |
 |---|---|---|---|---|
@@ -80,6 +82,8 @@ A signal comes from another process to one of 1,000 waiting runs. The time is fr
 | 1,000,000 | 8 at a time | v0.3 | 2,722 (2,667 to 2,753) |
 | 1,000,000 | 8 at a time | River | 7,751 (7,661 to 7,966) |
 
+The jobs were written one by one. River can also write many in one call, and is then far faster: more than 50,000 a second here. v0.3 has no such call yet.
+
 ### Write and run 100,000 jobs
 
 River pauses between two fetches, 100 ms by default. With 16 workers it can then run at most 160 jobs a second, whatever the database can do. A pause of 2 ms is not its default, but it shows what River can do. More workers would raise the default number too.
@@ -93,9 +97,11 @@ River pauses between two fetches, 100 ms by default. With 16 workers it can then
 | 1,000,000 | River, its default pause | 159 | 3.97 ms (3.95 ms to 4.01 ms) | 524.15 ms (407.60 ms to 639.08 ms) | 0.59 ms (0.59 ms to 0.60 ms) |
 | 1,000,000 | River, pause of 2 ms | 2,842 (2,792 to 2,964) | 3.25 ms (2.72 ms to 3.71 ms) | 4.74 ms (4.52 ms to 4.95 ms) | 0.65 ms (0.64 ms to 0.66 ms) |
 
-River with a pause of 2 ms is 8 times as fast as v0.3. We had set ourselves a goal of at most 2 times, and v0.3.0 misses it. The reason is the number of statements for one job, see [In short](#in-short).
+**Pickup** is the time from the write of one job to its start, on a queue that is otherwise idle: 100 single jobs, one after the other, after the big batch. Here the same program writes the jobs and runs them. When another program writes them, v0.3 needs [`WithListener`](../layers/backends.md) to start them at once, else it looks once a second. River listens by default.
 
-The next parts have no River numbers. River's open-source release has no limit per key, no signals, and no parent and child jobs.
+River with a pause of 2 ms is 8 times as fast as v0.3. We had set ourselves a goal of at most 2 times, and v0.3.0 misses it. The reason is the number of statements for one job, see [In short](#in-short). Our other goal was to be at most 2 times slower with 1,000,000 jobs waiting. The jobs a second keep it. The pickup p50 is just over it, 17.56 ms against 8.67 ms.
+
+The next parts have no River numbers. River's open-source release has no limit per key, no signals, and no parent and child jobs. It has steps inside a job, but saves them when the attempt ends, so we did not compare them.
 
 ## v0.3 on Postgres
 
@@ -122,12 +128,12 @@ One claim takes 10 runs.
 
 ### Flows with ten saved calls
 
-10,000 runs, each with 10 calls that do nothing. The second line is SQLite, on another machine.
+10,000 runs, each with 10 calls that do nothing. The second line is SQLite, on another machine, and without the wait for the disk.
 
 | Storage | Runs a second | Calls a second |
 |---|---|---|
 | Postgres | 75 (73 to 76) | 746 (725 to 758) |
-| SQLite | 67 | 668 (667 to 671) |
+| SQLite | 126 (124 to 126) | 1255 (1243 to 1263) |
 
 ### Wake latency
 
@@ -136,7 +142,7 @@ One claim takes 10 runs.
 | LISTEN/NOTIFY | 5.79 ms (5.74 ms to 6.06 ms) | 97.00 ms (50.33 ms to 126.33 ms) | 201.37 ms (166.36 ms to 244.94 ms) | 95.2 % (93.5 % to 97.3 %) |
 | polling only | 498.60 ms (497.96 ms to 505.41 ms) | 980.11 ms (977.97 ms to 981.19 ms) | 1034.02 ms (1018.64 ms to 1034.46 ms) | 9.1 % (8.3 % to 9.5 %) |
 
-On this machine about 1 signal in 20 took longer than 100 ms. Our goal was at most 1 in 100, so v0.3.0 misses it here. On the machine of the [v0.2.8 comparison](#wake-a-waiting-run) all came under 100 ms. When nothing wakes the worker, it looks once a second, so half a second is what to expect. [Backends](../layers/backends.md) says how to turn the notice on.
+On this machine about 1 signal in 20 took longer than 100 ms. Our goal was at most 1 in 100, so v0.3.0 misses it here. On the machine of the [v0.2.8 comparison](#wake-a-waiting-run) all signals to v0.3 came under 100 ms. The cause is the disk of that machine, not the library. In a second test on the same type of machine a plain `INSERT` of one row was as slow at times (p99 144 ms), and with Postgres not waiting for the disk (`synchronous_commit = off`) the p99 of a wake fell from 180 ms to 8 ms. A wake needs several commits, so a slow disk shows here first. When nothing wakes the worker, it looks once a second, so half a second is what to expect. [Backends](../layers/backends.md) says how to turn the notice on.
 
 ### One limit key
 
@@ -148,7 +154,7 @@ The same test as [above](#one-limit-key), on another machine.
 
 ### Many children
 
-One run starts many children with `Spawn` and waits for all of them. There are 4 workers.
+One run starts many children with `Spawn` and waits for all of them. There are 4 workers with 16 slots and 20 connections each. In the test with 10,000 they had 2,600 slots each, so that all children could run at once.
 
 | Children | All end at once | Total time | Ends saved a second | Passes of the parent |
 |---|---|---|---|---|
@@ -156,11 +162,13 @@ One run starts many children with `Spawn` and waits for all of them. There are 4
 | 10,000 | yes | 31.8 s (31.7 s to 32.0 s) | 653 (651 to 653) | 2 |
 | 100,000 | no | 380.9 s (376.8 s to 388.1 s) | 281 (277 to 285) | 2 |
 
-A group whose children all end at the same moment saves about 650 ends a second. That is about the most one group can do on this machine, since the children of a group are counted one after the other. In that test the last child waited 15 seconds for its turn, so give such a group a lease of a minute.
+A group whose children all end at the same moment saves about 650 ends a second. That is about the most one group can do on this machine, since the children of a group are counted one after the other. In that test the last child waited 15 seconds for its turn, so it ran with a lease of a minute.
+
+The parent makes its children one by one. For 100,000 that took 357 of the 381 seconds. The tested commit had to finish it within one lease, so that test ran with a lease of 15 minutes. v0.3.0 renews the lease meanwhile, and needs no longer one.
 
 ### A long history
 
-Each pass reads the whole history of a run again.
+Each pass reads the whole history of a run again, and so does each new call. So a run with 10 times as many calls costs far more than 10 times the time. The rows with 20,000 calls are over the default [limits](limits.md#numbers), which we raised for this test. Most calls were copied into the history, not made one by one.
 
 | Output of each call | Calls saved | Bytes read | Whole pass | One new call |
 |---|---|---|---|---|
@@ -175,7 +183,7 @@ Each pass reads the whole history of a run again.
 
 ### The goroutine check
 
-[`CheckGoroutines`](https://pkg.go.dev/github.com/ubgo/workflow/engine#CheckGoroutines) finds calls made from the wrong goroutine. On Postgres it costs up to 3 % of the time that one saved call takes to write.
+[`CheckGoroutines`](https://pkg.go.dev/github.com/ubgo/workflow/engine#CheckGoroutines) finds calls made from the wrong goroutine. On Postgres your program then uses 4 to 12 % more CPU for a call. Beside the write of the call, which takes about 5 ms, that is 1 to 3 %.
 
 | Storage | Depth of the stack | CPU a call, check off | Check on |
 |---|---|---|---|
@@ -190,16 +198,18 @@ Each pass reads the whole history of a run again.
 
 | Runs waiting | Which | Mean | p99 |
 |---|---|---|---|
-| 0 | none | 3.65 ms (3.43 ms to 3.73 ms) | 9.16 ms (8.13 ms to 9.98 ms) |
-| 1,000,000 | of another flow | 4.46 ms (4.45 ms to 4.47 ms) | 15.60 ms (14.21 ms to 15.68 ms) |
-| 1,000,000 | of the same flow | 4.84 ms (4.80 ms to 4.91 ms) | 18.72 ms (18.18 ms to 21.76 ms) |
+| 0 | none | 1.72 ms (1.72 ms to 2.11 ms) | 4.08 ms (3.94 ms to 9.55 ms) |
+| 1,000,000 | of another flow | 2.29 ms (2.23 ms to 2.32 ms) | 7.17 ms (7.04 ms to 7.37 ms) |
+| 1,000,000 | of the same flow | 2.40 ms (2.37 ms to 2.50 ms) | 7.83 ms (7.38 ms to 8.42 ms) |
+
+The goal is a claim at most 2 times slower with 1,000,000 runs waiting. It is kept: up to 1.4 times on average, and up to 1.9 times at p99.
 
 ### Write and run 100,000 jobs
 
 | Other jobs waiting | Jobs a second | Pickup p50 | Pickup p99 |
 |---|---|---|---|
-| 0 | 483 (481 to 485) | 2.17 ms (2.16 ms to 2.19 ms) | 8.66 ms (2.56 ms to 9.66 ms) |
-| 1,000,000 | 449 (447 to 450) | 2.58 ms (2.53 ms to 2.59 ms) | 9.88 ms (9.22 ms to 10.92 ms) |
+| 0 | 767 (766 to 768) | 1.57 ms (1.57 ms to 1.61 ms) | 4.98 ms (4.68 ms to 5.16 ms) |
+| 1,000,000 | 743 (742 to 745) | 1.76 ms (1.74 ms to 1.77 ms) | 5.45 ms (5.18 ms to 5.60 ms) |
 
 ## Run it yourself
 
@@ -228,4 +238,4 @@ BENCH_REPEATS=3 task bench      # the middle of three runs
 | `goroutines` | Intel Xeon Platinum 8370C |
 | `history` | AMD EPYC 9V45 96-Core |
 | `fanout` | Intel Xeon Platinum 8370C |
-| `sqlite` | AMD EPYC 7763 64-Core |
+| `sqlite` | Intel Xeon 6975P-C |
