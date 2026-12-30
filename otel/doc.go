@@ -149,6 +149,11 @@
 //   - workflow.runs.ended (counter): how often a run stopped: done, failed,
 //     changed or cancelled, with workflow.flow and workflow.run.status, by its
 //     own pass or by another write, each once.
+//   - workflow.runs.unserved (gauge, {run}): the runs that wait although no
+//     living worker has the code of their version, with workflow.flow and
+//     workflow.flow.version. It is there only after WatchUnserved, which says
+//     whom to ask; it is the one metric that reads the store, once for each
+//     collection, and every process that watches gives the same number.
 //
 // The run counters count changes, not runs, so read workflow.runs.ended by
 // workflow.run.status, never as one sum over every status: the sum can be more

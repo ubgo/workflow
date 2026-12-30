@@ -232,7 +232,7 @@ Run it once a minute from any one process, also one with `StartOnly`, and send w
 
 **The log.** The engine writes one JSON object a line to stderr, or to the writer you give [`Log`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Log). If your app has a `slog.Logger`, give it to [`Logger`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Logger) instead. Lines with the level `ERROR` are worth a message to somebody. `lease renewal failed` again and again means that the database is slow or far away.
 
-**Numbers and traces.** [`otel`](https://pkg.go.dev/github.com/ubgo/workflow/otel) counts ended runs by status and measures how long calls take, and draws a trace of each run. It sees what happens in its own process. What does *not* happen, such as a run without a worker, only the check above sees. [`sentry`](https://pkg.go.dev/github.com/ubgo/workflow/sentry) reports errors with their context.
+**Numbers and traces.** [`otel`](https://pkg.go.dev/github.com/ubgo/workflow/otel) counts ended runs by status and measures how long calls take, and draws a trace of each run. It sees what happens in its own process. What does *not* happen, only the check above sees. One part of it can be a number as well: [runs without a worker](../guides/observability.md#numbers). [`sentry`](https://pkg.go.dev/github.com/ubgo/workflow/sentry) reports errors with their context.
 
 ## Limits to know
 

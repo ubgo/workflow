@@ -139,6 +139,22 @@ func (w watchers) stop(ctx context.Context) error {
 
 // snippet:end
 
+// snippet:unserved
+// unserved measures the orders that no worker can take, whichever process they
+// were started from. Call it in one process.
+func (w watchers) unserved(eng *engine.Engine) error {
+	_, err := w.otel.WatchUnserved(func(ctx context.Context) (runs []otel.UnservedRuns, err error) {
+		versions, err := eng.Unserved(ctx, 5*time.Minute)
+		for _, v := range versions {
+			runs = append(runs, otel.UnservedRuns{Flow: v.Flow, Version: v.Pin, Runs: v.Runs - v.Failed - v.Changed})
+		}
+		return runs, err
+	})
+	return err
+}
+
+// snippet:end
+
 // openHistory opens the shop's own history.
 func openHistory(ctx context.Context, path string) (*sqlrecorder.Store, func() error, error) {
 	// snippet:sql
@@ -192,6 +208,9 @@ func run(ctx context.Context, w io.Writer) (err error) {
 		return err
 	}
 	eng := engine.New(memory.New(memory.WithClock(clk)), append(watch.options(), engine.Clock(clk), engine.Log(nil))...)
+	if err := watch.unserved(eng); err != nil {
+		return err
+	}
 	watching, stopWatching := context.WithCancel(ctx)
 	defer stopWatching()
 	wait, err := watch.run(watching, eng, func(err error) { fmt.Fprintln(w, "watching:", err) })

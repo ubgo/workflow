@@ -114,6 +114,26 @@ Alice makes two graphs of these. `workflow.runs.ended` with `run.status=failed` 
 
 The counters count **changes, not runs**. A run that fails, is reset and is done counts once as failed and once as done. So read them for each status, and do not add them up. If you need an exact number, ask the engine.
 
+One number is missing so far: orders that nobody works on. A deploy forgot the old version, and no worker has its code. Such a run does nothing, so no observer hears of it. Somebody has to ask the store, and `otel` does when you tell it how:
+
+<!-- snippet: examples/observability/main.go#unserved -->
+```go
+// unserved measures the orders that no worker can take, whichever process they
+// were started from. Call it in one process.
+func (w watchers) unserved(eng *engine.Engine) error {
+	_, err := w.otel.WatchUnserved(func(ctx context.Context) (runs []otel.UnservedRuns, err error) {
+		versions, err := eng.Unserved(ctx, 5*time.Minute)
+		for _, v := range versions {
+			runs = append(runs, otel.UnservedRuns{Flow: v.Flow, Version: v.Pin, Runs: v.Runs - v.Failed - v.Changed})
+		}
+		return runs, err
+	})
+	return err
+}
+```
+
+`workflow.runs.unserved` then has one line for each flow and version that has waited more than five minutes for a worker. Set an alarm on "more than 0". The line ends when a worker with this version is there, and also while the store does not answer. The answer is about all processes, so one of them is enough. If several ask, take the largest number and do not add them up.
+
 No run id, no key and no label becomes part of a number. With them, each order would make a new line in your metrics store, and the bill would show it.
 
 ## Traces
