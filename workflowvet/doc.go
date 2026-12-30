@@ -7,7 +7,8 @@
 // on the clock, a random number, a map's order or an environment variable; a
 // saved call from a goroutine the flow did not start; a branch that uses its
 // parent's Ctx; a Ctx kept past its pass; a side effect in a defer; a lock
-// held across a saved call; an id that names a place in a list. In a defer it
+// held across a saved call; an id that names a place in a list; a RetryPolicy
+// that never retries; a Retry on a flow with no call to retry. In a defer it
 // sees a function that takes a context and, where it sees the saved calls of
 // the function around it, a few of the standard library that take none: a
 // net/http request, smtp.SendMail, a line of log or slog, fmt.Print, Exec of

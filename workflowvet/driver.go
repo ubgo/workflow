@@ -71,6 +71,7 @@ func Check(opt Options, patterns ...string) ([]Finding, error) {
 		})
 		u.kept()
 		u.jobs()
+		u.retries()
 		u.foreignInputs()
 		if err := u.types(filepath.Dir(p.GoFiles[0]), opt); err != nil {
 			errs = append(errs, err)

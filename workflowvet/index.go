@@ -39,6 +39,7 @@ type flowDef struct {
 	upgrade      int      // UpgradeFrom, 0 without it
 	carries      bool     // ContinueFrom
 	jobRetry     bool
+	retry        ast.Expr // the Retry option, nil without one
 	signals      []signalDef
 	continues    bool // the body calls ContinueAsNew
 	bodyIdentity types.Object
@@ -334,6 +335,8 @@ func (u *unit) flowOf(c *ast.CallExpr) *flowDef {
 			d.carries = true
 		case "JobRetry":
 			d.jobRetry = true
+		case "Retry":
+			d.retry = oc
 		case "Accepts":
 			for _, s := range oc.Args {
 				if sd, ok := u.signal(s); ok {

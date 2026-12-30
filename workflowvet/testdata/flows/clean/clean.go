@@ -86,3 +86,29 @@ var Careful = workflow.Define("careful", func(ctx workflow.Ctx, path string) (ou
 })
 
 func tell(context.Context, any) {}
+
+// Policies that retry, each in its own way.
+var (
+	thrice = workflow.RetryPolicy{Attempts: 3, Initial: time.Second}
+	anHour = workflow.RetryPolicy{Initial: time.Second, Until: time.Hour}
+	never  = workflow.RetryPolicy{}
+)
+
+func policy(n int) workflow.RetryPolicy {
+	p := workflow.RetryPolicy{Initial: time.Second}
+	p.Attempts = n
+	return p
+}
+
+// The call that is retried may be in a helper, or where the check cannot see.
+var Helped = workflow.Define("helped", func(ctx workflow.Ctx, in string) (string, error) { return inHelper(ctx, in) }, workflow.Retry(policy(2)))
+
+func inHelper(ctx workflow.Ctx, in string) (string, error) {
+	return workflow.Run(ctx, "one", func(context.Context) (string, error) { return in, nil })
+}
+
+type step func(workflow.Ctx, string) (string, error)
+
+func stepped(s step) workflow.Flow[string, string] {
+	return workflow.Define("stepped", func(ctx workflow.Ctx, in string) (string, error) { return s(ctx, in) }, workflow.Retry(thrice))
+}

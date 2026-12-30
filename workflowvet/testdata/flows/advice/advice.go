@@ -153,3 +153,14 @@ func (service) body(ctx workflow.Ctx, in int) (int, error) { return in, nil }
 
 // Method's body is a method, which the check reads as it does a function.
 var Method = workflow.Define("method", service{}.body)
+
+// Max was the number of tries in v0.2.
+var old = workflow.RetryPolicy{Max: 2} // want "sets Max and neither Attempts nor Until, so it never retries"
+
+var slow = &workflow.RetryPolicy{Initial: 5, Jitter: 0.2} // want "sets Initial and neither Attempts nor Until"
+
+// A plain job: Retry is for its calls, and it has none.
+var Mailer = workflow.Define("mailer", func(ctx workflow.Ctx, in string) (string, error) {
+	notify(ctx)
+	return in, ctx.Err()
+}, workflow.Retry(workflow.RetryPolicy{Attempts: 3})) // want "flow mailer has Retry and makes no Do or Run"
