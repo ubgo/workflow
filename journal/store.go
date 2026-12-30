@@ -202,7 +202,7 @@ func (st *RunState) view() View {
 		Writer: st.Writer, Output: st.Output, Err: st.Err, Anchor: st.Anchor, DueAt: st.DueAt, NeedsKey: slices.Clone(st.NeedsKey), Waits: slices.Clone(st.Waits),
 		Progress: st.Progress, Created: st.Created, Ended: st.Ended, LastPass: st.LastPass, CancelAsked: st.CancelAsked, Accepted: maps.Clone(st.Accepted), TimeoutFrom: st.TimeoutFrom, BodyTries: st.BodyTries, BodyDefinite: st.BodyDefinite, BodyErrs: slices.Clone(st.BodyErrs),
 		Declines: copyMap(st.Declines), Children: slices.Clone(st.Children), Records: st.records(), Inputs: map[string][]byte{},
-		Page: slices.Clone(st.Page)}
+		Page: slices.Clone(st.Page), LetGo: st.LetGo}
 	if st.Parent != nil {
 		p := *st.Parent
 		v.Parent = &p

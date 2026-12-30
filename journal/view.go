@@ -49,6 +49,7 @@ type View struct {
 	BodyEnd       BodyEnd           `json:"bodyEnd,omitempty"`
 	BodyKeyed     bool              `json:"bodyKeyed,omitempty"`
 	Parent        *Parent           `json:"parent,omitempty"`
+	LetGo         bool              `json:"letGo,omitempty"` // the generation above that names it was pruned: see RunState
 	Children      []ChildLink       `json:"children,omitempty"`
 	Records       []Record          `json:"records"`          // the current attempt's, and the kept signals
 	Inputs        map[string][]byte `json:"inputs,omitempty"` // the current records' inputs, by key

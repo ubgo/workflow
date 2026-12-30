@@ -189,6 +189,13 @@ func (b *Backend) drop(st *journal.RunState) {
 		delete(b.keys, keyOf(st.Flow, st.Key))
 	}
 	delete(b.runs, id)
+	if st.LetGo {
+		for _, kid := range b.runs {
+			if kid.Parent != nil && kid.Parent.Run == id {
+				kid.LetGo = true
+			}
+		}
+	}
 	b.pruneGroups(id)
 	delete(b.meta, id)
 }

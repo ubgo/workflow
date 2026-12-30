@@ -333,7 +333,7 @@ func (c *childStart) judge() (wait bool, err error) {
 	read := readerOf(c.tx)
 	ask := func(name string) (*ResetPlan, error) {
 		p := &ResetPlan{req: ResetRequest{DropSignals: c.req.DropSignals}}
-		w := childWalk{p: p, read: read, call: name, write: true}
+		w := childWalk{p: p, read: read, call: name, keepDone: c.req.KeepDone, write: true}
 		if c.st == nil {
 			return p, w.replace(c.parent.view(), id, name)
 		}

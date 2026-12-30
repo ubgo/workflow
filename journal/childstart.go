@@ -223,6 +223,9 @@ type stub struct {
 func (c *childStart) endUnstarted(run RunID, definite bool, why *SavedError) error {
 	if run != "" {
 		c.parent.linkChild(run, c.req.Parent)
+		if c.st != nil && c.st.Run == run {
+			c.st.LetGo = false
+		}
 	}
 	if err := openGroup(c.tx, c.parent, c.req.Parent); err != nil {
 		return err

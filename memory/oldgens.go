@@ -39,6 +39,11 @@ func (b *Backend) pruneOld(req engine.PruneRequest) error {
 			continue
 		}
 		n++
+		for _, id := range got.LetGo {
+			if st := b.runs[id]; st != nil {
+				st.LetGo = true
+			}
+		}
 		for k := range b.groups {
 			if a, ok := journal.ParseAddress(k.group); ok && k.parent == id && slices.Contains(got.Instances, a.Instance) {
 				delete(b.groups, k)

@@ -158,8 +158,7 @@ type rowMeta struct {
 	holder     string
 	holds      int64 // limit slots held
 	source     string
-	letGo      string // the address its parent let it go from (let_go); "" not
-	freed      bool   // the let_go column
+	letGo      bool   // the let_go column (journal.RunState.LetGo)
 	madeBy     string // the run whose call or body made this one; "" none
 	tick       int64
 	ended      bool             // the run had stopped (ended, failed, changed) when its row was read
@@ -468,12 +467,7 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	if err != nil {
 		return nil, &unreadableError{run: id, err: err}
 	}
-	if m.freed && st.Parent != nil {
-		m.letGo = st.Parent.Address
-		if m.read != nil {
-			m.read.meta.letGo = m.letGo
-		}
-	}
+	st.LetGo = m.letGo
 	x.track(id, st, m)
 	return st, nil
 }
@@ -483,7 +477,7 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 // changes the run does not go on.
 func (x *sqlTx) peek(id journal.RunID) ([]byte, *rowMeta, map[int64]*journal.Stored, error) {
 	s := x.s
-	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT -1, state FROM "+s.name(tblRuns)+" WHERE id = ? AND pruned = 0 UNION ALL SELECT rev, data FROM "+s.name(tblRecords)+" WHERE run = ?"), string(id), string(id))
+	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT -1, state, let_go FROM "+s.name(tblRuns)+" WHERE id = ? AND pruned = 0 UNION ALL SELECT rev, data, NULL FROM "+s.name(tblRecords)+" WHERE run = ?"), string(id), string(id))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -494,11 +488,12 @@ func (x *sqlTx) peek(id journal.RunID) ([]byte, *rowMeta, map[int64]*journal.Sto
 	for rows.Next() {
 		var rev int64
 		var data []byte
-		if err := rows.Scan(&rev, &data); err != nil {
+		var letGo sql.NullInt64
+		if err := rows.Scan(&rev, &data, &letGo); err != nil {
 			return nil, nil, nil, err
 		}
 		if rev < 0 {
-			blob = data
+			blob, m.letGo = data, letGo.Int64 == 1
 			continue
 		}
 		if recs[rev], err = record(id, rev, data); err != nil {
@@ -548,7 +543,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	m.ended = journal.RunStatus(status).Stopped()
 	m.keepKey, m.library, m.paused = keep == 1, lib == 1, paused == 1
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
-	m.deadAt, m.freed = dead.Int64, letGo.Int64 == 1
+	m.deadAt, m.letGo = dead.Int64, letGo.Int64 == 1
 	m.wasBlocked, m.woken, m.madeBy = m.blocked, woken.String, madeBy.String
 	m.read = &rowRead{blob: blob, meta: m}
 	return blob, &m, nil
@@ -628,11 +623,6 @@ func (x *sqlTx) saveFrom(i int) error {
 	}
 	for _, id := range x.order[i:] {
 		st, m := x.runs[id], x.rows[id]
-		if m.letGo != "" {
-			if p := x.runs[st.Parent.Run]; p != nil && slices.ContainsFunc(p.Children, func(l journal.ChildLink) bool { return l.Run == id }) {
-				m.letGo = "" // the parent's call names it again, whatever that call came to
-			}
-		}
 		if m.peeked {
 			same, err := m.unchanged(st)
 			if err != nil {
@@ -730,7 +720,7 @@ func (x *sqlTx) sameAsRead(ids []string) error {
 // unchanged reports whether a run read without a lock is as it was read.
 func (m *rowMeta) unchanged(st *journal.RunState) (bool, error) {
 	blob, recs, err := split(st)
-	if err != nil || !bytes.Equal(blob, m.read.blob) || len(recs) != len(m.recs) {
+	if err != nil || st.LetGo != m.letGo || !bytes.Equal(blob, m.read.blob) || len(recs) != len(m.recs) {
 		return false, err
 	}
 	for rev, r := range recs {
@@ -748,7 +738,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 	if err != nil {
 		return err
 	}
-	if m.untouched(blob) {
+	if m.letGo = st.LetGo; m.untouched(blob) {
 		if m.blocked != "" {
 			x.wake[m.blocked] = true // a freed slot may have passed over this row while it was held
 		}
@@ -834,7 +824,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 	if at := st.OldestGeneration(); !at.IsZero() && !st.Status.Stopped() {
 		oldGen = nanos(at)
 	}
-	if m.letGo != "" && st.Parent != nil && st.Parent.Address == m.letGo { // a call that asks for it again links it anew
+	if st.LetGo {
 		letGo = 1
 	}
 	needs := needsOf(st)

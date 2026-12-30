@@ -18,6 +18,7 @@ func link(tx Tx, child *RunState) error {
 		return err
 	}
 	parent.linkChild(child.Run, p)
+	child.LetGo = false
 	return openGroup(tx, parent, p)
 }
 

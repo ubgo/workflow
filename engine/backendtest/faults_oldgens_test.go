@@ -83,6 +83,8 @@ var oldgenFaults = []fault{
 			s.Children, s.Records, s.Pruned = nil, nil, &journal.PrunedStretch{Stood: true, Children: 1}
 		}
 	})},
+	{"a view does not say that the run was let go", []string{"oldgens/what-it-called-stays-as-it-is"}, always(on{view: func(v *journal.View) { v.LetGo = false }})},
+	{"a run let go starts again on its own", []string{"oldgens/what-it-called-stays-as-it-is"}, always(on{forgives: "Reset"})},
 	{"a child let go is never held again", []string{"oldgens/a-child-asked-for-again-is-held-again"}, row(func(r *engine.RunRow) {
 		if r.Parent != nil && r.Attempt == 2 && r.Status.Ended() {
 			r.Attempt = 0

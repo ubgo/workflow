@@ -449,10 +449,14 @@ func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next m
 // longer counts, a parcel sent after the card was refunded. What was given back
 // before that call its run knew of. A run that is itself part of a compensation is
 // held to its own call alone: other things given back beside it are no reason to
-// leave it half done.
+// leave it half done. It refuses a run let go by a pruned generation, and one
+// below it: the line above says what they came to, and that must stay so.
 func (p *ResetPlan) gaveBackAbove(v View, read ReadRun) (why []string, err error) {
-	part := v.Parent != nil && v.Parent.Undoing
+	part, below := v.Parent != nil && v.Parent.Undoing, v.Run
 	for v.Parent != nil {
+		if v.LetGo { // what came of it is one line above, which nothing below may change any more
+			return nil, fmt.Errorf("%w: run %s is part of a generation of run %s that was pruned, and no longer starts again on its own: start a new run", ErrMisuse, below, v.Parent.Run)
+		}
 		at, named := ParseAddress(v.Parent.Address)
 		if read == nil {
 			return nil, fmt.Errorf("%w: a plan of a child needs a way to read the run above it", ErrMisuse)
@@ -464,11 +468,6 @@ func (p *ResetPlan) gaveBackAbove(v View, read ReadRun) (why []string, err error
 		}
 		if err != nil {
 			return nil, err
-		}
-		for _, s := range up.Past { // the links of a pruned generation are gone, and all it gave back may be this run's
-			if named && s.Pruned != nil && s.Pruned.Undid == at.Instance {
-				why = append(why, fmt.Sprintf("generation %d of run %s, above this one, which made %s and was pruned, gave something back, or may have", s.Generation, up.Run, at.Key))
-			}
 		}
 		for _, s := range up.stretches() {
 			for _, l := range s.Children {

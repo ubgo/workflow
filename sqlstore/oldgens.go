@@ -59,9 +59,10 @@ func (b *Backend) pruneOld(ctx context.Context, req engine.PruneRequest) error {
 			took, err := b.pruneRun(ctx, journal.RunID(id), req.Before, one)
 			switch {
 			case errors.Is(err, errHeld):
+			case err != nil && ctx.Err() != nil: // no time left: that says nothing about this run
 			case err != nil:
 				s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a run's old generations stay for now", slog.String("run", id), slog.String("error", err.Error()))
-				b.putOff(whole, id, ends[i], req.Before)
+				b.putOff(whole, id, ends[i], req.Before.Add(putOffFor))
 			case took:
 				left--
 			}
@@ -70,13 +71,18 @@ func (b *Backend) pruneOld(ctx context.Context, req engine.PruneRequest) error {
 	return nil
 }
 
-// putOff leaves a run whose old generations could not be pruned for as long as
-// one whose generation had to stay (journal.PruneOld), or until its next write.
-func (b *Backend) putOff(ctx context.Context, id string, end int64, before time.Time) {
+// putOffFor is how long a run whose old generations could not be pruned is left
+// alone: long enough that it costs the prunes nothing, short enough for a cause
+// that goes away.
+const putOffFor = time.Hour
+
+// putOff leaves such a run to the prunes of generations that ended after the
+// time, or to the first one after its next write.
+func (b *Backend) putOff(ctx context.Context, id string, end int64, until time.Time) {
 	s := b.s
 	_ = s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
 		_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRuns)+" SET old_gen = ? WHERE id IN (SELECT id FROM "+s.name(tblRuns)+" WHERE id = ? AND old_gen = ?"+s.skipLocked()+")"),
-			nanos(journal.LookAgainAt(time.Unix(0, end), before)), id, end)
+			nanos(until), id, end)
 		return err
 	}) // best effort: it is tried again at the next call then
 }

@@ -78,8 +78,8 @@ func runsTable() decl.Table {
 			// runs that have something old.
 			decl.Null("old_gen", decl.Int),
 			// let_go is 1 on a final run whose parent has pruned the generation
-			// that started it: Prune takes it as a run without a parent. NULL
-			// otherwise.
+			// that started it, and on a child of such a run that was pruned:
+			// Prune takes it as a run without a parent. NULL otherwise.
 			decl.Null("let_go", decl.Int),
 			// made_by is the run whose call or body made this one
 			// (engine.NewRun.MadeBy); key_until is when that run ended, set

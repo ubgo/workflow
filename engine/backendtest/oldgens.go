@@ -26,6 +26,7 @@ func init() {
 	register("oldgens/a-late-end-goes-with-its-generation", oldgensLateEnd)
 	register("oldgens/not-while-an-older-attempt-needs-it", oldgensSettled)
 	register("oldgens/a-line-says-what-was-given-back", oldgensGaveBack)
+	register("oldgens/what-it-called-stays-as-it-is", oldgensStays)
 	register("oldgens/up-to-n-runs-and-not-counted", oldgensBound)
 	register("child/lost-signals-fail-the-call", oldgensLostSignals)
 }

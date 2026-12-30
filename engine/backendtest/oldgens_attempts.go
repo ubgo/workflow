@@ -119,7 +119,8 @@ func oldgensBetween(t *testing.T, h Harness) {
 
 // oldgensLateEnd: the end of a child that an earlier attempt of the generation
 // started goes with the generation and is no line of its own, whether it came
-// before the generation ended, after that, or after the prune.
+// before the generation ended or after that. None comes after the prune: every run
+// below was final, and stays so (oldgensStays).
 func oldgensLateEnd(t *testing.T, h Harness) {
 	for _, inside := range []bool{true, false} {
 		f := newFixture(t, h)
@@ -138,21 +139,6 @@ func oldgensLateEnd(t *testing.T, h Harness) {
 		f.prune(10)
 		f.allLines(f.history(fam.parent), [2]int{1, 1}, [2]int{1, 2})
 	}
-	f := newFixture(t, h)
-	p := f.pruner()
-	id := f.one("parent")
-	c := f.claimOne("parent", id)
-	kid := f.callTo(c, "pay#0", "child", "kid", detached).ID
-	f.goOn(c)
-	f.wait(time.Second)
-	cut := f.now()
-	f.wait(time.Second)
-	f.done(f.claimOne("child", kid))
-	_, err := p.Prune(f.ctx, engine.PruneRequest{Before: cut, N: 10})
-	f.no("prune", err)
-	f.reset(kid, journal.ResetRequest{From: journal.FromBody})
-	f.done(f.claimOne("child", kid))
-	f.allLines(f.history(id), [2]int{1, 1})
 }
 
 // oldgensSettled: a generation that made a request an older attempt left
@@ -267,45 +253,59 @@ func oldgensGaveBack(t *testing.T, h Harness) {
 		f.no("give the run back", only(f.be.Settle(f.ctx, l, journal.Settlement{Run: id, Abandon: true})))
 	}
 	refused(fam.parent, "pay#0", "a child whose pruned generation gave something back")
+}
 
-	// A child of a pruned generation that gave back what it did: nobody names it any more.
-	refund := call("refund#0", "kid#0", 1, journal.StatusDone, false)
-	id := f.one("above")
-	c := f.claimOne("above", id)
-	kid := f.callTo(c, "kid#0", "late", "kid", detached).ID
-	k = f.claimOne("late", kid)
-	f.no("put", f.be.Put(f.ctx, kid, k.Lease, pay))
-	f.no("put", f.be.Put(f.ctx, id, c.Lease, refund))
-	f.goOn(c)
-	cut := f.pastNow()
-	f.done(k)
-	refused(kid, journal.FromStart, "a child whose call was given back")
-	f.pruneTo(cut)
-	if past := f.history(id); past[0].Pruned == nil {
-		t.Fatalf("the history is %+v, want a line", past)
-	}
-	refused(kid, journal.FromStart, "a child whose call was given back in a generation pruned since")
-
-	// A run let go by a pruned generation gives something back later: it is still below.
-	id = f.one("over")
-	c = f.claimOne("over", id)
-	kid = f.callTo(c, "kid#0", "between", "kid", detached).ID
-	k = f.claimOne("between", kid)
-	low := f.callTo(k, "sub#0", "under", "sub", detached).ID
-	f.goOn(k)
-	cut = f.pastNow()
-	f.done(f.claimOne("under", low))
-	f.pruneTo(cut)
-	f.reset(low, journal.ResetRequest{From: journal.FromBody})
-	g := f.claimOne("under", low)
-	f.no("put", f.be.Put(f.ctx, low, g.Lease, pay, call("refund#0", "pay#0", 1, journal.StatusDone, false)))
-	f.done(g)
-	f.done(f.claimOne("between", kid))
-	f.goOn(c)
-	f.wait(time.Second)
-	f.prune(10)
-	if past := f.history(id); past[0].Pruned == nil || !past[0].Pruned.GaveBack {
-		t.Fatalf("the history is %+v (%+v), want a line that says something was given back", past, past[0].Pruned)
+// oldgensStays: a run let go by a pruned generation, and one below it, stays as
+// it is, so the line above says for good what they came to: no operator starts it
+// again on its own. That holds as well once the run between them is pruned.
+func oldgensStays(t *testing.T, h Harness) {
+	for _, between := range []string{"stays", "goes"} {
+		f := newFixture(t, h)
+		id := f.one("above")
+		c := f.claimOne("above", id)
+		mid := f.callTo(c, "kid#0", "between", "kid", detached).ID
+		k := f.claimOne("between", mid)
+		low := f.callTo(k, "sub#0", "below", "sub", detached).ID
+		f.goOn(c)
+		var cut time.Time
+		if between == "goes" {
+			f.done(k)
+			cut = f.pastNow()
+		} else {
+			cut = f.pastNow()
+			f.done(k)
+		}
+		f.done(f.claimOne("below", low))
+		again := func(run workflow.RunID) error {
+			l := f.operator(run)
+			_, err := f.be.Reset(f.ctx, run, l, journal.ResetRequest{From: journal.FromBody})
+			if err != nil {
+				f.no("give the run back", only(f.be.Settle(f.ctx, l, journal.Settlement{Run: run, Abandon: true})))
+			}
+			return err
+		}
+		if between == "stays" { // nothing is pruned yet
+			f.no("the reset of a run whose caller is whole", again(low))
+			f.done(f.claimOne("below", low))
+		}
+		f.pruneTo(cut)
+		if past := f.history(id); past[0].Pruned == nil {
+			t.Fatalf("the history is %+v, want a line", past)
+		}
+		runs := []workflow.RunID{low, mid}
+		if between == "goes" {
+			if runs = runs[:1]; f.get(mid).Instance != "" {
+				t.Fatal("the run between is still there: the case shows nothing")
+			}
+		}
+		for _, run := range runs {
+			if err := again(run); !errors.Is(err, journal.ErrMisuse) {
+				t.Fatalf("the run between %s: the reset of %s, of a generation that was pruned: %v; want it refused", between, run, err)
+			}
+		}
+		if v := f.view(runs[len(runs)-1]); v != nil && !v.LetGo {
+			t.Fatalf("the run between %s: the view of the run let go does not say so", between)
+		}
 	}
 }
 

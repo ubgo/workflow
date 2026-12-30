@@ -66,9 +66,6 @@ type PrunedStretch struct {
 	Children int  `json:"children,omitempty"` // how many children it started
 	Took     bool `json:"took,omitempty"`     // its waits took signals
 	GaveBack bool `json:"gaveBack,omitempty"` // it, or a run below it, held a compensation that is or may be done
-	// Undid is the generation's instance id when the compensation was the run's
-	// own: a child it had made names the generation by it, though its link is gone.
-	Undid string `json:"undid,omitempty"`
 }
 
 // GroupState is the place the children of one Call or Spawn record end: a
@@ -145,6 +142,7 @@ type RunState struct {
 	KeepDone      bool                   `json:"keepDone,omitempty"`
 	DropSignals   bool                   `json:"dropSignals,omitempty"`
 	NeedsKey      []string               `json:"needsKey,omitempty"`
+	LetGo         bool                   `json:"-"`              // PruneOld took the generation above that names it; the backend keeps it beside the state
 	Held          bool                   `json:"held,omitempty"` // given back until DueAt: nothing makes it due sooner
 	Seq           int64                  `json:"seq"`
 	Rev           int64                  `json:"rev"`

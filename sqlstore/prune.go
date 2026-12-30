@@ -145,6 +145,13 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 				continue
 			}
 		}
+		if v.letGo.Int64 == 1 {
+			if err := x.letGoBelow(v.id); errors.Is(err, errHeld) {
+				continue
+			} else if err != nil {
+				return 0, false, err
+			}
+		}
 		if waitFor[v.id] { // its children are marked before it goes, so leaveGone finds them
 			if err := x.mark(wait); err != nil {
 				return 0, false, err
@@ -161,6 +168,16 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 		return 0, false, err
 	}
 	return pruned, progress, nil
+}
+
+// letGoBelow lets the children of a let-go run go before it is deleted: with it
+// goes what says that they are part of a pruned generation.
+func (x *sqlTx) letGoBelow(id string) error {
+	if err := x.take(tblRuns, "id", "parent = ? AND pruned = 0", id); err != nil {
+		return err
+	}
+	_, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET let_go = 1, prune_wait = NULL WHERE parent = ? AND pruned = 0"), id)
+	return err
 }
 
 // mark marks final runs to wait until their parent is pruned.

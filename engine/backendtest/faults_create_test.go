@@ -148,7 +148,7 @@ var childFaults = []fault{
 	}})},
 	{"a call made again finds its child as it ended", []string{"child/started-again-by-its-call"}, newRun(func(r *engine.NewRun) { r.KeepDone = true })},
 	{"a row does not say who called the run", []string{"child/started-again-by-its-call"}, row(func(r *engine.RunRow) { r.Parent = nil })},
-	{"KeepDone is ignored", []string{"child/kept-done-delivers-its-end"}, newRun(func(r *engine.NewRun) { r.KeepDone = false })},
+	{"KeepDone is ignored", []string{"child/kept-done-delivers-its-end", "child/a-kept-run-below-is-not-asked"}, newRun(func(r *engine.NewRun) { r.KeepDone = false })},
 	{"a child started again draws its side of a ramp anew", []string{"child/started-again-keeps-its-side-of-a-ramp"}, func(*memory.Backend) on {
 		n := 0
 		return on{newRun: func(r *engine.NewRun) {
