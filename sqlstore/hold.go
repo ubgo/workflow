@@ -243,16 +243,16 @@ func (c *Client) holdNames() []any {
 
 // rejoinRuns reads, in tx, up to WithFetchBatch parked runs of wf with a
 // step claimable now, in admission order: the runs that want their slots
-// back.
-func (c *Client) rejoinRuns(ctx context.Context, tx *sql.Tx, wf workflow.Workflow) ([]*runRow, error) {
+// back; more and its arguments narrow a later page (admitView).
+func (c *Client) rejoinRuns(ctx context.Context, tx *sql.Tx, wf workflow.Workflow, more string, margs []any) ([]*runRow, error) {
 	var rows []*runRow
 	var r runRow
 	vw, vargs := c.versionWhere("r.id", "r.workflow")
-	args := append(append([]any{wf.Name, runActive, stepReady, stepSnoozed, c.nowNanos()}, vargs...), c.fetch)
+	args := append(append(append([]any{wf.Name, runActive, stepReady, stepSnoozed, c.nowNanos()}, vargs...), margs...), c.fetch)
 	err := c.st.each(ctx, tx, "SELECT "+runCols+" FROM {runs} r WHERE workflow = ? AND status = ?"+
 		" AND id IN (SELECT run_id FROM {run_holds} WHERE parked = 1)"+
 		" AND EXISTS (SELECT 1 FROM {steps} st WHERE st.run_id = r.id AND st.status IN (?, ?) AND st.due <= ?)"+
-		" AND "+vw+" AND "+runNotPaused+" ORDER BY priority DESC, seq LIMIT ?", // a held run takes no slot back while paused
+		" AND "+vw+more+" AND "+runNotPaused+" ORDER BY priority DESC, seq LIMIT ?", // a held run takes no slot back while paused
 		args, func() error { cp := r; rows = append(rows, &cp); return nil }, r.targets()...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlstore: read parked runs: %w", err)

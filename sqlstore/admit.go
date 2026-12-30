@@ -1,12 +1,10 @@
 package sqlstore
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	"github.com/ubgo/workflow"
 )
@@ -75,11 +73,11 @@ func (c *Client) admitInline(ctx context.Context, tx *sql.Tx, reg *registered, r
 }
 
 // pendingRuns reads up to WithFetchBatch pending runs of a workflow in
-// admission order.
+// admission order; more and its arguments narrow a later page (admitView).
 func (c *Client) pendingRuns(ctx context.Context, x interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, wf workflow.Workflow) ([]*runRow, error) {
+}, wf workflow.Workflow, more string, margs []any) ([]*runRow, error) {
 	var rows []*runRow
 	var r runRow
 	// Only runs of a version this client's definition runs (LO-11): the
@@ -89,9 +87,9 @@ func (c *Client) pendingRuns(ctx context.Context, x interface {
 	if fargs != nil {
 		full = fullBuckets
 	}
-	args := append(append(append([]any{wf.Name, runPending}, vargs...), fargs...), c.fetch)
+	args := append(append(append(append([]any{wf.Name, runPending}, vargs...), fargs...), margs...), c.fetch)
 	// Runs a pause holds are not admitted (runNotPaused).
-	err := c.st.each(ctx, x, "SELECT "+runCols+" FROM {runs} r WHERE workflow = ? AND status = ? AND "+vw+full+" AND "+runNotPaused+" ORDER BY priority DESC, seq LIMIT ?",
+	err := c.st.each(ctx, x, "SELECT "+runCols+" FROM {runs} r WHERE workflow = ? AND status = ? AND "+vw+full+more+" AND "+runNotPaused+" ORDER BY priority DESC, seq LIMIT ?",
 		args, func() error { cp := r; rows = append(rows, &cp); return nil }, r.targets()...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlstore: read pending runs: %w", err)
@@ -100,7 +98,7 @@ func (c *Client) pendingRuns(ctx context.Context, x interface {
 }
 
 func (c *Client) admitFree(ctx context.Context, reg *registered) error {
-	rows, err := c.pendingRuns(ctx, c.st.db, reg.wf)
+	rows, err := c.pendingRuns(ctx, c.st.db, reg.wf, "", nil)
 	if err != nil {
 		return err
 	}
@@ -141,59 +139,11 @@ func (c *Client) admitLocked(ctx context.Context, tx *sql.Tx, reg *registered, o
 			return 0, err
 		}
 	}
-	pending, err := c.pendingRuns(ctx, tx, wf)
-	if err != nil {
-		return 0, err
-	}
-	for _, r := range pending {
-		if err := c.evaluateKeys(ctx, tx, reg, r); err != nil {
-			return 0, err
-		}
-	}
-	// keysOf holds each run's key value under every limit, evaluated
-	// once per pass when a limit is scoped: the waiting runs' rows are
-	// brought in line with them, so the other workflows' passes see
-	// where they wait.
-	keysOf := map[string][]string{}
-	if scoped {
-		ids := make([]string, 0, len(pending))
-		for _, r := range pending {
-			k, err := limitKeys(wf, r)
-			if err != nil {
-				return 0, err
-			}
-			keysOf[r.id] = k
-			ids = append(ids, r.id)
-		}
-		if err := c.scopeSync(ctx, tx, wf, ids, keysOf); err != nil {
-			return 0, err
-		}
-	}
-	// Parked runs whose next step is ready rejoin at their original place
-	// (priority, then seq) and need only their HoldWhileRunning keys
-	// (hold.go).
 	hold := holdWhileRunning(wf)
-	rejoin := map[string]bool{}
-	if hold {
-		back, err := c.rejoinRuns(ctx, tx, wf)
-		if err != nil {
-			return 0, err
-		}
-		for _, r := range back {
-			rejoin[r.id] = true
-			if scoped {
-				if keysOf[r.id], err = c.storedLimitKeys(ctx, tx, wf, r.id); err != nil {
-					return 0, err
-				}
-			}
-		}
-		pending = append(pending, back...)
-		slices.SortStableFunc(pending, func(a, b *runRow) int {
-			return cmp.Or(cmp.Compare(b.priority, a.priority), cmp.Compare(a.seq, b.seq))
-		})
-	}
-	if len(pending) == 0 {
-		return 0, nil
+	view := &admitView{wf: wf}
+	pending, keysOf, rejoin, more, err := c.admitPage(ctx, tx, reg, view)
+	if err != nil || len(pending) == 0 {
+		return 0, err
 	}
 	now := c.nowNanos()
 
@@ -244,114 +194,187 @@ func (c *Client) admitLocked(ctx context.Context, tx *sql.Tx, reg *registered, o
 			return 0, err
 		}
 	}
-	if scoped {
-		wanted := map[int]map[string]bool{}
-		for _, keys := range keysOf {
-			for i, k := range keys {
-				if wanted[i] == nil {
-					wanted[i] = map[string]bool{}
-				}
-				wanted[i][k] = true
-			}
-		}
-		if err := c.scopeBegin(ctx, tx, limits, wanted); err != nil {
-			return 0, err
-		}
-	}
-	for _, r := range pending {
-		if rejoin[r.id] {
-			if err := c.rejoinOne(ctx, tx, limits, active, r, keysOf[r.id], out); err != nil {
+	view.limits = limits
+	for page := 1; ; page++ {
+		if scoped {
+			if err := c.scopeBegin(ctx, tx, limits, wantedKeys(keysOf)); err != nil {
 				return 0, err
 			}
-			continue
 		}
-		if fifo && held[r.bucket] {
-			continue
-		}
-		var lkeys []string
-		if limits != nil {
-			if lkeys = keysOf[r.id]; lkeys == nil {
-				if lkeys, err = limitKeys(wf, r); err != nil {
-					return 0, err
-				}
-			}
-			full := wf.Concurrency != nil && len(active[r.bucket]) >= wf.Concurrency.MaxRuns
-			if limits.blocked(r.bucket, full, lkeys) || limits.behind(r, lkeys, nil) {
-				limits.hold(r.bucket, lkeys)
-				held[r.bucket] = true
-				continue
-			}
-		}
-		if conc := wf.Concurrency; conc != nil && len(active[r.bucket]) >= conc.MaxRuns {
-			switch conc.Strategy {
-			case workflow.ConcurrencyDropNewest, workflow.ConcurrencyCancelNewest:
-				if _, err := c.finishRun(ctx, tx, r, runCancelled, "sqlstore: concurrency bucket full ("+string(conc.Strategy)+")", out); err != nil {
+		for _, r := range pending {
+			if rejoin[r.id] {
+				if err := c.rejoinOne(ctx, tx, limits, active, r, keysOf[r.id], out); err != nil {
 					return 0, err
 				}
 				continue
-			case workflow.ConcurrencyCancelInProgress:
-				for len(active[r.bucket]) >= conc.MaxRuns {
-					oldest := active[r.bucket][0]
-					if _, err := c.finishRun(ctx, tx, oldest, runCancelled, "sqlstore: cancelled by a newer run (cancel_in_progress)", out); err != nil {
+			}
+			if fifo && held[r.bucket] {
+				view.wait(r)
+				continue
+			}
+			var lkeys []string
+			if limits != nil {
+				if lkeys = keysOf[r.id]; lkeys == nil {
+					if lkeys, err = limitKeys(wf, r); err != nil {
 						return 0, err
 					}
-					active[r.bucket] = active[r.bucket][1:]
 				}
-			default: // queue_newest and round_robin wait for room
+				full := wf.Concurrency != nil && len(active[r.bucket]) >= wf.Concurrency.MaxRuns
+				if limits.blocked(r.bucket, full, lkeys) || limits.behind(r, lkeys, nil) {
+					limits.hold(r.bucket, lkeys)
+					held[r.bucket] = true
+					view.wait(r)
+					continue
+				}
+			}
+			if conc := wf.Concurrency; conc != nil && len(active[r.bucket]) >= conc.MaxRuns {
+				switch conc.Strategy {
+				case workflow.ConcurrencyDropNewest, workflow.ConcurrencyCancelNewest:
+					if _, err := c.finishRun(ctx, tx, r, runCancelled, "sqlstore: concurrency bucket full ("+string(conc.Strategy)+")", out); err != nil {
+						return 0, err
+					}
+					continue
+				case workflow.ConcurrencyCancelInProgress:
+					for len(active[r.bucket]) >= conc.MaxRuns {
+						oldest := active[r.bucket][0]
+						if _, err := c.finishRun(ctx, tx, oldest, runCancelled, "sqlstore: cancelled by a newer run (cancel_in_progress)", out); err != nil {
+							return 0, err
+						}
+						active[r.bucket] = active[r.bucket][1:]
+					}
+				default: // queue_newest and round_robin wait for room
+					held[r.bucket] = true
+					view.wait(r)
+					continue
+				}
+			}
+			var keys []string
+			if err := json.Unmarshal([]byte(r.rateKeys), &keys); err != nil {
+				return 0, fmt.Errorf("sqlstore: run %s rate keys: %w", r.id, err)
+			}
+			if at, ok := rateAllows(wf.RateLimits, windows, keys); !ok {
+				if wake == 0 || at < wake {
+					wake = at
+				}
 				held[r.bucket] = true
+				if limits != nil {
+					limits.hold(r.bucket, lkeys)
+				}
+				view.wait(r)
 				continue
 			}
-		}
-		var keys []string
-		if err := json.Unmarshal([]byte(r.rateKeys), &keys); err != nil {
-			return 0, fmt.Errorf("sqlstore: run %s rate keys: %w", r.id, err)
-		}
-		if at, ok := rateAllows(wf.RateLimits, windows, keys); !ok {
-			if wake == 0 || at < wake {
-				wake = at
+			for i := range wf.RateLimits {
+				if _, err := c.st.exec(ctx, tx, "INSERT INTO {starts} (workflow, lim, rkey, started_at) VALUES (?, ?, ?, ?)",
+					wf.Name, i, keys[i], now); err != nil {
+					return 0, err
+				}
+				windows[i][keys[i]] = append(windows[i][keys[i]], now)
 			}
-			held[r.bucket] = true
+			if _, err := c.st.exec(ctx, tx, "UPDATE {runs} SET status = ?, ver = ver + 1 WHERE id = ?", runActive, r.id); err != nil {
+				return 0, err
+			}
+			active[r.bucket] = append(active[r.bucket], r)
 			if limits != nil {
-				limits.hold(r.bucket, lkeys)
-			}
-			continue
-		}
-		for i := range wf.RateLimits {
-			if _, err := c.st.exec(ctx, tx, "INSERT INTO {starts} (workflow, lim, rkey, started_at) VALUES (?, ?, ?, ?)",
-				wf.Name, i, keys[i], now); err != nil {
-				return 0, err
-			}
-			windows[i][keys[i]] = append(windows[i][keys[i]], now)
-		}
-		if _, err := c.st.exec(ctx, tx, "UPDATE {runs} SET status = ?, ver = ver + 1 WHERE id = ?", runActive, r.id); err != nil {
-			return 0, err
-		}
-		active[r.bucket] = append(active[r.bucket], r)
-		if limits != nil {
-			if err := c.limitTake(ctx, tx, limits, r, lkeys); err != nil {
-				return 0, err
-			}
-		}
-		if hold {
-			if err := c.holdStart(ctx, tx, r.id); err != nil {
-				return 0, err
-			}
-		}
-		if roundRobin(wf) {
-			if fair == nil {
-				if fair, err = c.fairBegin(ctx, tx, wf.Name); err != nil {
+				if err := c.limitTake(ctx, tx, limits, r, lkeys); err != nil {
 					return 0, err
 				}
 			}
-			if err := c.fairAssign(ctx, tx, fair, reg, r); err != nil {
+			if hold {
+				if err := c.holdStart(ctx, tx, r.id); err != nil {
+					return 0, err
+				}
+			}
+			if roundRobin(wf) {
+				if fair == nil {
+					if fair, err = c.fairBegin(ctx, tx, wf.Name); err != nil {
+						return 0, err
+					}
+				}
+				if err := c.fairAssign(ctx, tx, fair, reg, r); err != nil {
+					return 0, err
+				}
+			}
+			if err := c.activate(ctx, tx, reg, r, out); err != nil {
 				return 0, err
 			}
 		}
-		if err := c.activate(ctx, tx, reg, r, out); err != nil {
+		if !more || page == view.maxPages() {
+			return wake, nil
+		}
+		if pending, keysOf, rejoin, more, err = c.admitPage(ctx, tx, reg, view); err != nil {
 			return 0, err
 		}
 	}
-	return wake, nil
+}
+
+// admitPage reads the next page of the pass (admitView): the waiting runs
+// of reg with their keys evaluated, and, for a workflow whose slots are
+// held only while a step runs, the parked runs whose next step is ready.
+// These rejoin at their original place (priority, then seq) and need only
+// their HoldWhileRunning keys (hold.go). keysOf holds each run's key value
+// under every limit, evaluated once per pass, when a limit is scoped: the
+// waiting runs' rows are brought in line with them, so the other
+// workflows' passes see where they wait.
+func (c *Client) admitPage(ctx context.Context, tx *sql.Tx, reg *registered, view *admitView) (runs []*runRow, keysOf map[string][]string, rejoin map[string]bool, more bool, err error) {
+	wf := reg.wf
+	scoped := workflow.ConcurrencyScoped(wf)
+	where, args := view.where(false)
+	pending, err := c.pendingRuns(ctx, tx, wf, where, args)
+	if err != nil {
+		return nil, nil, nil, false, err
+	}
+	var parked []*runRow
+	if holdWhileRunning(wf) {
+		where, args = view.where(true)
+		if parked, err = c.rejoinRuns(ctx, tx, wf, where, args); err != nil {
+			return nil, nil, nil, false, err
+		}
+	}
+	rejoin, keysOf = map[string]bool{}, map[string][]string{}
+	for _, r := range parked {
+		rejoin[r.id] = true
+	}
+	if runs, more = view.next(pending, parked, c.fetch); len(runs) == 0 {
+		return nil, nil, nil, false, nil
+	}
+	var waiting []string
+	for _, r := range runs {
+		if rejoin[r.id] {
+			if scoped {
+				if keysOf[r.id], err = c.storedLimitKeys(ctx, tx, wf, r.id); err != nil {
+					return nil, nil, nil, false, err
+				}
+			}
+			continue
+		}
+		if err := c.evaluateKeys(ctx, tx, reg, r); err != nil {
+			return nil, nil, nil, false, err
+		}
+		if scoped {
+			if keysOf[r.id], err = limitKeys(wf, r); err != nil {
+				return nil, nil, nil, false, err
+			}
+			waiting = append(waiting, r.id)
+		}
+	}
+	if scoped {
+		err = c.scopeSync(ctx, tx, wf, waiting, keysOf)
+	}
+	return runs, keysOf, rejoin, more, err
+}
+
+// wantedKeys are the key values a page's runs ask for, by limit.
+func wantedKeys(keysOf map[string][]string) map[int]map[string]bool {
+	wanted := map[int]map[string]bool{}
+	for _, keys := range keysOf {
+		for i, k := range keys {
+			if wanted[i] == nil {
+				wanted[i] = map[string]bool{}
+			}
+			wanted[i][k] = true
+		}
+	}
+	return wanted
 }
 
 // rateAllows reports whether every limit has room for a start with keys

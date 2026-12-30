@@ -171,7 +171,9 @@ func (c *Client) scopeBegin(ctx context.Context, tx *sql.Tx, lp *limitPass, keys
 	idx := map[string]int{}
 	var scopes []any
 	var vals []any
-	seen := map[string]bool{}
+	if lp.begun == nil {
+		lp.begun = map[string]bool{}
+	}
 	for i, l := range wf.ConcurrencyLimits {
 		if l.Scope == "" {
 			continue
@@ -179,8 +181,10 @@ func (c *Client) scopeBegin(ctx context.Context, tx *sql.Tx, lp *limitPass, keys
 		idx[l.Scope] = i
 		scopes = append(scopes, l.Scope)
 		for k := range keys[i] {
-			if !seen[k] {
-				seen[k] = true
+			// A value read for an earlier page has its counts, kept up
+			// with what this pass admitted since.
+			if !lp.begun[k] {
+				lp.begun[k] = true
 				vals = append(vals, k)
 			}
 		}

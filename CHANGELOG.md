@@ -8,6 +8,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules (`admin`, `cli
 
 - `workflow`, `memory` and `sqlstore`: `ClaimHolder` (`HoldClaims`, `ResumeClaims`, `ClaimsHeld`), a new capability `CapHoldClaims`, and the option `WithClaimsHeld`. One client stops claiming new step attempts while the ones it runs go on (leases renewed, checkpoints and results written) and claims again when told. Use case: a deploy whose steps run for hours. The new workers start beside the old ones, the old ones hold their claims and finish what they run with no deadline, and are stopped when they run nothing, so no step is cut off and started again. Nothing did that: `Drain` has a deadline and ends the client, `Pause(PauseAll())` is stored and stops every client of the database, the new workers included, and `SetWorkers` keeps at least one worker. `failover`, `cutover`, `regional`, `hybrid` and `Forward` forward it. No migration. Redis and Hatchet do not declare it.
 
+### Fixed
+
+- `sqlstore`: a run whose key has room starts although a backlog of another key waits ahead of it. Use case: a worker fleet with one slot per account; one account has 500 runs waiting, and a run of another account, enqueued after them, waited until that backlog was almost gone, although its own slot was free. An admission pass read one page (`WithFetchBatch`, 100) of the waiting runs in order, found all of them waiting on the busy key and ended. It now reads on until no waiting run is left that could start, leaving out runs that would wait on the same keys, for `Concurrency`, `ConcurrencyLimits`, rate limits and runs parked between attempts. The order and the rule that a waiting run is never overtaken on any of its keys are unchanged. Round robin had its own filter for its one key and is as before. The memory driver never had the fault. No migration.
+
 ## [0.2.8] - 2026-12-28
 
 ### Fixed

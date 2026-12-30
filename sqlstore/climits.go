@@ -68,6 +68,8 @@ type limitPass struct {
 	// scoped maps each Scope of wf's limits to the limit's index; the
 	// counts of those limits are the scope's, across workflows (scope.go).
 	scoped map[string]int
+	// begun are the key values whose scoped counts were read (scopeBegin).
+	begun map[string]bool
 	// ahead lists, per scoped bucket, where the waiting runs of other
 	// workflows stand (behind).
 	ahead map[limitBucket][]scopePos
