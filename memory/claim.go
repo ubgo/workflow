@@ -101,6 +101,7 @@ func (b *Backend) endDead(ctx context.Context, now time.Time) ([]journal.Change,
 // they were made.
 func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunState {
 	var out []*journal.RunState
+	waits := b.waiters(now)
 	for id, st := range b.runs {
 		f, ok := req.Flows[st.Flow]
 		if !ok || !b.runnable(st, now) || !holds(req.Holds, st) {
@@ -113,7 +114,7 @@ func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunStat
 		if len(req.Queues) > 0 && !slices.Contains(req.Queues, m.queue) {
 			continue
 		}
-		if m.blocked != "" && b.full(m.blocked, m.outside) && (m.recheck.IsZero() || now.Before(m.recheck)) {
+		if waits(m) {
 			continue
 		}
 		out = append(out, st)

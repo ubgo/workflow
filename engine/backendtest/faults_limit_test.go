@@ -29,6 +29,34 @@ func parks(release bool) func(*memory.Backend) on {
 }
 
 var limitFaults = []fault{
+	{"a refused run keeps its slots whoever holds the full key", []string{"limits/runs-that-wait-for-each-other-all-end", "limits/random-keys-all-end",
+		"limits/a-woken-run-meets-one-that-wants-its-key", "limits/two-running-flows-swap-keys"}, func(b *memory.Backend) on {
+		holds, kept := map[workflow.RunID][]string{}, map[workflow.RunID][]string{} // what a run was last admitted under; what a refused one still has
+		return on{admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+			delete(kept, a.Run)
+			a.Outside = map[string]int{}
+			for _, keys := range kept {
+				for _, k := range keys {
+					a.Outside[k]++
+				}
+			}
+			ok, cs, err := b.Admit(ctx, a)
+			names := make([]string, len(a.Keys))
+			for i, k := range a.Keys {
+				names[i] = k.Key
+			}
+			if ok {
+				holds[a.Run] = names
+			} else if err == nil {
+				for _, k := range holds[a.Run] {
+					if slices.Contains(names, k) {
+						kept[a.Run] = append(kept[a.Run], k)
+					}
+				}
+			}
+			return ok, cs, err
+		}}
+	}},
 	{"a waiter refused on its second key keeps the others waiting", []string{"limits/refused-on-another-key-hides-no-waiter"}, func(b *memory.Backend) on {
 		refused := map[workflow.RunID]int{}
 		return on{
@@ -62,7 +90,7 @@ var limitFaults = []fault{
 	}},
 	{"every run is admitted", []string{"limits/at-most-n-under-concurrent-claims", "limits/refused-admit-waits-for-a-slot"}, always(on{
 		admit: func(context.Context, engine.Admission) (bool, []journal.Change, error) { return true, nil, nil }})},
-	{"a parked run always gives its slot back", []string{"limits/parked-holder-keeps-its-slot", "limits/default-holds-through-backoff"}, parks(true)},
+	{"a parked run always gives its slot back", []string{"limits/parked-holder-keeps-its-slot", "limits/default-holds-through-backoff", "limits/a-refused-run-keeps-a-default-limit"}, parks(true)},
 	{"a parked run never gives its slot back", []string{"limits/parked-holder-keeps-its-slot", "limits/backoff-frees-the-slot"}, parks(false)},
 	{"a LimitBy maximum is frozen at its first value", []string{"limits/a-cap-says-where-it-came-from"}, func(*memory.Backend) on {
 		first := map[string]int{}
@@ -106,6 +134,15 @@ var limitFaults = []fault{
 		return on{admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
 			ok, _, err := b.Admit(ctx, a)
 			return ok || leaseLost(err), nil, nil
+		}}
+	}},
+	{"a refusal says nothing about the other runs of its key", []string{"limits/a-full-key-hides-no-other-key"}, newRun(func(r *engine.NewRun) { r.Limits = nil })},
+	{"a second worker of an engine finds no run", []string{"worker/stops-claiming-and-is-taken-back"}, func(b *memory.Backend) on {
+		return on{claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+			if strings.HasSuffix(r.Node, "/2") {
+				return nil, nil, nil
+			}
+			return b.Claim(ctx, r)
 		}}
 	}},
 	{"the library's own keys are dropped", []string{"limits/reserved-keys-come-from-create"}, newRun(func(r *engine.NewRun) {

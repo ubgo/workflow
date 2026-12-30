@@ -90,6 +90,17 @@ func (f *fixture) wait(d time.Duration) {
 	time.Sleep(d)
 }
 
+// poll waits on the wall clock until cond holds: what it waits for is done by
+// an engine's workers.
+func poll(t *testing.T, limit time.Duration, what string, cond func() bool) {
+	t.Helper()
+	for end := time.Now().Add(limit); !cond(); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("still not so after %s: %s", limit, what)
+		}
+	}
+}
+
 // newRun is a run of a flow pinned to version 1, keyed when key is not "".
 func newRun(flow, key string) engine.NewRun {
 	return engine.NewRun{ID: journal.NewRunID(), Flow: flow, Key: key, Instance: journal.NewInstanceID(), Input: []byte(`{}`),

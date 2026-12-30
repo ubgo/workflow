@@ -43,16 +43,27 @@ func (b *Backend) holders(key string) int {
 	return n
 }
 
-// full reports whether a key has no free slot, with outside more holders
-// than this backend's own: the HeldOutside count the refusal was made
-// under, which only the run's RecheckAt reads again.
-func (b *Backend) full(key string, outside int) bool {
-	row := b.limits[key]
-	if row == nil || !row.set {
-		return false
+// waiters returns the question whether the claim passes over a run: the key it
+// was refused for still has no free slot, and its time to ask again has not
+// come. outside is the HeldOutside count of its refusal, which only its RecheckAt
+// reads again. The holders of a key are counted once, however many runs wait
+// for it, so the question is good for one call under one lock.
+func (b *Backend) waiters(now time.Time) func(*meta) bool {
+	held := map[string]int{}
+	return func(m *meta) bool {
+		row := b.limits[m.blocked]
+		if m.blocked == "" || row == nil || !row.set || (!m.recheck.IsZero() && !now.Before(m.recheck)) {
+			return false
+		}
+		n, capped := row.max.N()
+		if !capped {
+			return false
+		}
+		if _, ok := held[m.blocked]; !ok {
+			held[m.blocked] = b.holders(m.blocked)
+		}
+		return held[m.blocked]+m.outside >= n
 	}
-	n, capped := row.max.N()
-	return capped && b.holders(key)+outside >= n
 }
 
 // Admit implements engine.Limiter.
@@ -83,11 +94,16 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journa
 		if capped && b.holders(k.Key)+a.Outside[k.Key] >= n {
 			// full: the run goes back queued, no try counted, and the claim
 			// passes over it until a slot of the key is given back
+			giveAll := b.refusedHolder(k.Key)
 			cs, err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true, Now: b.clock.Now()})
 			if err != nil {
 				return false, nil, err
 			}
 			m.leaseEnd, m.blocked, m.recheck, m.outside = time.Time{}, k.Key, a.RecheckAt, a.Outside[k.Key]
+			if giveAll {
+				clear(m.held)
+			}
+			b.waitToo(k.Key, m)
 			return false, clone(cs), nil
 		}
 	}
@@ -98,6 +114,42 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journa
 		m.held[k.Key] = true
 	}
 	return true, nil, nil
+}
+
+// refusedHolder reports whether any run that holds a slot of the key was itself
+// refused for another key and waits. A run refused for such a key gives back
+// every slot it holds (design 6.8): the last refusal that would close a circle
+// of runs that wait for each other always meets one, so no circle closes. Any
+// holder, not all: with a cap above 1 a circle runs through one of several. A
+// holder that sleeps is not refused; the question comes when it wakes.
+func (b *Backend) refusedHolder(key string) bool {
+	for id, m := range b.meta {
+		if m.held[key] && m.blocked != "" && b.runs[id].Status == journal.RunQueued {
+			return true
+		}
+	}
+	return false
+}
+
+// waitToo makes every other run that would be refused for the same full key
+// wait for it too, so a long backlog of one key does not go through the claim
+// run by run before a run of another key gets there (design 6.8). A run that
+// holds a slot is left alone: only its own admission says what it gives back.
+// So is one refused for another key, which a free slot of that key may have
+// just made due.
+func (b *Backend) waitToo(key string, refused *meta) {
+	now := b.clock.Now()
+	waits := b.waiters(now)
+	for id, m := range b.meta {
+		st := b.runs[id]
+		if m == refused || st.Status != journal.RunQueued || len(m.held) > 0 || (m.blocked != "" && m.blocked != key) || !b.runnable(st, now) ||
+			b.paused[engine.PauseTarget{Flow: st.Flow}] || b.paused[engine.PauseTarget{Queue: m.queue}] {
+			continue
+		}
+		if slices.ContainsFunc(m.limits, func(l journal.LimitKey) bool { return l.Key == key }) && !waits(m) {
+			m.blocked, m.recheck, m.outside = key, refused.recheck, refused.outside
+		}
+	}
 }
 
 // capFor writes a key's cap before room is checked: the MaxOf answer, else

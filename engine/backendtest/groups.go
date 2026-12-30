@@ -306,11 +306,5 @@ func (r *groupRig) failedChild(flow string) workflow.RunID {
 // until polls cond for up to 20 seconds.
 func (r *groupRig) until(what string, cond func() bool) {
 	r.t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			r.t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	poll(r.t, 20*time.Second, what, cond)
 }
