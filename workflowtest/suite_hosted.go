@@ -23,7 +23,8 @@ type Hosted struct {
 	// move it, and has stopped them when it returns. Its error is a refusal of
 	// the start, the reset or the resume, or the cause of a ctx that ended.
 	Work func(ctx context.Context, w Work) error
-	// Skip is why a case cannot run through a worker, "" for one that can.
+	// Skip is why a case cannot run through a worker, "" for one that can. It
+	// must be set.
 	Skip func(name string) string
 }
 

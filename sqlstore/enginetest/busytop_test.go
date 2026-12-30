@@ -126,6 +126,7 @@ func TestTheSecondTryTakesOneLockOrder(t *testing.T) {
 			wg.Go(func() { end(f.b, doneSettle) })
 			r.blocked(3)
 			letGo()
+			<-got // else the two that waited already pass for the end and the reset
 		} else {
 			letGo()
 			<-got

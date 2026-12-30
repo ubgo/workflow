@@ -137,7 +137,7 @@ var limitFaults = []fault{
 			return ok || leaseLost(err), nil, nil
 		}}
 	}},
-	{"a waiter keeps the slot it was offered and did not take", []string{"limits/a-free-slot-is-offered-once"}, func(b *memory.Backend) on {
+	{"a waiter keeps the slot it was offered and did not take", []string{"limits/a-free-slot-is-offered-once", "limits/a-run-that-kills-each-worker-lets-others-pass", "limits/a-run-whose-operator-died-comes-back"}, func(b *memory.Backend) on {
 		given := map[workflow.RunID]bool{}
 		return on{claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 			cs, ch, err := b.Claim(ctx, r)

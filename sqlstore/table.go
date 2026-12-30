@@ -417,11 +417,15 @@ const silentFor = "10s"
 // claim of the flow. A statement that runs or waits for a lock is not silence.
 // A transaction of the app's own keeps the app's setting. SQLite has no session
 // to end: a process stopped inside a write holds the file's one write lock.
+//
+// The same statement turns parallel plans off. A write reads few rows, and such a
+// plan takes shared memory for each connection: with the 64 MB a container has
+// by default, some fifty of them made Postgres refuse an admission (53100).
 func (s *Store) endWhenSilent(ctx context.Context, tx *sql.Tx) error {
 	if !s.pg() {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, "SET LOCAL idle_in_transaction_session_timeout = '"+silentFor+"'")
+	_, err := tx.ExecContext(ctx, "SELECT set_config('idle_in_transaction_session_timeout', '"+silentFor+"', true), set_config('max_parallel_workers_per_gather', '0', true)")
 	return err
 }
 

@@ -13,6 +13,8 @@ func init() {
 	register("limits/a-lifted-cap-frees-every-waiter", limitsLifted)
 	register("limits/a-moved-run-leaves-its-offer", limitsMovedOffer)
 	register("limits/a-run-an-operator-holds-is-offered-nothing", limitsHeldWaiter)
+	register("limits/a-run-whose-operator-died-comes-back", limitsDeadOperator)
+	register("limits/a-run-that-kills-each-worker-lets-others-pass", limitsKiller)
 	register("limits/a-taken-slot-is-offered-to-no-other-flow", limitsOtherFlow)
 }
 
@@ -134,5 +136,63 @@ func limitsOtherFlow(t *testing.T, h Harness) {
 	f.done(cs[0])
 	if cs := f.claim("n1", 1, flows...); len(cs) != 1 || cs[0].Row.ID != waiters[1] {
 		t.Fatalf("a claim took %d runs, want the next waiter", len(cs))
+	}
+}
+
+// limitsDeadOperator: an operator's command opens a queued run and dies, and once
+// that lease is over the run beside it is refused for the full key. Both run when
+// the slot is free: nobody was told of the first, so nothing else brings it back.
+func limitsDeadOperator(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.fake()
+	f.limiter()
+	key := journal.LimitKey{Key: "acct:7", Max: 1}
+	first := newRun("job", "")
+	first.Limits = []journal.LimitKey{key}
+	beside := f.create(first)[0]
+	f.wait(time.Millisecond)
+	second := newRun("job", "")
+	second.Limits = []journal.LimitKey{key}
+	opened := f.create(second)[0]
+	f.operator(opened)
+	f.wait(time.Hour)
+	holder := f.claimOne("holder", f.one("holder"))
+	if !f.admit(holder, nil, key) {
+		t.Fatal("the first run was refused")
+	}
+	cs := f.claim("n1", 1, "job")
+	if len(cs) != 1 || cs[0].Row.ID != beside || f.admit(cs[0], nil, key) {
+		t.Fatalf("a claim took %d runs, want the one no operator held, refused", len(cs))
+	}
+	f.done(holder)
+	ran := map[workflow.RunID]bool{}
+	for range 4 {
+		for _, c := range f.claim("n1", 10, "job") {
+			if f.admit(c, nil, key) {
+				f.done(c)
+				ran[c.Row.ID] = true
+			}
+		}
+	}
+	if !ran[beside] || !ran[opened] {
+		t.Fatalf("beside a free slot the run ran: %v, the one an operator had opened: %v", ran[beside], ran[opened])
+	}
+}
+
+// limitsKiller: a run ends each worker that claims it before its admission. It
+// takes no try by that, so it never fails; the next waiter gets the slot.
+func limitsKiller(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.fake()
+	f.limiter()
+	key := journal.LimitKey{Key: "acct:7", Max: 1}
+	holder, waiters := f.behind(key, "job", "job")
+	f.done(holder)
+	f.claimOne("job", waiters[0])
+	f.wait(f.lease + time.Second)
+	f.claimOne("job", waiters[0]) // the second worker it ends
+	next := f.claimOne("job", waiters[1])
+	if !f.admit(next, nil, key) {
+		t.Fatal("the next waiter was refused beside a free slot")
 	}
 }

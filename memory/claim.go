@@ -189,12 +189,9 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.Cla
 		}
 	}
 	m := b.meta[st.Run]
-	offered := m.offered // what a dead worker's claim took stays with the run
-	if st.Status != journal.RunRunning {
-		offered = ""
-		if b.offers(m.blocked, now)[st.Run] {
-			offered = m.blocked
-		}
+	offered := "" // what a dead worker's claim took is the next waiter's: a run that kills each worker keeps no slot from the others
+	if st.Status != journal.RunRunning && b.offers(m.blocked, now)[st.Run] {
+		offered = m.blocked
 	}
 	bg, err := b.store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})

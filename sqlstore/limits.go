@@ -280,11 +280,6 @@ func (x *sqlTx) offer(k string, fewer bool) error {
 	if err != nil {
 		return err
 	}
-	skip := ""
-	if s.pg() {
-		skip = " FOR UPDATE SKIP LOCKED"
-	}
-	update := "UPDATE " + s.name(tblRuns) + " SET claim_at = "
 	passed := false
 	for part, taken := range parts {
 		n := free
@@ -294,13 +289,13 @@ func (x *sqlTx) offer(k string, fewer bool) error {
 		// Taken back before it is offered: a waiter whose row another write lets go
 		// of in between then has an offer too many. The other way round it has none.
 		if fewer {
-			q := s.sql(update + recheckedSQL + " WHERE claim_at = wake_at AND id IN (" + s.waitersSQL("id") + " OFFSET ?" + skip + ")")
+			q := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = " + recheckedSQL + " WHERE claim_at = wake_at AND id IN (" + s.waitersSQL("id") + " OFFSET ?" + s.skipLocked() + ")")
 			if _, err := x.tx.ExecContext(x.ctx, q, k, part, takeBackMax, n); err != nil {
 				return err
 			}
 		}
 		if n > 0 {
-			missed, err := x.offerFirst(s.sql(update+s.claimSQL()+" WHERE id IN ("+s.waitersSQL("id")+skip+")"), k, part, n)
+			missed, err := x.offerFirst(k, part, n, capped)
 			if err != nil {
 				return err
 			}
@@ -317,10 +312,17 @@ func (x *sqlTx) offer(k string, fewer bool) error {
 // that keeps its offer too long is refused at its admission, no more.
 const takeBackMax = 16
 
-// offerFirst runs the statement q, which makes the first n waiters of a key in a
-// part claimable, and reports whether it passed over one that another write holds.
-func (x *sqlTx) offerFirst(q, k, part string, n int64) (missed bool, err error) {
-	res, err := x.tx.ExecContext(x.ctx, q, k, part, n)
+// offerFirst makes the first n waiters of a key in a part claimable, and reports
+// whether it passed over one that another write holds. A key without a cap has
+// many due at a time, and each admission adds the next: it writes only those that
+// are not due yet, not all of them again.
+func (x *sqlTx) offerFirst(k, part string, n int64, capped bool) (missed bool, err error) {
+	s := x.s
+	first := s.waitersSQL("id")
+	if !capped {
+		first = "SELECT id FROM " + s.name(tblRuns) + " WHERE id IN (" + first + ") AND (claim_at IS NULL OR claim_at <> wake_at)"
+	}
+	res, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRuns)+" SET claim_at = "+s.claimSQL()+" WHERE id IN ("+first+s.skipLocked()+")"), k, part, n)
 	if err != nil {
 		return false, err
 	}
@@ -331,11 +333,14 @@ func (x *sqlTx) offerFirst(q, k, part string, n int64) (missed bool, err error) 
 	if made > 0 {
 		x.due = true // runs waiting for the key may be claimed now
 	}
-	if !x.s.pg() || made == n {
+	if !s.pg() || made == n {
 		return false, nil
 	}
 	var want int64
-	err = x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT COUNT(*) FROM ("+x.s.waitersSQL("id")+") w"), k, part, n).Scan(&want)
+	err = x.tx.QueryRowContext(x.ctx, s.sql("SELECT COUNT(*) FROM ("+first+") w"), k, part, n).Scan(&want)
+	if !capped {
+		made = 0 // the ones it made due are not among them any more
+	}
 	return made < want, err
 }
 
@@ -608,7 +613,8 @@ func (x *sqlTx) takeSlot(run journal.RunID, hash string) (others bool, err error
 // that key at all, and neither may one that was moved or went on with another
 // input since it named its keys (namedStale). A run that holds a slot is left to its own
 // admission (giveWay), one that waits for another key may be the one that key
-// woke, and one that is not due yet must not take a wake.
+// woke, one that is not due yet must not take a wake, and one whose operator died
+// is in no line (waitersSQL) until a claim has had it.
 func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
 	now, err := x.now()
 	if err != nil {
@@ -631,7 +637,7 @@ func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
 	q := s.sql("UPDATE " + t + " SET blocked = ?, claim_at = " + claim + ", recheck_at = ?, outside = ? WHERE id IN (SELECT r.id FROM" +
 		" (SELECT id FROM " + t + " WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ? ORDER BY claim_at, id LIMIT ?) d" +
 		" JOIN " + s.name(tblRunLimits) + " l ON l.run = d.id AND l.key_hash = ? AND l.live = 1 AND l.held = 0 JOIN " + t + " r ON r.id = d.id" +
-		" WHERE r.status = 'queued' AND (r.blocked IS NULL OR r.blocked = ?) AND r.holds = 0 AND r.named = 1 AND r.claim_at <= ?" + of + ")")
+		" WHERE r.status = 'queued' AND (r.blocked IS NULL OR r.blocked = ?) AND r.holds = 0 AND r.named = 1 AND r.lease_until = 0 AND r.claim_at <= ?" + of + ")")
 	_, err = x.tx.ExecContext(x.ctx, q, args...)
 	return err
 }

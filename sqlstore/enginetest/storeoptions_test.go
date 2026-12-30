@@ -62,6 +62,7 @@ func TestWithoutNotify(t *testing.T) {
 	l.waiting(t, ctx, eng)
 	start(loud, "first")
 	next()
+	until(t, ctx, "the notices of the first run's start and end", func() bool { return l.n.Load() >= 3 })
 	l.waiting(t, ctx, eng)
 	start(silent, "quiet")
 	select {

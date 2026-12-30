@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,9 +48,11 @@ func within(t *testing.T, ch <-chan struct{}, since time.Time, what string) {
 	}
 }
 
-// heard is a pgnotify listener that says when it is subscribed.
+// heard is a pgnotify listener that says when it is subscribed, and counts its
+// wake-ups, the one of the subscription included.
 type heard struct {
 	*pgnotify.Notifier
+	n    atomic.Int64
 	once sync.Once
 	up   chan struct{}
 }
@@ -57,7 +60,7 @@ type heard struct {
 func newHeard(db *sql.DB) *heard { return &heard{Notifier: pgnotify.New(db), up: make(chan struct{})} }
 
 func (h *heard) Listen(ctx context.Context, channel string, wake func()) error {
-	return h.Notifier.Listen(ctx, channel, func() { wake(); h.once.Do(func() { close(h.up) }) })
+	return h.Notifier.Listen(ctx, channel, func() { wake(); h.n.Add(1); h.once.Do(func() { close(h.up) }) })
 }
 
 // waiting waits until the listener is subscribed and eng's worker, with nothing

@@ -452,3 +452,56 @@ func TestAWaiterLetGoInBetweenLosesNoOffer(t *testing.T) {
 		t.Fatal("one slot is free, and neither of two waiters is claimable")
 	}
 }
+
+// TestACancelledUnreadableRunLeavesItsOffer: as above, but a cancel was asked of
+// the run, so no claim takes it, and its end fails while nobody can read it.
+func TestACancelledUnreadableRunLeavesItsOffer(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
+		r := newWakeRig(t, e, sqlstore.WithClock(clk))
+		h := r.holder("other", "plan", "plan")
+		r.settle(h, doneSettle)
+		dead := r.claim(10, "plan")
+		if len(dead) != 1 {
+			t.Fatalf("a claim took %d waiters for one slot", len(dead))
+		}
+		if _, err := r.be.Cancel(r.ctx, dead[0].Row.ID); err != nil {
+			t.Fatal(err)
+		}
+		q := "UPDATE " + runsTable(e, r.loc) + " SET state = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+		if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json"), string(dead[0].Row.ID)); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(time.Hour)
+		if cs := r.claim(10, "plan"); len(cs) != 1 || !r.admit(cs[0], "ws") {
+			t.Fatalf("a claim took %d runs, want the next waiter, for the free slot", len(cs))
+		}
+	})
+}
+
+// TestALiftedCapWritesEachWaiterOnce (Postgres, whose rows say which write made
+// them): with 400 runs waiting for a key whose cap was lifted, an admission
+// makes the next one due and writes to no other.
+func TestALiftedCapWritesEachWaiterOnce(t *testing.T) {
+	dsn := os.Getenv(enginetest.EnvPostgres)
+	if dsn == "" {
+		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
+	}
+	r := newWakeRig(t, enginetest.Postgres(dsn))
+	r.holder("other", times(400, "plan")...)
+	if err := r.be.SetLimit(r.ctx, "ws", engine.NoLimit); err != nil {
+		t.Fatal(err)
+	}
+	cs := r.claim(1, "plan")
+	if len(cs) != 1 || !r.admit(cs[0], "ws") {
+		t.Fatalf("a claim took %d waiters, want 1, admitted under no limit", len(cs))
+	}
+	var n int
+	q := "SELECT COUNT(*) FROM " + runsTable(r.e, r.loc) + " WHERE blocked IS NOT NULL AND xmin = (SELECT xmin FROM " + runsTable(r.e, r.loc) + " WHERE id = $1)"
+	if err := r.s.DB().QueryRowContext(r.ctx, q, string(cs[0].Row.ID)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("one admission wrote to %d waiters, want the 1 it made due", n)
+	}
+}

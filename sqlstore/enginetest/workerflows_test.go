@@ -239,7 +239,7 @@ func (c *workedCase) work(ctx context.Context, w workflowtest.Work) error {
 	}
 	stopping, stop := context.WithCancel(ctx)
 	f := &fleet{c: c, eng: eng, ctx: stopping, serves: map[string]bool{}}
-	defer f.running.Wait()
+	defer f.stopped()
 	defer stop()
 	f.serve(w.Flow)
 	for {
@@ -255,6 +255,21 @@ func (c *workedCase) work(ctx context.Context, w workflowtest.Work) error {
 		}
 		if more, err := c.moveOn(ctx, f, w); err != nil || !more {
 			return err
+		}
+	}
+}
+
+// stopped waits for the workers. Time goes on meanwhile: one whose write failed
+// tries again on the case's clock, and nobody else moves that any more.
+func (f *fleet) stopped() {
+	done := make(chan struct{})
+	go func() { f.running.Wait(); close(done) }()
+	for {
+		select {
+		case <-done:
+			return
+		case <-time.After(time.Second):
+			f.c.clock.Advance(time.Second)
 		}
 	}
 }

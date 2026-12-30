@@ -39,7 +39,7 @@ type Store struct {
 	tbl    *table
 	gate   *gate // how many transactions are at the database at once
 	// listener hears the wake channel (Backend.Listen); notify sends on it
-	// at the commit of a write that made a run due.
+	// at the commit of a write that made a run due or ended one.
 	listener Listener
 	notify   bool
 	// listening counts the running Listens that hold a connection of db.
@@ -82,8 +82,12 @@ type PoolListener interface {
 }
 
 // WithListener has the backend listen on the store's wake channel with l,
-// so its workers pick up work another process made due at once instead of
-// at their next poll (engine.CapNotify). Postgres only.
+// so its workers pick up work another process made due, and Result returns
+// for a run another process ended, at once instead of at their next poll
+// (engine.CapNotify). The engine listens while it has a running worker. Each
+// notice makes every Result waiting in this process read its run once: with
+// hundreds waiting and many runs ending, leave the listener out of that process.
+// Postgres only.
 func WithListener(l Listener) Option {
 	return func(c *config) error {
 		if l == nil {
@@ -248,7 +252,7 @@ func (s *Store) whole(ctx context.Context) context.Context {
 func (s *Store) DB() *sql.DB { return s.db }
 
 // WakeChannel is the Postgres notification channel the store sends on when
-// a write made a run due: one per schema and table prefix.
+// a write made a run due or ended one: one per schema and table prefix.
 func (s *Store) WakeChannel() string {
 	if s.schema != "" {
 		return s.schema + "_" + s.prefix + "wake"

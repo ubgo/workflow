@@ -77,6 +77,9 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 		if ids, err = x.strings("SELECT id FROM "+s.name(tblRuns)+" WHERE dead_at <= ? ORDER BY dead_at, id LIMIT ?"+s.skipLocked(), nanos(now), deadMax); err != nil {
 			return err
 		}
+		if err := x.leaveOffers(ids); err != nil {
+			return err
+		}
 		return x.lookAgain(ids, now.Add(passOverFor))
 	})
 	if err != nil {
@@ -117,6 +120,24 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 		}
 	}
 	return changes, nil
+}
+
+// leaveOffers passes on the slots these dead runs were taken for: they are ended,
+// never admitted, and their end may fail for long.
+func (x *sqlTx) leaveOffers(ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	r, in := x.s.name(tblRuns), " WHERE id IN ("+marks(len(ids))+") AND woken IS NOT NULL"
+	keys, err := x.strings("SELECT DISTINCT woken FROM "+r+in, anys(ids)...)
+	if err != nil || len(keys) == 0 {
+		return err
+	}
+	for _, k := range keys {
+		x.freed(k)
+	}
+	_, err = x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+r+" SET woken = NULL"+in), anys(ids)...)
+	return err
 }
 
 // lookAgain sets the time from which a claim finds these dead runs.
