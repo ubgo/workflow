@@ -448,6 +448,20 @@ func TestCodecCannotSeal(t *testing.T) {
 	}
 }
 
+// A hash key is another matter: the run's own keys are made with it, so only a
+// host that holds it can go on.
+func TestCodecLacksTheHashKeyOfTheRun(t *testing.T) {
+	c := &xorCodec{key: 3, hash: "k", dumb: &journal.MissingKeyError{Need: "hash:k"}}
+	fl := Define("f", func(ctx Ctx, _ int) (int, error) {
+		return Do(ctx, "a", testAction[int, int]{"act", func(context.Context, int) (int, error) { return 1, nil }}, 1)
+	})
+	st := journal.NewMemoryJournal()
+	res := passOnce(t, st, fl, 0, c)
+	if v, err := st.View(context.Background(), "r"); err != nil || v.Status != journal.RunQueued || strings.Join(v.NeedsKey, " ") != "hash:k" {
+		t.Fatalf("the run is %s and needs %q (%v, %v), want queued and hash:k", v.Status, v.NeedsKey, res.Err, err)
+	}
+}
+
 // Saved bytes that do not open, by why.
 func TestCodecCannotRead(t *testing.T) {
 	ctx := context.Background()
