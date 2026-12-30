@@ -75,7 +75,7 @@ func (e *Engine) recovered(what string, then func()) {
 	}
 }
 
-// bounding is the Journal a pass is given: each call is bounded by one lease
+// bounding is the Journal a pass is given (within leasedJournal): each call is bounded by one lease
 // and a panic is its error, so a store that hangs or panics under the
 // contract's pass ends that pass instead of holding its slot for good.
 type bounding struct{ e *Engine }

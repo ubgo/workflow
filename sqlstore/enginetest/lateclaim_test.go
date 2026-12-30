@@ -1,0 +1,147 @@
+package enginetest_test
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
+)
+
+// unheard is a real clock on which a timer of at least from never fires: the
+// goroutine that waits for it did not get its turn yet, as on a machine that was
+// suspended or has too much to do. The time itself is right.
+type unheard struct {
+	clock.Real
+	from time.Duration
+}
+
+func (c unheard) NewTimer(d time.Duration) clock.Timer {
+	if d >= c.from {
+		return silentTimer{}
+	}
+	return c.Real.NewTimer(d)
+}
+
+type silentTimer struct{}
+
+func (silentTimer) C() <-chan time.Time { return nil }
+func (silentTimer) Stop() bool          { return true }
+
+// heldAnswer holds the answer of the first claim that took a run, or of the first
+// admission, until held returns. The database has done the work by then.
+type heldAnswer struct {
+	*sqlstore.Backend
+	admission bool
+	once      sync.Once
+	held      func()
+}
+
+func (b *heldAnswer) Claim(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
+	cs, ch, err := b.Backend.Claim(ctx, r)
+	if len(cs) > 0 && !b.admission {
+		b.once.Do(b.held)
+	}
+	return cs, ch, err
+}
+
+func (b *heldAnswer) Admit(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
+	ok, cs, err := b.Backend.Admit(ctx, a)
+	if b.admission {
+		b.once.Do(b.held)
+	}
+	return ok, cs, err
+}
+
+// Two machines on one database: the first gets an answer, of its claim or of the
+// admission, only when its lease is over and the second one runs the run, and the
+// goroutine that keeps its lease had no turn meanwhile. The first begins no body, and the run ends once, by the second.
+func TestALateClaimBeginsNoBodyBesideTheNextHolder(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		for _, admission := range []bool{false, true} {
+			name := "claim"
+			if admission {
+				name = "admission"
+			}
+			t.Run(name, func(t *testing.T) { lateBesideTheNext(t, e, admission) })
+		}
+	})
+}
+
+func lateBesideTheNext(t *testing.T, e enginetest.Engine, admission bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	loc := e.Loc(t)
+	var mu sync.Mutex
+	var bodies []string // the node each body began on
+	var ends atomic.Int32
+	observe := engine.Observe(func(o journal.Observed) {
+		if o.Status == journal.RunDone {
+			ends.Add(1)
+		}
+	})
+	began, answered, release := make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
+	flow := func(node string, body func()) workflow.Flow[int, int] {
+		return workflow.Define("late-claim", func(ctx workflow.Ctx, i int) (int, error) {
+			mu.Lock()
+			bodies = append(bodies, node)
+			mu.Unlock()
+			body()
+			return i, ctx.Err()
+		})
+	}
+	get := func(ch <-chan struct{}, what string) {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Errorf("waiting for %s: %v", what, ctx.Err())
+		}
+	}
+	second := engine.New(e.Open(t, loc).Backend(), engine.Poll(20*time.Millisecond), engine.Node("second"), observe)
+	late := &heldAnswer{Backend: e.Open(t, loc).Backend(), admission: admission, held: func() {
+		defer close(answered)
+		startWorker(t, ctx, second, flow("second", func() { close(began); get(release, "the release") })) // it finds the run once the lease is over
+		get(began, "the second worker's body")
+	}}
+	const poll = 20 * time.Millisecond
+	first := engine.New(late, engine.Poll(poll), engine.Node("first"), engine.Lease(time.Second), engine.Clock(unheard{from: 2 * poll}), observe)
+	fl := flow("first", func() {})
+	h, err := fl.Start(ctx, first, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := first.Worker(engine.Slots(1)) // else it takes the run again itself once the lease is over
+	if err := w.Register(fl); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	get(answered, "the late answer")
+	if err := w.Drain(ctx); err != nil { // the late pass is over
+		t.Error(err)
+	}
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	if row, err := second.Get(ctx, h.Ref()); err != nil || row.Status != journal.RunRunning || row.Node != "second" {
+		t.Errorf("after the late pass the run is %s on %q (%v), want it running on the second", row.Status, row.Node, err)
+	}
+	close(release)
+	if got, err := h.Result(ctx); err != nil || got != 7 {
+		t.Fatalf("the run answers %d, %v", got, err)
+	}
+	until(t, ctx, "the end told", func() bool { return ends.Load() > 0 })
+	mu.Lock()
+	defer mu.Unlock()
+	if n := ends.Load(); n != 1 || !slices.Equal(bodies, []string{"second"}) {
+		t.Errorf("%d ends, bodies on %v; want one end and one body, on the second", n, bodies)
+	}
+}

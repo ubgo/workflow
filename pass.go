@@ -227,6 +227,22 @@ type bodyEnd struct {
 	panicked bool
 }
 
+// leaseJudge is what the Journal of a host whose leases end may be too. The pass
+// asks it last before the body begins: when the lease has run out by the host's
+// clock, JudgeLease cancels the pass's ctx before it returns. The time before
+// that (a snapshot, a codec) may have been long, and the host's own timer need
+// not have had its turn yet.
+type leaseJudge interface{ JudgeLease() }
+
+func (p *pass) judgeLease() error {
+	h, _ := p.req.Journal.(hostJournal)
+	j, ok := h.j.(leaseJudge)
+	if !ok {
+		return nil
+	}
+	return p.host("the lease", func() error { j.JudgeLease(); return nil })
+}
+
 // do runs the body and waits for every goroutine it owns.
 func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	if p.run.Count > 0 { // a plain job that saved nothing never reads the journal
@@ -256,6 +272,9 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	defer stop()
 	res := make(chan bodyEnd, 1)
 	done := make(chan struct{})
+	if err := p.judgeLease(); err != nil {
+		return p.refused(err)
+	}
 	if err := p.interrupted(); err != nil { // the lease ran out, or the run was cancelled, before the body began
 		return p.refused(err)
 	}

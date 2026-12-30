@@ -51,11 +51,19 @@ func (w *Worker) runPass(ctx context.Context, c Claimed, sent time.Time) {
 func (p *pass) run(ctx context.Context) {
 	k := p.e.keep(ctx, p.id, p.c.Lease, p.sent)
 	defer k.stop()
+	if k.late() { // the claim's answer came too late: another worker may have the run by now
+		p.changed(p.lateBack(ctx))
+		return
+	}
 	if res, over := p.overdue(k.ctx); over { // before admission: a full key never holds back the timeout
 		p.changed(p.settle(ctx, k, res))
 		return
 	}
 	if !p.admit(k) {
+		return
+	}
+	if k.late() { // the admission took too long; nobody was told of this pass yet
+		p.changed(p.lateBack(ctx))
 		return
 	}
 	// the one notice that ends the pass, sent once whatever way it ends; a
@@ -70,7 +78,7 @@ func (p *pass) run(ctx context.Context) {
 		return
 	}
 	p.ran, p.went = true, true // until the pass says otherwise
-	res := p.once(k.ctx)
+	res := p.once(k)
 	p.ran, p.went, p.read = res.BodyUnsure, res.Began, res.BodyKeyed
 	end = p.settle(ctx, k, res)
 }
@@ -122,7 +130,8 @@ func (p *pass) overdue(ctx context.Context) (journal.PassResult, bool) {
 }
 
 // once runs one pass under the run's whole-run timeout.
-func (p *pass) once(ctx context.Context) journal.PassResult {
+func (p *pass) once(k *keeper) journal.PassResult {
+	ctx := k.ctx
 	now, err := p.e.now(ctx)
 	if err != nil {
 		return journal.PassResult{End: journal.PassLost, Err: err}
@@ -146,15 +155,15 @@ func (p *pass) once(ctx context.Context) journal.PassResult {
 			}
 		}()
 	}
-	return p.def.Pass(ctx, p.request(now))
+	return p.def.Pass(ctx, p.request(k, now))
 }
 
 // request is what the pass is told.
-func (p *pass) request(now time.Time) journal.PassRequest {
+func (p *pass) request(k *keeper, now time.Time) journal.PassRequest {
 	o := p.e.opt
 	begun := p.c.Begun
 	begun.Tick = p.c.Row.Tick.UTC() // a fact of the row, which no backend repeats in Begun; UTC on every backend, so the same tick is the same day and the same input
-	return journal.PassRequest{Run: p.id, Pass: p.pid, Lease: p.c.Lease, Journal: bounding{p.e}, Begun: begun, Now: now, Clock: p.e.now, Grace: o.grace,
+	return journal.PassRequest{Run: p.id, Pass: p.pid, Lease: p.c.Lease, Journal: leasedJournal{bounding{p.e}, k}, Begun: begun, Now: now, Clock: p.e.now, Grace: o.grace,
 		Codes: codesOf(o.codes), Codec: o.codec, Starter: &starter{e: p.e, parent: p.c.Row}, DryRun: p.c.Begun.Dry,
 		CheckGoroutines: o.checkGoroutines || inTest(), MaxReclaims: o.maxReclaims, Limits: o.history, Observe: p.e.observer(),
 		Hooks: p.e.hooksOf()}
@@ -170,9 +179,12 @@ func codesOf(t *workflow.ErrorCodes) journal.Codes {
 
 // settle writes how the pass ended and returns the notice that says so. A
 // pass whose lease was lost settles nothing: the run comes back when its
-// lease ends.
+// lease ends, or now when the pass never began a body.
 func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) journal.Observed {
 	if k.lost() {
+		if !p.went {
+			return p.lateBack(ctx)
+		}
 		return journal.Observed{Left: journal.PassLeaseLost}
 	}
 	stopped := ctx.Err() != nil // the host stops the pass: given back due now
@@ -193,7 +205,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 	}
 	p.timeoutDue(&set)
 	k.stop()
-	cs, err := p.write(ctx, set, func() bool { return !stopped && p.e.opt.clock.Now().Before(k.fence) })
+	cs, err := p.write(ctx, set, func() bool { return !stopped && !k.past() })
 	if err != nil {
 		if errors.Is(err, journal.ErrLeaseLost) {
 			return journal.Observed{Left: journal.PassLeaseLost}
@@ -269,15 +281,42 @@ func (p *pass) timeoutDue(set *journal.Settlement) {
 
 // giveBack hands the run back unsettled, due after d.
 func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) {
-	p.gaveBack(p.handBack(ctx, d, needs))
+	cs, _ := p.handBack(ctx, d, needs)
+	p.gaveBack(cs)
+}
+
+// lateBack gives back, due now, a run whose lease ran out before its body
+// began. Left alone it would count as a job whose worker died (MaxReclaims),
+// though nothing ran. When another worker has the run by now, the give-back is
+// refused by its token and changes nothing.
+func (p *pass) lateBack(ctx context.Context) journal.Observed {
+	p.e.logf(slog.LevelWarn, "the lease ran out before the body began; the run is given back", "run", p.id, "flow", p.c.Row.Flow)
+	cs, err := p.handBack(ctx, 0, nil)
+	if err == nil {
+		p.e.wake.Notify()
+	}
+	p.then = cs
+	c, ok := journal.Of(cs, p.id)
+	switch {
+	case errors.Is(err, journal.ErrLeaseLost):
+		return journal.Observed{Left: journal.PassLeaseLost}
+	case err != nil: // logged
+		return journal.Observed{Left: journal.PassSettleFailed}
+	case ok && c.Status == journal.RunCancelled: // asked to cancel meanwhile: the give-back ended it
+		return p.settled(c)
+	case ctx.Err() != nil:
+		return journal.Observed{Left: journal.PassStopped}
+	}
+	return journal.Observed{Left: journal.PassGaveBack}
 }
 
 // handBack is giveBack's write: it answers what it changed and tells nobody.
-func (p *pass) handBack(ctx context.Context, d time.Duration, needs []string) []journal.Change {
+// A failure is logged here, but for a lease that is another's by now.
+func (p *pass) handBack(ctx context.Context, d time.Duration, needs []string) ([]journal.Change, error) {
 	ctx = context.WithoutCancel(ctx)
 	now, err := p.e.now(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: needs, BodyUnsure: p.ran, BodyKeyed: p.read, Unbegun: !p.went}
 	if d > 0 {
@@ -286,12 +325,12 @@ func (p *pass) handBack(ctx context.Context, d time.Duration, needs []string) []
 	var cs []journal.Change
 	err = p.e.backend(ctx, "Settle", func(ctx context.Context) (err error) { cs, err = p.e.be.Settle(ctx, p.c.Lease, set); return err })
 	if err == nil {
-		return cs
+		return cs, nil
 	}
 	if !errors.Is(err, journal.ErrLeaseLost) {
 		p.e.logf(slog.LevelWarn, "give back failed", "run", p.id, "err", err)
 	}
-	return nil
+	return nil, err
 }
 
 // holding runs fn while the run is leased and before the pass. When fn
@@ -304,7 +343,7 @@ func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
 			return
 		}
 		r := recover()
-		p.then = p.handBack(ctx, p.e.opt.giveBack, nil) // told after the pass's end
+		p.then, _ = p.handBack(ctx, p.e.opt.giveBack, nil) // told after the pass's end
 		p.e.logf(slog.LevelError, "an observer panicked before the pass; the run was given back", "run", p.id, "panic", r)
 	}()
 	fn()

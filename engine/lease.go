@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -28,8 +29,9 @@ type keeper struct {
 	done     chan struct{}
 	stopOnce sync.Once
 	isLost   atomic.Bool
-	slowest  time.Duration // the slowest renewal round trip seen
-	fence    time.Time     // when the pass must have stopped; read once done is closed
+	clock    clock.Clock
+	slowest  time.Duration             // the slowest renewal round trip seen
+	fence    atomic.Pointer[time.Time] // when the pass must have stopped: the loop moves it, the pass reads it
 }
 
 // errLeaseFenced is the cause of a pass the holder stopped itself.
@@ -38,7 +40,8 @@ var errLeaseFenced = errors.New("engine: the lease could not be renewed in time"
 // keep starts renewing a lease claimed at sent.
 func (e *Engine) keep(ctx context.Context, run workflow.RunID, lease journal.Lease, sent time.Time) *keeper {
 	kctx, cancel := context.WithCancelCause(ctx)
-	k := &keeper{ctx: kctx, base: context.WithoutCancel(ctx), cancel: cancel, quit: make(chan struct{}), done: make(chan struct{})}
+	k := &keeper{ctx: kctx, base: context.WithoutCancel(ctx), cancel: cancel, quit: make(chan struct{}), done: make(chan struct{}), clock: e.opt.clock}
+	k.setFence(sent, e.opt.lease) // before the loop runs: the pass may ask at once
 	go k.loop(e, run, lease, sent)
 	return k
 }
@@ -48,6 +51,38 @@ func (e *Engine) keep(ctx context.Context, run workflow.RunID, lease journal.Lea
 func (k *keeper) margin(lease time.Duration) time.Duration {
 	return min(max(minMargin, 2*k.slowest), lease/3)
 }
+
+// setFence puts the fence for a lease whose last successful renewal, or claim,
+// was sent at ok.
+func (k *keeper) setFence(ok time.Time, lease time.Duration) time.Time {
+	fence := ok.Add(lease - k.margin(lease))
+	k.fence.Store(&fence)
+	return fence
+}
+
+// past reports whether the fence has come, by the clock and not by whether the
+// loop had its turn yet.
+func (k *keeper) past() bool { return !k.clock.Now().Before(*k.fence.Load()) }
+
+// late is past for the pass itself: it fences the pass there and then, and
+// reports whether the pass has lost its lease, for this reason or another.
+func (k *keeper) late() bool {
+	if k.past() {
+		k.lose(errLeaseFenced)
+	}
+	return k.lost()
+}
+
+// leasedJournal is the Journal a pass is given: the pass asks it, last before it
+// calls the body, whether the lease still has time (JudgeLease). Once the body
+// runs, only the keeper's loop fences it.
+type leasedJournal struct {
+	bounding
+	k *keeper
+}
+
+// JudgeLease cancels the pass's ctx, before it returns, when the fence has come.
+func (j leasedJournal) JudgeLease() { j.k.late() }
 
 // loop renews at ok + lease/3 and, after a failed renewal, again every
 // lease/12, never past the fence: a store that refuses at once is not sent a
@@ -59,8 +94,7 @@ func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok tim
 	next := ok.Add(d / 3)
 	for {
 		now := e.opt.clock.Now()
-		fence := ok.Add(d - k.margin(d))
-		k.fence = fence
+		fence := k.setFence(ok, d)
 		wait := min(next.Sub(now), fence.Sub(now))
 		t := e.opt.clock.NewTimer(max(wait, 0))
 		select {
@@ -69,8 +103,7 @@ func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok tim
 			return
 		case <-t.C():
 		}
-		if !e.opt.clock.Now().Before(fence) {
-			k.lose(errLeaseFenced)
+		if k.late() {
 			return
 		}
 		done, renewed := k.renew(e, run, lease, d, fence, &ok)
@@ -87,8 +120,10 @@ func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok tim
 // renew sends one renewal, bounded by the fence: a call that hangs (a store
 // cut off by the network), whether it honours its ctx or not, is given up when
 // the fence comes, and the pass is fenced, so it stops before the store lets
-// another worker take the run (6.5). It reports whether the keeper is done (the lease was lost or
-// fenced) and whether the renewal succeeded.
+// another worker take the run (6.5). So is one whose answer comes at the fence
+// or after it, whatever it says: the pass may have found itself late already. It
+// reports whether the keeper is done (the lease was lost or fenced) and whether
+// the renewal succeeded.
 func (k *keeper) renew(e *Engine, run workflow.RunID, lease journal.Lease, d time.Duration, fence time.Time, ok *time.Time) (done, renewed bool) {
 	sent := e.opt.clock.Now()
 	rctx, stop := context.WithTimeout(k.base, fence.Sub(sent))
@@ -98,13 +133,13 @@ func (k *keeper) renew(e *Engine, run workflow.RunID, lease journal.Lease, d tim
 		err    error
 	}
 	ans := make(chan answer, 1)
+	late := e.opt.clock.NewTimer(fence.Sub(sent)) // before the call, whose time it must not add to its own
+	defer late.Stop()
 	go func() { // apart, since a call that ignores its ctx would hold up the fence
 		var a answer
 		a.err = guard("Renew", func() (err error) { a.cancel, err = e.be.Renew(rctx, run, lease, d); return err })
 		ans <- a
 	}()
-	late := e.opt.clock.NewTimer(fence.Sub(sent))
-	defer late.Stop()
 	var cancel bool
 	var err error
 	select {
@@ -119,7 +154,7 @@ func (k *keeper) renew(e *Engine, run workflow.RunID, lease journal.Lease, d tim
 	case errors.Is(err, journal.ErrLeaseLost), errors.Is(err, workflow.ErrNotFound):
 		k.lose(journal.ErrLeaseLost)
 		return true, false
-	case err != nil && (errors.Is(rctx.Err(), context.DeadlineExceeded) || !e.opt.clock.Now().Before(fence)):
+	case k.past(), err != nil && errors.Is(rctx.Err(), context.DeadlineExceeded):
 		k.lose(errLeaseFenced) // the renewal ran into the fence
 		return true, false
 	case err != nil:
