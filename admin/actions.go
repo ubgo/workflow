@@ -117,6 +117,8 @@ type Auth[P any] struct {
 	// a version, a signal, a pause target, a reset, a prune), the body is
 	// read first, bounded by WithMaxBody, unknown fields refused, and a body
 	// that does not decode is answered 400 and audited without an action.
+	// Its ctx ends with the client's request, a read's also after
+	// WithReadTimeout.
 	Authorize func(ctx context.Context, req Request[P]) error
 	// Name is how a caller is named in a flow's version log; nil: "admin".
 	Name func(P) string

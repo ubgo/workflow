@@ -28,10 +28,14 @@ const (
 	CodeUnsupported  = "unsupported"
 	CodeTooLarge     = "too_large"
 	CodeInternal     = "internal"
+	CodeTimeout      = "timeout" // a read that took longer than WithReadTimeout
 )
 
 // DefaultMaxBody bounds a write's JSON body.
 const DefaultMaxBody = 1 << 20
+
+// DefaultReadTimeout is how long a read may take (WithReadTimeout).
+const DefaultReadTimeout = 30 * time.Second
 
 // HandlerOption is an option of NewHandler.
 type HandlerOption func(*handlerConfig)
@@ -46,6 +50,7 @@ type handlerConfig struct {
 	cursorKey []byte
 	cursor    *cursorSealer
 	prune     int // the checked prune's bound (WithPruneBound)
+	read      time.Duration
 }
 
 // WithCursorKey sets the key that seals every list cursor. It is required with an Authorize and must
@@ -69,6 +74,15 @@ func WithLogger(l *slog.Logger) HandlerOption {
 
 // WithMaxBody bounds a write's JSON body; 0: DefaultMaxBody.
 func WithMaxBody(n int64) HandlerOption { return func(c *handlerConfig) { c.maxBody = n } }
+
+// WithReadTimeout bounds one read (GET or HEAD), so that a store that hangs
+// gives an error and not a page that loads for ever: the ctx that Identify,
+// Authorize and the store are given ends after d, and the read is answered
+// 504 with CodeTimeout. What does not listen to its ctx is not cut off: on
+// SQLite a statement that has begun runs to its end. Zero or less:
+// DefaultReadTimeout. A write has no bound of its own: cut off, nobody could
+// say whether it happened.
+func WithReadTimeout(d time.Duration) HandlerOption { return func(c *handlerConfig) { c.read = d } }
 
 // WithAudit sends every write, allowed or refused, to sink: a write refused
 // before its action is known (the API closed, no identity, not JSON, a
@@ -119,6 +133,9 @@ func NewHandler[P any](a *Admin, auth Auth[P], opts ...HandlerOption) (http.Hand
 	if cfg.maxBody <= 0 {
 		cfg.maxBody = DefaultMaxBody
 	}
+	if cfg.read <= 0 {
+		cfg.read = DefaultReadTimeout
+	}
 	if cfg.clock == nil {
 		cfg.clock = clock.Real{}
 	}
@@ -165,6 +182,14 @@ func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.audit(r, &call[P]{anon: true, err: "the admin API is closed"}, http.StatusForbidden)
 		}
 		return
+	}
+	if !write {
+		ctx, cancel := context.WithTimeout(r.Context(), h.cfg.read)
+		defer cancel()
+		r = r.WithContext(ctx)
+		w = &readAnswer{ResponseWriter: w, ctx: ctx, late: func() {
+			h.cfg.log.Error("admin: a read took too long", "path", r.URL.Path, "limit", h.cfg.read)
+		}}
 	}
 	who, err := h.identify(r)
 	if err != nil {

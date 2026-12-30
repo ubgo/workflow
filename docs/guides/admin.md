@@ -31,6 +31,7 @@ func mount(mux *http.ServeMux, eng *engine.Engine, login func(*http.Request) (Pe
 - **Mount it twice**, for `/admin` and for `/admin/`, both with the prefix cut off. Then it works with and without the slash at the end.
 - **The engine is one of your web process.** It needs no worker. One with [`StartOnly`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StartOnly) will do.
 - **[`WithCursorKey`](https://pkg.go.dev/github.com/ubgo/workflow/admin#WithCursorKey) is a secret** of at least 32 random bytes. It seals the links from one page of a list to the next. All your web processes need the same one. Keep it where you keep your other secrets.
+- **A page that gets no answer from the store ends with an error** after 30 seconds: 504, with the code `timeout`. Never with half of the runs. [`WithReadTimeout`](https://pkg.go.dev/github.com/ubgo/workflow/admin#WithReadTimeout) sets another time.
 
 What the page shows, it gets from a JSON API beside it. The command `workflow` uses the same API, so a rule you write holds for both.
 
