@@ -426,7 +426,7 @@ func canonicalList[In any](ins []In) (canons []json.RawMessage, list []byte, err
 
 // saveGroup names the children of a Spawn and saves the record of a new one as
 // running. Every item is checked before that save, and that save comes before
-// any child starts: a Spawn that fails here started nothing.
+// any child starts: a new Spawn that fails here started nothing.
 func (p *pass) saveGroup(m match, c call, detached bool, canons []json.RawMessage) (journal.Record, []journal.SpawnItem, error) {
 	r := m.rec
 	if !m.found {

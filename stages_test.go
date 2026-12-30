@@ -134,6 +134,12 @@ func TestTheOrderOfACall(t *testing.T) {
 			return err
 		}
 	}
+	spawnPay := func(*steps) func(workflow.Ctx) error {
+		return func(ctx workflow.Ctx) error {
+			_, err := workflow.Spawn(ctx, "pay", kid, []string{"a"})
+			return err
+		}
+	}
 	next := func(*steps) func(workflow.Ctx) error {
 		return func(ctx workflow.Ctx) error { return workflow.Ref[string, string]("f").ContinueAsNew(ctx, "y") }
 	}
@@ -198,6 +204,8 @@ func TestTheOrderOfACall(t *testing.T) {
 			log: "hash, clock, put retry", end: "waiting", err: "<nil>"},
 		{name: "stopped while the input is hashed", calls: do, at: faults{"hash 1": stopAndFail},
 			log: "hash", end: "cancelled", err: "workflow: the pass was stopped: workflow: run cancelled"},
+		{name: "another call in place of one not hashed", calls: spawnPay, first: do, before: faults{"hash 1": down}, at: faults{"hash 1": down},
+			log: "read", end: "changed", err: "pay#0"},
 		{name: "a call after the body was one", calls: afterKey(do), beside: true,
 			log: "", end: "failed", err: "workflow: misuse: do pay after the body called CallKey outside a call: that belongs to a plain job; make it inside a Do or Run"},
 		{name: "a wrong call of a stopped pass", calls: wrongID,
@@ -290,5 +298,45 @@ func TestTheOrderOfACall(t *testing.T) {
 				t.Errorf("%s\nended %s: %v\nwant\n%s\nended %s: %s", log, res.End, got, c.log, c.end, c.err)
 			}
 		})
+	}
+}
+
+// sentStarter keeps the children it was asked to start.
+type sentStarter struct {
+	stepStarter
+	items []journal.SpawnItem
+}
+
+func (h *sentStarter) StartChildren(_ context.Context, r journal.SpawnRequest) error {
+	h.items = r.Items
+	return nil
+}
+
+// A child that is owed (an attempt before gave something back) and is asked for
+// again is made: the run does not stop for an operator.
+func TestAGroupMakesAgainWhatIsOwed(t *testing.T) {
+	kid := workflow.Define("kid", func(workflow.Ctx, string) (string, error) { return "", nil })
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		_, err := workflow.Spawn(ctx, "kids", kid, []string{"a"})
+		return "out", err
+	})
+	pass := func(owed ...journal.OwedCall) (journal.PassResult, []journal.SpawnItem) {
+		st, now := journal.NewMemoryJournal(), time.Unix(1000, 0)
+		b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), Now: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Instance, b.Owed = "i", owed
+		s := &steps{seen: map[string]int{}}
+		h := &sentStarter{stepStarter: stepStarter{s}}
+		res := fl.Pass(bg, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Now: now, Codec: stepCodec{codec.JSON(), s}, Starter: h})
+		return res, h.items
+	}
+	_, sent := pass()
+	if len(sent) != 1 {
+		t.Fatalf("%d children were started", len(sent))
+	}
+	if res, _ := pass(journal.OwedCall{Key: "kids#0", Request: sent[0].Identity, Attempt: 1}); res.End != journal.PassDone {
+		t.Errorf("made again: %s, %v", res.End, res.Err)
 	}
 }
