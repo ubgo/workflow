@@ -1,8 +1,10 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -44,26 +46,30 @@ func (b *Backend) holders(key string) int {
 	return n
 }
 
-// waiters returns the question whether the claim passes over a run: the key it
-// was refused for still has no free slot, and its time to ask again has not
-// come. outside is the HeldOutside count of its refusal, which only its RecheckAt
-// reads again. The holders of a key are counted once, however many runs wait
-// for it, so the question is good for one call under one lock.
-func (b *Backend) waiters(now time.Time) func(*meta) bool {
+// waiters returns the question what a full key does to a run: whether the
+// claim passes over it, since the key it was refused for still has no free slot
+// and its time to ask again has not come, and, when that time has come, since
+// when it may ask. outside is the HeldOutside count of its refusal, which only its
+// RecheckAt reads again. The holders of a key are counted once, however many runs
+// wait for it, so the question is good for one call under one lock.
+func (b *Backend) waiters(now time.Time) func(*meta) (waits bool, asks time.Time) {
 	held := map[string]int{}
-	return func(m *meta) bool {
+	return func(m *meta) (bool, time.Time) {
 		row := b.limits[m.blocked]
-		if m.blocked == "" || row == nil || !row.set || (!m.recheck.IsZero() && !now.Before(m.recheck)) {
-			return false
+		if m.blocked == "" || row == nil || !row.set {
+			return false, time.Time{}
 		}
 		n, capped := row.max.N()
 		if !capped {
-			return false
+			return false, time.Time{}
 		}
 		if _, ok := held[m.blocked]; !ok {
 			held[m.blocked] = b.holders(m.blocked)
 		}
-		return held[m.blocked]+m.outside >= n
+		if held[m.blocked]+m.outside < n {
+			return false, time.Time{}
+		}
+		return m.recheck.IsZero() || now.Before(m.recheck), m.recheck
 	}
 }
 
@@ -77,7 +83,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journa
 	}
 	m := b.meta[a.Run]
 	keys := append(clone(a.Keys), m.reserved...)
-	m.limits = keys
+	m.limits, m.namedPin, m.namedGen = keys, st.Pin, st.Generation
 	for k := range m.held { // a key the run no longer names is given back
 		if !slices.ContainsFunc(keys, func(l journal.LimitKey) bool { return l.Key == k }) {
 			delete(m.held, k)
@@ -132,26 +138,30 @@ func (b *Backend) refusedHolder(key string) bool {
 	return false
 }
 
-// waitToo makes every run beside the refused one (the same queue, needs, flow
-// and priority: where the next claim looks) that would be refused for the same
-// full key wait for it too, so a long backlog of one key does not go through the claim
-// run by run before a run of another key gets there (design 6.8). A run that
+// waitToo makes every run beside the refused one (the same queue, needs, flow,
+// version and priority: where the next claim looks) that would be refused for
+// the same full key wait for it too, so a long backlog of one key does not go
+// through the claim run by run before a run of another key gets there (design 6.8). A run that
 // holds a slot is left alone: only its own admission says what it gives back.
 // So is one refused for another key, which a free slot of that key may have
-// just made due.
+// just made due. And so is one whose version or generation changed since
+// its keys were noted: they may be others now.
 func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta) {
 	now := b.clock.Now()
 	waits := b.waiters(now)
 	for id, m := range b.meta {
 		st := b.runs[id]
-		if st.Flow != run.Flow || m.queue != refused.queue || m.priority != refused.priority || !sameNeeds(st, run) {
+		if st.Flow != run.Flow || st.Pin != run.Pin || m.namedPin != st.Pin || m.namedGen != st.Generation || m.queue != refused.queue || m.priority != refused.priority || !sameNeeds(st, run) {
 			continue
 		}
 		if m == refused || st.Status != journal.RunQueued || len(m.held) > 0 || (m.blocked != "" && m.blocked != key) || !b.runnable(st, now) ||
 			b.paused[engine.PauseTarget{Flow: st.Flow}] || b.paused[engine.PauseTarget{Queue: m.queue}] {
 			continue
 		}
-		if slices.ContainsFunc(m.limits, func(l journal.LimitKey) bool { return l.Key == key }) && !waits(m) {
+		if slices.ContainsFunc(m.limits, func(l journal.LimitKey) bool { return l.Key == key }) {
+			if already, _ := waits(m); already {
+				continue
+			}
 			m.blocked, m.recheck, m.outside = key, refused.recheck, refused.outside
 		}
 	}
@@ -195,6 +205,53 @@ func (b *Backend) Holding(_ context.Context, key string) (int, engine.Limit, err
 	defer b.mu.Unlock()
 	n, l := b.holdingLocked(key)
 	return n, l, nil
+}
+
+// Holders implements engine.Limiter.
+func (b *Backend) Holders(_ context.Context, key string, n int) ([]engine.RunRow, int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []engine.RunRow
+	total := 0
+	for _, id := range b.sortedIDs() {
+		if !b.meta[id].held[key] {
+			continue
+		}
+		if total++; len(out) < n {
+			out = append(out, b.row(b.runs[id]))
+		}
+	}
+	return out, total, nil
+}
+
+// Waiters implements engine.Limiter: the keys in text order.
+func (b *Backend) Waiters(_ context.Context, after string, n int) ([]engine.RunRow, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	first := map[string]*journal.RunState{}
+	for id, m := range b.meta {
+		st := b.runs[id]
+		if m.blocked <= after || st.Status != journal.RunQueued {
+			continue
+		}
+		if old := first[m.blocked]; old == nil || b.before(st, old) {
+			first[m.blocked] = st
+		}
+	}
+	var out []engine.RunRow
+	for _, key := range slices.Sorted(maps.Keys(first)) {
+		if len(out) == n {
+			break
+		}
+		out = append(out, b.row(first[key]))
+	}
+	return out, nil
+}
+
+// before is the claim's order of two runs that wait for one key.
+func (b *Backend) before(x, y *journal.RunState) bool {
+	mx, my := b.meta[x.Run], b.meta[y.Run]
+	return cmp.Or(cmp.Compare(my.priority, mx.priority), x.DueAt.Compare(y.DueAt), cmp.Compare(mx.seq, my.seq)) < 0
 }
 
 // skipWhenFull refuses a new run, in Create's write, when a SkipWhenFull

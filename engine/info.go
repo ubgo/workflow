@@ -17,15 +17,23 @@ func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInf
 	if err != nil {
 		return workflow.RunInfo{}, err
 	}
-	return infoOf(row), nil
+	return infoOf(row), nil // who holds a full limit is LimitWait's answer
 }
 
 // infoOf describes a run from its row.
 func infoOf(row RunRow) workflow.RunInfo {
 	return workflow.RunInfo{Ref: workflow.RunRef{Flow: row.Flow, ID: row.ID}, Flow: row.Flow, Version: row.Version, Tick: row.Tick.UTC(),
 		Labels: row.Labels, Generation: row.Generation, PrevPin: row.PrevPin, Instance: row.Instance, Attempt: row.Attempt, Pin: row.Pin,
-		Status: row.Status, WaitingFor: waitingFor(row.Waits), NextAt: row.DueAt, Records: row.Records, Progress: row.Progress,
+		Status: row.Status, WaitingFor: waitsFor(row), NextAt: row.DueAt, Records: row.Records, Progress: row.Progress,
 		Created: row.Created, Ended: row.Ended}
+}
+
+// waitsFor says what a run waits for, a full limit first.
+func waitsFor(row RunRow) string {
+	if row.FullKey != "" {
+		return "a slot of limit " + row.FullKey
+	}
+	return waitingFor(row.Waits)
 }
 
 // waitingFor says what a parked run waits for, in words.

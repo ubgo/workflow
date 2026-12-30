@@ -97,10 +97,11 @@ func (b *Backend) endDead(ctx context.Context, now time.Time) ([]journal.Change,
 }
 
 // due are the runs a claim may take, by priority, then by how long each has been
-// due. Runs due at the same instant, which a fake clock makes, go in the order
-// they were made.
+// due, or, while its key is still full, since when it may ask again. Runs due at
+// the same instant, which a fake clock makes, go in the order they were made.
 func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunState {
 	var out []*journal.RunState
+	since := map[workflow.RunID]time.Time{}
 	waits := b.waiters(now)
 	for id, st := range b.runs {
 		f, ok := req.Flows[st.Flow]
@@ -114,8 +115,13 @@ func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunStat
 		if len(req.Queues) > 0 && !slices.Contains(req.Queues, m.queue) {
 			continue
 		}
-		if waits(m) {
+		waiting, asks := waits(m)
+		if waiting {
 			continue
+		}
+		since[id] = b.dueSince(st)
+		if asks.After(since[id]) { // at its old place it would come before the others at every recheck
+			since[id] = asks
 		}
 		out = append(out, st)
 	}
@@ -124,7 +130,7 @@ func (b *Backend) due(req engine.ClaimRequest, now time.Time) []*journal.RunStat
 		if x.priority != y.priority {
 			return x.priority > y.priority
 		}
-		if dx, dy := b.dueSince(out[i]), b.dueSince(out[j]); !dx.Equal(dy) {
+		if dx, dy := since[out[i].Run], since[out[j].Run]; !dx.Equal(dy) {
 			return dx.Before(dy)
 		}
 		return x.seq < y.seq

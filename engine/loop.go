@@ -36,7 +36,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		w.mu.Unlock()
 		w.looped.Notify() // an Idle waiting on this worker returns
 	}()
-	hk := housekeeping{next: w.e.opt.clock.Now().Add(housekeepEvery), unserved: map[versionKey]bool{}}
+	hk := housekeeping{next: w.e.opt.clock.Now().Add(housekeepEvery), unserved: map[versionKey]bool{}, blocked: map[string]bool{}}
 	for {
 		wake, wakes := w.e.wake.next()
 		freed, frees := w.freed.next()
@@ -134,6 +134,7 @@ const (
 type housekeeping struct {
 	next     time.Time
 	unserved map[versionKey]bool
+	blocked  map[string]bool // limit keys and holders already warned of
 }
 
 // housekeep prunes and reports unserved runs when a round is due.
@@ -146,6 +147,7 @@ func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
 	defer w.e.recovered("housekeeping", nil) // a panic skips the round: the next comes as usual
 	w.prune(ctx)
 	w.reportUnserved(ctx, hk.unserved)
+	w.reportLimitWaits(ctx, hk.blocked)
 }
 
 // prune deletes final runs that ended more than the retention ago, by the

@@ -46,7 +46,7 @@ var versionFaults = []fault{
 		}}
 	}},
 	{"a version count does not say what is due", []string{"versions/counts-live-runs"}, always(on{count: func(c *engine.VersionCount) { c.OldestDue = time.Time{} }})},
-	{"Move writes nothing", []string{"move/pins-a-live-run", "limits/moved-run-waits-for-no-old-key"}, always(on{
+	{"Move writes nothing", []string{"limits/a-refusal-leaves-a-moved-run-alone", "move/pins-a-live-run", "limits/moved-run-waits-for-no-old-key"}, always(on{
 		move: func(context.Context, workflow.RunID, int) error { return nil }})},
 	{"MoveMatching writes nothing", []string{"move/matching-runs-up-to-n"}, always(on{
 		moveAll: func(context.Context, engine.MoveFilter, int, int) (int, error) { return 0, nil }})},

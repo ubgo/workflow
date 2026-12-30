@@ -338,6 +338,7 @@ type RunRow struct {
 	BodyUnsure    bool // an earlier try of it may have acted, and no later answer settles that
 	Declines      map[string]int
 	NeedsKey      []string
+	FullKey       string // queued: the full limit key it waits for, "" for none
 	// Waits is what the last pass that parked the run waits for. It stays set
 	// while the next pass runs: read it with Status RunWaiting.
 	Waits       []journal.Waiting
@@ -567,6 +568,15 @@ type Limiter interface {
 	// Limit (not Valid) when none is stored yet. It is a reading for an
 	// operator; a start is judged by Create alone.
 	Holding(ctx context.Context, key string) (n int, max Limit, err error)
+	// Holders lists up to n runs that hold a slot of the key now, by run id, and
+	// counts all of them.
+	Holders(ctx context.Context, key string, n int) ([]RunRow, int, error)
+	// Waiters gives, for up to n keys that runs wait for, the first of those
+	// runs (RunRow.FullKey is its key). The keys come in an order of the
+	// backend's own, from the one after `after`; "" starts at the first. A
+	// worker asks it at each housekeeping round, so its cost goes by the keys and
+	// not by the runs that wait.
+	Waiters(ctx context.Context, after string, n int) ([]RunRow, error)
 }
 
 // PauseTarget names a queue or a flow.

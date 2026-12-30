@@ -59,7 +59,7 @@ type RunInfo struct {
 	Attempts   []RunAttempt      // the attempts a reset ended, oldest first
 	Pin        int               // the version the run is pinned to
 	Status     RunStatus
-	WaitingFor string    // "signal approval", "retry 3 of 5 at 10:42", "child ..."
+	WaitingFor string    // "signal approval", "retry 3 of 5 at 10:42", "child ...", "a slot of limit account:7"
 	NextAt     time.Time // its next due time
 	Kept       int       // signals kept and not taken
 	Records    int       // saved records of the current attempt

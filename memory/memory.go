@@ -53,6 +53,8 @@ type meta struct {
 	queue    string
 	priority int
 	limits   []journal.LimitKey
+	namedPin int                // the version and the generation limits come from;
+	namedGen int                // 0 after a Move: the new version may name others
 	reserved []journal.LimitKey // the library's own slots it was created with
 	held     map[string]bool    // the limit keys whose slot the run holds
 	blocked  string             // a full key it waits for
@@ -163,6 +165,9 @@ func (b *Backend) row(st *journal.RunState) engine.RunRow {
 		Created: st.Created, Ended: st.Ended, ChangedBy: st.ChangedBy}
 	if m != nil {
 		r.KeepKey, r.LibraryKey, r.Tick, r.Queue, r.Priority, r.Source = m.keepKey, m.library, m.tick, m.queue, m.priority, m.source
+		if st.Status == journal.RunQueued {
+			r.FullKey = m.blocked
+		}
 		if st.Status == journal.RunRunning {
 			r.LeaseEnd, r.Node = m.leaseEnd, m.node
 		}
