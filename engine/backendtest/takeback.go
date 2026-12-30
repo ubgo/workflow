@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,13 +83,12 @@ func TakeBack(t *testing.T, h Harness) {
 	<-entered
 	over := time.Now().Add(step)
 	drained := make(chan error, 1)
-	go func() { drained <- first.Drain(context.Background()) }()
-	var next workflow.RunRef
-	poll(t, 20*time.Second, "the draining worker claims nothing", func() bool {
-		next = start(mine, eng)
-		done("the other process's run", start(theirs, other))
-		return status(next) == journal.RunQueued
-	})
+	noEnd := &askedCtx{Context: context.Background(), asked: make(chan struct{})}
+	go func() { drained <- first.Drain(noEnd) }()
+	<-noEnd.asked                                         // from here on the worker begins no claim
+	done("the other process's run", start(theirs, other)) // and one it had begun is over
+	next := start(mine, eng)
+	done("the other process's second run", start(theirs, other))
 	if s := status(long); s != journal.RunRunning {
 		t.Errorf("the running step's run is %s while its worker drains, want running", s)
 	}
@@ -108,4 +108,17 @@ func TakeBack(t *testing.T, h Harness) {
 	f.no("drain", peer.Drain(ctx))
 	f.no("the second worker", <-secondEnd)
 	f.no("the other process's worker", <-peerEnd)
+}
+
+// askedCtx never ends, and says when it is first asked whether it did: Drain
+// asks once it has stopped the claims.
+type askedCtx struct {
+	context.Context
+	once  sync.Once
+	asked chan struct{}
+}
+
+func (c *askedCtx) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.asked) })
+	return nil
 }
