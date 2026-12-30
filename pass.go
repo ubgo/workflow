@@ -682,7 +682,6 @@ func (p *pass) stoppedAt(out journal.PassResult, fault error) journal.PassResult
 			res.Anchor = p.anchor(err)
 		}
 		if res.End == journal.PassLost {
-			res.GaveBack = isGiveBack(err)
 			var missing *journal.MissingKeyError
 			if errors.As(err, &missing) {
 				res.NeedsKey = []string{missing.Need}
@@ -724,7 +723,6 @@ func (p *pass) returned(out journal.PassResult, plain []byte) journal.PassResult
 		case p.flowCall == "": // the job's work is done, and its result is not kept
 			return p.jobFailed(out, unsealedError(err))
 		case isGiveBack(err): // every call is saved: the next pass only returns again
-			out.GaveBack = true
 			return p.endedAs(out, journal.PassLost, err)
 		}
 		return p.endedAs(out, journal.PassFailed, err)

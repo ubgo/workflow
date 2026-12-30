@@ -89,11 +89,7 @@ type PassResult struct {
 	Reached  []string // the records the pass reached, in order
 	Continue *Continue
 	Progress []byte
-	// GaveBack, with PassLost: the codec could not work, now or on this host. A
-	// host gives the run back for later, so an outage does not run it in
-	// circles. NeedsKey is what it lacks (Settlement).
-	GaveBack bool
-	NeedsKey []string
+	NeedsKey []string // with PassLost: the codec or key this host lacks (Settlement)
 	// A plain job's body.
 	BodyTries, BodySnoozes int
 	BodyDefinite           bool
