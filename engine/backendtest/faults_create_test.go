@@ -204,7 +204,7 @@ var childFaults = []fault{
 	}},
 	{"a reset refused for a taken end says nothing", []string{"group/take-back-after-done-refused", "reset/child-alone-withdraws-its-end"},
 		always(on{forgives: "Reset"})},
-	{"a resume refused for a taken end says nothing", []string{"reset/child-alone-withdraws-its-end", "resume/failed-and-changed-only"}, always(on{forgives: "Resume"})},
+	{"a resume refused for a taken end says nothing", []string{"reset/child-alone-withdraws-its-end", "resume/failed-and-changed-only", "child/is-not-resumed-after-a-refund-above"}, always(on{forgives: "Resume"})},
 }
 
 // childEndsWake delivers a child's end as a signal like any other.

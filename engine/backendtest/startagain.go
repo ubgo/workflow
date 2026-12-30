@@ -16,6 +16,7 @@ func init() {
 	register("child/still-running-is-not-taken-over", againRunning)
 	register("child/signals-taken-are-offered-again", againSignals)
 	register("child/goes-no-further-after-a-refund", againForward)
+	register("child/is-not-resumed-after-a-refund-above", resumeForward)
 	register("child/pruned-starts-nothing", againPruned)
 	register("child/started-again-keeps-its-side-of-a-ramp", againRamp)
 	register("child/dead-and-cancelled-ends-at-any-claim", deadEnds)
@@ -240,6 +241,38 @@ func againForward(t *testing.T, h Harness) {
 			f.is(fmt.Sprintf("the reset %+v of the parent, over a refund that is %s", req, name), only(f.be.Reset(f.ctx, fam.parent, l, req)), journal.ErrMisuse)
 			f.no("give the parent back", only(f.be.Settle(f.ctx, l, journal.Settlement{Run: fam.parent, Abandon: true})))
 		}
+	}
+}
+
+// resumeForward: a child that stopped as changed goes on when it is resumed, but
+// not after its parent gave back what the call did, or may have: it would do work
+// that nobody gives back any more.
+func resumeForward(t *testing.T, h Harness) {
+	for name, void := range map[string]*journal.Record{
+		"nothing": nil,
+		"done":    {Status: journal.StatusDone, Definite: true},
+		"unknown": {Status: journal.StatusFailed},
+	} {
+		f := newFixture(t, h)
+		p := f.claimOne("parent", f.one("parent"))
+		child := f.callTo(p, "pay#0", "child", "kid", nil).ID
+		kid := f.claimOne("child", child)
+		f.no("put", f.be.Put(f.ctx, child, kid.Lease, journal.Record{Key: "charge#0", ID: "charge", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Definite: true, Attempt: 1, Keyed: true,
+			Request: kid.Row.Instance + "/charge~h1#0"}))
+		if void != nil {
+			void.Key, void.ID, void.Kind, void.Action, void.Attempt, void.Keyed = "void#0", "void", journal.KindDo, "void", 1, true
+			void.Request, void.Compensates = p.Row.Instance+"/void~h1#0", "pay#0"
+			f.no("put", f.be.Put(f.ctx, p.Row.ID, p.Lease, *void))
+		}
+		f.settle(kid, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "other code"}})
+		_, err := f.be.Resume(f.ctx, child)
+		if void == nil {
+			f.no("resume a changed child", err)
+			f.status(child, workflow.StatusQueued)
+			continue
+		}
+		f.is("resume a child whose call was given back: "+name, err, journal.ErrMisuse)
+		f.status(child, workflow.StatusChanged)
 	}
 }
 

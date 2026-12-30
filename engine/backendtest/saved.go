@@ -195,7 +195,8 @@ func savedGeneration(t *testing.T, h Harness) {
 // savedOwed: a refund whose reply was lost stays in the history of its run. A
 // pass of the next attempt is told to make it again as it was, a reset that
 // would go back over it is refused, and so it is while no newer record says it.
-// A run started by a call that gives something back owes all that it did.
+// A run started by a call that gives something back owes all that it did, and is
+// not started again after it did something without a key.
 func savedOwed(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.one("order")
@@ -243,6 +244,19 @@ func savedOwed(t *testing.T, h Harness) {
 	if !slices.Equal(kid.Begun.Owed, want) {
 		t.Fatalf("the refund's run is told that it owes %+v, want %+v", kid.Begun.Owed, want)
 	}
+	// Its parent asks for it again. Meanwhile it did something that no key can
+	// match, so the write that would start it again refuses: it could give back twice.
+	f.no("put", f.be.Put(f.ctx, cr.ID, kid.Lease, at(kid, "bank#0", journal.StatusFailed, "")))
+	f.reset(fam.parent, journal.ResetRequest{From: "pay#0"})
+	c = f.claimOne("parent", fam.parent)
+	call.Attempt = c.Row.Attempt
+	f.no("put", f.be.Put(f.ctx, fam.parent, c.Lease, call))
+	bare := at(kid, "cash#0", journal.StatusFailed, "")
+	bare.Keyed = false
+	f.no("put", f.be.Put(f.ctx, cr.ID, kid.Lease, bare))
+	f.settle(kid, failed)
+	_, err = f.callAgain(c, nil)
+	f.is("a refund's run started again after it did something without a key", err, journal.ErrUnsettled)
 }
 
 // savedDead: claims answer the end of every dead run that was asked to cancel,
