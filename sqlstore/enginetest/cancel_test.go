@@ -25,7 +25,6 @@ func TestCancelledWritesFreeTheStore(t *testing.T) {
 				defer wg.Done()
 				for i := range 150 {
 					ctx, cancel := context.WithCancel(context.Background())
-					// The ctx ends at some moment inside the write.
 					go func() { time.Sleep(time.Duration(rand.IntN(400)) * time.Microsecond); cancel() }()
 					_, _ = be.Create(ctx, engine.NewRun{ID: journal.NewRunID(), Flow: "f", Key: "", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"})
 					_ = g

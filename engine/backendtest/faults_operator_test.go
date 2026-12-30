@@ -40,7 +40,7 @@ var operatorFaults = []fault{
 		}}
 	}},
 	{"a late operator still writes", []string{"operator/late-writes-are-refused", "reset/ends-the-lease-it-ran-under"}, lateOperator},
-	{"a claim takes a run an operator holds", []string{"operator/held-run-is-not-claimed"}, func(b *memory.Backend) on {
+	{"a claim takes a run an operator holds", []string{"limits/a-run-an-operator-holds-is-offered-nothing", "operator/held-run-is-not-claimed"}, func(b *memory.Backend) on {
 		h := holds{}
 		return on{acquire: h.acquire(b), claim: func(ctx context.Context, r engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
 			h.giveBack(ctx, b)

@@ -241,7 +241,9 @@ func (x *sqlTx) freed(hash string) {
 // An admission that takes the slot it was offered changes nothing for the others.
 // A worker that dies in between leaves the offer with its run until the lease
 // ends; the claim that takes that run on is one that could have taken any waiter
-// of its part. A pause covers whole parts, so it takes no offer from another.
+// of its part. So a write after which no such claim can take the run passes the
+// offer on: a move to another version (move), and a claim that cannot read it
+// (passOver). A pause covers whole parts, so it takes no offer from another.
 //
 // The key's row is locked first, so the count of its slots holds until the
 // commit. From then on this never waits for a waiter's row: a write that holds
@@ -260,9 +262,10 @@ func (x *sqlTx) wakeBlocked() error {
 }
 
 // waitersSQL are the waiters of one key in one part, first come first, to be
-// followed by the bounds of the read.
+// followed by the bounds of the read. One an operator holds cannot take a slot:
+// it is due when that lease ends (claimTimes), and its return wakes the key.
 func (s *Store) waitersSQL(cols string) string {
-	return "SELECT " + cols + " FROM " + s.name(tblRuns) + " WHERE blocked = ? AND paused = 0 AND part = ? AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT ?"
+	return "SELECT " + cols + " FROM " + s.name(tblRuns) + " WHERE blocked = ? AND paused = 0 AND part = ? AND wake_at IS NOT NULL AND lease_until = 0 ORDER BY rank, wake_at, id LIMIT ?"
 }
 
 // offer is wakeBlocked for one key. With fewer the key may have fewer slots to
@@ -288,18 +291,20 @@ func (x *sqlTx) offer(k string, fewer bool) error {
 		if capped {
 			n = max(free-taken, 0)
 		}
+		// Taken back before it is offered: a waiter whose row another write lets go
+		// of in between then has an offer too many. The other way round it has none.
+		if fewer {
+			q := s.sql(update + recheckedSQL + " WHERE claim_at = wake_at AND id IN (" + s.waitersSQL("id") + " OFFSET ?" + skip + ")")
+			if _, err := x.tx.ExecContext(x.ctx, q, k, part, takeBackMax, n); err != nil {
+				return err
+			}
+		}
 		if n > 0 {
 			missed, err := x.offerFirst(s.sql(update+s.claimSQL()+" WHERE id IN ("+s.waitersSQL("id")+skip+")"), k, part, n)
 			if err != nil {
 				return err
 			}
 			passed = passed || missed
-		}
-		if fewer {
-			q := s.sql(update + recheckedSQL + " WHERE claim_at = wake_at AND id IN (" + s.waitersSQL("id") + " OFFSET ?" + skip + ")")
-			if _, err := x.tx.ExecContext(x.ctx, q, k, part, takeBackMax, n); err != nil {
-				return err
-			}
 		}
 	}
 	if passed {
@@ -546,28 +551,51 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 		}
 		return false, x.giveWay(a.Run, rows[i].hash, named)
 	}
-	s := x.s
+	return true, x.takeSlots(a.Run, rows, named, offered)
+}
+
+// takeSlots counts the run against each key it holds no slot of yet, whose rows
+// are locked and have room. offered is the key a claim took the run for.
+func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*runLimit, offered string) error {
+	s, m := x.s, x.rows[run]
 	taken := map[string]bool{}
-	for i := range keys {
-		h := rows[i].hash
+	for _, r := range rows {
+		h := r.hash
 		if named[h].held || taken[h] { // a key named twice takes one slot
 			continue
 		}
 		taken[h] = true
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET held = held + 1 WHERE key_hash = ?"), h); err != nil {
-			return false, err
+		others, err := x.takeSlot(run, h)
+		if err != nil {
+			return err
 		}
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRunLimits)+" SET held = 1 WHERE run = ? AND key_hash = ?"), string(a.Run), h); err != nil {
-			return false, err
+		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRunLimits)+" SET held = 1 WHERE run = ? AND key_hash = ?"), string(run), h); err != nil {
+			return err
 		}
 		m.holds++
-		if h == offered && !rows[i].recapped {
+		switch _, capped := r.max.N(); {
+		case !capped:
+			x.freed(h) // no slot is gone, and one offer is: the next waiter has it
+		case h == offered && !r.recapped && !others:
 			delete(x.wake, h) // one slot and one offer fewer: the same as before for its other waiters
-			continue
+		default:
+			x.wake[h] = true // the slot taken may have been offered to a waiter
 		}
-		x.wake[h] = true // the slot taken may have been offered to a waiter
 	}
-	return true, nil
+	return nil
+}
+
+// takeSlot counts one slot more of the key, and reports whether runs of another
+// part than the run's wait for the key: the slot was offered to them too.
+func (x *sqlTx) takeSlot(run journal.RunID, hash string) (others bool, err error) {
+	s := x.s
+	st, m := x.runs[run], x.rows[run]
+	part := partOf(m.queue, needsOf(st), st.Flow, st.Pin)
+	waits := "EXISTS (SELECT 1 FROM " + s.name(tblRuns) + " WHERE blocked = ? AND paused = 0 AND part "
+	q := s.sql("UPDATE " + s.name(tblLimits) + " SET held = held + 1 WHERE key_hash = ? RETURNING CASE WHEN " + waits + "< ?) OR " + waits + "> ?) THEN 1 ELSE 0 END")
+	var n int
+	err = x.tx.QueryRowContext(x.ctx, q, hash, hash, part, hash, part).Scan(&n)
+	return n == 1, err
 }
 
 // setAside marks the runs due beside the refused one, run, that name the full

@@ -31,19 +31,22 @@ func (e *unreadableError) Unwrap() error { return e.err }
 // passOver moves an unreadable row's claim time passOverFor past now and
 // logs it, so the claims after it are not starved by it. The row stays on
 // the queue (its claim time is never cleared); of a run that waited for a
-// limit key it also clears that, and nothing else of it is written, since
+// limit key, or was taken for a slot of one, it also clears that, and nothing else of it is written, since
 // nothing else of it was read. The row is not tracked in x,
 // so the claim's own save never touches it.
 func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error {
 	s := b.s
-	var key sql.NullString
-	if err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT blocked FROM "+s.name(tblRuns)+" WHERE id = ?"), string(bad.run)).Scan(&key); err != nil {
+	var key, woken sql.NullString
+	if err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT blocked, woken FROM "+s.name(tblRuns)+" WHERE id = ?"), string(bad.run)).Scan(&key, &woken); err != nil {
 		return err
 	}
 	if key.Valid { // woken for a slot it will not take: it leaves the key's line, and the next is woken
 		x.wake[key.String] = true
 	}
-	q := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = ?, blocked = NULL, recheck_at = NULL WHERE id = ? AND claim_at IS NOT NULL")
+	if woken.Valid { // or a worker that died had taken it for one
+		x.wake[woken.String] = true
+	}
+	q := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = ?, blocked = NULL, woken = NULL, recheck_at = NULL WHERE id = ? AND claim_at IS NOT NULL")
 	if _, err := x.tx.ExecContext(x.ctx, q, nanos(now.Add(passOverFor)), string(bad.run)); err != nil {
 		return err
 	}

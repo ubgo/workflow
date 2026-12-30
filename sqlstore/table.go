@@ -920,7 +920,7 @@ func claimTimes(st *journal.RunState, m *rowMeta) rowTimes {
 	}
 	switch {
 	case m.paused || at.dead != nil: // endDead ends the second, no claim hands it out
-	case m.blocked != "":
+	case m.blocked != "" && (!st.Operator || m.leaseUntil == 0): // one an operator holds is due when that lease ends, whatever its key says
 		at.claim = rechecked(at.wake, m.recheck) // until the save offers it a slot (wakeBlocked)
 	default:
 		at.claim = at.wake

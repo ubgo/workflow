@@ -35,6 +35,7 @@ func (x *sqlTx) move(id workflow.RunID, version int) error {
 	m := x.rows[id]
 	m.stale = m.named // the body of the new version may name other keys, or none
 	m.unblock()
+	x.passWake(m) // of a dead worker: a slot was offered to the version the run leaves
 	return nil
 }
 
@@ -410,7 +411,7 @@ func (b *Backend) SetPaused(ctx context.Context, t engine.PauseTarget, paused bo
 		if _, err := x.tx.ExecContext(x.ctx, s.sql(q), arg); err != nil {
 			return err
 		}
-		q = "UPDATE " + r + " SET claim_at = CASE WHEN paused = 1 OR dead_at IS NOT NULL THEN NULL WHEN blocked IS NULL THEN wake_at ELSE " + recheckedSQL + " END WHERE " + cover
+		q = "UPDATE " + r + " SET claim_at = CASE WHEN paused = 1 OR dead_at IS NOT NULL THEN NULL WHEN blocked IS NULL OR lease_until > 0 THEN wake_at ELSE " + recheckedSQL + " END WHERE " + cover
 		res, err := x.tx.ExecContext(x.ctx, s.sql(q), arg)
 		if err != nil {
 			return err

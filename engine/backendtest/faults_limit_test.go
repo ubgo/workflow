@@ -116,7 +116,7 @@ var limitFaults = []fault{
 		a.Max = caps
 	})},
 	{"a MaxOf answer is ignored", []string{"limits/maxof-typed-answers", "limits/a-cap-raised-at-admission-frees-the-others"}, admission(func(a *engine.Admission) { a.Max = nil })},
-	{"SetLimit writes nothing", []string{"limits/set-limit-frees-the-waiters", "limits/a-cap-says-where-it-came-from", "create/skip-when-full-reads-the-stored-cap"},
+	{"SetLimit writes nothing", []string{"limits/set-limit-frees-the-waiters", "limits/a-cap-says-where-it-came-from", "limits/a-lifted-cap-frees-every-waiter", "create/skip-when-full-reads-the-stored-cap"},
 		always(on{nothing: "SetLimit"})},
 	{"keys are admitted one by one", []string{"limits/admit-takes-all-or-none"}, func(b *memory.Backend) on {
 		return on{admit: func(ctx context.Context, a engine.Admission) (bool, []journal.Change, error) {
@@ -150,7 +150,7 @@ var limitFaults = []fault{
 			return cs, ch, err
 		}}
 	}},
-	{"a free slot is offered to every waiter", []string{"limits/a-free-slot-is-offered-once"}, func(b *memory.Backend) on {
+	{"a free slot is offered to every waiter", []string{"limits/a-free-slot-is-offered-once", "limits/a-taken-slot-is-offered-to-no-other-flow"}, func(b *memory.Backend) on {
 		var full engine.Limit
 		var key string
 		return on{
@@ -194,6 +194,7 @@ var limitFaults = []fault{
 	{"the library's own keys are dropped", []string{"limits/reserved-keys-come-from-create"}, newRun(func(r *engine.NewRun) {
 		r.Limits = slices.DeleteFunc(slices.Clone(r.Limits), func(k journal.LimitKey) bool { return strings.HasPrefix(k.Key, "~") })
 	})},
+	{"a move that says yes moves nothing", []string{"limits/a-moved-run-leaves-its-offer"}, always(on{move: func(context.Context, workflow.RunID, int) error { return nil }})},
 	{"a moved run still waits for its old key", []string{"limits/moved-run-waits-for-no-old-key"}, func(b *memory.Backend) on {
 		return on{move: func(ctx context.Context, id workflow.RunID, version int) error {
 			err := b.Move(ctx, id, version)

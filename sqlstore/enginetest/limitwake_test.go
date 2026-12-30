@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
@@ -26,11 +27,11 @@ type wakeRig struct {
 	be  *sqlstore.Backend
 }
 
-func newWakeRig(t *testing.T, e enginetest.Engine) *wakeRig {
+func newWakeRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *wakeRig {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	loc := e.Loc(t)
-	s := e.Open(t, loc)
+	s := e.Open(t, loc, opts...)
 	return &wakeRig{t: t, ctx: ctx, e: e, loc: loc, s: s, be: s.Backend()}
 }
 
@@ -379,4 +380,75 @@ func TestUnreadableWaitersHideNoOther(t *testing.T) {
 		}
 		t.Fatal("the healthy waiter is never claimable behind the damaged ones")
 	})
+}
+
+// TestAnUnreadableRunLeavesItsOffer: a worker takes a waiter for the free slot,
+// saves it in a form this release cannot read, and dies. The claim that passes
+// over the run after its lease gives the slot to the next waiter.
+func TestAnUnreadableRunLeavesItsOffer(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
+		r := newWakeRig(t, e, sqlstore.WithClock(clk))
+		h := r.holder("other", "plan", "plan")
+		r.settle(h, doneSettle)
+		dead := r.claim(10, "plan")
+		if len(dead) != 1 {
+			t.Fatalf("a claim took %d waiters for one slot", len(dead))
+		}
+		q := "UPDATE " + runsTable(e, r.loc) + " SET state = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+		if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json"), string(dead[0].Row.ID)); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(time.Hour)
+		r.claim(10, "plan") // passes over it
+		if cs := r.claim(10, "plan"); len(cs) != 1 || !r.admit(cs[0], "ws") {
+			t.Fatalf("a claim took %d runs, want the next waiter, for the free slot", len(cs))
+		}
+	})
+}
+
+// TestAWaiterLetGoInBetweenLosesNoOffer (Postgres): the first waiter's row is
+// held by another write while a slot is offered, so the second waiter gets the
+// offer, and that write rolls back before the offers too many are taken back.
+func TestAWaiterLetGoInBetweenLosesNoOffer(t *testing.T) {
+	dsn := os.Getenv(enginetest.EnvPostgres)
+	if dsn == "" {
+		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
+	}
+	r := newWakeRig(t, enginetest.Postgres(dsn))
+	r.holder("other", "plan", "plan")
+	table := runsTable(r.e, r.loc)
+	for _, q := range []string{ // the offer takes a second
+		"CREATE FUNCTION " + r.loc + "slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$",
+		"CREATE TRIGGER slow BEFORE UPDATE OF claim_at ON " + table + " FOR EACH ROW WHEN (NEW.flow = 'plan' AND OLD.claim_at IS NULL AND NEW.blocked IS NOT NULL) EXECUTE FUNCTION " + r.loc + "slow()",
+	} {
+		if _, err := r.s.DB().ExecContext(r.ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = r.s.DB().ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE")
+	})
+	tx, err := r.s.DB().BeginTx(r.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+table+" WHERE flow = 'plan' ORDER BY wake_at LIMIT 1 FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	set := make(chan error, 1)
+	go func() { set <- r.be.SetLimit(r.ctx, "ws", engine.Max(2)) }()
+	until(t, r.ctx, "the offer", func() bool {
+		var n int
+		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+table+"%'").Scan(&n)
+		return err == nil && n > 0
+	})
+	_ = tx.Rollback()
+	if err := <-set; err != nil {
+		t.Fatal(err)
+	}
+	if len(r.claim(10, "plan")) == 0 {
+		t.Fatal("one slot is free, and neither of two waiters is claimable")
+	}
 }

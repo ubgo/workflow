@@ -38,7 +38,7 @@ var longFuncs = map[string]long{
 // A sleep makes a test slow and, on a loaded machine, wrong: wait for the thing
 // itself, or use clock.Fake. The numbers only go down.
 var sleepsInTests = map[string]int{
-	".": 15, "admin": 1, "engine": 29, "engine/backendtest": 12, "recorder/recordertest": 1, "examples/determinism": 1, "examples/workers": 1, "filestore": 2, "recorder/sqlrecorder/sqltest": 13, "otel/sdktest": 5, "sentry": 6, "sqlstore/enginetest": 23, "update": 2, "workflowtest": 7,
+	".": 15, "admin": 1, "engine": 29, "engine/backendtest": 12, "recorder/recordertest": 1, "examples/determinism": 1, "examples/workers": 1, "filestore": 2, "recorder/sqlrecorder/sqltest": 13, "otel/sdktest": 5, "sentry": 6, "sqlstore/enginetest": 21, "update": 2, "workflowtest": 7,
 }
 
 // ownContexts lists the functions of library packages that make a context of
