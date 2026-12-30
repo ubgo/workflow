@@ -128,12 +128,12 @@ func WithLogger(l *slog.Logger) Option {
 	}
 }
 
-// DefaultNodeRows is how long a node row is kept after its node was last
+// defaultNodeRows is how long a node row is kept after its node was last
 // seen, by default.
-const DefaultNodeRows = 24 * time.Hour
+const defaultNodeRows = 24 * time.Hour
 
 // WithNodeRows sets how long a flow keeps the row of a node it has not seen
-// (default DefaultNodeRows, 24 hours; never less than four times the flow's
+// (default 24 hours; never less than four times the flow's
 // LiveWithin). A worker process has a new node id at each start, and no call
 // tells the backend that a node stopped, so without this every restart
 // would add rows that each claim of the flow reads (6.9). A node's row is
@@ -198,7 +198,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if engine != sqlb.DialectPostgres && engine != sqlb.DialectSQLite {
 		return nil, fmt.Errorf("%w: dialect %s: sqlstore runs on Postgres and SQLite", ErrInvalid, engine)
 	}
-	c := config{prefix: DefaultTablePrefix, nodeRows: DefaultNodeRows}
+	c := config{prefix: DefaultTablePrefix, nodeRows: defaultNodeRows}
 	for _, o := range opts {
 		if err := o(&c); err != nil {
 			return nil, err
