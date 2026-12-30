@@ -211,9 +211,14 @@ func TestOperations(t *testing.T) {
 	s.must("order: new runs start on version", "version", "show", "order")
 	s.must("ok: true", "health")
 	s.must("dry run: 0 runs match", "resume", "--all", "--flow", "order", "--dry-run")
-	// Memory keeps no node heartbeats: the server says what it lacks.
-	if code, _, errw := s.run("nodes"); code != cli.ExitError || !strings.Contains(errw, "unsupported") {
-		t.Fatalf("nodes: %d %s", code, errw)
+	// The worker is listed with what it serves, and gone after a clean stop.
+	if out := s.must("node-a", "nodes"); !strings.Contains(out, "order[1]") {
+		t.Fatalf("nodes does not say what node-a serves:\n%s", out)
+	}
+	s.stop()
+	s.stop = nil
+	if out := s.must("NODE", "nodes"); strings.Contains(out, "node-a") {
+		t.Fatalf("a stopped worker is still listed:\n%s", out)
 	}
 }
 
