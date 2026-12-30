@@ -32,7 +32,7 @@ var longFuncs = map[string]long{
 	"journal.Store.Settle":              {82, "the settle step: one transaction whose order is the rule"},
 	"journal.ResetPlan.describe":        {83, "one pass over the calls that sorts each into the plan's lists"},
 	"journal.ResetPlan.inTheWay":        {88, "one pass over the calls that refuses what a reset may not cross"},
-	"sqlstore.runsTable":                {159, "the DDL of one table with a line on each column and index"},
+	"sqlstore.runsTable":                {163, "the DDL of one table with a line on each column and index"},
 	"sqlstore.sqlTx.writeRow":           {93, "one statement and its forty columns in order"},
 	"sqlstore.sqlTx.query":              {85, "builds one statement, a filter at a time"},
 	"sqlstore.sqlTx.pruneStep":          {83, "one transaction whose lock order is the rule"},

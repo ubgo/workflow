@@ -81,8 +81,10 @@ type diff struct {
 
 func newDiff(t *testing.T, e enginetest.Engine, seed uint64) *diff {
 	clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
+	loc := e.Loc(t)
+	t.Cleanup(func() { allNamed(t, e, loc) })
 	return &diff{t: t, ctx: context.Background(), rnd: rand.New(rand.NewPCG(seed, 7)), clk: clk, mem: memory.New(memory.WithClock(clk)),
-		sql: e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), leases: map[workflow.RunID]journal.Lease{}, inSQL: map[journal.Lease]journal.Lease{}, ops: map[workflow.RunID]time.Time{}}
+		sql: e.Open(t, loc, sqlstore.WithClock(clk)).Backend(), leases: map[workflow.RunID]journal.Lease{}, inSQL: map[journal.Lease]journal.Lease{}, ops: map[workflow.RunID]time.Time{}}
 }
 
 func (d *diff) pick(xs ...string) string { return xs[d.rnd.IntN(len(xs))] }

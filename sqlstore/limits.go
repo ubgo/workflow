@@ -111,6 +111,10 @@ func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 
 // nameLimits records the limit keys a new run names, holding none yet.
 func (x *sqlTx) nameLimits(run journal.RunID, keys []journal.LimitKey) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	x.rows[run].named = true
 	s := x.s
 	last := map[string]journal.LimitKey{} // a key named twice is one, declared as the last of them (rename)
 	for _, k := range keys {
