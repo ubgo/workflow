@@ -54,14 +54,15 @@ func (p *pgServer) exec(ctx context.Context, stmt string) (err error) {
 	return nil
 }
 
-// version is the server's version string.
-func (p *pgServer) version(ctx context.Context) (_ string, err error) {
+// settings is the server's version and the settings that decide its speed.
+func (p *pgServer) settings(ctx context.Context) (_ string, err error) {
 	db, err := sql.Open("pgx", p.admin)
 	if err != nil {
 		return "", errors.New("open the admin database failed")
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	var v string
-	err = db.QueryRowContext(ctx, `SHOW server_version`).Scan(&v)
+	err = db.QueryRowContext(ctx, `SELECT current_setting('server_version') || ', ' || string_agg(n || ' ' || current_setting(n), ', ')
+		FROM unnest(ARRAY['shared_buffers', 'max_connections', 'synchronous_commit', 'fsync', 'max_wal_size']) n`).Scan(&v)
 	return v, err
 }

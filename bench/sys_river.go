@@ -69,9 +69,11 @@ func (w *benchWorker) Work(_ context.Context, job *river.Job[msg]) error {
 }
 
 // start runs a client with conc workers on the default queue (the defaults
-// otherwise), or an insert-only client when rec is nil.
-func (r *riverSys) start(ctx context.Context, conc int, rec *recorder) (enqueueFunc, error) {
-	cfg := &river.Config{Logger: quiet()}
+// otherwise), or an insert-only client when rec is nil. River fetches at most
+// conc jobs, then pauses for fetch (0: its default, 100 ms): with 16 workers
+// the default bounds it at 160 jobs a second, whatever the database can do.
+func (r *riverSys) start(ctx context.Context, conc int, fetch time.Duration, rec *recorder) (enqueueFunc, error) {
+	cfg := &river.Config{Logger: quiet(), FetchCooldown: fetch}
 	if rec != nil {
 		workers := river.NewWorkers()
 		river.AddWorker(workers, &benchWorker{rec: rec})

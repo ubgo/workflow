@@ -165,8 +165,8 @@ tasks:
     cmds: ['go run ./examples/internal/tagdiff schema']
 
   bench:
-    desc: Run the benchmark of sqlstore against River on one Postgres (BENCH_PG_DSN or BENCH_PG_DSN_FILE), Markdown rows on stdout; never part of check
-    cmds: ['{{.LOCK}} sh bench/run.sh']
+    desc: Run the benchmark of sqlstore against River on one Postgres (BENCH_PG_DSN or BENCH_PG_DSN_FILE), Markdown rows on stdout, all parts or those named after -- (task bench -- wake limits), BENCH_REPEATS=3 for medians and ranges; never part of check
+    cmds: ['{{.LOCK}} sh bench/run.sh {{.CLI_ARGS}}']
 
   sqlite:drivers:
     desc: Run the SQLite tests of sqlstore on the oldest modernc.org/sqlite the docs name and on a new one (sqlstore/enginetest pins one older than both, to test the guards)

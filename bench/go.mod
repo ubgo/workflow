@@ -10,6 +10,7 @@ go 1.26.0
 replace (
 	github.com/ubgo/workflow => ../
 	github.com/ubgo/workflow/sqlstore => ../sqlstore
+	github.com/ubgo/workflow/sqlstore/pgnotify => ../sqlstore/pgnotify
 )
 
 require (
@@ -19,6 +20,7 @@ require (
 	github.com/ubgo/sqlb v0.1.20
 	github.com/ubgo/workflow v0.0.0
 	github.com/ubgo/workflow/sqlstore v0.0.0
+	github.com/ubgo/workflow/sqlstore/pgnotify v0.0.0
 	modernc.org/sqlite v1.41.0
 )
 

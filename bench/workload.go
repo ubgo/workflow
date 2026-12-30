@@ -155,6 +155,7 @@ type e2eResult struct {
 	EnqueuePerS float64
 	E2EPerS     float64
 	Dups        int
+	Took        time.Duration // first enqueue to the last body's start
 }
 
 // throughput enqueues n jobs from producers goroutines while the workers
@@ -178,7 +179,8 @@ func throughput(ctx context.Context, enqueue enqueueFunc, rec *recorder, n, prod
 		return res, ctx.Err()
 	}
 	rec.mu.Lock()
-	res.E2EPerS = float64(n) / rec.tputLast.Sub(start).Seconds()
+	res.Took = rec.tputLast.Sub(start)
+	res.E2EPerS = float64(n) / res.Took.Seconds()
 	res.Dups = rec.tputDups
 	rec.mu.Unlock()
 	return res, nil
