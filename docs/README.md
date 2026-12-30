@@ -56,5 +56,6 @@ Read these in order. Each builds on the one before it.
 - [Features](reference/features.md): each feature with its page and a program that runs.
 - [What a run can be](reference/run-states.md): the seven states, and what is allowed in each.
 - [Errors](reference/errors.md): every error you can compare with, where it comes from, and what to do.
+- [Benchmarks](reference/benchmarks.md): how fast it is beside v0.2.8 and River, and where River is faster.
 - [Known limits](reference/limits.md): what the library does not do, and the numbers at which it stops.
 - [Upgrading](reference/upgrading.md): what a release may change, and how to take it.
