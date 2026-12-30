@@ -32,7 +32,7 @@ Each `Do`, `Wait` and `Sleep` is a **saved call**. When it is finished, its resu
 
 A function with no saved call in it is a plain background job. So there is one thing to learn for a mail that should go out in the background, a report every night at 2, and an order that takes a week.
 
-> **Version 0.3 is new from the ground up.** It has another API and other tables than v0.2. If you use v0.2, read [Moving from v0.2](docs/guides/moving-from-v0.2.md) before you upgrade. The code and guides of v0.2 stay at its tags.
+> **Version 0.3 is new from the ground up.** It has another API and other tables than v0.2. If you use v0.2, read [Moving from v0.2](docs/guides/moving-from-v0.2.md) before you upgrade. Its drivers for MySQL, Redis and Hatchet have no v0.3: an app that needs one stays on v0.2, or moves to Postgres, and [Leaving Hatchet](docs/guides/leaving-hatchet.md) shows that for Hatchet. The code and guides of v0.2 stay at its tags.
 
 ## Contents
 

@@ -344,7 +344,7 @@ func TestFlows(t *testing.T) {
 | memory | the package `memory` |
 | `sqlstore` on SQLite or Postgres | `sqlstore`, with tables of its own beside the old ones |
 | `sqlstore` on MySQL | none: `sqlstore` takes SQLite and Postgres. Stay on v0.2, or move to Postgres |
-| the driver for an outside workflow engine | none. Move to `sqlstore` on a Postgres of your own: [Leaving an outside engine](leaving-an-outside-engine.md) |
+| `hatchet` | none. Move to `sqlstore` on a Postgres of your own: [Leaving Hatchet](leaving-hatchet.md) |
 | `redis` | none yet. Stay on v0.2, or move to `sqlstore` |
 
 ## What v0.3 does not have
@@ -415,8 +415,8 @@ Search for anything else on [pkg.go.dev](https://pkg.go.dev/github.com/ubgo/work
 
 1. **Write the flows** on a branch. Begin with a list of every workflow, and of every place that starts a run, sends an event or reads a status.
 2. **Test them side by side.** Keep the old code in a second checkout. Give both the same fake services and the same inputs, and compare what they did. Then add a `Check` for each path.
-3. **Stop what starts runs**: web handlers, schedules, message consumers, and other programs that enqueue. Leave one old binary at work, without its scheduler: the SQL and Redis drivers of v0.2 have the option `WithoutScheduler`. An outside engine fires its schedules [with no worker at all](leaving-an-outside-engine.md#the-evening). Do not stop what sends events to runs that wait, such as the desk's yes to a refund. The runs of the memory driver are gone when the process stops, so let them finish first.
-4. **Write down the ticks you miss.** From now on no schedule fires until step 6. List what would have fired, and start by hand what is still wanted ([code](leaving-an-outside-engine.md#the-evening)).
+3. **Stop what starts runs**: web handlers, schedules, message consumers, and other programs that enqueue. Leave one old binary at work, without its scheduler: the SQL and Redis drivers of v0.2 have the option `WithoutScheduler`. Hatchet fires its schedules [with no worker at all](leaving-hatchet.md#the-evening). Do not stop what sends events to runs that wait, such as the desk's yes to a refund. The runs of the memory driver are gone when the process stops, so let them finish first.
+4. **Write down the ticks you miss.** From now on no schedule fires until step 6. List what would have fired, and start by hand what is still wanted ([code](leaving-hatchet.md#the-evening)).
 5. **Let the old binary finish.** List its runs that are `scheduled`, `queued`, `running`, `waiting` or `retrying`, until there are none. Then settle the failed ones, because the new program does not know them. **Look before you retry one there**: by default v0.2 forgets what `Memo`, `Spawn` and `AwaitChild` did in a failed run, so `Retry` does that work again, the charge and the finished children included. Only an app that used `JournalKeepFailed` is safe from that.
 6. **Stop the old binary and start the new one.** First move what sends events to `Send`, and then switch on everything that starts runs. Keep the old binary and its tables: you may need them to look at an old run.
 

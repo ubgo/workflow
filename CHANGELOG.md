@@ -18,7 +18,7 @@ Read this before you change the version, also if you use one small part only.
 - **To go back**, deploy the old version again. Its tables are as they were. Runs started on v0.3 stay there until v0.3 runs again.
 - **`sqlstore` needs Go 1.25.** The root module still needs 1.24.
 - **To stay on v0.2**, ask for it by name, with the modules you use: `go get github.com/ubgo/workflow@v0.2 github.com/ubgo/workflow/sqlstore@v0.2`. A plain `go get -u` takes v0.3, and the same command brings you back.
-- **There is no MySQL, Redis or outside engine.** The Redis module and the driver module for an outside workflow engine get no v0.3, and their last versions do not compile with this root module. An app that needs one of them stays on v0.2, or moves to Postgres: [Leaving an outside engine](docs/guides/leaving-an-outside-engine.md).
+- **There is no MySQL, Redis or Hatchet.** The modules `redis` and `hatchet` get no v0.3, and their last versions do not compile with this root module. An app that needs one of them stays on v0.2, or moves to Postgres: [Leaving Hatchet](docs/guides/leaving-hatchet.md).
 
 ### Added
 
@@ -45,7 +45,7 @@ These have no home in v0.3. [What v0.3 does not have](docs/guides/moving-from-v0
 
 - Parts of the old core: job chains, closures, the data store of a run, signals that are not kept, virtual objects, partitions, datasets and lineage, endpoint disable stores, forcing a run to an end, editing or moving a delayed run, worker balancing and recycling, and schedules bound to an environment or to one process.
 - Packages: `batch`, `events`, `middleware`, `httprun`, `push`, `failover`, `hybrid`, `regional`, `cutover`, `dsl`, `schedexport`.
-- Modules: `redis`, and the driver for an outside workflow engine.
+- Modules: `redis` and `hatchet`.
 
 ### Known limits
 

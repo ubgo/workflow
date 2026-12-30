@@ -235,7 +235,7 @@ tasks:
   docs:retired:
     desc: Fail when a page or a Go comment uses a name of v0.2 that is gone, or states a rule the library dropped
     cmds:
-      - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!legacy' ':!*/testdata/*' ':!.lore' ':!.ds' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' ':!docs/guides/handing-over-from-v0.2.md' ':!docs/guides/leaving-an-outside-engine.md' | xargs -0 go run ./examples/internal/doccheck/retired
+      - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!legacy' ':!*/testdata/*' ':!.lore' ':!.ds' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' ':!docs/guides/handing-over-from-v0.2.md' ':!docs/guides/leaving-hatchet.md' | xargs -0 go run ./examples/internal/doccheck/retired
 
   docs:version:
     desc: Fail when the README or the page on operations names another version of a module than the newest in the changelog
