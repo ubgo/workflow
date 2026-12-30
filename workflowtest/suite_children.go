@@ -77,6 +77,22 @@ func childCases(t *testing.T, h Harness) {
 		s.equal("the child", s.view(s.child("o", "pay#0")).Status, journal.RunCancelled)
 	})
 
+	h.run(t, "a child that snoozes past its Call's Timeout is cancelled at the deadline", func(s *suite) {
+		s.world.failNext("quota", workflow.Snooze(48*time.Hour))
+		child := workflow.Define("snoozer", func(ctx workflow.Ctx, in string) (string, error) { return do(ctx, "quota", s.plain("quota"), in) })
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			_, err := workflow.Call(ctx, "pay", child, in, workflow.Timeout(time.Hour))
+			if !errors.Is(err, workflow.ErrTimeout) {
+				return "", fmt.Errorf("got %w", err)
+			}
+			return "gave up", nil
+		})
+		s.equal("output", done(s, fl, "o", "x"), "gave up")
+		s.equal("waited", s.clock.Now().Sub(epoch), time.Hour)
+		s.equal("tries", s.world.asked("quota x"), 1)
+		s.equal("the child", s.view(s.child("o", "pay#0")).Status, journal.RunCancelled)
+	})
+
 	h.run(t, "a child's end that arrives during the pass, in time, beats a deadline that passes in it", func(s *suite) {
 		child := workflow.Define("asks", func(ctx workflow.Ctx, _ string) (string, error) {
 			return workflow.Wait(ctx, "ok", approve)

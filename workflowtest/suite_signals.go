@@ -101,6 +101,35 @@ func signalCases(t *testing.T, h Harness) {
 		s.equal("the late signal stays kept", len(s.view("r").Untaken()), 1)
 	})
 
+	h.run(t, "a wait keeps the deadline it saved, whatever Timeout a deploy gives it", func(s *suite) {
+		// none saved: the code after the deploy has one, and the run goes on waiting
+		stops(s, waiter(), "none", "", workflow.StatusWaiting, workflow.ErrWaiting)
+		deployed := waiter(workflow.Timeout(time.Hour))
+		for range 2 {
+			s.clock.Advance(10 * time.Hour)
+			stops(s, deployed, "none", "", workflow.StatusWaiting, workflow.ErrWaiting)
+		}
+		s.equal("the saved deadline", s.record("none", "ok#0").WakeAt.IsZero(), true)
+		s.mustSend("none", "approve", `"yes"`)
+		s.equal("output", done(s, deployed, "none", ""), "yes")
+
+		// an hour saved: neither a longer Timeout nor none at all moves it
+		for run, fl := range map[string]workflow.Flow[string, string]{"longer": waiter(workflow.Timeout(72 * time.Hour)), "removed": waiter()} {
+			began := s.clock.Now()
+			b, err := s.store.Begin(context.Background(), s.begin(fl, run, ""))
+			if err != nil {
+				s.Fatal(err)
+			}
+			rec := journal.Record{Key: "ok#0", ID: "ok", Kind: journal.KindWait, Action: "approve", Status: journal.StatusWaiting, Attempt: 1, WakeAt: began.Add(time.Hour), Reached: began}
+			if err := errors.Join(s.store.Put(context.Background(), journal.RunID(run), b.Lease, rec),
+				only(s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: journal.RunID(run), Status: journal.RunWaiting, DueAt: rec.WakeAt, Now: began}))); err != nil {
+				s.Fatal(err)
+			}
+			s.equal(run, done(s, fl, run, ""), "timeout")
+			s.equal(run+" waited", s.clock.Now().Sub(began), time.Hour)
+		}
+	})
+
 	h.run(t, "a signal kept in time wins over a deadline passed since", func(s *suite) {
 		fl := waiter(workflow.Timeout(time.Hour))
 		b, err := s.store.Begin(context.Background(), s.begin(fl, "r", ""))

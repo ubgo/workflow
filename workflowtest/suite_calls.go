@@ -131,6 +131,57 @@ func callCases(t *testing.T, h Harness) {
 		s.equal("a snooze past the deadline", s.world.asked("b x"), 1)
 	})
 
+	h.run(t, "a snooze past its policy's Until fails at once, and one up to it runs again", func(s *suite) {
+		for _, c := range []struct {
+			run    string
+			d      time.Duration
+			tries  int
+			waited time.Duration
+		}{{"past", 3 * time.Minute, 1, 0}, {"before", 3*time.Minute - time.Second, 2, 3*time.Minute - time.Second}} {
+			s.world.failNext(c.run, workflow.Snooze(c.d))
+			fl := workflow.Define("until", func(ctx workflow.Ctx, id string) (string, error) {
+				return do(ctx, id, s.plain(id), "x", workflow.Retry(workflow.RetryPolicy{Until: 3 * time.Minute}))
+			})
+			began := s.clock.Now()
+			if c.tries == 1 {
+				stops(s, fl, c.run, c.run, workflow.StatusFailed)
+			} else {
+				done(s, fl, c.run, c.run)
+			}
+			s.equal("tries, a snooze "+c.run, s.world.asked(c.run+" x"), c.tries)
+			s.equal("waited, a snooze "+c.run, s.clock.Now().Sub(began), c.waited)
+		}
+	})
+
+	h.run(t, "a snooze past the run's Timeout: the run ends cancelled at the deadline", func(s *suite) {
+		s.world.failNext("quota", workflow.Snooze(48*time.Hour))
+		n := 0
+		for run, fl := range map[string]workflow.Flow[string, string]{
+			"call": workflow.Define("snoozer", func(ctx workflow.Ctx, in string) (string, error) {
+				return do(ctx, "quota", s.plain("quota"), in)
+			}, workflow.Timeout(24*time.Hour)),
+			"job": workflow.Define("snoozer-job", func(workflow.Ctx, string) (string, error) {
+				n++
+				return "", workflow.Snooze(48 * time.Hour)
+			}, workflow.Timeout(24*time.Hour)),
+		} {
+			began := s.clock.Now()
+			stops(s, fl, run, "x", workflow.StatusCancelled, workflow.ErrCancelled, workflow.ErrTimeout)
+			s.equal(run+" ended at the deadline", s.clock.Now().Sub(began), 24*time.Hour)
+		}
+		s.equal("tries of the call and the job", fmt.Sprint(s.world.asked("quota x"), n), "1 1")
+	})
+
+	h.run(t, "a snooze is not bound by the Timeout of its Do, which bounds each try", func(s *suite) {
+		s.world.failNext("quota", workflow.Snooze(48*time.Hour))
+		fl := workflow.Define("snoozer", func(ctx workflow.Ctx, in string) (string, error) {
+			return do(ctx, "quota", s.plain("quota"), in, workflow.Timeout(time.Hour))
+		})
+		done(s, fl, "r", "x")
+		s.equal("tries", s.world.asked("quota x"), 2)
+		s.equal("waited", s.clock.Now().Sub(epoch), 48*time.Hour)
+	})
+
 	h.run(t, "Timeout ends a try that ignores its context", func(s *suite) {
 		block := make(chan struct{})
 		defer close(block)

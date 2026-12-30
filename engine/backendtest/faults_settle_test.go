@@ -38,7 +38,7 @@ var settleFaults = []fault{
 			s.Records[i].Reclaims++
 		}
 	}})},
-	{"a wait's deadline is lost", []string{"settle/waits-until-its-time", "settle/keeps-every-field"}, settled(func(s *journal.Settlement) {
+	{"a wait's deadline is lost", []string{"settle/waits-until-its-time", "settle/keeps-every-field", "settle/a-snooze-ends-at-the-timeout"}, settled(func(s *journal.Settlement) {
 		if s.Status == journal.RunWaiting && s.Waits != nil {
 			s.DueAt = time.Time{}
 		}
