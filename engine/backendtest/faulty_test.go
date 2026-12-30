@@ -43,6 +43,8 @@ type on struct {
 	// forgives names those that turn an error into success.
 	nothing, forgives string
 
+	claims backend.Capability // an ability the backend says it has
+
 	// instead of the call
 	create      func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error)
 	claim       func(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error)
@@ -74,6 +76,11 @@ type on struct {
 type faulty struct {
 	*memory.Backend
 	on on
+}
+
+// Has is the memory backend's, and yes to what the fault claims.
+func (w *faulty) Has(c backend.Capability) bool {
+	return w.Backend.Has(c) || w.on.claims != "" && c == w.on.claims
 }
 
 // edit applies a change to every value.

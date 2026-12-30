@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
@@ -44,6 +45,7 @@ func snoozeEndsAtTheTimeout(t *testing.T, h Harness) {
 			})
 			first, ends := snoozer, workflow.StatusCancelled
 			if bound == "call" {
+				f.need(backend.CapView)                     // the child is found in the parent's history
 				first, ends = parent, workflow.StatusFailed // the Call fails, and the parent with it
 			}
 			ctx, cancel := context.WithTimeout(f.ctx, time.Minute)

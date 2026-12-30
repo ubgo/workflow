@@ -31,7 +31,7 @@ type fault struct {
 }
 
 // faults are the tables of the files beside this one.
-var faults = slices.Concat(createFaults, childFaults, claimFaults, settleFaults, operatorFaults, limitFaults, versionFaults, readFaults, changeFaults, startFaults, savedFaults, nodeFaults, oldgenFaults)
+var faults = slices.Concat(createFaults, childFaults, claimFaults, settleFaults, operatorFaults, limitFaults, versionFaults, readFaults, changeFaults, startFaults, savedFaults, nodeFaults, oldgenFaults, abilityFaults)
 
 // faultEnv names the fault a child process runs.
 const faultEnv = "WF_BACKEND_FAULT"
@@ -58,6 +58,14 @@ func TestFaulty(t *testing.T) {
 // a fault fails is the fault's doing.
 func TestWrapperBreaksNothing(t *testing.T) {
 	suiteOf(t, fault{on: func(*memory.Backend) on { return on{} }})
+}
+
+// A backend with the methods of Backend and no ability passes: what a
+// case needs beyond them it asks for, and is skipped.
+func TestSuiteOnABackendWithoutAbilities(t *testing.T) {
+	backendtest.Suite(t, backendtest.Harness{New: func(_ *testing.T, c clock.Clock) backend.Backend {
+		return struct{ backend.Backend }{memory.New(memory.WithClock(c))}
+	}})
 }
 
 // TestEveryFaultFails: each fault, switched on alone, fails the cases that
