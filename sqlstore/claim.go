@@ -15,9 +15,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// claimSlack is how many more candidates than asked a claim reads, for
-// the few it may pass over (a key it does not hold).
-const claimSlack = 8
+// claimSlack is how many more candidates than asked a claim reads, for the few
+// it may pass over (a key it does not hold) or another claim has. When they are
+// not enough it reads again, four times as many, claimReads times in all.
+const (
+	claimSlack = 8
+	claimReads = 4
+)
 
 // claimMax bounds the runs of one claim, whatever Max asks: the lease of
 // every run of a claim counts from the claim's start, and the claim leases
@@ -29,8 +33,8 @@ const claimMax = 100
 
 // Claim implements engine.Backend. The node is recorded on each flow's row
 // first, in its own write and at most once per quarter of LiveWithin;
-// then one transaction reads the due runs from the claim index, locks them
-// (SKIP LOCKED on Postgres, so two claimers never wait on each other), and
+// then one transaction reads the due runs from the claim index, locks as many
+// as it takes (SKIP LOCKED on Postgres, so two claimers never wait), and
 // leases each until the database's now plus the lease. One call takes at most
 // claimMax runs. Before that it finishes what writes that died left behind
 // (finishOthers), whatever the worker serves and also when Max is 0.
@@ -54,23 +58,8 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 		if err != nil {
 			return err
 		}
-		ids, err := b.candidates(x, req, now, req.Max+claimSlack)
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			if len(out) == req.Max {
-				break
-			}
-			c, ok, err := b.take(ctx, x, id, req, now)
-			if err != nil {
-				return err
-			}
-			if ok {
-				out = append(out, c)
-			}
-		}
-		return nil
+		out, err = b.takeDue(ctx, x, req, now)
+		return err
 	})
 	if err != nil {
 		if len(ended) > 0 { // committed already: told now
@@ -80,6 +69,80 @@ func (b *Backend) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 		return nil, nil, err
 	}
 	return out, ended, nil
+}
+
+// takeDue takes up to req.Max due runs. It locks no more than it still needs,
+// on Postgres past the ones other claims have: every run it locked and did not
+// take would be hidden from the other workers, which then find nothing and sleep
+// until their next poll beside due runs.
+func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req engine.ClaimRequest, now time.Time) (out []engine.Claimed, err error) {
+	seen := map[workflow.RunID]bool{}
+	n := req.Max + claimSlack
+	for range claimReads {
+		ids, err := b.candidates(x, req, now, n)
+		if err != nil {
+			return nil, err
+		}
+		last := len(ids) < n // no other run is due
+		for len(out) < req.Max {
+			ids = slices.DeleteFunc(ids, func(id workflow.RunID) bool { return seen[id] })
+			mine, err := x.lockDue(ids, now, req.Max-len(out))
+			if err != nil {
+				return nil, err
+			}
+			if len(mine) == 0 {
+				break
+			}
+			for _, id := range mine {
+				seen[id] = true
+				c, ok, err := b.take(ctx, x, id, req, now)
+				if err != nil {
+					return nil, err
+				}
+				if ok {
+					out = append(out, c)
+				}
+			}
+		}
+		if last || len(out) == req.Max {
+			break
+		}
+		n *= 4
+	}
+	return out, nil
+}
+
+// lockDue locks the first n of ids, in their order, that are still due and that
+// no other transaction has. On SQLite, where one transaction writes at a time,
+// that is the first n.
+func (x *sqlTx) lockDue(ids []workflow.RunID, now time.Time, n int) ([]workflow.RunID, error) {
+	if !x.s.pg() || len(ids) == 0 {
+		return ids[:min(n, len(ids))], nil
+	}
+	s := x.s
+	size := 1 // a power of two, the last id repeated: a connection keeps a plan per statement text
+	for size < len(ids) {
+		size *= 2
+	}
+	args := make([]any, 0, size+2)
+	for i := range size {
+		args = append(args, string(ids[min(i, len(ids)-1)]))
+	}
+	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id FROM "+s.name(tblRuns)+" WHERE id IN ("+marks(size)+") AND claim_at <= ? ORDER BY rank, claim_at, id LIMIT ? FOR UPDATE SKIP LOCKED"),
+		append(args, nanos(now), n)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []workflow.RunID
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, workflow.RunID(id))
+	}
+	return out, rows.Err()
 }
 
 // candidates reads up to n due runs a claim may take, by priority, then
@@ -108,12 +171,8 @@ func (b *Backend) candidates(x *sqlTx, req engine.ClaimRequest, now time.Time, n
 	slices.Sort(queues)
 	queues = slices.Compact(queues)
 	flows := servedFlows(req)
-	lock := ""
-	if s.pg() {
-		lock = " FOR UPDATE SKIP LOCKED"
-	}
 	rng := s.sql("SELECT id, claim_at FROM " + s.name(tblRuns) + " WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ?" +
-		" ORDER BY claim_at, id LIMIT ?" + lock)
+		" ORDER BY claim_at, id LIMIT ?")
 	var got []candidate
 	for _, q := range queues {
 		needs, err := x.distinct("needs", "queue = ?", []any{q})
