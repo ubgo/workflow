@@ -409,7 +409,7 @@ Search for anything else on [pkg.go.dev](https://pkg.go.dev/github.com/ubgo/work
 - **A signal has one receiver.** One v0.2 event woke every run that waited for its name and key, and an event nobody waited for was no error. `Send` names one run, and returns `ErrNotFound` or `ErrRunEnded` when it cannot reach it. Keep the run's ref beside your refund, or start the run with a key and [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) and send to that. A key without `KeepKey` is refused.
 - **Equal limit keys share a limit.** A v0.2 limit belonged to its workflow unless it had a `Scope`. In v0.3 two flows whose keys are both `acct-7` share the slots. Put the flow's name into the key if you do not want that.
 - **A run stays on its version.** A v0.2 worker took runs of all older versions unless you set `MinVersion`. In v0.3 only a body with the run's version takes it, or one with `UpgradeFrom`. Read [Versions](../concepts/versions.md) before the first change after the move.
-- **Names must stay, and must be simple.** A flow's name, the ids of its calls and the names of its actions are how a saved run is found again. A flow's name has letters, digits and `. _ - : @ + =`; a run's key may also have `/`. A v0.2 name such as `billing/sync` needs another one.
+- **Names must stay, and must be simple.** A flow's name, the ids of its calls and the names of its actions are how a saved run is found again. These names, and a schedule's, have letters, digits and `. _ - : @ + =`; a run's key may also have `/`. A v0.2 name such as `billing/sync` needs another one.
 
 ## The order of a move
 

@@ -19,11 +19,11 @@ import (
 const maxTicks = 10_000
 
 // snippet:missed
-// takeSchedule puts a schedule into the new tables and starts the ticks that
-// nobody fired since the closing of the old program. fired are those that
-// anybody did, the new program too, from the app's own table. Until the first
-// new worker is up it can be called again.
-func takeSchedule(ctx context.Context, eng *engine.Engine, report workflow.Flow[time.Time, string], def workflow.ScheduleDef, closed time.Time, fired func(time.Time) bool) error {
+// takeSchedule puts a schedule into the new tables and starts the ticks after
+// since that nobody fired. input makes a run's input from its tick. fired says
+// what anybody did, the new program too, from the app's own table. Until the
+// first new worker is up it can be called again.
+func takeSchedule[In, Out any](ctx context.Context, eng *engine.Engine, flow workflow.Flow[In, Out], def workflow.ScheduleDef, input func(tick time.Time) In, since time.Time, fired func(time.Time) bool) error {
 	// PutSchedule keeps the next tick of a schedule that is there, from a call
 	// before or from a move that was called off. So delete it first.
 	if err := eng.DeleteSchedule(ctx, def.Flow, def.Name); err != nil && !errors.Is(err, workflow.ErrNotFound) {
@@ -40,13 +40,13 @@ func takeSchedule(ctx context.Context, eng *engine.Engine, report workflow.Flow[
 		if row.Def.Flow != def.Flow || row.Def.Name != def.Name {
 			continue
 		}
-		ticks, err := missed(row, closed, fired)
+		ticks, err := missed(row, since, fired)
 		if err != nil {
 			return err
 		}
 		for _, tick := range ticks {
 			key := "tick/" + def.Name + "/" + tick.UTC().Format(time.RFC3339)
-			_, err := report.Start(ctx, eng, tick, workflow.Key(key))
+			_, err := flow.Start(ctx, eng, input(tick), workflow.Key(key))
 			if errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrKeyConflict) {
 				continue // a call before this one has started it
 			}
@@ -58,10 +58,9 @@ func takeSchedule(ctx context.Context, eng *engine.Engine, report workflow.Flow[
 	return nil
 }
 
-// missed returns the ticks before the first one of the new schedule that
-// nobody fired. It looks from an hour before the closing: one may have been
-// lost then.
-func missed(row engine.ScheduleRow, closed time.Time, fired func(time.Time) bool) ([]time.Time, error) {
+// missed returns the ticks after since and before the first one of the new
+// schedule that nobody fired.
+func missed(row engine.ScheduleRow, since time.Time, fired func(time.Time) bool) ([]time.Time, error) {
 	s, err := cron.Parse(row.Def.Spec.Expr)
 	if err != nil {
 		return nil, err
@@ -70,9 +69,9 @@ func missed(row engine.ScheduleRow, closed time.Time, fired func(time.Time) bool
 	if loc == nil {
 		loc = time.UTC
 	}
-	all := s.Between(closed.Add(-time.Hour), row.Next, loc, maxTicks)
+	all := s.Between(since, row.Next, loc, maxTicks)
 	if len(all) == maxTicks {
-		return nil, fmt.Errorf("schedule %s: more than %d ticks since the closing", row.Def.Name, maxTicks)
+		return nil, fmt.Errorf("schedule %s: more than %d ticks were missed", row.Def.Name, maxTicks)
 	}
 	return slices.DeleteFunc(all, func(tick time.Time) bool { return !tick.Before(row.Next) || fired(tick) }), nil
 }
@@ -123,13 +122,18 @@ func quarter(day, hour, minute int) time.Time {
 	return time.Date(2027, 3, day, hour, minute, 0, 0, time.UTC)
 }
 
-// take closes at ten past eight. The old program did every tick before that but
-// the ones in lost.
+// take closes at ten past eight, and looks at the ticks from an hour before.
+// The old program did every tick before the closing but the ones in lost.
 func (e *evening) take(day int, lost ...time.Time) {
+	e.t.Helper()
+	e.takeSince(day, quarter(day, 19, 10), lost...)
+}
+
+func (e *evening) takeSince(day int, since time.Time, lost ...time.Time) {
 	e.t.Helper()
 	closed := quarter(day, 20, 10)
 	fired := func(tick time.Time) bool { return tick.Before(closed) && !slices.ContainsFunc(lost, tick.Equal) }
-	if err := takeSchedule(context.Background(), e.eng, e.report, e.def, closed, fired); err != nil {
+	if err := takeSchedule(context.Background(), e.eng, e.report, e.def, func(tick time.Time) time.Time { return tick }, since, fired); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -179,6 +183,14 @@ func TestTakeScheduleAfterCallingOff(t *testing.T) {
 	e.clk.Advance(24 * time.Hour)
 	e.take(2)
 	e.work(quarter(2, 21, 31), "2 20:15, 2 20:30, 2 20:45, 2 21:00, 2 21:15, 2 21:30")
+}
+
+// The schedule was made at 19:50, less than an hour before the closing. The
+// table of ticks has none from before, and none of those is made up.
+func TestTakeScheduleThatIsYoung(t *testing.T) {
+	e := newEvening(t, quarter(1, 20, 40))
+	e.takeSince(1, quarter(1, 19, 50), quarter(1, 19, 15), quarter(1, 19, 30), quarter(1, 19, 45), quarter(1, 20, 0))
+	e.work(quarter(1, 20, 46), "1 20:00, 1 20:15, 1 20:30, 1 20:45")
 }
 
 // A limit that is reached is an error, not a shorter list.
