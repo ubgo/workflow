@@ -42,6 +42,8 @@ type limitRow struct {
 	hash string
 	max  engine.Limit
 	held int
+
+	recapped bool // this write changed the cap
 }
 
 // room reports whether the key admits one more run beside outside
@@ -101,7 +103,7 @@ func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 		return r, nil
 	}
 	if c.max != r.max { // a changed cap may admit waiting runs
-		r.max = c.max
+		r.max, r.recapped = c.max, true
 		x.wake[r.hash] = true
 	}
 	_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET max_runs = ?, no_limit = ?, by_code = ? WHERE key_hash = ?"),
@@ -299,6 +301,15 @@ func (x *sqlTx) wakeBlocked() error {
 	return nil
 }
 
+// wakeOnly is wakeBlocked for one key, now; the others wait for the commit.
+func (x *sqlTx) wakeOnly(hash string) error {
+	later := x.wake
+	x.wake = map[string]bool{hash: true}
+	err := x.wakeBlocked()
+	x.wake = later
+	return err
+}
+
 // rewakeMax is how many keys one finishWakes wakes again.
 const rewakeMax = 32
 
@@ -469,8 +480,16 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 		if !a.RecheckAt.IsZero() {
 			m.recheck = nanos(a.RecheckAt)
 		}
+		if rows[i].recapped { // it may have made waiters due: they wait on beside this run's outside count
+			if err := x.wakeOnly(rows[i].hash); err != nil {
+				return false, err
+			}
+		}
 		x.wake[rows[i].hash] = true
-		return false, nil
+		if err := x.setAside(a.Run, rows[i].hash, m); err != nil {
+			return false, err
+		}
+		return false, x.giveWay(a.Run, rows[i].hash, named)
 	}
 	s := x.s
 	taken := map[string]bool{}
@@ -490,6 +509,97 @@ func (x *sqlTx) admit(a engine.Admission) (bool, error) {
 		x.wake[h] = true // the slot taken may fill the key: its waiting runs leave the claim index
 	}
 	return true, nil
+}
+
+// setAside marks the runs due beside the refused one, run, that name the full
+// key hash as waiting for it, as run is: a claim passes over them, and a free
+// slot wakes them in their order. Else a claim would take each of them, and have
+// each refused, before it got to a run of another key (design 6.8). Beside means
+// the same queue, needs, flow and priority: that is where the next claim looks,
+// and it is read from the claim index, so a refusal costs the same however many
+// runs wait for the key already. A run that holds a slot is left to its own
+// admission (giveWay), one that waits for another key may be the one that key
+// woke, and one that is not due yet must not take a wake.
+func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
+	now, err := x.now()
+	if err != nil {
+		return err
+	}
+	s := x.s
+	t := s.name(tblRuns)
+	st := x.runs[run]
+	beside := "queue = ? AND needs = ? AND flow = ? AND rank = ?"
+	part := []any{m.queue, needsOf(st), st.Flow, -m.priority}
+	pins, err := x.distinctInt("pin", beside, part)
+	if err != nil {
+		return err
+	}
+	var recheck any
+	claim, args := "NULL", []any{hash}
+	if m.recheck != 0 {
+		recheck, claim = m.recheck, "CASE WHEN wake_at > ? THEN wake_at ELSE CAST(? AS BIGINT) END"
+		args = append(args, m.recheck, m.recheck)
+	}
+	args = append(append(args, recheck, m.outside), part...)
+	of := ""
+	if s.pg() { // the marked rows alone: another claim may want the rest
+		of = " FOR UPDATE OF r SKIP LOCKED"
+	}
+	q := s.sql("UPDATE " + t + " SET blocked = ?, claim_at = " + claim + ", recheck_at = ?, outside = ? WHERE id IN (SELECT r.id FROM" +
+		" (SELECT id FROM " + t + " WHERE " + beside + " AND pin = ? AND claim_at <= ? ORDER BY claim_at, id LIMIT ?) d" +
+		" JOIN " + s.name(tblRunLimits) + " l ON l.run = d.id AND l.key_hash = ? AND l.live = 1 AND l.held = 0 JOIN " + t + " r ON r.id = d.id" +
+		" WHERE r.status = 'queued' AND (r.blocked IS NULL OR r.blocked = ?) AND r.holds = 0 AND r.claim_at <= ?" + of + ")")
+	for _, pin := range pins {
+		if _, err := x.tx.ExecContext(x.ctx, q, append(slices.Clone(args), pin, nanos(now), setAsideMax, hash, hash, nanos(now))...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setAsideMax bounds one setAside, which runs with the key's row locked.
+const setAsideMax = 1000
+
+// giveWay is called for a run refused at the full key hash. It keeps the slots
+// it holds, unless a holder of that key is itself refused and waiting: then it
+// gives back every one, its "~" keys too, and each key wakes who waits for it.
+// Else two runs could wait for each other's slots for ever (design 6.8). The
+// run that closes such a circle always finds one, on two conditions:
+//
+//   - any holder counts, not all: with a maximum above 1 the circle runs
+//     through one of several;
+//   - the holders are read once the key's row is locked, in a statement of its
+//     own, so it sees a refusal that was committed while this one waited; and a
+//     run is marked refused (blocked) in the write that keeps its slots.
+//
+// A holder that sleeps or waits for a signal is not refused: it goes on.
+func (x *sqlTx) giveWay(run journal.RunID, hash string, named map[string]*runLimit) error {
+	m := x.rows[run]
+	if m.holds == 0 {
+		return nil
+	}
+	s := x.s
+	var refused bool
+	q := s.sql("SELECT EXISTS (SELECT 1 FROM " + s.name(tblRunLimits) + " l JOIN " + s.name(tblRuns) + " r ON r.id = l.run" +
+		" WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1 AND r.status = 'queued' AND r.blocked IS NOT NULL)")
+	if err := x.tx.QueryRowContext(x.ctx, q, hash).Scan(&refused); err != nil || !refused {
+		return err
+	}
+	var held []string
+	for h, l := range named {
+		if l.held {
+			held = append(held, h)
+		}
+	}
+	sort.Strings(held)
+	for _, h := range held {
+		if err := x.giveBack(run, h); err != nil {
+			return err
+		}
+		named[h].held = false
+		m.holds--
+	}
+	return nil
 }
 
 // withReserved adds to the keys an Admission names the library's own keys

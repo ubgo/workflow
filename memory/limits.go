@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -103,7 +104,7 @@ func (b *Backend) Admit(ctx context.Context, a engine.Admission) (bool, []journa
 			if giveAll {
 				clear(m.held)
 			}
-			b.waitToo(k.Key, m)
+			b.waitToo(k.Key, st, m)
 			return false, clone(cs), nil
 		}
 	}
@@ -131,17 +132,21 @@ func (b *Backend) refusedHolder(key string) bool {
 	return false
 }
 
-// waitToo makes every other run that would be refused for the same full key
-// wait for it too, so a long backlog of one key does not go through the claim
+// waitToo makes every run beside the refused one (the same queue, needs, flow
+// and priority: where the next claim looks) that would be refused for the same
+// full key wait for it too, so a long backlog of one key does not go through the claim
 // run by run before a run of another key gets there (design 6.8). A run that
 // holds a slot is left alone: only its own admission says what it gives back.
 // So is one refused for another key, which a free slot of that key may have
 // just made due.
-func (b *Backend) waitToo(key string, refused *meta) {
+func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta) {
 	now := b.clock.Now()
 	waits := b.waiters(now)
 	for id, m := range b.meta {
 		st := b.runs[id]
+		if st.Flow != run.Flow || m.queue != refused.queue || m.priority != refused.priority || !sameNeeds(st, run) {
+			continue
+		}
 		if m == refused || st.Status != journal.RunQueued || len(m.held) > 0 || (m.blocked != "" && m.blocked != key) || !b.runnable(st, now) ||
 			b.paused[engine.PauseTarget{Flow: st.Flow}] || b.paused[engine.PauseTarget{Queue: m.queue}] {
 			continue
@@ -150,6 +155,21 @@ func (b *Backend) waitToo(key string, refused *meta) {
 			m.blocked, m.recheck, m.outside = key, refused.recheck, refused.outside
 		}
 	}
+}
+
+// sameNeeds reports whether the same workers can open two runs: one key hash
+// scheme, and given back for the same keys (holds).
+func sameNeeds(a, b *journal.RunState) bool {
+	return holds(needsOf(a), b) && holds(needsOf(b), a)
+}
+
+// needsOf is what a worker must hold to open the run.
+func needsOf(st *journal.RunState) []string {
+	needs := slices.Clone(st.NeedsKey)
+	if scheme, ok := strings.CutPrefix(st.KeyHash, "hmac-sha256/"); ok {
+		needs = append(needs, "hash:"+scheme)
+	}
+	return needs
 }
 
 // capFor writes a key's cap before room is checked: the MaxOf answer, else
