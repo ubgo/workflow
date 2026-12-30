@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -151,7 +152,7 @@ func (s *suite) send(run, signal, payload string, delivery ...string) error {
 	if len(delivery) > 0 {
 		r.DeliveryID = delivery[0]
 	}
-	if h := s.host(); h != nil {
+	if h := s.host(); h != nil && !strings.HasPrefix(signal, "~") { // the library's own, a child's end, no host takes from a sender
 		return h.Deliver(context.Background(), workflow.RunRef{ID: workflow.RunID(run)}, workflow.Delivery{Signal: signal, Payload: r.Output, ID: r.DeliveryID})
 	}
 	return only(s.store.Deliver(context.Background(), journal.RunID(run), r))
