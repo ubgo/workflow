@@ -182,14 +182,6 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 				x.pay.Generation, x.pay.Attempt, x.pay.Instance = 2, 2, "pay2"
 			},
 		},
-		"charged again under a new key after the child gave it back itself": {
-			set: func(x *tree) {
-				past(&x.pay, did("pay", "charge", "done", 1), giveBack("pay", "charge", "done", 2))
-				x.pay.Records = append(x.pay.Records, did("pay", "charge", "done", 3))
-				x.pay.Declines = map[string]int{"pay/charge": 1}
-			},
-			undone: []string{"pay#0/charge#0"},
-		},
 		"a child that ended after the refund was made": {
 			refund: "done",
 			set: func(x *tree) {

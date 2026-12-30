@@ -449,14 +449,12 @@ func TestUndoKeepsAChildsCompensationAcrossAttempts(t *testing.T) {
 		if _, err := workflow.Call(ctx, "pay", pay, in); err != nil {
 			return "", err
 		}
-		if failing {
-			ref, ok := workflow.LastCall(ctx)
-			if !ok {
-				return "", errors.New("no last call")
-			}
-			if _, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in); err != nil {
-				return "", err
-			}
+		ref, ok := workflow.LastCall(ctx)
+		if !ok {
+			return "", errors.New("no last call")
+		}
+		if _, err := workflow.Do(workflow.Compensating(ctx, ref), "refund", refund, in); err != nil {
+			return "", err
 		}
 		return workflow.Do(ctx, "ship", ship, in)
 	})
@@ -465,22 +463,16 @@ func TestUndoKeepsAChildsCompensationAcrossAttempts(t *testing.T) {
 		t.Fatal("ship did not fail")
 	}
 	failing = false
-	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"), workflow.ResetFrom(journal.FromStart)); err != nil {
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"), workflow.ResetFrom("ship#0")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge, ship)); err != nil {
 		t.Fatal(err)
 	}
-	// The reset's Call started a new child, which charged again: that one
-	// charge is undone; the first child's, which the refund undid, is not.
-	charges := 0
-	for _, u := range b.list() {
-		if strings.HasPrefix(u, "charge:") {
-			charges++
-		}
-	}
-	if charges != 1 {
-		t.Fatalf("undid %v: want the second child's charge only", b.list())
+	// The refund of the first attempt still speaks for the child's charge: only
+	// what was shipped after the reset is undone.
+	if got := b.list(); len(got) != 1 || !strings.HasPrefix(got[0], "ship:") {
+		t.Fatalf("undid %v: want the shipment only", got)
 	}
 }
 

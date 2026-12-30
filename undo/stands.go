@@ -21,16 +21,12 @@ type spot struct {
 	key                 string
 }
 
-// word is what is known of one effect's compensations.
-type word struct {
-	undone journal.Undone // its own compensation's outcome, or one's of a Call above; "" when none speaks for it
-	own    bool           // the run gave it back itself, so a reset sends it under a new key
-}
+// words say, of everything that stands or may in a run and below it, what became
+// of the compensation that speaks for it, its own or one of a Call above; ""
+// when none does.
+type words map[spot]journal.Undone
 
-// words are the words on everything that stands or may in a run and below it.
-type words map[spot]word
-
-func (w words) of(run journal.RunID, generation, attempt int, key string) word {
+func (w words) of(run journal.RunID, generation, attempt int, key string) journal.Undone {
 	return w[spot{run, generation, attempt, key}]
 }
 
@@ -38,7 +34,7 @@ func wordsOf(read journal.ReadRun, run journal.RunID) (words, error) {
 	w := words{}
 	err := journal.Standings(read, run, func(s journal.Standing) error {
 		if !s.Live && !s.Gone {
-			w[spot{s.Run, s.Generation, s.Attempt, s.Record.Key}] = word{s.Word, s.GivenBack}
+			w[spot{s.Run, s.Generation, s.Attempt, s.Record.Key}] = s.Word
 		}
 		return nil
 	})
@@ -54,7 +50,7 @@ func (w words) spokenAbove(read journal.ReadRun, target, top journal.RunID) erro
 	}
 	return journal.Standings(read, top, func(s journal.Standing) error {
 		at := spot{s.Run, s.Generation, s.Attempt, s.Record.Key}
-		if below, ok := w[at]; !ok || s.Live || s.Gone || s.Word == below.undone {
+		if below, ok := w[at]; !ok || s.Live || s.Gone || s.Word == below {
 			return nil
 		}
 		what := "is done"
@@ -71,7 +67,7 @@ func (w words) spokenAbove(read journal.ReadRun, target, top journal.RunID) erro
 func (p *planner) standsWhere(v journal.View, wanted func(journal.Stand) bool, key func(journal.Stand) string) (names []string) {
 	n := namerOf(v)
 	for _, s := range v.Stands() {
-		if wanted(s) && p.words.of(v.Run, s.Generation, s.Attempt, s.Record.Key).undone != journal.UndoneDone {
+		if wanted(s) && p.words.of(v.Run, s.Generation, s.Attempt, s.Record.Key) != journal.UndoneDone {
 			names = append(names, n.name(s.Generation, max(s.Attempt, 1), key(s)))
 		}
 	}

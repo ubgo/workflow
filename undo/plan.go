@@ -221,11 +221,11 @@ func (p *planner) refuse(path, why string) {
 type rec struct {
 	journal.Record
 	instance string
-	moved    bool   // in an old attempt's or ended generation's history
-	stretch  int    // the attempt of the stretch it sits in; 0 when current
-	word     word   // what the compensations that speak for it say
-	name     string // its place as the run page names it: "charge#0", "g2/charge#0"
-	effect   string // a keyed effect's request and key index; "" for one success
+	moved    bool           // in an old attempt's or ended generation's history
+	stretch  int            // the attempt of the stretch it sits in; 0 when current
+	word     journal.Undone // what became of the compensation that speaks for it
+	name     string         // its place as the run page names it: "charge#0", "g2/charge#0"
+	effect   string         // a keyed effect's request and key index; "" for one success
 }
 
 // block is a run of steps that sits at one place in the run's order.
@@ -323,7 +323,7 @@ func (p *planner) gaps(v journal.View, prefix string) {
 	kept := map[int]bool{}
 	for _, s := range v.Past {
 		kept[s.Generation] = true
-		if l := s.Pruned; l != nil && (l.Children > 0 || l.Stood && p.words.of(v.Run, s.Generation, s.Attempt, "").undone != journal.UndoneDone) {
+		if l := s.Pruned; l != nil && (l.Children > 0 || l.Stood && p.words.of(v.Run, s.Generation, s.Attempt, "") != journal.UndoneDone) {
 			path := prefix + "g" + strconv.Itoa(s.Generation)
 			if a := max(s.Attempt, 1); a < n.last[s.Generation] {
 				path += "/a" + strconv.Itoa(a)
@@ -407,12 +407,12 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 	}
 	if !keyed {
 		for _, i := range group {
-			p.effect(recs[i], path(recs[i]), recs[i].word.undone, add)
+			p.effect(recs[i], path(recs[i]), recs[i].word, add)
 		}
 		return
 	}
 	// The key each try was sent under: a reset raises the decline count after
-	// moving a definite no, or an effect the run itself gave back.
+	// moving a definite no.
 	byKey := map[int][]int{}
 	var keys []int
 	j := 0
@@ -422,7 +422,7 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 			keys = append(keys, j)
 		}
 		byKey[j] = append(byKey[j], i)
-		if r.moved && (r.Declined() || r.word.own) {
+		if r.moved && r.Declined() {
 			j++
 		}
 	}
@@ -447,7 +447,7 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 					// Named as the plan before the reset named it, so an
 					// effect undone then is not undone again.
 					r.effect = keyedEffect(first, r.Seq)
-					p.effect(r, path(r), r.word.undone, add)
+					p.effect(r, path(r), r.word, add)
 				}
 			}
 			return
@@ -466,7 +466,7 @@ func (p *planner) doEffects(v journal.View, prefix string, recs []rec, group []i
 					oldest = i
 				}
 			}
-			switch recs[i].word.undone {
+			switch recs[i].word {
 			case journal.UndoneUnknown:
 				s = journal.UndoneUnknown
 			case journal.UndoneDone:
