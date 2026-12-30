@@ -398,7 +398,9 @@ func (e *Engine) Export(ctx context.Context, ref workflow.RunRef) (journal.View,
 	if err != nil {
 		return journal.View{}, err
 	}
-	return vw.View(ctx, row.ID)
+	v, err := vw.View(ctx, row.ID)
+	v.Tick = row.Tick // Info(ctx).Tick must read the same in a replay
+	return v, err
 }
 
 // ExportLive writes, for every live flow version, up to perVersion live

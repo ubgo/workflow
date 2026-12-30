@@ -57,7 +57,7 @@ func ended(cur journal.View, g int, mine []journal.Stretch) journal.View {
 	return journal.View{
 		Run: cur.Run, Flow: cur.Flow, Key: cur.Key, Label: cur.Label, Labels: cur.Labels, Dry: cur.Dry,
 		Status: journal.RunContinued, Pin: cur.Pin, FirstInstance: cur.FirstInstance, KeyHash: cur.KeyHash,
-		StartInput: cur.StartInput, StartFP: cur.StartFP, Created: cur.Created, Parent: cur.Parent,
+		StartInput: cur.StartInput, StartFP: cur.StartFP, Created: cur.Created, Tick: cur.Tick, Parent: cur.Parent,
 		Instance: last.Instance, Generation: g, Attempt: last.Attempt,
 		Records: slices.Clone(last.Records), Children: slices.Clone(last.Children), Past: past,
 	}

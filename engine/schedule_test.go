@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/workflowtest"
 )
 
 var everyMinute = cron.Spec{Expr: "* * * * *"}
@@ -73,6 +74,38 @@ func TestScheduleOncePerTick(t *testing.T) {
 	}
 	if len(runs) != 5 {
 		t.Fatalf("%d runs for 5 ticks", len(runs))
+	}
+}
+
+type noteTime struct{}
+
+func (noteTime) Name() string                                           { return "sch-note" }
+func (noteTime) Run(_ context.Context, at time.Time) (time.Time, error) { return at, nil }
+
+// The body reads the planned time of its tick, and so does a replay of its
+// exported history: here the time is the input of a saved call.
+func TestTheBodyReadsItsTick(t *testing.T) {
+	r := newFakeRig(t)
+	fl := workflow.Define("sch-tick", func(ctx workflow.Ctx, _ in) (time.Time, error) {
+		return workflow.Do(ctx, "note", noteTime{}, workflow.Info(ctx).Tick)
+	})
+	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", hourly, in{ID: "x"}))
+	r.idle(r.eng)
+	r.advance(90 * time.Minute) // half an hour late: the clock would say another time
+	runs := r.runsOf("sch-tick")
+	if len(runs) != 1 || runs[0].Tick.IsZero() {
+		t.Fatalf("runs %+v", runs)
+	}
+	ref := workflow.RunRef{Flow: "sch-tick", ID: runs[0].ID}
+	if got, err := fl.Attach(r.eng, ref).Result(r.ctx); err != nil || !got.Equal(runs[0].Tick) {
+		t.Fatalf("the body read %v (%v), the run says %v", got, err, runs[0].Tick)
+	}
+	h, err := r.eng.Export(r.ctx, ref)
+	if err != nil || !h.Tick.Equal(runs[0].Tick) {
+		t.Fatalf("the history says %v (%v)", h.Tick, err)
+	}
+	if d := workflowtest.Replay(r.ctx, []workflow.Definition{fl}, []workflowtest.History{h}); len(d) != 0 {
+		t.Fatal(d)
 	}
 }
 
