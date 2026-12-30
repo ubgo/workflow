@@ -83,6 +83,59 @@ func TestAdviceAfterACompensation(t *testing.T) {
 	}
 }
 
+// A failed child is told that a refund above it holds it where it is, and the
+// refund does; a run nothing is above is told nothing of the kind.
+func TestAdviceForAChildUnderARefund(t *testing.T) {
+	const says = "a resume or a reset of it is refused when a run above it gave something back"
+	wd := newWorld(t)
+	ship := workflow.Define("ship", func(workflow.Ctx, order) (receipt, error) {
+		return receipt{}, workflow.Permanent(errors.New("no label"))
+	})
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, o order) (receipt, error) {
+		_, err := workflow.Do(ctx, "label", giver{"label", true, workflow.Permanent(errors.New("no label"))}, o)
+		return receipt{}, err
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, o order) (receipt, error) {
+		if _, err := workflow.Do(ctx, "card", payCard{}, o); err != nil {
+			return receipt{}, err
+		}
+		paid, _ := workflow.LastCall(ctx)
+		for _, kid := range []workflow.Flow[order, receipt]{ship, parcel} {
+			if _, err := workflow.Spawn(ctx, kid.Name(), kid, []order{o}); err != nil {
+				return receipt{}, err
+			}
+		}
+		if _, err := workflow.Do(workflow.Compensating(ctx, paid), "refund", giver{"refund", true, nil}, o); err != nil {
+			return receipt{}, err
+		}
+		return receipt{}, workflow.Permanent(errors.New("no courier"))
+	})
+	eng := wd.serve(ship, parcel, fl)
+	h, err := fl.Start(wd.ctx, eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd.idle()
+	a := admin.New(eng)
+	top, err := a.Run(wd.ctx, h.Ref().ID)
+	if err != nil || len(top.Children) != 2 || top.Advice == nil || strings.Contains(top.Advice.Summary, says) {
+		t.Fatalf("%+v %v", top, err)
+	}
+	for _, c := range top.Children { // one is a plain job, one saved a call
+		d, err := a.Run(wd.ctx, c.Run)
+		if err != nil || d.Status != workflow.StatusFailed || !strings.Contains(d.Advice.Summary, says) {
+			t.Fatalf("%s %+v %v", d.Status, d.Advice, err)
+		}
+		var fe *journal.ForwardError
+		if err := a.Resume(wd.ctx, c.Run); !d.Job && !errors.As(err, &fe) {
+			t.Fatalf("a resume under the refund: %v", err)
+		}
+		if err := a.Reset(wd.ctx, c.Run, journal.ResetRequest{From: map[bool]string{true: "~body", false: "label#0"}[d.Job]}); !errors.As(err, &fe) {
+			t.Fatalf("a reset under the refund: %v", err)
+		}
+	}
+}
+
 // A reset over a refund is refused with the whole list, over the API too; a
 // caller who may not see the child gets no name, reason or way that tells of
 // its calls, only that there is more. The preview of an allowed reset has the

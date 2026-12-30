@@ -69,6 +69,7 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 	a := &Advice{}
 	if d.Job {
 		a.job(d, served, step, cancel)
+		a.Summary += d.below()
 		if !pinServed {
 			a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a reset run waits until one does.", d.Pin, d.Flow)
 		}
@@ -96,6 +97,7 @@ func adviceFor(d RunDetail, vs []engine.VersionCount, f Features) *Advice {
 			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again."))
 		a.Steps = append(a.Steps, reset, cancel)
 	}
+	a.Summary += d.below()
 	if !pinServed {
 		a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a resumed run waits until one does.", d.Pin, d.Flow)
 	}
@@ -125,6 +127,16 @@ func (d RunDetail) forward(step func(op Operation, title, detail string) Step) S
 		return step("", "Check whether "+u.Key+" happened", may+"What was given back after it is never given back again, so the run is not reset from it: look at the provider, and finish it by hand. "+fresh)
 	}
 	return step(OpReset, "Reset it from "+u.Key, may+"A reset from it sends it again under the same key, and nothing before it. An earlier point is refused. "+fresh)
+}
+
+// below says when a child is held where it is by the runs above it (design 4.7):
+// what it would go on with may count for nothing any more. The admin does not
+// read those runs for the advice, so it says when, not whether.
+func (d RunDetail) below() string {
+	if d.Parent == "" {
+		return ""
+	}
+	return " It is a child: a resume or a reset of it is refused when a run above it gave something back since it made the call that leads here, unless this child is itself part of giving something back. The refusal lists what was given back."
 }
 
 // unsettled reports whether the run stopped with a question about a child it
