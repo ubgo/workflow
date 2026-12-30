@@ -1,0 +1,2 @@
+errors/main.go:25:50: the input holds github.com/google/uuid.NullUUID, which another module declares: an upgrade that adds a field to it stops every waiting run: copy it into a type of your own, or accept it with //workflowvet:frozen
+errors/main.go:28:15: nobody waits on this Spawn's group, so its children are cancelled when the flow ends: add workflow.Detach(), wait on Done, or accept it with //workflowvet:cancel-at-close

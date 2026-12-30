@@ -1,0 +1,2 @@
+release2/main.go:21:12: bill v1 out: cents was int and is now string: raise the flow's Version and keep the old body with its types, or keep the field
+release2/main.go:22:12: bill v1 result write: cents was int and is now string: raise the flow's Version and keep the old body with its types, or keep the field

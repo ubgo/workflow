@@ -287,7 +287,7 @@ It sees code that no test runs: a decision on the clock or an environment variab
 
 Three things are errors, with exit code 1: a call input whose type belongs to another module, children that nobody waits for and that are not detached, and a saved type that changed in a way that old data would be misread. For the last one it compares your types with `workflow.types.json`, a snapshot you write with `-types-update` at a release and commit.
 
-It misses things too: it does not follow a map whose keys you collected into a slice and forgot to sort. Use both. `workflowvet` covers the paths without a test, and `Check` covers what only a run can show.
+It misses things too: it does not follow a map whose keys you collected into a slice and forgot to sort. [workflowvet](workflowvet.md) is its own page. Use both. `workflowvet` covers the paths without a test, and `Check` covers what only a run can show.
 
 ## Pitfalls
 

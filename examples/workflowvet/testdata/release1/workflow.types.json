@@ -1,0 +1,38 @@
+{
+  "bill v1 in": {
+    "kind": "string"
+  },
+  "bill v1 out": {
+    "kind": "object",
+    "fields": {
+      "cents": {
+        "type": {
+          "kind": "int"
+        }
+      },
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "bill v1 result write": {
+    "kind": "object",
+    "fields": {
+      "cents": {
+        "type": {
+          "kind": "int"
+        }
+      },
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "bill v1 signal paid": {
+    "kind": "string"
+  }
+}
