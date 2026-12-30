@@ -1,0 +1,45 @@
+type ConcurrencyLimit struct {
+	// Key derives the bucket. A zero Key puts every run of the workflow
+	// in one bucket of this limit.
+	Key ConcurrencyKey
+
+	// MaxRuns is the cap per bucket; it must be at least 1. With MaxRunsOf
+	// it is the cap used when MaxRunsOf fails.
+	MaxRuns int
+
+	// MaxRunsOf, when set, gives the cap of the bucket whose key value is
+	// key, asked at every admission pass, so a cap can change while the
+	// client runs (a setting an operator edits in a database, a cap per
+	// tenant). A result of 0 or less is no cap for that bucket (NoCap: a
+	// run waiting on another key never reserves it); an error
+	// falls back to MaxRuns. A lowered cap admits nothing new until the
+	// bucket is under it (running runs are never stopped); a raised one
+	// admits waiting runs at the next admission pass (the next enqueue, a
+	// run ending, or the store's own poll). It is called while the store
+	// admits runs, often under its lock: keep it fast and free of side
+	// effects (read a cached value). Workflows sharing a Scope must all
+	// set it or none (CheckConcurrencyScopes). Needs CapMaxRunsOf.
+	MaxRunsOf func(ctx context.Context, key string) (int, error)
+
+	// Hold says how long a run keeps its slot in this limit's bucket, as
+	// Concurrency.Hold does. Empty means HoldWholeRun; HoldWhileRunning
+	// needs CapHoldWhileRunning. Each limit has its own: a run parked in
+	// a backoff gives back the keys set to HoldWhileRunning and keeps the
+	// others.
+	Hold ConcurrencyHold
+
+	// Scope shares this limit's buckets with every workflow whose limit
+	// names the same Scope: a run of any of them counts against the
+	// bucket of its key value, so with MaxRuns 1 at most one run of all
+	// those workflows holds one key value at a time (a sync and a check
+	// workflow that call the same account, say). Each workflow keeps its
+	// own Key, so they may read the value from different labels or
+	// payloads. Empty keeps the buckets to this workflow. MaxRuns and
+	// Hold belong to the scope: every workflow naming it must declare the
+	// same ones, and one workflow names a scope once
+	// (CheckConcurrencyScopes). The fairness rule of ConcurrencyLimit
+	// holds across the workflows: in admission order, a waiting run is
+	// never overtaken on a shared key by a run of any workflow behind
+	// it. Needs CapConcurrencyScope.
+	Scope string
+}

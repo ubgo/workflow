@@ -1,0 +1,7 @@
+func InstallScript(d sqlb.Dialect, opts ...Option) (ddl.Script, error) {
+	o, err := build(nil, d, opts)
+	if err != nil {
+		return nil, err
+	}
+	return migrate.Install(o.Contribution())
+}

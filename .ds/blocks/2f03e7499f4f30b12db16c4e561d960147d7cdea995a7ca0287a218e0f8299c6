@@ -1,0 +1,11 @@
+func HoldsWhileRunning(wf Workflow) bool {
+	if wf.Concurrency != nil && wf.Concurrency.Hold.WhileRunning() {
+		return true
+	}
+	for _, l := range wf.ConcurrencyLimits {
+		if l.Hold.WhileRunning() {
+			return true
+		}
+	}
+	return false
+}

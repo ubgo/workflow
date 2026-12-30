@@ -1,0 +1,21 @@
+func validateHold(wf Workflow) error {
+	if c := wf.Concurrency; c != nil {
+		if !c.Hold.Valid() {
+			return invalidf("workflow %q: unknown Concurrency.Hold %q", wf.Name, c.Hold)
+		}
+		if c.Hold.WhileRunning() {
+			if c.Strategy != "" && c.Strategy != ConcurrencyQueueNewest {
+				return invalidf("workflow %q: Concurrency.Hold %q needs Concurrency.Strategy ConcurrencyQueueNewest, not %q", wf.Name, c.Hold, c.Strategy)
+			}
+			if c.FIFO {
+				return invalidf("workflow %q: Concurrency.Hold %q cannot go with Concurrency.FIFO: a later run of the key would start while an earlier one is parked", wf.Name, c.Hold)
+			}
+		}
+	}
+	for i, l := range wf.ConcurrencyLimits {
+		if !l.Hold.Valid() {
+			return invalidf("workflow %q: unknown ConcurrencyLimits[%d].Hold %q", wf.Name, i, l.Hold)
+		}
+	}
+	return nil
+}

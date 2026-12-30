@@ -1,0 +1,1 @@
+func WithNewerSchema() Option { return func(cl *Client) { cl.allowNewer = true } }

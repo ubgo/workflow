@@ -1,0 +1,6 @@
+func limitKeyOf(wf workflow.Workflow, i int, key string) limitKey {
+	if s := wf.ConcurrencyLimits[i].Scope; s != "" {
+		return limitKey{scope: s, key: key}
+	}
+	return limitKey{workflow: wf.Name, limit: i, key: key}
+}

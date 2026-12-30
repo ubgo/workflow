@@ -1,0 +1,12 @@
+func (c *Client) limitRoomLocked(r *run, bk bucketKey) bool {
+	wf := r.reg.wf
+	if wf.Concurrency != nil && r.needs(-1) && len(c.buckets[bk]) >= wf.Concurrency.MaxRuns {
+		return false
+	}
+	for i, l := range wf.ConcurrencyLimits {
+		if r.needs(i) && c.limitRuns[limitKeyOf(wf, i, r.limitKeys[i])] >= l.CapFor(context.Background(), r.limitKeys[i]) {
+			return false
+		}
+	}
+	return true
+}

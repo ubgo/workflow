@@ -1,0 +1,30 @@
+func CheckConcurrencyScopes(wf Workflow, others []Workflow) error {
+	for i, l := range wf.ConcurrencyLimits {
+		if l.Scope == "" {
+			continue
+		}
+		for _, o := range others {
+			if o.Name == wf.Name {
+				continue
+			}
+			for j, ol := range o.ConcurrencyLimits {
+				if ol.Scope != l.Scope {
+					continue
+				}
+				if ol.MaxRuns != l.MaxRuns {
+					return invalidf("workflow %q: ConcurrencyLimits[%d] names Scope %q with MaxRuns %d, but workflow %q ConcurrencyLimits[%d] names it with MaxRuns %d: workflows sharing a scope must declare the same MaxRuns",
+						wf.Name, i, l.Scope, l.MaxRuns, o.Name, j, ol.MaxRuns)
+				}
+				if (ol.MaxRunsOf == nil) != (l.MaxRunsOf == nil) {
+					return invalidf("workflow %q: ConcurrencyLimits[%d] names Scope %q and %s MaxRunsOf, but workflow %q ConcurrencyLimits[%d] %s: workflows sharing a scope must all set MaxRunsOf or none",
+						wf.Name, i, l.Scope, setWord(l.MaxRunsOf != nil), o.Name, j, setWord(ol.MaxRunsOf != nil))
+				}
+				if holdName(ol.Hold) != holdName(l.Hold) {
+					return invalidf("workflow %q: ConcurrencyLimits[%d] names Scope %q with Hold %q, but workflow %q ConcurrencyLimits[%d] names it with Hold %q: workflows sharing a scope must declare the same Hold",
+						wf.Name, i, l.Scope, holdName(l.Hold), o.Name, j, holdName(ol.Hold))
+				}
+			}
+		}
+	}
+	return nil
+}

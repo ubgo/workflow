@@ -1,0 +1,7 @@
+func (c *Client) ownStepsWhere() (string, []any) {
+	f := c.verFilter
+	if len(f.own) == 0 {
+		return "", nil
+	}
+	return " AND NOT (" + strings.Join(f.own, " OR ") + ")", f.ownArgs
+}

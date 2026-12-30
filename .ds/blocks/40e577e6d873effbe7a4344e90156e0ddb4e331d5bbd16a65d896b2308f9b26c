@@ -1,0 +1,5 @@
+func bucketTables() []table {
+	return []table{
+		bucketsTable(),
+	}
+}

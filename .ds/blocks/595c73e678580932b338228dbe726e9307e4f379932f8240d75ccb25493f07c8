@@ -1,0 +1,12 @@
+func (c *Client) Contributions() []migrate.Contribution {
+	ps := c.st.clientParts()
+	out := make([]migrate.Contribution, 0, len(ps))
+	for i, p := range ps {
+		if i == 0 {
+			out = append(out, c.st.contribution(p, c.queueStatements()...))
+			continue
+		}
+		out = append(out, c.st.contribution(p))
+	}
+	return out
+}

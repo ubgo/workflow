@@ -1,0 +1,28 @@
+func (c *Client) parkIdle(ctx context.Context) error {
+	names := c.holdNames()
+	if len(names) == 0 {
+		return nil
+	}
+	var ids []string
+	var id string
+	args := append(append([]any(nil), names...), runActive, stepRunning, stepReady, stepSnoozed, c.nowNanos(), c.fetch)
+	err := c.st.each(ctx, c.st.db, "SELECT r.id FROM {runs} r WHERE r.workflow IN ("+inList(len(names))+") AND r.status = ?"+
+		" AND r.id IN (SELECT run_id FROM {run_holds} WHERE parked = 0)"+
+		" AND NOT EXISTS (SELECT 1 FROM {steps} st WHERE st.run_id = r.id AND (st.status = ? OR (st.status IN (?, ?) AND st.due <= ?)))"+
+		" ORDER BY r.seq LIMIT ?", args, func() error { ids = append(ids, id); return nil }, &id)
+	if err != nil {
+		return fmt.Errorf("sqlstore: read idle runs: %w", err)
+	}
+	parked := false
+	for _, id := range ids {
+		ok, err := c.park(ctx, id)
+		if err != nil {
+			return err
+		}
+		parked = parked || ok
+	}
+	if parked {
+		c.signalFleet() // another node's dispatcher may admit into the freed slots
+	}
+	return nil
+}

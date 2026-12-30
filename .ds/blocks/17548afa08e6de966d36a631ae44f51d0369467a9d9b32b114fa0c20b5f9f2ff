@@ -1,0 +1,29 @@
+func (c *Client) rejoinOne(ctx context.Context, tx *sql.Tx, lp *limitPass, active map[string][]*runRow, r *runRow, keys []string, out *txOut) error {
+	wf := lp.wf
+	if keys == nil {
+		var err error
+		if keys, err = c.storedLimitKeys(ctx, tx, wf, r.id); err != nil {
+			return err
+		}
+	}
+	need := func(limit int) bool { return holdOf(wf, limit).WhileRunning() }
+	full := wf.Concurrency != nil && len(active[r.bucket]) >= wf.Concurrency.MaxRuns
+	if lp.blockedNeed(r.bucket, full, keys, need) || lp.behind(r, keys, need) {
+		lp.holdNeed(r.bucket, keys, need)
+		return nil
+	}
+	ok, err := c.unpark(ctx, tx, r.id)
+	if err != nil || !ok {
+		return err
+	}
+	if wf.Concurrency != nil && need(-1) {
+		active[r.bucket] = append(active[r.bucket], r)
+	}
+	for i, k := range keys {
+		if need(i) {
+			lp.count[limitBucket{lim: i, key: k}]++
+		}
+	}
+	out.changed = true // its ready step is claimable again
+	return nil
+}

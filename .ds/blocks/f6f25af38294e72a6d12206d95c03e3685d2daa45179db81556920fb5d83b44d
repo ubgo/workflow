@@ -1,0 +1,5 @@
+func (o *Outbox) MigrateConfig() migrate.Config {
+	return migrate.Config{Dialect: o.d, Newer: migrate.NewerRefuse,
+		Ledger: migrate.LedgerConfig{Schema: o.schema, Table: o.prefix + migrate.DefaultLedgerTable, Lock: decl.LedgerLock(o.engine, o.lockKey())},
+		Legacy: []migrate.LegacyLedger{o.LegacyLedger()}}
+}

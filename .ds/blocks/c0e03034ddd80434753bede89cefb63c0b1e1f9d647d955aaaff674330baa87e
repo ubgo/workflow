@@ -1,0 +1,1 @@
+func WithoutLegacyMigrationLock() Option { return func(o *Outbox) { o.noLegacyLock = true } }

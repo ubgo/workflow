@@ -1,0 +1,8 @@
+func (c *Client) LegacyLedgers() []migrate.LegacyLedger {
+	ps := c.st.clientParts()
+	out := make([]migrate.LegacyLedger, len(ps))
+	for i, p := range ps {
+		out[i] = c.st.legacyLedger(p)
+	}
+	return out
+}

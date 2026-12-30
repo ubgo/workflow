@@ -1,0 +1,1 @@
+const NoCap = int(^uint(0) >> 1)
