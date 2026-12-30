@@ -39,11 +39,12 @@ func DoneSample(n int) LiveOption { return liveFunc(func(o *liveOptions) { o.don
 // was added after that place; a done one reaches every call. It returns how
 // many it wrote.
 //
-// flows are all the flows the program registers with its worker, the same that
-// workflowtest.ReplayDir gets: of a version that has done runs alone, only they
-// tell. nil is refused (ErrMisuse), since the check would then pass over those
-// versions in silence. An empty slice that is not nil says that this program
-// has no flows, and writes the versions with a live run alone.
+// flows is the very slice the program gives Worker.Register, every version of
+// every flow in it, and workflowtest.ReplayDir gets the same. Only it tells of
+// a version that has done runs and no live one: a short list writes fewer
+// histories, and nothing says so. nil is refused (ErrMisuse). An empty slice
+// that is not nil says that this program has no flows, and writes the versions
+// with a live run alone.
 //
 // It needs backend.CapLive and backend.CapView.
 func WriteLive(ctx context.Context, be backend.Backend, dir string, flows []workflow.Definition, opts ...LiveOption) (int, error) {
