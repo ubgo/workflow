@@ -158,6 +158,8 @@ Ask one question: would the new code make the same calls, with the same inputs, 
 | the name of a Go type | `Order` | `BookOrder` | no: the JSON counts, not the type |
 | the version of a child flow | `Version(1)` | `Version(2)` | no: a parent that waits remembers the child's name only |
 
+A `Timeout` for the whole run that a deploy adds or changes counts for the runs that are there too, but a run that waits already learns of it at its next pass only: when its signal comes, or its sleep is over.
+
 ## Runs that go on for years
 
 A run that uses [`ContinueAsNew`](waiting.md#runs-that-live-for-months) keeps its version from one generation to the next. Otherwise a new body could read an old state wrongly, and nobody would notice. A new body says that it can read the state of older generations with [`ContinueFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ContinueFrom). `Info(ctx).PrevPin` tells it which version the generation before was on.
