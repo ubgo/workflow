@@ -342,7 +342,7 @@ The first table has what v0.3 has under another name or in another form. The sec
 |---|---|
 | memory | the package `memory` |
 | `sqlstore` on SQLite or Postgres | `sqlstore`, with tables of its own beside the old ones |
-| `sqlstore` on MySQL | `sqlstore` too. Run your own tests on it before the change-over |
+| `sqlstore` on MySQL | none: `sqlstore` takes SQLite and Postgres. Stay on v0.2, or move to Postgres |
 | the driver for an outside workflow engine | none. Move to `sqlstore` on a Postgres of your own |
 | `redis` | none yet. Stay on v0.2, or move to `sqlstore` |
 
