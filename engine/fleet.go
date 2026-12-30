@@ -55,6 +55,7 @@ func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 
 // Unserved are the version counts whose oldest due run has waited longer
 // than after with no body here and no live node serving it: page someone.
+// VersionCount.Waiting is how many of its runs wait for a worker.
 func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]backend.VersionCount, error) {
 	vs, err := e.Versions(ctx)
 	if err != nil {
@@ -96,8 +97,7 @@ func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
 		k := versionKey{v.Flow, v.Pin}
 		now[k] = true
 		if !seen[k] {
-			w.e.logf(slog.LevelError, "unserved runs: due and no live worker serves their version", "flow", v.Flow, "pin", v.Pin,
-				"runs", v.Runs, "oldest_due", v.OldestDue, "metric", "workflow.runs.unserved")
+			w.logUnserved(v)
 		}
 	}
 	for k := range seen {
@@ -109,6 +109,13 @@ func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
 	for k := range now {
 		seen[k] = true
 	}
+}
+
+// logUnserved writes the line of one unserved version, with the runs the metric
+// it names counts.
+func (w *Worker) logUnserved(v backend.VersionCount) {
+	w.e.logf(slog.LevelError, "unserved runs: due and no live worker serves their version", "flow", v.Flow, "pin", v.Pin,
+		"runs", v.Waiting(), "oldest_due", v.OldestDue, "metric", "workflow.runs.unserved")
 }
 
 // CheckSends is for the start of a program that has only a Ref of a flow, such
@@ -223,8 +230,7 @@ func (w *Worker) strandCheck(ctx context.Context) error {
 		return err
 	}
 	for _, v := range un {
-		w.e.logf(slog.LevelError, "unserved runs: due and no live worker serves their version", "flow", v.Flow, "pin", v.Pin,
-			"runs", v.Runs, "oldest_due", v.OldestDue)
+		w.logUnserved(v)
 	}
 	return nil
 }

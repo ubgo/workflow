@@ -52,7 +52,7 @@ func ask(eng *engine.Engine) func(context.Context) []wfotel.UnservedRuns {
 		vs, _ := eng.Unserved(ctx, 5*time.Minute)
 		var out []wfotel.UnservedRuns
 		for _, v := range vs {
-			out = append(out, wfotel.UnservedRuns{Flow: v.Flow, Version: v.Pin, Runs: v.Runs - v.Failed - v.Changed})
+			out = append(out, wfotel.UnservedRuns{Flow: v.Flow, Version: v.Pin, Runs: v.Waiting()})
 		}
 		return out
 	}

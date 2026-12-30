@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -95,5 +96,42 @@ func TestUnservedReportedWhileRunning(t *testing.T) {
 	r.advance(5 * time.Minute)
 	if !strings.Contains(r.log.String(), "unserved runs cleared") {
 		t.Fatalf("no report when the unserved runs cleared\n%s", r.log.String())
+	}
+}
+
+// The line about unserved runs counts those that wait for a worker, at the
+// start of a worker and on its round: a failed run waits for a person.
+func TestUnservedLineLeavesOutFailedRuns(t *testing.T) {
+	r := newFakeRig(t)
+	ghost := workflow.Define("ghost", func(workflow.Ctx, in) (out, error) { return out{}, nil })
+	for range 3 {
+		if _, err := ghost.Start(r.ctx, r.eng, in{ID: "g"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, LiveWithin: time.Second, Holds: []string{"codec:json"},
+		Flows: map[string]backend.ServedFlow{"ghost": {Versions: []backend.ServedVersion{{Version: 1}}}}})
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("claimed %d: %v", len(cs), err)
+	}
+	if _, err := r.be.Settle(r.ctx, cs[0].Lease, journal.Settlement{Run: cs[0].Row.ID, Status: journal.RunFailed}); err != nil {
+		t.Fatal(err)
+	}
+	r.fk.Advance(10 * time.Minute)
+	r.worker(r.eng, defs(plain("served", new(atomic.Int32))))
+	r.idle(r.eng)
+	r.advance(5 * time.Minute)
+	lines := 0
+	for _, l := range strings.Split(r.log.String(), "\n") {
+		if !strings.Contains(l, "unserved runs: due") {
+			continue
+		}
+		lines++
+		if !strings.Contains(l, `"runs":2,`) || !strings.Contains(l, `"metric":"workflow.runs.unserved"`) {
+			t.Errorf("the line is %s, want 2 runs and the metric's name", l)
+		}
+	}
+	if lines != 2 {
+		t.Errorf("%d lines, want one at the start and one on the round\n%s", lines, r.log.String())
 	}
 }

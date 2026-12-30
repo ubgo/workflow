@@ -7,12 +7,13 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Added
 
 - `engine`: `Engine.CheckSends` tells a program that has only a `Ref` of a flow, such as a web server, when it starts, that no living worker accepts a signal it sends. Before, such a signal was saved with the run and never taken, and nothing said so.
-- `engine/backend`: `ServedVersion.Accepts` has the signals a worker's body accepts. No table changes.
+- `engine/backend`: `ServedVersion.Accepts` has the signals a worker's body accepts, and `VersionCount.Waiting` counts the runs that wait for a worker. No table changes.
 
 ### Changed
 
 - A `Start` that fails with `ErrKeyConflict` returns the handle of the run that has the key, as it does with `ErrExists`.
 - A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.
+- The log line about unserved runs counts the runs that the metric `workflow.runs.unserved` counts: failed and changed runs are left out.
 
 ### Fixed
 

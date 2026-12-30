@@ -244,7 +244,7 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 		return nil, err
 	}
 	for _, v := range unserved {
-		alerts = append(alerts, fmt.Sprintf("%d run(s) of %s version %d: no worker has this version", v.Runs, v.Flow, v.Pin))
+		alerts = append(alerts, fmt.Sprintf("%d run(s) of %s version %d: no worker has this version", v.Waiting(), v.Flow, v.Pin))
 	}
 	nodes, err := adm.Nodes(ctx)
 	if err == nil && len(nodes) == 0 {
