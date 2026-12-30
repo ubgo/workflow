@@ -172,7 +172,8 @@ func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
-		be := e.Open(t, loc).Backend()
+		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+		be := e.Open(t, loc, sqlstore.WithClock(clk)).Backend()
 		parent, kid := startFamily(t, ctx, be)
 		if _, err := be.Cancel(ctx, kid.Row.ID); err != nil {
 			t.Fatal(err)
@@ -180,10 +181,10 @@ func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 		if _, err := be.Renew(ctx, kid.Row.ID, kid.Lease, time.Millisecond); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		clk.Advance(20 * time.Millisecond)
 		answers := make(chan []journal.Change, 4)
 		for range cap(answers) {
-			w := e.Open(t, loc).Backend()
+			w := e.Open(t, loc, sqlstore.WithClock(clk)).Backend()
 			go func() {
 				_, cs, err := w.Claim(ctx, engine.ClaimRequest{Node: "x", Max: 1, Lease: time.Minute, LiveWithin: time.Minute,
 					Flows: map[string]engine.ServedFlow{"else": {Versions: []engine.ServedVersion{{Version: 1}}}}})

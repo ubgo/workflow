@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
@@ -35,13 +36,14 @@ func TestClaimSkipsRunsItCannotOpen(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		be := e.Open(t, e.Loc(t)).Backend()
+		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
 		for range 40 {
 			if _, err := be.Create(ctx, reviewRun("needs", "hmac-sha256/other")); err != nil {
 				t.Fatal(err)
 			}
 		}
-		time.Sleep(5 * time.Millisecond)
+		clk.Advance(5 * time.Millisecond)
 		open := reviewRun("needs", "sha256")
 		if _, err := be.Create(ctx, open); err != nil {
 			t.Fatal(err)
@@ -299,7 +301,8 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 func TestOperatorHoldsAWaitingRun(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
-		be := e.Open(t, e.Loc(t)).Backend()
+		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
 		nr := reviewRun("op", "sha256")
 		if _, err := be.Create(ctx, nr); err != nil {
 			t.Fatal(err)
@@ -318,7 +321,7 @@ func TestOperatorHoldsAWaitingRun(t *testing.T) {
 		if _, err := be.AcquireForOperator(ctx, nr.ID); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(600 * time.Millisecond)
+		clk.Advance(600 * time.Millisecond)
 		cs, _, err = be.Claim(ctx, reviewClaim("op", 1))
 		if err != nil {
 			t.Fatal(err)
@@ -335,7 +338,8 @@ func TestOperatorHoldsAWaitingRun(t *testing.T) {
 func TestAdmitNeedsARunningRun(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
-		be := e.Open(t, e.Loc(t)).Backend()
+		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
 		nr := reviewRun("adm", "sha256")
 		nr.Limits = []journal.LimitKey{{Key: "L", Max: 1}}
 		if _, err := be.Create(ctx, nr); err != nil {
@@ -350,7 +354,7 @@ func TestAdmitNeedsARunningRun(t *testing.T) {
 		if _, err := be.Cancel(ctx, nr.ID); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(400 * time.Millisecond)
+		clk.Advance(400 * time.Millisecond)
 		if _, _, err := be.Claim(ctx, req); err != nil {
 			t.Fatal(err)
 		}

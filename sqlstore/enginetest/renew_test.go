@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
@@ -18,7 +20,8 @@ func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		loc := e.Loc(t)
-		be := e.Open(t, loc).Backend()
+		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+		be := e.Open(t, loc, sqlstore.WithClock(clk)).Backend()
 		nodes := strings.TrimSuffix(runsTable(e, loc), "runs") + "flow_nodes"
 		if _, err := be.Create(ctx, engine.NewRun{ID: journal.NewRunID(), Flow: "rn", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 			InputFP: "sha256:rn", Codec: "json", KeyHash: "sha256", Version: 1}); err != nil {
@@ -38,7 +41,7 @@ func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 			return v
 		}
 		first := seen()
-		time.Sleep(1200 * time.Millisecond) // past a second, well inside a quarter of the minute
+		clk.Advance(1200 * time.Millisecond) // past a second, well inside a quarter of the minute
 		// Renew's bool says whether a cancel was asked; only the error matters here.
 		if _, err := be.Renew(ctx, got[0].Row.ID, got[0].Lease, time.Minute); err != nil {
 			t.Fatalf("renew: %v", err)

@@ -64,21 +64,20 @@ func TestAFrozenWriteLosesItsRun(t *testing.T) {
 		done <- err
 	}()
 	<-clk.hit
-	begun, took := time.Now(), 0
-	for time.Since(begun) < 25*time.Second && took == 0 {
+	thaw := sync.OnceFunc(func() { close(clk.thaw) })
+	defer thaw() // also when no claim takes the run
+	soon, stop := context.WithTimeout(ctx, 25*time.Second)
+	defer stop()
+	until(t, soon, "a claim to take the run, whose lease of 1s ended long ago", func() bool {
 		got, _, err := b.Claim(ctx, frozenClaim("b", 1, time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
-		took = len(got)
-		time.Sleep(100 * time.Millisecond)
-	}
-	close(clk.thaw)
+		return len(got) == 1
+	})
+	thaw()
 	if err := <-done; err == nil {
 		t.Error("the late settle was taken")
-	}
-	if took == 0 {
-		t.Error("the lease of 1s ended long ago and no claim takes the run")
 	}
 }
 
@@ -90,8 +89,8 @@ func TestAFrozenClaimHoldsUpTheFleetForShort(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	loc := e.Loc(t)
-	clk := newFrozen()
-	a, b := e.Open(t, loc, sqlstore.WithClock(clk)).Backend(), e.Open(t, loc, sqlstore.WithClock(clock.Real{})).Backend()
+	clk, bclk := newFrozen(), clock.NewFake(time.Now())
+	a, b := e.Open(t, loc, sqlstore.WithClock(clk)).Backend(), e.Open(t, loc, sqlstore.WithClock(bclk)).Backend()
 	req := frozenClaim("b", 5, 2*time.Second)
 	req.LiveWithin = 2 * time.Second // its record is due every half second
 	req.Flows["zother"] = req.Flows["plan"]
@@ -102,7 +101,7 @@ func TestAFrozenClaimHoldsUpTheFleetForShort(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, _, err := a.Claim(ctx, frozenClaim("a", 1, time.Second)); done <- err }()
 	<-clk.hit
-	time.Sleep(600 * time.Millisecond)
+	bclk.Advance(600 * time.Millisecond)
 	nr := planRun()
 	nr.Flow = "zother"
 	if _, err := b.Create(ctx, nr); err != nil {
