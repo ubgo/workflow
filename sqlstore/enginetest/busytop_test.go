@@ -3,12 +3,14 @@ package enginetest_test
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // busyFamily: top (running) calls mid (running), which spawned two items: a
@@ -96,14 +98,16 @@ func TestABusyTopIsLockedAlone(t *testing.T) {
 // too takes the parent's group rows, then the parent, then the top.
 func TestTheSecondTryTakesOneLockOrder(t *testing.T) {
 	e := pgOnly(t)
-	time.Sleep(statsLag)
-	before := countDeadlocks(t, context.Background(), e.Open(t, e.Loc(t)).DB())
+	before := enginetest.Deadlocks()
 	for _, who := range []string{"the item", "the parent"} {
 		r := newDeadRig(t, e)
 		f := r.busyFamily()
 		letGo, done := r.resetUnder(r.ctx, f)
+		var over atomic.Bool
 		var wg sync.WaitGroup
 		got, open := make(chan struct{}), make(chan struct{})
+		last := sync.OnceFunc(func() { close(open) })
+		defer last()   // also when a wait below fails the test
 		wg.Go(func() { // next in line for the group row, and keeps it until the end below waits too
 			free := r.holdRows("groups", f.mid.Row.ID)
 			close(got)
@@ -116,6 +120,7 @@ func TestTheSecondTryTakesOneLockOrder(t *testing.T) {
 			if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
 				t.Errorf("the end of %s: %v", who, err)
 			}
+			over.Store(true)
 		}
 		if who == "the item" {
 			wg.Go(func() { end(f.b, doneSettle) })
@@ -129,13 +134,12 @@ func TestTheSecondTryTakesOneLockOrder(t *testing.T) {
 				end(f.mid, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}})
 			})
 		}
-		time.Sleep(500 * time.Millisecond)
-		close(open)
+		until(t, r.ctx, "the end to be over, or to wait beside the reset", func() bool { return over.Load() || r.waiting() == 2 })
+		last()
 		<-done // it may find that the parent took the end meanwhile
 		wg.Wait()
 	}
-	time.Sleep(statsLag)
-	if n := countDeadlocks(t, context.Background(), e.Open(t, e.Loc(t)).DB()) - before; n != 0 {
+	if n := enginetest.Deadlocks() - before; n != 0 {
 		t.Fatalf("%d deadlocks", n)
 	}
 }

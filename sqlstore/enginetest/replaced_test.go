@@ -123,8 +123,7 @@ func TestANewChildAsksToBeWoken(t *testing.T) {
 // write is aborted for a deadlock, and the start asked again has its answer.
 func TestNewChildrenTakeOneLockOrder(t *testing.T) {
 	r := newDeadRig(t, pgOnly(t))
-	time.Sleep(statsLag)
-	before := countDeadlocks(t, r.ctx, r.s.DB())
+	before := enginetest.Deadlocks()
 	for round := range 16 {
 		var kids []engine.Claimed
 		x := r.replace(func(old engine.Claimed) { kids = r.take(r.spawn(old, "m#0", 8, nil)...) })
@@ -155,8 +154,7 @@ func TestNewChildrenTakeOneLockOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(statsLag)
-	if n := countDeadlocks(t, r.ctx, r.s.DB()) - before; n != 0 {
+	if n := enginetest.Deadlocks() - before; n != 0 {
 		t.Fatalf("%d deadlocks: the writes do not take one lock order", n)
 	}
 }

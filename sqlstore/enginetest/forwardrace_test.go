@@ -40,12 +40,9 @@ func TestForwardRace(t *testing.T) {
 		req := engine.ClaimRequest{Node: "n", Max: 10, Lease: time.Minute, Flows: map[string]engine.ServedFlow{"a": {Versions: []engine.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
 		var allowed, refused, after atomic.Int64
 		if e.Name == "postgres" { // one lock order (design 6.5)
-			db := bs[0].Store().DB()
-			time.Sleep(statsLag)
-			before := countDeadlocks(t, ctx, db)
+			before := enginetest.Deadlocks()
 			defer func() {
-				time.Sleep(statsLag)
-				if n := countDeadlocks(t, ctx, db) - before; n > 0 {
+				if n := enginetest.Deadlocks() - before; n > 0 {
 					t.Errorf("%d deadlocks: the writes do not take one lock order", n)
 				}
 			}()
@@ -145,7 +142,7 @@ func TestForwardRace(t *testing.T) {
 				}
 			}
 			run(0, func(b *sqlstore.Backend) {
-				time.Sleep(time.Duration(round%8) * 4 * time.Millisecond)
+				time.Sleep(time.Duration(round%8) * 4 * time.Millisecond) // the refund lands before, among and after the resets
 				r := call(o, journal.Record{ID: "refund", Kind: journal.KindDo})
 				r.Compensates = "charge#0"
 				if err := b.Put(ctx, o, lease[o], r); err != nil {

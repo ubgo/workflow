@@ -68,19 +68,7 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 	}
 	runWorker(t, ctx, w)
 
-	deadlocks := func() int64 {
-		t.Helper()
-		var n int64
-		if _, err := db.ExecContext(ctx, "SELECT pg_stat_clear_snapshot()"); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.QueryRowContext(ctx, "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	time.Sleep(11 * time.Second) // every backend flushed its counters (idle flush within 10s)
-	before := deadlocks()
+	before := enginetest.Deadlocks()
 
 	for r := 0; r < rounds; r++ {
 		g := make(chan struct{})
@@ -90,12 +78,8 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for started.Load() < slots-2 { // most slots run a child; the rest of the children are queued
-			if ctx.Err() != nil {
-				t.Fatal("the children never started")
-			}
-			time.Sleep(2 * time.Millisecond)
-		}
+		// most slots run a child; the rest of the children are queued
+		until(t, ctx, "the children to start", func() bool { return started.Load() >= slots-2 })
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() { defer wg.Done(); close(g) }()
@@ -106,36 +90,17 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 			}
 		}()
 		wg.Wait()
-		for {
+		until(t, ctx, "the parent to end", func() bool {
 			info, err := h.Info(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Status == workflow.StatusCancelled || info.Status == workflow.StatusDone {
-				break
-			}
-			if ctx.Err() != nil {
-				t.Fatalf("round %d: the parent is %s", r, info.Status)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+			return err == nil && (info.Status == workflow.StatusCancelled || info.Status == workflow.StatusDone)
+		})
 	}
-	// Every child ends: cancelled, or done when its end came first.
-	for {
+	until(t, ctx, "every child to end: cancelled, or done when its end came first", func() bool {
 		var live int
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+runsTable(e, loc)+" WHERE flow = 'lo-kid' AND status NOT IN ('done', 'cancelled')").Scan(&live); err != nil {
-			t.Fatal(err)
-		}
-		if live == 0 {
-			break
-		}
-		if ctx.Err() != nil {
-			t.Fatalf("%d children never ended", live)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	time.Sleep(11 * time.Second)
-	if got := deadlocks() - before; got != 0 {
+		err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+runsTable(e, loc)+" WHERE flow = 'lo-kid' AND status NOT IN ('done', 'cancelled')").Scan(&live)
+		return err == nil && live == 0
+	})
+	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Fatalf("%d deadlocks in %d rounds of a cancel racing %d child ends: the writes do not take one lock order", got, rounds, kids)
 	}
 }

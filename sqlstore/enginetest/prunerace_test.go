@@ -79,8 +79,7 @@ func TestPrunesAtOnce(t *testing.T) {
 	q("UPDATE "+runs+" SET made_by = 'c' || (substr(id, 2)::int - 2 * $1), keep_key = 1, key_hash = 'h' || id, key_ref = 'h' || id WHERE id LIKE 'c%' AND substr(id, 2)::int > 2 * $1", n)
 	q("UPDATE " + runs + " SET ended_at = ended_at + (hashtext(id) % 1000)")
 	r.clk.Advance(time.Hour)
-	time.Sleep(statsLag)
-	before := countDeadlocks(t, r.ctx, r.s.DB())
+	before := enginetest.Deadlocks()
 	var wg sync.WaitGroup
 	for range 4 {
 		be := e.Open(t, r.loc, sqlstore.WithClock(r.clk)).Backend()
@@ -104,8 +103,7 @@ func TestPrunesAtOnce(t *testing.T) {
 	if live, keys, gone := r.count("SELECT COUNT(*) FROM "+runs+" WHERE pruned = 0"), r.count("SELECT COUNT(*) FROM "+runs+" WHERE pruned = 1"), r.count("SELECT COUNT(*) FROM "+r.loc+"gone"); live != 0 || keys != n+1 || gone != 0 {
 		t.Errorf("left: %d runs, %d kept keys, %d notes; want 0, %d, 0", live, keys, gone, n+1)
 	}
-	time.Sleep(statsLag)
-	if got := countDeadlocks(t, r.ctx, r.s.DB()) - before; got != 0 {
+	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Errorf("%d deadlocks between prunes", got)
 	}
 }

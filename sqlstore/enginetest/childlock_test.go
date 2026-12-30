@@ -17,9 +17,10 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// countDeadlocks is the database's count of deadlocks. A session reports its
-// own at most every ten seconds while idle, so the callers wait before they
-// read it (statsLag).
+// countDeadlocks is the database's count of deadlocks, those of every other
+// test at work on it too. A session reports its own at most every ten seconds
+// while idle, so the callers wait before they read it (statsLag). For a new test
+// use enginetest.Deadlocks, which needs no wait.
 func countDeadlocks(t *testing.T, ctx context.Context, db *sql.DB) (n int64) {
 	t.Helper()
 	if err := db.QueryRowContext(ctx, "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()").Scan(&n); err != nil {
@@ -140,8 +141,7 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 	s := e.Open(t, e.Loc(t))
 	be := s.Backend()
 	const rounds = 24
-	time.Sleep(statsLag)
-	before := countDeadlocks(t, ctx, s.DB())
+	before := enginetest.Deadlocks()
 	for r := range rounds {
 		refused := r%2 == 0
 		o := newOldTree(t, ctx, be)
@@ -193,8 +193,7 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 			}
 		}
 	}
-	time.Sleep(statsLag)
-	if got := countDeadlocks(t, ctx, s.DB()) - before; got != 0 {
+	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Fatalf("%d deadlocks in %d rounds of a child start racing the ends below the child: the writes do not take one lock order", got, rounds)
 	}
 }
@@ -222,8 +221,7 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(statsLag)
-	before := countDeadlocks(t, ctx, s.DB())
+	before := enginetest.Deadlocks()
 	for r := range rounds {
 		p := planRun()
 		if _, err := be.Create(ctx, p); err != nil {
@@ -282,8 +280,39 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 			return
 		}
 	}
-	time.Sleep(statsLag)
-	if got := countDeadlocks(t, ctx, s.DB()) - before; got != 0 {
+	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Fatalf("%d deadlocks in %d rounds of a reset racing the resets of its children: the writes do not take one lock order", got, rounds)
+	}
+}
+
+// TestADeadlockIsCounted (Postgres): two transactions take two runs in opposite
+// orders. Postgres aborts one, and enginetest.Deadlocks, which every test of the
+// lock order reads, says so as soon as both are over.
+func TestADeadlockIsCounted(t *testing.T) {
+	r := newDeadRig(t, pgOnly(t))
+	ids := [2]workflow.RunID{r.running(nil).Row.ID, r.running(nil).Row.ID}
+	before := enginetest.Deadlocks()
+	var held, over sync.WaitGroup
+	held.Add(len(ids))
+	for i := range ids {
+		tx, err := r.s.DB().BeginTx(r.ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		over.Go(func() {
+			lock := "SELECT id FROM " + r.loc + "runs WHERE id = $1 FOR UPDATE"
+			_, err := tx.ExecContext(r.ctx, lock, string(ids[i]))
+			held.Done()
+			if err != nil {
+				t.Error(err)
+			}
+			held.Wait()
+			_, _ = tx.ExecContext(r.ctx, lock, string(ids[1-i])) // one of the two is refused
+			_ = tx.Rollback()
+		})
+	}
+	over.Wait()
+	if n := enginetest.Deadlocks() - before; n != 1 {
+		t.Fatalf("%d deadlocks counted, want 1", n)
 	}
 }

@@ -164,12 +164,9 @@ func TestARefundByAChildInARace(t *testing.T) {
 		}
 		ops = engine.New(e.Open(t, loc).Backend(), engine.StartOnly())
 		if e.Name == "postgres" { // one lock order (design 6.5)
-			db := cuts[0].Store().DB()
-			time.Sleep(statsLag)
-			before := countDeadlocks(t, ctx, db)
+			before := enginetest.Deadlocks()
 			defer func() {
-				time.Sleep(statsLag)
-				if n := countDeadlocks(t, ctx, db) - before; n > 0 {
+				if n := enginetest.Deadlocks() - before; n > 0 {
 					t.Errorf("%d deadlocks: the writes do not take one lock order", n)
 				}
 			}()
@@ -191,7 +188,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 					defer wg.Done()
 					r := rand.New(rand.NewPCG(seed, uint64(1000+10*n+p)))
 					for range 60 {
-						time.Sleep(time.Duration(r.IntN(120)) * time.Millisecond)
+						time.Sleep(time.Duration(r.IntN(120)) * time.Millisecond) // the operators come at any moment of the order
 						what, after, err := operate(ctx, ops, h.Ref().ID, r)
 						switch {
 						case what == "":

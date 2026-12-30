@@ -194,8 +194,7 @@ func TestPrunesOfReusedKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.clk.Advance(time.Hour)
-	time.Sleep(statsLag)
-	before := countDeadlocks(t, r.ctx, r.s.DB())
+	before := enginetest.Deadlocks()
 	var wg sync.WaitGroup
 	for range 4 {
 		be := e.Open(t, r.loc, sqlstore.WithClock(r.clk)).Backend()
@@ -208,8 +207,7 @@ func TestPrunesOfReusedKeys(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	time.Sleep(statsLag)
-	if got := countDeadlocks(t, r.ctx, r.s.DB()) - before; got != 0 {
+	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Errorf("%d deadlocks between prunes", got)
 	}
 	for range 20 { // what the prunes left to each other goes too
@@ -294,12 +292,7 @@ func TestResetLocksBelowARunningChild(t *testing.T) {
 		_, err := r.be.Reset(ctx, p.Row.ID, lease, journal.ResetRequest{From: journal.FromStart, Now: r.clk.Now()})
 		done <- err
 	}()
-	time.Sleep(time.Second)
-	select {
-	case err := <-done:
-		t.Fatalf("the reset did not wait for the running child: %v", err)
-	default:
-	}
+	r.blocked(1) // at the running child
 	root := heldRow(t, r.s.DB(), r.loc+"runs", p.Row.ID)
 	release()
 	if err := <-done; err != nil {
@@ -333,7 +326,7 @@ func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 		_, _, err := r.be.Admit(r.ctx, engine.Admission{Run: p.Row.ID, Lease: p.Lease, Keys: []journal.LimitKey{{Key: "lim", Max: 1}}})
 		done <- err
 	}()
-	time.Sleep(time.Second)
+	r.blocked(1)
 	root := heldRow(t, r.s.DB(), r.loc+"runs", p.Row.ID)
 	release()
 	if err := <-done; err != nil {

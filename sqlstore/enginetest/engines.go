@@ -8,14 +8,18 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers "pgx"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib" // registers "pgx" too
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/sqlb/sqlite"
@@ -94,7 +98,7 @@ func Postgres(dsn string) Engine {
 
 // OpenPostgres opens and migrates the store under prefix.
 func OpenPostgres(dsn, prefix string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
-	db, err := sql.Open("pgx", dsn)
+	db, err := openPool(dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -102,6 +106,44 @@ func OpenPostgres(dsn, prefix string, opts ...sqlstore.Option) (*sqlstore.Store,
 	db.SetMaxIdleConns(16) // as Open asks: with 2, the default, most statements log in first
 	return migrated(db, pg.Dialect{}, append(opts, sqlstore.WithTablePrefix(prefix))...)
 }
+
+// openPool opens a pool whose deadlocks are counted (Deadlocks). A dsn may also
+// name a config a test registered with the driver (stdlib.RegisterConnConfig), as
+// those that cut the link do: that one is taken as it is, and not counted.
+func openPool(dsn string) (*sql.DB, error) {
+	if strings.HasPrefix(dsn, "registeredConnConfig") {
+		return sql.Open("pgx", dsn)
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Tracer = deadlockTracer{}
+	return stdlib.OpenDB(*cfg), nil
+}
+
+// deadlocks counts the statements Postgres refused with deadlock_detected.
+var deadlocks atomic.Int64
+
+// Deadlocks is how many statements of the stores opened here Postgres has
+// aborted so far to break a deadlock. The store runs such a write again, so
+// nothing else shows it. A statement is counted before its caller has the error.
+func Deadlocks() int64 { return deadlocks.Load() }
+
+type deadlockTracer struct{}
+
+func (deadlockTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (deadlockTracer) TraceQueryEnd(_ context.Context, _ *pgx.Conn, d pgx.TraceQueryEndData) {
+	var pe *pgconn.PgError
+	if errors.As(d.Err, &pe) && pe.Code == deadlockDetected {
+		deadlocks.Add(1)
+	}
+}
+
+const deadlockDetected = "40P01" // SQLSTATE
 
 func migrated(db *sql.DB, d sqlb.Dialect, opts ...sqlstore.Option) (*sqlstore.Store, error) {
 	s, err := sqlstore.Open(db, d, opts...)
