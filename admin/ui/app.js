@@ -27,7 +27,7 @@
       else if (k === 'value') n.value = v;
       else n.setAttribute(k, v === true ? '' : String(v));
     }
-    for (const c of children.flat()) {
+    for (const c of children.flat(Infinity)) {
       if (c === undefined || c === null || c === false) continue;
       n.append(c instanceof Node ? c : document.createTextNode(String(c)));
     }
@@ -46,10 +46,15 @@
     if (!res.ok) {
       const err = new Error(data && data.error ? data.error.message : res.status + ' ' + res.statusText);
       err.status = res.status;
+      err.forward = data && data.error && data.error.forward;
       throw err;
     }
     return data;
   }
+
+  // put shows kids, lists of them too, in place of what node had: the browser's
+  // own replaceChildren prints a list as text.
+  const put = (node, ...kids) => node.replaceChildren(...el('div', {}, kids).childNodes);
 
   let toastTimer = 0;
   function toast(msg, bad) {
@@ -80,7 +85,7 @@
       }
       clearTimeout(armed); armed = 0;
       b.disabled = true;
-      try { await fn(); } catch (e) { toast(e.message, true); } finally { b.disabled = false; b.classList.remove('armed'); b.textContent = label; }
+      try { await fn(); } catch (e) { if (e.forward) main.prepend(refusalBox(label + ' is refused', e)); else toast(e.message, true); } finally { b.disabled = false; b.classList.remove('armed'); b.textContent = label; }
     });
     return b;
   }
@@ -90,8 +95,25 @@
       el('pre', { class: 'mono' }, err.message), err.code ? el('div', { class: 'small muted' }, 'codes: ' + err.code) : null);
   }
 
+  // effectsTable is what a run and its family did, and what is known of each.
+  function effectsTable(effects, hidden) {
+    return el('div', {}, table(['What', 'State', 'By', 'Attempt', 'Run'], effects.map((x) => [el('span', { class: 'mono' }, x.name), x.state, el('span', { class: 'mono' }, x.by || ''),
+      x.attempt ? String(x.attempt) : '', x.run ? runLink(x.run) : ''])), hidden ? el('p', { class: 'muted small' }, 'And ' + hidden + ' more, in runs you may not see.') : '');
+  }
+
+  // refusalBox shows a refusal; one about a run that gave something back lists
+  // what was done and the ways on.
+  function refusalBox(title, e) {
+    const f = e.forward;
+    if (!f) return errorBox(title, { message: e.message });
+    const lines = (xs) => el('ul', {}, (xs || []).map((x) => el('li', {}, x)));
+    return el('div', { class: 'error-box' }, el('div', { class: 'title' }, title), el('div', {}, f.hidden ? e.message : 'A run only goes forward once something of it was given back.'),
+      lines(f.why), el('div', { class: 'title' }, 'What was done'), effectsTable(f.effects || [], f.hidden),
+      f.ways && f.ways.length ? [el('div', { class: 'title' }, 'Ways on'), lines(f.ways)] : []);
+  }
+
   function failView(e) {
-    main.replaceChildren(errorBox('Could not load this view', { message: e.message }));
+    put(main, errorBox('Could not load this view', { message: e.message }));
   }
 
   function table(head, rows, rowClass) {
@@ -112,7 +134,7 @@
     const { parts, q } = params();
     const view = parts[0] || 'changed';
     for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('active', a.dataset.view === view || (view === 'run' && a.dataset.view === 'runs'));
-    main.replaceChildren(el('p', { class: 'muted pad' }, 'Loading…'));
+    put(main, el('p', { class: 'muted pad' }, 'Loading…'));
     try {
       if (features === null) await loadFeatures();
       switch (view) {
@@ -123,7 +145,7 @@
         case 'run': return await runView(parts[1]);
         case 'schedules': return await schedulesView();
         case 'system': return await systemView();
-        default: main.replaceChildren(el('p', { class: 'pad' }, 'No such view.'));
+        default: put(main, el('p', { class: 'pad' }, 'No such view.'));
       }
     } catch (e) { failView(e); }
   }
@@ -165,7 +187,7 @@
     const intro = kind === 'changed'
       ? el('p', { class: 'muted' }, 'A changed run stopped because the code deployed now no longer makes the calls its history saved. Open one to see the first difference and what to do.')
       : null;
-    main.replaceChildren(el('h1', {}, title), intro, filters,
+    put(main, el('h1', {}, title), intro, filters,
       table(['Run', 'Flow', 'Status', 'Pin', 'Attempt', 'Waiting for', 'Error', 'Created'], rows,
         (i) => (page.runs[i].status === 'changed' || page.runs[i].status === 'failed' ? 'hl' : null)), pager);
   }
@@ -202,7 +224,7 @@
     }
     if (r.events && r.events.length) out.push(el('h2', {}, 'Events'), callsTable(r.events));
     out.push(reset.el, movePanel(r), sendPanel(r));
-    main.replaceChildren(...out);
+    put(main, ...out);
   }
 
   const enc = encodeURIComponent;
@@ -276,12 +298,12 @@
     // The request a preview showed is frozen: Reset now sends exactly it,
     // and any change to the form drops the preview, so a reset never acts on
     // options nobody saw the plan of.
-    const clear = () => plan.replaceChildren();
+    const clear = () => put(plan);
     for (const f of [from, keepDone, dropSignals]) f.addEventListener('change', clear);
     const list = (xs) => (xs && xs.length ? xs.join(', ') : '');
     // A refusal can list everything the run did and gave back: it stays on the
     // page, under the form, until the form changes.
-    const refused = (title, act) => act().catch((e) => { plan.replaceChildren(errorBox(title, { message: e.message })); });
+    const refused = (title, act) => act().catch((e) => { put(plan, refusalBox(title, e)); });
     const preview = button('Preview', () => refused('No preview of this reset', async () => {
       const frozen = { from: from.value, keepDone: keepDone.checked, dropSignals: dropSignals.checked };
       const q = new URLSearchParams({ from: frozen.from });
@@ -300,20 +322,21 @@
       if (p.raises && p.raises.length) {
         warn.push(el('p', {}, 'Decline count raised for: ', el('span', { class: 'mono' }, p.raises.join(', '))));
       }
-      plan.replaceChildren(
-        el('p', {}, 'Starts attempt ' + p.attempt + ' from ' + p.from + (p.why ? ' (' + p.why + ')' : '') + '. Kept: ' + (p.kept.length ? p.kept.join(', ') : 'nothing') + '.'),
+      put(plan, el('div', {},
+        el('p', {}, 'Starts attempt ' + p.attempt + ' from ' + p.from + '. Kept: ' + (p.kept.length ? p.kept.join(', ') : 'nothing') + '.'),
         warn,
-        table(['Runs again', 'Kind', 'Action', 'Status', 'Key it sends', 'Depends on', 'Equal to', 'Compensated by', 'Signal it takes', 'Warning'],
+        table(['Runs again', 'Kind', 'Action', 'Status', 'Key it sends', 'Depends on', 'Equal to', 'Signal it takes', 'Warning'],
           p.again.map((c) => [el('span', { class: 'mono' }, c.key), c.kind, c.action || '', c.status + (c.unknown ? ' (outcome unknown)' : ''),
             el('span', { class: 'mono' }, c.newKey || ''), el('span', { class: 'mono' }, list(c.dependsOn)), el('span', { class: 'mono' }, list(c.equalTo)),
-            el('span', { class: 'mono' }, list(c.compensatedBy)), el('span', { class: 'mono' }, c.signal || ''),
+            el('span', { class: 'mono' }, c.signal || ''),
             c.noKey ? el('span', { class: 'err-text' }, 'sent again with nothing to dedupe it') : ''])),
+        p.effects || p.effectsHidden ? [el('h3', {}, 'What was done'), effectsTable(p.effects || [], p.effectsHidden)] : [],
         (p.notes || []).map((n) => el('p', { class: 'muted small' }, n)),
         el('div', { class: 'row' }, button('Reset now', async () => {
           await refused('The reset did not go through', async () => {
             await api('POST', '/runs/' + enc(r.id) + '/reset', frozen); toast('Reset'); route();
           });
-        }, { op: 'reset', danger: true })));
+        }, { op: 'reset', danger: true }))));
     }), { op: 'plan-reset' });
     const addCalls = (calls) => {
       loaded += calls.length;
@@ -356,7 +379,7 @@
       time(q.oldestDue), q.paused ? 'paused' : '',
       q.paused ? button('Resume', async () => { await api('POST', '/resume', pauseOf(q)); route(); }, { op: 'pause' })
         : button('Pause', async () => { await api('POST', '/pause', pauseOf(q)); route(); }, { op: 'pause', danger: true })]);
-    main.replaceChildren(el('h1', {}, 'Queues'),
+    put(main, el('h1', {}, 'Queues'),
       table(['Queue', 'Queued', 'Running', 'Waiting', 'Failed', 'Changed', 'Oldest due', 'State', ''], rows),
       st.truncated ? el('p', { class: 'muted small' }, 'Counted the first ' + st.scanned + ' live runs only.') : null);
   }
@@ -370,7 +393,7 @@
         button('Run now', async () => { await api('POST', path(s) + '/trigger'); toast('Run started'); route(); }, { op: 'schedules' }),
         s.paused ? button('Resume', async () => { await api('POST', path(s) + '/resume'); route(); }, { op: 'schedules' })
           : button('Pause', async () => { await api('POST', path(s) + '/pause'); route(); }, { op: 'schedules', danger: true }))]);
-    main.replaceChildren(el('h1', {}, 'Schedules'), table(['Flow', 'Name', 'Spec', 'Zone', 'Misfire', 'Next', 'Last tick', 'Last run', 'State', ''], rows));
+    put(main, el('h1', {}, 'Schedules'), table(['Flow', 'Name', 'Spec', 'Zone', 'Misfire', 'Next', 'Last tick', 'Last run', 'State', ''], rows));
   }
 
   async function systemView() {
@@ -403,7 +426,7 @@
       const f = await api('GET', '/features');
       return table(['Operation', 'Supported', 'Missing ability'], f.operations.map((o) => [o.operation, o.supported ? 'yes' : 'no', o.missing || '']));
     });
-    main.replaceChildren(...out);
+    put(main, ...out);
   }
 
   document.getElementById('refresh').addEventListener('click', route);

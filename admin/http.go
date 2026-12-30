@@ -14,6 +14,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/journal"
 )
 
 // The error codes of the JSON API: {"error":{"code":..., "message":...}}.
@@ -318,6 +319,13 @@ func (h *handler[P]) failWith(w http.ResponseWriter, r *http.Request, err error,
 	}
 	var e apiError
 	e.Error.Code, e.Error.Message, e.Bulk = code, msg, extra
+	var fe *journal.ForwardError
+	if status != http.StatusInternalServerError && errors.As(err, &fe) {
+		f := h.links(r, workflow.RunID(r.PathValue("id"))).forward(fe)
+		if e.Error.Forward = &f; f.Hidden > 0 {
+			e.Error.Message = hiddenForward
+		}
+	}
 	writeJSON(w, status, e)
 }
 
@@ -362,6 +370,9 @@ type apiError struct {
 	Error struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
+		// Forward is set when a run that gave something back was to go back
+		// over it.
+		Forward *Forward `json:"forward,omitempty"`
 	} `json:"error"`
 	Bulk *Bulk `json:"bulk,omitempty"`
 }

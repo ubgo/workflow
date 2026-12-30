@@ -76,33 +76,35 @@ type ResetPlan struct {
 	// Run is the attempt and generation the run was at when the plan was
 	// read: send it with the reset (ResetAt) so a run that moved on since
 	// is refused.
-	Run       RunAt         `json:"run"`
-	Requested string        `json:"requested"`
-	From      string        `json:"from"`
-	Why       string        `json:"why,omitempty"`
-	Attempt   int           `json:"attempt"`
-	Again     []PlannedCall `json:"again"`
-	Kept      []string      `json:"kept"`
-	Notes     []string      `json:"notes,omitempty"`
-	Unknown   []string      `json:"unknown,omitempty"` // calls of older attempts whose outcome nobody knows
-	Raises    []string      `json:"raises,omitempty"`  // identities whose decline count the reset raises
+	Run     RunAt         `json:"run"`
+	From    string        `json:"from"`
+	Attempt int           `json:"attempt"`
+	Again   []PlannedCall `json:"again"`
+	Kept    []string      `json:"kept"`
+	Notes   []string      `json:"notes,omitempty"`
+	Unknown []string      `json:"unknown,omitempty"` // calls of older attempts whose outcome nobody knows
+	Raises  []string      `json:"raises,omitempty"`  // identities whose decline count the reset raises
+	// Effects are all that the run, the runs above it and those below did, when
+	// it gave something back; EffectsHidden is how many more are of runs the
+	// caller may not see (set by the API).
+	Effects       []Effect `json:"effects,omitempty"`
+	EffectsHidden int      `json:"effectsHidden,omitempty"`
 }
 
 // PlannedCall is one call a reset runs again.
 type PlannedCall struct {
-	Key           string         `json:"key"`
-	Kind          journal.Kind   `json:"kind"`
-	Action        string         `json:"action,omitempty"`
-	NewKey        string         `json:"newKey,omitempty"`
-	DependsOn     []string       `json:"dependsOn,omitempty"`
-	Status        journal.Status `json:"status"`
-	Unknown       bool           `json:"unknown,omitempty"`
-	NoKey         bool           `json:"noKey,omitempty"` // sent again with nothing to dedupe it
-	CompensatedBy []string       `json:"compensatedBy,omitempty"`
-	EqualTo       []string       `json:"equalTo,omitempty"`
-	Signal        string         `json:"signal,omitempty"` // the kept signal a wait would take now
-	Children      []Child        `json:"children,omitempty"`
-	Ended         time.Time      `json:"ended,omitzero"`
+	Key       string         `json:"key"`
+	Kind      journal.Kind   `json:"kind"`
+	Action    string         `json:"action,omitempty"`
+	NewKey    string         `json:"newKey,omitempty"`
+	DependsOn []string       `json:"dependsOn,omitempty"`
+	Status    journal.Status `json:"status"`
+	Unknown   bool           `json:"unknown,omitempty"`
+	NoKey     bool           `json:"noKey,omitempty"` // sent again with nothing to dedupe it
+	EqualTo   []string       `json:"equalTo,omitempty"`
+	Signal    string         `json:"signal,omitempty"` // the kept signal a wait would take now
+	Children  []Child        `json:"children,omitempty"`
+	Ended     time.Time      `json:"ended,omitzero"`
 }
 
 // PlanReset previews a reset and changes nothing.
@@ -125,14 +127,14 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 	if err != nil {
 		return ResetPlan{}, err
 	}
-	out := ResetPlan{Run: RunAt{Attempt: row.Attempt, Generation: row.Generation}, Requested: p.Requested, From: p.From, Why: p.Why, Attempt: p.Attempt, Kept: p.Kept,
-		Notes: p.Notes, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}}
+	out := ResetPlan{Run: RunAt{Attempt: row.Attempt, Generation: row.Generation}, From: p.From, Attempt: p.Attempt, Kept: p.Kept,
+		Notes: p.Notes, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}, Effects: effectsOf(p.Effects)}
 	if out.Kept == nil {
 		out.Kept = []string{}
 	}
 	for _, c := range p.Again {
 		pc := PlannedCall{Key: c.Key, Kind: c.Kind, Action: c.Action, NewKey: c.NewKey, DependsOn: c.DependsOn, Status: c.Status,
-			Unknown: c.Unknown, NoKey: c.NoKey, CompensatedBy: c.CompensatedBy, EqualTo: c.EqualTo, Signal: c.Signal, Ended: c.Ended}
+			Unknown: c.Unknown, NoKey: c.NoKey, EqualTo: c.EqualTo, Signal: c.Signal, Ended: c.Ended}
 		for _, ch := range c.Children {
 			pc.Children = append(pc.Children, Child{Run: ch.Run, Record: ch.Record, Detached: ch.Detached})
 		}

@@ -470,12 +470,9 @@ func resetCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 
 // printPlan writes a reset preview.
 func printPlan(e *env, p planJSON) error {
-	fprintf(e.out, "reset from %s (asked %s), attempt %d\n", p.From, p.Requested, p.Attempt)
+	fprintf(e.out, "reset from %s, attempt %d\n", p.From, p.Attempt)
 	fprintf(e.out, "the run is at attempt %d, generation %d: pass --attempt %d --generation %d to the reset to refuse it if the run moves on\n",
 		p.Run.Attempt, p.Run.Generation, p.Run.Attempt, p.Run.Generation)
-	if p.Why != "" {
-		fprintf(e.out, "why: %s\n", p.Why)
-	}
 	t := newTable(e.out, "RUNS AGAIN", "KIND", "WAS", "NEW KEY", "NOTE")
 	for _, c := range p.Again {
 		var note []string
@@ -494,9 +491,6 @@ func printPlan(e *env, p planJSON) error {
 		if c.NoKey {
 			note = append(note, "sent again with no key to dedupe it")
 		}
-		if len(c.CompensatedBy) > 0 {
-			note = append(note, "undone by "+strings.Join(c.CompensatedBy, ","))
-		}
 		t.row(c.Key, c.Kind, c.Status, dash(c.NewKey), dash(strings.Join(note, "; ")))
 	}
 	if err := t.flush(); err != nil {
@@ -508,6 +502,7 @@ func printPlan(e *env, p planJSON) error {
 	for _, n := range p.Notes {
 		fprintf(e.out, "note: %s\n", n)
 	}
+	printEffects(e.out, p.Effects, p.Hidden)
 	if len(p.Unknown) > 0 {
 		fprintf(e.out, "unknown outcome (older attempts): %s\n", strings.Join(p.Unknown, ", "))
 	}

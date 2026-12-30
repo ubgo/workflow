@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
 	"time"
 )
 
@@ -105,17 +106,16 @@ type detailJSON struct {
 }
 
 type plannedJSON struct {
-	Key           string   `json:"key"`
-	Kind          string   `json:"kind"`
-	Action        string   `json:"action"`
-	NewKey        string   `json:"newKey"`
-	DependsOn     []string `json:"dependsOn"`
-	Status        string   `json:"status"`
-	Unknown       bool     `json:"unknown"`
-	NoKey         bool     `json:"noKey"`
-	CompensatedBy []string `json:"compensatedBy"`
-	EqualTo       []string `json:"equalTo"`
-	Signal        string   `json:"signal"`
+	Key       string   `json:"key"`
+	Kind      string   `json:"kind"`
+	Action    string   `json:"action"`
+	NewKey    string   `json:"newKey"`
+	DependsOn []string `json:"dependsOn"`
+	Status    string   `json:"status"`
+	Unknown   bool     `json:"unknown"`
+	NoKey     bool     `json:"noKey"`
+	EqualTo   []string `json:"equalTo"`
+	Signal    string   `json:"signal"`
 }
 
 type planJSON struct {
@@ -123,15 +123,15 @@ type planJSON struct {
 		Attempt    int `json:"attempt"`
 		Generation int `json:"generation"`
 	} `json:"run"`
-	Requested string        `json:"requested"`
-	From      string        `json:"from"`
-	Why       string        `json:"why"`
-	Attempt   int           `json:"attempt"`
-	Again     []plannedJSON `json:"again"`
-	Kept      []string      `json:"kept"`
-	Notes     []string      `json:"notes"`
-	Unknown   []string      `json:"unknown"`
-	Raises    []string      `json:"raises"`
+	From    string        `json:"from"`
+	Attempt int           `json:"attempt"`
+	Again   []plannedJSON `json:"again"`
+	Kept    []string      `json:"kept"`
+	Notes   []string      `json:"notes"`
+	Unknown []string      `json:"unknown"`
+	Raises  []string      `json:"raises"`
+	Effects []effectJSON  `json:"effects"`
+	Hidden  int           `json:"effectsHidden"`
 }
 
 type doneJSON struct {
@@ -231,3 +231,49 @@ type featuresJSON struct {
 
 // rawJSON keeps a value as the user typed it.
 type rawJSON = json.RawMessage
+
+// effectJSON is one thing a run did, and what is known of it.
+type effectJSON struct {
+	Run     string `json:"run"`
+	Name    string `json:"name"`
+	Attempt int    `json:"attempt"`
+	State   string `json:"state"`
+	By      string `json:"by"`
+}
+
+func (e effectJSON) String() string {
+	s := e.Name + ": " + e.State
+	if e.By != "" {
+		s += " by " + e.By
+	}
+	return s
+}
+
+// forwardJSON is why a run that gave something back does not go back over it.
+type forwardJSON struct {
+	Why     []string     `json:"why"`
+	Effects []effectJSON `json:"effects"`
+	Ways    []string     `json:"ways"`
+	Hidden  int          `json:"hidden"`
+}
+
+// printEffects writes what a run did, one line each.
+func printEffects(w io.Writer, es []effectJSON, hidden int) {
+	for _, x := range es {
+		fprintf(w, "did: %s\n", x)
+	}
+	if hidden > 0 {
+		fprintf(w, "did: %d more, in runs you may not see\n", hidden)
+	}
+}
+
+// printForward writes a refusal's whole list, one line each.
+func printForward(w io.Writer, f *forwardJSON) {
+	for _, s := range f.Why {
+		fprintf(w, "in the way: %s\n", s)
+	}
+	printEffects(w, f.Effects, f.Hidden)
+	for _, s := range f.Ways {
+		fprintf(w, "way on: %s\n", s)
+	}
+}

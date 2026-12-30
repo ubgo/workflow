@@ -23,6 +23,8 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string
+
+	forward *forwardJSON // the list of a refusal to go back over what a run gave back
 }
 
 func (e *APIError) Error() string {
@@ -114,10 +116,16 @@ func (a *api) call(ctx context.Context, method, path string, body any) ([]byte, 
 	if res.StatusCode/100 != 2 {
 		e := &APIError{Status: res.StatusCode, Message: http.StatusText(res.StatusCode)}
 		var eb struct {
-			Error struct{ Code, Message string } `json:"error"`
+			Error struct {
+				Code, Message string
+				Forward       *forwardJSON
+			} `json:"error"`
 		}
 		if json.Unmarshal(b, &eb) == nil && eb.Error.Code != "" {
-			e.Code, e.Message = eb.Error.Code, eb.Error.Message
+			e.Code, e.Message, e.forward = eb.Error.Code, eb.Error.Message, eb.Error.Forward
+			if e.forward != nil { // its list is printed below it, whole
+				e.Message = "a run only goes forward once something of it was given back"
+			}
 		}
 		if res.StatusCode/100 == 3 {
 			e.Message = "the admin API answered with a redirect, which the CLI does not follow (a login page? check --url and --token)"

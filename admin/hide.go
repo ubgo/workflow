@@ -129,11 +129,13 @@ func (l *runLinks) detail(d *RunDetail) {
 	}
 }
 
-// plan drops hidden children of the calls a reset runs again.
+// plan drops hidden children of the calls a reset runs again, and what hidden
+// runs did.
 func (l *runLinks) plan(p *ResetPlan) {
 	for i := range p.Again {
 		p.Again[i].Children = l.children(p.Again[i].Children)
 	}
+	p.Effects, p.EffectsHidden = l.effects(p.Effects)
 }
 
 var runIDType = reflect.TypeOf(workflow.RunID(""))

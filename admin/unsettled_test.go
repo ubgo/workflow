@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
@@ -59,7 +60,15 @@ func TestAdviceForAQuestionAboutAChild(t *testing.T) {
 	}
 	mid := workflow.RunRef{Flow: "order", ID: top.Children[0].Run}
 	phase = 1
-	reset = func() error { return eng.Reset(wd.ctx, mid, journal.ResetRequest{From: "pay#0"}) }
+	reset = func() error { // the order's own pass may not have parked yet
+		for {
+			err := eng.Reset(wd.ctx, mid, journal.ResetRequest{From: "pay#0"})
+			if !errors.Is(err, journal.ErrLeaseLost) || wd.ctx.Err() != nil {
+				return err
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
 	if err := eng.Reset(wd.ctx, h.Ref(), journal.ResetRequest{From: "order#0"}); err != nil {
 		t.Fatal(err)
 	}

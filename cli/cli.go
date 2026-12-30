@@ -130,6 +130,10 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		return ExitUsage
 	default:
 		fprintf(opts.Stderr, "%s: %v\n", opts.Name, err)
+		var ae *APIError
+		if errors.As(err, &ae) && ae.forward != nil {
+			printForward(opts.Stderr, ae.forward)
+		}
 		return ExitError
 	}
 }

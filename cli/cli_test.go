@@ -158,7 +158,7 @@ func TestRequests(t *testing.T) {
 		"POST /runs/r_1/cancel":                 ok,
 		"POST /runs/r_1/resume":                 ok,
 		"POST /runs/r_1/reset":                  ok,
-		"GET /runs/r_1/reset-plan":              {body: `{"requested":"~start","from":"~start","attempt":2,"again":[{"key":"reserve#0","kind":"run","status":"done","noKey":true,"signal":"ok#0"}],"kept":[],"unknown":["ship#0"],"raises":["charge"]}`},
+		"GET /runs/r_1/reset-plan":              {body: `{"from":"~start","attempt":2,"again":[{"key":"reserve#0","kind":"run","status":"done","noKey":true,"signal":"ok#0"}],"kept":[],"unknown":["ship#0"],"raises":["charge"]}`},
 		"POST /runs/r_1/move":                   ok,
 		"POST /runs/r_1/send":                   ok,
 		"POST /runs/resume":                     {body: `{"matched":3,"changed":0,"dryRun":true}`},

@@ -2,12 +2,16 @@ package admin_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
+	"github.com/ubgo/workflow/journal"
 )
 
 // giver gives back a charge: keyed or not, and it ends as err says.
@@ -64,6 +68,102 @@ func TestAdviceAfterACompensation(t *testing.T) {
 			if s := d.Advice.Steps[1]; s.Op != c.op || !strings.Contains(s.Title, c.title) || !strings.Contains(s.Detail, c.detail) {
 				t.Fatalf("got %+v, want %q %q", s, c.title, c.detail)
 			}
+			// What it says of a reset is what a reset does.
+			var fe *journal.ForwardError
+			err = eng.Reset(wd.ctx, h.Ref(), journal.ResetRequest{From: "card#0"})
+			if errors.As(err, &fe) == (name == "it said no") {
+				t.Fatalf("a reset from the charge: %v", err)
+			}
+			if from, ok := strings.CutPrefix(c.title, "Reset it from "); ok && strings.HasSuffix(from, "#0") {
+				if err := eng.Reset(wd.ctx, h.Ref(), journal.ResetRequest{From: from}); err != nil {
+					t.Fatalf("the reset it advises: %v", err)
+				}
+			}
 		})
+	}
+}
+
+// A reset over a refund is refused with the whole list, over the API too; a
+// caller who may not see the child gets no name, reason or way that tells of
+// its calls, only that there is more. The preview of an allowed reset has the
+// list too.
+func TestARefusalListsWhatWasDone(t *testing.T) {
+	wd := newWorld(t)
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, o order) (receipt, error) { return workflow.Do(ctx, "secretcard", payCard{}, o) })
+	fl := workflow.Define("order", func(ctx workflow.Ctx, o order) (receipt, error) {
+		if _, err := workflow.Do(ctx, "seat", payCard{}, o); err != nil {
+			return receipt{}, err
+		}
+		seat, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, seat), "release", giver{"release", true, nil}, o); err != nil {
+			return receipt{}, err
+		}
+		if _, err := workflow.Call(ctx, "pay", pay, o); err != nil {
+			return receipt{}, err
+		}
+		paid, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, paid), "refund", giver{"refund", true, nil}, o); err != nil {
+			return receipt{}, err
+		}
+		_, err := workflow.Do(ctx, "tell", giver{"tell", true, workflow.Permanent(errors.New("no mail"))}, o)
+		return receipt{}, err
+	})
+	eng := wd.serve(pay, fl)
+	h, err := fl.Start(wd.ctx, eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd.idle()
+	a := admin.New(eng)
+	path := "/runs/" + string(h.Ref().ID) + "/reset"
+	mayShow := true
+	hd := newHandler(t, a, admin.Auth[user]{
+		Identify: func(*http.Request) (user, error) { return user{Name: "ops"}, nil },
+		Authorize: func(_ context.Context, r admin.Request[user]) error {
+			if r.Action == admin.ActionShowRun && r.Resource.Flow == "pay" && !mayShow {
+				return errors.New("no")
+			}
+			return nil
+		},
+	})
+	type answer struct {
+		Error struct {
+			Message string
+			Forward *admin.Forward
+		}
+	}
+	for _, c := range []struct{ method, path, body string }{{"POST", path, `{"from":"pay#0"}`}, {"GET", path + "-plan?from=~start", ""}} {
+		mayShow = true
+		var got answer
+		rec := do(t, hd, c.method, c.path, c.body)
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusBadRequest || got.Error.Forward == nil {
+			t.Fatalf("%s: %d %s", c.method, rec.Code, rec.Body)
+		}
+		f := got.Error.Forward
+		if !strings.Contains(strings.Join(f.Why, "; "), "refund#0 gave back pay#0") || len(f.Ways) == 0 || f.Hidden != 0 ||
+			!slices.ContainsFunc(f.Effects, func(e admin.Effect) bool {
+				return e.Name == "pay#0/secretcard#0" && e.State == journal.EffectGivenBack && e.By == "refund#0"
+			}) {
+			t.Fatalf("%s: %+v", c.method, f)
+		}
+		mayShow, got = false, answer{}
+		rec = do(t, hd, c.method, c.path, c.body)
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Error.Forward == nil || got.Error.Forward.Hidden != 1 || strings.Contains(rec.Body.String(), "secretcard") || !strings.Contains(got.Error.Message, "may not see") {
+			t.Fatalf("%s, with a hidden child: %s", c.method, rec.Body)
+		}
+		if f := got.Error.Forward; f.Why != nil || f.Ways != nil || len(f.Effects) != 1 || f.Effects[0].Name != "seat#0" || f.Effects[0].By != "" {
+			t.Fatalf("%s, with a hidden child: %+v", c.method, f)
+		}
+	}
+	for _, may := range []bool{true, false} { // after the last compensation: allowed
+		mayShow = may
+		rec := do(t, hd, "GET", path+"-plan?from=tell%230", "")
+		var p admin.ResetPlan
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		if n := strings.Count(rec.Body.String(), "secretcard"); may != (n > 0) || may == (p.EffectsHidden > 0) {
+			t.Fatalf("may see the child %v: %s", may, rec.Body)
+		}
 	}
 }
