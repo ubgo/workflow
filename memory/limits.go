@@ -238,7 +238,7 @@ func (b *Backend) capFor(k journal.LimitKey, answers map[string]backend.Limit) {
 	if row := b.limits[k.Key]; row != nil && row.set && !row.byCode {
 		return
 	}
-	b.limits[k.Key] = &limitRow{max: backend.Max(k.Max), set: true, byCode: true}
+	b.limits[k.Key] = &limitRow{max: backend.MaxRuns(k.Max), set: true, byCode: true}
 }
 
 // Holding implements backend.Limiter: the runs that name the key and are
@@ -309,7 +309,7 @@ func (b *Backend) skipWhenFull(keys []journal.LimitKey) error {
 		}
 		n, l := b.holdingLocked(k.Key)
 		if !l.Valid() {
-			l = backend.Max(k.Max)
+			l = backend.MaxRuns(k.Max)
 		}
 		if c, capped := l.N(); capped && n >= c {
 			return fmt.Errorf("%w: %s holds %d of %d", workflow.ErrSkipped, k.Key, n, c)

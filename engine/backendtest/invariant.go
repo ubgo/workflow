@@ -98,7 +98,7 @@ func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []s
 		}
 	}
 	for _, k := range invKeys {
-		iw.caps[k] = []invCap{{l: backend.Max(2)}}
+		iw.caps[k] = []invCap{{l: backend.MaxRuns(2)}}
 		iw.live[k] = map[int]time.Time{}
 		iw.running[k] = map[workflow.RunID]int{}
 	}

@@ -40,22 +40,22 @@ func limitsRecheckAt(t *testing.T, h Harness) {
 	}
 	key := journal.LimitKey{Key: "plan:9", Max: 5}
 	still := f.one("rk-still")
-	f.refuse(f.claimOne("rk-still", still), key, backend.Max(0), time.Time{})
+	f.refuse(f.claimOne("rk-still", still), key, backend.MaxRuns(0), time.Time{})
 	now, err := f.be.Now(f.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	soon := f.one("rk-soon")
-	f.refuse(f.claimOne("rk-soon", soon), key, backend.Max(0), now.Add(10*time.Second))
+	f.refuse(f.claimOne("rk-soon", soon), key, backend.MaxRuns(0), now.Add(10*time.Second))
 	if cs := f.claim("n1", 10, "rk-still", "rk-soon"); len(cs) != 0 {
-		t.Fatalf("claim took %d runs refused under Max(0) before RecheckAt", len(cs))
+		t.Fatalf("claim took %d runs refused under MaxRuns(0) before RecheckAt", len(cs))
 	}
 	f.wait(11 * time.Second)
 	if cs := f.claim("n1", 10, "rk-still"); len(cs) != 0 {
 		t.Fatal("a run refused with no RecheckAt was claimed with no slot given back and the cap unchanged")
 	}
 	c := f.claimOne("rk-soon", soon)
-	if !f.admit(c, map[string]backend.Limit{key.Key: backend.Max(1)}, key) {
+	if !f.admit(c, map[string]backend.Limit{key.Key: backend.MaxRuns(1)}, key) {
 		t.Fatal("the run was refused after its cap was raised to 1")
 	}
 	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})

@@ -160,7 +160,7 @@ func limitsCancelled(t *testing.T, h Harness) {
 }
 
 // limitsMaxOf: Admission.Max is written before room is checked: NoLimit
-// admits every run, Max(0) none, and an invalid answer or none on a key's
+// admits every run, MaxRuns(0) none, and an invalid answer or none on a key's
 // first admission takes the LimitKey's maximum.
 func limitsMaxOf(t *testing.T, h Harness) {
 	cases := []struct {
@@ -169,9 +169,9 @@ func limitsMaxOf(t *testing.T, h Harness) {
 		want  int
 	}{
 		{"no-limit", map[string]backend.Limit{"plan:a": backend.NoLimit}, 4},
-		{"max-0", map[string]backend.Limit{"plan:a": backend.Max(0)}, 0},
+		{"max-0", map[string]backend.Limit{"plan:a": backend.MaxRuns(0)}, 0},
 		{"no-answer", nil, 2},
-		{"invalid-answer", map[string]backend.Limit{"plan:a": backend.Max(-1)}, 2},
+		{"invalid-answer", map[string]backend.Limit{"plan:a": backend.MaxRuns(-1)}, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -221,7 +221,7 @@ func limitsHolding(t *testing.T, h Harness) {
 		t.Fatalf("one queued and one failed run: Holding %d, %v; want 1", n, err)
 	}
 	if c, capped := max.N(); !max.Valid() || !capped || c != 1 {
-		t.Fatalf("the stored cap after the first admission is %v, want Max(1)", max)
+		t.Fatalf("the stored cap after the first admission is %v, want MaxRuns(1)", max)
 	}
 	if n, l, _ := lim.Holding(f.ctx, "never:used"); n != 0 || l.Valid() {
 		t.Fatalf("a key never admitted: %d holders, cap valid %v; want 0 and no cap", n, l.Valid())

@@ -89,13 +89,13 @@ func TestUnsupportedNamesTheAbility(t *testing.T) {
 }
 
 func TestLimit(t *testing.T) {
-	if n, capped := backend.Max(3).N(); n != 3 || !capped {
-		t.Errorf("Max(3) is %d, %v", n, capped)
+	if n, capped := backend.MaxRuns(3).N(); n != 3 || !capped {
+		t.Errorf("MaxRuns(3) is %d, %v", n, capped)
 	}
 	if _, capped := backend.NoLimit.N(); capped || !backend.NoLimit.Valid() {
 		t.Error("NoLimit has a cap, or is not valid")
 	}
-	if backend.Max(-1).Valid() || (backend.Limit{}).Valid() || !backend.Max(0).Valid() {
+	if backend.MaxRuns(-1).Valid() || (backend.Limit{}).Valid() || !backend.MaxRuns(0).Valid() {
 		t.Error("only a number from 0 up is a valid limit")
 	}
 }

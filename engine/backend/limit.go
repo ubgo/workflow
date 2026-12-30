@@ -8,15 +8,15 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Limit is a cap a MaxOf function answers: Max(n), Max(0) or NoLimit.
+// Limit is a cap a MaxOf function answers: MaxRuns(n), MaxRuns(0) or NoLimit.
 type Limit struct {
 	n     int
 	none  bool
 	valid bool
 }
 
-// Max admits n runs; 0 admits none. A negative n is not a valid Limit.
-func Max(n int) Limit { return Limit{n: n, valid: n >= 0} }
+// MaxRuns admits n runs; 0 admits none. A negative n is not a valid Limit.
+func MaxRuns(n int) Limit { return Limit{n: n, valid: n >= 0} }
 
 // NoLimit admits every run.
 var NoLimit = Limit{none: true, valid: true}
@@ -56,7 +56,7 @@ type Admission struct {
 
 // Limiter is the optional ability CapLimits names.
 type Limiter interface {
-	// SetLimit stores a key's cap: Max(0) runs none, NoLimit every run.
+	// SetLimit stores a key's cap: MaxRuns(0) runs none, NoLimit every run.
 	SetLimit(ctx context.Context, key string, l Limit) error
 	// Admit takes a slot of each key for the claimed run, all or none, in one
 	// write under its lease. A run that already holds a key's slot keeps it.

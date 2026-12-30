@@ -9,7 +9,7 @@
 //
 //   - engine/backend: the contract a backend implements, its rows and its
 //     optional abilities. An app names it for what it hands the engine or gets
-//     back, such as backend.RunQuery and backend.Max.
+//     back, such as backend.RunQuery and backend.MaxRuns.
 //   - engine/history: the saved history of a run, and files for the replay
 //     check before a deploy.
 //   - engine/limits: who holds a full limit.

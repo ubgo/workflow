@@ -144,7 +144,7 @@ func TestRefusedWaiterPassesTheWakeOn(t *testing.T) {
 		for name, leave := range leaves {
 			t.Run(name, func(t *testing.T) {
 				r := newWakeRig(t, e)
-				if err := r.be.SetLimit(r.ctx, "stopped", backend.Max(0)); err != nil {
+				if err := r.be.SetLimit(r.ctx, "stopped", backend.MaxRuns(0)); err != nil {
 					t.Fatal(err)
 				}
 				h := r.holder("plan", append(times(20, "plan"), "plan")...)
@@ -438,7 +438,7 @@ func TestAWaiterLetGoInBetweenLosesNoOffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := make(chan error, 1)
-	go func() { set <- r.be.SetLimit(r.ctx, "ws", backend.Max(2)) }()
+	go func() { set <- r.be.SetLimit(r.ctx, "ws", backend.MaxRuns(2)) }()
 	until(t, r.ctx, "the offer", func() bool {
 		var n int
 		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+table+"%'").Scan(&n)

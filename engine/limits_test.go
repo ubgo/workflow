@@ -114,13 +114,13 @@ func TestSkipWhenFull(t *testing.T) {
 	}
 }
 
-// SetLimit Max(0) stops a key; NoLimit frees it.
+// SetLimit MaxRuns(0) stops a key; NoLimit frees it.
 func TestSetLimitStopsAndFrees(t *testing.T) {
 	r, b := newLooksRig(t)
 	g := &gauge{}
 	fl := busy("lim-set", g, b).LimitBy(1, func(in) string { return "lim-set:k" })
 	r.worker(r.eng, defs(fl))
-	if err := r.eng.SetLimit(r.ctx, "lim-set:k", backend.Max(0)); err != nil {
+	if err := r.eng.SetLimit(r.ctx, "lim-set:k", backend.MaxRuns(0)); err != nil {
 		t.Fatal(err)
 	}
 	hs := startAll(r, fl, "a", "b", "c")
@@ -130,7 +130,7 @@ func TestSetLimitStopsAndFrees(t *testing.T) {
 	}
 	for _, h := range hs {
 		if s := r.status(h.Ref()); s != journal.RunQueued {
-			t.Fatalf("a run under Max(0) is %s", s)
+			t.Fatalf("a run under MaxRuns(0) is %s", s)
 		}
 	}
 	if err := r.eng.SetLimit(r.ctx, "lim-set:k", backend.NoLimit); err != nil {
@@ -140,12 +140,12 @@ func TestSetLimitStopsAndFrees(t *testing.T) {
 	if g.max() < 2 {
 		t.Fatalf("NoLimit ran %d at once, want them together", g.max())
 	}
-	if err := r.eng.SetLimit(r.ctx, "lim-set:k", backend.Max(-1)); !errors.Is(err, workflow.ErrMisuse) {
-		t.Fatalf("Max(-1): %v", err)
+	if err := r.eng.SetLimit(r.ctx, "lim-set:k", backend.MaxRuns(-1)); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("MaxRuns(-1): %v", err)
 	}
 }
 
-// MaxOf answers per key at admission: NoLimit admits every run, Max(0) none,
+// MaxOf answers per key at admission: NoLimit admits every run, MaxRuns(0) none,
 // and an error keeps the LimitBy maximum on a key's first admission.
 func TestMaxOf(t *testing.T) {
 	r, b := newLooksRig(t)
@@ -161,7 +161,7 @@ func TestMaxOf(t *testing.T) {
 		asked.Add(1)
 		switch key {
 		case "plan:free":
-			return backend.Max(0), nil
+			return backend.MaxRuns(0), nil
 		case "plan:pro":
 			return backend.NoLimit, nil
 		}
@@ -180,7 +180,7 @@ func TestMaxOf(t *testing.T) {
 		t.Fatalf("an erring MaxOf ran %d at once, want the LimitBy maximum 1", gs["err"].max())
 	}
 	if s := r.status(free[0].Ref()); s != journal.RunQueued {
-		t.Fatalf("a run under Max(0) is %s", s)
+		t.Fatalf("a run under MaxRuns(0) is %s", s)
 	}
 	if asked.Load() == 0 {
 		t.Fatal("MaxOf was never asked")

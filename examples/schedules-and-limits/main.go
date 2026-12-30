@@ -331,7 +331,7 @@ func plans(ctx context.Context, w io.Writer) error {
 		if err != nil {
 			return backend.Limit{}, err // the cap it had stays
 		}
-		return backend.Max(n), nil
+		return backend.MaxRuns(n), nil
 	})
 	// snippet:end
 	t := newTown(w, friday, byPlan)

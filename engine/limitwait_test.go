@@ -48,7 +48,7 @@ func TestAParentThatHoldsALimitIsNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.Key != "account" || w.Held != 1 || w.Max != backend.Max(1) || len(w.Holders) != 1 || w.Holders[0].Ref.ID != p.Ref().ID ||
+	if w.Key != "account" || w.Held != 1 || w.Max != backend.MaxRuns(1) || len(w.Holders) != 1 || w.Holders[0].Ref.ID != p.Ref().ID ||
 		w.Holders[0].Status != journal.RunWaiting || w.Holders[0].Child == "" || w.Holders[0].Ancestor || w.Forever() {
 		t.Errorf("WaitOf = %+v, want the account, held by the parent, which waits for its child", w)
 	}

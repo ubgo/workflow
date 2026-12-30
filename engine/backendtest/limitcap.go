@@ -25,7 +25,7 @@ func limitsCapSource(t *testing.T, h Harness) {
 		answer *backend.Limit // and its MaxOf answer
 		want   bool
 	}
-	one, two := backend.Max(1), backend.Max(2)
+	one, two := backend.MaxRuns(1), backend.MaxRuns(2)
 	for _, tc := range []struct {
 		name  string
 		steps []step
@@ -58,31 +58,31 @@ func limitsCapSource(t *testing.T, h Harness) {
 	}
 }
 
-// limitsSet: SetLimit takes effect at once: Max(0) admits nothing, and a cap
+// limitsSet: SetLimit takes effect at once: MaxRuns(0) admits nothing, and a cap
 // raised lets the claim take the runs that wait for the key.
 func limitsSet(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
 	key := journal.LimitKey{Key: "tenant:9", Max: 5}
-	f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.Max(0)))
-	if _, l, err := lim.Holding(f.ctx, key.Key); err != nil || !l.Valid() || l != backend.Max(0) {
-		t.Fatalf("the stored cap is %+v (%v), want Max(0)", l, err)
+	f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.MaxRuns(0)))
+	if _, l, err := lim.Holding(f.ctx, key.Key); err != nil || !l.Valid() || l != backend.MaxRuns(0) {
+		t.Fatalf("the stored cap is %+v (%v), want MaxRuns(0)", l, err)
 	}
 	id := f.one("ls")
 	if f.admit(f.claimOne("ls", id), nil, key) {
-		t.Fatal("a run was admitted under Max(0)")
+		t.Fatal("a run was admitted under MaxRuns(0)")
 	}
 	if cs := f.claim("n1", 10, "ls"); len(cs) != 0 {
-		t.Fatal("claim took a run that waits for a key at Max(0)")
+		t.Fatal("claim took a run that waits for a key at MaxRuns(0)")
 	}
-	for _, l := range []backend.Limit{backend.Max(1), backend.NoLimit} {
+	for _, l := range []backend.Limit{backend.MaxRuns(1), backend.NoLimit} {
 		f.no("set limit", lim.SetLimit(f.ctx, key.Key, l))
 		if !f.admit(f.claimOne("ls", id), nil, key) {
 			t.Fatalf("a run was refused after its key's cap was set to %+v", l)
 		}
 		id = f.one("ls")
-		if l == backend.Max(1) && f.admit(f.claimOne("ls", id), nil, key) {
-			t.Fatal("a second run was admitted under Max(1)")
+		if l == backend.MaxRuns(1) && f.admit(f.claimOne("ls", id), nil, key) {
+			t.Fatal("a second run was admitted under MaxRuns(1)")
 		}
 	}
 }
@@ -105,7 +105,7 @@ func createSkipStored(t *testing.T, h Harness) {
 	if c, err := start("a"); err != nil || c.ID != first.ID || !c.Existing {
 		t.Fatalf("a start whose key names a run, under a full limit: %+v, %v; want run %s", c, err, first.ID)
 	}
-	f.no("set limit", lim.SetLimit(f.ctx, "repo:7", backend.Max(2)))
+	f.no("set limit", lim.SetLimit(f.ctx, "repo:7", backend.MaxRuns(2)))
 	_, err = start("b")
 	f.no("a start under a stored cap of 2", err)
 	_, err = start("c")

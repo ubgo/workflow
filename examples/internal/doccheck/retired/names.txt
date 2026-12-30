@@ -844,7 +844,6 @@ MaxProgressData
 MaxPruneBatch
 MaxRunBytes
 MaxRunChunks
-MaxRuns
 MaxRunsLimit
 MaxRunsOf
 MaxSchedulesLimit

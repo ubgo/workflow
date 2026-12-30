@@ -19,11 +19,11 @@ func TestForeverNeedsEveryHolder(t *testing.T) {
 		w    Wait
 		want bool
 	}{
-		"the parent":              {Wait{Max: backend.Max(1), Held: 1, Holders: []Holder{up}}, true},
-		"no holder":               {Wait{Max: backend.Max(0)}, false},
-		"a run beside the parent": {Wait{Max: backend.Max(2), Held: 2, Holders: []Holder{up, other}}, false},
-		"more holders than named": {Wait{Max: backend.Max(2), Held: 2, Holders: []Holder{up}}, false},
-		"a slot is held outside":  {Wait{Max: backend.Max(2), Held: 1, Holders: []Holder{up}}, false},
+		"the parent":              {Wait{Max: backend.MaxRuns(1), Held: 1, Holders: []Holder{up}}, true},
+		"no holder":               {Wait{Max: backend.MaxRuns(0)}, false},
+		"a run beside the parent": {Wait{Max: backend.MaxRuns(2), Held: 2, Holders: []Holder{up, other}}, false},
+		"more holders than named": {Wait{Max: backend.MaxRuns(2), Held: 2, Holders: []Holder{up}}, false},
+		"a slot is held outside":  {Wait{Max: backend.MaxRuns(2), Held: 1, Holders: []Holder{up}}, false},
 		"no limit any more":       {Wait{Max: backend.NoLimit, Held: 1, Holders: []Holder{up}}, false},
 	} {
 		if got := c.w.Forever(); got != c.want {
@@ -72,7 +72,7 @@ func TestWaitOf(t *testing.T) {
 		"with a time limit": {[]journal.Waiting{{Child: "p/kid", Until: time.Unix(1, 0)}}, false},
 		"or a signal":       {[]journal.Waiting{{Child: "p/kid"}, {Signal: "go"}}, false},
 	} {
-		be := rows{Backend: memory.New(), max: backend.Max(1), hold: []workflow.RunID{"p"}, byID: map[workflow.RunID]backend.RunRow{
+		be := rows{Backend: memory.New(), max: backend.MaxRuns(1), hold: []workflow.RunID{"p"}, byID: map[workflow.RunID]backend.RunRow{
 			"p": {ID: "p", Flow: "parent", Status: journal.RunWaiting, Waits: c.waits},
 			"k": {ID: "k", Flow: "kid", Key: "p/kid", Status: journal.RunQueued, FullKey: "tenant", Parent: &journal.Parent{Run: "p"}},
 		}}

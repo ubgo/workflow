@@ -213,7 +213,7 @@ The courier rings: one parcel at a time today, please. A limit is set in the cod
 
 <!-- snippet: examples/operations/main.go#limit -->
 ```go
-if err := eng.SetLimit(ctx, "open-orders", backend.Max(1)); err != nil {
+if err := eng.SetLimit(ctx, "open-orders", backend.MaxRuns(1)); err != nil {
 	return err
 }
 ```
@@ -227,7 +227,7 @@ QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
        1       0        1        0       0        2027-01-04T12:00:00Z  false
 ```
 
-Runs that already hold a place keep it. `backend.Max(0)` lets nobody in, and [`backend.NoLimit`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#pkg-variables) everybody. **The number stays** after a restart and after a deploy, also when the code says something else, until you set another one. Write down that you changed it.
+Runs that already hold a place keep it. `backend.MaxRuns(0)` lets nobody in, and [`backend.NoLimit`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#pkg-variables) everybody. **The number stays** after a restart and after a deploy, also when the code says something else, until you set another one. Write down that you changed it.
 
 ## Cancel
 

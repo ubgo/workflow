@@ -145,7 +145,7 @@ func (iw *invWorld) changeLimit(ctx context.Context) {
 	key := invKeys[iw.rnd.Intn(len(invKeys))]
 	l := backend.NoLimit
 	if c := iw.rnd.Intn(10); c < 9 {
-		l = backend.Max(c % 4)
+		l = backend.MaxRuns(c % 4)
 	}
 	old := iw.caps[key][len(iw.caps[key])-1].l
 	iw.caps[key] = append(iw.caps[key], invCap{at: time.Now(), l: higher(old, l)})
@@ -165,5 +165,5 @@ func higher(a, b backend.Limit) backend.Limit {
 	if !ac || !bc {
 		return backend.NoLimit
 	}
-	return backend.Max(max(an, bn))
+	return backend.MaxRuns(max(an, bn))
 }

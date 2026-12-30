@@ -67,7 +67,7 @@ func TestLimitWaitShown(t *testing.T) {
 	if err := json.Unmarshal(do(t, h, "GET", "/runs?status=queued", "").Body.Bytes(), &p); err != nil || len(p.Runs) != 1 || p.Runs[0].WaitingFor != d.WaitingFor {
 		t.Fatalf("the list: %v %+v", err, p.Runs)
 	}
-	if err := eng.SetLimit(wd.ctx, "seller:7", backend.Max(0)); err != nil {
+	if err := eng.SetLimit(wd.ctx, "seller:7", backend.MaxRuns(0)); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Cancel(wd.ctx); err != nil {
@@ -77,7 +77,7 @@ func TestLimitWaitShown(t *testing.T) {
 	if d, _ = readRun(t, h, second.Ref().ID); d.Limit == nil || d.Limit.Held != 0 || d.Limit.Forever || !strings.Contains(d.Limit.Summary, "until somebody raises it") {
 		t.Fatalf("a limit of 0: %+v", d.Limit)
 	}
-	if err := eng.SetLimit(wd.ctx, "seller:7", backend.Max(1)); err != nil {
+	if err := eng.SetLimit(wd.ctx, "seller:7", backend.MaxRuns(1)); err != nil {
 		t.Fatal(err)
 	}
 	wd.idle()

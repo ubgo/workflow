@@ -308,7 +308,7 @@ func (d *diff) step(i int) {
 			}
 		}
 		if d.rnd.IntN(4) == 0 {
-			a.Max = map[string]backend.Limit{"L1": backend.Max(d.rnd.IntN(3))}
+			a.Max = map[string]backend.Limit{"L1": backend.MaxRuns(d.rnd.IntN(3))}
 		}
 		if d.rnd.IntN(6) == 0 {
 			a.Outside = map[string]int{"L2": 1}
@@ -374,7 +374,7 @@ func (d *diff) step(i int) {
 			d.eq("paused", a, b)
 		}
 	case op < 90:
-		k, l := d.pick("L1", "L2"), backend.Max(d.rnd.IntN(3))
+		k, l := d.pick("L1", "L2"), backend.MaxRuns(d.rnd.IntN(3))
 		if d.rnd.IntN(4) == 0 {
 			l = backend.NoLimit
 		}

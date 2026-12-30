@@ -95,7 +95,7 @@ func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 			return r, err
 		}
 	}
-	r.max = backend.Max(int(maxRuns))
+	r.max = backend.MaxRuns(int(maxRuns))
 	if none == 1 {
 		r.max = backend.NoLimit
 	}
@@ -525,7 +525,7 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 	rows := make([]limitRow, len(keys))
 	for _, i := range order {
 		k := keys[i]
-		c := limitCap{max: backend.Max(k.Max), byCode: true}
+		c := limitCap{max: backend.MaxRuns(k.Max), byCode: true}
 		if l, ok := a.Max[k.Key]; ok && l.Valid() {
 			c = limitCap{max: l}
 		}
@@ -762,7 +762,7 @@ func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 		if !k.SkipWhenFull {
 			continue
 		}
-		r, err := x.lockLimit(k.Key, limitCap{max: backend.Max(k.Max), byCode: true}, true)
+		r, err := x.lockLimit(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true}, true)
 		if err != nil {
 			return err
 		}
@@ -812,5 +812,5 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, 
 	case err != nil:
 		return 0, backend.Limit{}, err
 	}
-	return n, backend.Max(int(maxRuns)), nil
+	return n, backend.MaxRuns(int(maxRuns)), nil
 }

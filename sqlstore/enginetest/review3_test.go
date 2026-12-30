@@ -308,7 +308,7 @@ func TestResetLocksBelowARunningChild(t *testing.T) {
 func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 	e := pgOnly(t)
 	r := newDeadRig(t, e)
-	if err := r.be.SetLimit(r.ctx, "lim", backend.Max(0)); err != nil {
+	if err := r.be.SetLimit(r.ctx, "lim", backend.MaxRuns(0)); err != nil {
 		t.Fatal(err)
 	}
 	p := r.running(nil)

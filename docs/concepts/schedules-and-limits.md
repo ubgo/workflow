@@ -266,7 +266,7 @@ byPlan := engine.MaxOf("shop:", func(ctx context.Context, key string) (backend.L
 	if err != nil {
 		return backend.Limit{}, err // the cap it had stays
 	}
-	return backend.Max(n), nil
+	return backend.MaxRuns(n), nil
 })
 ```
 

@@ -179,7 +179,7 @@ func limitsMovedAside(t *testing.T, h Harness) {
 		lim := f.limiter()
 		f.need(backend.CapMove)
 		key := journal.LimitKey{Key: "account", Max: 1}
-		f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.Max(0)))
+		f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.MaxRuns(0)))
 		start := func(pin int) workflow.RunID {
 			r := newRun("post", "")
 			r.Version, r.Limits = pin, []journal.LimitKey{key}
@@ -193,7 +193,7 @@ func limitsMovedAside(t *testing.T, h Harness) {
 			t.Fatalf("claim took %v, want the first run", ids(cs))
 		}
 		if f.admit(cs[0], nil, key) {
-			t.Fatal("a run was admitted under Max(0)")
+			t.Fatal("a run was admitted under MaxRuns(0)")
 		}
 		cs = f.claimAs("n1", "post", 5, backend.ServedVersion{Version: 2})
 		if len(cs) != 1 || cs[0].Row.ID != moved {
@@ -217,9 +217,9 @@ func limitsContinuedAside(t *testing.T, h Harness) {
 		t.Fatal("the first run of the key was refused")
 	}
 	f.settle(on, next("i_second"))
-	f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.Max(0)))
+	f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.MaxRuns(0)))
 	if f.admit(refused, nil, key) {
-		t.Fatal("a run was admitted under Max(0)")
+		t.Fatal("a run was admitted under MaxRuns(0)")
 	}
 	cs := f.claim("n1", 5, "post")
 	if len(cs) != 1 || cs[0].Row.ID != on.Row.ID {
@@ -254,9 +254,9 @@ func limitsAskedAgain(t *testing.T, h Harness) {
 		}
 		f.wait(time.Second) // a slow worker
 		ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, RecheckAt: f.now().Add(2 * time.Second),
-			Keys: []journal.LimitKey{{Key: of[c.Row.ID], Max: 1}}, Max: map[string]backend.Limit{of[c.Row.ID]: backend.Max(0)}})
+			Keys: []journal.LimitKey{{Key: of[c.Row.ID], Max: 1}}, Max: map[string]backend.Limit{of[c.Row.ID]: backend.MaxRuns(0)}})
 		if f.no("admit", err); ok {
-			t.Fatal("a run was admitted under Max(0)")
+			t.Fatal("a run was admitted under MaxRuns(0)")
 		}
 	}
 	t.Fatal("after 5 refusals the run of no limit had no turn")

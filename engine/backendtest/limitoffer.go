@@ -114,7 +114,7 @@ func limitsAsker(t *testing.T, h Harness) {
 	if f.admit(first, nil, key) {
 		t.Fatal("a run was admitted past a full limit")
 	}
-	f.refuse(second, key, backend.Max(1), f.now().Add(time.Second))
+	f.refuse(second, key, backend.MaxRuns(1), f.now().Add(time.Second))
 	f.wait(2 * time.Second)
 	if cs := f.claim("n1", 10, "job"); len(cs) != 1 || cs[0].Row.ID != second.Row.ID {
 		t.Fatalf("a claim took %d runs, want the one whose time to ask again has come", len(cs))
@@ -151,7 +151,7 @@ func limitsRaised(t *testing.T, h Harness) {
 	if len(cs) == 0 {
 		t.Fatal("no waiter is due beside a free slot")
 	}
-	if !f.admit(cs[0], map[string]backend.Limit{key.Key: backend.Max(3)}, key) {
+	if !f.admit(cs[0], map[string]backend.Limit{key.Key: backend.MaxRuns(3)}, key) {
 		t.Fatal("the run was refused beside a free slot")
 	}
 	if cs := f.claim("n1", 10, "job"); len(cs) != 2 {

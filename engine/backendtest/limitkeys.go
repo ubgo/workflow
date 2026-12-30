@@ -92,10 +92,10 @@ func limitsMoved(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
 	f.need(backend.CapMove)
-	f.no("set limit", lim.SetLimit(f.ctx, "a", backend.Max(0)))
+	f.no("set limit", lim.SetLimit(f.ctx, "a", backend.MaxRuns(0)))
 	id := f.one("lm")
 	if f.admit(f.claimOne("lm", id), nil, journal.LimitKey{Key: "a", Max: 1}) {
-		t.Fatal("a run was admitted under Max(0)")
+		t.Fatal("a run was admitted under MaxRuns(0)")
 	}
 	f.no("move", f.be.(backend.Mover).Move(f.ctx, id, 2))
 	cs := f.claimAs("n1", "lm", 10, backend.ServedVersion{Version: 2})

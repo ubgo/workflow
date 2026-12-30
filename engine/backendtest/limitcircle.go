@@ -48,7 +48,7 @@ func limitsCircle(t *testing.T, h Harness) {
 			key := func(i int) journal.LimitKey { return journal.LimitKey{Key: string(rune('a' + i%c.n)), Max: c.max} }
 			if c.lower {
 				for i := range c.n {
-					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.Max(2)))
+					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.MaxRuns(2)))
 				}
 			}
 			names := make([]string, c.n)
@@ -66,7 +66,7 @@ func limitsCircle(t *testing.T, h Harness) {
 			}
 			if c.lower {
 				for i := range c.n {
-					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.Max(1)))
+					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.MaxRuns(1)))
 				}
 			}
 			ended := 0

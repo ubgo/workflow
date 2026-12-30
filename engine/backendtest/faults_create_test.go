@@ -137,7 +137,7 @@ func fullNow(ctx context.Context, b *memory.Backend, runs []backend.NewRun) erro
 				return err
 			}
 			if !l.Valid() {
-				l = backend.Max(k.Max)
+				l = backend.MaxRuns(k.Max)
 			}
 			if c, capped := l.N(); k.SkipWhenFull && capped && n >= c {
 				return workflow.ErrSkipped

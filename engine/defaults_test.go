@@ -82,16 +82,16 @@ func TestRefStartRefusals(t *testing.T) {
 	}
 }
 
-// A run refused while MaxOf answers Max(0) is admitted once the app raises
+// A run refused while MaxOf answers MaxRuns(0) is admitted once the app raises
 // the cap, with no SetLimit and no slot given back (design 6.8).
 func TestMaxOfRaisedAdmitsWithoutSetLimit(t *testing.T) {
 	r := newFakeRig(t)
 	var open atomic.Bool
 	answer := func(context.Context, string) (backend.Limit, error) {
 		if open.Load() {
-			return backend.Max(1), nil
+			return backend.MaxRuns(1), nil
 		}
-		return backend.Max(0), nil
+		return backend.MaxRuns(0), nil
 	}
 	fl := tickFlow("def-maxof").LimitBy(5, func(in) string { return "plan:a" })
 	r.worker(r.eng, defs(fl), engine.MaxOf("plan:", answer))
@@ -101,7 +101,7 @@ func TestMaxOfRaisedAdmitsWithoutSetLimit(t *testing.T) {
 	}
 	r.idle(r.eng)
 	if s := r.status(h.Ref()); s != journal.RunQueued {
-		t.Fatalf("under Max(0) the run is %s, want queued", s)
+		t.Fatalf("under MaxRuns(0) the run is %s, want queued", s)
 	}
 	open.Store(true)
 	for range 4 {

@@ -108,7 +108,7 @@ var limitFaults = []fault{
 	{"a LimitBy maximum replaces every cap", []string{"limits/a-cap-says-where-it-came-from"}, admission(func(a *backend.Admission) {
 		caps := map[string]backend.Limit{}
 		for _, k := range a.Keys {
-			caps[k.Key] = backend.Max(k.Max)
+			caps[k.Key] = backend.MaxRuns(k.Max)
 		}
 		for k, l := range a.Max {
 			caps[k] = l
@@ -157,7 +157,7 @@ var limitFaults = []fault{
 			admit: func(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 				ok, cs, err := b.Admit(ctx, a)
 				if ok && len(a.Keys) > 0 {
-					key, full = a.Keys[0].Key, backend.Max(a.Keys[0].Max)
+					key, full = a.Keys[0].Key, backend.MaxRuns(a.Keys[0].Max)
 				}
 				return ok, cs, err
 			},
