@@ -282,7 +282,8 @@ func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string, live
 	if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblNodes)+" WHERE flow = ? AND seen < ?"), flow, nanos(now.Add(-keep))); err != nil {
 		return err
 	}
-	_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblNodes)+" (flow, node, seen, served) VALUES (?, ?, ?, ?)"), flow, node, nanos(now), served)
+	// A heartbeat does not hold the flow's row, so the same node may be new twice.
+	_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblNodes)+" (flow, node, seen, served) VALUES (?, ?, ?, ?) ON CONFLICT (flow, node) DO UPDATE SET seen = excluded.seen, served = excluded.served"), flow, node, nanos(now), served)
 	return err
 }
 

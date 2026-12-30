@@ -37,6 +37,8 @@ type on struct {
 	listed   func(*engine.ScheduleRow)               // of ListSchedules and FireDue
 	changes  func([]journal.Change) []journal.Change // of every write that answers them
 
+	nodes func([]engine.NodeInfo) []engine.NodeInfo
+
 	// nothing names methods that write nothing and answer zero values;
 	// forgives names those that turn an error into success.
 	nothing, forgives string
@@ -59,6 +61,8 @@ type on struct {
 	live        func(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error)
 	cancels     func(ctx context.Context, q engine.RunQuery) (int, []journal.Change, error)
 	pause       func(ctx context.Context, t engine.PauseTarget, paused bool) error
+	leave       func(ctx context.Context, node string) error
+	beat        func(ctx context.Context, n engine.NodeInfo) error
 	prune       func(ctx context.Context, req engine.PruneRequest) (int, error)
 	putSchedule func(ctx context.Context, row engine.ScheduleRow, byOperator bool) error
 	fire        func(ctx context.Context, n int) ([]engine.ScheduleRow, error)

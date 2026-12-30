@@ -47,5 +47,17 @@ func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 		if now := seen(); now != first {
 			t.Fatalf("a renewal 1.2s after the claim wrote the node's time again (LiveWithin 1m)")
 		}
+		beat := func(version int) {
+			t.Helper()
+			if err := be.Heartbeat(ctx, engine.NodeInfo{Node: "n1", Flows: map[string][]int{"rn": {version}}}); err != nil {
+				t.Fatalf("heartbeat: %v", err)
+			}
+		}
+		if beat(1); seen() != first {
+			t.Fatalf("a heartbeat 1.2s after the claim wrote the node's time again (LiveWithin 1m)")
+		}
+		if beat(2); seen() == first {
+			t.Fatal("a heartbeat with other versions than the claim wrote nothing")
+		}
 	})
 }

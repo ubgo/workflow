@@ -148,3 +148,25 @@ func (w *faulty) Advance(ctx context.Context, flow, name string, prev, next, tic
 	}
 	return w.Backend.Advance(ctx, flow, name, prev, next, tick, run)
 }
+
+func (w *faulty) Heartbeat(ctx context.Context, n engine.NodeInfo) error {
+	if w.on.beat != nil {
+		return w.on.beat(ctx, n)
+	}
+	return w.Backend.Heartbeat(ctx, n)
+}
+
+func (w *faulty) Nodes(ctx context.Context, within time.Duration) ([]engine.NodeInfo, error) {
+	ns, err := w.Backend.Nodes(ctx, within)
+	if w.on.nodes != nil {
+		ns = w.on.nodes(ns)
+	}
+	return ns, err
+}
+
+func (w *faulty) Leave(ctx context.Context, node string) error {
+	if w.on.leave != nil {
+		return w.on.leave(ctx, node)
+	}
+	return w.Backend.Leave(ctx, node)
+}

@@ -194,13 +194,12 @@ func (b *Backend) drop(st *journal.RunState) {
 func (b *Backend) FlowVersion(_ context.Context, op engine.FlowVersionOp) (engine.FlowVersions, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	row := b.flows[op.Flow]
+	row := b.flow(op.Flow)
 	if row == nil && !op.Change { // a read stores nothing: the first claim makes the row, in the mode it asks for
 		return engine.FlowVersions{Flow: op.Flow, Mode: "fleet"}, nil
 	}
 	if row == nil {
-		row = &flowRow{mode: "fleet", nodes: map[string]*nodeRow{}, defaults: map[int]engine.ServedVersion{}, since: map[int]time.Time{}}
-		b.flows[op.Flow] = row
+		row = b.makeFlow(op.Flow, "fleet")
 	}
 	if op.Change {
 		if op.Rev != row.rev {

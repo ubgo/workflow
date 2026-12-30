@@ -201,24 +201,18 @@ func TestStartTxAnnouncesNothing(t *testing.T) {
 	})
 }
 
-// TestAbilitiesOfTheStore: the store claims each ability it has, and neither
-// Acquirer nor NodeKeeper, which it does not implement; the engine then
-// refuses what needs them (design 6.2.1).
+// TestAbilitiesOfTheStore: the store claims each ability it has, and not
+// Acquirer, which it does not implement (design 6.2.1).
 func TestAbilitiesOfTheStore(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		be := e.Open(t, e.Loc(t)).Backend()
-		for _, c := range []engine.Capability{engine.CapAcquire, engine.CapNodes} {
-			if be.Has(c) {
-				t.Errorf("the store claims %s, which nothing here tests: add its tests and take it off this list", c)
-			}
+		if be.Has(engine.CapAcquire) {
+			t.Errorf("the store claims %s, which nothing here tests: add its tests", engine.CapAcquire)
 		}
-		for _, c := range []engine.Capability{engine.CapTx, engine.CapLimits, engine.CapQuery, engine.CapPrune, engine.CapPause, engine.CapSchedules} {
+		for _, c := range []engine.Capability{engine.CapTx, engine.CapLimits, engine.CapQuery, engine.CapPrune, engine.CapPause, engine.CapSchedules, engine.CapNodes} {
 			if !be.Has(c) {
 				t.Errorf("the store does not claim %s", c)
 			}
-		}
-		if _, err := engine.New(be).Nodes(context.Background(), time.Minute); !errors.Is(err, workflow.ErrUnsupported) {
-			t.Errorf("Nodes on a store without NodeKeeper: %v, want ErrUnsupported", err)
 		}
 	})
 }

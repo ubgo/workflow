@@ -422,8 +422,18 @@ type NodeInfo struct {
 
 // NodeKeeper is the optional ability CapNodes names.
 type NodeKeeper interface {
+	// Heartbeat records that the node lives and what it serves, by the
+	// backend's clock (Seen is ignored); a flow with no Bodies is taken from
+	// Flows. It changes nothing of a flow itself: mode and current version move
+	// with the next claim, which counts the node. What a claim or a renewal
+	// wrote less than a quarter of LiveWithin ago need not be written again.
 	Heartbeat(ctx context.Context, n NodeInfo) error
+	// Nodes lists the nodes seen within the window, by id, each with the flows
+	// it was seen on.
 	Nodes(ctx context.Context, within time.Duration) ([]NodeInfo, error)
+	// Leave forgets a node that stopped cleanly: from now on it is in no list
+	// and holds no flow's version back. An unknown node is no error.
+	Leave(ctx context.Context, node string) error
 }
 
 // FlowVersionOp reads a flow row's versions or changes them.

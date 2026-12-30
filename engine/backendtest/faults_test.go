@@ -31,7 +31,7 @@ type fault struct {
 }
 
 // faults are the tables of the files beside this one.
-var faults = slices.Concat(createFaults, childFaults, claimFaults, settleFaults, operatorFaults, limitFaults, versionFaults, readFaults, changeFaults, startFaults, savedFaults)
+var faults = slices.Concat(createFaults, childFaults, claimFaults, settleFaults, operatorFaults, limitFaults, versionFaults, readFaults, changeFaults, startFaults, savedFaults, nodeFaults)
 
 // faultEnv names the fault a child process runs.
 const faultEnv = "WF_BACKEND_FAULT"

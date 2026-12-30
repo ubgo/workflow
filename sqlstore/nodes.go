@@ -1,0 +1,130 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ubgo/workflow/engine"
+)
+
+// Heartbeat implements engine.NodeKeeper on the node rows claims write. It
+// writes nothing of a flow: its mode and versions move with the next claim,
+// which counts this node; so a heartbeat is never noted as that claim's write.
+func (b *Backend) Heartbeat(ctx context.Context, n engine.NodeInfo) error {
+	served := servedBy(n)
+	for _, name := range slices.Sorted(maps.Keys(served)) { // each its own write, as in a claim: no node waits for two flows' rows
+		if said, err := b.justSaid(name, n.Node, served[name].Versions); err != nil {
+			return err
+		} else if said {
+			continue
+		}
+		blob, err := json.Marshal(served[name])
+		if err != nil {
+			return err
+		}
+		err = b.s.inTxKeyedLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+			var flowWithin int64
+			err := x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT COALESCE(MAX(live_within), 0) FROM "+x.s.name(tblFlows)+" WHERE name = ?"), name).Scan(&flowWithin)
+			if err != nil {
+				return err
+			}
+			now, err := x.now()
+			if err != nil {
+				return err
+			}
+			return x.upsertNode(name, n.Node, now, string(blob), time.Duration(flowWithin))
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// justSaid reports whether a claim or a renewal of this process wrote the
+// node with these versions less than a quarter of LiveWithin ago.
+func (b *Backend) justSaid(flow, node string, versions []engine.ServedVersion) (bool, error) {
+	b.mu.Lock()
+	last := b.seen[flow+"\x00"+node]
+	b.mu.Unlock()
+	if last.served == "" || b.due(flow, node, last.served, last.within) {
+		return false, nil
+	}
+	var old engine.ServedFlow
+	err := json.Unmarshal([]byte(last.served), &old)
+	return slices.Equal(old.Versions, versions), err
+}
+
+// Leave implements engine.NodeKeeper.
+func (b *Backend) Leave(ctx context.Context, node string) error {
+	err := b.s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+		_, err := x.tx.ExecContext(x.ctx, x.s.sql("DELETE FROM "+x.s.name(tblNodes)+" WHERE node = ?"), node)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maps.DeleteFunc(b.seen, func(k string, _ seenNode) bool { return strings.HasSuffix(k, "\x00"+node) })
+	return nil
+}
+
+// servedBy is what a node says it serves: the bodies it declares, and of a flow
+// it declares none of the versions alone.
+func servedBy(n engine.NodeInfo) map[string]engine.ServedFlow {
+	out := map[string]engine.ServedFlow{}
+	for name, vs := range n.Flows {
+		var f engine.ServedFlow
+		for _, v := range vs {
+			f.Versions = append(f.Versions, engine.ServedVersion{Version: v})
+		}
+		out[name] = f
+	}
+	for name, vs := range n.Bodies {
+		out[name] = engine.ServedFlow{Versions: vs}
+	}
+	return out
+}
+
+// Nodes implements engine.NodeKeeper: one entry per node over its rows of all
+// flows. It reads every node row, which are those of the node-rows window (6.9).
+func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []engine.NodeInfo, err error) {
+	s := b.s
+	now, err := s.Now(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = s.query(ctx, "SELECT flow, node, seen, served FROM "+s.name(tblNodes)+" WHERE seen >= ? ORDER BY node, flow", []any{nanos(now.Add(-within))}, func(rows *sql.Rows) error {
+		var (
+			flow, node, served string
+			at                 int64
+			f                  engine.ServedFlow
+		)
+		if err := rows.Scan(&flow, &node, &at, &served); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(served), &f); err != nil {
+			return fmt.Errorf("sqlstore: node %s of flow %s: %w", node, flow, err)
+		}
+		if len(out) == 0 || out[len(out)-1].Node != node {
+			out = append(out, engine.NodeInfo{Node: node, Flows: map[string][]int{}, Bodies: map[string][]engine.ServedVersion{}})
+		}
+		n := &out[len(out)-1]
+		n.Bodies[flow] = f.Versions
+		for _, v := range f.Versions {
+			n.Flows[flow] = append(n.Flows[flow], v.Version)
+		}
+		if seen := fromNanos(at); seen.After(n.Seen) {
+			n.Seen = seen
+		}
+		return nil
+	})
+	return out, err
+}

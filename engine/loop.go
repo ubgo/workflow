@@ -45,6 +45,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		busy := w.step(ctx)
 		if ctx.Err() != nil {
 			w.passes.Wait()
+			w.leave(ctx)
 			if errors.Is(context.Cause(ctx), errDrained) {
 				return nil
 			}
@@ -187,6 +188,9 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 	idle := w.state.running == 0 // before the claim: a pass that ends after it may have made work due that the claim did not see
 	w.mu.Unlock()
 	n, ended, err := w.claim(ctx)
+	if err == nil {
+		w.beat(ctx)
+	}
 	fired := 0
 	if !w.e.opt.noScheduler {
 		var ferr error

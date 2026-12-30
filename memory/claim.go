@@ -15,7 +15,7 @@ import (
 // flowRow is what the backend keeps about one flow: the nodes that serve it,
 // its version setting and the defaults of each version.
 type flowRow struct {
-	mode       string // "fleet" (the default) or "set"
+	mode       string // "fleet" (the default) or "set"; see newFlowRow
 	current    int
 	ramp       int
 	rampPct    int
@@ -183,15 +183,11 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req engine.Cla
 // serve records a node's claim on a flow's row and, in fleet mode, moves
 // the current version to the highest one every live node serves.
 func (b *Backend) serve(name string, f engine.ServedFlow, req engine.ClaimRequest, now time.Time) {
-	row := b.flows[name]
-	if row == nil {
-		mode := "fleet"
-		if req.Manual {
-			mode = "set"
-		}
-		row = &flowRow{mode: mode, nodes: map[string]*nodeRow{}, defaults: map[int]engine.ServedVersion{}, since: map[int]time.Time{}}
-		b.flows[name] = row
+	mode := "fleet"
+	if req.Manual {
+		mode = "set"
 	}
+	row := b.makeFlow(name, mode)
 	if req.LiveWithin > 0 {
 		row.liveWithin = req.LiveWithin
 	}
@@ -301,7 +297,7 @@ func (b *Backend) Versions(context.Context) ([]engine.VersionCount, error) {
 
 // served reports whether a live node has a body for the pin.
 func (b *Backend) served(flow string, pin int, now time.Time) bool {
-	row := b.flows[flow]
+	row := b.flow(flow)
 	if row == nil {
 		return false
 	}

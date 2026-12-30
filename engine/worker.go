@@ -26,7 +26,8 @@ type Worker struct {
 	freed  *waker // a pass ended, so a slot is free
 	looped *waker // a loop step ended, or the loop parked (Idle)
 	stop   context.CancelCauseFunc
-	stuck  int // schedules whose tick failed in the last step; the loop's own
+	beaten time.Time // when the loop last sent a heartbeat; its own
+	stuck  int       // schedules whose tick failed in the last step; the loop's own
 }
 
 type workerState struct {

@@ -255,14 +255,14 @@ func (e *Engine) runnable(ctx context.Context, flow string, version int) error {
 	return e.servedSomewhere(ctx, flow, version)
 }
 
-// liveNodes are the nodes seen within liveNodeWindow, from the heartbeat
-// rows, else from the flow row.
+// liveNodes are the nodes of a flow seen within liveNodeWindow, from the flow
+// row, whose LiveWithin may be shorter, else from the node list.
 func (e *Engine) liveNodes(ctx context.Context, flow string) ([]NodeInfo, error) {
-	if nk, ok := e.be.(NodeKeeper); ok && e.Has(CapNodes) {
-		return nk.Nodes(ctx, liveNodeWindow)
-	}
 	fv, ok := e.be.(FlowVersioner)
 	if !ok || !e.Has(CapFlowVersions) {
+		if nk, ok := e.be.(NodeKeeper); ok && e.Has(CapNodes) {
+			return nk.Nodes(ctx, liveNodeWindow)
+		}
 		return nil, nil
 	}
 	v, err := fv.FlowVersion(ctx, FlowVersionOp{Flow: flow})

@@ -1,0 +1,56 @@
+package backendtest_test
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/memory"
+)
+
+const nodesListedCase, beatCase, beatFlowCase = "nodes/listed-with-what-they-serve", "nodes/heartbeat-counts", "nodes/heartbeat-leaves-the-flow-row"
+
+// eachNode changes every node of the list.
+func eachNode(change func(*engine.NodeInfo)) on {
+	return on{nodes: func(ns []engine.NodeInfo) []engine.NodeInfo {
+		for i := range ns {
+			change(&ns[i])
+		}
+		return ns
+	}}
+}
+
+var nodeFaults = []fault{
+	{"the nodes are in no order", []string{nodesListedCase, beatCase}, always(on{nodes: func(ns []engine.NodeInfo) []engine.NodeInfo { slices.Reverse(ns); return ns }})},
+	{"a node says no bodies", []string{nodesListedCase, beatCase}, always(eachNode(func(n *engine.NodeInfo) { n.Bodies = nil }))},
+	{"a node says no versions", []string{nodesListedCase, beatFlowCase}, always(eachNode(func(n *engine.NodeInfo) { n.Flows = nil }))},
+	{"a node says no time", []string{nodesListedCase}, always(eachNode(func(n *engine.NodeInfo) { n.Seen = time.Time{} }))},
+	{"a silent node stays listed", []string{nodesListedCase}, func(b *memory.Backend) on {
+		return on{nodes: func([]engine.NodeInfo) []engine.NodeInfo {
+			ns, _ := b.Nodes(context.Background(), time.Hour)
+			return ns
+		}}
+	}},
+	{"a node that leaves stays", []string{"nodes/one-that-leaves-is-gone"}, always(on{leave: func(context.Context, string) error { return nil }})},
+	{"every node leaves", []string{"nodes/one-that-leaves-is-gone"}, func(b *memory.Backend) on {
+		return on{leave: func(ctx context.Context, _ string) error {
+			ns, err := b.Nodes(ctx, time.Hour)
+			for _, n := range ns {
+				_ = b.Leave(ctx, n.Node)
+			}
+			return err
+		}}
+	}},
+	{"a heartbeat is ignored", []string{beatCase, beatFlowCase}, always(on{beat: func(context.Context, engine.NodeInfo) error { return nil }})},
+	{"a heartbeat makes the flow row", []string{beatFlowCase}, func(b *memory.Backend) on {
+		return on{beat: func(ctx context.Context, n engine.NodeInfo) error {
+			req := engine.ClaimRequest{Node: n.Node, LiveWithin: time.Minute, Flows: map[string]engine.ServedFlow{}}
+			for name := range n.Flows {
+				req.Flows[name] = engine.ServedFlow{Versions: []engine.ServedVersion{{Version: 1}}}
+			}
+			_, _, err := b.Claim(ctx, req)
+			return err
+		}}
+	}},
+}
