@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -140,8 +141,13 @@ func savedTimes(t *testing.T, h Harness) {
 			}
 		}
 		err := only(f.be.Reset(f.ctx, fam.parent, f.operator(fam.parent), journal.ResetRequest{From: "pay#0"}))
-		if after != errors.Is(err, workflow.ErrMisuse) || !after && err != nil {
-			t.Fatalf("the child charged after the refund: %v; the reset answers %v", after, err)
+		var no *journal.ForwardError
+		if !errors.As(err, &no) {
+			t.Fatalf("a reset over a refund answers %v, want a *journal.ForwardError", err)
+		}
+		want := map[bool]journal.EffectState{false: journal.EffectGivenBack, true: journal.EffectStands}[after]
+		if i := slices.IndexFunc(no.Effects, func(e journal.Effect) bool { return e.Run == fam.child && e.Key == "charge#0" }); i < 0 || no.Effects[i].State != want {
+			t.Fatalf("the child charged after the refund: %v; the list says %v, want the charge %s", after, no.Effects, want)
 		}
 	}
 }

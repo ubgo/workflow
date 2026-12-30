@@ -32,21 +32,8 @@ var savedFaults = []fault{
 	{"the history loses that the body read its key", []string{"saved/an-ended-generations-body-and-counts"}, past(func(s *journal.Stretch) { s.BodyKeyed = false })},
 	{"the history loses whether the body saved a call", []string{"saved/an-ended-generations-body-and-counts"}, past(func(s *journal.Stretch) { s.Called = false })},
 	{"the history loses the counts its requests ran under", []string{"saved/an-ended-generations-body-and-counts"}, past(func(s *journal.Stretch) { s.Declines = nil })},
-	{"the marks lose what was settled", []string{"saved/what-an-operator-settled-owes-a-new-key"}, always(on{view: func(v *journal.View) {
-		eachRecord(v, func(r *journal.Record) {
-			for i := range r.Compensation {
-				r.Compensation[i].Was = ""
-			}
-		})
-	}})},
-	{"the marks lose their attempt", []string{"saved/what-an-operator-settled-owes-a-new-key"}, always(on{view: func(v *journal.View) {
-		eachRecord(v, func(r *journal.Record) {
-			for i := range r.Compensation {
-				r.Compensation[i].Attempt = 0
-			}
-		})
-	}})},
-	{"a refund owed a new key keeps its old one", []string{"saved/what-an-operator-settled-owes-a-new-key"}, row(func(r *engine.RunRow) { r.Declines = nil })},
+	{"a pass is not told what it gave back", []string{"saved/what-was-given-back-is-owed-again"}, always(on{claimed: func(c *engine.Claimed) { c.Begun.Owed = nil }})},
+	{"a refund loses what it gave back", []string{"saved/what-was-given-back-is-owed-again", "child/goes-no-further-after-a-refund"}, puts(func(r *journal.Record) { r.Compensates = "" })},
 	{"a run forgets when it last acted", []string{"saved/a-refund-made-while-the-child-still-acted"}, always(on{view: func(v *journal.View) { v.LastPass = time.Time{} }})},
 	{"a refund forgets when it was made", []string{"saved/a-refund-made-while-the-child-still-acted"}, always(on{view: func(v *journal.View) {
 		eachRecord(v, func(r *journal.Record) { r.Started = time.Time{} })

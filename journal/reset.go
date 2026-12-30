@@ -31,13 +31,6 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if _, err := takeBack(tx, st); err != nil {
 			return err
 		}
-		for _, a := range plan.stands { // before a cancel ends a child, so its end is judged with it
-			child, err := find(tx, a.run)
-			if err != nil {
-				return err
-			}
-			child.settleEffect(a.generation, a.key)
-		}
 		was := st.Status // a child's end, delivered by its cancel, may change it
 		var again, kept []ChildLink
 		for _, l := range st.Children {
@@ -69,11 +62,6 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 			return err
 		}
 		st.Children = kept
-		for key, marks := range plan.marks {
-			c := st.Calls[key]
-			c.Record.Compensation = marks
-			st.Calls[key] = st.stored(c.Record, c.Input)
-		}
 		st.moveFrom(plan.fromSeq, req.DropSignals, false, again, now)
 		raise(st, plan.Raises) // the history says under which counts it ran
 		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now})
@@ -136,54 +124,6 @@ func (st *RunState) declined(seq int64) []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// settleEffect saves an operator's word that an effect of the run stands: on the
-// effect itself, where it holds over any number of resets of the run's parents,
-// until a compensation of it says something else.
-func (st *RunState) settleEffect(generation int, key string) {
-	if generation == st.Generation {
-		if c := st.Calls[key]; c != nil {
-			r := c.Record
-			r.Compensation = r.settled(st.records(), st.Attempt)
-			st.Calls[key] = st.stored(r, c.Input)
-		}
-		return
-	}
-	for _, p := range st.Past {
-		if !p.Offerable || p.Generation != generation {
-			continue
-		}
-		recs := p.stretch().Records
-		for i, c := range p.Records {
-			if r := c.Record; r.Key == key {
-				r.Compensation = r.settled(recs, p.Attempt)
-				p.Records[i] = st.stored(r, c.Input)
-			}
-		}
-	}
-}
-
-// leaving are the identities to raise when every current record goes to
-// history: what was declined, what a finished compensation undid, which under
-// its old key would come back as undone, with the requests that undid it, and
-// what an operator's word that an effect stands still owes.
-func (st *RunState) leaving() []string {
-	out, recs := st.declined(0), st.records()
-	for _, r := range recs {
-		out = append(out, r.owes()...)
-	}
-	for _, u := range undoneAmong(recs, st.Attempt) {
-		if u.unknown() {
-			continue
-		}
-		if u.effect.Request != "" {
-			out = append(out, u.effect.Request)
-		}
-		out = append(out, u.effect.compensatedBy(recs)...)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
 }
 
 // moveFrom moves every record created at or after seq to the history of the

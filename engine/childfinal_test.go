@@ -210,7 +210,7 @@ func TestRefusedRefundIsNotForgotten(t *testing.T) {
 	}
 	r := newRig(t, engine.InterceptStart(icp))
 	refund := workflow.Define("rr-refund", func(ctx workflow.Ctx, v in) (out, error) {
-		return workflow.Run(ctx, "refund", func(context.Context) (out, error) { return out{}, errors.New("reply lost") }, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+		return workflow.Do(ctx, "refund", keyedFn{"refund", func(context.Context, in) (out, error) { return out{}, errors.New("reply lost") }}, v, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
 	})
 	par := workflow.Define("rr-order", func(ctx workflow.Ctx, v in) (out, error) {
 		if _, err := workflow.Run(ctx, "charge", func(context.Context) (out, error) { return out{N: 1}, nil }); err != nil {
@@ -239,7 +239,7 @@ func TestRefusedRefundIsNotForgotten(t *testing.T) {
 				t.Logf("%s: back#0 %s definite=%v err=%v", when, rec.Status, rec.Definite, rec.Err.Msg)
 			}
 		}
-		_, err = r.eng.PlanReset(r.ctx, h.Ref(), journal.ResetRequest{From: journal.FromStart, KeepCompensated: nil})
+		_, err = r.eng.PlanReset(r.ctx, h.Ref(), journal.ResetRequest{From: journal.FromStart})
 		t.Logf("%s: PlanReset from ~start: %v", when, err)
 		return definite
 	}
@@ -260,7 +260,7 @@ func TestRefusedRefundIsNotForgotten(t *testing.T) {
 	_, _ = h.Result(r.ctx)
 	s, _ := r.be.Snapshot(r.ctx, h.Ref().ID)
 	for _, rec := range s.Records {
-		t.Logf("attempt 3: %s compensation %+v", rec.Key, rec.Compensation)
+		t.Logf("attempt 3: %s %s", rec.Key, rec.Status)
 	}
 }
 

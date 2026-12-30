@@ -53,6 +53,11 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 	if !parent.leased(req.ParentLease) { // a start is a write of the parent's pass
 		return nil, fmt.Errorf("%w: the pass that starts child %s no longer holds run %s", ErrLeaseLost, req.Key, parent.Run)
 	}
+	at, _ := ParseAddress(req.Parent.Address)
+	call := parent.Calls[at.Key]
+	link := *req.Parent
+	link.Undoing = parent.Parent != nil && parent.Parent.Undoing || call != nil && call.Record.Compensates != ""
+	req.Parent = &link
 	c := &childStart{tx: tx, req: req, parent: parent, st: st}
 	repeat := c.startedHere() || c.answered()
 	r := childRules[slices.IndexFunc(childRules, func(r childRule) bool { return r.holds(c) })]

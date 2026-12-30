@@ -68,21 +68,6 @@ type ResetRequest struct {
 	// KeepDone keeps, for every Call or Spawn made again, each unchanged
 	// child that ended done.
 	KeepDone bool
-	// KeepCompensated names effects an operator settled outside: each keeps
-	// its key, or its place, although a compensation undid it or may have.
-	// Without it the reset starts from the earliest kept effect that a finished
-	// compensation undid, an undone effect that runs again gets a new key, and
-	// one that may have been undone refuses the reset with ErrMisuse.
-	//
-	// "charge#0" is an effect of the run. "pay#0" is that call, and each effect
-	// of its child that may have been undone; one that was undone for sure is
-	// kept only by its own name, "pay#0/charge#0". An item of a Spawn is named
-	// as in NextKey, alone or with an effect after it. In a child that continued
-	// as new a name says the generation, counted from 1: "pay#0/g1/charge#0".
-	// A name that fits calls of several generations is ErrMisuse, and so are one
-	// that names no such effect, a Run of this run at or after the reset point,
-	// which has a new key in every attempt, and an empty list that is not nil.
-	KeepCompensated []string
 	// DropSignals leaves the signals that waits at or after From took taken
 	// in the old attempt. Without it they are kept again, in the order the
 	// store first kept them.

@@ -81,7 +81,7 @@ func (v View) asksOf(r Record, identity string) bool {
 // their place. A yes given for one holds while nothing of it changed.
 func (w *childWalk) replace(parent View, identity, at string) error {
 	for _, m := range parent.made(identity) {
-		above := m.call.word(m.part)
+		above := parent.word(m.call, m.part)
 		if m.call.Compensates != "" { // what its last attempt did belongs to the effect it undid
 			above = word{said: true, always: true}
 		}
@@ -184,7 +184,7 @@ func (p *ResetPlan) repeats(v View, read ReadRun, identity, at string) error {
 			}
 		}
 		told := map[string]bool{}
-		if err := standings(read, m.run, at, m.call.word(m.part), true, func(s Standing) error {
+		if err := standings(read, m.run, at, v.word(m.call, m.part), true, func(s Standing) error {
 			say := func(what string, a ...any) {
 				p.Notes = append(p.Notes, fmt.Sprintf("child %s becomes a new one: %s", s.Path, fmt.Sprintf(what, a...)))
 			}
@@ -241,7 +241,7 @@ func (v View) leaves(read ReadRun, call string, goes func(ChildLink) bool) (atte
 			if l.Record != call || !goes(l) {
 				continue
 			}
-			left, err := whatStands(read, l, r.word(s))
+			left, err := whatStands(read, l, v.word(r, s))
 			if err != nil {
 				return 0, nil, false, err
 			}
@@ -326,16 +326,18 @@ func (c *childStart) judge() (wait bool, err error) {
 	if c.st == nil && c.parent.Declines[id] == 0 { // it replaces nothing
 		return false, nil
 	}
+	if err := c.forward(); err != nil {
+		return false, err
+	}
 	a, _ := ParseAddress(c.req.Parent.Address)
 	read := readerOf(c.tx)
 	ask := func(name string) (*ResetPlan, error) {
 		p := &ResetPlan{}
-		w := childWalk{p: p, read: read, call: name, named: map[string]bool{}, write: true}
+		w := childWalk{p: p, read: read, call: name, write: true}
 		if c.st == nil {
 			return p, w.replace(c.parent.view(), id, name)
 		}
-		w.over = c.st.Run
-		return p, w.visit(View{Declines: c.parent.Declines}, ChildLink{Run: c.st.Run, Record: a.Key, Identity: id}, name, nil, false)
+		return p, w.visit(View{Declines: c.parent.Declines}, ChildLink{Run: c.st.Run, Record: a.Key, Identity: id}, name)
 	}
 	p, err := ask(a.Key)
 	if err != nil {
@@ -370,6 +372,10 @@ func (c *childStart) judge() (wait bool, err error) {
 		}
 	}
 	all, err := PlanReset(v, ResetRequest{From: a.Key, KeepDone: c.parent.KeepDone, DropSignals: c.parent.DropSignals}, read)
+	if f := (*ForwardError)(nil); errors.As(err, &f) { // no name answers it
+		f.is = ErrUnsettled
+		return false, f
+	}
 	if err != nil && !errors.Is(err, ErrMisuse) {
 		return false, err
 	}
@@ -405,7 +411,7 @@ func (st *RunState) instead(tx Tx, child RunID) (string, error) {
 	case err != nil:
 		return "", err
 	}
-	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys", st.Run, p.From, p.naming(nil, nil)), nil
+	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys", st.Run, p.From, p.naming(nil)), nil
 }
 
 // tell writes on both pages that the call was made with another input than

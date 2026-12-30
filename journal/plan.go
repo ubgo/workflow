@@ -13,21 +13,19 @@ import (
 // ResetPlan is what a reset of one run would do, read from its history and
 // changing nothing: the preview an operator sees, and what a store acts on.
 type ResetPlan struct {
-	Requested string // the point asked for
-	From      string // the point used: earlier when a finished compensation would go to history
-	Why       string // why From moved; "" when it did not
-	Attempt   int    // the attempt the reset starts
+	From    string // the point asked for
+	Attempt int    // the attempt the reset starts
 	// Again are the calls that run again, in the order they were made. The
 	// new attempt may make others the old one never reached.
 	Again []PlannedCall
 	// Kept are the keys of the calls that stay.
 	Kept []string
-	// Unsafe are the effects KeepCompensated names, by name, with the
-	// compensating calls: the run goes on as if they stood.
-	Unsafe map[string][]string
-	// Notes are what else an operator should know: effects inside the children
-	// that start again that get a new key, those sent again with nothing to dedupe
-	// them, and a Run in one that is made again although KeepCompensated names it.
+	// Effects are all that was done, was given back, still stands or still runs,
+	// over the run and every run below it, when the run gave something back.
+	Effects []Effect
+	// Notes are what else an operator should know: the effects inside the children
+	// that start again that are sent again with nothing to dedupe them, and those
+	// that get a new key.
 	Notes []string
 	// Unknown are calls of older attempts whose outcome nobody knows and that
 	// no later attempt reached.
@@ -37,22 +35,10 @@ type ResetPlan struct {
 
 	fromSeq int64
 	req     ResetRequest
-	keep    answers                   // KeepCompensated
-	used    map[int]bool              // the answers that name something undone, by their place
-	marks   map[string][]Compensation // of the run's effects, where they change
-	owed    []string                  // the requests whose new key those marks paid
-	stands  []settledEffect           // the effects of children that KeepCompensated names
-	asks    []question                // what an operator must say of the children first
-	waits   []RunID                   // the runs that must stop first (childStart.judge)
-	accept  []RunID                   // the runs that NextKey replaces
-	stop    []RunID                   // those below them that no cancel of this reset would reach
-}
-
-// settledEffect is an effect of a child that an operator said stands.
-type settledEffect struct {
-	run        RunID
-	generation int
-	key        string
+	asks    []question // what an operator must say of the children first
+	waits   []RunID    // the runs that must stop first (childStart.judge)
+	accept  []RunID    // the runs that NextKey replaces
+	stop    []RunID    // those below them that no cancel of this reset would reach
 }
 
 // PlannedCall is one call a reset runs again.
@@ -73,9 +59,6 @@ type PlannedCall struct {
 	// dedupe it: an action that does not declare Keyed, or a Run that does
 	// not declare ReadOnly, and has an effect (NoEffect).
 	NoKey bool
-	// CompensatedBy are the calls that undid this one, or may have; one an
-	// earlier reset sent to history reads "refund#0 (attempt 1, in history)".
-	CompensatedBy []string
 	// EqualTo are the other calls with the same id and input: a reset that
 	// changes how many are made moves a key or a decline between them.
 	EqualTo []string
@@ -90,10 +73,11 @@ type PlannedCall struct {
 type ReadRun func(RunID) (View, error)
 
 // PlanReset works out a reset of the run v shows. It refuses what the reset
-// would refuse, and changes nothing. read is asked for the children that would
-// start again: one of their effects may have been undone, and nobody know.
+// would refuse, a *ForwardError when a compensation is in its way, and changes
+// nothing. read is asked for the runs below that would start again, and for those
+// above.
 func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
-	p := ResetPlan{Requested: req.From, From: req.From, Attempt: v.Attempt + 1, req: req}
+	p := ResetPlan{From: req.From, Attempt: v.Attempt + 1, req: req}
 	var calls []Record
 	byKey := map[string]Record{}
 	job := true
@@ -126,10 +110,6 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 		}
 		p.fromSeq = r.Seq
 	}
-	var err error
-	if p.keep, err = answersOf(req.KeepCompensated); err != nil {
-		return p, err
-	}
 	children := v.childCalls(v.stretches()[0])
 	every := maps.Clone(byKey) // a call only an earlier attempt made can be named too
 	for _, r := range children {
@@ -141,7 +121,7 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 	if err != nil {
 		return p, err
 	}
-	if err := p.compensated(v, calls, byKey[req.From], next); err != nil {
+	if err := p.forward(v, calls, byKey[req.From], next, read); err != nil {
 		return p, err
 	}
 	for _, k := range req.NextKey {
@@ -153,33 +133,8 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 	if job && v.BodyEnd == BodyNo { // as a start again by a parent judges it
 		raise[BodyKey(v.Instance)] = true
 	}
-	for id, counts := range next {
-		if counts {
-			raise[id] = true
-		}
-	}
-	named := map[string]bool{} // what KeepCompensated may name
-	for _, id := range p.owed {
-		raise[id] = true
-	}
+	maps.Copy(raise, next)
 	for _, r := range calls {
-		moved := after(calls, p.fromSeq)
-		u, undone := undoneBy(r, moved, v.Attempt)
-		by, before := r.standsSettled(moved, v.Attempt) // by an earlier reset: it may be said again
-		if (undone || before) && (r.Kind != KindRun || r.Seq < p.fromSeq) {
-			named[r.Key] = true
-			if p.settles(p.keep, u) {
-				if err := p.stillUndoing(read, v, u, r.Key); err != nil {
-					return p, err
-				}
-				p.unsafe(r.Key, append(u.by(v.Attempt), by...))
-			}
-		}
-		if undone && p.keep.about(r.Key) { // given back, and standing again by another way: giving it back once more is another request
-			for _, id := range u.refunds() {
-				raise[id] = true
-			}
-		}
 		if r.Seq < p.fromSeq {
 			p.Kept = append(p.Kept, r.Key)
 			continue
@@ -187,22 +142,11 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 		if r.Kind == KindDo && r.Declined() && r.Request != "" {
 			raise[r.Request] = true
 		}
-		if undone && !p.keep.about(r.Key) { // made again under its old key it would come back as undone, and what undid it as done already
-			for _, id := range r.compensatedBy(calls) {
-				raise[id] = true
-			}
-			if r.Request != "" {
-				raise[r.Request] = true
-			}
-		}
 	}
-	if err := p.children(v, children, raise, next, named, req.KeepDone, read); err != nil {
+	if err := p.children(v, children, raise, next, read); err != nil {
 		return p, err
 	}
 	if err := p.refusal(); err != nil {
-		return p, err
-	}
-	if err := p.keepsSomething(req.KeepCompensated, named); err != nil {
 		return p, err
 	}
 	for id := range raise {
@@ -212,24 +156,16 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 	return p, p.describe(v, calls, raise, req.DropSignals, read)
 }
 
-// after are the calls a reset moves.
-func after(calls []Record, seq int64) []Record {
-	return slices.DeleteFunc(slices.Clone(calls), func(r Record) bool { return r.Seq < seq })
-}
-
-func (p *ResetPlan) unsafe(name string, by []string) {
-	if p.Unsafe == nil {
-		p.Unsafe = map[string][]string{}
-	}
-	p.Unsafe[name] = by
-}
-
-// newKeys are what NextKey names: true for an identity that gets a new key. A
-// Run has a new one at every reset, so it may be named, by its key and with
-// false, only where that says something: it may have been undone, and was.
+// newKeys are the identities that NextKey gives a new key. A Run has a new one at
+// every reset, and a compensation that is done or may be never gets one: it would
+// be a second refund.
 func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]bool, error) {
-	out := map[string]bool{}
+	out, back := map[string]bool{}, v.ofGeneration(v.Instance)
+	undoes := v.Parent != nil && v.Parent.Undoing
 	for _, k := range req.NextKey {
+		if r := byKey[strings.Split(k, "/")[0]]; undoes && (r.acted() || k == FromBody && v.BodyEnd != "" && v.BodyEnd != BodyNo) {
+			return nil, fmt.Errorf("%w: NextKey names %s, which is done or may be, in a run that gives something back: a new key would give it back a second time", ErrMisuse, k)
+		}
 		if k == FromBody && req.From == FromBody {
 			out[BodyKey(v.Instance)] = true
 			continue
@@ -239,8 +175,8 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 		if !ok || one && r.Kind != KindSpawn {
 			return nil, fmt.Errorf("%w: NextKey names %q, which the run's current attempt has not made", ErrNotFound, k)
 		}
-		if slices.Contains(req.KeepCompensated, k) {
-			return nil, fmt.Errorf("%w: %s is named by NextKey and by KeepCompensated: it was undone or it was not", ErrMisuse, k)
+		if i := slices.IndexFunc(back, func(u undoing) bool { return u.Key == r.Key }); i >= 0 {
+			return nil, fmt.Errorf("%w: NextKey names %s, which %s %s: a new key would give it back a second time", ErrMisuse, k, back[i].said(), back[i].Compensates)
 		}
 		switch {
 		case r.Kind == KindSpawn:
@@ -264,10 +200,7 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 		case r.Kind == KindDo, r.Kind == KindCall:
 			out[r.Request] = true
 		default:
-			if u, ok := undoneBy(r, v.Records, v.Attempt); !ok || !u.unknown() {
-				return nil, fmt.Errorf("%w: NextKey names %s, a %s: only a Do, a Call or a Spawn keeps its key across resets", ErrMisuse, k, r.Kind)
-			}
-			out[r.Key] = false
+			return nil, fmt.Errorf("%w: NextKey names %s, a %s: only a Do, a Call or a Spawn keeps its key across resets", ErrMisuse, k, r.Kind)
 		}
 	}
 	return out, nil
@@ -299,189 +232,9 @@ func (v View) links(r Record) []ChildLink {
 	return out
 }
 
-// compensated applies the saga rule: a reset never forgets that an effect was
-// undone. When x is not itself a compensation, the point moves back to the
-// earliest kept effect that was, until none is left; an effect that may have
-// been undone refuses the reset, since only the provider knows whether it
-// stands; and what stays carries a mark of every compensation that goes.
-func (p *ResetPlan) compensated(v View, calls []Record, x Record, next map[string]bool) error {
-	said := func(e Record) bool {
-		_, asRun := next[e.Key]
-		return p.keep.about(e.Key) || e.Request != "" && next[e.Request] || asRun
-	}
-	for {
-		moved := after(calls, p.fromSeq)
-		if err := p.keepsRun(moved, v.Attempt); err != nil {
-			return err
-		}
-		var back *undoneEffect
-		var refused []undoneEffect
-		for _, e := range calls {
-			u, ok := undoneBy(e, moved, v.Attempt)
-			switch kept := e.Seq < p.fromSeq; {
-			case !ok, kept && x.Compensates != "":
-			case u.unknown() && !said(e):
-				refused = append(refused, u)
-			case kept && !u.unknown() && !p.keep.about(e.Key) && back == nil:
-				back = &u
-			}
-		}
-		if len(refused) > 0 {
-			return p.refuse(refused, calls, x, v.Attempt)
-		}
-		if back == nil {
-			break
-		}
-		e := back.effect
-		p.fromSeq, p.From = e.Seq, e.Key
-		p.Why = fmt.Sprintf("moved from %s to %s: %s undid %s, and this reset would forget it", p.Requested, e.Key, strings.Join(back.by(v.Attempt), ", "), e.Key)
-	}
-	moved := after(calls, p.fromSeq)
-	mark := func(e Record, now []Compensation) {
-		if slices.Equal(now, e.Compensation) {
-			return
-		}
-		if p.marks == nil {
-			p.marks = map[string][]Compensation{}
-		}
-		p.marks[e.Key] = now
-	}
-	for _, e := range calls {
-		if e.Seq >= p.fromSeq {
-			p.owed = append(p.owed, e.owes()...)
-			if p.keep.about(e.Key) { // it goes to history as one that stands
-				mark(e, e.settled(moved, v.Attempt))
-			}
-			continue
-		}
-		now := e.marks(moved, v.Attempt)
-		for i, m := range now {
-			if m.Outcome == UndoneUnknown && next[m.Request] { // made again under a new key: the answer to that is about another request
-				now[i].Request = inAttempt(m.Request, v.Attempt)
-			}
-		}
-		if p.keep.about(e.Key) {
-			for i := range now {
-				now[i].Outcome = UndoneSettled
-			}
-		}
-		stay := calls[:len(calls)-len(moved)]
-		for i, m := range now {
-			if c := e.undoneIn(stay, m.Request); m.Was != "" && (c == nil || c.Attempt != m.Attempt) { // what it was about is history now
-				p.owed = append(p.owed, doneAmong(now[i:i+1], func(m Compensation) Undone { return m.Was })...)
-				now[i].Was = ""
-			}
-		}
-		mark(e, now)
-	}
-	return nil
-}
-
-// keepsRun refuses an answer that a Run which this reset runs again stands: a
-// Run has no key that lasts, so nothing could keep it.
-func (p *ResetPlan) keepsRun(moved []Record, attempt int) error {
-	for _, r := range moved {
-		if r.Kind != KindRun || !p.keep.about(r.Key) {
-			continue
-		}
-		if _, undone := undoneBy(r, moved, attempt); undone {
-			why, later := "", onlyLater
-			if p.Why != "" { // and would from a later call too
-				why, later = " (the point "+p.Why+")", ""
-			}
-			return fmt.Errorf("%w: KeepCompensated names %s, a Run that a reset from %s runs again%s: %s%s", ErrMisuse, r.Key, p.From, why, runAgain(r.Key), later)
-		}
-	}
-	return nil
-}
-
-// runAgain says what becomes of Run effects at or after the reset point.
-func runAgain(keys string) string {
-	return keys + " is a Run, which has a new key in every attempt, so this reset makes it again whatever became of it"
-}
-
-// onlyLater is the way to keep a Run at or after the reset point, where nothing
-// moves the point back over it.
-const onlyLater = ": only a reset from a later call keeps it"
-
-// movesTo is where the point goes once an operator answered what nobody knows,
-// and what moves it there, "" when it stays.
-func (p *ResetPlan) movesTo(calls []Record, x Record, attempt int) (seq int64, why string) {
-	seq = p.fromSeq
-	if x.Compensates != "" {
-		return seq, ""
-	}
-	for i := 0; i < len(calls) && calls[i].Seq < seq; i++ {
-		e := calls[i]
-		u, undone := undoneBy(e, after(calls, seq), attempt)
-		if undone && !u.unknown() && !p.keep.about(e.Key) {
-			seq, why = e.Seq, strings.Join(u.by(attempt), ", ")+" undid "+e.Key
-			i = -1 // more moves with it, which may move it on
-		}
-	}
-	return seq, why
-}
-
-// refuse says why a reset cannot decide about effects that may have been
-// undone, and gives each way on as a whole request.
-func (p *ResetPlan) refuse(list []undoneEffect, calls []Record, x Record, attempt int) error {
-	var what, keys, keep []string
-	point, moved := p.movesTo(calls, x, attempt)
-	current, asRun := "", false
-	var runs []string // Run effects that run again
-	history := false
-	from := p.Requested
-	for i, u := range list {
-		what = append(what, strings.Join(u.by(attempt), ", ")+" undid "+u.effect.Key)
-		keys = append(keys, u.effect.Key)
-		if u.effect.Kind == KindRun && u.effect.Seq >= point {
-			runs = append(runs, u.effect.Key)
-		} else {
-			keep = append(keep, u.effect.Key)
-		}
-		if i == 0 && u.effect.Seq < p.fromSeq {
-			from = u.effect.Key
-		}
-		for _, c := range u.marks {
-			if c.Outcome != UndoneUnknown {
-				continue
-			}
-			if c.Attempt != attempt {
-				history = true
-			} else if current == "" {
-				current = c.By
-				asRun = slices.ContainsFunc(calls, func(r Record) bool { return r.Key == c.By && r.Kind == KindRun })
-			}
-		}
-	}
-	msg := fmt.Sprintf("nobody knows whether %s: check the provider, and reset from %s with %s when it was undone", strings.Join(what, ", or "), from, p.naming(keys, nil))
-	if len(keep) > 0 {
-		msg += fmt.Sprintf(", or from %s with %s when it was not", p.Requested, p.naming(nil, keep))
-	}
-	switch {
-	case asRun: // a Run has a new key in every attempt
-		msg += fmt.Sprintf("; or, only when it was not, reset from %s, which makes it again under a new key", current)
-	case current != "":
-		msg += fmt.Sprintf("; or reset from %s so it runs again under its own key", current)
-	}
-	if len(runs) > 0 {
-		msg += "; " + runAgain(strings.Join(runs, ", "))
-		if moved != "" {
-			msg += ", since the point moves back over it: " + moved
-		} else {
-			msg += onlyLater
-		}
-	}
-	if history {
-		msg += "; or leave the run queued, so its path makes the compensation again"
-	}
-	return fmt.Errorf("%w: %s", ErrMisuse, msg)
-}
-
-// children looks into every child that would start again. An effect of one that
-// a finished compensation undid gets a new key there, by the start-again's own
-// write; one that may have been undone refuses the reset.
-func (p *ResetPlan) children(v View, calls []Record, raise, next, named map[string]bool, keepDone bool, read ReadRun) error {
+// children looks into every child that would start again: at what a new one would
+// replace, and at what is sent again.
+func (p *ResetPlan) children(v View, calls []Record, raise, next map[string]bool, read ReadRun) error {
 	current := map[string]bool{}
 	for _, r := range v.Records {
 		current[r.Key] = true
@@ -505,9 +258,9 @@ func (p *ResetPlan) children(v View, calls []Record, raise, next, named map[stri
 				}
 				continue
 			}
-			w := childWalk{p: p, read: read, call: call, named: named, keepDone: keepDone}
+			w := childWalk{p: p, read: read, call: call, keepDone: p.req.KeepDone}
 			before := len(p.asks)
-			if err := w.child(v, r, links, l, "", p.keep, false, raise[l.Identity]); err != nil {
+			if err := w.child(v, r, links, l, "", raise[l.Identity]); err != nil {
 				return err
 			}
 			if !v.asksOf(r, l.Identity) {
@@ -523,32 +276,26 @@ type childWalk struct {
 	p        *ResetPlan
 	read     ReadRun
 	call     string // what NextKey names to make it a new child
-	named    map[string]bool
 	keepDone bool
-	write    bool  // it is asked by the write that starts the child, not by a plan
-	over     RunID // with write: the child itself, whose attempt is over
+	write    bool // it is asked by the write that starts the child, not by a plan
 }
 
 // child looks at child l of a call r that parent made: at what a new one would
 // replace, when the call would not start this very run again, else into it. at is
-// the path of the parent, keep what the operator said of effects below it, and
-// raised that its identity gets a new key.
-func (w *childWalk) child(parent View, r Record, links []ChildLink, l ChildLink, at string, keep answers, stays, raised bool) error {
+// the path of the parent, and raised that its identity gets a new key.
+func (w *childWalk) child(parent View, r Record, links []ChildLink, l ChildLink, at string, raised bool) error {
+	at += r.Key
+	if r.Kind == KindSpawn {
+		at += "/" + shortItem(links, l.Identity)
+	}
 	if !raised {
 		c, err := w.read(l.Run)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		if raised = err == nil && !c.startsAs(parent, l); raised && stays {
-			return nil
+		if err != nil || c.startsAs(parent, l) {
+			return w.visit(parent, l, at)
 		}
-	}
-	if !raised {
-		return w.enter(parent, r, links, l, at, keep, stays)
-	}
-	at += r.Key
-	if r.Kind == KindSpawn {
-		at += "/" + shortItem(links, l.Identity)
 	}
 	return w.replace(parent, l.Identity, at)
 }
@@ -560,129 +307,24 @@ func (v View) startsAs(parent View, l ChildLink) bool {
 	return v.Key == "" || v.Key == WithDecline(l.Identity, parent.Declines[l.Identity])
 }
 
-// enter goes into child l of a call r that parent made. at is the path of the
-// parent, as people name it, and keep what the operator said of effects below it.
-func (w *childWalk) enter(parent View, r Record, links []ChildLink, l ChildLink, at string, keep answers, stays bool) error {
-	at += r.Key
-	if r.Kind == KindSpawn {
-		at += "/" + shortItem(links, l.Identity)
-	}
-	var inside answers
-	for _, a := range keep {
-		rest, err := a.into(r, links, l)
-		if err != nil {
-			return err
-		}
-		if rest != nil {
-			inside = append(inside, answer{asked: a.asked, place: a.place, rest: *rest})
-		}
-	}
-	return w.visit(parent, l, at, inside, stays)
-}
-
-// visit looks at one run: at is its path from the run being reset, keep what
-// the operator said of the effects in it, and stays whether it is kept as it
-// ended.
-func (w *childWalk) visit(parent View, l ChildLink, at string, keep answers, stays bool) error {
-	run := l.Run
-	v, err := w.read(run)
+// visit looks at one run: at is its path from the run being reset.
+func (w *childWalk) visit(parent View, l ChildLink, at string) error {
+	v, err := w.read(l.Run)
 	if errors.Is(err, ErrNotFound) {
-		w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s (%s) was pruned: the call will fail; NextKey(%q) makes a new one", at, run, w.call))
+		w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s (%s) was pruned: the call will fail; NextKey(%q) makes a new one", at, l.Run, w.call))
 		return nil
 	}
-	if err != nil {
+	if err != nil || w.keepDone && v.Status == RunDone { // kept: nothing of it runs again
 		return err
 	}
-	if keep, err = keep.in(v, at); err != nil {
-		return err
-	}
-	stays = stays || w.keepDone && v.Status == RunDone
-	raised := map[string]bool{} // these become new children
-	raise := func(ids []string) {
-		for _, id := range ids {
-			raised[id] = !stays
-		}
-	}
-	told := map[string]bool{} // the Runs a note names already
-	kept := map[string]bool{} // what the operator says stands
-	stands := func(r Record, key string, by []string) {
-		kept[key] = true
-		w.p.unsafe(at+"/"+key, by)
-		if r.Kind == KindRun {
-			told[key] = true
-			w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s: %s is a Run, which has a new key in every attempt, so this reset makes it again whatever the answer", at, key))
-		}
-	}
-	for _, u := range v.undone() {
-		key := place(v.Generation, u.generation, u.effect.Key)
-		by := strings.Join(u.by(v.Attempt), ", ")
-		if u.ended && !u.unknown() { // its key was raised when the generation ended, whatever is said of it now
-			raise(append(u.effect.compensatedBy(v.stretch(u.generation).Records), u.effect.Request))
-			if !stays {
-				w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s, generation %d: %s was compensated in that generation and runs under a new key", at, u.generation, u.effect.Key))
-			}
-			continue
-		}
-		settled := w.p.settles(keep, u)
-		switch {
-		case settled:
-			if err := w.p.stillUndoing(w.read, v, u, at+"/"+key); err != nil {
-				return err
-			}
-			w.p.stands = append(w.p.stands, settledEffect{run, u.generation, u.effect.Key})
-			raise(u.refunds())
-			if !stays {
-				stands(u.effect, key, u.by(v.Attempt))
-			}
-		case stays && u.unknown():
-			w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s is kept as it ended, and nobody knows whether %s undid %s: the reset that starts it again asks", at, by, key))
-		case stays:
-		case u.unknown():
-			if w.write {
-				runs, err := v.undoing(w.read, u, false, func(x Standing) bool { return x.Stopping && x.Run != w.over })
-				if err != nil {
-					return err
-				}
-				if len(runs) > 0 {
-					w.p.waits = union(w.p.waits, runs)
-					continue
-				}
-			}
-			w.p.asks = append(w.p.asks, question{kind: askUndone, next: w.call, keep: at + "/" + key,
-				what: fmt.Sprintf("child %s (%s) holds %s, and nobody knows whether %s undid it", at, run, key, by)})
-			continue
-		default:
-			raise(append(u.effect.compensatedBy(v.stretch(u.generation).Records), u.effect.Request))
-			w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s: %s undid %s, which runs under a new key", at, by, key))
-		}
-		w.named[at+"/"+key] = true
-	}
+	w.p.keyless(v, at)
 	for _, g := range v.generations() {
-		for _, r := range g.Records { // what an earlier reset settled holds, and may be said again
-			by, ok := r.standsSettled(g.Records, g.Attempt)
-			if !ok {
-				continue
-			}
-			key := place(v.Generation, g.Generation, r.Key)
-			w.p.settles(keep, undoneEffect{effect: r, generation: g.Generation})
-			w.named[at+"/"+key] = true
-			raise(r.owes())
-			if !stays {
-				stands(r, key, by)
-			}
-		}
-	}
-	if !stays {
-		w.p.keyless(v, at, told, kept)
-	}
-	for _, g := range v.generations() {
-		here := slices.DeleteFunc(slices.Clone(keep), func(a answer) bool { return a.generation != g.Generation })
 		in := v.as(g)
 		for _, r := range v.childCalls(g) {
 			links := in.links(r)
 			for _, l := range links {
 				before, waits := len(w.p.asks), len(w.p.waits)
-				if err := w.child(in, r, links, l, at+"/"+place(v.Generation, g.Generation, ""), here, stays, raised[l.Identity]); err != nil {
+				if err := w.child(in, r, links, l, at+"/"+place(v.Generation, g.Generation, ""), false); err != nil {
 					return err
 				}
 				if !in.asksOf(r, l.Identity) {
@@ -694,59 +336,11 @@ func (w *childWalk) visit(parent View, l ChildLink, at string, keep answers, sta
 	return nil
 }
 
-// undoing are the live runs that may still do the work of a compensation nobody
-// knows about, and that count holds for: its child, one below it, or the run
-// itself while a pass has it. stops says that a cancel is on its way to them.
-func (v View) undoing(read ReadRun, u undoneEffect, stops bool, counts func(Standing) bool) (runs []RunID, err error) {
-	for _, m := range u.marks {
-		if m.Outcome != UndoneUnknown {
-			continue
-		}
-		for i, s := range v.stretches() {
-			for _, c := range s.Records {
-				switch {
-				case c.Compensates != u.effect.Key || c.asks() != m.Request:
-				case c.Kind != KindCall:
-					if i == 0 && v.Status == RunRunning && !c.Finished() && counts(Standing{Run: v.Run, Live: true, Stopping: stops || v.CancelAsked, running: true}) {
-						runs = append(runs, v.Run)
-					}
-				default:
-					for _, l := range s.Children {
-						if l.Record != c.Key {
-							continue
-						}
-						if err := standings(read, l.Run, "", word{}, stops, func(x Standing) error {
-							if x.Live && counts(x) {
-								runs = append(runs, x.Run)
-							}
-							return nil
-						}); err != nil {
-							return nil, err
-						}
-					}
-				}
-			}
-		}
-	}
-	return runs, nil
-}
-
-// stillUndoing refuses an operator's word that an effect stands while what undoes
-// it may still act: the word would be about an answer nobody has yet.
-func (p *ResetPlan) stillUndoing(read ReadRun, v View, u undoneEffect, name string) error {
-	runs, err := v.undoing(read, u, true, func(x Standing) bool { return x.running && !p.req.Inline || !x.Stopping })
-	if err != nil || len(runs) == 0 {
-		return err
-	}
-	return fmt.Errorf("%w: KeepCompensated names %s, and run %s still works on giving it back: wait for that run to end, or cancel it, then reset again", ErrMisuse, name, runs[0])
-}
-
 // keyless notes what a child that starts again does once more with nothing to
-// dedupe it, as PlannedCall.NoKey says of the run's own calls: but for what was
-// given back and is not kept, and what told names, which have a note of their own.
+// dedupe it, as PlannedCall.NoKey says of the run's own calls.
 // It also names the calls that hold their key only with the input they had, as
 // PlannedCall.DependsOn does for the run's own.
-func (p *ResetPlan) keyless(v View, at string, told, kept map[string]bool) {
+func (p *ResetPlan) keyless(v View, at string) {
 	note := func(what string, a ...any) { p.Notes = append(p.Notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
 	var holds []string
 	for _, g := range v.generations() {
@@ -759,9 +353,6 @@ func (p *ResetPlan) keyless(v View, at string, told, kept map[string]bool) {
 		}
 		for _, r := range g.Records {
 			key := place(v.Generation, g.Generation, r.Key)
-			if r.givenBack(g) && !kept[key] || told[key] {
-				continue
-			}
 			if !r.keyless() {
 				if r.keyFollowsInput() && (g.Generation > 1 || slices.ContainsFunc(g.Records, func(o Record) bool {
 					return o.Seq < r.Seq && o.RunsOrWaits() && o.Kind != KindSleep
@@ -792,31 +383,6 @@ func (v View) generations() []Stretch {
 		}
 	}
 	return out
-}
-
-// stretch is one of the generations.
-func (v View) stretch(generation int) Stretch {
-	for _, g := range v.generations() {
-		if g.Generation == generation {
-			return g
-		}
-	}
-	return Stretch{}
-}
-
-// keepsSomething refuses a KeepCompensated that names nothing that was undone
-// or may have been: the operator meant another effect.
-func (p *ResetPlan) keepsSomething(asked []string, named map[string]bool) error {
-	for i, k := range asked {
-		if !p.used[i] {
-			could := "no effect was undone"
-			if len(named) > 0 {
-				could = "it can name " + strings.Join(slices.Sorted(maps.Keys(named)), ", ")
-			}
-			return fmt.Errorf("%w: KeepCompensated names %q, which no compensation undid or may have undone in what this reset runs again or keeps: %s", ErrMisuse, k, could)
-		}
-	}
-	return nil
 }
 
 // describe fills the calls that run again and the unknown ones of the past.
@@ -883,13 +449,6 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 					break
 				}
 			}
-		}
-		for _, m := range r.marks(calls, v.Attempt) {
-			by := m.By
-			if m.Attempt != v.Attempt {
-				by = fmt.Sprintf("%s (attempt %d, in history)", m.By, m.Attempt)
-			}
-			c.CompensatedBy = append(c.CompensatedBy, by)
 		}
 		for _, o := range calls {
 			if o.Key != r.Key && o.Kind == r.Kind && o.ID == r.ID && r.InputFP != "" && o.InputFP == r.InputFP && o.Seq >= p.fromSeq {

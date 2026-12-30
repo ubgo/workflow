@@ -1,6 +1,7 @@
 package backendtest
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ func init() {
 	register("child/kept-done-delivers-its-end", againKeepDone)
 	register("child/still-running-is-not-taken-over", againRunning)
 	register("child/signals-taken-are-offered-again", againSignals)
-	register("child/unknown-compensation-needs-an-answer", againUnsettled)
+	register("child/goes-no-further-after-a-refund", againForward)
 	register("child/pruned-starts-nothing", againPruned)
 	register("child/started-again-keeps-its-side-of-a-ramp", againRamp)
 	register("child/dead-and-cancelled-ends-at-any-claim", deadEnds)
@@ -200,37 +201,45 @@ func deadEnds(t *testing.T, h Harness) {
 	}
 }
 
-// againUnsettled: a child holding an effect whose compensation nobody knows
-// the outcome of is not started again (ErrUnsettled, nothing changed) until a
-// reset of the parent says the effect stands, which is saved on the effect and
-// holds over a second reset that says nothing. Here the compensation was made
-// after the first reset, by a pass the reset had only asked to stop.
-func againUnsettled(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	fam := f.family(nil)
-	kid := f.claimOne("child", fam.child)
-	charge := journal.Record{Key: "charge#0", ID: "charge", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Attempt: 1, Keyed: true,
-		Request: kid.Row.Instance + "/charge~h1#0"}
-	refund := journal.Record{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Action: "refund", Status: journal.StatusFailed, Attempt: 1, Keyed: true,
-		Request: kid.Row.Instance + "/refund~h1#0", Compensates: "charge#0"}
-	f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, charge))
-	c := f.again(fam)
-	f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, refund))
-	f.settle(kid, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "refund timed out"}, Anchor: "refund#0"})
-	_, err := f.callAgain(c, nil)
-	f.is("the call made again over an unknown refund", err, journal.ErrUnsettled)
-	if r := f.get(fam.child); r.Attempt != 1 {
-		t.Fatalf("the refused start left the child at attempt %d, want 1", r.Attempt)
-	}
-	f.settle(c, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "unsettled"}})
-	for _, req := range []journal.ResetRequest{{From: "pay#0", KeepCompensated: []string{"pay#0/charge#0"}}, {From: journal.FromBody}} {
-		f.no("reset the parent", only(f.be.Reset(f.ctx, fam.parent, f.operator(fam.parent), req)))
-	}
-	c = f.claimOne("parent", fam.parent)
-	f.putCall(c, "pay#0", "child", "kid")
-	cr, err := f.callAgain(c, nil)
-	if err != nil || cr.Status != journal.RunQueued {
-		t.Fatalf("the call made again over a settled effect: %+v, %v; want the child queued", cr, err)
+// againForward: a child that gave its charge back, or may have, is not started
+// again (ErrUnsettled, nothing changed), and no reset of its parent makes its call
+// again (ErrMisuse). Here the refund was made after the first reset, by a pass the
+// reset had only asked to stop, so only the write that starts the child sees it. A
+// refund that got a definite no is none.
+func againForward(t *testing.T, h Harness) {
+	for name, refund := range map[string]journal.Record{
+		"done":     {Status: journal.StatusDone, Definite: true},
+		"unknown":  {Status: journal.StatusFailed},
+		"declined": {Status: journal.StatusFailed, Definite: true},
+	} {
+		f := newFixture(t, h)
+		fam := f.family(nil)
+		kid := f.claimOne("child", fam.child)
+		charge := journal.Record{Key: "charge#0", ID: "charge", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Definite: true, Attempt: 1, Keyed: true,
+			Request: kid.Row.Instance + "/charge~h1#0"}
+		refund.Key, refund.ID, refund.Kind, refund.Action, refund.Attempt, refund.Keyed = "refund#0", "refund", journal.KindDo, "refund", 1, true
+		refund.Request, refund.Compensates = kid.Row.Instance+"/refund~h1#0", "charge#0"
+		f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, charge))
+		c := f.again(fam)
+		f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, refund))
+		f.settle(kid, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no courier"}})
+		cr, err := f.callAgain(c, nil)
+		if name == "declined" {
+			if err != nil || cr.Status != journal.RunQueued {
+				t.Fatalf("the call made again over a refund that was declined: %+v, %v; want the child queued", cr, err)
+			}
+			continue
+		}
+		f.is("the call made again over a refund that is "+name, err, journal.ErrUnsettled)
+		if r := f.get(fam.child); r.Attempt != 1 {
+			t.Fatalf("the refused start left the child at attempt %d, want 1", r.Attempt)
+		}
+		f.settle(c, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "unsettled"}})
+		for _, req := range []journal.ResetRequest{{From: "pay#0"}, {From: "pay#0", NextKey: []string{"pay#0"}}, {From: journal.FromStart}} {
+			l := f.operator(fam.parent)
+			f.is(fmt.Sprintf("the reset %+v of the parent, over a refund that is %s", req, name), only(f.be.Reset(f.ctx, fam.parent, l, req)), journal.ErrMisuse)
+			f.no("give the parent back", only(f.be.Settle(f.ctx, l, journal.Settlement{Run: fam.parent, Abandon: true})))
+		}
 	}
 }
 

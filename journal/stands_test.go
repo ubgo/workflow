@@ -3,6 +3,7 @@ package journal
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,15 +47,15 @@ func (c standCase) exists() bool {
 }
 
 // answers are what the design says.
-type standAnswers struct{ definite, guard, notes string }
+type standAnswers struct{ definite, left, notes string }
 
 func (c standCase) design() standAnswers {
 	yes := func(b bool) string { return map[bool]string{true: "yes", false: "no"}[b] }
 	stands := c.kind != "read-only" && (c.state == "done" || c.state == "unknown" || c.state == "live" ||
 		c.state == "unknown, then no" && !strings.HasPrefix(c.kind, "keyed"))
-	a := standAnswers{definite: yes(!stands), guard: yes(stands && c.kind != "run" && c.place == "earlier"), notes: yes(stands)}
+	a := standAnswers{definite: yes(!stands), left: yes(stands && c.place == "earlier"), notes: yes(stands)}
 	if c.state == "live" { // no compensation speaks for a run that may still act
-		a.guard = "yes"
+		a.left = "yes"
 	}
 	return a
 }
@@ -209,14 +210,16 @@ func (c standCase) answers(t *testing.T) standAnswers {
 		return PlanReset(v, req, read)
 	}
 	_, err := plan(true, ResetRequest{From: "c#0"})
-	if err != nil && !errors.Is(err, ErrMisuse) {
-		t.Fatalf("%s: %v", c, err)
+	var forward *ForwardError
+	if !errors.As(err, &forward) {
+		t.Fatalf("%s: a reset over a compensation gives %v", c, err)
 	}
+	left := slices.ContainsFunc(forward.Effects, func(e Effect) bool { return e.State != EffectGivenBack })
 	next, nerr := plan(false, ResetRequest{From: "c#0", NextKey: []string{"c#0"}})
 	if nerr != nil {
 		t.Fatalf("%s: NextKey: %v", c, nerr)
 	}
-	return standAnswers{yes(end.Definite), yes(err != nil), yes(len(next.Notes) > 0)}
+	return standAnswers{yes(end.Definite), yes(left), yes(len(next.Notes) > 0)}
 }
 
 func TestWhatStands(t *testing.T) {
@@ -230,7 +233,7 @@ func TestWhatStands(t *testing.T) {
 						continue
 					}
 					got, want := c.answers(t), c.design()
-					for _, x := range []struct{ reader, got, want string }{{"definite no", got.definite, want.definite}, {"guard refuses", got.guard, want.guard}, {"NextKey names it", got.notes, want.notes}} {
+					for _, x := range []struct{ reader, got, want string }{{"definite no", got.definite, want.definite}, {"left after a compensation", got.left, want.left}, {"NextKey names it", got.notes, want.notes}} {
 						asked++
 						if x.got != x.want {
 							wrong[x.reader]++

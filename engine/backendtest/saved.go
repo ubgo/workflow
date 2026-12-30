@@ -21,7 +21,7 @@ func init() {
 	register("saved/a-call-that-may-have-acted-or-has-no-effect", savedCalls)
 	register("saved/a-pass-that-never-began-its-body", savedUnbegun)
 	register("saved/an-ended-generations-body-and-counts", savedGeneration)
-	register("saved/what-an-operator-settled-owes-a-new-key", savedOwed)
+	register("saved/what-was-given-back-is-owed-again", savedOwed)
 	register("saved/a-claim-answers-every-dead-run", savedDead)
 }
 
@@ -192,56 +192,56 @@ func savedGeneration(t *testing.T, h Harness) {
 	}
 }
 
-// savedOwed: an operator said a charge stands that one refund gave back and
-// another may have. The child's next attempt asks for the first refund under a
-// new key, whichever generation holds the charge; the second keeps its key, and
-// the charge too.
+// savedOwed: a refund whose reply was lost stays in the history of its run. A
+// pass of the next attempt is told to make it again as it was, a reset that
+// would go back over it is refused, and so it is while no newer record says it.
+// A run started by a call that gives something back owes all that it did.
 func savedOwed(t *testing.T, h Harness) {
-	for _, continued := range []bool{false, true} {
-		f := newFixture(t, h)
-		fam := f.family(nil)
-		kid := f.claimOne("child", fam.child)
-		at := func(id string, s journal.Status, of string) journal.Record {
-			return journal.Record{Key: id + "#0", ID: id, Kind: journal.KindDo, Action: id, Keyed: true, Status: s, Definite: s == journal.StatusDone, Attempt: 1,
-				Request: kid.Row.Instance + "/" + id + "~h1#0", Compensates: of}
-		}
-		charge, goods, fee := at("charge", journal.StatusDone, ""), at("goods", journal.StatusDone, "charge#0"), at("fee", journal.StatusFailed, "charge#0")
-		f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, charge, goods, fee))
-		name := "pay#0/charge#0"
-		if continued {
-			name = "pay#0/g1/charge#0"
-			f.settle(kid, next(journal.NewInstanceID()))
-			kid = f.claimOne("child", fam.child)
-		}
-		f.done(kid)
-		f.reset(fam.parent, journal.ResetRequest{From: "pay#0", KeepCompensated: []string{name}})
-		if v, ok := f.be.(engine.Viewer); ok && engine.Has(f.be, engine.CapView) {
-			got, err := v.View(f.ctx, fam.child)
-			f.no("view", err)
-			recs := got.Records
-			if continued {
-				recs = got.Past[0].Records
-			}
-			said := map[string]journal.Undone{}
-			for _, r := range recs {
-				for _, m := range r.Compensation {
-					if m.Outcome == journal.UndoneSettled && m.Attempt == 1 {
-						said[m.Request] = m.Was
-					}
-				}
-			}
-			if len(said) != 2 || said[goods.Request] != journal.UndoneDone || said[fee.Request] != journal.UndoneUnknown {
-				t.Fatalf("continued %v: the charge holds the operator's word as %v", continued, said)
-			}
-		}
-		c := f.claimOne("parent", fam.parent)
-		f.putCall(c, "pay#0", "child", "kid")
-		if _, err := f.callAgain(c, nil); err != nil {
-			t.Fatal(err)
-		}
-		if d := f.get(fam.child).Declines; d[goods.Request] != 1 || d[fee.Request]+d[charge.Request] != 0 {
-			t.Fatalf("continued %v: the child runs on with the counts %v, want a new key for %s alone", continued, d, goods.Request)
-		}
+	f := newFixture(t, h)
+	id := f.one("order")
+	c := f.claimOne("order", id)
+	at := func(c engine.Claimed, key string, s journal.Status, of string) journal.Record {
+		id := journal.SignalName(key)
+		return journal.Record{Key: key, ID: id, Kind: journal.KindDo, Action: id, Keyed: true, Status: s, Definite: s == journal.StatusDone, Attempt: c.Row.Attempt,
+			Request: c.Row.Instance + "/" + id + "~h1#0", Compensates: of}
+	}
+	failed := journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}}
+	refund := at(c, "refund#0", journal.StatusFailed, "charge#0")
+	f.no("put", f.be.Put(f.ctx, id, c.Lease, at(c, "charge#0", journal.StatusDone, ""), refund))
+	f.settle(c, failed)
+	f.reset(id, journal.ResetRequest{From: "refund#0"})
+	c = f.claimOne("order", id)
+	want := []journal.OwedCall{{Effect: "charge#0", Key: "refund#0", Request: refund.Request, Attempt: 1}}
+	if !slices.Equal(c.Begun.Owed, want) {
+		t.Fatalf("the pass is told that it owes %+v, want %+v", c.Begun.Owed, want)
+	}
+	f.no("put", f.be.Put(f.ctx, id, c.Lease, at(c, "label#0", journal.StatusFailed, "")))
+	f.settle(c, failed)
+	for _, from := range []string{"label#0", "charge#0", journal.FromStart} {
+		l := f.operator(id)
+		f.is("a reset from "+from+" over a refund nobody knows about", only(f.be.Reset(f.ctx, id, l, journal.ResetRequest{From: from})), journal.ErrMisuse)
+		f.no("give the run back", only(f.be.Settle(f.ctx, l, journal.Settlement{Run: id, Abandon: true})))
+	}
+	if r := f.get(id); r.Attempt != 2 || r.Status != journal.RunFailed {
+		t.Fatalf("a refused reset left the run %s in attempt %d, want failed in 2", r.Status, r.Attempt)
+	}
+
+	fam := family{parent: f.one("parent")}
+	fam.pass = f.claimOne("parent", fam.parent)
+	call := journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindCall, Action: "child", Request: "kid", Child: "kid", Status: journal.StatusWaiting, Attempt: 1, Compensates: "charge#0"}
+	f.no("put", f.be.Put(f.ctx, fam.parent, fam.pass.Lease, at(fam.pass, "charge#0", journal.StatusDone, ""), call))
+	cr, err := f.createOne(f.child(fam.pass, "pay#0", "child", "kid", nil))
+	f.no("create the refund's run", err)
+	f.park(fam.pass, "pay#0", "kid")
+	kid := f.claimOne("child", cr.ID)
+	sent := at(kid, "bank#0", journal.StatusFailed, "")
+	f.no("put", f.be.Put(f.ctx, cr.ID, kid.Lease, sent))
+	f.settle(kid, failed)
+	f.reset(cr.ID, journal.ResetRequest{From: "bank#0"})
+	kid = f.claimOne("child", cr.ID)
+	want = []journal.OwedCall{{Key: "bank#0", Request: sent.Request, Attempt: 1}}
+	if !slices.Equal(kid.Begun.Owed, want) {
+		t.Fatalf("the refund's run is told that it owes %+v, want %+v", kid.Begun.Owed, want)
 	}
 }
 

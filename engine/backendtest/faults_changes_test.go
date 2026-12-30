@@ -95,7 +95,7 @@ var startFaults = []fault{
 	{"a dead run asked to cancel waits for the end of a pause", []string{"child/dead-and-cancelled-ends-at-any-claim"}, func(b *memory.Backend) on {
 		return deadWaits(func(engine.ClaimRequest) bool { ts, _ := b.Paused(context.Background()); return len(ts) == 0 })(b)
 	}},
-	{"an unknown compensation is taken as a refused one", []string{"child/unknown-compensation-needs-an-answer"}, func(b *memory.Backend) on {
+	{"an unknown compensation is taken as a refused one", []string{"child/goes-no-further-after-a-refund"}, func(b *memory.Backend) on {
 		return on{put: func(ctx context.Context, id workflow.RunID, l journal.Lease, recs []journal.Record) error {
 			for i := range recs {
 				recs[i].Definite = recs[i].Definite || recs[i].Compensates != ""
@@ -103,7 +103,6 @@ var startFaults = []fault{
 			return b.Put(ctx, id, l, recs...)
 		}}
 	}},
-	{"an operator's word is not saved with the reset", []string{"child/unknown-compensation-needs-an-answer"}, always(on{resetting: func(r *journal.ResetRequest) { r.KeepCompensated = nil }})},
 	{"a child started again keeps its old version", []string{"child/version-is-that-of-a-new-child"}, func(b *memory.Backend) on {
 		return on{create: func(ctx context.Context, runs []engine.NewRun) ([]engine.Created, error) {
 			if r, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil && runs[0].Version == 0 {

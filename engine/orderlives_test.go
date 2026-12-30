@@ -37,8 +37,8 @@ type life struct {
 	alone map[workflow.RunID]bool // runs the operator reset by themselves: what they charge is his own act
 	fault string
 	kind  string
+	over  bool // it goes no further: the operator made a new order
 	conf  struct{ leaf, leafOpt, leafWait, own, ownOpt, ownWait, void, voidOpt, voidWait, payOpt, months, top, tries, items int }
-	undid map[string]bool // refunds that really went through: who run try
 }
 
 func (g *life) l(s string, a ...any) { g.log = append(g.log, fmt.Sprintf(s, a...)) }
@@ -138,7 +138,7 @@ func (g *life) tree(id workflow.RunID, deep bool) (cs []*cl) {
 
 func (g *life) refund(ctx context.Context, who string, id workflow.RunID, deep bool) (out, error) {
 	k, _ := workflow.CallKey(ctx)
-	cs, try := g.tree(id, deep), g.try(id)
+	cs := g.tree(id, deep)
 	if gen := workflowGen(g, id); who == "own" {
 		cs = slices.DeleteFunc(cs, func(c *cl) bool { return strings.Contains(c.label, "+") != (gen == 2) })
 	}
@@ -167,7 +167,6 @@ func (g *life) refund(ctx context.Context, who string, id workflow.RunID, deep b
 		}
 	}
 	g.ans[k] = "ok"
-	g.undid[fmt.Sprint(who, id, try)] = true
 	g.l("  %s of %s: gave back %d", who, id, n)
 	if x == 3 {
 		g.l("  (reply lost)")
@@ -334,63 +333,20 @@ func (g *life) flows() []workflow.Definition {
 	return defs(leaf, backFlow, pay, order, top)
 }
 
-var waitsForRun = regexp.MustCompile(`run (r_\w+) still works`)
-
-// stands is the honest answer about one name.
-func (g *life) stands(run workflow.RunID, name, msg string) bool {
-	segs := strings.Split(name, "/")
-	if m := regexp.MustCompile(`child (\S+) \((r_\w+)\) holds ` + regexp.QuoteMeta(segs[len(segs)-1])).FindStringSubmatch(msg); m != nil && len(segs) > 1 && strings.HasPrefix(name, m[1]+"/") {
-		run, segs = workflow.RunID(m[2]), segs[len(segs)-1:]
-	}
-	for i, s := range segs {
-		if !strings.Contains(s, "#") {
-			continue
-		}
-		if s == "card#0" {
-			gen := 0
-			if i > 0 && strings.HasPrefix(segs[i-1], "g") && !strings.Contains(segs[i-1], "#") {
-				gen, _ = strconv.Atoi(segs[i-1][1:])
-			}
-			for _, c := range g.tree(run, false) {
-				if c.back && (gen == 0 || strings.Contains(c.label, "+") == (gen == 2)) {
-					return false
-				}
-			}
-			return gen != 0 || !g.did("own", run)
-		}
-		v, err := g.r.eng.Export(g.r.ctx, workflow.RunRef{ID: run})
-		if err != nil {
-			return false
-		}
-		next := workflow.RunID("")
-		all := slices.Clone(v.Children)
-		for _, p := range slices.Backward(v.Past) {
-			all = append(all, p.Children...)
-		}
-		for _, l := range all {
-			if l.Record == s {
-				next = l.Run
-				break
-			}
-		}
-		if next == "" {
-			return false
-		}
-		run = next
-	}
-	for _, c := range g.tree(run, true) {
-		if c.back {
-			return false
+// listed holds a refusal to the provider: what nobody gave back is on its list,
+// and not as given back, and what it says was given back was (g.mu held).
+func (g *life) listed(no *journal.ForwardError) {
+	for _, c := range g.paid {
+		if !c.back && !slices.ContainsFunc(no.Effects, func(e journal.Effect) bool { return e.Run == c.run && e.State != journal.EffectGivenBack }) {
+			g.bad("not on the list", "%s of %s stands: %v", c.key, c.run, no)
 		}
 	}
-	return !g.did("void", run)
-}
-
-func (g *life) did(who string, run workflow.RunID) bool {
-	try := g.try(run)
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.undid[fmt.Sprint(who, run, try)]
+	for _, e := range no.Effects {
+		of := slices.DeleteFunc(slices.Clone(g.paid), func(c *cl) bool { return c.run != e.Run || c.try != e.Attempt }) // none: the charge was never made
+		if e.State == journal.EffectGivenBack && len(of) > 0 && !slices.ContainsFunc(of, func(c *cl) bool { return c.back }) {
+			g.bad("not given back", "%v: %v", e, no)
+		}
+	}
 }
 
 func (g *life) reset(run workflow.RunID, req journal.ResetRequest) error {
@@ -401,7 +357,11 @@ func (g *life) reset(run workflow.RunID, req journal.ResetRequest) error {
 	if err == nil && run != g.order.ID {
 		g.lone(run)
 	}
-	g.l("== reset %s from %s next %q keep %q kd %v: %v", run, req.From, req.NextKey, req.KeepCompensated, req.KeepDone, err)
+	g.l("== reset %s from %s next %q kd %v: %v", run, req.From, req.NextKey, req.KeepDone, err)
+	var no *journal.ForwardError
+	if errors.As(err, &no) {
+		g.listed(no)
+	}
 	if err == nil && len(req.NextKey) > 0 {
 		for _, c := range g.paid {
 			c.yes = true
@@ -410,8 +370,8 @@ func (g *life) reset(run workflow.RunID, req journal.ResetRequest) error {
 	return err
 }
 
-var offersAny = regexp.MustCompile(`(?:reset (?:run (\S+) )?|or )from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(?:KeepCompensated\(([^)]*)\))?(?: and )?(KeepDoneChildren\(\))?`)
-var orWith = regexp.MustCompile(`or with (?:NextKey\(([^)]*)\))?(?: and )?(?:KeepCompensated\(([^)]*)\))(?: and )?(KeepDoneChildren\(\))?`)
+var offersAny = regexp.MustCompile(`reset (?:run (\S+) )?from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(KeepDoneChildren\(\))?`)
+var sendsAgain = regexp.MustCompile(`reset from (\S+), which (?:sends it again|was made after)`)
 
 func unq(s string) (o []string) {
 	for _, q := range strings.Split(s, ", ") {
@@ -422,24 +382,29 @@ func unq(s string) (o []string) {
 	return o
 }
 
-// follow follows the words until a reset is accepted.
+// follow follows the words until a reset is accepted, or a new order is the only
+// way on.
 func (g *life) follow(run workflow.RunID, msg string) bool {
 	for i := 0; i < 10; i++ {
-		if m := waitsForRun.FindStringSubmatch(msg); m != nil {
-			err := g.r.eng.Cancel(g.r.ctx, workflow.RunRef{ID: workflow.RunID(m[1])})
-			g.mu.Lock()
-			g.l("== cancel %s: %v", m[1], err)
-			g.mu.Unlock()
-			g.r.idle(g.r.eng)
-			return true // the operator starts afresh
-		}
 		type of struct {
 			run workflow.RunID
 			req journal.ResetRequest
 		}
 		var all []of
+		if strings.Contains(msg, "only goes forward") {
+			for _, m := range sendsAgain.FindAllStringSubmatch(msg, -1) {
+				all = append(all, of{run, journal.ResetRequest{From: m[1]}})
+			}
+			if len(all) == 0 || g.n(3) == 0 {
+				g.mu.Lock()
+				g.over = run == g.order.ID
+				g.l("== a new order")
+				g.mu.Unlock()
+				return false
+			}
+		}
 		for _, m := range offersAny.FindAllStringSubmatch(msg, -1) {
-			o := of{run, journal.ResetRequest{From: m[2], NextKey: unq(m[3]), KeepCompensated: unq(m[4]), KeepDone: m[5] != ""}}
+			o := of{run, journal.ResetRequest{From: m[2], NextKey: unq(m[3]), KeepDone: m[4] != ""}}
 			if m[1] != "" {
 				o.run = workflow.RunID(m[1])
 			}
@@ -451,37 +416,12 @@ func (g *life) follow(run workflow.RunID, msg string) bool {
 			g.mu.Unlock()
 			return false
 		}
-		for _, m := range orWith.FindAllStringSubmatch(msg, -1) {
-			all = append(all, of{all[0].run, journal.ResetRequest{From: all[0].req.From, NextKey: unq(m[1]), KeepCompensated: unq(m[2]), KeepDone: m[3] != ""}})
-		}
 		pick := all[0]
 		if len(all) > 1 && all[1].run != all[0].run && all[1].run == g.order.ID && g.n(2) == 0 {
 			pick = all[1]
 		}
-		for _, o := range all {
-			ok := len(o.req.KeepCompensated) > 0
-			for _, k := range o.req.KeepCompensated {
-				ok = ok && g.stands(o.run, k, msg)
-			}
-			if ok {
-				pick = o
-				break
-			}
-		}
-		if len(pick.req.KeepCompensated) > 0 {
-			for _, k := range pick.req.KeepCompensated {
-				if !g.stands(pick.run, k, msg) { // only offered with a false name
-					pick.req.NextKey, pick.req.KeepCompensated = []string{strings.Split(k, "/")[0]}, nil
-					pick.run = g.order.ID
-					break
-				}
-			}
-		}
 		err := g.reset(pick.run, pick.req)
-		if err == nil {
-			return true
-		}
-		if errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, workflow.ErrRunEnded) {
+		if err == nil || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, workflow.ErrRunEnded) {
 			return true
 		}
 		msg, run = err.Error(), pick.run
@@ -538,7 +478,7 @@ func (g *life) poke() {
 
 func oneLife(t *testing.T, seed int64) *life {
 	r := newFakeRig(t)
-	g := &life{r: r, rnd: rand.New(rand.NewSource(seed)), ans: map[string]string{}, undid: map[string]bool{}, alone: map[workflow.RunID]bool{}}
+	g := &life{r: r, rnd: rand.New(rand.NewSource(seed)), ans: map[string]string{}, alone: map[workflow.RunID]bool{}}
 	c := &g.conf
 	c.leaf, c.leafOpt, c.leafWait = g.n(3), g.n(4), g.n(2)
 	c.own, c.ownOpt, c.ownWait = g.n(3), g.n(4), g.n(2)
@@ -551,7 +491,7 @@ func oneLife(t *testing.T, seed int64) *life {
 		t.Fatal(err)
 	}
 	g.order = h.Ref()
-	for step := 0; step < 14 && g.fault == ""; step++ {
+	for step := 0; step < 14 && g.fault == "" && !g.over; step++ {
 		r.idle(r.eng)
 		v, err := r.eng.Export(r.ctx, g.order)
 		if err != nil {
@@ -600,7 +540,7 @@ func oneLife(t *testing.T, seed int64) *life {
 						g.mu.Lock()
 						g.l("== cancel %s %s alone: %v", f, x.ID, err)
 						g.mu.Unlock()
-					} else if err := g.reset(x.ID, journal.ResetRequest{From: journal.FromStart}); err != nil && strings.Contains(err.Error(), "KeepCompensated") {
+					} else if err := g.reset(x.ID, journal.ResetRequest{From: journal.FromStart}); err != nil && strings.Contains(err.Error(), "NextKey(") {
 						g.follow(x.ID, err.Error())
 					}
 					r.idle(r.eng)
@@ -637,13 +577,16 @@ func TestOrderLives(t *testing.T) {
 	}
 	best := map[string]string{}
 	count := map[string]int{}
-	size := map[string]int{}
+	size, over := map[string]int{}, 0
 	for seed := from; seed < from+n; seed++ {
 		ok := t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
 			g := oneLife(t, seed)
 			g.r.idle(g.r.eng)
 			g.mu.Lock()
 			defer g.mu.Unlock()
+			if g.over {
+				over++
+			}
 			if g.fault != "" {
 				count[g.kind]++
 				if size[g.kind] == 0 || len(g.log) < size[g.kind] {
@@ -654,6 +597,9 @@ func TestOrderLives(t *testing.T) {
 		if !ok {
 			break
 		}
+	}
+	if t.Logf("%d of %d orders went no further", over, n); over == 0 && n >= 100 {
+		t.Error("no order was ever refused over a compensation")
 	}
 	for k, b := range best {
 		t.Errorf("%s: %d times, shortest:\n%s", k, count[k], b)

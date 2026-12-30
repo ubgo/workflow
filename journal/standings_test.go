@@ -20,11 +20,6 @@ func does(key, request string, change ...func(*Record)) Record {
 func TestStandsReadsOneRun(t *testing.T) {
 	charge := does("a#0", "i/a")
 	refund := does("u#0", "i/u", undoes("a#0"))
-	settled := func(was Undone, attempt int) func(*Record) {
-		return func(r *Record) {
-			r.Compensation = []Compensation{{By: "u#0", Request: "i/u", Attempt: attempt, Outcome: UndoneSettled, Was: was}}
-		}
-	}
 	lost := func(r *Record) { r.Status, r.Definite = StatusFailed, false }
 	second := func(r *Record) { r.Attempt = 2 }
 	body := func(end BodyEnd, called bool) Stretch {
@@ -34,12 +29,13 @@ func TestStandsReadsOneRun(t *testing.T) {
 		v    View
 		want string
 	}{
-		"a charge given back":              {View{Attempt: 1, Records: []Record{charge, refund}}, "a#0 done given back"},
-		"a refund an operator overruled":   {View{Attempt: 1, Records: []Record{does("a#0", "i/a", settled(UndoneDone, 1)), refund}}, "a#0 done"},
-		"and a second refund of it":        {View{Attempt: 2, Records: []Record{does("a#0", "i/a", settled(UndoneDone, 1)), does("u#0", "i/u", undoes("a#0"), second)}}, "a#0 done given back"},
-		"nobody knew about, and again":     {View{Attempt: 2, Records: []Record{does("a#0", "i/a", settled(UndoneUnknown, 1)), does("u#0", "i/u", undoes("a#0"), second)}}, "a#0 done given back"},
-		"a pruned generation that did":     {View{Attempt: 1, Past: []Stretch{{Pruned: &PrunedStretch{Stood: true}}}}, "pruned"},
-		"a pruned generation that did not": {View{Attempt: 1, Past: []Stretch{{Pruned: &PrunedStretch{}}}}, ""},
+		"a charge given back":                {View{Attempt: 1, Records: []Record{charge, refund}}, "a#0 done given back"},
+		"given back twice":                   {View{Attempt: 2, Records: []Record{charge, does("u#0", "i/u", undoes("a#0"), second)}, Past: []Stretch{{Attempt: 1, Records: []Record{charge, refund}}}}, "a#0 done given back, a#0 done given back reached"},
+		"given back by an attempt before":    {View{Attempt: 2, Records: []Record{charge}, Past: []Stretch{{Attempt: 1, Records: []Record{refund}}}}, "a#0 done given back"},
+		"made again after it was given back": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second)}, Past: []Stretch{{Attempt: 1, Records: []Record{charge, refund}}}}, "a#0 done, a#0 done given back reached"},
+		"given back in part":                 {View{Attempt: 1, Records: []Record{charge, refund, does("v#0", "i/v", undoes("a#0"), lost)}}, "a#0 done"},
+		"a pruned generation that did":       {View{Attempt: 1, Past: []Stretch{{Pruned: &PrunedStretch{Stood: true}}}}, "pruned"},
+		"a pruned generation that did not":   {View{Attempt: 1, Past: []Stretch{{Pruned: &PrunedStretch{}}}}, ""},
 		"a no answers for an unkeyed try only where it was one key": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second, func(r *Record) { r.Status = StatusFailed })},
 			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", lost)}}}}, "a#0 unknown reached"},
 		"a body that was done, then one that only called":    {View{Attempt: 2, BodyKey: "b", Records: []Record{does("s#0", "", func(r *Record) { r.Kind = KindSleep })}, Past: []Stretch{body(BodyDone, false)}}, "body done"},
@@ -105,19 +101,18 @@ func TestReplacedChildIsPast(t *testing.T) {
 	paid := does("a#0", "kid/a", func(r *Record) { r.Attempt = 1 })
 	kid := View{Run: "k", Key: "id", Status: RunFailed, Generation: 1, Attempt: 2, Past: []Stretch{{Attempt: 1, Generation: 1, Records: []Record{paid}}}}
 	call := does("c#0", "id", func(r *Record) { r.Kind, r.Status, r.Definite, r.Seq = KindCall, StatusFailed, false, 1 })
-	void := does("u#0", "p/u", undoes("c#0"), func(r *Record) { r.Seq = 2 })
 	for name, c := range map[string]struct {
 		declines map[string]int
 		yes      bool
 		more     bool // it did more after the yes
 		refused  bool
 	}{
-		"the child that would start":           {nil, false, false, true},
+		"the child that would start":           {nil, false, false, false},
 		"one that was replaced unasked":        {map[string]int{"id": 1}, false, false, true},
 		"one that was replaced":                {map[string]int{"id": 1}, true, false, false},
 		"one that did more after it was asked": {map[string]int{"id": 1}, true, true, true},
 	} {
-		p := View{Run: "p", Status: RunFailed, Generation: 1, Attempt: 2, Declines: c.declines, Records: []Record{call, void}, Children: []ChildLink{{Run: "k", Record: "c#0", Identity: "id"}}}
+		p := View{Run: "p", Status: RunFailed, Generation: 1, Attempt: 2, Declines: c.declines, Records: []Record{call}, Children: []ChildLink{{Run: "k", Record: "c#0", Identity: "id"}}}
 		kid := kid
 		read := func(RunID) (View, error) { return kid, nil }
 		if c.yes {
@@ -135,22 +130,6 @@ func TestReplacedChildIsPast(t *testing.T) {
 		if got := errors.Is(err, ErrMisuse); got != c.refused || err != nil && !got {
 			t.Errorf("%s: %v, want refused %v", name, err, c.refused)
 		}
-	}
-}
-
-// TestSettledHoldsForItsAnswer: an operator's word is about one answer of one
-// attempt: a later one to the same request takes it back.
-func TestSettledHoldsForItsAnswer(t *testing.T) {
-	e := does("a#0", "i/a")
-	lost := func(r *Record) { r.Status, r.Definite = StatusFailed, false }
-	first := does("u#0", "i/u", undoes("a#0"), lost)
-	e.Compensation = e.settled([]Record{e, first}, 1)
-	if _, undone := undoneBy(e, []Record{e, first}, 1); undone {
-		t.Error("the word does not hold for the answer it is about")
-	}
-	again := does("u#0", "i/u", undoes("a#0"), lost, func(r *Record) { r.Attempt = 2 })
-	if u, undone := undoneBy(e, []Record{e, again}, 2); !undone || !u.unknown() {
-		t.Error("the same refund, asked again and lost again, is hidden by an old word")
 	}
 }
 

@@ -13,38 +13,21 @@ type question struct {
 	kind questionKind
 	what string
 	next string // what NextKey names for it
-	keep string // what KeepCompensated names for it instead (askUndone)
 }
 
 type questionKind int
 
 const (
-	askLeft   questionKind = iota // something stands or may, and nothing speaks for it
-	askLive                       // a run below may still act
-	askUndone                     // nobody knows whether an effect was undone
+	askLeft questionKind = iota // something stands or may, and nothing speaks for it
+	askLive                     // a run below may still act
 )
 
-// naming is a whole request's names: next and keep, with those the request gave
-// already, since an answer is not kept from one refused reset to the next. A new
-// child has nothing of the old one to keep.
-func (p *ResetPlan) naming(next, keep []string) string {
-	var was []string
-	for i, k := range p.req.KeepCompensated {
-		if len(p.asks) == 0 || p.used[i] { // every child was looked at, and a name that answers nothing is refused
-			was = append(was, k)
-		}
-	}
-	was = slices.DeleteFunc(was, func(k string) bool {
-		return slices.ContainsFunc(next, func(n string) bool { return k == n || strings.HasPrefix(k, n+"/") })
-	})
-	next = union(slices.DeleteFunc(slices.Clone(p.req.NextKey), func(n string) bool { return slices.Contains(keep, n) }), next)
-	keep = union(was, keep)
+// naming is a whole request's names: next, with those the request gave already,
+// since an answer is not kept from one refused reset to the next.
+func (p *ResetPlan) naming(next []string) string {
 	var out []string
-	if len(next) > 0 {
+	if next = union(p.req.NextKey, next); len(next) > 0 {
 		out = append(out, "NextKey("+quoted(next)+")")
-	}
-	if len(keep) > 0 {
-		out = append(out, "KeepCompensated("+quoted(keep)+")")
 	}
 	if p.req.KeepDone {
 		out = append(out, "KeepDoneChildren()")
@@ -69,24 +52,13 @@ func (p *ResetPlan) refusal() error {
 // for the one the reader is resetting.
 func (p *ResetPlan) wayOn(run RunID) string {
 	what := map[questionKind][]string{}
-	var next, keep, sure []string // sure: the calls that only NextKey answers
+	var next []string
 	for _, q := range p.asks {
 		what[q.kind] = union(what[q.kind], []string{q.what})
 		next = union(next, []string{q.next})
-		if q.keep == "" {
-			sure = union(sure, []string{q.next})
-		} else {
-			keep = union(keep, []string{q.keep})
-		}
 	}
-	keep = slices.DeleteFunc(keep, func(k string) bool { // a call that becomes a new child keeps nothing
-		return slices.ContainsFunc(sure, func(n string) bool { return k == n || strings.HasPrefix(k, n+"/") })
-	})
 	say := func(k questionKind) string { return strings.Join(what[k], ", and ") }
 	var out []string
-	if len(what[askUndone]) > 0 {
-		out = append(out, say(askUndone)+": check the provider")
-	}
 	if len(what[askLeft]) > 0 {
 		out = append(out, say(askLeft)+", which stands or may, and nothing says it was given back: no later attempt reached it, and a new child would make it again under a new key: check the provider")
 	}
@@ -97,18 +69,13 @@ func (p *ResetPlan) wayOn(run RunID) string {
 	if run != "" {
 		which = "run " + string(run) + " "
 	}
-	on := fmt.Sprintf("reset %sfrom %s with %s", which, p.From, p.naming(next, nil))
+	on := fmt.Sprintf("reset %sfrom %s with %s", which, p.From, p.naming(next))
 	const does = ", which makes a new child that does everything again"
 	switch {
 	case len(what[askLeft]) > 0:
 		on = ", and once it is given back or accepted, " + on + does
-	case len(what[askUndone]) > 0:
-		on = ", and " + on + " when it was undone" + does + " under new keys"
 	default:
 		on = ", or " + on + ", which asks it to stop and makes a new child that does everything again"
-	}
-	if len(keep) > 0 {
-		on += ", or with " + p.naming(sure, keep) + " when it was not"
 	}
 	return strings.Join(out, "; and ") + on
 }

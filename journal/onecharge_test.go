@@ -24,6 +24,8 @@ type till struct {
 	runs     map[RunID]*RunState
 	job      bool // the child is a plain job: it charges in its body
 	months   int  // generations of the child, one charge each
+	died     bool // a worker did, once
+	over     bool // the order goes no further: something of it was given back
 	charged  map[string]bool
 	returned map[string]bool
 	accepted map[string]bool    // a reset with NextKey took them as they are
@@ -138,6 +140,7 @@ func (w *till) child(id RunID) {
 	}
 	if w.r.Intn(8) == 0 {
 		w.l("%s dies", id)
+		w.died = true
 		return // stays running: its worker is dead
 	}
 	switch {
@@ -216,6 +219,21 @@ func (w *till) order(calm bool) {
 	w.settle("p", l, Settlement{Status: RunFailed, Anchor: "c#0", Err: &SavedError{Msg: "no courier"}})
 }
 
+// left holds the refusal's list to the provider: a charge nobody gave back is on
+// it, and what it says stands was charged.
+func (w *till) left(f *ForwardError) {
+	stands, listed := false, map[EffectState]bool{}
+	for k := range w.charged {
+		stands = stands || !w.returned[k]
+	}
+	for _, e := range f.Effects {
+		listed[e.State] = true
+	}
+	if stands && !listed[EffectStands] && !listed[EffectMayStand] && !listed[EffectMayBeGivenBack] && !listed[EffectRuns] || !stands && listed[EffectStands] && !(w.job && w.died) { // nobody knows whether a job that died read its key
+		w.die("a charge stands: %v, and the refusal says %v", stands, f)
+	}
+}
+
 func (w *till) reset(id RunID, from string) {
 	s := w.runs[id]
 	if s == nil || s.Status == RunRunning || s.Status == RunCancelled || from == "c#0" && s.Calls[from] == nil {
@@ -232,6 +250,12 @@ func (w *till) reset(id RunID, from string) {
 		return err
 	}
 	err := try(ResetRequest{KeepDone: w.r.Intn(4) == 0})
+	var forward *ForwardError
+	if errors.As(err, &forward) { // the order goes no further: a person reads the list, and makes another
+		w.over = true
+		w.left(forward)
+		return
+	}
 	if err != nil && !errors.Is(err, ErrMisuse) {
 		w.die("reset: %v", err)
 	}
@@ -244,7 +268,7 @@ func (w *till) reset(id RunID, from string) {
 }
 
 func TestOneChargePerOrder(t *testing.T) {
-	refusals := 0
+	forwards := 0
 	for seed := int64(0); seed < lives(6000); seed++ {
 		r := rand.New(rand.NewSource(seed))
 		m := &memTable{runs: map[RunID]*RunState{}}
@@ -280,15 +304,14 @@ func TestOneChargePerOrder(t *testing.T) {
 				}
 			}
 			w.check()
-		}
-		for _, l := range w.log {
-			if strings.Contains(l, "stands or may") {
-				refusals++
+			if w.over {
+				forwards++
+				break
 			}
 		}
 	}
-	if refusals == 0 {
-		t.Error("no reset was ever refused over a charge: the model shows nothing")
+	if forwards == 0 {
+		t.Error("no order was ever refused over a compensation")
 	}
-	t.Logf("%d resets refused over a charge that stands or may", refusals)
+	t.Logf("%d orders went no further over a compensation", forwards)
 }

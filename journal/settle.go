@@ -219,7 +219,7 @@ func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
 	if err := cancelChildren(tx, st, st.Instance, st.Children, false, "cancelled with its generation", now); err != nil {
 		return err
 	}
-	raises := st.leaving()
+	raises := st.declined(0)
 	st.moveFrom(0, true, true, st.Children, now).Offerable = true
 	raise(st, raises)
 	st.Children = nil

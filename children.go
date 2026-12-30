@@ -408,10 +408,14 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 	case err != nil:
 		return none, p.halt(p.stopOr(err))
 	case !m.found:
+		if err := p.anotherList(m.key, items); err != nil {
+			return none, p.halt(err)
+		}
 		if err := p.put(r); err != nil {
 			return none, err
 		}
 	}
+	p.madeItems(items)
 	g := Group[Out]{at: p.addressOf(r), each: set.each, refs: make([]RunRef, len(items))}
 	for i, it := range items {
 		g.refs[i] = RunRef{Flow: child.Name(), Key: it.Key}
@@ -465,6 +469,33 @@ func (p *pass) spawnItems(id string, canons []json.RawMessage) ([]journal.SpawnI
 		items[i] = journal.SpawnItem{Identity: who, Key: journal.WithDecline(who, p.run.Declines[who]), Input: c}
 	}
 	return items, nil
+}
+
+// anotherList refuses a list that lacks what this run, which gives something
+// back, started before.
+func (p *pass) anotherList(key string, items []journal.SpawnItem) error {
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.Identity
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.another(key, "", ids...); err != nil {
+		return fmt.Errorf("%w: %w", ErrChanged, err)
+	}
+	return nil
+}
+
+// madeItems notes the items a Spawn of this attempt has.
+func (p *pass) madeItems(items []journal.SpawnItem) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.items == nil {
+		p.items = map[string]bool{}
+	}
+	for _, it := range items {
+		p.items[it.Identity] = true
+	}
 }
 
 // groupDone reports whether the group's Done was kept.

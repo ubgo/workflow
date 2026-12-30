@@ -228,12 +228,7 @@ func resetCases(t *testing.T, h Harness) {
 
 	resetChildren(t, h)
 	resetSagas(t, h)
-	resetTwice(t, h)
-	resetChildSagas(t, h)
-	resetNames(t, h)
-	refundKeys(t, h)
-	keepNames(t, h)
-	resetRefunds(t, h)
+	goesForward(t, h)
 
 	h.run(t, "ResetFrom on RunInline", func(s *suite) {
 		s.world.failNext("ship", errBoom)
@@ -456,38 +451,6 @@ func resetSagas(t *testing.T, h Harness) {
 		})
 	}
 
-	h.run(t, "a reset never keeps an effect whose compensation it forgets", func(s *suite) {
-		s.world.failNext("courier", errBoom)
-		fl := saga(s)
-		stops(s, fl, "o", "7", workflow.StatusFailed)
-		s.equal("refund links to the charge", s.record("o", "refund#0").Compensates, "charge#0")
-		plan, err := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "courier#0"}, s.read)
-		if err != nil {
-			s.Fatal(err)
-		}
-		s.equal("the plan says where it starts", fmt.Sprint(plan.From, " ", plan.Why != ""), "charge#0 true")
-		s.mustReset("o", journal.ResetRequest{From: "courier#0"})
-		s.equal("moved", s.view("o").Attempts[0].From, "charge#0")
-		s.equal("output", done(s, fl, "o", "7"), "shipped")
-		k := s.world.keysOf("charge 7")
-		s.equal("a new charge under a new key", fmt.Sprint(s.world.count("charge 7"), k[1] == k[0]+"~d1"), "2 true")
-		s.equal("the reservation too", s.world.count("reserve 7"), 2)
-	})
-
-	h.run(t, "KeepCompensated leaves the point where it is", func(s *suite) {
-		s.world.failNext("courier", errBoom)
-		fl := saga(s)
-		stops(s, fl, "o", "7", workflow.StatusFailed)
-		plan, err := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "courier#0", KeepCompensated: []string{"charge#0", "reserve#0"}}, s.read)
-		if err != nil {
-			s.Fatal(err)
-		}
-		s.equal("the plan warns", fmt.Sprint(plan.Unsafe["charge#0"]), "[refund#0]")
-		s.mustReset("o", journal.ResetRequest{From: "courier#0", KeepCompensated: []string{"charge#0", "reserve#0"}})
-		done(s, fl, "o", "7")
-		s.equal("charges", s.world.asked("charge 7"), 1)
-	})
-
 	h.run(t, "an unknown compensation refuses the reset", func(s *suite) {
 		s.world.failNext("courier", errBoom)
 		s.world.failNext("refund", errBoom) // timed out: nobody knows
@@ -505,32 +468,4 @@ func resetSagas(t *testing.T, h Harness) {
 		s.equal("released once", s.world.asked("release 7"), 1)
 	})
 
-	h.run(t, "a compensated child gets a new identity", func(s *suite) {
-		s.world.failNext("ship", errBoom)
-		book := workflow.Define("book", func(ctx workflow.Ctx, in string) (string, error) { return do(ctx, "book", s.keyed("book"), in) })
-		keep := workflow.Define("keep", func(ctx workflow.Ctx, in string) (string, error) { return do(ctx, "keep", s.keyed("keep"), in) })
-		fl := workflow.Define("trip", func(ctx workflow.Ctx, in string) (string, error) {
-			if _, err := workflow.Call(ctx, "book", book, in); err != nil {
-				return "", err
-			}
-			ref, _ := workflow.LastCall(ctx)
-			if _, err := workflow.Call(ctx, "keep", keep, in); err != nil {
-				return "", err
-			}
-			_, err := do(ctx, "ship", s.keyed("ship"), in)
-			if err != nil {
-				_, uerr := do(workflow.Compensating(ctx, ref), "cancel-booking", s.keyed("cancel-booking"), in)
-				return "", errors.Join(err, uerr)
-			}
-			return "ok", nil
-		})
-		stops(s, fl, "t", "7", workflow.StatusFailed)
-		old, kept := s.child("t", "book#0"), s.child("t", "keep#0")
-		s.mustReset("t", journal.ResetRequest{From: "ship#0"})
-		done(s, fl, "t", "7")
-		s.equal("booked again", s.world.count("book 7"), 2)
-		s.equal("a new child", s.child("t", "book#0") != old, true)
-		s.equal("the other child is the same one", s.child("t", "keep#0"), kept)
-		s.equal("and deduped", s.world.count("keep 7"), 1)
-	})
 }

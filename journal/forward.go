@@ -1,0 +1,800 @@
+package journal
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// This file is the forward rule (design 4.7, "After a compensation a run only
+// goes forward"): a reset never goes back over a compensation that is done, or
+// may be. Nothing about it is saved on an effect: the history is the only
+// source. The plan of a reset and the write that starts a child ask it here.
+
+// Undone is what is known of a compensation.
+type Undone string
+
+const (
+	UndoneDone    Undone = "done"    // it undid the effect
+	UndoneUnknown Undone = "unknown" // it may or may not have
+)
+
+// EffectState is what is known of one effect in the list of a ForwardError.
+type EffectState string
+
+const (
+	EffectStands         EffectState = "stands"
+	EffectMayStand       EffectState = "may stand"
+	EffectGivenBack      EffectState = "given back"
+	EffectMayBeGivenBack EffectState = "may be given back"
+	EffectRuns           EffectState = "still runs"                         // a run that may still act
+	EffectGivesBack      EffectState = "still runs, to give something back" // a run of a compensation that has not ended
+	EffectGone           EffectState = "gone"                               // a run nobody can read any more
+)
+
+// Effect is one thing a run, or a run below it, did or may have done, or, with
+// EffectRuns, EffectGivesBack and EffectGone, a whole run there.
+type Effect struct {
+	Run  RunID
+	Path string // the calls that lead to the run; "" for the run itself
+	// Key is the call, with its generation when the run had several; "~body"
+	// for the work of a body that saved no call; "" for a whole run.
+	Key     string
+	Attempt int
+	State   EffectState
+	By      string // the compensation that gives it its state, "" when none does
+}
+
+// Name is the effect as an operator reads it.
+func (e Effect) Name() string {
+	switch {
+	case e.Path == "" && e.Key == "":
+		return "run " + string(e.Run)
+	case e.Path == "":
+		return e.Key
+	case e.Key == "":
+		return e.Path + " (run " + string(e.Run) + ")"
+	}
+	return e.Path + "/" + e.Key
+}
+
+// String is the effect's name and what is known of it.
+func (e Effect) String() string { return e.as(e.Name()) }
+
+// as is what is known of the effect, under a name.
+func (e Effect) as(name string) string {
+	s := name + " " + string(e.State)
+	if e.By != "" {
+		s += " by " + e.By
+	}
+	return s
+}
+
+// names are the effects as an operator reads them. A call that was made under
+// two keys has two effects, so their attempts tell them apart, and their runs
+// where a new child took the place of one.
+func names(effects []Effect) []string {
+	n, runs := map[string]int{}, map[string]RunID{}
+	several := map[string]bool{}
+	for _, e := range effects {
+		k := e.Name()
+		if n[k]++; n[k] > 1 && runs[k] != e.Run {
+			several[k] = true
+		}
+		runs[k] = e.Run
+	}
+	out := make([]string, len(effects))
+	for i, e := range effects {
+		k := e.Name()
+		switch out[i] = k; {
+		case several[k]:
+			out[i] += fmt.Sprintf(" (run %s, attempt %d)", e.Run, e.Attempt)
+		case n[k] > 1:
+			out[i] += fmt.Sprintf(" (attempt %d)", e.Attempt)
+		}
+	}
+	return out
+}
+
+// ForwardError refuses a reset, or stops a run, that would go back over a
+// compensation. It matches ErrMisuse from a plan or a reset, and ErrUnsettled
+// from the write that starts a child, whose run stops as changed.
+type ForwardError struct {
+	Run RunID    // the run that was asked about
+	Why []string // each compensation in the way
+	// Top is the run at the top of its family: Run itself, unless a call started
+	// it. Only there is it seen what was given back by a run above.
+	Top RunID
+	// Effects are all that was done, was given back, still stands or still runs,
+	// over Top and every run below it.
+	Effects []Effect
+	Ways    []string // how to go on
+
+	is error
+}
+
+// Unwrap is the sentinel it matches.
+func (e *ForwardError) Unwrap() error { return e.is }
+
+func (e *ForwardError) Error() string {
+	s := fmt.Sprintf("%v: a run only goes forward once something of it was given back: %s", e.is, some(e.Why, "; "))
+	if len(e.Effects) > 0 {
+		all := names(e.Effects)
+		for i, x := range e.Effects {
+			all[i] = x.as(all[i])
+		}
+		who := "the run"
+		if e.Top != e.Run {
+			who = "run " + string(e.Top) + ", which it is part of,"
+		}
+		s += ". What " + who + " did: " + some(all, ", ")
+	}
+	return s + ". Ways on: " + strings.Join(e.Ways, "; or ")
+}
+
+// some are the first twenty of names, and how many more there are.
+func some(names []string, sep string) string {
+	const most = 20
+	if n := len(names) - most; n > 0 {
+		return strings.Join(names[:most], sep) + fmt.Sprintf(" and %d more", n)
+	}
+	return strings.Join(names, sep)
+}
+
+// undoing is one compensating request, and what is known of it.
+type undoing struct {
+	Record // the newest record that made it, or the one that is done
+	state  Undone
+	first  time.Time // when it was first made
+	where  int       // the generation it was made in
+}
+
+// said tells what it did, for the list of a refusal.
+func (u undoing) said() string {
+	if u.state == UndoneUnknown {
+		return "may have given back"
+	}
+	return "gave back"
+}
+
+// asks is what a compensation asked for: its request, or for a Run, which has
+// none, its key in its attempt.
+func (r Record) asks() string {
+	if r.Request == "" {
+		return fmt.Sprintf("%s~a%d", r.Key, r.Attempt)
+	}
+	return r.Request
+}
+
+// maybe reports whether the call did its work or may have: it is done, or it was
+// sent and has no definite answer. One that never got as far as its key sent
+// nothing. no holds the keys whose latest answer was a definite no.
+func (r Record) maybe(s Stretch, no map[string]bool) bool {
+	switch {
+	case r.Status == StatusDone:
+		return true
+	case !r.Unknown() || r.Request == "" && (r.Kind == KindDo || r.Kind == KindCall):
+		return false
+	}
+	return !(r.matched() && no[WithDecline(r.Request, s.Declines[r.Request])])
+}
+
+// undoings are the compensations among the records that count holds for which are
+// done, or may be, the newest first. A done one is never taken back, whatever
+// became of asking again.
+func (v View) undoings(count func(Record, Stretch) bool) []undoing {
+	var out []undoing
+	no := map[string]bool{}
+	for _, s := range v.stretches() {
+		for _, r := range s.Records {
+			if r.matched() && r.Declined() {
+				no[WithDecline(r.Request, s.Declines[r.Request])] = true
+			}
+		}
+		for _, r := range s.Records {
+			if r.Compensates == "" || r.noEffect() || !count(r, s) || !r.maybe(s, no) {
+				continue
+			}
+			u := undoing{Record: r, state: UndoneUnknown, first: r.Started, where: s.Generation}
+			if r.Status == StatusDone {
+				u.state = UndoneDone
+			}
+			i := slices.IndexFunc(out, func(o undoing) bool { return o.Compensates == r.Compensates && o.asks() == r.asks() })
+			if i < 0 {
+				out = append(out, u)
+				continue
+			}
+			if out[i].state == UndoneUnknown && u.state == UndoneDone {
+				u.first, out[i] = out[i].first, u
+			}
+			if !r.Started.IsZero() && r.Started.Before(out[i].first) {
+				out[i].first = r.Started
+			}
+		}
+	}
+	return out
+}
+
+// ofGeneration are the compensations of the generation with this instance.
+func (v View) ofGeneration(instance string) []undoing {
+	return v.undoings(func(_ Record, s Stretch) bool { return s.Instance == instance })
+}
+
+// undoneBy are the compensations of effect e, a record of stretch s: those made
+// from the attempt that made it to the one it ended in.
+func (v View) undoneBy(e Record, s Stretch) []undoing {
+	if !e.isEffect() || e.Key == "" {
+		return nil
+	}
+	return v.undoings(func(c Record, x Stretch) bool {
+		return c.Compensates == e.Key && x.Instance == s.Instance && e.Attempt <= x.Attempt && x.Attempt <= s.Attempt
+	})
+}
+
+// isEffect reports whether a call may be compensated.
+func (r Record) isEffect() bool { return r.Kind == KindDo || r.Kind == KindRun || r.Kind == KindCall }
+
+// below calls yield for a run and every run below it, in every attempt and
+// generation, detached ones too, until it says stop. One that is gone is not
+// yielded; gone tells of it.
+func below(read ReadRun, run RunID, at string, seen map[RunID]bool, yield func(v View, at string) (stop bool), gone func(run RunID, at string) (stop bool)) (bool, error) {
+	if seen[run] {
+		return false, nil
+	}
+	seen[run] = true
+	v, err := read(run)
+	if errors.Is(err, ErrNotFound) {
+		return gone(run, at), nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if yield(v, at) {
+		return true, nil
+	}
+	for _, s := range v.stretches() {
+		for _, l := range s.Children {
+			if stop, err := below(read, l.Run, v.pathTo(at, s, l), seen, yield, gone); stop || err != nil {
+				return stop, err
+			}
+		}
+	}
+	return false, nil
+}
+
+// gaveBack names the first thing that a run, or one below it, gave back or may
+// have, "" when there is none.
+func gaveBack(read ReadRun, run RunID, at string) (what string, err error) {
+	_, err = below(read, run, at, map[RunID]bool{}, func(v View, at string) bool {
+		if all := v.undoings(func(Record, Stretch) bool { return true }); len(all) > 0 {
+			u := all[len(all)-1]
+			what = fmt.Sprintf("%s/%s (run %s) %s %s", at, place(v.Generation, u.where, u.Key), v.Run, u.said(), u.Compensates)
+			return true
+		}
+		for _, s := range v.Past {
+			if s.Pruned != nil && s.Pruned.GaveBack {
+				what = fmt.Sprintf("generation %d of %s (run %s), which was pruned, gave something back, or may have", s.Generation, at, v.Run)
+				return true
+			}
+		}
+		return false
+	}, func(RunID, string) bool { return false })
+	return what, err
+}
+
+// unrepeatable says what a run, or one below it, did or may have done that cannot
+// be asked for again as the same thing: an effect without a key, or one of a run
+// that continued as new, whose keys hold the generation it was reached in. "" when
+// there is none.
+func unrepeatable(read ReadRun, run RunID, at string) (what string, err error) {
+	_, err = below(read, run, at, map[RunID]bool{}, func(v View, at string) bool {
+		for _, s := range v.stretches() {
+			switch why := v.bare(s); {
+			case s.Pruned != nil && s.Pruned.Stood:
+				what = fmt.Sprintf("generation %d of %s was pruned", s.Generation, at)
+			case why != "":
+				what = at + "/" + why
+			case s.Instance != v.FirstInstance && (len(s.Children) > 0 || slices.ContainsFunc(s.Records, Record.acted)):
+				what = at + " continued as new after it did something, and may ask for that in another generation, under another key"
+			default:
+				continue
+			}
+			return true
+		}
+		return false
+	}, func(run RunID, at string) bool {
+		what = fmt.Sprintf("%s (run %s) is gone", at, run)
+		return true
+	})
+	return what, err
+}
+
+// acted reports whether the call has an effect that is done or may be.
+func (r Record) acted() bool {
+	return (r.isEffect() || r.Kind == KindSpawn) && !r.noEffect() && (r.Status == StatusDone || r.Unknown())
+}
+
+// bare says which effect of a stretch is done, or may be, and has no key.
+func (v View) bare(s Stretch) string {
+	if end := s.Trace(); end != "" && end != BodyNo && !s.BodyKeyed {
+		return FromBody + " never read its key"
+	}
+	if i := slices.IndexFunc(s.Records, Record.keyless); i >= 0 {
+		return s.Records[i].Key + " has no key"
+	}
+	return ""
+}
+
+// unkeyed says why a compensation nobody knows about is not made again: "" when
+// it asks for the same thing once more.
+func (v View) unkeyed(read ReadRun, u undoing) (string, error) {
+	switch {
+	case u.Kind == KindDo && u.Keyed:
+		return "", nil
+	case u.Kind != KindCall:
+		return u.Key + " has no key", nil
+	}
+	for _, s := range v.stretches() {
+		for _, l := range s.Children {
+			if l.Record == u.Key && s.Instance == v.Instance {
+				if what, err := unrepeatable(read, l.Run, l.Record); what != "" || err != nil {
+					return what, err
+				}
+			}
+		}
+	}
+	return "", nil
+}
+
+// inTheWay names every compensation that a reset of v at seq would go back over.
+// x is the call at the reset point, the zero Record for the start.
+func (p *ResetPlan) inTheWay(v View, calls []Record, seq int64, x Record, next map[string]bool, read ReadRun) (why []string, err error) {
+	stays := func(is func(Record) bool) bool {
+		return slices.ContainsFunc(calls, func(r Record) bool { return r.Seq < seq && is(r) })
+	}
+	for _, u := range v.ofGeneration(v.Instance) {
+		again := !stays(func(r Record) bool { return r.Key == u.Compensates })
+		forgets := !stays(func(r Record) bool { return r.Compensates == u.Compensates && r.asks() == u.asks() })
+		say := func(what string) {
+			by := u.Key
+			if u.Attempt != v.Attempt {
+				by = fmt.Sprintf("%s of attempt %d", u.Key, u.Attempt)
+			}
+			why = append(why, fmt.Sprintf("%s %s %s, and this reset would %s", by, u.said(), u.Compensates, what))
+		}
+		switch {
+		case again:
+			say("make " + u.Compensates + " again")
+		case !forgets:
+		case u.state == UndoneDone:
+			say("give it back a second time or forget that it was")
+		case x.Compensates == "":
+			say("forget that")
+		default:
+			bare, err := v.unkeyed(read, u)
+			if err != nil {
+				return nil, err
+			}
+			if bare != "" {
+				say("ask for it once more, which could give it back twice: " + bare + ". Check the provider")
+			}
+		}
+	}
+	for _, s := range v.stretches() {
+		for _, l := range s.Children {
+			if s.Instance != v.Instance || stays(func(r Record) bool { return r.Key == l.Record }) {
+				continue
+			}
+			if read == nil {
+				return nil, fmt.Errorf("%w: a plan of a run with children needs a way to read them", ErrMisuse)
+			}
+			if p.req.KeepDone && !next[l.Identity] {
+				c, err := read(l.Run)
+				if err != nil && !errors.Is(err, ErrNotFound) {
+					return nil, err
+				}
+				if err == nil && c.Status == RunDone && c.startsAs(v, l) { // nothing of it runs again
+					continue
+				}
+			}
+			what, err := gaveBack(read, l.Run, v.pathTo("", s, l))
+			if err != nil {
+				return nil, err
+			}
+			if what != "" {
+				why = append(why, what+", and this reset would make "+l.Record+" again")
+			}
+		}
+	}
+	above, err := p.gaveBackAbove(v, read)
+	if err != nil {
+		return nil, err
+	}
+	if v.Parent != nil && v.Parent.Undoing { // it undoes an effect above, and is not to do that twice
+		bare := ""
+		if moved := slices.DeleteFunc(slices.Clone(calls), func(r Record) bool { return r.Seq < seq }); len(moved) > 0 || len(calls) == 0 {
+			now := v.stretches()[0]
+			if now.Records = moved; len(calls) > 0 {
+				now.BodyKey, now.BodyEnd = "", ""
+			}
+			bare = v.bare(now)
+		}
+		for _, l := range v.Children {
+			if bare != "" || stays(func(r Record) bool { return r.Key == l.Record }) {
+				continue
+			}
+			if bare, err = unrepeatable(read, l.Run, l.Record); err != nil {
+				return nil, err
+			}
+		}
+		if bare != "" {
+			why = append(why, "this run is part of giving something back, and this reset could do it twice: "+bare+". Check the provider")
+		}
+	}
+	slices.Reverse(why)
+	return union(nil, append(why, above...)), nil
+}
+
+// gaveBackAbove names what a run above v gave back, or may have, of the call that
+// leads to it: a child started again alone would act for a call that no longer
+// counts.
+func (p *ResetPlan) gaveBackAbove(v View, read ReadRun) (why []string, err error) {
+	for v.Parent != nil {
+		if read == nil {
+			return nil, fmt.Errorf("%w: a plan of a child needs a way to read the run above it", ErrMisuse)
+		}
+		up, err := read(v.Parent.Run)
+		if errors.Is(err, ErrNotFound) {
+			p.Notes = append(p.Notes, fmt.Sprintf("run %s, which called %s, is gone: nobody can say whether it gave back what this run did", v.Parent.Run, v.Run))
+			return why, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range up.stretches() {
+			for _, l := range s.Children {
+				if l.Run != v.Run {
+					continue
+				}
+				for _, u := range up.undoneBy(s.record(l.Record), s) {
+					why = append(why, fmt.Sprintf("%s of run %s, above this one, %s %s, which leads here", u.Key, up.Run, u.said(), l.Record))
+				}
+			}
+		}
+		v = up
+	}
+	return why, nil
+}
+
+// forward refuses the reset when a compensation is in its way.
+func (p *ResetPlan) forward(v View, calls []Record, x Record, next map[string]bool, read ReadRun) error {
+	why, err := p.inTheWay(v, calls, p.fromSeq, x, next, read)
+	if err != nil {
+		return err
+	}
+	if len(why) == 0 && len(v.ofGeneration(v.Instance)) == 0 {
+		return nil
+	}
+	top, err := v.top(read)
+	if err != nil {
+		return err
+	}
+	if p.Effects, err = v.effects(top.Run, read); err != nil || len(why) == 0 {
+		return err
+	}
+	e := &ForwardError{Run: v.Run, Why: why, Top: top.Run, Effects: p.Effects, is: ErrMisuse}
+	e.Ways, err = p.ways(v, top, calls, x, e.Effects, read)
+	return cmp.Or(err, error(e))
+}
+
+// ways are the ways on from a refusal, each only where it is true.
+func (p *ResetPlan) ways(v, top View, calls []Record, x Record, effects []Effect, read ReadRun) ([]string, error) {
+	var out []string
+	var last int64
+	for _, r := range calls {
+		if r.Compensates != "" {
+			last = max(last, r.Seq)
+		}
+	}
+	open := func(r Record) (bool, error) {
+		if r.Key == x.Key && r.Seq == p.fromSeq {
+			return false, nil
+		}
+		q := &ResetPlan{req: ResetRequest{From: r.Key, KeepDone: p.req.KeepDone}}
+		why, err := q.inTheWay(v, calls, r.Seq, r, nil, read)
+		return len(why) == 0, err
+	}
+	for _, u := range v.ofGeneration(v.Instance) {
+		i := slices.IndexFunc(calls, func(r Record) bool { return r.Key == u.Key && r.asks() == u.asks() })
+		switch {
+		case u.state == UndoneDone:
+		case i >= 0:
+			ok, err := open(calls[i])
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				out = append(out, fmt.Sprintf("reset from %s, which sends it again under its own key", u.Key))
+			}
+		case v.Status != RunDone && v.Status != RunCancelled:
+			if bare, err := v.unkeyed(read, u); err != nil {
+				return nil, err
+			} else if bare == "" {
+				out = append(out, fmt.Sprintf("resume the run, or leave it queued, so its path makes %s again", u.Key))
+			}
+		}
+	}
+	for _, r := range calls {
+		if r.Seq <= last || last == 0 || !r.RunsOrWaits() {
+			continue
+		}
+		ok, err := open(r)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, fmt.Sprintf("reset from %s, which was made after the last compensation", r.Key))
+			break
+		}
+	}
+	return append(union(nil, out), p.newRun(v, top, effects)), nil
+}
+
+// newRun is the way on that is always there, and its price.
+func (p *ResetPlan) newRun(v, top View, effects []Effect) string {
+	var stands, runs, gives, unsure []string
+	called := names(effects)
+	for i, e := range effects {
+		if e.State == EffectMayBeGivenBack {
+			unsure = append(unsure, called[i])
+		}
+		switch e.State {
+		case EffectStands, EffectMayStand, EffectMayBeGivenBack:
+			stands = append(stands, called[i])
+		case EffectRuns:
+			runs = append(runs, called[i])
+		case EffectGivesBack:
+			gives = append(gives, called[i])
+		}
+	}
+	s, one := "start a new run", "this one"
+	if top.Run != v.Run {
+		one = "run " + string(top.Run)
+		s += " in the place of " + one
+	}
+	switch {
+	case p.req.Inline:
+		s += ", with a new RunIDOf"
+	case top.Key != "" && !top.Status.Ended():
+		s += ", after a cancel of " + one + ", which holds the key " + top.Key
+	}
+	if len(runs) > 0 {
+		s += ", but first cancel what still runs: " + some(runs, ", ")
+	}
+	if len(gives) > 0 { // a cancel would leave it half done
+		s += ", once this has ended, which still gives something back: " + some(gives, ", ")
+	}
+	if len(unsure) > 0 {
+		s += ", once the provider shows what became of " + some(unsure, ", ")
+	}
+	if len(stands) > 0 {
+		s += "; a new run sends again what still stands, or may: " + some(stands, ", ")
+	}
+	return s
+}
+
+// top is the run at the top of the family v is in, the highest that can still be
+// read.
+func (v View) top(read ReadRun) (View, error) {
+	for v.Parent != nil && read != nil {
+		up, err := read(v.Parent.Run)
+		if errors.Is(err, ErrNotFound) {
+			break
+		}
+		if err != nil {
+			return v, err
+		}
+		v = up
+	}
+	return v, nil
+}
+
+// effects are all that run top, which v is or is below, and every run below it
+// did, or may have, and whether it was given back.
+func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
+	var out []Effect
+	root := func(id RunID) (View, error) {
+		if id == v.Run {
+			return v, nil
+		}
+		return read(id)
+	}
+	told := map[string]int{}
+	err := Standings(root, top, func(s Standing) error {
+		e := Effect{Run: s.Run, Path: s.Path, Attempt: s.Attempt, By: s.By}
+		switch {
+		case s.Gone:
+			e.State = EffectGone
+		case s.Live && (s.Run == v.Run || s.Run == top): // the run that is asked about, and the one a new run takes the place of
+			return nil
+		case s.Live:
+			e.State = EffectRuns
+		case s.Word == UndoneDone:
+			e.State = EffectGivenBack
+		case s.Word == UndoneUnknown:
+			e.State = EffectMayBeGivenBack
+		case s.Done:
+			e.State = EffectStands
+		default:
+			e.State = EffectMayStand
+		}
+		switch {
+		case s.Gone, s.Live:
+		case s.Pruned:
+			e.Key = fmt.Sprintf("generation %d, pruned", s.Generation)
+		case s.Body():
+			e.Key = place(s.Generations, s.Generation, FromBody)
+		default:
+			e.Key = place(s.Generations, s.Generation, s.Record.Key)
+		}
+		if id := string(s.Run) + "/" + s.sent; s.sent != "" { // tries under one key are one effect
+			if i, ok := told[id]; ok { // the newest says it, and an older one that is done settles that it happened
+				if out[i].State == EffectMayStand && e.State == EffectStands {
+					out[i].State = EffectStands
+				}
+				return nil
+			}
+			told[id] = len(out)
+		}
+		out = append(out, e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// What a compensation did is told with the effect it undid, but its run may
+	// still be at it.
+	_, err = below(root, top, "", map[RunID]bool{}, func(x View, at string) bool {
+		if x.Status.live() && x.Parent != nil && x.Parent.Undoing && x.Run != v.Run && x.Run != top {
+			out = append(out, Effect{Run: x.Run, Path: at, Attempt: x.Attempt, State: EffectGivesBack})
+		}
+		return false
+	}, func(RunID, string) bool { return false })
+	return out, err
+}
+
+// forward stops the start of a child that would go back over a compensation: of
+// the child itself, or of one that this call had under the same identity. The
+// plan asked the same; since then the child may have given something back.
+func (c *childStart) forward() error {
+	read := readerOf(c.tx)
+	a, _ := ParseAddress(c.req.Parent.Address)
+	v := c.parent.view()
+	runs := v.made(c.req.Parent.Identity)
+	if c.st != nil && !slices.ContainsFunc(runs, func(m madeRun) bool { return m.run == c.st.Run }) {
+		runs = append(runs, madeRun{run: c.st.Run})
+	}
+	var why []string
+	for _, m := range runs {
+		what, err := gaveBack(read, m.run, a.Key)
+		if err != nil {
+			return err
+		}
+		if what != "" {
+			why = append(why, what+", and "+a.Key+" is about to be made again")
+		}
+		if !c.req.Parent.Undoing {
+			continue
+		}
+		if what, err = unrepeatable(read, m.run, a.Key); err != nil {
+			return err
+		}
+		if what != "" {
+			why = append(why, a.Key+" is part of giving something back, and made again it could do it twice: "+what+". Check the provider")
+		}
+	}
+	if len(why) == 0 {
+		return nil
+	}
+	top, err := v.top(read)
+	if err != nil {
+		return err
+	}
+	e := &ForwardError{Run: v.Run, Why: why, Top: top.Run, is: ErrUnsettled}
+	if e.Effects, err = v.effects(top.Run, read); err != nil {
+		return err
+	}
+	p := &ResetPlan{req: ResetRequest{From: a.Key, KeepDone: c.parent.KeepDone, Inline: c.req.Inline}}
+	var calls []Record
+	for _, r := range v.Records {
+		if r.Kind != KindSignal {
+			calls = append(calls, r)
+		}
+	}
+	x := v.stretches()[0].record(a.Key)
+	p.fromSeq = x.Seq
+	e.Ways, err = p.ways(v, top, calls, x, e.Effects, read)
+	return cmp.Or(err, error(e))
+}
+
+// resumes refuses to let a run go on after a run above it gave back, or may have,
+// what it did.
+func (st *RunState) resumes(read ReadRun) error {
+	v, p := st.view(), &ResetPlan{}
+	why, err := p.gaveBackAbove(v, read)
+	if err != nil || len(why) == 0 {
+		return err
+	}
+	top, err := v.top(read)
+	if err != nil {
+		return err
+	}
+	e := &ForwardError{Run: v.Run, Why: why, Top: top.Run, is: ErrMisuse}
+	if e.Effects, err = v.effects(top.Run, read); err != nil {
+		return err
+	}
+	e.Ways = []string{p.newRun(v, top, e.Effects)}
+	return e
+}
+
+// OwedCall is a call that an earlier attempt made to undo something, done or
+// maybe, which this attempt makes again as it was before it makes another in its
+// place (design 4.7, "A compensation is made again as it was, or not at all").
+type OwedCall struct {
+	Effect  string // the effect it undoes; "": the whole run undoes one of a run above it
+	Key     string // the call
+	Request string // its request, "" for one that has none: only a person can settle it
+	Attempt int    // the attempt whose history holds it
+}
+
+// owed are the compensations that the history of this generation holds. They are
+// read from it when a pass begins, and saved nowhere.
+func (st *RunState) owed() []OwedCall {
+	all := st.Parent != nil && st.Parent.Undoing
+	if !slices.ContainsFunc(st.Past, func(p *PastState) bool { return p.Instance == st.Instance }) {
+		return nil
+	}
+	v := st.view()
+	var out []OwedCall
+	for _, u := range v.undoings(func(_ Record, s Stretch) bool { return s.Instance == v.Instance && s.Attempt < v.Attempt }) {
+		out = append(out, OwedCall{Effect: u.Compensates, Key: u.Key, Request: u.Request, Attempt: u.Attempt})
+	}
+	if !all {
+		return out
+	}
+	add := func(o OwedCall) {
+		if !slices.ContainsFunc(out, func(x OwedCall) bool {
+			return x.Effect == "" && x.Request == o.Request && (o.Request != "" || x.Key == o.Key)
+		}) {
+			out = append(out, o)
+		}
+	}
+	no := map[string]bool{}
+	for _, s := range v.stretches() {
+		for _, r := range s.Records {
+			if r.matched() && r.Declined() {
+				no[WithDecline(r.Request, s.Declines[r.Request])] = true
+			}
+		}
+		if s.Instance != v.Instance || s.Attempt >= v.Attempt {
+			continue
+		}
+		for _, r := range s.Records {
+			switch {
+			case r.noEffect() || r.Kind != KindSpawn && !(r.isEffect() && r.maybe(s, no)):
+			case r.Kind != KindSpawn:
+				add(OwedCall{Key: r.Key, Request: r.Request, Attempt: s.Attempt})
+			default:
+				for _, l := range s.Children {
+					if l.Record == r.Key {
+						add(OwedCall{Key: r.Key, Request: l.Identity, Attempt: s.Attempt})
+					}
+				}
+			}
+		}
+	}
+	return out
+}

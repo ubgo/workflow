@@ -98,52 +98,6 @@ func TestAsksOfAnItem(t *testing.T) {
 	}
 }
 
-// A run whose own refund is under way is waited for when a cancel is on its way
-// to it, whoever sent that: by this reset, or before.
-func TestARunThatStillRefundsIsStopping(t *testing.T) {
-	refund := does("u#0", "i/u", undoes("a#0"), func(r *Record) { r.Status, r.Definite = StatusRunning, false })
-	for _, c := range []struct{ asked, stops, want bool }{{false, false, false}, {true, false, true}, {false, true, true}} {
-		v := View{Run: "r", Status: RunRunning, Attempt: 1, Generation: 1, CancelAsked: c.asked, Records: []Record{does("a#0", "i/a"), refund}}
-		u := v.undone()
-		if len(u) != 1 {
-			t.Fatal(u)
-		}
-		runs, err := v.undoing(reader(nil), u[0], c.stops, func(x Standing) bool { return x.Stopping })
-		if err != nil || (len(runs) == 1) != c.want {
-			t.Errorf("asked before %v, asked now %v: waits for %v, %v", c.asked, c.stops, runs, err)
-		}
-	}
-}
-
-// KeepCompensated is refused while what gives the effect back may still act, for
-// an effect of the run itself as for one of its child.
-func TestNoWordOnARefundThatStillRuns(t *testing.T) {
-	saga := func(run RunID, link ChildLink) View {
-		return View{Run: run, Status: RunFailed, Attempt: 1, Generation: 1, Children: []ChildLink{link}, Records: []Record{
-			does("a#0", string(run)+"/a", func(r *Record) { r.Seq, r.Keyed = 1, true }),
-			does("u#0", string(run)+"/u", undoes("a#0"), func(r *Record) { r.Seq, r.Kind, r.Status, r.Definite = 2, KindCall, StatusFailed, false })}}
-	}
-	for status, refused := range map[RunStatus]bool{RunRunning: true, RunFailed: false} {
-		void := View{Run: "void", Status: status, Attempt: 1, Generation: 1, Records: []Record{does("v#0", "void/v", func(r *Record) { r.Status, r.Definite = StatusFailed, false })}}
-		own := saga("own", ChildLink{Run: "void", Record: "u#0", Identity: "own/u"})
-		top := View{Run: "top", Status: RunFailed, Attempt: 1, Generation: 1, Children: []ChildLink{{Run: "own", Record: "kid#0", Identity: "id"}},
-			Records: []Record{does("kid#0", "id", func(r *Record) { r.Seq, r.Kind, r.Status, r.Definite = 1, KindCall, StatusFailed, false })}}
-		read := reader(map[RunID]View{"void": void, "own": own})
-		for name, c := range map[string]struct {
-			v   View
-			req ResetRequest
-		}{
-			"its own":      {own, ResetRequest{From: "u#0", KeepCompensated: []string{"a#0"}}},
-			"of its child": {top, ResetRequest{From: "kid#0", KeepCompensated: []string{"kid#0/a#0"}}},
-		} {
-			_, err := PlanReset(c.v, c.req, read)
-			if got := err != nil && strings.Contains(err.Error(), "run void still works on giving it back: wait for that run to end, or cancel it, then reset again"); got != refused || err != nil && !got {
-				t.Errorf("%s, the refund %s: %v", name, status, err)
-			}
-		}
-	}
-}
-
 // LastPass is when a run last could act: each end of a pass moves it, and what
 // an operator does to a run that nothing works on does not.
 func TestLastPass(t *testing.T) {

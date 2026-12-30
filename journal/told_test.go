@@ -64,7 +64,7 @@ func TestCallsInAChildThatMayBeOther(t *testing.T) {
 		"unknown":               {recs: []Record{first, card(func(r *Record) { r.Status, r.Definite = StatusFailed, false })}, want: "card#0"},
 		"declined":              {recs: []Record{first, card(func(r *Record) { r.Status = StatusFailed })}},
 		"with no effect":        {recs: []Record{first, card(noEffect)}},
-		"given back":            {recs: []Record{first, card(), does("back#0", "kid/back", keyed, undoes("card#0"), func(r *Record) { r.Seq = 3 })}},
+		"given back by a no":    {recs: []Record{first, card(), does("back#0", "kid/back", keyed, undoes("card#0"), definite, func(r *Record) { r.Status, r.Seq = StatusFailed, 3 })}, want: "card#0"},
 		"without a key":         {recs: []Record{first, card(func(r *Record) { r.Keyed = false })}},
 		"in a later generation": {recs: []Record{card()}, past: []Stretch{{Instance: "kid1", Generation: 1, Attempt: 1, Continued: true}}, want: "g2/card#0"},
 	} {

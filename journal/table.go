@@ -66,6 +66,7 @@ type PrunedStretch struct {
 	Stood    bool `json:"stood,omitempty"`    // an effect, its body's trace or a run below it was done or unknown
 	Children int  `json:"children,omitempty"` // how many children it started
 	Took     bool `json:"took,omitempty"`     // its waits took signals
+	GaveBack bool `json:"gaveBack,omitempty"` // it, or a run below it, held a compensation that is or may be done
 }
 
 // GroupState is the place the children of one Call or Spawn record end: a

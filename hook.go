@@ -184,7 +184,6 @@ func recovered(report func(what string, c CallInfo, v any), what string, c CallI
 // cloneRecord copies every slice, map and pointer of a record, so host code
 // that changes what it got changes nothing the pass keeps.
 func cloneRecord(r journal.Record) journal.Record {
-	r.Compensation = slices.Clone(r.Compensation)
 	r.Beat, r.Canon, r.Input, r.Output = bytes.Clone(r.Beat), bytes.Clone(r.Canon), bytes.Clone(r.Input), bytes.Clone(r.Output)
 	if r.Err != nil {
 		e := cloneSaved(*r.Err)

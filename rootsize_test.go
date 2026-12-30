@@ -14,7 +14,7 @@ import (
 // the pull request that needs it.
 const (
 	maxRootFiles = 21  // hook.go (2026-12-28): the one place host code is called from a pass
-	maxRootNames = 153 // NextKey and KeepCompensated for RunInline (2026-12-29, 4.7: a stop needs a way on there too); StartOrigin in, StartRequest.Origin out (2026-12-28, L4 fresh review); Hooks, CallResult and Hook for Interceptor and Intercept (2026-12-28, design 18.41); ErrRefused removed after review 8
+	maxRootNames = 152 // NextKey for RunInline (2026-12-29, 4.7: a stop needs a way on there too); StartOrigin in, StartRequest.Origin out (2026-12-28, L4 fresh review); Hooks, CallResult and Hook for Interceptor and Intercept (2026-12-28, design 18.41); ErrRefused removed after review 8
 )
 
 func TestRootStaysSmall(t *testing.T) {

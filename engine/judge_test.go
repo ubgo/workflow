@@ -19,7 +19,7 @@ import (
 // is made again. These are the questions only the write that makes the new child
 // can ask (design 4.7), and an operator who follows its words to the letter.
 
-var offers = regexp.MustCompile(`reset run (\S+) from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(?:KeepCompensated\(([^)]*)\))?(?: and )?(KeepDoneChildren\(\))?(?: and )?(DropTakenSignals\(\))?`)
+var offers = regexp.MustCompile(`reset run (\S+) from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(KeepDoneChildren\(\))?(?: and )?(DropTakenSignals\(\))?`)
 
 type offer struct {
 	run journal.RunID
@@ -37,7 +37,7 @@ func offered(msg string) (out []offer) {
 		return out
 	}
 	for _, m := range offers.FindAllStringSubmatch(msg, -1) {
-		out = append(out, offer{journal.RunID(m[1]), journal.ResetRequest{From: m[2], NextKey: names(m[3]), KeepCompensated: names(m[4]), KeepDone: m[5] != "", DropSignals: m[6] != ""}})
+		out = append(out, offer{journal.RunID(m[1]), journal.ResetRequest{From: m[2], NextKey: names(m[3]), KeepDone: m[4] != "", DropSignals: m[5] != ""}})
 	}
 	return out
 }
@@ -67,8 +67,8 @@ func (c *keyedCard) keys() int {
 
 // The operator resets the order while the payment's pass still runs. The plan
 // finds nothing to ask about; the pass then gives back what its payment charged
-// last, and stops. The start again would make a new payment child although what
-// its first attempt charged stands.
+// last, and stops. The payment is not made again: the order stops, and names what
+// its first attempt charged, which stands. A new order is the way on.
 func TestAChildThatWentOnAfterTheReset(t *testing.T) {
 	r := newRig(t)
 	card, back := &keyedCard{charges: map[string]int{}}, &keyedCard{charges: map[string]int{}}
@@ -129,21 +129,26 @@ func TestAChildThatWentOnAfterTheReset(t *testing.T) {
 	if resetErr != nil || card.keys() != 2 {
 		t.Fatalf("the reset during the pass: %v; %d charges", resetErr, card.keys())
 	}
-	if !strings.Contains(said, "pay#0/charge#0") || !strings.Contains(said, "made card#0 in attempt 1") {
-		t.Errorf("it does not name the charge: %s", said)
+	for _, part := range []string{"pay#0/back#0", "gave back charge#0", "pay#0/charge#0/card#0 (attempt 1) stands", "pay#0/charge#0/card#0 (attempt 2) given back by pay#0/back#0", "start a new run"} {
+		if !strings.Contains(said, part) {
+			t.Errorf("it does not say %q: %s", part, said)
+		}
 	}
-	all := offered(said)
-	if len(all) != 1 || all[0].run != ref.ID {
-		t.Fatalf("the ways on: %+v\n%s", all, said)
+	if all := offered(said); len(all) != 0 {
+		t.Fatalf("it offers a reset: %+v\n%s", all, said)
 	}
-	if err := r.eng.Reset(r.ctx, ref, all[0].req); err != nil {
-		t.Fatalf("its own way on: %v\n%s", err, said)
+	if err := r.eng.Reset(r.ctx, ref, journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("a payment that was given back is made again: %v", err)
 	}
-	if _, err := h.Result(r.ctx); err != nil {
+	again, err := order.Start(r.ctx, r.eng, in{ID: "o2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := again.Result(r.ctx); err != nil {
 		t.Fatal(err)
 	}
 	if n := card.keys(); n != 3 {
-		t.Errorf("%d charges, want the third that the operator said yes to", n)
+		t.Errorf("%d charges, want the new order's beside the two", n)
 	}
 }
 

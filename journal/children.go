@@ -85,14 +85,7 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 	if st.Status == RunRunning { // its worker is dead
 		st.died(now)
 	}
-	raises := st.leaving()
-	for _, p := range st.Past { // what an operator's word about an ended generation owes
-		if p.Offerable {
-			for _, r := range p.Records {
-				raises = append(raises, r.Record.owes()...)
-			}
-		}
-	}
+	raises := st.declined(0)
 	if st.plainJob() && st.bodyNo() { // whatever became of the run since: a reset of its parent cancels it first
 		raises = append(raises, BodyKey(st.Instance))
 	}
@@ -365,6 +358,9 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 func resume(tx Tx, st *RunState, now time.Time) error {
 	if st.plainJob() { // failed or changed: a job has no saved call to continue over (4.7)
 		return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
+	}
+	if err := st.resumes(readerOf(tx)); err != nil {
+		return err
 	}
 	if st.Status == RunFailed {
 		parent, err := takeBack(tx, st)

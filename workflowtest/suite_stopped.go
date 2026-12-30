@@ -249,62 +249,6 @@ func stoppedCases(t *testing.T, h Harness) {
 		}
 	})
 
-	h.run(t, "a child started again gives an effect it had refunded a new key", func(s *suite) {
-		s.world.failNext("ship", errBoom)
-		child := workflow.Define("place", func(ctx workflow.Ctx, in string) (string, error) {
-			ch, err := do(ctx, "charge", s.keyed("charge"), in)
-			if err != nil {
-				return "", err
-			}
-			ref, _ := workflow.LastCall(ctx)
-			if _, err := do(ctx, "ship", s.keyed("ship"), in); err != nil {
-				_, uerr := do(workflow.Compensating(ctx, ref), "refund", s.keyed("refund"), in)
-				return "", errors.Join(err, uerr)
-			}
-			return ch, nil
-		})
-		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "place", child, in) })
-		stops(s, fl, "o", "7", workflow.StatusFailed)
-		s.mustReset("o", journal.ResetRequest{From: "place#0"})
-		done(s, fl, "o", "7")
-		k := s.world.keysOf("charge 7")
-		if s.world.count("charge 7") != 2 {
-			s.Errorf("shipped on a refunded charge: charges %d refunds %d keys %v", s.world.count("charge 7"), s.world.count("refund 7"), k)
-		}
-	})
-
-	h.run(t, "a child started again gives a new key to what an earlier generation refunded", func(s *suite) {
-		s.world.failNext("ship", errBoom)
-		fails := true
-		var child workflow.Flow[string, string]
-		child = workflow.Define("ent", func(ctx workflow.Ctx, in string) (string, error) {
-			if in == "2" {
-				if fails {
-					return "", errBoom
-				}
-				return "ok", nil
-			}
-			if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
-				return "", err
-			}
-			ref, _ := workflow.LastCall(ctx)
-			if _, err := do(ctx, "ship", s.keyed("ship"), in); err != nil {
-				if _, uerr := do(workflow.Compensating(ctx, ref), "refund", s.keyed("refund"), in); uerr != nil {
-					return "", uerr
-				}
-			}
-			return "", child.ContinueAsNew(ctx, "2")
-		})
-		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "place", child, in) })
-		stops(s, fl, "o", "7", workflow.StatusFailed)
-		fails = false
-		s.mustReset("o", journal.ResetRequest{From: "place#0"})
-		done(s, fl, "o", "7")
-		if s.world.count("charge 7") != 2 {
-			s.Errorf("charges %d refunds %d keys %v", s.world.count("charge 7"), s.world.count("refund 7"), s.world.keysOf("charge 7"))
-		}
-	})
-
 	h.run(t, "a wait with SinceReached takes again the end a reset gave back", func(s *suite) {
 		child := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Wait(ctx, "ok", approve) }, workflow.Accepts(approve))
 		fl := workflow.Define("par", func(ctx workflow.Ctx, in string) (string, error) {

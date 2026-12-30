@@ -181,19 +181,6 @@ func storeRules(t *testing.T, h Harness) {
 		s.settle("p", s.begin(op), journal.Settlement{Abandon: true})
 	})
 
-	run("what undid an effect stays marked on it when the effect is saved again", func(s host) {
-		b := s.start("r", nil)
-		effect := journal.Record{Key: "a#0", Kind: journal.KindDo, Status: journal.StatusDone, Definite: true, Request: "i/a"}
-		s.put("r", b, effect, journal.Record{Key: "u#0", Kind: journal.KindDo, Status: journal.StatusDone, Definite: true, Request: "i/u", Compensates: "a#0"})
-		s.settle("r", b, failed)
-		s.mustReset("r", journal.ResetRequest{From: "u#0"})
-		s.put("r", s.start("r", nil), effect)
-		s.reopen()
-		marks := s.record("r", "a#0").Compensation
-		s.equal("marks", len(marks), 1)
-		s.equal("by", fmt.Sprint(marks[0].By, marks[0].Outcome), fmt.Sprint("u#0", journal.UndoneDone))
-	})
-
 	// again is a child with a history, whose parent starts it again as change says.
 	again := func(s host, change func(*journal.BeginRequest)) journal.Begun {
 		p := s.start("p", nil)

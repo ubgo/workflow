@@ -85,14 +85,6 @@ func NextKey(calls ...string) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.nextKey = append(r.nextKey, calls...) })
 }
 
-// KeepCompensated says that the named effects of a ResetFrom stand, although a
-// compensation of them ran or may have: they keep their keys. An effect inside
-// a child is named by the call that leads to it ("pay#0/charge#0"): the name of
-// the call alone answers for that call only.
-func KeepCompensated(effects ...string) InlineOption {
-	return inlineFunc(func(r *inlineRun) { r.keep = append(r.keep, effects...) })
-}
-
 // inlineRun is RunInline's host: one process, children one after another.
 type inlineRun struct {
 	store     journal.InlineStore
@@ -109,7 +101,6 @@ type inlineRun struct {
 	id        RunID
 	reset     string
 	nextKey   []string
-	keep      []string
 	caller    context.Context // RunInline's own: a detached child outlives its parent's pass
 }
 
@@ -180,8 +171,8 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 func (r *inlineRun) request(ctx context.Context, d Definition, canon []byte, writer string) (journal.BeginRequest, error) {
 	req := journal.BeginRequest{Run: r.id, Dry: r.dry, Input: canon, Writer: writer}
 	switch {
-	case r.reset == "" && len(r.nextKey)+len(r.keep) > 0:
-		return req, fmt.Errorf("%w: NextKey and KeepCompensated say something about a reset: they need ResetFrom", ErrMisuse)
+	case r.reset == "" && len(r.nextKey) > 0:
+		return req, fmt.Errorf("%w: NextKey says something about a reset: it needs ResetFrom", ErrMisuse)
 	case r.reset != "" && (r.id == "" || r.dry):
 		return req, fmt.Errorf("%w: ResetFrom needs RunIDOf, and a rehearsal is never reset", ErrMisuse)
 	case r.id != "":
@@ -233,7 +224,7 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 	}
 	told := b.Changes
 	err = r.leased(ctx, req.Run, b.Lease, nil, nil, func() error {
-		changes, err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, NextKey: r.nextKey, KeepCompensated: r.keep, Now: r.clock.Now(), Inline: true})
+		changes, err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, NextKey: r.nextKey, Now: r.clock.Now(), Inline: true})
 		if err != nil {
 			_, _ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
 			return err

@@ -22,13 +22,14 @@ type Stand struct {
 	Record Record
 	// Done: it happened. Else nobody knows whether it did.
 	Done bool
-	// GivenBack: every compensation of it is known done, and no operator said
-	// since that it stands.
+	// GivenBack: every compensation of it is known done.
 	GivenBack bool
 	// Reached: a later attempt made the same request again, or ran the same
 	// body to where it had its effect.
 	Reached bool
 	Pruned  bool
+
+	sent string // the key it was asked for under, "" when nothing matches it
 }
 
 // Body reports whether it is the work of a body.
@@ -63,13 +64,19 @@ func (v View) Stands() []Stand {
 				continue
 			}
 			x := at
-			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, r.givenBack(s)
+			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.givenBack(r, s)
 			x.Reached = r.Request != "" && later[r.Request]
+			if r.matched() {
+				x.sent = key(r)
+			}
 			out = append(out, x)
 		}
 		if end := s.Trace(); end == BodyDone || end == BodyUnknown && !(s.BodyKeyed && no[s.BodyKey]) {
 			x := at
 			x.Done, x.Reached = end == BodyDone, !bodies.missed(s)
+			if s.BodyKeyed {
+				x.sent = s.BodyKey
+			}
 			out = append(out, x)
 		}
 		for _, r := range s.Records {
@@ -84,10 +91,10 @@ func (v View) Stands() []Stand {
 }
 
 // givenBack reports whether an effect of a stretch was: every compensation of
-// it is known done, and no operator said since that it stands.
-func (r Record) givenBack(s Stretch) bool {
-	u, undone := undoneBy(r, s.Records, s.Attempt)
-	return undone && !u.unknown()
+// it is known done.
+func (v View) givenBack(r Record, s Stretch) bool {
+	w := v.word(r, s)
+	return w.said && !w.unsure
 }
 
 // matched reports whether the call sent a key that a later answer can be
@@ -123,22 +130,27 @@ func (s RunStatus) live() bool {
 // a word speaks for"). The zero word speaks for nothing.
 type word struct {
 	said   bool
-	given  time.Time // when it was first made
+	given  time.Time // when it was first made; of several, the last of them
+	from   time.Time // of several, when the first of them was
 	unsure bool      // nobody knows whether it did its work
 	always bool      // the run is itself one that undid something, so it is judged with that
+	by     string    // the call that says it
+	last   string    // the call that was made at given
 }
 
 // word is what the compensations of effect r, a record of stretch s, say.
-func (r Record) word(s Stretch) word {
-	u, undone := undoneBy(r, s.Records, s.Attempt)
-	if !undone {
-		return word{}
-	}
-	w := word{said: true, unsure: u.unknown()}
-	for _, m := range u.marks {
-		if m.Started.After(w.given) {
-			w.given = m.Started
+func (v View) word(r Record, s Stretch) (w word) {
+	for _, u := range v.undoneBy(r, s) {
+		if !w.said || u.first.After(w.given) {
+			w.given, w.last = u.first, place(v.Generation, u.where, u.Key)
 		}
+		if !w.said || u.first.Before(w.from) {
+			w.from = u.first
+		}
+		if !w.said || u.state == UndoneUnknown && !w.unsure {
+			w.by = place(v.Generation, u.where, u.Key)
+		}
+		w.said, w.unsure = true, w.unsure || u.state == UndoneUnknown
 	}
 	return w
 }
@@ -147,6 +159,16 @@ func (r Record) word(s Stretch) word {
 // word was given, so nothing of it changed since.
 func (w word) speaksFor(v View) bool {
 	return w.always || w.said && v.Status != RunRunning && !v.LastPass.After(w.given)
+}
+
+// about is the word about what the run itself did, of which it speaks. When the
+// run was at it between two compensations, only the later can have given that
+// back, and nobody can say whether it did.
+func (w word) about(v View) word {
+	if w.said && !w.always && v.LastPass.After(w.from) {
+		w.unsure, w.by = true, w.last
+	}
+	return w
 }
 
 // Standing is one Stand of a run or of a run below it, or a run there that may
@@ -164,6 +186,7 @@ type Standing struct {
 	// call above: UndoneDone (it was given back), UndoneUnknown (nobody knows),
 	// or "" when none speaks for it.
 	Word Undone
+	By   string // the call that is that compensation, by its path; "" without a Word
 
 	running bool // Live, and a pass has it
 }
@@ -200,13 +223,17 @@ func standings(read ReadRun, run RunID, at string, above word, stops bool, yield
 	if !above.speaksFor(v) {
 		above = word{}
 	}
-	over := func(r Record, s Stretch) word { // what speaks for a call of the run
+	over := func(r Record, s Stretch, above word) word { // what speaks for a call of the run
 		last := s.Attempt == v.Attempt
 		switch {
 		case last && above.always:
 			return above
 		case v.tried(r, s):
-			return r.word(s)
+			w := v.word(r, s)
+			if w.said && at != "" {
+				w.by, w.last = at+"/"+w.by, at+"/"+w.last
+			}
+			return w
 		case last:
 			return above
 		}
@@ -218,11 +245,11 @@ func standings(read ReadRun, run RunID, at string, above word, stops bool, yield
 			continue
 		}
 		x := Standing{Stand: s, Run: run, Path: at, Generations: v.Generation}
-		switch w := over(r, v.part(s.Generation, s.Attempt)); {
+		switch w := over(r, v.part(s.Generation, s.Attempt), above.about(v)); {
 		case w.unsure:
-			x.Word = UndoneUnknown
+			x.Word, x.By = UndoneUnknown, w.by
 		case w.said:
-			x.Word = UndoneDone
+			x.Word, x.By = UndoneDone, w.by
 		}
 		if err := yield(x); err != nil {
 			return err
@@ -239,19 +266,25 @@ func standings(read ReadRun, run RunID, at string, above word, stops bool, yield
 			if r.Compensates != "" {
 				continue
 			}
-			name := place(v.Generation, s.Generation, r.Key)
-			if r.Kind == KindSpawn {
-				name += "/" + shortItem(v.as(s).links(r), l.Identity)
-			}
-			if at != "" {
-				name = at + "/" + name
-			}
-			if err := standings(read, l.Run, name, over(r, s), stops && i == 0 && !v.Status.Ended() && !l.Detached, yield); err != nil {
+			if err := standings(read, l.Run, v.pathTo(at, s, l), over(r, s, above), stops && i == 0 && !v.Status.Ended() && !l.Detached, yield); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// pathTo is the path to child l of stretch s, of a run at the path at.
+func (v View) pathTo(at string, s Stretch, l ChildLink) string {
+	r := s.record(l.Record)
+	name := place(v.Generation, s.Generation, r.Key)
+	if r.Kind == KindSpawn {
+		name += "/" + shortItem(v.as(s).links(r), l.Identity)
+	}
+	if at != "" {
+		name = at + "/" + name
+	}
+	return name
 }
 
 // record is a call of the stretch, with its key alone when it is not there.
@@ -266,7 +299,7 @@ func (s Stretch) record(key string) Record {
 // of its stretch s, whatever became of it. What it counted as given back its
 // caller did not hear of, so no word of the caller is about it.
 func (v View) tried(r Record, s Stretch) bool {
-	return len(r.Compensation) > 0 || slices.ContainsFunc(v.stretches(), func(x Stretch) bool {
+	return slices.ContainsFunc(v.stretches(), func(x Stretch) bool {
 		return x.Instance == s.Instance && r.Attempt <= x.Attempt && x.Attempt <= s.Attempt &&
 			slices.ContainsFunc(x.Records, func(c Record) bool { return c.Compensates == r.Key && r.Key != "" })
 	})

@@ -59,6 +59,7 @@ type pass struct {
 	signals   []keptSignal
 	counts    map[string]int  // uses of each id
 	equal     map[string]int  // equal requests per kind, id and input
+	items     map[string]bool // the identities of every Spawn item this attempt has
 	branchIDs map[string]bool // ids used inside a branch
 	pending   map[string]bool // saved records not reached yet
 	reached   map[string]bool
@@ -432,6 +433,12 @@ func (p *pass) put(r journal.Record) error {
 		r.Codec = p.codec.Name()
 	}
 	p.mu.Lock()
+	if old, made := p.recs[r.Key]; (r.Kind == journal.KindRun && !made || r.Request != "" && old.Request != r.Request) && !r.ReadOnly && !r.NoEffect {
+		if err := p.another(r.Key, r.Compensates, r.Request); err != nil {
+			p.mu.Unlock()
+			return p.halt(fmt.Errorf("%w: %w", ErrChanged, err))
+		}
+	}
 	err := p.req.Journal.Put(p.store, p.req.Run, p.req.Lease, r)
 	if err == nil {
 		r.Input = nil
@@ -628,20 +635,52 @@ func unsealedError(err error) error {
 	return errors.New("the call ran and its result could not be sealed: " + err.Error())
 }
 
-// forgotten reports an effect that an earlier attempt's compensation undid, or
-// may have, on a path that does not compensate it again: the run would end as
-// if the effect stood (p.mu held).
+// forgotten reports what earlier attempts gave back, or may have, on a path that
+// does not give it back again: the run would end as if the effect stood (p.mu
+// held). What a run below a compensation did before is not asked for: its flow
+// decides what is left to undo.
 func (p *pass) forgotten() error {
-	recs := slices.SortedFunc(maps.Values(p.recs), func(a, b journal.Record) int { return int(a.Seq - b.Seq) })
-	e, c, found := journal.Uncompensated(recs)
-	if !found {
+	for _, o := range p.run.Owed {
+		if o.Effect != "" && !p.isMade(o) {
+			return owes(o, "the code would now end as if "+o.Effect+" stood")
+		}
+	}
+	return nil
+}
+
+// isMade reports whether this attempt made an owed call again (p.mu held).
+func (p *pass) isMade(o journal.OwedCall) bool {
+	if o.Request == "" {
+		return false
+	}
+	return p.items[o.Request] || slices.ContainsFunc(slices.Collect(maps.Values(p.recs)), func(r journal.Record) bool { return r.Request == o.Request })
+}
+
+func owes(o journal.OwedCall, what string) error {
+	of := "what " + o.Effect + " did"
+	if o.Effect == "" {
+		of = "something for a run above"
+	}
+	return fmt.Errorf("%w: %s of attempt %d gave back %s, or may have, and %s: a compensation is made again as it was, or not at all, so fix the code or its input, or start a new run once the provider shows what was given back", journal.ErrUnsettled, o.Key, o.Attempt, of, what)
+}
+
+// another refuses a call that gives something back beside what an earlier attempt
+// gave back, or may have, while that is not made again yet: a refund of 85 beside
+// one of 90 nobody knows about (p.mu held). asks are the requests it makes.
+func (p *pass) another(key, undoes string, asks ...string) error {
+	mine := func(o journal.OwedCall) bool { return o.Effect == "" || o.Effect == undoes }
+	left := slices.DeleteFunc(slices.Clone(p.run.Owed), func(o journal.OwedCall) bool {
+		return !mine(o) || p.isMade(o) || o.Request != "" && slices.Contains(asks, o.Request)
+	})
+	if len(left) == 0 {
 		return nil
 	}
-	how := "undid"
-	if c.Outcome == journal.UndoneUnknown {
-		how = "may have undone"
+	for _, a := range asks {
+		if !slices.ContainsFunc(p.run.Owed, func(o journal.OwedCall) bool { return mine(o) && o.Request == a && a != "" }) {
+			return owes(left[0], key+" now asks for something else")
+		}
 	}
-	return fmt.Errorf("%w: %s of attempt %d %s %s, and the code would now end as if it stood: reset from %s, or reset with KeepCompensated naming it when it does stand", ErrChanged, c.By, c.Attempt, how, e.Key, e.Key)
+	return nil
 }
 
 // givesBack reports whether a pass that stopped at this fault gives its run

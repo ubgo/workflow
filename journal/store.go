@@ -138,13 +138,13 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 			input := r.Input
 			old := st.Calls[r.Key]
 			if old != nil {
-				r.Seq, r.Compensation = old.Record.Seq, old.Record.Compensation
+				r.Seq = old.Record.Seq
 				if input == nil {
 					input = old.Input
 				}
 			} else {
 				st.Seq++
-				r.Seq, r.Compensation = st.Seq, nil
+				r.Seq = st.Seq
 			}
 			if r.Compensates != "" && s.opt.stamps { // compared with when runs ended, which is read from the same clock
 				r.Started = s.opt.Now()
@@ -382,7 +382,7 @@ func (st *RunState) begun() Begun {
 		e := st.BodyErrs[n-1]
 		last = &e
 	}
-	return Begun{BodyErr: last, BodyCut: st.BodyCut, Status: st.Status, DueAt: st.DueAt, Count: len(st.Calls) + len(st.Signals), Declines: copyMap(st.Declines), Instance: st.Instance,
+	return Begun{Owed: st.owed(), BodyErr: last, BodyCut: st.BodyCut, Status: st.Status, DueAt: st.DueAt, Count: len(st.Calls) + len(st.Signals), Declines: copyMap(st.Declines), Instance: st.Instance,
 		FirstInstance: st.FirstInstance, Generation: st.Generation, Attempt: st.Attempt, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
 		KeyHash: st.KeyHash, Input: st.Input, Codec: st.InputCodec, Writer: st.Writer, OutputCodec: st.OutputCodec, Dry: st.Dry, Labels: copyMap(st.Labels), BodyTries: st.BodyTries,
 		BodySnoozes: st.BodySnoozes, BodyReclaims: st.BodyReclaims, BodyStarted: st.BodyStarted, TimeoutFrom: st.TimeoutFrom,

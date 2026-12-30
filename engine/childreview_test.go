@@ -142,8 +142,14 @@ func TestReviewCompensatedContinuedChild(t *testing.T) {
 		ok.Store(true)
 		re := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "courier#0"})
 		t.Logf("continued=%v: %v; reset %v", cont, e1, re)
-		if re != nil {
-			t.Errorf("continued=%v: a reset over a child fully compensated by its parent: %v", cont, re)
+		var no *journal.ForwardError
+		if !errors.As(re, &no) {
+			t.Fatalf("continued=%v: a reset over a refund: %v", cont, re)
+		}
+		for _, e := range no.Effects {
+			if e.State != journal.EffectGivenBack {
+				t.Errorf("continued=%v: the child was fully compensated by its parent, and the list says %v", cont, e)
+			}
 		}
 	}
 }

@@ -20,7 +20,9 @@ import (
 
 // gen is a random life of an order over three levels: the payment child has a
 // saga of its own, may continue as new and may spawn; the operator may keep done
-// children, change the cart, and say that a customer paid by phone.
+// children and change the cart. Where the order goes no further he knows only what
+// the refusal lists: he gives back what stands by it, and makes a new order, which
+// charges the same labels again.
 type gen struct {
 	t     *testing.T
 	r     *rand.Rand
@@ -31,7 +33,8 @@ type gen struct {
 	seed  int64
 	dead  bool
 	nets  map[string]string // the answer a key has for good
-	done  map[string]bool   // refunds the provider made
+	order workflow.RunID    // the order in hand
+	made  int               // how many there were
 	paid  []*gsend
 	run   workflow.RunID // the payment that runs
 	try   int
@@ -41,10 +44,10 @@ type gen struct {
 }
 
 type gsend struct {
-	key, label, by string
-	run, leaf      workflow.RunID
-	try, leafTry   int
-	acted, back    bool
+	key, label   string
+	run, leaf    workflow.RunID
+	try, leafTry int
+	acted, back  bool
 }
 
 func (g *gen) l(s string, a ...any) { g.log = append(g.log, fmt.Sprintf(s, a...)) }
@@ -127,11 +130,10 @@ func (g *gen) refund(key, by string, kid workflow.RunID) error {
 	}
 	for _, s := range of {
 		if !s.back {
-			s.back, s.by = true, by
+			s.back = true
 		}
 	}
 	g.nets[key] = "ok"
-	g.done[g.scope(by, kid)] = true
 	if x == 2 {
 		g.l("  %s: refunded, reply lost", by)
 		return errLost
@@ -152,7 +154,7 @@ func (g *gen) chance(ctx workflow.Ctx, id string, n int) error {
 }
 
 func (g *gen) payNow() (workflow.RunID, int) {
-	v, _ := g.st.View(bg, "o")
+	v, _ := g.st.View(bg, g.order)
 	for _, l := range slices.Backward(linked(v, "pay#0")) {
 		if l.Record == "pay#0" {
 			c, _ := g.st.View(bg, l.Run)
@@ -211,11 +213,6 @@ func (g *gen) kid(run workflow.RunID, call string) workflow.RunID {
 		}
 	}
 	return ""
-}
-
-func (g *gen) scope(by string, run workflow.RunID) string {
-	v, _ := g.st.View(bg, run)
-	return fmt.Sprint(by, " ", run, " ", v.Attempt)
 }
 
 func (g *gen) ofPay() []*gsend { run, _ := g.payNow(); return g.ofKid(run) }
@@ -374,82 +371,21 @@ func (g *gen) flow() workflow.Flow[string, string] {
 func (g *gen) read(id workflow.RunID) (journal.View, error) { return g.st.View(bg, id) }
 
 func (g *gen) reset(req journal.ResetRequest) error {
-	b, err := g.st.Begin(bg, journal.BeginRequest{Run: "o", Operator: true, Now: time.Now()})
+	b, err := g.st.Begin(bg, journal.BeginRequest{Run: g.order, Operator: true, Now: time.Now()})
 	if err != nil {
 		return err
 	}
 	req.Now, req.Inline = time.Now(), true
-	v, _ := g.st.View(bg, "o")
-	p, perr := journal.PlanReset(v, req, g.read)
-	if _, err = g.st.Reset(bg, "o", b.Lease, req); err != nil {
-		_, _ = g.st.Settle(bg, b.Lease, journal.Settlement{Run: "o", Abandon: true, Now: time.Now()})
+	v, _ := g.st.View(bg, g.order)
+	_, perr := journal.PlanReset(v, req, g.read)
+	if _, err = g.st.Reset(bg, g.order, b.Lease, req); err != nil {
+		_, _ = g.st.Settle(bg, b.Lease, journal.Settlement{Run: g.order, Abandon: true, Now: time.Now()})
 	}
 	if fmt.Sprint(perr) != fmt.Sprint(err) {
 		g.fault("plan differs", "plan %v, reset %v", perr, err)
 	}
-	g.l("== reset from %s next %q keep %q keepdone %v (unsafe %v): %v", req.From, req.NextKey, req.KeepCompensated, req.KeepDone, p.Unsafe, err)
+	g.l("== reset from %s next %q keepdone %v: %v", req.From, req.NextKey, req.KeepDone, err)
 	return err
-}
-
-func up(v journal.View) workflow.RunID { return v.Run }
-
-func matchesItem(l journal.ChildLink, item string) bool {
-	hash, k, _ := strings.Cut(item, "#")
-	h, n, _ := strings.Cut(l.Identity[strings.LastIndex(l.Identity, "/")+1:], "#")
-	return strings.HasPrefix(h, hash) && k == n
-}
-
-// named is what a KeepCompensated name is about: who refunds it, and the run.
-func (g *gen) named(name string) (by string, run workflow.RunID) {
-	run = "o"
-	gn := 0
-	var spawn []journal.ChildLink
-	segs := strings.Split(name, "/")
-	for _, s := range segs {
-		v, err := g.st.View(bg, run)
-		if err != nil {
-			return "", ""
-		}
-		if n, err := strconv.Atoi(strings.TrimPrefix(s, "g")); err == nil && !strings.Contains(s, "#") {
-			gn = n
-			continue
-		}
-		if strings.HasPrefix(s, "card#") {
-			return "own", run
-		}
-		kids := linked(v, s)
-		if gn > 0 && gn != v.Generation {
-			for _, p := range v.Past {
-				if p.Continued && p.Generation == gn {
-					kids = p.Children
-				}
-			}
-		}
-		gn = 0
-		if spawn != nil {
-			kids = spawn
-		}
-		by = map[bool]string{true: "void", false: "back"}[strings.HasPrefix(s, "pay#")]
-		run = ""
-		if strings.HasPrefix(s, "charges#") {
-			run, spawn = up(v), kids
-			continue
-		}
-		for _, k := range slices.Backward(kids) {
-			if k.Record == s || spawn != nil && matchesItem(k, s) {
-				run = k.Run
-				break
-			}
-		}
-		if about := g.asksAbout(); by == "void" && len(about) > 0 { // the question says which cart's payment
-			run = about[0]
-		}
-		spawn = nil
-		if run == "" { // the call was moved: its run is the call's newest
-			return "", ""
-		}
-	}
-	return by, run
 }
 
 var asksOf = regexp.MustCompile(`\((r_\w+)\)`)
@@ -472,7 +408,7 @@ func (g *gen) leads(run workflow.RunID) bool {
 
 // asksAbout are the payments the question in hand is about.
 func (g *gen) asksAbout() []workflow.RunID {
-	v, _ := g.st.View(bg, "o")
+	v, _ := g.st.View(bg, g.order)
 	kids := slices.Clone(v.Children)
 	for _, p := range v.Past {
 		kids = append(kids, p.Children...)
@@ -486,28 +422,17 @@ func (g *gen) asksAbout() []workflow.RunID {
 	return out
 }
 
-// answer does what a question says, word for word: the last request keeps what
-// was not undone, the first one makes it all again.
+// answer does what a question says, word for word: a person gives back what
+// stands of the payments it is about, and they are made again.
 func (g *gen) answer(was journal.ResetRequest, asked error) journal.ResetRequest {
 	g.about = nil
 	for _, m := range asksOf.FindAllStringSubmatch(asked.Error(), -1) {
 		g.about = append(g.about, workflow.RunID(m[1]))
 	}
 	defer func() { g.about = nil }()
-	first, last, two := strings.Cut(asked.Error(), ", or with ")
-	made := wayOn(g.t, errors.New(first))
-	if two {
-		stood := wayOn(g.t, fmt.Errorf("reset from %s with %s", made.From, last))
-		if !slices.ContainsFunc(stood.KeepCompensated, func(k string) bool {
-			by, run := g.named(k)
-			return !slices.Contains(was.KeepCompensated, k) && g.done[g.scope(by, run)]
-		}) {
-			g.n["~kept"]++
-			return stood
-		}
-	}
+	made := wayOn(g.t, asked)
 	if slices.ContainsFunc(made.NextKey, func(k string) bool { return strings.HasPrefix(k, "pay#") && !slices.Contains(was.NextKey, k) }) {
-		pays := map[workflow.RunID]bool{} // everything of them is made again: a person gives back what stands
+		pays := map[workflow.RunID]bool{}
 		for _, run := range g.asksAbout() {
 			pays[run] = true
 		}
@@ -517,7 +442,7 @@ func (g *gen) answer(was journal.ResetRequest, asked error) journal.ResetRequest
 		}
 		for _, s := range g.paid {
 			if s.acted && !s.back && pays[s.run] {
-				s.back, s.by = true, "hand"
+				s.back = true
 			}
 		}
 		g.l("(a person gives back what stands)")
@@ -525,10 +450,53 @@ func (g *gen) answer(was journal.ResetRequest, asked error) journal.ResetRequest
 	return made
 }
 
-var useless = regexp.MustCompile(`KeepCompensated names "([^"]+)", which no compensation`)
+// newOrder gives the order up. What the refusal lists as standing, or perhaps,
+// is given back by hand; a charge it forgot is made twice by the next order.
+func (g *gen) newOrder(no *journal.ForwardError) {
+	for _, e := range no.Effects {
+		of := g.at(func(s *gsend) bool { return s.leaf == e.Run && s.leafTry == e.Attempt })
+		if e.State == journal.EffectGivenBack {
+			if slices.ContainsFunc(of, func(s *gsend) bool { return !s.back }) {
+				g.fault("list", "it says %s, and the charge stands: %v", e, no)
+			}
+			continue
+		}
+		for _, s := range of {
+			s.back = true
+		}
+	}
+	g.made++
+	g.order = workflow.RunID("o" + strconv.Itoa(g.made))
+	g.n["~new order"]++
+	g.l("(by the list, a person gives back what stands, and makes order %s)", g.order)
+}
+
+// onward does what a refusal over a refund says: one of its resets, which must
+// work, or a new order.
+func (g *gen) onward(no *journal.ForwardError) bool {
+	for _, w := range no.Ways {
+		from, ok := strings.CutPrefix(w, "reset from ")
+		if !ok || g.r.Intn(2) == 0 {
+			continue
+		}
+		from, _, _ = strings.Cut(from, ",")
+		if err := g.reset(journal.ResetRequest{From: from}); err != nil {
+			g.fault("way on", "%q is refused: %v", w, err)
+			return false
+		}
+		g.n["~by its way on"]++
+		return true
+	}
+	g.newOrder(no)
+	return true
+}
 
 func (g *gen) operate() bool {
-	v, err := g.st.View(bg, "o")
+	var no *journal.ForwardError
+	if errors.As(g.asked, &no) {
+		return g.onward(no)
+	}
+	v, err := g.st.View(bg, g.order)
 	if err != nil {
 		g.fault("view", "%v", err)
 		return false
@@ -547,73 +515,16 @@ func (g *gen) operate() bool {
 	if g.asked != nil {
 		req = g.answer(journal.ResetRequest{}, g.asked)
 	}
-	var phone map[string][]*gsend
-	phoned := ""
-	all := journal.ResetRequest{From: journal.FromStart}
-	if req.From == journal.FromBody {
-		all.From = req.From
-	}
-	_, open := journal.PlanReset(v, all, g.read)
-	if g.asked == nil && g.r.Intn(3) == 0 && !strings.Contains(fmt.Sprint(open), "nobody knows") { // the customer paid something again by phone
-		q := req
-		q.KeepCompensated = []string{"nothing#0"}
-		_, err := journal.PlanReset(v, q, g.read)
-		if _, names, ok := strings.Cut(fmt.Sprint(err), "it can name "); ok {
-			ns := strings.Split(names, ", ")
-			name := ns[g.r.Intn(len(ns))]
-			by, run := g.named(name)
-			var again []*gsend
-			for _, s := range g.ofKid(run) {
-				if s.back && strings.HasPrefix(s.by, by) {
-					again = append(again, s)
-				}
-			}
-			if req.KeepDone && strings.Contains(name, "/") {
-				again = nil
-			}
-			if len(again) > 0 {
-				phone = map[string][]*gsend{name: again}
-				req.KeepCompensated = []string{name}
-				for _, s := range again {
-					s.back = false
-				}
-				sc := g.scope(by, run)
-				delete(g.done, sc)
-				phoned = sc
-				g.l("the customer pays %s by phone", name)
-			}
-		}
-	}
-	unphone := func(all bool) {
-		for n, ss := range phone {
-			if all || !slices.Contains(req.KeepCompensated, n) {
-				for _, s := range ss {
-					s.back = true
-				}
-				g.done[phoned] = true
-				g.l("(gets %s back)", n)
-				delete(phone, n)
-			}
-		}
-	}
 	for range 14 {
 		err := g.reset(req)
 		if err == nil {
-			if len(phone) > 0 {
-				g.n["~phone"]++
-			}
 			return true
+		}
+		if errors.As(err, &no) {
+			return g.onward(no)
 		}
 		if errors.Is(err, workflow.ErrRunEnded) {
 			return false
-		}
-		if m := useless.FindStringSubmatch(err.Error()); m != nil {
-			req.KeepCompensated = slices.DeleteFunc(slices.Clone(req.KeepCompensated), func(k string) bool { return k == m[1] })
-			if len(req.KeepCompensated) == 0 {
-				req.KeepCompensated = nil
-			}
-			unphone(false)
-			continue
 		}
 		if !firstOffer.MatchString(err.Error()) {
 			g.fault("refused", "%v", err)
@@ -623,7 +534,6 @@ func (g *gen) operate() bool {
 		was := req
 		req = g.answer(was, err)
 		req.KeepDone = was.KeepDone
-		unphone(false)
 	}
 	g.fault("no way on", "after 14 answers")
 	return false
@@ -632,7 +542,7 @@ func (g *gen) operate() bool {
 // otherCart reports whether the order's cart changed in its last two attempts
 // that had one: then the plan could not know which child the call asks for.
 func (g *gen) otherCart() bool {
-	v, _ := g.st.View(bg, "o")
+	v, _ := g.st.View(bg, g.order)
 	cart, seen := "", map[string]bool{}
 	for _, s := range append(slices.Clone(v.Past), journal.Stretch{Records: v.Records}) {
 		for _, r := range s.Records {
@@ -649,13 +559,14 @@ func (g *gen) live() {
 	g.conf.months, g.conf.saga, g.conf.void = 1+g.r.Intn(3), g.r.Intn(3), g.r.Intn(5)
 	g.conf.shape, g.conf.inSaga, g.conf.job = g.r.Intn(4), g.r.Intn(2), g.r.Intn(3)
 	fl := g.flow()
-	for range 7 {
-		_, err := workflow.RunInline(bg, fl, "x", workflow.Store(g.st), workflow.RunIDOf("o"))
+	for range 10 {
+		_, err := workflow.RunInline(bg, fl, "x", workflow.Store(g.st), workflow.RunIDOf(g.order))
 		g.l("order ends: %v", err)
 		g.asked = nil
 		if errors.Is(err, journal.ErrUnsettled) {
 			g.n["~stopped"]++
-			if g.asked = err; !g.otherCart() {
+			var no *journal.ForwardError
+			if g.asked = err; !errors.As(err, &no) && !g.otherCart() {
 				g.fault("the plan did not ask", "%v", err)
 			}
 		} else if errors.Is(err, workflow.ErrChanged) {
@@ -665,6 +576,9 @@ func (g *gen) live() {
 			return
 		}
 		g.asked = nil
+		if v, err := g.st.View(bg, g.order); err != nil || v.Run == "" { // a new order, which did not begin
+			continue
+		}
 		if g.r.Intn(4) == 0 && (!g.operate() || g.dead) {
 			return
 		}
@@ -679,10 +593,15 @@ func TestMoneyLivesOverThreeLevels(t *testing.T) {
 	}
 	bad, count := map[string]string{}, map[string]int{}
 	for seed := from; seed < from+n; seed++ {
-		g := &gen{t: t, r: rand.New(rand.NewSource(seed)), st: journal.NewMemoryJournal(), seed: seed, bad: bad, n: count, nets: map[string]string{}, done: map[string]bool{}}
+		g := &gen{t: t, r: rand.New(rand.NewSource(seed)), st: journal.NewMemoryJournal(), seed: seed, bad: bad, n: count, nets: map[string]string{}, order: "o"}
 		g.live()
 	}
 	t.Log(count)
+	for _, k := range []string{"~new order", "~by its way on"} {
+		if n >= 1000 && count[k] == 0 {
+			t.Errorf("no life had %q, so nothing was proven about it", k)
+		}
+	}
 	for _, k := range slices.Sorted(maps.Keys(bad)) {
 		t.Errorf("%s, %d times: %s", k, count[k], bad[k])
 	}

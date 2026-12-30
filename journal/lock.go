@@ -83,6 +83,9 @@ type Parent struct {
 	Each     bool   `json:"each,omitempty"`
 	Counts   bool   `json:"counts,omitempty"`
 	Detached bool   `json:"detached,omitempty"`
+	// Undoing: the call that started the child compensates an effect, or the
+	// parent is itself such a run. startChild sets it.
+	Undoing bool `json:"undoing,omitempty"`
 }
 
 // Begun is what a pass is told about its run.
@@ -122,6 +125,7 @@ type Begun struct {
 	Output        []byte // when done
 	OutputCodec   string
 	Err           *SavedError
+	Owed          []OwedCall // what earlier attempts gave back, which this one makes again first
 }
 
 // Settlement ends a pass, or an operator's lease.
