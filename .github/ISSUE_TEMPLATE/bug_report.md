@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: A job, schedule or workflow did the wrong thing on a driver
+about: A flow, schedule or signal did the wrong thing
 title: "[bug] "
 labels: bug
 ---
@@ -9,29 +9,28 @@ labels: bug
 
 A clear description of the bug, and what you expected instead.
 
-**The workflow**
+**The flow**
 
-The Go that registers and enqueues it, reduced as far as it still reproduces:
+The Go that defines and starts it, reduced as far as it still reproduces:
 
 ```go
-c := memory.New() // or sqlstore.New(db, dialect), hatchet.New(...)
-err := c.Register(workflow.Workflow{
-	Name:  "...",
-	Steps: []workflow.Step{...},
+flow := workflow.Define("...", func(ctx workflow.Ctx, in Input) (Output, error) {
+	// ...
 })
-ref, err := c.Enqueue(ctx, workflow.Job{Workflow: "...", Payload: ...})
+e := engine.New(memory.New()) // or a store from sqlstore.Open(db, dialect)
+h, err := flow.Start(ctx, e, in)
 ```
 
-**Driver and backend**
+**Backend**
 
-- Driver: memory, sqlstore (SQLite, Postgres or MySQL, with version), or Hatchet (engine version)
-- Commit of `github.com/ubgo/workflow` and of any module used (`hatchet`, `otel`, `sqlstore`)
+- Backend: `RunInline`, memory, or sqlstore (SQLite or Postgres, with version and driver)
+- Version or commit of `github.com/ubgo/workflow` and of any module used (`sqlstore`, `otel`, `admin`)
 - Go version, from `go version`
 - OS and architecture
 
-**Does it reproduce on the memory driver?**
+**Does it reproduce on the memory backend?**
 
-If it happens on one driver only, say which; that usually locates the problem faster than the description does.
+If it happens on one backend only, say which; that usually locates the problem faster than the description does.
 
 **Does `task check` pass on your clone?**
 

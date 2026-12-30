@@ -6,14 +6,9 @@ import (
 	"time"
 )
 
-// Extended is the Parser of the extended dialect (ParseExtended), ready to
-// pass where a driver takes a cron.Parser:
-//
-//	c := memory.New(memory.WithCronParser(cron.Extended))
-//
-// It is opt-in: a schedule written in it runs only on drivers built with
-// it (memory, sqlstore and redis through their WithCronParser); an engine
-// with its own five-field dialect (Hatchet) refuses the expressions.
+// Extended is ParseExtended as a Parser, ready to pass where code takes
+// one. workflow.Schedule does not: it reads expressions with Parse and
+// refuses the ones only this dialect knows.
 //
 //ds:def id=cron-extended-b3hq94dx owner=@khanakia stability=stable
 var Extended Parser = ParseExtended

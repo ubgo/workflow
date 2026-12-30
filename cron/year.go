@@ -43,11 +43,8 @@ var yearField = field{name: "year", min: MinYear, max: MaxYear}
 // expression with numeric weekdays fails at parse time instead of firing
 // a day off. Day names (MON-FRI) mean the same in both.
 //
-// It is opt-in and never auto-detected. Pass it where a driver takes a
-// Parser (memory.WithCronParser, the SQL and Redis drivers'
-// WithCronParser) and leave Schedule.Seconds unset: the seconds flag
-// selects ParseSeconds and would refuse seven fields. An engine with its
-// own cron dialect (Hatchet) still refuses the expressions.
+// It is opt-in and never auto-detected. Call it yourself for the next fire;
+// workflow.Schedule reads expressions with Parse and refuses seven fields.
 //
 // DST is handled as by ParseSeconds; a fire time belongs to the year it
 // falls in on the schedule's zone.

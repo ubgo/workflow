@@ -30,6 +30,6 @@ Once releases exist, fixes are applied to the latest `v0.x`; under SemVer a `v0.
 
 ## Scope
 
-In scope: a job payload, step output, signal payload or schedule input reaching SQL text instead of a bound parameter in `sqlstore` or `sqlstore/outbox`; a run, lease or lock claimed by two workers when the driver declares it is claimed once; a payload sealed by `middleware.WithCodec` that leaves the process unsealed.
+In scope: an input, result, signal or schedule input reaching SQL text instead of a bound parameter in `sqlstore` or `sqlstore/outbox`; a run, lease or lock claimed by two workers when the backend says it is claimed once; a value sealed by `codec.Encrypted` that leaves the process unsealed.
 
 Out of scope: what a step handler does with its payload, which is application code, and the security of the backend itself (the database server, the Hatchet engine) and of its credentials.

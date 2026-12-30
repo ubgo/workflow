@@ -23,7 +23,7 @@ A job with a credential is refused with an error matching [`workflow.ErrSecretIn
 ```go
 _, err = c.Enqueue(ctx, workflow.Job{
 	Workflow: "sync-shop",
-	Payload:  []byte(`{"shop":"acme","api_key":"shpat_live_value","note":"-----BEGIN RSA PRIVATE KEY-----"}`),
+	Payload:  []byte(`{"shop":"acme","api_key":"shpat_live_value","note":"<the first line of a PEM key>"}`),
 })
 fmt.Println(" ", err)
 fmt.Println("  ErrSecretInPayload:", errors.Is(err, workflow.ErrSecretInPayload), "ErrInvalid:", errors.Is(err, workflow.ErrInvalid))

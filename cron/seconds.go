@@ -13,11 +13,9 @@ import (
 // what they mean to Parse; a macro fires at second 0.
 //
 // It is opt-in and never auto-detected, because six fields are ambiguous:
-// some dialects put seconds first, while others put a year last. Pass it where a driver takes a Parser
-// (memory.WithCronParser and the SQL driver's WithCronParser); an engine
-// with its own five-field dialect (Hatchet) still refuses the
-// expressions, so a schedule written for it is no longer portable to
-// every driver.
+// some dialects put seconds first, while others put a year last. Call it
+// yourself for the next fire; workflow.Schedule reads expressions with Parse
+// and refuses six fields.
 //
 // DST follows the minute the seconds belong to: a fixed-time minute that
 // falls in a spring-forward gap fires at the first instant after the gap
