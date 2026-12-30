@@ -146,7 +146,14 @@ func TestHandover(t *testing.T) {
 	if got := states(); got != "refund:ready:1 remind:ready:1" {
 		t.Fatalf("the notes: %s", got)
 	}
+	// The hand-over died after it cancelled the refund and before it looked again.
+	if _, err := db.ExecContext(ctx, `UPDATE handovers SET state = 'asked' WHERE flow = 'refund'`); err != nil {
+		t.Fatal(err)
+	}
 	old("back", path) // called off: v0.2 has its work again
+	if got := states(); got != "refund:back:1 remind:back:1" {
+		t.Fatalf("the notes after the way back: %s", got)
+	}
 	if runs, err := left(ctx, db); err != nil || runs["scheduled"] != 1 || runs["scheduled"]+runs["pending"]+runs["active"] != 2 {
 		t.Fatalf("after the way back: %v, %v", runs, err)
 	}

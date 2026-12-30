@@ -211,8 +211,8 @@ The clock is read in a `Run`, since a flow must [decide only on what is saved](.
 
 1. Close the web handlers and stop all old workers.
 2. Start the last old worker with the hand-over, and wait until it stops by itself.
-3. Check: `left` from [the change-over](moving-from-v0.2.md#the-change-over-on-a-database) is empty, and every note is `ready` or `over`.
-4. Start one new worker, let it take over, then start the rest. Now every note is `taken` or `over`, and the shop opens.
+3. Check: `left` from [the change-over](moving-from-v0.2.md#the-change-over-on-a-database) is empty, and no note is `asked` or `look`.
+4. Start one new worker, let it take over, then start the rest. Now no note is `ready`, and the shop opens.
 
 ## Calling it off
 
@@ -223,6 +223,10 @@ Before step 4 Maria can still go back. The cancelled runs do not come back by th
 // takeBack starts again what was given away and not taken, when the move is
 // called off. A refund gets its full three days again.
 func takeBack(ctx context.Context, c *sqlstore.Client, db *sql.DB) error {
+	// giveAway may have died after a cancel, with the note not ready yet.
+	if err := confirm(ctx, c, db); err != nil {
+		return err
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -245,6 +249,8 @@ func takeBack(ctx context.Context, c *sqlstore.Client, db *sql.DB) error {
 }
 ```
 
+It confirms first. If the hand-over died right after a cancel, that note still says `asked`, and the run would be lost without this line.
+
 After step 4 the way back is the same road in the other direction: the new program gives away what waits, and the old one takes it. If you want to have that road, write and try both functions in both programs before the evening.
 
 A test goes through all of this on one file, with both versions: [handover_test.go](../../examples/moving-from-v0.2/handover_test.go).
@@ -253,7 +259,7 @@ A test goes through all of this on one file, with both versions: [handover_test.
 
 - **`StartedAt` for the end of a wait.** In v0.2 it is empty when the wait is the first step. Count from `EnqueuedAt` then, as above. If steps come before the wait, `StartedAt` is a little too early when one of them was tried again.
 - **A `Timeout` of 0.** It means "wait for ever". When the time is over, use a second instead.
-- **Old keys.** If the old run had a key, give the new one the same, so that a second click finds it.
+- **Old keys.** If the old run had a key, give the new one the same, so that a second click finds it. If two open runs would then have one key, `takeOver` stops with `ErrExists` and takes nothing: look at the two, and set one note to `over`.
 - **No rehearsal.** Try it on a copy of the live database, with the mail and the bank switched off, and count the notes.
 
 ## Next

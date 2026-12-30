@@ -144,6 +144,10 @@ func notes(ctx context.Context, db interface {
 // takeBack starts again what was given away and not taken, when the move is
 // called off. A refund gets its full three days again.
 func takeBack(ctx context.Context, c *sqlstore.Client, db *sql.DB) error {
+	// giveAway may have died after a cancel, with the note not ready yet.
+	if err := confirm(ctx, c, db); err != nil {
+		return err
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -217,19 +221,24 @@ func run(ctx context.Context, what, path string) error {
 // shop leaves a reminder for the day after tomorrow, one that is due in a
 // second, and a refund that waits for the desk.
 func shop(ctx context.Context, c *sqlstore.Client) error {
-	now := time.Now()
-	_, err1 := c.Enqueue(ctx, workflow.Job{Workflow: "remind", Payload: []byte(`"bob"`), RunAt: now.Add(48 * time.Hour)})
-	_, err2 := c.Enqueue(ctx, workflow.Job{Workflow: "remind", Payload: []byte(`"alice"`), RunAt: now.Add(time.Second)})
-	ref, err := c.Enqueue(ctx, workflow.Job{Workflow: "refund", Payload: []byte(`"r-7"`)})
-	if err := errors.Join(err1, err2, err); err != nil {
+	_, err1 := c.Enqueue(ctx, workflow.Job{Workflow: "remind", Payload: []byte(`"bob"`), RunAt: time.Now().Add(48 * time.Hour)})
+	ref, err2 := c.Enqueue(ctx, workflow.Job{Workflow: "refund", Payload: []byte(`"r-7"`)})
+	if err := errors.Join(err1, err2); err != nil {
 		return err
 	}
 	for {
-		if st, err := c.Status(ctx, ref); err != nil || st == workflow.StatusWaiting {
+		st, err := c.Status(ctx, ref)
+		if err != nil {
 			return err
+		}
+		if st == workflow.StatusWaiting {
+			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// last, so that it is left for the hand-over however slow this machine is
+	_, err := c.Enqueue(ctx, workflow.Job{Workflow: "remind", Payload: []byte(`"alice"`), RunAt: time.Now().Add(time.Second)})
+	return err
 }
 
 func main() {
