@@ -291,6 +291,7 @@ func (r *rig) probe(t *testing.T, w way, op operation) (s *sqlrecorder.Store, he
 	} else {
 		if w.line != nil {
 			p := newProxy(t, r.engine, dsn, *w.line(op))
+			r.line = p
 			drv, dsn, heal = p.driver, p.dsn, func() bool { p.heal(); return p.fired.Load() }
 		}
 		var err error

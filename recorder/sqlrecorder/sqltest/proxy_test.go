@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // fault is how a line breaks: at the first message a client sends that
@@ -26,6 +27,7 @@ type proxy struct {
 	fault
 	driver, dsn string
 	fired, dead atomic.Bool
+	heard       atomic.Pointer[time.Time] // when the server last heard from the client whose line broke
 	l           net.Listener
 	quit        chan struct{}
 }
@@ -57,6 +59,16 @@ func newProxy(t *testing.T, e engine, dsn string, f fault) *proxy {
 	return p
 }
 
+// breaks reports whether the line breaks now: it does once. last is when its
+// client last said something the server heard.
+func (p *proxy) breaks(last *atomic.Pointer[time.Time]) bool {
+	if !p.fired.CompareAndSwap(false, true) {
+		return false
+	}
+	p.heard.Store(last.Load())
+	return true
+}
+
 // heal lets new connections through; the old ones stay dead.
 func (p *proxy) heal() { p.dead.Store(false) }
 
@@ -74,7 +86,14 @@ func (p *proxy) serve(c net.Conn, to string) {
 	if p.flood > 0 { // the server's end shall not have room for a large answer
 		_ = up.(*net.TCPConn).SetReadBuffer(64 << 10)
 	}
-	var broken atomic.Bool
+	var broken, armed atomic.Bool
+	armed.Store(p.after == nil)
+	var last atomic.Pointer[time.Time]
+	say := func(b []byte) {
+		now := time.Now()
+		last.Store(&now)
+		_, _ = up.Write(b)
+	}
 	var answer atomic.Int64 // its bytes so far
 	go func() {             // answers
 		b := make([]byte, 64<<10)
@@ -87,7 +106,7 @@ func (p *proxy) serve(c net.Conn, to string) {
 				c.Close()
 				return
 			}
-			if p.flood > 0 && answer.Add(int64(n)) > int64(p.flood) && p.fired.CompareAndSwap(false, true) {
+			if p.flood > 0 && armed.Load() && answer.Add(int64(n)) > int64(p.flood) && p.breaks(&last) {
 				broken.Store(true)
 				p.dead.Store(true)
 				return
@@ -95,7 +114,7 @@ func (p *proxy) serve(c net.Conn, to string) {
 			_, _ = c.Write(b[:n])
 		}
 	}()
-	b, armed := make([]byte, 64<<10), p.after == nil
+	b := make([]byte, 64<<10)
 	for {
 		n, err := c.Read(b)
 		if err != nil {
@@ -106,8 +125,10 @@ func (p *proxy) serve(c net.Conn, to string) {
 		}
 		answer.Store(0)
 		sent := strings.ToLower(string(b[:n]))
-		armed = armed || p.after.MatchString(sent)
-		if p.dead.Load() || armed && p.flood == 0 && p.word.MatchString(sent) && p.fired.CompareAndSwap(false, true) {
+		if !armed.Load() && p.after.MatchString(sent) {
+			armed.Store(true)
+		}
+		if p.dead.Load() || armed.Load() && p.flood == 0 && p.word.MatchString(sent) && p.breaks(&last) {
 			broken.Store(true)
 			if p.silent {
 				p.dead.Store(true)
@@ -120,7 +141,7 @@ func (p *proxy) serve(c net.Conn, to string) {
 			}
 			return
 		}
-		_, _ = up.Write(b[:n])
+		say(b[:n])
 	}
 }
 

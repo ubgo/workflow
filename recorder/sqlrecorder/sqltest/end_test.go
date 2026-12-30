@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"testing"
 	"time"
 
@@ -69,14 +70,23 @@ func TestArchivedBatchHasOneWriteTimeoutAfterTheEnd(t *testing.T) {
 }
 
 // With the default write timeout, the row a write holds is free 10 seconds
-// after its line went silent, at a statement or while the server sends.
+// after the server last heard from it, at a statement or while it sends. That
+// the server is told 10 seconds is looked at in what it is sent; the clock
+// only shows that it acts on it, with room for a busy machine.
 // (P5)
 func TestSilentLineAtTheDefaultTimeout(t *testing.T) {
 	t.Parallel()
+	told := map[string]*regexp.Regexp{
+		"postgres": regexp.MustCompile(`idle_in_transaction_session_timeout = 10000;.*'tcp_user_timeout', '10000'`),
+		"mysql":    regexp.MustCompile(`session wait_timeout = 10, session net_read_timeout = 10, session net_write_timeout = 10$`),
+	}
+	const most = 30 * time.Second
 	for name, f := range map[string]fault{"at a statement": {word: change, silent: true}, "while the server sends": {flood: 1 << 20, silent: true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			atOnce(t, func(t *testing.T, r rig) {
+				f := f
+				f.after = told[r.dialect.Name()]
 				r.body = make([]byte, 24<<20)
 				endedRun(t, r)
 				s, heal := r.probe(t, way{line: func(operation) *fault { return &f },
@@ -85,20 +95,28 @@ func TestSilentLineAtTheDefaultTimeout(t *testing.T) {
 				done := make(chan error, 1)
 				go func() { _, err := s.Prune(ctx, pruneAt, dropAfterHour); done <- err }()
 				defer func() { cancel(); <-done }()
-				time.Sleep(time.Second)
-				start := time.Now()
-				tx, err := r.db.Begin()
+				for end := time.Now().Add(most); r.line.heard.Load() == nil; time.Sleep(10 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal("the line did not go silent: the server was not told 10 seconds, or the prune did not come so far")
+					}
+				}
+				heard := *r.line.heard.Load()
+				wait, stop := context.WithDeadline(context.Background(), heard.Add(most))
+				defer stop()
+				tx, err := r.db.BeginTx(wait, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer func() { _ = tx.Rollback() }()
-				if _, err := tx.Exec(r.lockRun("a")); err != nil {
-					t.Fatal(err)
+				if _, err := tx.ExecContext(wait, r.lockRun("a")); err != nil {
+					t.Fatalf("the row is not free %s after the server last heard from the prune: %v", time.Since(heard), err)
 				}
-				took := time.Since(start)
-				if t.Logf("free after %s", took); took < time.Second || took > 11*time.Second || !heal() {
-					t.Fatalf("the row was free after %s", took+time.Second)
+				if took := time.Since(heard); took < 9*time.Second {
+					t.Fatalf("the row was free after %s", took)
+				} else {
+					t.Logf("free after %s", took)
 				}
+				heal()
 			})
 		})
 	}

@@ -26,6 +26,7 @@ type rig struct {
 	dsn     string
 	own     *sql.DB // the pool of the store a cell of the matrix looks at
 	body    []byte  // the output of a call it holds
+	line    *proxy  // what a probe put before the server
 }
 
 // eachRig runs fn on a fresh store of every server, or of the engines only
