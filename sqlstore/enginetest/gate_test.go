@@ -33,7 +33,7 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 	e := enginetest.SQLite()
 	c := &stopClock{at: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 	be := e.Open(t, e.Loc(t), sqlstore.WithClock(c)).Backend()
-	create := func() workflow.RunID {
+	create := func(ctx context.Context) workflow.RunID {
 		id := journal.NewRunID()
 		if _, err := be.Create(ctx, engine.NewRun{ID: id, Flow: "wq", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 			InputFP: "sha256:wq", Codec: "json", KeyHash: "sha256", Version: 1}); err != nil {
@@ -48,7 +48,7 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 		}
 		return r
 	}
-	create()
+	create(ctx)
 	got, _, err := be.Claim(ctx, engine.ClaimRequest{Node: "n1", Max: 1, Lease: time.Hour, Holds: []string{"codec:json"}, LiveWithin: time.Hour,
 		Flows: map[string]engine.ServedFlow{"wq": {Versions: []engine.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(got) != 1 {
@@ -58,26 +58,25 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 	const (
 		rounds = 5
 		others = 20
-		settle = 300 * time.Millisecond // by then a waiting writer is asleep in SQLite's busy loop, or in the queue
 	)
 	for round := range rounds {
 		inside, release := c.stopNext()
 		var wg sync.WaitGroup
-		wg.Go(func() { create() })
+		wg.Go(func() { create(ctx) })
 		<-inside // it holds the write lock
 		ids := make([]workflow.RunID, others)
 		for i := range ids {
-			wg.Go(func() { ids[i] = create() })
+			queued := newQueuedCtx(ctx)
+			wg.Go(func() { ids[i] = create(queued) })
+			<-queued.waits
 		}
-		time.Sleep(settle)
-		asked := &askedCtx{Context: ctx, asked: make(chan struct{})}
+		queued := newQueuedCtx(ctx)
 		wg.Go(func() {
-			if _, err := be.Renew(asked, held.Row.ID, held.Lease, time.Hour); err != nil {
+			if _, err := be.Renew(queued, held.Row.ID, held.Lease, time.Hour); err != nil {
 				t.Errorf("renew: %v", err)
 			}
 		})
-		<-asked.asked
-		time.Sleep(settle)
+		<-queued.waits
 		release()
 		wg.Wait()
 		renewed := row(held.Row.ID).LeaseEnd.Add(-time.Hour)
@@ -141,16 +140,11 @@ func TestRenewalPassesAFullPool(t *testing.T) {
 			}
 		})
 	}
-	for { // the signals that got a connection all wait on the row
+	until(t, ctx, "the signals that got a connection to wait on the row", func() bool {
 		var n int
-		if err := other.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+runsTable(e, loc)+"%'").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n >= pool-2 { // all that work may hold
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		err := other.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+runsTable(e, loc)+"%'").Scan(&n)
+		return err == nil && n >= pool-2 // all that work may hold
+	})
 	quick, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	if _, err := be.Renew(quick, held.Row.ID, held.Lease, time.Minute); err != nil {
@@ -165,16 +159,21 @@ func TestRenewalPassesAFullPool(t *testing.T) {
 	wg.Wait()
 }
 
-// askedCtx says when its Err was first read: the store's write has begun.
-type askedCtx struct {
+// queuedCtx says when its Done was first asked for. A write asks when it waits
+// for its turn, and not before: it stands in the queue then, or was let in.
+type queuedCtx struct {
 	context.Context
 	once  sync.Once
-	asked chan struct{}
+	waits chan struct{}
 }
 
-func (c *askedCtx) Err() error {
-	c.once.Do(func() { close(c.asked) })
-	return c.Context.Err()
+func newQueuedCtx(ctx context.Context) *queuedCtx {
+	return &queuedCtx{Context: ctx, waits: make(chan struct{})}
+}
+
+func (c *queuedCtx) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waits) })
+	return c.Context.Done()
 }
 
 // stopClock moves one millisecond per reading. stopNext makes the next

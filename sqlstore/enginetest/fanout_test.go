@@ -179,12 +179,7 @@ func TestFanOutSettles(t *testing.T) {
 			}()
 		}
 		wg.Wait()
-		for {
-			if settleCount(backs) >= n || ctx.Err() != nil {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+		until(t, ctx, "every run to settle", func() bool { return settleCount(backs) >= n })
 		reportSettles(t, n, "runs of their own", began, backs)
 		return
 	}

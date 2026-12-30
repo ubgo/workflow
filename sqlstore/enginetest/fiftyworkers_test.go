@@ -198,7 +198,7 @@ func fifty(t *testing.T, e enginetest.Engine) {
 		}
 		kept += sampleSlots(t, ctx, view.DB(), e, loc)
 		samples++
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond) // between two samples
 	}
 	until(t, ctx, "every run's end to be saved", func() bool { return liveRuns(t, ctx, view.DB(), e, loc) == 0 })
 	t.Logf("%d runs: started in %s, done in %s; %d samples of the store, %d times a shared key was full of runs, some backing off",

@@ -54,6 +54,7 @@ type renewals struct {
 	good    int
 	sent    time.Time     // when the last one was sent, or the claim before any
 	slowest time.Duration // the longest round trip
+	taken   time.Time     // when the last claim that took a run came back
 }
 
 func (b *watched) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.Claimed, []journal.Change, error) {
@@ -65,10 +66,11 @@ func (b *watched) Claim(ctx context.Context, req engine.ClaimRequest) ([]engine.
 	if len(out) == 0 {
 		return out, cs, err
 	}
+	back := time.Now()
 	now, nerr := b.Backend.Now(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.renewed.sent = sent
+	b.renewed.sent, b.renewed.taken = sent, back
 	for _, c := range out {
 		if nerr == nil {
 			b.claims[c.Row.ID] = append(b.claims[c.Row.ID], now)
@@ -87,7 +89,7 @@ func (b *watched) Renew(ctx context.Context, run journal.RunID, l journal.Lease,
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err == nil {
-		b.renewed = renewals{good: b.renewed.good + 1, sent: sent, slowest: max(b.renewed.slowest, time.Since(sent))}
+		b.renewed.good, b.renewed.sent, b.renewed.slowest = b.renewed.good+1, sent, max(b.renewed.slowest, time.Since(sent))
 	}
 	return cancel, err
 }
@@ -228,18 +230,6 @@ func skewFence(t *testing.T, e enginetest.Engine) {
 	}
 	<-started
 	b.start(t, ctx)
-	var takenAt time.Time
-	go func() { // note when B's claim returns the run, on this process's monotonic clock
-		for ctx.Err() == nil {
-			if c, _ := b.be.claimed(h.Ref().ID); len(c) > 0 {
-				mu.Lock()
-				takenAt = time.Now()
-				mu.Unlock()
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
 	out, err := h.Result(ctx)
 	if err != nil || out != "taken over" {
 		t.Fatalf("%q %v", out, err)
@@ -252,6 +242,7 @@ func skewFence(t *testing.T, e enginetest.Engine) {
 	if got[0].Before(end) {
 		t.Fatalf("B took the run at %s by the database's clock, before A's lease ended at %s", got[0], end)
 	}
+	takenAt := b.be.renewals().taken // on this process's monotonic clock
 	mu.Lock()
 	defer mu.Unlock()
 	if fencedAt.IsZero() || !fencedAt.Before(takenAt) {
@@ -280,24 +271,26 @@ func skewTicks(t *testing.T, e enginetest.Engine) {
 	began := time.Now()
 	a.start(t, ctx)
 	b.start(t, ctx)
-	time.Sleep(5 * time.Second)
-	ended := time.Now()
-	cancel()
 	// Each tick fired is a run carrying the tick: count the runs by tick.
 	s := e.Open(t, loc)
+	until(t, ctx, "five ticks to fire", func() bool {
+		var n int
+		err := s.DB().QueryRowContext(ctx, "SELECT COUNT(DISTINCT tick) FROM "+tableName(e, loc, "runs")+" WHERE flow = 'skew-tick'").Scan(&n)
+		return err == nil && n >= 5
+	})
+	ended := time.Now()
+	cancel()
 	rows, err := s.DB().QueryContext(context.Background(), "SELECT tick, COUNT(*) FROM "+tableName(e, loc, "runs")+" WHERE flow = 'skew-tick' GROUP BY tick")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	n := 0
 	for rows.Next() {
 		var ns, c int64
 		if err := rows.Scan(&ns, &c); err != nil {
 			t.Fatal(err)
 		}
 		at := time.Unix(0, ns)
-		n++
 		if c != 1 {
 			t.Errorf("tick %s started %d runs", at, c)
 		}
@@ -307,9 +300,6 @@ func skewTicks(t *testing.T, e enginetest.Engine) {
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
-	}
-	if n < 3 {
-		t.Fatalf("%d ticks in five seconds of an every-second schedule", n)
 	}
 }
 

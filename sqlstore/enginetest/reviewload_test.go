@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
@@ -262,13 +263,15 @@ func TestReserveBesideAListener(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for i := range 40 {
+		queued := newQueuedCtx(ctx)
 		wg.Go(func() {
-			if _, err := be.Deliver(ctx, stuck.ID, journal.Record{ID: "go", DeliveryID: "s" + strconv.Itoa(i), Output: []byte(`1`), Codec: "json"}); err != nil {
+			if _, err := be.Deliver(queued, stuck.ID, journal.Record{ID: "go", DeliveryID: "s" + strconv.Itoa(i), Output: []byte(`1`), Codec: "json"}); err != nil {
 				t.Errorf("deliver: %v", err)
 			}
 		})
+		<-queued.waits
 	}
-	time.Sleep(500 * time.Millisecond) // the signals hold what work may hold
+	until(t, ctx, "the signals to hold what work may hold", func() bool { return s.DB().Stats().InUse >= 2 }) // beside the listener's
 	quick, stopQuick := context.WithTimeout(ctx, 5*time.Second)
 	defer stopQuick()
 	if _, err := be.Renew(quick, held.ID, got[0].Lease, time.Minute); err != nil {
@@ -310,11 +313,12 @@ func TestEndIsReadAfterTheLock(t *testing.T) {
 		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+runsTable(r.e, r.loc)+"%'").Scan(&n)
 		return err == nil && n > 0
 	})
-	time.Sleep(100 * time.Millisecond)
-	cut, err := r.be.Now(r.ctx)
+	waits, err := r.be.Now(r.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var cut time.Time // later than any time the waiting cancel can have read
+	until(t, r.ctx, "the database's clock to move on", func() bool { cut, err = r.be.Now(r.ctx); return err == nil && cut.After(waits) })
 	if err := errors.Join(tx.Rollback(), <-cancelled); err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +336,8 @@ func TestClaimPassesOverARunWithABadRelative(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
-		s := e.Open(t, loc)
+		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+		s := e.Open(t, loc, sqlstore.WithClock(clk))
 		be := s.Backend()
 		parent, kid := startFamily(t, ctx, be)
 		if _, err := be.Renew(ctx, kid.Row.ID, kid.Lease, time.Millisecond); err != nil { // its worker dies
@@ -349,7 +354,7 @@ func TestClaimPassesOverARunWithABadRelative(t *testing.T) {
 			if _, err := be.Create(ctx, nr); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(5 * time.Millisecond)
+			clk.Advance(5 * time.Millisecond)
 			cs, _, err := be.Claim(ctx, planClaim(10))
 			if err != nil || len(cs) != 1 || cs[0].Row.ID != nr.ID {
 				t.Fatalf("claim %d beside a run whose parent cannot be read: %d runs, %v; want the healthy one", i+1, len(cs), err)

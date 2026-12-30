@@ -173,7 +173,7 @@ func TestStartTxAnnouncesNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(200 * time.Millisecond) // many polls of the worker
+			time.Sleep(200 * time.Millisecond) // nothing may be heard for as long as many polls of the worker
 			if got := of(h.Ref().ID); len(got) != 0 {
 				t.Errorf("before the app's commit the observer heard %v of the run", got)
 			}

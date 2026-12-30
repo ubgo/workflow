@@ -83,7 +83,7 @@ func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 							continue // the reply was lost
 						}
 						for range rand.IntN(3) {
-							time.Sleep(time.Duration(rand.IntN(200)) * time.Millisecond)
+							time.Sleep(time.Duration(rand.IntN(200)) * time.Millisecond) // the work, at times longer than the lease
 							before := top(id)
 							if _, err := be.Renew(ctx, id, c.Lease, 150*time.Millisecond); err == nil {
 								took(id, tok, before, "renewal")
@@ -127,7 +127,7 @@ func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 						count(ch)
 					}
 				}
-				time.Sleep(20 * time.Millisecond)
+				time.Sleep(20 * time.Millisecond) // between two operators
 			}
 		})
 		wg.Wait()

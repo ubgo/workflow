@@ -82,21 +82,17 @@ func TestTakeBackFromAFullPart(t *testing.T) {
 			}
 			return c
 		}
-		until := func(what string, want counts) {
+		reach := func(what string, want counts) {
 			t.Helper()
-			end := time.Now().Add(30 * time.Second)
-			for {
-				got := read()
-				if got == want {
-					return
+			var got counts
+			defer func() {
+				if got != want {
+					t.Logf("%s: counts %+v, want %+v", what, got, want)
 				}
-				if time.Now().After(end) {
-					t.Fatalf("%s: counts %+v, want %+v", what, got, want)
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+			}()
+			until(t, ctx, what, func() bool { got = read(); return got == want })
 		}
-		until("part 0 full", counts{65, 0, 1, 0})
+		reach("part 0 full", counts{65, 0, 1, 0})
 		var failed []workflow.RunID
 		rows, err := db.QueryContext(ctx, "SELECT id FROM "+runsTable(e, loc)+" WHERE flow = 'part-kid' AND status = 'failed'")
 		if err != nil {
@@ -122,7 +118,7 @@ func TestTakeBackFromAFullPart(t *testing.T) {
 			t.Fatalf("after two ends were taken back: counts %+v, want %+v", got, want)
 		}
 		close(odd)
-		until("part 1 full", counts{63, 65, 1, 0})
+		reach("part 1 full", counts{63, 65, 1, 0})
 		close(again)
 		if got, err := h.Result(ctx); err != nil || got != partsKids {
 			t.Fatalf("the parent saw %d children done (%v), want %d", got, err, partsKids)
@@ -242,7 +238,7 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 						if info.Status == workflow.StatusFailed {
 							break
 						}
-						time.Sleep(time.Millisecond)
+						time.Sleep(time.Millisecond) // a poll of its own: until ends the test, which a goroutine may not
 					}
 					switch err := eng.Resume(ctx, ref); {
 					case err == nil:
@@ -428,7 +424,7 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 					if ended == size-2 && g.held.Load() == 2 {
 						break
 					}
-					time.Sleep(20 * time.Millisecond)
+					time.Sleep(20 * time.Millisecond) // a poll of its own, as above
 				}
 				if p%2 == 0 {
 					close(g.open)
@@ -527,20 +523,17 @@ func TestTakeBackWaitsAtThePartFirst(t *testing.T) {
 	}
 	where := " WHERE parent = '" + string(h.Ref().ID) + "'"
 	groups, parts := tableName(e, loc, "groups"), tableName(e, loc, "group_parts")
-	until := func(what, q string) {
+	some := func(what, q string) {
 		t.Helper()
-		for {
+		until(t, ctx, what, func() bool {
 			var n int
 			if err := db.QueryRowContext(ctx, q).Scan(&n); err != nil {
 				t.Fatalf("%s: %v", what, err)
 			}
-			if n > 0 {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+			return n > 0
+		})
 	}
-	until("the failed child's end", "SELECT COUNT(*) FROM "+parts+where+" AND ended = 1")
+	some("the failed child's end", "SELECT COUNT(*) FROM "+parts+where+" AND ended = 1")
 	var bad string
 	if err := db.QueryRowContext(ctx, "SELECT id FROM "+runsTable(e, loc)+where+" AND status = 'failed'").Scan(&bad); err != nil {
 		t.Fatal(err)
@@ -558,7 +551,7 @@ func TestTakeBackWaitsAtThePartFirst(t *testing.T) {
 	go func() {
 		reset <- eng.Reset(ctx, workflow.RunRef{ID: workflow.RunID(bad)}, journal.ResetRequest{From: journal.FromBody})
 	}()
-	until("the reset waiting", "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+parts+"%'")
+	some("the reset waiting", "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+parts+"%'")
 	if _, err := end.ExecContext(ctx, "SELECT size FROM "+groups+where+" FOR UPDATE NOWAIT"); err != nil {
 		t.Errorf("the reset waits for the part and holds the group row: %v", err)
 	}

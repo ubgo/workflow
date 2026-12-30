@@ -50,7 +50,7 @@ func TestCancelledReadsLeaveNoOldSnapshot(t *testing.T) {
 				for k := range 40 {
 					short, cancel := context.WithCancel(ctx)
 					d := time.Duration(rand.IntN(120)) * time.Microsecond
-					go func() { time.Sleep(d); cancel() }()
+					go func() { time.Sleep(d); cancel() }() // at some moment inside the read
 					reads[k%len(reads)](short)
 					cancel()
 				}
