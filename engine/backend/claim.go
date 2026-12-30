@@ -69,4 +69,9 @@ type Claimed struct {
 	Lease journal.Lease
 	Body  int           // the version of the body that runs this pass
 	Begun journal.Begun // what the pass is told about its run
+	// NoLimits: the run names no limit key, the library's own included, and
+	// holds no other run's wake, so an Admission without keys would change
+	// nothing. The engine then asks for none, which saves a plain run a write.
+	// A backend that does not say leaves it false.
+	NoLimits bool
 }

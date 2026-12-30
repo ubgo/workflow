@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/limits"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
 )
 
 // gauge counts the bodies inside a section at once and the most seen.
@@ -484,5 +486,118 @@ func TestAWaitForOnesOwnParentIsForEver(t *testing.T) {
 				t.Errorf("warnings: %d may, %d for ever, want %v\n%s", may, ever, want, r.log.String())
 			}
 		})
+	}
+}
+
+// afterClaim calls then once between the first claim that takes a run and the
+// worker that asked for it, and counts the admissions. asks makes every claim
+// leave NoLimits unsaid, so the worker asks for an admission as it always may.
+type afterClaim struct {
+	*memory.Backend
+	asks   bool
+	once   sync.Once
+	then   func(backend.Claimed)
+	admits atomic.Int32
+}
+
+func (b *afterClaim) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+	cs, changed, err := b.Backend.Claim(ctx, req)
+	for i := range cs {
+		if b.asks {
+			cs[i].NoLimits = false
+		}
+		b.once.Do(func() { b.then(cs[i]) })
+	}
+	return cs, changed, err
+}
+
+func (b *afterClaim) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
+	b.admits.Add(1)
+	return b.Backend.Admit(ctx, a)
+}
+
+// A run that names no limit is not admitted, and that changes no outcome: with
+// the admission and without it, a run cancelled between the claim and the body
+// ends the same way.
+func TestNoAdmissionChangesNoOutcome(t *testing.T) {
+	for _, asks := range []bool{true, false} {
+		t.Run(fmt.Sprintf("admitted=%v", asks), func(t *testing.T) {
+			r := newRig(t)
+			b := &afterClaim{Backend: r.be, asks: asks, then: func(c backend.Claimed) {
+				if _, err := r.be.Cancel(r.ctx, c.Row.ID); err != nil {
+					t.Error(err)
+				}
+			}}
+			eng := engine.New(b, engine.Log(r.log), engine.Poll(10*time.Millisecond), engine.Lease(3*time.Second))
+			job := workflow.Define("free", func(ctx workflow.Ctx, v in) (out, error) {
+				<-ctx.Done()
+				return out{}, ctx.Err()
+			})
+			h, err := job.Start(r.ctx, eng, in{ID: "o1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.worker(eng, defs(job))
+			r.eventually("the run is cancelled", func() bool { return r.status(h.Ref()) == workflow.StatusCancelled })
+			if n := b.admits.Load(); n > 0 != asks {
+				t.Errorf("%d admissions", n)
+			}
+		})
+	}
+}
+
+// A claim answered after its first renewal was due is asked about, limits or
+// not: the admission is then the first to hear whether the run is still this
+// worker's.
+func TestASlowClaimIsAdmitted(t *testing.T) {
+	for _, c := range []struct {
+		took   time.Duration
+		admits int32
+	}{{0, 0}, {19 * time.Second, 0}, {21 * time.Second, 1}} {
+		r := newFakeRig(t)
+		b := &afterClaim{Backend: r.be, then: func(backend.Claimed) { r.fk.Advance(c.took) }}
+		eng := engine.New(b, engine.Log(r.log), engine.Clock(r.fk), engine.Lease(time.Minute))
+		job := workflow.Define("slow", func(ctx workflow.Ctx, v in) (out, error) { return out{}, nil })
+		h, err := job.Start(r.ctx, eng, in{ID: "o1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.worker(eng, defs(job))
+		r.eventually("the run is done", func() bool { return r.status(h.Ref()) == workflow.StatusDone })
+		if n := b.admits.Load(); n != c.admits {
+			t.Errorf("a claim that took %v of a lease of a minute: %d admissions, want %d", c.took, n, c.admits)
+		}
+	}
+}
+
+// The body decides whether a run is limited: one started by a release that
+// limited nothing is admitted under the keys the body names now.
+func TestABodyThatLimitsAsksForAnUnlimitedRun(t *testing.T) {
+	r, b := newLooksRig(t)
+	before := workflow.Define("limited-since", func(ctx workflow.Ctx, v in) (out, error) { return out{}, nil })
+	var refs []workflow.RunRef
+	for range 6 {
+		h, err := before.Start(r.ctx, r.eng, in{ID: "o1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, h.Ref())
+	}
+	g := &gauge{}
+	since := workflow.Define("limited-since", func(ctx workflow.Ctx, v in) (out, error) {
+		g.sit(ctx, b)
+		return out{}, nil
+	}).LimitBy(1, func(in) string { return "one" })
+	r.worker(r.eng, defs(since))
+	r.eventually("every run is done", func() bool {
+		for _, ref := range refs {
+			if r.status(ref) != workflow.StatusDone {
+				return false
+			}
+		}
+		return true
+	})
+	if n := g.max(); n != 1 {
+		t.Errorf("%d runs at once under a limit of 1", n)
 	}
 }

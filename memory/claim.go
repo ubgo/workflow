@@ -199,7 +199,7 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req backend.Cl
 		return backend.Claimed{Begun: bg}, false, err
 	}
 	m.leaseEnd, m.node, m.blocked, m.outside, m.offered = now.Add(req.Lease), req.Node, "", 0, offered
-	return backend.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: clone(bg)}, true, nil
+	return backend.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: clone(bg), NoLimits: len(m.limits)+len(m.reserved) == 0}, true, nil
 }
 
 // serve records a node's claim on a flow's row and, in fleet mode, moves

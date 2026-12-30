@@ -14,6 +14,7 @@ import (
 func init() {
 	register("limits/outside-holders-wait-for-recheck", limitsOutside)
 	register("limits/admit-with-fewer-keys-gives-back", limitsFewerKeys)
+	register("limits/a-run-that-names-a-key-is-never-claimed-as-free", limitsNoLimits)
 	register("create/skip-when-full-is-one-write", createSkipWhenFull)
 	register("versions/fleet-version-every-node-runs", versionsFleet)
 }
@@ -56,6 +57,49 @@ func limitsOutside(t *testing.T, h Harness) {
 		t.Fatalf("admit once the outside holder is gone: %v, %v; want admitted", ok, err)
 	}
 	f.settle(again, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+}
+
+// limitsNoLimits: a claim says that a run names no limit key (NoLimits) only
+// when that is so: not of a run created with one, with the library's own
+// alone, or whose admission named one, slot won or not.
+func limitsNoLimits(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "nl:1", Max: 1}
+	with := func(k journal.LimitKey) workflow.RunID {
+		nr := newRun("nl", "")
+		nr.Limits = []journal.LimitKey{k}
+		return f.create(nr)[0]
+	}
+	names := map[workflow.RunID]string{with(key): "created with a key", with(journal.LimitKey{Key: "~nl", Max: 9}): "created with the library's own key"}
+	winner, loser := f.one("nl"), f.one("nl")
+	check := func(cs []backend.Claimed) {
+		t.Helper()
+		for _, c := range cs {
+			if why := names[c.Row.ID]; why != "" && c.NoLimits {
+				t.Errorf("a run %s was claimed as one without limits", why)
+			}
+		}
+	}
+	cs := f.claim("n1", 10, "nl")
+	check(cs)
+	names[winner], names[loser] = "admitted under a key", "refused under a key"
+	other := journal.LimitKey{Key: "nl:2", Max: 1}
+	for _, id := range []workflow.RunID{winner, loser} { // the winner first
+		for _, c := range cs {
+			switch {
+			case c.Row.ID != id:
+			case f.admit(c, nil, other) != (id == winner):
+				t.Fatalf("run %s: the wrong one of two won the key of 1", names[id])
+			case id == winner: // parks with its slot and comes back due
+				f.settle(c, journal.Settlement{Status: journal.RunWaiting, DueAt: f.clk.Now()})
+			}
+		}
+	}
+	back := f.claimOne("nl", winner)
+	check([]backend.Claimed{back})
+	f.settle(back, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	check([]backend.Claimed{f.claimOne("nl", loser)})
 }
 
 // limitsFewerKeys: an Admit that names fewer keys than the run holds gives

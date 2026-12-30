@@ -205,6 +205,7 @@ var limitFaults = []fault{
 		}}
 	}},
 	{"outside holders are ignored", []string{"limits/outside-holders-wait-for-recheck"}, admission(func(a *backend.Admission) { a.Outside = nil })},
+	{"every run is claimed as one without limits", []string{"limits/a-run-that-names-a-key-is-never-claimed-as-free"}, always(on{claimed: func(c *backend.Claimed) { c.NoLimits = true }})},
 	{"RecheckAt is ignored", []string{"limits/a-run-that-asks-again-takes-no-offer", "limits/refused-admit-rechecks-at", "limits/outside-holders-wait-for-recheck"}, admission(func(a *backend.Admission) { a.RecheckAt = time.Time{} })},
 	{"a refused run is claimed at every poll", []string{"limits/runs-asked-again-let-others-pass", "limits/refused-admit-waits-for-a-slot"}, admission(func(a *backend.Admission) { a.RecheckAt = time.Unix(1, 0) })},
 	{"a key a run no longer names is kept", []string{"limits/admit-with-fewer-keys-gives-back"}, func(*memory.Backend) on {

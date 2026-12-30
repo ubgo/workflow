@@ -62,9 +62,11 @@ func (e *Engine) startKeys(req workflow.StartRequest) ([]journal.LimitKey, error
 // admit wins the run's limit slots under its lease, before its pass. On a
 // backend with the limits ability every run is admitted through Admit, one
 // that names no key too, so a run whose body now names fewer keys gives
-// back the others. A run that does not get a slot is given back with no try
-// counted; the backend's claim passes over it until the full key has room
-// or its RecheckAt passes.
+// back the others. Only a run that never named one (Claimed.NoLimits) is not,
+// and only before its first renewal is due: after a slower claim the admission
+// is the first to hear that the run was taken away. A run that does not get a
+// slot is given back with no try counted; the backend's claim passes over it
+// until the full key has room or its RecheckAt passes.
 func (p *pass) admit(k *keeper) bool {
 	keys, err := p.limitKeys(k.ctx)
 	if err != nil {
@@ -79,6 +81,9 @@ func (p *pass) admit(k *keeper) bool {
 		p.e.logf(slog.LevelError, "a run with limits on a backend without the limits ability", "run", p.id)
 		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 		return false
+	}
+	if len(keys) == 0 && p.c.NoLimits && p.e.opt.clock.Now().Before(p.sent.Add(p.e.opt.lease/3)) {
+		return true // no slot to win, and no renewal due that could tell more
 	}
 	a := backend.Admission{Run: p.id, Lease: p.c.Lease, Keys: keys, Max: p.w.caps(k.ctx, keys)}
 	if a.Outside, err = p.w.outside(k.ctx, keys); err != nil {
