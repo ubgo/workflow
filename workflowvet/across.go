@@ -86,8 +86,11 @@ var takenRoles = []string{"result ", "child result ", "signal "}
 // version it takes over saved: a result at the same call id, a child's result,
 // a signal of the same name. An older version whose body is gone, the usual
 // case, is known from the last release's snapshot, and so is its input, which
-// across compares only between two bodies.
-func (u *unit) taken(old, now snapshot, places map[string][]payload, tell func(payload, string)) {
+// across compares only between two bodies. A version whose end is accepted is
+// passed over. It returns the payloads of a gone version with a difference
+// that is accepted, each with the key that is read in its place.
+func (u *unit) taken(old, now snapshot, places map[string][]payload, accept []string, tell func(payload, string)) map[string]string {
+	settled := map[string]string{}
 	for _, d := range u.flows {
 		if d.name == "" || d.ref || d.upgrade == 0 {
 			continue
@@ -101,6 +104,9 @@ func (u *unit) taken(old, now snapshot, places map[string][]payload, tell func(p
 			}
 			saved, roles := now, takenRoles
 			if !here[v] {
+				if slices.Contains(accept, fmt.Sprintf("%s v%d in", d.name, v)) {
+					continue
+				}
 				saved, roles = old, append([]string{"in"}, takenRoles...)
 			}
 			for _, key := range slices.Sorted(maps.Keys(places)) {
@@ -108,13 +114,18 @@ func (u *unit) taken(old, now snapshot, places map[string][]payload, tell func(p
 				if !mine || !slices.ContainsFunc(roles, func(r string) bool { return role == r || strings.HasSuffix(r, " ") && strings.HasPrefix(role, r) }) {
 					continue
 				}
-				pair(saved.at(fmt.Sprintf("%s v%d %s", d.name, v, role)), places[key], func(p payload, what string) {
+				older := fmt.Sprintf("%s v%d %s", d.name, v, role)
+				pair(saved.at(older), places[key], func(p payload, what string) {
+					if !here[v] && slices.Contains(accept, p.key) {
+						settled[older] = key
+					}
 					tell(p, fmt.Sprintf("version %d takes over the runs of version %d (UpgradeFrom) and reads what they saved: %s", d.version, v, takenFix.Replace(what)))
 				})
 			}
 			u.unpaired(d, v, saved, places)
 		}
 	}
+	return settled
 }
 
 // takesOver reports whether another body takes over the runs of "report v1".

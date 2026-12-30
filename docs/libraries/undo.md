@@ -139,7 +139,7 @@ For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.d
 
 - **Skipping to make the error go away.** `Skip` means "I took care of it". A charge you skip stays charged, and nothing reminds you.
 - **An undo that needs today's data.** It gets what was saved then. If the price list changed since, that must not matter.
-- **Undo, then reset or resume.** Never do that. The run does not know that something was given back: a charge that `undo` refunded still counts as done. A reset from a later call keeps it and ships the goods, for money that is no longer there. So cancel a failed or changed run *before* you undo it: `undo` works on a cancelled run, and a cancelled run cannot go on. A run that is done cannot be cancelled, so write down that you undid it. If the work should be done after all, start a new run.
+- **Undo, then reset or resume.** Never do that. The run does not know that something was given back: a charge that `undo` refunded still counts as done. A reset from a later call keeps it and ships the goods, for money that is no longer there. So cancel a failed or changed run *before* you undo it: `undo` works on a cancelled run, and a cancelled run cannot go on. A run that is done cannot be cancelled, so write down that you undid it. If the work should be done after all, start a new run. Mind the key: a cancel frees it, unless the run was started with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey). Then a second click or a repeated webhook starts the order again and charges again, so stop those first.
 - **Another codec.** On a store with encrypted payloads, `undo` must be able to read them, or it refuses. Pass a store with the same codec.
 
 ## Next

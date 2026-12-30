@@ -58,7 +58,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		return plan{}, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
 	}
 	if !v.Status.Stopped() {
-		return plan{}, fmt.Errorf("%w: run %s is %s: it may still make effects; undo a run that ended, failed or changed", workflow.ErrMisuse, target, v.Status)
+		return plan{}, fmt.Errorf("%w: run %s is %s: it may still make effects; cancel it, then undo it", workflow.ErrMisuse, target, v.Status)
 	}
 	w, err := wordsOf(read, target)
 	if err != nil {

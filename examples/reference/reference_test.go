@@ -553,8 +553,8 @@ func TestANightByHandNeedsItsDay(t *testing.T) {
 }
 
 // A no from the endpoint ends the delivery at once, an endpoint that stays
-// down ends it after eight tries, and one that is busy for ever
-// after the hundredth time it asked to come back.
+// down ends it after eight tries, and one that stays busy ends it after the
+// hundredth time it asked to come back.
 func TestADeliveryThatFails(t *testing.T) {
 	d := reference.Delivery{EventID: "ev-1", Endpoint: "https://example.com/hook"}
 	many := func(n int, a reference.Answer) []reference.Answer { return slices.Repeat([]reference.Answer{a}, n) }

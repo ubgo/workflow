@@ -275,7 +275,7 @@ bank: gave 40 EUR back for order-1
 
 `store` is the store of your app, a [`*sqlstore.Store`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store). `Plan` changes nothing. It refused, because nobody told it what to do about the courier: the try on Friday may have booked something, and the one on Monday did. **`undo` never does half and calls it done.** You give an undo for each action, or you name what you settled by hand with `Skip`. Take the names from the refusal.
 
-Each undo is saved like a call of its own. If the refund fails, or the process dies, run it again: what was given back is not given back twice. Undo also works for a cancelled run. One that still works, failed or changed must be cancelled first. For one that works, `undo` insists on it. For a failed or changed one it does not, and then nothing stops a colleague who resets that run tomorrow: the refunded charge still counts as done, and the goods go out. A run that is done cannot be cancelled, so write down that you undid it, and never reset it. If your flow should give things back by itself when a later step fails, do not wait for a person: write it into the flow, see [Recovery](../concepts/recovery.md).
+Each undo is saved like a call of its own. If the refund fails, or the process dies, run it again: what was given back is not given back twice. Undo also works for a cancelled run. One that still works, failed or changed must be cancelled first. For one that works, `undo` insists on it. For a failed or changed one it does not, and then nothing stops a colleague who resets that run tomorrow: the refunded charge still counts as done, and the goods go out. A run that is done cannot be cancelled, so write down that you undid it, and never reset it. A cancel also frees the key of a run started without [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey), so a webhook that repeats could start the order again: stop it first. If your flow should give things back by itself when a later step fails, do not wait for a person: write it into the flow, see [Recovery](../concepts/recovery.md).
 
 ## When nothing moves
 
@@ -296,7 +296,7 @@ ok: true at 2027-01-04T13:00:00Z
 4. **Is a limit full?** Failed runs give their place back, but runs that wait keep theirs, unless the limit says [`ReleaseWhileWaiting`](../concepts/schedules-and-limits.md#who-holds-a-place).
 5. **Are all slots taken?** `RUNNING` in `workflow queues` is then as large as your slots, and `OLDEST DUE` gets older. Look for calls without a `Timeout`.
 
-`workflow health` fails with exit code 1 when the database does not answer. When a deploy left runs without their code it lists them and still exits with 0. For a deploy script, read `served` in `workflow versions --json`, or let the worker refuse to start with [`StrictStrand`](../start/production.md#a-deploy-and-taking-it-back). What to watch all day is on the page [Production](../start/production.md#what-to-alert-on).
+`workflow health` fails with exit code 1 when the database does not answer. When a deploy left runs without their code it still exits with 0. It lists them only if the process with the admin has registered the flow. For a deploy script, read `served` in `workflow versions --json`, or let the worker refuse to start with [`StrictStrand`](../start/production.md#a-deploy-and-taking-it-back). What to watch all day is on the page [Production](../start/production.md#what-to-alert-on).
 
 ## Pitfalls
 

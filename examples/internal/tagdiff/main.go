@@ -96,7 +96,7 @@ func run(w io.Writer, dir string, args []string) (int, error) {
 	}
 	mods := r.released()
 	if lost := r.unmerged(); len(lost) > 0 {
-		return 0, fmt.Errorf("%s: released, but no release of it is in the history of this branch; merge main, or nothing would be compared", strings.Join(lost, ", "))
+		return 0, fmt.Errorf("%s: released, but no release of it is in the history of this branch; merge main, or it would not be compared", strings.Join(lost, ", "))
 	}
 	if len(mods) == 0 {
 		say("nothing to compare: no tag from %s on in the history of this branch", first)

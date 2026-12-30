@@ -36,7 +36,7 @@ const (
 // Requires fails a test when a flow or schedule needs something the
 // production host lacks, so the mismatch shows in CI and not at a deploy:
 //
-//	workflowtest.Requires(t, sqlstore.Features, Checkout, Expense, Nightly)
+//	workflowtest.Requires(t, eng.Features(), Checkout, Expense, Nightly)
 //
 // Each def is a workflow.Definition or a workflow.ScheduleDef. A flow needs
 // nothing beyond the contract, which every host has whole; one that Define

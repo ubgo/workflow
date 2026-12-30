@@ -246,6 +246,33 @@ var F = workflow.Define("f", func(workflow.Ctx, In) (int, error) { return 0, nil
 	}
 }
 
+// A difference accepted against a version that is taken over is accepted once,
+// and the next difference is found again. To accept the end of that version is
+// enough on its own.
+func TestSnapshotRemembersWhatWasAccepted(t *testing.T) {
+	flow := func(typ, opts string) string {
+		return `
+type In struct { ` + typ + ` }
+var F = workflow.Define("f", func(workflow.Ctx, In) (int, error) { return 0, nil }` + opts + `)`
+	}
+	const takes = `, workflow.Version(3), workflow.UpgradeFrom(1)`
+	for _, accept := range []string{"f v3 in", "f v1 in"} {
+		r := newRelease(t)
+		r.check(flow("A, B, C string", ""), Options{Update: true})
+		less := flow("A, B string", takes)
+		if got := r.check(less, Options{Update: true, Accept: []string{accept}}); got != "" {
+			t.Fatalf("accepted as %q: %q", accept, got)
+		}
+		if got := r.check(less, Options{}); got != "" {
+			t.Fatalf("accepted as %q before: %q", accept, got)
+		}
+		got := r.check(flow("A string", takes), Options{})
+		if still := strings.Contains(got, "takes over the runs of version 1"); !strings.Contains(got, "field B") || still != (accept == "f v3 in") {
+			t.Fatalf("accepted as %q, then without field B: %q", accept, got)
+		}
+	}
+}
+
 func TestSnapshotUpdate(t *testing.T) {
 	const v1 = `
 type In struct { A, B string }

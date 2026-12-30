@@ -79,7 +79,7 @@ func TestUpgradeReadsSavedValues(t *testing.T) {
 			t.Fatalf("setup: %s", got)
 		}
 		only(t, r, "f v1 ")
-		check("after the old body went", r.check(c.flows, Options{Accept: []string{"f v1 in"}}))
+		check("after the old body went", r.check(c.flows, Options{Accept: endOf(c.flows)}))
 	}
 }
 
@@ -107,9 +107,17 @@ var F2 = workflow.Define("f", func(workflow.Ctx, In2) (int, error) { return 0, n
 	if got := r.check(v1, Options{Update: true}); got != "" {
 		t.Fatal(got)
 	}
-	if got := r.check(v2, Options{Accept: []string{"f v1 in"}}); !strings.Contains(got, "f v2 in: version 2 takes over the runs of version 1 (UpgradeFrom) and reads what they saved: field Region") {
+	if got := r.check(v2, Options{}); !strings.Contains(got, "f v2 in: version 2 takes over the runs of version 1 (UpgradeFrom) and reads what they saved: field Region") {
 		t.Fatalf("%q", got)
 	}
+}
+
+// endOf accepts that version 1 is gone, where no body takes its runs over.
+func endOf(flows string) []string {
+	if strings.Contains(flows, "UpgradeFrom(1)") {
+		return nil
+	}
+	return []string{"f v1 in"}
 }
 
 // only keeps the snapshot's keys that start with a prefix.
@@ -181,7 +189,7 @@ var kid2 = workflow.Define("kid2", func(workflow.Ctx, string) (Res2, error) { re
 		v1, v2 := kid+rep(old, "CALL", c.was), rep(now, "CALL", c.is, "TAKES", c.takes)
 		look := func(where string, r *release, flows string) {
 			r.write("app.go", app+flows)
-			found, err := Check(Options{Dir: r.dir, Env: alone(), Accept: []string{"f v1 in"}}, ".")
+			found, err := Check(Options{Dir: r.dir, Env: alone(), Accept: endOf(c.takes)}, ".")
 			if err != nil {
 				t.Fatal(err)
 			}

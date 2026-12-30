@@ -57,14 +57,17 @@ func openPostgres(dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) 
 
 **Where the tables are.** They start with `flow_` and live in your app's database, so [`eng.Tx`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Tx) can save an order and start its run together. [`WithSchema`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#WithSchema) puts them into a schema of their own.
 
-**Backups.** The runs are in your backup like every other table. When you restore one, everything since then is forgotten, but it happened. So start no worker and no web process yet, and look at four groups:
+**Backups.** The runs are in your backup like every other table. When you restore one, everything since then is forgotten, but it happened. So start no worker yet, and let nothing in from outside: no customers, no webhooks. Only the process with the admin may run, with [`StartOnly`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StartOnly), so that you can use the commands. Then look at five groups:
 
 | Since the backup | What happens when the workers start | What to do before |
 |---|---|---|
-| a run that is in the backup went on | it makes those calls again, with the **same** keys. A provider that still knows the keys does nothing twice | for a provider that takes no key, look what it did |
-| a run began | it is gone. Whoever starts it again gets **new** keys, and the provider charges again | compare with the provider's list, and start only what is missing there |
-| a schedule fired | its [`Misfire`](../concepts/schedules-and-limits.md#ticks-that-were-missed) rule may fire it again by itself, with **new** keys | delete the schedule (`workflow schedule report nightly delete`). The worker writes it again when it starts, from the next tick on. Trigger by hand what never ran |
+| a run that is in the backup went on | it makes its own calls again, with the **same** keys. A provider that still knows the keys does nothing twice | for a provider that takes no key, look what it did |
+| a run began, also a child of a run in the backup | it is gone. Whoever starts it again gets **new** keys, and the provider charges again. A parent starts its child again by itself | compare with the provider's list. Start only what is missing there, and cancel a parent whose child was already paid |
+| a schedule fired | its [`Misfire`](../concepts/schedules-and-limits.md#ticks-that-were-missed) rule may fire it again by itself, with **new** keys | delete it, see below |
+| you cancelled or undid a run, paused something or set a limit | the run goes on, also with a charge you gave back. The pause and the limit are gone | do it again, the cancel first |
 | a signal came in | it is lost, and the run waits for it | send it again |
+
+**The schedules** need a decision each, because a pause only puts the missed ticks off. Is all it did since the backup done, and does a worker declare it in code? Then delete it with `workflow schedule report nightly delete`: the worker writes it again when it starts, and its first tick is the next one. If it was paused, or somebody had changed it by hand, do that again afterwards. A tick that never ran is a day somebody misses: start the flow by hand with that day as its input. `workflow trigger` gives it the present time.
 
 ## Leases and timeouts
 

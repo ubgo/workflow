@@ -402,7 +402,7 @@ func (u *unit) types(dir string, opt Options) error {
 		}
 	}
 	u.across(tell)
-	u.taken(old, now, places, tell)
+	settled := u.taken(old, now, places, opt.Accept, tell)
 	if !opt.Update || broken || len(now) == 0 && old == nil {
 		return nil
 	}
@@ -411,6 +411,14 @@ func (u *unit) types(dir string, opt Options) error {
 		// next ones are held to what it saved too, until somebody accepts its end.
 		if flow := versionOf(key); now[key] == nil && u.takesOver(flow) && !slices.Contains(opt.Accept, flow+" in") {
 			now[key] = s
+		}
+	}
+	for older, newer := range settled { // from now on they are held to what was accepted
+		for n := 1; now[numbered(older, n)] != nil; n++ {
+			delete(now, numbered(older, n))
+		}
+		for i, s := range now.at(newer) {
+			now[numbered(older, i+1)] = s
 		}
 	}
 	return now.write(dir)
