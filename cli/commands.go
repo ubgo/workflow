@@ -280,6 +280,25 @@ func inspectCmd(fs *flag.FlagSet) func(context.Context, *env, []string) error {
 	}
 }
 
+// printLimit writes who holds the full limit a run waits for.
+func printLimit(e *env, d detailJSON) error {
+	if d.Limit == nil {
+		return nil
+	}
+	fprintf(e.out, "\nfull limit %s: %s\n", d.Limit.Key, d.Limit.Summary)
+	if d.Limit.Hidden > 0 {
+		fprintf(e.out, "holders you may not see: %d\n", d.Limit.Hidden)
+	}
+	if len(d.Limit.Holders) == 0 {
+		return nil
+	}
+	t := newTable(e.out, "HELD BY", "FLOW", "STATUS", "WAITS FOR CHILD")
+	for _, h := range d.Limit.Holders {
+		t.row(h.Run, h.Flow, h.Status, dash(h.Child))
+	}
+	return t.flush()
+}
+
 // printDetail writes a run's facts, its error and advice, then its calls.
 func printDetail(e *env, d detailJSON) error {
 	kv := newTable(e.out)
@@ -318,6 +337,9 @@ func printDetail(e *env, d detailJSON) error {
 			}
 			fprintf(e.out, "  %d. %s%s\n     %s\n", i+1, s.Title, note, s.Detail)
 		}
+	}
+	if err := printLimit(e, d); err != nil {
+		return err
 	}
 	if !d.History {
 		fprintf(e.out, "\ncalls: the backend does not show history\n")

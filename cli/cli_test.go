@@ -124,6 +124,18 @@ func TestInspectTellsAnUnsureCall(t *testing.T) {
 	}
 }
 
+// inspect says which full limit a run waits for and who holds it.
+func TestInspectTellsTheLimit(t *testing.T) {
+	_, srv := newFake(t, map[string]answer{"GET /runs/r_1": {body: `{"id":"r_1","status":"queued","waitingFor":"a slot of limit seller:7","history":true,
+"limit":{"key":"seller:7","max":2,"held":2,"hidden":1,"summary":"2 of 2 slots are held.","holders":[{"run":"r_2","flow":"parcel","status":"waiting","child":"part"}]}}`}})
+	code, out, errw := runCLI(t, srv, nil, "inspect", "r_1")
+	for _, want := range []string{"full limit seller:7: 2 of 2 slots are held.", "holders you may not see: 1", "r_2      parcel  waiting  part"} {
+		if code != ExitOK || !strings.Contains(out, want) {
+			t.Errorf("exit %d, output lacks %q:\n%s%s", code, want, out, errw)
+		}
+	}
+}
+
 // inspect prints the changed run's error, what to do, and its calls.
 func TestInspectChanged(t *testing.T) {
 	f, srv := newFake(t, map[string]answer{"GET /runs/r_1": {body: changedDetail}})

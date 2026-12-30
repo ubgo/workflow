@@ -293,7 +293,7 @@ ok: true at 2027-01-04T13:00:00Z
 1. **Is a worker alive?** `workflow nodes` lists those seen in the last minute, with the flows and versions each one has.
 2. **Does one have this version?** `workflow versions` lists the versions that runs still need. `SERVED false` means that nobody has the code: deploy it. Is the flow not in the list of the node at all, somebody forgot to register it, or the worker takes only [other queues](../start/workers.md#queues-and-limits).
 3. **Is something paused?** `workflow pauses`.
-4. **Is a limit full?** Failed runs give their place back, but runs that wait keep theirs, unless the limit says [`ReleaseWhileWaiting`](../concepts/schedules-and-limits.md#who-holds-a-place).
+4. **Is a limit full?** Failed runs give their place back, but runs that wait keep theirs, unless the limit says [`ReleaseWhileWaiting`](../concepts/schedules-and-limits.md#who-holds-a-place). `workflow inspect` and the admin page of the run name the limit, the runs that hold it, and whether the wait can end by itself.
 5. **Are all slots taken?** `RUNNING` in `workflow queues` is then as large as your slots, and `OLDEST DUE` gets older. Look for calls without a `Timeout`.
 
 `workflow health` fails with exit code 1 when the database does not answer. When a deploy left runs without their code it still exits with 0. It lists them only if the process with the admin has registered the flow. For a deploy script, read `served` in `workflow versions --json`, or let the worker refuse to start with [`StrictStrand`](../start/production.md#a-deploy-and-taking-it-back). What to watch all day is on the page [Production](../start/production.md#what-to-alert-on).

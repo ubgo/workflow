@@ -53,6 +53,7 @@ input, select { font: inherit; padding: 3px 6px; border: 1px solid var(--line); 
 .error-box pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 0; }
 .advice { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
 .advice .title { font-weight: 700; color: var(--warn); margin-bottom: 4px; }
+.limit > div + * { margin-top: 6px; }
 .advice ol { margin: 6px 0 0; padding-left: 20px; }
 .advice li { margin-bottom: 6px; }
 .advice li .step { font-weight: 600; }

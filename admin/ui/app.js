@@ -197,6 +197,7 @@
     const out = [el('h1', {}, 'Run ', el('span', { class: 'mono' }, r.id), ' ', badge(r.status))];
     if (r.error) out.push(errorBox(stopTitle(r), r.error));
     if (r.advice) out.push(adviceBox(r));
+    if (r.limit) out.push(limitBox(r.limit));
     out.push(el('div', { class: 'panel' }, el('dl', { class: 'kv' },
       kv('Flow', r.flow), kv('Key', r.key), kv('Pinned to', 'version ' + r.pin), kv('Started on', 'version ' + r.version),
       kv('Generation', r.generation), kv('Attempt', r.attempt), kv('Queue', r.queue), kv('Source', r.source),
@@ -235,6 +236,18 @@
     return el('div', { class: 'advice' }, el('div', { class: 'title' }, 'What to do'), el('div', {}, a.summary),
       el('ol', {}, a.steps.map((s) => el('li', { class: s.supported ? '' : 'off' }, el('span', { class: 'step' }, s.title), ': ', s.detail,
         s.supported ? '' : el('span', { class: 'muted' }, ' (this backend cannot do it)')))));
+  }
+
+  // limitBox says who holds the full limit a run waits for.
+  function limitBox(w) {
+    const box = el('div', { class: 'limit ' + (w.forever ? 'error-box' : 'advice') }, el('div', { class: 'title' }, 'Waits at the full limit ' + w.key), el('div', {}, w.summary));
+    if (w.holders && w.holders.length) {
+      box.append(table(['Held by', 'Flow', 'Status', 'Waits for its child'], w.holders.map((h) => [runLink(h.run), h.flow, badge(h.status), h.above ? 'this run, or one above it' : h.child || ''])));
+    }
+    const more = w.held - (w.holders || []).length - (w.hidden || 0);
+    if (w.hidden) box.append(el('div', { class: 'muted small' }, w.hidden + ' more that you may not see'));
+    if (more > 0) box.append(el('div', { class: 'muted small' }, more + ' more not listed'));
+    return box;
   }
 
   // stopTitle is what a run's error is about: a changed run stopped over its

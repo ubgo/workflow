@@ -17,7 +17,7 @@ import (
 //     parent saved them), its past records, events and delivery ids. They
 //     are shown as recorded, never searched for other runs.
 //   - The links to another run follow that run's authorization: the
-//     Children list, an Advice step that points at a child, a child's
+//     Children list, the holders of a full limit, an Advice step that points at a child, a child's
 //     Parent, the ChangedBy link, a schedule's LastRun, list rows and every
 //     other workflow.RunID field of an answer. A hidden run is left out of a
 //     list, and its id field is blank.
@@ -114,10 +114,11 @@ func (l *runLinks) children(cs []Child) []Child {
 	return kept
 }
 
-// detail drops hidden children and replaces an advice step about a hidden
+// detail drops hidden children and hidden holders of a limit, and replaces an advice step about a hidden
 // child with one that names none; clean blanks the other links.
 func (l *runLinks) detail(d *RunDetail) {
 	d.Children = l.children(d.Children)
+	l.limit(d.Limit)
 	if d.Advice == nil {
 		return
 	}

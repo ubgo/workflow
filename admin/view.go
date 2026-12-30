@@ -140,6 +140,7 @@ type RunDetail struct {
 	EventsTotal   int             `json:"eventsTotal,omitempty"`
 	Input         json.RawMessage `json:"input,omitempty"` // only WithPayloads
 	Advice        *Advice         `json:"advice,omitempty"`
+	Limit         *LimitWait      `json:"limit,omitempty"` // a queued run that waits at a full limit
 
 	undos []journal.Record // the compensations that are done, or may be, in the order they were made
 	// failed is the key of the failed call a failed run's error came from ("":
@@ -163,7 +164,7 @@ func (a *Admin) runOf(row engine.RunRow) Run {
 	r := Run{ID: row.ID, Flow: row.Flow, Key: row.Key, Status: row.Status, Pin: row.Pin, Version: row.Version,
 		Generation: row.Generation, Attempt: row.Attempt, Queue: row.Queue, Priority: row.Priority,
 		Source: row.Source, Dry: row.Dry, Tick: row.Tick, DueAt: row.DueAt, Node: row.Node, LeaseEnd: row.LeaseEnd,
-		CancelAsked: row.CancelAsked, WaitingFor: waitingFor(row.Waits), Records: row.Records, Error: errorOf(row.Err),
+		CancelAsked: row.CancelAsked, WaitingFor: waitsFor(row), Records: row.Records, Error: errorOf(row.Err),
 		Created: row.Created, Ended: row.Ended}
 	if row.Parent != nil {
 		r.Parent = row.Parent.Run
@@ -210,6 +211,15 @@ func payload(b []byte) json.RawMessage {
 	}
 	note, _ := json.Marshal(fmt.Sprintf("(%d bytes, not JSON: sealed by the codec)", len(b)))
 	return note
+}
+
+// waitsFor says what a run waits for, a full limit first. Who holds that is
+// RunDetail.Limit's to say: it may be a run the caller may not see.
+func waitsFor(row engine.RunRow) string {
+	if row.FullKey != "" {
+		return "a slot of limit " + row.FullKey
+	}
+	return waitingFor(row.Waits)
 }
 
 // waitingFor says what a parked run waits for, in words.

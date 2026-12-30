@@ -121,7 +121,8 @@ type CallPage struct {
 }
 
 // Run reads one run with the first page of its calls, when the backend can
-// show them, and the advice for a changed or failed run.
+// show them, the advice for a changed or failed run, and who holds the full
+// limit a queued run waits for.
 func (a *Admin) Run(ctx context.Context, id workflow.RunID) (RunDetail, error) {
 	return a.RunWith(ctx, id, CallPage{})
 }
@@ -129,7 +130,7 @@ func (a *Admin) Run(ctx context.Context, id workflow.RunID) (RunDetail, error) {
 // RunWith is Run with a page of the run's calls. RunDetail.CallsTotal is
 // how many it has and CallsNext the From of the next page, 0 when none. A
 // later page (From > 0) carries the run and that page of calls only: no
-// children, past attempts, events or advice.
+// children, past attempts, events, advice or limit.
 func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (RunDetail, error) {
 	if page.From < 0 {
 		return RunDetail{}, fmt.Errorf("%w: a call page starts at 0 or later", workflow.ErrMisuse)
@@ -155,6 +156,9 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 	}
 	if page.From > 0 {
 		return d, nil // a later page carries the row and its calls only
+	}
+	if d.Limit, err = a.limitWait(ctx, row); err != nil {
+		return RunDetail{}, err
 	}
 	if row.Status == workflow.StatusChanged || row.Status == workflow.StatusFailed {
 		vs, err := a.eng.Versions(ctx)

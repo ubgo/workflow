@@ -103,6 +103,17 @@ type detailJSON struct {
 		Summary string     `json:"summary"`
 		Steps   []stepJSON `json:"steps"`
 	} `json:"advice"`
+	Limit *struct {
+		Key     string `json:"key"`
+		Hidden  int    `json:"hidden"`
+		Summary string `json:"summary"`
+		Holders []struct {
+			Run    string `json:"run"`
+			Flow   string `json:"flow"`
+			Status string `json:"status"`
+			Child  string `json:"child"`
+		} `json:"holders"`
+	} `json:"limit"`
 }
 
 type plannedJSON struct {
