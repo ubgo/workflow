@@ -20,108 +20,95 @@ func (s *Store) Schema() []string {
 // object is a table or an index, by its full name, and the SQL that makes it.
 type object struct{ name, stmt string }
 
-// schema is the store's tables, and the indexes a dialect makes apart.
-func (s *Store) schema() (tables, indexes []object) {
-	d, p := s.d, s.prefix
-	k, t, bl := d.key, d.text, d.blob
-	runs := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %sruns (
-  id %s NOT NULL PRIMARY KEY,
-  flow %s NOT NULL,
-  rkey %s NOT NULL,
+// ddl is a table of the store: its columns and its indexes. {key}, {text} and
+// {blob} stand for a dialect's types.
+type ddl struct {
+	name    string
+	columns string
+	indexes []index
+}
+
+// index is an index of a table, by its name and its columns.
+type index struct{ name, columns string }
+
+var ddls = []ddl{
+	{"runs", `  id {key} NOT NULL PRIMARY KEY,
+  flow {key} NOT NULL,
+  rkey {text} NOT NULL,
   version BIGINT NOT NULL,
-  instance %s NOT NULL,
+  instance {key} NOT NULL,
   generation BIGINT NOT NULL,
   attempt BIGINT NOT NULL,
-  labels %s,
-  source %s NOT NULL,
-  status %s NOT NULL,
-  err_msg %s,
-  err_code %s,
-  output %s,
+  labels {text},
+  source {key} NOT NULL,
+  status {key} NOT NULL,
+  err_msg {text},
+  err_code {text},
+  output {blob},
   output_size BIGINT NOT NULL,
-  output_codec %s NOT NULL,
-  input %s,
+  output_codec {text} NOT NULL,
+  input {blob},
   input_size BIGINT NOT NULL,
-  input_codec %s NOT NULL,
+  input_codec {text} NOT NULL,
   created BIGINT NOT NULL,
   ended BIGINT NOT NULL,
   seen BIGINT NOT NULL,
   copied BIGINT NOT NULL,
-  synced %s NOT NULL,
-  trimmed BIGINT NOT NULL%s
-)`, p, k, k, t, k, t, k, k, t, t, bl, t, bl, t, t,
-		s.inline("runs_created", "created, id", "runs_ended", "status, ended", "runs_flow", "flow, created"))
-	calls := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %scalls (
-  run_id %s NOT NULL,
-  instance %s NOT NULL,
+  synced {text} NOT NULL,
+  trimmed BIGINT NOT NULL`, []index{{"runs_created", "created, id"}, {"runs_ended", "status, ended"}, {"runs_flow", "flow, created"}}},
+	{"calls", `  run_id {key} NOT NULL,
+  instance {key} NOT NULL,
   attempt BIGINT NOT NULL,
-  ckey %s NOT NULL,
-  cid %s NOT NULL,
-  kind %s NOT NULL,
-  action %s NOT NULL,
-  status %s NOT NULL,
-  child %s NOT NULL,
+  ckey {key} NOT NULL,
+  cid {text} NOT NULL,
+  kind {key} NOT NULL,
+  action {text} NOT NULL,
+  status {key} NOT NULL,
+  child {text} NOT NULL,
   tries BIGINT NOT NULL,
   snoozes BIGINT NOT NULL,
-  output %s,
+  output {blob},
   output_size BIGINT NOT NULL,
-  output_codec %s NOT NULL,
-  err_msg %s,
-  err_code %s,
+  output_codec {text} NOT NULL,
+  err_msg {text},
+  err_code {text},
   started BIGINT NOT NULL,
   ended BIGINT NOT NULL,
   seq BIGINT NOT NULL,
   seen BIGINT NOT NULL,
   unknown_outcome BIGINT NOT NULL DEFAULT 0,
   unsure BIGINT NOT NULL DEFAULT 0,
-  PRIMARY KEY (run_id, instance, attempt, ckey)
-)`, p, k, k, k, t, k, t, k, t, bl, t, t, t)
+  PRIMARY KEY (run_id, instance, attempt, ckey)`, nil},
 	// labels are found by digests of their key and value (64 hex digits
 	// each), so a label of any length and case is indexed exactly; k and v
 	// keep the text
-	labels := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %slabels (
-  run_id %s NOT NULL,
-  kh %s NOT NULL,
-  vh %s NOT NULL,
-  k %s NOT NULL,
-  v %s NOT NULL,
-  PRIMARY KEY (run_id, kh)%s
-)`, p, k, k, k, t, t, s.inline("labels_kv", "kh, vh"))
-	archive := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %sarchive (
-  id %s NOT NULL PRIMARY KEY,
-  flow %s NOT NULL,
+	{"labels", `  run_id {key} NOT NULL,
+  kh {key} NOT NULL,
+  vh {key} NOT NULL,
+  k {text} NOT NULL,
+  v {text} NOT NULL,
+  PRIMARY KEY (run_id, kh)`, []index{{"labels_kv", "kh, vh"}}},
+	{"archive", `  id {key} NOT NULL PRIMARY KEY,
+  flow {key} NOT NULL,
   ended BIGINT NOT NULL,
-  body %s NOT NULL%s
-)`, p, k, k, bl, s.inline("archive_ended", "ended"))
-	for _, t := range []*string{&runs, &calls, &labels, &archive} {
-		*t += d.table
-	}
-	tables = []object{{p + "runs", runs}, {p + "calls", calls}, {p + "labels", labels}, {p + "archive", archive}}
-	if !d.inlineIdx {
-		indexes = []object{
-			s.index("runs_created", "runs", "created, id"),
-			s.index("runs_ended", "runs", "status, ended"),
-			s.index("runs_flow", "runs", "flow, created"),
-			s.index("labels_kv", "labels", "kh, vh"),
-			s.index("archive_ended", "archive", "ended"),
+  body {blob} NOT NULL`, []index{{"archive_ended", "ended"}}},
+}
+
+// schema is the store's tables, and the indexes a dialect makes apart: one
+// that writes them inside CREATE TABLE has none.
+func (s *Store) schema() (tables, indexes []object) {
+	types := strings.NewReplacer("{key}", s.d.key, "{text}", s.d.text, "{blob}", s.d.blob)
+	for _, t := range ddls {
+		inside := types.Replace(t.columns)
+		for _, x := range t.indexes {
+			name := s.table(x.name)
+			if s.d.inlineIdx {
+				inside += fmt.Sprintf(",\n  INDEX %s (%s)", name, x.columns)
+				continue
+			}
+			indexes = append(indexes, object{name, fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s)", name, s.table(t.name), x.columns)})
 		}
+		tables = append(tables, object{s.table(t.name), fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (\n%s\n)%s", s.table(t.name), inside, s.d.table)})
 	}
 	return tables, indexes
-}
-
-// inline is the indexes a dialect writes inside CREATE TABLE, as name and
-// column pairs.
-func (s *Store) inline(pairs ...string) string {
-	if !s.d.inlineIdx {
-		return ""
-	}
-	var b strings.Builder
-	for i := 0; i+1 < len(pairs); i += 2 {
-		fmt.Fprintf(&b, ",\n  INDEX %s%s (%s)", s.prefix, pairs[i], pairs[i+1])
-	}
-	return b.String()
-}
-
-func (s *Store) index(name, table, cols string) object {
-	return object{s.prefix + name, fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s%s ON %s%s (%s)", s.prefix, name, s.prefix, table, cols)}
 }

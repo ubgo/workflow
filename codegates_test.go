@@ -24,14 +24,10 @@ type long struct {
 }
 
 var longFuncs = map[string]long{
-	"journal.Store.Begin":               {104, "the lease step: one transaction whose order is the rule"},
-	"journal.Store.Settle":              {82, "the settle step: one transaction whose order is the rule"},
-	"journal.ResetPlan.describe":        {83, "one pass over the calls that sorts each into the plan's lists"},
-	"journal.ResetPlan.inTheWay":        {88, "one pass over the calls that refuses what a reset may not cross"},
-	"recorder/sqlrecorder.Store.schema": {87, "the DDL of its tables"},
-	"undo.planner.children":             {85, "one pass over the records that start children"},
-	"undo.planner.doEffects":            {97, "one pass over a group of effects, each kind in its place"},
-	"update.Ask":                        {104, "one request from send to reply, in order"},
+	"journal.Store.Begin":        {104, "the lease step: one transaction whose order is the rule"},
+	"journal.Store.Settle":       {82, "the settle step: one transaction whose order is the rule"},
+	"journal.ResetPlan.describe": {83, "one pass over the calls that sorts each into the plan's lists"},
+	"journal.ResetPlan.inTheWay": {88, "one pass over the calls that refuses what a reset may not cross"},
 }
 
 // sleepsInTests is how many time.Sleep calls the tests of a directory may hold.
