@@ -45,7 +45,7 @@ A guide never holds code of its own. An example marks a region with `// snippet:
 
 **Nothing of one project goes into the library.** Queue names, tenants and storage choices belong to the app.
 
-**A saved run must stay readable.** Changing what a record means, a table or an exported name is a change for a minor release, with an "Upgrade" heading in the changelog. See [the promise](README.md#status-and-the-compatibility-promise).
+**A saved run must stay readable.** Changing what a record means, a table or an exported name is a change for a minor release, with an "Upgrade" heading in the changelog. The note names each module it is about in a code span, such as `sqlstore`, or `workflow` for the root module: the check reads that. See [the promise](README.md#status-and-the-compatibility-promise).
 
 ## Tests
 

@@ -24,6 +24,9 @@ type module struct {
 
 func (m module) String() string { return cmp.Or(m.dir, "the root module") }
 
+// name is what an upgrade note calls the module.
+func (m module) name() string { return cmp.Or(m.dir, "workflow") }
+
 func (m module) tag() string { return path.Join(m.dir, m.last.String()) }
 
 // repo is the repository under test.
@@ -87,6 +90,23 @@ func (r *repo) released() []module {
 		}
 	}
 	slices.SortFunc(out, func(a, b module) int { return cmp.Compare(a.dir, b.dir) })
+	return out
+}
+
+// unmerged is the newest tags of the modules that were released from first on,
+// but of which this history has no such release.
+func (r *repo) unmerged() []string {
+	newest := map[string]module{}
+	for _, t := range r.unreached {
+		if d, v, _ := parseTag(t); r.last[d].Compare(first) < 0 && v.Compare(newest[d].last) > 0 {
+			newest[d] = module{d, v}
+		}
+	}
+	var out []string
+	for _, m := range newest {
+		out = append(out, m.tag())
+	}
+	slices.Sort(out)
 	return out
 }
 

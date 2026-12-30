@@ -417,15 +417,15 @@ If your app uses something that is in none of these tables, search for it on [pk
 5. **Let the old binary finish.** List its runs that are `scheduled`, `queued`, `running`, `waiting` or `retrying`, until there are none. Then settle the failed ones, because the new program does not know them. **Look before you retry one there**: by default v0.2 forgets what `Memo`, `Spawn` and `AwaitChild` did in a failed run, so `Retry` does that work again, the charge and the finished children included. Only an app that used `JournalKeepFailed` is safe from that.
 6. **Stop the old binary and start the new one.** First move what sends events to `Send`, and then switch on everything that starts runs. Keep the old binary and its tables: you may need them to look at an old run.
 
-Between steps 3 and 6 nothing new starts, so look first at how long your runs take. Maria's mails and orders end in minutes, but a refund may wait three days. Three kinds of run need a decision of yours:
+Between steps 3 and 6 nothing new starts, so look first at how long your runs take. Three kinds of run need a decision of yours:
 
 - **Delayed to a far date.** Write down its input, key and date, and cancel it in the old program. Then read its status: `Cancel` in v0.2 also returns no error for a run that is already over. Only if it is `cancelled` and never started, start it in the new program with `At`, after step 6.
 - **Waiting with no time limit, or polling for ever.** It may never end by itself. Send it the event it waits for, or note what it has done, cancel it, and finish its work by hand or with a flow written for that.
 - **Shown to your users.** A page that reads the result of an old run by its ref finds nothing in the new program. Copy the results you still show into your own tables.
 
-If the runs are in a SQL database, [the next part](#the-change-over-on-a-database) makes the pause shorter, because most of the work is done before it. If the pause is still too long for your app, end the long runs one by one first, and set the date for a week in which few are open.
+If the runs are in a SQL database, [the next part](#the-change-over-on-a-database) makes the pause shorter, because most of the work is done before it. If the pause is still too long for your app, end the long runs one by one first.
 
-**Do not make it a rolling deploy.** For some minutes both programs would start runs, and neither knows the runs of the other. An order sent twice could start one run in each, under the same key, and the card would be charged by both. A limit of one would let two through.
+**Do not make it a rolling deploy.** Neither program knows the runs of the other. An order sent twice could start one run in each, under the same key, and the card would be charged by both. A limit of one would let two through.
 
 ## The change-over on a database
 
@@ -469,7 +469,7 @@ v0.3 keeps runs in Postgres or SQLite. If your old runs are in another database,
 opts = append(opts, sqlstore.WithoutScheduler()) // the last old worker: it finishes runs and fires no schedule
 ```
 
-2. **Look at the outbox**, if you use the one of v0.2. Its entries are jobs that are not runs yet, so the query above does not see them. The relay must go on until the table `wf_outbox`, or `wf_outboxes` in the last releases, has no entry that is `pending`. An entry that is `dead` was given up: requeue it now, or start its work by hand later.
+2. **Look at the outbox**, if you use the one of v0.2. Its entries are jobs that are not runs yet, so the query above does not see them. The relay must go on until the table `wf_outbox`, or `wf_outboxes` in the last releases, has no entry that is `pending`. An entry that is `dead` was given up: requeue it now, or start its work by hand later. **Look at open batches** too, if you use them: `Then` and `Finally` start only after the last job has ended, and are tried again later when that fails. `left` can be empty while one is still owed.
 3. **Wait until `left` is empty.** Runs that will not end by themselves need the decisions listed above. Settle the failed ones too.
 4. **Stop the last old worker.** From here on nothing old can act.
 5. **Start the new workers, then the new web processes**, and switch the senders of events to `Send`.

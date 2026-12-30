@@ -57,7 +57,14 @@ func openPostgres(dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) 
 
 **Where the tables are.** They start with `flow_` and live in your app's database, so [`eng.Tx`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Tx) can save an order and start its run together. [`WithSchema`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#WithSchema) puts them into a schema of their own.
 
-**Backups.** The runs are in your backup like every other table. After you restore one, each run goes on from where it was at that moment, and makes the calls since then a second time, with the same keys. A provider that still knows the keys does nothing twice. For one that takes no key, look first and start the workers afterwards.
+**Backups.** The runs are in your backup like every other table. When you restore one, everything since then is forgotten, but it happened. So start no worker and no web process yet, and look at four groups:
+
+| Since the backup | What happens when the workers start | What to do before |
+|---|---|---|
+| a run that is in the backup went on | it makes those calls again, with the **same** keys. A provider that still knows the keys does nothing twice | for a provider that takes no key, look what it did |
+| a run began | it is gone. Whoever starts it again gets **new** keys, and the provider charges again | compare with the provider's list, and start only what is missing there |
+| a schedule fired | its [`Misfire`](../concepts/schedules-and-limits.md#ticks-that-were-missed) rule may fire it again by itself, with **new** keys | delete the schedule (`workflow schedule report nightly delete`). The worker writes it again when it starts, from the next tick on. Trigger by hand what never ran |
+| a signal came in | it is lost, and the run waits for it | send it again |
 
 ## Leases and timeouts
 
@@ -87,7 +94,7 @@ A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/g
 
 Deploy in this order:
 
-1. **Migrate.** It only adds, and the old processes go on working beside it.
+1. **Migrate.** Old processes go on working beside it, unless the note of the release under [Upgrading](../reference/upgrading.md) says that they must stop first.
 2. **The workers.** Each stops as in [Workers and storage](workers.md#what-happens-at-a-stop-and-at-a-kill), and its runs go on elsewhere. One after the other is fine: old and new workers share the runs, and each takes only versions it has the code of.
 3. **The web processes.** They come last, because a run started with a flow value of your code gets that value's version. A web process that starts version 2 before a worker has it makes runs that wait.
 
@@ -112,10 +119,11 @@ check: nothing to do
 
 Order 1 had started on version 1, so every release could finish it. Order 2 was on version 2. The old release left it alone, and it waited, with its charge saved, until the repaired release came back. Nothing was charged twice and nothing was lost.
 
-Three rules for the way back:
+Four rules for the way back:
 
+- **Turn the order round.** The web processes go back first, then the workers. Otherwise the web goes on starting version 2 when no worker has it any more.
 - **Skip the migrate step of the older release.** If the newer one had changed the tables, it refuses with [`ErrSchemaTooNew`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#pkg-variables), and that is all it does.
-- **Repair forward soon.** The runs of the newer version wait until some worker has its code. If you cannot repair it, you can [move runs that have done nothing yet](../guides/operations.md#move-a-run-to-another-version), and cancel the others.
+- **Repair forward soon.** The runs of the newer version wait until some worker has its code. If you cannot repair it, you can [move runs that have done nothing yet](../guides/operations.md#move-a-run-to-another-version), and cancel the others. A cancel gives nothing back: order 2 is charged, so [undo it](../guides/operations.md#undo-a-run-that-is-done) afterwards.
 - **Never give the repaired code the old number if its calls changed.** Runs of version 2 exist now. A different version 2 stops them as changed. If the repair makes other calls, it is version 3.
 
 Schedules follow by themselves. A tick starts the highest version that all living workers have, so the first new worker of a deploy does not change what the tick starts, and a way back takes it back. If you want to give a new version to a tenth of the ticks first, see [`RampVersion`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.RampVersion).
@@ -136,17 +144,29 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 	if err != nil {
 		return nil, err
 	}
+	const many = 100
+	for _, status := range []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged} {
+		page, err := eng.Query(ctx, engine.RunQuery{Statuses: []workflow.RunStatus{status}, Limit: many})
+		if err != nil {
+			return nil, err
+		}
+		if n := len(page.Runs); n == many {
+			alerts = append(alerts, fmt.Sprintf("%d runs or more are %s", many, status))
+		} else if n > 0 {
+			alerts = append(alerts, fmt.Sprintf("%d run(s) %s", n, status))
+		}
+	}
 	stats, err := adm.Queues(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, q := range stats.Queues {
-		if q.Failed+q.Changed > 0 {
-			alerts = append(alerts, fmt.Sprintf("queue %q: %d failed, %d changed", q.Name, q.Failed, q.Changed))
-		}
 		if late := health.At.Sub(q.OldestDue); !q.OldestDue.IsZero() && !q.Paused && late > patience {
 			alerts = append(alerts, fmt.Sprintf("queue %q: the oldest run is %s late", q.Name, late))
 		}
+	}
+	if stats.Truncated { // it reads 10,000 runs, see admin.QueueScan
+		alerts = append(alerts, fmt.Sprintf("only %d runs were looked at: others may be late", stats.Scanned))
 	}
 	unserved, err := eng.Unserved(ctx, patience)
 	if err != nil {
@@ -169,6 +189,7 @@ Run it once a minute from any one process, also one with `StartOnly`, and send w
 |---|---|---|
 | failed | a run stopped with an error and waits for a person | [look at the run](../guides/operations.md#a-failed-run) |
 | changed | the code no longer fits a run | [bring the old body back](../guides/operations.md#a-changed-run) |
+| only 10000 runs were looked at | more are alive, so a queue that is late may be missing here | raise [`QueueScan`](https://pkg.go.dev/github.com/ubgo/workflow/admin#QueueScan), which makes the check slower |
 | the oldest run is late | too few slots, a limit that is full, or workers that hang | look at the queues, then at the calls without a `Timeout` |
 | no worker has this version | a deploy or a way back left runs behind | deploy a worker that has it |
 | no worker is alive | nothing runs at all | start one |

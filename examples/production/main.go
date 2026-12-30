@@ -138,17 +138,29 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 	if err != nil {
 		return nil, err
 	}
+	const many = 100
+	for _, status := range []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged} {
+		page, err := eng.Query(ctx, engine.RunQuery{Statuses: []workflow.RunStatus{status}, Limit: many})
+		if err != nil {
+			return nil, err
+		}
+		if n := len(page.Runs); n == many {
+			alerts = append(alerts, fmt.Sprintf("%d runs or more are %s", many, status))
+		} else if n > 0 {
+			alerts = append(alerts, fmt.Sprintf("%d run(s) %s", n, status))
+		}
+	}
 	stats, err := adm.Queues(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, q := range stats.Queues {
-		if q.Failed+q.Changed > 0 {
-			alerts = append(alerts, fmt.Sprintf("queue %q: %d failed, %d changed", q.Name, q.Failed, q.Changed))
-		}
 		if late := health.At.Sub(q.OldestDue); !q.OldestDue.IsZero() && !q.Paused && late > patience {
 			alerts = append(alerts, fmt.Sprintf("queue %q: the oldest run is %s late", q.Name, late))
 		}
+	}
+	if stats.Truncated { // it reads 10,000 runs, see admin.QueueScan
+		alerts = append(alerts, fmt.Sprintf("only %d runs were looked at: others may be late", stats.Scanned))
 	}
 	unserved, err := eng.Unserved(ctx, patience)
 	if err != nil {

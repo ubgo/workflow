@@ -18,6 +18,12 @@ const sample = `# Changelog
 
 ### Upgrading from 0.1
 
+- Rename it.
+
+### Added
+
+- More.
+
 ## [0.3.1, store/outbox 0.3.1] - 2027-01-10
 `
 
@@ -29,9 +35,9 @@ func TestParse(t *testing.T) {
 	if len(l) != 4 {
 		t.Fatalf("sections = %d, want 4", len(l))
 	}
-	for i, want := range []bool{false, true, true, false} {
+	for i, want := range []string{"", "- Run the migration.\n", "- Rename it.\n", ""} {
 		if l[i].Upgrade != want {
-			t.Errorf("[%s] upgrade = %v, want %v", l[i].Heading, l[i].Upgrade, want)
+			t.Errorf("[%s] upgrade = %q, want %q", l[i].Heading, l[i].Upgrade, want)
 		}
 	}
 	for module, want := range map[string]string{Root: "v0.4.0", "store": "v0.4.0", "store/outbox": "v0.4.0"} {

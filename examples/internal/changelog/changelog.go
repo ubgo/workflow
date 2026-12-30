@@ -30,10 +30,15 @@ type Section struct {
 	Releases map[string]semver.Version
 	// All is set when the heading says "every module".
 	All bool
-	// Upgrade is set when the section has a heading that starts with
-	// "Upgrad": it tells what a user must do.
-	Upgrade bool
+	// Upgrade is the text below the headings that start with "Upgrad": what a
+	// user must do. "" when the section has none, or nothing stands there.
+	Upgrade string
 }
+
+// Unreleased says that the section is for what has no version yet.
+func (s Section) Unreleased() bool { return s.Heading == unreleased }
+
+const unreleased = "Unreleased"
 
 // Version is the version the section gives module, if it names it.
 func (s Section) Version(module string) (semver.Version, bool) {
@@ -62,6 +67,7 @@ func (l Log) Newest(module string) (semver.Version, bool) {
 var (
 	heading = regexp.MustCompile(`^## \[([^\]]+)\]`)
 	upgrade = regexp.MustCompile(`^###+ Upgrad`)
+	another = regexp.MustCompile(`^#{2,3} `) // ends the text of a note
 )
 
 // Read parses the changelog at path. A heading it cannot read, and a file
@@ -80,15 +86,23 @@ func Read(path string) (Log, error) {
 
 func parse(text string) (Log, error) {
 	var l Log
+	inNote := false
 	for line := range strings.SplitSeq(text, "\n") {
 		if m := heading.FindStringSubmatch(line); m != nil {
 			s, err := section(m[1])
 			if err != nil {
 				return nil, err
 			}
-			l = append(l, s)
-		} else if len(l) > 0 && upgrade.MatchString(line) {
-			l[len(l)-1].Upgrade = true
+			l, inNote = append(l, s), false
+			continue
+		}
+		switch {
+		case upgrade.MatchString(line):
+			inNote = len(l) > 0
+		case another.MatchString(line):
+			inNote = false
+		case inNote && strings.TrimSpace(line) != "":
+			l[len(l)-1].Upgrade += line + "\n"
 		}
 	}
 	if len(l) == 0 {
@@ -100,7 +114,7 @@ func parse(text string) (Log, error) {
 // section reads what stands between the brackets of a heading.
 func section(in string) (Section, error) {
 	s := Section{Heading: in, Releases: map[string]semver.Version{}}
-	if in == "Unreleased" {
+	if in == unreleased {
 		return s, nil
 	}
 	for e := range strings.SplitSeq(in, ", ") {

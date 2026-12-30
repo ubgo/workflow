@@ -79,7 +79,7 @@ func TestCheck(t *testing.T) {
 	if err := worker.Idle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	failed := `queue "": 1 failed, 0 changed`
+	failed := "1 run(s) failed"
 	alerts(t, eng, failed)
 
 	if _, err := slow.Start(ctx, eng, ""); err != nil {
@@ -94,6 +94,41 @@ func TestCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	alerts(t, eng, failed)
+}
+
+// More runs wait than the look at the queues reads. The failed ones are found
+// all the same, and the check says that it did not see everything.
+func TestCheckWithManyRuns(t *testing.T) {
+	ctx, clk := t.Context(), clock.NewFake(monday)
+	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Log(nil))
+	bad := workflow.Define("bad", func(workflow.Ctx, int) (int, error) { return 0, errors.New("no") })
+	worker := eng.Worker()
+	if err := worker.Register(bad); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- worker.Start(context.WithoutCancel(ctx)) }()
+	defer func() {
+		if err := errors.Join(worker.Drain(ctx), <-ended); err != nil {
+			t.Error(err)
+		}
+	}()
+	start := func(n int, opts ...workflow.StartOption) {
+		t.Helper()
+		for i := range n {
+			if _, err := bad.Start(ctx, eng, i, opts...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := worker.Idle(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start(3)
+	start(10_000, workflow.At(monday.Add(24*time.Hour)))
+	alerts(t, eng, "3 run(s) failed", "only 10000 runs were looked at: others may be late")
+	start(97)
+	alerts(t, eng, "100 runs or more are failed", "only 10000 runs were looked at: others may be late")
 }
 
 // While an old and a new release run side by side, each takes the runs it has

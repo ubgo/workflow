@@ -29,6 +29,9 @@ func TestHits(t *testing.T) {
 		"PushJobs, RePushJob, doPushJob":         nil,
 		"workflow.StepName":                      nil,
 		"In v0.2 this was PushJob.":              nil,
+		"It was new in v0.2. Call PushJob now.":  {"PushJob"},
+		"**Old in v0.2.** Call PushJob now.":     {"PushJob"},
+		"| v0.2. It had | PushJob |":             nil,
 		"After that, `a run` is Copied to disk.": {`"a run is copied": a run is moved`},
 	} {
 		if got := l.hits(text); !reflect.DeepEqual(got, want) {

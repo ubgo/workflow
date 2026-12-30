@@ -4,7 +4,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ## [Unreleased]
 
-## [0.3.0] - not released yet
+## [0.3.0, every module] - not released yet
 
 Version 0.3 is a new library under the old name. A job, a schedule and a long workflow are now one thing: a Go function given to `workflow.Define`, whose saved calls (`Do`, `Run`, `Go`, `Call`, `Spawn`, `Sleep`, `Wait`, `Select`, `Event`) are kept when they are finished. A run that was stopped by a crash, a deploy or a wait goes on from there. The [README](README.md) shows it in one page.
 

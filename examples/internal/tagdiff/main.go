@@ -9,11 +9,17 @@
 //	tagdiff api     // the exported API of every package outside internal/
 //	tagdiff schema  // the tables, as the files under testdata/schema write them
 //
-// A change that breaks passes when the changelog is ready for it: the
-// sections above the last release of the module have a heading "### Upgrade",
-// and the version they give the module, if they give one yet, is a new minor
-// version. So work in progress under [Unreleased] needs the note, and the
-// release needs the note and the number.
+// A change that breaks passes when the changelog is ready for it: above the
+// section of the module's last tag, one under [Unreleased] or one that names
+// the module has a heading "### Upgrade" whose text names the module in a code
+// span (`sqlstore`; the root module is `workflow`), and the version it gives
+// the module, if it gives one yet, is a new minor version. So work in progress
+// needs the note, and the release needs the note and the number. A note for
+// another module does not count, and a changelog that has no section for the
+// last tag is an error: nobody could say which notes are new.
+//
+// A branch that lacks the commit of a release tag while no older one is in its
+// history has nothing to compare with, and fails too: merge main first.
 //
 // Only tags from v0.3.0 on count. v0.2 is another design in the same module
 // path, and nothing is gained by listing that everything is gone. Until
@@ -89,6 +95,9 @@ func run(w io.Writer, dir string, args []string) (int, error) {
 		say("note: %s is not in the history of this branch, so nothing is compared with it", t)
 	}
 	mods := r.released()
+	if lost := r.unmerged(); len(lost) > 0 {
+		return 0, fmt.Errorf("%s: released, but no release of it is in the history of this branch; merge main, or nothing would be compared", strings.Join(lost, ", "))
+	}
 	if len(mods) == 0 {
 		say("nothing to compare: no tag from %s on in the history of this branch", first)
 		return 0, err
@@ -107,7 +116,10 @@ func run(w io.Writer, dir string, args []string) (int, error) {
 			say("%s: nothing taken away since %s", m, m.tag())
 			continue
 		}
-		missing := ready(log, m)
+		missing, rerr := ready(log, m)
+		if rerr != nil {
+			return failed, rerr
+		}
 		if missing == "" {
 			say("%s: changed since %s, and the changelog says so:\n  %s", m, m.tag(), strings.Join(broke, "\n  "))
 			continue
@@ -119,24 +131,27 @@ func run(w io.Writer, dir string, args []string) (int, error) {
 }
 
 // ready is what the changelog lacks for a release of m that breaks, or "".
-func ready(log changelog.Log, m module) string {
-	note, named := false, false
+func ready(log changelog.Log, m module) (string, error) {
+	note, named, found := false, false, false
 	var next semver.Version
 	for _, s := range log {
 		v, ok := s.Version(m.dir)
 		if ok && v.Compare(m.last) <= 0 {
+			found = v == m.last
 			break
 		}
 		if ok && !named {
 			next, named = v, true
 		}
-		note = note || s.Upgrade
+		note = note || (ok || s.Unreleased()) && strings.Contains(s.Upgrade, "`"+m.name()+"`")
 	}
 	switch {
+	case !found:
+		return "", fmt.Errorf("%s: no heading names %s, so nobody can say which notes came after it", changelogFile, m.tag())
 	case named && !next.MayBreak(m.last):
-		return fmt.Sprintf("the changelog calls the next release %s, but after %s this needs a new minor version", next, m.last)
+		return fmt.Sprintf("the changelog calls the next release %s, but after %s this needs a new minor version", next, m.last), nil
 	case !note:
-		return fmt.Sprintf("this breaks users of %s: write \"### Upgrade\" in %s with what they must do, and tag a new minor version next", m.last, changelogFile)
+		return fmt.Sprintf("this breaks users of %s: write \"### Upgrade\" in %s with what they must do, name `%s` in it, and tag a new minor version next", m.last, changelogFile, m.name()), nil
 	}
-	return ""
+	return "", nil
 }

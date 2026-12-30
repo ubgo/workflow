@@ -6,8 +6,8 @@
 // wrong. Code that uses an old name does not compile; prose and comments do.
 //
 // The names are in names.txt and the phrases in phrases.txt, beside this file.
-// In a Go file only the comments are read. A line that says "v0.2" is about
-// that version and is passed over, and so is a page that says it still
+// In a Go file only the comments are read. A sentence that says "v0.2" is
+// about that version and is passed over, and so is a page that says it still
 // describes v0.2. The guide for moving, the changelog and legacy/ are left
 // out by the task that names the files.
 //
@@ -37,7 +37,7 @@ var namesFile string
 //go:embed phrases.txt
 var phrasesFile string
 
-// old is the version whose mention makes a line history.
+// old is the version whose mention makes a sentence history.
 const old = "v0.2"
 
 func main() {
@@ -51,7 +51,7 @@ func main() {
 		os.Exit(1)
 	}
 	if n > 0 {
-		fmt.Fprintf(os.Stderr, "retired: %d hit(s); write what v0.3 does, or say \"v0.2\" in the line when it is about that version\n", n)
+		fmt.Fprintf(os.Stderr, "retired: %d hit(s); write what v0.3 does, or say \"v0.2\" in the sentence when it is about that version\n", n)
 		os.Exit(1)
 	}
 }
@@ -141,34 +141,48 @@ var word = regexp.MustCompile(`(?:([a-z]\w*)\.)?([A-Z]\w*)`)
 
 // hits returns what is retired in one line, each name once.
 func (l list) hits(text string) []string {
-	if strings.Contains(text, old) {
-		return nil
-	}
 	var out []string
 	add := func(s string) {
 		if !slices.Contains(out, s) {
 			out = append(out, s)
 		}
 	}
-	for _, m := range word.FindAllStringSubmatchIndex(text, -1) {
-		name := text[m[4]:m[5]]
-		if m[4] > 0 && isWord(text[m[4]-1]) {
-			continue // the end of a longer word: Cap in doCap
+	for _, text := range sentences(text) {
+		if strings.Contains(text, old) {
+			continue
 		}
-		if l.names[name] {
-			add(name)
-		} else if m[2] >= 0 && l.names[text[m[2]:m[5]]] {
-			add(text[m[2]:m[5]])
+		for _, m := range word.FindAllStringSubmatchIndex(text, -1) {
+			name := text[m[4]:m[5]]
+			if m[4] > 0 && isWord(text[m[4]-1]) {
+				continue // the end of a longer word: Cap in doCap
+			}
+			if l.names[name] {
+				add(name)
+			} else if m[2] >= 0 && l.names[text[m[2]:m[5]]] {
+				add(text[m[2]:m[5]])
+			}
 		}
-	}
-	low := normal(text)
-	for _, p := range l.phrases {
-		if strings.Contains(low, p.text) {
-			add(fmt.Sprintf("%q: %s", p.text, p.now))
+		low := normal(text)
+		for _, p := range l.phrases {
+			if strings.Contains(low, p.text) {
+				add(fmt.Sprintf("%q: %s", p.text, p.now))
+			}
 		}
 	}
 	return out
 }
+
+// sentences cuts a line where a sentence ends: a paragraph is one line, and
+// one mention of v0.2 must not excuse all of it. A cell of a table goes with
+// its row, which is one statement.
+func sentences(text string) []string {
+	if strings.HasPrefix(strings.TrimSpace(text), "|") {
+		return []string{text}
+	}
+	return ends.Split(text, -1)
+}
+
+var ends = regexp.MustCompile(`[.!?][*_)"]*\s+`)
 
 func isWord(b byte) bool {
 	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
