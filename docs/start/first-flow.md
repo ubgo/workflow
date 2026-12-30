@@ -90,7 +90,7 @@ type Decision struct {
 var Approval = workflow.NewSignal[Decision]("approval")
 ```
 
-The flow lists it in [`workflow.Accepts`](https://pkg.go.dev/github.com/ubgo/workflow#Accepts) and takes it with [`workflow.Wait`](https://pkg.go.dev/github.com/ubgo/workflow#Wait). In a web app, the handler behind Maria's button sends the signal with [`workflow.Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) through the host that runs the flows; the page "Workers and storage" comes with that host. With `RunInline` the answer comes from the option [`workflow.Answers`](https://pkg.go.dev/github.com/ubgo/workflow#Answers), a function that is asked what to say. On Tuesday the program runs again:
+The flow lists it in [`workflow.Accepts`](https://pkg.go.dev/github.com/ubgo/workflow#Accepts) and takes it with [`workflow.Wait`](https://pkg.go.dev/github.com/ubgo/workflow#Wait). In a web app, the handler behind Maria's button sends the signal with [`workflow.Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) through the host that runs the flows, see [Workers and storage](workers.md). With `RunInline` the answer comes from the option [`workflow.Answers`](https://pkg.go.dev/github.com/ubgo/workflow#Answers), a function that is asked what to say. On Tuesday the program runs again:
 
 <!-- snippet: examples/first-flow/main.go#answer -->
 ```go
@@ -122,7 +122,7 @@ A store is where the calls of a run are saved. It decides what a run survives. W
 
 ## Schedule and worker
 
-Two more words, for later. A schedule starts runs of a flow at set times, such as every night at two. A worker is a process that runs the flows other processes started, and several workers share the work. The page "Workers and storage" comes with them.
+Two more words, for later. A schedule starts runs of a flow at set times, such as every night at two. A worker is a process that runs the flows other processes started, and several workers share the work. [Workers and storage](workers.md) shows both.
 
 ## The ctx of a flow
 
@@ -213,6 +213,7 @@ Use `Do` for anything that has an effect outside, such as money or mail. Use `Ru
 
 ## Next
 
+- [Workers and storage](workers.md): start runs from your app and let workers finish them, in memory or on a database.
 - [Testing flows](testing.md): test the two days in a millisecond.
 - [Flows and calls](../concepts/flows-and-calls.md): how a saved call is found again.
 - [Running inline](../concepts/inline.md): the file store, a prompt for the person, and rehearsals.

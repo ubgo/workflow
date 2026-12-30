@@ -206,7 +206,7 @@ var Figures = workflow.NewSignal[int]("figures")
 
 ## How an answer reaches a run
 
-With `RunInline` it is the `Answers` function, as above. When runs live on a server, your web handler calls [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) with the run, the signal and the value. The host keeps the signal, wakes the run, and a worker goes on with it. A [`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID), such as the id of a webhook, makes a second delivery of the same message count once. The hosts come with the page "Workers and storage". The flow does not change.
+With `RunInline` it is the `Answers` function, as above. When runs live on a server, your web handler calls [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) with the run, the signal and the value. The host keeps the signal, wakes the run, and a worker goes on with it. A [`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID), such as the id of a webhook, makes a second delivery of the same message count once. [Workers and storage](../start/workers.md) shows such a host. The flow does not change.
 
 A signal the flow does not list in `Accepts` is refused where it is sent. A flow that waits for one it forgot to list fails at the wait and says so:
 

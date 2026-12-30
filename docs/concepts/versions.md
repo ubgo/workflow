@@ -53,7 +53,7 @@ v1 := workflow.Define("checkout", checkoutV1(charge, ship), workflow.Accepts(Pac
 v2 := workflow.Define("checkout", checkoutV2(reserve, charge, ship), workflow.Version(2), workflow.Accepts(Packed))
 ```
 
-On a server you register both. Each run goes to the body of its own version, and you delete the old one when no run of it is left. The page "Workers and storage" shows how to register them and how to count the runs. A failed run counts too: somebody may still start it again.
+On a server you register both. Each run goes to the body of its own version, and you delete the old one when no run of it is left. `worker.Register(v1, v2)` does that, and [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions) of the engine counts the runs, see [Workers and storage](../start/workers.md). A failed run counts too: somebody may still start it again.
 
 Keep the old body truly old. Move it to a file of its own, together with the types its calls take as input and every helper that decides something. A shared helper that you edit later changes both versions.
 

@@ -192,4 +192,4 @@ The folder holds one sub-folder per run, with JSON files: the input, the result 
 - [Your first flow](first-flow.md): the words flow, call, action, run, signal and store, and the nine saved calls.
 - [Testing flows](testing.md): run a flow of two weeks in a test of a millisecond.
 - [Running inline](../concepts/inline.md): more about `RunInline` and files, for scripts and command line tools.
-- Many runs shared by several processes need a worker and a database. The page "Workers and storage" comes with them.
+- [Workers and storage](workers.md): many runs, shared by several processes on a database.

@@ -129,7 +129,7 @@ func Preview(resize workflow.Flow[PhotoID, string]) workflow.Flow[[]PhotoID, str
 two photos are ready
 ```
 
-`RunInline` runs the children one after another. On a server they run at the same time, on as many workers as you have. Those come with the page "Workers and storage".
+`RunInline` runs the children one after another. On a server they run at the same time, on as many workers as you have. See [Workers and storage](../start/workers.md).
 
 ## The input is who the child is
 

@@ -1,0 +1,47 @@
+== memory
+# snippet:memory
+bank: took 40 EUR for order 42
+mail: bob, your lamp was packed by maria
+result: "sent", error: <nil>
+# snippet:end
+== sqlite
+# snippet:sqlite
+bank: took 40 EUR for order 42
+mail: bob, your lamp was packed by maria
+result: "sent", error: <nil>
+# snippet:end
+== restart
+# snippet:restart
+bank: took 40 EUR for order 43
+-- monday evening, no worker runs
+order 43 is waiting for signal packed
+-- tuesday, another process
+mail: bob, your lamp was packed by maria
+result: "sent", error: <nil>
+# snippet:end
+== takeover
+# snippet:takeover
+-- 09:00:00, a worker charges order 44 and is killed
+bank: took 40 EUR for order 44
+-- 09:00:29, another worker looks
+order 44 is running
+-- 09:00:31, another worker looks
+bank: order 44, a key I know, nothing taken
+order 44 is waiting
+# snippet:end
+== starts
+# snippet:starts
+exists: true the same run: true
+conflict: true
+# snippet:end
+== schedules
+# snippet:schedules
+-- Tuesday, 1 day(s) after the last look
+mail: the report of acme for 2027-01-05
+-- Friday, 3 day(s) after the last look
+mail: the report of acme for 2027-01-08
+# snippet:end
+== limits
+# snippet:limits
+12 photos of acme, at most 2 at once
+# snippet:end

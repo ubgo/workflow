@@ -1,11 +1,34 @@
 // Module examples holds the repository's own checkers (internal/bincheck,
 // internal/depcheck, internal/doccheck) and the reference flows (package
 // reference). Each guide in docs/ has a package of its own here, whose code it copies. A module of its own, so what an example needs never reaches the
-// library's dependencies.
+// library's dependencies: the SQL store and a SQLite driver are here for
+// package workers only.
 module github.com/ubgo/workflow/examples
 
-go 1.24.0
+go 1.25.0
 
-require github.com/ubgo/workflow v0.0.0
+require (
+	github.com/ubgo/sqlb v0.1.20
+	github.com/ubgo/workflow v0.0.0
+	github.com/ubgo/workflow/sqlstore v0.0.0
+	modernc.org/sqlite v1.39.0
+)
 
-replace github.com/ubgo/workflow => ../
+require (
+	github.com/dustin/go-humanize v1.0.1 // indirect
+	github.com/google/uuid v1.6.0 // indirect
+	github.com/mattn/go-isatty v0.0.20 // indirect
+	github.com/ncruces/go-strftime v0.1.9 // indirect
+	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/ubgo/sqlb/contrib/migrate v0.1.39 // indirect
+	golang.org/x/exp v0.0.0-20250620022241-b7579e27df2b // indirect
+	golang.org/x/sys v0.34.0 // indirect
+	modernc.org/libc v1.66.3 // indirect
+	modernc.org/mathutil v1.7.1 // indirect
+	modernc.org/memory v1.11.0 // indirect
+)
+
+replace (
+	github.com/ubgo/workflow => ../
+	github.com/ubgo/workflow/sqlstore => ../sqlstore
+)

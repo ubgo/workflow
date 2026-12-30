@@ -1,0 +1,323 @@
+# Workers and storage
+
+Bob buys a lamp for 40 EUR. The shop takes the money, waits until Maria has packed the lamp, and mails him. Maria may need two days. Meanwhile the shop is deployed again, and once its server dies while the bank is being called. Bob must pay once and get one mail.
+
+[Your first flow](first-flow.md) ran in the calling process with `RunInline`. Here your app starts a run and goes on, and a worker does the work, perhaps in another process. The program is [examples/workers](../../examples/workers/main.go).
+
+## The smallest program
+
+The flow is an ordinary one:
+
+<!-- snippet: examples/workers/main.go#flow -->
+```go
+var Packed = workflow.NewSignal[string]("packed")
+
+var Fulfil = workflow.Define("order.fulfil", func(ctx workflow.Ctx, o Order) (string, error) {
+	if _, err := workflow.Do(ctx, "charge", bank, o); err != nil {
+		return "", err
+	}
+	who, err := workflow.Wait(ctx, "packed", Packed)
+	if err != nil {
+		return "", err
+	}
+	return workflow.Do(ctx, "mail", mail, o.Buyer+", your lamp was packed by "+who)
+}, workflow.Accepts(Packed))
+```
+
+Three things run it. A backend stores the runs. An [engine](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine) starts runs and sends them signals: it is the [`Host`](https://pkg.go.dev/github.com/ubgo/workflow#Host) that other pages mention. A [worker](https://pkg.go.dev/github.com/ubgo/workflow/engine#Worker) takes runs that are due and executes them.
+
+<!-- snippet: examples/workers/main.go#shop -->
+```go
+func shop(ctx context.Context, w io.Writer, backend engine.Backend) error {
+	eng := engine.New(backend)
+	worker := eng.Worker()
+	if err := worker.Register(Fulfil); err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	ended := make(chan struct{})
+	go func() { defer close(ended); stop(worker.Start(ctx)) }()
+	defer func() { stop(nil); <-ended }()
+
+	run, err := Fulfil.Start(ctx, eng, Order{ID: "42", Buyer: "bob", Euros: 40}, workflow.Key("order-42"))
+	if err != nil {
+		return err
+	}
+	if err := workflow.Send(ctx, eng, run.Ref(), Packed, "maria"); err != nil {
+		return err
+	}
+	result, err := run.Result(ctx)
+	fmt.Fprintf(w, "result: %q, error: %v\n", result, err)
+	return err
+}
+```
+
+[`Start`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.Start) saves the run and returns at once with a [`Handle`](https://pkg.go.dev/github.com/ubgo/workflow#Handle). `Result` waits for the end. With [`memory`](https://pkg.go.dev/github.com/ubgo/workflow/memory) as the backend this is a complete program:
+
+<!-- snippet: examples/workers/main.go#memory -->
+```go
+return shop(ctx, w, memory.New())
+```
+
+<!-- snippet: examples/workers/output.txt#memory -->
+```text
+bank: took 40 EUR for order 42
+mail: bob, your lamp was packed by maria
+result: "sent", error: <nil>
+```
+
+Memory is gone when the process ends. That is right for tests and for work you can lose.
+
+## The same on a file
+
+The SQL store is a module of its own, needs Go 1.25, and brings no driver:
+
+```sh
+go get github.com/ubgo/workflow/sqlstore@v0.3 modernc.org/sqlite@latest
+```
+
+<!-- snippet: examples/workers/main.go#sqlite -->
+```go
+func openSQLite(path string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return nil, err
+	}
+	return sqlstore.Open(db, sqlite.Dialect{}, opts...)
+}
+```
+
+Now give `shop` this backend. Nothing else changes, and it prints the same lines:
+
+<!-- snippet: examples/workers/main.go#on-sqlite -->
+```go
+store, err := openSQLite(path)
+if err != nil {
+	return err
+}
+defer store.DB().Close()
+if err := store.Migrate(ctx); err != nil {
+	return err
+}
+return shop(ctx, w, store.Backend())
+```
+
+[`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) creates the tables, whose names start with `flow_`. Nothing else does: without them a worker refuses to start. Run it as a step of your deploy, before the new workers start. A second call changes nothing, and several processes may call it at once.
+
+## Stop, and go on elsewhere
+
+On Monday Bob's card is charged, the run waits, and the process stops. The run is now rows in the file: its input, the saved charge, and what it waits for. A web process needs no worker to read it or to send it a signal:
+
+<!-- snippet: examples/workers/main.go#web -->
+```go
+web := engine.New(store.Backend(), engine.StartOnly())
+run := Fulfil.Attach(web, ref)
+info, err := run.Info(ctx)
+if err != nil {
+	return err
+}
+fmt.Fprintf(w, "order 43 is %s for %s\n", info.Status, info.WaitingFor)
+if err := workflow.Send(ctx, web, run.Ref(), Packed, "maria"); err != nil {
+	return err
+}
+```
+
+`ref` is what `run.Ref()` returned at the start, a small struct that you keep beside the order. On Tuesday another process starts a worker on the file:
+
+<!-- snippet: examples/workers/output.txt#restart -->
+```text
+bank: took 40 EUR for order 43
+-- monday evening, no worker runs
+order 43 is waiting for signal packed
+-- tuesday, another process
+mail: bob, your lamp was packed by maria
+result: "sent", error: <nil>
+```
+
+The bank was not called again. Any worker that registered the flow can go on with the run, and no worker owns it.
+
+## Start a run from your app
+
+<!-- snippet: examples/workers/main.go#starts -->
+```go
+order := Order{ID: "45", Buyer: "alice", Euros: 90}
+first, err := Fulfil.Start(ctx, eng, order, workflow.Key("order-45"), workflow.KeepKey(), workflow.At(now.Add(time.Hour)))
+if err != nil {
+	return err
+}
+again, err := Fulfil.Start(ctx, eng, order, workflow.Key("order-45"), workflow.KeepKey())
+fmt.Fprintln(w, "exists:", errors.Is(err, workflow.ErrExists), "the same run:", again.Ref() == first.Ref())
+
+order.Euros = 95
+_, err = Fulfil.Start(ctx, eng, order, workflow.Key("order-45"), workflow.KeepKey())
+fmt.Fprintln(w, "conflict:", errors.Is(err, workflow.ErrKeyConflict))
+
+byKey := workflow.RunRef{Flow: Fulfil.Name(), Key: "order-45"}
+err = workflow.Send(ctx, eng, byKey, Packed, "maria", workflow.DeliveryID("scan-7"))
+```
+
+<!-- snippet: examples/workers/output.txt#starts -->
+```text
+exists: true the same run: true
+conflict: true
+```
+
+- **[`Key`](https://pkg.go.dev/github.com/ubgo/workflow#Key)** makes a double click start one run. The second `Start` returns the first run and [`ErrExists`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables), which you treat as success. The same key with another input is `ErrKeyConflict`. It matches `ErrExists` too, so check for it first.
+- **[`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey)** keeps the key after the run has ended, for 90 days if you prune old runs. Without it, the key is free again when the run is done or cancelled. A failed run keeps its key.
+- **[`At`](https://pkg.go.dev/github.com/ubgo/workflow#At)** delays the start.
+- **[`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send)** goes to one run. Use its ref. By key, send only to runs started with `KeepKey`: otherwise a late signal can reach a later run that took the key. A signal may come before the flow waits for it: it is kept.
+- **[`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID)** makes a webhook that arrives twice count once.
+
+To save an order and start its run together, start with [`eng.Tx(tx)`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Tx) in place of `eng`: the run exists only if your transaction commits. If your tables live in another database than the runs, use [`outbox`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/outbox), and for pgx transactions [`pgxtx`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgxtx).
+
+## Schedules
+
+A schedule starts a run at set times, always with the same input. What differs is the planned time, which the flow reads from [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info), in UTC. Never take it from the clock: the run may start late.
+
+<!-- snippet: examples/workers/main.go#report -->
+```go
+var Report = workflow.Define("report", func(ctx workflow.Ctx, shop string) (string, error) {
+	day := workflow.Info(ctx).Tick.Format(time.DateOnly)
+	return workflow.Do(ctx, "mail", mail, "the report of "+shop+" for "+day)
+})
+```
+
+You give the schedule to the worker before `Start`:
+
+<!-- snippet: examples/workers/main.go#schedule -->
+```go
+berlin, err := cron.LoadZone("Europe/Berlin")
+if err != nil {
+	return err
+}
+nightly := workflow.Schedule(Report, "nightly", cron.Spec{Expr: "0 2 * * *", Loc: berlin}, "acme", workflow.Revision(1))
+if err := errors.Join(worker.Register(Report), worker.Schedule(nightly)); err != nil {
+	return err
+}
+```
+
+All workers may declare it: each tick starts one run. A tick that was missed because no worker ran is made up later, and several missed ticks give one run. After three days off, Friday's look sends one report, for the last tick:
+
+<!-- snippet: examples/workers/output.txt#schedules -->
+```text
+-- Tuesday, 1 day(s) after the last look
+mail: the report of acme for 2027-01-05
+-- Friday, 3 day(s) after the last look
+mail: the report of acme for 2027-01-08
+```
+
+[`Misfire`](https://pkg.go.dev/github.com/ubgo/workflow#Misfire) changes that to none or to every tick. [`SkipIfRunning`](https://pkg.go.dev/github.com/ubgo/workflow#SkipIfRunning) skips a tick while the run of an earlier one still goes on. When you edit a schedule, raise its [`Revision`](https://pkg.go.dev/github.com/ubgo/workflow#Revision), or the worker refuses to start.
+
+## Queues and limits
+
+A worker takes runs of the flows it registered, from every queue, ten at a time. Heavy work gets a queue and a worker of its own:
+
+<!-- snippet: examples/workers/main.go#limit -->
+```go
+var Resize = workflow.Define("photo.resize", func(ctx workflow.Ctx, p Photo) (string, error) {
+	return workflow.Do(ctx, "resize", scaler, p)
+}, workflow.Queue("photos")).LimitBy(2, func(p Photo) string { return "resize:" + p.Shop })
+```
+
+<!-- snippet: examples/workers/main.go#queues -->
+```go
+photos := eng.Worker(engine.Queues("photos"), engine.Slots(4)) // 4 passes at once; the default is 10
+if err := photos.Register(Resize); err != nil {
+	return err
+}
+```
+
+[`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) lets at most two runs of one shop go on at once, over all workers. The others wait their turn. With [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) they are not started, and `Start` returns `ErrSkipped`. A run holds its place to its end, also while it waits for a signal. [`ReleaseWhileWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#ReleaseWhileWaiting) gives it back meanwhile.
+
+<!-- snippet: examples/workers/output.txt#limits -->
+```text
+12 photos of acme, at most 2 at once
+```
+
+## What happens at a stop, and at a kill
+
+Nothing runs before `worker.Start`. It writes the schedules, then looks for due runs once a second, and at once when this process starts or signals one.
+
+**A clean stop** needs a few lines, because cancelling the ctx of `Start` cuts the calls that are running. [`Drain`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Worker.Drain) takes no new runs, and lets the ones at work go on until they end or wait:
+
+<!-- snippet: examples/workers/main.go#serve -->
+```go
+func serve(ctx context.Context, worker *engine.Worker) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ended := make(chan error, 1)
+	go func() { ended <- worker.Start(context.WithoutCancel(ctx)) }()
+	select {
+	case err := <-ended: // it could not start
+		return err
+	case <-ctx.Done():
+	}
+	limit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	return errors.Join(worker.Drain(limit), <-ended)
+}
+```
+
+Runs that already wait occupy no worker, so they do not delay it. A call still running after 20 seconds is cut: its ctx ends, and the run is free for the next worker at once.
+
+**A kill** gives nobody time to say so. A worker holds each run it executes by a lease of 30 seconds, which it renews while it lives. After a kill the lease runs out, and another worker takes the run. The program moves a clock by hand to show it:
+
+<!-- snippet: examples/workers/output.txt#takeover -->
+```text
+-- 09:00:00, a worker charges order 44 and is killed
+bank: took 40 EUR for order 44
+-- 09:00:29, another worker looks
+order 44 is running
+-- 09:00:31, another worker looks
+bank: order 44, a key I know, nothing taken
+order 44 is waiting
+```
+
+The bank had taken the money, but its answer was never saved. So the call was made again, with the same [`CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey), and the bank knew it. A saved call never runs again by itself. The one that was running can run again, after a kill or after a stop that cut it.
+
+A worker that lives but cannot reach the database stops its calls before the lease ends. An action that ignores its ctx goes on, beside the one that repeats it. So pass the ctx on, and pass the key to everything that costs money.
+
+## Postgres and several machines
+
+<!-- snippet: examples/workers/main.go#postgres -->
+```go
+func openPostgres(dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
+	db, err := sql.Open("pgx", dsn) // import _ "github.com/jackc/pgx/v5/stdlib"
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(20)
+	db.SetMaxIdleConns(20)
+	return sqlstore.Open(db, pg.Dialect{}, opts...)
+}
+```
+
+The rest is the same. Start as many processes as you like, on any machine. The database's clock decides what is due and when a lease ends, so the machines' clocks need not agree.
+
+- **Pool.** Give each process enough connections, and as many idle ones as open ones. The store keeps a quarter of them for taking runs and renewing leases. `database/sql` keeps only two idle, and a busy worker would log in all the time.
+- **Notify.** A run started or signalled by another process is seen at the next look, up to a second later. The option `sqlstore.WithListener(pgnotify.New(db))` wakes the workers at once. [`pgnotify`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgnotify) needs the pgx driver, holds one connection, and does not work behind a pooler in transaction mode.
+
+## Which one
+
+| | Survives a restart | Who shares the runs | Take it for |
+|---|---|---|---|
+| [`RunInline`](../concepts/inline.md) | with a file store | one process, no worker | scripts, commands, tests |
+| `memory` | no | one process | tests, work you can lose |
+| SQLite | yes | processes of one machine | an app on one server |
+| Postgres | yes | many machines | everything larger |
+
+These are the stores there are. You can change later without touching a flow, but the runs do not move: let them finish first.
+
+## Pitfalls
+
+- **An old SQLite driver.** Use `modernc.org/sqlite` v1.46.1 or later. Before it, a failed commit could leave the file locked. Keep the busy timeout and WAL mode as shown, and the file on a local disk.
+- **A flow nobody registered.** Its runs stay queued, with no error for the caller. The same goes for a queue that no worker takes. During a change, register both versions: `worker.Register(v1, v2)`. [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions) counts the runs left on each, see [Changing a flow](../concepts/versions.md).
+- **`Result` in a web handler.** It waits as long as the run takes, unless its ctx ends. Answer the request, and read `Info` later.
+- **A process that dies on every try.** A call that was running at five crashes fails for good. [`MaxReclaims`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxReclaims) sets the number.
+- **Finished runs stay for ever**, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention).
+
+## Next
+
+- [Flows and calls](../concepts/flows-and-calls.md): write an action that a provider can deduplicate.
+- [Waiting](../concepts/waiting.md): deadlines, and the first of several signals.
+- [Recovering a failed run](../concepts/recovery.md): what to do when a run stopped with an error.

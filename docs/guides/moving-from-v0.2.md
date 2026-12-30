@@ -296,7 +296,7 @@ func TestFlows(t *testing.T) {
 
 ## Names
 
-If your app uses something that is not in the table below, do not plan its move yet: what happens to it is not decided. That holds for the drivers too. Storage in memory and on a SQL database comes with the page "Workers and storage"; if your app uses another driver, wait. An app that only wants to try v0.3 can start with `RunInline`.
+If your app uses something that is not in the table below, do not plan its move yet: what happens to it is not decided. That holds for the drivers too. Storage in memory, on SQLite and on Postgres is there, see [Workers and storage](../start/workers.md); if your app uses another driver, wait. An app that only wants to try v0.3 can start with `RunInline`.
 
 | v0.2 | v0.3 | What differs |
 |---|---|---|
@@ -334,7 +334,7 @@ If your app uses something that is not in the table below, do not plan its move 
 | `RunInline`, `InlineEvents`, `InlineSleep` | [`RunInline`](https://pkg.go.dev/github.com/ubgo/workflow#RunInline), [`Answers`](https://pkg.go.dev/github.com/ubgo/workflow#Answers), [`Clock`](https://pkg.go.dev/github.com/ubgo/workflow#Clock) | returns the output |
 | packages `clock` and `cron` | the same paths | the same code |
 
-`Start`, `Send`, limits and schedules work through a host, the part that runs flows on workers. It comes with the page "Workers and storage".
+`Start`, `Send`, limits and schedules work through a host, the part that runs flows on workers. See [Workers and storage](../start/workers.md).
 
 ## It looks the same, but
 
@@ -379,7 +379,7 @@ If the pause would be too long for your app, do not set a date yet, and wait for
 
 ## Still to come: the cutover on a database
 
-The last part of this guide comes with the page "Workers and storage". It will show a change-over with a shorter pause, on a database that holds runs of v0.2:
+The last part of this guide is still to come. It will show a change-over with a shorter pause, on a database that holds runs of v0.2:
 
 - **Keys**: how a key held by an old run stops a new run under the same key.
 - **Limits**: how the old runs count against the limits of the new ones.

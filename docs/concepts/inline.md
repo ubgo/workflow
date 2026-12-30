@@ -204,7 +204,7 @@ A failed call is a saved answer, so Bob's second try printed the same error and 
 - **Without a store it sleeps in place.** The same sleep holds the goroutine for 24 hours, since there is nowhere to keep the run. A wait for a signal with no answer and no time limit returns `ErrWaiting` at once, and that run is lost.
 - **There are no workers.** The flow runs here, and its children run one after another. Nothing is taken over by another machine, no schedule fires, and queues and limits have no effect.
 
-When several processes must share the runs, the flow stays as it is and the host changes. The page "Workers and storage" comes with that host.
+When several processes must share the runs, the flow stays as it is and the host changes. [Workers and storage](../start/workers.md) shows it.
 
 ## Pitfalls
 
