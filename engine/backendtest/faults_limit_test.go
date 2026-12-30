@@ -91,7 +91,7 @@ var limitFaults = []fault{
 	}},
 	{"every run is admitted", []string{"limits/who-waits-and-who-holds", "limits/at-most-n-under-concurrent-claims", "limits/refused-admit-waits-for-a-slot"}, always(on{
 		admit: func(context.Context, engine.Admission) (bool, []journal.Change, error) { return true, nil, nil }})},
-	{"a parked run always gives its slot back", []string{"limits/parked-holder-keeps-its-slot", "limits/default-holds-through-backoff", "limits/a-refused-run-keeps-a-default-limit"}, parks(true)},
+	{"a parked run always gives its slot back", []string{"limits/parked-holder-keeps-its-slot", "limits/default-holds-through-backoff", "limits/a-refused-run-keeps-a-default-limit", "limits/one-write-frees-two-slots"}, parks(true)},
 	{"a parked run never gives its slot back", []string{"limits/a-parent-that-gives-way-blocks-no-child", "limits/parked-holder-keeps-its-slot", "limits/backoff-frees-the-slot"}, parks(false)},
 	{"a LimitBy maximum is frozen at its first value", []string{"limits/a-cap-says-where-it-came-from"}, func(*memory.Backend) on {
 		first := map[string]int{}
@@ -115,7 +115,7 @@ var limitFaults = []fault{
 		}
 		a.Max = caps
 	})},
-	{"a MaxOf answer is ignored", []string{"limits/maxof-typed-answers"}, admission(func(a *engine.Admission) { a.Max = nil })},
+	{"a MaxOf answer is ignored", []string{"limits/maxof-typed-answers", "limits/a-cap-raised-at-admission-frees-the-others"}, admission(func(a *engine.Admission) { a.Max = nil })},
 	{"SetLimit writes nothing", []string{"limits/set-limit-frees-the-waiters", "limits/a-cap-says-where-it-came-from", "create/skip-when-full-reads-the-stored-cap"},
 		always(on{nothing: "SetLimit"})},
 	{"keys are admitted one by one", []string{"limits/admit-takes-all-or-none"}, func(b *memory.Backend) on {
@@ -204,7 +204,7 @@ var limitFaults = []fault{
 		}}
 	}},
 	{"outside holders are ignored", []string{"limits/outside-holders-wait-for-recheck"}, admission(func(a *engine.Admission) { a.Outside = nil })},
-	{"RecheckAt is ignored", []string{"limits/refused-admit-rechecks-at", "limits/outside-holders-wait-for-recheck"}, admission(func(a *engine.Admission) { a.RecheckAt = time.Time{} })},
+	{"RecheckAt is ignored", []string{"limits/a-run-that-asks-again-takes-no-offer", "limits/refused-admit-rechecks-at", "limits/outside-holders-wait-for-recheck"}, admission(func(a *engine.Admission) { a.RecheckAt = time.Time{} })},
 	{"a refused run is claimed at every poll", []string{"limits/runs-asked-again-let-others-pass", "limits/refused-admit-waits-for-a-slot"}, admission(func(a *engine.Admission) { a.RecheckAt = time.Unix(1, 0) })},
 	{"a key a run no longer names is kept", []string{"limits/admit-with-fewer-keys-gives-back"}, func(*memory.Backend) on {
 		var mu sync.Mutex

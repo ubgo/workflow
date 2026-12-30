@@ -66,11 +66,12 @@ type sqlTx struct {
 	below  map[journal.RunID]bool // the runs to read so: children of the ones it read, ended generations' too, and runs above top
 	top    map[journal.RunID]bool
 	locked map[journal.RunID]bool
-	relock []journal.RunID // the ones read without a lock that it changed
-	trees  []journal.RunID // the ones it locked with their live subtree
-	held   []journal.RunID // the ones it locked as it read them
-	wake   map[string]bool // limit keys whose free slots or waiters this write changed; true: one may be offered too many (offer)
-	due    bool            // the write made a run claimable now: notify at commit
+	relock []journal.RunID  // the ones read without a lock that it changed
+	trees  []journal.RunID  // the ones it locked with their live subtree
+	held   []journal.RunID  // the ones it locked as it read them
+	wake   map[string]bool  // limit keys whose free slots or waiters this write changed; true: one may be offered too many (offer)
+	given  map[string]int64 // slots this write gave back whose key does not count them yet (takeCount)
+	due    bool             // the write made a run claimable now: notify at commit
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
@@ -348,7 +349,7 @@ func (s *Store) needsReadCommitted(ctx context.Context, tx *sql.Tx) error {
 }
 
 func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
-	return &sqlTx{ctx: ctx, s: s, tx: tx, runs: map[journal.RunID]*journal.RunState{}, rows: map[journal.RunID]*rowMeta{}, wake: map[string]bool{},
+	return &sqlTx{ctx: ctx, s: s, tx: tx, runs: map[journal.RunID]*journal.RunState{}, rows: map[journal.RunID]*rowMeta{}, wake: map[string]bool{}, given: map[string]int64{},
 		below: map[journal.RunID]bool{}, top: map[journal.RunID]bool{}, locked: map[journal.RunID]bool{}}
 }
 

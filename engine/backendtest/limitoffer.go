@@ -12,6 +12,9 @@ import (
 
 func init() {
 	register("limits/a-free-slot-is-offered-once", limitsOffered)
+	register("limits/a-run-that-asks-again-takes-no-offer", limitsAsker)
+	register("limits/one-write-frees-two-slots", limitsTwoFreed)
+	register("limits/a-cap-raised-at-admission-frees-the-others", limitsRaised)
 }
 
 // limitsOffered: a claim hands out as many of the runs that wait for a key as
@@ -31,6 +34,7 @@ func limitsOffered(t *testing.T, h Harness) {
 		}
 		holders = append(holders, c)
 	}
+	late := f.claimOne("late", f.one("late")) // its admission comes when a slot is offered to a waiter
 	var waiters []workflow.RunID
 	on := map[workflow.RunID]engine.Claimed{} // the latest claim of each
 	for range 5 {
@@ -72,8 +76,14 @@ func limitsOffered(t *testing.T, h Harness) {
 	}
 	offered("the slot is taken")
 	f.done(holders[1])
+	if !f.admit(late, nil, key) {
+		t.Fatal("a run was refused beside a free slot")
+	}
+	offered("a new run took the slot before the waiter it was offered to")
+	f.done(late)
+	offered("one slot is free again", waiters[2])
 	f.done(on[waiters[1]])
-	offered("two slots are free", waiters[2], waiters[3])
+	offered("a second one is, and one run is on the way", waiters[3])
 	if !f.admit(on[waiters[2]], nil, key) {
 		t.Fatal("the run was refused beside a free slot")
 	}
@@ -85,4 +95,100 @@ func limitsOffered(t *testing.T, h Harness) {
 	offered("the workers died", waiters[2], waiters[3])
 	f.settle(on[waiters[3]], journal.Settlement{Status: journal.RunCancelled})
 	offered("a dead worker's run left its slot", waiters[4])
+}
+
+// limitsAsker: a run claimed because its time to ask again has come took no offer,
+// so a slot that becomes free while it is on its way is the first waiter's.
+func limitsAsker(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.fake()
+	f.limiter()
+	key := journal.LimitKey{Key: "acct:7", Max: 1}
+	holder := f.claimOne("holder", f.one("holder"))
+	if !f.admit(holder, nil, key) {
+		t.Fatal("the first run was refused")
+	}
+	first := f.claimOne("job", f.one("job"))
+	f.wait(time.Millisecond)
+	second := f.claimOne("job", f.one("job"))
+	if f.admit(first, nil, key) {
+		t.Fatal("a run was admitted past a full limit")
+	}
+	f.refuse(second, key, engine.Max(1), f.now().Add(time.Second))
+	f.wait(2 * time.Second)
+	if cs := f.claim("n1", 10, "job"); len(cs) != 1 || cs[0].Row.ID != second.Row.ID {
+		t.Fatalf("a claim took %d runs, want the one whose time to ask again has come", len(cs))
+	}
+	f.done(holder)
+	if cs := f.claim("n1", 10, "job"); len(cs) != 1 || cs[0].Row.ID != first.Row.ID {
+		t.Fatalf("a claim took %d runs, want the first waiter for the free slot", len(cs))
+	}
+}
+
+// limitsRaised: the run that takes the one free slot brings a higher maximum with
+// it (a MaxOf answer), so the next waiters have a slot too, at once.
+func limitsRaised(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "acct:7", Max: 1}
+	holder := f.claimOne("holder", f.one("holder"))
+	if !f.admit(holder, nil, key) {
+		t.Fatal("the first run was refused")
+	}
+	for range 3 {
+		r := newRun("job", "")
+		r.Limits = []journal.LimitKey{key}
+		f.create(r)
+		f.wait(time.Millisecond)
+	}
+	for _, c := range f.claim("n1", 10, "job") {
+		if f.admit(c, nil, key) {
+			t.Fatal("a run was admitted past a full limit")
+		}
+	}
+	f.done(holder)
+	cs := f.claim("n1", 10, "job")
+	if len(cs) == 0 {
+		t.Fatal("no waiter is due beside a free slot")
+	}
+	if !f.admit(cs[0], map[string]engine.Limit{key.Key: engine.Max(3)}, key) {
+		t.Fatal("the run was refused beside a free slot")
+	}
+	if cs := f.claim("n1", 10, "job"); len(cs) != 2 {
+		t.Fatalf("a claim took %d waiters, want the 2 the raised maximum has room for", len(cs))
+	}
+}
+
+// limitsTwoFreed: a parent and its child both hold a slot of the key while they
+// wait. The cancel that ends the two in one write frees two slots, for two waiters.
+func limitsTwoFreed(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "acct:7", Max: 2}
+	parent := f.claimOne("parent", f.one("parent"))
+	if !f.admit(parent, nil, key) {
+		t.Fatal("the parent was refused")
+	}
+	child := f.claimOne("child", f.callTo(parent, "pay#0", "child", "kid", nil).ID)
+	if !f.admit(child, nil, key) {
+		t.Fatal("the child was refused")
+	}
+	f.park(parent, "pay#0", "kid")
+	f.settle(child, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindSignal, Key: "go"}}})
+	for range 3 {
+		if f.admit(f.claimOne("job", f.one("job")), nil, key) {
+			t.Fatal("a run was admitted beside two that keep their slots while they wait")
+		}
+	}
+	f.cancel("the parent", parent.Row.ID, true, nil)
+	f.status(child.Row.ID, journal.RunCancelled)
+	cs := f.claim("n1", 10, "job")
+	if len(cs) != 2 {
+		t.Fatalf("a claim took %d waiters, want 2: one write freed two slots", len(cs))
+	}
+	for _, c := range cs {
+		if !f.admit(c, nil, key) {
+			t.Fatal("a waiter was refused beside a free slot")
+		}
+	}
 }

@@ -188,9 +188,10 @@ func (x *sqlTx) release(run journal.RunID, parked bool) error {
 		return err
 	}
 	for _, h := range hashes {
-		if err := x.giveBack(run, h); err != nil {
+		if err := x.letGo(run, h); err != nil {
 			return err
 		}
+		x.given[h]++ // the save lowers the count (takeCount), so the key's lock is held for less long; nothing reads it before: an admission gives back at once
 		m.holds--
 	}
 	return nil
@@ -200,27 +201,28 @@ func (x *sqlTx) release(run journal.RunID, parked bool) error {
 // the run names may have changed since, and only an admission can say.
 func (m *rowMeta) unblock() { m.blocked, m.recheck, m.outside = "", 0, 0 }
 
-// giveBack returns one slot a run holds.
+// giveBack returns one slot a run holds, now.
 func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
-	s := x.s
-	if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET held = held - 1 WHERE key_hash = ? AND held > 0"), hash); err != nil {
+	if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblLimits)+" SET held = held - 1 WHERE key_hash = ? AND held > 0"), hash); err != nil {
 		return err
 	}
-	if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRunLimits)+" SET held = 0 WHERE run = ? AND key_hash = ?"), string(run), hash); err != nil {
-		return err
-	}
-	x.freed(hash)
-	return nil
+	return x.letGo(run, hash)
 }
 
-// wakeWithoutCap is how many waiters of a key with no stored cap (or with
-// "no limit") one wake makes claimable; each that ends lets go of nothing,
-// so the next are woken as the ones before them are claimed and end.
-const wakeWithoutCap = 256
+// letGo is giveBack without the key's count.
+func (x *sqlTx) letGo(run journal.RunID, hash string) error {
+	x.freed(hash)
+	_, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRunLimits)+" SET held = 0 WHERE run = ? AND key_hash = ?"), string(run), hash)
+	return err
+}
 
 // freed notes that a key may have a slot for one more waiter than before, and
 // for no fewer: the waiters offered a slot already keep theirs.
-func (x *sqlTx) freed(hash string) { x.wake[hash] = x.wake[hash] }
+func (x *sqlTx) freed(hash string) {
+	if !x.wake[hash] {
+		x.wake[hash] = false
+	}
+}
 
 // wakeBlocked offers the free slots of the keys this write changed (x.wake) to
 // the runs that wait for them: it makes the first waiters claimable, by
@@ -267,19 +269,13 @@ func (s *Store) waitersSQL(cols string) string {
 // offer than before, or other first waiters: those behind them lose theirs.
 func (x *sqlTx) offer(k string, fewer bool) error {
 	s := x.s
-	free, err := x.freeSlots(k)
+	free, capped, err := x.takeCount(k)
 	if err != nil {
 		return err
 	}
-	parts, err := x.distinct("part", "blocked = ? AND paused = 0", []any{k})
-	if err != nil || len(parts) == 0 {
+	parts, err := x.waitingParts(k)
+	if err != nil {
 		return err
-	}
-	taken := map[string]int64{}
-	if free > 0 && free < wakeWithoutCap {
-		if taken, err = x.offersTaken(k); err != nil {
-			return err
-		}
 	}
 	skip := ""
 	if s.pg() {
@@ -287,8 +283,11 @@ func (x *sqlTx) offer(k string, fewer bool) error {
 	}
 	update := "UPDATE " + s.name(tblRuns) + " SET claim_at = "
 	passed := false
-	for _, part := range parts {
-		n := max(free-taken[part], 0)
+	for part, taken := range parts {
+		n := free
+		if capped {
+			n = max(free-taken, 0)
+		}
 		if n > 0 {
 			missed, err := x.offerFirst(s.sql(update+s.claimSQL()+" WHERE id IN ("+s.waitersSQL("id")+skip+")"), k, part, n)
 			if err != nil {
@@ -335,10 +334,14 @@ func (x *sqlTx) offerFirst(q, k, part string, n int64) (missed bool, err error) 
 	return made < want, err
 }
 
-// offersTaken counts, by part, the runs a claim took for a slot of the key that
+// waitingParts lists the parts that have waiters of the key, one index probe
+// each, and for each how many of its runs a claim took for a slot of the key and
 // were not admitted yet.
-func (x *sqlTx) offersTaken(k string) (map[string]int64, error) {
-	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT part, COUNT(*) FROM "+x.s.name(tblRuns)+" WHERE woken = ? GROUP BY part"), k)
+func (x *sqlTx) waitingParts(k string) (map[string]int64, error) {
+	t := x.s.name(tblRuns)
+	const least = "SELECT MIN(part) AS part FROM "
+	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("WITH RECURSIVE p AS ("+least+t+" WHERE blocked = ? AND paused = 0 UNION ALL SELECT ("+least+t+" WHERE blocked = ? AND paused = 0 AND part > p.part) FROM p WHERE p.part IS NOT NULL)"+
+		" SELECT p.part, (SELECT COUNT(*) FROM "+t+" w WHERE w.woken = ? AND w.part = p.part) FROM p WHERE p.part IS NOT NULL"), k, k, k)
 	if err != nil {
 		return nil, err
 	}
@@ -389,23 +392,34 @@ func (b *Backend) finishWakes(ctx context.Context) error {
 	})
 }
 
-// freeSlots is how many slots of a key are free here (holders outside this
-// engine aside, which each waiter's claimSQL counts): its cap less the
-// slots held, never below 0; wakeWithoutCap for a key with no stored cap
-// or no limit.
-func (x *sqlTx) freeSlots(hash string) (int64, error) {
+// wakeWithoutCap is how many waiters of a key with no stored cap (or with
+// "no limit") one wake makes claimable; each that ends lets go of nothing,
+// so the next are woken as the ones before them are claimed and end.
+const wakeWithoutCap = 256
+
+// takeCount locks a key's row, lowers its count by the slots this write gave
+// back, and answers how many are free here (holders outside this engine aside,
+// which each waiter's claimSQL counts): its cap less the slots held, never below
+// 0; wakeWithoutCap, capped false, for a key with no stored cap or no limit.
+func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
 	s := x.s
+	const cols = "max_runs, no_limit, held"
+	q, args := "SELECT "+cols+" FROM "+s.name(tblLimits)+" WHERE key_hash = ?"+x.forUpdate(), []any{hash}
+	if n := x.given[hash]; n > 0 {
+		q, args = "UPDATE "+s.name(tblLimits)+" SET held = CASE WHEN held > ? THEN held - ? ELSE 0 END WHERE key_hash = ? RETURNING "+cols, []any{n, n, hash}
+	}
 	var maxRuns, noLimit, held int64
-	err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT max_runs, no_limit, held FROM "+s.name(tblLimits)+" WHERE key_hash = ?"+x.forUpdate()), hash).Scan(&maxRuns, &noLimit, &held)
+	err = x.tx.QueryRowContext(x.ctx, s.sql(q), args...).Scan(&maxRuns, &noLimit, &held)
+	delete(x.given, hash)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return wakeWithoutCap, nil
+		return wakeWithoutCap, false, nil
 	case err != nil:
-		return 0, err
+		return 0, false, err
 	case noLimit == 1:
-		return wakeWithoutCap, nil
+		return wakeWithoutCap, false, nil
 	}
-	return max(maxRuns-held, 0), nil
+	return max(maxRuns-held, 0), true, nil
 }
 
 // recheckedSQL is rechecked in SQL: the claim time of a run waiting for a
