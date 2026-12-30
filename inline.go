@@ -43,7 +43,8 @@ func Answers(fn func(ctx context.Context, w Waiting) ([]byte, error)) InlineOpti
 	return inlineFunc(func(r *inlineRun) { r.answers = fn })
 }
 
-// Clock sets the clock every timer counts from. A clock.Setter, as clock.Fake
+// Clock sets the clock every timer counts from, but for the Timeout of a Do or
+// Run, which is real time. A clock.Setter, as clock.Fake
 // is, is moved forward instead of slept on.
 func Clock(c clock.Clock) InlineOption { return inlineFunc(func(r *inlineRun) { r.clock = c }) }
 

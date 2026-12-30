@@ -17,7 +17,7 @@ func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (RunRow, error) {
 // Resume makes a changed or failed run due again as it stands (design
 // 6.10). A plain job that failed is refused (ErrMisuse): start it again.
 func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
-	row, err := e.find(ctx, ref)
+	row, err := e.target(ctx, ref, "resume")
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func (e *Engine) ResetAt(ctx context.Context, ref workflow.RunRef, req journal.R
 }
 
 func (e *Engine) reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest, at *RunAt) error {
-	row, err := e.find(ctx, ref)
+	row, err := e.target(ctx, ref, "reset")
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,7 @@ func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal
 	if !ok || !e.Has(CapView) {
 		return journal.ResetPlan{}, unsupported(CapView)
 	}
-	row, err := e.find(ctx, ref)
+	row, err := e.target(ctx, ref, "plan a reset") // refused where Reset is
 	if err != nil {
 		return journal.ResetPlan{}, err
 	}

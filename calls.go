@@ -76,7 +76,8 @@ type TimeoutOption struct{ d time.Duration }
 
 // Timeout gives up after d; 0 means never. On Do and Run it bounds each try:
 // at d the try fails with ErrTimeout even when the action ignores its context,
-// and then a retry may run beside it. On Call it ends the call and cancels the
+// and then a retry may run beside it. That bound is real time, also in a test
+// with a clock of its own: a fake clock cannot stop an outside call. On Call it ends the call and cancels the
 // child. On Wait it ends the wait. On Define it bounds the whole run, every
 // generation of it, and ends it cancelled.
 func Timeout(d time.Duration) TimeoutOption { return TimeoutOption{max(d, 0)} }

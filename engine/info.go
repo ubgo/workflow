@@ -50,13 +50,17 @@ func waitingFor(ws []journal.Waiting) string {
 
 // Wait implements workflow.Host: it returns once the run is done, cancelled,
 // failed or changed. A change in this process wakes it at once; another
-// process's change is seen at the next poll.
+// process's change is seen at the next poll. A key that is not kept is refused
+// (target): between two polls another run may take it.
 func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcome, error) {
 	for {
 		wake := e.wake.C()
-		row, err := e.find(ctx, ref)
+		row, err := e.target(ctx, ref, "wait for the result")
 		if err != nil {
 			return workflow.Outcome{}, err
+		}
+		if row.Instance == "" {
+			return workflow.Outcome{Status: row.Status}, prunedRun(row)
 		}
 		if row.Status.Stopped() {
 			return e.outcomeOf(ctx, row)

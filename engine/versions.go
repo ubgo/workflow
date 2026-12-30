@@ -174,7 +174,7 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 	if !ok || !e.Has(CapMove) {
 		return unsupported(CapMove)
 	}
-	row, err := e.find(ctx, ref)
+	row, err := e.target(ctx, ref, "move")
 	if err != nil {
 		return err
 	}

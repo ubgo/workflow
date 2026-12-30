@@ -377,7 +377,10 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 // Send delivers a signal to one run, from outside a flow: a handler, a CLI,
 // an action. A signal that arrives before the flow waits for it is kept. A
 // run that ended refuses it with ErrRunEnded. To address a run by key, start
-// it with KeepKey: a key that is freed may already name a later run.
+// it with KeepKey: without it the send is refused with ErrMisuse, since a key
+// that is freed may already name a later run. Keep it at every start of the
+// flow: a start that does not, or a later one that does, still leaves the key to
+// name another run.
 //
 // A Send made inside a call with no DeliveryID gets one made from the call and
 // the payload, so a call that runs again sends it once.
