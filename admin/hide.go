@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 
 	"github.com/ubgo/workflow"
 )
@@ -57,21 +58,26 @@ var errNoRun = errors.New("admin: no such run")
 // runLinks decides, once per run and request, whether an id-linked view
 // may name a run.
 type runLinks struct {
-	ask  func(workflow.RunID) bool
-	runs map[workflow.RunID]bool
+	ask   func(workflow.RunID) (parent workflow.RunID, ok bool)
+	runs  map[workflow.RunID]bool
+	above map[workflow.RunID]workflow.RunID // the run whose call made a run; "" for none, or an unknown one
+	self  workflow.RunID                    // the run the request names, if any
 }
 
 // links is the filter for r's caller; the runs in self (the run the
 // request names) are shown without asking.
 func (h *handler[P]) links(r *http.Request, self ...workflow.RunID) *runLinks {
-	l := &runLinks{runs: map[workflow.RunID]bool{}}
-	l.ask = func(id workflow.RunID) bool {
-		_, ok := h.shows(r, id)
-		return ok
+	l := &runLinks{runs: map[workflow.RunID]bool{}, above: map[workflow.RunID]workflow.RunID{}}
+	l.ask = func(id workflow.RunID) (parent workflow.RunID, ok bool) {
+		row, ok := h.shows(r, id)
+		if row.Parent != nil {
+			parent = row.Parent.Run
+		}
+		return parent, ok
 	}
 	for _, id := range self {
 		if id != "" {
-			l.runs[id] = true
+			l.runs[id], l.self = true, id
 		}
 	}
 	return l
@@ -85,21 +91,47 @@ func (l *runLinks) shown(id workflow.RunID) bool {
 	}
 	ok, done := l.runs[id]
 	if !done {
-		ok = l.ask(id)
+		l.above[id], ok = l.ask(id)
 		l.runs[id] = ok
 	}
 	return ok
 }
 
-// names reports whether msg names, in the run id form, a run the caller
-// may not see.
-func (l *runLinks) names(msg string) bool {
-	for _, id := range runIDsIn(msg) {
+// parent is the run whose call made id.
+func (l *runLinks) parent(id workflow.RunID) workflow.RunID {
+	if _, done := l.above[id]; !done {
+		l.above[id], _ = l.ask(id)
+	}
+	return l.above[id]
+}
+
+// way reports whether the caller may see id and every run between it and the run
+// top above it: a text that says how to get from one to the other names the calls
+// of them all. With no such run above id it is every run above id.
+func (l *runLinks) way(id, top workflow.RunID) bool {
+	for ; id != "" && id != top; id = l.parent(id) {
 		if !l.shown(id) {
-			return true
+			return false
 		}
 	}
-	return false
+	return id == "" || l.shown(id)
+}
+
+// names reports whether msg may name a run the caller may not see, or its
+// calls: by a run id, or on the way to a run it names.
+func (l *runLinks) names(msg string) bool {
+	return slices.ContainsFunc(runIDsIn(msg), func(id workflow.RunID) bool { return !l.way(id, l.self) })
+}
+
+// blank takes the ids of runs the caller may not see, or that are gone, out of a
+// text.
+func (l *runLinks) blank(msg string) string {
+	return runIDForm.ReplaceAllStringFunc(msg, func(w string) string {
+		if len(runIDsIn(w)) == 0 || l.shown(workflow.RunID(w)) {
+			return w
+		}
+		return "a run you may not see, or that is gone"
+	})
 }
 
 // children leaves out hidden children (a list of children names them by
@@ -130,13 +162,28 @@ func (l *runLinks) detail(d *RunDetail) {
 	}
 }
 
+// all reports whether the caller may see every one of ids.
+func (l *runLinks) all(ids []workflow.RunID) bool {
+	return !slices.ContainsFunc(ids, func(id workflow.RunID) bool { return !l.shown(id) })
+}
+
 // plan drops hidden children of the calls a reset runs again, and what hidden
-// runs did.
+// runs did. The notes speak of the calls of every run the plan read, so they are
+// all counted instead of shown when one of those is hidden.
 func (l *runLinks) plan(p *ResetPlan) {
 	for i := range p.Again {
 		p.Again[i].Children = l.children(p.Again[i].Children)
 	}
-	p.Effects, p.EffectsHidden = l.effects(p.Effects)
+	open := l.all(p.read)
+	p.Effects, p.EffectsHidden = l.effects(p.Effects, open)
+	if !open {
+		p.Notes, p.NotesHidden = nil, len(p.Notes)
+	}
+	notes := slices.Clone(p.Notes)
+	for i := range notes { // a run that is gone could not be read
+		notes[i] = l.blank(notes[i])
+	}
+	p.Notes = notes
 }
 
 var runIDType = reflect.TypeOf(workflow.RunID(""))

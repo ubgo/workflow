@@ -134,13 +134,13 @@ The page `System` answers the question for a run that is `queued` and does not m
 | Shown | When |
 |---|---|
 | the run, its state, key, calls and times | always, to those who may see the run |
-| the text of an error | always. So keep secrets out of errors |
+| the text of an error | always. So keep secrets out of the errors your code makes. The library's own never quote an input or a result |
 | labels | with [`WithLabels`](https://pkg.go.dev/github.com/ubgo/workflow/admin#WithLabels) |
 | inputs, results and values of signals | with [`WithPayloads`](https://pkg.go.dev/github.com/ubgo/workflow/admin#WithPayloads) |
 
 Think twice before `WithPayloads`. An order has a name and an address in it, and then everybody who may see the run reads them.
 
-A run's history also has what its child runs returned. Whoever may see the parent sees that. If they must not, they may not see the parent either.
+A run's history also has what its child runs returned. Whoever may see the parent sees that. If they must not, they may not see the parent either. The preview of a reset is stricter. When it looked at a run that you may not see, it leaves out its notes and says how many.
 
 ## Who changed what
 

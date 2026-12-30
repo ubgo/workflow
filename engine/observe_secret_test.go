@@ -14,18 +14,20 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// An Observer sees errors only in their saved form. Under a sealing codec a
-// decoder's failure quotes the payload; the save leaves that text out, and so
+// An Observer sees errors only in their saved form. A decoder's
+// failure quotes the payload; the save leaves that text out, and so
 // must every notice an Observer gets, since an Observer may send it on (an
 // error reporter). The stored row holds the same text, whether the decode
 // failed in the pass or before it, at the admission of a flow with a limit.
 func TestObserverSeesNoPayloadText(t *testing.T) {
-	t.Run("in the pass", func(t *testing.T) { payloadTextStaysIn(t, false) })
-	t.Run("at admission", func(t *testing.T) { payloadTextStaysIn(t, true) })
+	sealed := sealingCodec(t)
+	for name, c := range map[string]journal.Codec{"plain": codec.JSON(), "sealed": sealed} {
+		t.Run(name+" in the pass", func(t *testing.T) { payloadTextStaysIn(t, c, false) })
+		t.Run(name+" at admission", func(t *testing.T) { payloadTextStaysIn(t, c, true) })
+	}
 }
 
-func payloadTextStaysIn(t *testing.T, limited bool) {
-	const secret = "12 May 1980"
+func sealingCodec(t *testing.T) journal.Codec {
 	key := func(id string, b byte) codec.Key {
 		return codec.Key{ID: id, Secret: []byte(strings.Repeat(string(b), 32))}
 	}
@@ -33,6 +35,11 @@ func payloadTextStaysIn(t *testing.T, limited bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return c
+}
+
+func payloadTextStaysIn(t *testing.T, c journal.Codec, limited bool) {
+	const secret = "12 May 1980"
 	var mu sync.Mutex
 	var seen []journal.Observed
 	obs := func(o journal.Observed) {

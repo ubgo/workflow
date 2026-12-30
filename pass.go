@@ -154,19 +154,42 @@ func (p *pass) openAs(codec string, info CodecInfo, b []byte, v any) error {
 	return decodeSaved(plain, v)
 }
 
-// save is err as the journal keeps it. An error text is saved in plain, so
-// where payloads are encrypted it quotes none that did not decode.
-func (p *pass) save(err error) *journal.SavedError { return saveUnder(p.codes, p.codec, err) }
+// save is err as the journal keeps it.
+func (p *pass) save(err error) *journal.SavedError { return saveError(p.codes, err) }
 
-// saveUnder is save for a host with codec c: the one place an error becomes
-// what the journal keeps, for a pass and for the engine alike.
-func saveUnder(codes *ErrorCodes, c journal.Codec, err error) *journal.SavedError {
+// saveError is the one place an error becomes what the journal keeps, for a
+// pass and for the engine alike. A saved text goes where payloads do not: to
+// logs, traces and admin pages. So it quotes none that did not decode.
+func saveError(codes *ErrorCodes, err error) *journal.SavedError {
 	s := codes.save(err)
-	var u undecoded
-	if s != nil && c.Name() != journal.JSONCodec && errors.As(err, &u) {
-		s.Msg = strings.ReplaceAll(s.Msg, u.Error(), u.discreet())
+	if s == nil {
+		return nil
+	}
+	us := undecodedIn(err, nil)
+	// The longest first: a short text may be a part of a longer one.
+	slices.SortStableFunc(us, func(a, b undecoded) int { return len(b.Error()) - len(a.Error()) })
+	for _, u := range us {
+		if text := u.Error(); text != "" {
+			s.Msg = strings.ReplaceAll(s.Msg, text, u.discreet())
+		}
 	}
 	return s
+}
+
+// undecodedIn adds every decoder's failure inside err to us: a flow may join the
+// errors of two calls.
+func undecodedIn(err error, us []undecoded) []undecoded {
+	switch e := err.(type) {
+	case undecoded:
+		return append(us, e)
+	case interface{ Unwrap() error }:
+		return undecodedIn(e.Unwrap(), us)
+	case interface{ Unwrap() []error }:
+		for _, x := range e.Unwrap() {
+			us = undecodedIn(x, us)
+		}
+	}
+	return us
 }
 
 // unreadable is how the pass ends when saved bytes do not open or decode. A

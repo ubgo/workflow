@@ -345,6 +345,7 @@
             c.noKey ? el('span', { class: 'err-text' }, 'sent again with nothing to dedupe it') : ''])),
         p.effects || p.effectsHidden ? [el('h3', {}, 'What was done'), effectsTable(p.effects || [], p.effectsHidden)] : [],
         (p.notes || []).map((n) => el('p', { class: 'muted small' }, n)),
+        p.notesHidden ? el('p', { class: 'err-text' }, p.notesHidden + ' more to know before this reset is about runs you may not see: ask someone who may') : '',
         el('div', { class: 'row' }, button('Reset now', async () => {
           await refused('The reset did not go through', async () => {
             await api('POST', '/runs/' + enc(r.id) + '/reset', frozen); toast('Reset'); route();

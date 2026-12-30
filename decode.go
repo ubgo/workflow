@@ -538,8 +538,8 @@ type undecoded struct{ err error }
 
 func (e undecoded) Error() string { return e.err.Error() }
 
-// discreet is what may be said of the failure in plain where payloads are
-// encrypted: the types, never the value.
+// discreet is what a saved error says of the failure: the types, never the
+// value.
 func (e undecoded) discreet() string {
 	var mismatch *json.UnmarshalTypeError
 	var syntax *json.SyntaxError
@@ -549,7 +549,11 @@ func (e undecoded) discreet() string {
 		return "the payload does not open: it is another run's, or it was changed"
 	case errors.As(e.err, &mismatch):
 		kind, _, _ := strings.Cut(mismatch.Value, " ") // "number 300": the rest is the value
-		return fmt.Sprintf("a JSON %s does not fit %s", kind, mismatch.Type)
+		in := ""
+		if mismatch.Struct != "" { // the type's name; the path to the field may hold a map's key
+			in = " in " + mismatch.Struct
+		}
+		return fmt.Sprintf("a JSON %s does not fit %s%s", kind, mismatch.Type, in)
 	case errors.As(e.err, &syntax):
 		return "it is not JSON"
 	case errors.As(e.err, &missing):

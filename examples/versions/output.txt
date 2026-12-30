@@ -24,7 +24,7 @@ wednesday, a new order
 {Number:4242 Max:0 Country:}
 # snippet:end
 # snippet:required
-workflow: the code no longer matches this run's history: saved bytes do not decode into this type: the result of card#0, written by pay v1 (main.CardV1), read by pay v1 (main.CardV3): required field max is missing
+workflow: the code no longer matches this run's history: saved bytes do not decode into this type: the result of card#0, written by pay v1 (main.CardV1), read by pay v1 (main.CardV3): a required field is missing at "max"
 # snippet:end
 # snippet:refused
 call card: workflow: misuse: main.Refused has a workflow:"required" field (Max), and the json tag of its field Until means different things to different Go versions, so the required field cannot be checked: give it a json name of letters and digits, or none, and no option but omitempty, omitzero and string

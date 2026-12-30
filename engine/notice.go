@@ -26,7 +26,7 @@ func (e *Engine) notice(o journal.Observed) {
 
 // saved is err as the journal keeps it under this host's codes and codec.
 func (e *Engine) saved(err error) *journal.SavedError {
-	return hostkit.Save(e.opt.codes, e.opt.codec, err)
+	return hostkit.Save(e.opt.codes, err)
 }
 
 // noticeCreated tells the observers about each run a Create wrote; a run

@@ -30,9 +30,9 @@ var (
 	// GaveBack reports a codec error after which a run is given back.
 	GaveBack func(err error) bool
 	// Save is err as the journal keeps it, under a host's *workflow.ErrorCodes
-	// (nil: the built-in codes). Under a sealing codec c it leaves out a
-	// decoder's text, which may quote the payload.
-	Save func(codes any, c journal.Codec, err error) *journal.SavedError
+	// (nil: the built-in codes). It leaves out a decoder's text, which may
+	// quote the payload.
+	Save func(codes any, err error) *journal.SavedError
 	// Shown is the only form of a run's error a host hands to an Observer or
 	// a hook: the error rebuilt from what was saved, so a decoder's text that
 	// the save left out under a sealing codec never reaches host code that

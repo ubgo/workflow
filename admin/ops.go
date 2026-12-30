@@ -82,13 +82,18 @@ type ResetPlan struct {
 	Again   []PlannedCall `json:"again"`
 	Kept    []string      `json:"kept"`
 	Notes   []string      `json:"notes,omitempty"`
-	Unknown []string      `json:"unknown,omitempty"` // calls of older attempts whose outcome nobody knows
-	Raises  []string      `json:"raises,omitempty"`  // identities whose decline count the reset raises
+	// NotesHidden is how many notes are left out, since the plan read a run the
+	// caller may not see and they may name its calls (set by the API).
+	NotesHidden int      `json:"notesHidden,omitempty"`
+	Unknown     []string `json:"unknown,omitempty"` // calls of older attempts whose outcome nobody knows
+	Raises      []string `json:"raises,omitempty"`  // identities whose decline count the reset raises
 	// Effects are all that the run, the runs above it and those below did, when
 	// it gave something back; EffectsHidden is how many more are of runs the
 	// caller may not see (set by the API).
 	Effects       []Effect `json:"effects,omitempty"`
 	EffectsHidden int      `json:"effectsHidden,omitempty"`
+
+	read []workflow.RunID // the other runs the plan was worked out from
 }
 
 // PlannedCall is one call a reset runs again.
@@ -128,7 +133,7 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 		return ResetPlan{}, err
 	}
 	out := ResetPlan{Run: RunAt{Attempt: row.Attempt, Generation: row.Generation}, From: p.From, Attempt: p.Attempt, Kept: p.Kept,
-		Notes: p.Notes, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}, Effects: effectsOf(p.Effects)}
+		Notes: p.Notes, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}, Effects: effectsOf(p.Effects), read: p.Read}
 	if out.Kept == nil {
 		out.Kept = []string{}
 	}

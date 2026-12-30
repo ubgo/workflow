@@ -2,6 +2,7 @@ package admin
 
 import (
 	"cmp"
+	"slices"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -43,10 +44,10 @@ func effectsOf(es []journal.Effect) []Effect {
 	return out
 }
 
-// effects drops what runs did that the caller may not see, and counts it. A
-// hidden run between two shown ones that did nothing itself is not told: its call
-// stays in the name of what the run below it did.
-func (l *runLinks) effects(es []Effect) (kept []Effect, hidden int) {
+// effects drops what runs did that the caller may not see, and counts it.
+// When it hides one, or open is false (a run on the way to one is hidden), the names say no more than what each run
+// did itself: the way to it may name a hidden run's calls.
+func (l *runLinks) effects(es []Effect, open bool) (kept []Effect, hidden int) {
 	for _, e := range es {
 		if l.shown(e.Run) {
 			kept = append(kept, e)
@@ -54,7 +55,7 @@ func (l *runLinks) effects(es []Effect) (kept []Effect, hidden int) {
 			hidden++
 		}
 	}
-	if hidden > 0 {
+	if hidden > 0 || !open {
 		for i := range kept {
 			kept[i].Name, kept[i].By = kept[i].own, ""
 		}
@@ -64,8 +65,16 @@ func (l *runLinks) effects(es []Effect) (kept []Effect, hidden int) {
 
 // forward is a refusal as the caller may see it.
 func (l *runLinks) forward(e *journal.ForwardError) Forward {
-	es, hidden := l.effects(effectsOf(e.Effects))
-	if !l.shown(e.Top) || !l.shown(e.Run) {
+	// Every name starts at Top, so each run on the way from it counts.
+	open := l.way(e.Run, e.Top) && l.shown(e.Top)
+	for _, x := range e.Effects {
+		open = open && l.way(x.Run, e.Top)
+	}
+	for _, text := range slices.Concat(e.Why, e.Ways) { // a hidden run may have given it back, which is no effect of its own
+		open = open && !l.names(text)
+	}
+	es, hidden := l.effects(effectsOf(e.Effects), open)
+	if !open {
 		hidden = max(hidden, 1)
 	}
 	f := Forward{Why: e.Why, Effects: es, Ways: e.Ways, Hidden: hidden}

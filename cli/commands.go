@@ -524,6 +524,9 @@ func printPlan(e *env, p planJSON) error {
 	for _, n := range p.Notes {
 		fprintf(e.out, "note: %s\n", n)
 	}
+	if p.NotesHidden > 0 {
+		fprintf(e.out, "note: %d more to know before this reset is about runs you may not see: ask someone who may\n", p.NotesHidden)
+	}
 	printEffects(e.out, p.Effects, p.Hidden)
 	if len(p.Unknown) > 0 {
 		fprintf(e.out, "unknown outcome (older attempts): %s\n", strings.Join(p.Unknown, ", "))

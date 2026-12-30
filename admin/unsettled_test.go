@@ -99,6 +99,20 @@ func TestAdviceForAQuestionAboutAChild(t *testing.T) {
 			t.Errorf("run %s: steps %v, want %s", id, ops, want)
 		}
 	}
+	// The question names the way to what the child's child did. Somebody who may
+	// not see the run in the middle reads none of its calls.
+	path := "/runs/" + string(mid.ID)
+	for _, hidden := range []string{"none", "pay"} {
+		hd := hidesFlow(t, a, hidden)
+		for _, s := range []string{
+			do(t, hd, "GET", path+"/reset-plan?from=pay%230", "").Body.String(),
+			do(t, hd, "POST", path+"/reset", `{"from":"pay#0"}`).Body.String(),
+		} {
+			if told := strings.Contains(s, "pay#0/charge#0"); told != (hidden == "none") || !told && !strings.Contains(s, "you may not see") {
+				t.Errorf("runs of %s are hidden: %s", hidden, s)
+			}
+		}
+	}
 }
 
 // payCard charges a card under a key.

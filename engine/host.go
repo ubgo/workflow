@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/internal/hostkit"
@@ -109,7 +110,8 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 		return NewRun{}, err
 	}
 	if req.Signal != nil {
-		rec, err := e.signalRecord(ctx, req.Flow, journal.CodecInfo{Run: nr.ID, RunKey: req.Key, Flow: req.Flow, Labels: req.Labels}, *req.Signal)
+		def, _ := e.bodyOrAny(req.Flow, req.Version)
+		rec, err := e.signalRecord(ctx, def, journal.CodecInfo{Run: nr.ID, RunKey: req.Key, Flow: req.Flow, Labels: req.Labels}, *req.Signal)
 		if err != nil {
 			return NewRun{}, err
 		}
@@ -159,12 +161,22 @@ func (e *Engine) bodyOrAny(flow string, version int) (workflow.Definition, bool)
 	return e.anyBody(flow)
 }
 
-// signalRecord is a delivery as the journal keeps it: checked against a body
-// of the flow when one is registered here, then sealed. It has no time: the
+// signalRecord is a delivery as the journal keeps it: checked against def, the
+// body the run is for (nil: none is registered here), then sealed. It has no time: the
 // signal arrives when the backend keeps it, so the backend stamps it in that
 // write (design 6.5), and one that waited for a lock is not early.
-func (e *Engine) signalRecord(ctx context.Context, flow string, info journal.CodecInfo, d workflow.Delivery) (journal.Record, error) {
-	if def, ok := e.anyBody(flow); ok {
+//
+// Names and delivery ids in the library's own form are refused whether or not a
+// body is known: with one, a sender could end a wait for a child, or have the
+// real end dropped as a redelivery.
+func (e *Engine) signalRecord(ctx context.Context, def workflow.Definition, info journal.CodecInfo, d workflow.Delivery) (journal.Record, error) {
+	if strings.HasPrefix(d.Signal, "~") {
+		return journal.Record{}, fmt.Errorf("%w: signal %s is the library's own: only it sends it", workflow.ErrMisuse, d.Signal)
+	}
+	if a, ok := journal.ParseAddress(d.ID); ok && strings.LastIndexByte(a.Key, '~') > 0 { // an address, "~", and what sent it
+		return journal.Record{}, fmt.Errorf("%w: delivery id %s has the form of the library's own", workflow.ErrMisuse, d.ID)
+	}
+	if def != nil {
 		if err := def.CheckSignal(d.Signal, d.Payload); err != nil {
 			return journal.Record{}, err
 		}
@@ -183,7 +195,8 @@ func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Del
 	if err != nil {
 		return err
 	}
-	rec, err := e.signalRecord(ctx, row.Flow, journal.CodecInfo{Run: row.ID, RunKey: row.Key, Flow: row.Flow, Labels: row.Labels}, d)
+	def, _ := e.body(row.Flow, row.Pin) // never the newest: a kept run takes the names its own body knows
+	rec, err := e.signalRecord(ctx, def, journal.CodecInfo{Run: row.ID, RunKey: row.Key, Flow: row.Flow, Labels: row.Labels}, d)
 	if err != nil {
 		return err
 	}

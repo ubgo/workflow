@@ -32,6 +32,11 @@ type ResetPlan struct {
 	Unknown []string
 	// Raises are the identities whose decline count the reset raises.
 	Raises []string
+	// Read are the other runs the plan was worked out from, below this one and
+	// above it. Notes and the names of Effects may speak of any of them: a host
+	// that hides runs shows neither to somebody who may not see one of these. It is for showing,
+	// never for deciding.
+	Read []RunID
 
 	fromSeq int64
 	req     ResetRequest
@@ -77,6 +82,22 @@ type ReadRun func(RunID) (View, error)
 // nothing. read is asked for the runs below that would start again, and for those
 // above.
 func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
+	seen := map[RunID]bool{}
+	if from := read; from != nil {
+		read = func(id RunID) (View, error) {
+			c, err := from(id)
+			if err == nil && id != v.Run {
+				seen[id] = true
+			}
+			return c, err
+		}
+	}
+	p, err := planReset(v, req, read)
+	p.Read = slices.Sorted(maps.Keys(seen))
+	return p, err
+}
+
+func planReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 	p := ResetPlan{From: req.From, Attempt: v.Attempt + 1, req: req}
 	var calls []Record
 	byKey := map[string]Record{}
