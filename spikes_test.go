@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -269,6 +270,55 @@ func TestARemovedBranchIsKeptByVersion(t *testing.T) {
 		}
 		if texts != 1 {
 			t.Errorf("kept %v: %d texts, want one", keeps, texts)
+		}
+	}
+}
+
+// Every hook of a try reads the labels of its run, and a hook that changes them
+// changes its own copy only.
+func TestHooksReadTheLabelsOfTheRun(t *testing.T) {
+	var saw []string
+	hook := func(name string) workflow.Hooks {
+		look := func(when string, c workflow.CallInfo) {
+			saw = append(saw, fmt.Sprintf("%s %s %v", name, when, c.Labels))
+			c.Labels["tenant"] = "other"
+		}
+		return workflow.Hooks{
+			Before: func(ctx context.Context, c workflow.CallInfo) context.Context { look("before", c); return ctx },
+			After:  func(_ context.Context, c workflow.CallInfo, _ workflow.CallResult) { look("after", c) },
+		}
+	}
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "a", echo{"e"}, in) })
+	st := journal.NewMemoryJournal()
+	b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), InputFP: "sha256:x", KeyHash: "sha256", Labels: map[string]string{"tenant": "acme"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := fl.Pass(bg, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Hooks: []workflow.Hooks{hook("one"), hook("two")}})
+	want := "one before map[tenant:acme], two before map[tenant:acme], two after map[tenant:acme], one after map[tenant:acme]"
+	if got := strings.Join(saw, ", "); res.End != journal.PassDone || got != want {
+		t.Fatalf("%s %v: %s, want %s", res.End, res.Err, got, want)
+	}
+}
+
+// Whatever stops a run under RunInline, the error names the run, so whoever reads
+// it can go on with that run.
+func TestAnInlineErrorNamesItsRun(t *testing.T) {
+	ok := workflow.NewSignal[string]("ok")
+	for status, body := range map[workflow.RunStatus]func(workflow.Ctx) error{
+		workflow.StatusFailed:    func(workflow.Ctx) error { return errors.New("down") },
+		workflow.StatusWaiting:   func(ctx workflow.Ctx) error { _, err := workflow.Wait(ctx, "w", ok); return err },
+		workflow.StatusCancelled: func(ctx workflow.Ctx) error { return workflow.Sleep(ctx, "z", time.Hour) },
+	} {
+		opts := []workflow.DefineOption{workflow.Accepts(ok)}
+		if status == workflow.StatusCancelled {
+			opts = append(opts, workflow.Timeout(time.Minute))
+		}
+		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) { return 0, body(ctx) }, opts...)
+		_, err := workflow.RunInline(bg, fl, 0, workflow.RunIDOf("r"), workflow.Clock(clock.NewFake(rvT0)))
+		var re *workflow.RunError
+		if !errors.As(err, &re) || re.Status != status || re.Ref.ID != "r" || re.Ref.Flow != "f" {
+			t.Errorf("%s: %#v", status, err)
 		}
 	}
 }
