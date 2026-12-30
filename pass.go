@@ -21,9 +21,7 @@ const (
 	// it abandons them, and how long a new call waits while nothing moves.
 	defaultGrace       = 5 * time.Second
 	defaultMaxReclaims = 5
-	defaultMaxRecords  = 20_000
 	maxMaxRecords      = 99_999 // a position's count keeps five digits, as the key lengths assume
-	defaultMaxBytes    = 32 << 20
 )
 
 // pass is one execution of a flow's body from the top, where finished calls
@@ -99,11 +97,11 @@ func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass
 		p.grace = defaultGrace
 	}
 	if p.limits.Records <= 0 {
-		p.limits.Records = defaultMaxRecords
+		p.limits.Records = journal.DefaultMaxRecords
 	}
 	p.limits.Records = min(p.limits.Records, maxMaxRecords)
 	if p.limits.Bytes <= 0 {
-		p.limits.Bytes = defaultMaxBytes
+		p.limits.Bytes = journal.DefaultMaxBytes
 	}
 	if p.req.MaxReclaims <= 0 {
 		p.req.MaxReclaims = defaultMaxReclaims

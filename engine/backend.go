@@ -302,7 +302,9 @@ type Claimed struct {
 type VersionCount struct {
 	Flow      string
 	Pin       int
-	Runs      int
+	Runs      int       // the runs that have not ended
+	Failed    int       // of Runs: failed, waiting for a person
+	Changed   int       // of Runs: stopped by a body that no longer fits, waiting for a person
 	Served    bool      // a node live within LiveWithin serves this version
 	OldestDue time.Time // the due time of its oldest due run; zero: none due
 }
@@ -356,6 +358,10 @@ type Lister interface {
 	// Live lists up to n runs of a flow pinned to a version that have not
 	// ended (the runs Versions counts), by run id.
 	Live(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error)
+	// Done lists up to n runs of a flow pinned to a version that ended done
+	// and are not pruned, the last ended first. It is asked once a release, so
+	// it may read all of them.
+	Done(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error)
 }
 
 // Mover is the optional ability CapMove names: an operator's Move.

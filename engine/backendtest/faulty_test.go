@@ -59,6 +59,7 @@ type on struct {
 	move        func(ctx context.Context, id workflow.RunID, version int) error
 	moveAll     func(ctx context.Context, f engine.MoveFilter, version, n int) (int, error)
 	live        func(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error)
+	done        func([]workflow.RunID)
 	cancels     func(ctx context.Context, q engine.RunQuery) (int, []journal.Change, error)
 	pause       func(ctx context.Context, t engine.PauseTarget, paused bool) error
 	leave       func(ctx context.Context, node string) error

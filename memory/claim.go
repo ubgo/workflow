@@ -278,6 +278,12 @@ func (b *Backend) Versions(context.Context) ([]engine.VersionCount, error) {
 			counts[k] = c
 		}
 		c.Runs++
+		switch st.Status {
+		case journal.RunFailed:
+			c.Failed++
+		case journal.RunChanged:
+			c.Changed++
+		}
 		if b.runnable(st, now) && (c.OldestDue.IsZero() || st.DueAt.Before(c.OldestDue)) {
 			c.OldestDue = st.DueAt
 		}
@@ -324,4 +330,20 @@ func (b *Backend) Live(_ context.Context, flow string, pin, n int) ([]workflow.R
 		out = out[:n]
 	}
 	return out, nil
+}
+
+// Done implements engine.Lister.
+func (b *Backend) Done(_ context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []workflow.RunID
+	for id, st := range b.runs {
+		if st.Flow == flow && st.Pin == pin && st.Status == journal.RunDone {
+			out = append(out, id)
+		}
+	}
+	slices.SortFunc(out, func(x, y workflow.RunID) int {
+		return cmp.Or(b.runs[y].Ended.Compare(b.runs[x].Ended), cmp.Compare(x, y))
+	})
+	return out[:min(len(out), max(n, 0))], nil
 }

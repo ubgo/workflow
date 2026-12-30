@@ -226,17 +226,43 @@ func TestReplayGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	n, err := r.eng.ExportLive(r.ctx, dir, 10)
-	if err != nil || n != 1 {
+	if n, err := r.eng.ExportLive(r.ctx, dir, engine.DoneSample(0)); err != nil || n != 1 {
+		t.Fatalf("ExportLive wrote %d live runs: %v", n, err)
+	}
+	if n, err := r.eng.ExportLive(r.ctx, t.TempDir(), engine.PerVersion(0)); err != nil || n != 1 {
+		t.Fatalf("ExportLive wrote %d done runs: %v", n, err)
+	}
+	waits, err := workflowtest.LoadHistories(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := r.eng.ExportLive(r.ctx, dir)
+	if err != nil || n != 2 {
 		t.Fatalf("ExportLive wrote %d: %v", n, err)
 	}
 	hs, err := workflowtest.LoadHistories(dir)
-	if err != nil || len(hs) != 1 {
+	if err != nil || len(hs) != 2 {
 		t.Fatalf("loaded %d: %v", len(hs), err)
 	}
 	hs = append(hs, h)
 	if d := workflowtest.Replay(r.ctx, defs(v1), hs); len(d) != 0 {
 		t.Fatalf("clean replay diverged: %v", d)
+	}
+	after := workflow.Define("ver", func(ctx workflow.Ctx, x in) (out, error) {
+		if _, err := workflow.Run(ctx, "load", func(context.Context) (out, error) { return out{N: 1}, nil }); err != nil {
+			return out{}, err
+		}
+		if _, err := workflow.Wait(ctx, "ok", verOK); err != nil {
+			return out{}, err
+		}
+		_, err := workflow.Run(ctx, "audit", func(context.Context) (out, error) { return out{}, nil })
+		return out{N: 1}, err
+	}, workflow.Version(1), workflow.Accepts(verOK))
+	if d := workflowtest.Replay(r.ctx, defs(after), waits); len(d) != 0 {
+		t.Fatalf("a waiting run cannot show a call after its wait: %v", d)
+	}
+	if d := workflowtest.Replay(r.ctx, defs(after), hs); len(d) == 0 {
+		t.Fatal("a call added after the wait replayed clean, though a done run was exported")
 	}
 	added := workflow.Define("ver", func(ctx workflow.Ctx, x in) (out, error) {
 		if _, err := workflow.Run(ctx, "audit", func(context.Context) (out, error) { return out{}, nil }); err != nil {

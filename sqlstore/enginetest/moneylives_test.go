@@ -507,7 +507,7 @@ func (m *money) live() {
 	}
 }
 
-var firstOffer = regexp.MustCompile(`reset (?:run \S+ )?from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(KeepDoneChildren\(\))?(?: and )?(DropTakenSignals\(\))?`)
+var firstOffer = regexp.MustCompile(`reset (?:run \S+ )?from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(KeepDone)?(?: and )?(DropSignals)?`)
 
 // wayOn is the first whole request a refusal writes out, for an operator who does
 // what it says and thinks no further.

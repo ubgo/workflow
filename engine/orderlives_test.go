@@ -370,7 +370,7 @@ func (g *life) reset(run workflow.RunID, req journal.ResetRequest) error {
 	return err
 }
 
-var offersAny = regexp.MustCompile(`reset (?:run (\S+) )?from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(KeepDoneChildren\(\))?`)
+var offersAny = regexp.MustCompile(`reset (?:run (\S+) )?from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(KeepDone)?`)
 var sendsAgain = regexp.MustCompile(`reset from (\S+), which (?:sends it again|was made after)`)
 
 func unq(s string) (o []string) {

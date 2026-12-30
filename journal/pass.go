@@ -50,9 +50,15 @@ const (
 // Limits bound one generation's history, which every pass reads. A new call
 // beyond one fails the run. Zero values are the defaults.
 type Limits struct {
-	Records int   // default 20,000, at most 99,999
-	Bytes   int64 // of saved outputs; default 32 MB
+	Records int   // default DefaultMaxRecords, at most 99,999
+	Bytes   int64 // of saved outputs; default DefaultMaxBytes
 }
+
+// The Limits of a host that sets none.
+const (
+	DefaultMaxRecords = 20_000
+	DefaultMaxBytes   = 32 << 20
+)
 
 // PassEnd is how a pass ended.
 type PassEnd string

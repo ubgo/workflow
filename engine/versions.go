@@ -403,10 +403,34 @@ func (e *Engine) Export(ctx context.Context, ref workflow.RunRef) (journal.View,
 	return v, err
 }
 
-// ExportLive writes, for every live flow version, up to perVersion live
-// runs' histories to dir as JSON files named as workflowtest.WriteHistory names them, for the replay gate. It
-// returns how many it wrote.
-func (e *Engine) ExportLive(ctx context.Context, dir string, perVersion int) (int, error) {
+// ExportOption bounds what ExportLive writes.
+type ExportOption interface{ exportOpt(*exportOptions) }
+
+type exportOptions struct{ live, done int }
+
+type exportFunc func(*exportOptions)
+
+func (f exportFunc) exportOpt(o *exportOptions) { f(o) }
+
+// PerVersion is how many live runs of each version ExportLive writes; 20 by
+// default.
+func PerVersion(n int) ExportOption { return exportFunc(func(o *exportOptions) { o.live = n }) }
+
+// DoneSample is how many done runs of each version ExportLive writes, the last
+// ended first; 5 by default.
+func DoneSample(n int) ExportOption { return exportFunc(func(o *exportOptions) { o.done = n }) }
+
+// ExportLive writes histories to dir for the replay gate, as JSON files named as
+// workflowtest.WriteHistory names them: of every version with a live run and
+// every version this engine has a body for, up to PerVersion live runs and
+// DoneSample done ones. A live run waits somewhere, so its history does not
+// reach a call that was added after that place; a done one reaches every call.
+// It returns how many it wrote.
+func (e *Engine) ExportLive(ctx context.Context, dir string, opts ...ExportOption) (int, error) {
+	o := exportOptions{live: 20, done: 5}
+	for _, opt := range opts {
+		opt.exportOpt(&o)
+	}
 	ls, ok := e.be.(Lister)
 	if !ok || !e.Has(CapLive) {
 		return 0, unsupported(CapLive)
@@ -419,12 +443,16 @@ func (e *Engine) ExportLive(ctx context.Context, dir string, perVersion int) (in
 		return 0, err
 	}
 	n := 0
-	for _, v := range vs {
-		ids, err := ls.Live(ctx, v.Flow, v.Pin, perVersion)
+	for _, v := range e.withOwn(vs) {
+		live, err := ls.Live(ctx, v.Flow, v.Pin, o.live)
 		if err != nil {
 			return n, err
 		}
-		for _, id := range ids {
+		done, err := ls.Done(ctx, v.Flow, v.Pin, o.done)
+		if err != nil {
+			return n, err
+		}
+		for _, id := range append(live, done...) {
 			if err := e.exportOne(ctx, dir, id); err != nil {
 				return n, err
 			}
@@ -432,6 +460,21 @@ func (e *Engine) ExportLive(ctx context.Context, dir string, perVersion int) (in
 		}
 	}
 	return n, nil
+}
+
+// withOwn is vs and the versions this engine has a body for that have no live run.
+func (e *Engine) withOwn(vs []VersionCount) []VersionCount {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := slices.Clone(vs)
+	for flow, bodies := range e.defs {
+		for v := range bodies {
+			if !slices.ContainsFunc(vs, func(c VersionCount) bool { return c.Flow == flow && c.Pin == v }) {
+				out = append(out, VersionCount{Flow: flow, Pin: v})
+			}
+		}
+	}
+	return out
 }
 
 func (e *Engine) exportOne(ctx context.Context, dir string, id workflow.RunID) error {

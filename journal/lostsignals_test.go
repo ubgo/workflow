@@ -20,7 +20,7 @@ func TestThePlanTellsOfLostSignals(t *testing.T) {
 		w.no(err)
 		p, err := PlanReset(v, ResetRequest{From: "c#0", DropSignals: drop}, read)
 		w.no(err)
-		said := len(p.Notes) > 0 && strings.Contains(p.Notes[0], "child c#0: generation 1 (k) was pruned: the signals it took") && strings.Contains(p.Notes[0], "DropTakenSignals()")
+		said := len(p.Notes) > 0 && strings.Contains(p.Notes[0], "child c#0: generation 1 (k) was pruned: the signals it took") && strings.Contains(p.Notes[0], "DropSignals")
 		if said == drop {
 			t.Errorf("drop %v: the plan notes %q", drop, p.Notes)
 		}

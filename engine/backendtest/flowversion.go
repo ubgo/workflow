@@ -3,6 +3,7 @@ package backendtest
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
@@ -13,6 +14,7 @@ func init() {
 	register("versions/change-is-compare-and-set", versionsChange)
 	register("versions/fleet-with-no-live-node-keeps-the-current", versionsFleetEmpty)
 	register("versions/live-lists-the-counted-runs", versionsLive)
+	register("versions/done-lists-the-last-ended-first", versionsDone)
 	register("move/pins-a-live-run", moveOne)
 	register("move/matching-runs-up-to-n", moveMatching)
 }
@@ -93,8 +95,35 @@ func versionsLive(t *testing.T, h Harness) {
 	if got := live(2); !slices.Equal(got, want[:2]) {
 		t.Fatalf("Live of 2 lists %v, want %v", got, want[:2])
 	}
-	if n := f.version("lv", 1).Runs; n != len(want) {
-		t.Fatalf("Versions counts %d live runs, want %d", n, len(want))
+	if v := f.version("lv", 1); v.Runs != len(want) || v.Failed != 1 || v.Changed != 1 {
+		t.Fatalf("Versions counts %+v, want %d live runs, 1 of them failed and 1 changed", v, len(want))
+	}
+}
+
+// versionsDone: Done lists the done runs of a flow and pin, the last ended
+// first, up to n, and no other.
+func versionsDone(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(engine.CapLive)
+	var want []workflow.RunID
+	for _, st := range []journal.RunStatus{journal.RunDone, journal.RunFailed, journal.RunDone, journal.RunCancelled, journal.RunDone} {
+		id := f.one("dn")
+		f.settle(f.claimOne("dn", id), journal.Settlement{Status: st})
+		if st == journal.RunDone {
+			want = append([]workflow.RunID{id}, want...)
+		}
+		f.wait(time.Second)
+	}
+	f.one("dn")
+	v2 := newRun("dn", "")
+	v2.Version = 2
+	f.create(v2)
+	for n, w := range map[int][]workflow.RunID{0: nil, 2: want[:2], 10: want} {
+		got, err := f.be.(engine.Lister).Done(f.ctx, "dn", 1, n)
+		f.no("done", err)
+		if !slices.Equal(got, w) {
+			t.Fatalf("Done of %d lists %v, want %v", n, got, w)
+		}
 	}
 }
 

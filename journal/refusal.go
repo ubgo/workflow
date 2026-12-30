@@ -30,10 +30,10 @@ func (p *ResetPlan) naming(next []string) string {
 		out = append(out, "NextKey("+quoted(next)+")")
 	}
 	if p.req.KeepDone {
-		out = append(out, "KeepDoneChildren()")
+		out = append(out, "KeepDone")
 	}
 	if p.req.DropSignals {
-		out = append(out, "DropTakenSignals()")
+		out = append(out, "DropSignals")
 	}
 	return strings.Join(out, " and ")
 }

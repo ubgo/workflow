@@ -329,13 +329,13 @@ func (b *Backend) Versions(ctx context.Context) ([]engine.VersionCount, error) {
 		return nil, err
 	}
 	var out []engine.VersionCount
-	err = s.query(ctx, "SELECT flow, pin, COUNT(*), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM "+s.name(tblRuns)+
-		" WHERE status IN "+unendedStatuses+" AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin", []any{nanos(now)}, func(rows *sql.Rows) error {
+	err = s.query(ctx, "SELECT flow, pin, COUNT(*), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM "+s.name(tblRuns)+
+		" WHERE status IN "+unendedStatuses+" AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin", []any{string(journal.RunFailed), string(journal.RunChanged), nanos(now)}, func(rows *sql.Rows) error {
 		var (
 			c      engine.VersionCount
 			oldest sql.NullInt64
 		)
-		if err := rows.Scan(&c.Flow, &c.Pin, &c.Runs, &oldest); err != nil {
+		if err := rows.Scan(&c.Flow, &c.Pin, &c.Runs, &c.Failed, &c.Changed, &oldest); err != nil {
 			return err
 		}
 		c.OldestDue = fromNanos(oldest.Int64)
@@ -393,6 +393,22 @@ func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []work
 	}
 	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
 		ids, err := x.unended(flow, pin, "", "", n)
+		for _, id := range ids {
+			out = append(out, workflow.RunID(id))
+		}
+		return err
+	})
+	return out, err
+}
+
+// Done implements engine.Lister. It sorts every done run of the version.
+func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []workflow.RunID, err error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
+		ids, err := x.strings("SELECT id FROM "+x.s.name(tblRuns)+" WHERE status = ? AND flow = ? AND pin = ? AND pruned = 0 ORDER BY ended_at DESC, id LIMIT ?",
+			string(journal.RunDone), flow, pin, n)
 		for _, id := range ids {
 			out = append(out, workflow.RunID(id))
 		}

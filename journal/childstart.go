@@ -150,7 +150,7 @@ func (st *RunState) lost() *PastState {
 // Row 6. The child is not changed: a reset with DropTakenSignals starts it.
 func (c *childStart) endLost() error {
 	return c.endUnstarted(c.st.Run, false, &SavedError{Code: "notfound",
-		Msg: fmt.Sprintf("%v: generation %d of child run %s was pruned with the signals it took, so it cannot start again as it ran: reset with DropTakenSignals()",
+		Msg: fmt.Sprintf("%v: generation %d of child run %s was pruned with the signals it took, so it cannot start again as it ran: reset with DropSignals",
 			ErrNotFound, c.st.lost().Generation, c.st.Run)})
 }
 

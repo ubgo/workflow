@@ -2,6 +2,7 @@ package backendtest_test
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -30,6 +31,9 @@ var versionFaults = []fault{
 			return b.Live(ctx, flow, pin, 1000)
 		}}
 	}},
+	{"Done lists the first ended first", []string{"versions/done-lists-the-last-ended-first"}, always(on{done: slices.Reverse[[]workflow.RunID]})},
+	{"a failed run is not counted apart", []string{"versions/live-lists-the-counted-runs"}, always(on{count: func(c *engine.VersionCount) { c.Failed = 0 }})},
+	{"a changed run is not counted apart", []string{"versions/live-lists-the-counted-runs"}, always(on{count: func(c *engine.VersionCount) { c.Changed = 0 }})},
 	{"an ended run counts as live", []string{"versions/counts-live-runs"}, func(b *memory.Backend) on {
 		return on{count: func(c *engine.VersionCount) {
 			p, _ := b.Query(context.Background(), engine.RunQuery{Flow: c.Flow})

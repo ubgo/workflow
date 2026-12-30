@@ -24,6 +24,14 @@ func (w *faulty) Live(ctx context.Context, flow string, pin, n int) ([]workflow.
 	return w.Backend.Live(ctx, flow, pin, n)
 }
 
+func (w *faulty) Done(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
+	ids, err := w.Backend.Done(ctx, flow, pin, n)
+	if w.on.done != nil {
+		w.on.done(ids)
+	}
+	return ids, err
+}
+
 func (w *faulty) Move(ctx context.Context, id workflow.RunID, version int) error {
 	if w.on.move != nil {
 		return w.on.move(ctx, id, version)

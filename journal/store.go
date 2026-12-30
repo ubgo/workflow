@@ -134,6 +134,7 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 				return fmt.Errorf("%w: run %s: the signal %s that %s takes was withdrawn since the pass read it", ErrLeaseLost, run, r.Took, r.Key)
 			}
 		}
+		was := st.size()
 		for _, r := range recs {
 			input := r.Input
 			old := st.Calls[r.Key]
@@ -154,8 +155,35 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 			}
 			st.Calls[r.Key] = st.stored(r, input)
 		}
+		if is := st.size(); is.long() && !was.long() {
+			st.note(s.opt.Now(), fmt.Sprintf("the history is getting long: %d records, %d bytes of results. Every pass reads all of it, and a run stops at its limit (%d records or %d bytes, unless the host set another). Run the work in child runs, or continue as new", is.records, is.bytes, DefaultMaxRecords, DefaultMaxBytes))
+		}
 		return nil
 	})
+}
+
+// A history of this size gets a line on the run's page (design 5.4): one call of
+// it costs about 40 ms on Postgres, and the run's time grows with the square of
+// its length.
+const (
+	longRecords = 2_000
+	longBytes   = 4 << 20
+)
+
+// size is what every pass of a run reads.
+type size struct {
+	records int
+	bytes   int64
+}
+
+func (z size) long() bool { return z.records >= longRecords || z.bytes >= longBytes }
+
+func (st *RunState) size() size {
+	z := size{records: len(st.Calls) + len(st.Signals)}
+	for _, c := range st.Calls {
+		z.bytes += int64(len(c.Record.Output))
+	}
+	return z
 }
 
 // keeps reports whether the run still holds a signal.
