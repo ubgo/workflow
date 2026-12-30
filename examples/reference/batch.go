@@ -2,7 +2,6 @@ package reference
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -52,25 +51,25 @@ type Range struct {
 }
 
 // Nightly makes yesterday's report. It takes the day from the tick that
-// started the run, never from the clock.
-func Nightly(s *Shop) workflow.Flow[Range, string] {
+// started the run, never from the clock, and reads it in zone: a tick is in
+// UTC, and at 02:00 in Tokyo the day in UTC is still the one before.
+func Nightly(s *Shop, zone *time.Location) workflow.Flow[Range, string] {
 	upload := service(s, "reports.upload", func(day string, _ int) string { return "report-" + day })
 	return workflow.Define("report.nightly", func(ctx workflow.Ctx, r Range) (string, error) {
 		if r.Day.IsZero() {
-			r.Day = workflow.Info(ctx).Tick.AddDate(0, 0, -1)
+			r.Day = workflow.Info(ctx).Tick.In(zone).AddDate(0, 0, -1)
 		}
 		return workflow.Do(ctx, "upload", upload, r.Day.Format(time.DateOnly))
 	})
 }
 
-// NightlySchedule runs it at 02:00 in a zone. After an outage of up to six
+// NightlySchedule runs it at 02:00 in the zone. After an outage of up to six
 // hours one run catches up, and a slow report never overlaps the next.
-func NightlySchedule(fl workflow.Flow[Range, string], zone string) (workflow.ScheduleDef, error) {
-	loc, err := cron.LoadZone(zone)
-	if err != nil {
-		return workflow.ScheduleDef{}, fmt.Errorf("nightly: %w", err)
-	}
-	d := workflow.Schedule(fl, "nightly", cron.Spec{Expr: cron.DailyAt("02:00").MustExpr(), Loc: loc}, Range{},
+func NightlySchedule(fl workflow.Flow[Range, string], zone *time.Location) workflow.ScheduleDef {
+	return workflow.Schedule(fl, "nightly", at2(zone), Range{},
 		workflow.Misfire(workflow.FireOnce, 6*time.Hour), workflow.SkipIfRunning())
-	return d, d.Err()
+}
+
+func at2(zone *time.Location) cron.Spec {
+	return cron.Spec{Expr: cron.DailyAt("02:00").MustExpr(), Loc: zone}
 }

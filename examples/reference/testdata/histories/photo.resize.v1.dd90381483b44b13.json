@@ -1,0 +1,32 @@
+{
+  "run": "check",
+  "flow": "photo.resize",
+  "status": "done",
+  "pin": 1,
+  "version": 1,
+  "instance": "i_33d52ae4ec2aa4a65453224e81d45dd9",
+  "firstInstance": "i_33d52ae4ec2aa4a65453224e81d45dd9",
+  "generation": 1,
+  "attempt": 1,
+  "keyHash": "sha256",
+  "startInput": "eyJhbGJ1bSI6InN1bW1lciIsInVybCI6ImZsYWt5In0=",
+  "startFP": "sha256:1ea63bee7a2d03ffbe8482ef2fcf28bca37255420911648ceb8f9e90bb1e46b4",
+  "input": "eyJhbGJ1bSI6InN1bW1lciIsInVybCI6ImZsYWt5In0=",
+  "inputCodec": "json",
+  "writer": "photo.resize v1 (reference.Photo)",
+  "output": "ImZsYWt5LnRodW1iIg==",
+  "outputCodec": "json",
+  "created": "2026-01-01T00:00:00Z",
+  "ended": "2026-01-01T00:00:01Z",
+  "lastPass": "2026-01-01T00:00:01Z",
+  "timeoutFrom": "2026-01-01T00:00:00Z",
+  "bodyTries": 1,
+  "bodyErrs": [
+    {
+      "msg": "refused"
+    }
+  ],
+  "bodyKey": "i_33d52ae4ec2aa4a65453224e81d45dd9/~body",
+  "bodyEnd": "done",
+  "records": []
+}

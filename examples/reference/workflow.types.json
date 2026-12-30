@@ -98,7 +98,7 @@
       }
     }
   },
-  "deploy v1 input switch": {
+  "deploy v1 input commit": {
     "kind": "object",
     "fields": {
       "app": {
@@ -113,6 +113,35 @@
       }
     }
   },
+  "deploy v1 input healthy": {
+    "kind": "string"
+  },
+  "deploy v1 input start": {
+    "kind": "object",
+    "fields": {
+      "api": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "app": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "web": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "deploy v1 input stop-old": {
+    "kind": "string"
+  },
+  "deploy v1 input traffic": {
+    "kind": "string"
+  },
   "deploy v1 out": {
     "kind": "string"
   },
@@ -122,7 +151,19 @@
   "deploy v1 result build-web": {
     "kind": "string"
   },
-  "deploy v1 result switch": {
+  "deploy v1 result commit": {
+    "kind": "string"
+  },
+  "deploy v1 result healthy": {
+    "kind": "string"
+  },
+  "deploy v1 result start": {
+    "kind": "string"
+  },
+  "deploy v1 result stop-old": {
+    "kind": "string"
+  },
+  "deploy v1 result traffic": {
     "kind": "string"
   },
   "deploy v1 signal approval": {
@@ -201,7 +242,7 @@
       }
     }
   },
-  "expense.approve v1 input pay": {
+  "expense.approve v1 input hold": {
     "kind": "object",
     "fields": {
       "cents": {
@@ -226,6 +267,36 @@
       }
     }
   },
+  "expense.approve v1 input pay": {
+    "kind": "object",
+    "fields": {
+      "hold": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "report": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "expense.approve v1 input release": {
+    "kind": "object",
+    "fields": {
+      "hold": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "report": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
   "expense.approve v1 out": {
     "kind": "string"
   },
@@ -235,7 +306,13 @@
   "expense.approve v1 result escalate": {
     "kind": "string"
   },
+  "expense.approve v1 result hold": {
+    "kind": "string"
+  },
   "expense.approve v1 result pay": {
+    "kind": "bool"
+  },
+  "expense.approve v1 result release": {
     "kind": "bool"
   },
   "expense.approve v1 signal approval": {
@@ -283,10 +360,47 @@
       }
     }
   },
+  "feature.build v1 input agent#2": {
+    "kind": "object",
+    "fields": {
+      "session": {
+        "type": {
+          "kind": "string"
+        },
+        "omitZero": true
+      },
+      "text": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "turn": {
+        "type": {
+          "kind": "int"
+        }
+      }
+    }
+  },
   "feature.build v1 out": {
     "kind": "string"
   },
   "feature.build v1 result agent": {
+    "kind": "object",
+    "fields": {
+      "question": {
+        "type": {
+          "kind": "string"
+        },
+        "omitZero": true
+      },
+      "session": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "feature.build v1 result agent#2": {
     "kind": "object",
     "fields": {
       "question": {
@@ -311,6 +425,17 @@
       "day": {
         "type": {
           "kind": "time.Time"
+        },
+        "omitZero": true
+      }
+    }
+  },
+  "fl schedule nightly-sync": {
+    "kind": "object",
+    "fields": {
+      "date": {
+        "type": {
+          "kind": "string"
         },
         "omitZero": true
       }
@@ -459,6 +584,99 @@
   "report.nightly v1 result upload": {
     "kind": "string"
   },
+  "sync.account v1 in": {
+    "kind": "object",
+    "fields": {
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "sync.account v1 out": {
+    "kind": "int"
+  },
+  "sync.nightly v1 child input sync": {
+    "kind": "object",
+    "fields": {
+      "id": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "sync.nightly v1 child result sync": {
+    "kind": "int"
+  },
+  "sync.nightly v1 in": {
+    "kind": "object",
+    "fields": {
+      "date": {
+        "type": {
+          "kind": "string"
+        },
+        "omitZero": true
+      }
+    }
+  },
+  "sync.nightly v1 input summary": {
+    "kind": "object",
+    "fields": {
+      "date": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "failed": {
+        "type": {
+          "kind": "int"
+        }
+      },
+      "synced": {
+        "type": {
+          "kind": "int"
+        }
+      }
+    }
+  },
+  "sync.nightly v1 out": {
+    "kind": "object",
+    "fields": {
+      "date": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "failed": {
+        "type": {
+          "kind": "int"
+        }
+      },
+      "synced": {
+        "type": {
+          "kind": "int"
+        }
+      }
+    }
+  },
+  "sync.nightly v1 result list": {
+    "kind": "list",
+    "elem": {
+      "kind": "object",
+      "fields": {
+        "id": {
+          "type": {
+            "kind": "string"
+          }
+        }
+      }
+    }
+  },
+  "sync.nightly v1 result summary": {
+    "kind": "bool"
+  },
   "ticket v1 in": {
     "kind": "object",
     "fields": {
@@ -504,6 +722,26 @@
       }
     }
   },
+  "ticket v1 input notify": {
+    "kind": "object",
+    "fields": {
+      "move": {
+        "type": {
+          "kind": "int"
+        }
+      },
+      "template": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "ticket": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
   "ticket v1 out": {
     "kind": "object",
     "fields": {
@@ -525,6 +763,9 @@
     }
   },
   "ticket v1 result enter": {
+    "kind": "bool"
+  },
+  "ticket v1 result notify": {
     "kind": "bool"
   },
   "ticket v1 signal event": {
@@ -598,5 +839,28 @@
   },
   "trial.followup v1 result welcome": {
     "kind": "string"
+  },
+  "webhook.deliver v1 in": {
+    "kind": "object",
+    "fields": {
+      "body": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "endpoint": {
+        "type": {
+          "kind": "string"
+        }
+      },
+      "event_id": {
+        "type": {
+          "kind": "string"
+        }
+      }
+    }
+  },
+  "webhook.deliver v1 out": {
+    "kind": "int"
   }
 }

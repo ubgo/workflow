@@ -1,0 +1,105 @@
+{
+  "run": "check",
+  "flow": "album.resize",
+  "status": "done",
+  "pin": 1,
+  "version": 1,
+  "instance": "i_8e3f7caa6ef64e19bbd547800818978f",
+  "firstInstance": "i_8e3f7caa6ef64e19bbd547800818978f",
+  "generation": 1,
+  "attempt": 1,
+  "keyHash": "sha256",
+  "startInput": "InN1bW1lciI=",
+  "startFP": "sha256:e8133fdbee8c85b2ead2c32a214d2336ba843691ac3ad99667031930c9b2194d",
+  "input": "InN1bW1lciI=",
+  "inputCodec": "json",
+  "writer": "album.resize v1 (string)",
+  "output": "eyJ0aHVtYnMiOjIsImZhaWxlZCI6MX0=",
+  "outputCodec": "json",
+  "created": "2026-01-01T00:00:00Z",
+  "ended": "2026-01-01T00:00:04Z",
+  "lastPass": "2026-01-01T00:00:04Z",
+  "timeoutFrom": "2026-01-01T00:00:00Z",
+  "bodyKey": "i_8e3f7caa6ef64e19bbd547800818978f/~body",
+  "bodyEnd": "done",
+  "children": [
+    {
+      "run": "r_0241bdd9c729fb88bbcc178e5ddbb6d4",
+      "record": "resize#0",
+      "identity": "i_8e3f7caa6ef64e19bbd547800818978f/resize/spawn/806250ea515a0059#0"
+    },
+    {
+      "run": "r_794af6c36065dfb42bda25594fbf4f50",
+      "record": "resize#0",
+      "identity": "i_8e3f7caa6ef64e19bbd547800818978f/resize/spawn/1ea63bee7a2d03ff#0"
+    },
+    {
+      "run": "r_82a337cbe1745bc692cbf689a719befb",
+      "record": "resize#0",
+      "identity": "i_8e3f7caa6ef64e19bbd547800818978f/resize/spawn/958cd8a0c9107ffd#0"
+    }
+  ],
+  "records": [
+    {
+      "key": "list#0",
+      "id": "list",
+      "kind": "run",
+      "status": "done",
+      "attempt": 1,
+      "definite": true,
+      "readOnly": true,
+      "codec": "json",
+      "outCodec": "json",
+      "out": "W3siYWxidW0iOiJzdW1tZXIiLCJ1cmwiOiJvbmUifSx7ImFsYnVtIjoic3VtbWVyIiwidXJsIjoiZmxha3kifSx7ImFsYnVtIjoic3VtbWVyIiwidXJsIjoiYnJva2VuIn1d",
+      "tries": 1,
+      "writer": "album.resize v1 ([]reference.Photo)",
+      "seq": 1,
+      "started": "2026-01-01T00:00:00Z",
+      "ended": "2026-01-01T00:00:00Z"
+    },
+    {
+      "key": "resize#0",
+      "id": "resize",
+      "kind": "spawn",
+      "action": "photo.resize",
+      "status": "done",
+      "attempt": 1,
+      "definite": true,
+      "codec": "json",
+      "outCodec": "json",
+      "fp": "sha256:96bdb1f2f65a7521cf8854f6ba7e93685e0911aa1843ca15fbf1eaddaaf9820f",
+      "out": "Mw==",
+      "seq": 2,
+      "started": "2026-01-01T00:00:00Z",
+      "ended": "2026-01-01T00:00:04Z"
+    },
+    {
+      "key": "~in/~group/i_8e3f7caa6ef64e19bbd547800818978f@a1/resize#0#0",
+      "id": "~group/i_8e3f7caa6ef64e19bbd547800818978f@a1/resize#0",
+      "kind": "signal",
+      "status": "done",
+      "attempt": 1,
+      "out": "eyJTdWNjZWVkZWQiOjIsIkZhaWxlZCI6MSwiQ2FuY2VsbGVkIjowLCJDaGlsZHJlbiI6W3siSW5kZXgiOjAsIlJlZiI6eyJmbG93IjoicGhvdG8ucmVzaXplIiwiaWQiOiJyXzAyNDFiZGQ5YzcyOWZiODhiYmNjMTc4ZTVkZGJiNmQ0Iiwia2V5IjoiaV84ZTNmN2NhYTZlZjY0ZTE5YmJkNTQ3ODAwODE4OTc4Zi9yZXNpemUvc3Bhd24vODA2MjUwZWE1MTVhMDA1OSMwIn0sIlN0YXR1cyI6ImRvbmUiLCJPdXQiOiJJbTl1WlM1MGFIVnRZaUk9IiwiUnVuS2V5IjoiaV84ZTNmN2NhYTZlZjY0ZTE5YmJkNTQ3ODAwODE4OTc4Zi9yZXNpemUvc3Bhd24vODA2MjUwZWE1MTVhMDA1OSMwIiwiQ29kZWMiOiJqc29uIiwiV3JpdGVyIjoicGhvdG8ucmVzaXplIHYxIChzdHJpbmcpIn0seyJJbmRleCI6MSwiUmVmIjp7ImZsb3ciOiJwaG90by5yZXNpemUiLCJpZCI6InJfNzk0YWY2YzM2MDY1ZGZiNDJiZGEyNTU5NGZiZjRmNTAiLCJrZXkiOiJpXzhlM2Y3Y2FhNmVmNjRlMTliYmQ1NDc4MDA4MTg5NzhmL3Jlc2l6ZS9zcGF3bi8xZWE2M2JlZTdhMmQwM2ZmIzAifSwiU3RhdHVzIjoiZG9uZSIsIk91dCI6IkltWnNZV3Q1TG5Sb2RXMWlJZz09IiwiUnVuS2V5IjoiaV84ZTNmN2NhYTZlZjY0ZTE5YmJkNTQ3ODAwODE4OTc4Zi9yZXNpemUvc3Bhd24vMWVhNjNiZWU3YTJkMDNmZiMwIiwiQ29kZWMiOiJqc29uIiwiV3JpdGVyIjoicGhvdG8ucmVzaXplIHYxIChzdHJpbmcpIn0seyJJbmRleCI6MiwiUmVmIjp7ImZsb3ciOiJwaG90by5yZXNpemUiLCJpZCI6InJfODJhMzM3Y2JlMTc0NWJjNjkyY2JmNjg5YTcxOWJlZmIiLCJrZXkiOiJpXzhlM2Y3Y2FhNmVmNjRlMTliYmQ1NDc4MDA4MTg5NzhmL3Jlc2l6ZS9zcGF3bi85NThjZDhhMGM5MTA3ZmZkIzAifSwiU3RhdHVzIjoiZmFpbGVkIiwiRXJyIjoicmVmdXNlZCJ9XX0=",
+      "delivery": "i_8e3f7caa6ef64e19bbd547800818978f@a1/resize#0~done",
+      "at": "2026-01-01T00:00:04Z",
+      "seq": 3
+    },
+    {
+      "key": "resized#0",
+      "id": "resized",
+      "kind": "wait",
+      "action": "~group/i_8e3f7caa6ef64e19bbd547800818978f@a1/resize#0",
+      "status": "done",
+      "attempt": 1,
+      "definite": true,
+      "codec": "json",
+      "outCodec": "json",
+      "out": "eyJTdWNjZWVkZWQiOjIsIkZhaWxlZCI6MSwiQ2FuY2VsbGVkIjowLCJDaGlsZHJlbiI6W3siSW5kZXgiOjAsIlJlZiI6eyJmbG93IjoicGhvdG8ucmVzaXplIiwiaWQiOiJyXzAyNDFiZGQ5YzcyOWZiODhiYmNjMTc4ZTVkZGJiNmQ0Iiwia2V5IjoiaV84ZTNmN2NhYTZlZjY0ZTE5YmJkNTQ3ODAwODE4OTc4Zi9yZXNpemUvc3Bhd24vODA2MjUwZWE1MTVhMDA1OSMwIn0sIlN0YXR1cyI6ImRvbmUiLCJPdXQiOiJJbTl1WlM1MGFIVnRZaUk9IiwiUnVuS2V5IjoiaV84ZTNmN2NhYTZlZjY0ZTE5YmJkNTQ3ODAwODE4OTc4Zi9yZXNpemUvc3Bhd24vODA2MjUwZWE1MTVhMDA1OSMwIiwiQ29kZWMiOiJqc29uIiwiV3JpdGVyIjoicGhvdG8ucmVzaXplIHYxIChzdHJpbmcpIn0seyJJbmRleCI6MSwiUmVmIjp7ImZsb3ciOiJwaG90by5yZXNpemUiLCJpZCI6InJfNzk0YWY2YzM2MDY1ZGZiNDJiZGEyNTU5NGZiZjRmNTAiLCJrZXkiOiJpXzhlM2Y3Y2FhNmVmNjRlMTliYmQ1NDc4MDA4MTg5NzhmL3Jlc2l6ZS9zcGF3bi8xZWE2M2JlZTdhMmQwM2ZmIzAifSwiU3RhdHVzIjoiZG9uZSIsIk91dCI6IkltWnNZV3Q1TG5Sb2RXMWlJZz09IiwiUnVuS2V5IjoiaV84ZTNmN2NhYTZlZjY0ZTE5YmJkNTQ3ODAwODE4OTc4Zi9yZXNpemUvc3Bhd24vMWVhNjNiZWU3YTJkMDNmZiMwIiwiQ29kZWMiOiJqc29uIiwiV3JpdGVyIjoicGhvdG8ucmVzaXplIHYxIChzdHJpbmcpIn0seyJJbmRleCI6MiwiUmVmIjp7ImZsb3ciOiJwaG90by5yZXNpemUiLCJpZCI6InJfODJhMzM3Y2JlMTc0NWJjNjkyY2JmNjg5YTcxOWJlZmIiLCJrZXkiOiJpXzhlM2Y3Y2FhNmVmNjRlMTliYmQ1NDc4MDA4MTg5NzhmL3Jlc2l6ZS9zcGF3bi85NThjZDhhMGM5MTA3ZmZkIzAifSwiU3RhdHVzIjoiZmFpbGVkIiwiRXJyIjoicmVmdXNlZCJ9XX0=",
+      "reached": "2026-01-01T00:00:04Z",
+      "took": "~in/~group/i_8e3f7caa6ef64e19bbd547800818978f@a1/resize#0#0",
+      "seq": 4,
+      "started": "2026-01-01T00:00:04Z",
+      "ended": "2026-01-01T00:00:04Z"
+    }
+  ]
+}

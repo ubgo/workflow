@@ -1,0 +1,61 @@
+package reference
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/ubgo/workflow"
+)
+
+// Delivery is one event on its way to a customer's endpoint.
+type Delivery struct {
+	EventID  string `json:"event_id"`
+	Endpoint string `json:"endpoint"`
+	Body     string `json:"body"`
+}
+
+// Answer is what the endpoint said. RetryAfter is its header of that name.
+type Answer struct {
+	Status     int
+	RetryAfter time.Duration
+}
+
+// Deliver posts an event to an endpoint (W4): a plain job, so all of it is one
+// row with a number of tries. post sends key as its idempotency key; it is the
+// same on every try, so an endpoint that remembers it takes the event once.
+//
+//   - A network error, a 5xx and a redirect are tried again, eight tries in all,
+//     later each time.
+//   - A 429 is not a failure: the job comes back when the endpoint asked for
+//     it, and no try is spent.
+//   - Any other 4xx is a no. The run fails at once.
+//
+// One endpoint gets four deliveries at a time, so a slow one does not hold the
+// workers of the others.
+func Deliver(post func(ctx context.Context, d Delivery, key string) (Answer, error)) workflow.Flow[Delivery, int] {
+	return workflow.Define("webhook.deliver", func(ctx workflow.Ctx, d Delivery) (int, error) {
+		key, _ := workflow.CallKey(ctx)
+		a, err := post(ctx, d, key)
+		switch {
+		case err != nil:
+			return 0, err
+		case a.Status == http.StatusTooManyRequests:
+			return 0, workflow.Snooze(max(a.RetryAfter, time.Second)) // an endpoint may forget the header
+		case a.Status >= 400 && a.Status < 500:
+			return 0, workflow.Permanent(fmt.Errorf("%s refused the event: %d", d.Endpoint, a.Status))
+		case a.Status < 200 || a.Status >= 300:
+			return 0, fmt.Errorf("%s answered %d", d.Endpoint, a.Status)
+		}
+		return a.Status, nil
+	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 8, Initial: 10 * time.Second, Max: time.Hour, Jitter: 0.2})).
+		LimitBy(4, func(d Delivery) string { return "endpoint:" + d.Endpoint })
+}
+
+// StartDelivery starts it once per event and endpoint. The key is kept after
+// the run ended, so an event that is published again next week gives
+// workflow.ErrExists and the handle of the first delivery.
+func StartDelivery(ctx context.Context, h workflow.Host, fl workflow.Flow[Delivery, int], d Delivery) (workflow.Handle[int], error) {
+	return fl.Start(ctx, h, d, workflow.Key(d.EventID+":"+d.Endpoint), workflow.KeepKey())
+}

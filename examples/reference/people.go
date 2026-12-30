@@ -3,7 +3,6 @@ package reference
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -27,12 +26,29 @@ type Report struct {
 	Cents    int64  `json:"cents"`
 }
 
-// Expense asks the manager, and the director when the manager did not answer
-// in 48 hours. It holds no worker while it waits. Start it with a kept key, so
-// the web app can answer by the report's id.
+// Held is money set aside for a report.
+type Held struct {
+	Report string `json:"report"`
+	Hold   string `json:"hold"`
+}
+
+// Expense holds the money, asks the manager, and the director when the manager
+// did not answer in 48 hours. A yes pays the held money out, anything else
+// gives it back. It holds no worker while it waits. Start it with a kept key,
+// so the web app can answer by the report's id.
+//
+// It is the approval that waits for days (W2): the money is held through all
+// of it.
 func Expense(s *Shop) workflow.Flow[Report, string] {
-	pay := service(s, "payroll.reimburse", func(Report, int) bool { return true })
+	hold := service(s, "budget.hold", func(r Report, _ int) string { return "hold-" + r.ID })
+	release := service(s, "budget.release", func(Held, int) bool { return true })
+	pay := service(s, "payroll.reimburse", func(Held, int) bool { return true })
 	return workflow.Define("expense.approve", func(ctx workflow.Ctx, r Report) (string, error) {
+		id, err := workflow.Do(ctx, "hold", hold, r)
+		if err != nil {
+			return "", err
+		}
+		held := Held{Report: r.ID, Hold: id}
 		if _, err := workflow.Do(ctx, "ask-manager", s.mail(), Mail{To: r.Manager, Template: "approve"}); err != nil {
 			return "", err
 		}
@@ -43,16 +59,19 @@ func Expense(s *Shop) workflow.Flow[Report, string] {
 			}
 			d, err = workflow.Wait(ctx, "approval-2", Approval, workflow.Timeout(24*time.Hour))
 		}
-		switch {
-		case errors.Is(err, workflow.ErrTimeout):
-			return "expired", nil
-		case err != nil:
+		if err != nil && !errors.Is(err, workflow.ErrTimeout) {
 			return "", err
-		case !d.Approved:
-			return "rejected by " + d.By, nil
 		}
-		_, err = workflow.Do(ctx, "pay", pay, r)
-		return "paid, approved by " + d.By, err
+		if d.Approved {
+			_, err := workflow.Do(ctx, "pay", pay, held)
+			return "paid, approved by " + d.By, err
+		}
+		no := "rejected by " + d.By
+		if err != nil { // nobody answered in 72 hours
+			no = "expired"
+		}
+		_, err = workflow.Do(ctx, "release", release, held)
+		return no, err
 	}, workflow.Accepts(Approval))
 }
 
@@ -135,23 +154,48 @@ type TicketState struct {
 // TicketEvents moves a ticket by one event.
 var TicketEvents = workflow.NewSignal[TicketEvent]("event")
 
+// transitions is the whole machine: what each event does in each state. An
+// event that is not listed means nothing there.
 var transitions = map[string]map[string]string{
 	"open":             {"assign": "assigned"},
-	"assigned":         {"reply": "waiting-customer", "resolve": "closed"},
+	"assigned":         {"reply": "waiting-customer", "resolve": "resolved"},
 	"waiting-customer": {"customer-reply": "assigned", "timeout": "closed"},
+	"resolved":         {"customer-reply": "assigned", "timeout": "closed"},
 }
 
-type enterInput struct {
-	Ticket string `json:"ticket"`
-	Move   int    `json:"move"` // the transition's own number: a ticket enters one state many times
-	State  string `json:"state"`
-	By     string `json:"by"`
+// patience is how long a state waits for its next event before the event
+// "timeout"; a state that is not here waits for ever.
+var patience = map[string]time.Duration{
+	"waiting-customer": 7 * 24 * time.Hour,
+	"resolved":         14 * 24 * time.Hour,
 }
 
-// Ticket is a state machine as a loop. It lives for months, so every
-// perGeneration events it continues as new, which keeps its history short.
+// notices are the letters to the customer: the template for each state that
+// sends one when a ticket enters it.
+var notices = map[string]string{"waiting-customer": "we-replied", "resolved": "is-it-solved"}
+
+// A ticket enters one state many times, so each request to the world outside
+// has the move's own number: without it two of them would be one.
+type (
+	enterInput struct {
+		Ticket string `json:"ticket"`
+		Move   int    `json:"move"`
+		State  string `json:"state"`
+		By     string `json:"by"`
+	}
+	noticeInput struct {
+		Ticket   string `json:"ticket"`
+		Move     int    `json:"move"`
+		Template string `json:"template"`
+	}
+)
+
+// Ticket is a state machine as a loop: a table, a wait and a move (W5). It
+// lives for months, so every perGeneration events it continues as new, which
+// keeps its history short.
 func Ticket(s *Shop, perGeneration int) workflow.Flow[TicketState, TicketState] {
 	enter := service(s, "tickets.enter", func(enterInput, int) bool { return true })
+	notify := service(s, "tickets.notify", func(noticeInput, int) bool { return true })
 	self := workflow.Ref[TicketState, TicketState]("ticket")
 	return workflow.Define("ticket", func(ctx workflow.Ctx, t TicketState) (TicketState, error) {
 		for n := 0; t.State != "closed"; n++ {
@@ -161,7 +205,7 @@ func Ticket(s *Shop, perGeneration int) workflow.Flow[TicketState, TicketState] 
 			if err := workflow.Progress(ctx, t); err != nil {
 				return t, err
 			}
-			ev, err := workflow.Wait(ctx, "event", TicketEvents, workflow.Timeout(7*24*time.Hour))
+			ev, err := workflow.Wait(ctx, "event", TicketEvents, workflow.Timeout(patience[t.State]))
 			if errors.Is(err, workflow.ErrTimeout) {
 				ev = TicketEvent{Name: "timeout"}
 			} else if err != nil {
@@ -174,63 +218,13 @@ func Ticket(s *Shop, perGeneration int) workflow.Flow[TicketState, TicketState] 
 			if _, err := workflow.Do(ctx, "enter", enter, enterInput{Ticket: t.ID, Move: t.Moves, State: next, By: ev.By}); err != nil {
 				return t, err
 			}
+			if letter := notices[next]; letter != "" {
+				if _, err := workflow.Do(ctx, "notify", notify, noticeInput{Ticket: t.ID, Move: t.Moves, Template: letter}); err != nil {
+					return t, err
+				}
+			}
 			t.State, t.Moves = next, t.Moves+1
 		}
 		return t, nil
 	}, workflow.Accepts(TicketEvents))
-}
-
-// Release is a version to put on a server.
-type Release struct {
-	App     string `json:"app"`
-	Version string `json:"version"`
-}
-
-// Step is a deploy action that can rehearse itself.
-type Step struct {
-	Service[Release, string]
-	Rehearsed *[]string
-}
-
-// CanDryRun implements workflow.DryRunner.
-func (Step) CanDryRun() bool { return true }
-
-// DryRun implements workflow.DryRunner: it says what it would do. Branches
-// rehearse at the same time, so it takes the shop's lock.
-func (s Step) DryRun(_ context.Context, r Release) (string, error) {
-	s.shop.mu.Lock()
-	defer s.shop.mu.Unlock()
-	*s.Rehearsed = append(*s.Rehearsed, fmt.Sprintf("would %s %s:%s", s.name, r.App, r.Version))
-	return "", nil
-}
-
-// Deploy builds two images side by side, asks before it goes on, and switches.
-// On a laptop it runs with RunInline and a file store; `DryRun` prints the
-// plan.
-func Deploy(s *Shop, plan *[]string) workflow.Flow[Release, string] {
-	step := func(name string) Step {
-		return Step{service(s, name, func(r Release, _ int) string { return r.App + ":" + r.Version }), plan}
-	}
-	return workflow.Define("deploy", func(ctx workflow.Ctx, r Release) (string, error) {
-		web := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-			return workflow.Do(ctx, "build-web", step("build"), Release{r.App + "-web", r.Version})
-		})
-		api := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-			return workflow.Do(ctx, "build-api", step("build"), Release{r.App + "-api", r.Version})
-		})
-		if _, err := web.Get(ctx); err != nil {
-			return "", err
-		}
-		if _, err := api.Get(ctx); err != nil {
-			return "", err
-		}
-		if err := workflow.Event(ctx, "ask", "switch "+r.App+" to "+r.Version+"?"); err != nil {
-			return "", err
-		}
-		d, err := workflow.Wait(ctx, "go-ahead", Approval)
-		if err != nil || !d.Approved {
-			return "stopped", err
-		}
-		return workflow.Do(ctx, "switch", step("switch"), r)
-	}, workflow.Accepts(Approval))
 }

@@ -1,0 +1,40 @@
+{
+  "run": "check",
+  "flow": "webhook.deliver",
+  "status": "done",
+  "pin": 1,
+  "version": 1,
+  "instance": "i_e5add7962e98cdd98bb4b2edd4004139",
+  "firstInstance": "i_e5add7962e98cdd98bb4b2edd4004139",
+  "generation": 1,
+  "attempt": 1,
+  "keyHash": "sha256",
+  "startInput": "eyJib2R5Ijoie30iLCJlbmRwb2ludCI6Imh0dHBzOi8vZXhhbXBsZS5jb20vaG9vayIsImV2ZW50X2lkIjoiZXYtMSJ9",
+  "startFP": "sha256:e6c06d4d8cc2a8d5f40897a62d063c839cc5caa58aead7a87e474182284e49a6",
+  "input": "eyJib2R5Ijoie30iLCJlbmRwb2ludCI6Imh0dHBzOi8vZXhhbXBsZS5jb20vaG9vayIsImV2ZW50X2lkIjoiZXYtMSJ9",
+  "inputCodec": "json",
+  "writer": "webhook.deliver v1 (reference.Delivery)",
+  "output": "MjA0",
+  "outputCodec": "json",
+  "created": "2026-01-01T00:00:00Z",
+  "ended": "2026-01-01T00:01:33.986927107Z",
+  "lastPass": "2026-01-01T00:01:33.986927107Z",
+  "timeoutFrom": "2026-01-01T00:00:00Z",
+  "bodyTries": 2,
+  "bodyErrs": [
+    {
+      "msg": "refused"
+    },
+    {
+      "msg": "https://example.com/hook answered 503"
+    },
+    {
+      "msg": "workflow: snooze for 1m0s",
+      "code": "snooze"
+    }
+  ],
+  "bodyKey": "i_e5add7962e98cdd98bb4b2edd4004139/~body",
+  "bodyEnd": "done",
+  "bodyKeyed": true,
+  "records": []
+}

@@ -1,0 +1,35 @@
+{
+  "run": "check",
+  "flow": "sync.account",
+  "status": "done",
+  "pin": 1,
+  "version": 1,
+  "instance": "i_b986b94ed97ee61fb6939d2c79066ccc",
+  "firstInstance": "i_b986b94ed97ee61fb6939d2c79066ccc",
+  "generation": 1,
+  "attempt": 1,
+  "keyHash": "sha256",
+  "startInput": "eyJpZCI6InNsb3cifQ==",
+  "startFP": "sha256:e3960cb90af9a613d5c621d13fe7b82f879b7cc74fd8a3dcc0e4987cda1bde0c",
+  "input": "eyJpZCI6InNsb3cifQ==",
+  "inputCodec": "json",
+  "writer": "sync.account v1 (reference.Account)",
+  "output": "MTA=",
+  "outputCodec": "json",
+  "created": "2026-01-01T00:00:00Z",
+  "ended": "2026-01-01T00:00:03Z",
+  "lastPass": "2026-01-01T00:00:03Z",
+  "timeoutFrom": "2026-01-01T00:00:00Z",
+  "bodyTries": 2,
+  "bodyErrs": [
+    {
+      "msg": "refused"
+    },
+    {
+      "msg": "refused"
+    }
+  ],
+  "bodyKey": "i_b986b94ed97ee61fb6939d2c79066ccc/~body",
+  "bodyEnd": "done",
+  "records": []
+}

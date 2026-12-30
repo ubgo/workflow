@@ -1,0 +1,129 @@
+{
+  "run": "check",
+  "flow": "sync.nightly",
+  "status": "done",
+  "pin": 1,
+  "version": 1,
+  "instance": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec",
+  "firstInstance": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec",
+  "generation": 1,
+  "attempt": 1,
+  "keyHash": "sha256",
+  "startInput": "eyJkYXRlIjoiMjAyNi0wMy0wMSJ9",
+  "startFP": "sha256:574456ea26fb896ed982d3b86c094db483498746aee4741a0d1e06a176cea1e4",
+  "input": "eyJkYXRlIjoiMjAyNi0wMy0wMSJ9",
+  "inputCodec": "json",
+  "writer": "sync.nightly v1 (reference.Day)",
+  "output": "eyJkYXRlIjoiMjAyNi0wMy0wMSIsInN5bmNlZCI6MiwiZmFpbGVkIjoxfQ==",
+  "outputCodec": "json",
+  "created": "2026-01-01T00:00:00Z",
+  "ended": "2026-01-01T00:00:18Z",
+  "lastPass": "2026-01-01T00:00:18Z",
+  "timeoutFrom": "2026-01-01T00:00:00Z",
+  "bodyKey": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec/~body",
+  "bodyEnd": "done",
+  "children": [
+    {
+      "run": "r_0196ca8c611c65d2ec2ef1a94fe2fb4b",
+      "record": "sync#0",
+      "identity": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec/sync/spawn/8916ac63c66e0b97#0"
+    },
+    {
+      "run": "r_b7b33dd2001a86bcce6abf708e64bc4e",
+      "record": "sync#0",
+      "identity": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec/sync/spawn/e3960cb90af9a613#0"
+    },
+    {
+      "run": "r_6c83c4cc7e685b35aedc3779fec3e53e",
+      "record": "sync#0",
+      "identity": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec/sync/spawn/9a6b7f6a8f825aa1#0"
+    }
+  ],
+  "records": [
+    {
+      "key": "list#0",
+      "id": "list",
+      "kind": "run",
+      "status": "done",
+      "attempt": 1,
+      "definite": true,
+      "readOnly": true,
+      "codec": "json",
+      "outCodec": "json",
+      "out": "W3siaWQiOiJhY21lIn0seyJpZCI6InNsb3cifSx7ImlkIjoiZ29uZSJ9XQ==",
+      "tries": 1,
+      "writer": "sync.nightly v1 ([]reference.Account)",
+      "seq": 1,
+      "started": "2026-01-01T00:00:00Z",
+      "ended": "2026-01-01T00:00:00Z"
+    },
+    {
+      "key": "sync#0",
+      "id": "sync",
+      "kind": "spawn",
+      "action": "sync.account",
+      "status": "done",
+      "attempt": 1,
+      "definite": true,
+      "codec": "json",
+      "outCodec": "json",
+      "fp": "sha256:239a3b0b2470ab8631005c4aed7a6cf39bd593a65206b2252d0d7c44d5911315",
+      "out": "Mw==",
+      "seq": 2,
+      "started": "2026-01-01T00:00:00Z",
+      "ended": "2026-01-01T00:00:18Z"
+    },
+    {
+      "key": "~in/~group/i_b2b5ec1ea2c1cc19bb6602d011ed53ec@a1/sync#0#0",
+      "id": "~group/i_b2b5ec1ea2c1cc19bb6602d011ed53ec@a1/sync#0",
+      "kind": "signal",
+      "status": "done",
+      "attempt": 1,
+      "out": "eyJTdWNjZWVkZWQiOjIsIkZhaWxlZCI6MSwiQ2FuY2VsbGVkIjowLCJDaGlsZHJlbiI6W3siSW5kZXgiOjAsIlJlZiI6eyJmbG93Ijoic3luYy5hY2NvdW50IiwiaWQiOiJyXzAxOTZjYThjNjExYzY1ZDJlYzJlZjFhOTRmZTJmYjRiIiwia2V5IjoiaV9iMmI1ZWMxZWEyYzFjYzE5YmI2NjAyZDAxMWVkNTNlYy9zeW5jL3NwYXduLzg5MTZhYzYzYzY2ZTBiOTcjMCJ9LCJTdGF0dXMiOiJkb25lIiwiT3V0IjoiTVRBPSIsIlJ1bktleSI6ImlfYjJiNWVjMWVhMmMxY2MxOWJiNjYwMmQwMTFlZDUzZWMvc3luYy9zcGF3bi84OTE2YWM2M2M2NmUwYjk3IzAiLCJDb2RlYyI6Impzb24iLCJXcml0ZXIiOiJzeW5jLmFjY291bnQgdjEgKGludCkifSx7IkluZGV4IjoxLCJSZWYiOnsiZmxvdyI6InN5bmMuYWNjb3VudCIsImlkIjoicl9iN2IzM2RkMjAwMWE4NmJjY2U2YWJmNzA4ZTY0YmM0ZSIsImtleSI6ImlfYjJiNWVjMWVhMmMxY2MxOWJiNjYwMmQwMTFlZDUzZWMvc3luYy9zcGF3bi9lMzk2MGNiOTBhZjlhNjEzIzAifSwiU3RhdHVzIjoiZG9uZSIsIk91dCI6Ik1UQT0iLCJSdW5LZXkiOiJpX2IyYjVlYzFlYTJjMWNjMTliYjY2MDJkMDExZWQ1M2VjL3N5bmMvc3Bhd24vZTM5NjBjYjkwYWY5YTYxMyMwIiwiQ29kZWMiOiJqc29uIiwiV3JpdGVyIjoic3luYy5hY2NvdW50IHYxIChpbnQpIn0seyJJbmRleCI6MiwiUmVmIjp7ImZsb3ciOiJzeW5jLmFjY291bnQiLCJpZCI6InJfNmM4M2M0Y2M3ZTY4NWIzNWFlZGMzNzc5ZmVjM2U1M2UiLCJrZXkiOiJpX2IyYjVlYzFlYTJjMWNjMTliYjY2MDJkMDExZWQ1M2VjL3N5bmMvc3Bhd24vOWE2YjdmNmE4ZjgyNWFhMSMwIn0sIlN0YXR1cyI6ImZhaWxlZCIsIkVyciI6InJlZnVzZWQifV19",
+      "delivery": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec@a1/sync#0~done",
+      "at": "2026-01-01T00:00:18Z",
+      "seq": 3
+    },
+    {
+      "key": "synced#0",
+      "id": "synced",
+      "kind": "wait",
+      "action": "~group/i_b2b5ec1ea2c1cc19bb6602d011ed53ec@a1/sync#0",
+      "status": "done",
+      "attempt": 1,
+      "definite": true,
+      "codec": "json",
+      "outCodec": "json",
+      "out": "eyJTdWNjZWVkZWQiOjIsIkZhaWxlZCI6MSwiQ2FuY2VsbGVkIjowLCJDaGlsZHJlbiI6W3siSW5kZXgiOjAsIlJlZiI6eyJmbG93Ijoic3luYy5hY2NvdW50IiwiaWQiOiJyXzAxOTZjYThjNjExYzY1ZDJlYzJlZjFhOTRmZTJmYjRiIiwia2V5IjoiaV9iMmI1ZWMxZWEyYzFjYzE5YmI2NjAyZDAxMWVkNTNlYy9zeW5jL3NwYXduLzg5MTZhYzYzYzY2ZTBiOTcjMCJ9LCJTdGF0dXMiOiJkb25lIiwiT3V0IjoiTVRBPSIsIlJ1bktleSI6ImlfYjJiNWVjMWVhMmMxY2MxOWJiNjYwMmQwMTFlZDUzZWMvc3luYy9zcGF3bi84OTE2YWM2M2M2NmUwYjk3IzAiLCJDb2RlYyI6Impzb24iLCJXcml0ZXIiOiJzeW5jLmFjY291bnQgdjEgKGludCkifSx7IkluZGV4IjoxLCJSZWYiOnsiZmxvdyI6InN5bmMuYWNjb3VudCIsImlkIjoicl9iN2IzM2RkMjAwMWE4NmJjY2U2YWJmNzA4ZTY0YmM0ZSIsImtleSI6ImlfYjJiNWVjMWVhMmMxY2MxOWJiNjYwMmQwMTFlZDUzZWMvc3luYy9zcGF3bi9lMzk2MGNiOTBhZjlhNjEzIzAifSwiU3RhdHVzIjoiZG9uZSIsIk91dCI6Ik1UQT0iLCJSdW5LZXkiOiJpX2IyYjVlYzFlYTJjMWNjMTliYjY2MDJkMDExZWQ1M2VjL3N5bmMvc3Bhd24vZTM5NjBjYjkwYWY5YTYxMyMwIiwiQ29kZWMiOiJqc29uIiwiV3JpdGVyIjoic3luYy5hY2NvdW50IHYxIChpbnQpIn0seyJJbmRleCI6MiwiUmVmIjp7ImZsb3ciOiJzeW5jLmFjY291bnQiLCJpZCI6InJfNmM4M2M0Y2M3ZTY4NWIzNWFlZGMzNzc5ZmVjM2U1M2UiLCJrZXkiOiJpX2IyYjVlYzFlYTJjMWNjMTliYjY2MDJkMDExZWQ1M2VjL3N5bmMvc3Bhd24vOWE2YjdmNmE4ZjgyNWFhMSMwIn0sIlN0YXR1cyI6ImZhaWxlZCIsIkVyciI6InJlZnVzZWQifV19",
+      "reached": "2026-01-01T00:00:18Z",
+      "took": "~in/~group/i_b2b5ec1ea2c1cc19bb6602d011ed53ec@a1/sync#0#0",
+      "seq": 4,
+      "started": "2026-01-01T00:00:18Z",
+      "ended": "2026-01-01T00:00:18Z"
+    },
+    {
+      "key": "summary#0",
+      "id": "summary",
+      "kind": "do",
+      "action": "reports.summary",
+      "status": "done",
+      "attempt": 1,
+      "request": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec/summary~hae9a6df44c8a7457#0",
+      "definite": true,
+      "keyed": true,
+      "codec": "json",
+      "outCodec": "json",
+      "fp": "sha256:ae9a6df44c8a7457cfcb50ac5272626f5c42a5c3c2bf0951c14fef08006898cb",
+      "canon": "eyJkYXRlIjoiMjAyNi0wMy0wMSIsImZhaWxlZCI6MSwic3luY2VkIjoyfQ==",
+      "out": "dHJ1ZQ==",
+      "tries": 1,
+      "writer": "sync.nightly v1 (bool)",
+      "seq": 5,
+      "started": "2026-01-01T00:00:18Z",
+      "ended": "2026-01-01T00:00:18Z"
+    }
+  ],
+  "inputs": {
+    "summary#0": "eyJkYXRlIjoiMjAyNi0wMy0wMSIsImZhaWxlZCI6MSwic3luY2VkIjoyfQ=="
+  }
+}

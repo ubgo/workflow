@@ -1,0 +1,51 @@
+{
+  "run": "check",
+  "flow": "report.nightly",
+  "status": "done",
+  "pin": 1,
+  "version": 1,
+  "instance": "i_018b98b2790d4043c7153abf50ee7585",
+  "firstInstance": "i_018b98b2790d4043c7153abf50ee7585",
+  "generation": 1,
+  "attempt": 1,
+  "keyHash": "sha256",
+  "startInput": "eyJkYXkiOiIyMDI2LTAzLTAxVDAwOjAwOjAwWiJ9",
+  "startFP": "sha256:5a43b3590653bbaa5ac80cce76fd212e1e778224e5876dbcc5530c14b5e03c77",
+  "input": "eyJkYXkiOiIyMDI2LTAzLTAxVDAwOjAwOjAwWiJ9",
+  "inputCodec": "json",
+  "writer": "report.nightly v1 (reference.Range)",
+  "output": "InJlcG9ydC0yMDI2LTAzLTAxIg==",
+  "outputCodec": "json",
+  "created": "2026-01-01T00:00:00Z",
+  "ended": "2026-01-01T00:00:00Z",
+  "lastPass": "2026-01-01T00:00:00Z",
+  "timeoutFrom": "2026-01-01T00:00:00Z",
+  "bodyKey": "i_018b98b2790d4043c7153abf50ee7585/~body",
+  "bodyEnd": "done",
+  "records": [
+    {
+      "key": "upload#0",
+      "id": "upload",
+      "kind": "do",
+      "action": "reports.upload",
+      "status": "done",
+      "attempt": 1,
+      "request": "i_018b98b2790d4043c7153abf50ee7585/upload~hdb9b71c8e01cc414#0",
+      "definite": true,
+      "keyed": true,
+      "codec": "json",
+      "outCodec": "json",
+      "fp": "sha256:db9b71c8e01cc41403791b3dbd7265c3beb7db273f0f4f4f944fa7677ca35fe4",
+      "canon": "IjIwMjYtMDMtMDEi",
+      "out": "InJlcG9ydC0yMDI2LTAzLTAxIg==",
+      "tries": 1,
+      "writer": "report.nightly v1 (string)",
+      "seq": 1,
+      "started": "2026-01-01T00:00:00Z",
+      "ended": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "inputs": {
+    "upload#0": "IjIwMjYtMDMtMDEi"
+  }
+}
