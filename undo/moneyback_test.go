@@ -375,6 +375,9 @@ func (st *story) settle(ctx context.Context, store testStore) string {
 			}
 		}
 	}
+	if w := st.skipped(ctx, store, acts); w != "" {
+		return w
+	}
 	plan, perr := undo.Plan(ctx, store, "o", acts)
 	res, err := undo.Run(ctx, store, "o", acts)
 	st.log = append(st.log, fmt.Sprintf("undone %v, passed %v, %v", res.Undone, res.Passed, err))
@@ -430,6 +433,32 @@ func (st *story) afterPrune(ctx context.Context, store testStore, acts []undo.Ac
 	for i, p := range st.payments {
 		if p.back != 1 {
 			return fmt.Sprintf("payment %d by %s was given back %d times after a prune", i, p.card, p.back)
+		}
+	}
+	return ""
+}
+
+// skipped plans the undo once for each payment and each name that the run page has for it:
+// whoever gave it back by hand may use any of them, and undo then leaves that payment alone.
+func (st *story) skipped(ctx context.Context, store testStore, acts []undo.Action) string {
+	for _, p := range st.payments {
+		names := st.names(p)
+		for _, name := range names {
+			plan, err := undo.Plan(ctx, store, "o", acts, undo.Skip(name))
+			speaks := plan.Passed
+			for _, e := range plan.Effects {
+				speaks = append(speaks, e.Key)
+			}
+			var left *undo.NotCoveredError
+			if errors.As(err, &left) {
+				speaks = left.Keys
+			} else if err != nil {
+				return "undo does not know a name of a payment: " + err.Error()
+			}
+			if slices.ContainsFunc(speaks, func(n string) bool { return slices.Contains(names, n) }) {
+				st.log = append(st.log, fmt.Sprintf("Skip(%q) leaves %v", name, speaks))
+				return "a payment that was settled by one of its names is not left alone"
+			}
 		}
 	}
 	return ""
