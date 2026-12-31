@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
 
@@ -33,6 +34,7 @@ type story struct {
 	payer   string // who charges: "order", its child "parcel", or "card", a child of that
 	how     string // "keyed", "unkeyed" or "run"
 	by      string // who gives back in a flow: "itself", a "child" of it that looks first, or itself after a "look"
+	codec   bool   // the codec may be down when a call is made again
 	resets  int
 	small   bool // without lost answers
 	unclear bool // something happened that a person may have to judge
@@ -202,6 +204,25 @@ func (a chargeAct) Undo(_ context.Context, _, id string) error {
 	return nil
 }
 
+// storyCodec may be down for the input of the charge, or of the call that leads to it, once
+// the order was reset: the call is then never sent.
+type storyCodec struct {
+	sealed
+	st *story
+}
+
+func (c storyCodec) Marshal(ctx context.Context, info journal.CodecInfo, v any) ([]byte, error) {
+	if c.st.codec && info.Payload == journal.PayloadInput && c.st.attempt > 1 && slices.Contains([]string{"cardA#0", "card#0", "parcel#0"}, info.Key) {
+		switch c.st.pick("the codec at "+info.Key, "seals", "is down", "is down and says for good") {
+		case "is down":
+			return nil, errors.New("the codec is down")
+		case "is down and says for good":
+			return nil, workflow.Permanent(errors.New("the codec is down"))
+		}
+	}
+	return c.sealed.Marshal(ctx, info, v)
+}
+
 // compensate gives back, for the call just made, what the list names.
 func (st *story) compensate(ctx workflow.Ctx, who, id string, of func() []*payment) error {
 	call, _ := workflow.LastCall(ctx)
@@ -330,8 +351,12 @@ func (st *story) after(ctx workflow.Ctx, who string, err error) error {
 // play runs the order, resets it as often as the story says, and undoes it. It returns
 // what is wrong, "" for nothing.
 func (st *story) play() string {
-	ctx, store := context.Background(), newStore()
-	defer closeStore(store)
+	base := newStore()
+	defer closeStore(base)
+	ctx, store := context.Background(), journal.InlineStore(base)
+	if st.codec {
+		store = journal.WithCodec(store, storyCodec{st: st})
+	}
 	card := workflow.Define("card", func(ctx workflow.Ctx, _ string) (string, error) { return "", st.pay(ctx) })
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, _ string) (string, error) {
 		if st.payer == "parcel" {
@@ -393,7 +418,8 @@ func (st *story) play() string {
 
 // settle undoes the order. A person gives back by hand what undo refuses or passes over,
 // and undo goes on with the rest. In the end each payment was given back once.
-func (st *story) settle(ctx context.Context, store testStore) string {
+func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
+	st.codec = false // it is up again
 	charges, ok := undo.Undoable[string, string](chargeAct{st})
 	if !ok {
 		return "the charge has no undo"
@@ -529,13 +555,17 @@ const storiesOnSQL = 40
 // Whoever charged, whatever came after it and whoever gave it back: undo never gives back
 // what was given back, and names what it does not give back.
 func TestMoneyIsGivenBackOnce(t *testing.T) {
-	type way struct{ how, by string }
+	type way struct {
+		how, by string
+		codec   bool
+	}
 	var ways []way
 	for _, by := range []string{"itself", "child", "look"} {
 		for _, how := range []string{"keyed", "unkeyed", "run"} {
-			ways = append(ways, way{how, by})
+			ways = append(ways, way{how: how, by: by})
 		}
 	}
+	ways = append(ways, way{how: "keyed", by: "itself", codec: true}, way{how: "unkeyed", by: "itself", codec: true}) // a Run has no input to seal
 	for _, c := range []struct {
 		payer  string
 		resets int
@@ -549,10 +579,14 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 		{"card", 1, true, 18000},
 	} {
 		for _, w := range ways {
-			if w.by != "itself" && c.least >= 90000 { // twice as many stories or more, and the smaller tables have every way
+			if (w.by != "itself" || w.codec) && c.least >= 90000 { // twice as many stories or more, and the smaller tables have every way
 				continue
 			}
-			t.Run(fmt.Sprintf("%s/%s/%d/%s", c.payer, w.how, c.resets, w.by), func(t *testing.T) {
+			name := fmt.Sprintf("%s/%s/%d/%s", c.payer, w.how, c.resets, w.by)
+			if w.codec {
+				name += "/codec"
+			}
+			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				var some *rand.Rand // nil: every story is played
 				most := someStories
@@ -564,7 +598,7 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 				played, wrong := 0, map[string]int{}
 				shortest := map[string][]string{}
 				for want := []int{}; want != nil && (some == nil || played < most); played++ {
-					st := &story{want: want, any: some, payer: c.payer, how: w.how, by: w.by, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
+					st := &story{want: want, any: some, payer: c.payer, how: w.how, by: w.by, codec: w.codec, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
 					if w := st.play(); w != "" {
 						if wrong[w]++; shortest[w] == nil || len(st.log) < len(shortest[w]) {
 							shortest[w] = st.log
