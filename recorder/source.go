@@ -10,10 +10,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Source is what the Reconciler reads: the engine's operator surface (design
-// 6.10), the runs a page at a time and a whole run with its history.
+// Source is what the Reconciler reads: the runs a page at a time, and a whole
+// run with its history. FromEngine makes one of an engine.
 type Source interface {
+	// Query reads one page of runs, without their calls.
 	Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error)
+
+	// View reads one run with every record that is kept of it.
 	View(ctx context.Context, id workflow.RunID) (journal.View, error)
 }
 

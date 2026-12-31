@@ -18,18 +18,18 @@ const (
 
 // Query selects runs of the history.
 type Query struct {
-	Flow     string
+	Flow     string               // of this flow; "": every flow
 	Statuses []workflow.RunStatus // any of them; empty: every status
 	Labels   map[string]string    // every one must match
-	Source   string
-	From, To time.Time // Created in [From, To); zero: open
-	Cursor   string    // Page.Next of the page before; "": the first page
-	Limit    int       // 0: DefaultLimit
+	Source   string               // started by it (Run.Source); "": any
+	From, To time.Time            // Created in [From, To); zero: open
+	Cursor   string               // Page.Next of the page before; "": the first page
+	Limit    int                  // 0: DefaultLimit
 }
 
 // Page is one page of Runs.
 type Page struct {
-	Runs []Run
+	Runs []Run  // without their calls
 	Next string // "": the last page
 }
 

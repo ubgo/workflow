@@ -28,10 +28,10 @@ const (
 // PayloadInfo says what is about to be kept, so one Redactor can treat
 // flows, calls and kinds apart.
 type PayloadInfo struct {
-	Kind  PayloadKind
-	Flow  string
-	Call  string // the call's id; "" for the run's own bodies
-	Codec string // the codec that wrote the body; "" for an error
+	Kind  PayloadKind // which body it is
+	Flow  string      // the flow of the run it belongs to
+	Call  string      // the call's id; "" for the run's own bodies
+	Codec string      // the codec that wrote the body; "" for an error
 }
 
 // Redactor scrubs a body before it is kept. It runs on the recorder's writer
@@ -54,6 +54,7 @@ type PayloadInfo struct {
 // its key, labels and source, a call's id, action and child key, error codes
 // and codec names. Keep secrets out of them.
 type Redactor interface {
+	// Redact returns the body to keep. Nil keeps none, only its size.
 	Redact(info PayloadInfo, body []byte) []byte
 }
 

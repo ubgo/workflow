@@ -20,7 +20,7 @@ const libraryMark = "~"
 func (o *options) call(run workflow.RunID, flow, instance string, rec journal.Record, at time.Time) Call {
 	if rec.Kind == journal.KindSignal {
 		// a kept signal is the run's, not a generation's: ContinueAsNew
-		// moves it along with its key (design 4.18), so it is one row
+		// moves it along with its key, so it is one row
 		instance = ""
 	}
 	c := Call{Run: run, Instance: instance, Attempt: rec.Attempt, Key: rec.Key, ID: rec.ID, Kind: rec.Kind, Action: rec.Action,

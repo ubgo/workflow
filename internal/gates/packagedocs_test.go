@@ -28,7 +28,6 @@ var docsOpen = map[string]docs{
 	"lib/guard":                    {noFile: true, noExample: true},
 	"lib/ratelimit":                {noExample: true, unsaid: 2},
 	"otel":                         {noExample: true, unsaid: 3},
-	"recorder":                     {noExample: true, unsaid: 41, history: 1},
 	"recorder/recordertest":        {noFile: true, noExample: true},
 	"recorder/sqlrecorder":         {noExample: true},
 	"recorder/sqlrecorder/sqltest": {history: 41},

@@ -13,30 +13,30 @@ import (
 // Run is one run as the history keeps it. The engine row's ChangedBy is not
 // kept: it belongs to the operator view.
 type Run struct {
-	ID         workflow.RunID
-	Flow       string
-	Key        string
-	Version    int    // the version whose body runs it (the pin)
-	Instance   string // the current generation's instance id
-	Generation int
-	Attempt    int
-	Labels     map[string]string
-	Source     string // who started it
-	Status     workflow.RunStatus
-	Err        *Error // why it failed, changed or was cancelled
+	ID         workflow.RunID     // the engine's id, the row's key
+	Flow       string             // the name of its flow
+	Key        string             // the key it was started with
+	Version    int                // the version whose body runs it (the pin)
+	Instance   string             // the current generation's instance id
+	Generation int                // from 1; ContinueAsNew starts the next; 0: not known
+	Attempt    int                // from 1; a reset starts the next; 0: not known
+	Labels     map[string]string  // as it was started with them
+	Source     string             // who started it
+	Status     workflow.RunStatus // the last one that is known here
+	Err        *Error             // why it failed, changed or was cancelled
 
 	// Output is the run's result after redaction, nil when not kept
 	// (WithOutputs); OutputSize is its size before that.
 	Output      []byte
-	OutputSize  int
-	OutputCodec string
+	OutputSize  int    // bytes; 0: there is none
+	OutputCodec string // the name of the codec that wrote it
 
 	// Input is the run's start input after redaction, nil when not kept
 	// (WithInputs); InputSize is its size before that. Only the Reconciler
 	// writes it: an Observer never sees an input.
 	Input      []byte
-	InputSize  int
-	InputCodec string
+	InputSize  int    // bytes; 0: not known yet, or empty
+	InputCodec string // the name of the codec that wrote it
 
 	Created time.Time // on the engine's clock; the first notice's time until a copy sets it
 
@@ -105,21 +105,21 @@ const (
 
 // Error is an error as the history keeps it.
 type Error struct {
-	Msg  string
+	Msg  string // its text, after redaction
 	Code string // the journal's codes, joined with "+"; "" when not known
 }
 
 // Call is one saved record of a run: a call, an event or a kept signal. It
 // is found by (Run, Instance, Attempt, Key).
 type Call struct {
-	Run      workflow.RunID
-	Instance string // the generation that saved it; "" for what is the run's: a kept signal, or a line the library wrote on the run's page
-	Attempt  int    // the run's attempt that made it
-	Key      string // its position, "charge#0"
-	ID       string // the author's id, or a kept signal's name
-	Kind     journal.Kind
-	Action   string
-	Status   journal.Status
+	Run      workflow.RunID // the run it is of
+	Instance string         // the generation that saved it; "" for what is the run's: a kept signal, or a line the library wrote on the run's page
+	Attempt  int            // the run's attempt that made it
+	Key      string         // its position, "charge#0"
+	ID       string         // the author's id, or a kept signal's name
+	Kind     journal.Kind   // a Do, a Sleep, a signal, ...
+	Action   string         // the action's name for a Do, the signal for a Wait, the flow for a Call or Spawn; "" for the others
+	Status   journal.Status // running, retry, done or failed, ...
 	// Unknown: it failed, and its effect may have happened all the same: no
 	// try got a definite answer, or one did that does not speak for an earlier
 	// try (Unsure). A failed call without it is a plain no.
@@ -128,20 +128,20 @@ type Call struct {
 	// that is done may have acted twice.
 	Unsure  bool
 	Child   string // a Call's child run key
-	Tries   int
-	Snoozes int
+	Tries   int    // its tries that ended
+	Snoozes int    // how often it asked to be tried later (workflow.Snooze)
 
 	// Output is the call's result, event line or signal after redaction,
 	// nil when not kept; OutputSize is its size before that. The end of a
 	// child or a group is never kept, only its size (Redactor says why).
 	Output      []byte
-	OutputSize  int
-	OutputCodec string
+	OutputSize  int    // bytes; 0: there is none
+	OutputCodec string // the name of the codec that wrote it
 
-	Err     *Error
-	Started time.Time
-	Ended   time.Time
-	Seq     int64 // the engine's order of creation within the run
+	Err     *Error    // the error of its last try, nil when it has none
+	Started time.Time // when its first try started
+	Ended   time.Time // when it finished; zero: it has not
+	Seq     int64     // the engine's order of creation within the run
 
 	// At is when this state of the call was seen, on the writer's clock.
 	At time.Time
@@ -154,13 +154,13 @@ func (c Call) Finished() bool {
 
 // Head is what the Reconciler compares with the engine's row.
 type Head struct {
-	Status     workflow.RunStatus
-	Version    int
-	Instance   string
-	Generation int
-	Attempt    int
-	At         time.Time
-	Synced     string
+	Status     workflow.RunStatus // as Run.Status
+	Version    int                // as Run.Version
+	Instance   string             // as Run.Instance
+	Generation int                // as Run.Generation
+	Attempt    int                // as Run.Attempt
+	At         time.Time          // as Run.At
+	Synced     string             // as Run.Synced
 }
 
 // Clone returns a deep copy.
@@ -194,11 +194,12 @@ func (e *Error) clone() *Error {
 	return &c
 }
 
-// CallIdentity is a call's identity within its run.
+// CallIdentity is a call's identity within its run: two writes of one
+// identity are of one call.
 type CallIdentity struct {
-	Instance string
-	Attempt  int
-	Key      string
+	Instance string // as Call.Instance
+	Attempt  int    // as Call.Attempt
+	Key      string // as Call.Key
 }
 
 // Identity is the call's identity within its run.
