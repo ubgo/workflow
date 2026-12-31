@@ -3,8 +3,8 @@ package enginetest_test
 import (
 	"context"
 	"errors"
-	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,28 +14,40 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestCancelledWritesFreeTheStore cancels writes at random moments from
-// many goroutines; afterwards a write must still go through at once. A
-// write cut short by its caller's ctx must never leave the database locked.
+// TestCancelledWritesFreeTheStore cancels writes of eight writers wherever they are:
+// each that goes through cancels the one its neighbour is at. Afterwards a write must
+// still go through at once. A write cut short by its caller's ctx must never leave the
+// database locked.
 func TestCancelledWritesFreeTheStore(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		be := e.Open(t, e.Loc(t)).Backend()
 		var wg sync.WaitGroup
-		for g := range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := range 150 {
+		var cut, whole atomic.Int32
+		var now [8]atomic.Pointer[context.CancelFunc] // ends the write each writer is at
+		for g := range now {
+			wg.Go(func() {
+				for range 150 {
 					ctx, cancel := context.WithCancel(context.Background())
-					go func() { time.Sleep(time.Duration(rand.IntN(400)) * time.Microsecond); cancel() }()
-					_, _ = be.Create(ctx, backend.NewRun{ID: journal.NewRunID(), Flow: "f", Key: "", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"})
-					_ = g
-					_ = i
+					now[g].Store(&cancel)
+					_, err := be.Create(ctx, backend.NewRun{ID: journal.NewRunID(), Flow: "f", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"})
+					switch {
+					case err == nil:
+						whole.Add(1)
+						if next := now[(g+1)%len(now)].Load(); next != nil {
+							(*next)()
+						}
+					case ctx.Err() != nil:
+						cut.Add(1)
+					}
 					cancel()
 				}
-			}()
+			})
 		}
 		wg.Wait()
+		t.Logf("%d writes were cut short, %d went through", cut.Load(), whole.Load())
+		if cut.Load() == 0 || whole.Load() == 0 {
+			t.Error("the writes were all cut short, or none was: this shows nothing")
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		last := backend.NewRun{ID: journal.NewRunID(), Flow: "f", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"}

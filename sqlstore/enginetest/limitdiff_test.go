@@ -37,7 +37,9 @@ func TestTheSameWaiterGetsTheSlot(t *testing.T) {
 				}()
 				for i := range steps {
 					oneOf(d.rnd, i, d.calls())
-					d.rows()
+					if i%25 == 24 { // each claim and admission is compared at once, and a row that differs shows in one
+						d.rows()
+					}
 					if t.Failed() {
 						return
 					}

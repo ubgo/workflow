@@ -29,7 +29,6 @@ const (
 	fiftyQueue   = "work"
 	// fiftyBackoff is long beside a call, so runs that back off pile up.
 	fiftyBackoff = 600 * time.Millisecond
-	fiftyWork    = 3 * time.Millisecond
 	// On Postgres the fifty workers share ten stores of six connections each, as
 	// ten processes of five workers: 60 connections in all, and one for the
 	// samples. A SQLite file is one process's, so they share one store.
@@ -143,11 +142,15 @@ func fifty(t *testing.T, e enginetest.Engine) {
 	tenants, shared := load.tenants, load.shared
 	book := &slotBook{tenants: make([]slotCount, tenants), shared: make([]slotCount, shared), tries: make([]int, n), done: make([]int, n)}
 	var ended atomic.Int64
+	var sampled bell // a call lasts until the next sample of the store, which so meets it at work
 	fl := workflow.Define("fifty", func(ctx workflow.Ctx, i int) (int, error) {
-		return workflow.Run(ctx, "work", func(context.Context) (int, error) {
+		return workflow.Run(ctx, "work", func(ctx context.Context) (int, error) {
 			first := book.tryOf(i)
 			book.begin(i)
-			time.Sleep(fiftyWork)
+			select {
+			case <-sampled.next():
+			case <-ctx.Done(): // the test is over; what is wrong was said there
+			}
 			if i%3 == 0 && first {
 				book.end(i, false)
 				return 0, errors.New("try again")
@@ -197,7 +200,7 @@ func fifty(t *testing.T, e enginetest.Engine) {
 		}
 		kept += sampleSlots(t, ctx, view.DB(), e, loc)
 		samples++
-		time.Sleep(100 * time.Millisecond) // between two samples
+		sampled.ring()
 	}
 	until(t, ctx, "every run's end to be saved", func() bool { return liveRuns(t, ctx, view.DB(), e, loc) == 0 })
 	t.Logf("%d runs: started in %s, done in %s; %d samples of the store, %d times a shared key was full of runs, some backing off",
