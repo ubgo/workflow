@@ -1,6 +1,9 @@
 package journal
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // View is a whole run as a store shows it to people and tools: the run page,
 // an export for the replay gate, undo.
@@ -67,6 +70,16 @@ type View struct {
 	Inputs        map[string][]byte `json:"inputs,omitempty"`        // the current records' inputs, by key, each through the Codec of its record
 	Past          []Stretch         `json:"past,omitempty"`          // ended attempts and generations, oldest first
 	Page          []Record          `json:"page,omitempty"`          // events the library wrote on the run's page
+
+	undoesNothing bool // no call of the run is a compensation, as withUndoing found: nobody need look for one again
+}
+
+// withUndoing looks once whether any call of the run is a compensation. Who asks of
+// each call whether it was given back asks this first: a run may have thousands.
+func (v View) withUndoing() View {
+	undoes := func(r Record) bool { return r.Compensates != "" }
+	v.undoesNothing = !slices.ContainsFunc(v.Records, undoes) && !slices.ContainsFunc(v.Past, func(s Stretch) bool { return slices.ContainsFunc(s.Records, undoes) })
+	return v
 }
 
 // AttemptEnd is an attempt a reset ended.

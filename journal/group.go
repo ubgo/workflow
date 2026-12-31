@@ -52,13 +52,10 @@ type GroupEnd struct {
 	Failed    int        `json:"Failed"`    // how many failed, or never started
 	Cancelled int        `json:"Cancelled"` // how many were cancelled
 	Children  []ChildEnd `json:"Children"`  // one for each item, by Index
-	leftBelow
-}
-
-// leftBelow is what all the children of a group told together of what they left.
-type leftBelow struct {
-	NothingLeft bool     `json:"NothingLeft,omitempty"` // each of them left nothing
-	Untold      []string `json:"Untold,omitempty"`      // a few names of all their ChildEnd.Untold
+	// NothingLeft: each of them left nothing (ChildEnd.NothingLeft, NoEffect or Definite).
+	NothingLeft bool `json:"NothingLeft,omitempty"`
+	// Untold names a few of all the things that are Untold in their ends.
+	Untold []string `json:"Untold,omitempty"`
 }
 
 // GroupOf counts ends into a group's Done payload; counts leaves the

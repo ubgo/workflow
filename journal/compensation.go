@@ -243,6 +243,9 @@ type compensationClaim struct {
 
 // claimOn is what the compensations of effect r, a record of stretch s, say.
 func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
+	if v.undoesNothing {
+		return w
+	}
 	for _, u := range v.compensationsOf(r, s) {
 		if !w.made || u.first.After(w.lastMade) {
 			w.lastMade, w.lastBy = u.first, CallName(v.highestGeneration(), u.where, u.Key)

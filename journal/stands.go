@@ -64,6 +64,7 @@ func (s Stand) happened() bool { return s.Done || s.doneBefore }
 // below is not looked into: the record of the call that started it is listed,
 // unless the child told that nothing of it does.
 func (v View) Stands() []Stand {
+	v = v.withUndoing()
 	var out []Stand
 	no := declinedKeys{}
 	later := map[string]bool{} // the keys of what newer stretches did, or may have: a no settles nothing that was done. True: asked for under the key
@@ -248,7 +249,7 @@ func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping
 	if err != nil {
 		return err
 	}
-	stopping = stopping || v.CancelAsked
+	v, stopping = v.withUndoing(), stopping || v.CancelAsked
 	if v.Status.isLive() {
 		if err := w.yield(Standing{Run: id, Path: at, Live: true, Stopping: stopping}); err != nil {
 			return err
@@ -307,8 +308,10 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 // claim on the run, which is at the path at: the run's own compensation of the
 // call, or else what the one above says of it.
 func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim) compensationClaim {
-	last, sure := v.isOfLastAttempt(r, s)
-	tried := v.hasTriedToUndo(r, s)
+	last, sure := false, false
+	if above.made {
+		last, sure = v.isOfLastAttempt(r, s)
+	}
 	own := v.claimOn(r, s)
 	above.ofFailed = above.ofFailed || v.Status != RunDone
 	switch {
@@ -321,7 +324,7 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 		return own
 	case !above.made || above.inherited:
 		return compensationClaim{}
-	case last && !tried:
+	case last && !v.hasTriedToUndo(r, s):
 		above.uncertain = above.uncertain || !sure
 		return above
 	case above.ofFailed: // the caller may have given this back too
@@ -371,6 +374,9 @@ func (s Stretch) record(key string) Record {
 // r, a record of its stretch s, whatever became of it. The caller of a run that ended
 // done does not hear of one that failed, so no claim of the caller covers it.
 func (v View) hasTriedToUndo(r Record, s Stretch) bool {
+	if v.undoesNothing {
+		return false
+	}
 	work := v.sameWork(r, s)
 	return slices.ContainsFunc(v.stretches(), func(x Stretch) bool {
 		return slices.ContainsFunc(x.Records, func(c Record) bool {

@@ -31,6 +31,7 @@ func (v View) untold(stands []Stand) []remains {
 
 // leftUnder is what is left under the claim of a call above (claimBelow).
 func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
+	v = v.withUndoing()
 	var out []remains
 	for _, s := range stands {
 		r := s.Record
@@ -78,13 +79,20 @@ func (v View) toldBelow(r Record, s Stretch) toldBelow {
 	return toldBelow{all: true}
 }
 
+// leftBelow is what a GroupEnd tells of what the children left, without the children:
+// there may be very many.
+type leftBelow struct {
+	NothingLeft bool
+	Untold      []string
+}
+
 // leftByGroup is what the children of the Spawn at that address left, once all ended.
 func (v View) leftByGroup(at Address) (left leftBelow, ok bool) {
 	name := at.GroupSignal()
 	for _, s := range v.stretches() {
 		for _, r := range s.Records {
 			if r.Kind == KindSignal && r.ID == name {
-				err := json.Unmarshal(r.Output, &left) // and no child: there may be very many
+				err := json.Unmarshal(r.Output, &left)
 				return left, err == nil
 			}
 		}
