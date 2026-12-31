@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -72,8 +73,12 @@ func TestForwardRace(t *testing.T) {
 			"refund before the resets", "refund while an operator holds the parcel", "refund among the resets", "refund after a reset",
 			"new parcel made after a refund", "cancel let through", "renewed",
 		} {
-			if count.n[k] == 0 {
-				t.Errorf("no %q: the test did not reach what it is for", k)
+			least := 1
+			if strings.HasSuffix(k, " asked after a refund") {
+				least = 2 * rounds // each round asks so often for sure: fewer came by chance
+			}
+			if count.n[k] < least {
+				t.Errorf("%d of %q, want %d or more: the test did not reach what it is for", count.n[k], k, least)
 			}
 		}
 	})
