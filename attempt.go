@@ -31,8 +31,11 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 		return zero, err
 	}
 	t.running = true
+	t.call.used.Store(false) // a Before may have read the key
 	v, terr := runTry(t.ctx, sc, w)
 	t.running = false
+	t.used = t.call.used.Load() // before the After, which may read the key too
+	t.r.KeyUse = keyUseAfter(t.r, t.used)
 	if terr != nil {
 		return zero, t.failed(terr)
 	}
@@ -57,6 +60,8 @@ type attempt struct {
 	r       journal.Record
 	policy  RetryPolicy
 	info    CallInfo
+	call    *callState
+	used    bool            // the action used its key, or may have
 	ctx     context.Context // the action's, with the values of the Befores
 	watched bool            // the Afters ran
 	running bool            // the action is running: if the try unwinds now, the action ended its goroutine
@@ -71,9 +76,9 @@ func (p *pass) newAttempt(ctx Ctx, sc *scope, r journal.Record, policy RetryPoli
 	if r.Kind == journal.KindDo {
 		key = journal.WithDecline(r.Request, p.run.Declines[r.Request])
 	}
-	t := &attempt{p: p, sc: sc, r: r, policy: policy,
+	t := &attempt{p: p, sc: sc, r: r, policy: policy, call: p.callState(key),
 		info: CallInfo{Run: p.req.Run, Pass: p.req.Pass, Key: r.Key, Kind: r.Kind, Action: r.Action, Try: r.Tries}}
-	t.ctx = p.before(callCtx{Context: ctx, cs: p.callState(key)}, t.info)
+	t.ctx = p.before(callCtx{Context: ctx, cs: t.call}, t.info)
 	return t
 }
 
@@ -209,6 +214,9 @@ func (t *attempt) failed(terr error) error {
 		return err
 	}
 	v := p.judge(t.r, t.policy, now, terr)
+	if v.definite && t.used { // a no under the key speaks for every try of it
+		t.r.KeyUse = ""
+	}
 	t.runAfters(v.saved)
 	if ie := p.interrupted(); ie != nil { // stopped while the After ran: the record stays running, and the call runs again under its key
 		return p.halt(ie)
@@ -237,6 +245,7 @@ func saveResult[T any](t *attempt, v T, timeout time.Duration) error {
 		return err
 	}
 	t.r.Status = journal.StatusDone
+	t.r.KeyUse = ""
 	t.r.Definite = true
 	t.r.Err = nil
 	t.r.Ended = end
@@ -272,7 +281,20 @@ func mayHaveActed(r journal.Record) bool {
 	return r.Status == journal.StatusRetry && !r.Definite
 }
 
-// runTry runs a call's function once, with its deadline.
+// keyUseAfter is a Keyed call's KeyUse once a try of it ended with no answer under
+// the key. used says that the try read the key, or may have.
+func keyUseAfter(r journal.Record, used bool) journal.KeyUse {
+	switch {
+	case !r.Keyed || r.ReadOnly || r.NoEffect:
+		return ""
+	case used || r.KeyUse == journal.KeyOpen:
+		return journal.KeyOpen
+	}
+	return journal.KeyUnread
+}
+
+// runTry runs a call's function once, with its deadline. A try that ran out of its
+// time counts as one that used its key: the action may still be running and read it.
 func runTry[T any](c context.Context, sc *scope, w work[T]) (T, error) {
 	p := sc.p
 	sc.busy.Add(1)
@@ -305,6 +327,7 @@ func runTry[T any](c context.Context, sc *scope, w work[T]) (T, error) {
 	select {
 	case o := <-ch:
 		if o.err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			markUsed(c)
 			return o.v, late // whatever the action called it
 		}
 		return o.v, o.err
@@ -313,8 +336,16 @@ func runTry[T any](c context.Context, sc *scope, w work[T]) (T, error) {
 			o := <-ch
 			return o.v, o.err
 		}
+		markUsed(c)
 		var zero T
 		return zero, late
+	}
+}
+
+// markUsed notes that the call running on ctx may have used its key.
+func markUsed(ctx context.Context) {
+	if cs, ok := ctx.Value(callStateKey{}).(*callState); ok {
+		cs.used.Store(true)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,7 +204,21 @@ func (payCard) Name() string                                    { return "card" 
 func (payCard) Keyed() bool                                     { return true }
 func (payCard) Run(_ context.Context, o order) (receipt, error) { return receipt{OK: true}, nil }
 
-// doubtful makes three calls that end on a no, each letting the body go on:
+// closedCard sends a charge under its key and loses the reply, and then says no before
+// it reads the key.
+type closedCard struct{ tries atomic.Int32 }
+
+func (*closedCard) Name() string { return "card.closed" }
+func (*closedCard) Keyed() bool  { return true }
+func (c *closedCard) Run(ctx context.Context, _ string) (string, error) {
+	if c.tries.Add(1) > 1 {
+		return "", workflow.Permanent(errors.New("the customer is closed"))
+	}
+	workflow.CallKey(ctx)
+	return "", errors.New("reply lost")
+}
+
+// doubtful makes four calls that end on a no, each letting the body go on:
 // one whose first try lost its answer (no key: that try may have acted), one
 // that says no at once, and one that only ever lost its answer.
 func doubtful() workflow.Flow[order, receipt] {
@@ -218,6 +233,7 @@ func doubtful() workflow.Flow[order, receipt] {
 				return "", err
 			}, two)
 		}
+		_, _ = workflow.Do(ctx, "closed", &closedCard{}, "o1", two)
 		return receipt{}, nil
 	})
 }
@@ -240,7 +256,7 @@ func TestAnUnsureNoIsShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]bool{"unsure#0": {true, true}, "plain#0": {false, false}, "lost#0": {true, true}}
+	want := map[string][2]bool{"unsure#0": {true, true}, "plain#0": {false, false}, "lost#0": {true, true}, "closed#0": {true, false}}
 	for _, c := range d.Calls {
 		w, ok := want[c.Key]
 		if !ok || c.Status != "failed" || c.Unknown != w[0] || c.Unsure != w[1] {

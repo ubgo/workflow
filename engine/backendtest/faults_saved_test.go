@@ -55,6 +55,7 @@ var savedFaults = []fault{
 	{"every job is taken to have read its key", []string{"saved/a-job-that-read-its-key"}, settled(func(s *journal.Settlement) { s.BodyKeyed = true })},
 	{"an end never says that nothing stands", []string{"saved/a-job-that-read-its-key", "saved/a-pass-that-never-began-its-body"}, ended(`"NoEffect":true`, `"NoEffect":false`)},
 	{"a call loses that a try of it may have acted", []string{"saved/a-call-that-may-have-acted-or-has-no-effect"}, puts(func(r *journal.Record) { r.Unsure = false })},
+	{"a call loses that its key got no answer", []string{"saved/a-call-that-may-have-acted-or-has-no-effect"}, puts(func(r *journal.Record) { r.KeyUse = "" })},
 	{"a call loses that it has no effect", []string{"saved/a-call-that-may-have-acted-or-has-no-effect"}, puts(func(r *journal.Record) { r.NoEffect = false })},
 	{"a pass that ran no body counts as one", []string{"saved/a-pass-that-never-began-its-body"}, settled(func(s *journal.Settlement) { s.Unbegun = false })},
 	{"a pass that ran a body counts as none", []string{"saved/a-pass-that-never-began-its-body"}, settled(func(s *journal.Settlement) { s.Unbegun = true })},

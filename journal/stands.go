@@ -128,22 +128,28 @@ func (v View) isGivenBack(r Record, s Stretch) bool {
 // filled from the newest stretch to the oldest, so what a stretch is asked
 // about was answered in it or later. The key of a body is never the key of a
 // call, so whether a reader adds the no of a body too changes nothing for the
-// calls.
+// calls. The value says whether some try behind the no read the key: when none did,
+// the no settles a try only when that one never sent the key either.
 type declinedKeys map[string]bool
 
 // add notes the calls of a stretch that got a definite no.
 func (no declinedKeys) add(s Stretch) {
 	for _, r := range s.Records {
 		if r.hasMatchedKey() && r.Declined() {
-			no[s.SentKey(r)] = true
+			key := s.SentKey(r)
+			no[key] = no[key] || r.KeyUse != KeyUnread
 		}
 	}
 }
 
 // answers reports whether the key that a call of stretch s was sent under got a
-// definite no, in this stretch or later.
+// definite no that speaks for this call, in this stretch or later.
 func (no declinedKeys) answers(r Record, s Stretch) bool {
-	return r.hasMatchedKey() && no[s.SentKey(r)]
+	if !r.hasMatchedKey() {
+		return false
+	}
+	read, declined := no[s.SentKey(r)]
+	return declined && (read || !r.IsKeyOpen())
 }
 
 // SentKey is the idempotency key that a keyed call of the stretch was sent under:

@@ -350,6 +350,56 @@ func TestUndoNeverUndoesTwiceAcrossANextKeyReset(t *testing.T) {
 	}
 }
 
+// closedCard sends a charge under its key and loses the reply. Asked again it says no
+// before it reads the key.
+type closedCard struct {
+	book  *book
+	tries *int
+}
+
+func (closedCard) Name() string  { return "card.closed" }
+func (closedCard) Keyed() bool   { return true }
+func (closedCard) CanUndo() bool { return true }
+func (c closedCard) Run(ctx context.Context, _ string) (string, error) {
+	if *c.tries++; *c.tries > 1 {
+		return "", workflow.Permanent(errors.New("the customer is closed"))
+	}
+	workflow.CallKey(ctx)
+	return "", errors.New("the reply was lost")
+}
+func (c closedCard) Undo(_ context.Context, in, _ string) error {
+	c.book.add("closed:" + in)
+	return nil
+}
+
+// A no that came before the action read its key speaks for no older charge under it:
+// the charge may stand, in the same call and in an older attempt, so an undo is refused.
+func TestAChargeThatANoDoesNotAnswerIsRefused(t *testing.T) {
+	ctx := context.Background()
+	for _, attempts := range []int{1, 2} { // the no after a reset, or in the next try
+		b, tries, st := &book{}, 0, newStore()
+		card := closedCard{b, &tries}
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			return workflow.Do(ctx, "charge", card, in, workflow.Retry(workflow.RetryPolicy{Attempts: attempts, Initial: time.Nanosecond}))
+		})
+		_, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(st), workflow.RunIDOf("r"))
+		if attempts == 1 {
+			_, err = workflow.RunInline(ctx, fl, "o1", workflow.Store(st), workflow.RunIDOf("r"), workflow.ResetFrom("charge#0"))
+		}
+		if err == nil || tries != 2 {
+			t.Fatalf("%d tries, %v", tries, err)
+		}
+		action, ok := undo.Undoable[string, string](card)
+		if !ok {
+			t.Fatal("the card has no undo")
+		}
+		var nc *undo.NotCoveredError
+		if _, err := undo.Run(ctx, st, "r", []undo.Action{action}); !errors.As(err, &nc) || len(nc.Keys) != 1 || len(b.list()) != 0 {
+			t.Errorf("%d tries a call: got %v, undone %v; want one call that is not covered", attempts, err, b.list())
+		}
+	}
+}
+
 // A call without a key of which an earlier try may have acted is refused
 // until Skip names it, though its last answer was a success, which counts for
 // one effect only, or a no.

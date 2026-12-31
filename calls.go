@@ -313,7 +313,11 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		}
 	case r.Reclaims >= p.req.MaxReclaims:
 		r.Tries++
+		r.KeyUse = keyUseAfter(r, true)
 		return zero, p.fail(r, fmt.Errorf("%w: %d workers that held the run died or lost it while the call ran", errAbandoned, r.Reclaims))
+	}
+	if m.found && r.IsKeyOpen() {
+		r.KeyUse = journal.KeyOpen // also of a try that was cut off
 	}
 	if m.found && w.retry.Until > 0 {
 		now, err := p.clock()
@@ -365,6 +369,7 @@ func (p *pass) failUnsent(r journal.Record, late time.Duration, first bool) erro
 	if r.Tries++; r.Started.IsZero() {
 		r.Started = now
 	}
+	r.KeyUse = keyUseAfter(r, false)
 	return p.failSaved(r, p.save(fmt.Errorf("%w: the time for it was over %v before it was reached", ErrTimeout, late)), first)
 }
 

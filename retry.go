@@ -106,10 +106,13 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // change it. The call fails at once, and a reset that runs it again sends a
 // new key. Mark a declined card with it; leave a timeout unmarked.
 //
-// It speaks for the earlier tries too, which used the same key. So do not return it
-// from a check of your own, such as "the customer is closed", when an earlier try may
-// have reached the provider: ask the provider first. In the body of a plain job the
-// library sees that the try did not read [CallKey], and keeps the key.
+// It speaks for the earlier tries too, which used the same key. A check of your own,
+// such as "the customer is closed", is no answer to a charge that an earlier try sent.
+// Return it before the action reads [CallKey]: then it counts for that try alone, the
+// call may have happened, and it keeps its key. An action that read the key first asks
+// the provider before it says no. It is the same in the body of a plain job. An action
+// that does not declare [Keyed] gets the same answer whenever an earlier try may have
+// acted.
 func Permanent(err error) error {
 	if err == nil {
 		return nil
@@ -120,7 +123,8 @@ func Permanent(err error) error {
 // IsPermanent reports whether an error is permanent, on every pass. An error
 // type with its own Permanent() bool method counts too. So does the error of a
 // Call whose child failed with a permanent one. Work that was done and whose result
-// could not be saved is not permanent: that is [ErrUnsaved].
+// could not be saved is not permanent: that is [ErrUnsaved]. Nor is a call whose last
+// try was refused while an earlier one may have acted.
 func IsPermanent(err error) bool {
 	if errors.Is(err, errPermanent) {
 		return true

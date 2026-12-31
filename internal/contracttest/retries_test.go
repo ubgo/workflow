@@ -140,7 +140,9 @@ func (d dyingJournal) Put(ctx context.Context, run journal.RunID, l journal.Leas
 }
 
 // Every way up to three tries can end before a last definite no, as a Do and as
-// a plain job's body, with a key and without, against the rule of 4.7 and 4.8.
+// a plain job's body, against the rule of 4.7 and 4.8: with no key, with one that
+// each try reads, with one that the no comes before, and with one that a Do declares
+// and never reads.
 func TestEveryWayThreeTriesEnd(t *testing.T) {
 	ways := []string{"lost", "snooze", "panic", "timeout", "stop", "crash", "crash-late"}
 	var seqs [][]string
@@ -157,17 +159,21 @@ func TestEveryWayThreeTriesEnd(t *testing.T) {
 	n := 0
 	for _, seq := range seqs {
 		for _, asJob := range []bool{false, true} {
-			for _, keyed := range []bool{false, true} {
+			for _, key := range []string{"none", "read", "no first", "never read"} {
+				keyed := key != "none"
+				if asJob && key == "never read" { // a body declares nothing: this is one without a key
+					continue
+				}
 				n++
 				st := journal.NewMemoryJournal()
 				try := 0
 				dead := false
 				var stop context.CancelFunc
 				act := func(ctx context.Context) (string, error) {
-					if keyed {
+					try++
+					if key == "read" || key == "no first" && try <= len(seq) {
 						workflow.CallKey(ctx)
 					}
-					try++
 					if try > len(seq) {
 						return "", workflow.Permanent(errors.New("no"))
 					}
@@ -231,13 +237,14 @@ func TestEveryWayThreeTriesEnd(t *testing.T) {
 				}
 				v, _ = st.View(bg, "r")
 				if v.Status != journal.RunFailed || try != len(seq)+1 {
-					t.Fatalf("%v job %v keyed %v: %s after %d tries: %+v", seq, asJob, keyed, v.Status, try, v.Err)
+					t.Fatalf("%v job %v key %s: %s after %d tries: %+v", seq, asJob, key, v.Status, try, v.Err)
 				}
-				crashed := false
+				crashed, cut := false, false // a try that was cut off saved nothing of what it did
 				for _, w := range seq {
 					crashed = crashed || w == "crash" || w == "crash-late"
+					cut = cut || crashed || w == "stop"
 				}
-				unknown := len(seq) > 0 && !keyed || asJob && crashed
+				unknown := len(seq) > 0 && (key == "none" || key == "no first") || asJob && crashed || key == "never read" && cut
 				got := v.BodyEnd != journal.BodyNo
 				if !asJob {
 					got = v.Records[0].Unknown()
@@ -246,7 +253,7 @@ func TestEveryWayThreeTriesEnd(t *testing.T) {
 					}
 				}
 				if got != unknown || (len(v.Stands()) > 0) != unknown {
-					t.Errorf("tries %v, job %v, keyed %v: unknown %v, stands %d; want unknown %v", seq, asJob, keyed, got, len(v.Stands()), unknown)
+					t.Errorf("tries %v, job %v, key %s: unknown %v, stands %d; want unknown %v", seq, asJob, key, got, len(v.Stands()), unknown)
 				}
 			}
 		}

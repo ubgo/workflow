@@ -84,12 +84,20 @@ func savedKeyedBody(t *testing.T, h Harness) {
 	}
 }
 
-// savedCalls: a call whose earlier try may have acted is no definite no. A call
-// with no effect leaves nothing behind.
+// savedCalls: a call whose earlier try may have acted is no definite no, whether it
+// sends no key or its no came before the key was read. A call with no effect leaves
+// nothing behind.
 func savedCalls(t *testing.T, h Harness) {
 	for name, c := range map[string]struct {
 		unsure, noEffect bool
-	}{"sure": {false, true}, "an unsure try": {true, true}, "a call with an effect before it": {false, false}} {
+		use              journal.KeyUse
+	}{
+		"sure":                            {noEffect: true},
+		"a no that never read the key":    {noEffect: true, use: journal.KeyUnread},
+		"an unsure try":                   {noEffect: true, unsure: true},
+		"a key that got no answer":        {noEffect: true, use: journal.KeyOpen},
+		"a call with an effect before it": {},
+	} {
 		f := newFixture(t, h)
 		fam := f.family(nil)
 		kid := f.claimOne("child", fam.child)
@@ -107,10 +115,10 @@ func savedCalls(t *testing.T, h Harness) {
 		}
 		look, charge := at("look"), at("charge")
 		look.Status, look.NoEffect = journal.StatusDone, c.noEffect
-		charge.Status, charge.Unsure = journal.StatusFailed, c.unsure
+		charge.Status, charge.Unsure, charge.KeyUse = journal.StatusFailed, c.unsure, c.use
 		f.noErr("put", f.be.Put(f.ctx, fam.child, kid.Lease, look, charge))
 		f.settle(kid, journal.Settlement{Status: journal.RunFailed, Anchor: "charge#0", Err: &journal.SavedError{Msg: "declined", Call: "charge#0"}})
-		sure := !c.unsure && c.noEffect
+		sure := !c.unsure && c.noEffect && c.use != journal.KeyOpen
 		f.wantEnd(name, f.endOf(fam, fam.pass), sure, sure)
 	}
 }

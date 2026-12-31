@@ -143,13 +143,15 @@ func (st *RunState) declined(body bool) []string {
 	return out
 }
 
-// heldKey is a key that did its work in one attempt and got a definite no in a later
-// one: the provider had forgotten it. A new key could do the work a second time, so
-// only NextKey gives one, for who has asked the provider.
+// heldKey is a key that did its work in one attempt, or may have, and got a definite
+// no in a later one that does not settle it: the provider had forgotten the key, or
+// the no came before the action read it. A new key could do the work a second time,
+// so only NextKey gives one, for who has asked the provider.
 type heldKey struct {
 	id            string // the identity
 	call          string // the call that got the no; FromBody: the body
 	key           string // as it was sent
+	open          bool   // nobody knows whether the first of the two did the work
 	done, refused int    // the attempts
 }
 
@@ -157,10 +159,12 @@ type heldKey struct {
 // What was given back does not stand, so it holds no key.
 func (v View) heldIn(g Stretch) map[string]heldKey {
 	refused := map[string]string{} // the identity of each key
+	unread := map[string]bool{}    // the keys whose no came from a try that did not read them
 	calls := map[string]string{}
 	for _, r := range g.Records {
 		if r.Kind == KindDo && r.Declined() && r.hasMatchedKey() {
 			refused[g.SentKey(r)], calls[r.Request] = r.Request, r.Key
+			unread[g.SentKey(r)] = r.KeyUse == KeyUnread
 		}
 	}
 	if g.isBodyKeyDeclined() {
@@ -171,9 +175,9 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 		return nil
 	}
 	out := map[string]heldKey{}
-	note := func(key string, attempt int) {
+	note := func(key string, attempt int, open bool) {
 		if id := refused[key]; id != "" && out[id].done == 0 {
-			out[id] = heldKey{id: id, call: calls[id], key: key, done: attempt, refused: g.Attempt}
+			out[id] = heldKey{id: id, call: calls[id], key: key, open: open, done: attempt, refused: g.Attempt}
 		}
 	}
 	for _, s := range v.stretches() {
@@ -181,12 +185,15 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 			continue
 		}
 		for _, r := range s.Records {
-			if r.Status == StatusDone && r.isStandingEffect() && r.hasMatchedKey() && !v.isGivenBack(r, s) {
-				note(s.SentKey(r), s.Attempt)
+			if !r.isStandingEffect() || !r.hasMatchedKey() || v.isGivenBack(r, s) {
+				continue
+			}
+			if key := s.SentKey(r); r.Status == StatusDone || unread[key] && r.IsKeyOpen() {
+				note(key, s.Attempt, r.Status != StatusDone)
 			}
 		}
 		if s.BodyEnd == BodyDone && s.BodyKeyed {
-			note(s.BodyKey, s.Attempt)
+			note(s.BodyKey, s.Attempt, false)
 		}
 	}
 	return out
@@ -197,6 +204,10 @@ func (h heldKey) says(of string) string {
 	what := h.call
 	if what == FromBody {
 		what = "the body"
+	}
+	if h.open {
+		return fmt.Sprintf("%s%s got no answer in attempt %d, and the no of attempt %d came before the action read its key, so it keeps that key: ask the provider whether it was done",
+			what, of, h.done, h.refused)
 	}
 	return fmt.Sprintf("%s%s was done in attempt %d and refused in attempt %d under one key, so it keeps that key: ask the provider which of the two holds",
 		what, of, h.done, h.refused)

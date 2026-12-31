@@ -123,7 +123,7 @@ type Call struct {
 	Status   journal.Status // running, retry, done or failed, ...
 	// Unknown: it failed, and its effect may have happened all the same: no
 	// try got a definite answer, or one did that does not speak for an earlier
-	// try (Unsure). A failed call without it is a plain no.
+	// try (Unsure, or the action said no before it read its key). A failed call without it is a plain no.
 	Unknown bool
 	// Unsure: an earlier try of a call that sends no key may have acted, so one
 	// that is done may have acted twice.

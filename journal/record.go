@@ -31,10 +31,14 @@ type Record struct {
 	Definite bool   `json:"definite,omitempty"` // the last outcome was an answer: a success, or a failure marked Permanent
 	// Unsure: an earlier try of a call that sends no key may have acted. No
 	// later answer settles that, so until the call is done it is unknown,
-	// whatever Definite says, and a done one may have acted twice.
-	Unsure   bool `json:"unsure,omitempty"`
-	ReadOnly bool `json:"readOnly,omitempty"` // the call only reads
-	Keyed    bool `json:"keyed,omitempty"`    // a Do whose action sends its CallKey to its provider
+	// whatever Definite says, and a done one may have acted twice. For a call that
+	// sends one, see KeyUse.
+	Unsure bool `json:"unsure,omitempty"`
+	// KeyUse is what the tries of a Keyed Do that is not done left under its key: ""
+	// for a call that is done, that sends no key, or whose last answer came under it.
+	KeyUse   KeyUse `json:"keyUse,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"` // the call only reads
+	Keyed    bool   `json:"keyed,omitempty"`    // a Do whose action sends its CallKey to its provider
 	// NoEffect: a Do whose action changes nothing outside the run, or a Call whose
 	// child told that nothing of it stands. There is nothing to undo or repeat.
 	NoEffect    bool         `json:"noEffect,omitempty"`
@@ -63,6 +67,26 @@ type Record struct {
 	Ended       time.Time    `json:"ended,omitzero"`        // when it was done, or failed for good
 }
 
+// KeyUse is what is known of the key of a Keyed call that is not done.
+type KeyUse string
+
+const (
+	// KeyOpen: a try used the key, or may have, and no later try got an answer under
+	// it. What it asked for may have happened, whatever a later try says that did
+	// not read the key: only a success or a no under the key settles it.
+	KeyOpen KeyUse = "open"
+	// KeyUnread: the last try ended without reading the key, so its no speaks for
+	// itself and for no try, of this attempt or an older one, whose key is open.
+	KeyUnread KeyUse = "unread"
+)
+
+// IsKeyOpen reports whether a try of the call sent its key, or may have, and no
+// answer came under it. A record that still says running was cut off, and nobody
+// saved whether that try read the key.
+func (r Record) IsKeyOpen() bool {
+	return r.KeyUse == KeyOpen || r.Status == StatusRunning && r.Keyed && !r.hasNoEffect()
+}
+
 // MaxTryErrs is how many failed tries' errors a record keeps.
 const MaxTryErrs = 10
 
@@ -81,14 +105,16 @@ func (r Record) RunsOrWaits() bool { return r.Kind != KindEvent && r.Kind != Kin
 func (r Record) Unknown() bool {
 	switch r.Kind {
 	case KindDo, KindRun, KindCall, KindSpawn:
-		return r.Status != StatusDone && (!r.Definite || r.Unsure)
+		return r.Status != StatusDone && (!r.Definite || r.Unsure || r.IsKeyOpen())
 	}
 	return false
 }
 
 // Declined reports whether the call ended on a definite no that speaks for all
 // its tries, after which a call made again needs a new key.
-func (r Record) Declined() bool { return r.Status == StatusFailed && r.Definite && !r.Unsure }
+func (r Record) Declined() bool {
+	return r.Status == StatusFailed && r.Definite && !r.Unsure && !r.IsKeyOpen()
+}
 
 // EventLine is an Event's saved line, and the form of the lines the library
 // writes on a run's page.

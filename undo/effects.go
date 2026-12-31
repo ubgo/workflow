@@ -96,12 +96,31 @@ func (w *runPlanner) planKey(first callRecord, sent []callRecord) {
 		}
 	}
 	if newest < 0 {
-		w.planTry(sent[len(sent)-1], compensation)
+		w.planTry(lastToSpeak(sent), compensation)
 		return
 	}
 	r := sent[newest]
 	r.keyedID = keyedEffectID(first, sent[oldest].Seq)
 	w.planTry(r, compensation)
+}
+
+// lastToSpeak is the try that says what became of tries sent under one key, none of
+// which is done: the last one, or an older one whose key is open when no later try
+// read it, since their no is no answer to it.
+func lastToSpeak(sent []callRecord) callRecord {
+	last := sent[len(sent)-1]
+	if last.Unknown() {
+		return last
+	}
+	for _, r := range slices.Backward(sent) {
+		if r.IsKeyOpen() {
+			return r
+		}
+		if r.KeyUse != journal.KeyUnread {
+			break
+		}
+	}
+	return last
 }
 
 // keyedEffectID names one keyed effect from what never changes once it is

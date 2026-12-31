@@ -222,6 +222,7 @@ type callState struct {
 	key    string
 	run    RunID       // the run the call is of
 	read   atomic.Bool // CallKey was asked: the provider can match a repeat
+	used   atomic.Bool // something was asked for under the key in this try, or may have been
 	dry    bool
 	hash   func(context.Context, []byte) (string, error)
 	mu     sync.Mutex
@@ -231,6 +232,7 @@ type callState struct {
 // derive is the key of the next start or send of this call that carries
 // canon: made again with the same content it finds what it made before.
 func (c *callState) derive(ctx context.Context, what, name string, canon []byte) (string, error) {
+	c.used.Store(true)
 	h, err := c.hash(ctx, canon)
 	if err != nil {
 		return "", err
@@ -277,6 +279,7 @@ func (c callCtx) Value(key any) any {
 func CallKey(ctx context.Context) (string, bool) {
 	if cs, ok := ctx.Value(callStateKey{}).(*callState); ok {
 		cs.read.Store(true)
+		cs.used.Store(true)
 		return cs.key, true
 	}
 	if sc, ok := ctx.Value(journal.FlowMarker{}).(*scope); ok {

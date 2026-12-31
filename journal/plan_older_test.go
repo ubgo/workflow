@@ -276,6 +276,41 @@ func TestANoBeforeTheKeyRaisesNothing(t *testing.T) {
 	}
 }
 
+// The no of a try that never read the key of its Do speaks for no older try that sent
+// it, so the key stays, in the attempt that sent it and in a later one. One that never
+// sent it is settled by any no.
+func TestANoOfADoBeforeItsKeyRaisesNothing(t *testing.T) {
+	use := func(u KeyUse) func(*Record) { return func(r *Record) { r.KeyUse = u } }
+	no := []func(*Record){keyed, definite, attempt(2)}
+	for name, c := range map[string]struct {
+		older []func(*Record)
+		last  KeyUse
+		want  string
+	}{
+		"sent, then a no without the key": {[]func(*Record){keyed, use(KeyOpen)}, KeyUnread, "raises [] unknown [charge#0 of attempt 1]"},
+		"sent, then a no under it":        {[]func(*Record){keyed, use(KeyOpen)}, "", "raises [i/charge~h0#0] unknown []"},
+		"never sent, then a no":           {[]func(*Record){keyed, use(KeyUnread)}, KeyUnread, "raises [i/charge~h0#0] unknown []"},
+		"open in the last attempt":        {[]func(*Record){keyed, definite, use(KeyUnread)}, KeyOpen, "raises [] unknown [charge#0]"},
+	} {
+		v := view(rec(2, "charge#0", StatusFailed, append(no, use(c.last))...))
+		v.Attempt, v.Past = 2, []Stretch{older(1, rec(1, "charge#0", StatusFailed, c.older...))}
+		p, err := PlanReset(v, ResetRequest{From: "charge#0"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("raises %v unknown %v", p.Raises, p.Unknown); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+		if said := strings.Contains(strings.Join(p.Notes, "\n"), "got no answer in attempt 1, and the no of attempt 2 came before the action read its key"); said != (name == "sent, then a no without the key") {
+			t.Errorf("%s: the plan says %q", name, p.Notes)
+		}
+	}
+	cut := rec(1, "charge#0", StatusRunning, keyed) // a try whose worker died may have read it
+	if !cut.IsKeyOpen() || !cut.Unknown() || rec(1, "look#0", StatusRunning, keyed, func(r *Record) { r.ReadOnly = true }).IsKeyOpen() {
+		t.Error("a try that was cut off is one that may have sent its key, but for a call that only reads")
+	}
+}
+
 // What a child did in an older attempt stands beside a later no that does not speak for
 // it: one under another key, one with no key at all, or one of a provider that had
 // forgotten the key. A reset that may give the call another input says that it stays.

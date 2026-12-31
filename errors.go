@@ -339,7 +339,7 @@ var errSnooze = errors.New("workflow: snooze")
 
 // savedIs reports whether a saved code stands for target in this table.
 func (t *ErrorCodes) savedIs(code string, target error) bool {
-	if code == "" || target == nil {
+	if code == "" || target == nil || target == errPermanent && !isSavedPermanent(code) {
 		return false
 	}
 	for _, c := range strings.Split(code, "+") {
@@ -354,6 +354,13 @@ func (t *ErrorCodes) savedIs(code string, target error) bool {
 		}
 	}
 	return false
+}
+
+// isSavedPermanent reports whether the codes hold the mark of Permanent. It alone
+// says that a saved error is permanent, whatever a sentinel or a type of the table
+// says of itself.
+func isSavedPermanent(code string) bool {
+	return slices.Contains(strings.Split(code, "+"), codePermanent)
 }
 
 // safeIs asks a registered sentinel, which may have an Is of its own: one
@@ -375,6 +382,9 @@ func sameError(a, b error) bool {
 // errors.As asks.
 func (t *ErrorCodes) savedAs(code string, typed []byte, target any) bool {
 	if t == nil || typed == nil {
+		return false
+	}
+	if _, asked := target.(*interface{ Permanent() bool }); asked && !isSavedPermanent(code) {
 		return false
 	}
 	want := reflect.TypeOf(target)
@@ -522,8 +532,13 @@ func callError(t *ErrorCodes, r journal.Record) *CallError {
 		return e
 	}
 	e.Message, e.code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
+	codes := func(saved string) string { return saved }
+	if r.Definite && r.Unknown() { // the no speaks for its own try alone, and an earlier one may have acted
+		codes = withoutPermanent
+	}
+	e.code = codes(e.code)
 	if c := r.Err.End; c != nil {
-		e.child = runError(t, RunRef(c.Ref), c.Status, c.Err, c.Code, c.Type, c.Call)
+		e.child = runError(t, RunRef(c.Ref), c.Status, c.Err, codes(c.Code), c.Type, c.Call)
 	}
 	return e
 }
@@ -573,6 +588,11 @@ func endError(t *ErrorCodes, status RunStatus, msg, code string, typed []byte, c
 		msg = "workflow: run " + string(status)
 	}
 	return &savedError{msg: msg, code: code, call: call, typed: typed, table: t}
+}
+
+// withoutPermanent is a saved error's codes without the mark of Permanent.
+func withoutPermanent(code string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(code, "+"), func(c string) bool { return c == codePermanent }), "+")
 }
 
 func joinCode(code, more string) string {
