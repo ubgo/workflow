@@ -31,7 +31,7 @@ var docsOpen = map[string]docs{
 	"cron/tzdata":                  {noFile: true, noExample: true},
 	"engine":                       {noExample: true, unsaid: 2, history: 30},
 	"engine/backend":               {noExample: true, unsaid: 94},
-	"engine/backendtest":           {noFile: true, noExample: true, history: 23},
+	"engine/backendtest":           {history: 23},
 	"engine/history":               {noExample: true},
 	"engine/limits":                {noExample: true, unsaid: 3},
 	"engine/versions":              {noExample: true},
