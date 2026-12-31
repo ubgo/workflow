@@ -8,15 +8,17 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Host is an engine whose runs' histories can be read through it. It is an
-// update.Asker: package update stands on the contract alone, so it asks its
-// host for a history and never knows a backend.
+// Host is an engine together with the histories of its runs. Package update
+// needs one (update.Asker): it reads the reply to a question from the history.
+// Make it with Of. It can be used in place of the engine.
 type Host struct {
 	workflow.Host
 	be backend.Backend
 }
 
-// Of makes a Host of an *engine.Engine: update.Ask(ctx, history.Of(eng), ref, sig, q).
+// Of makes a Host of an engine.
+//
+//	reply, err := update.Ask(ctx, history.Of(eng), ref, sig, question)
 func Of(eng interface {
 	workflow.Host
 	Backend() backend.Backend
@@ -24,12 +26,13 @@ func Of(eng interface {
 	return Host{Host: eng, be: eng.Backend()}
 }
 
-// Export is Read.
+// Export returns the whole history of a run, as Read does, with the same errors.
 func (h Host) Export(ctx context.Context, ref workflow.RunRef) (journal.View, error) {
 	return Read(ctx, h.be, ref)
 }
 
-// ExportAll is All.
+// ExportAll returns every generation of a run that is still kept, as All does,
+// with the same errors.
 func (h Host) ExportAll(ctx context.Context, ref workflow.RunRef) ([]journal.View, error) {
 	return All(ctx, h.be, ref)
 }

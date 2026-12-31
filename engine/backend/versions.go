@@ -7,92 +7,99 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// VersionCount is how many live runs of a flow are pinned to one version.
+// VersionCount is how many runs of a flow that have not ended are pinned to one
+// version.
 type VersionCount struct {
 	Flow      string
-	Pin       int
-	Runs      int       // the runs that have not ended
+	Pin       int       // the version
+	Runs      int       // all of them, failed and changed ones included
 	Failed    int       // of Runs: failed, waiting for a person
-	Changed   int       // of Runs: stopped by a body that no longer fits, waiting for a person
-	Served    bool      // a node live within LiveWithin serves this version
-	OldestDue time.Time // the due time of its oldest due run; zero: none due
+	Changed   int       // of Runs: changed, so their code does not fit and a person must act
+	Served    bool      // a worker that counts as live serves the version
+	OldestDue time.Time // since when its oldest due run is due; zero: none is due
 }
 
-// ForWorkers is how many of the runs are the workers' to go on with, whatever
-// their status: all but the failed and changed ones, which wait for a person.
+// ForWorkers is how many of the runs need a worker: all but the failed and
+// changed ones, which wait for a person.
 func (c VersionCount) ForWorkers() int { return c.Runs - c.Failed - c.Changed }
 
-// Mover is the optional ability CapMove names: an operator's Move.
+// Mover is the interface of CapMove: pinning a run to another version.
 type Mover interface {
-	// Move pins a run that has not ended to another version: that version's
-	// body runs its next pass. A done or cancelled run is ErrRunEnded. A run
-	// that waits for a full limit key is claimable again: the new body may
-	// name other keys, or none.
+	// Move pins a run that has not ended to another version, whose body then
+	// runs its next pass. The caller checks that the version is served. A run
+	// that waits for a full limit may be claimed again, since the new code may
+	// name other keys. It returns ErrRunEnded for a done or cancelled run, and
+	// ErrNotFound when there is none.
 	Move(ctx context.Context, id workflow.RunID, version int) error
 }
 
-// MoveFilter selects runs of one flow and pin for MoveMatching.
+// MoveFilter selects the runs MoveMatching moves.
 type MoveFilter struct {
 	Flow      string
-	Pin       int
-	NoRecords bool // only runs that saved nothing yet
+	Pin       int  // the version they are pinned to now
+	NoRecords bool // only runs that saved nothing yet, which fit every version
 }
 
-// BulkMover is the optional ability CapMoveMatching names.
+// BulkMover is the interface of CapMoveMatching: Move for many runs.
 type BulkMover interface {
+	// MoveMatching pins up to n runs that match f and have not ended to another
+	// version, each as Mover.Move does, and returns how many.
 	MoveMatching(ctx context.Context, f MoveFilter, version, n int) (int, error)
 }
 
-// VersionMode says who moves a flow's current version. It is saved in the flow
-// row, so the values never change.
+// VersionMode says who sets the current version of a flow. Backends save it, so
+// its values never change.
 type VersionMode string
 
 const (
-	ModeFleet VersionMode = "fleet" // the live nodes: the highest version each of them serves
-	ModeSet   VersionMode = "set"   // an operator
+	ModeFleet VersionMode = "fleet" // the workers: the highest version that every live one serves
+	ModeSet   VersionMode = "set"   // an operator, with versions.SetCurrent and versions.Ramp
 )
 
-// FlowVersionOp reads a flow row's versions or changes them.
+// FlowVersionOp reads the version setting of a flow, or changes it.
 type FlowVersionOp struct {
 	Flow    string
-	Change  bool  // false: read only
-	Rev     int64 // the revision a change expects (compare-and-set)
-	Mode    VersionMode
-	Current int
-	Ramp    int // a ramp version; 0: none
-	RampPct int // the share of new runs the ramp takes, 0 to 100
-	By      string
-	Reason  string // the operator's, kept in the log
+	Change  bool        // false: only read, and ignore the fields below
+	Rev     int64       // the FlowVersions.Rev the change is based on
+	Mode    VersionMode // who sets the current version from now on
+	Current int         // the current version, for ModeSet
+	Ramp    int         // the version of a ramp; 0: none
+	RampPct int         // the share of new runs that get it, 0 to 100
+	By      string      // who makes the change, for the log
+	Reason  string      // why, for the log
 }
 
-// FlowVersions is a flow row's version setting and its log.
+// FlowVersions is the version setting of a flow.
 type FlowVersions struct {
 	Flow    string
 	Mode    VersionMode
-	Current int
-	Ramp    int
-	RampPct int
-	Rev     int64
-	Nodes   []NodeInfo
-	Log     []VersionChange
+	Current int             // the version of new runs that name none; 0: none yet
+	Ramp    int             // the version some of them get instead; 0: no ramp
+	RampPct int             // the share of new runs that get it, 0 to 100
+	Rev     int64           // it grows with each change
+	Nodes   []NodeInfo      // the live workers that serve the flow
+	Log     []VersionChange // the last 100 changes, the oldest first
 }
 
-// VersionChange is one entry of a flow's version log.
+// VersionChange is one change in the log of a flow's versions.
 type VersionChange struct {
 	At      time.Time
-	By      string
+	By      string // who made it; "fleet": the workers did, under ModeFleet
 	Reason  string
-	Current int
+	Current int // the current version after it
 	Ramp    int
 	RampPct int
 }
 
-// FlowVersioner is the optional ability CapFlowVersions names.
+// FlowVersioner is the interface of CapFlowVersions: the version that new runs
+// of a flow get when they name none.
 type FlowVersioner interface {
-	// FlowVersion reads a flow's version row or, with Change, writes it when
-	// Rev is its revision (else ErrLeaseLost, nothing written) and logs the
-	// change with By. ModeSet takes Current as given; ModeFleet makes it the
-	// highest version every live node serves, and keeps the current one when
-	// no node is live or the live ones share none.
+	// FlowVersion reads the setting of a flow, or changes it when op.Change is
+	// set. A change is saved only when the setting is still at op.Rev; else it
+	// returns ErrLeaseLost and changes nothing. With ModeSet the current version
+	// becomes op.Current. With ModeFleet it becomes the highest version that
+	// every live worker serves, and stays as it is when no worker is live or
+	// they share none. Each change is added to the log. A read of a flow that
+	// was never served is no error and saves nothing.
 	FlowVersion(ctx context.Context, op FlowVersionOp) (FlowVersions, error)
 }

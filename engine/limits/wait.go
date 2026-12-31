@@ -9,30 +9,33 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Wait is what a queued run waits for at a full limit, and who holds it.
+// Wait says which full limit a queued run waits for, and which runs use it.
 type Wait struct {
-	Key     string // "": the run waits for no limit
-	Max     backend.Limit
-	Held    int      // how many runs hold a slot
-	Holders []Holder // the first of them by run id, ten at most
+	Key     string        // the limit key; "": the run waits for no limit
+	Max     backend.Limit // how many runs may use it at once
+	Held    int           // how many runs use it now
+	Holders []Holder      // the first ten of them, by run id
 }
 
-// Holder is a run that holds a slot of the key.
+// Holder is a run that uses a slot of the limit.
 type Holder struct {
 	Ref    workflow.RunRef
 	Status workflow.RunStatus
 	// Child is the key of the child it waits for, or of the Spawn whose children
 	// it waits for; "" for none.
 	Child string
-	// Ancestor: it is the parent of the run that asks, or a parent above that,
-	// and waits, with no time limit, for nothing but the child on the way down to
-	// it. A slot it keeps while it waits is not free before that child ends.
+	// Ancestor is true for the parent of the queued run, or a parent above it,
+	// that waits for nothing else than that child, with no time limit. The slot it
+	// uses is not free before the child has ended.
 	Ancestor bool
 }
 
-// Forever reports whether only runs that wait for this very run hold the key:
-// the wait does not end by itself. No holder at all (a limit of 0), holders not
-// named here, or a slot that HeldOutside counts make it false.
+// Forever reports whether the wait can never end: only runs that themselves wait
+// for this very run use the limit. It happens when a parent keeps its slot while
+// it waits for a child that needs one of the same limit; give that limit
+// ReleaseWhileWaiting, or cancel the parent. It is false when somebody else may
+// free a slot: a maximum of 0, holders beyond the ones named here, or slots that
+// HeldOutside counts.
 func (w Wait) Forever() bool {
 	for _, h := range w.Holders {
 		if !h.Ancestor {
@@ -46,8 +49,11 @@ func (w Wait) Forever() bool {
 // namedHolders is how many holders a Wait names.
 const namedHolders = 10
 
-// WaitOf says which full limit a queued run waits for and who holds it; the
-// zero Wait when it waits for none. It needs backend.CapLimits.
+// WaitOf says why a queued run does not start: the full limit it waits for and
+// the runs that use it. It returns the zero Wait when the run waits for no
+// limit. The errors are ErrNotFound when there is no such run, ErrMisuse for a
+// ref with neither an id nor a flow and key, and ErrUnsupported when the backend
+// has no limits (backend.CapLimits).
 func WaitOf(ctx context.Context, be backend.Backend, ref workflow.RunRef) (Wait, error) {
 	row, err := lookup.Run(ctx, be, ref)
 	if err != nil {

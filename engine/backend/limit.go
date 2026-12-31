@@ -8,79 +8,86 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Limit is a cap a MaxOf function answers: MaxRuns(n), MaxRuns(0) or NoLimit.
+// Limit is how many runs may use a limit key at once: MaxRuns(n), or NoLimit.
+// The zero Limit says nothing and is not valid.
 type Limit struct {
 	n     int
 	none  bool
 	valid bool
 }
 
-// MaxRuns admits n runs; 0 admits none. A negative n is not a valid Limit.
+// MaxRuns lets n runs use the key at once; 0 lets none in. A negative n gives a
+// Limit that is not valid, which Engine.SetLimit refuses.
 func MaxRuns(n int) Limit { return Limit{n: n, valid: n >= 0} }
 
-// NoLimit admits every run.
+// NoLimit lets every run in.
 var NoLimit = Limit{none: true, valid: true}
 
-// N is the cap and whether there is one.
+// N returns the number of runs, and false when there is no limit.
 func (l Limit) N() (n int, capped bool) { return l.n, !l.none }
 
-// Valid reports whether the Limit may be used.
+// Valid reports whether the Limit may be used. The zero Limit and a negative
+// number may not.
 func (l Limit) Valid() bool { return l.valid }
 
-// Admission asks a backend to admit one claimed run under its limit keys.
-// The engine computes Keys under the run's lease, after the claim, from the
-// body that serves its pin and its generation's input: a claim
-// and an Admit are two writes, and a refused Admit gives the run back with no
-// try counted. Keys the library reserved (starting with "~", a schedule's
-// SkipIfRunning slot) are not in Keys: the backend keeps them from
-// NewRun.Limits and admits them with every Admission of the run.
+// Admission asks a backend to let one claimed run in under its limit keys. The
+// engine makes it after the claim, under the run's lease, since the keys come from
+// the run's code and input.
 type Admission struct {
 	Run   workflow.RunID
-	Lease journal.Lease
-	Keys  []journal.LimitKey
-	// Max is the cap read for a key this claim (engine.MaxOf), written to the
-	// key's row before room is checked. A key not in it keeps the cap that
-	// SetLimit or an earlier answer stored; else it takes its LimitKey.Max,
-	// the LimitBy maximum, which replaces the one an earlier admission wrote:
-	// a release that changes the maximum changes the cap, up or down.
+	Lease journal.Lease // of the claim
+	// Keys are the keys LimitBy names for the run now. A key the library keeps
+	// for itself (ReservedLimit), such as the slot of a schedule with
+	// SkipIfRunning, is not in it: the backend knows it from NewRun.Limits and
+	// adds it to every Admission of the run.
+	Keys []journal.LimitKey
+	// Max has the answers of engine.MaxOf, by key. They are saved before the
+	// backend looks for room. For a key that is not in it, the maximum that
+	// SetLimit or an earlier answer saved counts. When there is none, the
+	// LimitKey.Max of this run counts and is saved, in place of the one an earlier
+	// run brought: so a release that changes the number in LimitBy changes the
+	// limit.
 	Max map[string]Limit
-	// Outside counts holders outside this engine per key (HeldOutside).
+	// Outside is how many slots of a key something else uses (engine.HeldOutside).
 	Outside map[string]int
-	// RecheckAt: a refused run is passed over by the claim until a slot of
-	// the full key is given back, the key's stored cap changes (SetLimit), or
-	// RecheckAt passes. The engine sets it to now plus the give-back delay
-	// when a MaxOf answers for one of the keys, whose answer is read only at
-	// an admission; zero otherwise.
+	// RecheckAt is when Claim may hand out a refused run again although no slot of
+	// the full key was given back and SetLimit changed nothing. Zero: only then.
+	// The engine sets it when room may appear that the backend cannot see: from
+	// MaxOf, from HeldOutside, or because the run's own timeout ends it.
 	RecheckAt time.Time
 }
 
-// Limiter is the optional ability CapLimits names.
+// Limiter is the interface of CapLimits: how many runs may use a key at once.
 type Limiter interface {
-	// SetLimit stores a key's cap: MaxRuns(0) runs none, NoLimit every run.
+	// SetLimit saves how many runs may use a key. It counts from the next Admit
+	// on, and runs that wait for the key are looked at again. A run that uses a
+	// slot keeps it. The Limit is valid.
 	SetLimit(ctx context.Context, key string, l Limit) error
-	// Admit takes a slot of each key for the claimed run, all or none, in one
-	// write under its lease. A run that already holds a key's slot keeps it.
-	// When a key is full it takes none, gives back the slots the run holds
-	// for keys it no longer names, and in the same write gives the run back
-	// queued (its lease ends, no try counted) and passes over it at claim
-	// until a slot of that key is given back; false. The engine settles
-	// nothing after a false.
-	// It answers the status changes of that write: a refused run that was
-	// asked to cancel ends there.
+	// Admit takes a slot of each key in a for a claimed run, all or none, in one
+	// write under its lease, and returns true. A slot the run has already is
+	// kept.
+	//
+	// When a key is full it returns false. Then the same write gives back the
+	// slots of keys the run no longer names, and gives the run back to the
+	// queue: its lease ends, no crash is counted, and Claim passes over it until
+	// a slot of the full key may be free (Admission.RecheckAt). The engine does
+	// nothing more with that run. The changes are those of this write: a refused
+	// run that somebody asked to cancel ends here. It returns ErrLeaseLost when
+	// the lease is not the current one.
 	Admit(ctx context.Context, a Admission) (bool, []journal.Change, error)
-	// Holding counts the runs that name a key and are queued or running, or wait
-	// with its slot: a run that gave the slot back while it waits, and failed
-	// and changed runs, hold nothing. max is the key's stored cap, or the zero
-	// Limit (not Valid) when none is stored yet. It is a reading for an
-	// operator; a start is judged by Create alone.
+	// Holding returns how many runs name a key and are queued, running, or
+	// waiting with its slot, and how many may use it. A run that gave its slot
+	// back while it waits, and a failed or changed run, do not count. max is not
+	// valid when nothing is saved for the key yet. The numbers are for a person
+	// who looks: whether a start is let in, only Create decides.
 	Holding(ctx context.Context, key string) (n int, max Limit, err error)
-	// Holders lists up to n runs that hold a slot of the key now, by run id, and
-	// counts all of them.
+	// Holders lists up to n of the runs that use a slot of a key now, by run id,
+	// and returns how many there are in all.
 	Holders(ctx context.Context, key string, n int) ([]RunRow, int, error)
-	// Waiters gives, for up to n keys that runs wait for, the first of those
-	// runs (RunRow.FullKey is its key). The keys come in an order of the
-	// backend's own, from the one after `after`; "" starts at the first. A
-	// worker asks it at each housekeeping round, so its cost goes by the keys and
-	// not by the runs that wait.
+	// Waiters lists the keys that runs wait for, up to n of them, by the first
+	// run that waits for each (its RunRow.FullKey is the key). The order of the
+	// keys is the backend's own; the list begins after the key `after`, or at
+	// the first for "". A worker asks every few minutes, so the read must not go
+	// over all runs that wait.
 	Waiters(ctx context.Context, after string, n int) ([]RunRow, error)
 }

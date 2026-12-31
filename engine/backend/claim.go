@@ -6,50 +6,55 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// ClaimRequest names what a worker can run.
+// ClaimRequest says who asks for runs and what it can run.
 type ClaimRequest struct {
-	Node string // the worker's node id
-	// Manual makes a flow row this claim creates start in manual mode
-	// (ManualVersions); a row that exists keeps its mode.
+	Node string // the worker's id
+	// Manual applies to a flow the backend sees for the first time: its version
+	// mode is ModeSet and not ModeFleet (engine.ManualVersions). A flow it knows
+	// keeps its mode.
 	Manual bool
-	Flows  map[string]ServedFlow // by flow name
-	Max    int                   // 0: only record the node
-	Lease  time.Duration         // the new leases end at Now()+Lease
-	Holds  []string              // journal.NeedCodec, NeedSeal and NeedHash values
-	// LiveWithin is how recent a node's claim or renewal must be to count as
-	// live (fleet mode, Versions).
+	Flows  map[string]ServedFlow // what the worker serves, by the name of the flow
+	Max    int                   // how many runs at most; 0: none, only save the worker
+	Lease  time.Duration         // how long the new leases last
+	// Holds are the codec and the keys the worker has, as journal.NeedCodec,
+	// NeedSeal and NeedHash write them. See Needs.
+	Holds []string
+	// LiveWithin is how old the last sign of life of a worker may be for it to
+	// count when a flow's current version is chosen (engine.LiveWithin).
 	LiveWithin time.Duration
-	Queues     []string // the queues to claim from; none: every one. Set only on a backend with CapQueue
+	// Queues are the queues to take runs from; none: every queue. The engine sets
+	// it only for a backend with CapQueue.
+	Queues []string
 }
 
-// ServedFlow is what a worker serves of one flow: its bodies.
+// ServedFlow is what a worker serves of one flow.
 type ServedFlow struct {
 	Versions []ServedVersion
-	// Since is when the worker started, by the backend's clock: it orders
-	// builds, so the defaults a version keeps on the flow row are those of
-	// the worker that started last, never replaced by an older one's.
+	// Since is when the worker started, by the backend's clock. When two workers
+	// declare the same version with other defaults, those of the one that started
+	// last count.
 	Since time.Time
 }
 
-// ServedVersion is one body of a flow and its defaults, kept on the flow row
-// per version (a Ref start reads the current version's).
+// ServedVersion is one version of a flow that a worker serves, with the settings
+// of its definition. The backend saves them with the flow, since a start by a
+// program that has only a Ref does not know them.
 type ServedVersion struct {
 	Version      int
-	UpgradeFrom  int // 0: none
-	ContinueFrom int // 0: none
+	UpgradeFrom  int // it also runs runs of the versions from this one on; 0: none
+	ContinueFrom int // the oldest version whose next generation may move to it; 0: none
 	Queue        string
 	Priority     int
-	Timeout      time.Duration
-	SkipWhenFull bool
-	// Accepts are the names of the signals the body accepts, sorted: empty when
-	// it accepts none, and nil when that is not known, as from a worker of a
-	// release that did not say. A backend keeps the two apart.
+	Timeout      time.Duration // of the whole run; 0: none
+	SkipWhenFull bool          // one of its limits has SkipWhenFull
+	// Accepts are the names of the signals it accepts, sorted. Empty: none. nil:
+	// not known, from a worker of an older release. A backend keeps the two apart.
 	Accepts []string
 }
 
-// Body is the version of the body in f that runs a run pinned to pin, and
-// false when none does: the same version first, else the lowest version that
-// upgrades from pin.
+// Body says which of the served versions runs a run pinned to version pin: that
+// version itself, else the lowest one that upgrades from it. It is false when
+// none does.
 func (f ServedFlow) Body(pin int) (int, bool) {
 	best, ok := 0, false
 	for _, v := range f.Versions {
@@ -63,12 +68,12 @@ func (f ServedFlow) Body(pin int) (int, bool) {
 	return best, ok
 }
 
-// Claimed is a run a worker now holds.
+// Claimed is a run that a worker holds now.
 type Claimed struct {
 	Row   RunRow
 	Lease journal.Lease
-	Body  int           // the version of the body that runs this pass
-	Begun journal.Begun // what the pass is told about its run
+	Body  int           // the version whose body runs the pass (ServedFlow.Body)
+	Begun journal.Begun // what the pass needs to know of the run
 	// NoLimits: the run names no limit key, the library's own included, and
 	// holds no other run's wake, so an Admission without keys would change
 	// nothing. The engine then asks for none, which saves a plain run a write.

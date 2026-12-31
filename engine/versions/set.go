@@ -10,7 +10,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Option is an option of SetCurrent, Ramp and FollowFleet.
+// Option changes one setting of SetCurrent, Ramp and FollowFleet.
 type Option interface{ versionOpt(*change) }
 
 type changeFunc func(*change)
@@ -24,32 +24,42 @@ type change struct {
 	expected bool
 }
 
-// Reason is kept in the version log beside who made the change.
+// Reason is a text saved with the change in the log of the flow's versions, such
+// as a ticket.
 func Reason(s string) Option { return changeFunc(func(c *change) { c.reason = s }) }
 
-// Expect makes the change only while the flow's setting is still at the
-// revision the caller read (backend.FlowVersions.Rev), else journal.ErrLeaseLost: two
-// operators never overwrite each other unseen.
+// Expect makes the change only when the flow's setting is still the one the
+// caller read: rev is its FlowVersions.Rev. Else the change returns
+// journal.ErrLeaseLost and nothing happens. Use it when a person decides on a
+// page, so that two people do not overwrite each other.
 func Expect(rev int64) Option {
 	return changeFunc(func(c *change) { c.expect, c.expected = rev, true })
 }
 
-// Force allows a version no live worker serves: starts pinned to it wait for
-// a worker that does.
+// Force allows a version that no running worker serves. Runs started on it wait
+// until a worker does.
 func Force() Option { return changeFunc(func(c *change) { c.force = true }) }
 
-// SetCurrent makes v the version Ref starts and ticks are pinned to, in
-// manual mode, with no ramp. by names who changed it, for the log. A version
-// no live worker serves is refused (ErrMisuse) unless Force.
+// SetCurrent makes v the version of new runs that name none: starts through a
+// Ref without a Version, and ticks of schedules. From then on the workers no
+// longer move it by themselves (FollowFleet gives that back), and a ramp ends.
+// Runs that exist keep their version. by is who did it, for the log.
+//
+// It returns ErrMisuse for a version below 1, and for one that neither this
+// program nor a running worker serves, unless Force; journal.ErrLeaseLost when
+// somebody else changed the setting meanwhile; and ErrUnsupported when the
+// backend keeps no versions (backend.CapFlowVersions).
 func SetCurrent(ctx context.Context, p Program, flow string, v int, by string, opts ...Option) error {
 	return set(ctx, p, flow, asked(v), opts, func(backend.FlowVersions) backend.FlowVersionOp {
 		return backend.FlowVersionOp{Mode: backend.ModeSet, Current: v, By: by}
 	})
 }
 
-// Ramp sends pct percent of new Ref starts and ticks to version v, the rest
-// to the current version; 0 ends the ramp. A version no live worker serves is
-// refused (ErrMisuse) unless Force.
+// Ramp gives pct percent of the new runs that name no version to version v, and
+// the rest to the current version. Use it to try new code on a few runs first:
+// raise pct step by step, then call SetCurrent. 0 ends the ramp. It sets the
+// versions by hand, as SetCurrent does, and has the same errors, and ErrMisuse
+// for a pct that is not 0 to 100.
 func Ramp(ctx context.Context, p Program, flow string, v, pct int, by string, opts ...Option) error {
 	if pct < 0 || pct > 100 {
 		return fmt.Errorf("%w: a ramp share is 0 to 100, not %d", workflow.ErrMisuse, pct)
@@ -63,8 +73,10 @@ func Ramp(ctx context.Context, p Program, flow string, v, pct int, by string, op
 	})
 }
 
-// FollowFleet makes the current version follow the newest version every
-// live node serves (fleet mode).
+// FollowFleet lets the workers decide again, which is the default: the current
+// version is the highest one that every running worker serves, so it moves by
+// itself when a deploy is complete, and back after a rollback. It ends a ramp.
+// Its errors are those of SetCurrent, but for the check of a version.
 func FollowFleet(ctx context.Context, p Program, flow, by string, opts ...Option) error {
 	return set(ctx, p, flow, 0, opts, func(backend.FlowVersions) backend.FlowVersionOp {
 		return backend.FlowVersionOp{Mode: backend.ModeFleet, By: by}

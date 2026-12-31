@@ -8,22 +8,28 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// TxBackend is the optional ability CapTx names (SQL backends only).
+// TxBackend is the interface of CapTx: runs written in a transaction of the app.
+// Only a backend on an SQL database can have it. None of its methods commits or
+// rolls back tx, so what they return is not certain before the app's commit.
 type TxBackend interface {
-	// GetTx is Get, read inside the app's transaction: the engine reads nothing
-	// on another connection while it starts a run in tx, since a pool the
-	// app's transactions have used up would never hand one out.
+	// GetTx is Backend.Get inside tx. The engine reads nothing on another
+	// connection while it starts a run in tx: when the transactions of the app
+	// use the whole pool, it would wait for a connection for ever.
 	GetTx(ctx context.Context, tx *sql.Tx, ref workflow.RunRef) (RunRow, error)
+	// StartTx is Backend.Create inside tx, with the same errors. After an error
+	// the app can still use tx, and nothing of the call is in it.
 	StartTx(ctx context.Context, tx *sql.Tx, runs ...NewRun) ([]Created, error)
-	// The changes both answer are not committed yet: the engine announces none.
+	// SettleTx is Backend.Settle inside tx, with the same errors: the end of a
+	// pass is saved together with rows of the app.
 	SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) ([]journal.Change, error)
 }
 
-// Notifier is the optional ability CapNotify names: a backend that hears
-// when another process may have made work due (Postgres LISTEN/NOTIFY, Redis
-// pub/sub). Listen blocks until ctx ends and calls wake each time; an error
-// before ctx ends is logged and Listen is called again after one poll.
-// Polling stays the fallback, so a lost notification costs at most one poll.
+// Notifier is the interface of CapNotify: a backend that notices when another
+// process made work due, such as Postgres with LISTEN and NOTIFY.
 type Notifier interface {
+	// Listen calls wake each time there may be new work, and returns when ctx
+	// ends. A call too many does no harm. When it returns an error earlier, the
+	// engine logs it and calls Listen again after one Poll. Workers still poll,
+	// so a notification that gets lost costs at most one Poll.
 	Listen(ctx context.Context, wake func()) error
 }

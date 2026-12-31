@@ -2,15 +2,17 @@ package backend
 
 import "github.com/ubgo/workflow/journal"
 
-// FeatureLister is optional: a backend that says which author-facing
-// features it has. One without it is judged by its abilities.
+// FeatureLister is an optional interface for a backend that says itself what it
+// offers to the author of a flow. Without it Features derives that from its
+// abilities.
 type FeatureLister interface {
+	// Features lists what the backend offers.
 	Features() journal.Features
 }
 
-// Features is the author-facing summary of a backend: what it says of itself,
-// else what its abilities imply. workflowtest.Requires compares it with what
-// flows and schedules need.
+// Features lists what a backend offers to the author of a flow: what it says
+// itself (FeatureLister), else what follows from its abilities.
+// workflowtest.Requires compares it with what your flows and schedules need.
 func Features(be Backend) journal.Features {
 	if fl, ok := be.(FeatureLister); ok {
 		return fl.Features()

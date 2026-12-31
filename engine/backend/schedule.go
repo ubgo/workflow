@@ -7,39 +7,45 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// ScheduleRow is a schedule as the backend keeps it.
+// ScheduleRow is a schedule as the backend saves it.
 type ScheduleRow struct {
 	Def      workflow.ScheduleDef
-	Hash     string // of the declaration that last wrote it
-	Next     time.Time
-	Paused   bool
-	LastTick time.Time
-	LastRun  workflow.RunID
+	Hash     string         // of the declaration in code that wrote it; "": an operator made it
+	Next     time.Time      // when it is due next; zero: never
+	Paused   bool           // it starts nothing for now
+	LastTick time.Time      // the last tick that was due; zero: none yet
+	LastRun  workflow.RunID // the run of that tick; "": it started none
 }
 
-// Scheduler is the optional ability CapSchedules names.
+// Scheduler is the interface of CapSchedules: it saves schedules and says which
+// are due. The engine works out the times and starts the runs.
 type Scheduler interface {
-	// PutSchedule writes a schedule declared by code: under a higher
-	// Revision it replaces the row; under a lower one it writes nothing;
-	// under an equal one with another hash it is ErrMisuse. byOperator
-	// changes spec, input or options and never the revision or the hash; of
-	// an unknown name it inserts the row, at revision 0 and with no Hash,
-	// which any code that declares the name later replaces, revision 0
-	// included. A row whose next fire time is due at
-	// the write keeps it, so a tick missed while a deploy was under way still
-	// follows the misfire policy.
+	// PutSchedule saves a schedule from code, when byOperator is false. A higher
+	// Revision than the saved one replaces it, and a lower one changes nothing.
+	// The same Revision with another Hash is ErrMisuse: somebody changed the code
+	// and forgot to raise it.
+	//
+	// With byOperator it changes the times, input and options, and never the
+	// Revision or the Hash. A schedule that does not exist is made at Revision 0
+	// with no Hash; code that declares the name later replaces it, also at
+	// Revision 0.
+	//
+	// A schedule that is due at the time of the write keeps its Next, so that a
+	// tick missed during a deploy still follows the misfire policy.
 	PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error
-	// DeleteSchedule removes a schedule; an unknown one is ErrNotFound.
+	// DeleteSchedule removes a schedule. It returns ErrNotFound when there is none.
 	DeleteSchedule(ctx context.Context, flow, name string) error
+	// ListSchedules returns every schedule, paused ones too.
 	ListSchedules(ctx context.Context) ([]ScheduleRow, error)
-	// FireDue returns schedules due at or before the backend's Now, up to n.
+	// FireDue returns up to n schedules that are due by the backend's clock and
+	// not paused. It changes nothing: Advance does.
 	FireDue(ctx context.Context, n int) ([]ScheduleRow, error)
-	// Advance moves a schedule's next fire time from prev to next with a
-	// compare-and-set, and keeps the tick and its run on the row (a zero tick
-	// keeps the last one): false when another caller moved it first, or the
-	// schedule is gone.
+	// Advance moves the Next of a schedule from prev to next and saves the tick
+	// and its run; a zero tick keeps the last one. It returns false and changes
+	// nothing when Next is not prev any more, since another worker was first, or
+	// when the schedule is gone.
 	Advance(ctx context.Context, flow, name string, prev, next time.Time, tick time.Time, run workflow.RunID) (bool, error)
-	// SetSchedulePaused stops a schedule's ticks (paused true) or lets them go
-	// on; an unknown one is ErrNotFound. The next fire time stays as it is.
+	// SetSchedulePaused pauses a schedule (paused true) or ends the pause. Next
+	// stays as it is. It returns ErrNotFound when there is no such schedule.
 	SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error
 }

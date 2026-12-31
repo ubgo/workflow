@@ -8,76 +8,78 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Lister is the optional ability CapLive names: the replay gate's sample.
+// Lister is the interface of CapLive: runs of one version, to save their
+// histories before a release (history.WriteLive).
 type Lister interface {
-	// Live lists up to n runs of a flow pinned to a version that have not
-	// ended (the runs Versions counts), by run id.
+	// Live lists up to n runs of a flow pinned to a version that have not ended,
+	// failed and changed ones included, by run id.
 	Live(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error)
-	// Done lists up to n runs of a flow pinned to a version that ended done
-	// and are not pruned, the last ended first. It is asked once a release, so
-	// it may read all of them.
+	// Done lists up to n done runs of a flow pinned to a version, the last ended
+	// first. It is asked once for a release, so it may read all of them.
 	Done(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error)
 }
 
-// Viewer is the optional ability CapView names: a whole run with its
-// history, for package engine/history and an admin page.
+// Viewer is the interface of CapView: whole histories, for package
+// engine/history, an admin page and a preview of a reset.
 type Viewer interface {
+	// View returns a run with everything saved for it. It returns ErrNotFound when
+	// there is no such run.
 	View(ctx context.Context, id workflow.RunID) (journal.View, error)
 }
 
-// RunQuery selects runs.
+// RunQuery selects runs: those that match every field that is set. The zero
+// value selects all.
 type RunQuery struct {
 	Flow     string
-	Statuses []workflow.RunStatus
-	Labels   map[string]string
-	After    workflow.RunID // a page starts after this id
-	Limit    int
-	// EndedBefore, when set, keeps only runs whose end time is set and before
-	// it: a run with no end time never matches, and a failed or changed run has
-	// none, since a person can still continue it (admin's checked prune reads
-	// only its candidates).
+	Statuses []workflow.RunStatus // one of these; none: every status
+	Labels   map[string]string    // all of these labels, with these values
+	After    workflow.RunID       // only runs with a higher id: the Next of the page before
+	Limit    int                  // how many at most; 0: all of them
+	// EndedBefore keeps only runs that ended before this time. A failed or
+	// changed run has not ended, since a person can still continue it, so it
+	// never matches.
 	EndedBefore time.Time
 }
 
-// RunPage is one page of a query.
+// RunPage is one page of a query, by run id.
 type RunPage struct {
 	Runs []RunRow
-	Next workflow.RunID // "": the last page
+	Next workflow.RunID // the After of the next page; "": this is the last one
 }
 
-// Querier is the optional ability CapQuery names.
+// Querier is the interface of CapQuery: lists of runs, and cancelling by a query.
 type Querier interface {
+	// Query returns one page of the runs that match q.
 	Query(ctx context.Context, q RunQuery) (RunPage, error)
-	// CancelMatching cancels up to Limit matching runs, each as Cancel does,
-	// and answers how many it cancelled or asked to cancel. A matching run
-	// that ended, or that has the request already, is passed over and takes
-	// no place in the limit, so 0 means nothing is left to cancel. One call is
-	// one chunk, and it answers that chunk's status changes.
+	// CancelMatching cancels up to q.Limit runs that match q, each as Cancel does,
+	// and returns how many it cancelled or asked to stop, and their changes. A run
+	// that has ended, or that was asked already, does not count, so 0 means that
+	// nothing is left to cancel.
 	CancelMatching(ctx context.Context, q RunQuery) (int, []journal.Change, error)
 }
 
-// Pruner is the optional ability CapPrune names.
+// Pruner is the interface of CapPrune: deleting old runs.
 type Pruner interface {
-	// Prune deletes up to N final runs (done or cancelled) that ended before
-	// Before, with their records; a kept key keeps its row (flow, key,
-	// run id, the start input's fingerprint and the final status) until it
-	// may be forgotten (KeysBefore). It never deletes a run with no end time
-	// (fail-safe: a row whose end is unknown stays), nor a child while its
-	// parent's run exists, whatever either's status and age: a parent that is
-	// reset asks for its children again. So a tree goes from its root down,
-	// and a call that deleted a parent may answer less than N while children
-	// are left for the next.
+	// Prune deletes up to req.N done or cancelled runs that ended before
+	// req.Before, with all that was saved for them, and returns how many. A run
+	// without an end time stays. A child stays while the run of its parent exists,
+	// however old it is, since a reset of the parent may ask for it again; so a
+	// call may delete a parent and return less than N while its children are left
+	// for the next call.
+	//
+	// The key of a run started with KeepKey stays, with the run's id, final status
+	// and the fingerprint of its input, until req.KeysBefore allows to forget it.
 	Prune(ctx context.Context, req PruneRequest) (int, error)
 }
 
 // PruneRequest says what one Prune may delete.
 type PruneRequest struct {
-	Before time.Time // runs that ended before it
-	// KeysBefore forgets the kept keys of pruned runs that ended before it
-	// (KeptKeys); zero: none. A key the library made for a call or a body
-	// (NewRun.MadeBy) is kept while the run that made it exists, and until
-	// that run's own end is before KeysBefore: asked for again under a
-	// forgotten key, the other run would be made, and pay, a second time.
+	Before time.Time // only runs that ended before this time
+	// KeysBefore also forgets the kept keys of pruned runs that ended before it;
+	// zero: none. The key of a run that another run made (NewRun.MadeBy) stays
+	// while that other run exists, and until the end of that one too is before
+	// KeysBefore. Otherwise the other run, tried again, would make it, and pay for
+	// it, a second time.
 	KeysBefore time.Time
 	N          int // how many runs at most
 }

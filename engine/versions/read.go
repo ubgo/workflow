@@ -7,18 +7,22 @@ import (
 	"github.com/ubgo/workflow/engine/internal/lookup"
 )
 
-// Program is what makes a change: its bodies count beside those of the live
-// nodes. An *engine.Engine is one.
+// Program is what changes a version, in practice an *engine.Engine. The flows
+// registered with it count as served, beside those of the running workers.
 type Program interface {
-	// Backend is where the setting is kept.
+	// Backend returns where the setting is kept.
 	Backend() backend.Backend
-	// Serves reports whether a body registered with the program runs a run of the
-	// flow pinned to pin: one of that version, or one that upgrades from it.
+	// Serves reports whether a body registered with the program can run a run of
+	// the flow that is pinned to version pin: a body of that version, or one
+	// that upgrades from it.
 	Serves(flow string, pin int) bool
 }
 
-// Read reads a flow's version setting and its log. It needs
-// backend.CapFlowVersions.
+// Read returns how new runs of a flow get their version: the mode, the current
+// version, a ramp, the workers that serve the flow, and the last changes. A flow
+// that no worker ever served reads as an empty setting and is no error. It
+// returns ErrUnsupported when the backend keeps no versions
+// (backend.CapFlowVersions).
 func Read(ctx context.Context, be backend.Backend, flow string) (backend.FlowVersions, error) {
 	return flowVersion(ctx, be, backend.FlowVersionOp{Flow: flow})
 }

@@ -13,7 +13,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// LiveOption says what WriteLive writes.
+// LiveOption changes how many histories WriteLive writes.
 type LiveOption interface{ liveOpt(*liveOptions) }
 
 type liveOptions struct {
@@ -24,29 +24,30 @@ type liveFunc func(*liveOptions)
 
 func (f liveFunc) liveOpt(o *liveOptions) { f(o) }
 
-// PerVersion is how many live runs of each version WriteLive writes; 20 by
-// default.
+// PerVersion is how many runs that have not ended WriteLive writes for each
+// version. The default is 20.
 func PerVersion(n int) LiveOption { return liveFunc(func(o *liveOptions) { o.live = n }) }
 
-// DoneSample is how many done runs of each version WriteLive writes, the last
-// ended first; 5 by default.
+// DoneSample is how many done runs WriteLive writes for each version, those that
+// ended last. The default is 5.
 func DoneSample(n int) LiveOption { return liveFunc(func(o *liveOptions) { o.done = n }) }
 
-// WriteLive writes histories to dir for the replay check, as JSON files named
-// as workflowtest.WriteHistory names them: of every version with a live run
-// and every version in flows, up to PerVersion live runs and DoneSample done
-// ones. A live run waits somewhere, so its history does not reach a call that
-// was added after that place; a done one reaches every call. It returns how
-// many it wrote.
+// WriteLive saves histories of real runs to the directory dir, one JSON file
+// each, and returns how many. Run it against production before a release, and
+// let workflowtest.ReplayDir run the new code over the files: that shows a
+// change that would stop runs. A run that has not ended waits somewhere, so its
+// history does not reach a call added after that place; a done one reaches every
+// call. So it writes both kinds, for every version that has a run that has not
+// ended and for every version in flows.
 //
-// flows is the very slice the program gives Worker.Register, every version of
-// every flow in it, and workflowtest.ReplayDir gets the same. Only it tells of
-// a version that has done runs and no live one: a short list writes fewer
-// histories, and nothing says so. nil is refused (ErrMisuse). An empty slice
-// that is not nil says that this program has no flows, and writes the versions
-// with a live run alone.
+// flows must be the very list the program gives to Worker.Register, with all
+// versions of all flows, and ReplayDir gets the same one. When a version is left
+// out, its done runs are not written and no error says so. nil is refused with
+// ErrMisuse; a program that has no flows gives an empty list.
 //
-// It needs backend.CapLive and backend.CapView.
+// It returns ErrUnsupported when the backend cannot list runs or show histories
+// (backend.CapLive, backend.CapView). After any other error the files written so
+// far are complete.
 func WriteLive(ctx context.Context, be backend.Backend, dir string, flows []workflow.Definition, opts ...LiveOption) (int, error) {
 	if flows == nil {
 		return 0, fmt.Errorf("%w: WriteLive without flows: give it all the flows the program registers with its worker, or an empty slice for a program that has none", workflow.ErrMisuse)

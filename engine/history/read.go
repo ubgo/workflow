@@ -10,8 +10,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Read reads a run's whole history (its current generation), the form
-// workflowtest.Replay replays. It needs backend.CapView.
+// Read returns the whole history of a run: its input, every saved call and
+// signal, its status and its result. Use it to show a run, or to save its
+// history as a file for workflowtest.Replay. Of a run that continued as new it
+// has the current generation; All has the others.
+//
+// It returns ErrNotFound when there is no such run, ErrMisuse for a ref with
+// neither an id nor a flow and key, and ErrUnsupported when the backend cannot
+// show histories (backend.CapView).
 func Read(ctx context.Context, be backend.Backend, ref workflow.RunRef) (journal.View, error) {
 	vw, err := backend.As[backend.Viewer](be, backend.CapView)
 	if err != nil {
@@ -26,12 +32,11 @@ func Read(ctx context.Context, be backend.Backend, ref workflow.RunRef) (journal
 	return v, err
 }
 
-// All reads every kept generation of a run, newest first: the first View is
-// what Read returns; each generation a ContinueAsNew ended follows as its own
-// View, with that generation's final attempt in Records and its older
-// attempts in Past, so a reply saved before ContinueAsNew is found. The input
-// of an ended generation is not kept, so workflowtest.Replay takes the first
-// View alone and refuses the others.
+// All returns every generation of a run that is still kept, the newest first;
+// the first one is what Read returns. Use it to find something that was saved
+// before ContinueAsNew. The input of an older generation is not kept, so only
+// the first one can be replayed: workflowtest.Replay refuses the others. Its
+// errors are those of Read.
 func All(ctx context.Context, be backend.Backend, ref workflow.RunRef) ([]journal.View, error) {
 	cur, err := Read(ctx, be, ref)
 	if err != nil {

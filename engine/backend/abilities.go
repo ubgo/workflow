@@ -6,20 +6,23 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// Abilities is an optional interface: a backend that says itself which
-// abilities it has. It can take away one whose methods it has, such as a store
-// opened without a listener, and only here can it claim CapQueue, CapPriority
-// and CapLabels, which have no methods. It cannot add an ability whose methods
-// it lacks (Has): a wrapper that forwards this method to the backend inside
-// must have that backend's methods too, best by embedding its own type.
+// Abilities is an optional interface for a backend that says itself which
+// abilities it has. Without it the methods of a backend decide. Implement it to
+// say no to an ability whose methods are there but cannot work now, such as
+// notifications in a store opened without a listener, and to say yes to
+// CapQueue, CapPriority and CapLabels, which have no methods. Saying yes to an
+// ability whose methods are missing has no effect. So a backend that wraps
+// another one must have the methods of the inner one too; the simplest way is to
+// embed its type.
 type Abilities interface {
 	Has(c Capability) bool
 }
 
-// Capability names an optional ability of a backend.
+// Capability names an optional ability of a backend. Engine.Has and Has say
+// whether a backend has it.
 type Capability string
 
-// The abilities, each one optional interface.
+// The abilities, each with the interface that has its methods.
 const (
 	CapLive         Capability = "live"          // Lister
 	CapMove         Capability = "move"          // Mover
@@ -43,9 +46,9 @@ const (
 	CapLabels   Capability = "labels"
 )
 
-// Has reports whether be has the ability c names. An ability with methods is
-// there when be has the methods (Implements) and does not say otherwise in
-// Abilities; one without methods only when Abilities claims it.
+// Has reports whether a backend has an ability: it has the methods (Implements)
+// and does not say no in Abilities. For an ability without methods it must say
+// yes in Abilities.
 func Has(be Backend, c Capability) bool {
 	a, says := be.(Abilities)
 	if says && !a.Has(c) {
@@ -55,9 +58,13 @@ func Has(be Backend, c Capability) bool {
 	return has || !methods && says
 }
 
-// As is be as the interface T of the ability c, such as As[Limiter](be,
-// CapLimits). It is ErrUnsupported when be does not have the ability (Has), also
-// when it has the methods and says no.
+// As returns the backend as the interface T of the ability c.
+//
+//	lim, err := backend.As[backend.Limiter](be, backend.CapLimits)
+//
+// It returns ErrUnsupported when the backend does not have the ability (Has).
+// Use it in place of a type assertion, which would not see a backend that has
+// the methods and says no.
 func As[T any](be Backend, c Capability) (T, error) {
 	a, ok := be.(T)
 	if !ok || !Has(be, c) {
@@ -67,8 +74,9 @@ func As[T any](be Backend, c Capability) (T, error) {
 	return a, nil
 }
 
-// Implements reports whether be has the methods of the interface c names. It
-// is false for an ability without methods, such as CapQueue.
+// Implements reports whether a backend has the methods of an ability, whatever
+// it says in Abilities. Has is what a program should ask. It is false for an
+// ability without methods, such as CapQueue.
 func Implements(be Backend, c Capability) bool {
 	has, _ := implements(be, c)
 	return has
@@ -109,8 +117,9 @@ func implements(be Backend, c Capability) (has, methods bool) {
 	return has, true
 }
 
-// Unsupported is the error of an operation that needs an ability the backend
-// does not have. It matches workflow.ErrUnsupported and names the ability.
+// Unsupported makes the error for an operation that needs an ability the backend
+// does not have. It matches workflow.ErrUnsupported, and its text names the
+// ability.
 func Unsupported(c Capability) error {
 	return fmt.Errorf("%w: the backend has no %q ability", workflow.ErrUnsupported, c)
 }
