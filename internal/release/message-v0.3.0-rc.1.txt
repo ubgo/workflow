@@ -1,0 +1,9 @@
+v0.3: jobs, schedules and long workflows as plain Go functions
+
+Use case: a shop charges a card, waits three days for the parcel, and asks a person when something is wrong. With v0.2 that is a graph of steps, and what one step learned reaches the next through stored outputs. Now it is one Go function given to workflow.Define. Its saved calls (Do, Run, Go, Call, Spawn, Sleep, Wait, Select, Event) are kept when they finish, so a run stopped by a crash, a deploy or a wait goes on from there. A job, a schedule and a long workflow are the same thing, and the compiler checks inputs, results, signals and child runs.
+
+This is a new library under the old module path. Code written for v0.2 does not compile, and the tables are new: they stand beside the old ones, which are not touched or read. docs/guides/moving-from-v0.2.md shows the same app before and after and the order of the move. An app on MySQL, Redis or an outside engine stays on v0.2.
+
+Modules: the root (flows, engine, memory, undo, update, codec, filestore, workflowtest, cron, clock), sqlstore with pgnotify and pgxtx (SQLite and Postgres), lib (ratelimit, guard), admin, cli, otel, sentry, recorder, recorder/sqlrecorder and workflowvet. Each is tagged on its own, all on this commit.
+
+v0.2 lives on the branch release/v0.2 and at its tags. Fixes for it go there.

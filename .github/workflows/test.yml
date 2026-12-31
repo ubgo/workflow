@@ -50,13 +50,17 @@ on:
         type: choice
         options: [none, postgres, mysql]
         default: none
+      rehearsal:
+        description: 'only the rehearsal of a release, which publishes nothing'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   check:
-    if: ${{ !inputs.hours && inputs.packages == '' }}
+    if: ${{ !inputs.rehearsal && !inputs.hours && inputs.packages == '' }}
     name: task check
     runs-on: ubuntu-latest
     services:
@@ -93,7 +97,7 @@ jobs:
 
   # The store's own suite on SQLite and Postgres, and what one job takes of it.
   store:
-    if: ${{ !inputs.hours && !inputs.check && inputs.packages == '' }}
+    if: ${{ !inputs.rehearsal && !inputs.hours && !inputs.check && inputs.packages == '' }}
     name: store ${{ matrix.run }}
     strategy:
       fail-fast: false
@@ -123,7 +127,7 @@ jobs:
       - run: task ${{ matrix.run }}
 
   onsql:
-    if: ${{ !inputs.hours && !inputs.check && inputs.packages == '' }}
+    if: ${{ !inputs.rehearsal && !inputs.hours && !inputs.check && inputs.packages == '' }}
     name: the modules above the engine on SQL
     runs-on: ubuntu-latest
     services:
@@ -148,7 +152,7 @@ jobs:
       - run: task test:onsql
 
   recorder:
-    if: ${{ !inputs.hours && !inputs.check && inputs.packages == '' }}
+    if: ${{ !inputs.rehearsal && !inputs.hours && !inputs.check && inputs.packages == '' }}
     name: recorder on ${{ matrix.db }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -225,7 +229,7 @@ jobs:
   # The SQLite tests on three versions of the driver, the pinned one among them:
   # everywhere else the workspace builds a newer one.
   drivers:
-    if: ${{ !inputs.hours && !inputs.check && inputs.packages == '' }}
+    if: ${{ !inputs.rehearsal && !inputs.hours && !inputs.check && inputs.packages == '' }}
     name: the versions of the SQLite driver
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -271,3 +275,22 @@ jobs:
           version: 3.x
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - run: task test:hours RUN=${{ matrix.run }}
+
+  # The release from end to end against a throwaway copy of the repository on the
+  # runner (gh workflow run test.yml --ref <branch> -f rehearsal=true). No tag, push or
+  # release reaches GitHub: the token may only read, and git does not keep it.
+  rehearsal:
+    if: ${{ inputs.rehearsal }}
+    name: release rehearsal
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # main and every tag
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: true
+      - run: bash internal/release/rehearse.sh
