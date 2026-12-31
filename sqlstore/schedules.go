@@ -225,8 +225,7 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 	if n == 0 {
 		return nil, nil
 	}
-	s := b.s
-	now, err := s.Now(ctx)
+	now, err := b.s.Now(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -244,9 +243,8 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 
 // schedules runs a read of schedCols.
 func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]backend.ScheduleRow, error) {
-	s := b.s
 	var out []backend.ScheduleRow
-	err := s.query(ctx, q, args, func(rows *sql.Rows) error {
+	err := b.s.query(ctx, q, args, func(rows *sql.Rows) error {
 		r, err := scanSched(rows)
 		if err != nil {
 			return err

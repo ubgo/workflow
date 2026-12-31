@@ -249,14 +249,13 @@ func (x *sqlTx) serve(name string, f backend.ServedFlow, served string, req back
 
 // upsertNode writes a node's row of a flow: when it was seen and what it serves.
 func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string, liveWithin time.Duration) error {
-	s := x.s
 	n, err := x.exec("UPDATE {flow_nodes} SET seen = ?, served = ? WHERE flow = ? AND node = ?", nanos(now), served, flow, node)
 	if err != nil || n > 0 {
 		return err
 	}
 	// A new node of the flow: forget the ones not seen for long (WithNodeRows).
 	// Claims read these rows, and every start of a worker process adds one.
-	keep := max(s.nodeRows, 4*liveWithin)
+	keep := max(x.s.nodeRows, 4*liveWithin)
 	if _, err := x.exec("DELETE FROM {flow_nodes} WHERE flow = ? AND seen < ?", flow, nanos(now.Add(-keep))); err != nil {
 		return err
 	}
@@ -296,12 +295,11 @@ func (b *Backend) renewedAt(flow, node string) {
 
 // servedNodes is what every live node serves, by flow.
 func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]backend.ServedFlow, error) {
-	s := b.s
 	out := map[string][]backend.ServedFlow{}
 	q := `SELECT n.node, n.seen, n.served, n.flow, f.live_within
 		FROM {flow_nodes} n
 		JOIN {flows} f ON f.name = n.flow`
-	err := s.query(ctx, q, nil, func(rows *sql.Rows) error {
+	err := b.s.query(ctx, q, nil, func(rows *sql.Rows) error {
 		var (
 			n            nodeRow
 			seen, within int64

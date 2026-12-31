@@ -73,9 +73,8 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 
 // Paused implements backend.Pauser: every pause, by flow and queue.
 func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
-	s := b.s
 	var out []backend.PauseTarget
-	err := s.query(ctx, "SELECT queue, flow FROM {pauses}", nil, func(rows *sql.Rows) error {
+	err := b.s.query(ctx, "SELECT queue, flow FROM {pauses}", nil, func(rows *sql.Rows) error {
 		var t backend.PauseTarget
 		if err := rows.Scan(&t.Queue, &t.Flow); err != nil {
 			return err

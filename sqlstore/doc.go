@@ -85,7 +85,9 @@
 //     ErrExists and ErrKeyConflict from a start with a key in use, ErrNotFound for
 //     a run that is not there, ErrRunEnded for one that is over.
 //   - journal.ErrLeaseLost: another worker has the run now, and nothing was
-//     saved. The engine sees it, an app does not.
+//     saved. The engine deals with it. An app meets it only from a change of a
+//     flow's version setting (package engine/versions): somebody changed the
+//     setting since it was read.
 //
 // Any other error is the driver's: errors.As finds it. A transaction that the database gave up
 // for a deadlock or a busy file is run again by the store, and is an error only
