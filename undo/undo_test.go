@@ -87,7 +87,7 @@ func TestUndoRefusesARehearsal(t *testing.T) {
 	if len(runs) != 1 {
 		t.Fatalf("dry runs %v", runs)
 	}
-	if _, err := undo.Run(ctx, store, runs[0], nil); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "rehearsal") {
+	if _, err := undo.Run(ctx, store, runs[0], nil); !errors.Is(err, workflow.ErrMisuse) || errors.Is(err, undo.ErrNotStopped) || !strings.Contains(err.Error(), "rehearsal") {
 		t.Fatalf("undo of a rehearsal: %v", err)
 	}
 }
@@ -117,7 +117,7 @@ func TestUndoRefusesARunThatHasNotStopped(t *testing.T) {
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); !errors.Is(err, workflow.ErrWaiting) {
 		t.Fatalf("the order did not wait: %v", err)
 	}
-	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge)); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "waiting") {
+	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge)); !errors.Is(err, undo.ErrNotStopped) || !strings.Contains(err.Error(), "waiting") {
 		t.Fatalf("undo of a waiting run: %v", err)
 	}
 	if len(b.list()) != 0 {

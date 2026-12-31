@@ -2,9 +2,12 @@ package undo
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/ubgo/workflow"
 )
 
 // ErrNotCovered means that the run has effects that undo cannot cover: a finished Do with
@@ -13,6 +16,14 @@ import (
 // unknown, or a generation that retention pruned. Nothing was undone. The error is a
 // *NotCoveredError.
 var ErrNotCovered = errors.New("undo: effects not covered")
+
+// ErrNotStopped means that a run was at work, so nobody can say yet what there is to undo:
+// the run itself, one below it, or one above it that may still give back what it did. It is
+// also the answer when one of them went on while Run undid it, and then a part may be undone
+// (Result.Undone). It is no mistake in the program: wait until the runs have stopped, and
+// call Run again, which undoes only what is not undone yet. A run that waits for a signal
+// does not stop by itself. The error names the run. It matches workflow.ErrMisuse too.
+var ErrNotStopped = fmt.Errorf("%w: undo: a run has not stopped", workflow.ErrMisuse)
 
 // NotCoveredError is why undo refused. It matches ErrNotCovered.
 type NotCoveredError struct {

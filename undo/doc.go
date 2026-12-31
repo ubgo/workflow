@@ -56,9 +56,13 @@
 //     than the engine.Retention cannot be undone whole, since its oldest generations are
 //     gone ("g1"). If you must be able to give all of it back, keep a list of your own of
 //     what it charged.
-//   - workflow.ErrMisuse: the run has not stopped, it was a dry run, two actions
-//     have one name, a name in [Skip] is none that the run has, or a run moved while
-//     it was undone. It is also the answer for a run that a compensation made, or that
+//   - [ErrNotStopped]: the run, or one below or above it, is still at work, or one of
+//     them went on while it was undone. Wait until they have stopped, or ask again later.
+//     A run stops before its children do when it waited for one no longer, so wait for
+//     the children too, or call [Run] again on this error.
+//   - workflow.ErrMisuse, which matches ErrNotStopped too, so ask for that first: it was
+//     a dry run, two actions have one name, or a name in [Skip] is none that the run has.
+//     It is also the answer for a run that a compensation made, or that
 //     is under one: what gives back is never undone. And for a child run of which a
 //     run above it may have given something back: undo the topmost run.
 //   - Any other error is from the store, or the error of an Undo that failed.

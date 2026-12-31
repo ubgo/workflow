@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -44,7 +43,7 @@ func checkUnchanged(ctx context.Context, store journal.InlineStore, digests runD
 			return err
 		}
 		if digestOf(v) != digests[run] {
-			return fmt.Errorf("%w: run %s changed while it was undone (now %s, generation %d, attempt %d); call Run again", workflow.ErrMisuse, run, v.Status, v.Generation, v.Attempt)
+			return fmt.Errorf("%w: run %s changed while it was undone (now %s, generation %d, attempt %d); call Run again", ErrNotStopped, run, v.Status, v.Generation, v.Attempt)
 		}
 	}
 	return nil

@@ -57,7 +57,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		return plan{}, fmt.Errorf("%w: run %s is a rehearsal: its effects never happened", workflow.ErrMisuse, target)
 	}
 	if !v.Status.Stopped() {
-		return plan{}, fmt.Errorf("%w: run %s is %s: it may still make effects: let it end, or cancel it, and then undo it", workflow.ErrMisuse, target, v.Status)
+		return plan{}, fmt.Errorf("%w: run %s is %s: it may still make effects: let it end, or cancel it, and then undo it", ErrNotStopped, target, v.Status)
 	}
 	compensations, err := readCompensations(read, target)
 	if err != nil {

@@ -59,6 +59,7 @@ A failed call returns a `*workflow.CallError`. Your own errors can be compared a
 | Error | When | What to do |
 |---|---|---|
 | `undo.ErrNotCovered` | the run did something that undo cannot take back; nothing was undone | read the reasons, then give an undo action or skip them by name, see [Undo](../libraries/undo.md) |
+| `undo.ErrNotStopped` | the run, or one below or above it, is still at work, or went on while it was undone; it matches `ErrMisuse` too, so ask for this one first | wait until they have stopped, then call `undo.Run` again: it undoes nothing twice |
 | `update.ErrNoReply` | the run stopped or moved on and did not answer | look at the run before you ask again: it may still act on the first request |
 | `update.ErrReplyFailed` | the flow answered with an error | read its text |
 | `ratelimit.ErrThrottled` | there is no room for the call now | nothing: the call is tried again later |

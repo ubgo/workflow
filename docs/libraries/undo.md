@@ -237,7 +237,7 @@ A refund of the **whole** sum in several parts, 60 euros to the card and 40 by b
 | not covered, `refund#0 may have given it back` | that call gave back the child's `Call`, and nobody can say whether it was for this charge too. The text also names the child's own refund when that was refused | look at the provider for this charge. Give it back by hand if it still stands, then `Skip` it |
 | misuse, `Skip names …` | the run has no such name, or what it names did nothing: a card that was declined, a look | take the name from the list in the error, or from `Plan` |
 | not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")`. After a reset, `Skip` each attempt that this error names. |
-| `ErrMisuse`, not stopped | the run is still working | let it end, or cancel it and wait until it has stopped. Then undo. [What to do first](#before-you-undo) says which |
+| [`ErrNotStopped`](https://pkg.go.dev/github.com/ubgo/workflow/undo#ErrNotStopped) | the run is still working, or a child of it, or a run above it. Or one of them went on while it was undone | let them end, or cancel them and wait until they have stopped. Then call `Run` again. [What to do first](#before-you-undo) says which. A cancelled run stops before its children do, so a program asks again on this error |
 | `ErrMisuse`, a child | its parent may have given back the same thing | undo the topmost run |
 
 The run's own error may name fewer attempts than `undo` does: it leaves out one whose code ran again later. `undo` asks about each, because work outside a saved call has no key, so it may have been done each time.

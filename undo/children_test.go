@@ -64,7 +64,7 @@ func TestUndoRefusesAChildThatHasNotStopped(t *testing.T) {
 		t.Fatalf("children %v %v", v.Children, err)
 	}
 	_, err = undo.Run(ctx, waitingChild{store, v.Children[0].Run}, "order-1", actions(t, charge))
-	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "pay#0") || !strings.Contains(err.Error(), "waiting") {
+	if !errors.Is(err, undo.ErrNotStopped) || !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "pay#0") || !strings.Contains(err.Error(), "waiting") {
 		t.Fatalf("a waiting child: %v", err)
 	}
 	if _, err = undo.Run(ctx, waitingChild{store, v.Children[0].Run}, "order-1", actions(t, charge), undo.Skip("pay#0", "pay#0/charge#0")); !errors.Is(err, workflow.ErrMisuse) {

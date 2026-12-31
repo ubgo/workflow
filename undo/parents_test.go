@@ -47,7 +47,7 @@ func TestUndoOfAChildKeepsItsParentsCompensation(t *testing.T) {
 		var res undo.Result
 		if !compensate {
 			// A parent that has not stopped may still compensate it.
-			if _, err := undo.Run(ctx, waitingChild{store, "order-1"}, child, actions(t, charge)); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "under run order-1") || len(b.list()) != 0 {
+			if _, err := undo.Run(ctx, waitingChild{store, "order-1"}, child, actions(t, charge)); !errors.Is(err, undo.ErrNotStopped) || !strings.Contains(err.Error(), "under run order-1") || len(b.list()) != 0 {
 				t.Fatalf("a child of a waiting parent: %v, book %v", err, b.list())
 			}
 			// A parent that moves while its child is undone stops the undo.
@@ -63,7 +63,7 @@ func TestUndoOfAChildKeepsItsParentsCompensation(t *testing.T) {
 			}
 			continue
 		}
-		if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "order-1 changed") || len(b.list()) != 1 {
+		if !errors.Is(err, undo.ErrNotStopped) || !strings.Contains(err.Error(), "order-1 changed") || len(b.list()) != 1 {
 			t.Fatalf("a parent that moved mid-undo: %v %v, book %v", res, err, b.list())
 		}
 		if res, err := undo.Run(ctx, store, child, actions(t, charge)); err != nil || len(b.list()) != 1 {

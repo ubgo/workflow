@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -53,7 +52,7 @@ func (w *runPlanner) checkGivenBack(run journal.RunID, path string) error {
 		return err
 	}
 	if !v.Status.Stopped() {
-		return fmt.Errorf("%w: child run %s (%s) is %s: it may still give something back; undo once it stopped", workflow.ErrMisuse, run, path, v.Status)
+		return fmt.Errorf("%w: child run %s (%s) is %s: it may still give something back; undo once it stopped", ErrNotStopped, run, path, v.Status)
 	}
 	w.digests[run] = digestOf(v) // one that goes on while Run undoes gives back what Run does
 	for _, s := range append(slices.Clone(v.Past), journal.Stretch{Children: v.Children}) {
@@ -132,7 +131,7 @@ func (w *runPlanner) planChild(c *childRun) error {
 		return err
 	}
 	if !v.Status.Stopped() { // a detached or spawned child may still be running
-		return fmt.Errorf("%w: child run %s (%s) is %s: it may still make effects; undo once it stopped", workflow.ErrMisuse, run, path, v.Status)
+		return fmt.Errorf("%w: child run %s (%s) is %s: it may still make effects; undo once it stopped", ErrNotStopped, run, path, v.Status)
 	}
 	if v.Dry {
 		w.refuse(path, "child run "+string(run)+" is a rehearsal, so it left nothing: pass its name to undo.Skip")

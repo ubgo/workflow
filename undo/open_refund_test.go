@@ -99,7 +99,7 @@ func TestUndoWaitsForARefundThatIsAtWork(t *testing.T) {
 				}
 				return
 			}
-			if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "child run "+at+" ") {
+			if !errors.Is(err, undo.ErrNotStopped) || !strings.Contains(err.Error(), "child run "+at+" ") {
 				t.Errorf("%+v, %v, want a refusal that names run %s", p, err, at)
 			}
 		})

@@ -48,7 +48,7 @@ func checkNoUndo(target journal.RunID, v journal.View) error {
 // target.
 func checkParentLink(target, child journal.RunID, parent journal.View) error {
 	if !parent.Status.Stopped() {
-		return fmt.Errorf("%w: run %s is under run %s, which is %s and may still compensate it; undo once it stopped", workflow.ErrMisuse, target, parent.Run, parent.Status)
+		return fmt.Errorf("%w: run %s is under run %s, which is %s and may still compensate it; undo once it stopped", ErrNotStopped, target, parent.Run, parent.Status)
 	}
 	undoes, linked := parent.Compensating()[child]
 	if undoes {

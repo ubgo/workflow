@@ -33,7 +33,7 @@ func TestUndoStopsWhenTheTargetMoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := undo.Run(ctx, store, "order-1", actions(t, mail, charge))
-	if !errors.Is(err, workflow.ErrMisuse) || !slices.Equal(res.Undone, []string{"mail#0"}) || !slices.Equal(b.list(), []string{"mail:o1=mail(o1)"}) {
+	if !errors.Is(err, undo.ErrNotStopped) || !slices.Equal(res.Undone, []string{"mail#0"}) || !slices.Equal(b.list(), []string{"mail:o1=mail(o1)"}) {
 		t.Fatalf("a target reset mid-undo: %v %v, book %v", res, err, b.list())
 	}
 }
