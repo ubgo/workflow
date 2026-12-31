@@ -90,7 +90,8 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 }
 
 // lockCols are the columns scanLocked reads, in its order.
-const lockCols = "state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at, outside, lease_until, holder, holds, named, source, tick, pruned, status, dead_at, let_go, claim_at"
+const lockCols = `state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at,
+	outside, lease_until, holder, holds, named, source, tick, pruned, status, dead_at, let_go, claim_at`
 
 // scanLocked reads a run's row, the columns named before lockCols into first;
 // nil when the run was pruned.
@@ -104,8 +105,8 @@ func scanLocked(scan func(...any) error, first ...any) ([]byte, *rowMeta, error)
 		recheck, dead, letGo, claim  sql.NullInt64
 		status                       string
 	)
-	err := scan(append(first, &blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &madeBy, &recheck, &m.outside, &m.leaseUntil,
-		&holder, &m.holds, &named, &source, &m.tick, &pr, &status, &dead, &letGo, &claim)...)
+	err := scan(append(first, &blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &madeBy, &recheck,
+		&m.outside, &m.leaseUntil, &holder, &m.holds, &named, &source, &m.tick, &pr, &status, &dead, &letGo, &claim)...)
 	if err != nil || pr == 1 {
 		return nil, nil, err
 	}

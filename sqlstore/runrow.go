@@ -228,18 +228,47 @@ func sameCols(a, b []any) bool {
 // stateRow is the part of a RunRow its journal state holds: the one list
 // of those fields, shared by every read (TestStateRowCarriesEveryField).
 func stateRow(st *journal.RunState, records int) backend.RunRow {
-	return backend.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
-		InputFP: st.StartFP, KeyHash: st.KeyHash, FirstInstance: st.FirstInstance, Instance: st.Instance, Generation: st.Generation,
-		Attempt: st.Attempt, Dry: st.Dry, Labels: st.Labels, DueAt: st.DueAt, CancelAsked: st.CancelAsked, BodyTries: st.BodyTries,
-		BodyDefinite: st.BodyDefinite, BodyUnsure: st.BodyUnsure, Declines: st.Declines, NeedsKey: st.NeedsKey, Waits: st.Waits, Parent: st.Parent,
-		Output: st.Output, OutputCodec: st.OutputCodec, Err: st.Err, Progress: st.Progress, Records: records,
-		Created: st.Created, Ended: st.Ended, ChangedBy: st.ChangedBy}
+	return backend.RunRow{
+		ID:            st.Run,
+		Flow:          st.Flow,
+		Key:           st.Key,
+		Status:        st.Status,
+		Pin:           st.Pin,
+		Version:       st.Version,
+		PrevPin:       st.PrevPin,
+		InputFP:       st.StartFP,
+		KeyHash:       st.KeyHash,
+		FirstInstance: st.FirstInstance,
+		Instance:      st.Instance,
+		Generation:    st.Generation,
+		Attempt:       st.Attempt,
+		Dry:           st.Dry,
+		Labels:        st.Labels,
+		DueAt:         st.DueAt,
+		CancelAsked:   st.CancelAsked,
+		BodyTries:     st.BodyTries,
+		BodyDefinite:  st.BodyDefinite,
+		BodyUnsure:    st.BodyUnsure,
+		Declines:      st.Declines,
+		NeedsKey:      st.NeedsKey,
+		Waits:         st.Waits,
+		Parent:        st.Parent,
+		Output:        st.Output,
+		OutputCodec:   st.OutputCodec,
+		Err:           st.Err,
+		Progress:      st.Progress,
+		Records:       records,
+		Created:       st.Created,
+		Ended:         st.Ended,
+		ChangedBy:     st.ChangedBy,
+	}
 }
 
 // rowOf is a run's RunRow from its loaded state.
 func rowOf(st *journal.RunState, m *rowMeta) backend.RunRow {
 	r := stateRow(st, len(st.Calls)+len(st.Signals))
-	r.KeepKey, r.LibraryKey, r.Tick, r.Queue, r.Priority, r.Source = m.keepKey, m.library, fromNanos(m.tick), m.queue, int(m.priority), m.source
+	r.KeepKey, r.LibraryKey, r.Queue, r.Priority = m.keepKey, m.library, m.queue, int(m.priority)
+	r.Source, r.Tick = m.source, fromNanos(m.tick)
 	if st.Status == journal.RunRunning {
 		r.LeaseEnd, r.Node = fromNanos(m.leaseUntil), m.holder
 	}
@@ -249,8 +278,9 @@ func rowOf(st *journal.RunState, m *rowMeta) backend.RunRow {
 // rowCols are the columns a read of the runs table as r takes to build a RunRow
 // (scanRow). The last is the text of the key the run waits for.
 func (s *Store) rowCols() string {
-	return "r.id, r.flow, r.run_key, r.keep_key, r.library, r.status, r.queue, r.rank, r.lease_until, r.holder, r.source, r.tick, r.pruned, r.state," +
-		" (SELECT k.lkey FROM {limits} k WHERE k.key_hash = r.blocked)"
+	return `r.id, r.flow, r.run_key, r.keep_key, r.library, r.status, r.queue, r.rank,
+	r.lease_until, r.holder, r.source, r.tick, r.pruned, r.state,
+	(SELECT k.lkey FROM {limits} k WHERE k.key_hash = r.blocked)`
 }
 
 // scanRow reads one row of rowCols into a RunRow, from the state blob
@@ -264,7 +294,8 @@ func scanRow(sc scanner) (backend.RunRow, error) {
 		holder, source, full sql.NullString
 		blob                 []byte
 	)
-	if err := sc.Scan(&id, &r.Flow, &r.Key, &keep, &lib, &status, &r.Queue, &prio, &lease, &holder, &source, &tick, &pr, &blob, &full); err != nil {
+	if err := sc.Scan(&id, &r.Flow, &r.Key, &keep, &lib, &status, &r.Queue, &prio,
+		&lease, &holder, &source, &tick, &pr, &blob, &full); err != nil {
 		return r, err
 	}
 	r.ID, r.Status = workflow.RunID(id), journal.RunStatus(status)

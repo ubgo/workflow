@@ -94,26 +94,38 @@ func (x *sqlTx) lockTrees(roots ...journal.RunID) (bool, error) {
 	return true, x.lockLevels(levels, walked)
 }
 
+// lockPartsSQL and lockGroupsSQL lock the open groups of the parents %s stands for:
+// their parts, and then the groups.
+const (
+	lockPartsSQL = `SELECT p.parent
+	FROM {group_parts} p
+	JOIN {groups} g ON g.parent = p.parent AND g.grp_hash = p.grp_hash
+	WHERE p.parent IN (%s) AND g.closed = 0
+	ORDER BY p.parent, p.grp_hash, p.part
+	FOR UPDATE OF p`
+	lockGroupsSQL = `SELECT parent
+	FROM {groups}
+	WHERE parent IN (%s) AND closed = 0
+	ORDER BY parent, grp_hash
+	FOR UPDATE`
+)
+
 // lockLevels locks runs in the lock order, by their depth from 1 on; walked[d]
 // are the runs at depth d whose children are among those at d+1. Depth 0 is the
 // caller's to lock.
 func (x *sqlTx) lockLevels(levels, walked map[int][]string) error {
-	s := x.s
-	if !s.pg() {
+	if !x.s.pg() {
 		return nil
 	}
-	g, gp := s.name(tblGroups), s.name(tblGroupParts)
 	for d := len(levels) - 1; d >= 1; d-- {
 		if err := x.lockRuns(runIDs(levels[d])); err != nil {
 			return err
 		}
-		// The group rows of the runs one level up, whose children these are:
-		// the parts, then the groups.
-		if err := x.lockIDs("SELECT p.parent FROM "+gp+" p JOIN "+g+" g ON g.parent = p.parent AND g.grp_hash = p.grp_hash WHERE p.parent IN (%s) AND g.closed = 0"+
-			" ORDER BY p.parent, p.grp_hash, p.part"+s.forUpdate()+" OF p", walked[d-1]); err != nil {
+		// Next the groups these runs are in: those of the runs one level up.
+		if err := x.lockIDs(lockPartsSQL, walked[d-1]); err != nil {
 			return err
 		}
-		if err := x.lockIDs("SELECT parent FROM "+g+" WHERE parent IN (%s) AND closed = 0 ORDER BY parent, grp_hash"+s.forUpdate(), walked[d-1]); err != nil {
+		if err := x.lockIDs(lockGroupsSQL, walked[d-1]); err != nil {
 			return err
 		}
 	}
@@ -123,28 +135,15 @@ func (x *sqlTx) lockLevels(levels, walked map[int][]string) error {
 // byParent is each of the runs under the run it is a child of.
 func (x *sqlTx) byParent(ids []journal.RunID) (map[string][]string, error) {
 	out := map[string][]string{}
-	for part := range slices.Chunk(ids, lockChunk) {
-		args := make([]any, len(part))
-		for i, id := range part {
-			args[i] = string(id)
-		}
-		rows, err := x.queryRows("SELECT id, parent FROM {runs} WHERE id IN ("+marks(len(part))+") AND parent IS NOT NULL", args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id, parent string
-			if err := rows.Scan(&id, &parent); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
+	err := inChunks(ids, func(in string, args []any) error {
+		runs, err := queryAll(x, scanTwo, "SELECT id, parent FROM {runs} WHERE id IN ("+in+") AND parent IS NOT NULL", args...)
+		for _, r := range runs {
+			id, parent := r[0], r[1]
 			out[parent] = append(out[parent], id)
 		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+		return err
+	})
+	return out, err
 }
 
 // eachChild calls fn with every live child of parents. It is one statement
@@ -153,29 +152,20 @@ func (x *sqlTx) byParent(ids []journal.RunID) (map[string][]string, error) {
 // from the average over the table, and once one parent has most of the runs
 // it reads the whole table for every run that ends, children or none.
 func (x *sqlTx) eachChild(parents []string, fn func(id, status string)) error {
-	for part := range slices.Chunk(parents, lockChunk) {
-		args := make([]any, len(part))
-		for i, id := range part {
-			args[i] = id
+	return inChunks(parents, func(in string, args []any) error {
+		q := "SELECT id, status FROM {runs} WHERE parent IN (" + in + ") AND status NOT IN " + endedStatuses + " AND pruned = 0"
+		children, err := queryAll(x, scanTwo, q, args...)
+		for _, c := range children {
+			fn(c[0], c[1])
 		}
-		rows, err := x.queryRows("SELECT id, status FROM {runs} WHERE parent IN ("+
-			strings.TrimSuffix(strings.Repeat("?, ", len(part)), ", ")+") AND status NOT IN ('done', 'cancelled') AND pruned = 0", args...)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var id, status string
-			if err := rows.Scan(&id, &status); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			fn(id, status)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return err
-		}
-	}
-	return nil
+		return err
+	})
+}
+
+// scanTwo reads the two text columns of a row.
+func scanTwo(sc scanner) (v [2]string, err error) {
+	err = sc.Scan(&v[0], &v[1])
+	return v, err
 }
 
 // lockFirst locks runs of any depths in one walk of the lock order: trees each
@@ -273,31 +263,15 @@ func (x *sqlTx) lockRuns(ids []journal.RunID) error {
 // lockIDs runs a locking select over ids, sorted, in chunks; q holds one
 // %s for the placeholder list.
 func (x *sqlTx) lockIDs(q string, ids []string) error {
-	ids = slices.Clone(ids)
-	slices.Sort(ids)
-	for len(ids) > 0 {
-		n := min(lockChunk, len(ids))
-		part := ids[:n]
-		ids = ids[n:]
-		marks := make([]string, len(part))
-		args := make([]any, len(part))
-		for i, id := range part {
-			marks[i], args[i] = "?", id
-		}
-		rows, err := x.queryRows(strings.Replace(q, "%s", strings.Join(marks, ", "), 1), args...)
+	return inChunks(slices.Sorted(slices.Values(ids)), func(in string, args []any) error {
+		rows, err := x.queryRows(strings.Replace(q, "%s", in, 1), args...)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
+		for rows.Next() { // reading a row is what waits for its lock
 		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-	}
-	return nil
+		return errors.Join(rows.Err(), rows.Close())
+	})
 }
 
 // lockChildren locks ahead for the starts of children whose keys name runs: a
