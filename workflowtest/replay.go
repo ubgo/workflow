@@ -98,6 +98,10 @@ func (s replaySettings) open(ctx context.Context, h History, codec string, what 
 //
 // A failed run is compared up to the call it failed on. What a body returns
 // after its last saved call is never compared.
+//
+// A replay has no list of the compensations that a run owes from its earlier
+// attempts, nor those attempts, so code that no longer makes an owed refund
+// passes the replay and stops in production as changed.
 func Replay(ctx context.Context, defs []workflow.Definition, histories []History, opts ...ReplayOption) []Divergence {
 	var set replaySettings
 	for _, o := range opts {

@@ -309,6 +309,8 @@ Give it the very slice you give `Register`, with every version, and give `Replay
 
 [Versions](../concepts/versions.md) shows how to make such a change with both bodies side by side. Do not make the gate green by saving the histories again: the old files stand for runs that are still waiting. An empty folder fails the gate as well.
 
+The gate does not see what a run did before its last reset. When the run gave money back then, it has to make that refund again. Code that no longer makes it passes the gate, and stops the run as changed in production.
+
 ## Does the host have what the flow needs?
 
 [`workflowtest.Requires`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Requires) fails a test when a flow or a schedule needs something your production host does not have, such as a schedule on a host that fires none. Give it what your engine says of itself:
