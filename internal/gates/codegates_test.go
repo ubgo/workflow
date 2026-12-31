@@ -44,9 +44,7 @@ var longFuncs = map[string]long{}
 // sleepsInTests is how many time.Sleep calls the tests of a directory may hold.
 // A sleep makes a test slow and, on a loaded machine, wrong: wait for the thing
 // itself, or use clock.Fake. The numbers only go down.
-var sleepsInTests = map[string]int{
-	"sqlstore/enginetest": 11,
-}
+var sleepsInTests = map[string]int{}
 
 // ownContexts lists the functions of library packages that make a context of
 // their own, and why the caller's does not do.
