@@ -146,14 +146,28 @@ func TestADeadEndTouchesNoOtherChild(t *testing.T) {
 }
 
 // TestADeadEndPassesOverARestartedChild: live children that another call of
-// the parent started since are not the dead run's to cancel, few or many.
+// the parent started since are not the dead run's to cancel, few or many, also when each
+// has a live child of its own and a walk looks at 200 such runs.
 func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
-		for _, n := range []int{3, 250} {
+		for _, c := range []struct {
+			n     int
+			below bool
+		}{{3, false}, {250, false}, {250, true}} {
+			n := c.n
 			r := newDeadRig(t, e)
 			top := r.running(nil)
-			r.spawn(top, "m#0", n, nil)
+			kids := r.spawn(top, "m#0", n, nil)
 			runs := e.Table(r.loc, "runs")
+			for _, id := range kids {
+				if !c.below {
+					break
+				}
+				q := "UPDATE " + runs + " SET parent = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+				if _, err := r.s.DB().ExecContext(r.ctx, q, string(id), string(r.create("plan"))); err != nil {
+					t.Fatal(err)
+				}
+			}
 			rows, err := r.s.DB().QueryContext(r.ctx, "SELECT id, state FROM "+runs+" WHERE flow = 'kids'")
 			if err != nil {
 				t.Fatal(err)
@@ -180,7 +194,7 @@ func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 				r.other(0)
 			}
 			if s, live := r.status(top.Row.ID), r.countRuns("flow = 'kids' AND status = 'queued'"); s != journal.RunCancelled || live != n {
-				t.Errorf("the dead run is %s and %d of its %d children live; want cancelled, and all", s, live, n)
+				t.Errorf("the dead run is %s and %d of its %d children live (each with a child: %v); want cancelled, and all", s, live, n, c.below)
 			}
 		}
 	})

@@ -22,7 +22,9 @@ import (
 //  5. A run that nobody can read is passed over. The others are cancelled, but not those
 //     above it: they wait, held down, and with them the dead run, until it can be read.
 //     A newer release may have written it, and would run it under a parent that ended.
-//     A walk knows those that the ones before it met, and looks at others in their place.
+//     A walk knows those that the ones before it met, and looks at others in their place,
+//     as it does for runs that another call started since. A claim goes on so for
+//     deadBudget, and the next one begins again: with very many of them some stay unseen.
 //
 // So runs are cancelled before the ones above them. That shows nowhere: no claim
 // takes the dead run, nor one held down. And it loses nothing: a worker that was only
@@ -69,7 +71,7 @@ func (c deadCall) started(st *journal.RunState) bool {
 // end ends the family; done is false when the time was spent before that.
 func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err error) {
 	for {
-		known := len(f.bad)
+		known := len(f.bad) + len(f.other)
 		t, err := f.walk(ctx)
 		if err != nil || t == nil {
 			return err == nil, err
@@ -96,8 +98,8 @@ func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err
 			}
 		}
 		if f.asked+len(f.other) == before {
-			if t.moreBelow && len(f.bad) > known && !spent() {
-				continue // the next walk looks at others in the place of these
+			if t.moreBelow && len(f.bad)+len(f.other) > known && !spent() {
+				continue // the next walk looks at others in the place of those this one passed over
 			}
 			if len(f.bad) > 0 {
 				return false, f.bad.err()
