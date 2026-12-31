@@ -705,7 +705,8 @@ func TestAPlanNamesAPrunedGenerationOfAChild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if notes := strings.Join(p.Notes, "\n"); strings.Contains(notes, "child k#0: generation 1 of attempt 1 was pruned, and something it did stands or may") != stood {
+		if notes := strings.Join(p.Notes, "\n"); strings.Contains(notes, "child k#0: generation 1 of attempt 1 was pruned, and something it did stands or may") != stood ||
+			strings.Contains(notes, "A child of it that was deleted starts as a new one") != stood {
 			t.Errorf("something stood %v, and the plan says %q", stood, notes)
 		}
 	}

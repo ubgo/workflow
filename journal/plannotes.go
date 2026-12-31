@@ -323,7 +323,8 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		}
 		if s.Pruned {
 			notes = append(notes, fmt.Sprintf("generation %d of attempt %d was pruned, and something it did stands or may: "+
-				"with the input it had it is asked for under the same keys, and with another it is made beside that", s.Generation, s.Attempt))
+				"with the input it had its own calls are asked for under the same keys, and with another they are made beside that. "+
+				"A child of it that was deleted starts as a new one, and does all once more under new keys", s.Generation, s.Attempt))
 			continue
 		}
 		g, r := s.in, s.Record
