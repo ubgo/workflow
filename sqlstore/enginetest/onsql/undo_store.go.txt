@@ -8,3 +8,5 @@ import (
 type testStore = journal.InlineStore
 
 func newStore() testStore { return memory.New().Inline() }
+
+func closeStore(s testStore) { memory.CloseStore(s) }

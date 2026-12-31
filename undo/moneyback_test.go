@@ -300,6 +300,7 @@ func (st *story) after(ctx workflow.Ctx, who string, err error) error {
 // what is wrong, "" for nothing.
 func (st *story) play() string {
 	ctx, store := context.Background(), newStore()
+	defer closeStore(store)
 	card := workflow.Define("card", func(ctx workflow.Ctx, _ string) (string, error) { return "", st.pay(ctx) })
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, _ string) (string, error) {
 		if st.payer == "parcel" {

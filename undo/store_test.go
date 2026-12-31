@@ -7,3 +7,6 @@ import "github.com/ubgo/workflow/journal"
 type testStore = *journal.MemoryJournal
 
 func newStore() testStore { return journal.NewMemoryJournal() }
+
+// closeStore ends the use of a store: one in SQL holds a file open.
+func closeStore(testStore) {}

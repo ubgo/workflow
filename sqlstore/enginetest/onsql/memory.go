@@ -58,6 +58,17 @@ func New(opts ...Option) *Backend {
 // Inline is the store RunInline takes.
 func (b *Backend) Inline() journal.InlineStore { return b.s }
 
+// CloseStore closes the SQLite file of a store Inline gave. On Postgres it does
+// nothing, for there the stores share one pool.
+func CloseStore(s journal.InlineStore) {
+	if os.Getenv(enginetest.EnvPostgres) != "" {
+		return
+	}
+	if err := s.(*sqlstore.Store).DB().Close(); err != nil {
+		panic(err)
+	}
+}
+
 func open(so []sqlstore.Option) (*sqlstore.Store, error) {
 	dir, err := os.MkdirTemp(os.Getenv(EnvDir), "runs")
 	if err != nil {
