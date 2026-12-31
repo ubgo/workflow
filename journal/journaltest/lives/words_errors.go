@@ -109,7 +109,9 @@ func (m *wordLife) asHost(err error) error {
 		return pick(m.r, err, fmt.Errorf("the bank: %w", err), errors.Join(err, errCard), workflow.Permanent(errCard), error(saidBy{"no money", true}),
 			errors.Join(saidBy{"no money", true}, errCard))
 	}
-	return pick(m.r, err, errDown, errors.Join(err, errDown), error(saidBy{"no answer", false}), fmt.Errorf("%w: %w", errDown, saidBy{"no answer", false}))
+	return pick(m.r, err, errDown, errors.Join(err, errDown), error(saidBy{"no answer", false}), fmt.Errorf("%w: %w", errDown, saidBy{"no answer", false}),
+		// the no of another card stands beside it, and speaks for itself alone
+		errors.Join(saidBy{"no answer", false}, workflow.Permanent(errCard)), errors.Join(workflow.Permanent(errCard), saidBy{"no answer", false}))
 }
 
 // joinedCalls makes both calls, gives back what the bank told of when one failed, and joins

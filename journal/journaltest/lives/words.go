@@ -797,7 +797,7 @@ func (m *wordLife) undoInBetween() {
 	res, err := m.runUndo()
 	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
 	if err != nil {
-		isBack := m.undos || m.codecs != nil // some of it may be
+		isBack := m.undos || m.codecs != nil && !errors.Is(err, undo.ErrNotCovered) // some of it may be; a refusal moved nothing
 		m.unclear, m.isBlurred = m.unclear || isBack, m.isBlurred || isBack
 		return
 	}
