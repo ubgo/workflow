@@ -261,8 +261,9 @@ func prunedRun(row backend.RunRow) error {
 // [workflow.Group.Done]). Until then it stands beside its parent, also when the parent
 // has used its failure already. Such a child is repaired through the parent
 // (RunRow.Parent), a detached one too: Resume and Reset of the child alone are refused,
-// and the error names the call to reset the parent from. A detached child whose parent
-// was cancelled, went on with ContinueAsNew or is pruned is reset alone.
+// and the error names the call to reset the parent from. Two are reset alone: one of a
+// Spawn whose other children are still at work, and a detached one whose parent was
+// cancelled, went on with ContinueAsNew or is pruned.
 //
 // When some runs of the page cannot be read it returns the others, and a
 // *backend.DamagedError that names them. It returns ErrUnsupported when the backend
