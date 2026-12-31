@@ -220,9 +220,15 @@ func (s *suite) resumeChanged(run string) {
 	}
 }
 
-// resume is an operator's resume of a stopped run, which no pass holds.
+// resume is an operator's resume of a stopped run, which no pass holds. A run whose
+// attempt saved no call has nothing to go on over: it is reset from its body, as the
+// refusal of a resume says.
 func (s *suite) resume(v journal.View) {
 	s.Helper()
+	if len(v.Records) == 0 {
+		s.mustReset(string(v.Run), journal.ResetRequest{From: journal.FromBody})
+		return
+	}
 	ctx := context.Background()
 	if h := s.host(); h != nil {
 		if err := h.Resume(ctx, workflow.RunRef{ID: v.Run}); err != nil {
