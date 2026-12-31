@@ -168,8 +168,7 @@ func (x *sqlTx) nodes(flow string) ([]nodeRow, error) {
 // it does not stop the flow for the others.
 func (s *Store) readServed(ctx context.Context, flow, node, served string) (f backend.ServedFlow, ok bool) {
 	if err := json.Unmarshal([]byte(served), &f); err != nil {
-		s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a worker's row could not be read",
-			slog.String("node", node), slog.String("flow", flow), slog.String("error", err.Error()))
+		s.warnUnread(ctx, "sqlstore: a worker's row could not be read", err, slog.String("node", node), slog.String("flow", flow))
 		return f, false
 	}
 	return f, true

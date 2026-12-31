@@ -41,6 +41,7 @@ type Store struct {
 	listening atomic.Int64
 	nodeRows  time.Duration // WithNodeRows
 	log       *slog.Logger  // WithLogger
+	unread    unreadRows
 }
 
 // Open returns the store in db, whose SQL dialect is d: pg.Dialect{} or

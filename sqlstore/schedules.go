@@ -251,8 +251,8 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 		}
 		out = append(out, p.rows...)
 		for _, u := range p.unread {
-			b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a due schedule could not be read and starts nothing",
-				slog.String("flow", u.flow), slog.String("schedule", u.name), slog.String("error", u.err.Error()))
+			b.s.warnUnread(ctx, "sqlstore: a due schedule could not be read and starts nothing", u.err,
+				slog.String("flow", u.flow), slog.String("schedule", u.name))
 		}
 		if len(p.unread) == 0 || n < 0 {
 			return out, nil

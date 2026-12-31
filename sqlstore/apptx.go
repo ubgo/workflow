@@ -45,9 +45,7 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRu
 		}
 		return err
 	})
-	if uniqueViolation(err) {
-		err = fmt.Errorf("%w (%v)", errTakenKey, err)
-	}
+	err = keyTaken(err)
 	// ctx may be over while the app's transaction goes on: what was written then
 	// must still go, or the app's commit starts a run it was told it has not.
 	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWithin)
@@ -67,6 +65,15 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRu
 // errTakenKey is what StartTx says when each try lost the key to another run, which
 // had ended and freed it again by the next.
 var errTakenKey = errors.New("sqlstore: other transactions start runs under the same key all the time: start it again")
+
+// keyTaken is what a caller of StartTx reads when the last try was lost to another
+// run of the key too. err stays in it: ctx may have ended between two tries.
+func keyTaken(err error) error {
+	if !uniqueViolation(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errTakenKey, err)
+}
 
 // undoWithin bounds the end of StartTx's savepoint, which no ctx of the caller
 // bounds: it waits for no lock.
