@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -223,7 +224,7 @@ var brokenNext = map[string]struct {
 	}, false, 0},
 	"panics before next": {func(context.Context, workflow.StartRequest, startNext) (workflow.RunRef, error) {
 		panic("before next")
-	}, false, 0},
+	}, false, 1},
 	"refuses": {func(context.Context, workflow.StartRequest, startNext) (workflow.RunRef, error) {
 		return workflow.RunRef{}, errBlocked
 	}, true, 0},
@@ -284,7 +285,8 @@ func TestChildOfABrokenInterceptor(t *testing.T) {
 }
 
 // Once next is entered, what a tick made counts and not what the interceptor
-// says after it; before that, whatever goes wrong starts nothing.
+// says after it. Before that, an interceptor that says no, or forgets next, starts
+// nothing, and one that panics leaves the tick due: it is made the next time.
 func TestTickOfABrokenInterceptor(t *testing.T) {
 	for name, c := range brokenNext {
 		t.Run(name, func(t *testing.T) {
@@ -297,6 +299,9 @@ func TestTickOfABrokenInterceptor(t *testing.T) {
 				if n := len(r.runsOf("sf-beat")); n != c.ticks+minute {
 					t.Fatalf("%d runs after %d minutes, want %d", n, minute+1, c.ticks+minute)
 				}
+			}
+			if said := strings.Contains(r.log.String(), "schedule tick failed; it is tried again"); said != (name == "panics before next") {
+				t.Errorf("the log says that a tick is tried again: %v\n%s", said, r.log)
 			}
 		})
 	}

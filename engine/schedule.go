@@ -232,7 +232,7 @@ func (w *Worker) fireDue(ctx context.Context) (n int, failed error) {
 				failed = errors.Join(failed, err)
 			}
 			if ctx.Err() == nil {
-				w.e.logf(slog.LevelWarn, "schedule tick failed", "flow", r.Def.Flow, "schedule", r.Def.Name, "err", err)
+				w.e.logf(slog.LevelWarn, "schedule tick failed; it is tried again", "flow", r.Def.Flow, "schedule", r.Def.Name, "err", err)
 			}
 			continue
 		}
@@ -284,9 +284,10 @@ func (r *tickRefusal) Unwrap() error { return r.err }
 // every start goes: the schedule made the tick's key, so the
 // interceptors read the library's origin, and what they may change is the
 // run's labels, source, queue and priority, as for a child. A refusal, or an
-// interceptor that returns without calling next, is a *tickRefusal; once
-// next is entered the tick's own result counts, whatever the interceptor
-// returns after it.
+// interceptor that returns without calling next, is a *tickRefusal. A panic before
+// next, and an error of an interceptor that was stopped with its worker, are none:
+// the tick is tried again. Once next is entered the tick's own result counts,
+// whatever the interceptor returns after it.
 func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.Time) (id workflow.RunID, existing bool, err error) {
 	nr, err := e.tickRun(ctx, d, t)
 	if err != nil {
@@ -307,6 +308,8 @@ func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.T
 		return "", false, err // it says what panicked
 	case reached:
 		return id, existing, made
+	case errors.Is(err, errPanicked), err != nil && ctx.Err() != nil:
+		return "", false, err
 	case err == nil:
 		err = fmt.Errorf("%w: a StartInterceptor returned without calling next for a tick of %s", workflow.ErrMisuse, d.Name)
 	}

@@ -90,9 +90,11 @@ func Hook(h ...workflow.Hooks) Option {
 // a flow, Call and Spawn, and the ticks of schedules. Use them for rules that
 // hold for all starts: refuse some, or add labels or a source. The first one is
 // the outermost. An error it returns refuses the start: a child that is refused
-// fails the call that asked for it, and a tick starts nothing. It must call next
-// to go ahead, and next creates the run once however often it is called. For a
-// child or a tick it can change only labels, source, queue and priority.
+// fails the call that asked for it, and a tick starts nothing. A panic refuses
+// nothing: a pass that starts a child is given back, and a tick is tried again. It
+// must call next to go ahead, and next creates the run once however often it is
+// called. For a child or a tick it can change only labels, source, queue and
+// priority.
 func InterceptStart(fns ...workflow.StartInterceptor) Option {
 	return optionFunc(func(o *options) { o.startIntercept = append(o.startIntercept, fns...) })
 }
