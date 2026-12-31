@@ -45,6 +45,53 @@ func TestARunTooLargeToPruneStopsNoOther(t *testing.T) {
 	}
 }
 
+// The step that was cut off at a slow run gave the runs beside it back. When another
+// client has the slow one by the time it is tried alone, the prune goes on with the
+// others (Postgres).
+func TestASlowRunThatIsHeldStopsNoOther(t *testing.T) {
+	r := newPruneRig(t, enginetest.PostgresOnly(t))
+	r.done("", false)
+	r.clk.Advance(time.Minute)
+	slow := r.done("", false)
+	r.clk.Advance(time.Minute)
+	cloneRun(t, r.s, r.loc+"runs", string(r.done("", false)), 20)
+	r.clk.Advance(time.Minute)
+	atIt, _ := stopWrites(t, r.ctx, r.s.DB(), r.loc, "BEFORE DELETE", "WHEN (OLD.id = '"+string(slow)+"')")
+
+	type answer struct {
+		n   int
+		err error
+	}
+	pruned := make(chan answer, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
+		defer cancel()
+		n, err := r.be.Prune(ctx, backend.PruneRequest{Before: r.clk.Now(), N: 500})
+		pruned <- answer{n, err}
+	}()
+	atIt()
+
+	tx, err := r.s.DB().BeginTx(r.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	held := make(chan error, 1)
+	go func() { // it waits for the step, and has the row as soon as that is cut off
+		_, err := tx.ExecContext(r.ctx, "SELECT id FROM "+r.loc+"runs WHERE id = $1 FOR UPDATE", string(slow))
+		held <- err
+	}()
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	if got := <-pruned; got.err != nil || got.n != 22 {
+		t.Fatalf("beside a slow run that another client holds the prune took %d runs (%v), want the other 22", got.n, got.err)
+	}
+	if n := r.countRuns("id = '" + string(slow) + "'"); n != 1 {
+		t.Fatalf("%d rows of the slow run, want 1", n)
+	}
+}
+
 // A step of a prune takes a bounded number of runs, and fewer when each takes long
 // (Postgres, where a trigger can note the transaction of each delete).
 func TestAStepOfAPruneIsShort(t *testing.T) {
