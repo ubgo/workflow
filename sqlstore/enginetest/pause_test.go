@@ -3,6 +3,8 @@ package enginetest_test
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -216,5 +218,56 @@ func TestAPauseHoldsUpOnlyItsOwnStarts(t *testing.T) {
 	}
 	if cs, _, err := be.Claim(ctx, claimOf("reports", 1)); err != nil || len(cs) != 0 {
 		t.Fatalf("a claim took %d runs of the paused flow, %v: the pause did not see the start it waited for", len(cs), err)
+	}
+}
+
+// TestAPauseAndChildStartsMeetNoDeadlock (Postgres): two parents start children in the
+// default queue while it is paused and unpaused. A start locks its parent, and a pause
+// writes the parent's row, so a start that asked for the lock of its queue after that of
+// its parent would close a circle with the pause.
+func TestAPauseAndChildStartsMeetNoDeadlock(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	be := e.Open(t, e.Loc(t)).Backend()
+	const kids = 60
+	before := enginetest.Deadlocks()
+	var starts, pauses sync.WaitGroup
+	for range 2 {
+		p := planRun()
+		if _, err := be.Create(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		c := claimID(t, ctx, be, p.ID)[p.ID]
+		putChildCall(t, ctx, be, c, "kids#0", journal.KindSpawn)
+		starts.Go(func() {
+			for i := range kids {
+				kid := childRun(c, "kids#0", "kid-"+string(p.ID)+"-"+strconv.Itoa(i), kids, i)
+				if _, err := be.Create(ctx, kid); err != nil {
+					t.Errorf("start child %d: %v", i, err)
+					return
+				}
+			}
+		})
+	}
+	over := make(chan struct{})
+	pauses.Go(func() {
+		for on := true; ; on = !on {
+			select {
+			case <-over:
+				return
+			default:
+			}
+			if err := be.SetPaused(ctx, backend.PauseTarget{}, on); err != nil {
+				t.Errorf("pause %v: %v", on, err)
+				return
+			}
+		}
+	})
+	starts.Wait()
+	close(over)
+	pauses.Wait()
+	if n := enginetest.Deadlocks() - before; n != 0 {
+		t.Fatalf("%d deadlocks: a start of a child takes a pause lock after a row", n)
 	}
 }

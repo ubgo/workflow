@@ -319,20 +319,30 @@ func created(id workflow.RunID, bg journal.Begun) backend.Created {
 
 // lockStartPauses takes the pause locks of the runs a write is about to make, for one
 // that locks a row before it makes the first: a parent's, or that of a limit key. For
-// the others openStart takes them, in a statement that also reads the time. A queue
-// that only the flow's row knows is locked later (pausedFor).
+// the others openStart takes them, in a statement that also reads the time. The queue ""
+// is the default one, which can be paused like any other.
 func (x *sqlTx) lockStartPauses(runs []backend.NewRun) error {
 	early := len(runs) > 1
 	var targets []string
 	for _, nr := range runs {
 		early = early || nr.Parent != nil || slices.ContainsFunc(nr.Limits, func(k journal.LimitKey) bool { return k.SkipWhenFull })
-		targets = append(targets, flowPause(nr.Flow))
-		if nr.Queue != "" {
-			targets = append(targets, queuePause(nr.Queue))
-		}
+		targets = append(targets, flowPause(nr.Flow), queuePause(nr.Queue))
 	}
-	if !early {
+	if !early || !x.s.pg() {
 		return nil
+	}
+	for _, nr := range runs {
+		if nr.Queue != "" || nr.Version > 0 && !nr.FlowDefaults {
+			continue
+		}
+		p, err := x.pinFor(nr) // the flow's row may name the queue
+		if errors.Is(err, journal.ErrUnsupported) {
+			continue // create says so, if it needs the pin
+		}
+		if err != nil {
+			return err
+		}
+		targets = append(targets, queuePause(p.run.Queue))
 	}
 	return x.lockPausesShared(targets...)
 }
