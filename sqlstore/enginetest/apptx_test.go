@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -327,6 +329,59 @@ func TestStartTxNeedsOneConnection(t *testing.T) {
 				}
 			case <-time.After(12 * time.Second):
 				t.Fatal("StartTx is blocked past its own deadline")
+			}
+		}
+	})
+}
+
+// TestAFailedSettleTxLeavesNothing: the settle of a child fails at the row of the child,
+// or at that of its parent. The app goes on with its transaction and commits: its own row
+// is there, and nothing of the settle.
+func TestAFailedSettleTxLeavesNothing(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		loc := e.Loc(t)
+		s := e.Open(t, loc)
+		be, db := s.Backend(), s.DB()
+		app, runs := e.Table(loc, "app_orders"), e.Table(loc, "runs")
+		exec := func(q string) {
+			t.Helper()
+			if _, err := db.ExecContext(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exec("CREATE TABLE " + app + " (id INTEGER)")
+		parent, kid := startFamily(t, ctx, be)
+		refuse, allow := "CREATE TRIGGER no_write BEFORE UPDATE ON "+runs+" WHEN OLD.id = '%s' BEGIN SELECT RAISE(ABORT, 'no write'); END", "DROP TRIGGER no_write"
+		if e.Name == "postgres" {
+			refuse, allow = "ALTER TABLE "+runs+" ADD CONSTRAINT no_write CHECK (id <> '%s') NOT VALID", "ALTER TABLE "+runs+" DROP CONSTRAINT no_write"
+		}
+		for i, id := range []workflow.RunID{kid.Row.ID, parent} {
+			exec(fmt.Sprintf(refuse, id))
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO "+app+" (id) VALUES (1)"); err != nil {
+				t.Fatal(err)
+			}
+			cs, err := be.SettleTx(ctx, tx, kid.Lease, journal.Settlement{Run: kid.Row.ID, Status: journal.RunDone, Output: []byte(`1`), Codec: "json"})
+			if err == nil || !strings.Contains(err.Error(), "no_write") && !strings.Contains(err.Error(), "no write") || len(cs) != 0 {
+				t.Errorf("setting: the settle answers %v, %v; want the error of the refused row", cs, err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Errorf("row %d refused: the app's commit: %v", i, err)
+			}
+			exec(allow)
+			var n int
+			if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+app).Scan(&n); err != nil || n != i+1 {
+				t.Errorf("row %d refused: %d rows of the app, %v; want %d", i, n, err, i+1)
+			}
+			for id, want := range map[workflow.RunID]workflow.RunStatus{kid.Row.ID: journal.RunRunning, parent: journal.RunWaiting} {
+				if r, err := be.Get(ctx, workflow.RunRef{ID: id}); err != nil || r.Status != want {
+					t.Errorf("row %d refused: run %s is %s, %v; want %s", i, id, r.Status, err, want)
+				}
 			}
 		}
 	})

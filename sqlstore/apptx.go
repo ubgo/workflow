@@ -33,8 +33,8 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRu
 	if tx == nil {
 		return nil, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
 	}
-	ctx = b.s.whole(ctx)
-	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+startPoint); err != nil {
+	p, err := b.s.savepoint(ctx, tx)
+	if err != nil {
 		return nil, err
 	}
 	// Another transaction may have made a run under one of the keys and committed
@@ -45,27 +45,21 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRu
 			return err
 		})
 		if uniqueViolation(err) {
-			if _, back := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+startPoint); back != nil {
+			if back := p.back(ctx); back != nil {
 				return back
 			}
 		}
 		return err
 	})
 	err = keyTaken(err)
-	// ctx may be over while the app's transaction goes on: what was written then
-	// must still go, or the app's commit starts a run it was told it has not.
-	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWithin)
-	defer cancel()
-	if err != nil || !slices.ContainsFunc(out, func(c backend.Created) bool { return !c.Existing }) {
-		if _, back := tx.ExecContext(after, "ROLLBACK TO SAVEPOINT "+startPoint); back != nil {
-			return nil, errors.Join(err, ignoreDone(back))
-		}
+	made := err == nil && slices.ContainsFunc(out, func(c backend.Created) bool { return !c.Existing })
+	if failed := p.end(ctx, made); failed != nil {
+		return nil, errors.Join(err, failed)
 	}
 	if err != nil {
-		out = nil
+		return nil, err
 	}
-	_, free := tx.ExecContext(after, "RELEASE SAVEPOINT "+startPoint)
-	return out, errors.Join(err, free)
+	return out, nil
 }
 
 // errTakenKey is what StartTx says when each try lost the key to another run, which
@@ -81,18 +75,63 @@ func keyTaken(err error) error {
 	return fmt.Errorf("%w: %w", errTakenKey, err)
 }
 
-// undoWithin bounds the end of StartTx's savepoint, which no ctx of the caller
-// bounds: it waits for no lock.
+// savepoint is a point in the transaction of an app, to which a call that writes
+// nothing goes back. The app can go on with the transaction then.
+type savepoint struct {
+	s  *Store
+	tx *sql.Tx
+}
+
+// pointName names the savepoint. An app that has one of the same name keeps it: a
+// savepoint hides an older one of its name until it is released.
+const pointName = "workflow_call"
+
+// undoWithin bounds the end of a savepoint, which no ctx of the caller bounds: it waits
+// for no lock.
 const undoWithin = 10 * time.Second
 
-// startPoint is the savepoint of StartTx. An app that has one of the same name
-// keeps it: a savepoint hides an older one of its name until it is released.
-const startPoint = "workflow_start"
+func (s *Store) savepoint(ctx context.Context, tx *sql.Tx) (savepoint, error) {
+	p := savepoint{s: s, tx: tx}
+	return p, p.exec(ctx, "SAVEPOINT ")
+}
+
+func (p savepoint) exec(ctx context.Context, do string) error {
+	_, err := p.tx.ExecContext(p.s.whole(ctx), do+pointName)
+	return err
+}
+
+// back undoes what was written since the savepoint, which stays.
+func (p savepoint) back(ctx context.Context) error { return p.exec(ctx, "ROLLBACK TO SAVEPOINT ") }
+
+// end releases the savepoint, and undoes first what was written since, unless keep. ctx
+// may be over while the app's transaction goes on: what was written must still go then,
+// or the app's commit saves what it was told is not there.
+func (p savepoint) end(ctx context.Context, keep bool) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWithin)
+	defer cancel()
+	if !keep {
+		if err := p.back(ctx); err != nil {
+			return ignoreDone(err)
+		}
+	}
+	return p.exec(ctx, "RELEASE SAVEPOINT ")
+}
 
 // SettleTx implements backend.TxBackend: the settlement commits with the
-// caller's own writes, or not at all. So do the changes it answers.
+// caller's own writes, or not at all. So do the changes it answers. After an error
+// nothing of it is in tx, which can go on.
 func (b *Backend) SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) (cs []journal.Change, err error) {
-	err = b.s.onTx(ctx, tx, func(x *sqlTx) error { cs, err = b.settle(x, lease, s); return err })
+	if tx == nil {
+		return nil, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
+	}
+	p, err := b.s.savepoint(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	err = b.s.onTx(ctx, tx, func(x *sqlTx) (err error) { cs, err = b.settle(x, lease, s); return err })
+	if failed := p.end(ctx, err == nil); failed != nil {
+		err = errors.Join(err, failed)
+	}
 	return committed(cs, err)
 }
 
