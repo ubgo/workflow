@@ -428,6 +428,12 @@ func (st *story) names(p *payment) (out []string) {
 // someStories is how many stories of a big table are played without WF_STORIES=all.
 const someStories = 2000
 
+// storiesOnSQL is how many stories of every table `task test:onsql` plays. Each story
+// opens a store of its own, a SQLite file or a set of tables on Postgres, and none is
+// closed before the tests end. The rules are the same on every store, so the whole table
+// is played in memory.
+const storiesOnSQL = 40
+
 // Whoever charged, whatever came after it and whoever gave it back: undo never gives back
 // what was given back, and names what it does not give back.
 func TestMoneyIsGivenBackOnce(t *testing.T) {
@@ -446,13 +452,16 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 		for _, how := range []string{"keyed", "unkeyed", "run"} {
 			t.Run(fmt.Sprintf("%s/%s/%d", c.payer, how, c.resets), func(t *testing.T) {
 				t.Parallel()
-				var some *rand.Rand
-				if os.Getenv("WF_STORIES") != "all" && c.least > someStories {
+				var some *rand.Rand // nil: every story is played
+				most := someStories
+				if os.Getenv("WFTEST_ONSQL_DIR") != "" {
+					most, some = storiesOnSQL, rand.New(rand.NewSource(1))
+				} else if os.Getenv("WF_STORIES") != "all" && c.least > someStories {
 					some = rand.New(rand.NewSource(1))
 				}
 				played, wrong := 0, map[string]int{}
 				shortest := map[string][]string{}
-				for want := []int{}; want != nil && (some == nil || played < someStories); played++ {
+				for want := []int{}; want != nil && (some == nil || played < most); played++ {
 					st := &story{want: want, any: some, payer: c.payer, how: how, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
 					if w := st.play(); w != "" {
 						if wrong[w]++; shortest[w] == nil || len(st.log) < len(shortest[w]) {
