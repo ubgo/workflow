@@ -68,6 +68,8 @@ result: "sent", error: <nil>
 
 Memory is gone when the process ends. That is right for tests and for work you can lose.
 
+This program ends its worker when the order is done. A worker that stays until the program is told to stop needs [a clean stop](#what-happens-at-a-stop-and-at-a-kill).
+
 ## The same on a file
 
 The SQL store is a module of its own, needs Go 1.25, and brings no driver:
