@@ -22,7 +22,7 @@ import (
 // written one of many ways (choices), a payment provider that says no, answers
 // late or loses its reply (this file), the shop's flows, in which any step may
 // fail (random_orders_flows_test.go), and an operator who resets, cancels, pauses
-// and signals at random, and otherwise does what the engine's refusals tell him to
+// and signals at random, and otherwise does what the engine's refusals tell them to
 // (random_orders_operator_test.go). Whatever they do, this holds:
 //
 //   - "twice": nothing is charged again while an earlier charge of it stands, but
@@ -102,7 +102,7 @@ type orderSim struct {
 	log      []string // the story so far
 	payments []*payment
 	answers  map[string]string       // by idempotency key: how the provider answered it for good, "ok" or "no"
-	alone    map[workflow.RunID]bool // runs the operator reset by themselves: what they charge is his own act
+	alone    map[workflow.RunID]bool // runs the operator reset by themselves: what they charge is their own act
 	kind     string                  // of the fault
 	fault    string                  // the first one; "": none
 	over     bool                    // it goes no further: the operator made a new order

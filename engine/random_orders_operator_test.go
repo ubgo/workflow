@@ -12,15 +12,15 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The operator of a story (see TestRandomOrdersOnTheEngine). He acts whenever the
-// workers have nothing to do. A question the engine asks him he answers with what
-// its words offer; at any other time he does something at random.
+// The operator of a story (see TestRandomOrdersOnTheEngine). They act whenever the
+// workers have nothing to do. A question the engine asks them they answer with what
+// its words offer; at any other time they do something at random.
 
-// maxSteps is how often he acts in one story.
+// maxSteps is how often they act in one story.
 const maxSteps = 14
 
 // live tells the story: up to maxSteps acts of the operator, until a rule did not
-// hold or he made a new order.
+// hold or they made a new order.
 func (s *orderSim) live() {
 	for step := range maxSteps {
 		if s.broken() || s.over {
