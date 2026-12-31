@@ -228,16 +228,12 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 					v, _ := refs.Load(i)
 					ref := v.(workflow.RunRef)
 					results[i].ref = ref
-					for ctx.Err() == nil {
+					if err := asked(ctx, func() bool {
 						info, err := eng.Info(ctx, ref)
-						if err != nil {
-							t.Error(err)
-							return
-						}
-						if info.Status == workflow.StatusFailed {
-							break
-						}
-						time.Sleep(time.Millisecond) // a poll of its own: until ends the test, which a goroutine may not
+						return err == nil && info.Status == workflow.StatusFailed
+					}); err != nil {
+						t.Errorf("child %d never read as failed: %v", i, err)
+						return
 					}
 					switch err := eng.Resume(ctx, ref); {
 					case err == nil:
@@ -319,18 +315,37 @@ func countingParent(name string, kid workflow.Flow[int, int]) workflow.Flow[int,
 	})
 }
 
+// resetOrder is when the failed child of a group is reset, beside the last two ends.
+type resetOrder string
+
+const (
+	noReset     resetOrder = "never"
+	resetFirst  resetOrder = "before the ends"
+	resetLast   resetOrder = "after the group closed"
+	resetBeside resetOrder = "with the ends"
+)
+
+// resetIn is the order in group p: a reset in each odd one, in each order by turns.
+func resetIn(p int) resetOrder {
+	if p%2 == 0 {
+		return noReset
+	}
+	return []resetOrder{resetFirst, resetLast, resetBeside}[p/2%3]
+}
+
 // TestPartsFillAtTheSameMoment: in each of many groups of two
 // parts, every child has ended but the last of each part, and those two end
-// at the same moment. In half of the groups a failed child of part 0 is also
-// reset at that moment, racing the end that fills its part. Every group
-// closes exactly once, with every child's end; a reset that was accepted
-// shows the end of the child's second try, and each part's count is right.
+// at the same moment. In half of the groups a failed child of part 0 is reset too:
+// before those ends, after the group closed, or at the same moment, racing the end
+// that fills its part. Every group closes exactly once, with every child's end; a
+// reset that was accepted shows the end of the child's second try, and each part's
+// count is right.
 func TestPartsFillAtTheSameMoment(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const size = 128 // two parts of 64
 		groups := 24
 		if e.Name == "sqlite" {
-			groups = 4 // one writer at a time: the race is on Postgres
+			groups = 6 // one writer at a time: the race is on Postgres, and here each order comes once
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -418,41 +433,47 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				where := " WHERE parent = '" + string(hs[p].Ref().ID) + "'"
-				for { // every end but the last of each part is counted
+				if err := asked(ctx, func() bool { // every end but the last of each part is counted
 					var parts, ended int
-					if err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(ended), 0) FROM "+e.Table(loc, "group_parts")+where).Scan(&parts, &ended); err != nil {
-						t.Error(err)
-						return
-					}
-					if ended == size-2 && g.held.Load() == 2 {
-						break
-					}
-					time.Sleep(20 * time.Millisecond) // a poll of its own, as above
+					err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(ended), 0) FROM "+e.Table(loc, "group_parts")+where).Scan(&parts, &ended)
+					return err == nil && ended == size-2 && g.held.Load() == 2
+				}); err != nil {
+					t.Errorf("group %d: the ends before the last two: %v", p, err)
+					return
 				}
 				if p%2 == 0 {
 					close(g.open)
 					return
 				}
 				<-g.failed
-				start := make(chan struct{})
-				var both sync.WaitGroup
-				both.Add(1)
-				go func() {
-					defer both.Done()
-					<-start
-					time.Sleep(time.Duration(p%5) * time.Millisecond) // the reset lands before, at and after the ends
+				reset := func() {
 					err := eng.Reset(ctx, g.ref, journal.ResetRequest{From: journal.FromBody})
 					g.resetOK = err == nil
 					if err != nil && !errors.Is(err, journal.ErrMisuse) && !errors.Is(err, journal.ErrRunEnded) && !errors.Is(err, journal.ErrLeaseLost) { // the last: the parent ended first, and cancelled it under the operator
 						t.Errorf("reset in group %d: %v", p, err)
 					}
-				}()
-				close(start)
-				if p == 1 { // here the reset comes first for sure
+				}
+				switch resetIn(p) {
+				case resetFirst:
+					reset()
+					close(g.open)
+				case resetLast:
+					close(g.open)
+					if err := asked(ctx, func() bool {
+						var closed int
+						err := db.QueryRowContext(ctx, "SELECT closed FROM "+e.Table(loc, "groups")+where).Scan(&closed)
+						return err == nil && closed == 1
+					}); err != nil {
+						t.Errorf("group %d never closed: %v", p, err)
+						return
+					}
+					reset()
+				default:
+					var both sync.WaitGroup
+					both.Go(reset)
+					close(g.open)
 					both.Wait()
 				}
-				close(g.open)
-				both.Wait()
 			}()
 		}
 		wg.Wait()
@@ -482,8 +503,10 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 			}
 		}
 		t.Logf("%d of %d resets came before the group closed", accepted, groups/2)
-		if !gates[1].resetOK {
-			t.Error("a reset beside an open group was refused")
+		for p, g := range gates {
+			if order := resetIn(p); order == resetFirst && !g.resetOK || order == resetLast && g.resetOK {
+				t.Errorf("group %d: the reset came %s, and was let through: %v", p, order, g.resetOK)
+			}
 		}
 	})
 }
