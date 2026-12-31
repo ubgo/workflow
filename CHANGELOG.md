@@ -45,12 +45,12 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - Renamed: `journal.SpawnRequest.DropTaken` -> `DropSignals`, `journal.Of` -> `journal.ChangeOf`.
 - `journal.ForwardError`: `Why` is a list of `journal.Blocker` and `Ways` a list of `journal.Way`, no longer of strings. `Text` has the same words. `Way.Reset` is the reset that a way offers, and `Runs` are the runs that the words name.
 - `engine/backendtest`: a backend must read the clock that `Harness.New` is given, and `Suite` fails one that does not, so a backend whose time comes only from its server cannot run the suite. `Harness.RealClock` is gone. `TakeBack` takes the backend itself, on the real clock.
+- `recorder`: `Ahead` and `CallAhead` are not exported any more. `MergeRun` and `MergeCall` apply them and say their rules.
+- `recorder`: `Store.PutRun` and `MergeRun` take a `RunWrite`: the `Run`, its `Kind` (`FromNotice` or `FromCopy`) and `Wrote`, which was a field of `Run`. A store of your own changes the type of the argument and passes it on to `MergeRun`. Before, a write was a copy when its `Copied` was set. The rows are the same. A run that `sqlrecorder` archives, or that you write as JSON, no longer has the field `Wrote`, which was always empty there.
 
 ### Removed
 
 - `journal.Schemer`, which nothing asked for, and `journal.Record.Beat` and `journal.ReplayEnd.Status`, which nothing set, and `journal.PayloadError`, which no codec was ever given.
-- `recorder`: `Ahead` and `CallAhead` are not exported any more. `MergeRun` and `MergeCall` apply them and say their rules.
-- `recorder`: `Store.PutRun` and `MergeRun` take a `RunWrite`: the `Run`, its `Kind` (`FromNotice` or `FromCopy`) and `Wrote`, which was a field of `Run`. A store of your own changes the type of the argument and passes it on to `MergeRun`. Before, a write was a copy when its `Copied` was set. The rows are the same. A run that `sqlrecorder` archives, or that you write as JSON, no longer has the field `Wrote`, which was always empty there.
 
 ### Fixed
 
