@@ -235,7 +235,7 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 			return sent, false, r.release(ctx, batch[i:], token)
 		}
 		if err != nil {
-			if ferr := r.fail(ctx, e, token, err, false); ferr != nil {
+			if ferr := r.fail(ctx, e, token, err, hostkit.IsLimitKeyError(err)); ferr != nil {
 				return sent, false, errors.Join(ferr, r.giveBack(ctx, token))
 			}
 			continue

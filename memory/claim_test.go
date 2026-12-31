@@ -2,6 +2,7 @@ package memory_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -118,5 +119,24 @@ func TestANilClockIsNoClockGiven(t *testing.T) {
 	now, err := memory.New(memory.WithClock(nil)).Now(t.Context())
 	if err != nil || now.Before(before) || now.After(time.Now()) {
 		t.Errorf("the time is %v, %v; want that of the wall clock", now, err)
+	}
+}
+
+// A host that asks for a slot of the empty limit key gets a no. A run refused for it would
+// wait for no limit, and a worker would claim it again at once, for ever.
+func TestAdmitRefusesAnEmptyLimitKey(t *testing.T) {
+	be := memory.New()
+	nr := backend.NewRun{ID: journal.NewRunID(), Flow: "f", Version: 1, Instance: journal.NewInstanceID(), Input: []byte(`{}`)}
+	if _, err := be.Create(t.Context(), nr); err != nil {
+		t.Fatal(err)
+	}
+	cs, _, err := be.Claim(t.Context(), backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, LiveWithin: time.Hour,
+		Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: 1}}}}})
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("claimed %d, %v", len(cs), err)
+	}
+	ok, _, err := be.Admit(t.Context(), backend.Admission{Run: nr.ID, Lease: cs[0].Lease, Pin: cs[0].Row.Pin, Keys: []journal.LimitKey{{Max: 0}}})
+	if ok || !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("Admit of an empty key: %v, %v; want ErrMisuse", ok, err)
 	}
 }

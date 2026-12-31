@@ -195,7 +195,7 @@ func TestLimits(t *testing.T) {
 	if _, err := fl.LimitBy(1, func(string) string { return "~schedule/x" }).LimitKeys([]byte(`""`)); !errors.Is(err, ErrMisuse) {
 		t.Fatal("a reserved key:", err)
 	}
-	for _, k := range []string{"a\x00b", "a\xffb"} {
+	for _, k := range []string{"", "a\x00b", "a\xffb"} {
 		if _, err := fl.LimitBy(1, func(string) string { return k }).LimitKeys([]byte(`""`)); !errors.Is(err, ErrMisuse) {
 			t.Fatalf("the limit key %q: %v", k, err)
 		}

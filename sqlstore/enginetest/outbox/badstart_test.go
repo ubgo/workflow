@@ -110,3 +110,34 @@ func TestAPanicInAStartStopsNoOtherEntry(t *testing.T) {
 		}
 	})
 }
+
+// An entry whose input gives a limit key that no run may have, written by a trigger or an
+// older program, is dead at its first start, without WithMaxAttempts too. The entry
+// behind it starts its run. Write itself refuses such an input.
+func TestAnEntryWithNoLimitKeyIsDeadAtOnce(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		limited := ship.LimitBy(5, func(o order) string { return strings.TrimPrefix(o.ID, "guest") })
+		bad := r.write(t, true, ship, order{Test: t.Name(), ID: "guest"})
+		r.write(t, true, ship, order{Test: t.Name(), ID: "good-one"})
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(limited)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
+			t.Errorf("the flush: %d entries done, %v; want the good one", n, err)
+		}
+		dead, err := r.ob.ListDead(r.ctx, outbox.DeadQuery{})
+		if err != nil || len(dead) != 1 || dead[0].ID != bad || !strings.Contains(dead[0].LastErr, "the limit key is empty") {
+			t.Errorf("dead: %+v, %v; want the entry of the guest, and why", dead, err)
+		}
+		tx, err := r.st.DB().BeginTx(r.ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := outbox.Write(r.ctx, r.ob, tx, limited, order{Test: t.Name(), ID: "guest"}); !errors.Is(err, workflow.ErrMisuse) {
+			t.Errorf("Write: %v, want ErrMisuse", err)
+		}
+	})
+}

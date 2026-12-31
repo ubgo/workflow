@@ -187,6 +187,9 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 	if err != nil {
 		return zero, err
 	}
+	if _, err := fl.LimitKeys(canon); hostkit.IsLimitKeyError(err) {
+		return zero, err
+	}
 	req, err := r.request(ctx, fl, canon, writerOf[In](fl.Name(), fl.Version()))
 	if err != nil {
 		return zero, err

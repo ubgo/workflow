@@ -151,7 +151,12 @@ func (e *Engine) checkSchedule(d workflow.ScheduleDef) error {
 		return fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
 	}
 	if body, ok := e.bodies.toCheck(d.Flow, 0); ok {
-		return body.CheckInput(d.Input)
+		if err := body.CheckInput(d.Input); err != nil {
+			return err
+		}
+		if _, err := limitKeysOf(body, d.Input); hostkit.IsLimitKeyError(err) {
+			return fmt.Errorf("schedule %s: %w", d.Name, err)
+		}
 	}
 	return nil
 }

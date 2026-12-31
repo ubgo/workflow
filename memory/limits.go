@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -58,6 +59,9 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 	st := b.runs[a.Run]
 	if st == nil || !b.inPass(st, a.Lease) {
 		return false, nil, journal.ErrLeaseLost
+	}
+	if namesKey(a.Keys, "") { // a run refused for it would wait for no limit, and be claimed again at once, for ever
+		return false, nil, hostkit.CheckLimitKey("")
 	}
 	m := b.meta[a.Run]
 	if a.Pin != 0 && a.Pin != st.Pin { // moved since its claim: the keys are of the body it left

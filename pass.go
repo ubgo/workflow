@@ -29,15 +29,17 @@ type pass struct {
 	flow    string
 	version int
 	writer  string // the version and Go type of the body's output
-	retry   RetryPolicy
-	job     RetryPolicy
-	accepts map[string]reflect.Type
-	codec   Codec
-	codes   *ErrorCodes
-	grace   time.Duration
-	base    context.Context // the body's: the host cancels it
-	store   context.Context // for the journal: never cancelled
-	body    *callState      // the body as a job's one call
+	// limitKeys are the flow's limit keys of an input
+	limitKeys func(input []byte) ([]journal.LimitKey, error)
+	retry     RetryPolicy
+	job       RetryPolicy
+	accepts   map[string]reflect.Type
+	codec     Codec
+	codes     *ErrorCodes
+	grace     time.Duration
+	base      context.Context // the body's: the host cancels it
+	store     context.Context // for the journal: never cancelled
+	body      *callState      // the body as a job's one call
 
 	fault   atomic.Pointer[error]
 	hooked  atomic.Pointer[hookPanic] // host code panicked: nothing more is saved (hook.go)

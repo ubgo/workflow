@@ -135,7 +135,12 @@ func (e *Engine) startOnce(
 // startKeys are the limit keys of a start: the request's, else a body's
 // here.
 func (e *Engine) startKeys(req workflow.StartRequest) ([]journal.LimitKey, error) {
-	if req.Limits != nil {
+	if req.Limits != nil { // an interceptor or a caller of Engine.Start may have set them
+		for _, k := range req.Limits {
+			if err := hostkit.CheckLimitKey(k.Key); err != nil {
+				return nil, err
+			}
+		}
 		return req.Limits, nil
 	}
 	if d, ok := e.bodies.toCheck(req.Flow, req.Version); ok {

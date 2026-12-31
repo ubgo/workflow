@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/ubgo/workflow/cron"
@@ -354,6 +353,11 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 	if err != nil {
 		return p.halt(err)
 	}
+	// Refused here the run can still be reset: the next generation could only fail, with
+	// this input for ever. The code that runs has the limits, also when fl is a Ref.
+	if _, err := p.limitKeys(canon); hostkit.IsLimitKeyError(err) {
+		return p.halt(err)
+	}
 	h, err := hashUnder(p.store, p.codec, p.run.KeyHash, canon)
 	if err != nil {
 		return p.halt(p.interruptedOr(err))
@@ -379,7 +383,7 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 func (fl Flow[In, Out]) Pass(ctx context.Context, req journal.PassRequest) journal.PassResult {
 	s := fl.settings()
 	p := newPass(ctx, req, s)
-	p.writer = writerOf[Out](s.name, s.version)
+	p.writer, p.limitKeys = writerOf[Out](s.name, s.version), fl.LimitKeys
 	switch {
 	case s.bad != nil:
 		return p.ending.refused(s.bad)
@@ -445,8 +449,11 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // A store keeps the key as readable text, under an encrypting codec too, and may keep
 // it after its runs are deleted: use an id, never an email address.
 //
-// An empty key is a key too: all runs that give it share one limit. For work that has no
-// key of its own, such as the order of a guest, let key return an id of that work.
+// An empty key is refused with ErrMisuse, where the run is started or, for a tick of a
+// schedule and a generation that code without the function began, by the run itself, which
+// fails and says so. For work that has no key of its own, such as the order of a guest,
+// let key return an id of that work. RunInline has no limits, and refuses such a key too,
+// so that a test finds it.
 //
 // A run that ended, failed or stopped as changed gives its slot back: the next
 // one goes on, also when the failed run is resumed later, which then waits its
@@ -498,7 +505,7 @@ func (fl Flow[In, Out]) skipsWhenFull() bool {
 }
 
 // LimitKeys is for hosts: the limits a run of this input holds. A key may not start
-// with "~": those are the library's own slots. Nor may it be anything but UTF-8
+// with "~": those are the library's own slots. Nor may it be empty, or anything but UTF-8
 // without a zero byte.
 func (fl Flow[In, Out]) LimitKeys(input []byte) ([]journal.LimitKey, error) {
 	if len(fl.limits) == 0 {
@@ -512,12 +519,9 @@ func (fl Flow[In, Out]) LimitKeys(input []byte) ([]journal.LimitKey, error) {
 	for _, l := range fl.limits {
 		k, err := l.keyOf(in)
 		if err != nil {
-			return nil, fmt.Errorf("%w: flow %s: %w", ErrMisuse, fl.Name(), err)
+			return nil, &hostkit.LimitKeyError{Err: fmt.Errorf("%w: flow %s: %w", ErrMisuse, fl.Name(), err)}
 		}
-		if strings.HasPrefix(k, "~") {
-			return nil, fmt.Errorf("%w: flow %s: limit key %q starts with \"~\", which is the library's", ErrMisuse, fl.Name(), k)
-		}
-		if err := hostkit.CheckText("a limit key", k); err != nil {
+		if err := hostkit.CheckLimitKey(k); err != nil {
 			return nil, fmt.Errorf("flow %s: %w", fl.Name(), err)
 		}
 		out = addLimit(out, journal.LimitKey{Key: k, Max: l.max, ReleaseWhileWaiting: l.release, SkipWhenFull: l.skip})

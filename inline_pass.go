@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -342,6 +343,9 @@ func (r *inlineRun) unfitFirst(d Definition, req journal.SpawnRequest) (order []
 	var fit []int
 	for i, it := range req.Items {
 		err := d.CheckInput(it.Input)
+		if _, kerr := d.LimitKeys(it.Input); err == nil && hostkit.IsLimitKeyError(kerr) {
+			err = kerr
+		}
 		if err != nil {
 			unfit[i] = saveError(r.codes, err)
 		}

@@ -302,8 +302,7 @@ func Needs(caps ...backend.Capability) WorkerOption {
 // MaxOf lets the app decide how many runs may hold a limit at once, such as from
 // a setting per customer. fn is asked for each limit key that starts with prefix
 // whenever a run is about to be let in, so it must be quick. Its answer replaces
-// the maximum given in LimitBy. The empty key of a LimitBy is a key like any other, and fn is
-// asked for it when prefix is empty too. When it fails, has no answer within one Lease, or returns
+// the maximum given in LimitBy. When it fails, has no answer within one Lease, or returns
 // a Limit that is not valid, the last known maximum stays and the log says so. Of several MaxOf the
 // first one whose prefix fits a key answers for it, alone, so give the longer
 // prefix first. A nil fn is skipped.
