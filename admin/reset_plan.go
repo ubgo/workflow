@@ -83,7 +83,8 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 		return ResetPlan{}, err
 	}
 	out := ResetPlan{Run: RunAt{Attempt: row.Attempt, Generation: row.Generation}, From: p.From, Attempt: p.Attempt, Kept: p.Kept,
-		Notes: p.Notes, StillRunning: p.StillRunning, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}, Effects: effectsOf(p.Effects), read: p.Read, Mark: p.Mark}
+		Notes: p.Notes, StillRunning: p.StillRunning, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{},
+		Effects: effectsOf(p.Effects), read: p.Read, Mark: p.Mark}
 	if out.Kept == nil {
 		out.Kept = []string{}
 	}

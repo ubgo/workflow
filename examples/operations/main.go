@@ -210,7 +210,8 @@ func (s *shop) cmd(ctx context.Context, args ...string) error {
 	fmt.Fprintln(s.w)
 	env := map[string]string{cli.EnvURL: s.url, cli.EnvToken: "maria"}
 	var out strings.Builder
-	if code := cli.Run(ctx, args, cli.Options{Stdout: io.MultiWriter(s.w, &out), Stderr: s.w, Getenv: func(k string) string { return env[k] }}); code != cli.ExitOK {
+	opts := cli.Options{Stdout: io.MultiWriter(s.w, &out), Stderr: s.w, Getenv: func(k string) string { return env[k] }}
+	if code := cli.Run(ctx, args, opts); code != cli.ExitOK {
 		fmt.Fprintf(s.w, "(exit code %d)\n", code)
 	}
 	if _, after, ok := strings.Cut(out.String(), "--seen "); ok {
