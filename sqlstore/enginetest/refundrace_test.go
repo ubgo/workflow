@@ -435,9 +435,13 @@ func TestARefundByAChildInARace(t *testing.T) {
 		}
 		wg.Wait()
 		again := 0
+		person := map[string]bool{} // the orders that need one: their card may not have its money back
 		for n, h := range handles {
 			tries, err := payBack(ctx, ops, h)
-			if err != nil {
+			if errors.Is(err, errNeedsPerson) { // operate avoids it, and another operator may come between
+				person[fmt.Sprintf("o%d void", n)] = true
+				count["orders that need a person"]++
+			} else if err != nil {
 				t.Fatalf("o%d: its refund came to no end: %v", n, err)
 			}
 			again += tries
@@ -449,7 +453,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 		for n := range orders {
 			for _, what := range []string{"charge", "void"} { // one that never came has no line in acts
 				k := fmt.Sprintf("o%d %s", n, what)
-				if got := bank.acts[k]; got != 1 {
+				if got := bank.acts[k]; got != 1 && !(got == 0 && person[k]) {
 					t.Errorf("%s: acted under %d keys, want one", k, got)
 				}
 			}
@@ -596,6 +600,11 @@ func treeOf(ctx context.Context, ops *engine.Engine, id workflow.RunID, line str
 	return s
 }
 
+// errNeedsPerson: the refund of an order was cancelled in an attempt that had saved no
+// call, while its worker was cut off. Nobody knows what that attempt did, so the order is
+// not reset from its refund any more.
+var errNeedsPerson = errors.New("the refund was cancelled, and nobody knows what it did")
+
 // payBack brings the refund of an order to its end, now that no operator comes any
 // more: while it has not worked, it is asked for again, and tries says how often.
 // The workers are still cut off meanwhile.
@@ -614,6 +623,16 @@ func payBack(ctx context.Context, ops *engine.Engine, h workflow.Handle[string])
 			return tries, fmt.Errorf("asked for %d times%s", tries, treeOf(ctx, ops, h.Ref().ID, "\n  "))
 		}
 		if err := ops.Reset(ctx, h.Ref(), journal.ResetRequest{From: "refund#0"}); err != nil {
+			unknown := false
+			if errors.As(err, new(*journal.ForwardError)) {
+				_ = eachRefund(ctx, ops, h, func(back journal.View) error {
+					unknown = unknown || back.Status == journal.RunCancelled && len(back.Records) == 0
+					return nil
+				})
+			}
+			if unknown {
+				return tries, errNeedsPerson
+			}
 			return tries, fmt.Errorf("asked for again: %w", err)
 		}
 	}
@@ -689,10 +708,11 @@ func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand
 		}
 		return "parcel-cancel of " + string(k.Run), false, ops.Cancel(ctx, workflow.RunRef{ID: k.Run})
 	default:
-		// One cancelled before it did anything gave nothing back, and the order may
-		// be reset over it: then after says nothing.
+		// One cancelled before it saved a call: in its first attempt it gave nothing back,
+		// and the order may be reset over it, so after would say nothing. In a later one
+		// nobody knows what it did, and the order needs a person (errNeedsPerson).
 		b, ok := child(order, "refund#0")
-		if !ok || b.Attempt == 1 && len(b.Records) == 0 {
+		if !ok || len(b.Records) == 0 {
 			return "", false, nil
 		}
 		return "refund-cancel of " + string(b.Run), false, ops.Cancel(ctx, workflow.RunRef{ID: b.Run})
