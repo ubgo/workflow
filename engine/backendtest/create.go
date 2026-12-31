@@ -145,6 +145,7 @@ func init() {
 	register("create/delayed-start-waits-for-its-time", createDelayed)
 	register("create/first-signal-is-kept", createSignal)
 	register("create/key-after-the-end", createKeyAfterEnd)
+	register("create/an-old-id-leaves-the-key", createOldIDKey)
 }
 
 // check is one thing a case reads, by name.
@@ -423,5 +424,24 @@ func createRamp(t *testing.T, h Harness) {
 		if on[1]+on[2] != starts || on[2] < tc.min || on[2] > tc.max {
 			t.Fatalf("a ramp of %d%% to version 2 pinned %v of %d runs", tc.pct, on, starts)
 		}
+	}
+}
+
+// An old run created again, by its id, leaves its key with the newest run of
+// that key.
+func createOldIDKey(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	x, y := newRun("idk", "k"), newRun("idk", "k")
+	for _, run := range []backend.NewRun{x, y} {
+		f.create(run)
+		f.settle(f.claimOne("idk", run.ID), journal.Settlement{Status: journal.RunDone, Output: []byte("1")})
+		f.wait(time.Second)
+	}
+	cs, err := f.be.Create(f.ctx, x)
+	if err != nil || !cs[0].Existing || cs[0].ID != x.ID {
+		t.Fatalf("%+v %v", cs, err)
+	}
+	if r, err := f.be.Get(f.ctx, workflow.RunRef{Flow: "idk", Key: "k"}); err != nil || r.ID != y.ID {
+		t.Fatalf("the key names %s, %v; want the newest run %s", r.ID, err, y.ID)
 	}
 }

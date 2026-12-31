@@ -33,6 +33,18 @@ var createFaults = []fault{
 	{"a row does not say who started the run", []string{"create/keeps-every-field"}, row(func(r *backend.RunRow) { r.Source = "" })},
 	{"a row does not say which tick started the run", []string{"create/keeps-every-field"}, row(func(r *backend.RunRow) { r.Tick = time.Time{} })},
 	{"KeepKey is ignored", []string{"create/key-after-the-end", "prune/ended-runs-and-kept-keys"}, newRun(func(r *backend.NewRun) { r.KeepKey = false })},
+	{"an old run made again takes its key back", []string{"create/an-old-id-leaves-the-key"}, func(*memory.Backend) on {
+		var old atomic.Value
+		return on{created: func(c *backend.Created) {
+			if c.Existing {
+				old.Store(c.ID)
+			}
+		}, row: func(r *backend.RunRow) {
+			if id, ok := old.Load().(workflow.RunID); ok && r.Key != "" {
+				r.ID = id
+			}
+		}}
+	}},
 	{"every key is kept for good", []string{"create/key-after-the-end"}, newRun(func(r *backend.NewRun) { r.KeepKey = true })},
 	{"a key's input is not compared", []string{"create/existing-or-key-conflict"}, newRun(func(r *backend.NewRun) { r.LibraryKey = true })},
 	{"a library key's input is compared", []string{"create/library-key-holds-its-identity"}, newRun(func(r *backend.NewRun) { r.LibraryKey, r.KeepKey = false, true })},

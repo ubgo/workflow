@@ -76,28 +76,35 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 // (ErrKeyConflict) is one.
 //
 // An entry whose run is there was delivered before, by a relay that died or
-// could not delete it, whatever the start answers now.
+// could not delete it, whatever the start answers now: a deploy may have
+// changed what the flow accepts since then.
 func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 	opts, lerr := e.startOptions()
 	if lerr != nil {
 		r.o.log.Error("outbox: entry relayed without labels", "entry", e.id, "error", lerr)
 	}
-	ref, err := r.routes[e.flow].start(seal.WithRun(ctx, string(e.run())), r.host, e.input, opts)
-	if !errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrSkipped) {
-		return nil, err
-	}
-	if ref.ID == e.run() {
+	sctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	ref, err := r.routes[e.flow].start(seal.WithRun(sctx, string(e.run())), r.host, e.input, opts)
+	if err == nil || ref.ID == e.run() {
 		return nil, nil
 	}
-	switch _, ierr := r.host.Info(ctx, workflow.RunRef{Flow: e.flow, ID: e.run()}); {
+	if ctx.Err() != nil { // the relay stops: the entry goes back as it is
+		return nil, err
+	}
+	ictx, stop := context.WithTimeout(ctx, r.timeout) // its own: the start may have used up the other
+	defer stop()
+	_, ierr := r.host.Info(ictx, workflow.RunRef{Flow: e.flow, ID: e.run()})
+	noRun := errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrKeyConflict) || errors.Is(err, workflow.ErrSkipped)
+	switch {
 	case ierr == nil:
 		return nil, nil
-	case !errors.Is(ierr, workflow.ErrNotFound):
-		return nil, ierr
-	case errors.Is(err, workflow.ErrKeyConflict):
-		return nil, err
+	case noRun && errors.Is(ierr, workflow.ErrNotFound):
+		return err, nil
+	case noRun: // nobody knows yet whether its run is there
+		return nil, fmt.Errorf("%w; and its run could not be read: %w", err, ierr)
 	}
-	return err, nil
+	return nil, err
 }
 
 // deliver starts each claimed entry in order and returns how many are done
@@ -114,9 +121,7 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		if ctx.Err() != nil || o.clk.Now().Add(r.timeout).After(leaseEnd) {
 			return sent, r.release(ctx, batch[i:], token)
 		}
-		sctx, cancel := context.WithTimeout(ctx, r.timeout)
-		dropped, err := r.start(sctx, e)
-		cancel()
+		dropped, err := r.start(ctx, e)
 		if err != nil && ctx.Err() != nil {
 			// Stopping: the failure is the relay's, not the entry's.
 			return sent, r.release(ctx, batch[i:], token)

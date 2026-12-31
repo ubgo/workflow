@@ -99,7 +99,7 @@ func (b *Backend) create(ctx context.Context, nr backend.NewRun) (backend.Create
 			}
 		}
 	}
-	if nr.Key != "" {
+	if nr.Key != "" && !existed { // an old run made again leaves the key with the newest
 		k := keyOf(nr.Flow, nr.Key)
 		if b.undo != nil {
 			b.undo.key(b, k)

@@ -411,6 +411,44 @@ func TestRelayDead(t *testing.T) {
 	})
 }
 
+// strict is an order as a later deploy reads it: it takes none any more.
+type strict struct{ order }
+
+func (*strict) UnmarshalJSON([]byte) error { return errors.New("no order is taken any more") }
+
+// An entry delivered again after a deploy that refuses its input does not go
+// dead: its run is there.
+func TestRelayFindsTheRunWhateverTheStartAnswers(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		in := order{Test: t.Name(), ID: "k"}
+		opt := outbox.WithMaxAttempts(1)
+		before, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(workflow.Define(ship.Name(), func(workflow.Ctx, strict) (string, error) { return "", nil }))}, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again := r.keep(t, r.write(t, true, ship, in))
+		if n, err := before.Flush(r.ctx); err != nil || n != 1 {
+			t.Fatalf("flush: %d, %v; want 1", n, err)
+		}
+		again()
+		if n, err := after.Flush(r.ctx); err != nil || n != 1 {
+			t.Errorf("flush of the entry put back: %d, %v; want 1", n, err)
+		}
+		never := r.write(t, true, ship, in) // the same refusal for an entry without a run
+		if n, err := after.Flush(r.ctx); err != nil || n != 0 {
+			t.Errorf("flush of a refused entry: %d, %v; want 0", n, err)
+		}
+		if dead, err := r.ob.ListDead(r.ctx, outbox.DeadQuery{}); err != nil || len(dead) != 1 || dead[0].ID != never {
+			t.Errorf("dead: %+v, %v; want %s alone", dead, err, never)
+		}
+	})
+}
+
 // TestRelaysShare: several relays flushing one table at once start every
 // entry exactly once.
 func TestRelaysShare(t *testing.T) {

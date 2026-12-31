@@ -30,7 +30,8 @@ type start struct {
 func Key(k string) WriteOption { return func(s *start) { s.key = k } }
 
 // KeepKey keeps the run's key taken after the run has ended (workflow.KeepKey):
-// a later entry with the same key and input starts nothing.
+// a later entry with the same key and input starts nothing. Each one is a
+// warning in the log; WithOnDropped takes its place.
 func KeepKey() WriteOption { return func(s *start) { s.keepKey = true } }
 
 // At is when the run is due (workflow.At). Zero: when relayed.
