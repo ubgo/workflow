@@ -49,6 +49,12 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 		// flow. No claim takes a stopped run, and one that is resumed or reset
 		// reads the pauses again when it is saved.
 		cover += " AND status IN " + liveStatuses
+		if x.s.pg() {
+			var n int64
+			if err := x.queryRow(lockCoveredSQL(cover), arg, arg).Scan(&n); err != nil {
+				return err
+			}
+		}
 		wrote, err := x.exec("UPDATE {runs} SET paused = CASE WHEN "+pauseCovers+" THEN 1 ELSE 0 END, claim_at = "+claimAfterPauseSQL+" WHERE "+cover, arg)
 		if err != nil {
 			return err
@@ -67,6 +73,30 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 		}
 		return nil
 	})
+}
+
+// lockCoveredSQL locks the runs a change of a pause is about to write in the lock order
+// (lockorder.go), the deepest of a tree first and by id within a depth. An UPDATE alone
+// takes them in the order of an index, and could meet a write to a tree in a circle. It
+// counts how many runs are above each by probing one parent after the other: a join
+// could read the whole table. A run without a parent costs no probe. cover is there
+// twice, with its argument.
+func lockCoveredSQL(cover string) string {
+	return `WITH RECURSIVE up(id, above, depth) AS (
+		SELECT id, parent, 0 FROM {runs} WHERE ` + cover + `
+		UNION ALL
+		SELECT id, (SELECT p.parent FROM {runs} p WHERE p.id = up.above), depth + 1
+		FROM up
+		WHERE above IS NOT NULL
+	), depths(run, depth) AS (SELECT id, MAX(depth) FROM up GROUP BY id)
+	SELECT COUNT(*) FROM (
+		SELECT r.id
+		FROM {runs} r
+		JOIN depths d ON d.run = r.id
+		WHERE ` + cover + `
+		ORDER BY d.depth DESC, r.id
+		FOR UPDATE OF r
+	) locked`
 }
 
 // Paused implements backend.Pauser: every pause, by flow and queue.

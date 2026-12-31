@@ -271,3 +271,66 @@ func TestAPauseAndChildStartsMeetNoDeadlock(t *testing.T) {
 		t.Fatalf("%d deadlocks: a start of a child takes a pause lock after a row", n)
 	}
 }
+
+// TestAPauseOfManyRunsMeetsNoDeadlock (Postgres): the default queue is paused and
+// unpaused over 20,000 live runs, while trees of runs in it end from below and are
+// cancelled from above. A pause that wrote its rows in the order of an index met those
+// writes in a circle, and could use up its tries.
+func TestAPauseOfManyRunsMeetsNoDeadlock(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	r := newRig(t, ctx, e, nil)
+	later := planRun()
+	later.DueAt = time.Now().Add(time.Hour)
+	r.add(later)
+	cloneRun(t, r.s, e.Table(r.loc, "runs"), string(later.ID), 20_000)
+	trees := make([]oldTree, 16)
+	for i := range trees {
+		trees[i] = newOldTree(&r)
+	}
+	before := enginetest.Deadlocks()
+	over := make(chan struct{})
+	var pauses, writes sync.WaitGroup
+	var longest time.Duration
+	changed := 0
+	pauses.Go(func() {
+		for on := true; ; on = !on {
+			began := time.Now()
+			if err := r.be.SetPaused(ctx, backend.PauseTarget{}, on); err != nil {
+				t.Errorf("pause %v: %v", on, err)
+				return
+			}
+			longest = max(longest, time.Since(began))
+			changed++
+			select {
+			case <-over:
+				return
+			default:
+			}
+		}
+	})
+	for i, o := range trees {
+		writes.Go(func() {
+			for _, c := range o.live {
+				done := doneSettle
+				done.Run = c.Row.ID
+				if _, err := r.be.Settle(ctx, c.Lease, done); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+					t.Errorf("tree %d: an end below: %v", i, err)
+				}
+			}
+		})
+		writes.Go(func() {
+			if _, err := r.be.Cancel(ctx, o.child); err != nil && !errors.Is(err, workflow.ErrRunEnded) {
+				t.Errorf("tree %d: the cancel: %v", i, err)
+			}
+		})
+	}
+	writes.Wait()
+	close(over)
+	pauses.Wait()
+	t.Logf("%d changes of the pause over 20,000 live runs, the longest took %v", changed, longest.Round(time.Millisecond))
+	if n := enginetest.Deadlocks() - before; n != 0 {
+		t.Fatalf("%d deadlocks: a pause does not lock its runs in the lock order", n)
+	}
+}
