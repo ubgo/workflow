@@ -8,8 +8,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/ubgo/workflow/engine/backend"
@@ -20,7 +18,7 @@ import (
 // which counts this node; so a heartbeat is never noted as that claim's write.
 func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 	for _, name := range slices.Sorted(maps.Keys(n.Bodies)) { // each its own write, as in a claim: no node waits for two flows' rows
-		if said, err := b.heartbeatNotDue(name, n.Node, n.Bodies[name]); err != nil {
+		if said, err := b.heartbeatNotDue(nodeKey{name, n.Node}, n.Bodies[name]); err != nil {
 			return err
 		} else if said {
 			continue
@@ -50,11 +48,9 @@ func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 
 // heartbeatNotDue reports whether a claim or a renewal of this process wrote the
 // node with these versions less than a quarter of LiveWithin ago.
-func (b *Backend) heartbeatNotDue(flow, node string, versions []backend.ServedVersion) (bool, error) {
-	b.mu.Lock()
-	last := b.seen[flow+"\x00"+node]
-	b.mu.Unlock()
-	if last.served == "" || b.nodeWriteDue(flow, node, last.served, last.within) {
+func (b *Backend) heartbeatNotDue(k nodeKey, versions []backend.ServedVersion) (bool, error) {
+	last, _, _ := b.lastWrite(k)
+	if last.served == "" || b.nodeWriteDue(k, last.served, last.within) {
 		return false, nil
 	}
 	var old backend.ServedFlow
@@ -74,7 +70,7 @@ func (b *Backend) Leave(ctx context.Context, node string) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	maps.DeleteFunc(b.seen, func(k string, _ seenNode) bool { return strings.HasSuffix(k, "\x00"+node) })
+	maps.DeleteFunc(b.seen, func(k nodeKey, _ seenNode) bool { return k.node == node })
 	return nil
 }
 
@@ -119,29 +115,35 @@ type nodeRow struct {
 	flow backend.ServedFlow
 }
 
-// seenNode is what this process last wrote of a node on a flow row.
+// nodeKey names a node's row on a flow.
+type nodeKey struct{ flow, node string }
+
+// seenNode is what this process last wrote of a node's row.
 type seenNode struct {
 	at     time.Time
 	served string
 	within time.Duration // the LiveWithin of the claim that wrote it
 }
 
+// lastWrite is what this process last wrote of a node's row and how long ago; ok
+// is false when it wrote none.
+func (b *Backend) lastWrite(k nodeKey) (last seenNode, ago time.Duration, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	last, ok = b.seen[k]
+	return last, b.s.clock.now().Sub(last.at), ok
+}
+
+// noteWrite keeps what was just written of a node's row.
+func (b *Backend) noteWrite(k nodeKey, served string, within time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.seen[k] = seenNode{at: b.s.clock.now(), served: served, within: within}
+}
+
 // nodes reads every node row of a flow.
 func (x *sqlTx) nodes(flow string) ([]nodeRow, error) {
-	rows, err := x.queryRows("SELECT node, seen, served FROM {flow_nodes} WHERE flow = ? ORDER BY node", flow)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []nodeRow
-	for rows.Next() {
-		n, err := scanNode(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, n)
-	}
-	return out, rows.Err()
+	return queryAll(x, scanNode, "SELECT node, seen, served FROM {flow_nodes} WHERE flow = ? ORDER BY node", flow)
 }
 
 func scanNode(sc scanner) (nodeRow, error) {
@@ -161,18 +163,13 @@ func scanNode(sc scanner) (nodeRow, error) {
 // this process recorded with the same versions within a quarter of
 // LiveWithin.
 func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error {
-	names := make([]string, 0, len(req.Flows))
-	for name := range req.Flows {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		f := req.Flows[name]
+	for _, name := range slices.Sorted(maps.Keys(req.Flows)) {
+		k, f := nodeKey{name, req.Node}, req.Flows[name]
 		served, err := json.Marshal(f)
 		if err != nil {
 			return err
 		}
-		if !b.nodeWriteDue(name, req.Node, string(served), req.LiveWithin) {
+		if !b.nodeWriteDue(k, string(served), req.LiveWithin) {
 			continue
 		}
 		err = b.s.inTxKeyedLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error { // the first step of a claim
@@ -181,28 +178,24 @@ func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error 
 		if err != nil {
 			return err
 		}
-		b.noteNodeWrite(name, req.Node, string(served), req.LiveWithin)
+		b.noteWrite(k, string(served), req.LiveWithin)
 	}
 	return nil
 }
 
-// nodeWriteDue reports whether it is time to write the node's record on the flow.
-func (b *Backend) nodeWriteDue(flow, node, served string, within time.Duration) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	last, ok := b.seen[flow+"\x00"+node]
-	return !ok || last.served != served || within <= 0 || b.s.clock.now().Sub(last.at) >= within/4
+// nodeWriteDue reports whether a claim has to write its node's row: it serves
+// other versions now, or a quarter of LiveWithin has passed.
+func (b *Backend) nodeWriteDue(k nodeKey, served string, within time.Duration) bool {
+	last, ago, ok := b.lastWrite(k)
+	return !ok || last.served != served || within <= 0 || ago >= within/4
 }
 
-func (b *Backend) noteNodeWrite(flow, node, served string, within time.Duration) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.seen[flow+"\x00"+node] = seenNode{at: b.s.clock.now(), served: served, within: within}
+// renewalDue reports whether a renewal has to write its node's time: a quarter
+// of LiveWithin has passed, as in a claim, but at most once a second.
+func (b *Backend) renewalDue(k nodeKey) (last seenNode, due bool) {
+	last, ago, ok := b.lastWrite(k)
+	return last, !ok || ago >= max(time.Second, last.within/4)
 }
-
-// renewGap is how often a renewal writes its node's time: a quarter of
-// LiveWithin, as a claim does, and at most once a second.
-func renewGap(last seenNode) time.Duration { return max(time.Second, last.within/4) }
 
 // serve writes a node's claim on a flow's row and, in fleet mode, moves
 // the current version to the highest one every live node serves.
@@ -273,10 +266,7 @@ func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
 	if node == "" {
 		return nil
 	}
-	b.mu.Lock()
-	last, ok := b.seen[flow+"\x00"+node]
-	b.mu.Unlock()
-	if ok && b.s.clock.now().Sub(last.at) < renewGap(last) {
+	if _, due := b.renewalDue(nodeKey{flow, node}); !due {
 		return nil
 	}
 	_, err := x.exec("UPDATE {flow_nodes} SET seen = ? WHERE flow = ? AND node = ?", nanos(now), flow, node)
@@ -285,18 +275,15 @@ func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
 
 // renewedAt records, after a renewal committed, that its node's time was
 // written; a node this process has not served yet is marked too, so it
-// writes once per renewGap at most.
+// writes no more often than renewalDue says.
 func (b *Backend) renewedAt(flow, node string) {
 	if node == "" {
 		return
 	}
-	b.mu.Lock()
-	last, ok := b.seen[flow+"\x00"+node]
-	b.mu.Unlock()
-	if ok && b.s.clock.now().Sub(last.at) < renewGap(last) {
-		return
+	k := nodeKey{flow, node}
+	if last, due := b.renewalDue(k); due {
+		b.noteWrite(k, last.served, last.within)
 	}
-	b.noteNodeWrite(flow, node, last.served, last.within)
 }
 
 // servedNodes is what every live node serves, per flow.

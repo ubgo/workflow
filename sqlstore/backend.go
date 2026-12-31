@@ -20,12 +20,12 @@ type Backend struct {
 	s *Store
 
 	mu   sync.Mutex
-	seen map[string]seenNode // flow and node: when this process last recorded the node
+	seen map[nodeKey]seenNode // what this process last wrote of a node
 }
 
 // Backend returns the store as a backend.Backend.
 func (s *Store) Backend() *Backend {
-	return &Backend{s: s, seen: map[string]seenNode{}}
+	return &Backend{s: s, seen: map[nodeKey]seenNode{}}
 }
 
 // Store is the store the backend runs on.
@@ -156,4 +156,6 @@ var (
 	_ backend.BulkMover     = (*Backend)(nil)
 	_ backend.Pruner        = (*Backend)(nil)
 	_ backend.TxBackend     = (*Backend)(nil)
+	_ backend.NodeKeeper    = (*Backend)(nil)
+	_ backend.FeatureLister = (*Backend)(nil)
 )

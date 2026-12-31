@@ -18,16 +18,14 @@ import (
 // sqlTx.now (txNow). Each place allowed below says why it stores no time.
 func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 	allowed := map[string]string{
-		"Open":          "the journal's own clock, read only by journal Deliver and Reset when given no time; Store.Deliver and Backend.Reset always give the transaction's",
-		"writeRow":      "clock.dueBy: whether to notify at commit, never stored",
-		"lockWriteBy":   "a wait deadline for SQLite's write lock, a duration",
-		"endDead":       "how long this claim has worked on dead runs, a duration",
-		"Claim":         "how long this claim has taken so far, a duration",
-		"finishOthers":  "the time a read asks by; the write judges by the transaction's",
-		"noteNodeWrite": "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
-		"nodeWriteDue":  "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
-		"renewed":       "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
-		"renewedAt":     "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
+		"Open":         "the journal's own clock, read only by journal Deliver and Reset when given no time; Store.Deliver and Backend.Reset always give the transaction's",
+		"writeRow":     "clock.dueBy: whether to notify at commit, never stored",
+		"lockWriteBy":  "a wait deadline for SQLite's write lock, a duration",
+		"endDead":      "how long this claim has worked on dead runs, a duration",
+		"Claim":        "how long this claim has taken so far, a duration",
+		"finishOthers": "the time a read asks by; the write judges by the transaction's",
+		"lastWrite":    "how long ago this process last wrote a node's row, to throttle the next write; a duration",
+		"noteWrite":    "when this process last wrote a node's row, to throttle the next write; kept in memory, never stored",
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
