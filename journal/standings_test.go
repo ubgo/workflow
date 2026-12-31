@@ -45,8 +45,10 @@ func TestStandsReadsOneRun(t *testing.T) {
 			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed, lost)}}}}, ""},
 		"a no answers for an unkeyed try only where it was one key": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second, func(r *Record) { r.Status = StatusFailed })},
 			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", lost)}}}}, "a#0 unknown"},
-		"a body that was done twice with no key":             {View{Attempt: 2, BodyKey: "b", BodyEnd: BodyDone, Past: []Stretch{body(BodyDone, false)}}, "body done, body done"},
-		"a body that was done, then one that only called":    {View{Attempt: 2, BodyKey: "b", Records: []Record{does("s#0", "", func(r *Record) { r.Kind = KindSleep })}, Past: []Stretch{body(BodyDone, false)}}, "body done"},
+		"a body that was done twice with no key":          {View{Attempt: 2, BodyKey: "b", BodyEnd: BodyDone, Past: []Stretch{body(BodyDone, false)}}, "body done, body done"},
+		"a body that was done, then one that only called": {View{Attempt: 2, BodyKey: "b", Records: []Record{does("s#0", "", func(r *Record) { r.Kind = KindSleep })}, Past: []Stretch{body(BodyDone, false)}}, "body done"},
+		"a body that sent its key, unknown, then one that only called": {View{Attempt: 2, BodyKey: "b", Records: []Record{does("s#0", "", func(r *Record) { r.Kind = KindWait })},
+			Past: []Stretch{{Instance: "i", Generation: 1, Attempt: 1, BodyKey: "b", BodyEnd: BodyUnknown, BodyKeyed: true}}}, "body unknown"},
 		"a body that was unknown, then one that only called": {View{Attempt: 2, BodyKey: "b", Records: []Record{does("s#0", "", func(r *Record) { r.Kind = KindWait })}, Past: []Stretch{body(BodyUnknown, false)}}, "body unknown reached"},
 	} {
 		var got []string

@@ -88,6 +88,12 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- The plan of a reset did not say when an older attempt had done a call that the reset makes again without a key, or under a new one. Each such call has a note now, with what happens to it.
+- The plan of a reset with `NextKey` of a child said that nobody knows whether a charge happened, when an older try under the same key was done. It says that it is done.
+- In a run that gives something back, `NextKey` was allowed for a refund that an older attempt had done and a later one was refused. It is refused with `ErrMisuse`.
+- A refund that a plain job had done was forgotten after a later refusal under its key: when the next version made the refund in a saved call, it went out again under another key. The run stops as `changed`, as it does without the refusal.
+- A `journal.ForwardError` offered to resume a run when a compensation above it had closed that way, and left `DropSignals` out of the reset it offered after a refused start of a child.
+- A clock set back could hide that a run above gave something back after it started a child, so that the child could be reset alone.
 - A plain job that charged under its key and lost the reply, and then returned `Permanent` before it read the key, was reset under a new key and could charge a second time. The no of a try that did not read `CallKey` now counts for that try alone: the key stays, the job is not a definite no for its parent, and `NextKey` is refused for it in a run that gives something back.
 - A reset gave a call a new key after a definite no, also when an older attempt had done the work under the old key and the provider had only forgotten it. The call could then do its work twice. It keeps the key now, for a child that starts again and for the body of a plain job too, and the plan has a line that says so. `NextKey` still gives a new one.
 - The plan of a reset, its notes and its questions left out what an older attempt did when a later one made the same call without a key, or under another key, or was refused. Only a later try under the same key speaks for an older one now (`journal.Stand.Reached`).

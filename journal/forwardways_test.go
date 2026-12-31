@@ -3,6 +3,7 @@ package journal
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,8 +21,8 @@ func followed(t *testing.T, name string, v View, no *ForwardError, read ReadRun)
 		if !ok {
 			continue
 		}
-		from, keep := strings.CutSuffix(from, " with KeepDone")
-		req := ResetRequest{From: from, KeepDone: keep}
+		from, options, _ := strings.Cut(from, " with ")
+		req := ResetRequest{From: from, KeepDone: strings.Contains(options, "KeepDone"), DropSignals: strings.Contains(options, "DropSignals")}
 		if w.Reset != nil && !reflect.DeepEqual(*w.Reset, req) {
 			t.Errorf("%s: %q has the reset %+v", name, w, *w.Reset)
 		}
@@ -97,50 +98,83 @@ func TestForwardWaysOfARefusedChildStart(t *testing.T) {
 		"begun with it, allowed either way":  {false, true, "reset from ua#0 with KeepDone, which sends it again under its own key"},
 		"begun without it, and not needed":   {false, false, "reset from ua#0, which sends it again under its own key"},
 	} {
-		kid, earlier := keptKid(c.gaveBack)
-		pay := View{Run: "pay", Status: RunFailed, Instance: "p", Generation: 1, Attempt: 1,
-			Records: []Record{rec(1, "charge#0", StatusDone, keyed), rec(2, "refund#0", StatusDone, undoes("charge#0"), keyed)}}
-		state := func(v View) *RunState {
-			st := &RunState{
-				StateIdentity:   StateIdentity{Run: v.Run, FirstInstance: v.Instance},
-				StateGeneration: StateGeneration{Instance: v.Instance, Generation: 1},
-				StateAttempt:    StateAttempt{Attempt: v.Attempt},
-				StateStanding:   StateStanding{Status: v.Status},
-				StateRecords:    StateRecords{Calls: map[string]*Stored{}},
-				StateFamily:     StateFamily{Children: v.Children},
-			}
-			for _, r := range v.Records {
-				st.Calls[r.Key] = &Stored{Record: r}
-			}
-			return st
+		for _, drop := range []bool{false, true} {
+			refusedStart(t, name, c.gaveBack, c.keep, drop, c.way)
 		}
-		v := view(rec(2, "a#0", StatusDone, keyed), rec(3, "pay#0", StatusWaiting, kind(KindCall)), rec(4, "ua#0", StatusFailed, undoes("a#0"), keyed))
-		v.Attempt = 2
-		order := state(v)
-		order.Status, order.KeepDone = RunRunning, c.keep
-		past := &PastState{Instance: "i", Generation: 1, Attempt: 1, Children: earlier.Children}
-		for _, r := range earlier.Records {
-			past.Records = append(past.Records, &Stored{Record: r})
+	}
+}
+
+// refusedStart refuses the start of a child in an attempt that was begun with or
+// without KeepDone and DropSignals, and looks at the ways on.
+func refusedStart(t *testing.T, name string, gaveBack, keep, drop bool, way string) {
+	if way != "" && drop {
+		way = strings.Replace(strings.Replace(way, " with KeepDone", " with KeepDone and DropSignals", 1), "from ua#0, which", "from ua#0 with DropSignals, which", 1)
+	}
+	kid, earlier := keptKid(gaveBack)
+	pay := View{Run: "pay", Status: RunFailed, Instance: "p", Generation: 1, Attempt: 1,
+		Records: []Record{rec(1, "charge#0", StatusDone, keyed), rec(2, "refund#0", StatusDone, undoes("charge#0"), keyed)}}
+	state := func(v View) *RunState {
+		st := &RunState{
+			StateIdentity:   StateIdentity{Run: v.Run, FirstInstance: v.Instance},
+			StateGeneration: StateGeneration{Instance: v.Instance, Generation: 1},
+			StateAttempt:    StateAttempt{Attempt: v.Attempt},
+			StateStanding:   StateStanding{Status: v.Status},
+			StateRecords:    StateRecords{Calls: map[string]*Stored{}},
+			StateFamily:     StateFamily{Children: v.Children},
 		}
-		order.Past = []*PastState{past}
-		runs := map[RunID]*RunState{"r": order, "kid": state(kid), "pay": state(pay)}
-		tx := plainTable{runs}
-		start := &childStart{tx: tx, parent: order, st: runs["pay"], req: BeginRequest{Parent: &Parent{Run: "r", Identity: "pid", Address: Address{Instance: "i", Attempt: 2, Key: "pay#0"}.String()}}}
-		err := start.checkForwardOnly()
+		for _, r := range v.Records {
+			st.Calls[r.Key] = &Stored{Record: r}
+		}
+		return st
+	}
+	v := view(rec(2, "a#0", StatusDone, keyed), rec(3, "pay#0", StatusWaiting, kind(KindCall)), rec(4, "ua#0", StatusFailed, undoes("a#0"), keyed))
+	v.Attempt = 2
+	order := state(v)
+	order.Status, order.KeepDone, order.DropSignals = RunRunning, keep, drop
+	past := &PastState{Instance: "i", Generation: 1, Attempt: 1, Children: earlier.Children}
+	for _, r := range earlier.Records {
+		past.Records = append(past.Records, &Stored{Record: r})
+	}
+	order.Past = []*PastState{past}
+	runs := map[RunID]*RunState{"r": order, "kid": state(kid), "pay": state(pay)}
+	tx := plainTable{runs}
+	start := &childStart{tx: tx, parent: order, st: runs["pay"], req: BeginRequest{Parent: &Parent{Run: "r", Identity: "pid", Address: Address{Instance: "i", Attempt: 2, Key: "pay#0"}.String()}}}
+	err := start.checkForwardOnly()
+	var no *ForwardError
+	if !errors.As(err, &no) || !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if no.Run != "r" {
+		t.Errorf("%s: the refusal is about run %s, want the run that calls", name, no.Run)
+	}
+	switch {
+	case way == "" && len(no.Ways) != 1:
+		t.Errorf("%s: ways %q, want a new run alone", name, no.Ways)
+	case way != "" && no.Ways[0].Text != way:
+		t.Errorf("%s: ways %q, want %q first", name, no.Ways, way)
+	}
+	followed(t, name, order.view(), no, readerOf(tx))
+}
+
+// TestForwardOffersNoRefusedResume: a stopped child whose lost compensation is only in
+// the history goes on with a resume, but not once a run above gave something back
+// since: that resume would be refused.
+func TestForwardOffersNoRefusedResume(t *testing.T) {
+	kid := view(rec(1, "book#0", StatusDone, keyed), rec(3, "next#0", StatusFailed, keyed, attempt(2)))
+	kid.Run, kid.Status, kid.Attempt = "kid", RunChanged, 2
+	kid.Past = []Stretch{older(1, rec(2, "unbook#0", StatusFailed, undoes("book#0"), keyed))}
+	kid.Parent = &Parent{Run: "top", Size: 2, Address: Address{Instance: "i", Attempt: 1, Key: "ship#0"}.String()}
+	for name, more := range map[string][]Record{"nothing given back": nil, "given back above": {rec(3, "refund#0", StatusDone, undoes("charge#0"), keyed)}} {
+		top := view(append([]Record{rec(1, "charge#0", StatusDone, keyed), rec(2, "ship#0", StatusWaiting, kind(KindSpawn))}, more...)...)
+		top.Run, top.Children = "top", []ChildLink{{Run: "kid", Record: "ship#0", Identity: "id"}}
+		_, err := PlanReset(kid, ResetRequest{From: "book#0"}, reader(map[RunID]View{"top": top, "kid": kid}))
 		var no *ForwardError
-		if !errors.As(err, &no) || !errors.Is(err, ErrUnsettled) {
+		if !errors.As(err, &no) {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if no.Run != "r" {
-			t.Errorf("%s: the refusal is about run %s, want the run that calls", name, no.Run)
+		if offers := slices.ContainsFunc(no.Ways, func(w Way) bool { return w.Resume }); offers != (more == nil) {
+			t.Errorf("%s: a resume is offered: %v, in %q", name, offers, no.Ways)
 		}
-		switch {
-		case c.way == "" && len(no.Ways) != 1:
-			t.Errorf("%s: ways %q, want a new run alone", name, no.Ways)
-		case c.way != "" && no.Ways[0].Text != c.way:
-			t.Errorf("%s: ways %q, want %q first", name, no.Ways, c.way)
-		}
-		followed(t, name, order.view(), no, readerOf(tx))
 	}
 }
 

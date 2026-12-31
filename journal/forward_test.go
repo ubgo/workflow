@@ -205,10 +205,12 @@ func TestForwardAbove(t *testing.T) {
 		"unknown":                         {[]Record{rec(2, "void#0", StatusFailed, undoes("pay#0"), keyed)}, "may have given back pay#0"},
 		"a no":                            {[]Record{rec(2, "void#0", StatusFailed, undoes("pay#0"), keyed, definite)}, ""},
 		"something else, before the call": {[]Record{rec(2, "void#0", StatusDone, undoes("other#0"), keyed, begun(1))}, ""},
-		"something else, since the call":  {[]Record{rec(2, "void#0", StatusDone, undoes("other#0"), keyed, begun(3))}, "void#0 of run top, above this one, gave back other#0 after it made pay#0, which leads here"},
-		"something else, nobody knows":    {[]Record{rec(2, "void#0", StatusFailed, undoes("other#0"), keyed, begun(3))}, "may have given back other#0"},
+		"something else, before the call, the clock set back": {[]Record{rec(2, "void#0", StatusDone, undoes("other#0"), keyed, begun(5))}, ""},
+		"something else, since the call, the clock set back":  {[]Record{rec(4, "void#0", StatusDone, undoes("other#0"), keyed, begun(1))}, "gave back other#0 after it made pay#0"},
+		"something else, since the call":                      {[]Record{rec(4, "void#0", StatusDone, undoes("other#0"), keyed, begun(3))}, "void#0 of run top, above this one, gave back other#0 after it made pay#0, which leads here"},
+		"something else, nobody knows":                        {[]Record{rec(4, "void#0", StatusFailed, undoes("other#0"), keyed, begun(3))}, "may have given back other#0"},
 	} {
-		top := view(append([]Record{rec(1, "pay#0", StatusFailed, kind(KindCall), begun(2))}, c.undo...)...)
+		top := view(append([]Record{rec(3, "pay#0", StatusFailed, kind(KindCall), begun(2))}, c.undo...)...)
 		top.Run, top.Children = "top", []ChildLink{{Run: "kid", Record: "pay#0", Identity: "id"}}
 		_, err := PlanReset(kid, ResetRequest{From: "a#0"}, reader(map[RunID]View{"top": top}))
 		want(t, name, err, c.no)
@@ -242,9 +244,17 @@ func TestForwardUndoing(t *testing.T) {
 		"no key, before the point":      {nil, ResetRequest{From: "b#0"}, ""},
 		"a new key for what may be":     {[]func(*Record){keyed}, ResetRequest{From: "a#0", NextKey: []string{"a#0"}}, "NextKey names a#0, which is done or may be"},
 		"a new key for what got its no": {[]func(*Record){keyed, definite}, ResetRequest{From: "a#0", NextKey: []string{"a#0"}}, ""},
+		"it was done, then got a no": {[]func(*Record){keyed, definite, func(r *Record) { r.Attempt, r.Request = 2, "i/partB" }},
+			ResetRequest{From: "a#0", NextKey: []string{"a#0"}}, "NextKey names a#0, which is done or may be"},
+		"another request was done at its place": {[]func(*Record){keyed, definite, func(r *Record) { r.Attempt, r.Request = 2, "i/partC" }},
+			ResetRequest{From: "a#0", NextKey: []string{"a#0"}}, ""},
 	} {
 		v := view(rec(1, "a#0", StatusFailed, c.more...), rec(2, "b#0", StatusFailed, keyed, definite))
 		v.Parent = &Parent{Run: "gone", Undoing: true}
+		if v.Records[0].Attempt == 2 { // attempt 1 gave part A back at this place, and part B at the next one
+			v.Attempt = 2
+			v.Past = []Stretch{older(1, rec(1, "a#0", StatusDone, keyed, request("i/partA")), rec(2, "a#1", StatusDone, keyed, request("i/partB")))}
+		}
 		_, err := PlanReset(v, c.req, reader(nil))
 		want(t, name, err, c.no)
 	}
@@ -402,7 +412,15 @@ func TestForwardOwedBody(t *testing.T) {
 	past := func(attempt int, end BodyEnd) *PastState {
 		return &PastState{Instance: "i", Attempt: attempt, Generation: 1, BodyKey: BodyKey("i"), BodyEnd: end, BodyKeyed: true}
 	}
-	for want, ends := range map[int][]BodyEnd{1: {BodyUnknown}, 0: {BodyUnknown, BodyNo}} {
+	for _, c := range []struct {
+		want int
+		ends []BodyEnd
+	}{
+		{1, []BodyEnd{BodyUnknown}},
+		{0, []BodyEnd{BodyUnknown, BodyNo}},
+		{1, []BodyEnd{BodyDone, BodyNo}}, // the provider had forgotten the key: the refund stands
+	} {
+		want, ends := c.want, c.ends
 		st := &RunState{
 			StateIdentity:   StateIdentity{Run: "r"},
 			StateGeneration: StateGeneration{Instance: "i"},

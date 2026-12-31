@@ -20,6 +20,9 @@ type compensation struct {
 	state  Undone
 	first  time.Time // when it was first made
 	where  int       // the generation it was made in
+	// firstSeq is the number of the record that first made it: the numbers of a
+	// run only go up, over its attempts too.
+	firstSeq int64
 }
 
 // verb is what it did to its effect, for the list of a refusal.
@@ -51,7 +54,7 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 			if r.Compensates == "" || !count(r, s) || !r.canHaveHappened(s, no) {
 				continue
 			}
-			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, where: s.Generation}
+			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, firstSeq: r.Seq, where: s.Generation}
 			if r.Status == StatusDone {
 				u.state = UndoneDone
 			}
@@ -61,8 +64,9 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 				continue
 			}
 			if out[i].state == UndoneUnknown && u.state == UndoneDone {
-				u.first, out[i] = out[i].first, u
+				u.first, u.firstSeq, out[i] = out[i].first, out[i].firstSeq, u
 			}
+			out[i].firstSeq = min(out[i].firstSeq, r.Seq)
 			if !r.Started.IsZero() && r.Started.Before(out[i].first) {
 				out[i].first = r.Started
 			}

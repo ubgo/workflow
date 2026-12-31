@@ -141,12 +141,63 @@ func (p *planner) equalTo(r Record) []string {
 func (p *planner) unknownBefore() []string {
 	var out []string
 	for _, s := range p.view.Stands() {
-		if s.Generation != p.view.Generation || s.Attempt == p.view.Attempt || s.Pruned || s.Done || s.Reached || s.GivenBack {
+		if s.Generation != p.view.Generation || s.Attempt == p.view.Attempt || s.Pruned || s.happened() || s.Reached || s.GivenBack {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s of attempt %d", cmp.Or(s.Record.Key, "the body"), s.Attempt))
 	}
 	return out
+}
+
+// notesOnDone name what the generation's older attempts did that stands, and that the
+// calls of the current attempt do not show: made again without a key or under another
+// one, it happens a second time.
+func (p *planner) notesOnDone() (notes []string) {
+	v, body := p.view, BodyKey(p.view.Instance)
+	told := map[string]bool{} // the keys, requests and places that somebody told already
+	for _, h := range p.held {
+		told[h.key] = true
+	}
+	for _, s := range v.Stands() {
+		r, request := s.Record, s.Record.Request
+		if s.Body() {
+			request = body
+		}
+		id := cmp.Or(s.sent, request, r.Key)
+		switch {
+		case s.Generation != v.Generation || s.Pruned || s.GivenBack || !s.Done || told[id]:
+			continue
+		case s.Attempt == v.Attempt: // PlannedCall shows it
+			told[id] = true
+			continue
+		case r.Kind == KindSpawn, r.Kind == KindCall && (p.next[request] || v.isLinked(request)): // the notes on the children tell it
+			continue
+		case s.Reached && !p.next[request]:
+			continue
+		}
+		_, current := p.call(r.Key)
+		if told[id] = true; p.next[request] && !current && !s.Body() { // see notesOnEarlier
+			continue
+		}
+		n := v.Declines[request]
+		if p.raise[request] {
+			n++
+		}
+		how := "made again as it was, it sends the key it had"
+		switch {
+		case s.sent == "":
+			how = "it had no key, so made again it happens a second time"
+		case WithDecline(request, n) != s.sent:
+			how = "made again, it goes out under another key and happens a second time"
+		}
+		notes = append(notes, fmt.Sprintf("%s of attempt %d is done and stands: %s", cmp.Or(r.Key, "the body"), s.Attempt, how))
+	}
+	return notes
+}
+
+// isLinked reports whether the current attempt has a child under this identity.
+func (v View) isLinked(identity string) bool {
+	return slices.ContainsFunc(v.Children, func(l ChildLink) bool { return l.Identity == identity })
 }
 
 // notesOnEarlier say of each Do that NextKey names and the current attempt has
@@ -158,7 +209,11 @@ func (p *planner) notesOnEarlier() (notes []string) {
 		}
 		for _, s := range p.view.Past {
 			if r := s.record(k); s.Instance == p.view.Instance && r.Kind == KindDo && r.Request == p.named[k].Request {
-				notes = append(notes, fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", k, r.Attempt))
+				note := fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", k, r.Attempt)
+				if slices.ContainsFunc(p.view.Stands(), func(x Stand) bool { return x.happened() && x.isAskedFor(s.Generation, k, r) }) {
+					note += ", and the call is done already, so that makes a second one"
+				}
+				notes = append(notes, note)
 				break
 			}
 		}
@@ -248,26 +303,26 @@ func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild
 }
 
 // madeAgain says what a new child in the place of this one makes again, "" for
-// nothing. told are the requests a newer attempt said it of; it adds this one.
+// nothing. told are the keys and requests a newer attempt said it of; it adds this one.
 func (s Standing) madeAgain(told map[string]bool) string {
 	what := "what its body did"
 	if !s.Body() {
 		what = callName(s.Generations, s.Generation, s.Record.Key)
 	}
-	id := string(s.Run) + "/" + cmp.Or(s.Record.Request, what)
+	id := string(s.Run) + "/" + cmp.Or(s.sent, s.Record.Request, what)
 	switch {
 	case s.Gone:
 		return fmt.Sprintf("its run %s is gone, so what it made may be made again under a new key", s.Run)
 	case s.Live:
 		return fmt.Sprintf("its run %s may still act and is asked to stop. "+
-			"Your yes does not cover what it does until then: the call waits for it, and asks again if more stands", s.Run)
+			"Your yes does not cover what it does until then: the call waits for it, and asks again if anything stands", s.Run)
 	case s.Pruned:
 		return fmt.Sprintf("its generation %d was pruned, and what it did is made again under a new key", s.Generation)
 	case s.Word == UndoneDone, told[id]:
 		return ""
 	}
 	told[id] = true
-	if s.Done {
+	if s.happened() {
 		return what + " of it is done, and is made again under a new key"
 	}
 	return "nobody knows whether " + what + " of it happened, and it is made again under a new key"
@@ -402,7 +457,7 @@ func whatStands(read ReadRun, l ChildLink, above compensationClaim) (string, err
 		}
 		named[name] = true
 		how := " stands"
-		if !s.Done {
+		if !s.happened() {
 			how = " may stand"
 		}
 		out = append(out, name+how)

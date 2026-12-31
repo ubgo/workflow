@@ -249,7 +249,7 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 	if out.Notes = append(out.Notes, left...); err != nil {
 		return steps, err
 	}
-	out.Notes = append(out.Notes, p.notesOnEarlier()...)
+	out.Notes = slices.Concat(out.Notes, p.notesOnDone(), p.notesOnEarlier())
 	out.Again, out.Unknown = p.plannedCalls(), p.unknownBefore()
 	return steps, nil
 }
@@ -266,7 +266,7 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest, job bool) (map[
 	}
 	for _, k := range req.NextKey {
 		key, item, one := strings.Cut(k, "/")
-		if slices.ContainsFunc(stand, func(s Stand) bool { return s.isOf(v.Generation, key) }) {
+		if slices.ContainsFunc(stand, func(s Stand) bool { return s.isAskedFor(v.Generation, key, byKey[key]) }) {
 			return nil, fmt.Errorf("%w: NextKey names %s, which is done or may be, in a run that gives something back: a new key would give it back a second time",
 				ErrMisuse, k)
 		}

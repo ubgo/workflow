@@ -88,7 +88,7 @@ func TestNextKeyOfAnEarlierAttemptsDo(t *testing.T) {
 	if !slices.Contains(p.Raises, charge.Request) {
 		t.Errorf("it raises %v, want %s", p.Raises, charge.Request)
 	}
-	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "NextKey gives charge#0 of attempt 1 a new key") {
+	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "NextKey gives charge#0 of attempt 1 a new key") || !strings.Contains(p.Notes[0], "makes a second one") {
 		t.Errorf("the plan does not say which attempt made the call: %q", p.Notes)
 	}
 }
@@ -198,6 +198,58 @@ func TestARefusedBodyKeepsTheKeyItWorkedUnder(t *testing.T) {
 		}
 		if said := strings.Contains(strings.Join(p.Notes, "\n"), "the body was done in attempt 1"); len(p.Raises) != c.raises || said != (c.raises == 0) {
 			t.Errorf("%s: raises %v, notes %q", name, p.Raises, p.Notes)
+		}
+	}
+}
+
+// What an older attempt did stands beside what the current one shows: the plan names it
+// and says whether the reset makes it a second time.
+func TestAPlanNamesWhatAnOlderAttemptDid(t *testing.T) {
+	did := func(more ...func(*Record)) Record { return rec(1, "charge#0", StatusDone, more...) }
+	const stands = "charge#0 of attempt 1 is done and stands"
+	for name, c := range map[string]struct {
+		now  Record
+		was  Record
+		next []string
+		says string
+	}{
+		"no key, then a no":             {rec(2, "charge#0", StatusFailed, definite, attempt(2)), did(), nil, "it had no key"},
+		"no key, then unknown":          {rec(2, "charge#0", StatusFailed, attempt(2)), did(), nil, "it had no key"},
+		"no key, done again":            {rec(2, "charge#0", StatusDone, attempt(2)), did(), nil, ""},
+		"one key, unknown, a new key":   {rec(2, "charge#0", StatusFailed, keyed, attempt(2)), did(keyed), []string{"charge#0"}, "under another key"},
+		"one key, unknown":              {rec(2, "charge#0", StatusFailed, keyed, attempt(2)), did(keyed), nil, ""},
+		"one key, a no":                 {rec(2, "charge#0", StatusFailed, keyed, definite, attempt(2)), did(keyed), nil, ""}, // the held key tells it
+		"one key, a no, and a new key":  {rec(2, "charge#0", StatusFailed, keyed, definite, attempt(2)), did(keyed), []string{"charge#0"}, "under another key"},
+		"another input":                 {rec(2, "charge#0", StatusDone, keyed, attempt(2), request("i/charge~hB#0")), did(keyed), nil, "it sends the key it had"},
+		"not made in the newer attempt": {rec(2, "a#0", StatusFailed, keyed, attempt(2)), did(keyed), nil, "it sends the key it had"},
+	} {
+		v := view(c.now)
+		v.Attempt, v.Past = 2, []Stretch{older(1, c.was)}
+		p, err := PlanReset(v, ResetRequest{From: c.now.Key, NextKey: c.next}, nil)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if notes := strings.Join(p.Notes, "\n"); strings.Contains(notes, stands) != (c.says != "") || !strings.Contains(notes, c.says) {
+			t.Errorf("%s: notes %q, want one with %q", name, p.Notes, c.says)
+		}
+	}
+}
+
+// A charge that is known done is told so, also when the newest try under its key got no
+// answer, or was sent under another key.
+func TestAReplacedChildsKnownChargeIsToldAsDone(t *testing.T) {
+	lost := func(r *Record) { r.Status, r.Definite, r.Attempt = StatusFailed, false, 2 }
+	for name, declines := range map[string]map[string]int{"one key": nil, "two keys": {"kid/card": 1}} {
+		kid := View{Run: "kid", Status: RunFailed, Attempt: 2, Generation: 1, Declines: declines, Records: []Record{does("card#0", "kid/card", keyed, lost)},
+			Past: []Stretch{{Attempt: 1, Generation: 1, Called: true, Records: []Record{does("card#0", "kid/card", keyed)}}}}
+		p, read := paidBy(kid, 0)
+		plan, err := PlanReset(p, ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}, read)
+		if err != nil || !strings.Contains(strings.Join(plan.Notes, "\n"), "card#0 of it is done") {
+			t.Errorf("%s: %q, %v", name, plan.Notes, err)
+		}
+		left, err := whatStands(read, ChildLink{Run: "kid"}, compensationClaim{})
+		if err != nil || !strings.Contains(left, "card#0") || strings.Contains(left, "card#0 may stand") && declines == nil {
+			t.Errorf("%s: it leaves %q, %v", name, left, err)
 		}
 	}
 }

@@ -541,7 +541,7 @@ func (c forwardCheck) blockersAbove() (blocked, error) {
 					continue
 				}
 				for _, u := range up.ofGeneration(s.Instance) {
-					before := u.first.Before(call.Started) && !u.first.IsZero() || u.Seq != 0 && u.Seq < call.Seq
+					before := u.firstSeq < call.Seq // no clock says it: one can be set back between the two
 					said := slices.ContainsFunc(own, func(o compensation) bool { return o.Key == u.Key && o.requestName() == u.requestName() })
 					if !before && !said {
 						text := fmt.Sprintf("%s of run %s, above this one, %s %s after it made %s, which leads here", u.Key, up.Run, u.verb(), u.Compensates, l.Record)
@@ -634,6 +634,7 @@ func (c *childStart) checkForwardOnly() error {
 		calls:        v.calls(),
 		from:         v.stretches()[0].record(c.at.Key),
 		keepDone:     c.parent.KeepDone,
+		dropSignals:  c.parent.DropSignals,
 	}
 	ways, err := b.waysForward(f)
 	if err != nil {
@@ -699,7 +700,7 @@ func (st *RunState) owed() []OwedCall {
 		if s.Instance != v.Instance || s.Attempt >= v.Attempt {
 			continue
 		}
-		if end := s.Trace(); (end == BodyDone || end == BodyUnknown) && !no[s.BodyKey] {
+		if end := s.Trace(); end == BodyDone || end == BodyUnknown && !(s.BodyKeyed && no[s.BodyKey]) {
 			add(OwedCall{Key: FromBody, Request: s.BodyKey, Attempt: s.Attempt})
 		}
 		for _, r := range s.Records {

@@ -33,17 +33,31 @@ type Stand struct {
 	// only that something does or may.
 	Pruned bool
 
-	sent string // the key it was asked for under, "" when nothing matches it
+	sent       string // the key it was asked for under, "" when nothing matches it
+	doneBefore bool   // nobody knows what this try did, and an older one under the same key is done and stands
 }
 
 // Body reports whether it is the work of a body.
 func (s Stand) Body() bool { return s.Record.Key == "" && !s.Pruned }
 
-// isOf reports whether it is what the call key of a generation did, in any attempt.
-// FromBody names the body.
-func (s Stand) isOf(generation int, key string) bool {
-	return s.Generation == generation && (s.Record.Key == key || key == FromBody && s.Body())
+// isAskedFor reports whether it is what NextKey asks a new key for in a generation, in
+// any attempt: the body, or the request of call r, which another attempt may have made
+// at another place. A Spawn and a Run have no request, so their place says it.
+func (s Stand) isAskedFor(generation int, key string, r Record) bool {
+	switch {
+	case s.Generation != generation || s.Pruned:
+		return false
+	case key == FromBody:
+		return s.Body()
+	case r.Request != "":
+		return s.Record.Request == r.Request
+	}
+	return r.Key != "" && s.Record.Key == r.Key
 }
+
+// happened reports whether it is known to have happened: it is done, or an older try
+// under the same key was.
+func (s Stand) happened() bool { return s.Done || s.doneBefore }
 
 // Stands lists what of this run stands or may, the newest attempt first. A run
 // below is not looked into: the record of the call that started it is listed,
@@ -92,6 +106,13 @@ func (v View) Stands() []Stand {
 			no[s.BodyKey] = true
 		}
 		bodies.add(s)
+	}
+	done := map[string]bool{}
+	for i, x := range slices.Backward(out) { // the oldest first
+		if x.sent != "" && x.Done && !x.GivenBack {
+			done[x.sent] = true
+		}
+		out[i].doneBefore = !x.Done && x.sent != "" && done[x.sent]
 	}
 	return out
 }
@@ -153,10 +174,11 @@ func (b reachedBodies) add(s Stretch) {
 }
 
 // hasMissed reports whether no later attempt reached the work of a stretch's
-// body: a body that began and failed before it sent anything reaches nothing.
+// body: a body that began and failed before it sent anything reaches nothing, and a
+// saved call is another request than one that the body sent under its own key.
 func (b reachedBodies) hasMissed(s Stretch) bool {
 	later := b[s.BodyKey]
-	return !(later.done && s.BodyKeyed) && (s.Trace() == BodyDone || !later.called)
+	return !(later.done && s.BodyKeyed) && (s.Trace() == BodyDone || !later.called || s.BodyKeyed)
 }
 
 // isLive reports whether a run may still act.

@@ -209,6 +209,10 @@ func (b goingBack) wayToRepeat(u compensation, taken bool) (Way, bool, error) {
 		return Way{}, false, err
 	}
 	if v.Status == RunFailed || v.Status == RunChanged {
+		above, err := b.blockersAbove()
+		if err != nil || len(above.why) > 0 { // a resume would be refused for it
+			return Way{}, false, err
+		}
 		return Way{Resume: true, Text: fmt.Sprintf("resume the run on code whose path makes %s again", u.Key)}, true, nil
 	}
 	return Way{Text: fmt.Sprintf("let the run go on: it stops unless its path makes %s again", u.Key)}, true, nil
