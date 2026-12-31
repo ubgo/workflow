@@ -3,7 +3,6 @@ package undo
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -11,15 +10,15 @@ import (
 
 // childRun is a run that a Call or Spawn of another run started.
 type childRun struct {
-	link     journal.ChildLink
-	newest   int    // index in calls of the newest Call or Spawn that started it, -1 when gone
-	starters []int  // the index of every Call or Spawn that reached it, in any attempt
-	name     string // the name of the newest: "pay#0", "g2/pay#0"
+	link   journal.ChildLink
+	newest int    // index in calls of the newest Call or Spawn that started it, -1 when gone
+	name   string // the name of the newest: "pay#0", "g2/pay#0"
 }
 
 // planChildren plans each child run a Call or Spawn of this run started, once,
 // at the place of the newest record that started it.
 func (w *runPlanner) planChildren() error {
+	compensating := w.view.Compensating()
 	for _, c := range w.childRuns() {
 		if w.planned[c.link.Run] {
 			continue
@@ -28,7 +27,7 @@ func (w *runPlanner) planChildren() error {
 		// A child that a compensating Call or Spawn started gave something back:
 		// undoing it would make the effect a second time. Any other is read, also
 		// one whose Call was compensated: that is judged effect by effect.
-		if len(c.starters) > 0 && !slices.ContainsFunc(c.starters, func(i int) bool { return w.calls[i].Compensates == "" }) {
+		if compensating[c.link.Run] {
 			continue
 		}
 		if err := w.planChild(c); err != nil {
@@ -55,9 +54,6 @@ func (w *runPlanner) childRuns() []*childRun {
 			}
 			if !known || at >= 0 && (c.newest < 0 || w.calls[at].Seq > w.calls[c.newest].Seq) {
 				c.link, c.newest, c.name = l, at, names.name(generation, oldAttempt, l.Record)
-			}
-			if at >= 0 {
-				c.starters = append(c.starters, at)
 			}
 		}
 	}

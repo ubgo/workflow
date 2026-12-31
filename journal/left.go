@@ -27,7 +27,7 @@ func (v View) left(stands []Stand) []remains { return v.leftUnder(stands, compen
 // untold is what of it would still be left after the caller gave back, for sure, the call
 // that started the run: what the caller is not told of, or may not take for given back.
 func (v View) untold(stands []Stand) []remains {
-	return v.leftUnder(stands, compensationClaim{made: true, firstMade: v.LastPass, lastMade: v.LastPass})
+	return v.leftUnder(stands, compensationClaim{made: true, firstMade: v.LastPass, lastMade: v.LastPass, over: v.LastPass})
 }
 
 // leftUnder is what is left under the claim of a call above (claimBelow).

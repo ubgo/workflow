@@ -161,19 +161,22 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 	return out, nil
 }
 
-// stood says what of one attempt of one generation stood: something, and whether
-// something is left of it.
-type stood struct{ any, left map[[2]int]bool }
+// stood says what of one attempt of one generation stood: something, whether something is
+// left of it, and whether a compensation of the run would leave doubt about it.
+type stood struct{ any, left, doubt map[[2]int]bool }
 
 // whatStood reads it before anything is pruned.
 func (st *RunState) whatStood() stood {
 	v := st.view()
-	out, stands := stood{map[[2]int]bool{}, map[[2]int]bool{}}, v.Stands()
+	out, stands := stood{map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}}, v.Stands()
 	for _, s := range stands {
 		out.any[[2]int{s.Generation, s.Attempt}] = true
 	}
 	for _, x := range v.left(stands) {
 		out.left[[2]int{x.Generation, x.Attempt}] = true
+	}
+	for _, x := range v.untold(stands) {
+		out.doubt[[2]int{x.Generation, x.Attempt}] = true
 	}
 	return out
 }
@@ -199,7 +202,8 @@ func (st *RunState) leaveLines(i int, gen []int, was stood, below func([]RunID) 
 		}
 		st.Past[j] = &PastState{Generation: p.Generation, Attempt: p.Attempt, Offerable: p.Offerable, Ended: p.Ended,
 			Pruned: &PrunedStretch{Stood: was.any[made], Children: len(runs), Took: j == i && took, GaveBack: gave,
-				NothingLeft: (was.any[made] || len(runs) > 0) && !was.left[made]}}
+				NothingLeft: (was.any[made] || len(runs) > 0) && !was.left[made],
+				Doubt:       was.doubt[made]}}
 	}
 	return nil
 }

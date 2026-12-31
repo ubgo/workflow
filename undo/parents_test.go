@@ -123,7 +123,7 @@ func TestUndoRefusesACompensatingRunAlone(t *testing.T) {
 	calls(&order, "back", &back, 2)
 	order.Records[1].Compensates = "charge#0"
 	_, err := undo.Plan(context.Background(), views{runs: map[journal.RunID]journal.View{"order": order, "back": back}}, "back", actions(t, act{name: "charge", keyed: true, book: &book{}}))
-	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "under a compensation run order made at back#0") {
+	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "under a compensation run order made") {
 		t.Fatalf("got %v", err)
 	}
 }

@@ -148,19 +148,7 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 				st.Seq++
 				r.Seq = st.Seq
 			}
-			// These starts are compared with each other and with when runs ended, so all are
-			// read from one clock, not from the host's.
-			if s.opt.stamps && (r.Compensates != "" || r.Kind == KindCall || r.Kind == KindSpawn) {
-				switch {
-				case r.Status == StatusRetry && r.Started.IsZero() && r.Tries == 0 && r.Snoozes == 0:
-					// put back by a pass whose action never ran: its start does
-					// not count
-				case old != nil && !old.Record.Started.IsZero():
-					r.Started = old.Record.Started
-				default:
-					r.Started = s.opt.Now()
-				}
-			}
+			s.stamp(&r, old)
 			st.Calls[r.Key] = st.stored(r, input)
 		}
 		if is := st.size(); is.isLong() && !was.isLong() {
@@ -171,6 +159,30 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 		}
 		return nil
 	})
+}
+
+// stamp gives a call with an effect the time of the store's clock at which it was first
+// saved. These times are compared with each other and with when runs ended, so all are
+// read from one clock, not from the host's.
+func (s *Store) stamp(r *Record, old *Stored) {
+	if !s.opt.stamps || !r.isEffect() && r.Kind != KindSpawn {
+		return
+	}
+	own := r.Compensates != "" || r.Kind == KindCall || r.Kind == KindSpawn // its start is the store's too
+	switch {
+	case r.Status == StatusRetry && r.Started.IsZero() && r.Tries == 0 && r.Snoozes == 0:
+		r.Kept = time.Time{} // put back by a pass whose action never ran: its start does not count
+	case old != nil && !old.Record.Kept.IsZero():
+		r.Kept = old.Record.Kept
+		if own {
+			r.Started = old.Record.Started
+		}
+	default:
+		r.Kept = s.opt.Now()
+		if own {
+			r.Started = r.Kept
+		}
+	}
 }
 
 // A history of this size gets a line on the run's page: one more call costs

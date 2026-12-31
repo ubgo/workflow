@@ -132,8 +132,10 @@ const FlowName = "workflow.undo"
 // compensation of a Call gave back what the last attempt of its child did. What
 // the child's earlier attempts did is undone when the child ended done and the call took
 // its result. When it failed, its error named that work too, and when the call timed out,
-// the flow was told of none of it. Then nobody can say what the compensation was for: Run
-// refuses it, and what the runs below that child left, with ErrNotCovered. So it does with
+// the flow was told of none of it. Then nobody can say whether the compensation was for
+// that too: Run refuses it, and what the runs below that child left, with ErrNotCovered. So it does with
+// all that a child did which had not stopped when the compensation was made, as after a
+// Timeout, unless it is known to have begun later: then Run undoes it. And so it does with
 // what the child could not give back itself, however it ended: its result may have named
 // that, and the caller may have given it back. A compensation made after a reset also
 // gave back what the call did before it, when the call was asked for again under the same

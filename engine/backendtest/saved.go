@@ -359,19 +359,34 @@ func savedDead(t *testing.T, h Harness) {
 }
 
 // savedTimes: a refund of a call covers a child that ended before the refund was
-// made, and not one that ended after it. Both times are the time of the backend.
+// made, and not a charge that began after it. Of a charge that began before it, in a
+// child that ended after it, nobody can say. All these times are the time of the backend.
 func savedTimes(t *testing.T, h Harness) {
-	for _, after := range []bool{false, true} {
+	for _, order := range []struct {
+		charged, after bool // the charge began before the refund; the child ended after it
+		want           journal.EffectState
+	}{
+		{true, false, journal.EffectGivenBack},
+		{false, true, journal.EffectStands},
+		{true, true, journal.EffectMayBeGivenBack},
+	} {
+		after := order.after
 		f := newFixture(t, h)
 		fam := family{parent: f.createRun("parent")}
 		fam.pass = f.claimOne("parent", fam.parent)
 		fam.child = f.callTo(fam.pass, "pay#0", "child", "kid", nil).ID
 		kid := f.claimOne("child", fam.child)
-		end := func() {
+		charge := func() {
 			f.wait(5 * time.Millisecond)
 			f.noErr("put", f.be.Put(f.ctx, fam.child, kid.Lease, chargeRecord(kid)))
+			f.wait(5 * time.Millisecond)
+		}
+		end := func() {
 			f.settle(kid, journal.Settlement{Status: journal.RunFailed, Anchor: "charge#0", Err: &journal.SavedError{Msg: "no label"}})
 			f.wait(5 * time.Millisecond)
+		}
+		if order.charged {
+			charge()
 		}
 		if !after {
 			end()
@@ -381,6 +396,9 @@ func savedTimes(t *testing.T, h Harness) {
 			journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindCall, Action: "child", Request: "kid", Child: "kid", Status: journal.StatusFailed, Attempt: r.Attempt},
 			journal.Record{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Action: "refund", Keyed: true, Definite: true, Status: journal.StatusDone, Attempt: r.Attempt,
 				Request: r.Instance + "/refund~h1#0", Compensates: "pay#0"}))
+		if !order.charged {
+			charge()
+		}
 		if after {
 			end()
 		}
@@ -397,9 +415,8 @@ func savedTimes(t *testing.T, h Harness) {
 		if !errors.As(err, &no) {
 			t.Fatalf("a reset over a refund answers %v, want a *journal.ForwardError", err)
 		}
-		want := map[bool]journal.EffectState{false: journal.EffectGivenBack, true: journal.EffectStands}[after]
-		if i := slices.IndexFunc(no.Effects, func(e journal.Effect) bool { return e.Run == fam.child && e.Key == "charge#0" }); i < 0 || no.Effects[i].State != want {
-			t.Fatalf("the child charged after the refund: %v; the list says %v, want the charge %s", after, no.Effects, want)
+		if i := slices.IndexFunc(no.Effects, func(e journal.Effect) bool { return e.Run == fam.child && e.Key == "charge#0" }); i < 0 || no.Effects[i].State != order.want {
+			t.Fatalf("the charge began before the refund: %v, the child ended after it: %v; the list says %v, want the charge %s", order.charged, after, no.Effects, order.want)
 		}
 	}
 }

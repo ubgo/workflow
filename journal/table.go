@@ -81,6 +81,10 @@ type PrunedStretch struct {
 	// back, or was done again by a later attempt, which speaks for it.
 	// Without it, with Stood, something of it stands or may.
 	NothingLeft bool `json:"nothingLeft,omitempty"`
+	// Doubt: a compensation of the run, by a call above, would not have been sure to speak
+	// for all of it, since it could not give something back itself, say, or may have done
+	// something twice.
+	Doubt bool `json:"doubt,omitempty"`
 }
 
 // GroupState is what a run keeps about the children of one of its Call or Spawn

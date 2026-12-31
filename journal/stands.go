@@ -2,7 +2,9 @@ package journal
 
 import (
 	"errors"
+	"iter"
 	"slices"
+	"time"
 )
 
 // This file is the one answer to "what of a run stands or may": View.Stands
@@ -223,8 +225,10 @@ type Standing struct {
 // Standings calls yield for all that stands or may in the run and in every run
 // below it, the run's own first. A compensation of a call covers what the last
 // attempt of its child did, in every generation, and what the last attempt of
-// each run that attempt called did: only in runs that ended before it was made,
-// and never an effect that its own run gave back, or may have.
+// each run that attempt called did, but never an effect that its own run gave back, or may
+// have. It is sure only in runs that ended before it was made. In one that worked on after
+// it, or whose worker was found dead after it, nobody knows what the compensation had
+// seen: the Word is UndoneUnknown, but for what is known to have begun after it.
 //
 // What the last attempt could not give back itself, it knows, and its result or its error
 // may have told the caller, who then gave that back too: the Word is UndoneUnknown.
@@ -264,27 +268,63 @@ func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping
 			return err
 		}
 	}
-	above = above.orBehind(v)
-	if err := w.own(id, v, at, above.forOwnEffects(v)); err != nil {
+	if err := w.own(id, v, at, above); err != nil {
 		return err
 	}
-	seen := map[RunID]bool{}
-	for i, s := range v.stretches() { // the newest call of a run is the one its last attempt belongs to
-		for _, l := range slices.Backward(s.Children) {
-			if seen[l.Run] {
-				continue
-			}
-			seen[l.Run] = true
-			r := s.record(l.Record)
-			if r.Compensates != "" {
-				continue
-			}
-			if err := w.run(l.Run, v.pathTo(at, s, l), v.claimBelow(r, s, at, above), stopping && i == 0 && !v.Status.Ended() && !l.Detached); err != nil {
-				return err
-			}
+	var began map[RunID]time.Time
+	if above.isShortOf(v) {
+		began = v.childrenBegan()
+	}
+	for c := range v.startedRuns() {
+		r, l := c.starter, c.ChildLink
+		if r.Compensates != "" {
+			continue
+		}
+		claim := v.claimBelow(r, c.in, at, above.since(v, began[l.Run]))
+		if err := w.run(l.Run, v.pathTo(at, c.in, l), claim, stopping && c.current && !v.Status.Ended() && !l.Detached); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// startedRun is a child of a run, with the newest call that started it: the one that the
+// child's last attempt belongs to.
+type startedRun struct {
+	ChildLink
+	starter Record
+	in      Stretch
+	current bool // the call is one of the current attempt
+}
+
+// startedRuns are the children of the run in every attempt and generation, each once, the
+// newest first.
+func (v View) startedRuns() iter.Seq[startedRun] {
+	return func(yield func(startedRun) bool) {
+		seen := map[RunID]bool{}
+		for i, s := range v.stretches() {
+			for _, l := range slices.Backward(s.Children) {
+				if seen[l.Run] {
+					continue
+				}
+				seen[l.Run] = true
+				if !yield(startedRun{l, s.record(l.Record), s, i == 0}) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Compensating says of each child of the run whether what it did is a compensation, by the
+// newest call that started it: an older one may have started it before the code named the
+// effect that it undoes. A child that no kept call started is not there.
+func (v View) Compensating() map[RunID]bool {
+	out := map[RunID]bool{}
+	for c := range v.startedRuns() {
+		out[c.Run] = c.starter.Compensates != ""
+	}
+	return out
 }
 
 // own yields what the run itself did. above is the claim on it.
@@ -295,7 +335,7 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 			continue
 		}
 		x := Standing{Stand: s, Run: id, Path: at, Generations: v.highestGeneration()}
-		c := v.claimBelow(r, *s.in, at, above)
+		c := v.claimBelow(r, *s.in, at, above.forEffect(v, s))
 		switch {
 		case s.Pruned && s.GivenBack:
 			x.Word = UndoneDone
@@ -357,6 +397,9 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 // answer: its caller was told of what the run did, not of what it left. Nor when the run
 // could not give it back itself, after the last time that it did it.
 func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
+	if p := s.Pruned; p != nil && (p.Doubt || p.GaveBack && !p.NothingLeft) {
+		return s.Attempt == v.Attempt || s.Continued, false // what it could not give back for sure
+	}
 	for _, t := range v.sameWork(r, s) {
 		if t.in.Attempt == v.Attempt || t.in.Continued { // or a generation before the one it is in
 			sure = t.sure && t.same && (v.Status != RunDone || t.isDone())

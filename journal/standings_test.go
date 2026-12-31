@@ -192,14 +192,18 @@ func TestARefundOfAFailedRunStandsBehindTheOnesBelowIt(t *testing.T) {
 	for name, c := range map[string]struct {
 		cardEnds, orderGives, parcelGives int  // when; 0: the order gives nothing back
 		refused                           bool // the card's own refund, of which the parcel may hear
+		charged                           int  // when the card began its charge; 0: nobody saved it
 		want                              Undone
 	}{
-		"the parcel's refund came last":                         {5, 0, 10, false, UndoneDone},
-		"the card worked on after it":                           {15, 0, 10, false, ""},
-		"the card worked on, and then the order's came":         {15, 20, 10, false, UndoneUnknown},
-		"the card worked on after both":                         {25, 20, 10, false, ""},
-		"the card could not, and the parcel's refund came last": {5, 0, 10, true, UndoneUnknown},
-		"the card could not, and worked on after the parcel's":  {15, 0, 10, true, ""},
+		"the parcel's refund came last":                         {5, 0, 10, false, 4, UndoneDone},
+		"the card charged after it":                             {15, 0, 10, false, 14, ""},
+		"the card charged before it, and ended after it":        {15, 0, 10, false, 4, UndoneUnknown},
+		"nobody knows when the card charged":                    {15, 0, 10, false, 0, UndoneUnknown},
+		"the card charged, and then the order's came":           {15, 20, 10, false, 14, UndoneUnknown},
+		"the card charged after both":                           {25, 20, 10, false, 24, ""},
+		"the card charged before both, and ended after them":    {25, 20, 10, false, 4, UndoneUnknown},
+		"the card could not, and the parcel's refund came last": {5, 0, 10, true, 4, UndoneUnknown},
+		"the card could not, and charged after the parcel's":    {15, 0, 10, true, 14, ""},
 	} {
 		order := View{Run: "order", Status: RunFailed, Attempt: 1, Generation: 1, Children: one("parcel", "parcel#0"),
 			Records: []Record{does("parcel#0", "p", kind(KindCall), func(r *Record) { r.Status, r.Definite = StatusFailed, false })}}
@@ -210,6 +214,9 @@ func TestARefundOfAFailedRunStandsBehindTheOnesBelowIt(t *testing.T) {
 			"parcel": {Run: "parcel", Status: RunFailed, Attempt: 1, Generation: 1, LastPass: at(c.parcelGives + 1), Children: one("card", "card#0"),
 				Records: []Record{does("card#0", "c", kind(KindCall)), does("refund#0", "j/r", undoes("card#0"), made(c.parcelGives))}},
 			"card": {Run: "card", Status: RunDone, Attempt: 1, Generation: 1, LastPass: at(c.cardEnds), Records: []Record{does("charge#0", "k/c")}}}
+		if c.charged > 0 {
+			runs["card"].Records[0].Started = at(c.charged)
+		}
 		if c.refused {
 			card := runs["card"]
 			card.Records = append(card.Records, does("own#0", "k/o", undoes("charge#0"), func(r *Record) { r.Status = StatusFailed }))

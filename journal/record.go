@@ -67,6 +67,20 @@ type Record struct {
 	Seq         int64        `json:"seq"`                   // the store's order of creation: what a reset splits by; never for matching
 	Started     time.Time    `json:"started,omitzero"`      // when its first try began; for a call that has none, when it was reached
 	Ended       time.Time    `json:"ended,omitzero"`        // when it was done, or failed for good
+	// Kept is when the store first saved a call with an effect, before it began, by the
+	// store's own clock and never later than that. What is compared with when a refund was
+	// made is this, since Started comes from the clock of the host. Zero from a store
+	// without a clock of its own.
+	Kept time.Time `json:"kept,omitzero"`
+}
+
+// began is the earliest the call can have acted, by the clock that refunds and the ends
+// of runs are timed by; zero when nobody saved it.
+func (r Record) began() time.Time {
+	if r.Kept.IsZero() {
+		return r.Started
+	}
+	return r.Kept
 }
 
 // KeyUse is what is known of the key of a Keyed call that is not done.

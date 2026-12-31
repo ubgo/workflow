@@ -261,10 +261,47 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 		"a child that ended after the refund was made": {
 			refund: "done",
 			set: func(x *tree) {
-				x.pay.Records = append(x.pay.Records, did("pay", "charge", "done", 1))
+				late := did("pay", "charge", "done", 1)
+				late.Started = noon.Add(time.Second)
+				x.pay.Records = append(x.pay.Records, late)
 				x.pay.LastPass = noon.Add(time.Minute)
 			},
 			undone: []string{"pay#0/charge#0"},
+		},
+		"a child that charged before the refund and ended after it": { // its worker was found dead later, say
+			refund: "done",
+			set: func(x *tree) {
+				early := did("pay", "charge", "done", 1)
+				early.Started = noon.Add(-time.Second)
+				x.pay.Records = append(x.pay.Records, early)
+				x.pay.LastPass = noon.Add(time.Minute)
+			},
+			keys: []string{"pay#0/charge#0"},
+		},
+		"the same, and nobody saved when it charged": {
+			refund: "done",
+			set: func(x *tree) {
+				x.pay.Records = append(x.pay.Records, did("pay", "charge", "done", 1))
+				x.pay.LastPass = noon.Add(time.Minute)
+			},
+			keys: []string{"pay#0/charge#0"},
+		},
+		"a grandchild that ended before the refund, below a child that ended after it": {
+			refund: "done",
+			set: func(x *tree) {
+				x.card.Records = append(x.card.Records, did("card", "charge", "done", 1))
+				x.pay.LastPass = noon.Add(time.Minute)
+			},
+			keys: []string{"pay#0/card#0/charge#0"},
+		},
+		"a grandchild that was called after the refund": {
+			refund: "done",
+			set: func(x *tree) {
+				x.pay.Records[0].Started, x.pay.LastPass = noon.Add(time.Second), noon.Add(time.Minute)
+				x.card.Records = append(x.card.Records, did("card", "charge", "done", 1))
+				x.card.LastPass = noon.Add(30 * time.Second)
+			},
+			undone: []string{"pay#0/card#0/charge#0"},
 		},
 		"a child that ended done, and could not give one of two back itself": { // its result may have named that one
 			refund: "done",

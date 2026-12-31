@@ -19,8 +19,10 @@ import (
 // Two charges stand outside: key 1, asked for twice, and key 2. For each run below the
 // refund, from the top down:
 //
-//   - claimOn finds the order's refund for parcel#0. covers: it holds for the parcel, which
-//     ended before the refund was made. A run that worked on after it has no such claim.
+//   - claimOn finds the order's refund for parcel#0. It holds for the parcel, which ended
+//     before the refund was made. Of a run that worked on after it, or whose worker was
+//     found dead after it, nobody can say what of it the refund had seen: UndoneUnknown.
+//     Only what is known to have begun after the refund is outside of it (over).
 //   - claimBelow takes the claim one call down. Card B is of the last attempt (isOfLastAttempt),
 //     which is what the order heard the result of: key 2 is given back.
 //   - Card A is of older attempts. The parcel ended done, so its result said nothing of
@@ -30,9 +32,9 @@ import (
 //   - Had the parcel failed, its error would have named what it left, card A too. The order
 //     may have given that back or not: UndoneUnknown (ofFailed), and a person has to look.
 //   - Had the parcel given card#0 back itself, that refund is the nearer one and speaks
-//     first. The order's stands behind it (orBehind), for what the nearer one does not cover.
+//     first. The order's stands behind it (since), for what the nearer one does not cover.
 //   - Had the order refunded twice, with work of the parcel in between, only the later one can
-//     speak for that work, and nobody knows whether it did (forOwnEffects).
+//     speak for that work, and nobody knows whether it did (forEffect).
 
 // Undone is what is known of a compensation.
 type Undone string
@@ -47,6 +49,7 @@ type compensation struct {
 	Record // the newest record that made it, or the one that is done
 	state  Undone
 	first  time.Time // when it was first made
+	last   time.Time // the latest that a try of it can have been at work
 	where  int       // the generation it was made in
 	// firstSeq is the number of the record that first made it: the numbers of a
 	// run only go up, over its attempts too.
@@ -83,7 +86,7 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 			if !r.MayHaveGivenBack() || !count(r, s) || r.Status != StatusDone && !r.canHaveHappened(s, no) {
 				continue
 			}
-			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, firstSeq: r.Seq, where: s.Generation}
+			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation}
 			if r.Status == StatusDone {
 				u.state = UndoneDone
 			}
@@ -92,9 +95,11 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 				out = append(out, u)
 				continue
 			}
+			last := latest(out[i].last, u.last)
 			if out[i].state == UndoneUnknown && u.state == UndoneDone {
 				u.first, u.firstSeq, out[i] = out[i].first, out[i].firstSeq, u
 			}
+			out[i].last = last
 			out[i].firstSeq = min(out[i].firstSeq, r.Seq)
 			if !r.Started.IsZero() && r.Started.Before(out[i].first) {
 				out[i].first = r.Started
@@ -102,6 +107,23 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 		}
 	}
 	return out
+}
+
+// lastAtWork is the latest that a try of call r of the run can have been at work. One that
+// nobody saw end may have been until the last pass of the run did.
+func (v View) lastAtWork(r Record) time.Time {
+	last := latest(r.Started, r.Ended)
+	if !r.Finished() || r.Ended.IsZero() && r.Status != StatusDone {
+		last = latest(last, v.LastPass)
+	}
+	return last
+}
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // ofGeneration are the compensations of the generation with this instance.
@@ -255,13 +277,14 @@ func (t tryOf) isDone() bool {
 }
 
 // compensationClaim is what the compensations of a call say of what the call
-// did: that it was given back, or may have been. It covers a run below the call
-// only when that run did nothing after the compensation was made. The zero claim
-// covers nothing.
+// did: that it was given back, or may have been. It is sure only of a run below the call
+// that did nothing after the compensation was made, and says nothing of what is known to
+// have begun after it. The zero claim covers nothing.
 type compensationClaim struct {
 	made      bool      // there is such a compensation
 	lastMade  time.Time // when it was first made; of several, the last of them
 	firstMade time.Time // of several, when the first of them was
+	over      time.Time // the latest that one of them can have been at work: what began later is outside of all
 	uncertain bool      // nobody knows whether it did its work
 	inherited bool      // the run is itself one that undid something, so it is judged with that
 	// ofFailed: a run between the compensation and this one failed, or the call did for the
@@ -277,15 +300,70 @@ type compensationClaim struct {
 	behind *compensationClaim
 }
 
-// orBehind is the nearest claim that may hold for a run, of this one and those behind it.
-func (w compensationClaim) orBehind(v View) compensationClaim {
-	for !w.covers(v) {
+// forEffect is the nearest claim that may hold for effect s of run v, of this one and
+// those behind it. That the run worked on after the compensation says nothing of when it
+// made the effect: the flow that gave it back may have seen it, after a Timeout of its
+// call. So only an effect that began later is outside, and any other is uncertain.
+func (w compensationClaim) forEffect(v View, s Stand) compensationClaim {
+	if w.isShortOf(v) {
+		w = w.since(v, s.Record.began()) // zero for a body and a pruned generation: nobody saved when they began
+	}
+	if w.made && !w.inherited && v.LastPass.After(w.firstMade) {
+		// It was at it between two compensations: only the later can have given that back,
+		// and nobody can say whether it did.
+		w.uncertain, w.by = true, w.lastBy
+	}
+	return w
+}
+
+// isShortOf reports whether run v worked on after the compensation was made, or may.
+func (w compensationClaim) isShortOf(v View) bool {
+	return w.made && !w.inherited && (v.Status == RunRunning || v.LastPass.After(w.lastMade))
+}
+
+// since is the nearest claim that may hold for what run v did from began on, zero when
+// nobody knows since when: one that was not over by then. It is uncertain where the run
+// worked on after it.
+func (w compensationClaim) since(v View, began time.Time) compensationClaim {
+	for w.isShortOf(v) {
+		if w.over.IsZero() || began.IsZero() || !began.After(w.over) {
+			w.uncertain = true
+			return w
+		}
 		if w.behind == nil {
 			return compensationClaim{}
 		}
 		w = *w.behind
 	}
 	return w
+}
+
+// childrenBegan is when the first call that started each child began. A child of which
+// nobody can say it is not there.
+func (v View) childrenBegan() map[RunID]time.Time {
+	out, unknown := map[RunID]time.Time{}, map[RunID]bool{}
+	for _, s := range v.stretches() {
+		if s.Pruned != nil && s.Pruned.Children > 0 {
+			return nil // it may have started any of them before
+		}
+		calls := map[string]time.Time{}
+		for _, r := range s.Records {
+			calls[r.Key] = r.began()
+		}
+		for _, l := range s.Children {
+			at := calls[l.Record]
+			if was, ok := out[l.Run]; !ok || at.Before(was) {
+				out[l.Run] = at
+			}
+			unknown[l.Run] = unknown[l.Run] || at.IsZero()
+		}
+	}
+	for run := range unknown {
+		if unknown[run] {
+			delete(out, run)
+		}
+	}
+	return out
 }
 
 // claimOn is what the compensations of effect r, a record of stretch s, say.
@@ -297,27 +375,12 @@ func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
 		if !w.made || u.first.Before(w.firstMade) {
 			w.firstMade = u.first
 		}
+		w.over = latest(w.over, u.last)
 		if !w.made || u.state == UndoneUnknown && !w.uncertain {
 			w.by = CallName(v.highestGeneration(), u.where, u.Key)
 		}
 		w.ofFailed = w.ofFailed || u.ofFailed
 		w.made, w.uncertain = true, w.uncertain || u.state == UndoneUnknown
-	}
-	return w
-}
-
-// covers reports whether the claim may hold for a run: for one that ended before
-// the compensation was made, so nothing of it changed since.
-func (w compensationClaim) covers(v View) bool {
-	return w.inherited || w.made && v.Status != RunRunning && !v.LastPass.After(w.lastMade)
-}
-
-// forOwnEffects is the claim on what the run itself did, of a run it covers. When
-// the run was at it between two compensations, only the later can have given that
-// back, and nobody can say whether it did.
-func (w compensationClaim) forOwnEffects(v View) compensationClaim {
-	if w.made && !w.inherited && v.LastPass.After(w.firstMade) {
-		w.uncertain, w.by = true, w.lastBy
 	}
 	return w
 }
