@@ -51,7 +51,7 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 	for _, s := range v.stretches() {
 		no.add(s)
 		for _, r := range s.Records {
-			if r.Compensates == "" || !count(r, s) || !r.canHaveHappened(s, no) {
+			if !r.MayHaveGivenBack() || !count(r, s) || r.Status != StatusDone && !r.canHaveHappened(s, no) {
 				continue
 			}
 			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, firstSeq: r.Seq, where: s.Generation}

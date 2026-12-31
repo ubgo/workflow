@@ -109,7 +109,7 @@ func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 		if inFlight(r) {
 			d.running = append(d.running, r.Key)
 		}
-		if r.Compensates != "" && (r.Status == journal.StatusDone || r.Unknown()) {
+		if r.MayHaveGivenBack() {
 			d.undos = append(d.undos, r)
 			d.failedLater = false
 		}

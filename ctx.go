@@ -378,6 +378,11 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // done, or may be, no reset makes the effect again, and none forgets that it was
 // given back. It changes nothing about how calls run or match.
 //
+// A Call on it counts once its child ends done, also when the child found the work
+// undone already and changed nothing: a child that could not give back must return an
+// error. A Do or Run that is ReadOnly or NoEffect, and a wait, gives nothing back and
+// does not count, so a flow may look first and refund after it.
+//
 // A flow that gives several things back decides what a failure among them does:
 //
 //   - It stops there and returns the error. A reset from the failed call then makes

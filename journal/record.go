@@ -148,6 +148,14 @@ const (
 // effect for it.
 func (r Record) hasNoEffect() bool { return r.ReadOnly || r.NoEffect }
 
+// MayHaveGivenBack reports whether the call undid the one it Compensates, or may have, by
+// its own answer. A Call that is done undid it whatever its child did: a child that finds
+// the money back already changes nothing. A call that only reads, by its own options,
+// undoes nothing: a flow may look first and be refused the refund after it.
+func (r Record) MayHaveGivenBack() bool {
+	return r.Compensates != "" && (r.Kind == KindCall && r.Status == StatusDone || r.mayStand())
+}
+
 // isEffect reports whether a call may be compensated.
 func (r Record) isEffect() bool { return r.Kind == KindDo || r.Kind == KindRun || r.Kind == KindCall }
 
