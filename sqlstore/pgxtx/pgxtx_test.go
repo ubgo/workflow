@@ -7,10 +7,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // pgConn opens a pgx connection to the Postgres the tests run on
@@ -92,6 +95,41 @@ func TestRunCommitsWithTheApp(t *testing.T) {
 		if got := count(t, c, tbl); got != want {
 			t.Fatalf("commit=%v: %d rows, want %d", commit, got, want)
 		}
+	}
+}
+
+// heard is a transaction that keeps the statements it gets.
+type heard struct{ got []string }
+
+func (h *heard) Exec(_ context.Context, q string, _ ...any) (pgconn.CommandTag, error) {
+	h.got = append(h.got, q)
+	return pgconn.CommandTag{}, nil
+}
+
+func (h *heard) Query(context.Context, string, ...any) (pgx.Rows, error) { return nil, ErrUnsupported }
+
+// TestTheViewOutlivesItsCtx: ctx ends between two statements. What takes the first
+// one back, sent with a ctx of its own, still reaches the app's transaction.
+func TestTheViewOutlivesItsCtx(t *testing.T) { synctest.Test(t, viewOutlivesItsCtx) }
+
+func viewOutlivesItsCtx(t *testing.T) {
+	h := &heard{}
+	ctx, cancel := context.WithCancel(context.Background())
+	const undo = "ROLLBACK TO SAVEPOINT s"
+	err := Run(ctx, h, func(stx *sql.Tx) error {
+		if _, err := stx.ExecContext(ctx, "SAVEPOINT s"); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		synctest.Wait() // database/sql would end the view in a goroutine of its own
+		_, err := stx.ExecContext(context.WithoutCancel(ctx), undo)
+		return err
+	})
+	if err != nil || !slices.Contains(h.got, undo) {
+		t.Fatalf("%v; the transaction got %d statements, and the undo: %v", err, len(h.got), slices.Contains(h.got, undo))
+	}
+	if err := Run(ctx, h, func(*sql.Tx) error { t.Error("fn ran"); return nil }); !errors.Is(err, context.Canceled) {
+		t.Errorf("Run under a ctx that has ended: %v", err)
 	}
 }
 

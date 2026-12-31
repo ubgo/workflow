@@ -32,12 +32,19 @@ func Run(ctx context.Context, tx Querier, fn func(*sql.Tx) error) error {
 	if tx == nil || fn == nil {
 		return errors.New("pgxtx: Run needs a transaction and a function")
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("pgxtx: open the view: %w", err)
+	}
 	db := sql.OpenDB(connector{q: tx})
 	// This closes the pool that was made for this call and does not touch tx, so
 	// an error would tell the caller nothing.
 	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
-	stx, err := db.BeginTx(ctx, nil)
+	// database/sql rolls a transaction back when the ctx it began with ends, and
+	// sends nothing on it after that. A rollback of the view does not reach tx, so
+	// what a failed call of fn wrote would stay, with no way to take it back. Each
+	// statement has the ctx its caller gives it.
+	stx, err := db.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return fmt.Errorf("pgxtx: open the view: %w", err)
 	}
