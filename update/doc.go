@@ -100,6 +100,8 @@
 //     signal and read the result in another way.
 //   - The error of ctx: no answer in time. The request stays with the run, which
 //     may still act on it.
+//   - Any other error, such as one of the database: Ask stops at once. When the request
+//     was sent by then, the run may still act on it.
 //
 // Outside a call each Ask is a new request, so one that is repeated after such an
 // error may be acted on twice. Inside an action a repeated try asks the same

@@ -45,31 +45,33 @@ func TestAQuestionCannotBeGuessedFromItsDeliveryID(t *testing.T) {
 	type question struct{ Email string }
 	sig := workflow.NewSignal[update.Request[question]]("ask")
 	to := workflow.RunRef{Flow: "target", ID: "r_target"}
-	h := &idHost{host: newHost()}
-	var callKey string
-	fl := workflow.Define("asker", func(ctx workflow.Ctx, _ int) (int, error) {
-		return workflow.Run(ctx, "ask", func(ctx context.Context) (int, error) {
-			callKey, _ = workflow.CallKey(ctx)
-			return update.Ask[question, int](ctx, h, to, sig, question{Email: "maria@example.com"})
+	asked := func(store journal.InlineStore) (id, callKey string) { // what a question about maria leaves in the store
+		h := &idHost{host: newHost()}
+		fl := workflow.Define("asker", func(ctx workflow.Ctx, _ int) (int, error) {
+			return workflow.Run(ctx, "ask", func(ctx context.Context) (int, error) {
+				callKey, _ = workflow.CallKey(ctx)
+				return update.Ask[question, int](ctx, h, to, sig, question{Email: "maria@example.com"})
+			})
 		})
-	})
-	_, err = workflow.RunInline(t.Context(), fl, 1, workflow.Store(journal.WithCodec(journal.NewMemoryJournal(), enc)))
-	if err == nil || callKey == "" || h.id == "" { // the run saves the error as text, so it is not errNoDelivery any more
-		t.Fatalf("setting: call key %q, delivery id %q, error %v", callKey, h.id, err)
-	}
-	guess := func(email string) bool { // with nothing but what is readable in the store
-		body, _ := json.Marshal(question{Email: email})
-		sum := sha256.New()
-		for _, part := range []string{callKey, to.Flow, string(to.ID), sig.Name(), string(body)} {
-			sum.Write(append([]byte(part), 0))
+		_, err := workflow.RunInline(t.Context(), fl, 1, workflow.Store(store))
+		if err == nil || callKey == "" || h.id == "" { // the run saves the error as text, so it is not errNoDelivery any more
+			t.Fatalf("setting: call key %q, delivery id %q, error %v", callKey, h.id, err)
 		}
-		return strings.HasSuffix(h.id, hex.EncodeToString(sum.Sum(nil)[:16]))
+		return h.id, callKey
 	}
-	// The id has no secret in it when the hash of its readable parts and a guess gives it.
-	if guess("bob@example.com") {
-		t.Fatal("setting: a wrong guess fits")
+	guess := func(id, callKey, email string) bool { // with nothing but what is readable in the store
+		body, _ := json.Marshal(question{Email: email})
+		sum := sha256.Sum256([]byte(strings.Join([]string{callKey, to.Flow, string(to.ID), sig.Name(), string(body)}, "\x00")))
+		return strings.HasSuffix(id, hex.EncodeToString(sum[:16]))
 	}
-	if guess("maria@example.com") {
-		t.Errorf("the delivery id %s confirms the guess of an encrypted question", h.id)
+	// Without encryption the question can be read anyway, and the hash of the readable parts
+	// is the id: so a guess is tried in the right way.
+	id, callKey := asked(journal.NewMemoryJournal())
+	if !guess(id, callKey, "maria@example.com") || guess(id, callKey, "bob@example.com") {
+		t.Fatalf("setting: the delivery id %s of a readable question does not tell a right guess from a wrong one", id)
+	}
+	id, callKey = asked(journal.WithCodec(journal.NewMemoryJournal(), enc))
+	if guess(id, callKey, "maria@example.com") {
+		t.Errorf("the delivery id %s confirms the guess of an encrypted question", id)
 	}
 }
