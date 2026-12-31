@@ -29,7 +29,7 @@
 // is taken a second time.
 //
 // To get past the delay before another try, advance by the longest it can be:
-// the policy's Max, and with Jitter that share more (a Max of one minute and a
-// Jitter of 0.2: 72 seconds). A flow with several tries needs Idle and Advance
-// for each.
+// the policy's Max, which bounds the Jitter too. Without a Max it is the doubled
+// delay and the share of Jitter more. A flow with several tries needs Idle and
+// Advance for each.
 package memory
