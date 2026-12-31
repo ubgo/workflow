@@ -63,7 +63,7 @@ func TestARefundOfOneTryDoesNotSpeakForTheOther(t *testing.T) {
 				if failed == nil || !strings.Contains(failed.Error(), "no courier") || (tries == 2) != c.lost {
 					t.Fatalf("setting: %v after %d tries", failed, tries)
 				}
-				if own := how == "a Do" || how == "a Run"; own && workflow.IsPermanent(failed) == c.lost {
+				if workflow.IsPermanent(failed) != (c.refunds && !c.lost) {
 					t.Errorf("the order's error is %q, permanent %v", failed, workflow.IsPermanent(failed))
 				}
 				plan, err := undo.Plan(ctx, store, "o", actions(t, charge))
