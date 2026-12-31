@@ -47,7 +47,7 @@ func TestAPermanentFailureIsContinuedOnceFixed(t *testing.T) {
 	})
 	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r")}
 	_, err := workflow.RunInline(bg, fl, 0, opts...)
-	if !workflow.IsPermanent(err) {
+	if err == nil || workflow.IsPermanent(err) || !strings.Contains(err.Error(), "not given back: create-env#0") { // the environment stands
 		t.Fatal(err)
 	}
 	fixed = true
