@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/codec"
+	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
@@ -310,6 +311,29 @@ func TestDrainEndsWhileTheCodecHangs(t *testing.T) {
 	}
 	if st := r.status(h.Ref()); !slices.Contains([]workflow.RunStatus{workflow.StatusQueued, workflow.StatusWaiting}, st) {
 		t.Errorf("the run is %s, and another worker could do it", st)
+	}
+}
+
+// And so can one whose ticks all hang: it waits for the one under way, and begins no
+// other, though its loop goes on to look for work.
+func TestDrainEndsWhileTheTicksHang(t *testing.T) {
+	s := &silent{}
+	r := newRig(t, engine.Lease(hangLease), asksFor("dt-tick", s, always))
+	fl := tickFlow("dt-tick")
+	w := r.eng.Worker()
+	each := cron.Spec{Expr: "@every 1s"}
+	if err := errors.Join(w.Register(fl), w.Schedule(workflow.Schedule(fl, "a", each, in{ID: "a"}), workflow.Schedule(fl, "b", each, in{ID: "b"}))); err != nil {
+		t.Fatal(err)
+	}
+	done := begin(r.ctx, w)
+	r.eventually("ticks that hang", func() bool { return s.asked.Load() > 1 })
+	drained := make(chan error, 1)
+	go func() { drained <- w.Drain(r.ctx) }()
+	if err := recv(t, drained, "Drain"); err != nil {
+		t.Error(err)
+	}
+	if err := stopped(t, done); err != nil {
+		t.Error(err)
 	}
 }
 

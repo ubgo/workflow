@@ -282,6 +282,9 @@ func (w *Worker) fireSchedules(ctx context.Context) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.state.draining { // what is due waits for the next worker, as the runs do
+		return
+	}
 	if w.state.firing {
 		w.state.fireAgain = true
 		return
@@ -307,11 +310,18 @@ func (w *Worker) scheduleRounds(ctx context.Context, sc backend.Scheduler) {
 			w.e.moves.Add(1) // before the round is over: an Idle looks once more
 		}
 		w.mu.Lock()
-		goesOn = (more || w.state.fireAgain) && ctx.Err() == nil
+		goesOn = (more || w.state.fireAgain) && ctx.Err() == nil && !w.state.draining
 		w.state.firing, w.state.fireAgain, w.state.unfired = goesOn, false, failed
 		w.looped.notify() // an Idle and a Drain wait for it
 		w.mu.Unlock()
 	}
+}
+
+// drains reports whether the worker was asked to drain.
+func (w *Worker) drains() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.state.draining
 }
 
 // scheduleName names one schedule.
@@ -340,6 +350,9 @@ func (w *Worker) fireDue(ctx context.Context, sc backend.Scheduler) (more bool, 
 	slices.SortStableFunc(rows, func(a, b backend.ScheduleRow) int { return turn(a) - turn(b) }) // -1: it did not fail
 	var left, again []scheduleName                                                               // failed before and had no turn, and failed now
 	for i, r := range rows {
+		if w.drains() {
+			break
+		}
 		var moved bool
 		err := guard("a schedule tick", func() (err error) { moved, err = w.e.fireOne(ctx, sc, r); return err })
 		if err != nil {
