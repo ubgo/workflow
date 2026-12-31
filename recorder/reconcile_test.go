@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -282,4 +283,66 @@ func TestACopyNamesTheCodecOfTheStartInput(t *testing.T) {
 	if len(seen) == 0 || seen[0].Codec != journal.JSONCodec {
 		t.Errorf("the Redactor was asked about %+v, want json", seen)
 	}
+}
+
+// halfRead is a source that cannot read some of its runs.
+type halfRead struct {
+	recorder.Source
+	bad map[workflow.RunID]bool
+}
+
+func (s halfRead) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
+	page, err := s.Source.Query(ctx, q)
+	damaged := &backend.DamagedRunsError{Err: errors.New("bad row")}
+	page.Runs = slices.DeleteFunc(page.Runs, func(r backend.RunRow) bool {
+		if s.bad[r.ID] {
+			damaged.IDs = append(damaged.IDs, r.ID)
+		}
+		return s.bad[r.ID]
+	})
+	if err != nil || len(damaged.IDs) == 0 {
+		return page, err
+	}
+	return page, damaged
+}
+
+// TestADamagedRunStopsNoPass: a run that cannot be read is told once and counted in
+// each pass. The other runs of its page and the pages after it are copied, and so is
+// the run once it can be read.
+func TestADamagedRunStopsNoPass(t *testing.T) {
+	bug.Store("")
+	r := newRig(t, rigOpts{}, buggy)
+	var ids []workflow.RunID
+	for _, id := range []string{"o1", "o2", "o3", "o4", "o5"} {
+		h, err := buggy.Start(r.ctx, r.eng, order{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, h.Ref().ID)
+	}
+	r.settle()
+	slices.Sort(ids)
+	src, err := recorder.FromEngine(r.eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := map[workflow.RunID]bool{ids[1]: true}
+	rc, err := r.rec.Reconciler(halfRead{src, bad}, recorder.WithPageSize(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := func(what string, told bool, damaged, copied int) {
+		t.Helper()
+		rep, err := rc.Once(r.ctx)
+		var de *backend.DamagedRunsError
+		if errors.As(err, &de) != told || !told && err != nil || rep.Damaged != damaged || rep.Copied != copied || !rep.Wrapped {
+			t.Errorf("%s: %+v, %v; want %d damaged (told %v), %d copied and every page read", what, rep, err, damaged, told, copied)
+		}
+	}
+	pass("the first pass", true, 1, 4)
+	pass("the second pass", false, 1, 0)
+	delete(bad, ids[1])
+	pass("the run can be read", false, 0, 1)
+	bad[ids[1]] = true
+	pass("and then not", true, 1, 0)
 }

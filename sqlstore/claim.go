@@ -216,6 +216,16 @@ func (e *unreadableError) Error() string {
 
 func (e *unreadableError) Unwrap() error { return e.err }
 
+// As makes it a *backend.DamagedRunsError for a caller that looks for one, so that a
+// call about one run tells of a bad row as a list does.
+func (e *unreadableError) As(target any) bool {
+	t, ok := target.(**backend.DamagedRunsError)
+	if ok {
+		*t = &backend.DamagedRunsError{IDs: []workflow.RunID{e.run}, Err: e}
+	}
+	return ok
+}
+
 // passOver moves the claim time of a row it cannot read passOverFor past now, and
 // logs it: the row stays in the queue, and the claims behind it go on. It also takes
 // the run off the limit key it waited for or was offered. Nothing else is written,

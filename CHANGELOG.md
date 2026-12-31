@@ -31,7 +31,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
-- `sqlstore`: one run that cannot be read, such as one of a newer release, ended every list and every bulk cancel that came to it. `Engine.Query` returns the others with a `*backend.DamagedRunsError`, and `Engine.CancelMatching` cancels the others and returns it with the count.
+- `sqlstore`: one run that cannot be read, such as one of a newer release, ended every list and every bulk cancel that came to it. `Engine.Query` returns the others with a `*backend.DamagedRunsError`, and `Engine.CancelMatching` cancels the others and returns it with the count. `admin`, its page and `cli` show and change the others and say how many cannot be read (`Damaged`), and the log names them. The reconciler of `recorder` copies the others.
 - `sqlstore`: the row of one flow that cannot be read stopped every claim of a worker, for its other flows too. That flow is logged and left out, and claimed again once its row can be read.
 - `sqlstore/outbox`: `Write` refuses an input with a marked secret inside an interface (`ErrSecret`) or with text that is not UTF-8 (`ErrMisuse`), as `Start` does. It wrote the secret into the table in plain JSON, and other text than it was given.
 - `sqlstore/outbox`: the entries of a trigger wait their turn beside those of `Write`. They went before all of them. Create the triggers again to get it.

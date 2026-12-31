@@ -275,6 +275,8 @@ func TestAnUnreadableRunStopsNoCancelOfOthers(t *testing.T) {
 		}
 		n, err = engine.New(r.be, engine.Logger(nil)).CancelMatching(r.ctx, backend.RunQuery{Flow: "kids"})
 		damagedIs(t, "the engine's cancel", err, want...)
+		_, err = r.be.Cancel(r.ctx, child.ID)
+		damagedIs(t, "a cancel of the bad run's child", err, parent.Row.ID)
 		if n != 3 || r.countRuns("status = 'cancelled'") != 6 {
 			t.Errorf("the engine cancelled %d runs, want the 3 good ones", n)
 		}

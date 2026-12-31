@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -110,7 +111,8 @@ func (h *handler[P]) page(r *http.Request, q backend.RunQuery) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
-	p := Page{Runs: make([]Run, 0, len(s.rows))}
+	_ = h.logDamaged(s.damaged.err())
+	p := Page{Runs: make([]Run, 0, len(s.rows)), Damaged: s.damaged.count()}
 	for _, row := range s.rows {
 		p.Runs = append(p.Runs, h.a.runOf(row))
 	}
@@ -120,6 +122,16 @@ func (h *handler[P]) page(r *http.Request, q backend.RunQuery) (Page, error) {
 		}
 	}
 	return p, nil
+}
+
+// logDamaged logs the runs that cannot be read, which the answer only counts, and
+// returns nil for them. Any other error it returns.
+func (h *handler[P]) logDamaged(err error) error {
+	if damaged := (*backend.DamagedRunsError)(nil); !errors.As(err, &damaged) {
+		return err
+	}
+	h.cfg.log.Error("admin: runs cannot be read", "err", err)
+	return nil
 }
 
 func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {

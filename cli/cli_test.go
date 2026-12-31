@@ -118,6 +118,17 @@ func TestRequests(t *testing.T) {
 			t.Errorf("%v: output lacks %q:\n%s", c.args, c.out, out)
 		}
 	}
+	// Runs that cannot be read are counted under what the others show.
+	_, bad := newFake(t, map[string]answer{
+		"GET /runs":         {body: `{"runs":[{"id":"r_1","flow":"order"}],"damaged":2}`},
+		"GET /queues":       {body: `{"queues":[{"name":"mail"}],"scanned":1,"damaged":2}`},
+		"POST /runs/cancel": {body: `{"matched":1,"changed":1,"damaged":2}`},
+	})
+	for _, args := range [][]string{{"runs"}, {"queues"}, {"cancel", "--all", "--flow", "order"}} {
+		if code, out, errw := runCLI(t, bad, nil, args...); code != ExitOK || !strings.Contains(out, "cannot be read: 2") {
+			t.Errorf("%v: exit %d, %s%s; want the 2 runs that cannot be read", args, code, out, errw)
+		}
+	}
 	// version ramp posts then shows.
 	code, _, errw := runCLI(t, srv, nil, "version", "ramp", "order", "3", "10")
 	if code != ExitOK {

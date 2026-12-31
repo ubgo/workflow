@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -18,11 +19,17 @@ const (
 type Page struct {
 	Runs []Run          `json:"runs"`           // never nil; it can be empty while Next is set
 	Next workflow.RunID `json:"next,omitempty"` // "": the last page
+
+	// Damaged is how many runs of the page cannot be read, and so are not in Runs.
+	// The error of a method and the log of the handler name them; the answer of the
+	// handler does not, since nobody can tell who may see such a run.
+	Damaged int `json:"damaged,omitempty"`
 }
 
 // Runs reads a page of the runs that q matches. To go on, call it again with
 // Page.Next as q.After. A q.Limit of 0 is DefaultLimit, and no page is longer
-// than MaxLimit.
+// than MaxLimit. When some runs cannot be read it returns the others, and a
+// *backend.DamagedRunsError that names them.
 func (a *Admin) Runs(ctx context.Context, q backend.RunQuery) (Page, error) {
 	if err := a.need(OpRuns); err != nil {
 		return Page{}, err
@@ -31,14 +38,14 @@ func (a *Admin) Runs(ctx context.Context, q backend.RunQuery) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
-	out := Page{Runs: make([]Run, 0, len(s.rows))}
+	out := Page{Runs: make([]Run, 0, len(s.rows)), Damaged: s.damaged.count()}
 	for _, row := range s.rows {
 		out.Runs = append(out.Runs, a.runOf(row))
 	}
 	if s.more {
 		out.Next = s.last
 	}
-	return out, nil
+	return out, s.damaged.err()
 }
 
 // MaxScan bounds the rows one list or bulk action reads when a filter
@@ -53,17 +60,54 @@ type scanned struct {
 	rows []backend.RunRow
 	last workflow.RunID
 	more bool
+
+	damaged damagedRuns // the runs that cannot be read, among those scanned
+}
+
+// damagedRuns is what several pages of a query said of runs that cannot be read.
+type damagedRuns []*backend.DamagedRunsError
+
+// take keeps what err says of such runs, and returns err when it is another error.
+func (d *damagedRuns) take(err error) error {
+	var bad *backend.DamagedRunsError
+	if !errors.As(err, &bad) {
+		return err
+	}
+	*d = append(*d, bad)
+	return nil
+}
+
+// count is how many runs there are.
+func (d damagedRuns) count() (n int) {
+	for _, e := range d {
+		n += len(e.IDs)
+	}
+	return n
+}
+
+// err names all of them in one error; nil when there are none.
+func (d damagedRuns) err() error {
+	if len(d) == 0 {
+		return nil
+	}
+	all, why := &backend.DamagedRunsError{}, make([]error, len(d))
+	for i, e := range d {
+		all.IDs, why[i] = append(all.IDs, e.IDs...), e.Err
+	}
+	all.Err = errors.Join(why...)
+	return all
 }
 
 // scan reads the runs q matches, after q.After, until want rows are kept
-// (keep nil keeps every row), MaxScan rows are read, or none are left.
+// (keep nil keeps every row), MaxScan rows are read, or none are left. Runs that
+// cannot be read are left out and noted.
 func (a *Admin) scan(ctx context.Context, q backend.RunQuery, want int, keep func(backend.RunRow) bool) (scanned, error) {
 	var s scanned
 	read := 0
 	for {
 		q.Limit = min(want, MaxScan-read)
 		p, err := a.eng.Query(ctx, q)
-		if err != nil {
+		if err = s.damaged.take(err); err != nil {
 			return s, err
 		}
 		for i, row := range p.Runs {

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -20,6 +21,10 @@ type Bulk struct {
 	Failed  int  `json:"failed,omitempty"` // runs that refused, such as one that ended just before
 	DryRun  bool `json:"dryRun,omitempty"` // only counted: nothing was changed
 
+	// Damaged is how many runs of the filter cannot be read. They are not in Matched,
+	// and stay as they are (Page.Damaged).
+	Damaged int `json:"damaged,omitempty"`
+
 	Next workflow.RunID `json:"next,omitempty"` // the After of the next call; empty: this was the last
 }
 
@@ -29,6 +34,8 @@ type Bulk struct {
 // running, waiting); a filter may also name changed runs, and refuses a status
 // that has ended, since such a run cannot be cancelled and would only take a
 // place in the limit. A dry run counts the same runs the real run would cancel.
+// Runs that cannot be read stop no other: the counts then come with a
+// *backend.DamagedRunsError that names them.
 func (a *Admin) CancelMatching(ctx context.Context, q backend.RunQuery, dryRun bool) (Bulk, error) {
 	return a.cancelMatching(ctx, q, dryRun, nil)
 }
@@ -50,8 +57,8 @@ func (a *Admin) cancelMatching(ctx context.Context, q backend.RunQuery, dryRun b
 }
 
 // ResumeMatching resumes up to q.Limit failed or changed runs the filter
-// matches, in pages as CancelMatching does. A filter without statuses matches
-// both; any other status is refused. A dry run only counts them.
+// matches, in pages as CancelMatching does. A filter without statuses matches both; any other status is
+// refused. A dry run only counts them. Its errors are those of CancelMatching.
 func (a *Admin) ResumeMatching(ctx context.Context, q backend.RunQuery, dryRun bool) (Bulk, error) {
 	return a.resumeMatching(ctx, q, dryRun, nil)
 }
@@ -113,14 +120,16 @@ func (a *Admin) each(ctx context.Context, q backend.RunQuery, dryRun bool, keep 
 	}
 	b := Bulk{Matched: len(ids), DryRun: true}
 	if !dryRun {
-		if b, err = apply(ctx, ids, do); err != nil {
-			return b, err
-		}
+		b, err = apply(ctx, ids, do)
+	}
+	b.Damaged = s.damaged.count()
+	if err != nil {
+		return b, err
 	}
 	if s.more {
 		b.Next = s.last
 	}
-	return b, nil
+	return b, s.damaged.err()
 }
 
 // apply calls do on each id, counting as each describes.
@@ -144,10 +153,13 @@ func apply(ctx context.Context, ids []workflow.RunID, do func(workflow.RunID) er
 
 // perRun reports whether err refuses one run (it names the run's state or
 // the request) rather than the whole loop: classify maps it to a client
-// error, and ctx is not done.
+// error, or it needs a row that cannot be read, and ctx is not done.
 func perRun(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return false
+	}
+	if damaged := (*backend.DamagedRunsError)(nil); errors.As(err, &damaged) {
+		return true
 	}
 	status, _ := classify(err)
 	return status < http.StatusInternalServerError

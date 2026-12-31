@@ -70,5 +70,6 @@ func printQueues(inv *invocation, list queuesJSON) error {
 	if list.Truncated {
 		fprintf(inv.stdout, "counted the first %d runs only\n", list.Scanned)
 	}
+	printDamaged(inv, list.Damaged)
 	return nil
 }

@@ -29,6 +29,7 @@ type QueueStats struct {
 	Queues    []Queue `json:"queues"`              // by name; those without a live run only when paused
 	Scanned   int     `json:"scanned"`             // how many live runs were read
 	Truncated bool    `json:"truncated,omitempty"` // more runs are left, so the numbers are too low
+	Damaged   int     `json:"damaged,omitempty"`   // live runs that cannot be read, in no number above
 }
 
 // count adds a run to the queue's numbers.
@@ -56,16 +57,19 @@ func (qu *Queue) count(r backend.RunRow, now time.Time) {
 
 // Queues counts the live runs of every queue, to see where work piles up. It
 // reads the runs one by one, at most WithQueueScan of them: QueueStats.Truncated
-// says when it stopped there.
+// says when it stopped there. When some runs cannot be read it counts the others, and
+// returns a *backend.DamagedRunsError that names them.
 func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 	if err := a.need(OpQueues); err != nil {
 		return QueueStats{}, err
 	}
 	by := queuesByName{}
-	st, err := a.countQueues(ctx, by)
+	var damaged damagedRuns
+	st, err := a.countQueues(ctx, by, &damaged)
 	if err != nil {
 		return QueueStats{}, err
 	}
+	st.Damaged = damaged.count()
 	if err := a.markPaused(ctx, by); err != nil {
 		return QueueStats{}, err
 	}
@@ -74,7 +78,7 @@ func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 		st.Queues = append(st.Queues, *qu)
 	}
 	slices.SortFunc(st.Queues, func(x, y Queue) int { return cmp.Compare(x.Name, y.Name) })
-	return st, nil
+	return st, damaged.err()
 }
 
 // queuesByName are the queues found so far.
@@ -89,8 +93,9 @@ func (by queuesByName) queue(name string) *Queue {
 }
 
 // countQueues adds up to WithQueueScan live runs to the numbers of their
-// queues, and says how many it read and whether more are left.
-func (a *Admin) countQueues(ctx context.Context, by queuesByName) (QueueStats, error) {
+// queues, and says how many it read and whether more are left. Those that cannot be
+// read go into damaged.
+func (a *Admin) countQueues(ctx context.Context, by queuesByName, damaged *damagedRuns) (QueueStats, error) {
 	now, err := a.eng.Backend().Now(ctx)
 	if err != nil {
 		return QueueStats{}, err
@@ -101,7 +106,7 @@ func (a *Admin) countQueues(ctx context.Context, by queuesByName) (QueueStats, e
 	for st.Scanned < a.opt.queueScan {
 		q.Limit = min(MaxLimit, a.opt.queueScan-st.Scanned)
 		p, err := a.eng.Query(ctx, q)
-		if err != nil {
+		if err = damaged.take(err); err != nil {
 			return QueueStats{}, err
 		}
 		for _, r := range p.Runs {

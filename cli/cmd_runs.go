@@ -60,10 +60,18 @@ func printRuns(inv *invocation, page pageJSON) error {
 	if err := t.flush(); err != nil {
 		return err
 	}
+	printDamaged(inv, page.Damaged)
 	if page.Next != "" {
 		fprintf(inv.stdout, "more: --after %s\n", page.Next)
 	}
 	return nil
+}
+
+// printDamaged says how many runs of an answer cannot be read.
+func printDamaged(inv *invocation, n int) {
+	if n > 0 {
+		fprintf(inv.stdout, "runs that cannot be read: %d (the server's log names them)\n", n)
+	}
 }
 
 // inspectCmd shows one run and a page of its calls.
@@ -215,6 +223,7 @@ func changeRuns(ctx context.Context, inv *invocation, op string, args []string, 
 			} else {
 				fprintf(inv.stdout, "%d matched, %d changed, %d failed\n", b.Matched, b.Changed, b.Failed)
 			}
+			printDamaged(inv, b.Damaged)
 			if b.Next != "" {
 				fprintf(inv.stdout, "more runs may match: --limit %d stopped here\n", f.limit)
 			}
@@ -252,7 +261,7 @@ func changeAllMatching(ctx context.Context, inv *invocation, op string, body bul
 			return sum, err
 		}
 		sum.Matched, sum.Changed, sum.Failed = sum.Matched+b.Matched, sum.Changed+b.Changed, sum.Failed+b.Failed
-		sum.DryRun, sum.Next = b.DryRun, b.Next
+		sum.DryRun, sum.Next, sum.Damaged = b.DryRun, b.Next, sum.Damaged+b.Damaged
 		if left > 0 {
 			if left -= b.Matched; left <= 0 {
 				return sum, nil

@@ -51,8 +51,8 @@ type RunPage struct {
 
 // DamagedRunsError names the runs of a page that Query could not read, or that
 // CancelMatching could not cancel for that reason. What it came with holds for all the
-// others. A newer release wrote such a run, which that release reads, or its row is
-// damaged.
+// others. A call about one run that needs such a row fails with it too (errors.As). A
+// newer release wrote such a run, which that release reads, or its row is damaged.
 type DamagedRunsError struct {
 	IDs []workflow.RunID // by run id, the lowest first
 	Err error            // why, for each of them

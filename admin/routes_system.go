@@ -14,7 +14,10 @@ func (h *handler[P]) pauses(r *http.Request) (map[string]any, error) {
 	return map[string]any{"paused": ps}, err
 }
 
-func (h *handler[P]) queues(r *http.Request) (QueueStats, error) { return h.a.Queues(r.Context()) }
+func (h *handler[P]) queues(r *http.Request) (QueueStats, error) {
+	st, err := h.a.Queues(r.Context())
+	return st, h.logDamaged(err)
+}
 
 func (h *handler[P]) nodes(r *http.Request) (map[string]any, error) {
 	ns, err := h.a.Nodes(r.Context())

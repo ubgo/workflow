@@ -67,7 +67,7 @@ func (h *handler[P]) bulk(
 			return
 		}
 		res, err := op(r.Context(), q, b.DryRun, h.keep(r)) // only runs the caller may see, dry or not
-		if err != nil {
+		if err = h.logDamaged(err); err != nil {
 			// The counts so far go with the error: runs before it changed.
 			var done *Bulk
 			if res.Changed+res.Failed > 0 {

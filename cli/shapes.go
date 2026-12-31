@@ -32,8 +32,9 @@ type runJSON struct {
 }
 
 type pageJSON struct {
-	Runs []runJSON `json:"runs"`
-	Next string    `json:"next"`
+	Runs    []runJSON `json:"runs"`
+	Next    string    `json:"next"`
+	Damaged int       `json:"damaged"` // runs of the page that cannot be read
 }
 
 type callJSON struct {
@@ -133,7 +134,8 @@ type bulkJSON struct {
 	Changed int    `json:"changed"`
 	Failed  int    `json:"failed"`
 	DryRun  bool   `json:"dryRun"`
-	Next    string `json:"next,omitempty"` // more may match: the after of the next request
+	Damaged int    `json:"damaged,omitempty"` // runs that cannot be read
+	Next    string `json:"next,omitempty"`    // more may match: the after of the next request
 }
 
 type pauseJSON struct {
@@ -160,6 +162,7 @@ type queuesJSON struct {
 	} `json:"queues"`
 	Scanned   int  `json:"scanned"`
 	Truncated bool `json:"truncated"`
+	Damaged   int  `json:"damaged"` // live runs that cannot be read
 }
 
 type scheduleJSON struct {

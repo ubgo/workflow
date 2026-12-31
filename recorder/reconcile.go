@@ -68,6 +68,7 @@ type Reconciler struct {
 	retain  *Retention
 	mu      sync.Mutex
 	cursor  workflow.RunID
+	unread  map[workflow.RunID]bool // the runs that could not be read, each told once
 	running atomic.Bool
 }
 
@@ -124,12 +125,15 @@ type Report struct {
 	Lost    int  // copies and updates the history kept out for a newer copy (the next pass tries again)
 	Calls   int  // calls written by full copies
 	Failed  int  // runs whose copy failed (the next pass tries again)
+	Damaged int  // runs that cannot be read, so not copied
 	Expired int  // runs not in the history, or held ended, and already past its retention: not copied
 	Wrapped bool // the pass read the last page: the next starts at the first
 }
 
 // Once runs one pass. A run whose copy fails is counted and the pass goes
-// on; the error returned joins those failures with any read error.
+// on; the error returned joins those failures with any read error. The runs that
+// cannot be read (backend.DamagedRunsError) stop it neither: Report.Damaged counts them
+// in each pass, and the error names each once.
 func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
@@ -138,6 +142,14 @@ func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 	for range rc.pages {
 		readAt := rc.rec.opt.clock.Now()
 		p, err := rc.src.Query(ctx, backend.RunQuery{Flow: rc.flow, After: rc.cursor, Limit: rc.page})
+		var damaged *backend.DamagedRunsError
+		if errors.As(err, &damaged) {
+			rep.Damaged += len(damaged.IDs)
+			if rc.newlyUnread(damaged.IDs) {
+				errs = append(errs, fmt.Errorf("recorder: query: %w", err))
+			}
+			err = nil
+		}
 		if err != nil {
 			return rep, errors.Join(append(errs, fmt.Errorf("recorder: query: %w", err))...)
 		}
@@ -151,6 +163,20 @@ func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 		}
 	}
 	return rep, errors.Join(errs...)
+}
+
+// newlyUnread notes the runs and reports whether one of them is new. A run that can be
+// read again is forgotten (handlePage), so that it is told when it fails once more.
+func (rc *Reconciler) newlyUnread(ids []workflow.RunID) (news bool) {
+	for _, id := range ids {
+		if !rc.unread[id] {
+			if rc.unread == nil {
+				rc.unread = map[workflow.RunID]bool{}
+			}
+			rc.unread[id], news = true, true
+		}
+	}
+	return news
 }
 
 // handlePage compares one page of rows with the history.
@@ -169,6 +195,7 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []backend.RunRow, rea
 	var errs []error
 	for _, row := range rows {
 		rep.Runs++
+		delete(rc.unread, row.ID)
 		h, known := heads[row.ID]
 		if rc.expired(row, h, known, readAt) {
 			rep.Expired++

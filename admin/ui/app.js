@@ -187,7 +187,7 @@
     const intro = kind === 'changed'
       ? el('p', { class: 'muted' }, 'A changed run stopped because the code deployed now no longer makes the calls its history saved. Open one to see the first difference and what to do.')
       : null;
-    put(main, el('h1', {}, title), intro, filters,
+    put(main, el('h1', {}, title), intro, filters, damaged(page),
       table(['Run', 'Flow', 'Status', 'Pin', 'Attempt', 'Waiting for', 'Error', 'Created'], rows,
         (i) => (page.runs[i].status === 'changed' || page.runs[i].status === 'failed' ? 'hl' : null)), pager);
   }
@@ -387,13 +387,18 @@
   // pauseOf is the pause body of a queue: the default queue has no name.
   const pauseOf = (q) => (q.name ? { queue: q.name } : { default: true });
 
+  // damaged says how many runs of an answer cannot be read.
+  function damaged(d) {
+    return d.damaged ? el('p', { class: 'muted' }, 'Runs that cannot be read, the log names them: ' + d.damaged) : null;
+  }
+
   async function queuesView() {
     const st = await api('GET', '/queues');
     const rows = st.queues.map((q) => [q.name || '(default)', String(q.queued), String(q.delayed), String(q.running), String(q.waiting), String(q.failed), String(q.changed),
       time(q.oldestDue), q.paused ? 'paused' : '',
       q.paused ? button('Resume', async () => { await api('POST', '/resume', pauseOf(q)); route(); }, { op: 'pause' })
         : button('Pause', async () => { await api('POST', '/pause', pauseOf(q)); route(); }, { op: 'pause', danger: true })]);
-    put(main, el('h1', {}, 'Queues'),
+    put(main, el('h1', {}, 'Queues'), damaged(st),
       table(['Queue', 'Queued', 'Delayed', 'Running', 'Waiting', 'Failed', 'Changed', 'Oldest due', 'State', ''], rows),
       st.truncated ? el('p', { class: 'muted small' }, 'Counted the first ' + st.scanned + ' live runs only.') : null);
   }
