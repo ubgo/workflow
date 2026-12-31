@@ -46,6 +46,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `workflowvet`: a `//workflowvet:` mark could also silence the same line of another file in the package, when the two file names had the same length and a certain mix of letters. It covers its own file only.
 - A refused reset that had `KeepDone` offered "reset from X" without it. Followed as it read, that was refused again, or it started a done child a second time. The offer now says "reset from X with KeepDone".
 - `journal.PlanReset` without a way to read other runs returns `ErrMisuse` for a run that has a parent or ever had a child. It panicked when an older attempt had children.
+- `cron`: an expression that asks for a 29 February on one weekday, such as `0 0 29 2 */7` or `0 0 * 2 MON#5`, fires. That day comes back after up to 40 years; the search ended after 9 and said that the schedule never fires.
 
 ## [0.3.0, every module] - not released yet
 

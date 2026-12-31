@@ -17,9 +17,9 @@ var _ Parser = Parse
 type Schedule interface {
 	// Next returns the first fire time strictly after `after`, expressed in
 	// loc. A nil loc means UTC, never the host zone, so the same schedule
-	// behaves identically on every machine. It returns the zero time when no
-	// fire time exists within searchYears of `after` (for example "0 0 30 2
-	// *", February 30th); callers must check IsZero.
+	// behaves identically on every machine. It returns the zero time for a
+	// schedule that never fires again (for example "0 0 30 2 *", 30 February);
+	// callers must check IsZero.
 	Next(after time.Time, loc *time.Location) time.Time
 
 	// Between returns the fire times t with from < t <= to, ascending, at
@@ -33,11 +33,12 @@ type Schedule interface {
 	String() string
 }
 
-// searchYears bounds how far Next looks ahead before giving up. Eight years
-// is the longest gap between two February 29ths (e.g. 2096 to 2104, since
-// 2100 is not a leap year); one more year of margin covers any satisfiable
-// expression, so a zero result means the expression can never fire.
-const searchYears = 9
+// searchYears bounds how far Next looks ahead before giving up. The rarest day
+// an expression can ask for is a 29 February on one weekday: it comes back after
+// at most 40 years (2072 to 2112, since 2100 is not a leap year). One more year
+// of margin covers any expression that can fire, so a zero result means that
+// this one never does.
+const searchYears = 41
 
 // minEvery is the shortest "@every" interval. Fire times are computed at
 // one-second resolution, and a sub-second interval would turn a scheduler

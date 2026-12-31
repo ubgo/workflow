@@ -126,6 +126,8 @@ func TestNextUTC(t *testing.T) {
 		{"new year", "@yearly", utc(2026, 12, 31, 23, 59), utc(2027, 1, 1, 0, 0)},
 		{"31st skips short months", "0 0 31 * *", utc(2026, 4, 1, 0, 0), utc(2026, 5, 31, 0, 0)},
 		{"leap day", "0 0 29 2 *", utc(2026, 1, 1, 0, 0), utc(2028, 2, 29, 0, 0)},
+		{"leap day on a sunday", "0 0 29 2 */7", utc(2032, 3, 1, 0, 0), utc(2060, 2, 29, 0, 0)},
+		{"leap day on a monday, over 2100", "0 0 29 2 */7", utc(2088, 3, 1, 0, 0), utc(2128, 2, 29, 0, 0)},
 		{"leap day skips 2100", "0 0 29 2 *", utc(2096, 3, 1, 0, 0), utc(2104, 2, 29, 0, 0)},
 		{"weekdays", "0 9 * * MON-FRI", utc(2026, 10, 9, 10, 0), utc(2026, 10, 12, 9, 0)},
 		{"sunday as 7", "0 0 * * 7", utc(2026, 10, 10, 0, 0), utc(2026, 10, 11, 0, 0)},

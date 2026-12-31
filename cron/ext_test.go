@@ -30,6 +30,7 @@ func TestParseExtendedNext(t *testing.T) {
 		{"mixed list", "0 0 1,L * *", d(2026, 1, 15), []time.Time{d(2026, 1, 31), d(2026, 2, 1), d(2026, 2, 28)}},
 		{"Vixie OR across a special day item", "0 0 L * FRI", d(2026, 1, 25), []time.Time{d(2026, 1, 30), d(2026, 1, 31), d(2026, 2, 6)}},
 		{"special day and dow star ANDs", "0 0 L * *", d(2026, 4, 1), []time.Time{d(2026, 4, 30)}},
+		{"a fifth Monday in February", "0 0 * 2 MON#5", d(2026, 1, 1), []time.Time{d(2044, 2, 29), d(2072, 2, 29), d(2112, 2, 29)}},
 		{"special dow with dom star ANDs", "0 0 * 3 MON#2", d(2026, 1, 1), []time.Time{d(2026, 3, 9), d(2027, 3, 8)}},
 	}
 	for _, c := range cases {
