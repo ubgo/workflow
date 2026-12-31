@@ -61,15 +61,20 @@ func (h heldRun) free(what string, id workflow.RunID) {
 }
 
 // parentAndKid makes a parent that waits for its one child, which waits too. They have
-// one status, and the child was written last, so in every index and in the table the
-// parent comes first.
+// one status, and the parent has the lower id, so it comes first in an index.
 func parentAndKid(t *testing.T, r *rig) (parent, kid workflow.RunID) {
 	t.Helper()
 	p := planRun()
+	low, high := p.ID, planRun().ID // ids are random
+	if low > high {
+		low, high = high, low
+	}
+	p.ID = low
 	r.add(p)
 	c := claimID(t, r.ctx, r.be, p.ID)[p.ID]
 	putChildCall(t, r.ctx, r.be, c, "kid#0", journal.KindCall)
 	k := childRun(c, "kid#0", "kid-"+string(p.ID), 0, 0)
+	k.ID = high
 	r.add(k)
 	r.settle(c, journal.Settlement{Status: journal.RunWaiting})
 	r.settle(claimID(t, r.ctx, r.be, k.ID)[k.ID], journal.Settlement{Status: journal.RunWaiting})
@@ -79,7 +84,7 @@ func parentAndKid(t *testing.T, r *rig) (parent, kid workflow.RunID) {
 // TestWritesOfManyRunsLockTheDeepestFirst (Postgres): a write over many runs locks a
 // child before its parent, as the end of the child does. Here another transaction holds
 // the child's row. While the write waits for it, it must not have the parent's row, or
-// the two could wait for each other. The parent comes first by id and in the table.
+// the two could wait for each other. The parent has the lower id.
 func TestWritesOfManyRunsLockTheDeepestFirst(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	for what, write := range map[string]func(ctx context.Context, r *rig) error{
@@ -99,9 +104,6 @@ func TestWritesOfManyRunsLockTheDeepestFirst(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			r := newRig(t, limited(t, time.Minute), e, nil)
 			parent, kid := parentAndKid(t, &r)
-			if parent > kid {
-				t.Fatalf("the parent %s comes after its child %s: this shows nothing", parent, kid)
-			}
 			held := holdRun(t, &r, kid)
 			done := make(chan error, 1)
 			go func() { done <- write(r.ctx, &r) }()
