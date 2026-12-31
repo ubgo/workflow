@@ -5,7 +5,8 @@
 // ability: a small interface of its own with a name (Capability), and Has says
 // whether a backend has it. The rows and requests the engine and a backend
 // hand each other are here too, and what both of them ask about abilities
-// (Has, Implements, Features, Unsupported). A backend imports this package and
-// not the engine. The suite in engine/backendtest says what each method must
-// do, and proves that a backend does it.
+// (Has, Implements, Features, Unsupported), and the rules every backend applies
+// alike inside its own write (FleetVersion, Needs). A backend imports this
+// package and not the engine. The suite in engine/backendtest says what each
+// method must do, and proves that a backend does it.
 package backend

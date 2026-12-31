@@ -237,15 +237,7 @@ func better(got []candidate, r int64) int {
 // holdsNeeds reports whether a worker holding have opens runs whose needs
 // column is needs (needsOf).
 func holdsNeeds(have []string, needs string) bool {
-	if needs == "" {
-		return true
-	}
-	for _, n := range strings.Split(needs, "\n") {
-		if !slices.Contains(have, n) {
-			return false
-		}
-	}
-	return true
+	return needs == "" || backend.Opens(have, strings.Split(needs, "\n"))
 }
 
 // distinct lists the distinct values of the text column col among the run
@@ -349,7 +341,7 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req bac
 	if errors.As(err, &bad) {
 		return backend.Claimed{}, false, b.passOver(x, bad, now)
 	}
-	if err != nil || st == nil || !holds(req.Holds, st) {
+	if err != nil || st == nil || !backend.Opens(req.Holds, backend.Needs(st.KeyHash, st.NeedsKey)) {
 		return backend.Claimed{}, false, err
 	}
 	f := req.Flows[st.Flow]
@@ -378,20 +370,6 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req bac
 	m.leaseUntil, m.holder, m.blocked, m.recheck, m.outside = nanos(now.Add(req.Lease)), req.Node, "", 0, 0
 	m.taken = true // its admission passes the wake on (woken)
 	return backend.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg, NoLimits: !m.named}, true, nil
-}
-
-// holds reports whether a worker holding these values can work on the
-// run: its key hash scheme and every key it was given back for.
-func holds(have []string, st *journal.RunState) bool {
-	if scheme, ok := strings.CutPrefix(st.KeyHash, "hmac-sha256/"); ok && !slices.Contains(have, "hash:"+scheme) {
-		return false
-	}
-	for _, n := range st.NeedsKey {
-		if !slices.Contains(have, n) {
-			return false
-		}
-	}
-	return true
 }
 
 // stateRow is the part of a RunRow its journal state holds: the one list

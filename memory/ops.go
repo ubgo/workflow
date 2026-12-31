@@ -219,11 +219,11 @@ func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (back
 		row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
 		if op.Mode != "fleet" {
 			row.current = op.Current
-		} else if v := row.fleetVersion(b.clock.Now()); v != 0 { // no version every live node serves: it stays (4.9 point 7)
+		} else if v := backend.FleetVersion(row.serving(b.clock.Now())); v != 0 { // no version every live node serves: it stays (4.9 point 7)
 			row.current = v
 		}
 		row.rev++
-		row.log = appendLog(row.log, backend.VersionChange{At: b.clock.Now(), By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
+		row.log = backend.LogVersion(row.log, backend.VersionChange{At: b.clock.Now(), By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
 	}
 	return b.versionsOf(op.Flow, row), nil
 }

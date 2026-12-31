@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/internal/sqliteconn"
 )
@@ -1207,16 +1208,7 @@ func rechecked(wake any, recheck int64) any {
 // needsOf is the run's needs column: what a worker must hold to open it
 // (backend.ClaimRequest.Holds), sorted, one per line; "" when nothing.
 func needsOf(st *journal.RunState) string {
-	var out []string
-	if scheme, ok := strings.CutPrefix(st.KeyHash, "hmac-sha256/"); ok {
-		out = append(out, "hash:"+scheme)
-	}
-	out = append(out, st.NeedsKey...)
-	if len(out) == 0 {
-		return ""
-	}
-	slices.Sort(out)
-	return strings.Join(slices.Compact(out), "\n")
+	return strings.Join(backend.Needs(st.KeyHash, st.NeedsKey), "\n")
 }
 
 // writeRecords inserts the record versions the write made, rewrites one

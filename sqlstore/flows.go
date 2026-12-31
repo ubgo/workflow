@@ -15,9 +15,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// maxLog is how many version changes a flow row keeps.
-const maxLog = 100
-
 // flowRow is a flow's row as a transaction reads and writes it.
 type flowRow struct {
 	name       string
@@ -131,46 +128,18 @@ func scanNode(sc interface{ Scan(...any) error }) (nodeRow, error) {
 
 // live reports whether a node counts as live on the flow at now.
 func (f *flowRow) live(n nodeRow, now time.Time) bool {
-	return f.liveWithin <= 0 || now.Sub(n.seen) <= f.liveWithin
+	return backend.LiveNode(n.seen, now, f.liveWithin)
 }
 
-// fleetVersion is the highest version every live node serves: one it has
-// a body of, or a body that upgrades from it (design 4.9 point 7). Zero
-// when the live nodes share none.
-func (f *flowRow) fleetVersion(nodes []nodeRow, now time.Time) int {
-	best := 0
+// serving is what each node that is live on the flow serves of it.
+func (f *flowRow) serving(nodes []nodeRow, now time.Time) []backend.ServedFlow {
+	var out []backend.ServedFlow
 	for _, n := range nodes {
-		if !f.live(n, now) {
-			continue
-		}
-		for _, v := range n.flow.Versions {
-			if v.Version > best && f.everyLiveRuns(nodes, v.Version, now) {
-				best = v.Version
-			}
+		if f.live(n, now) {
+			out = append(out, n.flow)
 		}
 	}
-	return best
-}
-
-// everyLiveRuns reports whether every live node has a body for version v.
-func (f *flowRow) everyLiveRuns(nodes []nodeRow, v int, now time.Time) bool {
-	for _, n := range nodes {
-		if !f.live(n, now) {
-			continue
-		}
-		if _, ok := n.flow.Body(v); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func appendLog(log []backend.VersionChange, c backend.VersionChange) []backend.VersionChange {
-	log = append(log, c)
-	if len(log) > maxLog {
-		log = log[len(log)-maxLog:]
-	}
-	return log
+	return out
 }
 
 // serveAll records the claiming node on each flow's row, skipping a flow
@@ -255,10 +224,10 @@ func (x *sqlTx) serve(name string, f backend.ServedFlow, served string, req back
 		if err != nil {
 			return err
 		}
-		if v := row.fleetVersion(nodes, now); v != 0 && v != row.current {
+		if v := backend.FleetVersion(row.serving(nodes, now)); v != 0 && v != row.current {
 			row.current = v
 			row.rev++
-			row.log = appendLog(row.log, backend.VersionChange{At: now, By: "fleet", Current: v})
+			row.log = backend.LogVersion(row.log, backend.VersionChange{At: now, By: "fleet", Current: v})
 		}
 	}
 	return x.saveFlow(row)
@@ -377,7 +346,7 @@ func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]
 		if err := json.Unmarshal([]byte(served), &n.flow); err != nil {
 			return err
 		}
-		if (&flowRow{liveWithin: time.Duration(within)}).live(n, now) {
+		if backend.LiveNode(n.seen, now, time.Duration(within)) {
 			out[flow] = append(out[flow], n.flow)
 		}
 		return nil
@@ -443,11 +412,11 @@ func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (ba
 			row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
 			if op.Mode != "fleet" {
 				row.current = op.Current
-			} else if v := row.fleetVersion(nodes, now); v != 0 { // no version every live node serves: it stays (4.9 point 7)
+			} else if v := backend.FleetVersion(row.serving(nodes, now)); v != 0 { // no version every live node serves: it stays (4.9 point 7)
 				row.current = v
 			}
 			row.rev++
-			row.log = appendLog(row.log, backend.VersionChange{At: now, By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
+			row.log = backend.LogVersion(row.log, backend.VersionChange{At: now, By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
 		}
 		if op.Change {
 			if err := x.saveFlow(row); err != nil {
@@ -474,47 +443,30 @@ func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) backend.FlowVersio
 // continueTarget is the version the flow row gives a new run with the
 // run's id, and the ContinueFrom every live node serving it declares on
 // its body of that version (0 when one declares none, or no live node
-// serves it): the memory backend's rule, read in the settle's write.
+// serves it), read in the settle's write.
 func (x *sqlTx) continueTarget(st *journal.RunState) (target, from int, err error) {
 	s := x.s
 	var (
-		cur, ramp, pct int
-		within         int64
+		set    backend.FlowVersions
+		within int64
 	)
 	q := s.sql("SELECT current_v, ramp, ramp_pct, live_within FROM " + s.name(tblFlows) + " WHERE name = ?")
-	err = x.tx.QueryRowContext(x.ctx, q, st.Flow).Scan(&cur, &ramp, &pct, &within)
+	err = x.tx.QueryRowContext(x.ctx, q, st.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &within)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, nil
 	}
 	if err != nil {
 		return 0, 0, err
 	}
-	target = cur
-	if ramp > 0 && rampShare(st.Run) < pct {
-		target = ramp
-	}
 	nodes, err := x.nodes(st.Flow)
 	if err != nil {
 		return 0, 0, err
 	}
-	row := &flowRow{liveWithin: time.Duration(within)}
 	now, err := x.now()
 	if err != nil {
 		return 0, 0, err
 	}
-	for _, n := range nodes {
-		if !row.live(n, now) {
-			continue
-		}
-		for _, v := range n.flow.Versions {
-			if v.Version != target {
-				continue
-			}
-			if v.ContinueFrom == 0 {
-				return target, 0, nil
-			}
-			from = max(from, v.ContinueFrom)
-		}
-	}
-	return target, from, nil
+	row := &flowRow{liveWithin: time.Duration(within)}
+	target = set.VersionFor(st.Run)
+	return target, backend.ContinueFrom(row.serving(nodes, now), target), nil
 }

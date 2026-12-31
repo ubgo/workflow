@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -697,15 +696,13 @@ func withReserved(keys []journal.LimitKey, named map[string]*runLimit) []journal
 	out := slices.Clone(keys)
 	var reserved []journal.LimitKey
 	for _, l := range named {
-		if reservedKey(l.key.Key) && !slices.ContainsFunc(out, func(k journal.LimitKey) bool { return k.Key == l.key.Key }) {
+		if backend.ReservedLimit(l.key.Key) && !slices.ContainsFunc(out, func(k journal.LimitKey) bool { return k.Key == l.key.Key }) {
 			reserved = append(reserved, l.key)
 		}
 	}
 	sort.Slice(reserved, func(i, j int) bool { return reserved[i].Key < reserved[j].Key })
 	return append(out, reserved...)
 }
-
-func reservedKey(k string) bool { return strings.HasPrefix(k, "~") }
 
 // rename makes the run name exactly keys: a key it no longer names is
 // dropped and its slot given back; a new one is named, holding none. It

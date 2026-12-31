@@ -32,9 +32,6 @@ type nodeRow struct {
 	flow backend.ServedFlow
 }
 
-// maxLog is how many version changes a flow keeps.
-const maxLog = 100
-
 // Claim implements backend.Backend.
 func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	b.mu.Lock()
@@ -105,7 +102,7 @@ func (b *Backend) due(req backend.ClaimRequest, now time.Time) []*journal.RunSta
 	waits := b.waiters(now)
 	for id, st := range b.runs {
 		f, ok := req.Flows[st.Flow]
-		if !ok || !b.runnable(st, now) || !holds(req.Holds, st) {
+		if !ok || !b.runnable(st, now) || !backend.Opens(req.Holds, needsOf(st)) {
 			continue
 		}
 		m := b.meta[id]
@@ -162,16 +159,8 @@ func (b *Backend) runnable(st *journal.RunState, now time.Time) bool {
 	return false
 }
 
-// holds reports whether a worker holding these values can work on the run:
-// its key hash scheme and every key it was given back for.
-func holds(have []string, st *journal.RunState) bool {
-	for _, n := range needsOf(st) {
-		if !slices.Contains(have, n) {
-			return false
-		}
-	}
-	return true
-}
+// needsOf is what a worker must hold to open the run.
+func needsOf(st *journal.RunState) []string { return backend.Needs(st.KeyHash, st.NeedsKey) }
 
 // take leases one run to the claiming worker.
 func (b *Backend) take(ctx context.Context, st *journal.RunState, req backend.ClaimRequest, now time.Time) (backend.Claimed, bool, error) {
@@ -219,54 +208,31 @@ func (b *Backend) serve(name string, f backend.ServedFlow, req backend.ClaimRequ
 	if row.mode != "fleet" && row.current != 0 { // a row born in manual mode still gets its first current version
 		return
 	}
-	if v := row.fleetVersion(now); v != 0 && v != row.current {
+	if v := backend.FleetVersion(row.serving(now)); v != 0 && v != row.current {
 		row.current = v
 		row.rev++
-		row.log = appendLog(row.log, backend.VersionChange{At: now, By: "fleet", Current: v})
+		row.log = backend.LogVersion(row.log, backend.VersionChange{At: now, By: "fleet", Current: v})
 	}
 }
 
-// fleetVersion is the highest version every live node serves: one it has
-// a body of, or a body that upgrades from it (4.9 point 7). Zero when the
-// live nodes share none.
-func (row *flowRow) fleetVersion(now time.Time) int {
-	best := 0
+// serving is what each node that is live on the flow serves of it.
+func (row *flowRow) serving(now time.Time) []backend.ServedFlow {
+	var out []backend.ServedFlow
 	for _, n := range row.nodes {
-		if !row.live(n, now) {
-			continue
-		}
-		for _, v := range n.flow.Versions {
-			if v.Version > best && row.everyLiveRuns(v.Version, now) {
-				best = v.Version
-			}
+		if row.live(n, now) {
+			out = append(out, n.flow)
 		}
 	}
-	return best
-}
-
-// everyLiveRuns reports whether every live node has a body for version v.
-func (row *flowRow) everyLiveRuns(v int, now time.Time) bool {
-	for _, n := range row.nodes {
-		if !row.live(n, now) {
-			continue
-		}
-		if _, ok := n.flow.Body(v); !ok {
-			return false
-		}
-	}
-	return true
+	return out
 }
 
 func (row *flowRow) live(n *nodeRow, now time.Time) bool {
-	return row.liveWithin <= 0 || now.Sub(n.seen) <= row.liveWithin
+	return backend.LiveNode(n.seen, now, row.liveWithin)
 }
 
-func appendLog(log []backend.VersionChange, c backend.VersionChange) []backend.VersionChange {
-	log = append(log, c)
-	if len(log) > maxLog {
-		log = log[len(log)-maxLog:]
-	}
-	return log
+// versionFor is the version the row gives a new run that names none.
+func (row *flowRow) versionFor(id workflow.RunID) int {
+	return backend.FlowVersions{Current: row.current, Ramp: row.ramp, RampPct: row.rampPct}.VersionFor(id)
 }
 
 // seen refreshes a node's time on a flow's row (a renewal).

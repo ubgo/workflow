@@ -3,7 +3,8 @@
 // run's life is written here once: leases with renewal and the self-fence,
 // wake-ups, timeouts, children, schedules, the admission under limits, and the
 // operations that change a run or wake a worker. A backend only stores and
-// claims.
+// claims; what every backend must decide alike inside its own write, such as
+// the version a new run gets, is a function of engine/backend.
 //
 // What needs a backend and no engine is a package of its own:
 //

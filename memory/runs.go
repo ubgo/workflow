@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -146,10 +145,7 @@ func (b *Backend) pinFor(nr backend.NewRun) (int, error) {
 	if f == nil || f.current == 0 {
 		return 0, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}
-	if f.ramp > 0 && rampShare(nr.ID) < f.rampPct {
-		return f.ramp, nil
-	}
-	return f.current, nil
+	return f.versionFor(nr.ID), nil
 }
 
 // rowDefaults gives a run pinned by the flow row (Version 0: a Ref start or
@@ -174,16 +170,6 @@ func (b *Backend) rowDefaults(nr backend.NewRun, version int) (backend.NewRun, e
 		nr.Priority = d.Priority
 	}
 	return nr, nil
-}
-
-// rampShare is a run's place, 0 to 99, in a ramp: from its id, so the same
-// run always lands on the same side.
-func rampShare(id workflow.RunID) int {
-	h := uint32(2166136261)
-	for i := 0; i < len(id); i++ {
-		h = (h ^ uint32(id[i])) * 16777619
-	}
-	return int(h % 100)
 }
 
 // Get implements backend.Backend.
@@ -257,26 +243,8 @@ func (b *Backend) continueTarget(st *journal.RunState) (target, from int) {
 	if row == nil {
 		return 0, 0
 	}
-	target = row.current
-	if row.ramp > 0 && rampShare(st.Run) < row.rampPct {
-		target = row.ramp
-	}
-	now := b.clock.Now()
-	for _, n := range row.nodes {
-		if !row.live(n, now) {
-			continue
-		}
-		for _, v := range n.flow.Versions {
-			if v.Version != target {
-				continue
-			}
-			if v.ContinueFrom == 0 {
-				return target, 0
-			}
-			from = max(from, v.ContinueFrom)
-		}
-	}
-	return target, from
+	target = row.versionFor(st.Run)
+	return target, backend.ContinueFrom(row.serving(b.clock.Now()), target)
 }
 
 // reservedKeys are the library's own slots among a run's keys (a schedule's
@@ -284,7 +252,7 @@ func (b *Backend) continueTarget(st *journal.RunState) (target, from int) {
 func reservedKeys(keys []journal.LimitKey) []journal.LimitKey {
 	var out []journal.LimitKey
 	for _, k := range keys {
-		if strings.HasPrefix(k.Key, "~") {
+		if backend.ReservedLimit(k.Key) {
 			out = append(out, k)
 		}
 	}

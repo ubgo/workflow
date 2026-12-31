@@ -258,30 +258,27 @@ func created(id workflow.RunID, bg journal.Begun) backend.Created {
 // the start names none. A start that is not the library's own (not a tick)
 // of a version whose limits SkipWhenFull is refused, since only a host with
 // the body can judge it, and so is any Version 0 start of a flow with no
-// current version (ErrUnsupported; the memory backend's rule).
+// current version (ErrUnsupported).
 func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, error) {
 	if nr.Version > 0 && !nr.FlowDefaults {
 		return nr.Version, nr, nil
 	}
 	s := x.s
 	var (
-		cur, ramp, pct int
-		defaults       sql.NullString
+		set      backend.FlowVersions
+		defaults sql.NullString
 	)
 	q := s.sql("SELECT current_v, ramp, ramp_pct, defaults FROM " + s.name(tblFlows) + " WHERE name = ?")
-	err := x.tx.QueryRowContext(x.ctx, q, nr.Flow).Scan(&cur, &ramp, &pct, &defaults)
+	err := x.tx.QueryRowContext(x.ctx, q, nr.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &defaults)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, nr, err
 	}
-	if cur == 0 && nr.Version == 0 {
+	if set.Current == 0 && nr.Version == 0 {
 		return 0, nr, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}
-	version := cur
-	switch {
-	case nr.Version > 0:
-		version = nr.Version
-	case ramp > 0 && rampShare(nr.ID) < pct:
-		version = ramp
+	version := nr.Version
+	if version <= 0 {
+		version = set.VersionFor(nr.ID)
 	}
 	var ds map[int]keptVersion
 	if defaults.Valid && defaults.String != "" {
@@ -300,14 +297,4 @@ func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, erro
 		nr.Priority = d.Priority
 	}
 	return version, nr, nil
-}
-
-// rampShare is a run's place, 0 to 99, in a ramp: from its id, so the same
-// run always lands on the same side (the memory backend's rule).
-func rampShare(id workflow.RunID) int {
-	h := uint32(2166136261)
-	for i := 0; i < len(id); i++ {
-		h = (h ^ uint32(id[i])) * 16777619
-	}
-	return int(h % 100)
 }

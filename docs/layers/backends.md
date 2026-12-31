@@ -194,7 +194,7 @@ func TestOneFileIsAStore(t *testing.T) {
 | work | `Claim`, `Renew`, `Settle` | no run goes to two workers, and a write with an old lease is refused |
 | people | `AcquireForOperator`, `Resume`, `Cancel` | they meet a worker that holds the run |
 
-`Settle` is the largest. It ends a pass and, in the same write, tells the parent, frees the limit and wakes who waits. Again, `journal.NewStore` holds these rules. Build on it, as `memory` and `sqlstore` do. Read [`memory`](https://github.com/ubgo/workflow/tree/main/memory) first: it is the smallest complete backend.
+`Settle` is the largest. It ends a pass and, in the same write, tells the parent, frees the limit and wakes who waits. Again, `journal.NewStore` holds these rules. Build on it, as `memory` and `sqlstore` do. Read [`memory`](https://github.com/ubgo/workflow/tree/main/memory) first: it is the smallest complete backend. What every backend must decide alike, such as the version a new run gets or whether a worker can open it, is a function of `engine/backend`: [`FleetVersion`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#FleetVersion), [`Needs`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#Needs) and their neighbours. They read nothing, so you call them inside your own write.
 
 Then add abilities one by one. Each is an interface of its own, such as [`Querier`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#Querier) or [`Scheduler`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#Scheduler). Leave out what your storage cannot do well. An honest no is better than a slow yes.
 

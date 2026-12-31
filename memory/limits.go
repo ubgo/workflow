@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -114,7 +113,7 @@ func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
 
 // part names the runs one worker can claim alike.
 func (b *Backend) part(st *journal.RunState) string {
-	return fmt.Sprintf("%q %q %q %d", b.meta[st.Run].queue, slices.Sorted(slices.Values(needsOf(st))), st.Flow, st.Pin)
+	return fmt.Sprintf("%q %q %q %d", b.meta[st.Run].queue, needsOf(st), st.Flow, st.Pin)
 }
 
 // Admit implements backend.Limiter.
@@ -195,7 +194,7 @@ func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta, offe
 	now := b.clock.Now()
 	for id, m := range b.meta {
 		st := b.runs[id]
-		if st.Flow != run.Flow || st.Pin != run.Pin || m.namedPin != st.Pin || m.namedGen != st.Generation || m.queue != refused.queue || m.priority != refused.priority || !sameNeeds(st, run) {
+		if st.Flow != run.Flow || st.Pin != run.Pin || m.namedPin != st.Pin || m.namedGen != st.Generation || m.queue != refused.queue || m.priority != refused.priority || !slices.Equal(needsOf(st), needsOf(run)) {
 			continue
 		}
 		if m == refused || st.Status != journal.RunQueued || len(m.held) > 0 || (m.blocked != "" && m.blocked != key) || !b.runnable(st, now) ||
@@ -209,21 +208,6 @@ func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta, offe
 			m.blocked, m.recheck, m.outside = key, refused.recheck, refused.outside
 		}
 	}
-}
-
-// sameNeeds reports whether the same workers can open two runs: one key hash
-// scheme, and given back for the same keys (holds).
-func sameNeeds(a, b *journal.RunState) bool {
-	return holds(needsOf(a), b) && holds(needsOf(b), a)
-}
-
-// needsOf is what a worker must hold to open the run.
-func needsOf(st *journal.RunState) []string {
-	needs := slices.Clone(st.NeedsKey)
-	if scheme, ok := strings.CutPrefix(st.KeyHash, "hmac-sha256/"); ok {
-		needs = append(needs, "hash:"+scheme)
-	}
-	return needs
 }
 
 // capFor writes a key's cap before room is checked: the MaxOf answer, else
