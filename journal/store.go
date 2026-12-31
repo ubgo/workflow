@@ -44,16 +44,16 @@ func NewStore(t Table, opt StoreOptions) *Store {
 	return &Store{t: t, opt: opt, live: map[RunID]string{}}
 }
 
-// holds reports whether a pass of this process holds the run.
-func (s *Store) holds(run RunID) bool {
+// isHeld reports whether a pass of this process holds the run.
+func (s *Store) isHeld(run RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.live[run]
 	return ok
 }
 
-// held notes the lease a pass of this process took.
-func (s *Store) held(run RunID, lease Lease) {
+// hold notes the lease a pass of this process took.
+func (s *Store) hold(run RunID, lease Lease) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.live[run] = lease.Token
@@ -124,14 +124,14 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 		if err != nil {
 			return err
 		}
-		if !st.leased(lease) {
+		if !st.isLeasedBy(lease) {
 			return ErrLeaseLost
 		}
 		if st.Calls == nil {
 			st.Calls = map[string]*Stored{}
 		}
 		for _, r := range recs { // before the first change
-			if r.Took != "" && !st.keeps(r.Took) {
+			if r.Took != "" && !st.hasSignal(r.Took) {
 				return fmt.Errorf("%w: run %s: the signal %s that %s takes was withdrawn since the pass read it", ErrLeaseLost, run, r.Took, r.Key)
 			}
 		}
@@ -151,7 +151,8 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 			if s.opt.stamps && (r.Compensates != "" || r.Kind == KindCall || r.Kind == KindSpawn) { // compared with each other and with when runs ended, so all are read from one clock, not from the host's
 				switch {
 				case r.Status == StatusRetry && r.Started.IsZero() && r.Tries == 0 && r.Snoozes == 0:
-					// put back by a pass whose action never ran: its start does not count
+					// put back by a pass whose action never ran: its start does
+					// not count
 				case old != nil && !old.Record.Started.IsZero():
 					r.Started = old.Record.Started
 				default:
@@ -160,7 +161,7 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 			}
 			st.Calls[r.Key] = st.stored(r, input)
 		}
-		if is := st.size(); is.long() && !was.long() {
+		if is := st.size(); is.isLong() && !was.isLong() {
 			st.note(s.opt.Now(), fmt.Sprintf("the history is getting long: %d records, %d bytes of results. Every pass reads all of it, and a run stops at its limit (%d records or %d bytes, unless the host set another). Run the work in child runs, or continue as new", is.records, is.bytes, DefaultMaxRecords, DefaultMaxBytes))
 		}
 		return nil
@@ -181,7 +182,7 @@ type size struct {
 	bytes   int64
 }
 
-func (z size) long() bool { return z.records >= longRecords || z.bytes >= longBytes }
+func (z size) isLong() bool { return z.records >= longRecords || z.bytes >= longBytes }
 
 func (st *RunState) size() size {
 	z := size{records: len(st.Calls) + len(st.Signals)}
@@ -191,8 +192,8 @@ func (st *RunState) size() size {
 	return z
 }
 
-// keeps reports whether the run still holds a signal.
-func (st *RunState) keeps(key string) bool {
+// hasSignal reports whether the run still holds a signal.
+func (st *RunState) hasSignal(key string) bool {
 	return slices.ContainsFunc(st.Signals, func(s *Stored) bool { return s.Record.Key == key })
 }
 
@@ -288,7 +289,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			return err
 		}
 		if st != nil {
-			if err := st.same(req); err != nil {
+			if err := st.checkSame(req); err != nil {
 				return err
 			}
 		}
@@ -325,20 +326,20 @@ func (s *Store) takeForOperator(st *RunState, req BeginRequest) (Begun, error) {
 		return Begun{}, fmt.Errorf("%w: run %s", ErrNotFound, req.Run)
 	}
 	if req.InputFP != "" {
-		if err := st.same(req); err != nil {
+		if err := st.checkSame(req); err != nil {
 			return Begun{}, err
 		}
 		if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the reset it asks for, which a refusal after it would leave behind
-			return Begun{}, pinned(st, req)
+			return Begun{}, pinnedError(st, req)
 		}
 	}
 	if st.Status == RunRunning && !s.opt.Exclusive {
 		return Begun{}, fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", ErrLeaseLost, st.Run)
 	}
 	if st.Status == RunRunning { // no pass of this process has it: its worker is dead
-		st.died(req.Now)
+		st.noteDeadPass(req.Now)
 	}
-	return st.lease(true), nil
+	return st.giveLease(true), nil
 }
 
 // takeForPass gives a run to a pass, or answers without a lease when it stopped
@@ -347,11 +348,11 @@ func (s *Store) takeForOperator(st *RunState, req BeginRequest) (Begun, error) {
 // worker never saw comes before its status is looked at, and its version before a
 // resume.
 func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error) {
-	if st.Status == RunRunning && req.Inline && req.Parent == nil && s.holds(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first (design question 40)
+	if st.Status == RunRunning && req.Inline && req.Parent == nil && s.isHeld(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first (design question 40)
 		return Begun{}, fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
 	}
 	if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
-		st.died(req.Now)
+		st.noteDeadPass(req.Now)
 		st.Token++ // a worker that only stalled writes nothing on the run it lost
 		if err := end(tx, st, RunCancelled, req.Now); err != nil {
 			return Begun{}, err
@@ -363,7 +364,7 @@ func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error
 		return st.begun(), nil
 	}
 	if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the resume, so a refusal changes nothing
-		return Begun{}, pinned(st, req)
+		return Begun{}, pinnedError(st, req)
 	}
 	if resumes {
 		if err := resume(tx, st, req.Now); err != nil {
@@ -377,14 +378,14 @@ func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error
 	if st.BodyNew = st.BodyStarted.IsZero(); st.BodyNew {
 		st.BodyStarted = req.Now
 	}
-	b := st.lease(false)
+	b := st.giveLease(false)
 	if req.Inline {
-		s.held(req.Run, b.Lease) // in the same write as the check above, so two passes of this process never both take it
+		s.hold(req.Run, b.Lease) // in the same write as the check above, so two passes of this process never both take it
 	}
 	return b, nil
 }
 
-func pinned(st *RunState, req BeginRequest) error {
+func pinnedError(st *RunState, req BeginRequest) error {
 	return fmt.Errorf("%w: run %s is on version %d, this body is version %d", ErrPinned, st.Run, st.Pin, req.Version)
 }
 
@@ -396,15 +397,15 @@ func create(tx Tx, req BeginRequest) (*RunState, error) {
 		FirstInstance: first, Instance: first, Generation: 1, Attempt: 1, Pin: req.Version, Version: req.Version, Status: RunQueued,
 		Created: req.Now, TimeoutFrom: req.Now, Parent: req.Parent}
 	if req.Parent != nil {
-		if err := link(tx, st); err != nil {
+		if err := linkToParent(tx, st); err != nil {
 			return nil, err
 		}
 	}
 	return st, tx.Create(st)
 }
 
-// same refuses a request that names this run but is not it.
-func (st *RunState) same(req BeginRequest) error {
+// checkSame refuses a request that names this run but is not it.
+func (st *RunState) checkSame(req BeginRequest) error {
 	switch {
 	case st.Flow != req.Flow:
 		return fmt.Errorf("%w: run %s is a run of flow %s, not %s", ErrMisuse, st.Run, st.Flow, req.Flow)
@@ -416,11 +417,12 @@ func (st *RunState) same(req BeginRequest) error {
 	return nil
 }
 
-// lease gives the run to one holder; any older lease is stale from here on. The
-// step to its token is random: a database that lost its last commit (a failover
-// to a replica that lagged, a restore) gives the run out again from the token
-// before, and the holder of the lost lease must not hold the new one too.
-func (st *RunState) lease(operator bool) Begun {
+// giveLease gives the run to one holder; any older lease is stale from here on.
+// The step to its token is random: a database that lost its last commit (a
+// failover to a replica that lagged, a restore) gives the run out again from
+// the token before, and the holder of the lost lease must not hold the new one
+// too.
+func (st *RunState) giveLease(operator bool) Begun {
 	st.Token += 1 + rand.Int64N(1<<32)
 	st.Operator = operator
 	if !operator {
@@ -457,12 +459,12 @@ func (st *RunState) reclaim(again bool, now time.Time) {
 			}
 		}
 	}
-	if !st.plainJob() {
+	if !st.isPlainJob() {
 		return
 	}
 	if crashed {
 		st.BodyReclaims++
-		st.died(now)
+		st.noteDeadPass(now)
 	}
 	if len(st.Calls) > 0 && (crashed || again) {
 		var moved []*Stored
@@ -512,7 +514,7 @@ func (st *RunState) deliver(sig Record) error {
 	st.Seq++
 	sig.Key, sig.Kind, sig.Status, sig.Seq, sig.Attempt = SignalKey(sig.ID, n), KindSignal, StatusDone, st.Seq, st.Attempt
 	kept := st.stored(sig, nil)
-	if internal && (st.Status == RunCancelled || st.open(addr) == nil) { // a done run may be reset, and its open group read again
+	if internal && (st.Status == RunCancelled || st.openCall(addr) == nil) { // a done run may be reset, and its open group read again
 		if g := st.generationOf(addr.Instance); g > 0 { // else that generation is pruned: nothing reads what reaches it now
 			st.Past = append(st.Past, &PastState{Instance: addr.Instance, Generation: g, Attempt: addr.Attempt, Records: []*Stored{kept}})
 		}

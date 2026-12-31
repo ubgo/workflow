@@ -22,12 +22,13 @@ const (
 	askLive                     // a run below may still act
 )
 
-// naming is a whole request's names: next, with those the request gave already,
-// since an answer is not kept from one refused reset to the next.
-func (p *ResetPlan) naming(next []string) string {
+// requestOptions are the options of a whole request, in words: next, with those
+// the request gave already, since an answer is not kept from one refused reset to
+// the next.
+func (p *ResetPlan) requestOptions(next []string) string {
 	var out []string
 	if next = union(p.req.NextKey, next); len(next) > 0 {
-		out = append(out, "NextKey("+quoted(next)+")")
+		out = append(out, "NextKey("+quoteNames(next)+")")
 	}
 	if p.req.KeepDone {
 		out = append(out, "KeepDone")
@@ -38,22 +39,22 @@ func (p *ResetPlan) naming(next []string) string {
 	return strings.Join(out, " and ")
 }
 
-// refusal is the reset's error for the questions about its children, nil when
-// there is none.
-func (p *ResetPlan) refusal() error {
-	if len(p.asks) == 0 {
+// refuseOpenQuestions is the reset's error for the questions about its children,
+// nil when there is none.
+func (p *ResetPlan) refuseOpenQuestions() error {
+	if len(p.questions) == 0 {
 		return nil
 	}
 	return fmt.Errorf("%w: %s", ErrMisuse, p.answerRequest(""))
 }
 
 // answerRequest is all the questions in words, and the one request that answers
-// them: followed one by one, each answer would drop the one before. run is the run to reset, ""
-// for the one the reader is resetting.
+// them: followed one by one, each answer would drop the one before. run is the
+// run to reset, "" for the one the reader is resetting.
 func (p *ResetPlan) answerRequest(run RunID) string {
 	what := map[questionKind][]string{}
 	var next []string
-	for _, q := range p.asks {
+	for _, q := range p.questions {
 		what[q.kind] = union(what[q.kind], []string{q.what})
 		next = union(next, []string{q.next})
 	}
@@ -69,7 +70,7 @@ func (p *ResetPlan) answerRequest(run RunID) string {
 	if run != "" {
 		which = "run " + string(run) + " "
 	}
-	on := fmt.Sprintf("reset %sfrom %s with %s", which, p.From, p.naming(next))
+	on := fmt.Sprintf("reset %sfrom %s with %s", which, p.From, p.requestOptions(next))
 	const does = ", which makes a new child that does everything again"
 	switch {
 	case len(what[askLeft]) > 0:
@@ -91,8 +92,8 @@ func union[T comparable](a, b []T) []T {
 	return out
 }
 
-// quoted are names as an operator writes them.
-func quoted(names []string) string {
+// quoteNames writes names as an operator writes them.
+func quoteNames(names []string) string {
 	out := make([]string, len(names))
 	for i, n := range names {
 		out[i] = strconv.Quote(n)

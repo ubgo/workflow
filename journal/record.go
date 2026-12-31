@@ -95,19 +95,19 @@ type EventLine struct {
 	Attrs map[string]any `json:"attrs,omitempty"`
 }
 
-// keyless reports whether the call's effect is done or unknown and has nothing
-// to dedupe it when it is sent again.
-func (r Record) keyless() bool {
-	return (r.Kind == KindDo && !r.Keyed || r.Kind == KindRun) && !r.noEffect() && (r.Status == StatusDone || r.Unknown())
+// isEffectWithoutKey reports whether the call's effect is done or unknown and has
+// nothing to dedupe it when it is sent again.
+func (r Record) isEffectWithoutKey() bool {
+	return (r.Kind == KindDo && !r.Keyed || r.Kind == KindRun) && !r.hasNoEffect() && (r.Status == StatusDone || r.Unknown())
 }
 
-// keyFollowsInput reports whether the call has an effect that stands or may, under
+// hasInputKey reports whether the call has an effect that stands or may, under
 // a key that another input changes.
-func (r Record) keyFollowsInput() bool {
-	return (r.Kind == KindDo && r.Keyed || r.Kind == KindCall || r.Kind == KindSpawn) && !r.noEffect() && r.Compensates == "" && (r.Status == StatusDone || r.Unknown())
+func (r Record) hasInputKey() bool {
+	return (r.Kind == KindDo && r.Keyed || r.Kind == KindCall || r.Kind == KindSpawn) && !r.hasNoEffect() && r.Compensates == "" && (r.Status == StatusDone || r.Unknown())
 }
 
-// noEffect says the call changed nothing outside the run: it only read, or
-// its action says it has no effect. Undo and the reset preview count no
-// effect for it.
-func (r Record) noEffect() bool { return r.ReadOnly || r.NoEffect }
+// hasNoEffect reports whether the call changed nothing outside the run: it only
+// read, or its action says it has no effect. Undo and the reset preview count
+// no effect for it.
+func (r Record) hasNoEffect() bool { return r.ReadOnly || r.NoEffect }

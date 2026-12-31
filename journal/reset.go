@@ -18,7 +18,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if err != nil {
 			return err
 		}
-		if !st.leased(lease) {
+		if !st.isLeasedBy(lease) {
 			return ErrLeaseLost
 		}
 		if st.Status == RunCancelled {
@@ -58,7 +58,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 			}
 			st.note(now, fmt.Sprintf("run %s cancelled: the child it belongs to becomes a new one", id))
 		}
-		if err := st.accept(readerOf(tx), plan.accept); err != nil {
+		if err := st.saveAcceptance(readerOf(tx), plan.replaced); err != nil {
 			return err
 		}
 		st.Children = kept
@@ -69,7 +69,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		st.Token++
 		st.Operator, st.CancelAsked = false, false
 		st.KeepDone, st.DropSignals, st.TimeoutFrom = req.KeepDone, req.DropSignals, now
-		st.fresh(now)
+		st.startFresh(now)
 		if was == RunChanged {
 			return unmark(tx, st, now)
 		}
@@ -89,7 +89,7 @@ func (s *Store) endDead(tx Tx, links []ChildLink, now time.Time) error {
 		if st == nil {
 			continue
 		}
-		if st.Status == RunRunning && st.CancelAsked && !s.holds(st.Run) {
+		if st.Status == RunRunning && st.CancelAsked && !s.isHeld(st.Run) {
 			if err := cancelRun(tx, st, now, true); err != nil {
 				return err
 			}
@@ -132,7 +132,7 @@ func (st *RunState) declined(seq int64) []string {
 // again otherwise, as is a child's end that a moved wait took. The body that
 // ran goes along (bodyOutcome); going says that it continues as new.
 func (st *RunState) moveFrom(seq int64, drop, going bool, children []ChildLink, now time.Time) *PastState {
-	called := st.called()
+	called := st.hasCalls()
 	var moved []*Stored
 	took := map[string]bool{}
 	for k, c := range st.Calls {
@@ -151,7 +151,7 @@ func (st *RunState) moveFrom(seq int64, drop, going bool, children []ChildLink, 
 	for _, s := range st.Signals {
 		addr, internal := AddressOf(s.Record.ID)
 		switch {
-		case internal && st.open(addr) == nil:
+		case internal && st.openCall(addr) == nil:
 			moved = append(moved, s)
 		case !internal && took[s.Record.Key] && drop:
 			moved = append(moved, s)

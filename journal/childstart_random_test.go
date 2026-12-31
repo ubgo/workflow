@@ -385,7 +385,7 @@ func TestRandomChildStarts(t *testing.T) {
 				}
 			case x == 18:
 				from := FromStart
-				if s := f.runs[id]; s != nil && s.plainJob() {
+				if s := f.runs[id]; s != nil && s.isPlainJob() {
 					from = FromBody
 				}
 				f.reset(id, from)

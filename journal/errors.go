@@ -15,8 +15,8 @@ var (
 	ErrPinned = errors.New("workflow: the run is pinned to another version of this flow")
 
 	// ErrUnsettled: a child is not made again, since only an operator can say
-	// what becomes of something it did, or may have done. Nothing was started, and
-	// the parent stops as changed.
+	// what becomes of something it did, or may have done. Nothing was started,
+	// and the parent stops as changed.
 	ErrUnsettled = errors.New("workflow: a child cannot be made again before an operator said what became of it")
 
 	// ErrStopping: a child still runs the attempt its parent's reset ended, so

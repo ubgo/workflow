@@ -54,26 +54,26 @@ func (v View) Stands() []Stand {
 		}
 		key := func(r Record) string { return WithDecline(r.Request, s.Declines[r.Request]) }
 		for _, r := range s.Records {
-			if r.matched() && r.Declined() {
+			if r.hasMatchedKey() && r.Declined() {
 				no[key(r)] = true
 			}
 		}
 		for _, r := range s.Records {
-			unknown := r.Unknown() && !(r.matched() && no[key(r)])
-			if !r.isEffect() && r.Kind != KindSpawn || r.noEffect() || r.Status != StatusDone && !unknown {
+			unknown := r.Unknown() && !(r.hasMatchedKey() && no[key(r)])
+			if !r.isEffect() && r.Kind != KindSpawn || r.hasNoEffect() || r.Status != StatusDone && !unknown {
 				continue
 			}
 			x := at
-			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.givenBack(r, s)
+			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.isGivenBack(r, s)
 			x.Reached = r.Request != "" && later[r.Request]
-			if r.matched() {
+			if r.hasMatchedKey() {
 				x.sent = key(r)
 			}
 			out = append(out, x)
 		}
 		if end := s.Trace(); end == BodyDone || end == BodyUnknown && !(s.BodyKeyed && no[s.BodyKey]) {
 			x := at
-			x.Done, x.Reached = end == BodyDone, !bodies.missed(s)
+			x.Done, x.Reached = end == BodyDone, !bodies.hasMissed(s)
 			if s.BodyKeyed {
 				x.sent = s.BodyKey
 			}
@@ -90,16 +90,16 @@ func (v View) Stands() []Stand {
 	return out
 }
 
-// givenBack reports whether an effect of a stretch was: every compensation of
+// isGivenBack reports whether an effect of a stretch was: every compensation of
 // it is known done.
-func (v View) givenBack(r Record, s Stretch) bool {
+func (v View) isGivenBack(r Record, s Stretch) bool {
 	w := v.claimOn(r, s)
 	return w.made && !w.uncertain
 }
 
-// matched reports whether the call sent a key that a later answer can be
+// hasMatchedKey reports whether the call sent a key that a later answer can be
 // matched by: a child's key is matched by its store, always.
-func (r Record) matched() bool { return r.Request != "" && (r.Keyed || r.Kind == KindCall) }
+func (r Record) hasMatchedKey() bool { return r.Request != "" && (r.Keyed || r.Kind == KindCall) }
 
 // reachedBodies are what later attempts did under each body key: what a trace
 // needs to count as made again (design 4.7, "What may stand").
@@ -114,15 +114,15 @@ func (b reachedBodies) add(key string, end BodyEnd, called bool) {
 	b[key] = r
 }
 
-// missed reports whether no later attempt reached the work of a stretch's
+// hasMissed reports whether no later attempt reached the work of a stretch's
 // body: a body that began and failed before it sent anything reaches nothing.
-func (b reachedBodies) missed(s Stretch) bool {
+func (b reachedBodies) hasMissed(s Stretch) bool {
 	later := b[s.BodyKey]
 	return !later.done && (s.Trace() == BodyDone || !later.called)
 }
 
-// live reports whether a run may still act.
-func (s RunStatus) live() bool {
+// isLive reports whether a run may still act.
+func (s RunStatus) isLive() bool {
 	return s == RunQueued || s == RunRunning || s == RunWaiting || s == RunChanged
 }
 
@@ -142,7 +142,7 @@ type compensationClaim struct {
 
 // claimOn is what the compensations of effect r, a record of stretch s, say.
 func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
-	for _, u := range v.undoneBy(r, s) {
+	for _, u := range v.compensationsOf(r, s) {
 		if !w.made || u.first.After(w.lastMade) {
 			w.lastMade, w.lastBy = u.first, callName(v.Generation, u.where, u.Key)
 		}
@@ -193,9 +193,9 @@ type Standing struct {
 
 // Standings calls yield for all that stands or may in the run and in every run
 // below it, the run's own first. A compensation of a call covers what the last
-// attempt of its child did, in every generation, and what the last attempt of each
-// run that attempt called did: only in runs that ended before it was made, and
-// never an effect that its own run tried to give back.
+// attempt of its child did, in every generation, and what the last attempt of
+// each run that attempt called did: only in runs that ended before it was made,
+// and never an effect that its own run tried to give back.
 //
 // A compensating call, and what is below it, is judged with the effect it undid:
 // it is never yielded.
@@ -214,7 +214,7 @@ func standings(read ReadRun, run RunID, at string, above compensationClaim, stop
 		return err
 	}
 	stops = stops || v.CancelAsked
-	if v.Status.live() {
+	if v.Status.isLive() {
 		if err := yield(Standing{Run: run, Path: at, Live: true, Stopping: stops}); err != nil {
 			return err
 		}
@@ -227,7 +227,7 @@ func standings(read ReadRun, run RunID, at string, above compensationClaim, stop
 		switch {
 		case last && above.inherited:
 			return above
-		case v.tried(r, s):
+		case v.hasTriedToUndo(r, s):
 			w := v.claimOn(r, s)
 			if w.made && at != "" {
 				w.by, w.lastBy = at+"/"+w.by, at+"/"+w.lastBy
@@ -278,7 +278,7 @@ func (v View) pathTo(at string, s Stretch, l ChildLink) string {
 	r := s.record(l.Record)
 	name := callName(v.Generation, s.Generation, r.Key)
 	if r.Kind == KindSpawn {
-		name += "/" + shortItem(v.atStretch(s).links(r), l.Identity)
+		name += "/" + shortItem(v.atStretch(s).childrenOf(r), l.Identity)
 	}
 	if at != "" {
 		name = at + "/" + name
@@ -294,10 +294,10 @@ func (s Stretch) record(key string) Record {
 	return Record{Key: key}
 }
 
-// tried reports whether the run itself made a compensation of effect r, a record
-// of its stretch s, whatever became of it. What it counted as given back its
-// caller did not hear of, so no claim of the caller covers it.
-func (v View) tried(r Record, s Stretch) bool {
+// hasTriedToUndo reports whether the run itself made a compensation of effect
+// r, a record of its stretch s, whatever became of it. What it counted as given
+// back its caller did not hear of, so no claim of the caller covers it.
+func (v View) hasTriedToUndo(r Record, s Stretch) bool {
 	return slices.ContainsFunc(v.stretches(), func(x Stretch) bool {
 		return x.Instance == s.Instance && r.Attempt <= x.Attempt && x.Attempt <= s.Attempt &&
 			slices.ContainsFunc(x.Records, func(c Record) bool { return c.Compensates == r.Key && r.Key != "" })
@@ -320,8 +320,8 @@ func (v View) stretches() []Stretch {
 	return out
 }
 
-// atStretch is the run with the calls and children of its stretch s as the current
-// ones.
+// atStretch is the run with the calls and children of its stretch s as the
+// current ones.
 func (v View) atStretch(s Stretch) View {
 	v.Instance, v.Generation, v.Attempt, v.Records, v.Children = s.Instance, s.Generation, s.Attempt, s.Records, s.Children
 	return v

@@ -151,7 +151,7 @@ func TestSaidNo(t *testing.T) {
 		if c.change != nil {
 			c.change(st)
 		}
-		if got := st.saidNo(len(st.view().Stands()) == 0); got != c.want {
+		if got := st.isDefiniteNo(len(st.view().Stands()) == 0); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}

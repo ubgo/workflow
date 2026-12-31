@@ -29,7 +29,7 @@ func TestAYesIsForARunThatEnded(t *testing.T) {
 	parent := func(kid View) string {
 		_, read := paidBy(kid, 0)
 		st := RunState{Accepted: map[RunID]string{"kid": "an older yes"}}
-		if err := st.accept(read, []RunID{"kid"}); err != nil {
+		if err := st.saveAcceptance(read, []RunID{"kid"}); err != nil {
 			t.Fatal(err)
 		}
 		return st.Accepted["kid"]
@@ -89,10 +89,10 @@ func TestAsksOfAnItem(t *testing.T) {
 		s := does("s#0", "", func(r *Record) { r.Kind, r.Status, r.Attempt = KindSpawn, status, 2 })
 		v := View{Instance: "i", Generation: 1, Attempt: 2, Records: []Record{s}, Children: []ChildLink{link("new")},
 			Past: []Stretch{{Instance: "i", Generation: 1, Attempt: 1, Children: []ChildLink{link("new"), link("old")}}}}
-		if got := v.asksOf(s, "old"); got != want {
+		if got := v.isAskedAbout(s, "old"); got != want {
 			t.Errorf("a list that is %s: asks about an item of the one before it: %v, want %v", status, got, want)
 		}
-		if !v.asksOf(s, "new") || v.asksOf(s, "never") {
+		if !v.isAskedAbout(s, "new") || v.isAskedAbout(s, "never") {
 			t.Errorf("a list that is %s: an item it has, or one no list had, is judged wrong", status)
 		}
 	}

@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-// link writes a child into the parent record that starts it: the list of
-// children, and the place its end lands.
-func link(tx Tx, child *RunState) error {
+// linkToParent writes a child into the parent record that starts it: into the
+// list of children, and into the place its end lands.
+func linkToParent(tx Tx, child *RunState) error {
 	p := child.Parent
-	parent, err := current(tx, p)
+	parent, err := callingParent(tx, p)
 	if err != nil {
 		return err
 	}
@@ -46,14 +46,14 @@ func openGroup(tx Tx, parent *RunState, p *Parent) error {
 	return nil
 }
 
-// current is the parent, refused when it no longer holds the call that starts
-// the child.
-func current(tx Tx, p *Parent) (*RunState, error) {
+// callingParent is the parent of a child that starts. It is ErrLeaseLost when the
+// parent no longer holds the call that starts the child.
+func callingParent(tx Tx, p *Parent) (*RunState, error) {
 	parent, err := find(tx, p.Run)
 	if err != nil {
 		return nil, err
 	}
-	if a, ok := ParseAddress(p.Address); !ok || parent.open(a) == nil {
+	if a, ok := ParseAddress(p.Address); !ok || parent.openCall(a) == nil {
 		return nil, fmt.Errorf("%w: the parent's call %s is no longer current", ErrLeaseLost, p.Address)
 	}
 	return parent, nil
@@ -67,7 +67,7 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 	parent, version, drop, now := req.Parent, req.Version, req.DropSignals, req.Now
 	old := st.Parent
 	st.Parent = parent
-	if err := link(tx, st); err != nil {
+	if err := linkToParent(tx, st); err != nil {
 		st.Parent = old
 		return err
 	}
@@ -84,10 +84,10 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 		}
 	}
 	if st.Status == RunRunning { // its worker is dead
-		st.died(now)
+		st.noteDeadPass(now)
 	}
 	raises := st.declined(0)
-	if st.plainJob() && st.bodyNo() { // whatever became of the run since: a reset of its parent cancels it first
+	if st.isPlainJob() && st.hasBodyDeclined() { // whatever became of the run since: a reset of its parent cancels it first
 		raises = append(raises, BodyKey(st.Instance))
 	}
 	st.moveFrom(0, drop, false, st.Children, now)
@@ -102,7 +102,7 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 	st.InputCodec = st.StartCodec
 	st.Pin, st.Version, st.PrevPin = version, version, 0
 	st.KeepDone, st.DropSignals, st.CancelAsked, st.TimeoutFrom = req.KeepDone, drop, false, now
-	st.fresh(now)
+	st.startFresh(now)
 	return nil
 }
 
@@ -170,10 +170,10 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 		}
 	}
 	g := parent.Groups[a.Key]
-	if err := lostApart(g, p); err != nil {
+	if err := refuseLostEnds(g, p); err != nil {
 		return err
 	}
-	if parent.open(a) == nil || g == nil || g.Sealed {
+	if parent.openCall(a) == nil || g == nil || g.Sealed {
 		return nil // the group closed: the end is history, as deliver kept it for ReportEach
 	}
 	from := what("end")
@@ -214,25 +214,26 @@ func (st *RunState) childEnd() ChildEnd {
 	if st.stub != nil {
 		e.Definite = st.stub.definite
 	} else {
-		e.Definite = st.saidNo(e.NoEffect)
+		e.Definite = st.isDefiniteNo(e.NoEffect)
 	}
 	return e
 }
 
-// saidNo reports whether a child that ended without a result is a definite no
-// (design 4.7): its last attempt ended on one, was refused before it began, or
-// was cancelled before its worker began a pass, and nothing any attempt or
-// generation of it did stands or may (View.Stands). A run below it is judged by
-// the record of the call that started it: a Call's answer was judged the same
-// way when it came, and a Spawn that started children counts as done.
-func (st *RunState) saidNo(nothing bool) bool {
+// isDefiniteNo reports whether a child that ended without a result is a
+// definite no (design 4.7): its last attempt ended on one, was refused before
+// it began, or was cancelled before its worker began a pass, and nothing any
+// attempt or generation of it did stands or may (View.Stands). A run below it
+// is judged by the record of the call that started it: a Call's answer was
+// judged the same way when it came, and a Spawn that started children counts as
+// done.
+func (st *RunState) isDefiniteNo(nothing bool) bool {
 	no := st.Refused || st.BodyStarted.IsZero()
 	switch c := st.Calls[st.Anchor]; {
 	case no:
 	case st.Status != RunFailed:
 		return false
-	case st.plainJob():
-		no = st.bodyNo()
+	case st.isPlainJob():
+		no = st.hasBodyDeclined()
 	default:
 		no = c != nil && c.Record.Declined()
 	}
@@ -267,7 +268,7 @@ func markParent(tx Tx, st *RunState, now time.Time) error {
 	if st.Err != nil {
 		why = st.Err.Msg
 	}
-	if g := parent.Groups[a.Key]; g != nil && parent.open(a) != nil && !g.Sealed {
+	if g := parent.Groups[a.Key]; g != nil && parent.openCall(a) != nil && !g.Sealed {
 		if g.Changed == nil {
 			g.Changed = map[string]string{}
 		}
@@ -292,7 +293,7 @@ func (st *RunState) changedChild(waits []Waiting) (RunID, string) {
 		key := ""
 		if w.Kind == KindCall {
 			key = w.Key
-		} else if a, ok := AddressOf(w.Signal); ok && st.open(a) != nil {
+		} else if a, ok := AddressOf(w.Signal); ok && st.openCall(a) != nil {
 			key = a.Key
 		}
 		g := st.Groups[key]
@@ -347,7 +348,7 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 	if err != nil || parent == nil {
 		return err
 	}
-	if a, ok := ParseAddress(p.Address); ok && parent.open(a) != nil {
+	if a, ok := ParseAddress(p.Address); ok && parent.openCall(a) != nil {
 		if g := parent.Groups[a.Key]; g != nil {
 			delete(g.Changed, string(st.Run))
 		}
@@ -364,10 +365,10 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 // is withdrawn from its parent first, and will be sent again: once the parent
 // took it, only a reset of the parent helps.
 func resume(tx Tx, st *RunState, now time.Time) error {
-	if st.plainJob() { // failed or changed: a job has no saved call to continue over (4.7)
+	if st.isPlainJob() { // failed or changed: a job has no saved call to continue over (4.7)
 		return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
 	}
-	if err := st.resumes(readerOf(tx)); err != nil {
+	if err := st.checkResume(readerOf(tx)); err != nil {
 		return err
 	}
 	if st.Status == RunFailed {
@@ -417,7 +418,7 @@ func takeBack(tx Tx, st *RunState) (*RunState, error) {
 		return nil, err
 	}
 	a, ok := ParseAddress(p.Address)
-	rec := parent.open(a)
+	rec := parent.openCall(a)
 	if !ok || rec == nil {
 		return nil, nil // the call moved to an old attempt: nobody will take the end
 	}
@@ -446,7 +447,7 @@ func takeBack(tx Tx, st *RunState) (*RunState, error) {
 	from := a.deliveryFrom(map[bool]string{true: "end", false: "ended"}[p.Size == 0], st.Run, st.Instance, st.Attempt)
 	at := slices.IndexFunc(parent.Signals, func(s *Stored) bool { return s.Record.ID == signal && s.Record.DeliveryID == from })
 	if at >= 0 {
-		if parent.taker(parent.Signals[at].Record.Key) != nil {
+		if parent.takerOf(parent.Signals[at].Record.Key) != nil {
 			return nil, refuse()
 		}
 		parent.Signals = slices.Delete(parent.Signals, at, at+1) // its delivery id stays recorded

@@ -55,11 +55,11 @@ func (v View) childCalls(s Stretch) []Record {
 	return out
 }
 
-// asksOf reports whether an item of a Spawn is one to ask about: one the newest
-// attempt with that call had, or, while it is still starting its items, the one
-// before it. An item only an older list had is told of, and asked about when it
-// comes back.
-func (v View) asksOf(r Record, identity string) bool {
+// isAskedAbout reports whether an item of a Spawn is one to ask about: one the
+// newest attempt with that call had, or, while it is still starting its items,
+// the one before it. An item only an older list had is told of, and asked about
+// when it comes back.
+func (v View) isAskedAbout(r Record, identity string) bool {
 	if r.Kind != KindSpawn {
 		return true
 	}
@@ -97,17 +97,17 @@ func (w *childWalk) replace(parent View, identity, at string) error {
 				continue
 			}
 		}
-		w.p.asks = append(w.p.asks, asks...)
+		w.p.questions = append(w.p.questions, asks...)
 	}
 	return nil
 }
 
 // questionsAbout asks about a child that would become a new one while something
 // it did stands or may and no compensation covers it: the new child would make
-// that a second time under a key of its own. A Run does not count, since every attempt
-// makes it again, nor what a later attempt reached. A run that was asked to stop
-// is waited for. call is what NextKey names; stops says that the child is asked
-// to stop before the call is made again.
+// that a second time under a key of its own. A Run does not count, since every
+// attempt makes it again, nor what a later attempt reached. A run that was
+// asked to stop is waited for. call is what NextKey names; stops says that the
+// child is asked to stop before the call is made again.
 func questionsAbout(read ReadRun, run RunID, at, call string, above compensationClaim, stops bool) (asks []question, waits []RunID, err error) {
 	err = standings(read, run, at, above, stops, func(s Standing) error {
 		where := fmt.Sprintf("child %s (%s)", s.Path, s.Run)
@@ -150,9 +150,9 @@ func standsNow(read ReadRun, run RunID) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)[:16]), nil
 }
 
-// accept saves an operator's yes to making again what stands of the runs that
-// NextKey replaces.
-func (st *RunState) accept(read ReadRun, runs []RunID) error {
+// saveAcceptance saves an operator's yes to making again what stands of the runs
+// that NextKey replaces.
+func (st *RunState) saveAcceptance(read ReadRun, runs []RunID) error {
 	for _, id := range runs {
 		yes, err := standsNow(read, id)
 		if err != nil {
@@ -170,12 +170,12 @@ func (st *RunState) accept(read ReadRun, runs []RunID) error {
 	return nil
 }
 
-// repeats notes what stands or may in the children that NextKey makes a new one
-// of, and in the runs below them: the new child makes it a second time, under a
-// key of its own.
-func (p *ResetPlan) repeats(v View, read ReadRun, identity, at string) error {
+// noteRepeats notes what stands or may in the children that NextKey makes a new
+// one of, and in the runs below them: the new child makes it a second time,
+// under a key of its own.
+func (p *ResetPlan) noteRepeats(v View, read ReadRun, identity, at string) error {
 	for _, m := range v.runsFor(identity) {
-		p.accept = append(p.accept, m.run)
+		p.replaced = append(p.replaced, m.run)
 		if yes := v.Accepted[m.run]; yes != "" {
 			if now, err := standsNow(read, m.run); err != nil {
 				return err
@@ -227,10 +227,10 @@ type leftChild struct {
 	left string
 }
 
-// childrenLeftBehind are the children the call had in the newest attempt that made
-// it, those that goes holds for, but only those of which something stands or may, or
-// that may still act: the first few, and whether there are more. Another input is
-// another request, so nobody is asked (owner, 2026-12-26).
+// childrenLeftBehind are the children the call had in the newest attempt that
+// made it, those that goes holds for, but only those of which something stands
+// or may, or that may still act: the first few, and whether there are more.
+// Another input is another request, so nobody is asked (owner, 2026-12-26).
 func (v View) childrenLeftBehind(read ReadRun, call string, goes func(ChildLink) bool) (attempt int, out []leftChild, more bool, err error) {
 	for _, s := range v.stretches() {
 		if s.Instance != v.Instance || !slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == call }) {
@@ -253,7 +253,7 @@ func (v View) childrenLeftBehind(read ReadRun, call string, goes func(ChildLink)
 			}
 			c := leftChild{run: l.Run, left: left}
 			if r.Kind == KindSpawn {
-				c.item = shortItem(v.atStretch(s).links(r), l.Identity)
+				c.item = shortItem(v.atStretch(s).childrenOf(r), l.Identity)
 			}
 			out = append(out, c)
 		}
@@ -361,13 +361,13 @@ func (c *childStart) judge() (wait bool, err error) {
 		c.b.Stopping = true
 		return true, nil
 	}
-	if len(p.asks) == 0 {
+	if len(p.questions) == 0 {
 		return false, nil
 	}
 	v := c.parent.view()
 	if c.req.Parent.Size > 0 {
 		call := v.stretchOf(v.Generation, v.Attempt).record(a.Key)
-		if p, err = ask(a.Key + "/" + shortItem(v.links(call), id)); err != nil {
+		if p, err = ask(a.Key + "/" + shortItem(v.childrenOf(call), id)); err != nil {
 			return false, err
 		}
 	}
@@ -379,16 +379,17 @@ func (c *childStart) judge() (wait bool, err error) {
 	if err != nil && !errors.Is(err, ErrMisuse) {
 		return false, err
 	}
-	for _, q := range p.asks {
-		if !slices.Contains(all.asks, q) {
-			all.asks = append(all.asks, q)
+	for _, q := range p.questions {
+		if !slices.Contains(all.questions, q) {
+			all.questions = append(all.questions, q)
 		}
 	}
 	return false, fmt.Errorf("%w: %s", ErrUnsettled, all.answerRequest(c.parent.Run))
 }
 
-// replacementAdvice is the request that makes a new child in place of one the run
-// waits on: whatever that child asks, its parent can have everything in it made again.
+// replacementAdvice is the request that makes a new child in place of one the
+// run waits on: whatever that child asks, its parent can have everything in it
+// made again.
 func (st *RunState) replacementAdvice(tx Tx, child RunID) (string, error) {
 	v := st.view()
 	i := slices.IndexFunc(v.Children, func(l ChildLink) bool { return l.Run == child })
@@ -399,26 +400,26 @@ func (st *RunState) replacementAdvice(tx Tx, child RunID) (string, error) {
 	call := v.stretches()[0].record(l.Record)
 	name := l.Record
 	if call.Kind == KindSpawn {
-		name += "/" + shortItem(v.links(call), l.Identity)
+		name += "/" + shortItem(v.childrenOf(call), l.Identity)
 	}
 	req := ResetRequest{From: l.Record, NextKey: []string{name}, KeepDone: st.KeepDone, DropSignals: st.DropSignals}
 	p, err := PlanReset(v, req, readerOf(tx))
 	switch {
-	case len(p.asks) > 0: // its other calls have questions of their own
+	case len(p.questions) > 0: // its other calls have questions of their own
 		return "; or, for the parent: " + p.answerRequest(st.Run), nil
 	case errors.Is(err, ErrMisuse):
 		return "", nil
 	case err != nil:
 		return "", err
 	}
-	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys", st.Run, p.From, p.naming(nil)), nil
+	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys", st.Run, p.From, p.requestOptions(nil)), nil
 }
 
 // noteOtherInput writes on both pages that the call was made with another input
 // than before, when something of the child it had then stands or may.
 func (c *childStart) noteOtherInput(now time.Time) error {
 	a, _ := ParseAddress(c.req.Parent.Address)
-	if c.req.Parent.Size > 0 || !c.madeBefore(a) {
+	if c.req.Parent.Size > 0 || !c.hasEarlierAttempt(a) {
 		return nil
 	}
 	v := c.parent.view()
@@ -438,7 +439,7 @@ func (c *childStart) noteOtherInput(now time.Time) error {
 // that only the list of the attempt before had.
 func (c *childStart) noteDroppedItems(now time.Time) error {
 	a, _ := ParseAddress(c.req.Parent.Address)
-	if c.req.Parent.Size == 0 || c.b.Stopping || !c.madeBefore(a) {
+	if c.req.Parent.Size == 0 || c.b.Stopping || !c.hasEarlierAttempt(a) {
 		return nil
 	}
 	list := c.parent.Children // the view is built once, for a whole list: it holds every child
@@ -463,9 +464,9 @@ func (c *childStart) noteDroppedItems(now time.Time) error {
 	return nil
 }
 
-// madeBefore reports whether the generation that makes the call had an attempt
-// before this one.
-func (c *childStart) madeBefore(a Address) bool {
+// hasEarlierAttempt reports whether the generation that makes the call had an
+// attempt before this one.
+func (c *childStart) hasEarlierAttempt(a Address) bool {
 	return slices.ContainsFunc(c.parent.Past, func(p *PastState) bool { return p.Instance == a.Instance })
 }
 

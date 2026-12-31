@@ -18,7 +18,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		if err != nil {
 			return err
 		}
-		if !st.leased(lease) {
+		if !st.isLeasedBy(lease) {
 			return ErrLeaseLost
 		}
 		if set.Unbegun && st.BodyNew {
@@ -65,12 +65,12 @@ func (st *RunState) leave(tx Tx, status RunStatus, set Settlement) error {
 		return end(tx, st, RunDone, set.Now)
 	case RunCancelled:
 		if set.Status == RunFailed { // cancelled while its last try failed: a reset of its parent asks how
-			st.body(set)
+			st.saveBodyTry(set)
 		}
 		return end(tx, st, RunCancelled, set.Now)
 	case RunFailed:
 		st.Status, st.Anchor = RunFailed, set.Anchor
-		st.body(set)
+		st.saveBodyTry(set)
 		return deliverEnd(tx, st, set.Now)
 	case RunChanged:
 		st.Status, st.ChangedAt = RunChanged, set.Now
@@ -81,7 +81,7 @@ func (st *RunState) leave(tx Tx, status RunStatus, set Settlement) error {
 		if set.Continue != nil {
 			return continueAs(tx, st, *set.Continue, set.Now)
 		}
-		st.body(set)
+		st.saveBodyTry(set)
 		st.Status, st.DueAt = RunQueued, set.DueAt
 	}
 	return nil
@@ -138,8 +138,8 @@ func (st *RunState) giveBack(tx Tx, set Settlement) error {
 	return nil
 }
 
-// body saves how a plain job's try ended.
-func (st *RunState) body(set Settlement) {
+// saveBodyTry saves how a plain job's try ended.
+func (st *RunState) saveBodyTry(set Settlement) {
 	st.BodyTries, st.BodySnoozes, st.BodyDefinite = set.BodyTries, set.BodySnoozes, set.BodyDefinite
 	st.BodyCut = false
 	if set.BodyErr != nil {
@@ -166,7 +166,7 @@ func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
 			return err
 		}
 	}
-	if err := stoppedFor(tx, st, now); err != nil {
+	if err := wakeWaitingParents(tx, st, now); err != nil {
 		return err
 	}
 	return deliverEnd(tx, st, now)
@@ -188,7 +188,7 @@ func cancelRun(tx Tx, st *RunState, now time.Time, over bool) error {
 		st.Err = nil
 	}
 	if st.Status == RunRunning {
-		st.died(now)
+		st.noteDeadPass(now)
 	}
 	st.Token++
 	return end(tx, st, RunCancelled, now)
@@ -206,7 +206,7 @@ func cancelChildren(tx Tx, st *RunState, instance string, links []ChildLink, all
 		if err != nil {
 			return err
 		}
-		if child == nil || child.Status.Ended() || !child.startedBy(st.Run, instance, l.Record) {
+		if child == nil || child.Status.Ended() || !child.isStartedBy(st.Run, instance, l.Record) {
 			continue
 		}
 		if err := cancelRun(tx, child, now, false); err != nil {
@@ -217,10 +217,10 @@ func cancelChildren(tx Tx, st *RunState, instance string, links []ChildLink, all
 	return nil
 }
 
-// startedBy reports whether the child's current attempt belongs to this
+// isStartedBy reports whether the child's current attempt belongs to this
 // record of the parent: a child a later attempt started again is not an
 // earlier attempt's to cancel.
-func (st *RunState) startedBy(parent RunID, instance, record string) bool {
+func (st *RunState) isStartedBy(parent RunID, instance, record string) bool {
 	if st.Parent == nil || st.Parent.Run != parent {
 		return false
 	}
@@ -246,12 +246,12 @@ func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
 	st.Pin = NextPin(st.Pin, c.Target, c.ContinueFrom)
 	st.Version = st.Pin
 	st.Err = nil
-	st.fresh(now)
+	st.startFresh(now)
 	return nil
 }
 
-// fresh makes the run due now with no result and no body count.
-func (st *RunState) fresh(now time.Time) {
+// startFresh makes the run due now with no result and no body count.
+func (st *RunState) startFresh(now time.Time) {
 	st.restartClocks(now)
 	st.Status, st.DueAt, st.Waits, st.Wake = RunQueued, now, nil, false
 	st.Held, st.NeedsKey = false, nil

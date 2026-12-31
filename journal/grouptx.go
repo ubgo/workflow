@@ -96,7 +96,7 @@ func endApart(tx Tx, st *RunState, a Address, e ChildEnd, from string, now time.
 		return err
 	}
 	g := parent.Groups[a.Key]
-	if parent.open(a) == nil || g == nil || g.Sealed || g.Apart != p.Address {
+	if parent.openCall(a) == nil || g == nil || g.Sealed || g.Apart != p.Address {
 		return nil // the call moved on: the group's ends are history
 	}
 	ends, err := gt.GroupEnds(p.Run, p.Address)
@@ -107,9 +107,9 @@ func endApart(tx Tx, st *RunState, a Address, e ChildEnd, from string, now time.
 	return parent.deliver(Record{ID: a.GroupSignal(), Output: mustJSON(GroupOf(ends, g.Counts)), DeliveryID: a.DoneDelivery(), At: now})
 }
 
-// lostApart refuses an end for a group whose ends are kept apart but whose
+// refuseLostEnds refuses an end for a group whose ends are kept apart but whose
 // Tx no longer has them: keeping it in the parent would never close it.
-func lostApart(g *GroupState, p *Parent) error {
+func refuseLostEnds(g *GroupState, p *Parent) error {
 	if g != nil && g.Apart != "" && g.Apart == p.Address {
 		return fmt.Errorf("%w: the ends of group %s are kept apart, and the table has no group ends for it", ErrMisuse, p.Address)
 	}
@@ -127,7 +127,7 @@ func takeBackApart(tx Tx, g *GroupState, p *Parent) (handled, closed bool, err e
 	}
 	gt, ok := apart(tx, p)
 	if !ok {
-		return true, false, lostApart(g, p)
+		return true, false, refuseLostEnds(g, p)
 	}
 	return true, false, gt.TakeBackEnd(p.Run, p.Address, p.Index)
 }

@@ -47,11 +47,11 @@ var childRules = []childRule{
 // startChild decides the start of a child in the caller's write. st is the
 // run its key names, nil when there is none.
 func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
-	parent, err := current(tx, req.Parent)
+	parent, err := callingParent(tx, req.Parent)
 	if err != nil {
 		return nil, err
 	}
-	if !parent.leased(req.ParentLease) { // a start is a write of the parent's pass
+	if !parent.isLeasedBy(req.ParentLease) { // a start is a write of the parent's pass
 		return nil, fmt.Errorf("%w: the pass that starts child %s no longer holds run %s", ErrLeaseLost, req.Key, parent.Run)
 	}
 	at, _ := ParseAddress(req.Parent.Address)
@@ -116,7 +116,7 @@ func (c *childStart) keptDone() bool {
 func (c *childStart) deliverKept() error {
 	old := c.st.Parent
 	c.st.Parent = c.req.Parent
-	if err := link(c.tx, c.st); err != nil {
+	if err := linkToParent(c.tx, c.st); err != nil {
 		c.st.Parent = old
 		return err
 	}
@@ -134,11 +134,12 @@ func (c *childStart) endMissing() error {
 // lostSignals reports whether a start again would need signals that a pruned
 // generation of the child's last attempt took.
 func (c *childStart) lostSignals() bool {
-	return c.st != nil && !c.req.DropSignals && c.st.lost() != nil
+	return c.st != nil && !c.req.DropSignals && c.st.prunedSignals() != nil
 }
 
-// lost is the first pruned generation whose signals a start again would offer.
-func (st *RunState) lost() *PastState {
+// prunedSignals is the first pruned generation whose signals a start again
+// would offer.
+func (st *RunState) prunedSignals() *PastState {
 	for _, p := range st.Past {
 		if p.Offerable && p.Pruned != nil && p.Pruned.Took {
 			return p
@@ -151,13 +152,13 @@ func (st *RunState) lost() *PastState {
 func (c *childStart) endLost() error {
 	return c.endUnstarted(c.st.Run, false, &SavedError{Code: "notfound",
 		Msg: fmt.Sprintf("%v: generation %d of child run %s was pruned with the signals it took, so it cannot start again as it ran: reset with DropSignals",
-			ErrNotFound, c.st.lost().Generation, c.st.Run)})
+			ErrNotFound, c.st.prunedSignals().Generation, c.st.Run)})
 }
 
 // Row 7: the child starts again, and when the start is refused its new
 // attempt ends in the same write, before a body runs.
 func (c *childStart) again() error {
-	if err := c.asked(); err != nil {
+	if err := c.settleVersion(); err != nil {
 		return err
 	}
 	if wait, err := c.judge(); wait || err != nil {
@@ -184,7 +185,7 @@ func (c *childStart) endRefused() error { return c.endUnstarted("", true, c.req.
 
 // Row 9.
 func (c *childStart) create() (err error) {
-	if err := c.asked(); err != nil {
+	if err := c.settleVersion(); err != nil {
 		return err
 	}
 	if wait, err := c.judge(); wait || err != nil {
@@ -196,9 +197,9 @@ func (c *childStart) create() (err error) {
 	return c.noteOtherInput(c.req.Now)
 }
 
-// asked settles what only a start that runs a body asks for: that the input
-// passes the child's check, and the version, when the call names none.
-func (c *childStart) asked() (err error) {
+// settleVersion settles what only a start that runs a body asks for: that the
+// input passes the child's check, and the version, when the call names none.
+func (c *childStart) settleVersion() (err error) {
 	if c.req.Refused != nil {
 		return nil
 	}
@@ -245,8 +246,8 @@ func (c *childStart) endUnstarted(run RunID, definite bool, why *SavedError) err
 	return c.unstarted()
 }
 
-// stoppedFor makes due each parent that waits for this attempt to end.
-func stoppedFor(tx Tx, st *RunState, now time.Time) error {
+// wakeWaitingParents makes due each parent that waits for this attempt to end.
+func wakeWaitingParents(tx Tx, st *RunState, now time.Time) error {
 	asked := st.AskedBy
 	st.AskedBy = nil
 	for _, id := range asked {

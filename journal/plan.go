@@ -23,9 +23,9 @@ type ResetPlan struct {
 	// Effects are all that was done, was given back, still stands or still runs,
 	// over the run and every run below it, when the run gave something back.
 	Effects []Effect
-	// Notes are what else an operator should know: the effects inside the children
-	// that start again that are sent again with nothing to dedupe them, and those
-	// that get a new key.
+	// Notes are what else an operator should know: the effects inside the
+	// children that start again that are sent again with nothing to dedupe
+	// them, and those that get a new key.
 	Notes []string
 	// Unknown are calls of older attempts whose outcome nobody knows and that
 	// no later attempt reached.
@@ -34,16 +34,16 @@ type ResetPlan struct {
 	Raises []string
 	// Read are the other runs the plan was worked out from, below this one and
 	// above it. Notes and the names of Effects may speak of any of them: a host
-	// that hides runs shows neither to somebody who may not see one of these. It is for showing,
-	// never for deciding.
+	// that hides runs shows neither to somebody who may not see one of these.
+	// It is for showing, never for deciding.
 	Read []RunID
 
-	fromSeq int64
-	req     ResetRequest
-	asks    []question // what an operator must say of the children first
-	waits   []RunID    // the runs that must stop first (childStart.judge)
-	accept  []RunID    // the runs that NextKey replaces
-	stop    []RunID    // those below them that no cancel of this reset would reach
+	fromSeq   int64
+	req       ResetRequest
+	questions []question // what an operator must say of the children first
+	waits     []RunID    // the runs that must stop first (childStart.judge)
+	replaced  []RunID    // the runs that NextKey replaces
+	stop      []RunID    // those below them that no cancel of this reset would reach
 }
 
 // PlannedCall is one call a reset runs again.
@@ -173,10 +173,10 @@ func planReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 			raise[r.Request] = true
 		}
 	}
-	if err := p.children(v, children, raise, next, read); err != nil {
+	if err := p.lookIntoChildren(v, children, raise, next, read); err != nil {
 		return p, err
 	}
-	if err := p.refusal(); err != nil {
+	if err := p.refuseOpenQuestions(); err != nil {
 		return p, err
 	}
 	for id := range raise {
@@ -210,14 +210,14 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 		}
 		switch {
 		case r.Kind == KindSpawn:
-			links := v.links(r)
+			links := v.childrenOf(r)
 			if !one {
 				for _, l := range links {
 					out[l.Identity] = true
 				}
 				break
 			}
-			ids := matching(links, item)
+			ids := matchItems(links, item)
 			switch {
 			case len(ids) == 0:
 				return nil, fmt.Errorf("%w: NextKey names %q, and %s has no child for that item", ErrNotFound, k, key)
@@ -236,11 +236,11 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 	return out, nil
 }
 
-// links are every run ever made for a Call or Spawn (design 4.7): those linked
-// to it, and those a call of the same id in an earlier attempt of this
+// childrenOf are all runs ever made for a Call or Spawn (design 4.7): those
+// linked to it, and those a call of the same id in an earlier attempt of this
 // generation started for an item or an input the current one has not. The next
 // attempt may ask for any of them again.
-func (v View) links(r Record) []ChildLink {
+func (v View) childrenOf(r Record) []ChildLink {
 	var out []ChildLink
 	linked := map[string]bool{}
 	for _, c := range v.Children {
@@ -262,9 +262,9 @@ func (v View) links(r Record) []ChildLink {
 	return out
 }
 
-// children looks into every child that would start again: at what a new one would
-// replace, and at what is sent again.
-func (p *ResetPlan) children(v View, calls []Record, raise, next map[string]bool, read ReadRun) error {
+// lookIntoChildren looks into every child that would start again: at what a new
+// one would replace, and at what is sent again.
+func (p *ResetPlan) lookIntoChildren(v View, calls []Record, raise, next map[string]bool, read ReadRun) error {
 	current := map[string]bool{}
 	for _, r := range v.Records {
 		current[r.Key] = true
@@ -273,7 +273,7 @@ func (p *ResetPlan) children(v View, calls []Record, raise, next map[string]bool
 		if current[r.Key] && r.Seq < p.fromSeq {
 			continue
 		}
-		links := v.links(r)
+		links := v.childrenOf(r)
 		if len(links) > 0 && read == nil {
 			return fmt.Errorf("%w: a plan of a run with children needs a way to read them", ErrMisuse)
 		}
@@ -283,18 +283,18 @@ func (p *ResetPlan) children(v View, calls []Record, raise, next map[string]bool
 				call += "/" + shortItem(links, l.Identity)
 			}
 			if next[l.Identity] {
-				if err := p.repeats(v, read, l.Identity, call); err != nil {
+				if err := p.noteRepeats(v, read, l.Identity, call); err != nil {
 					return err
 				}
 				continue
 			}
 			w := childWalk{p: p, read: read, call: call, keepDone: p.req.KeepDone}
-			before := len(p.asks)
+			before := len(p.questions)
 			if err := w.child(v, r, links, l, "", raise[l.Identity]); err != nil {
 				return err
 			}
-			if !v.asksOf(r, l.Identity) {
-				p.asks = p.asks[:before]
+			if !v.isAskedAbout(r, l.Identity) {
+				p.questions = p.questions[:before]
 			}
 		}
 	}
@@ -323,17 +323,17 @@ func (w *childWalk) child(parent View, r Record, links []ChildLink, l ChildLink,
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		if err != nil || c.startsAs(parent, l) {
+		if err != nil || c.isStartOf(parent, l) {
 			return w.visit(parent, l, at)
 		}
 	}
 	return w.replace(parent, l.Identity, at)
 }
 
-// startsAs reports whether the call that parent's child l was made for would
+// isStartOf reports whether the call that parent's child l was made for would
 // start this very run again: the count of the call's identity says under which
 // key it asks, and a child under an older one never starts again.
-func (v View) startsAs(parent View, l ChildLink) bool {
+func (v View) isStartOf(parent View, l ChildLink) bool {
 	return v.Key == "" || v.Key == WithDecline(l.Identity, parent.Declines[l.Identity])
 }
 
@@ -355,14 +355,14 @@ func (w *childWalk) visit(parent View, l ChildLink, at string) error {
 	for _, g := range v.generations() {
 		in := v.atStretch(g)
 		for _, r := range v.childCalls(g) {
-			links := in.links(r)
+			links := in.childrenOf(r)
 			for _, l := range links {
-				before, waits := len(w.p.asks), len(w.p.waits)
+				before, waits := len(w.p.questions), len(w.p.waits)
 				if err := w.child(in, r, links, l, at+"/"+callName(v.Generation, g.Generation, ""), false); err != nil {
 					return err
 				}
-				if !in.asksOf(r, l.Identity) {
-					w.p.asks, w.p.waits = w.p.asks[:before], w.p.waits[:waits]
+				if !in.isAskedAbout(r, l.Identity) {
+					w.p.questions, w.p.waits = w.p.questions[:before], w.p.waits[:waits]
 				}
 			}
 		}
@@ -387,8 +387,8 @@ func (p *ResetPlan) noteEffectsWithoutKey(v View, at string) {
 		}
 		for _, r := range g.Records {
 			key := callName(v.Generation, g.Generation, r.Key)
-			if !r.keyless() {
-				if r.keyFollowsInput() && (g.Generation > 1 || slices.ContainsFunc(g.Records, func(o Record) bool {
+			if !r.isEffectWithoutKey() {
+				if r.hasInputKey() && (g.Generation > 1 || slices.ContainsFunc(g.Records, func(o Record) bool {
 					return o.Seq < r.Seq && o.RunsOrWaits() && o.Kind != KindSleep
 				})) {
 					holds = append(holds, key)
@@ -438,10 +438,10 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 				n++
 			}
 			c.NewKey = WithDecline(r.Request, n)
-			c.NoKey = r.keyless()
+			c.NoKey = r.isEffectWithoutKey()
 		case KindRun:
 			c.NewKey = v.Instance + "/" + r.ID + "~a" + strconv.Itoa(p.Attempt)
-			c.NoKey = r.keyless()
+			c.NoKey = r.isEffectWithoutKey()
 		case KindCall, KindSpawn:
 			for _, l := range v.Children {
 				if l.Record == r.Key {
@@ -451,7 +451,7 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 		case KindWait, KindSelect:
 			c.Signal = r.wouldTake(free)
 		}
-		if r.answers() {
+		if r.hasAnswer() {
 			before = append(before, r.Key)
 		}
 		p.Again = append(p.Again, c)
@@ -465,7 +465,7 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 func (p *ResetPlan) noteLeft(v View, calls []Record, read ReadRun) error {
 	for _, r := range calls {
 		if r.Kind != KindCall && r.Kind != KindSpawn || r.Seq < p.fromSeq || read == nil || !slices.ContainsFunc(calls, func(o Record) bool {
-			return p.fromSeq <= o.Seq && o.Seq < r.Seq && o.answers()
+			return p.fromSeq <= o.Seq && o.Seq < r.Seq && o.hasAnswer()
 		}) {
 			continue
 		}
@@ -483,9 +483,9 @@ func (p *ResetPlan) noteLeft(v View, calls []Record, read ReadRun) error {
 	return nil
 }
 
-// answers reports whether the call gives the flow something that a later call's
+// hasAnswer reports whether the call gives the flow something that a later call's
 // input may depend on.
-func (r Record) answers() bool { return r.RunsOrWaits() && r.Kind != KindSleep }
+func (r Record) hasAnswer() bool { return r.RunsOrWaits() && r.Kind != KindSleep }
 
 // freeSignals are the kept signals no call holds after the reset: by name, the
 // key of the oldest. With drop, those the calls that run again took stay taken.

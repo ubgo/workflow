@@ -20,12 +20,12 @@ func TestRefusalNamesTheWholeRequest(t *testing.T) {
 		"both":           {[]question{left, live}, `once it is given back or accepted, reset from pay#0 with NextKey("box#0", "pay#0", "gift#0") and KeepDone, which makes`},
 		"twice the same": {[]question{left, left}, `reset from pay#0 with NextKey("box#0", "pay#0") and KeepDone`},
 	} {
-		p := &ResetPlan{From: "pay#0", asks: tt.asks, req: ResetRequest{NextKey: []string{"box#0"}, KeepDone: true}}
-		if err := p.refusal(); !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), tt.want) {
+		p := &ResetPlan{From: "pay#0", questions: tt.asks, req: ResetRequest{NextKey: []string{"box#0"}, KeepDone: true}}
+		if err := p.refuseOpenQuestions(); !errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v\nwant %s", name, err, tt.want)
 		}
 	}
-	if err := (&ResetPlan{From: "pay#0"}).refusal(); err != nil {
+	if err := (&ResetPlan{From: "pay#0"}).refuseOpenQuestions(); err != nil {
 		t.Error(err)
 	}
 }

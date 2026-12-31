@@ -18,7 +18,7 @@ func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed 
 		}
 		existed = st != nil
 		if existed {
-			if err := st.same(req); err != nil {
+			if err := st.checkSame(req); err != nil {
 				return err
 			}
 		}

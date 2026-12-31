@@ -25,19 +25,19 @@ func (st *RunState) bodyOutcome(going bool) (key string, end BodyEnd) {
 	switch {
 	case going || st.Status == RunDone:
 		return key, BodyDone
-	case st.bodyNo():
+	case st.hasBodyDeclined():
 		return key, BodyNo
 	}
 	return key, BodyUnknown
 }
 
-// bodyNo reports whether a plain job's body ended on a definite no that speaks
-// for every try of it.
-func (st *RunState) bodyNo() bool { return st.BodyDefinite && !st.BodyUnsure }
+// hasBodyDeclined reports whether a plain job's body ended on a definite no that
+// settles every try of it.
+func (st *RunState) hasBodyDeclined() bool { return st.BodyDefinite && !st.BodyUnsure }
 
-// called reports whether the current stretch saved a record that runs or
+// hasCalls reports whether the current stretch saved a record that runs or
 // waits, so its body was no plain job's.
-func (st *RunState) called() bool { return !st.plainJob() }
+func (st *RunState) hasCalls() bool { return !st.isPlainJob() }
 
 // Trace is how a stretch's body ended when its work is in no saved call: ""
 // when it saved one, or never ran.
@@ -48,11 +48,11 @@ func (s Stretch) Trace() BodyEnd {
 	return s.BodyEnd
 }
 
-// died notes a pass whose worker died: nobody knows what a plain job's body
-// did in it, nor whether it read its key.
-func (st *RunState) died(now time.Time) {
+// noteDeadPass notes a pass whose worker died: nobody knows what a plain job's
+// body did in it, nor whether it read its key.
+func (st *RunState) noteDeadPass(now time.Time) {
 	st.LastPass = now // it may have acted until now
-	if st.plainJob() {
+	if st.isPlainJob() {
 		st.BodyUnsure, st.BodyCut = true, true
 	}
 }

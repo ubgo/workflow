@@ -22,7 +22,7 @@ const lookAgainMax = 24 * time.Hour
 func (st *RunState) OldestGeneration() time.Time {
 	var out time.Time
 	for _, p := range st.Past {
-		if p.old() && (out.IsZero() || p.Ended.Before(out)) {
+		if p.isOld() && (out.IsZero() || p.Ended.Before(out)) {
 			out = p.Ended
 		}
 	}
@@ -32,14 +32,14 @@ func (st *RunState) OldestGeneration() time.Time {
 	return out
 }
 
-// old reports whether the stretch ended a generation that is not pruned.
-func (p *PastState) old() bool { return p.Offerable && p.Pruned == nil && !p.Ended.IsZero() }
+// isOld reports whether the stretch ended a generation that is not pruned.
+func (p *PastState) isOld() bool { return p.Offerable && p.Pruned == nil && !p.Ended.IsZero() }
 
-// generation is where in Past the generation that the i-th stretch ended is:
-// every attempt made inside it, and what reached it after its end, as a
-// detached child's end does. Attempts count up over the generations, and the
+// stretchesOfGeneration are the places in Past of the generation that the i-th
+// stretch ended: every attempt made inside it, and what reached it after its end,
+// as a detached child's end does. Attempts count up over the generations, and the
 // one that ended the generation before began this one.
-func (st *RunState) generation(i int) []int {
+func (st *RunState) stretchesOfGeneration(i int) []int {
 	end := st.Past[i]
 	first := end.Attempt
 	if end.Generation == 1 { // begun by the start, or by a start again, after an attempt that had come further
@@ -64,10 +64,10 @@ func (st *RunState) generation(i int) []int {
 	return out
 }
 
-// answersFor reports whether the generation made a request, or ran a body, that
-// an older stretch still kept made too: what it came to says what became of the
-// older try, so it stays as long (View.Stands).
-func (st *RunState) answersFor(gen []int) bool {
+// isNeededByOlder reports whether the generation made a request, or ran a body,
+// that an older stretch still kept made too: what it came to says what became
+// of the older try, so it stays as long (View.Stands).
+func (st *RunState) isNeededByOlder(gen []int) bool {
 	last := slices.Max(gen)
 	keys := map[string]bool{}
 	each := func(p *PastState, do func(string)) {
@@ -102,8 +102,9 @@ type Below struct {
 }
 
 // PruneOld leaves a line in place of each generation of a live run that ended
-// by continuing before the time, unless a run below it is not final or an older attempt needs it.
-// It changes st alone; the backend deletes the rest in the same write.
+// by continuing before the time, unless a run below it is not final or an older
+// attempt needs it. It changes st alone; the backend deletes the rest in the
+// same write.
 func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 	var out PrunedPast
 	if oldest := st.OldestGeneration(); st.Status.Stopped() || oldest.IsZero() || !oldest.Before(before) {
@@ -118,10 +119,10 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 	st.LookAgain = time.Time{}
 	for i := 0; i < len(st.Past); i++ {
 		end := st.Past[i]
-		if !end.old() || !end.Ended.Before(before) {
+		if !end.isOld() || !end.Ended.Before(before) {
 			continue
 		}
-		gen := st.generation(i)
+		gen := st.stretchesOfGeneration(i)
 		var below []ChildLink
 		for _, j := range gen {
 			below = append(below, st.Past[j].Children...)
@@ -132,7 +133,7 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 				return out, err
 			}
 		}
-		if !ok || st.answersFor(gen) {
+		if !ok || st.isNeededByOlder(gen) {
 			if stays.IsZero() || end.Ended.Before(stays) {
 				stays = end.Ended
 			}
@@ -140,7 +141,7 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 		}
 		links = append(links, below...)
 		out.Instances = append(out.Instances, end.Instance)
-		gone, err := st.toLines(i, gen, stood, runs.GaveBack)
+		gone, err := st.leaveLines(i, gen, stood, runs.GaveBack)
 		if err != nil {
 			return out, err
 		}
@@ -166,13 +167,13 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 	return out, nil
 }
 
-// toLines leaves one line for each attempt of the generation that the i-th
+// leaveLines leaves one line for each attempt of the generation that the i-th
 // stretch ended, and answers how many stretches before the i-th are gone.
-func (st *RunState) toLines(i int, gen []int, stood map[[2]int]bool, below func([]RunID) (bool, error)) (before int, err error) {
+func (st *RunState) leaveLines(i int, gen []int, stood map[[2]int]bool, below func([]RunID) (bool, error)) (before int, err error) {
 	at := map[int]int{st.Past[i].Attempt: i} // where an attempt's line stands
 	links := map[int][]ChildLink{}
 	gone := map[*PastState]bool{}
-	took := st.Past[i].tookSignals()
+	took := st.Past[i].hasTakenSignals()
 	for _, j := range gen {
 		p := st.Past[j]
 		links[p.Attempt] = append(links[p.Attempt], p.Children...)
@@ -215,8 +216,9 @@ func runsOf(links []ChildLink) []RunID {
 	return out
 }
 
-// tookSignals reports whether a start again would offer signals of the stretch.
-func (p *PastState) tookSignals() bool {
+// hasTakenSignals reports whether a start again would offer signals of the
+// stretch.
+func (p *PastState) hasTakenSignals() bool {
 	return slices.ContainsFunc(p.Records, func(r *Stored) bool {
 		_, internal := AddressOf(r.Record.ID)
 		return r.Record.Kind == KindSignal && !internal

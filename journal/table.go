@@ -160,8 +160,8 @@ type RunState struct {
 	Page          []Record               `json:"page,omitempty"`
 }
 
-// leased reports whether lease is the run's current one.
-func (st *RunState) leased(l Lease) bool {
+// isLeasedBy reports whether lease is the run's current one.
+func (st *RunState) isLeasedBy(l Lease) bool {
 	return l.Token != "" && strconv.FormatInt(st.Token, 10) == l.Token
 }
 
@@ -172,9 +172,9 @@ func (st *RunState) stored(r Record, input []byte) *Stored {
 	return &Stored{Rev: st.Rev, Record: r, Input: input}
 }
 
-// plainJob reports whether the run's current attempt saved nothing that runs
+// isPlainJob reports whether the run's current attempt saved nothing that runs
 // or waits: a job, retried and reset as a whole.
-func (st *RunState) plainJob() bool {
+func (st *RunState) isPlainJob() bool {
 	for _, s := range st.Calls {
 		if s.Record.RunsOrWaits() {
 			return false
@@ -183,9 +183,9 @@ func (st *RunState) plainJob() bool {
 	return true
 }
 
-// open returns the current Call or Spawn record an address names, nil when a
+// openCall returns the current Call or Spawn record an address names, nil when a
 // reset or a new generation closed it.
-func (st *RunState) open(a Address) *Record {
+func (st *RunState) openCall(a Address) *Record {
 	if a.Instance != st.Instance {
 		return nil
 	}
@@ -195,8 +195,8 @@ func (st *RunState) open(a Address) *Record {
 	return nil
 }
 
-// taker returns the current record that took a signal, nil when none did.
-func (st *RunState) taker(signal string) *Record {
+// takerOf returns the current record that took a signal, nil when none did.
+func (st *RunState) takerOf(signal string) *Record {
 	for _, s := range st.Calls {
 		if s.Record.Took == signal {
 			return &s.Record
