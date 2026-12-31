@@ -120,7 +120,7 @@ func (m *moving) step(ctx context.Context, tx *dbconn.Conn, fresh int64) (state,
 	if err != nil {
 		return kept, 0, err
 	}
-	if err := s.copyCalls(ctx, tx, m.id, old.copies, calls); err != nil {
+	if err := s.copyCalls(ctx, tx, m.id, old.copies, last, calls); err != nil {
 		return kept, 0, err
 	}
 	if !more && last != nil {
@@ -305,25 +305,26 @@ func (s *Store) allCopied(ctx context.Context, tx *dbconn.Conn, id workflow.RunI
 	return live == copied, err
 }
 
-// copyCalls copies calls to the archive, inside the database: those of one
-// instance and attempt at a time, from the first key to the last.
-func (s *Store) copyCalls(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, no int, calls []taken) error {
-	cols, o := callColumns.list(), s.d.collate
-	copied := fmt.Sprintf("INSERT INTO %s (copy, %s) SELECT %d, %s FROM %s%s WHERE run_id = ? AND instance = ? AND attempt = ? AND ckey%s >= ? AND ckey%s <= ?",
-		s.table("archive_calls"), cols, no, cols, s.table("calls"), s.d.byRun, o, o)
-	for len(calls) > 0 {
-		first, n := calls[0], 1
-		for n < len(calls) && calls[n].instance == first.instance && calls[n].attempt == first.attempt {
-			n++
-		}
-		res, err := tx.Do(ctx, copied, string(id), first.instance, first.attempt, first.key, calls[n-1].key)
-		if err != nil {
-			return err
-		}
-		if got, err := res.RowsAffected(); err != nil || got != int64(n) {
-			return errors.Join(errLeft, err)
-		}
-		calls = calls[n:]
+// copyCalls copies calls, which follow last, to the archive, inside the
+// database: in one statement, however many attempts they are of.
+func (s *Store) copyCalls(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, no int, last *taken, calls []taken) error {
+	if len(calls) == 0 {
+		return nil
+	}
+	where, args := "", []any{string(id)}
+	if last != nil {
+		cond, of := s.after(*last)
+		where, args = cond, append(args, of...)
+	}
+	cond, of := s.upTo(calls[len(calls)-1])
+	cols := callColumns.list()
+	res, err := tx.Do(ctx, fmt.Sprintf("INSERT INTO %s (copy, %s) SELECT %d, %s FROM %s%s WHERE run_id = ?%s%s",
+		s.table("archive_calls"), cols, no, cols, s.table("calls"), s.d.byRun, where, cond), append(args, of...)...)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != int64(len(calls)) {
+		return errors.Join(errLeft, err)
 	}
 	return nil
 }

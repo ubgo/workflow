@@ -230,6 +230,34 @@ func TestACallBehindTheCopiedPartsIsKept(t *testing.T) {
 	}, journals...)
 }
 
+// The calls of a part are copied in one statement, also when each is of an
+// attempt of its own: a trip for each would take longer than the write timeout.
+func TestCallsOfManyAttemptsAreCopiedAtOnce(t *testing.T) {
+	eachRig(t, func(t *testing.T, r rig) {
+		ctx := context.Background()
+		r.ended(t, "a", at)
+		var calls []recorder.Call
+		for i := range 400 {
+			calls = append(calls, recorder.Call{Instance: "i", Attempt: i + 1, Key: "c#0", Status: journal.StatusDone, At: at})
+		}
+		if err := r.PutCalls(ctx, "a", calls); err != nil {
+			t.Fatal(err)
+		}
+		want, copies := r.whole(t, "a"), 0
+		s := r.hooked(t, func(q string, do func() error) error {
+			if strings.HasPrefix(q, "insert into "+r.prefix+"archive_calls ") {
+				copies++
+			}
+			return do()
+		})
+		if res, err := s.Prune(ctx, pruneAt, dropAfterHour); err != nil || res.Deleted != 1 || copies != 1 {
+			t.Fatalf("%+v, %v, and %d statements copied its calls, want 1", res, err, copies)
+		}
+		r.oneSide(t, want, true)
+		r.allMoved(t, "a", len(want.Calls))
+	}, journals...)
+}
+
 // Two prunes at one big run archive it once, whole.
 func TestTwoPrunesMoveARunOnce(t *testing.T) {
 	eachRig(t, func(t *testing.T, r rig) {
