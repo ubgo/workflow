@@ -63,11 +63,14 @@ func TestARunThatCannotSaveItsResultEnds(t *testing.T) {
 			defer cancel()
 			p, e := newProxy(t, os.Getenv(enginetest.EnvPostgres))
 			be := slowForKids{e.Open(t, e.Loc(t)).Backend(), p}
-			if name != "input of a child" {
+			lease := 3 * time.Second
+			if name == "input of a child" {
+				lease = 10 * time.Second // the store first reads the parent, with this input in its call
+			} else {
 				p.atMost(2 << 20)
 			}
 			fl := workflow.Define("toobig", body)
-			eng := engine.New(be, engine.Lease(3*time.Second), engine.Poll(50*time.Millisecond), engine.GiveBackDelay(50*time.Millisecond),
+			eng := engine.New(be, engine.Lease(lease), engine.Poll(50*time.Millisecond), engine.GiveBackDelay(50*time.Millisecond),
 				engine.MaxReclaims(2), engine.Grace(time.Second), engine.Logger(nil))
 			w := eng.Worker(engine.Slots(1))
 			if err := w.Register(fl, kid); err != nil {
