@@ -114,6 +114,16 @@ const MaxTryErrs = 10
 // OutputCodec is the name of the codec that wrote Output.
 func (r Record) OutputCodec() string { return cmp.Or(r.OutCodec, r.Codec, JSONCodec) }
 
+// isUnasked reports whether the call ended before it had a request: its input could not be
+// saved, or its time was over before it was made. It sent nothing and says nothing of what
+// its place asked for, so where the newest attempt has such a call an older one tells it.
+func (r Record) isUnasked() bool {
+	return (r.Kind == KindDo || r.Kind == KindCall) && r.Request == ""
+}
+
+// isAsked reports whether the call has a request, or may have children without one.
+func (r Record) isAsked() bool { return r.Request != "" || r.Kind == KindSpawn }
+
 // Finished reports whether the call will not run again on its own.
 func (r Record) Finished() bool { return r.Status == StatusDone || r.Status == StatusFailed }
 
@@ -266,7 +276,7 @@ func (r Record) canHaveHappened(s Stretch, no declinedKeys) bool {
 		return false
 	case r.Status == StatusDone:
 		return true
-	case r.Request == "" && (r.Kind == KindDo || r.Kind == KindCall):
+	case r.isUnasked():
 		return false
 	}
 	return !no.answers(r, s)

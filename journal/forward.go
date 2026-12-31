@@ -764,13 +764,13 @@ func (st *RunState) mayHaveStoodPruned() bool {
 	})
 }
 
-// stood is Begun.Stood, Begun.StoodActions and Begun.StoodNoKey, read from the history
-// as owed is.
-func (st *RunState) stood() (out map[string]bool, actions map[string][]string, noKey map[string]bool) {
+// stood is Begun.Stood, read from the history as owed is.
+func (st *RunState) stood() []StoodCall {
 	if !st.hasOlderAttempt() {
-		return nil, nil, nil
+		return nil
 	}
 	v := st.view()
+	var out []StoodCall
 	for _, x := range v.Stands() {
 		r := x.Record
 		if !x.isOf(v.Instance) || x.Attempt == v.Attempt || !r.isEffect() || x.GivenBack {
@@ -779,17 +779,13 @@ func (st *RunState) stood() (out map[string]bool, actions map[string][]string, n
 		if x.sent != "" && (x.sent != v.SentKey(r) || !x.Done && r.Kind == KindDo && !r.IsKeyOpen()) { // another key now, or it sent nothing under it
 			continue
 		}
-		if out == nil {
-			out, actions, noKey = map[string]bool{}, map[string][]string{}, map[string]bool{}
+		c := StoodCall{Key: r.Key, Request: r.Request, Done: x.Done, NoKey: x.sent == ""}
+		if r.Kind == KindDo {
+			c.Action = r.Action
 		}
-		name := r.StoodName()
-		out[name] = out[name] || x.Done
-		if x.sent == "" {
-			noKey[name] = true
-		}
-		if r.Kind == KindDo && !slices.Contains(actions[name], r.Action) {
-			actions[name] = append(actions[name], r.Action)
+		if !slices.Contains(out, c) { // several attempts may have made it
+			out = append(out, c)
 		}
 	}
-	return out, actions, noKey
+	return out
 }

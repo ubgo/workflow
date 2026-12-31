@@ -156,23 +156,23 @@ type Begun struct {
 	OutputCodec   string            // the name of the codec that wrote Output
 	Err           *SavedError       // why the run failed or stopped as changed; a cancelled one may have it too
 	Owed          []OwedCall        // what earlier attempts gave back, which this one makes again first
-	// Stood are the Do, Run and Call calls that an earlier attempt of the generation made, by
-	// Record.StoodName: true when the call was done, false when nobody knows. One that is
-	// Keyed is here only while it has the key it was sent under. A no that this attempt
-	// gets is no news of what was done, and it settles what nobody knows only when both
-	// were sent under that key (StoodNoKey).
-	Stood map[string]bool
-	// StoodActions are the actions of the Do calls in Stood, by the same name. When one of
-	// them is not the action that got the no, that no settles nothing of what it did.
-	StoodActions map[string][]string
-	// StoodNoKey has the names of the calls in Stood that some earlier attempt sent with
-	// no key. The action may be Keyed since then: its provider never saw a key with the
-	// older request, so no answer under the key settles that one.
-	StoodNoKey map[string]bool
+	// Stood are the Do, Run and Call calls that an earlier attempt of the generation made
+	// and that stand, or may, the newest first. One that is Keyed is here only while it has
+	// the key it was sent under. A no that this attempt gets is no news of what was done.
+	Stood []StoodCall
 	// StoodPruned: an earlier attempt of the generation did something that stands, or may,
 	// and was pruned, so nobody can say which calls that were. It may be any that this
 	// attempt makes, so no no that it gets says that nothing was done.
 	StoodPruned bool
+}
+
+// StoodCall is a call that an earlier attempt made, and that stands or may.
+type StoodCall struct {
+	Key     string // the place of the call in that attempt
+	Request string // Record.Request; "" for a Run, whose place is all that names it
+	Action  string // of a Do: the action that sent it. A no of another one settles nothing of it
+	Done    bool   // it was done; false: nobody knows
+	NoKey   bool   // it was sent with no key, so no answer under a key settles it
 }
 
 // Settlement ends a pass, or an operator's lease.

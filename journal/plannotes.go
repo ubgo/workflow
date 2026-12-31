@@ -15,7 +15,8 @@ type PlannedCall struct {
 	Kind   Kind   // which call it is
 	Action string // what it calls or waits for (Record.Action)
 	// NewKey is the key the call has if its input is unchanged: what
-	// workflow.CallKey returns in it. An action that is not Keyed, or a Run, need not
+	// workflow.CallKey returns in it. With another input it has another key, and is
+	// made beside what it did before, if that stands. An action that is not Keyed, or a Run, need not
 	// send it: see NoKey. A Call's or Spawn's is its children's to show.
 	NewKey string
 	// RaisesKey says that NewKey is not the key the call had last, so the other side
@@ -64,11 +65,15 @@ func (p *planner) plannedCalls() []PlannedCall {
 		}
 		switch r.Kind {
 		case KindDo:
-			n := p.view.Declines[r.Request]
-			if c.RaisesKey = p.raise[r.Request]; c.RaisesKey {
+			request := r.Request
+			if r.isUnasked() { // with the input of the attempt that sent it, it sends that request
+				request = p.named[r.Key].Request
+			}
+			n := p.view.Declines[request]
+			if c.RaisesKey = p.raise[request]; c.RaisesKey {
 				n++
 			}
-			c.NewKey = WithDecline(r.Request, n)
+			c.NewKey = WithDecline(request, n)
 			c.NoKey = r.isEffectWithoutKey()
 		case KindRun:
 			c.NewKey = p.view.Instance + "/" + r.ID + "~a" + strconv.Itoa(p.view.Attempt+1)
@@ -196,7 +201,7 @@ func (p *planner) notesOnDone() (notes []string) {
 		if p.raise[request] {
 			n++
 		}
-		how := "made again as it was, it sends the key it had"
+		how := "with the input it had it sends the same key, and with another it is made beside this one"
 		switch {
 		case s.sent == "":
 			how = "it had no key, so made again it happens a second time"
@@ -213,8 +218,7 @@ func (p *planner) notesOnDone() (notes []string) {
 // tellsEarlier reports whether notesOnEarlier have a line for the request.
 func (p *planner) tellsEarlier(request string) bool {
 	return slices.ContainsFunc(p.req.NextKey, func(k string) bool {
-		_, current := p.call(k)
-		return !current && p.named[k].Kind == KindDo && p.named[k].Request == request
+		return !p.asked(k) && p.named[k].Kind == KindDo && p.named[k].Request == request
 	})
 }
 
@@ -224,7 +228,7 @@ func (p *planner) tellsEarlier(request string) bool {
 // older key has its line in notesOnDone.
 func (p *planner) notesOnEarlier() (notes []string) {
 	for _, k := range p.req.NextKey {
-		if _, current := p.call(k); current {
+		if p.asked(k) {
 			continue
 		}
 		for _, s := range p.view.Past {
@@ -517,7 +521,10 @@ func (p *planner) notesOnLeft() (notes []string, err error) {
 	now := p.view.stretches()[0]
 	for _, r := range p.view.childCalls(now) {
 		goes := func(ChildLink) bool { return true }
-		if _, current := p.call(r.Key); !current { // only an older attempt came to it, and the next one may
+		if cur, current := p.call(r.Key); !p.asked(r.Key) { // only an older attempt came to it, and the next one may
+			if current && !p.runsAgain(cur) {
+				continue
+			}
 			if !p.view.stretchWith(now, r).hasAnswerBefore(r) {
 				continue
 			}

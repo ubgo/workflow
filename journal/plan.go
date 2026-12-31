@@ -150,8 +150,8 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 }
 
 // callsByKey are the calls of the run's generation by their key, each from the
-// newest attempt that made it: the next attempt may make one again that the
-// current one never reached.
+// newest attempt that asked for it (isUnasked): the next attempt may make one again that
+// the current one never reached, or ended before it sent anything.
 func (v View) callsByKey() map[string]Record {
 	out := map[string]Record{}
 	for _, s := range v.stretches() {
@@ -159,7 +159,8 @@ func (v View) callsByKey() map[string]Record {
 			continue
 		}
 		for _, r := range s.Records {
-			if _, newer := out[r.Key]; !newer && r.Kind != KindSignal {
+			newer, found := out[r.Key]
+			if (!found || newer.isUnasked() && r.isAsked()) && r.Kind != KindSignal {
 				out[r.Key] = r
 			}
 		}
@@ -197,6 +198,12 @@ func (p *planner) call(key string) (Record, bool) {
 		return Record{}, false
 	}
 	return p.calls[i], true
+}
+
+// asked is the call of the current attempt with this key, when it got as far as a request.
+func (p *planner) asked(key string) bool {
+	r, ok := p.call(key)
+	return ok && !r.isUnasked()
 }
 
 // runsAgain reports whether the reset makes a call of the current attempt again.
@@ -308,7 +315,7 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest, job bool) (map[
 				return nil, fmt.Errorf("%w: NextKey names %q, which fits %d items of %s: give more of its hash", ErrMisuse, k, len(ids), key)
 			}
 			out[ids[0]] = true
-		case (r.Kind == KindDo || r.Kind == KindCall) && r.Request == "":
+		case r.isUnasked():
 			return nil, fmt.Errorf("%w: NextKey names %s, which sent nothing: its key is not used yet", ErrMisuse, k)
 		case r.Kind == KindDo, r.Kind == KindCall:
 			out[r.Request] = true
@@ -350,7 +357,7 @@ func (v View) childrenOf(r Record) []ChildLink {
 func (p *planner) lookIntoChildren(steps *resetSteps) (questions, error) {
 	v, found, told := p.view, questions{}, map[RunID]bool{}
 	for _, r := range v.childCalls(v.stretches()[0]) {
-		if _, current := p.call(r.Key); current && !p.runsAgain(r) {
+		if now, current := p.call(r.Key); current && !p.runsAgain(now) { // r may be of an older attempt
 			for _, l := range v.Children { // it stays, and so does its child
 				told[l.Run] = told[l.Run] || l.Record == r.Key
 			}

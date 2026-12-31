@@ -144,7 +144,8 @@ func (v View) runsFor(identity string) []childRun {
 }
 
 // childCalls are the calls of a stretch that have children, and those an earlier
-// attempt of its generation made and it has not, whose next attempt may.
+// attempt of its generation made and it has not, or not as far as a request (isUnasked),
+// whose next attempt may.
 func (v View) childCalls(s Stretch) []Record {
 	var out []Record
 	for _, x := range v.stretches() {
@@ -155,8 +156,14 @@ func (v View) childCalls(s Stretch) []Record {
 			if r.Kind != KindCall && r.Kind != KindSpawn {
 				continue
 			}
-			same := func(o Record) bool { return o.Key == r.Key }
-			if x.Attempt == s.Attempt || !slices.ContainsFunc(s.Records, same) && !slices.ContainsFunc(out, same) {
+			i := slices.IndexFunc(out, func(o Record) bool { return o.Key == r.Key })
+			asked := func(o Record) bool { return o.Key == r.Key && !o.isUnasked() }
+			switch {
+			case i >= 0:
+				if out[i].isUnasked() && r.isAsked() {
+					out[i] = r
+				}
+			case x.Attempt == s.Attempt || !slices.ContainsFunc(s.Records, asked):
 				out = append(out, r)
 			}
 		}

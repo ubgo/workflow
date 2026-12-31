@@ -242,7 +242,7 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 			if !e.isEffect() || r.Kind != e.Kind || r.Attempt <= e.Attempt {
 				continue
 			}
-			if r.Request == "" && e.Request != "" { // it failed before it had one: only its place says what it was
+			if r.isUnasked() && e.Request != "" { // it failed before it had one: only its place says what it was
 				if r.Key == e.Key {
 					out = append(out, tryOf{call: r, in: x})
 				}

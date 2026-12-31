@@ -158,9 +158,9 @@ func (t *attempt) start() error {
 		t.runAftersFor(err)
 		return err
 	}
-	if saved, over := p.tooLate(&t.r, t.policy, start); over { // the Befores blocked past Until
-		t.runLastAfters(saved, false)
-		return p.failSaved(t.r, saved, false)
+	if saved, no, over := p.tooLate(&t.r, t.policy, start); over { // the Befores blocked past Until
+		t.runLastAfters(saved, no)
+		return p.failSaved(t.r, saved, no)
 	}
 	was := t.recordBefore()
 	if t.r.Started.IsZero() {
@@ -250,46 +250,75 @@ func (t *attempt) failed(terr error) error {
 
 // besideOlderWork is the error of a call that ended on a definite no. An attempt
 // before a reset may have done the same call: then the no is not the whole truth, and
-// the flow that hears it must not take the work for undone. Only a no under the key that
-// attempt sent, with its action, settles what got no answer then: a request that went out
-// with no key is settled by none.
+// the flow that hears it must not take the work for undone.
 func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journal.SavedError {
-	done, stood := p.run.Stood[r.StoodName()]
-	noKey := p.run.StoodNoKey[r.StoodName()]
-	other := ""
-	if r.Kind == journal.KindDo {
-		for _, a := range p.run.StoodActions[r.StoodName()] {
-			if a != r.Action {
-				other = a
-			}
-		}
+	but := p.olderWork(r, false)
+	if but == "" {
+		return no
 	}
 	e := *no
-	if !stood || !done && r.Keyed && r.SpeaksForKey() && !noKey && other == "" {
-		if !p.run.StoodPruned {
-			return no
-		}
-		e.Code = journal.AsPartial(e.Code)
-		e.Msg += "; but an earlier attempt, whose history was deleted, may have done it"
-		return &e
-	}
 	e.Code = journal.AsPartial(e.Code)
+	e.Msg += "; but an earlier attempt" + but
+	return &e
+}
+
+// olderWork says what an earlier attempt did, or may have, in the place of call r, which
+// ended on a definite no; "" when nothing stands beside that no. Only a no under the key
+// that the attempt sent, with its action, settles what got no answer then: a request that
+// went out with no key is settled by none. The same call with another input is another
+// request, and a no to it says nothing of the first. With NextKey a person has chosen that,
+// and Begun.Stood does not hold the call. byChild says that a child of r answered: it does
+// so for all that it ever did.
+func (p *pass) olderWork(r journal.Record, byChild bool) string {
+	settles := r.Keyed && r.SpeaksForKey()
+	var found *journal.StoodCall
+	for i, s := range p.run.Stood {
+		same := s.Request == r.Request && (r.Request != "" || s.Key == r.Key)
+		switch {
+		case same && (byChild || settles && !s.Done && !s.NoKey && s.Action == r.Action):
+			continue
+		case !same && (s.Key != r.Key || s.Request != "" && p.hasRequested(s.Request)):
+			continue
+		}
+		if found == nil || s.Done && !found.Done {
+			found = &p.run.Stood[i]
+		}
+	}
+	if found == nil {
+		if p.run.StoodPruned {
+			return ", whose history was deleted, may have done it"
+		}
+		return ""
+	}
 	how := ""
 	switch {
-	case r.Keyed && noKey:
+	case r.Request == "" && r.Kind != journal.KindRun: // it had no input to compare
+	case found.Request != r.Request:
+		how = " with another input"
+	case r.Keyed && found.NoKey:
 		how = " with no key"
 	case r.Keyed:
 		how = " under the same key"
 	}
-	if other != "" {
-		how += " with action " + other
+	if r.Kind == journal.KindDo && found.Action != r.Action {
+		how += " with action " + found.Action
 	}
-	if done {
-		e.Msg += "; but an earlier attempt did it" + how
-	} else {
-		e.Msg += "; but an earlier attempt sent it" + how + " and got no answer"
+	if found.Done {
+		return " did it" + how
 	}
-	return &e
+	return " sent it" + how + " and got no answer"
+}
+
+// hasRequested reports whether this attempt made the request, at whichever place.
+func (p *pass) hasRequested(request string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, r := range p.history.recs {
+		if r.Request == request {
+			return true
+		}
+	}
+	return false
 }
 
 // saveResult saves the call as done with v, the After before the save. A
@@ -446,11 +475,13 @@ func savedResult[T any](p *pass, r journal.Record) (T, error) {
 }
 
 // tooLate reports whether r's next try would start past its policy's Until,
-// and the failure the call then ends with: never a definite no.
-func (p *pass) tooLate(r *journal.Record, policy RetryPolicy, now time.Time) (*journal.SavedError, bool) {
+// and the failure the call then ends with. It is no answer of the provider, so it is a
+// definite no only for a call that was never sent.
+func (p *pass) tooLate(r *journal.Record, policy RetryPolicy, now time.Time) (saved *journal.SavedError, no, over bool) {
 	if !policy.untilPassed(r.Started, now) {
-		return nil, false
+		return nil, false, false
 	}
+	no = isUnsentSoFar(*r)
 	cut, last := r.Status == journal.StatusRunning, r.Err
 	switch {
 	case cut:
@@ -458,7 +489,10 @@ func (p *pass) tooLate(r *journal.Record, policy RetryPolicy, now time.Time) (*j
 	case r.Status == journal.StatusSnooze:
 		last = p.save(Snooze(0)) // a snooze is not kept in r.Err, which is an earlier try's
 	}
-	return p.codes.tooLateError("call", cut, last), true
+	if saved = p.codes.tooLateError("call", cut, last); no {
+		saved = p.besideOlderWork(*r, saved)
+	}
+	return saved, no, true
 }
 
 // snoozeEnd is the call's final failure when a snooze does not fit (it

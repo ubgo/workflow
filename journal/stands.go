@@ -93,7 +93,7 @@ func (v View) Stands() []Stand {
 		no.add(s)
 		sent := map[string]bool{}
 		for _, r := range s.Records {
-			if !r.isStandingEffect() || r.Status != StatusDone && no.answers(r, s) {
+			if !r.isStandingEffect() || r.Kind != KindSpawn && !r.canHaveHappened(s, no) {
 				continue
 			}
 			x := at

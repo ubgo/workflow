@@ -1,8 +1,8 @@
 package backendtest
 
 import (
+	"cmp"
 	"errors"
-	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -280,8 +280,8 @@ func savedOwed(t *testing.T, h Harness) {
 	f.wantErr("a refund's run started again after it did something without a key", err, journal.ErrUnsettled)
 }
 
-// savedStood: a pass is told which requests an attempt before it did, or may have,
-// under the key they still have. What is known of a call of this attempt is on its
+// savedStood: a pass is told which calls an attempt before it did, or may have,
+// under the key they still have, and which of them went out with no key. What is known of a call of this attempt is on its
 // record, and a request that the provider refused did nothing.
 func savedStood(t *testing.T, h Harness) {
 	f := newFixture(t, h)
@@ -301,14 +301,14 @@ func savedStood(t *testing.T, h Harness) {
 	f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 	f.reset(id, journal.ResetRequest{From: "paid#0"})
 	c = f.claimOne("order", id)
-	if want := map[string]bool{paid.Request: true, lost.Request: false, bare.Request: false}; !maps.Equal(c.Begun.Stood, want) {
-		t.Fatalf("the pass is told that %v stood, want %v", c.Begun.Stood, want)
+	want := []journal.StoodCall{
+		{Key: "bare#0", Request: bare.Request, Action: "bare", NoKey: true},
+		{Key: "lost#0", Request: lost.Request, Action: "lost"},
+		{Key: "paid#0", Request: paid.Request, Action: "paid", Done: true},
 	}
-	if want := map[string][]string{paid.Request: {"paid"}, lost.Request: {"lost"}, bare.Request: {"bare"}}; !maps.EqualFunc(c.Begun.StoodActions, want, slices.Equal) {
-		t.Fatalf("the pass is told that the actions %v stood, want %v", c.Begun.StoodActions, want)
-	}
-	if want := map[string]bool{bare.Request: true}; !maps.Equal(c.Begun.StoodNoKey, want) {
-		t.Fatalf("the pass is told that %v were sent with no key, want %v", c.Begun.StoodNoKey, want)
+	got := slices.SortedFunc(slices.Values(c.Begun.Stood), func(a, b journal.StoodCall) int { return cmp.Compare(a.Key, b.Key) })
+	if !slices.Equal(got, want) {
+		t.Fatalf("the pass is told that %+v stood, want %+v", got, want)
 	}
 }
 

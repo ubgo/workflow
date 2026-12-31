@@ -368,8 +368,8 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		if err != nil {
 			return zero, err
 		}
-		if saved, over := p.tooLate(&r, w.retry, now); over {
-			return zero, p.failSaved(r, saved, false)
+		if saved, no, over := p.tooLate(&r, w.retry, now); over {
+			return zero, p.failSaved(r, saved, no)
 		}
 	}
 	if w.bind != nil {
@@ -400,9 +400,15 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		r.Input = r.Canon
 	}
 	if w.timeout < 0 {
-		return zero, p.failUnsent(r, -w.timeout, !m.found)
+		return zero, p.failUnsent(r, -w.timeout, !m.found || isUnsentSoFar(m.rec))
 	}
 	return try(ctx, m.sc, r, w)
+}
+
+// isUnsentSoFar reports whether no try of a call that waits for its next one has sent
+// anything: only such a try leaves a definite answer and is tried again (isDefiniteNo).
+func isUnsentSoFar(r journal.Record) bool {
+	return r.Status == journal.StatusRetry && r.Definite && !r.Unsure && !r.IsKeyOpen()
 }
 
 // promisedStill is the record of a call that gets another try, with what its action
@@ -410,6 +416,10 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 // only when both make it: the record speaks for every try. One that is taken back was
 // perhaps never true, so the tries before it may have acted.
 func (w work[T]) promisedStill(r journal.Record) journal.Record {
+	if w.canon != nil && r.Canon == nil { // no try got as far as the action, so none made a promise
+		r.Keyed, r.ReadOnly, r.NoEffect = w.keyed, w.readOnly, w.noEffect
+		return r
+	}
 	open := r.IsKeyOpen() // also of a try that was cut off
 	if (r.ReadOnly || r.NoEffect) && !w.readOnly && !w.noEffect {
 		r.ReadOnly, r.NoEffect = false, false
@@ -425,8 +435,8 @@ func (w work[T]) promisedStill(r journal.Record) journal.Record {
 }
 
 // failUnsent fails a call for good whose time was over before it was reached,
-// late by that much. first says that no earlier pass can have sent it.
-func (p *pass) failUnsent(r journal.Record, late time.Duration, first bool) error {
+// late by that much. never says that no earlier try can have sent it.
+func (p *pass) failUnsent(r journal.Record, late time.Duration, never bool) error {
 	now, err := p.clock()
 	if err != nil {
 		return err
@@ -436,10 +446,10 @@ func (p *pass) failUnsent(r journal.Record, late time.Duration, first bool) erro
 	}
 	r.KeyUse = keyUseAfter(r, false)
 	saved := p.save(fmt.Errorf("%w: the time for it was over %v before it was reached", ErrTimeout, late))
-	if first {
+	if never {
 		saved = p.besideOlderWork(r, saved)
 	}
-	return p.failSaved(r, saved, first)
+	return p.failSaved(r, saved, never)
 }
 
 // EventOption is an option of Event.

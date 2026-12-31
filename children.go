@@ -249,6 +249,12 @@ func (p *pass) childFailed(r journal.Record, e journal.ChildEnd) error {
 	if e.Status == StatusCancelled {
 		code = joinCode(code, "cancelled")
 	}
+	if whole := journal.AsPartial(code); whole != code { // the child says that nothing it did stands
+		if but := p.olderWork(r, true); but != "" {
+			msg += "; but an earlier attempt" + but
+			code, e.Code = whole, journal.AsPartial(e.Code)
+		}
+	}
 	e.Out, e.Labels = nil, nil
 	r.Definite = e.Definite
 	r.Status, r.Err = journal.StatusFailed, &journal.SavedError{Msg: msg, Code: code, End: &e}

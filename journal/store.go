@@ -513,12 +513,9 @@ func (st *RunState) begun() Begun {
 		e := st.BodyErrs[n-1]
 		last = &e
 	}
-	stood, actions, noKey := st.stood()
 	return Begun{
 		Owed:          st.owed(),
-		Stood:         stood,
-		StoodActions:  actions,
-		StoodNoKey:    noKey,
+		Stood:         st.stood(),
 		StoodPruned:   st.mayHaveStoodPruned(),
 		BodyErr:       last,
 		BodyCut:       st.BodyCut,

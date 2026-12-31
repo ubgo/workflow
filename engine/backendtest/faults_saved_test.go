@@ -2,6 +2,7 @@ package backendtest_test
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -65,8 +66,8 @@ var savedFaults = []fault{
 	{"the history loses the counts its requests ran under", []string{"saved/an-ended-generations-body-and-counts"}, past(func(s *journal.Stretch) { s.Declines = nil })},
 	{"a pass is not told what it gave back", []string{"saved/what-was-given-back-is-owed-again"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.Owed = nil }})},
 	{"a pass is not told what an older attempt did", []string{"saved/what-an-older-attempt-did-is-told"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.Stood = nil }})},
-	{"a pass is not told which action an older attempt used", []string{"saved/what-an-older-attempt-did-is-told"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.StoodActions = nil }})},
-	{"a pass is not told that an older attempt sent no key", []string{"saved/what-an-older-attempt-did-is-told"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.StoodNoKey = nil }})},
+	{"a pass is not told which action an older attempt used", []string{"saved/what-an-older-attempt-did-is-told"}, always(on{claimed: stood(func(s *journal.StoodCall) { s.Action = "" })})},
+	{"a pass is not told that an older attempt sent no key", []string{"saved/what-an-older-attempt-did-is-told"}, always(on{claimed: stood(func(s *journal.StoodCall) { s.NoKey = false })})},
 	{"a refund loses what it gave back", []string{"saved/what-was-given-back-is-owed-again", "child/goes-no-further-after-a-refund"}, puts(func(r *journal.Record) { r.Compensates = "" })},
 	{"a claim answers the first dead run only", []string{"saved/a-claim-answers-every-dead-run"}, func(b *memory.Backend) on {
 		return on{claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
@@ -92,4 +93,14 @@ var savedFaults = []fault{
 	{"a refund forgets when it was made", []string{"saved/a-refund-made-while-the-child-still-acted"}, always(on{view: func(v *journal.View) {
 		eachRecord(v, func(r *journal.Record) { r.Started = time.Time{} })
 	}})},
+}
+
+// stood changes each call of an older attempt that a pass is told of.
+func stood(change func(*journal.StoodCall)) func(*backend.Claimed) {
+	return func(c *backend.Claimed) {
+		c.Begun.Stood = slices.Clone(c.Begun.Stood)
+		for i := range c.Begun.Stood {
+			change(&c.Begun.Stood[i])
+		}
+	}
 }

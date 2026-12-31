@@ -224,8 +224,8 @@ func TestAPlanNamesWhatAnOlderAttemptDid(t *testing.T) {
 		"one key, unknown":              {rec(2, "charge#0", StatusFailed, keyed, attempt(2)), did(keyed), nil, ""},
 		"one key, a no":                 {rec(2, "charge#0", StatusFailed, keyed, definite, attempt(2)), did(keyed), nil, ""}, // the held key tells it
 		"one key, a no, and a new key":  {rec(2, "charge#0", StatusFailed, keyed, definite, attempt(2)), did(keyed), []string{"charge#0"}, "under another key"},
-		"another input":                 {rec(2, "charge#0", StatusDone, keyed, attempt(2), request("i/charge~hB#0")), did(keyed), nil, "it sends the key it had"},
-		"not made in the newer attempt": {rec(2, "a#0", StatusFailed, keyed, attempt(2)), did(keyed), nil, "it sends the key it had"},
+		"another input":                 {rec(2, "charge#0", StatusDone, keyed, attempt(2), request("i/charge~hB#0")), did(keyed), nil, "it sends the same key"},
+		"not made in the newer attempt": {rec(2, "a#0", StatusFailed, keyed, attempt(2)), did(keyed), nil, "it sends the same key"},
 	} {
 		v := view(c.now)
 		v.Attempt, v.Past = 2, []Stretch{older(1, c.was)}
@@ -368,8 +368,8 @@ func TestAPlanNamesACallThatOnlyAnOlderAttemptCameTo(t *testing.T) {
 // the attempt that asked last.
 func TestAPlanNamesAChargeThatALaterAttemptAskedForAgain(t *testing.T) {
 	for want, next := range map[string][]string{
-		"charge#0 of attempt 2 is done and stands: made again as it was, it sends the key it had": nil,
-		"NextKey gives charge#0 of attempt 1 a new key":                                           {"charge#0"}, // where it was made first
+		"charge#0 of attempt 2 is done and stands: with the input it had it sends the same key, and with another it is made beside this one": nil,
+		"NextKey gives charge#0 of attempt 1 a new key": {"charge#0"}, // where it was made first
 	} {
 		v := view(rec(3, "a#0", StatusFailed, keyed, attempt(3)))
 		v.Attempt, v.Past = 3, []Stretch{older(1, rec(1, "charge#0", StatusDone, keyed)), older(2, rec(2, "charge#0", StatusFailed, keyed, attempt(2)))}

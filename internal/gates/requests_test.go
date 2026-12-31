@@ -14,6 +14,8 @@ import (
 var requestReaders = map[string]string{
 	"match.go isMadeBy":                   "compares the action too, and whether the key is sent",
 	"match.go whyNotMade":                 "says that the action is another one",
+	"attempt.go olderWork":                "compares the action too, and names it",
+	"attempt.go hasRequested":             "a call that made the request here hears of the older one itself",
 	"history.go asksAnew":                 "one record before and after a write",
 	"journal/forward.go owed":             "compares the action too",
 	"journal/plan.go newKeys":             "refuses NextKey for what any action gave back, or may have",
