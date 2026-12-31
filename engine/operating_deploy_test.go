@@ -83,6 +83,7 @@ func TestATimeoutThatADeployAdds(t *testing.T) {
 	r.deploy(flow(workflow.Timeout(time.Hour)))
 	r.advance(30 * time.Minute)
 	r.ok(hs[0].Ref())
+	r.idle(r.eng) // the signal is taken before the clock goes on
 	r.advance(90 * time.Minute)
 	r.is("its signal came within the hour", hs[0].Ref(), journal.RunDone)
 	r.is("past the limit, with no pass since the deploy", hs[1].Ref(), journal.RunWaiting)
