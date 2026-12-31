@@ -162,6 +162,39 @@ func ExampleWait() {
 	// a refund of 500 cents, approved by alice <nil>
 }
 
+// car counts the rentals of one car, for years. After every second one it goes on as a
+// new generation, so its history stays short. A real one goes on after some hundred.
+var car = workflow.Define("car", func(ctx workflow.Ctx, rentals int) (string, error) {
+	for range 2 {
+		km, err := workflow.Wait(ctx, "returned", returned)
+		if err != nil {
+			return "", err
+		}
+		if km < 0 { // the car is sold
+			return fmt.Sprintf("%d rentals, sold in generation %d", rentals, workflow.Info(ctx).Generation), nil
+		}
+		rentals++
+	}
+	// The body cannot name the variable car, so it uses a Ref of the flow.
+	return "", workflow.Ref[int, string]("car").ContinueAsNew(ctx, rentals)
+}, workflow.Accepts(returned))
+
+// returned says how far a car was driven.
+var returned = workflow.NewSignal[int]("returned")
+
+// A flow that lives for years starts afresh now and then. The next generation knows what
+// is in its input, and nothing else.
+func ExampleFlow_ContinueAsNew() {
+	drives := []string{"120", "80", "300", "-1"}
+	next := func(context.Context, workflow.Waiting) ([]byte, error) {
+		d := drives[0]
+		drives = drives[1:]
+		return []byte(d), nil
+	}
+	fmt.Println(workflow.RunInline(context.Background(), car, 0, workflow.Answers(next)))
+	// Output: 3 rentals, sold in generation 2 <nil>
+}
+
 // A call that fails is tried again, each time after a longer pause. The fake
 // clock jumps over the pauses, so a test does not wait for them.
 func ExampleRetry() {

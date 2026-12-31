@@ -30,7 +30,7 @@ var serverAnswers = map[string]string{
 	"GET /runs/r_2": `{"id":"r_2","flow":"mail","status":"done","history":false}`,
 	"GET /runs/r_3": `{"id":"r_3","flow":"mail","status":"queued","history":true,"limit":{"key":"seller:7","summary":"2 of 2 slots are held."}}`,
 	"GET /runs/r_1/reset-plan": `{"run":{"attempt":2,"generation":5},"from":"charge#0","attempt":3,
-"again":[{"key":"charge#0","kind":"do","status":"failed","newKey":"charge#0/2","dependsOn":["a#0","b#0"],"equalTo":["c#0"],"signal":"go#0","unknown":true,"noKey":true},{"key":"mail#0","kind":"do","status":"done"}],
+"again":[{"key":"charge#0","kind":"do","status":"failed","newKey":"charge#0/2","raisesKey":true,"dependsOn":["a#0","b#0"],"equalTo":["c#0"],"signal":"go#0","unknown":true,"noKey":true},{"key":"mail#0","kind":"do","status":"done"}],
 "kept":["a#0","b#0"],"notes":["the child stays"],"notesHidden":2,"unknown":["ship#0"],"raises":["charge"],"effects":[{"name":"pay#0","state":"given back","by":"refund#0"}],"effectsHidden":3}`,
 	"GET /runs/r_2/reset-plan":              `{"from":"~start","attempt":2}`,
 	"POST /runs/r_1/cancel":                 `{"ok":true,"run":{"id":"r_1","status":"cancelled"}}`,

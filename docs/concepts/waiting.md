@@ -403,7 +403,9 @@ stopped after 26 months: moving abroad (generation 3)
 
 With [`Retention`](../start/production.md#retention) the history of a generation goes too, once it ended longer ago than that, though the run lives on. With it go the ids of the signals that its waits took: a webhook that comes again after that counts as a new one. A signal that no wait has taken keeps its id. So let the retention be longer than your sender repeats itself. A month is plenty.
 
-`self` is a [`Ref`](https://pkg.go.dev/github.com/ubgo/workflow#Ref): a flow cannot use its own variable while it is being defined, so it names itself. [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info)`(ctx).Generation` counts from 1.
+**When to go on.** Each pass reads the history of the generation, so a short one is faster. Some hundred records are fine, and each call, wait and signal is one. The function does not see how many there are, so count the rounds of the loop, as above. At [2,000 records](../reference/limits.md) a line on the run's page warns, and at 20,000 the run fails.
+
+`self` is a [`Ref`](https://pkg.go.dev/github.com/ubgo/workflow#Ref): a flow cannot use its own variable while it is being defined, so it names itself. A flow in a package variable does the same inside its function: `return "", workflow.Ref[Plan, string]("subscription").ContinueAsNew(ctx, p)`. [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info)`(ctx).Generation` counts from 1.
 
 ## Pitfalls
 

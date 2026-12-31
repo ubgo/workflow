@@ -303,9 +303,18 @@ func (fl Flow[In, Out]) CheckSignal(name string, payload []byte) error {
 // wait took. Children that this generation started and that are still at work are
 // cancelled, unless they have Detach: wait for them first. It acts like a return:
 // it never comes back to the body, the pass waits for its branches, and a body
-// that calls it before every saved call was reached stops as changed. fl must be a
-// definition of the running flow; its version chooses nothing, since the next
+// that calls it before every saved call was reached stops as changed. fl is the
+// running flow, or a [Ref] of it; its version chooses nothing, since the next
 // generation keeps the run's pin unless a newer body opts in with ContinueFrom.
+//
+// The body of a flow in a package variable cannot use that variable, so it writes
+//
+//	return out, workflow.Ref[In, Out]("car").ContinueAsNew(ctx, next)
+//
+// Each pass reads the whole history of the generation, so do it after some hundred
+// records: a call, a wait and a signal are one each. Count the rounds of the loop, since
+// the body does not see the number of records. At 2,000 records or 4 MiB the page of the
+// run warns, and at engine.History (20,000 unless you set it) the run fails.
 //
 // It returns an error only for misuse: a call in a Go branch, another flow, an
 // input that does not encode.

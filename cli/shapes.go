@@ -100,6 +100,7 @@ type plannedCallJSON struct {
 	Key       string   `json:"key"`
 	Kind      string   `json:"kind"`
 	NewKey    string   `json:"newKey"`
+	RaisesKey bool     `json:"raisesKey"`
 	DependsOn []string `json:"dependsOn"`
 	Status    string   `json:"status"`
 	Unknown   bool     `json:"unknown"`

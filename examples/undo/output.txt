@@ -17,3 +17,15 @@ bank: gave back 120 EUR of receipt-7
 undone: [seat#0 charge#0]
 undone: [seat#0 charge#0]
 # snippet:end
+# snippet:part
+-- the refund is linked: true
+bank: took 100 EUR
+bank: gave back 50 EUR of receipt-8, the hotel has 50
+undone: []
+the flow gave back charge#0 itself, by refund#0
+-- the refund is linked: false
+bank: took 100 EUR
+bank: gave back 50 EUR of receipt-8, the hotel has 50
+bank: gave back 50 EUR of receipt-8, the hotel has 0
+undone: [refund#0 charge#0]
+# snippet:end

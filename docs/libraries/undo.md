@@ -137,8 +137,92 @@ For many runs, do not name each mail. Give the mail action an `Undo` that return
 ## What is counted
 
 - **Every finished `Do`**, also those of child runs and those from before a reset.
-- **Not what the flow gave back itself.** If the flow linked a refund to its charge with `Compensating`, and the refund is done, the charge is left alone. If a flow gave back several charges, each with a refund of its own, and one refund failed for good, `undo` makes just that one. But one linked refund that is done speaks for the whole charge. When the flow gives 60 of 100 euros back in one call and 40 in another, and the second is refused, `undo` passes over the charge, and nothing names the 40. So make a refund in parts in one action, which returns an error until all of it is back.
+- **Not what the flow gave back itself.** If the flow linked a refund to its charge with `Compensating`, and the refund is done, the charge is left alone. If a flow gave back several charges, each with a refund of its own, and one refund failed for good, `undo` makes just that one. The result lists all that was given back this way in `GivenBack`, each with the call that did it. The link means **all of it**, so do not use it for [a refund of a part](#a-refund-of-a-part).
 - **Not a `workflow.Run`.** It is a plain function and has no undo. The result lists such calls in `Passed`. Read that list. Work that touches the outside belongs in an action, and this is one of the reasons.
+
+## A refund of a part
+
+A guest cancels a room late. The rule of the hotel: half of the 100 euros goes back. A day later Bob finds that the hotel had no water, and wants to give back the rest.
+
+It is tempting to link the refund to the charge with `Compensating`. But the link says "the charge is given back". It does not know that it was a half. `undo` then leaves the charge alone, and the hotel keeps 50 euros. So make the refund an ordinary call:
+
+<!-- snippet: examples/undo/part.go#part-flow -->
+```go
+stay := workflow.Define("hotel.stay", func(ctx workflow.Ctx, euros int) (string, error) {
+	receipt, err := workflow.Do(ctx, "charge", Room{b}, euros)
+	if err != nil {
+		return "", err
+	}
+	// ... the guest cancels late, and gets half of it back
+	half := Part{Receipt: receipt, Euros: euros / 2}
+	if linked { // wrong: this says that all of it is back
+		charge, _ := workflow.LastCall(ctx)
+		return workflow.Do(workflow.Compensating(ctx, charge), "refund", PartRefund{b}, half)
+	}
+	return workflow.Do(ctx, "refund", PartRefund{b}, half) // right: an ordinary call
+})
+```
+
+Two `Undo` methods do the rest. The one of the charge gives back **what is left**, so your bank, or your own table, must be able to tell it. The one of the refund does nothing:
+
+<!-- snippet: examples/undo/part.go#part-actions -->
+```go
+// Room charges a card for a room.
+type Room struct{ bank bank }
+
+// Undo gives back what is left of the charge, and not what was charged.
+func (r Room) Undo(ctx context.Context, _ int, receipt string) error {
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return errNoKey
+	}
+	return r.bank.giveBack(key, receipt, r.bank[receipt])
+}
+
+// Part is a refund of a part of a charge.
+type Part struct {
+	Receipt string `json:"receipt"`
+	Euros   int    `json:"euros"`
+}
+
+// PartRefund gives a part back.
+type PartRefund struct{ bank bank }
+
+// Undo does nothing: the customer keeps this part, and Room gives back the rest.
+func (PartRefund) Undo(context.Context, Part, string) error { return nil }
+```
+
+<!-- snippet: examples/undo/part.go#part-run -->
+```go
+done, err := undo.Run(ctx, store, id, []undo.Action{room, refund})
+if err != nil {
+	return err
+}
+fmt.Fprintln(w, "undone:", done.Undone)
+for _, g := range done.GivenBack {
+	fmt.Fprintln(w, "the flow gave back", g.Key, "itself, by", g.By)
+}
+```
+
+The example runs both flows. Look at the last number of the bank:
+
+<!-- snippet: examples/undo/output.txt#part -->
+```text
+-- the refund is linked: true
+bank: took 100 EUR
+bank: gave back 50 EUR of receipt-8, the hotel has 50
+undone: []
+the flow gave back charge#0 itself, by refund#0
+-- the refund is linked: false
+bank: took 100 EUR
+bank: gave back 50 EUR of receipt-8, the hotel has 50
+bank: gave back 50 EUR of receipt-8, the hotel has 0
+undone: [refund#0 charge#0]
+```
+
+`GivenBack` is how you notice such a link in a flow that is live already. Read it before you say that all the money is back.
+
+A refund of the **whole** sum in several parts, 60 euros to the card and 40 by bank, is a true give-back. Make it in one action with the link. It returns an error until all of it is back.
 
 ## When it refuses
 
@@ -164,7 +248,7 @@ A second round needs the undo runs of the first: they are all that says what was
 
 ## Pitfalls
 
-- **A give-back without the link.** A refund that the flow made without `Compensating` is a call like any other for `undo`, so it refuses and names it. Name both in `Skip`, the refund and its charge. With the refund alone, `undo` pays the money back a second time. A refund made in a `workflow.Run` is worse: `undo` passes over it and pays again without a question. For the work of children started with `Spawn` there is no link, so this is always yours to do.
+- **A give-back without the link.** A refund that the flow made without `Compensating` is a call like any other for `undo`, so it refuses and names it. If the flow gives back a part as a rule, write the two `Undo` methods of [a refund of a part](#a-refund-of-a-part): that settles every run. If it is about one run, or your charge can only be given back in full, name both in `Skip`, the refund and its charge, and pay what is missing by hand. With the refund alone, `undo` pays the money back a second time. A refund made in a `workflow.Run` is worse: `undo` passes over it and pays again without a question. For the work of children started with `Spawn` there is no link, so this is always yours to do.
 - **Skipping to make the error go away.** `Skip` means "I took care of it". A charge you skip stays charged, and nothing reminds you.
 - **An undo that needs today's data.** It gets what was saved then. If the price list changed since, that must not matter.
 - **Undo, then reset or resume.** Never do that. The run does not know that something was given back: a charge that `undo` refunded still counts as done. A reset from a later call keeps it and ships the goods, for money that is no longer there. So cancel a failed or changed run [before you undo it](#before-you-undo): `undo` works on a cancelled run, and a cancelled run cannot go on. A run that is done cannot be cancelled, so write down that you undid it. If the work should be done after all, start a new run. Mind the key: a cancel frees it, unless the run was started with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey). Then a second click or a repeated webhook starts the order again and charges again, so stop those first.

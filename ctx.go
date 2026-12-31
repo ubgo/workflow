@@ -185,9 +185,10 @@ func Info(ctx Ctx) RunInfo {
 
 // Progress publishes a value for people to see (RunInfo.Progress). It is not a
 // saved call: only the last value is kept, and it is saved when the pass ends:
-// when the run ends, fails or waits. So it shows which step a run waits at. A
-// value set before a long call is not seen until that call is over and the run
-// waits or ends.
+// when the run ends, fails or waits. So it shows which step a run waits at. The pause
+// before a call is tried again is such a wait: a flow that says "paying" and then charges
+// shows it while the bank is down. A value set before a long call is not seen until that
+// call is over, or its try failed, and the run waits or ends.
 func Progress(ctx Ctx, v any) error {
 	sc, err := scopeOf(ctx)
 	if err != nil {
@@ -415,9 +416,12 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // that looks and ends done, or a Do that is not ReadOnly. With the look alone a run that
 // ends on a permanent error says "not given back", and undo.Run undoes the work once more.
 //
-// One linked call that is done speaks for the whole effect, also when another one for it
-// was refused: a card that refuses a refund which is then paid by bank looks the same as
-// the second part of a refund that failed. So a refund in parts belongs in one action,
+// The link means all of it: one linked call that is done speaks for the whole effect, also
+// when another one for it was refused. So a refund of a part, such as half of the rent for
+// a late cancel, is not a compensation. With the link, undo.Run takes the whole charge for
+// given back, and the other half stays with you. Make it an ordinary Do, let the Undo of
+// the charge give back what is left of it, and let the Undo of the refund return nil: the
+// program in examples/undo does. A refund of all in several parts belongs in one action,
 // which returns an error until all of it is back.
 //
 // A flow that gives several things back decides what a failure among them does:

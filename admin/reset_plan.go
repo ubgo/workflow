@@ -41,6 +41,7 @@ type PlannedCall struct {
 	Kind      journal.Kind   `json:"kind"`                // what sort of call it is
 	Action    string         `json:"action,omitempty"`    // the action, signal or child flow it names
 	NewKey    string         `json:"newKey,omitempty"`    // the key it sends if its input stays the same; "" when it sends none
+	RaisesKey bool           `json:"raisesKey,omitempty"` // NewKey is not the key it had last: the other side takes it for a new request
 	DependsOn []string       `json:"dependsOn,omitempty"` // calls before it that run again too: they can change its input, and so NewKey
 	Status    journal.Status `json:"status"`              // how it stands now
 	Unknown   bool           `json:"unknown,omitempty"`   // it may have happened
@@ -78,8 +79,8 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 		out.Kept = []string{}
 	}
 	for _, c := range p.Again {
-		pc := PlannedCall{Key: c.Key, Kind: c.Kind, Action: c.Action, NewKey: c.NewKey, DependsOn: c.DependsOn, Status: c.Status,
-			Unknown: c.Unknown, NoKey: c.NoKey, EqualTo: c.EqualTo, Signal: c.Signal, Ended: c.Ended}
+		pc := PlannedCall{Key: c.Key, Kind: c.Kind, Action: c.Action, NewKey: c.NewKey, RaisesKey: c.RaisesKey,
+			DependsOn: c.DependsOn, Status: c.Status, Unknown: c.Unknown, NoKey: c.NoKey, EqualTo: c.EqualTo, Signal: c.Signal, Ended: c.Ended}
 		for _, ch := range c.Children {
 			pc.Children = append(pc.Children, Child{Run: ch.Run, Record: ch.Record, Detached: ch.Detached})
 		}

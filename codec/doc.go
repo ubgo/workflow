@@ -31,7 +31,9 @@
 // of errors.
 //
 // Encryption is not for passwords and tokens either: give their type a
-// WorkflowSecret method, and the library refuses to save them with any codec.
+// WorkflowSecret method, and the library refuses to save them with any codec. That is a
+// token that logs somebody in. The token of a card, which a payment provider gave you and
+// takes from nobody else, may be saved, sealed.
 //
 // # The two kinds of keys
 //

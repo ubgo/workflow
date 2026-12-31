@@ -96,7 +96,14 @@ func setStart(set func(*StartRequest)) StartOption {
 // Key names the run: while a run with this key has not ended, Start returns
 // that run's handle and ErrExists, or ErrKeyConflict when the input differs:
 // its handle names the run that holds the key just after, none when that is
-// free by then. A failed run keeps its key. 1 to 255 bytes of letters, digits, "/" and
+// free by then. ErrKeyConflict matches ErrExists too, so ask for it first:
+//
+//	switch {
+//	case errors.Is(err, workflow.ErrKeyConflict): // the key is taken by another request
+//	case errors.Is(err, workflow.ErrExists): // this very request came before
+//	}
+//
+// A failed run keeps its key. 1 to 255 bytes of letters, digits, "/" and
 // ". _ - : @ + =".
 //
 // Put only what the caller sent into the input. A price or a time that your handler
@@ -142,6 +149,9 @@ func Labels(m map[string]string) StartOption {
 // ends just then and its key is not kept, a new run gets the signal. When a kept
 // key's run has ended, nothing is kept and Start returns ErrRunEnded, unless
 // that run already has the DeliveryID.
+//
+// With another input Start returns ErrKeyConflict, and nobody got the signal. That error
+// matches ErrExists too, so ask for it first: see [Key].
 func WithSignal[T any](s Signal[T], v T, opts ...SendOption) StartOption {
 	return startFunc(func(r *StartRequest) error {
 		d, err := delivery(s, v, opts)

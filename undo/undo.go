@@ -128,7 +128,9 @@ const FlowName = "workflow.undo"
 // every success under one key is one effect, undone once with its newest
 // result; for any other action each success is its own effect. So a charge that a
 // reset made again under a new key (ResetRequest.NextKey) is a second effect. An effect
-// that a done compensation gave back (workflow.Compensating) is not undone again. The
+// that a done compensation gave back (workflow.Compensating) is not undone again: it is in
+// Result.GivenBack, with the call that did it. That call speaks for the whole effect, also
+// when it gave back a part. The
 // compensation of a Call gave back what the last attempt of its child did. What
 // the child's earlier attempts did is undone when the child ended done and the call took
 // its result. When it failed, its error named that work too, and when the call timed out,
@@ -167,7 +169,7 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Passed: p.passed}
+	res := Result{Passed: p.passed, GivenBack: p.givenBack}
 	for _, e := range p.effects {
 		if err := checkUnchanged(ctx, store, p.digests); err != nil {
 			return res, err

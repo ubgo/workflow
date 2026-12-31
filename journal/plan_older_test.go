@@ -165,8 +165,12 @@ func TestARefusalAfterTheWorkWasDoneKeepsTheKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := p.plannedCalls()[0].NewKey; got != c.newKey {
-				t.Errorf("the key is %s, want %s", got, c.newKey)
+			got := p.plannedCalls()[0]
+			if got.NewKey != c.newKey {
+				t.Errorf("the key is %s, want %s", got.NewKey, c.newKey)
+			}
+			if changes := c.newKey != id; got.RaisesKey != changes {
+				t.Errorf("another key than before: %v, want %v", got.RaisesKey, changes)
 			}
 			if says := len(p.held) == 1; says != c.says {
 				t.Errorf("a line about the key: %v, want %v", says, c.says)

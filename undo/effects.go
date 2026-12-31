@@ -193,7 +193,8 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) {
 	path := w.path(r.name)
 	switch {
 	case r.Status != journal.StatusDone && !r.Unknown(): // it never happened
-	case covered.state == journal.UndoneDone: // a compensation gave it back
+	case covered.state == journal.UndoneDone:
+		w.noteGivenBack(path, r.Action, covered)
 	case r.Status != journal.StatusDone:
 		out := byHand
 		if r.Keyed && r.oldAttempt == 0 { // without a key, asking again could do it twice

@@ -34,7 +34,11 @@ type ResetPlan struct {
 	// attempt 1". The same call with another input or a new key, or one that sends
 	// no key, is another request. Ask the provider about them.
 	Unknown []string
-	// Raises are the identities whose decline count the reset raises.
+	// Raises are the identities whose decline count the reset raises: those of the Do
+	// calls in Again with RaisesKey, those of children that start again as new runs, and
+	// the body of a plain job.
+	// An identity is a key without its count, so it is not equal to a NewKey
+	// ("…/charge~h2e43#0", and the NewKey is "…/charge~h2e43#0~d1"): ask RaisesKey.
 	Raises []string
 	// Read are the other runs the plan was worked out from, below this one and
 	// above it. Notes and the names of Effects may speak of any of them: a host

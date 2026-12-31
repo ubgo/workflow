@@ -37,6 +37,28 @@
 //
 // The program in examples/update runs both sides on an engine.
 //
+// # A request that comes twice
+//
+// Outside a call each Ask is a new request. A customer who clicks twice, or a browser that
+// sends its form again, makes an HTTP handler ask twice, and the flow acts twice. So let
+// the caller make an id for the request, the page or the app and not the handler, and put
+// it in the body. The flow keeps the answers it gave, by that id, and gives the first one
+// again:
+//
+//	first, again := answered[req.Body.ID]
+//	sum, err := update.Reply(ctx, req, func(ctx context.Context, it Item) (int, error) {
+//		if again {
+//			return first, nil
+//		}
+//		return total + it.Cents, nil
+//	})
+//	if err == nil && !again {
+//		total, answered[req.Body.ID] = sum, sum
+//	}
+//
+// The second example of [Reply] runs it. A flow that goes on
+// with ContinueAsNew takes the map along in its input: the newest ones are enough.
+//
 // # While slow work goes on
 //
 // A flow takes a request only at a Wait or a Select. A Do that is tried again for an

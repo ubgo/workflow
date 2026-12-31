@@ -29,11 +29,12 @@ type effect struct {
 }
 
 // plan is what one undo of a target does: its effects newest first, the Runs it
-// passes over, and a digest of every run it read.
+// passes over, what the flow gave back itself, and a digest of every run it read.
 type plan struct {
-	effects []effect
-	passed  []string
-	digests runDigests
+	effects   []effect
+	passed    []string
+	givenBack []GivenBack
+	digests   runDigests
 }
 
 // planFor lists target's effects newest first, or refuses with ErrNotCovered
@@ -90,7 +91,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	if err := p.checkSkips(effects); err != nil {
 		return plan{}, err
 	}
-	return plan{effects: effects, passed: p.passed, digests: digests}, nil
+	return plan{effects: effects, passed: p.passed, givenBack: p.givenBack, digests: digests}, nil
 }
 
 // readOnce reads each run of a plan once, so the walk that judges its effects
@@ -122,6 +123,7 @@ type planner struct {
 	digests       runDigests
 	problems      map[string]string // why each effect is not covered, by its name
 	passed        []string          // the Runs passed over
+	givenBack     []GivenBack       // what the flow gave back itself
 }
 
 // refuse notes why the effect at path is not covered, unless Skip names it. The
@@ -176,6 +178,7 @@ func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
 			p.passed = append(p.passed, prefix+name)
 		}
 	}
+	p.noteGivenBackByName(v, prefix)
 	for _, tries := range groupByRequest(w.calls) {
 		w.planRequest(tries)
 	}
@@ -211,11 +214,15 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 		if left == nil || left.NothingLeft {
 			continue
 		}
-		if left.Children > 0 || left.Stood && p.compensations.of(v.Run, s.Generation, s.Attempt, "").state != journal.UndoneDone {
-			path := prefix + "g" + strconv.Itoa(s.Generation)
-			if a := max(s.Attempt, 1); a < names.newestAttempt[s.Generation] {
-				path += "/a" + strconv.Itoa(a)
-			}
+		path := prefix + "g" + strconv.Itoa(s.Generation)
+		if a := max(s.Attempt, 1); a < names.newestAttempt[s.Generation] {
+			path += "/a" + strconv.Itoa(a)
+		}
+		switch c := p.compensations.of(v.Run, s.Generation, s.Attempt, ""); {
+		case left.Children == 0 && !left.Stood: // it did nothing
+		case left.Children == 0 && c.state == journal.UndoneDone:
+			p.noteGivenBack(path, "", c)
+		default:
 			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned, so its effects cannot be told: "+byHand)
 		}
 	}

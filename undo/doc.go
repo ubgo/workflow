@@ -31,10 +31,20 @@
 // Give an action whose effect stays, such as a mail, an Undo that returns nil: it says
 // that you thought of it. Otherwise each of its calls has to be named in [Skip].
 //
-// Run passes over what the flow gave back itself with workflow.Compensating. A
-// give-back without that link, such as one for the work of a Spawn's children, is work
-// like any other to it. Name both with [Skip], the give-back and what it gave back: with
-// the first alone, Run gives the same back a second time.
+// Run passes over what the flow gave back itself with workflow.Compensating, and names
+// it in Result.GivenBack. The link means all of it: see there what to do for a refund of
+// a part.
+//
+// A give-back without that link, such as one for the work of a Spawn's children, is work
+// like any other to it. There are two ways to deal with it:
+//
+//   - The flow does it as a rule, such as half of the rent for a late cancel. Then let the
+//     Undo of the refund return nil, and let the Undo of the charge ask the provider what
+//     is left of the charge and give that back. It holds for every run, and nobody names
+//     anything.
+//   - It happened in one run, or the Undo of the charge always gives back the full sum.
+//     Then name both with [Skip], the refund and the charge, and give back by hand what is
+//     still missing. With the refund alone, Run gives the same back a second time.
 //
 // # What goes wrong
 //

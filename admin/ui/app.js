@@ -340,7 +340,7 @@
         warn,
         table(['Runs again', 'Kind', 'Action', 'Status', 'Key it sends', 'Depends on', 'Equal to', 'Signal it takes', 'Warning'],
           p.again.map((c) => [el('span', { class: 'mono' }, c.key), c.kind, c.action || '', c.status + (c.unknown ? ' (outcome unknown)' : ''),
-            el('span', { class: 'mono' }, c.newKey || ''), el('span', { class: 'mono' }, list(c.dependsOn)), el('span', { class: 'mono' }, list(c.equalTo)),
+            [el('span', { class: 'mono' }, c.newKey || ''), c.raisesKey ? ' (a new key)' : ''], el('span', { class: 'mono' }, list(c.dependsOn)), el('span', { class: 'mono' }, list(c.equalTo)),
             el('span', { class: 'mono' }, c.signal || ''),
             c.noKey ? el('span', { class: 'err-text' }, 'sent again with nothing to dedupe it') : ''])),
         p.effects || p.effectsHidden ? [el('h3', {}, 'What was done'), effectsTable(p.effects || [], p.effectsHidden)] : [],

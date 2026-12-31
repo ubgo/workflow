@@ -99,6 +99,61 @@ func ExampleReply() {
 	// total 6550 <nil>
 }
 
+// A customer clicks twice, and the page sends one request two times. Each Ask is a new
+// request to the flow, so the page puts an id of its own into the body. The flow
+// remembers what it answered under that id, and gives the first answer again.
+func ExampleReply_sentTwice() {
+	type item struct {
+		ID    string // made by the page, once for each click it means
+		Cents int
+	}
+	add := workflow.NewSignal[update.Request[item]]("add-item")
+	cart := workflow.Define("cart", func(ctx workflow.Ctx, customer string) (int, error) {
+		total, answered := 0, map[string]int{}
+		for range 3 {
+			req, err := workflow.Wait(ctx, "next", add)
+			if err != nil {
+				return 0, err
+			}
+			first, again := answered[req.Body.ID]
+			sum, err := update.Reply(ctx, req, func(_ context.Context, it item) (int, error) {
+				if again {
+					fmt.Println(it.ID, "came again, the answer is", first)
+					return first, nil
+				}
+				fmt.Println(it.ID, "adds", it.Cents)
+				return total + it.Cents, nil
+			})
+			if err != nil {
+				return 0, err
+			}
+			if !again {
+				total, answered[req.Body.ID] = sum, sum
+			}
+		}
+		return total, nil
+	}, workflow.Accepts(add))
+
+	// The lamp comes twice, the second time after the chair.
+	requests := []string{
+		`{"id": "1", "body": {"ID": "lamp-click", "Cents": 4000}}`,
+		`{"id": "2", "body": {"ID": "chair-click", "Cents": 2550}}`,
+		`{"id": "3", "body": {"ID": "lamp-click", "Cents": 4000}}`,
+	}
+	next := func(context.Context, workflow.Waiting) ([]byte, error) {
+		r := requests[0]
+		requests = requests[1:]
+		return []byte(r), nil
+	}
+	total, err := workflow.RunInline(context.Background(), cart, "alice", workflow.Answers(next))
+	fmt.Println("total", total, err)
+	// Output:
+	// lamp-click adds 4000
+	// chair-click adds 2550
+	// lamp-click came again, the answer is 4000
+	// total 6550 <nil>
+}
+
 // This example is only compiled: it needs an engine, which this package does not
 // import. The host is history.Of(eng), of package engine/history, and the ref is
 // that of the running basket. The program in examples/update runs it.

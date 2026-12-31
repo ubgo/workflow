@@ -66,7 +66,7 @@ type View struct {
 	Parent        *Parent           `json:"parent,omitempty"`        // the call that started the run, nil when none did
 	LetGo         bool              `json:"letGo,omitempty"`         // the generation above that names it was pruned: see RunState
 	Children      []ChildLink       `json:"children,omitempty"`      // the children of the current calls
-	Records       []Record          `json:"records"`                 // the current attempt's, and the kept signals
+	Records       []Record          `json:"records"`                 // the current attempt's, and the kept signals: a page for people shows the calls (Kind other than KindSignal) and Untaken
 	Inputs        map[string][]byte `json:"inputs,omitempty"`        // the current records' inputs, by key, each through the Codec of its record
 	Past          []Stretch         `json:"past,omitempty"`          // ended attempts and generations, oldest first
 	Page          []Record          `json:"page,omitempty"`          // events the library wrote on the run's page

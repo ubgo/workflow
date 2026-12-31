@@ -46,7 +46,7 @@ func TestPlanReset(t *testing.T) {
 		t.Fatalf("%s\nwant %s", got, want)
 	}
 	for i, want := range []string{
-		"b#0 i/b~h0#0~d2 after [] nokey false unknown false signal ",
+		"b#0 i/b~h0#0~d2 (another) after [] nokey false unknown false signal ",
 		"c#0 i/c~h0#0 after [b#0] nokey true unknown false signal ",
 		"d#0 i/d~a3 after [b#0 c#0] nokey true unknown false signal ",
 		"e#0 i/e~a3 after [b#0 c#0 d#0] nokey false unknown false signal ",
@@ -55,7 +55,11 @@ func TestPlanReset(t *testing.T) {
 		"h#0 i/h~h0#0 after [b#0 c#0 d#0 e#0 w#0 f#0] nokey false unknown false signal ",
 	} {
 		c := p.Again[i]
-		if got := fmt.Sprintf("%s %s after %v nokey %v unknown %v signal %s", c.Key, c.NewKey, c.DependsOn, c.NoKey, c.Unknown, c.Signal); got != want {
+		key := c.NewKey
+		if c.RaisesKey {
+			key += " (another)"
+		}
+		if got := fmt.Sprintf("%s %s after %v nokey %v unknown %v signal %s", c.Key, key, c.DependsOn, c.NoKey, c.Unknown, c.Signal); got != want {
 			t.Errorf("%s\nwant %s", got, want)
 		}
 	}

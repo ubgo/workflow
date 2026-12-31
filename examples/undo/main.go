@@ -198,7 +198,7 @@ func run(ctx context.Context, w io.Writer) error {
 		fmt.Fprintln(w, "undone:", done.Undone)
 		// snippet:end
 	}
-	return nil
+	return part(ctx, w, store)
 }
 
 func main() {

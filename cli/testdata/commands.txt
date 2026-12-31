@@ -933,7 +933,7 @@ exit 0
 1|reset from charge#0, attempt 3
 1|the run is at attempt 2, generation 5: pass --attempt 2 --generation 5 to the reset to refuse it if the run moves on
 1|RUNS AGAIN  KIND  WAS     NEW KEY     NOTE
-1|charge#0    do    failed  charge#0/2  depends on a#0,b#0; equal to c#0; takes signal go#0; outcome unknown; sent again with no key to dedupe it
+1|charge#0    do    failed  charge#0/2  depends on a#0,b#0; equal to c#0; another key than before; takes signal go#0; outcome unknown; sent again with no key to dedupe it
 1|mail#0      do    done    -           -
 1|kept: a#0, b#0
 1|note: the child stays
@@ -946,7 +946,7 @@ $ workflow --json reset r_1 --from charge#0 --preview
 > GET /runs/r_1/reset-plan?from=charge%230
 exit 0
 1|{"run":{"attempt":2,"generation":5},"from":"charge#0","attempt":3,
-1|"again":[{"key":"charge#0","kind":"do","status":"failed","newKey":"charge#0/2","dependsOn":["a#0","b#0"],"equalTo":["c#0"],"signal":"go#0","unknown":true,"noKey":true},{"key":"mail#0","kind":"do","status":"done"}],
+1|"again":[{"key":"charge#0","kind":"do","status":"failed","newKey":"charge#0/2","raisesKey":true,"dependsOn":["a#0","b#0"],"equalTo":["c#0"],"signal":"go#0","unknown":true,"noKey":true},{"key":"mail#0","kind":"do","status":"done"}],
 1|"kept":["a#0","b#0"],"notes":["the child stays"],"notesHidden":2,"unknown":["ship#0"],"raises":["charge"],"effects":[{"name":"pay#0","state":"given back","by":"refund#0"}],"effectsHidden":3}
 $ workflow reset r_2 --from ~start --dry-run --next-key a#0 --next-key b#0 --keep-done --drop-signals
 > GET /runs/r_2/reset-plan?drop_signals=true&from=~start&keep_done=true&next_key=a%230&next_key=b%230

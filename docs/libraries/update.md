@@ -103,7 +103,9 @@ A deadline ends the asking, not the question. The signal is saved. If all worker
 So do not ask again without thought. A second `Ask` is a second question, and Alice gets two lamps. Better:
 
 - read what the run says, and show that,
-- or put a number of your own into the question, and let the flow leave out one it has seen.
+- or put an id of your own into the question, and let the flow remember what it answered. It gives the first answer again.
+
+The second way is the one for a web page. A click that comes twice, or a browser that sends a form again, makes your handler call `Ask` twice. So the page makes the id, once for each click it means, and not the handler. [This example](https://pkg.go.dev/github.com/ubgo/workflow/update#example-Reply-SentTwice) has the flow for it. A flow that goes on with [`ContinueAsNew`](../concepts/waiting.md#runs-that-live-for-months) takes the newest answers along in its input.
 
 Always give `Ask` a deadline. A flow that takes the signal and never calls `Reply` makes it wait for ever.
 

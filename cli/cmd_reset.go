@@ -66,6 +66,9 @@ func printResetPlan(inv *invocation, p resetPlanJSON) error {
 		if len(c.EqualTo) > 0 {
 			note = append(note, "equal to "+strings.Join(c.EqualTo, ","))
 		}
+		if c.RaisesKey {
+			note = append(note, "another key than before")
+		}
 		if c.Signal != "" {
 			note = append(note, "takes signal "+c.Signal)
 		}
