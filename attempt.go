@@ -303,8 +303,11 @@ func (p *pass) olderWork(r journal.Record, byChild bool) string {
 	if r.Kind == journal.KindDo && found.Action != r.Action {
 		how += " with action " + found.Action
 	}
-	if found.Done {
+	switch {
+	case found.Done:
 		return " did it" + how
+	case r.Kind == journal.KindCall: // its child ended, and not on a plain no
+		return " started it" + how + ", and work of that run stands or may"
 	}
 	return " sent it" + how + " and got no answer"
 }
