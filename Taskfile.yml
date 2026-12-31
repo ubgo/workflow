@@ -44,7 +44,7 @@ tasks:
     cmds: ['WFTEST_MEASURE=1 {{.LOCK}} go test -count=1 -v -timeout 60m -p 1 -run "^Test(Measure|FiftyWorkers$)" . ./outbox | grep -vE "^=== "']
 
   test:lives:
-    desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once, and every story of who gives money back (undo) and of what the plan of a reset names (journaltest/lives) without it
+    desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once, and every story of who gives money back (undo) without it
     dir: sqlstore/enginetest
     cmds:
       - |
@@ -52,7 +52,11 @@ tasks:
         go test -race -timeout 60m -run "^TestOrdersNeverChargeTwiceOverThreeLevels$" .; b=$?
         wait $a && exit $b'
       - cd ../.. && WF_STORIES=all {{.LOCK}} go test -timeout 60m -run "^TestMoneyIsGivenBackOnce$" ./undo
-      - cd ../.. && WF_STORIES=all {{.LOCK}} go test -timeout 60m -run "^TestAPlanNamesEachChargeThatIsMadeAgain$" ./journal/journaltest/lives
+
+  test:plans:
+    desc: Play the tables of what the plan of a reset names (journaltest/lives), without the race detector - PLACE="order|child", "item", "grandchild" or ".*_item" is a part of them; all take about two hours on four cores
+    cmds:
+      - 'WF_STORIES=all {{.LOCK}} go test -v -timeout {{.TIMEOUT | default "180m"}} -run "^TestAPlanNamesEachChargeThatIsMadeAgain$/^({{.PLACE | default ".*"}})$" ./journal/journaltest/lives'
 
   test:onsql:
     desc: Run the tests of the modules above the engine (undo, update, lib, admin, cli, otel, sentry, recorder) on sqlstore, SQLite and, with WFTEST_PG_DSN, Postgres
@@ -146,7 +150,7 @@ tasks:
       - task: vet:flows
       - task: lint
       - task: test
-      - cmd: '[ "${WF_LIVES:-}" = apart ] || task test:lives' # apart: a CI job of their own
+      - cmd: '[ "${WF_LIVES:-}" = apart ] || { task test:lives && task test:plans; }' # apart: CI jobs of their own
       - task: bench:check
       - task: gomin
       - task: deps:check
