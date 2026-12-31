@@ -179,8 +179,18 @@ func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.T
 		}
 		return e.createTick(ctx, d, t, nr)
 	}
-	req := workflow.StartRequest{Flow: nr.Flow, Input: d.Input, Writer: nr.Writer, Key: nr.Key, KeepKey: true, At: nr.DueAt,
-		Queue: nr.Queue, Priority: nr.Priority, Labels: nr.Labels, Source: nr.Source}
+	req := workflow.StartRequest{
+		Flow:     nr.Flow,
+		Input:    d.Input,
+		Writer:   nr.Writer,
+		Key:      nr.Key,
+		KeepKey:  true,
+		At:       nr.DueAt,
+		Queue:    nr.Queue,
+		Priority: nr.Priority,
+		Labels:   nr.Labels,
+		Source:   nr.Source,
+	}
 	reached := false
 	var made error // the tick's own result, once next is entered
 	err = guard("StartInterceptor", func() error {
@@ -210,9 +220,19 @@ func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.T
 func (e *Engine) tickRun(ctx context.Context, d workflow.ScheduleDef, t time.Time) (nr backend.NewRun, err error) {
 	codec := e.opt.codec
 	key := d.TickKey(t)
-	nr = backend.NewRun{ID: journal.NewRunID(), Flow: d.Flow, Key: key, LibraryKey: true, Instance: journal.NewInstanceID(),
-		Writer: d.Writer, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec), Tick: t, Source: "schedule:" + d.Name,
-		DueAt: t.Add(ticks.Jitter(key, d.Jitter))}
+	nr = backend.NewRun{
+		ID:         journal.NewRunID(),
+		Flow:       d.Flow,
+		Key:        key,
+		LibraryKey: true,
+		Instance:   journal.NewInstanceID(),
+		Writer:     d.Writer,
+		Codec:      codec.Name(),
+		KeyHash:    hostkit.KeyHashScheme(codec),
+		Tick:       t,
+		Source:     "schedule:" + d.Name,
+		DueAt:      t.Add(ticks.Jitter(key, d.Jitter)),
+	}
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, d.Input); err != nil {
 		return backend.NewRun{}, err
 	}

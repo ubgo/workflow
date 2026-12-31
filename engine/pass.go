@@ -41,7 +41,8 @@ func (w *Worker) runPass(ctx context.Context, c backend.Claimed, sent time.Time)
 		p.giveBack(ctx, 0, nil)
 		return
 	}
-	if ctx.Err() != nil { // the stop came while the claim was in flight: nothing starts here any more
+	// the stop came while the claim was in flight: nothing starts here any more
+	if ctx.Err() != nil {
 		p.giveBack(ctx, 0, nil)
 		return
 	}
@@ -54,7 +55,8 @@ func (w *Worker) runPass(ctx context.Context, c backend.Claimed, sent time.Time)
 func (p *pass) run(ctx context.Context) {
 	k := p.e.keep(ctx, p.id, p.c.Lease, p.sent)
 	defer k.stop()
-	if k.late() { // the claim's answer came too late: another worker may have the run by now
+	// the claim's answer came too late: another worker may have the run by now
+	if k.late() {
 		p.changed(p.lateBack(ctx))
 		return
 	}
@@ -180,11 +182,28 @@ func (p *pass) once(k *keeper) journal.PassResult {
 func (p *pass) request(k *keeper, now time.Time) journal.PassRequest {
 	o := p.e.opt
 	begun := p.c.Begun
-	begun.Tick = p.c.Row.Tick.UTC() // a fact of the row, which no backend repeats in Begun; UTC on every backend, so the same tick is the same day and the same input
-	return journal.PassRequest{Run: p.id, Pass: p.pid, Lease: p.c.Lease, Journal: leasedJournal{bounding{p.e}, k}, Begun: begun, Now: now, Clock: p.e.now, Grace: o.grace,
-		Codes: codesOf(o.codes), Codec: o.codec, Starter: &starter{e: p.e, parent: p.c.Row}, DryRun: p.c.Begun.Dry,
-		CheckGoroutines: o.checkGoroutines || inTest(), MaxReclaims: o.maxReclaims, Limits: o.history, Observe: p.e.observer(),
-		Hooks: p.e.hooksOf()}
+	// a fact of the row, which no backend repeats in Begun; UTC on every backend,
+	// so the same tick is the same day and the same input
+	begun.Tick = p.c.Row.Tick.UTC()
+	return journal.PassRequest{
+		Run:             p.id,
+		Pass:            p.pid,
+		Lease:           p.c.Lease,
+		Journal:         leasedJournal{bounding{p.e}, k},
+		Begun:           begun,
+		Now:             now,
+		Clock:           p.e.now,
+		Grace:           o.grace,
+		Codes:           codesOf(o.codes),
+		Codec:           o.codec,
+		Starter:         &starter{e: p.e, parent: p.c.Row},
+		DryRun:          p.c.Begun.Dry,
+		CheckGoroutines: o.checkGoroutines || inTest(),
+		MaxReclaims:     o.maxReclaims,
+		Limits:          o.history,
+		Observe:         p.e.observer(),
+		Hooks:           p.e.hooksOf(),
+	}
 }
 
 // codesOf keeps a nil table a nil interface.

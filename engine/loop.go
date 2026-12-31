@@ -127,8 +127,7 @@ const housekeepEvery = 5 * time.Minute
 
 // pruneChunk is how many runs one Prune call deletes; pruneChunks bounds the
 // calls of one round, and one lease its time, so neither a backlog nor a slow
-// store holds the loop for long: the rest
-// waits for the next round.
+// store holds the loop for long: the rest waits for the next round.
 const (
 	pruneChunk  = 500
 	pruneChunks = 20
@@ -172,7 +171,9 @@ func (w *Worker) prune(ctx context.Context) {
 	}
 	before := now.Add(-w.e.opt.retention)
 	req := backend.PruneRequest{Before: before, KeysBefore: w.e.keysBefore(now), N: pruneChunk}
-	ctx, cancel := w.e.bounded(ctx) // the round, not each call: a slow store never holds up claims and ticks for long
+	// the round, not each call: a slow store never holds up claims and ticks for
+	// long
+	ctx, cancel := w.e.bounded(ctx)
 	defer cancel()
 	for range pruneChunks {
 		var n int
@@ -195,7 +196,9 @@ func (w *Worker) prune(ctx context.Context) {
 func (w *Worker) step(ctx context.Context) (found bool) {
 	defer w.e.recovered("loop step", nil) // a panic finds nothing: the loop waits a poll
 	w.mu.Lock()
-	idle := w.state.running == 0 // before the claim: a pass that ends after it may have made work due that the claim did not see
+	// before the claim: a pass that ends after it may have made work due that the
+	// claim did not see
+	idle := w.state.running == 0
 	w.mu.Unlock()
 	n, ended, err := w.claim(ctx)
 	if err == nil {
@@ -240,8 +243,15 @@ func (w *Worker) claim(ctx context.Context) (n int, ended bool, err error) {
 		w.state.claiming--
 		w.mu.Unlock()
 	}()
-	req := backend.ClaimRequest{Node: w.node, Manual: w.opt.manual, Flows: w.served(), Max: max(free, 0), Lease: w.e.opt.lease, Holds: w.holds(),
-		LiveWithin: w.opt.liveWithin}
+	req := backend.ClaimRequest{
+		Node:       w.node,
+		Manual:     w.opt.manual,
+		Flows:      w.served(),
+		Max:        max(free, 0),
+		Lease:      w.e.opt.lease,
+		Holds:      w.holds(),
+		LiveWithin: w.opt.liveWithin,
+	}
 	if len(w.opt.queues) > 0 && w.e.Has(backend.CapQueue) {
 		req.Queues = w.opt.queues
 	}
@@ -268,10 +278,12 @@ func (w *Worker) claim(ctx context.Context) (n int, ended bool, err error) {
 
 // passEnded frees the pass's slot.
 func (w *Worker) passEnded() {
-	w.e.moves.Add(1) // before the slot is free: what the pass made due is looked for again (Idle)
+	// before the slot is free: what the pass made due is looked for again (Idle)
+	w.e.moves.Add(1)
 	w.mu.Lock()
 	w.state.running--
-	w.freed.Notify() // with the count: Idle never sees the slot free and the look it asks for not
+	// under the lock, with the count: Idle never sees one without the other
+	w.freed.Notify()
 	w.mu.Unlock()
 	w.passes.Done()
 }
@@ -288,7 +300,9 @@ func (w *Worker) Drain(ctx context.Context) error {
 	if stop != nil {
 		stop(errDrained)
 	}
-	w.waitPasses(context.WithoutCancel(ctx)) // no bound: Drain returns once every pass has, and a stopped pass ends by itself
+	// no bound: Drain returns once every pass has, and a stopped pass ends by
+	// itself
+	w.waitPasses(context.WithoutCancel(ctx))
 	return ctx.Err()
 }
 

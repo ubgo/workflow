@@ -146,9 +146,26 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 	if id == "" {
 		id = journal.NewRunID()
 	}
-	nr := backend.NewRun{ID: id, Flow: req.Flow, Key: req.Key, KeepKey: req.KeepKey, Instance: journal.NewInstanceID(),
-		LibraryKey: origin.FromLibrary(), MadeBy: workflow.RunID(origin.MadeBy()), Writer: req.Writer, Version: req.Version, FlowDefaults: req.FlowDefaults, Dry: origin.Dry(), Labels: req.Labels,
-		Source: req.Source, DueAt: req.At, Queue: req.Queue, Priority: req.Priority, Codec: codec.Name(), KeyHash: hostkit.KeyHashScheme(codec)}
+	nr := backend.NewRun{
+		ID:           id,
+		Flow:         req.Flow,
+		Key:          req.Key,
+		KeepKey:      req.KeepKey,
+		Instance:     journal.NewInstanceID(),
+		LibraryKey:   origin.FromLibrary(),
+		MadeBy:       workflow.RunID(origin.MadeBy()),
+		Writer:       req.Writer,
+		Version:      req.Version,
+		FlowDefaults: req.FlowDefaults,
+		Dry:          origin.Dry(),
+		Labels:       req.Labels,
+		Source:       req.Source,
+		DueAt:        req.At,
+		Queue:        req.Queue,
+		Priority:     req.Priority,
+		Codec:        codec.Name(),
+		KeyHash:      hostkit.KeyHashScheme(codec),
+	}
 	scheme, err := schemeFor(ctx, get, req.Flow, req.Key, nr.KeyHash)
 	if err != nil {
 		return backend.NewRun{}, err

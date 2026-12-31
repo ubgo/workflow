@@ -22,8 +22,10 @@ const minMargin = 5 * time.Second
 // counted on the engine's clock from the moment the last successful renewal
 // was sent, without another success.
 type keeper struct {
-	ctx      context.Context // the pass's ctx: cancelled by a cancel request, a lost lease or the fence
-	base     context.Context // the renewals' ctx: never cancelled, so renewals go on until the pass returns
+	// ctx is the pass's: cancelled by a cancel request, a lost lease or the fence.
+	ctx context.Context
+	// base is the renewals': never cancelled, so they go on until the pass returns.
+	base     context.Context
 	cancel   context.CancelCauseFunc
 	quit     chan struct{}
 	done     chan struct{}
@@ -40,7 +42,14 @@ var errLeaseFenced = errors.New("engine: the lease could not be renewed in time"
 // keep starts renewing a lease claimed at sent.
 func (e *Engine) keep(ctx context.Context, run workflow.RunID, lease journal.Lease, sent time.Time) *keeper {
 	kctx, cancel := context.WithCancelCause(ctx)
-	k := &keeper{ctx: kctx, base: context.WithoutCancel(ctx), cancel: cancel, quit: make(chan struct{}), done: make(chan struct{}), clock: e.opt.clock}
+	k := &keeper{
+		ctx:    kctx,
+		base:   context.WithoutCancel(ctx),
+		cancel: cancel,
+		quit:   make(chan struct{}),
+		done:   make(chan struct{}),
+		clock:  e.opt.clock,
+	}
 	k.setFence(sent, e.opt.lease) // before the loop runs: the pass may ask at once
 	go k.loop(e, run, lease, sent)
 	return k

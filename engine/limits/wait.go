@@ -21,7 +21,9 @@ type Wait struct {
 type Holder struct {
 	Ref    workflow.RunRef
 	Status workflow.RunStatus
-	Child  string // the key of the child it waits for, or of the Spawn whose children; "" for none
+	// Child is the key of the child it waits for, or of the Spawn whose children
+	// it waits for; "" for none.
+	Child string
 	// Ancestor: it is the parent of the run that asks, or a parent above that,
 	// and waits, with no time limit, for nothing but the child on the way down to
 	// it. A slot it keeps while it waits is not free before that child ends.

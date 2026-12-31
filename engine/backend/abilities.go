@@ -38,9 +38,9 @@ const (
 	CapTx           Capability = "tx"            // TxBackend
 	CapNotify       Capability = "notify"        // Notifier
 
-	// Reserved for the designed start and claim fields: the backend keeps
-	// NewRun.Queue, Priority and Labels, filters claims by queue and orders
-	// them by priority. Declared through Abilities.
+	// These have no methods, so a backend declares them through Abilities: it
+	// keeps NewRun.Queue, Priority and Labels, filters claims by queue and
+	// orders them by priority.
 	CapQueue    Capability = "queue"
 	CapPriority Capability = "priority"
 	CapLabels   Capability = "labels"

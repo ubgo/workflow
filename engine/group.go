@@ -121,27 +121,54 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		version = d.Version() // 0 for a Ref defined without Version: the flow's current version
 		set := hostkit.SettingsOf(d)
 		if byRef = !set.Body; queue == "" {
-			queue = set.Queue // the flow's own, as for a Start; a worker of that queue alone may serve it
+			// the flow's own, as for a Start; a worker of that queue alone may serve it
+			queue = set.Queue
 		}
 	}
 	codec := s.e.opt.codec
-	nr := backend.NewRun{ID: journal.NewRunID(), Flow: req.Child.Name(), Key: it.Key, Instance: journal.NewInstanceID(), LibraryKey: true,
-		Codec: codec.Name(), Writer: req.Writer, KeyHash: req.KeyHash, Version: version, FlowDefaults: byRef, Dry: req.DryRun, Labels: maps.Clone(req.ParentTags),
-		Queue: queue, KeepDone: req.KeepDone, DropSignals: req.DropSignals,
-		Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size,
-			Each: req.Each, Counts: req.Counts, Detached: req.Detached}, ParentLease: req.Lease, MadeBy: req.Parent}
+	nr := backend.NewRun{
+		ID:           journal.NewRunID(),
+		Flow:         req.Child.Name(),
+		Key:          it.Key,
+		Instance:     journal.NewInstanceID(),
+		LibraryKey:   true,
+		Codec:        codec.Name(),
+		Writer:       req.Writer,
+		KeyHash:      req.KeyHash,
+		Version:      version,
+		FlowDefaults: byRef,
+		Dry:          req.DryRun,
+		Labels:       maps.Clone(req.ParentTags),
+		Queue:        queue,
+		KeepDone:     req.KeepDone,
+		DropSignals:  req.DropSignals,
+		Parent: &journal.Parent{
+			Run:      req.Parent,
+			Address:  req.Address.String(),
+			Identity: it.Identity,
+			Index:    i,
+			Size:     size,
+			Each:     req.Each,
+			Counts:   req.Counts,
+			Detached: req.Detached,
+		},
+		ParentLease: req.Lease,
+		MadeBy:      req.Parent,
+	}
 	if nr.KeyHash == "" {
 		nr.KeyHash = hostkit.KeyHashScheme(codec)
 	}
 	if nr.Queue != "" && !s.e.Has(backend.CapQueue) {
-		nr.Queue = "" // a child's queue is a placement hint a backend without queues runs anywhere
+		// a child's queue is a placement hint a backend without queues runs anywhere
+		nr.Queue = ""
 	}
 	var err error
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, nr.KeyHash, it.Input); err != nil {
 		return backend.NewRun{}, err
 	}
 	if defined {
-		if err := d.CheckInput(it.Input); err != nil { // a mismatch of code, no refusal: it counts only where the child would run
+		// a mismatch of code, no refusal: it counts only where the child would run
+		if err := d.CheckInput(it.Input); err != nil {
 			nr.Unfit = s.e.saved(err)
 			return nr, nil
 		}
@@ -165,8 +192,8 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 	return nr, nil
 }
 
-// checkChild sets a child's limit keys. A full limit makes the child queue whatever SkipWhenFull says: a
-// parent that starts a child wants it done.
+// checkChild sets a child's limit keys. A full limit makes the child queue,
+// whatever SkipWhenFull says: a parent that starts a child wants it done.
 func (s *starter) checkChild(nr *backend.NewRun, d workflow.Definition, input []byte) error {
 	keys, err := limitKeysOf(d, input)
 	if err != nil {

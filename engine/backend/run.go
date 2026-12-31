@@ -65,7 +65,7 @@ type NewRun struct {
 	Unfit   *journal.SavedError
 	Refused *journal.SavedError
 
-	// Reserved: set only on a backend with CapQueue, CapPriority, CapLimits.
+	// Set only on a backend with CapQueue, CapPriority and CapLimits.
 	Queue    string
 	Priority int
 	Limits   []journal.LimitKey
@@ -107,16 +107,18 @@ type RunRow struct {
 	Dry           bool
 	Labels        map[string]string
 	Tick          time.Time
-	DueAt         time.Time // queued or waiting: when it is due; zero: now (queued) or a signal only (waiting)
-	LeaseEnd      time.Time // running: when its lease ends
-	Node          string    // running: the node that holds it
-	CancelAsked   bool
-	BodyTries     int
-	BodyDefinite  bool // the last try of a plain job's body was a definite no
-	BodyUnsure    bool // an earlier try of it may have acted, and no later answer settles that
-	Declines      map[string]int
-	NeedsKey      []string
-	FullKey       string // queued: the full limit key it waits for, "" for none
+	// DueAt is when a queued or waiting run is due. Zero: now, for a queued run,
+	// or only when a signal comes, for a waiting one.
+	DueAt        time.Time
+	LeaseEnd     time.Time // running: when its lease ends
+	Node         string    // running: the node that holds it
+	CancelAsked  bool
+	BodyTries    int
+	BodyDefinite bool // the last try of a plain job's body was a definite no
+	BodyUnsure   bool // an earlier try of it may have acted, and no later answer settles that
+	Declines     map[string]int
+	NeedsKey     []string
+	FullKey      string // queued: the full limit key it waits for, "" for none
 	// Waits is what the last pass that parked the run waits for. It stays set
 	// while the next pass runs: read it with Status RunWaiting.
 	Waits       []journal.Waiting

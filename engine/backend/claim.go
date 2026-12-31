@@ -19,7 +19,7 @@ type ClaimRequest struct {
 	// LiveWithin is how recent a node's claim or renewal must be to count as
 	// live (fleet mode, Versions).
 	LiveWithin time.Duration
-	Queues     []string // reserved: set only on a backend with CapQueue
+	Queues     []string // the queues to claim from; none: every one. Set only on a backend with CapQueue
 }
 
 // ServedFlow is what a worker serves of one flow: its bodies.

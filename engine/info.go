@@ -24,10 +24,25 @@ func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInf
 
 // infoOf describes a run from its row.
 func infoOf(row backend.RunRow) workflow.RunInfo {
-	return workflow.RunInfo{Ref: workflow.RunRef{Flow: row.Flow, ID: row.ID}, Flow: row.Flow, Version: row.Version, Tick: row.Tick.UTC(),
-		Labels: row.Labels, Generation: row.Generation, PrevPin: row.PrevPin, Instance: row.Instance, Attempt: row.Attempt, Pin: row.Pin,
-		Status: row.Status, WaitingFor: waitsFor(row), NextAt: row.DueAt, Records: row.Records, Progress: row.Progress,
-		Created: row.Created, Ended: row.Ended}
+	return workflow.RunInfo{
+		Ref:        workflow.RunRef{Flow: row.Flow, ID: row.ID},
+		Flow:       row.Flow,
+		Version:    row.Version,
+		Tick:       row.Tick.UTC(),
+		Labels:     row.Labels,
+		Generation: row.Generation,
+		PrevPin:    row.PrevPin,
+		Instance:   row.Instance,
+		Attempt:    row.Attempt,
+		Pin:        row.Pin,
+		Status:     row.Status,
+		WaitingFor: waitsFor(row),
+		NextAt:     row.DueAt,
+		Records:    row.Records,
+		Progress:   row.Progress,
+		Created:    row.Created,
+		Ended:      row.Ended,
+	}
 }
 
 // waitsFor says what a run waits for, a full limit first.
@@ -73,7 +88,8 @@ func lookGap(waited time.Duration) time.Duration { return min(waited/8, maxLookG
 // it looks at every poll. A key that is not kept is refused
 // (target): between two polls another run may take it.
 func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcome, error) {
-	began := time.Now() // real time, as lookGap: it paces reads, and a test's clock may stand still
+	// real time, as lookGap: it paces reads, and a test's clock may stand still
+	began := time.Now()
 	for {
 		wake, looked := e.wake.C(), time.Now()
 		row, err := e.target(ctx, ref, "wait for the result")

@@ -50,7 +50,15 @@ func (e *Engine) noticeCreated(runs []backend.NewRun, cs []backend.Created) {
 
 // changeNotice is the notice of one status change a write answered.
 func (e *Engine) changeNotice(c journal.Change) journal.Observed {
-	o := journal.Observed{Run: c.Run, Flow: c.Flow, Version: c.Version, Instance: c.Instance, Generation: c.Generation, Attempt: c.Attempt, Status: c.Status}
+	o := journal.Observed{
+		Run:        c.Run,
+		Flow:       c.Flow,
+		Version:    c.Version,
+		Instance:   c.Instance,
+		Generation: c.Generation,
+		Attempt:    c.Attempt,
+		Status:     c.Status,
+	}
 	o.Err = hostkit.Shown(e.opt.codes, c.Status, c.Err)
 	o.Call, o.Code = hostkit.Failure(e.opt.codes, o.Err)
 	return o

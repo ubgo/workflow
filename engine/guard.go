@@ -19,9 +19,9 @@ import (
 // a panic while a run is held gives the run back after the give-back delay
 // and is logged (a panic in a hook the host called itself, such as a
 // StartInterceptor in Start, is raised to that caller); a call that hangs is
-// bounded by the lease when it honours its ctx; a second entry of an interceptor's next finds the
-// first's result. Every such call in a worker goroutine goes through guard
-// or bounded.
+// bounded by the lease when it honours its ctx; a second entry of an
+// interceptor's next finds the first's result. Every such call in a worker
+// goroutine goes through guard or bounded.
 
 // errPanicked marks a panic turned into an error.
 var errPanicked = errors.New("engine: a call panicked")
@@ -76,9 +76,9 @@ func (e *Engine) recovered(what string, then func()) {
 	}
 }
 
-// bounding is the Journal a pass is given (within leasedJournal): each call is bounded by one lease
-// and a panic is its error, so a store that hangs or panics under the
-// contract's pass ends that pass instead of holding its slot for good.
+// bounding is the Journal a pass is given (within leasedJournal): each call is
+// bounded by one lease and a panic is its error, so a store that hangs or panics
+// under the contract's pass ends that pass instead of holding its slot for good.
 type bounding struct{ e *Engine }
 
 func (b bounding) Snapshot(ctx context.Context, run journal.RunID) (s journal.Snapshot, err error) {

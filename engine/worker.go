@@ -133,7 +133,8 @@ func (e *Engine) Worker(opts ...WorkerOption) *Worker {
 	w := &Worker{e: e, opt: o, defs: map[string]map[int]workflow.Definition{}, freed: newWaker(), looped: newWaker()}
 	e.mu.Lock()
 	w.node = e.opt.node
-	if n := len(e.workers); n > 0 { // a node declares one list of flows, so a second worker is a node of its own
+	// a node declares one list of flows, so a second worker is a node of its own
+	if n := len(e.workers); n > 0 {
 		w.node = fmt.Sprintf("%s/%d", e.opt.node, n+1)
 	}
 	e.workers = append(e.workers, w)
@@ -191,8 +192,15 @@ func (w *Worker) served() map[string]backend.ServedFlow {
 		f := backend.ServedFlow{Since: w.since}
 		for v, d := range vs {
 			s := hostkit.SettingsOf(d)
-			f.Versions = append(f.Versions, backend.ServedVersion{Version: v, UpgradeFrom: d.UpgradeFrom(), ContinueFrom: d.ContinueFrom(),
-				Queue: s.Queue, Timeout: s.Timeout, SkipWhenFull: s.SkipWhenFull, Accepts: accepted(d)})
+			f.Versions = append(f.Versions, backend.ServedVersion{
+				Version:      v,
+				UpgradeFrom:  d.UpgradeFrom(),
+				ContinueFrom: d.ContinueFrom(),
+				Queue:        s.Queue,
+				Timeout:      s.Timeout,
+				SkipWhenFull: s.SkipWhenFull,
+				Accepts:      accepted(d),
+			})
 		}
 		slices.SortFunc(f.Versions, func(a, b backend.ServedVersion) int { return a.Version - b.Version })
 		out[name] = f
