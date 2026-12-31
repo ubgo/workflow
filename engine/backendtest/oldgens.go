@@ -24,6 +24,7 @@ var oldgenCases = []testCase{
 	{"oldgens/lets-its-children-go", oldgensLetGo},
 	{"oldgens/a-child-asked-for-again-is-held-again", oldgensHeldAgain},
 	{"oldgens/up-to-n-runs-and-not-counted", oldgensBound},
+	{"oldgens/a-delivery-id-goes-with-its-generation", oldgensDelivery},
 }
 
 // wantLine fails the case unless the stretch is the one line a pruned generation
@@ -59,6 +60,7 @@ func oldgensLine(t *testing.T, h Harness) {
 	c = f.claimOne("og", id)
 	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("b#0", journal.StatusDone)))
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ev#0", Signal: "ev"}}})
+	send()
 	f.wait(time.Second)
 	before := f.get(id)
 	f.prune(10)
@@ -68,7 +70,6 @@ func oldgensLine(t *testing.T, h Harness) {
 	}
 	f.wantLine(past[0], 1, 1, journal.PrunedStretch{Stood: true, Took: true})
 	f.wantLine(past[1], 2, 1, journal.PrunedStretch{})
-	send()
 	r := f.get(id)
 	f.check("the run after the prune", r, fact{"status", r.Status == journal.RunWaiting}, fact{"generation", r.Generation == 3},
 		fact{"instance", r.Instance == before.Instance && r.FirstInstance == before.FirstInstance})
@@ -269,6 +270,37 @@ func oldgensHeldAgain(t *testing.T, h Harness) {
 	if n := f.prune(10); n != 0 || f.get(kid).Attempt != 2 {
 		t.Fatalf("pruned %d runs: the child a call of the generation that runs started must stay", n)
 	}
+}
+
+// oldgensDelivery: a delivery id is a repeat in each generation after the one it
+// arrived in, until the generation that took its signal is pruned. The id of a
+// signal that no wait took stays with the signal.
+func oldgensDelivery(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.pruner()
+	id := f.createRun("og")
+	send := func(name string) {
+		f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: name, DeliveryID: name + "-1", Output: []byte(`1`)})))
+	}
+	kept := func(when string, taken, open int) {
+		t.Helper()
+		send("taken")
+		send("open")
+		if a, b := len(f.signals(id, "taken")), len(f.signals(id, "open")); a != taken || b != open {
+			t.Fatalf("%s: sent again, the run keeps %d and %d signals, want %d of the one that was taken and %d of the other", when, a, b, taken, open)
+		}
+	}
+	kept("in the first generation", 1, 1)
+	c := f.claimOne("og", id)
+	took := rec("taken#0", journal.StatusDone)
+	took.Kind, took.ID, took.Took = journal.KindWait, "taken", f.signals(id, "taken")[0].Key
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, took))
+	f.continueAsNew(c)
+	kept("in the second generation", 0, 1)
+	f.wait(time.Second)
+	f.prune(10)
+	kept("after the prune of the first", 1, 1)
+	kept("and once more", 1, 1)
 }
 
 // oldgensBound: one call thins at most N runs, and its answer counts only the

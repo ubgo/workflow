@@ -23,7 +23,8 @@ type Host interface {
 	// another one.
 	Start(ctx context.Context, req StartRequest) (RunRef, error)
 	// Deliver keeps a signal. A second delivery with the same ID to the same
-	// run is dropped, and returns nil too.
+	// run is dropped, and returns nil too, for as long as the run remembers the
+	// first (DeliveryID says how long).
 	// A ref with a Key and no ID is refused with ErrMisuse unless the key is
 	// kept, as in Wait and Cancel: a later run may hold it by now.
 	Deliver(ctx context.Context, to RunRef, d Delivery) error

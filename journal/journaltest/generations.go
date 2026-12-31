@@ -42,6 +42,7 @@ func (s *suite) ticketFlow(opts ...workflow.DefineOption) workflow.Flow[ticket, 
 var generationCases = []suiteCase{
 	{"ContinueAsNew carries its state and every untaken signal", continueAsNewCarriesSignals},
 	{"a delivery id is a repeat in every generation", deliveryIDIsARepeatInEveryGeneration},
+	{"a reset keeps the delivery ids of its generation", resetKeepsTheDeliveryIDs},
 	{"a generation keeps the run's pin unless the newer body opts in", generationKeepsThePin},
 	{"a parent's reset starts a continued child from generation 1 with its whole stream", parentResetRestartsAContinuedChild},
 	{"an operator's reset stays inside the current generation", operatorResetStaysInTheGeneration},
@@ -76,6 +77,30 @@ func deliveryIDIsARepeatInEveryGeneration(s *suite) {
 	s.mustSend("t", "event", `"a"`, "evt-a")
 	s.mustSend("t", "event", `"."`)
 	s.equal("output", done(s, fl, "t", in), "ab. g2 v1 p1")
+}
+
+// With DropSignals the signal a wait took is gone for good, and the same delivery
+// does not bring it back.
+func resetKeepsTheDeliveryIDs(s *suite) {
+	fl := s.ticketFlow()
+	in := ticket{ID: "t"}
+	for run, drop := range map[string]bool{"t1": false, "t2": true} {
+		stops(s, fl, run, in, workflow.StatusWaiting)
+		for _, e := range []string{"a", "b", "c"} {
+			s.mustSend(run, "event", fmt.Sprintf("%q", e), "evt-"+e)
+		}
+		stops(s, fl, run, in, workflow.StatusWaiting)
+		s.mustReset(run, journal.ResetRequest{From: journal.FromStart, DropSignals: drop})
+		for _, e := range []string{"a", "c"} { // of the generation before, and of this one
+			s.mustSend(run, "event", fmt.Sprintf("%q", e), "evt-"+e)
+		}
+		s.mustSend(run, "event", `"."`)
+		want := "abc. g2 v1 p1"
+		if drop {
+			want = "ab. g2 v1 p1"
+		}
+		s.equal("output of "+run, done(s, fl, run, in), want)
+	}
 }
 
 func generationKeepsThePin(s *suite) {

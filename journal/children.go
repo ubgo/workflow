@@ -137,6 +137,7 @@ func (st *RunState) offerPast(drop bool) {
 				again := r.Record
 				again.Offered = true // a wait took it in time once: it passes every SinceReached
 				st.Signals = append(st.Signals, st.stored(again, nil))
+				st.takeDelivery(p, again.DeliveryID)
 				continue
 			}
 			stay = append(stay, r)

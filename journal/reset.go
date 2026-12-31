@@ -192,4 +192,7 @@ func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 		}
 	}
 	p.Ended, p.Offerable = now, o.Continues
+	if o.Continues { // a body ran, so the stretch is in the history
+		st.leaveDeliveries(p)
+	}
 }

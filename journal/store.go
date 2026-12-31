@@ -571,20 +571,20 @@ func (s *Store) Deliver(ctx context.Context, run RunID, sig Record) ([]Change, e
 }
 
 // deliver keeps one signal. A delivery of the library's own whose record is
-// no longer current goes to the history, never to a wait.
+// no longer current goes to the history, never to a wait. One to a pruned
+// generation changes nothing.
 func (st *RunState) deliver(sig Record) error {
-	if sig.DeliveryID != "" && st.Delivered[sig.DeliveryID] {
+	if sig.DeliveryID != "" && st.hasDelivery(sig.DeliveryID) {
 		return nil
 	}
 	addr, internal := AddressOf(sig.ID)
 	if st.Status.Ended() && !internal {
 		return fmt.Errorf("%w: run %s", ErrRunEnded, st.Run)
 	}
-	if sig.DeliveryID != "" {
-		if st.Delivered == nil {
-			st.Delivered = map[string]bool{}
-		}
-		st.Delivered[sig.DeliveryID] = true
+	late := internal && (st.Status == RunCancelled || st.openCall(addr) == nil) // a done run may be reset, and its open group read again
+	of := st.generationOf(addr.Instance)
+	if late && of == 0 { // pruned: nobody reads what reaches it now
+		return nil
 	}
 	if st.SignalCount == nil {
 		st.SignalCount = map[string]int{}
@@ -598,12 +598,15 @@ func (st *RunState) deliver(sig Record) error {
 	sig.Seq = st.Seq
 	sig.Attempt = st.Attempt
 	kept := st.stored(sig, nil)
-	if internal && (st.Status == RunCancelled || st.openCall(addr) == nil) { // a done run may be reset, and its open group read again
-		if g := st.generationOf(addr.Instance); g > 0 { // else that generation is pruned: nothing reads what reaches it now
-			st.Past = append(st.Past, &PastState{Instance: addr.Instance, Generation: g, Attempt: addr.Attempt, Records: []*Stored{kept}})
+	if late {
+		p := &PastState{Instance: addr.Instance, Generation: of, Attempt: addr.Attempt, Records: []*Stored{kept}}
+		if sig.DeliveryID != "" {
+			p.Delivered = []string{sig.DeliveryID}
 		}
+		st.Past = append(st.Past, p)
 		return nil
 	}
+	st.remember(sig.DeliveryID)
 	st.Signals = append(st.Signals, kept)
 	switch st.Status {
 	case RunWaiting:

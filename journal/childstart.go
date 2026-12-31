@@ -263,10 +263,7 @@ func (c *childStart) endUnstarted(end stub, why *SavedError) error {
 	if err := deliverEnd(c.tx, child, c.req.Now); err != nil {
 		return err
 	}
-	if c.parent.Delivered == nil {
-		c.parent.Delivered = map[string]bool{}
-	}
-	c.parent.Delivered[c.mark()] = true
+	c.parent.remember(c.mark())
 	return c.unstarted()
 }
 

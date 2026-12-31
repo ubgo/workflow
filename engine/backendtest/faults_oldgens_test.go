@@ -79,5 +79,15 @@ var oldgenFaults = []fault{
 		}
 	})},
 	{"a prune of old generations has no bound", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(r *backend.PruneRequest) { r.N = 1000 }, fixed)},
+	{"a delivery id is never forgotten", []string{"oldgens/a-delivery-id-goes-with-its-generation"}, func(b *memory.Backend) on {
+		seen := map[string]bool{}
+		return on{deliver: func(ctx context.Context, id workflow.RunID, sig journal.Record) ([]journal.Change, error) {
+			if seen[sig.DeliveryID] {
+				return nil, nil
+			}
+			seen[sig.DeliveryID] = true
+			return b.Deliver(ctx, id, sig)
+		}}
+	}},
 	{"a prune counts generations", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(*backend.PruneRequest) {}, func(n int) int { return n + 1 })},
 }

@@ -58,6 +58,9 @@ type PastState struct {
 	// Declines are the counts, above 0, its requests ran under: with them a
 	// request is the key its provider saw.
 	Declines map[string]int `json:"declines,omitempty"`
+	// Delivered are the ids of the deliveries that went with the stretch: a second
+	// one with such an id is dropped until the generation is pruned.
+	Delivered []string `json:"delivered,omitempty"`
 	// Pruned is the line a pruned generation leaves in place of its Records
 	// and Children, for as long as the run's row exists (PruneOld writes it).
 	Pruned *PrunedStretch `json:"pruned,omitempty"`
@@ -158,8 +161,8 @@ type RunState struct {
 	Held        bool                   `json:"held,omitempty"`        // given back until DueAt: nothing makes it due sooner
 	Seq         int64                  `json:"seq"`                   // the last Record.Seq that was given
 	Rev         int64                  `json:"rev"`                   // the last Stored.Rev that was given
-	SignalCount map[string]int         `json:"signalCount,omitempty"` // by signal name, how many were ever kept: it numbers the next
-	Delivered   map[string]bool        `json:"delivered,omitempty"`   // every delivery id, for the run's whole life
+	SignalCount map[string]int         `json:"signalCount,omitempty"` // by signal name, how many were kept: it numbers the next
+	Delivered   map[string]bool        `json:"delivered,omitempty"`   // the delivery ids of the current generation (delivered.go)
 	Groups      map[string]*GroupState `json:"groups,omitempty"`      // by the key of the Call or Spawn record
 	Children    []ChildLink            `json:"children,omitempty"`    // the children of the current calls
 	Parent      *Parent                `json:"parent,omitempty"`      // the call that started the run, nil when none did

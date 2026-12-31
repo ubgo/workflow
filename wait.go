@@ -335,6 +335,12 @@ func (f sendFunc) sendOpt(d *Delivery) error { return f(d) }
 // DeliveryID names a delivery: a second one with the same id to the same run
 // is dropped, and Send returns nil. Use the sender's own event id, so a
 // redelivered webhook is kept once. It follows the run key rules.
+//
+// The run remembers the id while it keeps the signal, and then for as long as
+// the history of the generation whose wait took it. Only a run that goes on with
+// ContinueAsNew on an engine with a Retention forgets one: when that generation
+// ended longer ago than the retention. After that the same id is a new signal,
+// so set a Retention longer than your sender repeats itself.
 func DeliveryID(id string) SendOption {
 	return sendFunc(func(d *Delivery) error {
 		d.ID = id

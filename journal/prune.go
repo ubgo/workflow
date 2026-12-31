@@ -103,8 +103,9 @@ type Below struct {
 
 // PruneOld leaves a line in place of each generation of a live run that ended
 // by continuing before the time, unless a run below it is not final or an older
-// attempt needs it. It changes st alone; the backend deletes the rest in the
-// same write.
+// attempt needs it. The run forgets the ids of the deliveries that went with the
+// generation: another one with such an id is kept as a new signal. It changes st
+// alone; the backend deletes the rest in the same write.
 func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 	var out PrunedPast
 	if oldest := st.OldestGeneration(); st.Status.Stopped() || oldest.IsZero() || !oldest.Before(before) {
@@ -176,6 +177,11 @@ func (st *RunState) leaveLines(i int, gen []int, stood map[[2]int]bool, below fu
 	took := st.Past[i].hasTakenSignals()
 	for _, j := range gen {
 		p := st.Past[j]
+		for _, r := range p.Records { // no other end is sent under this name
+			if _, internal := AddressOf(r.Record.ID); internal {
+				delete(st.SignalCount, r.Record.ID)
+			}
+		}
 		links[p.Attempt] = append(links[p.Attempt], p.Children...)
 		if _, ok := at[p.Attempt]; !ok {
 			at[p.Attempt] = j

@@ -206,7 +206,7 @@ var Figures = workflow.NewSignal[int]("figures")
 
 ## How an answer reaches a run
 
-With `RunInline` it is the `Answers` function, as above. When runs live on a server, your web handler calls [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) with the run, the signal and the value. The host keeps the signal, wakes the run, and a worker goes on with it. A [`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID), such as the id of a webhook, makes a second delivery of the same message count once. [Workers and storage](../start/workers.md) shows such a host. The flow does not change.
+With `RunInline` it is the `Answers` function, as above. When runs live on a server, your web handler calls [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) with the run, the signal and the value. The host keeps the signal, wakes the run, and a worker goes on with it. A [`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID), such as the id of a webhook, makes a second delivery of the same message count once. The run remembers the id as long as [its history](#runs-that-live-for-months) of the time the signal was taken. [Workers and storage](../start/workers.md) shows such a host. The flow does not change.
 
 A signal the flow does not list in `Accepts` is refused where it is sent, by a program that has the flow. A program with only a `Ref` [asks when it starts](../start/production.md#when-the-web-server-is-a-program-of-its-own). A flow that waits for one it forgot to list fails at the wait and says so:
 
@@ -353,6 +353,8 @@ stopped after 26 months: moving abroad (generation 3)
 | the signals that no wait has taken | the variables of the function, but for the input |
 | the version of the code it started on ([Versions](versions.md)) | the count of calls: the first `charge` is `charge#0` again |
 | the labels, and the deadline of a `Timeout` given to `Define` | |
+
+With [`Retention`](../start/production.md#retention) the history of a generation goes too, once it ended longer ago than that, though the run lives on. With it go the ids of the signals that its waits took: a webhook that comes again after that counts as a new one. A signal that no wait has taken keeps its id. So let the retention be longer than your sender repeats itself. A month is plenty.
 
 `self` is a [`Ref`](https://pkg.go.dev/github.com/ubgo/workflow#Ref): a flow cannot use its own variable while it is being defined, so it names itself. [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info)`(ctx).Generation` counts from 1.
 

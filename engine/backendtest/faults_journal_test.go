@@ -29,7 +29,7 @@ var journalFaults = []fault{
 	})},
 	{"records read in no order", []string{"journal/records-in-order-inputs-apart"}, snapshot(func(s *journal.Snapshot) { slices.Reverse(s.Records) })},
 	{"a record's input is lost", []string{"journal/records-in-order-inputs-apart"}, always(on{nothing: "Input"})},
-	{"a repeated delivery is kept", []string{"journal/deliver-repeat-dropped", "create/first-signal-is-kept"}, always(on{signal: func(r *journal.Record) { r.DeliveryID = "" }})},
+	{"a repeated delivery is kept", []string{"journal/deliver-repeat-dropped", "create/first-signal-is-kept", "oldgens/a-delivery-id-goes-with-its-generation"}, always(on{signal: func(r *journal.Record) { r.DeliveryID = "" }})},
 	{"a signal wakes a stopped run", []string{"journal/signal-to-a-stopped-run"}, func(b *memory.Backend) on {
 		return on{deliver: func(ctx context.Context, id workflow.RunID, sig journal.Record) ([]journal.Change, error) {
 			_, err := b.Deliver(ctx, id, sig)
