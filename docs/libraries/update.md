@@ -120,7 +120,7 @@ Each question makes two saved calls in the history. A cart that is asked thousan
 ## Pitfalls
 
 - **The signal is not in `Accepts`.** Then the send is refused, as with any signal.
-- **Encrypted payloads.** `Ask` reads the answer as plain JSON. With a codec that encrypts, it returns a decode error, although the flow did the work. Use a plain signal there, and read the result in another way.
+- **Encrypted payloads.** `Ask` opens the answer with the codec of the engine you give to `history.Of`. So the program that asks needs the same [`engine.Codec`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Codec) and the same keys as the workers. Without them `Ask` sends nothing, and its error says so. A program that must not have the keys can use a plain signal.
 - **Work with an effect in the reply.** The function of `Reply` may run twice when a worker dies in it, like any `workflow.Run`. Charge a card in a `Do` before you reply.
 
 ## Next

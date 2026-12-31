@@ -1,14 +1,19 @@
 package libtest_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	workflow "github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
@@ -57,16 +62,18 @@ func init() {
 // engineRig is the real engine on the memory backend, both on one fake clock,
 // with a worker for cart and ticket running until the test ends. moved gets one
 // for each generation a run left.
-func engineRig(t *testing.T) (ctx context.Context, eng *engine.Engine, moved <-chan struct{}) {
+func engineRig(t *testing.T, opts ...engine.Option) (ctx context.Context, eng *engine.Engine, moved <-chan struct{}) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	fk := clock.NewFake(time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC))
 	next := make(chan struct{}, 9)
-	eng = engine.New(memory.New(memory.WithClock(fk)), engine.Clock(fk), engine.Poll(10*time.Millisecond), engine.Observe(func(o journal.Observed) {
+	watch := engine.Observe(func(o journal.Observed) {
 		if o.Status == journal.RunContinued {
 			next <- struct{}{}
 		}
-	}))
+	})
+	opts = append([]engine.Option{engine.Clock(fk), engine.Poll(10 * time.Millisecond), watch}, opts...)
+	eng = engine.New(memory.New(memory.WithClock(fk)), opts...)
 	w := eng.Worker()
 	if err := w.Register(cart, ticket); err != nil {
 		t.Fatal(err)
@@ -139,5 +146,119 @@ func TestAskOnTheEngineAfterContinueAsNew(t *testing.T) {
 	}
 	if now.Generation != 2 || slices.ContainsFunc(now.Records, func(r journal.Record) bool { return r.Kind == journal.KindRun }) {
 		t.Fatalf("the run is in generation %d with records %+v, want generation 2 and no reply", now.Generation, now.Records)
+	}
+}
+
+// sealing is a codec that encrypts, with key as its one key.
+func sealing(t *testing.T, id string, key byte) workflow.Codec {
+	t.Helper()
+	c, err := codec.Encrypted(codec.JSON(), codec.Keys{
+		Seal: []codec.Key{{ID: id, Secret: bytes.Repeat([]byte{key}, 32)}},
+		Hash: []codec.Key{{ID: "h", Secret: bytes.Repeat([]byte{key + 1}, 32)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// On an engine that encrypts its payloads Ask gets its reply too, from the run's
+// generation and from one that ended.
+func TestAskOnAnEngineThatEncrypts(t *testing.T) {
+	ctx, eng, moved := engineRig(t, engine.Codec(sealing(t, "k1", 1)))
+	h, err := cart.Start(ctx, eng, 1, workflow.Key("alice"), workflow.Labels(map[string]string{"shop": "north"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := update.Ask[int, int](ctx, history.Of(eng), h.Ref(), add, 4, update.Poll(time.Millisecond))
+	if err != nil || got != 4 {
+		t.Fatalf("ask: %d %v, want 4", got, err)
+	}
+	long, err := ticket.Start(ctx, eng, 2, workflow.Key("bob"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = update.Ask[int, int](ctx, movedEngine{history.Of(eng), moved}, long.Ref(), add, 4, update.Poll(time.Millisecond))
+	if err != nil || got != 40 {
+		t.Fatalf("ask of a run that went on in a new generation: %d %v, want 40", got, err)
+	}
+}
+
+// countsSends is an engine that counts what is sent through it.
+type countsSends struct {
+	history.Host
+	sent int
+}
+
+func (c *countsSends) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
+	c.sent++
+	return c.Host.Deliver(ctx, to, d)
+}
+
+// A program that cannot read the replies of an encrypted run is told before it sends
+// anything: the run would act on the request, and nobody would know the answer.
+func TestAskSendsNothingWhenTheReplyCouldNotBeRead(t *testing.T) {
+	ctx, eng, _ := engineRig(t, engine.Codec(sealing(t, "k1", 1)))
+	h, err := cart.Start(ctx, eng, 1, workflow.Key("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostOf := func(c ...engine.Option) *countsSends {
+		return &countsSends{Host: history.Of(engine.New(eng.Backend(), c...))}
+	}
+	whole := func(h *countsSends) update.Asker { return h }
+	bare := func(h *countsSends) update.Asker { return struct{ update.Asker }{h} }
+	for name, c := range map[string]struct {
+		host  *countsSends
+		wrap  func(*countsSends) update.Asker
+		wants error
+	}{
+		"no codec":                  {hostOf(), whole, workflow.ErrDecode},
+		"another key":               {hostOf(engine.Codec(sealing(t, "k2", 7))), whole, workflow.ErrDecode},
+		"a host that opens nothing": {&countsSends{Host: history.Of(eng)}, bare, workflow.ErrUnsupported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := update.Ask[int, int](ctx, c.wrap(c.host), h.Ref(), add, 4)
+			if !errors.Is(err, c.wants) || !strings.Contains(err.Error(), "nothing was sent") {
+				t.Errorf("%v, want %v and that nothing was sent", err, c.wants)
+			}
+			if c.host.sent != 0 {
+				t.Errorf("%d requests were sent", c.host.sent)
+			}
+		})
+	}
+}
+
+// awayKeys is a codec whose key service does not answer the first times it is asked
+// to open the reply of a run.
+type awayKeys struct {
+	workflow.Codec
+	away atomic.Int32
+}
+
+func (c *awayKeys) Unmarshal(ctx context.Context, info workflow.CodecInfo, b []byte, v any) error {
+	if info.Payload == journal.PayloadOutput && strings.HasPrefix(info.Key, "reply-") && c.away.Add(-1) >= 0 {
+		return fmt.Errorf("the key service: %w", context.DeadlineExceeded)
+	}
+	return c.Codec.Unmarshal(ctx, info, b, v)
+}
+
+// While the key service does not answer Ask looks again, since the reply is there.
+func TestAskWaitsForTheKeyService(t *testing.T) {
+	sealed := sealing(t, "k1", 1)
+	ctx, eng, _ := engineRig(t, engine.Codec(sealed))
+	h, err := cart.Start(ctx, eng, 1, workflow.Key("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := &awayKeys{Codec: sealed}
+	keys.away.Store(3)
+	page := history.Of(engine.New(eng.Backend(), engine.Codec(keys)))
+	got, err := update.Ask[int, int](ctx, page, h.Ref(), add, 4, update.Poll(time.Millisecond))
+	if err != nil || got != 4 {
+		t.Fatalf("ask: %d %v, want 4", got, err)
+	}
+	if left := keys.away.Load(); left >= 0 {
+		t.Fatalf("the key service was away for %d more times: the test proves nothing", left+1)
 	}
 }

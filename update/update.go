@@ -40,6 +40,12 @@ type allExporter interface {
 	ExportAll(ctx context.Context, ref workflow.RunRef) ([]journal.View, error)
 }
 
+// payloadOpener is the optional ability to open what the codec of the host
+// sealed, which history.Of(eng) has.
+type payloadOpener interface {
+	OpenPayload(ctx context.Context, codec string, info journal.CodecInfo, b []byte) ([]byte, error)
+}
+
 // ErrNoReply means that the run stopped (ended, failed or changed), started
 // again, or moved on where Ask cannot follow it, without answering the request;
 // or that a reset sent its reply to history. In that last case the run may still take
@@ -93,9 +99,10 @@ func replyID(request string) string { return "reply-" + request }
 // at once. A run that stops just after that look keeps the request, so a later
 // reset or resume may still act on it.
 //
-// Replies are read as JSON. On a host whose codec encrypts payloads
-// (codec.Encrypted) a reply is a workflow.ErrDecode error, though the run already
-// acted on the request, so asking again acts on it twice.
+// A reply that was encrypted (codec.Encrypted) is opened with the codec of the
+// engine. An engine without that codec, or without the run's key, could not read it:
+// Ask then says so and sends nothing. While a key service does not answer, Ask asks
+// it again until ctx ends.
 //
 // Inside a call, a try that runs again asks the same request and gets its reply,
 // in whichever generation answered it. Two equal questions to one run in one call
@@ -123,6 +130,9 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	if before.Status.Stopped() {
 		return zero, fmt.Errorf("%w: run %s is %s", ErrNoReply, before.Run, before.Status)
 	}
+	if err := canOpen(ctx, h, before); err != nil {
+		return zero, err
+	}
 	if err := workflow.Send(ctx, h, to, sig, Request[Q]{ID: id, Body: q}, send...); errors.Is(err, workflow.ErrRunEnded) { // since the look above
 		return zero, fmt.Errorf("%w: %w", ErrNoReply, err)
 	} else if err != nil {
@@ -132,16 +142,49 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	t := time.NewTimer(poll)
 	defer t.Stop()
 	for {
-		if a, found, err := request.readReply(ctx); found || err != nil {
+		a, found, err := request.readReply(ctx)
+		locked := found && journal.Temporary(err) // it is there, and the key service does not answer now
+		if (found || err != nil) && !locked {
 			return a, err
 		}
 		t.Reset(poll)
 		select {
 		case <-ctx.Done():
+			if locked {
+				return zero, errors.Join(ctx.Err(), err)
+			}
 			return zero, ctx.Err()
 		case <-t.C:
 		}
 	}
+}
+
+// canOpen refuses a host that cannot read what this run saves: the run would act on
+// the request, and nobody could read its reply. It tries the run's input, which the
+// workers can read.
+func canOpen(ctx context.Context, h Asker, v journal.View) error {
+	_, err := open(ctx, h, v, v.InputCodec, "", journal.PayloadInput, v.Input)
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("update: nothing was sent, since the reply could not be read: %w", err)
+}
+
+// open is the plain JSON of a payload of v, which the codec of that name wrote.
+func open(ctx context.Context, h Asker, v journal.View, codec, key string, what journal.Payload, b []byte) ([]byte, error) {
+	if codec == "" || codec == journal.JSONCodec {
+		return b, nil
+	}
+	o, ok := h.(payloadOpener)
+	if !ok {
+		return nil, fmt.Errorf("%w: codec %q wrote it, and this host opens no payloads: use history.Of(eng)", workflow.ErrUnsupported, codec)
+	}
+	info := journal.CodecInfo{Run: v.Run, RunKey: v.Key, Flow: v.Flow, Key: key, Payload: what, Labels: v.Labels}
+	plain, err := o.OpenPayload(ctx, codec, info, b)
+	if err != nil && !journal.Temporary(err) && !errors.Is(err, workflow.ErrUnsupported) {
+		return nil, fmt.Errorf("%w: %w", workflow.ErrDecode, err)
+	}
+	return plain, err
 }
 
 // pendingRequest is one request of Ask, while its reply is looked for.
@@ -160,7 +203,7 @@ type pendingRequest[A any] struct {
 // generation is kept, so a request sent again would be dropped and never answered;
 // a host that cannot read ended generations cannot rule that out, so Ask refuses.
 func (p pendingRequest[A]) findEarlierReply(ctx context.Context, before journal.View) (A, bool, error) {
-	if a, found, err := findReply[A](before, p.reply); found || err != nil || !p.maybeSent || before.Generation <= 1 {
+	if a, found, err := findReply[A](ctx, p.h, before, p.reply); found || err != nil || !p.maybeSent || before.Generation <= 1 {
 		return a, found, err
 	}
 	var zero A
@@ -173,7 +216,7 @@ func (p pendingRequest[A]) findEarlierReply(ctx context.Context, before journal.
 		return zero, false, err
 	}
 	for _, g := range views {
-		if a, found, err := findReply[A](g, p.reply); found || err != nil {
+		if a, found, err := findReply[A](ctx, p.h, g, p.reply); found || err != nil {
 			return a, found, err
 		}
 	}
@@ -199,7 +242,7 @@ func (p pendingRequest[A]) readReply(ctx context.Context) (A, bool, error) {
 			// A request not taken yet moved into the new generation: a
 			// reply already there is returned; Ask waits no longer, since
 			// it cannot tell whether an ended generation answered.
-			if a, found, err := findReply[A](v, p.reply); found || err != nil {
+			if a, found, err := findReply[A](ctx, p.h, v, p.reply); found || err != nil {
 				return a, found, err
 			}
 			return zero, false, fmt.Errorf("%w: run %s continued as new, and this host cannot read its ended generations", ErrNoReply, v.Run)
@@ -212,7 +255,7 @@ func (p pendingRequest[A]) readReply(ctx context.Context) (A, bool, error) {
 		if g.Generation < p.sentIn {
 			continue
 		}
-		if a, found, err := findReply[A](g, p.reply); found || err != nil {
+		if a, found, err := findReply[A](ctx, p.h, g, p.reply); found || err != nil {
 			return a, found, err
 		}
 		// A reply an attempt saved before a reset ended it is history.
@@ -231,7 +274,7 @@ func (p pendingRequest[A]) readReply(ctx context.Context) (A, bool, error) {
 
 // findReply looks for the reply among a generation's current records: one an
 // older attempt saved is history.
-func findReply[A any](v journal.View, want string) (A, bool, error) {
+func findReply[A any](ctx context.Context, h Asker, v journal.View, want string) (A, bool, error) {
 	var a A
 	for _, r := range v.Records {
 		if r.Kind != journal.KindRun || r.ID != want {
@@ -239,10 +282,11 @@ func findReply[A any](v journal.View, want string) (A, bool, error) {
 		}
 		switch r.Status {
 		case journal.StatusDone:
-			if c := r.OutputCodec(); c != journal.JSONCodec {
-				return a, true, fmt.Errorf("%w: reply %s is sealed by codec %q, which Ask does not open", workflow.ErrDecode, want, c)
+			plain, err := open(ctx, h, v, r.OutputCodec(), r.Key, journal.PayloadOutput, r.Output)
+			if err != nil {
+				return a, true, fmt.Errorf("reply %s, which the run has given: %w", want, err)
 			}
-			if err := json.Unmarshal(r.Output, &a); err != nil {
+			if err := json.Unmarshal(plain, &a); err != nil {
 				return a, true, fmt.Errorf("%w: reply %s: %v", workflow.ErrDecode, want, err)
 			}
 			return a, true, nil

@@ -63,6 +63,15 @@ func (e *Engine) Sealed(seal.Token) {}
 // engine/history, engine/limits and engine/versions.
 func (e *Engine) Backend() backend.Backend { return e.be }
 
+// OpenPayload returns the plain JSON of b, a payload read from a history, which the
+// codec of that name wrote; info says whose it is, as in journal.CodecInfo. It
+// opens what the codec of this engine can, and is for a library that reads
+// histories, such as package update. The error is that of the codec, when the
+// payload does not open or a key is missing.
+func (e *Engine) OpenPayload(ctx context.Context, codec string, info journal.CodecInfo, b []byte) ([]byte, error) {
+	return hostkit.Open(ctx, e.opt.codec, codec, info, b)
+}
+
 // Has reports whether the backend has an optional ability. Ask it before an
 // operation that needs one, such as a button on an admin page; the operation
 // itself returns ErrUnsupported when the ability is missing.

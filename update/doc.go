@@ -23,6 +23,9 @@
 //
 //	total, err := update.Ask[Item, int](ctx, history.Of(eng), cart, Add, item)
 //
+// Encrypted payloads (codec.Encrypted) need nothing more: the engine that history.Of
+// is given opens the answer with its codec.
+//
 // The answer is a saved call of the run, with the id "reply-" and the id of the
 // request. So it is worked out once, and Ask finds it by reading the history of
 // the run again and again (see [Poll]) until it is there. Give ctx a deadline: a
@@ -47,8 +50,11 @@
 //   - [ErrReplyFailed]: the flow answered with an error.
 //   - [ErrNoReply]: the run stopped or started again without an answer. It may
 //     still have acted on the request.
-//   - workflow.ErrDecode: the answer does not fit the type, or the store encrypts
-//     its payloads, which Ask does not open. The flow did act on the request.
+//   - workflow.ErrDecode: the answer does not fit the type, and the flow did act on
+//     the request.
+//   - "nothing was sent": the runs are encrypted, and this program has not the codec
+//     or the key of its workers. Give its engine the same engine.Codec, or send a plain
+//     signal and read the result in another way.
 //   - The error of ctx: no answer in time. The request stays with the run, which
 //     may still act on it.
 //

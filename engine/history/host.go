@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -35,4 +36,17 @@ func (h Host) Export(ctx context.Context, ref workflow.RunRef) (journal.View, er
 // with the same errors.
 func (h Host) ExportAll(ctx context.Context, ref workflow.RunRef) ([]journal.View, error) {
 	return All(ctx, h.be, ref)
+}
+
+// OpenPayload returns the plain JSON of a payload of a history, as
+// engine.Engine.OpenPayload does. An engine without that method gives
+// ErrUnsupported.
+func (h Host) OpenPayload(ctx context.Context, codec string, info journal.CodecInfo, b []byte) ([]byte, error) {
+	o, ok := h.Host.(interface {
+		OpenPayload(ctx context.Context, codec string, info journal.CodecInfo, b []byte) ([]byte, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("%w: this host does not open payloads", workflow.ErrUnsupported)
+	}
+	return o.OpenPayload(ctx, codec, info, b)
 }
