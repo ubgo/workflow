@@ -20,7 +20,7 @@ func TestEveryErrorIsOnThePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apart := []string{"legacy", "examples", "bench", "internal", "testdata", "enginetest", "libtest", "x"}
+	apart := []string{"examples", "bench", "internal", "testdata", "enginetest", "libtest", "x"}
 	found := map[string]string{} // the name on the page, and where it is declared
 	err = filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
 		switch {

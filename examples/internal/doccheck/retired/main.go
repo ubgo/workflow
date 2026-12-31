@@ -8,8 +8,8 @@
 // The names are in names.txt and the phrases in phrases.txt, beside this file.
 // In a Go file only the comments are read. A sentence that says "v0.2" is
 // about that version and is passed over, and so is a page that says it still
-// describes v0.2. The guide for moving, the changelog and legacy/ are left
-// out by the task that names the files.
+// describes v0.2. The guide for moving and the changelog are left out by
+// the task that names the files.
 //
 // Usage: go run ./examples/internal/doccheck/retired FILE...
 // It exits 1 and prints file:line: name for every hit.

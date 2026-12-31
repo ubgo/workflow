@@ -1,3 +1,0 @@
-func WithStatusPoll(interval time.Duration) Option {
-	return func(m *Manager) { m.pollEvery = interval }
-}

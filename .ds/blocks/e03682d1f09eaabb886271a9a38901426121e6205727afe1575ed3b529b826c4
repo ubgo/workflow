@@ -1,4 +1,0 @@
-type MemoryLog struct {
-	mu      sync.Mutex
-	entries []logEntry
-}

@@ -1,5 +1,0 @@
-type MemoryCircuit struct {
-	clk      clock.Clock
-	mu       sync.Mutex
-	circuits map[string]*circuit
-}

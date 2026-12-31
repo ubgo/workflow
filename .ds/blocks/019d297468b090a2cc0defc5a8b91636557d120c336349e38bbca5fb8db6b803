@@ -1,3 +1,0 @@
-type SchemaTooNewError struct {
-	Unknown []string
-}

@@ -1,3 +1,0 @@
-func DefaultBatchCoordinatorRetry() *workflow.RetryPolicy {
-	return &workflow.RetryPolicy{Max: 10, Backoff: workflow.Backoff{Initial: 2 * time.Second, Factor: 2, Max: 2 * time.Minute}}
-}

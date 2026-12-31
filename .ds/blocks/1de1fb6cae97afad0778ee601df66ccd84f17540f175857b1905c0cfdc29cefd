@@ -1,3 +1,0 @@
-type HealthChecker interface {
-	Health(ctx context.Context) HealthReport
-}

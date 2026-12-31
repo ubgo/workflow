@@ -1,3 +1,0 @@
-func (u *UniqueStore) Migrate(ctx context.Context) error {
-	return u.st.migrate(ctx, u.st.uniqueMigrations())
-}

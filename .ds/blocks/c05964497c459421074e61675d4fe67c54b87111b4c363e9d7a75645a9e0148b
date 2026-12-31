@@ -1,3 +1,0 @@
-func (a *Admin) Health(ctx context.Context) workflow.HealthReport {
-	return workflow.CheckHealth(ctx, a.c)
-}

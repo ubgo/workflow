@@ -1,1 +1,0 @@
-const DefaultStartWhenPoll = time.Second

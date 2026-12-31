@@ -1,1 +1,0 @@
-func WithoutLegacyMigrationLock() Option { return func(cl *Client) { cl.noLegacyLock = true } }

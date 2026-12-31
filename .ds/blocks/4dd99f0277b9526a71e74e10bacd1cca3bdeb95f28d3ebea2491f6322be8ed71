@@ -1,3 +1,0 @@
-type Pruner interface {
-	Prune(ctx context.Context, f PruneFilter) (int, error)
-}

@@ -1,3 +1,0 @@
-type SecretDetector interface {
-	Detect(job Job) []SecretFinding
-}

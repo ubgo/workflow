@@ -1,1 +1,0 @@
-	CapScheduleList = defineCap(32, "ScheduleList")

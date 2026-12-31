@@ -1,3 +1,0 @@
-func (c *Client) Migrate(ctx context.Context) error {
-	return c.st.auto(ctx, c.LegacyLedgers(), c.Contributions()...)
-}

@@ -1,8 +1,0 @@
-func allDone(steps map[string]stepRow) bool {
-	for _, s := range steps {
-		if s.status != stepSucceeded && s.status != stepCancelled {
-			return false
-		}
-	}
-	return len(steps) > 0
-}

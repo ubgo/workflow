@@ -1,1 +1,0 @@
-const drainRunSettle = 2 * time.Second

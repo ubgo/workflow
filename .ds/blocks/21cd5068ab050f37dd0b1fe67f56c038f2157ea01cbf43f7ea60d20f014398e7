@@ -1,3 +1,0 @@
-type TickNotifier interface {
-	OnTick(fn TickObserver) error
-}

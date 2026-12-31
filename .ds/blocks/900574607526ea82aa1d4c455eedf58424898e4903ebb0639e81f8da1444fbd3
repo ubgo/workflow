@@ -1,1 +1,0 @@
-const LabelReplay = workflow.LabelPrefixInternal + "replay"

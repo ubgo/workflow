@@ -1,4 +1,0 @@
-type UniqueStore struct {
-	rdb  goredis.UniversalClient
-	base string
-}

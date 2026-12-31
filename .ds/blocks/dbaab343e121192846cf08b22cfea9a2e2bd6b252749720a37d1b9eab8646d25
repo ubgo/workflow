@@ -1,3 +1,0 @@
-func ApproveRun(ctx context.Context, c Client, ref RunRef, by, note string) error {
-	return answerRun(ctx, c, ref, Decision{Approved: true, By: by, Note: note})
-}

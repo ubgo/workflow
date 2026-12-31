@@ -1,1 +1,0 @@
-type MachineGuard[D any] func(m MachineCtx[D]) bool

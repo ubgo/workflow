@@ -1,1 +1,0 @@
-func (c *Client) MigrateConfig() migrate.Config { return c.st.migrateConfig(c.LegacyLedgers()) }

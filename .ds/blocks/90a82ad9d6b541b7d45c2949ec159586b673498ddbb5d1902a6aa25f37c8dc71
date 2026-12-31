@@ -1,4 +1,0 @@
-type MemoryBuckets struct {
-	mu      sync.Mutex
-	buckets map[string]bucketLevel
-}

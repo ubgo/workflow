@@ -1,3 +1,0 @@
-type AuditSink interface {
-	Record(ctx context.Context, e AuditEntry) error
-}

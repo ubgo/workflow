@@ -1,8 +1,0 @@
-func ConcurrencyScoped(wf Workflow) bool {
-	for _, l := range wf.ConcurrencyLimits {
-		if l.Scope != "" {
-			return true
-		}
-	}
-	return false
-}

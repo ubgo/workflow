@@ -1,1 +1,0 @@
-type labelCarrier struct{ labels map[string]string }

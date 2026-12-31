@@ -1,4 +1,0 @@
-type MemoryStore struct {
-	mu      sync.Mutex
-	batches map[ID]State
-}

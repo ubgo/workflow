@@ -1,1 +1,0 @@
-const MaxProgressData = 64 << 10

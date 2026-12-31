@@ -1,3 +1,0 @@
-type SecretRef struct {
-	Ref string `json:"secret_ref"`
-}

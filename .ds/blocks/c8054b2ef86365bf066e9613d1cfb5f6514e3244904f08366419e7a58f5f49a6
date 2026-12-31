@@ -1,1 +1,0 @@
-func DefaultIDGenerator() (string, error) { return randomID("obx"), nil }

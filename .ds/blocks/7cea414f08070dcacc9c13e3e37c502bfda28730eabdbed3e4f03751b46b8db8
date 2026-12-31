@@ -1,1 +1,0 @@
-func CanForceFail(st Status) bool { return !st.IsTerminal() }

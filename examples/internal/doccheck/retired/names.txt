@@ -1,6 +1,6 @@
 # Exported names of v0.2 that v0.3 does not have, one per line. A name with
 # its package is one whose word is in use in v0.3 or in plain English, so only
-# the two together are old. The list was made once from the code in legacy/ and
+# the two together are old. The list was made once from the code of v0.2 and
 # v0.2 does not change; a name that comes back in a later version leaves it.
 ActionCancelStep
 ActionCapabilities

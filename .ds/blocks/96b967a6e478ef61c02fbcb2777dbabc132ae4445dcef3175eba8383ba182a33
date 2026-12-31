@@ -1,3 +1,0 @@
-type Router interface {
-	Region(ctx context.Context, job workflow.Job) (string, error)
-}

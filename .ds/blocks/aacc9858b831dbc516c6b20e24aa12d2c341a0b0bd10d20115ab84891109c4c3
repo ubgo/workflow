@@ -1,1 +1,0 @@
-func (b Builder) Weekdays() Builder { return b.withDow("Weekdays()", "1-5") }

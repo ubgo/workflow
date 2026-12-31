@@ -1,4 +1,0 @@
-func (o *Outbox) Contribution() migrate.Contribution {
-	b := decl.Builder{Engine: o.engine, Schema: o.schema, Prefix: o.prefix}
-	return migrate.Contribution{Owner: o.ownerName(), Generation: Generation, Tables: []migrate.Table{b.Build(table())}, Renames: b.Renames(table())}
-}

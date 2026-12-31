@@ -1,3 +1,0 @@
-func Reject(ctx context.Context, c Client, key, by, note string) error {
-	return answerApproval(ctx, c, key, Decision{Approved: false, By: by, Note: note})
-}

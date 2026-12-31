@@ -1,1 +1,0 @@
-func EndRuns() Plugin { return endRunsPlugin{} }

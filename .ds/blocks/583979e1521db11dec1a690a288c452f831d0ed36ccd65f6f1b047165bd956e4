@@ -1,1 +1,0 @@
-const DefaultFailedSettle = 5 * time.Second

@@ -1,1 +1,0 @@
-const DefaultBatchCoordinatorMaxInput = 2 << 20

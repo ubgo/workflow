@@ -1,1 +1,0 @@
-func DoneEvent(state string) string { return "done.state." + state }

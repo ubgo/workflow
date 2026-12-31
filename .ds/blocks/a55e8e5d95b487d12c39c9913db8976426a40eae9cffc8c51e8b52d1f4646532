@@ -1,1 +1,0 @@
-var ErrConstraint = errors.New("workflow: constraint violated")

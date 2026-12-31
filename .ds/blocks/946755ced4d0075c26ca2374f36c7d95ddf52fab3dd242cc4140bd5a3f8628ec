@@ -1,1 +1,0 @@
-type ArchiveFunc func(ctx context.Context, runs []FinishedRun) error

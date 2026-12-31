@@ -1,1 +1,0 @@
-func (c *Client) DB() *sql.DB { return c.st.db }

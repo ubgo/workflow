@@ -1,1 +1,0 @@
-const DefaultAwaitPoll = 500 * time.Millisecond

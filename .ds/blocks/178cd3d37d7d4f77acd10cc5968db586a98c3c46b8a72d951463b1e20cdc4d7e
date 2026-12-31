@@ -1,3 +1,0 @@
-func WithStaleAfter(d time.Duration) ReconcileOption {
-	return func(r *Reconciler) error { return positive("WithStaleAfter", d, &r.staleAfter) }
-}

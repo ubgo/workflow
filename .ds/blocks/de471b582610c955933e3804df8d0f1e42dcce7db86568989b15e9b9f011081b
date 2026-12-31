@@ -1,1 +1,0 @@
-func WithMigrationLedger(table string) Option { return func(cl *Client) { cl.ledgerTable = table } }

@@ -1,4 +1,0 @@
-type MapRunsError struct {
-	Name   string
-	Result MapRunsResult
-}

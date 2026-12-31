@@ -1,1 +1,0 @@
-type DeadFunc func(ctx context.Context, e DeadEntry, cause error)

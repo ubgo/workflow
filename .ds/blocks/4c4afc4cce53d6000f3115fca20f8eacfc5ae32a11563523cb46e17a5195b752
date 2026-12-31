@@ -1,4 +1,0 @@
-type DebounceStore struct {
-	st  *store
-	clk clock.Clock
-}

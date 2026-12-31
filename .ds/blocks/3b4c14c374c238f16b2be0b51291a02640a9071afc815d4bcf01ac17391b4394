@@ -1,4 +1,0 @@
-type LineageStore struct {
-	rdb  goredis.UniversalClient
-	base string
-}

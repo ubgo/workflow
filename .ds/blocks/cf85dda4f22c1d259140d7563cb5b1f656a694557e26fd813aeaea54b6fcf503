@@ -1,1 +1,0 @@
-const DefaultSuspendPoll = 5 * time.Second

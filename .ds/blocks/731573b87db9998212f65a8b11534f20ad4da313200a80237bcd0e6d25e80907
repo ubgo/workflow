@@ -1,4 +1,0 @@
-type ScheduleTarget struct {
-	ID  ScheduleID
-	All bool
-}

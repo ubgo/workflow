@@ -1,1 +1,0 @@
-func RuleOneFailedOf(kind string) TriggerRule { return TriggerRule(ruleFailedPrefix + kind) }

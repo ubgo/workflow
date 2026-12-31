@@ -1,3 +1,0 @@
-type Signer interface {
-	Headers(id string, body []byte) http.Header
-}

@@ -1,3 +1,0 @@
-type Caps struct {
-	w [capWords]uint64
-}

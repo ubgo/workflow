@@ -1,3 +1,0 @@
-type ManyEnqueuer interface {
-	EnqueueMany(ctx context.Context, jobs []workflow.Job) ([]workflow.RunRef, error)
-}

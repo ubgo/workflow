@@ -1,3 +1,0 @@
-type RunForker interface {
-	ForkRun(ctx context.Context, ref RunRef, step string, opts ForkOptions) (RunRef, error)
-}

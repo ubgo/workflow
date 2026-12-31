@@ -5,8 +5,6 @@ go 1.25.0
 // module under its own minimum.
 toolchain go1.27.4
 
-// ./legacy is left out on purpose: it is v0.2, kept aside and built only
-// through its own legacy/go.work.
 use (
 	.
 	// ./engine/libtest is test-only: it runs the L4 libraries on the real

@@ -1,3 +1,0 @@
-type ScheduleTriggerer interface {
-	TriggerSchedule(ctx context.Context, id ScheduleID) (RunRef, error)
-}

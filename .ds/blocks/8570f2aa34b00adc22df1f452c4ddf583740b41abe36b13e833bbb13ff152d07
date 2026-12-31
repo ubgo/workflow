@@ -1,1 +1,0 @@
-func (d *Deferred) Discard() int { return len(d.take()) }

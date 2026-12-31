@@ -1,3 +1,0 @@
-func eventKey(name, key string) string {
-	return "wf:" + strconv.Itoa(len(name)) + ":" + name + ":" + key
-}

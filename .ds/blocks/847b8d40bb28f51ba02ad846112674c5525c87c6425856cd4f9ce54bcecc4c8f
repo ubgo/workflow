@@ -1,3 +1,0 @@
-type Active struct {
-	From, Until time.Time
-}

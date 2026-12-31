@@ -1,3 +1,0 @@
-type PayloadLimiter interface {
-	PayloadLimit() int
-}

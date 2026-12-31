@@ -1,8 +1,0 @@
-func (lp *limitPass) capOf(b limitBucket) int {
-	if n, ok := lp.caps[b]; ok {
-		return n
-	}
-	n := lp.wf.ConcurrencyLimits[b.lim].CapFor(lp.ctx, b.key)
-	lp.caps[b] = n
-	return n
-}

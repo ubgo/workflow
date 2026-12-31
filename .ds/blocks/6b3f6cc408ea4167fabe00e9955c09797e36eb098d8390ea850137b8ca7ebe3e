@@ -1,3 +1,0 @@
-type BulkCanceller interface {
-	CancelAll(ctx context.Context, q RunQuery) (int, error)
-}

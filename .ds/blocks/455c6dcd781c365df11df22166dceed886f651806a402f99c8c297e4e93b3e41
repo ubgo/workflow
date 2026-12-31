@@ -1,4 +1,0 @@
-type UniqueStore struct {
-	st  *store
-	clk clock.Clock
-}

@@ -1,1 +1,0 @@
-	ErrNotStarted = errors.New("workflow: client not started")

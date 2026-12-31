@@ -1,3 +1,0 @@
-func WithStepBodies(keep bool) Option {
-	return func(r *Recorder) error { r.stepBodies = keep; return nil }
-}

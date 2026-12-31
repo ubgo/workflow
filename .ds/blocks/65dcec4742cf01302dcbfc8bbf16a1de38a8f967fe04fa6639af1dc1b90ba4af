@@ -1,3 +1,0 @@
-type DataStore struct {
-	st *store
-}

@@ -1,1 +1,0 @@
-	CapWaitOwnRun = defineCap(64, "WaitOwnRun")

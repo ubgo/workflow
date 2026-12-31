@@ -1,1 +1,0 @@
-	CapRateLimit = defineCap(5, "RateLimit")

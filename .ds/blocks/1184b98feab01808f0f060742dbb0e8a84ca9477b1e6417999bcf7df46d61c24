@@ -1,1 +1,0 @@
-const defaultTickRetention = 24 * time.Hour

@@ -1,3 +1,0 @@
-type ClosureEnqueuer interface {
-	EnqueueClosure(ctx context.Context, c ClosureJob) (RunRef, error)
-}

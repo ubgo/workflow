@@ -1,3 +1,0 @@
-type RunResetter interface {
-	ResetRun(ctx context.Context, ref RunRef, step string) (RunRef, error)
-}

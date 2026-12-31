@@ -1,1 +1,0 @@
-var ErrApprovalToken = errors.New("workflow: invalid approval token")

@@ -1,9 +1,0 @@
-func Type(engine string, k Kind) string {
-	switch engine {
-	case sqlb.DialectPostgres:
-		return [...]string{ID: "VARCHAR(64)", Name: "VARCHAR(191)", Short: "VARCHAR(16)", Blob: "BYTEA", Text: "TEXT", Int: "BIGINT"}[k]
-	case sqlb.DialectMySQL:
-		return [...]string{ID: "varchar(64)", Name: "varchar(191)", Short: "varchar(16)", Blob: "longblob", Text: "longtext", Int: "bigint"}[k]
-	}
-	return [...]string{ID: "TEXT", Name: "TEXT", Short: "TEXT", Blob: "BLOB", Text: "TEXT", Int: "INTEGER"}[k]
-}

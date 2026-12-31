@@ -1,1 +1,0 @@
-	CapConcurrencyKey = defineCap(4, "ConcurrencyKey")

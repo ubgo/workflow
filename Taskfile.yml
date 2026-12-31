@@ -19,9 +19,7 @@ vars:
   # on PATH: gofmt output differs between releases.
   GOFMT:
     sh: 'echo "$(GOTOOLCHAIN=$(sed -n "s/^toolchain //p" go.work) go env GOROOT)/bin/gofmt"'
-  # MODS is every module of go.work as /... patterns. legacy/ (v0.2, kept
-  # aside while v0.3 is built) is not in go.work, so no task here touches it
-  # but legacy:build.
+  # MODS is every module of go.work as /... patterns.
   MODS:
     sh: 'go list -m | sed "s|$|/...|" | tr "\n" " "'
 
@@ -101,13 +99,13 @@ tasks:
       - 'out=$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test {{.MODS}}) || exit 1; out=$(echo "$out" | grep -vE "^shapes_test.go:|^sqlstore/enginetest/onsql/memory.go:|: openPostgres$" || true); [ -z "$out" ] || { echo "$out"; exit 1; }'
 
   fmt:
-    desc: Format every Go file outside legacy/ with the gofmt of the Go release go.work pins
-    cmds: ['git ls-files --cached --others --exclude-standard -z -- "*.go" ":!legacy" | xargs -0 "{{.GOFMT}}" -w']
+    desc: Format every Go file with the gofmt of the Go release go.work pins
+    cmds: ['git ls-files --cached --others --exclude-standard -z -- "*.go" | xargs -0 "{{.GOFMT}}" -w']
 
   fmt:check:
-    desc: Fail when a Go file outside legacy/ is not gofmt clean under the Go release go.work pins
+    desc: Fail when a Go file is not gofmt clean under the Go release go.work pins
     cmds:
-      - 'out=$(git ls-files --cached --others --exclude-standard -z -- "*.go" ":!legacy" | xargs -0 "{{.GOFMT}}" -l); [ -z "$out" ] || { echo "$out"; exit 1; }'
+      - 'out=$(git ls-files --cached --others --exclude-standard -z -- "*.go" | xargs -0 "{{.GOFMT}}" -l); [ -z "$out" ] || { echo "$out"; exit 1; }'
 
   bin:check:
     desc: Fail when a file git tracks or would track is a compiled program
@@ -187,13 +185,6 @@ tasks:
     env: { GOWORK: 'off' }
     cmds: ['go vet ./...', 'go vet -modfile=v02.mod -tags v02 .', 'go test -count=1 ./...']
 
-  legacy:build:
-    desc: Compile the v0.2 library kept in legacy/ (never released, never part of check)
-    dir: legacy
-    cmds: ['go build -o /dev/null $(go list -m | sed "s|$|/...|")']
-
-  # The v0.2 guides are in legacy/docs, beside the code they describe, and no
-  # check here reads them. docsync comes back when the guides of v0.3 are whole.
   docs:links:
     desc: Fail when a relative link or an anchor in the guides of v0.3 does not resolve
     cmds: ['go run ./examples/internal/doccheck/mdlinks docs README.md CONTRIBUTING.md SECURITY.md CHANGELOG.md']
@@ -235,7 +226,7 @@ tasks:
   docs:retired:
     desc: Fail when a page or a Go comment uses a name of v0.2 that is gone, or states a rule the library dropped
     cmds:
-      - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!legacy' ':!*/testdata/*' ':!.lore' ':!.ds' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' ':!docs/guides/handing-over-from-v0.2.md' ':!docs/guides/leaving-hatchet.md' | xargs -0 go run ./examples/internal/doccheck/retired
+      - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!*/testdata/*' ':!.lore' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' ':!docs/guides/handing-over-from-v0.2.md' ':!docs/guides/leaving-hatchet.md' | xargs -0 go run ./examples/internal/doccheck/retired
 
   docs:version:
     desc: Fail when the README or the page on operations names another version of a module than the newest in the changelog

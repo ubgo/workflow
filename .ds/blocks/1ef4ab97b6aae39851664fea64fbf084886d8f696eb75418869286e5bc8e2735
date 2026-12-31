@@ -1,3 +1,0 @@
-func (s *AggregateStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.aggregateMigrations())
-}

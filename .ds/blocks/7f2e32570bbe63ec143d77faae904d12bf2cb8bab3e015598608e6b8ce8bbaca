@@ -1,1 +1,0 @@
-const DefaultBalanceEvery = 5 * time.Second

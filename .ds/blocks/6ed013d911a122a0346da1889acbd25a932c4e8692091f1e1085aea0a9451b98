@@ -1,3 +1,0 @@
-type FlowHarness struct {
-	Start func(t *testing.T, wfs ...workflow.Workflow) workflow.Client
-}

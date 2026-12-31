@@ -58,7 +58,7 @@ var ownContexts = map[string]string{
 	"sqlstore/pgxtx.conn.Begin":    "the driver interface gives it no ctx",
 }
 
-// source calls fn for each Go file of the repository but legacy/ and the tools.
+// source calls fn for each Go file of the repository but what the go tool passes over.
 func source(t *testing.T, fn func(name string, fset *token.FileSet, f *ast.File)) {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -67,7 +67,7 @@ func source(t *testing.T, fn func(name string, fset *token.FileSet, f *ast.File)
 			return err
 		}
 		if d.IsDir() {
-			if p != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "legacy" || d.Name() == "testdata" || d.Name() == "node_modules") {
+			if p != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata" || d.Name() == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil

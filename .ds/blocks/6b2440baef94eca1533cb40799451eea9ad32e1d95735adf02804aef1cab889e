@@ -1,3 +1,0 @@
-func WithRecycle(r workflow.Recycle) Option {
-	return func(cl *Client) { cl.recycle = r }
-}

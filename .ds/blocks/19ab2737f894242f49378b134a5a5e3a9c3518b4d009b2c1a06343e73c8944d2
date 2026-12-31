@@ -1,1 +1,0 @@
-func WithoutScheduler() Option { return func(c *Client) { c.mode = workflow.NodeWorker } }

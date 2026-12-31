@@ -1,3 +1,0 @@
-func WithBackfill(on bool) ReconcileOption {
-	return func(r *Reconciler) error { r.backfill = on; return nil }
-}

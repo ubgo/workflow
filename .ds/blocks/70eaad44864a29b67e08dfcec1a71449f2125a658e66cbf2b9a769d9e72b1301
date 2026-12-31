@@ -1,1 +1,0 @@
-var ErrRunAllStalled = errors.New("memory: RunAll stalled")

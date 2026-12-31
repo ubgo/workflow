@@ -1,3 +1,0 @@
-type Reporter interface {
-	Report(ctx context.Context, f Failure)
-}

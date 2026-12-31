@@ -1,1 +1,0 @@
-const MaxSnooze = 30 * 24 * time.Hour

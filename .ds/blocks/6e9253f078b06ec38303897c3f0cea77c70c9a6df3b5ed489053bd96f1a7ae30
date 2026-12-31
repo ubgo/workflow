@@ -1,3 +1,0 @@
-func (s *DebounceStore) Migrate(ctx context.Context) error {
-	return s.st.migrate(ctx, s.st.debounceMigrations())
-}

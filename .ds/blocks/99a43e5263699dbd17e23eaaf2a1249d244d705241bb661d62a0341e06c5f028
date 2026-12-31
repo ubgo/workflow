@@ -1,7 +1,0 @@
-func (c *Client) MigrationStatus(ctx context.Context) (migrate.Status, error) {
-	sts, err := migrate.Inspect(ctx, c.st.db, c.MigrateConfig(), c.Contributions()...)
-	if err != nil {
-		return migrate.Status{}, fmt.Errorf("sqlstore: migration status: %w", c.st.mark(err))
-	}
-	return migrate.StatusOf(sts)
-}

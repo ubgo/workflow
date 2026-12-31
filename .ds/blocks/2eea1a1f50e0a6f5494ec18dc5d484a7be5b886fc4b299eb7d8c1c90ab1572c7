@@ -1,3 +1,0 @@
-type ProgressReporter interface {
-	ReportProgress(ctx context.Context, p Progress) error
-}

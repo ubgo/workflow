@@ -1,3 +1,0 @@
-type NodeLister interface {
-	Nodes(ctx context.Context) ([]NodeInfo, error)
-}

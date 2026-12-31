@@ -1,1 +1,0 @@
-type LeaderOption func(*LeaderElector)

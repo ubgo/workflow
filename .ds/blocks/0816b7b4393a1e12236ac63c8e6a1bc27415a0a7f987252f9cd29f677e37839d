@@ -1,1 +1,0 @@
-const LabelExpiresAt = workflow.LabelPrefixInternal + "expires-at"

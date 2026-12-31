@@ -1,4 +1,0 @@
-type Moved struct {
-	Name, Workflow string
-	From, To       workflow.ScheduleID
-}

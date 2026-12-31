@@ -1,3 +1,0 @@
-func (p OverlapPolicy) Blocks(prev Status) bool {
-	return p == OverlapSkip && prev != "" && !prev.IsTerminal()
-}

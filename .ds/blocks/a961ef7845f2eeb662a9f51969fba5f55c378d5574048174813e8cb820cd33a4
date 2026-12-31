@@ -1,3 +1,0 @@
-func WithErrorHistory(n int) Option {
-	return func(cl *Client) { cl.errHistory = n }
-}

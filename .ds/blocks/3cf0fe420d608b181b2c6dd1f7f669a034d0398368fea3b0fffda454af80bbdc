@@ -1,4 +1,0 @@
-type JobMatcher struct {
-	desc  string
-	match func(workflow.Job) bool
-}

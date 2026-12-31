@@ -1,5 +1,5 @@
 {
-  "_hlc": "2026-12-26T08:51:33.550Z/0000/act_eed7179abc3d7c58a0a0613f51dfa322",
+  "_hlc": "2026-12-31T05:01:03.062Z/0000/act_eed7179abc3d7c58a0a0613f51dfa322",
   "_o": {
     "cmd": "secrets allow",
     "git": {
@@ -13,10 +13,13 @@
   "_table": "secret_allows",
   "_v": 2,
   "_w": {
-    "v": "0.1.113"
+    "v": "0.1.117"
   },
   "created_at": "2026-12-26T08:51:33.550000000Z",
   "created_by": "act_eed7179abc3d7c58a0a0613f51dfa322",
+  "deleted_at": "2026-12-31T05:01:03.062000000Z",
+  "deleted_batch": "bat_01a2ca7916d675ae9424d5484e2f6196",
+  "deleted_by": "act_eed7179abc3d7c58a0a0613f51dfa322",
   "field": "file",
   "id": "sal_01a2b18c538f7d029c9ffcdd01cfb540",
   "match_hash": 2981775162,
@@ -24,6 +27,6 @@
   "reason": "made-up value a v0.2 test feeds its secret guard; the same line is already on main; the owner approved on 2026-12-26",
   "row_id": "prj_01a115555ae37c48ae7fddcfa96da417",
   "rule_id": "pem_private_key",
-  "updated_at": "2026-12-26T08:51:33.550000000Z",
+  "updated_at": "2026-12-31T05:01:03.062000000Z",
   "updated_by": "act_eed7179abc3d7c58a0a0613f51dfa322"
 }

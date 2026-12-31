@@ -1,4 +1,0 @@
-type MemoryBlobStore struct {
-	mu    sync.Mutex
-	blobs map[string][]byte
-}

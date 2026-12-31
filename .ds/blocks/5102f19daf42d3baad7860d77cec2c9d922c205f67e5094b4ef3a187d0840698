@@ -1,1 +1,0 @@
-func (c *Client) PromiseStore() *PromiseStore { return &PromiseStore{st: c.st} }

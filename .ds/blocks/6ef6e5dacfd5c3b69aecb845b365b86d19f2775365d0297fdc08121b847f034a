@@ -1,3 +1,0 @@
-type JournalStore struct {
-	st *store
-}

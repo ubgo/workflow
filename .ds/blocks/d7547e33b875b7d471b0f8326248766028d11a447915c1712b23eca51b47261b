@@ -1,1 +1,0 @@
-const DefaultPoolRetry = time.Second

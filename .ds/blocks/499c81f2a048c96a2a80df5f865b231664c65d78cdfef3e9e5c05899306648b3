@@ -1,3 +1,0 @@
-type ScheduleLister interface {
-	Schedules(ctx context.Context) ([]ScheduleInfo, error)
-}

@@ -1,1 +1,0 @@
-var stepStatuses = [...]StepStatus{StepRunning, StepSucceeded, StepFailed, StepSnoozed}

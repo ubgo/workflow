@@ -1,3 +1,0 @@
-func FakeOnly(inner workflow.Client, workflows ...string) FakeOption {
-	return fakePass(inner, workflows, false)
-}

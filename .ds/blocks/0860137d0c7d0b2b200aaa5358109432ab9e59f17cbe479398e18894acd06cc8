@@ -1,3 +1,0 @@
-type OutcomeSetter interface {
-	SetOutcome(ctx context.Context, o Outcome, note string) error
-}

@@ -1,3 +1,0 @@
-type Alerter interface {
-	Alert(ctx context.Context, a Alert) error
-}

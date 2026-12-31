@@ -1,3 +1,0 @@
-type LifecycleNotifier interface {
-	OnLifecycle(fn LifecycleFunc) error
-}

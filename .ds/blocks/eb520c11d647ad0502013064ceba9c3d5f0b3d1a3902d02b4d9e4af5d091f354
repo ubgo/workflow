@@ -1,1 +1,0 @@
-var ErrShapeChanged = errors.New("workflow: the workflow's steps changed under a running run")
