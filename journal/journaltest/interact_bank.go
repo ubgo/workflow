@@ -170,7 +170,7 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		return "", workflow.Permanent(errors.New(saidNo))
 	}
 	// Another key for what is undone: a no that undid nothing, and says nothing about the first.
-	if a.name == "refund" && b.chaos && b.undone[strings.Split(b.meant(in), "+")[0]] && b.r.IntN(2) == 0 {
+	if a.name == "refund" && b.chaos && b.isUndone(in) && b.r.IntN(2) == 0 {
 		b.said++
 		return "", workflow.Permanent(errors.New("refunded already"))
 	}
@@ -373,29 +373,38 @@ func (b *bank) owed(name, order, id string) string {
 	return orderPrefix + name + " " + order
 }
 
-// meant are the effects a refund's input stands for: those of its orders that stand now,
-// or every one they had when none does (the bank is locked).
+// meant are the effects a refund's input stands for: of each of its orders those that
+// stand now, or every one it had when none does (the bank is locked).
 func (b *bank) meant(in string) string {
 	named, ok := strings.CutPrefix(in, orderPrefix)
 	if !ok {
 		return in
 	}
-	orders := strings.Split(named, ordersAnd)
-	var live, all []string
-	for id, req := range b.effects {
-		if !slices.Contains(orders, req) {
-			continue
+	var out []string
+	for order := range strings.SplitSeq(named, ordersAnd) {
+		var live, all []string
+		for id, req := range b.effects {
+			if req != order {
+				continue
+			}
+			all = append(all, id)
+			if b.stands(id) {
+				live = append(live, id)
+			}
 		}
-		all = append(all, id)
-		if b.stands(id) {
-			live = append(live, id)
+		if len(live) == 0 {
+			live = all
 		}
+		out = append(out, live...)
 	}
-	if len(live) == 0 {
-		live = all
-	}
-	slices.Sort(live)
-	return strings.Join(live, "+")
+	slices.Sort(out)
+	return strings.Join(out, "+")
+}
+
+// isUndone reports whether all that a refund's input stands for was given back before (the
+// bank is locked).
+func (b *bank) isUndone(in string) bool {
+	return !slices.ContainsFunc(strings.Split(b.meant(in), "+"), func(e string) bool { return !b.undone[e] })
 }
 
 // ofOneOrder counts the effects that an order had (the bank is locked).

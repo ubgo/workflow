@@ -236,8 +236,8 @@ func (run *bankRun) payAnotherWay(ctx workflow.Ctx, x step, item string) (failed
 
 // payFromShelf calls a child that charges, and when the child failed gives back what its
 // error says is not given back, and nothing else: an attempt before a reset paid with that
-// card, or this one, and the child may have given back the other card itself. The slip after it may be lost with nothing given back, so that a reset goes
-// back to the child.
+// card, or this one, and the child may have given back the other card itself. The slip
+// after it may be lost with nothing given back, so that a reset goes back to the child.
 func (run *bankRun) payFromShelf(ctx workflow.Ctx, x step, item string) (failed, err error) {
 	b := run.b
 	failed = run.callAs(ctx, "shelf", run.kids.shelf, x, item, byDo)
@@ -250,7 +250,8 @@ func (run *bankRun) payFromShelf(ctx workflow.Ctx, x step, item string) (failed,
 		return failed, nil
 	}
 	call, _ := workflow.LastCall(ctx)
-	if _, err := workflow.Do(workflow.Compensating(ctx, call), "shelf-back", b.refund(), orderPrefix+"charge "+strings.Join(cards, ordersAnd+"charge "), b.refunds()); err != nil {
+	orders := orderPrefix + "charge " + strings.Join(cards, ordersAnd+"charge ")
+	if _, err := workflow.Do(workflow.Compensating(ctx, call), "shelf-back", b.refund(), orders, b.refunds()); err != nil {
 		return nil, err
 	}
 	for _, card := range cards {

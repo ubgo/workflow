@@ -89,15 +89,14 @@ func (s *story) withAllBelow(v journal.View) []journal.View {
 
 // known is what a history says of the calls under one key, against what the bank has.
 type known struct {
-	done    int            // the newest attempt that saved it as done; 0: none
-	newest  journal.Record // the newest call under the key
-	attempt int            // the attempt of newest
-	open    bool           // a call under the key got no answer, and no later no settles it
+	done int    // the newest attempt that saved it as done; 0: none
+	open int    // the newest attempt whose call got no answer that no later no settles; 0: none
+	call string // the call of open
 }
 
 // stand reports whether the history can say that the effect stands or may: a later no
 // takes back nothing that was done, and one that never read the key settles nothing.
-func (k known) stand() bool { return k.done > 0 || k.open }
+func (k known) stand() bool { return k.done > 0 || k.open > 0 }
 
 // knownOf is what the history of a run says of a key.
 func knownOf(v journal.View, instance, key string) (k known) {
@@ -110,10 +109,9 @@ func knownOf(v journal.View, instance, key string) (k known) {
 			if sentAs(g, r) != key {
 				continue
 			}
-			if k.attempt == 0 {
-				k.newest, k.attempt = r, g.Attempt
+			if r.Unknown() && !settled && k.open == 0 {
+				k.open, k.call = g.Attempt, r.Key
 			}
-			k.open = k.open || r.Unknown() && !settled
 			settled = settled || r.Declined() && r.KeyUse != journal.KeyUnread
 			if r.Status == journal.StatusDone && k.done == 0 {
 				k.done = g.Attempt
@@ -121,6 +119,28 @@ func knownOf(v journal.View, instance, key string) (k known) {
 		}
 	}
 	return k
+}
+
+// holdsName reports whether the line has the words as they stand, and not as a part of a
+// longer name or number: "card#0" is not in "other-card#0", nor "attempt 1" in "attempt 12".
+func holdsName(line, words string) bool {
+	inName := func(c byte) bool {
+		return c == '-' || c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+	}
+	for from := 0; from+len(words) <= len(line); from++ {
+		at := strings.Index(line[from:], words)
+		if at < 0 {
+			return false
+		}
+		from += at
+		end := from + len(words)
+		before := from > 0 && inName(line[from-1]) && inName(words[0])
+		after := end < len(line) && inName(line[end]) && inName(words[len(words)-1])
+		if !before && !after {
+			return true
+		}
+	}
+	return false
 }
 
 // untold holds the plan of a reset to the bank before it is made: it is what the plan
@@ -134,7 +154,12 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 	defer s.bank.mu.Unlock()
 	says := func(words ...string) bool {
 		return slices.ContainsFunc(slices.Concat(p.Notes, p.Unknown), func(line string) bool {
-			return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(line, w) })
+			return !slices.ContainsFunc(words, func(w string) bool { return !holdsName(line, w) })
+		})
+	}
+	saysFirst := func(call string) bool { // a line about this call of the run itself, not of a child or a generation
+		return slices.ContainsFunc(slices.Concat(p.Notes, p.Unknown), func(line string) bool {
+			return strings.HasPrefix(line, call) && holdsName(line[:min(len(line), len(call)+1)], call)
 		})
 	}
 	named := func(call string) bool { // by NextKey, itself or an item of it
@@ -146,8 +171,8 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 			continue
 		}
 		k := knownOf(v, v.Instance, key)
-		if k.attempt > 0 && k.attempt < v.Attempt && k.newest.Unknown() && !says(fmt.Sprintf("%s of attempt %d", k.newest.Key, k.attempt)) {
-			return fmt.Sprintf("nobody knows what %s of attempt %d did under %s, no later attempt asked under that key, and %s", k.newest.Key, k.attempt, key, plan)
+		if k.open > k.done && k.open < v.Attempt && !says(fmt.Sprintf("%s of attempt %d", k.call, k.open)) {
+			return fmt.Sprintf("nobody knows what %s of attempt %d did under %s, no later attempt got an answer under that key, and %s", k.call, k.open, key, plan)
 		}
 	}
 	for _, c := range p.Again {
@@ -180,7 +205,7 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 	}
 	for _, l := range s.startedAgain(v, p) {
 		told := func(words ...string) bool { // a call that has another child now left this one behind, so its own line tells of all in it
-			return says(words...) || l.left && says(fmt.Sprintf("%s of attempt %d", l.Record, l.attempt))
+			return says(words...) || l.left && saysFirst(fmt.Sprintf("%s of attempt %d", l.Record, l.attempt))
 		}
 		if missing := s.laterGenerationOf(s.view(string(l.Run)), req.KeepDone, told); missing != "" && !named(l.Record) {
 			return missing + ", and " + plan
