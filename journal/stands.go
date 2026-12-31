@@ -27,7 +27,8 @@ type Stand struct {
 	Done bool
 	// GivenBack: it was compensated: one compensation of it is done, and none is in
 	// doubt. One that was refused does not count, so it says nothing of a part. Of a
-	// pruned generation: nothing of it was left when it was pruned.
+	// pruned generation: nothing of it was left when it was pruned. It speaks for this try
+	// alone, by the compensations of its own run; Standing.Word speaks for the whole effect.
 	GivenBack bool
 	// Reached: a later attempt sent the same request again under the same key with the
 	// same action, and did it or may have, so it speaks for this one, or it ran the same body
@@ -441,9 +442,10 @@ type word struct {
 }
 
 // withWords gives each of the stands of a run, the newest first, its word under the claim on
-// it. This is the one place that joins the tries of one effect, for the error of a run, for
-// Standings, and so for undo, the plan of a reset and the list of a refused one: who said it
-// by a rule of their own would tell a person that a charge is back while another is not sure.
+// it. This is the one place that joins the tries of one effect, for the error of a run and for
+// Standings, and so for undo, the list of a refused reset, and what a plan says and asks of
+// children: who said it by a rule of their own would tell a person that a charge is back while
+// another is not sure. What asks Stand.GivenBack asks about one try.
 //
 // The doubt about one try is a doubt about the effect. Without one, the newest try says it,
 // but for one that no compensation covers after an older one was given back: it asked for
