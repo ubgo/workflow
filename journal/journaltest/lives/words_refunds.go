@@ -407,6 +407,9 @@ func (m *wordLife) resetRefund(v journal.View, fl workflow.Flow[string, string],
 	_, err = m.st.Reset(bg, v.Run, begun.Lease, req)
 	m.say("reset of the refund alone, %s, new key %v: %v", v.Status, req.NextKey, err)
 	if err != nil {
+		if !errors.Is(err, workflow.ErrMisuse) {
+			m.lie("a refused reset of a refund by itself is ErrMisuse", "%v", err)
+		}
 		m.count["a reset of a refund by itself was refused"]++
 		if _, err := m.st.Settle(bg, begun.Lease, journal.Settlement{Run: v.Run, Abandon: true, Now: m.over.Now()}); err != nil {
 			m.Fatal(err, m.log)
