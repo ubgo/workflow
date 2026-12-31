@@ -412,7 +412,7 @@ With [`Retention`](../start/production.md#retention) the history of a generation
 - **`time.Sleep` in a flow.** It holds the process and is forgotten at a restart. Use `Sleep`. For the same reason, never wait on a Go channel for a person.
 - **A `defer` that tells somebody.** It runs at each stop. Put the message in a call at the end of the function.
 - **A lock held over a wait.** Unlock with `defer`, or the next pass finds it locked.
-- **One signal name for two questions.** A second answer to the first question is taken by the second one. Use two names, or `SinceReached`.
+- **One signal name for two questions.** Two people see the first question, and both answer. The second answer is taken by the second question, which nobody has seen. `SinceReached` does not help when a person thinks for long: the answer is given after the second question was reached. Use a name for each question. Or put what was asked into the value, such as the number of the bill, and let the flow wait again when it is another: [the example of `Send`](https://pkg.go.dev/github.com/ubgo/workflow#example-Send) does it. `Answers` and the [admin page](../guides/admin.md) need neither: they give each answer to the wait that they showed.
 - **A refund right after `ErrTimeout`.** The signal may have come a little late. [Look once more](#before-you-pay-back) first.
 - **Waiting in a `Go` branch.** It is refused. Work that waits beside other work is a [child run](children.md).
 - **A year of work in one generation.** Use `ContinueAsNew` after a number of rounds you choose, and call it at the end of a round, after every call of that round.

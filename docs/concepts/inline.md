@@ -105,7 +105,7 @@ An id belongs to one input. The same id with another input is refused with [`Err
 Each run gets a sub-folder named by its id. It holds the input, the result or error of every finished call, the answers, the state of the run and its output, as JSON files. The folder is made at the first write. Three things to know about it:
 
 - **It is not encrypted.** Inputs and results are only written in base64, so whoever can read the folder can read them. [Secrets](secrets.md) says what must not go in there, and how to encrypt it.
-- **One process runs a run at a time.** A second one with the same id gets an error that says the run is in use by another process. The system frees the lock when a process dies, so a kill leaves nothing to clean up. While a run waits for an answer it is free: two terminals can ask the same question. The first answer counts, and the later one is dropped without a word.
+- **One process runs a run at a time.** A second one with the same id gets an error that says the run is in use by another process. The system frees the lock when a process dies, so a kill leaves nothing to clean up. While a run waits for an answer it is free: two terminals can ask the same question. The first answer counts. A later one is not kept, neither for this question nor for the next one, and that terminal asks again if the run still has a question.
 - **Nothing is deleted for you.** To forget a finished run, remove its sub-folder while no program uses it. The same id then begins a new run, and its calls send **new** keys: a charge is made a second time. So remove only what nobody will start again.
 
 The file store needs the file locks of Linux, macOS or another Unix. On Windows it returns an error at the first use.
@@ -172,7 +172,7 @@ func prompt(in io.Reader, out io.Writer) func(context.Context, workflow.Waiting)
 }
 ```
 
-Return [`workflow.ErrWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) for "no answer now". The run is then saved as waiting, and `RunInline` returns an error that matches `ErrWaiting`. An answer that does not fit the type of the signal is not saved: `RunInline` returns an error, and the person can run the command again. An answer that was taken is saved, and the question is not asked again.
+Return [`workflow.ErrWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) for "no answer now". The run is then saved as waiting, and `RunInline` returns an error that matches `ErrWaiting`. An answer that does not fit the type of the signal is not saved: `RunInline` returns an error, and the person can run the command again. An answer that was taken is saved, and the question is not asked again. An answer that comes after the time limit is refused, and the function is asked anew about what the flow waits for now.
 
 `RunInline` returns only when your function does. This one waits for a line, whatever happens to its `ctx`. If Ctrl-C cancels a `ctx` in your tool, watch `ctx.Done()` in the function as well.
 

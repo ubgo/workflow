@@ -102,7 +102,9 @@ func (a *Admin) Move(ctx context.Context, id workflow.RunID, version int) error 
 }
 
 // Send delivers a signal to a run. value is the signal's JSON; empty is null.
-// deliveryID, when set, makes a second send with the same id a no-op. A signal
+// deliveryID, when set, makes a second send with the same id a no-op. To answer a wait
+// that a person was shown, give its SignalWait.AnswerID: an answer that comes too late is
+// then refused with journal.ErrNotWaiting, and not kept for the next wait. A signal
 // that the flow does not accept returns workflow.ErrUnknownSignal, but only when
 // this process has the flow's body to ask; otherwise it is kept with the run and
 // never taken.

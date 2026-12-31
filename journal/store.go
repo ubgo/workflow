@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -594,9 +595,10 @@ func (s *Store) Deliver(ctx context.Context, run RunID, sig Record) ([]Change, e
 	})
 }
 
-// deliver keeps one signal. A delivery of the library's own whose record is
-// no longer current goes to the history of the attempt that made the record, never to a
-// wait. One to a pruned generation changes nothing.
+// deliver keeps one signal. An answer to one wait is kept for that wait only (asksFor).
+// A delivery of the library's own whose record is no longer current goes to the history of
+// the attempt that made the record, never to a wait. One to a pruned generation changes
+// nothing.
 func (st *RunState) deliver(sig Record) error {
 	if sig.DeliveryID != "" && st.hasDelivery(sig.DeliveryID) {
 		return nil
@@ -604,6 +606,9 @@ func (st *RunState) deliver(sig Record) error {
 	addr, internal := AddressOf(sig.ID)
 	if st.Status.Ended() && !internal {
 		return fmt.Errorf("%w: run %s", ErrRunEnded, st.Run)
+	}
+	if strings.HasPrefix(sig.DeliveryID, answerPrefix) && !st.asksFor(sig) {
+		return fmt.Errorf("%w (run %s)", ErrNotWaiting, st.Run)
 	}
 	late := internal && (st.Status == RunCancelled || st.openCall(addr) == nil) // a done run may be reset, and its open group read again
 	of := st.generationOf(addr.Instance)
@@ -644,6 +649,16 @@ func (st *RunState) deliver(sig Record) error {
 		st.Wake = true
 	}
 	return nil
+}
+
+// asksFor reports whether the run waits now at the very wait that an answer names in its
+// delivery id (AnswerID), and the answer came before the deadline. After it, the wait
+// would leave the answer to the next one of the same signal.
+func (st *RunState) asksFor(answer Record) bool {
+	return st.Status == RunWaiting && slices.ContainsFunc(st.Waits, func(w Waiting) bool {
+		return w.Signal == answer.ID && answer.DeliveryID == AnswerID(st.Instance, st.Attempt, w.Key) &&
+			(w.Until.IsZero() || answer.At.Before(w.Until))
+	})
 }
 
 // generationOf is the generation an instance id names; 0 when unknown.

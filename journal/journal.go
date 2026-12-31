@@ -31,8 +31,9 @@ type Journal interface {
 	// the same write, wakes the run: a waiting run becomes due, a running one
 	// is due again when it parks. A delivery id the run already has keeps
 	// nothing and returns nil. A run that ended refuses it with ErrRunEnded, but
-	// for the library's own signals, which go to its history. It needs no lease:
-	// anyone may send. It answers the status changes it committed.
+	// for the library's own signals, which go to its history. An answer to one wait
+	// (its delivery id is an AnswerID) is refused with ErrNotWaiting when the run does
+	// not wait there now. It needs no lease: anyone may send. It answers the status changes it committed.
 	Deliver(ctx context.Context, run RunID, sig Record) ([]Change, error)
 
 	// Input reads one record's saved input (the run page, undo, the message

@@ -43,6 +43,10 @@ var (
 	ErrNotFound = errors.New("workflow: not found")
 	// ErrRunEnded: the run is done or cancelled, and takes no change.
 	ErrRunEnded = errors.New("workflow: run already ended")
+	// ErrNotWaiting: an answer to one wait (AnswerID) came when the run did not wait there
+	// any more, or after the deadline of the wait. Nothing was kept. Read the run again,
+	// and ask anew if it still has a question.
+	ErrNotWaiting = errors.New("workflow: the run does not wait for this answer any more: look at the run again")
 	// ErrMisuse: the request can never be right as it is; the message says why.
 	ErrMisuse = errors.New("workflow: misuse")
 	// ErrDecode: saved bytes do not fit the type that reads them.

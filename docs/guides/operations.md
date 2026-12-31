@@ -160,7 +160,7 @@ A run that waits for an answer goes on when it gets it. Usually your app sends i
 workflow send RUN packed '"bob"' --delivery-id scan-7
 ```
 
-The value is JSON, so a text needs its own quotes. With a delivery id the same message counts once, even if the lost webhook still arrives, as long as both use the same id. `inspect` shows what a run waits for.
+The value is JSON, so a text needs its own quotes. With a delivery id the same message counts once, even if the lost webhook still arrives, as long as both use the same id. `inspect` shows what a run waits for, and under `to answer` the whole command for each signal. The delivery id in it belongs to that one question. If somebody else was faster, or the time limit is over, the answer is refused, and the next question does not take it. `inspect` the run again then.
 
 ## Pause
 

@@ -2,8 +2,10 @@ package workflow_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -160,6 +162,70 @@ func ExampleWait() {
 	// Output:
 	// waits for: decided
 	// a refund of 500 cents, approved by alice <nil>
+}
+
+// Verdict is what a person says about one bill.
+type Verdict struct {
+	Bill string // the one the page showed
+	OK   bool
+}
+
+// verdict carries it to the run that asked.
+var verdict = workflow.NewSignal[Verdict]("verdict")
+
+// payBills asks about each bill in turn, always with the same signal. A verdict on
+// another bill came too late for its own question, so the flow waits on.
+var payBills = workflow.Define("bills.pay", func(ctx workflow.Ctx, bills []string) (string, error) {
+	paid := "paid:"
+	for _, bill := range bills {
+		if err := workflow.Event(ctx, "ask", "pay the "+bill+"?"); err != nil {
+			return "", err
+		}
+		var v Verdict
+		for v.Bill != bill {
+			var err error
+			if v, err = workflow.Wait(ctx, "verdict", verdict); err != nil {
+				return "", err
+			}
+		}
+		if v.OK {
+			paid += " " + bill // call the action that pays here
+		}
+	}
+	return paid, nil
+}, workflow.Accepts(verdict))
+
+// The page of an app asks a person about one bill. While the person thinks, somebody else
+// may answer, and the run asks about the next bill. So the form says which bill it
+// showed, and the flow payBills compares it. The next example shows such a late answer.
+func ExampleSend() {
+	var host workflow.Host // the engine of your program
+	http.HandleFunc("POST /bills/{run}", func(w http.ResponseWriter, r *http.Request) {
+		run := workflow.RunRef{ID: workflow.RunID(r.PathValue("run"))}
+		v := Verdict{Bill: r.FormValue("bill"), OK: r.FormValue("ok") == "yes"} // bill is a hidden field of the form
+		if err := workflow.Send(r.Context(), host, run, verdict, v); err != nil {
+			http.Error(w, "your answer was not saved, please look at the bills again", http.StatusConflict)
+		}
+	})
+}
+
+// Two people have the page about the rent open, and both say yes. The second yes comes
+// when the run asks about the yacht, and the yacht is not paid. Here Answers plays the
+// page, and gives one verdict after the other.
+func ExampleSend_lateAnswer() {
+	verdicts := []Verdict{{"rent", true}, {"rent", true}, {"yacht", false}}
+	page := func(_ context.Context, w workflow.Waiting) ([]byte, error) {
+		v := verdicts[0]
+		verdicts = verdicts[1:]
+		fmt.Printf("%s: %v for the %s\n", w.Event, v.OK, v.Bill)
+		return json.Marshal(v)
+	}
+	fmt.Println(workflow.RunInline(context.Background(), payBills, []string{"rent", "yacht"}, workflow.Answers(page)))
+	// Output:
+	// pay the rent?: true for the rent
+	// pay the yacht?: true for the rent
+	// pay the yacht?: false for the yacht
+	// paid: rent <nil>
 }
 
 // car counts the rentals of one car, for years. After every second one it goes on as a

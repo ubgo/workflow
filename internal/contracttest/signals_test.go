@@ -2,10 +2,14 @@ package contracttest
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -47,6 +51,46 @@ func TestANullForASignalOfAny(t *testing.T) {
 	got, err := workflow.RunInline(bg, sel, 1, workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte("null"), nil }))
 	if err != nil || !got {
 		t.Fatalf("a null in a Select: %v %v", got, err)
+	}
+}
+
+// An answer that comes when the time of its question is over is dropped, and the function
+// is asked once more, about the next question. Nothing goes round for ever: neither by a
+// clock that RunInline moves, nor by one that it waits for, as it does for the real one.
+func TestAnAnswerAfterTheDeadline(t *testing.T) {
+	sig := workflow.NewSignal[string]("ok")
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (string, error) {
+		v, err := workflow.Wait(ctx, "cheap", sig, workflow.Timeout(time.Hour))
+		if errors.Is(err, workflow.ErrTimeout) {
+			v, err = workflow.Wait(ctx, "dear", sig)
+			return "dear: " + v, err
+		}
+		return v, err
+	}, workflow.Accepts(sig))
+	fake := func() *clock.Fake { return clock.NewFake(startOf2026) }
+	moved, waitedFor := fake(), fake()
+	for name, c := range map[string]struct {
+		clk     clock.Clock
+		advance func(time.Duration)
+	}{
+		"a clock that RunInline moves":     {moved, moved.Advance},
+		"a clock that RunInline waits for": {struct{ clock.Clock }{waitedFor}, waitedFor.Advance},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked []string
+			out, err := workflow.RunInline(bg, fl, 1, workflow.Clock(c.clk), workflow.Answers(func(_ context.Context, w workflow.Waiting) ([]byte, error) {
+				if asked = append(asked, w.Key); len(asked) > 5 {
+					return nil, errors.New("asked again and again")
+				}
+				if w.Key == "cheap#0" {
+					c.advance(time.Hour) // the person thinks until the time is over
+				}
+				return []byte(`"` + w.Key + `"`), nil
+			}))
+			if out != "dear: dear#0" || err != nil || !slices.Equal(asked, []string{"cheap#0", "dear#0"}) {
+				t.Fatalf("%q %v, asked %v", out, err, asked)
+			}
+		})
 	}
 }
 

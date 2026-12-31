@@ -46,6 +46,10 @@ func DryRun() InlineOption { return inlineFunc(func(r *inlineRun) { r.dry = true
 // Answers is asked what a parked run waits for: a prompt in a terminal, a
 // fixed answer in a test. It returns the signal's payload as JSON, or
 // ErrWaiting for "no answer now". A nil function answers nothing.
+//
+// The answer counts for the wait that was asked about and for no other. When the run went
+// on while the function thought, since somebody else answered or the time was over, the
+// answer is dropped, and the function is asked again about what the run waits for now.
 func Answers(fn func(ctx context.Context, w Waiting) ([]byte, error)) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.answers = fn })
 }
@@ -433,7 +437,7 @@ func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, by d
 func isBackoff(w journal.Waiting) bool { return w.Kind == journal.KindDo || w.Kind == journal.KindRun }
 
 // answer asks Answers for each signal the run waits for, and keeps the first
-// answer.
+// answer, for the wait it was given to and no other.
 func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (bool, error) {
 	if r.answers == nil {
 		return false, nil
@@ -467,8 +471,19 @@ func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (b
 		if b, err = sealPayload(ctx, r.codec, viewInfo(v, "", journal.PayloadSignal), b); err != nil {
 			return false, err
 		}
-		_, err = r.store.Deliver(ctx, v.Run, journal.Record{ID: w.Signal, Output: b, Codec: r.codec.Name(), Writer: "Answers", At: r.clock.Now()})
-		if errors.Is(err, ErrRunEnded) { // Answers drove the run to its end itself: read it again
+		_, err = r.store.Deliver(ctx, v.Run, journal.Record{
+			ID:         w.Signal,
+			Output:     b,
+			Codec:      r.codec.Name(),
+			Writer:     "Answers",
+			DeliveryID: journal.AnswerID(v.Instance, v.Attempt, w.Key), // nobody held the run while Answers thought
+			At:         r.clock.Now(),
+		})
+		// The run went on meanwhile, or ended: Answers may have driven it itself. Read it
+		// again. Refusals do not go round for ever: an answer is refused when somebody else
+		// moved the run, or at the deadline by this very clock, where the next pass ends the
+		// wait.
+		if errors.Is(err, ErrRunEnded) || errors.Is(err, journal.ErrNotWaiting) {
 			return true, nil
 		}
 		return true, err

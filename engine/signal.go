@@ -23,7 +23,8 @@ import (
 //
 // It returns ErrNotFound when there is no such run, ErrRunEnded when it has
 // ended, ErrUnknownSignal when the body registered here for the run does not
-// accept the signal, and ErrMisuse for a name of the library's own or a ref by a
+// accept the signal, journal.ErrNotWaiting for an answer to one wait
+// (journal.AnswerID) at which the run does not wait any more, and ErrMisuse for a name of the library's own or a ref by a
 // key that is not kept.
 func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
 	if err := hostkit.HostCall(ctx, "Deliver"); err != nil {
@@ -79,8 +80,9 @@ func (e *Engine) signalRecord(ctx context.Context, def workflow.Definition, info
 }
 
 // checkDeliveryID refuses a delivery id as the option DeliveryID does. The id of a send
-// inside a call is made by the library, with a "#" that the option refuses, so only
-// what a backend could not keep is refused in one like it.
+// inside a call is made by the library, with a "#" that the option refuses, and so is
+// that of an answer to one wait (journal.AnswerID), which the journal judges. So only
+// what a backend could not keep is refused in one like them.
 func checkDeliveryID(id string) error {
 	switch {
 	case id == "":

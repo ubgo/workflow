@@ -119,6 +119,19 @@ type Past struct {
 	Pruned bool `json:"pruned,omitempty"`
 }
 
+// SignalWait is a signal that a run waits for now, the question an operator can answer.
+// A Select has one for each of its signals, all with the same Key and AnswerID.
+type SignalWait struct {
+	Key    string    `json:"key"`            // of the wait, "approval#0"
+	Signal string    `json:"signal"`         // the signal it takes
+	Until  time.Time `json:"until,omitzero"` // its deadline; zero: none
+	// AnswerID is the delivery id of an answer to this wait. Send the signal with it, and
+	// the answer counts for this question only: once the run has gone on, or the deadline
+	// has passed, it is refused with journal.ErrNotWaiting (409 on the API). Without it a
+	// late answer is kept, and the next wait of the same signal takes it.
+	AnswerID string `json:"answerId"`
+}
+
 // RunDetail is a run with its history and what to do about it.
 type RunDetail struct {
 	Run
@@ -150,6 +163,7 @@ type RunDetail struct {
 	Advice        *Advice         `json:"advice,omitempty"`      // what to do about it; only a failed or changed run has one
 	Limit         *LimitWait      `json:"limit,omitempty"`       // a queued run that waits at a full limit
 	CancelWait    *CancelWait     `json:"cancelWait,omitempty"`  // a running run that was asked to cancel
+	Waits         []SignalWait    `json:"waits,omitempty"`       // a waiting run: the signals from outside it waits for
 
 	running []string // the keys of the calls in flight, in the order they were made
 
@@ -245,6 +259,20 @@ func waitsFor(row backend.RunRow) string {
 		return "a slot of limit " + row.FullKey
 	}
 	return waitingFor(row.Waits)
+}
+
+// signalWaits are the signals from outside that a parked run waits for. The library's
+// own, such as the end of a child, are nobody's to answer.
+func signalWaits(row backend.RunRow) (out []SignalWait) {
+	if row.Status != workflow.StatusWaiting {
+		return nil
+	}
+	for _, w := range row.Waits {
+		if _, own := journal.AddressOf(w.Signal); w.Signal != "" && !own {
+			out = append(out, SignalWait{Key: w.Key, Signal: w.Signal, Until: w.Until, AnswerID: journal.AnswerID(row.Instance, row.Attempt, w.Key)})
+		}
+	}
+	return out
 }
 
 // waitingFor says what a parked run waits for, in words.

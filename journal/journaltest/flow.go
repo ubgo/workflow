@@ -31,6 +31,7 @@ func flowGroups() []flowGroup {
 		{"calls", callCases},
 		{"match", matchCases},
 		{"signals", signalCases},
+		{"answers", answerCases},
 		{"children", childCases},
 		{"reset", resetCases},
 		{"stopped", stoppedCases},

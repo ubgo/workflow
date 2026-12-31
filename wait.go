@@ -409,6 +409,11 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 // that has to know what the flow did asks with update.Ask, which returns the
 // flow's reply.
 //
+// A signal is kept for the next wait of its name, whatever that wait asks about. So when
+// a page shows a person one question, and the run may ask another under the same name
+// before the answer comes, put what was asked into the value, such as the number of the
+// bill, and have the flow wait again when it is another. The example shows it.
+//
 // A run that ended refuses the signal with ErrRunEnded, unless it has one with the
 // same DeliveryID already. To address a run by key, start
 // it with KeepKey: without it the send is refused with ErrMisuse, since a key

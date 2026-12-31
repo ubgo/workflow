@@ -2,6 +2,7 @@ package backendtest_test
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow/journal"
@@ -30,6 +31,11 @@ var signalFaults = []fault{
 	{"a signal has no time", []string{"signal/is-stamped-when-it-is-kept"}, always(on{snapshot: func(s *journal.Snapshot) {
 		for i := range s.Records {
 			s.Records[i].At = time.Time{}
+		}
+	}})},
+	{"an answer to one wait is a signal like any other", []string{"signal/an-answer-counts-for-its-own-wait"}, always(on{signal: func(r *journal.Record) {
+		if strings.HasPrefix(r.DeliveryID, "~answer/") {
+			r.DeliveryID = ""
 		}
 	}})},
 }

@@ -12,6 +12,7 @@ var signalCases = []testCase{
 	{"signal/race-sets-the-wake-flag", signalRace},
 	{"signal/no-signal-stays-waiting", signalQuiet},
 	{"signal/is-stamped-when-it-is-kept", signalStamped},
+	{"signal/an-answer-counts-for-its-own-wait", signalAnswer},
 }
 
 // SignalRace checks that a signal which arrives while a pass is about to wait
@@ -91,4 +92,37 @@ func signalStamped(t *testing.T, h Harness) {
 	if len(got) != 1 || !got[0].At.After(before) || got[0].At.After(f.now()) {
 		t.Fatalf("the kept signals %+v; want one, stamped between %v and now", got, before)
 	}
+}
+
+// signalAnswer: a signal with the delivery id of an answer to one wait
+// (journal.AnswerID) is kept only while the run waits there, and before the deadline.
+func signalAnswer(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.createRun("an")
+	parks := func(w journal.Waiting) {
+		t.Helper()
+		f.settle(f.claimOne("an", id), journal.Settlement{Status: journal.RunWaiting, DueAt: w.Until, Waits: []journal.Waiting{w}})
+	}
+	answer := func(key string) error {
+		row := f.get(id)
+		return errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "ok", Output: []byte(`1`), DeliveryID: journal.AnswerID(row.Instance, row.Attempt, key)}))
+	}
+	kept := func(what string, want int) {
+		t.Helper()
+		if n := len(f.signals(id, "ok")); n != want {
+			t.Fatalf("%s: the run has %d signals, want %d", what, n, want)
+		}
+	}
+	f.wantErr("an answer to a run that waits for nothing yet", answer("ok#0"), journal.ErrNotWaiting)
+	parks(journal.Waiting{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"})
+	f.wantErr("an answer to a wait that the run is not at", answer("ok#1"), journal.ErrNotWaiting)
+	f.wantStatus(id, journal.RunWaiting)
+	kept("after refused answers", 0)
+	f.noErr("the answer to the wait", answer("ok#0"))
+	f.wantStatus(id, journal.RunQueued)
+	parks(journal.Waiting{Kind: journal.KindWait, Key: "ok#1", Signal: "ok", Until: f.now()})
+	f.noErr("a second answer to the first wait", answer("ok#0"))
+	f.wantErr("an answer at the deadline", answer("ok#1"), journal.ErrNotWaiting)
+	f.wantStatus(id, journal.RunWaiting)
+	kept("after one answer that counted", 1)
 }

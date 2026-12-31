@@ -83,7 +83,8 @@ func classify(err error) (int, string) {
 		errors.Is(err, workflow.ErrSecret):
 		return http.StatusBadRequest, CodeInvalid
 	case errors.Is(err, workflow.ErrRunEnded), errors.Is(err, workflow.ErrExists), errors.Is(err, workflow.ErrSkipped),
-		errors.Is(err, journal.ErrLeaseLost), errors.Is(err, journal.ErrUnsettled), errors.Is(err, journal.ErrPlanChanged),
+		errors.Is(err, journal.ErrLeaseLost), errors.Is(err, journal.ErrNotWaiting), errors.Is(err, journal.ErrUnsettled),
+		errors.Is(err, journal.ErrPlanChanged),
 		errors.Is(err, engine.ErrWouldStrand), errors.Is(err, engine.ErrMovedOn), errors.Is(err, errPruneTooMany):
 		return http.StatusConflict, CodeConflict
 	}

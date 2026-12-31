@@ -377,15 +377,29 @@
       }, { op: 'move' })));
   }
 
+  // sendPanel answers what the run waits for, or sends a signal by its name. An answer
+  // to a wait on the page carries the id of that wait. When it comes too late it is
+  // refused, never taken by the next question, and the page shows how the run stands now.
   function sendPanel(r) {
+    const waits = r.waits || [];
+    const field = () => el('input', { placeholder: 'value as JSON', class: 'mono' });
+    const send = async (signal, val, wait) => {
+      let value = null;
+      if (val.value.trim() !== '') { try { value = JSON.parse(val.value); } catch (_) { throw new Error('the value is not JSON'); } }
+      const body = { signal, value };
+      if (wait) body.deliveryId = wait.answerId;
+      try { await api('POST', '/runs/' + enc(r.id) + '/send', body); } catch (e) { if (e.status === 409) route(); throw e; }
+      toast('Sent'); route();
+    };
+    const answers = waits.map((w) => {
+      const val = field();
+      return el('div', { class: 'row' }, el('span', { class: 'mono' }, w.signal), el('span', { class: 'muted' }, 'for ' + w.key + (w.until ? ', until ' + time(w.until) : '')),
+        val, button('Answer', () => send(w.signal, val, w), { op: 'send' }));
+    });
     const sig = el('input', { placeholder: 'signal name' });
-    const val = el('input', { placeholder: 'value as JSON', class: 'mono' });
-    return el('div', { class: 'panel' }, el('h2', {}, 'Send a signal'),
-      el('div', { class: 'row' }, sig, val, button('Send', async () => {
-        let value = null;
-        if (val.value.trim() !== '') { try { value = JSON.parse(val.value); } catch (_) { throw new Error('the value is not JSON'); } }
-        await api('POST', '/runs/' + enc(r.id) + '/send', { signal: sig.value, value }); toast('Sent'); route();
-      }, { op: 'send' })));
+    const val = field();
+    return el('div', { class: 'panel' }, answers.length ? [el('h2', {}, 'Answer what it waits for'), answers] : [], el('h2', {}, 'Send a signal'),
+      el('div', { class: 'row' }, sig, val, button('Send', () => send(sig.value, val, waits.find((w) => w.signal === sig.value)), { op: 'send' })));
   }
 
   // pauseOf is the pause body of a queue: the default queue has no name.

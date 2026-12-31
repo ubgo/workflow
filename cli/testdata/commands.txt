@@ -312,7 +312,7 @@ exit 0
 1|send a signal to a run.
 1|
 1|Flags:
-1|  --delivery-id an id that makes a repeated send a no-op
+1|  --delivery-id an id that makes a repeated send a no-op; the one inspect prints for a wait answers that wait only, and is refused once the run has gone on
 1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
 1|  --json       print the API's JSON answer instead of a table
 1|  --timeout    overall time limit for the command (0: none)
@@ -730,6 +730,26 @@ exit 0
 1|full limit seller:7: 2 of 2 slots are held.
 1|
 1|CALL  KIND  STATUS  TRIES  ENDED  ERROR
+$ workflow inspect r_7
+> GET /runs/r_7
+exit 0
+1|run          r_7
+1|flow         parcel
+1|status       waiting
+1|pin          1
+1|attempt      2
+1|queue        -
+1|key          -
+1|waiting for  signal packed, signal lost
+1|parent       -
+1|created      -
+1|ended        -
+1|
+1|to answer desk#0: workflow send r_7 packed JSON --delivery-id '~answer/i_1/2/desk#0'
+1|to answer desk#0: workflow send r_7 lost JSON --delivery-id '~answer/i_1/2/desk#0'
+1|
+1|CALL    KIND    STATUS   TRIES  ENDED  ERROR
+1|desk#0  select  waiting  0      -      -
 $ workflow inspect r/4
 > GET /runs/r%2F4
 exit 1
@@ -876,6 +896,10 @@ $ workflow send r_1 go
 > POST /runs/r_1/send {"signal":"go"}
 exit 0
 1|send: r_1 is waiting
+$ workflow send r_7 packed "bob" --delivery-id ~answer/i_1/2/desk#0
+> POST /runs/r_7/send {"deliveryId":"~answer/i_1/2/desk#0","signal":"packed","value":"bob"}
+exit 0
+1|send: r_7 is queued
 $ workflow --json send r_1 go
 > POST /runs/r_1/send {"signal":"go"}
 exit 0

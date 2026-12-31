@@ -70,6 +70,11 @@ type stepJSON struct {
 
 type detailJSON struct {
 	runJSON
+	Waits []struct {
+		Key      string `json:"key"`
+		Signal   string `json:"signal"`
+		AnswerID string `json:"answerId"`
+	} `json:"waits"`
 	History     bool       `json:"history"`
 	BodyUnknown bool       `json:"bodyUnknown"`
 	Calls       []callJSON `json:"calls"`

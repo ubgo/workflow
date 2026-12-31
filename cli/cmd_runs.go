@@ -114,6 +114,17 @@ func printFullLimit(inv *invocation, d detailJSON) error {
 	return t.flush()
 }
 
+// printWaits writes, for each signal the run waits for, the command that answers this very
+// wait. An answer that comes when the run has gone on is refused.
+func printWaits(inv *invocation, d detailJSON) {
+	if len(d.Waits) > 0 {
+		fprintln(inv.stdout)
+	}
+	for _, w := range d.Waits {
+		fprintf(inv.stdout, "to answer %s: workflow send %s %s JSON --delivery-id '%s'\n", w.Key, d.ID, w.Signal, w.AnswerID)
+	}
+}
+
 // printDetail writes a run's facts, its error and advice, then its calls.
 func printDetail(inv *invocation, d detailJSON) error {
 	kv := newTable(inv.stdout)
@@ -159,6 +170,7 @@ func printDetail(inv *invocation, d detailJSON) error {
 	if d.CancelWait != nil {
 		fprintf(inv.stdout, "\nasked to cancel: %s\n", d.CancelWait.Summary)
 	}
+	printWaits(inv, d)
 	if !d.History {
 		fprintf(inv.stdout, "\ncalls: the backend does not show history\n")
 		return nil
@@ -304,7 +316,7 @@ func moveCmd(*flag.FlagSet) runFunc {
 }
 
 func sendCmd(fs *flag.FlagSet) runFunc {
-	id := fs.String("delivery-id", "", "an id that makes a repeated send a no-op")
+	id := fs.String("delivery-id", "", "an id that makes a repeated send a no-op; the one inspect prints for a wait answers that wait only, and is refused once the run has gone on")
 	return func(ctx context.Context, inv *invocation, args []string) error {
 		body := map[string]any{"signal": args[1]}
 		if len(args) == 3 {
