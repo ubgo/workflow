@@ -302,3 +302,26 @@ var F = workflow.Define("f", func(workflow.Ctx, In) (int, error) { return 0, nil
 		t.Fatalf("a version deleted: %q", got)
 	}
 }
+
+// A //workflowvet: mark covers its line of its own file. The two names here
+// once gave one key, so the mark in the first took the finding of the second.
+func TestAMarkCoversItsOwnFileOnly(t *testing.T) {
+	const flow = `package app
+
+import "github.com/ubgo/workflow"
+
+var _ = workflow.Define("NAME", func(ctx workflow.Ctx, in int) (int, error) {
+	_, err := workflow.Spawn(ctx, "s", child, []int{1})MARK
+	return in, err
+})
+`
+	r := newRelease(t)
+	r.write("flowAa.go", strings.NewReplacer("NAME", "marked", "MARK", " //workflowvet:cancel-at-close").Replace(flow))
+	r.write("flowBB.go", strings.NewReplacer("NAME", "bare", "MARK", "").Replace(flow))
+	got := r.check(`
+var child = workflow.Define("child", func(workflow.Ctx, int) (int, error) { return 0, nil })
+`, Options{Update: true})
+	if n := strings.Count(got, "nobody waits on this Spawn's group"); n != 1 {
+		t.Errorf("%d findings, want the one of the file with no mark:\n%s", n, got)
+	}
+}

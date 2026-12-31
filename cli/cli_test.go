@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -430,5 +432,43 @@ func TestDotSegmentsRefused(t *testing.T) {
 	}
 	if len(f.got) != 0 {
 		t.Fatalf("%d requests sent", len(f.got))
+	}
+}
+
+// --all is every run the filter matches: the command goes on while the server
+// says that more match, and prints the sum.
+func TestBulkGoesOnUntilNothingIsLeft(t *testing.T) {
+	var after []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			After string
+			Limit int
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		after = append(after, fmt.Sprint(b.After, "/", b.Limit))
+		n, next := 50, "c."+strconv.Itoa(len(after))
+		if b.Limit > 0 {
+			n = b.Limit
+		}
+		if len(after) == 3 {
+			n, next = 7, ""
+		}
+		_, _ = fmt.Fprintf(w, `{"matched":%d,"changed":%d,"next":%q}`, n, n, next)
+	}))
+	defer srv.Close()
+	for _, c := range []struct {
+		args  []string
+		asked []string
+		says  string
+	}{
+		{nil, []string{"/0", "c.1/0", "c.2/0"}, "107 matched, 107 changed, 0 failed\n"},
+		{[]string{"--json"}, []string{"/0", "c.1/0", "c.2/0"}, `"matched":107`},
+		{[]string{"--limit", "20"}, []string{"/20"}, "20 matched, 20 changed, 0 failed\nmore runs may match: --limit 20 stopped here\n"},
+	} {
+		after = nil
+		code, out, errw := runCLI(t, srv, nil, append([]string{"cancel", "--all", "--flow", "order"}, c.args...)...)
+		if code != ExitOK || !strings.Contains(out, c.says) || !slices.Equal(after, c.asked) {
+			t.Errorf("%v: exit %d, asked %v, said %q %s", c.args, code, after, out, errw)
+		}
 	}
 }

@@ -2,7 +2,9 @@ package admin_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -115,5 +117,47 @@ func TestBulkPartialCounts(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Bulk == nil ||
 		body.Bulk.Changed != 1 || body.Bulk.Failed != 0 || body.Bulk.Matched != 3 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// A bulk action reaches every run a filter matches, however many there are: an
+// answer that stopped before the last one has next, and the same request with
+// it as after goes on from there. The dry run counts the same runs.
+func TestBulkGoesOnToTheLastRun(t *testing.T) {
+	const n = 2*admin.DefaultLimit + 20
+	wd := newWorld(t)
+	eng := engine.New(wd.be, engine.Clock(wd.clock))
+	for i := range n {
+		if _, err := orderV1.Start(wd.ctx, eng, order{ID: fmt.Sprint("o-", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newHandler(t, admin.New(eng), (&allowAll{}).auth())
+	for _, dry := range []bool{true, false} {
+		matched, changed, after := 0, 0, ""
+		for range 10 {
+			body, _ := json.Marshal(map[string]any{"flow": "order", "dryRun": dry, "after": after})
+			rec := do(t, h, "POST", "/runs/cancel", string(body))
+			var b struct {
+				Matched, Changed int
+				Next             string
+			}
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &b) != nil {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			matched, changed, after = matched+b.Matched, changed+b.Changed, b.Next
+			if strings.Contains(after, "run") {
+				t.Fatalf("next %q names a run", after)
+			}
+			if after == "" {
+				break
+			}
+		}
+		if want := map[bool]int{true: 0, false: n}[dry]; after != "" || matched != n || changed != want {
+			t.Errorf("dry run %v: matched %d, changed %d, next %q; want %d and %d", dry, matched, changed, after, n, want)
+		}
+	}
+	if rec := do(t, h, "POST", "/runs/cancel", `{"flow":"order","after":"r_guess"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("an after this server did not make: %d %s", rec.Code, rec.Body)
 	}
 }
