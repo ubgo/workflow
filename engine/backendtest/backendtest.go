@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -25,6 +26,8 @@ type Harness struct {
 	Parallel bool
 	// Skip names the cases this backend does not run, each with the reason. A
 	// case that needs an ability the backend does not have is skipped without it.
+	// A name that is no case fails the suite, so a skip does not outlive a case
+	// that was renamed.
 	Skip map[string]string
 }
 
@@ -35,6 +38,9 @@ var start = time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC)
 // from a test of your backend: a backend is right when all cases pass or are
 // skipped for an ability it does not have.
 func Suite(t *testing.T, h Harness) {
+	for _, name := range unknownSkips(h.Skip) {
+		t.Errorf("Harness.Skip names %q, which is no case of the suite: it was renamed or removed, or is misspelt", name)
+	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if why, ok := h.Skip[c.name]; ok {
@@ -46,6 +52,14 @@ func Suite(t *testing.T, h Harness) {
 			c.run(t, h)
 		})
 	}
+}
+
+// unknownSkips are the names of skip that are no case, in order.
+func unknownSkips(skip map[string]string) []string {
+	known := func(name string) bool {
+		return slices.ContainsFunc(cases, func(c testCase) bool { return c.name == name })
+	}
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(skip)), known)
 }
 
 // testCase is one rule of the suite and the test of it.

@@ -99,6 +99,30 @@ func TestSuiteOnABackendWithoutAbilities(t *testing.T) {
 	}})
 }
 
+// skipEnv names the case that a child process of TestSuiteKnowsWhatItSkips
+// leaves out.
+const skipEnv = "WF_BACKEND_SKIP"
+
+// A skip of a case that the suite does not have fails it, also when -test.run
+// leaves out every case. One of a case it has fails nothing.
+func TestSuiteKnowsWhatItSkips(t *testing.T) {
+	if name := os.Getenv(skipEnv); name != "" {
+		backendtest.Suite(t, backendtest.Harness{
+			New:  func(_ *testing.T, c clock.Clock) backend.Backend { return memory.New(memory.WithClock(c)) },
+			Skip: map[string]string{name: "a reason"},
+		})
+		return
+	}
+	for name, known := range map[string]bool{backendtest.CaseNames()[0]: true, "create/renamed-since": false} {
+		cmd := exec.Command(os.Args[0], "-test.count=1", "-test.timeout=100s", "-test.run", "^TestSuiteKnowsWhatItSkips$/^none$")
+		cmd.Env = append(os.Environ(), skipEnv+"="+name)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != known || strings.Contains(string(out), name) == known {
+			t.Errorf("a skip of %q, a case of the suite: %v: %v\n%s", name, known, err, out)
+		}
+	}
+}
+
 // TestEveryFaultFails: each fault, switched on alone, fails the cases that
 // hold its promise.
 func TestEveryFaultFails(t *testing.T) {
