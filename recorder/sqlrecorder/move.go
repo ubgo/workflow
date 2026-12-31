@@ -19,10 +19,12 @@ import (
 // deletes the one in runs. What a prune that dies leaves, the next goes on with.
 
 // A part is up to partBytes of a run's calls, or partCalls of them. A call
-// that is larger is a part alone.
+// that is larger is a part alone. Calls are deleted up to clearBytes at a time:
+// MySQL reads the whole of a row to delete it, or to lock it for an update.
 const (
-	partBytes = 1 << 20
-	partCalls = 5000
+	partBytes  = 1 << 20
+	clearBytes = 32 << 20
+	partCalls  = 5000
 )
 
 // moving is a run on its way to the archive.
@@ -118,7 +120,7 @@ func (m *moving) step(ctx context.Context, tx *dbconn.Conn, fresh int64) (state,
 	if err != nil {
 		return kept, 0, err
 	}
-	if err := s.copyCalls(ctx, tx, m.id, old.copies, last, calls); err != nil {
+	if err := s.copyCalls(ctx, tx, m.id, old.copies, calls); err != nil {
 		return kept, 0, err
 	}
 	if !more && last != nil {
@@ -181,7 +183,7 @@ func (p *pruning) leftovers(ctx context.Context) error {
 }
 
 // clear deletes the calls of a run that the archive holds in the same state,
-// up to partCalls in one transaction. A run that has a row again keeps its
+// some of them in each transaction. A run that has a row again keeps its
 // calls: they come to the archive with it, once more.
 func (p *pruning) clear(ctx context.Context, id workflow.RunID) error {
 	s := p.s
@@ -213,17 +215,14 @@ func (s *Store) clearSome(ctx context.Context, tx *dbconn.Conn, id workflow.RunI
 	if err != nil {
 		return false, err
 	}
-	ofCalls := ""
-	if s.d.forUpdate != "" {
-		ofCalls = s.d.forUpdate + " OF c" // the archive's rows stay as they are
-	}
-	calls, err := s.takeThose(ctx, tx, "SELECT c.instance, c.attempt, c.ckey, c.seen FROM "+s.table("calls")+" c"+s.d.byRun+
+	// no lock: deleteTaken takes only a call that still is as it was read
+	calls, more, err := s.part(ctx, tx, clearBytes, "", "SELECT c.instance, c.attempt, c.ckey, c.seen, "+s.d.callSize("c.")+" FROM "+s.table("calls")+" c"+s.d.byRun+
 		" JOIN "+s.table("archive_calls")+" a ON a.run_id = c.run_id AND a.instance = c.instance AND a.attempt = c.attempt AND a.ckey = c.ckey AND a.seen = c.seen"+
-		" WHERE c.run_id = ? AND a.copy = ?"+s.inOrder("c.", "")+fmt.Sprintf(" LIMIT %d", partCalls)+ofCalls, string(id), h.copies-1)
+		" WHERE c.run_id = ? AND a.copy = ?"+s.inOrder("c.", ""), string(id), h.copies-1)
 	if err != nil {
 		return false, err
 	}
-	return len(calls) == partCalls, s.deleteTaken(ctx, tx, id, calls)
+	return more, s.deleteTaken(ctx, tx, id, calls)
 }
 
 // inOrder sorts calls by their key's bytes, as byKey does.
@@ -257,21 +256,27 @@ func (s *Store) upTo(c taken) (string, []any) {
 		[]any{c.instance, c.instance, c.attempt, c.attempt, c.key}
 }
 
-// nextPart reads the calls after last that fit in a part, under a lock, and
-// reports whether there are more. MySQL would lock the first call of the next
-// run too, or wait for it, when it reads on from a call in the middle: there
-// a later part takes no lock. The lock of the run's row keeps its calls as
-// they are, and before the last part leaves the history, allCopied waits for
-// a write that began when there was no row.
+// nextPart reads the calls after last that fit in a part, and reports whether
+// there are more. It locks them, but not on MySQL, which would read each output,
+// and lock the first call of the next run too. The lock of the run's row keeps
+// its calls as they are; and a write that began when there was no row is
+// waited for before the run leaves the history, by allCopied or by noneLeft.
 func (s *Store) nextPart(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, last *taken) (calls []taken, more bool, err error) {
 	where, args, lock := "", []any{string(id)}, s.d.forUpdate
 	if last != nil {
 		cond, of := s.after(*last)
 		where, args = cond, append(args, of...)
-		if s.d.name == MySQL.name {
-			lock = ""
-		}
 	}
+	if s.d.name == MySQL.name {
+		lock = ""
+	}
+	return s.part(ctx, tx, partBytes, lock, "SELECT instance, attempt, ckey, seen, "+s.d.callSize("")+" FROM "+s.table("calls")+s.d.byRun+
+		" WHERE run_id = ?"+where+s.inOrder("", ""), args...)
+}
+
+// part reads the first calls a query finds, up to most bytes or partCalls of
+// them and one at least, and reports whether there are more.
+func (s *Store) part(ctx context.Context, tx *dbconn.Conn, most int, lock, query string, args ...any) (calls []taken, more bool, err error) {
 	size := 0
 	err = tx.Rows(ctx, func(r dbconn.Scanner) error {
 		var c taken
@@ -280,12 +285,11 @@ func (s *Store) nextPart(ctx context.Context, tx *dbconn.Conn, id workflow.RunID
 			return err
 		}
 		size += bytes
-		if more = more || len(calls) > 0 && size > partBytes || len(calls) == partCalls; !more {
+		if more = more || len(calls) > 0 && size > most || len(calls) == partCalls; !more {
 			calls = append(calls, c)
 		}
 		return nil
-	}, "SELECT instance, attempt, ckey, seen, "+s.d.callSize+" + COALESCE(LENGTH(err_msg), 0) FROM "+s.table("calls")+s.d.byRun+
-		" WHERE run_id = ?"+where+s.inOrder("", "")+fmt.Sprintf(" LIMIT %d", partCalls+1)+lock, args...)
+	}, query+fmt.Sprintf(" LIMIT %d", partCalls+1)+lock, args...)
 	return calls, more, err
 }
 
@@ -301,33 +305,33 @@ func (s *Store) allCopied(ctx context.Context, tx *dbconn.Conn, id workflow.RunI
 	return live == copied, err
 }
 
-// copyCalls copies calls, which follow last, to the archive, inside the database.
-func (s *Store) copyCalls(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, no int, last *taken, calls []taken) error {
-	if len(calls) == 0 {
-		return nil
-	}
-	where, args := "", []any{string(id)}
-	if last != nil {
-		cond, of := s.after(*last)
-		where, args = cond, append(args, of...)
-	}
-	cond, of := s.upTo(calls[len(calls)-1])
-	cols := callColumns.list()
-	res, err := tx.Do(ctx, fmt.Sprintf("INSERT INTO %s (copy, %s) SELECT %d, %s FROM %s%s WHERE run_id = ?%s%s",
-		s.table("archive_calls"), cols, no, cols, s.table("calls"), s.d.byRun, where, cond), append(args, of...)...)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n != int64(len(calls)) {
-		return errors.Join(errLeft, err)
+// copyCalls copies calls to the archive, inside the database: those of one
+// instance and attempt at a time, from the first key to the last.
+func (s *Store) copyCalls(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, no int, calls []taken) error {
+	cols, o := callColumns.list(), s.d.collate
+	copied := fmt.Sprintf("INSERT INTO %s (copy, %s) SELECT %d, %s FROM %s%s WHERE run_id = ? AND instance = ? AND attempt = ? AND ckey%s >= ? AND ckey%s <= ?",
+		s.table("archive_calls"), cols, no, cols, s.table("calls"), s.d.byRun, o, o)
+	for len(calls) > 0 {
+		first, n := calls[0], 1
+		for n < len(calls) && calls[n].instance == first.instance && calls[n].attempt == first.attempt {
+			n++
+		}
+		res, err := tx.Do(ctx, copied, string(id), first.instance, first.attempt, first.key, calls[n-1].key)
+		if err != nil {
+			return err
+		}
+		if got, err := res.RowsAffected(); err != nil || got != int64(n) {
+			return errors.Join(errLeft, err)
+		}
+		calls = calls[n:]
 	}
 	return nil
 }
 
-// sweep deletes up to partCalls calls of a copy that never was finished.
+// sweep deletes some calls of a copy that never was finished.
 func (s *Store) sweep(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, no int) error {
-	calls, err := s.takeThose(ctx, tx, "SELECT instance, attempt, ckey, seen FROM "+s.table("archive_calls")+
-		" WHERE run_id = ? AND copy = ?"+s.inOrder("", "")+fmt.Sprintf(" LIMIT %d", partCalls), string(id), no)
+	calls, _, err := s.part(ctx, tx, clearBytes, "", "SELECT instance, attempt, ckey, seen, "+s.d.callSize("")+" FROM "+s.table("archive_calls")+
+		" WHERE run_id = ? AND copy = ?"+s.inOrder("", ""), string(id), no)
 	if err != nil || len(calls) == 0 {
 		return err
 	}

@@ -69,7 +69,8 @@ func (p *pruning) hand(ctx context.Context, ids []workflow.RunID) (map[workflow.
 
 // lockDue locks a run that is still due to be dropped; nil: it is not. It
 // waits for a write of calls that found no row of the run, and has not
-// committed: here on Postgres, on MySQL the locking read of the calls does.
+// committed: here on Postgres, on MySQL a locking read of the calls does, or
+// that of noneLeft or allCopied before the run goes.
 func (p *pruning) lockDue(ctx context.Context, tx *dbconn.Conn, id workflow.RunID) (*recorder.Run, error) {
 	r, err := p.s.lockRun(ctx, tx, id)
 	if err != nil || r == nil {
