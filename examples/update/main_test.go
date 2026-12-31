@@ -13,6 +13,9 @@ func TestOutput(t *testing.T) {
 	if err := run(t.Context(), &got); err != nil {
 		t.Fatal(err, "\n", &got)
 	}
+	if err := busy(t.Context(), &got); err != nil {
+		t.Fatal(err, "\n", &got)
+	}
 	b, err := os.ReadFile("output.txt")
 	if err != nil {
 		t.Fatal(err)

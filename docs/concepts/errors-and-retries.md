@@ -237,6 +237,7 @@ Workers, operators and the other modules have errors of their own. [Errors](../r
 
 ## Pitfalls
 
+- **A retry written as a loop around `Do`.** Each round is a new request with a new `CallKey`. If the first reply was lost, the customer pays twice. Use `Retry`: it keeps the key.
 - **A bare `err` check hides a no.** Handle the failures you know, and return the rest. A no that is an everyday answer, such as a declined card, is a result: the run is `done`. Return the error when a person must look or put something right, because only a `failed` run shows up in the list of failures.
 - **Marking everything `Permanent`.** Then no try follows a network error, and a repeat is sent under a new key although the first may have worked.
 - **Data in error text.** Error text is saved as it is, also in an encrypted store.

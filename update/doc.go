@@ -36,6 +36,25 @@
 //
 // The program in examples/update runs both sides on an engine.
 //
+// # While slow work goes on
+//
+// A flow takes a request only at a Wait or a Select. A Do that is tried again for an
+// hour, or a Call, holds it, and every request waits that long. So start the work as
+// one child with workflow.Spawn, and wait for the requests and the child together:
+//
+//	month, err := workflow.Spawn(ctx, "month", ChargeMonth, []Month{m})
+//	for charge := ""; charge == ""; {
+//		_, err := workflow.Select(ctx, "next",
+//			workflow.On(Change, answer), // calls Reply
+//			workflow.On(month.Done(), paid), // sets charge, or returns the child's failure
+//		)
+//		...
+//	}
+//
+// The price: workflow.Compensating cannot link a refund to the work of a Spawn. Make the
+// key of the refund from the id of the charge. The file busy.go of examples/update does
+// both.
+//
 // # In a test
 //
 // Without an engine, workflowtest.Answers gives the flow its requests. Make them

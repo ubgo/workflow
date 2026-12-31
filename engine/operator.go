@@ -68,7 +68,7 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // that req.From names, and that call and all after it are made again. Look at
 // PlanReset first: calls that already paid or sent something are made a second
 // time, and only their keys keep the other side from doing it twice. A run that is
-// done can be reset too: from FromStart it does all of its work again.
+// done can be reset too: from FromStart it does all the work of its generation again.
 //
 // For a failed run, the From to begin with is Anchor in the [journal.View] that
 // Read of package engine/history returns: the failed call that the run's error
@@ -78,6 +78,14 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // a reset from there keeps the earlier failure. When it wraps none, Anchor is the
 // last call that failed, and "" when none did; then use FromStart, or FromBody for
 // a plain job.
+//
+// The failure of a Spawn's child is no failed call of its parent. Anchor is then "", or
+// an earlier call that failed, and neither is the place to begin. Reset the parent from
+// the key of the Spawn ("month#0"), with KeepDone: the children that are done stay, and
+// the others start again.
+//
+// A reset stays inside the current generation. What those before a ContinueAsNew did
+// is not done again, also not from FromStart.
 //
 // It returns ErrLeaseLost while a worker or another operator holds the run
 // (cancel it, or wait), ErrRunEnded for a cancelled run, ErrExists when another

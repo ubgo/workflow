@@ -5,3 +5,11 @@ gift was refused
 paid 65.50
 the cart gave no answer: look at it first
 # snippet:end
+# snippet:busy
+bank: closed
+page: basic is now gold
+bank: took 30 EUR from bob for May
+bank: gave ch_1 back
+bob left with the plan gold
+bank: did that already: gave ch_1 back
+# snippet:end

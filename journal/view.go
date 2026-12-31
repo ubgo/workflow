@@ -34,8 +34,10 @@ type View struct {
 	OutputCodec string    `json:"outputCodec,omitempty"` // the name of the codec that wrote Output
 	// Err is why the run failed or changed. A cancelled one may keep the error of
 	// its last pass.
-	Err    *SavedError `json:"err,omitempty"`
-	Anchor string      `json:"anchor,omitempty"` // failed: the key of the call a reset starts from by default, "" for none
+	Err *SavedError `json:"err,omitempty"`
+	// Anchor is, for a failed run, the key of the call a reset starts from by default,
+	// "" for none. The failed child of a Spawn is not in it: start from the Spawn.
+	Anchor string `json:"anchor,omitempty"`
 	// DueAt is, of a queued run, when its next pass may begin; of a waiting one,
 	// when it is due at the latest, zero when only a signal makes it due.
 	DueAt         time.Time         `json:"dueAt,omitzero"`
@@ -82,8 +84,9 @@ type Stretch struct {
 	Attempt    int         `json:"attempt"`            // which attempt, from 1
 	Records    []Record    `json:"records"`            // what moved out of the current calls and signals, in Seq order
 	Children   []ChildLink `json:"children,omitempty"` // the children its calls started
-	// Continued: a ContinueAsNew ended it, and the run has not started again
-	// from its first generation since.
+	// Continued: a ContinueAsNew ended it, and the run has not started again from its
+	// first generation since. Only a child does that, when a reset of its parent makes
+	// it again: a reset of the run itself stays in its generation.
 	Continued bool `json:"continued,omitempty"`
 	// BodyKey is the key of the body that ran in it, "" when no worker began it.
 	BodyKey string  `json:"bodyKey,omitempty"`

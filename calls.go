@@ -95,8 +95,9 @@ type RetryOption struct{ p RetryPolicy }
 
 // Retry says how a call tries again; on Define it is the default for the
 // flow's calls. A failed try is retried inside the call, under the same
-// CallKey, and the body sees only the last outcome. Without a policy a call
-// fails at its first failed try.
+// CallKey, and the body sees only the last outcome. A loop around the call does not
+// do that: each round is a new request with a new key. Without a policy a call fails
+// at its first failed try.
 //
 // A try that failed may have done its work: the reply was lost, or the codec could not
 // take the result. So give a policy to an action that sends its key, or whose work may
@@ -181,6 +182,9 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) error {
 // the input, decoded from its JSON on every try: what it changes stays in it. A
 // worker that dies in the middle leaves the call to run again, so an action
 // whose effect must not repeat sends CallKey to its provider.
+//
+// To try again, give it Retry. In a loop of your own each Do is another request, with
+// another key: after a lost reply it can charge a second time.
 //
 // When the pass ends during the call, since the worker stops, the run is cancelled or
 // the next try comes later, Do does not return: the body ends there, its defers run,

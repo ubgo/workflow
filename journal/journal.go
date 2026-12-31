@@ -75,8 +75,11 @@ func (l Lease) After(o Lease) bool {
 
 // The reset points that name no call.
 const (
-	FromStart = "~start" // the whole run: nothing stays
-	FromBody  = "~body"  // a plain job, its only point
+	// FromStart is the start of the current generation: none of its calls stay. The
+	// generations before it, which ended with ContinueAsNew, stay as they are.
+	FromStart = "~start"
+	// FromBody is the only point of a plain job.
+	FromBody = "~body"
 )
 
 // ResetRequest starts the next attempt of a run from one call. Every record
@@ -86,7 +89,8 @@ const (
 type ResetRequest struct {
 	// From is the key of the call to start again from ("charge#0"),
 	// FromStart, or FromBody for a plain job. For a failed run, View.Anchor is
-	// the call to begin with. A run that gave something back only goes forward:
+	// the call to begin with; when a child of a Spawn failed it is the key of the
+	// Spawn, with KeepDone. A run that gave something back only goes forward:
 	// workflow.Compensating says what to do when one of several was not given back.
 	From string
 	// NextKey names calls at or after From (or FromBody) whose requests get a new

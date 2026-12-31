@@ -271,7 +271,10 @@ func (c callCtx) Value(key any) any {
 // an outside API. In a Do it names the request: the call's id, its input and
 // how many equal requests came before, so every try, every worker and every
 // reset with the same input sends the same key, and a corrected input a new
-// one. It is about 60 bytes, more with a longer id, and the first half is the
+// one. So does the same Do made once more by the body, as in a loop that tries again:
+// use Retry for that.
+//
+// The key is about 60 bytes, more with a longer id, and the first half is the
 // same for every call of the run: never cut it, send a hash of all of it to a
 // provider that takes less. In a Run, which has no input, it is new at each reset. In a plain job's
 // body, outside any call, it is the job's one key; a body that reads it may
@@ -412,6 +415,11 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // A Spawn made on it, or on a Ctx derived from it, fails the run with ErrMisuse
 // before anything starts: it is saved as done once its children exist, which
 // says nothing about what they undid. Make each item a Call.
+//
+// A flow that must answer while a charge is tried again needs that Spawn (see package
+// update), and so has no link. Then make the key of the refund from the id of the charge
+// ("refund-ch_1"), not from CallKey, both in the flow and in the Undo of package undo:
+// the provider gets one request, whoever gives the money back.
 func Compensating(ctx Ctx, c CallRef) Ctx {
 	sc, err := scopeOf(ctx)
 	if err != nil {

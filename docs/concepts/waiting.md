@@ -174,6 +174,8 @@ drop order-42: not paid in three days
 
 The choice is one saved decision, so a restart never picks another case. A case function gets the flow's `Ctx` and may make saved calls of its own. A signal that lost stays kept: a later wait on `cancelled` would still get it.
 
+A group of children is such a signal too: `workflow.On(group.Done(), …)`. So a flow can [take messages while slow work goes on](../libraries/update.md#while-slow-work-goes-on).
+
 ## Early signals, late signals
 
 A signal may arrive before the flow gets to its wait: Bob approves while the run still sleeps. It is **kept**, and the wait takes it the moment it is reached. Signals of one name are taken in the order they came, each by one wait.

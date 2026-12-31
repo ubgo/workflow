@@ -109,6 +109,87 @@ Always give `Ask` a deadline. A flow that takes the signal and never calls `Repl
 
 Inside an action, `Ask` makes the id from the call. When the action is tried again, it asks the same question, and gets the same answer.
 
+## While slow work goes on
+
+A gym takes the fee of the month, and the bank is down for an hour. Meanwhile Bob changes his plan and wants to see it. A flow takes a question only at a `Wait` or a `Select`. If the charge were a `Do` of the flow, tried again and again, Bob's page would wait for the bank.
+
+So the charge is a run of its own, started with [`Spawn`](../concepts/children.md#many-children-spawn), and the flow waits for both at once:
+
+<!-- snippet: examples/update/busy.go#busy -->
+```go
+// refundFee gives a charge back. Its key is made from the charge.
+type refundFee struct{ *bank }
+
+func (refundFee) Name() string { return "gym.refund" }
+func (refundFee) Keyed() bool  { return true } // a repeat is safe: the bank knows the key below
+
+func (a refundFee) Run(_ context.Context, charge string) (string, error) {
+	return a.request("refund-"+charge, "gave "+charge+" back", "re_1")
+}
+
+var (
+	Change = workflow.NewSignal[update.Request[string]]("change-plan")
+	Leave  = workflow.NewSignal[string]("leave")
+)
+
+func gym(b *bank) (member, month workflow.Flow[Month, string]) {
+	patient := workflow.RetryPolicy{Until: 24 * time.Hour, Initial: 20 * time.Millisecond, Max: time.Minute}
+	month = workflow.Define("gym.month", func(ctx workflow.Ctx, m Month) (string, error) {
+		return workflow.Do(ctx, "charge", chargeFee{b}, m)
+	}, workflow.Retry(patient))
+
+	member = workflow.Define("gym.member", func(ctx workflow.Ctx, m Month) (string, error) {
+		fee, err := workflow.Spawn(ctx, "month", month, []Month{m})
+		if err != nil {
+			return "", err
+		}
+		plan, charge := "basic", ""
+		for charge == "" {
+			_, err := workflow.Select(ctx, "next",
+				workflow.On(Change, func(ctx workflow.Ctx, r update.Request[string]) (string, error) {
+					was := plan
+					plan = r.Body
+					return update.Reply(ctx, r, func(_ context.Context, to string) (string, error) {
+						return was + " is now " + to, nil
+					})
+				}),
+				workflow.On(fee.Done(), func(_ workflow.Ctx, g workflow.GroupResult[string]) (string, error) {
+					one := g.Children[0]
+					if one.Status != workflow.StatusDone {
+						return "", fmt.Errorf("the fee was not paid: %s", one.Err)
+					}
+					charge = one.Out
+					return charge, nil
+				}),
+			)
+			if err != nil {
+				return "", err
+			}
+		}
+		if _, err := workflow.Wait(ctx, "leave", Leave); err != nil {
+			return "", err
+		}
+		_, err = workflow.Do(ctx, "refund", refundFee{b}, charge, workflow.Retry(patient))
+		return "left with the plan " + plan, err
+	}, workflow.Accepts(Change, Leave))
+	return member, month
+}
+```
+
+<!-- snippet: examples/update/output.txt#busy -->
+```text
+bank: closed
+page: basic is now gold
+bank: took 30 EUR from bob for May
+bank: gave ch_1 back
+bob left with the plan gold
+bank: did that already: gave ch_1 back
+```
+
+[`Compensating`](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) cannot link a refund to the work of a `Spawn`. So the refund here does not send its `CallKey`. Its key is made from the id of the charge. Whoever gives this charge back, the flow or [`undo`](undo.md) later, sends the bank the same request, and the bank pays once.
+
+If the charge fails for good, the flow returns the child's error. To try again, [reset it from the `Spawn`](../concepts/recovery.md#what-a-reset-does).
+
 ## When a plain signal is enough
 
 Use [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) when nobody waits for the answer. It needs one write and no reading.

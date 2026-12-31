@@ -32,17 +32,19 @@
 // changes. This package imports the standard library only.
 //
 // For a first worker see the example of package
-// [github.com/ubgo/workflow/engine]. For what a failed call returns to the body,
-// and how to tell one error from another, see [CallError].
+// [github.com/ubgo/workflow/engine] on pkg.go.dev, or its file example_test.go: go doc
+// prints no examples. For what a failed call returns to the body, and how to tell one
+// error from another, see [CallError].
 //
 // # Which one do I need
 //
 //   - Start once per order: [Key]. Later or on a timetable: [At], [Schedule].
 //   - Start in the transaction that saves the order: Engine.Tx of package engine.
 //   - Call another service: [Do] with an [Action]. A small step of your own: [Run].
-//   - Try again, or never again: [Retry], [Permanent].
+//   - Try again, or never again: [Retry], [Permanent]. Never by a loop around a [Do].
 //   - Wait for a person or a webhook: [Wait]; for the first of several: [Select].
-//   - Ask a running flow and get its reply: package update.
+//   - Ask a running flow and get its reply: package update. While slow work goes on:
+//     [Spawn] the work, and [Select] over the requests and [Group.Done].
 //   - Side by side in one run: [Go]. As runs of their own: [Call], [Spawn].
 //   - At most n at once: [Flow.LimitBy]. At most n a minute: package lib/ratelimit.
 //   - Give back what was done: [Compensating]; from outside the flow, package undo.

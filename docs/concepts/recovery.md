@@ -72,13 +72,14 @@ A reset from a call keeps every call that began before it, and runs that call an
 | Reset from | What runs again |
 |---|---|
 | `"courier#0"`, a call's name | that call and what came after it |
-| `"~start"` | everything |
+| `"~start"` | everything, or in a run that used [`ContinueAsNew`](waiting.md#runs-that-live-for-months) everything since the last one |
 | `"~body"` | a plain job, which has no saved calls to choose from |
 
 - **The input stays.** A reset never changes what the run was started with. To correct the order itself, start a new run.
 - **Kept calls are not asked again**, whether they worked, failed or wait.
 - **Signals are not lost.** If a wait runs again, it gets the answer that it took the last time. Bob does not have to approve twice.
 - **Children start again**, each from its first line, when the `Call` or `Spawn` that made them runs again. See [Children](children.md#when-a-child-failed).
+- **A failed child of a `Spawn` is not a failed call.** The message of the run names no call then, or an earlier one that failed. Start from the `Spawn` itself, such as `"month#0"`, and on an engine set `KeepDone`, so that the children that are done stay.
 - **The old attempt stays in the history**, so you can see later what happened.
 
 A run that is done can be reset too. A cancelled one cannot, and one that gave something back [only goes forward](#after-a-refund-a-run-only-goes-forward).
@@ -280,7 +281,7 @@ Say an order holds a seat and charges a card, and both must go back. The bank is
 
 When nobody knows whether the refund worked, `undo.Run` refuses and names the charge. Ask the bank. If the money is back, name the charge in [`undo.Skip`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Skip) and call it again. If it is not, send the refund by hand first, and then do the same.
 
-**The work of a `Spawn`** cannot be linked. To give back what a finished child did, make an ordinary `Call` or `Do` with a reference of your own in its input. The run does not know what this call is for. So three things are up to you. The error of the run still says "not given back". A reset may go back over the refund. And before `undo.Run`, name both the refund and the charge in `undo.Skip`: with the refund alone, the money is paid back a second time.
+**The work of a `Spawn`** cannot be linked. To give back what a finished child did, make an ordinary `Call` or `Do` with a reference of your own in its input. The run does not know what this call is for. So three things are up to you. The error of the run still says "not given back". A reset may go back over the refund, so make its key [from the id of the charge](../libraries/update.md#while-slow-work-goes-on). And before `undo.Run`, name both the refund and the charge in `undo.Skip`: with the refund alone, the money is paid back a second time.
 
 To see what a reset would do before you do it, and to undo a run that is already done, see [Operations](../guides/operations.md).
 

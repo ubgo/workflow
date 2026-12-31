@@ -56,7 +56,7 @@ The same function runs in four places. Only the code around it changes.
 | An engine on `memory` | tests, and work you can lose | gone |
 | An engine on SQLite or Postgres: `sqlstore` | apps, with one worker or many | another worker goes on |
 
-There is no server to install. An engine and its workers are values in your own program, on a database you already have:
+There is no server to install. An engine and its workers are values in your own program, on a database you already have. The packages below are `github.com/ubgo/workflow/engine` and `github.com/ubgo/workflow/engine/backend`:
 
 <!-- snippet: examples/workers/main.go#shop -->
 ```go
@@ -104,7 +104,7 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 }
 ```
 
-`backend` is `memory.New()` in a test and `store.Backend()` on a database. The whole program is [examples/workers](examples/workers/main.go), and [Workers and storage](docs/start/workers.md) explains it.
+`be` is `memory.New()` in a test and `store.Backend()` on a database, with the dialect of `github.com/ubgo/sqlb/sqlite` or `github.com/ubgo/sqlb/pg`. The whole program is [examples/workers](examples/workers/main.go), and [Workers and storage](docs/start/workers.md) explains it.
 
 ## Install
 

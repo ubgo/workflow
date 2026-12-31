@@ -36,7 +36,11 @@ func (u *unit) loops(body ast.Node) {
 			u.advise(c.Args[1].Pos(), "the id is built from the loop counter "+v+": an id names the call site, and the turn goes in the input")
 		}
 		if (kind == "Do" || kind == "Call" || kind == "Spawn") && len(c.Args) > 3 && !u.fromLoop(c.Args[3], loop) {
-			u.advise(c.Args[3].Pos(), "the input is the same every time round the loop, so two items share one identity: put the item's id in it")
+			why := "so two items share one identity: put the item's id in it"
+			if kind == "Do" {
+				why = "yet each round is a request of its own with a new key: to try a failed call again use Retry, which keeps the key; for several items put the item's id in the input"
+			}
+			u.advise(c.Args[3].Pos(), "the input is the same every time round the loop, "+why)
 		}
 		return true
 	})

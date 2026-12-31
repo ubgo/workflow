@@ -103,7 +103,7 @@ func run(ctx context.Context, w io.Writer) error {
 }
 
 func main() {
-	if err := run(context.Background(), os.Stdout); err != nil {
+	if err := errors.Join(run(context.Background(), os.Stdout), busy(context.Background(), os.Stdout)); err != nil {
 		log.Fatal(err)
 	}
 }
