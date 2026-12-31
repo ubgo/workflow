@@ -18,12 +18,12 @@ const envMeasure = "WFTEST_MEASURE"
 // and the failure writes of one batch, the same before and after a change
 // to the claim.
 func (r *rig) backlog(t *testing.T, flow, prefix string, n int) {
-	cols := "id, flow, version, input, run_key, run_at, queue, priority, labels, status, attempts, due, lease_until, created_at"
+	cols := "id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, status, attempts, due, lease_until, created_at"
 	var q string
 	if r.e.Name == "postgres" {
-		q = "INSERT INTO " + r.table() + " (" + cols + ") SELECT '" + prefix + "' || g, $1, 0, convert_to('0', 'UTF8'), NULL, 0, '', 0, '{}', 'pending', 0, 1, 0, 1 FROM generate_series(1, $2) g"
+		q = "INSERT INTO " + r.table() + " (" + cols + ") SELECT '" + prefix + "' || g, $1, 0, convert_to('0', 'UTF8'), NULL, 0, 0, '', 0, '{}', 'pending', 0, 1, 0, 1 FROM generate_series(1, $2) g"
 	} else {
-		q = "INSERT INTO " + r.table() + " (" + cols + ") WITH RECURSIVE c(g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM c WHERE g < ?2) SELECT '" + prefix + "' || g, ?1, 0, CAST('0' AS BLOB), NULL, 0, '', 0, '{}', 'pending', 0, 1, 0, 1 FROM c"
+		q = "INSERT INTO " + r.table() + " (" + cols + ") WITH RECURSIVE c(g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM c WHERE g < ?2) SELECT '" + prefix + "' || g, ?1, 0, CAST('0' AS BLOB), NULL, 0, 0, '', 0, '{}', 'pending', 0, 1, 0, 1 FROM c"
 	}
 	if _, err := r.st.DB().ExecContext(r.ctx, q, flow, n); err != nil {
 		t.Fatal(err)
