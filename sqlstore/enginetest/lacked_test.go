@@ -88,8 +88,8 @@ func TestLackedReadsNoBacklog(t *testing.T) {
 	exec("VACUUM ANALYZE " + table)
 	before := r.rowsRead()
 	r.lacksGone(oldest)
-	if n := r.rowsRead() - before; n > 40 {
-		t.Fatalf("looking for runs nobody opens read %d rows of 30,000", n)
+	if n := r.rowsRead() - before; n == 0 || n > 40 { // it found a run, so a count of 0 stands still
+		t.Fatalf("looking for runs nobody opens read %d rows of 30,000, want a few", n)
 	}
 }
 

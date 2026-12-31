@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -104,12 +105,14 @@ const (
 	envReserveChild = "WFTEST_RESERVE_CHILD"
 	envReserveLoc   = "WFTEST_RESERVE_LOC"
 	envReserveDB    = "WFTEST_RESERVE_DB"
+	childReady      = "ready"
 	reservePerChild = 100
 	reserveChildren = 4
 )
 
 // TestBucketsReserveAcrossProcesses: four processes reserve one key at once,
-// 100 each, on a bucket of 50 that leaks one a second, by one fixed clock.
+// 100 each, on a bucket of 50 that leaks one a second, by one fixed clock. None
+// begins before all of them have opened the store.
 // Each reservation is a slot of one queue, so the 400 waits are exactly 0
 // fifty times and then 1s, 2s, ... 350s, once each: a lost reservation
 // leaves a gap, a doubled one repeats a wait.
@@ -127,8 +130,9 @@ func TestBucketsReserveAcrossProcesses(t *testing.T) {
 			mu    sync.Mutex
 			waits []time.Duration
 			wg    sync.WaitGroup
-			start = make(chan struct{})
+			ready sync.WaitGroup // the children that have not opened their store yet
 		)
+		ready.Add(reserveChildren)
 		for c := range reserveChildren {
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestBucketsReserveAcrossProcesses$", "-test.count=1")
 			cmd.Env = append(os.Environ(), envReserveChild+"=1", envReserveLoc+"="+loc, envReserveDB+"="+e.Name)
@@ -136,17 +140,27 @@ func TestBucketsReserveAcrossProcesses(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			begin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
 			cmd.Stderr = os.Stderr
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				<-start
+				isReady := sync.OnceFunc(ready.Done)
+				defer isReady() // one that failed keeps no other waiting
 				if err := cmd.Start(); err != nil {
 					t.Error(err)
 					return
 				}
 				sc := bufio.NewScanner(out)
 				for sc.Scan() {
+					if sc.Text() == childReady {
+						isReady()
+						ready.Wait()
+						_ = begin.Close() // the child reads to this end
+					}
 					if v, ok := strings.CutPrefix(sc.Text(), "wait "); ok {
 						d, err := time.ParseDuration(v)
 						if err != nil {
@@ -163,7 +177,6 @@ func TestBucketsReserveAcrossProcesses(t *testing.T) {
 				}
 			}()
 		}
-		close(start)
 		wg.Wait()
 		if t.Failed() {
 			return
@@ -199,6 +212,13 @@ func reserveChild(t *testing.T) {
 	defer func() { _ = s.DB().Close() }()
 	b := s.Buckets()
 	ctx := context.Background()
+	if err := s.DB().PingContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println(childReady)
+	if _, err := io.Copy(io.Discard, os.Stdin); err != nil { // until the parent has all of them
+		t.Fatal(err)
+	}
 	var lines []string
 	for range reservePerChild {
 		w, err := b.Reserve(ctx, "k", 50, 1, 1)

@@ -13,7 +13,7 @@ import (
 
 // TestEndedRunsLeaveTheKeyCount (SQLite): a run that ends marks its limit
 // rows not live, so a SkipWhenFull start counts only the key's live runs
-// and never scans the key's history; a skip still sees a live holder.
+// and never scans the key's history.
 func TestEndedRunsLeaveTheKeyCount(t *testing.T) {
 	e := enginetest.SQLite()
 	s := e.Open(t, e.Loc(t))

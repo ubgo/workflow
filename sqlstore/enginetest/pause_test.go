@@ -87,7 +87,7 @@ func TestPauseWritesLiveRunsOnly(t *testing.T) {
 
 // TestPauseRacesCreate: on Postgres a run created while its queue is being
 // paused must end paused or be created before the pause, never claimable
-// in a paused queue.
+// in a paused queue. One start meets the pause for sure; the others race it.
 // Also on a server, role or database whose default isolation is repeatable read.
 func TestPauseRacesCreate(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)
@@ -222,7 +222,8 @@ func TestAPauseHoldsUpOnlyItsOwnStarts(t *testing.T) {
 }
 
 // TestAPauseOfManyRuns (Postgres): the default queue is paused and unpaused over 20,000
-// live runs, while trees of runs in it end from below and are cancelled from above. None
+// live runs, while trees of runs in it end from below and are cancelled from above: half
+// of them beside the first pause, the others from its end on, beside the unpause. None
 // of them fails, and the log says how long a pause takes. The order of the locks is
 // shown by TestWritesOfManyRunsLockTheDeepestFirst.
 func TestAPauseOfManyRuns(t *testing.T) {
@@ -239,11 +240,14 @@ func TestAPauseOfManyRuns(t *testing.T) {
 		trees[i] = newOldTree(&r)
 	}
 	before := enginetest.Deadlocks()
-	over := make(chan struct{})
+	over, unpausing := make(chan struct{}), make(chan struct{})
+	pausedOnce := sync.OnceFunc(func() { close(unpausing) })
 	var pauses, writes sync.WaitGroup
+	var ends, cancels atomic.Int64
 	var longest time.Duration
 	changed := 0
 	pauses.Go(func() {
+		defer pausedOnce() // also after an error
 		for on := true; ; on = !on {
 			began := time.Now()
 			if err := r.be.SetPaused(ctx, backend.PauseTarget{}, on); err != nil {
@@ -252,25 +256,39 @@ func TestAPauseOfManyRuns(t *testing.T) {
 			}
 			longest = max(longest, time.Since(began))
 			changed++
+			pausedOnce()
 			select {
 			case <-over:
-				return
+				if changed >= 2 {
+					return
+				}
 			default:
 			}
 		}
 	})
+	wait := func(tree int) {
+		if tree%2 == 1 {
+			<-unpausing
+		}
+	}
 	for i, o := range trees {
 		writes.Go(func() {
+			wait(i)
 			for _, c := range o.live {
 				done := doneSettle
 				done.Run = c.Row.ID
-				if _, err := r.be.Settle(ctx, c.Lease, done); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+				if _, err := r.be.Settle(ctx, c.Lease, done); err == nil {
+					ends.Add(1)
+				} else if !errors.Is(err, journal.ErrLeaseLost) {
 					t.Errorf("tree %d: an end below: %v", i, err)
 				}
 			}
 		})
 		writes.Go(func() {
-			if _, err := r.be.Cancel(ctx, o.child); err != nil && !errors.Is(err, workflow.ErrRunEnded) {
+			wait(i)
+			if _, err := r.be.Cancel(ctx, o.child); err == nil {
+				cancels.Add(1)
+			} else if !errors.Is(err, workflow.ErrRunEnded) {
 				t.Errorf("tree %d: the cancel: %v", i, err)
 			}
 		})
@@ -278,7 +296,11 @@ func TestAPauseOfManyRuns(t *testing.T) {
 	writes.Wait()
 	close(over)
 	pauses.Wait()
-	t.Logf("%d changes of the pause over 20,000 live runs, the longest took %v", changed, longest.Round(time.Millisecond))
+	t.Logf("%d changes of the pause over 20,000 live runs, the longest took %v; %d ends and %d cancels went through",
+		changed, longest.Round(time.Millisecond), ends.Load(), cancels.Load())
+	if ends.Load() == 0 || cancels.Load() == 0 {
+		t.Errorf("%d ends and %d cancels went through beside the pauses, want some of each", ends.Load(), cancels.Load())
+	}
 	if n := enginetest.Deadlocks() - before; n != 0 {
 		t.Fatalf("%d deadlocks: a pause does not lock its runs in the lock order", n)
 	}

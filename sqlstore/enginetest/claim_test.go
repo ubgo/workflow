@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,12 +24,13 @@ import (
 
 // TestIdleClaimsShareTheDueRuns: nine workers with one free slot each look at
 // the same moment, and nine runs are due. Each gets one: a claim locks no more
-// runs than it takes, and looks past the ones the others have.
+// runs than it takes, and looks past the ones the others have. On Postgres they meet for
+// sure in the first round: each claim stops in its write until all of them are there.
 func TestIdleClaimsShareTheDueRuns(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const workers, rounds = 9, 12
-		ctx, loc := t.Context(), e.Loc(t)
-		var bes []backend.Backend
+		ctx, loc := limited(t, 2*time.Minute), e.Loc(t)
+		var bes []*sqlstore.Backend
 		for range workers {
 			be := e.Open(t, loc).Backend()
 			if _, _, err := be.Claim(ctx, planClaim(0)); err != nil { // its first connection
@@ -45,8 +47,13 @@ func TestIdleClaimsShareTheDueRuns(t *testing.T) {
 				}
 			}
 			var wg sync.WaitGroup
+			var over atomic.Int64
 			got := make([]int, workers)
-			gate := make(chan struct{})
+			gate, goOn := make(chan struct{}), func() {}
+			meet := round == 0 && e.Name == "postgres"
+			if meet {
+				_, goOn = stopWrites(t, ctx, bes[0].Store().DB(), loc, "BEFORE UPDATE", "WHEN (NEW.status = 'running')")
+			}
 			for i, be := range bes {
 				wg.Go(func() {
 					<-gate
@@ -55,9 +62,18 @@ func TestIdleClaimsShareTheDueRuns(t *testing.T) {
 						t.Error(err)
 					}
 					got[i] = len(cs)
+					over.Add(1)
 				})
 			}
 			close(gate)
+			if meet {
+				db := bes[0].Store().DB()
+				until(t, ctx, "every claim to have its run", func() bool {
+					n, err := lockWaits(ctx, db, loc)
+					return err == nil && n+int(over.Load()) >= workers
+				})
+				goOn()
+			}
 			wg.Wait()
 			for i, n := range got {
 				if n != 1 {
@@ -116,7 +132,54 @@ func withDefaultIsolation(t *testing.T, dsn string) string {
 	return u.String()
 }
 
+// claimsOnceUnpaused fails the test unless the n runs of flow "pause" in a paused queue
+// are kept from a claim, and the same claim takes them all after the pause.
+func claimsOnceUnpaused(t *testing.T, ctx context.Context, be *sqlstore.Backend, queue string, n int) {
+	t.Helper()
+	req := claimOf("pause", 10)
+	req.Queues = []string{queue}
+	if cs, _, err := be.Claim(ctx, req); err != nil || len(cs) != 0 {
+		t.Fatalf("%d runs were claimed from the paused queue %s, %v", len(cs), queue, err)
+	}
+	if err := be.SetPaused(ctx, backend.PauseTarget{Queue: queue}, false); err != nil {
+		t.Fatal(err)
+	}
+	if cs, _, err := be.Claim(ctx, req); err != nil || len(cs) != n {
+		t.Fatalf("%d runs were claimed from the queue %s after its pause, %v; want %d", len(cs), queue, err, n)
+	}
+}
+
+// startWaitsForPause starts a run while the pause of its queue is at work for sure: the
+// pause waits for the row of an older run, and the start for the pause.
+func startWaitsForPause(t *testing.T, e enginetest.Engine) {
+	r := newRig(t, limited(t, time.Minute), e, nil)
+	inQueue := func() backend.NewRun {
+		nr := queuedRun("pause", "sha256")
+		nr.Queue = "slow"
+		return nr
+	}
+	old := inQueue()
+	r.add(old)
+	held := holdRun(t, &r, old.ID)
+	paused, started := make(chan error, 1), make(chan error, 1)
+	go func() { paused <- r.be.SetPaused(r.ctx, backend.PauseTarget{Queue: "slow"}, true) }()
+	pause := held.waiter("the pause to wait for the held row", held.pid)
+	go func() {
+		_, err := r.be.Create(r.ctx, inQueue())
+		started <- err
+	}()
+	held.waiter("the start to wait for the pause", pause)
+	if err := held.tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(<-paused, <-started); err != nil {
+		t.Fatal(err)
+	}
+	claimsOnceUnpaused(t, r.ctx, r.be, "slow", 2)
+}
+
 func pauseRacesCreate(t *testing.T, e enginetest.Engine) {
+	startWaitsForPause(t, e)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	loc := e.Loc(t)
@@ -144,15 +207,7 @@ func pauseRacesCreate(t *testing.T, e enginetest.Engine) {
 		})
 		close(start)
 		wg.Wait()
-		req := claimOf("pause", 10)
-		req.Queues = []string{q}
-		cs, _, err := a.Claim(ctx, req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(cs) != 0 {
-			t.Fatalf("round %d: %d runs were claimed from a paused queue", round, len(cs))
-		}
+		claimsOnceUnpaused(t, ctx, a, q, 4)
 	}
 }
 
@@ -307,7 +362,8 @@ func TestClaimPassesOverARunWithABadRelative(t *testing.T) {
 
 // TestAClaimReadsNoOtherRunsRecords (Postgres): beside a few runs with long
 // histories, the planner takes any list of runs for most of the table of records.
-// A claim still reads the records of its own runs alone.
+// A claim still reads the records of its own runs alone: not the whole table, nor the
+// whole of an index of it.
 func TestAClaimReadsNoOtherRunsRecords(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -333,16 +389,11 @@ func TestAClaimReadsNoOtherRunsRecords(t *testing.T) {
 		}
 	}
 	do("ANALYZE " + records)
-	wholeReads := func() (n int64) {
+	entries := func() int64 {
 		t.Helper()
-		do("SELECT pg_stat_force_next_flush()")
-		do("SELECT pg_stat_clear_snapshot()")
-		if err := db.QueryRowContext(ctx, "SELECT seq_scan FROM pg_stat_user_tables WHERE relname = $1", records).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
+		return readCount(t, ctx, db, "pg_stat_user_indexes", "idx_tup_read", records)
 	}
-	before := wholeReads()
+	before, entriesBefore := wholeReads(t, ctx, db, records), entries()
 	for range claims {
 		cs, _, err := be.Claim(ctx, planClaim(each))
 		if err != nil || len(cs) != each {
@@ -354,9 +405,14 @@ func TestAClaimReadsNoOtherRunsRecords(t *testing.T) {
 			}
 		}
 	}
-	if n := wholeReads() - before; n != 0 {
+	if n := wholeReads(t, ctx, db, records) - before; n != 0 {
 		t.Errorf("%d claims read the whole table of records %d times", claims, n)
 	}
+	const most = 20 * claims * each // one walk over an index is 600,000
+	if n := entries() - entriesBefore; n < claims*each || n > most {
+		t.Errorf("claims of %d runs with a record each read %d index entries of the records, want at least one and at most 20 for each run", claims*each, n)
+	}
+	wholeReadShows(t, ctx, db, records)
 }
 
 // rowWrites notes the bytes of the arguments of each write of run rows.

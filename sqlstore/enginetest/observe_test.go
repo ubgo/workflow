@@ -3,6 +3,7 @@ package enginetest_test
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,13 +61,14 @@ func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
 
 // TestBucketsObserveRacesReserve: one caller reserves 41 slots of a bucket
 // of 40 by one fixed clock, so the 41st is promised at 0.5s; then readings of
-// 0 from another connection, as fast as they go, race 39 more reservations.
+// 0 from another connection, as fast as they go, race 39 more reservations. A few of
+// those wait for the next reading, so there are readings among them on any machine.
 // Each reading and each reservation is one locked write on the leaked
 // level, so no reading lowers a level: the waits rise by
 // exactly 0.5s each, with no slot handed out twice and none skipped.
 func TestBucketsObserveRacesReserve(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
-		ctx := context.Background()
+		ctx := limited(t, time.Minute)
 		fk := clock.NewFake(bucketT0)
 		loc := e.Loc(t)
 		res := e.Open(t, loc, sqlstore.WithClock(fk)).Buckets()
@@ -80,37 +82,45 @@ func TestBucketsObserveRacesReserve(t *testing.T) {
 			}
 			waits = append(waits, w)
 		}
-		stop := make(chan struct{})
 		var wg sync.WaitGroup
-		var observeErr error
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		done := make(chan struct{})
+		stop := sync.OnceFunc(func() { close(done); wg.Wait() })
+		defer stop() // before the stores are closed
+		var readings atomic.Int64
+		var failed atomic.Bool
+		var told bell
+		wg.Go(func() {
 			for {
 				select {
-				case <-stop:
+				case <-done:
 					return
 				default:
 				}
 				if err := obs.Observe(ctx, "q", capacity, leak, 0); err != nil {
-					observeErr = err
+					t.Errorf("a reading: %v", err)
+					failed.Store(true)
+				}
+				readings.Add(1)
+				told.ring()
+				if failed.Load() {
 					return
 				}
 			}
-		}()
-		for range 39 {
+		})
+		for i := range 39 {
+			if i%10 == 0 {
+				was := readings.Load()
+				told.until(t, ctx, "the next reading", func() bool { return readings.Load() > was || failed.Load() })
+			}
 			w, err := res.Reserve(ctx, "q", capacity, leak, 1)
 			if err != nil {
-				close(stop)
-				wg.Wait()
 				t.Fatal(err)
 			}
 			waits = append(waits, w)
 		}
-		close(stop)
-		wg.Wait()
-		if observeErr != nil {
-			t.Fatal(observeErr)
+		stop()
+		if failed.Load() {
+			return
 		}
 		var prev time.Duration
 		for i, w := range waits {

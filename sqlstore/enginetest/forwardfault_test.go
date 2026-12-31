@@ -318,6 +318,7 @@ type statementBreaker struct {
 	good, bad *sqlstore.Backend // of one database; the statements of bad break
 	faults    faults
 	broke     int
+	hits      map[string]bool // the statements that broke, a BEGIN and a COMMIT among them
 	passed    map[string]bool // the broken statements the write went on after
 }
 
@@ -325,7 +326,7 @@ func newStatementBreaker(t *testing.T, e enginetest.Engine, w familyWrite) *stat
 	t.Helper()
 	loc := e.Loc(t)
 	healthy := e.Open(t, loc)
-	b := &statementBreaker{familyWrite: w, good: healthy.Backend(), passed: map[string]bool{}}
+	b := &statementBreaker{familyWrite: w, good: healthy.Backend(), hits: map[string]bool{}, passed: map[string]bool{}}
 	dsn := loc + "?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)"
 	if e.Name == "postgres" {
 		dsn = os.Getenv(enginetest.EnvPostgres)
@@ -352,6 +353,7 @@ func (b *statementBreaker) breakOne(t *testing.T, at int, how string) bool {
 		return false
 	}
 	b.broke++
+	b.hits[w.hit] = true
 	if w.err == nil {
 		b.passed[fmt.Sprintf("%.60s", w.hit)] = true
 	} else if !w.answerLost() {
@@ -367,6 +369,18 @@ func (b *statementBreaker) askAgain(t *testing.T, f *family, w brokenWrite) {
 	err := b.do(f, b.good)
 	if b.refused != errors.As(err, new(*journal.ForwardError)) || !b.refused && err != nil {
 		t.Errorf("%s, then asked again: %v", w, err)
+	}
+}
+
+// brokeBothEnds fails the test when the write never met a broken BEGIN, or a broken
+// COMMIT where it has one: then it went round the driver that breaks them.
+func (b *statementBreaker) brokeBothEnds(t *testing.T) {
+	t.Helper()
+	if !b.hits["BEGIN"] {
+		t.Error("no BEGIN broke: this shows nothing")
+	}
+	if !b.refused && !b.hits["COMMIT"] {
+		t.Error("no COMMIT broke: this shows nothing of a lost answer")
 	}
 }
 
@@ -388,6 +402,7 @@ func TestAWriteWithABrokenStatement(t *testing.T) {
 					}
 				}
 				t.Logf("%d broken statements; let pass: %v", b.broke, b.passed)
+				b.brokeBothEnds(t)
 			})
 		})
 	}

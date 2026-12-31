@@ -454,8 +454,38 @@ func TestRelayFindsTheRunWhateverTheStartAnswers(t *testing.T) {
 	})
 }
 
+// meeting holds each relay at its first start until all of them have a batch.
+type meeting struct {
+	left atomic.Int64  // the relays that have none yet
+	all  chan struct{} // closed when left is 0
+}
+
+// at is the host as one relay sees it.
+func (m *meeting) at(h workflow.Host) workflow.Host { return &meetingHost{Host: h, m: m} }
+
+type meetingHost struct {
+	workflow.Host
+	m    *meeting
+	once sync.Once
+}
+
+func (h *meetingHost) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	h.once.Do(func() {
+		if h.m.left.Add(-1) == 0 {
+			close(h.m.all)
+		}
+	})
+	select {
+	case <-h.m.all:
+		return h.Host.Start(ctx, req)
+	case <-ctx.Done():
+		return workflow.RunRef{}, ctx.Err()
+	}
+}
+
 // TestRelaysShare: several relays flushing one table at once start every
-// entry exactly once.
+// entry exactly once. None starts an entry before each has claimed some, so no quick
+// one does all the work.
 func TestRelaysShare(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
@@ -465,9 +495,12 @@ func TestRelaysShare(t *testing.T) {
 			r.write(t, true, ship, order{Test: test, ID: fmt.Sprint(i)})
 		}
 		var wg sync.WaitGroup
-		var total atomic.Int64
-		for range relays {
-			relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, outbox.WithBatchSize(5))
+		all := &meeting{all: make(chan struct{})}
+		all.left.Store(relays)
+		sent := make([]int, relays)
+		for i := range relays {
+			relay, err := r.ob.NewRelay(all.at(r.eng), []outbox.Route{outbox.Target(ship)}, outbox.WithBatchSize(5),
+				outbox.WithStartTimeout(time.Minute), outbox.WithLease(10*time.Minute)) // a slow machine may take long to bring them together
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -480,7 +513,7 @@ func TestRelaysShare(t *testing.T) {
 						t.Error(err)
 						return
 					}
-					total.Add(int64(n))
+					sent[i] += n
 					if r.pending(t) == 0 {
 						return
 					}
@@ -488,8 +521,15 @@ func TestRelaysShare(t *testing.T) {
 			}()
 		}
 		wg.Wait()
-		if total.Load() != entries || r.pending(t) != 0 {
-			t.Fatalf("relayed %d, %d left; want %d and 0", total.Load(), r.pending(t), entries)
+		total := 0
+		for i, n := range sent {
+			total += n
+			if n == 0 {
+				t.Errorf("relay %d of %d delivered nothing: it did not share", i+1, relays)
+			}
+		}
+		if total != entries || r.pending(t) != 0 {
+			t.Fatalf("relayed %d, %d left; want %d and 0", total, r.pending(t), entries)
 		}
 		for i := range entries {
 			if _, err := waitRan(r.ctx, test+"/"+fmt.Sprint(i)); err != nil {
@@ -514,8 +554,8 @@ func waitRan(ctx context.Context, key string) (int64, error) {
 	}
 }
 
-// TestRelayLoop: Start relays without a Flush, Notify wakes it, and Stop
-// ends it.
+// TestRelayLoop: Start relays without a Flush what is there already, Notify wakes it
+// for what comes after, and Stop ends it: a Notify then does nothing.
 func TestRelayLoop(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
@@ -524,6 +564,7 @@ func TestRelayLoop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		r.write(t, true, ship, order{Test: test, ID: "before"})
 		if err := relay.Start(r.ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -531,13 +572,23 @@ func TestRelayLoop(t *testing.T) {
 		if err := relay.Start(r.ctx); !errors.Is(err, outbox.ErrAlreadyStarted) {
 			t.Fatalf("second Start: %v", err)
 		}
-		r.write(t, true, ship, order{Test: test, ID: "n"})
+		if _, err := waitRan(r.ctx, test+"/before"); err != nil {
+			t.Fatal(err)
+		}
+		r.write(t, true, ship, order{Test: test, ID: "n"}) // after the look that took the first: the next poll is an hour away
 		relay.Notify()
 		if _, err := waitRan(r.ctx, test+"/n"); err != nil {
 			t.Fatal(err)
 		}
+		for r.pending(t) > 0 { // the relay deletes an entry after its start; the question is a round trip
+		}
 		relay.Stop()
 		relay.Stop()
+		r.write(t, true, ship, order{Test: test, ID: "after"})
+		relay.Notify()
+		if n := r.pending(t); n != 1 {
+			t.Errorf("%d entries wait after Stop, want the one written since", n)
+		}
 	})
 }
 

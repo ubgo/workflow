@@ -130,6 +130,10 @@ func TestOperatorHoldsAWaitingRun(t *testing.T) {
 		if len(cs) != 0 {
 			t.Fatal("a worker claimed a waiting run an operator holds, once its due time passed")
 		}
+		clk.Advance(6 * time.Minute) // past the operator lease
+		if cs, _, err = be.Claim(ctx, claimOf("op", 1)); err != nil || len(cs) != 1 {
+			t.Fatalf("a claim after the operator lease ended took %d runs, %v; want the run", len(cs), err)
+		}
 	})
 }
 

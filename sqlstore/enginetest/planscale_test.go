@@ -63,23 +63,12 @@ func TestSettleReadsNoWholeTable(t *testing.T) {
 	if err != nil || len(cs) != ends {
 		t.Fatalf("claim: %d runs, %v; want %d", len(cs), err, ends)
 	}
-	scans := func() (n int64) {
-		t.Helper()
-		for _, q := range []string{"SELECT pg_stat_force_next_flush()", "SELECT pg_stat_clear_snapshot()"} {
-			if _, err := db.ExecContext(ctx, q); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := db.QueryRowContext(ctx, "SELECT seq_scan FROM pg_stat_user_tables WHERE relname = $1", runs).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	before := scans()
+	before := wholeReads(t, ctx, db, runs)
 	settle(cs)
-	if n := scans() - before; n != 0 {
+	if n := wholeReads(t, ctx, db, runs) - before; n != 0 {
 		t.Fatalf("%d ends of runs with no children read the whole runs table %d times, want 0", ends, n)
 	}
+	wholeReadShows(t, ctx, db, runs)
 }
 
 // TestClaimIsBounded: a claim that asks for more runs than one
@@ -219,7 +208,8 @@ func claimIndex(t *testing.T, e enginetest.Engine, db *sql.DB, runs string) (nam
 // badPlan is what in the plan of s reads more of the table runs than its answer needs: a
 // scan of the table, or of an index where a search is possible, a sort, or another index
 // than index, if that is not empty. The values a walk over an index found may be sorted:
-// they are few. all is the whole plan.
+// they are few. all is the whole plan. An index read from end to end is seen on SQLite
+// alone: the plan of Postgres calls that an Index Scan too.
 func badPlan(t *testing.T, e enginetest.Engine, db *sql.DB, runs, index string, s sentQuery) (bad, all string) {
 	t.Helper()
 	firstEntry := strings.Contains(s.q, "(SELECT queue FROM") // the first queue is the first entry of the index

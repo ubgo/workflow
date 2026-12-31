@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,20 +23,32 @@ func createRuns(t *testing.T, be *sqlstore.Backend, runs ...backend.NewRun) {
 }
 
 // TestCancelMatchingInChunks: CancelMatching cancels every matching run
-// across its chunks, and no more than Limit when one is given (once, it cancelled every match in one transaction).
+// across its chunks, and no more than Limit when one is given. Each chunk is a
+// transaction of its own (once, it cancelled every match in one, which held every row
+// until the last).
 func TestCancelMatchingInChunks(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
-		ctx := context.Background()
-		be := e.Open(t, e.Loc(t)).Backend()
+		ctx, loc := context.Background(), e.Loc(t)
+		s := e.Open(t, loc)
+		var commits atomic.Int64
+		be := watchedStore(t, e, s, loc, &faults{every: func(what string) {
+			if what == "COMMIT" {
+				commits.Add(1)
+			}
+		}})
 		var runs []backend.NewRun
 		for i := range 1200 {
 			runs = append(runs, queryRun(map[string]string{"team": "a", "n": strconv.Itoa(i)}))
 		}
 		runs = append(runs, queryRun(map[string]string{"team": "b"}))
 		createRuns(t, be, runs...)
+		before := commits.Load()
 		n, _, err := be.CancelMatching(ctx, backend.RunQuery{Labels: map[string]string{"team": "a"}, Limit: 700})
 		if err != nil || n != 700 {
 			t.Fatalf("CancelMatching with Limit 700: %d, %v", n, err)
+		}
+		if n := commits.Load() - before; n < 2 {
+			t.Errorf("CancelMatching of 700 runs made %d commits, want one for each 500 runs", n)
 		}
 		n, _, err = be.CancelMatching(ctx, backend.RunQuery{Labels: map[string]string{"team": "a"}})
 		if err != nil || n != 500 {
@@ -120,37 +133,57 @@ func TestQueryTakesNoWriteLock(t *testing.T) {
 }
 
 // TestReadsDoNotWrite: reading a run (its snapshot, input and view) takes
-// no write lock and writes nothing, so readers never queue behind workers.
+// no write lock and writes nothing, so readers never queue behind workers. On SQLite
+// each write adds to a counter as it takes the one write lock. On Postgres another
+// client holds the run's row, so a read that locks it would wait, and the row must stay
+// as it was written before.
 func TestReadsDoNotWrite(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
-		ctx := context.Background()
-		loc := e.Loc(t)
-		s := e.Open(t, loc)
-		be := s.Backend()
-		nr := queuedRun("reads", "sha256")
-		if _, err := be.Create(ctx, nr); err != nil {
+		r := newRig(t, limited(t, time.Minute), e, nil)
+		id := r.create("plan")
+		c := claimID(t, r.ctx, r.be, id)[id]
+		if err := r.be.Put(r.ctx, id, c.Lease, savedCall(c.Begun.Attempt)); err != nil {
 			t.Fatal(err)
 		}
-		meta := sqlstore.DefaultTablePrefix
-		if e.Name == "postgres" {
-			meta = loc
-		}
-		writes := func() int64 {
-			var n int64
-			if err := s.DB().QueryRowContext(ctx, "SELECT n FROM "+meta+"meta WHERE id = 1").Scan(&n); err != nil {
+		// writes names the last write: the counter, or the transaction that wrote the row.
+		writes := func() (n string) {
+			t.Helper()
+			q := "SELECT n FROM " + e.Table(r.loc, "meta") + " WHERE id = 1"
+			if e.Name == "postgres" {
+				q = "SELECT xmin::text FROM " + e.Table(r.loc, "runs") + " WHERE id = '" + string(id) + "'"
+			}
+			if err := r.s.DB().QueryRowContext(r.ctx, q).Scan(&n); err != nil {
 				t.Fatal(err)
 			}
 			return n
 		}
 		before := writes()
-		for range 3 {
-			if _, err := be.Snapshot(ctx, nr.ID); err != nil {
-				t.Fatal(err)
-			}
-			_, _ = be.Input(ctx, nr.ID, "")
+		release := func() {}
+		if e.Name == "postgres" {
+			release = holdRow(t, r.s.DB(), e.Table(r.loc, "runs"), id)
 		}
+		ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second) // ends the wait of a read that locks
+		defer cancel()
+		for range 3 {
+			if _, err := r.be.Snapshot(ctx, id); err != nil {
+				t.Errorf("a snapshot beside a held row: %v", err)
+			}
+			if _, err := r.be.Input(ctx, id, "a#0"); err != nil {
+				t.Errorf("an input beside a held row: %v", err)
+			}
+			if _, err := r.be.View(ctx, id); err != nil {
+				t.Errorf("a view beside a held row: %v", err)
+			}
+		}
+		release()
 		if after := writes(); after != before {
-			t.Fatalf("reads wrote: the write counter went from %d to %d", before, after)
+			t.Fatalf("reads wrote: the last write was %s, and is %s", before, after)
+		}
+		if _, err := r.be.Renew(r.ctx, id, c.Lease, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if writes() == before {
+			t.Fatal("a renewal does not show as a write: the check above sees nothing")
 		}
 	})
 }

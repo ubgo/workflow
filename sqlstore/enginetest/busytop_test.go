@@ -21,8 +21,9 @@ type busyFamily struct {
 }
 
 // TestABusyTopIsLockedAlone (Postgres): the run at the top changes
-// while a run two below is reset. The reset runs again with the top locked, and
-// still waits for none of the top's other children.
+// while a run two below is reset, so the reset must run again with the top locked. It
+// waits for none of the top's other children. That it did run again is seen by
+// TestTheSecondTryTakesOneLockOrder.
 func TestABusyTopIsLockedAlone(t *testing.T) {
 	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	f := r.busyFamily()

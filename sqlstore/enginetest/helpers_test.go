@@ -179,3 +179,40 @@ func envInt(name string, def int) int {
 	}
 	return def
 }
+
+// readCount is a counter of Postgres for one table: column of its row in view. The
+// connection of db, which must be its only one, reports what it has read first.
+func readCount(t *testing.T, ctx context.Context, db *sql.DB, view, column, table string) (n int64) {
+	t.Helper()
+	for _, q := range []string{"SELECT pg_stat_force_next_flush()", "SELECT pg_stat_clear_snapshot()"} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := "SELECT COALESCE(SUM(" + column + "), 0)::bigint FROM " + view + " WHERE relname = $1"
+	if err := db.QueryRowContext(ctx, q, table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// wholeReads is how often the one connection of db has read a table from end to end.
+func wholeReads(t *testing.T, ctx context.Context, db *sql.DB, table string) int64 {
+	t.Helper()
+	return readCount(t, ctx, db, "pg_stat_user_tables", "seq_scan", table)
+}
+
+// wholeReadShows fails the test when a read of the whole table does not move the count
+// of wholeReads: a count that stands still would let every test of it pass.
+func wholeReadShows(t *testing.T, ctx context.Context, db *sql.DB, table string) {
+	t.Helper()
+	before := wholeReads(t, ctx, db, table)
+	for _, q := range []string{"SET enable_indexscan = off", "SET enable_indexonlyscan = off", "SET enable_bitmapscan = off", "SELECT COUNT(*) FROM " + table} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if wholeReads(t, ctx, db, table) == before {
+		t.Fatalf("a read of the whole of %s is not counted: the counts of this test say nothing", table)
+	}
+}

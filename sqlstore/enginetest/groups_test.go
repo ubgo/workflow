@@ -85,8 +85,8 @@ func (g groupTables) checkGone() {
 
 // TestGroupEndsKeptApart: a Spawn's children end into the
 // group's own rows, not into the parent: the group's parts count every end,
-// the group row counts every part full and is closed, one end row per child,
-// the parent got Done once; and a prune of the parent removes its groups.
+// the group row counts every part full and is closed, one end row per child;
+// and a prune of the parent removes its groups.
 func TestGroupEndsKeptApart(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const (

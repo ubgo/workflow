@@ -40,8 +40,9 @@ func (*planWatch) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndDat
 
 // TestTransactionsUseNoParallelPlan (Postgres): a parallel plan leaves shared
 // memory taken for as long as its connection lives, and a server with little of
-// it then refuses an admission. No transaction of the store uses one, a read or a
-// write, and the connection has the server's setting again after each.
+// it then refuses an admission. So the store turns such plans off in its transactions:
+// one write and two reads are watched here. The connection has the server's setting
+// again after each.
 func TestTransactionsUseNoParallelPlan(t *testing.T) {
 	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	w := &planWatch{prefix: r.loc}

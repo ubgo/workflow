@@ -2,9 +2,11 @@ package outboxtest
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 	"github.com/ubgo/workflow/sqlstore/outbox"
 )
@@ -97,6 +99,22 @@ func TestChangeTriggerLive(t *testing.T) {
 		out, err := changes.Attach(r.eng, changes.Key("7")).Result(r.ctx)
 		if err != nil || out != "insert:a@example.com" {
 			t.Fatalf("insert run: %q, %v", out, err)
+		}
+		page, err := r.st.Backend().Query(r.ctx, backend.RunQuery{Flow: changes.Name()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saw []string
+		for _, row := range page.Runs {
+			out, err := changes.Attach(r.eng, workflow.RunRef{Flow: changes.Name(), ID: row.ID}).Result(r.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saw = append(saw, out)
+		}
+		slices.Sort(saw)
+		if want := []string{"delete:b@example.com", "insert:a@example.com", "update:b@example.com"}; !slices.Equal(saw, want) {
+			t.Errorf("the runs saw %v, want %v", saw, want)
 		}
 	})
 }

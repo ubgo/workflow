@@ -460,7 +460,8 @@ func methodsOf(took map[string]int64) map[string]bool {
 
 // No method of the backend sends more statements beside 100 things that are over or idle
 // than beside 10. What grew by one for each made a store slower with every month of its
-// life. The few that may grow say why.
+// life. The few that may grow say why. How many rows a statement reads is not seen here:
+// planscale_test.go looks at that.
 func TestNoMethodPaysForWhatIsOverOrIdle(t *testing.T) {
 	for when, things := range map[string]map[string]thing{"over": overThings, "idle": idleThings} {
 		for kind, th := range things {

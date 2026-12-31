@@ -24,7 +24,9 @@ import (
 // deep, whose calls charge and give back, on the memory backend and on the SQL
 // one, and asks both the forward rule in each way it is asked: a reset, a
 // resume, a child started again. Every answer, with the whole list of a
-// refusal, and every run's whole view must be the same.
+// refusal, and every run's whole view must be the same. The rule itself is one piece of
+// code for both sides (package journal), so a fault in it is not seen here: what is
+// compared is the history each store loads for it, and what it saves of the answer.
 //
 // WFTEST_FWD_SEEDS (default 16) and WFTEST_FWD_STEPS (default 250) set its size.
 func TestForwardDifferential(t *testing.T) {
@@ -34,9 +36,10 @@ func TestForwardDifferential(t *testing.T) {
 		if e.Name != "sqlite" {
 			n = max(seeds/3, 1)
 		}
-		count := map[string]int{}
+		ran, count := 0, map[string]int{}
 		for seed := first; seed < first+n; seed++ {
 			t.Run(strconv.Itoa(seed), func(t *testing.T) {
+				ran++
 				clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 				loc := e.Loc(t)
 				open := func() *sqlstore.Backend { return e.Open(t, loc, sqlstore.WithClock(clk)).Backend() }
@@ -57,6 +60,9 @@ func TestForwardDifferential(t *testing.T) {
 			})
 		}
 		t.Logf("%s: %v", e.Name, count)
+		if n >= 16 && ran == n && steps >= 250 {
+			cameUp(t, count, "plan forward", "reset forward", "again", "reset ok", "resume ok", "start ok")
+		}
 	})
 }
 
@@ -80,6 +86,8 @@ func (d *fdiff) same(what string, a, b error) bool {
 		}
 	} else if a != nil {
 		d.count[what+" refused"]++
+	} else if b == nil {
+		d.count[what+" ok"]++
 	}
 	if (fa == nil) != (fb == nil) || fa != nil && fa.Error() != fb.Error() {
 		d.t.Errorf("%s: memory %v\nsql %v", what, a, b)

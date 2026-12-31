@@ -27,8 +27,12 @@ import (
 // TestDifferential is the randomised invariant test: random calls of
 // the Backend interface, from several workers' point of view, go to the
 // memory backend and to the SQL backend on one fake clock, and every
-// answer and every run row must be the same on both. The memory backend
-// is the reference: it states the rules plainly.
+// answer and every run row must be the same on both.
+//
+// The rules of a run (package journal) are the same code on both sides, so a fault in
+// them is not seen here: the tests of that package look for those. What is compared is
+// what each backend writes itself: claims, limits, pauses, schedules, prune, queries,
+// and how a run is loaded and saved.
 //
 // WFTEST_DIFF_SEEDS sets the number of seeds (default 30), each with
 // WFTEST_DIFF_STEPS calls (default 300).
@@ -39,9 +43,12 @@ func TestDifferential(t *testing.T) {
 		if e.Name != "sqlite" {
 			n = max(seeds/3, 1)
 		}
+		ran, accepted := 0, map[string]int{}
 		for seed := range n {
 			t.Run(strconv.Itoa(seed), func(t *testing.T) {
+				ran++
 				d := newDiff(t, e, uint64(seed))
+				d.accepted = accepted
 				for i := range steps {
 					d.step(i)
 					if t.Failed() {
@@ -54,7 +61,22 @@ func TestDifferential(t *testing.T) {
 				}
 			})
 		}
+		if n >= 30 && ran == n && steps >= 300 {
+			cameUp(t, accepted, "create", "a run claimed", "settle", "admit", "deliver", "operator", "move", "a schedule advanced")
+		}
 	})
+}
+
+// cameUp fails the test when something was never counted: two stores that refuse a call
+// alike agree, so a kind of call that never goes through compares almost nothing.
+func cameUp(t *testing.T, count map[string]int, want ...string) {
+	t.Helper()
+	for _, what := range want {
+		t.Logf("%s: %d times", what, count[what])
+		if count[what] == 0 {
+			t.Errorf("no %q in all these seeds: nothing of it was compared", what)
+		}
+	}
 }
 
 type diff struct {
@@ -70,6 +92,13 @@ type diff struct {
 	byOperator map[workflow.RunID]time.Time    // operator leases not given back, and when they end
 	next       int
 	log        []string
+	accepted   map[string]int // the calls no store refused, by what they were; nil: not counted
+}
+
+func (d *diff) wasAccepted(what string) {
+	if d.accepted != nil {
+		d.accepted[what]++
+	}
 }
 
 func newDiff(t *testing.T, e enginetest.Engine, seed uint64) *diff {
@@ -266,8 +295,11 @@ func (d *diff) create() {
 			}
 		}
 		for i, c := range a {
-			if _, err := d.sql.Create(ctx, runs[i]); err != nil {
+			got, err := d.sql.Create(ctx, runs[i])
+			if err != nil {
 				d.t.Errorf("create: resync %s: %v", runs[i].ID, err)
+			} else {
+				d.eq("create again", c, got[0])
 			}
 			if !c.Existing {
 				d.ids = append(d.ids, c.ID)
@@ -301,6 +333,9 @@ func (d *diff) claim() {
 		}
 		d.eq("claim", claimed(a), claimed(b))
 		d.took(a, b)
+		if len(a) > 0 {
+			d.wasAccepted("a run claimed")
+		}
 	}
 }
 
@@ -611,14 +646,20 @@ func (d *diff) schedule() {
 		d.note("delete schedule %s", name)
 		d.same("delete schedule", d.mem.DeleteSchedule(ctx, "a", name), d.sql.DeleteSchedule(ctx, "a", name))
 	default:
-		rows, _ := d.mem.FireDue(ctx, 1)
-		if len(rows) == 1 {
+		off := []string{"s1", "s2"}[d.next%2] // no draw: a new one would change every seed
+		d.pauseSchedule(off, true)
+		d.fireDue() // without the paused one
+		d.pauseSchedule(off, false)
+		if rows := d.fireDue(); len(rows) > 0 {
 			r := rows[0]
 			d.note("advance schedule %s", r.Def.Name)
 			a, ea := d.mem.Advance(ctx, r, now.Add(time.Second), r.Next, "tick")
 			b, eb := d.sql.Advance(ctx, r, now.Add(time.Second), r.Next, "tick")
 			if d.same("advance", ea, eb) {
 				d.eq("advance", a, b)
+				if a {
+					d.wasAccepted("a schedule advanced")
+				}
 			}
 		}
 	}
@@ -627,6 +668,21 @@ func (d *diff) schedule() {
 	if d.same("schedules", ea, eb) {
 		d.eq("schedules", a, b)
 	}
+}
+
+func (d *diff) pauseSchedule(name string, on bool) {
+	d.note("pause schedule %s %v", name, on)
+	d.same("pause schedule", d.mem.SetSchedulePaused(d.ctx, "a", name, on), d.sql.SetSchedulePaused(d.ctx, "a", name, on))
+}
+
+// fireDue are the schedules that are due, in the order both stores give them.
+func (d *diff) fireDue() []backend.ScheduleRow {
+	a, ea := d.mem.FireDue(d.ctx, 2)
+	b, eb := d.sql.FireDue(d.ctx, 2)
+	if d.same("due schedules", ea, eb) {
+		d.eq("due schedules", a, b)
+	}
+	return a
 }
 
 // reclaims reports whether a claim now may take a run whose lease ended
@@ -712,8 +768,6 @@ func class(err error) string {
 	return strings.Join(out, "|")
 }
 
-// same reports whether both errors are of one class; it fails the test
-// when not.
 func (d *diff) known(id workflow.RunID) bool {
 	for _, x := range d.ids {
 		if x == id {
@@ -723,11 +777,16 @@ func (d *diff) known(id workflow.RunID) bool {
 	return false
 }
 
+// same reports whether both errors are of one class; it fails the test
+// when not.
 func (d *diff) same(what string, a, b error) bool {
 	d.t.Helper()
 	if ca, cb := class(a), class(b); ca != cb {
 		d.t.Errorf("%s: memory %v (%s), sql %v (%s)", what, a, ca, b, cb)
 		return false
+	}
+	if a == nil {
+		d.wasAccepted(what)
 	}
 	return true
 }

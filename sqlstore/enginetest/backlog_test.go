@@ -218,7 +218,8 @@ func (r *twoOverTwo) askAtOnce(cs []backend.Claimed) (admitted []backend.Claimed
 	return admitted
 }
 
-// runBoth takes turns until both runs were admitted and ended.
+// runBoth takes turns until both runs were admitted and ended. The first turn has both
+// of them, or no two would be asked for at once.
 func (r *twoOverTwo) runBoth() {
 	r.t.Helper()
 	ended := 0
@@ -226,7 +227,11 @@ func (r *twoOverTwo) runBoth() {
 		if turn == 10 {
 			r.t.Fatalf("round %d: %d of 2 runs ended: they wait for each other", r.round, ended)
 		}
-		for _, c := range r.askAtOnce(r.claim()) {
+		cs := r.claim()
+		if turn == 0 && len(cs) != 2 {
+			r.t.Fatalf("round %d: %d runs were claimed in the first turn, want both", r.round, len(cs))
+		}
+		for _, c := range r.askAtOnce(cs) {
 			if _, err := r.stores[0].Settle(r.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone}); err != nil {
 				r.t.Fatal(err)
 			}

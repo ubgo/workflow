@@ -235,14 +235,20 @@ func TestStartTxAnnouncesNothing(t *testing.T) {
 	})
 }
 
-// TestAbilitiesOfTheStore: the store claims each ability it has.
+// TestAbilitiesOfTheStore: the store claims each ability it has. The one to notify needs
+// a listener, which this store was not given.
 func TestAbilitiesOfTheStore(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		be := e.Open(t, e.Loc(t)).Backend()
-		for _, c := range []backend.Capability{backend.CapTx, backend.CapLimits, backend.CapQuery, backend.CapPrune, backend.CapPause, backend.CapSchedules, backend.CapNodes} {
+		for _, c := range []backend.Capability{backend.CapLive, backend.CapMove, backend.CapView, backend.CapQuery, backend.CapNodes,
+			backend.CapFlowVersions, backend.CapMoveMatching, backend.CapNeeds, backend.CapLimits, backend.CapPause, backend.CapPrune,
+			backend.CapSchedules, backend.CapTx, backend.CapQueue, backend.CapPriority, backend.CapLabels} {
 			if !be.Has(c) {
 				t.Errorf("the store does not claim %s", c)
 			}
+		}
+		if be.Has(backend.CapNotify) {
+			t.Errorf("the store claims %s without a listener", backend.CapNotify)
 		}
 	})
 }

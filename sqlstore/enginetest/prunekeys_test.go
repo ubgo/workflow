@@ -74,8 +74,9 @@ func TestForgetLeavesARowInOtherHands(t *testing.T) {
 }
 
 // TestPrunesOfReusedKeys (Postgres): four prunes at once over runs of 400 keys,
-// each used ten times and ended in mixed order. None waits for another, and
-// nothing is left in the end.
+// each used ten times and ended in mixed order. None fails or meets a deadlock, and
+// nothing is left in the end. That a prune does not wait for a run in other hands is
+// shown by TestPruneLeavesAKeyInOtherHands.
 func TestPrunesOfReusedKeys(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	r := newPruneRig(t, e)
