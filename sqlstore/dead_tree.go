@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -318,34 +319,25 @@ func (f *deadFamily) dead(x *sqlTx) (bool, error) {
 // live children of their own or whose parent is not held down: the next walk
 // finds them. dead is false when the family's run is dead no more.
 func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (dead bool, err error) {
-	s := f.b.s
 	var above []string
 	for _, id := range ids {
 		above = append(above, string(t.startedBy[id].run))
 	}
 	slices.Sort(above)
 	above = slices.Compact(above)
-	var changes []journal.Change
-	var other []string
-	asked := 0
-	err = s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
-		changes, other, asked, dead = nil, nil, 0, false
+	var part partEnd
+	err = f.b.s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
+		part, dead = partEnd{}, false
 		if err := x.waitLess(); err != nil {
 			return err
 		}
-		if err := x.lockLevels(map[int][]string{0: above, 1: ids}, map[int][]string{0: above}); err != nil { // as endAll
+		if err := x.lockDepth(above, ids); err != nil {
 			return err
-		}
-		if s.pg() {
-			if err := x.lockIDs("SELECT id FROM {runs} WHERE id IN (%s) ORDER BY id"+s.forUpdate(), above); err != nil {
-				return err
-			}
 		}
 		if dead, err = f.dead(x); err != nil || !dead {
 			return err
 		}
-		q := "SELECT id FROM {runs} WHERE id IN (" + marks(len(above)) + ") AND (id = ? OR dead_at = ?)"
-		held, err := x.strings(q, append(stringArgs(above), string(f.root), int64(heldDown))...)
+		held, err := f.heldDownOf(x, above)
 		if err != nil {
 			return err
 		}
@@ -358,38 +350,70 @@ func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (de
 			if !slices.Contains(held, string(from.run)) {
 				continue
 			}
-			st, err := x.Run(journal.RunID(id))
-			if err != nil {
+			if err := f.endChild(x, &part, id, from, now); err != nil {
 				return err
 			}
-			if st == nil || st.Status.Ended() {
-				continue
-			}
-			if !from.started(st) {
-				other = append(other, id)
-				continue
-			}
-			if ok, err := f.passEnded(x, st.Run, nil); err != nil {
-				return err
-			} else if !ok {
-				continue
-			}
-			cs, err := s.rules.Cancel(x.ctx, st.Run, now, false)
-			if err != nil {
-				return err
-			}
-			changes = append(changes, cs...)
-			asked++
 		}
 		return nil
 	})
 	if err != nil {
 		return false, err
 	}
-	f.asked += asked
-	f.changes = append(f.changes, changes...)
-	for _, id := range other {
+	f.asked += part.asked
+	f.changes = append(f.changes, part.changes...)
+	for _, id := range part.other {
 		f.other[id] = true
 	}
 	return dead, nil
+}
+
+// partEnd is what one transaction of endPart did.
+type partEnd struct {
+	asked   int              // the runs it cancelled
+	changes []journal.Change // of those
+	other   []string         // the runs that another call of their parent started: not of this family
+}
+
+// lockDepth locks runs of one depth and then the runs above them, as endAll does.
+func (x *sqlTx) lockDepth(above, ids []string) error {
+	if err := x.lockLevels(map[int][]string{0: above, 1: ids}, map[int][]string{0: above}); err != nil {
+		return err
+	}
+	if !x.s.pg() {
+		return nil
+	}
+	return x.lockIDs("SELECT id FROM {runs} WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), above)
+}
+
+// heldDownOf are those of the runs that start nothing any more: the family's own
+// run, and the ones holdDown marked.
+func (f *deadFamily) heldDownOf(x *sqlTx, runs []string) ([]string, error) {
+	q := "SELECT id FROM {runs} WHERE id IN (" + marks(len(runs)) + ") AND (id = ? OR dead_at = ?)"
+	return x.strings(q, append(stringArgs(runs), string(f.root), int64(heldDown))...)
+}
+
+// endChild cancels the run id, which from started, unless it has ended, another
+// call has it now, or it has live children. It writes into part what it did.
+func (f *deadFamily) endChild(x *sqlTx, part *partEnd, id string, from deadCall, now time.Time) error {
+	st, err := x.Run(journal.RunID(id))
+	if err != nil {
+		return err
+	}
+	if st == nil || st.Status.Ended() {
+		return nil
+	}
+	if !from.started(st) {
+		part.other = append(part.other, id)
+		return nil
+	}
+	if ok, err := f.passEnded(x, st.Run, nil); err != nil || !ok {
+		return err
+	}
+	cs, err := x.s.rules.Cancel(x.ctx, st.Run, now, false)
+	if err != nil {
+		return err
+	}
+	part.changes = append(part.changes, cs...)
+	part.asked++
+	return nil
 }

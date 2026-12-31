@@ -38,9 +38,7 @@ type long struct {
 	why        string
 }
 
-var longFuncs = map[string]long{
-	"sqlstore.endPart": {61, "being split"},
-}
+var longFuncs = map[string]long{}
 
 // sleepsInTests is how many time.Sleep calls the tests of a directory may hold.
 // A sleep makes a test slow and, on a loaded machine, wrong: wait for the thing
