@@ -20,12 +20,35 @@
 //
 // The rule for authors: decide only on the input and on call results. The
 // time, a random number, a database read and an HTTP request go inside a Do or
-// a Run. When the code no longer fits a waiting run's history, the run stops
+// a Run. What charges, sends or books goes inside a Do, and its action sends
+// CallKey to the provider, since a call can run twice. When the code no longer fits a waiting run's history, the run stops
 // as changed instead of guessing.
 //
 // The same flow runs with nothing saved (RunInline), on a folder of files
 // (package filestore) and on an engine over a database; only the host
 // changes. This package imports the standard library only.
+//
+// For a first worker see the example of package
+// [github.com/ubgo/workflow/engine]. For what a failed call returns to the body,
+// and how to tell one error from another, see [CallError].
+//
+// # Words
+//
+//   - A pass is one execution of a flow's function from its top, in which the
+//     finished calls return what was saved.
+//   - A run is parked when its pass has ended at a call that must wait, for a
+//     time, a signal or a child: it holds no worker, and a later pass goes on.
+//   - A record is one saved call of a run, or one signal kept for it: see
+//     [journal.Record].
+//   - A pin is the [Version] of the flow whose function runs the run: the one it
+//     was started with, until an operator moves the run or a new generation takes
+//     a later one ([ContinueFrom]).
+//   - A generation is the part of a run between two uses of ContinueAsNew,
+//     counted from 1, with an input and records of its own.
+//   - An attempt is the part of a run between two resets, counted from 1 over all
+//     its generations. In a [RetryPolicy], Attempts means the tries of one call.
+//   - A host is what keeps runs and makes their passes: [RunInline] with its
+//     store, or an engine, which other code reaches as a [Host].
 package workflow
 
 // Where to start in the code:
