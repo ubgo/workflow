@@ -352,6 +352,27 @@ func TestVersionSettingIsGuarded(t *testing.T) {
 	}
 }
 
+// A worker that polls less often than LiveWithin still counts between two of its
+// polls, so the flow does not move on to a
+// version that this worker cannot run.
+func TestALongPollKeepsAWorkerAlive(t *testing.T) {
+	r := newFakeRig(t)
+	v := func(n int) workflow.Definition {
+		return workflow.Define("vs-poll", func(ctx workflow.Ctx, i in) (out, error) { return out{N: n}, nil }, workflow.Version(n))
+	}
+	const poll = 2 * time.Minute
+	old, fresh := r.engine(engine.Poll(poll)), r.engine(engine.Poll(poll))
+	r.worker(old, defs(v(1)), engine.LiveWithin(time.Second))
+	r.idle(old)
+	r.fk.Advance(poll - 10*time.Second) // the old worker's next poll is still to come
+	r.worker(fresh, []workflow.Definition{v(1), v(2)}, engine.LiveWithin(time.Second))
+	r.idle(fresh)
+	got, err := versions.Read(r.ctx, r.be, "vs-poll")
+	if err != nil || got.Current != 1 || len(got.Nodes) != 2 {
+		t.Errorf("%+v, %v; want version 1, which both workers serve", got, err)
+	}
+}
+
 // ManualVersions: the row a worker creates has its first current version and
 // stays there when a newer worker comes.
 func TestManualVersionsHoldsTheVersion(t *testing.T) {

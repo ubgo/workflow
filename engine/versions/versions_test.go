@@ -75,13 +75,13 @@ func (a *asked) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (back
 	return a.Backend.FlowVersion(ctx, op)
 }
 
-// A refusal is judged by the setting that was read once, and names the time that
-// decided: the LiveWithin of the workers, here an hour, and no other.
-func TestARefusalNamesTheTimeThatDecided(t *testing.T) {
+// A refusal is judged by the setting that was read once, whose workers count by
+// their own LiveWithin, here an hour. So it names no time.
+func TestARefusalGivesNoTimeOfItsOwn(t *testing.T) {
 	be := &asked{Backend: fleet(t)}
 	err := versions.SetCurrent(t.Context(), program{be: be}, "f", 22, "op")
-	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "LiveWithin") || strings.Contains(err.Error(), "minute") {
-		t.Errorf("%v; want ErrMisuse that names LiveWithin", err)
+	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "no running worker") || strings.Contains(err.Error(), "minute") {
+		t.Errorf("%v; want ErrMisuse that says no running worker serves it", err)
 	}
 	if be.reads != 1 {
 		t.Errorf("the setting was read %d times, want once", be.reads)

@@ -195,6 +195,15 @@ func (k *keeper) stop() {
 	<-k.done
 }
 
+// livePolls is how many polls a worker may be silent and still count as running.
+const livePolls = 3
+
+// liveWithin is LiveWithin, or a few polls when that is longer: an idle worker
+// gives a sign of life only when it polls, and one poll may be late.
+func (w *Worker) liveWithin() time.Duration {
+	return max(w.opt.liveWithin, livePolls*w.e.opt.poll)
+}
+
 // beat records in a backend that lists nodes (CapNodes) that this worker runs
 // and what it serves, after a claim of the loop and at most once per quarter of
 // LiveWithin. A failure is logged and tried again when the next is due. It never
@@ -205,7 +214,7 @@ func (w *Worker) beat(ctx context.Context) {
 		return
 	}
 	now := w.e.opt.clock.Now()
-	if !w.beaten.IsZero() && now.Sub(w.beaten) < w.opt.liveWithin/4 {
+	if !w.beaten.IsZero() && now.Sub(w.beaten) < w.liveWithin()/4 {
 		return
 	}
 	w.beaten = now

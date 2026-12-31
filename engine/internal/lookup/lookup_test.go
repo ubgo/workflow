@@ -25,7 +25,8 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// A node counts for an exact version while it was seen in the last minute.
+// A node counts for an exact version as long as the claims of its flow say
+// (LiveWithin), also when that is more than a minute.
 func TestNeedLiveNode(t *testing.T) {
 	fk := clock.NewFake(time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC))
 	be := memory.New(memory.WithClock(fk))
@@ -39,8 +40,12 @@ func TestNeedLiveNode(t *testing.T) {
 	if err := lookup.NeedLiveNode(t.Context(), be, "f", 2); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a version it only upgrades from: %v, want ErrMisuse", err)
 	}
+	fk.Advance(59 * time.Minute)
+	if err := lookup.NeedLiveNode(t.Context(), be, "f", 3); err != nil {
+		t.Errorf("within the hour its claim asked for: %v", err)
+	}
 	fk.Advance(2 * time.Minute)
 	if err := lookup.NeedLiveNode(t.Context(), be, "f", 3); !errors.Is(err, workflow.ErrMisuse) {
-		t.Errorf("two minutes after its last sign of life: %v, want ErrMisuse", err)
+		t.Errorf("an hour after its last sign of life: %v, want ErrMisuse", err)
 	}
 }

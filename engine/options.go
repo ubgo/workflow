@@ -140,7 +140,9 @@ func Logger(l *slog.Logger) Option {
 // Poll is how often an idle worker looks for work. Work that this process starts
 // is picked up at once, and so is work of other processes on a backend that
 // notifies (backend.CapNotify); the poll finds the rest. The default is one
-// second. A lower value asks the backend more often.
+// second. A lower value asks the backend more often. An idle worker shows only at
+// its polls that it runs, so with a poll of more than 20 seconds a worker that
+// crashed counts as running for longer than LiveWithin says: for three polls.
 func Poll(d time.Duration) Option { return optionFunc(func(o *options) { o.poll = d }) }
 
 // Lease is how long a claim holds a run before another worker may take it. It is
@@ -267,7 +269,10 @@ func HeldOutside(fn func(ctx context.Context, key string) (int, error)) WorkerOp
 // LiveWithin is how long a worker still counts as running after its last sign of
 // life, when the backend decides which versions of a flow new runs may use. The
 // default is one minute. Raise it when workers often lose the database for
-// longer than that.
+// longer than that. It is never less than three times Poll, whatever is given
+// here, or a healthy worker with nothing to do would count as gone. Give the
+// workers of a flow the same LiveWithin and Poll: the last one that asked for work
+// sets the time for all of them.
 func LiveWithin(d time.Duration) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.liveWithin = d })
 }

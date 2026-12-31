@@ -47,5 +47,5 @@ func runnable(p Program, cur backend.FlowVersions, flow string, version int) err
 			return nil
 		}
 	}
-	return lookup.Unserved(flow, version, "within the LiveWithin of the workers")
+	return lookup.Unserved(flow, version)
 }

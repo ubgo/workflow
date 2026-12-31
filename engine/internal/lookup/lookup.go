@@ -21,13 +21,13 @@ func Run(ctx context.Context, be backend.Backend, ref workflow.RunRef) (backend.
 	return be.Get(ctx, ref)
 }
 
-// liveWindow is how recent a node's heartbeat must be for the versions it
-// serves to count.
+// liveWindow is how recent a node's heartbeat must be for the versions it serves
+// to count on a backend that lists nodes and keeps no versions of flows. Such a
+// backend does not know the LiveWithin of a flow's workers.
 const liveWindow = time.Minute
 
-// NeedLiveNode refuses (ErrMisuse) a version of a flow that no node seen in
-// the last minute serves exactly. A flow's LiveWithin that is shorter counts
-// instead. It does not know the bodies of the program that asks, which looks at
+// NeedLiveNode refuses (ErrMisuse) a version of a flow that no live node serves
+// exactly. It does not know the bodies of the program that asks, which looks at
 // those first.
 func NeedLiveNode(ctx context.Context, be backend.Backend, flow string, version int) error {
 	nodes, err := liveNodes(ctx, be, flow)
@@ -39,18 +39,17 @@ func NeedLiveNode(ctx context.Context, be backend.Backend, flow string, version 
 			return nil
 		}
 	}
-	return Unserved(flow, version, "in the last minute, or within a shorter LiveWithin,")
+	return Unserved(flow, version)
 }
 
 // Unserved is the refusal (ErrMisuse) of a version of a flow that neither the
-// program that asks nor a live worker serves. seen says when a worker must have
-// been seen to count as live: it follows "no worker seen".
-func Unserved(flow string, version int, seen string) error {
-	return fmt.Errorf("%w: this program has no body of flow %s version %d, and no worker seen %s serves it", workflow.ErrMisuse, flow, version, seen)
+// program that asks nor a running worker serves.
+func Unserved(flow string, version int) error {
+	return fmt.Errorf("%w: this program has no body of flow %s version %d, and no running worker serves it", workflow.ErrMisuse, flow, version)
 }
 
-// liveNodes are the nodes of a flow seen within liveWindow, from the flow
-// row, whose LiveWithin may be shorter, else from the node list.
+// liveNodes are the live nodes of a flow: those the flow row has, which go by the
+// LiveWithin of the flow's workers, else those of the node list.
 func liveNodes(ctx context.Context, be backend.Backend, flow string) ([]backend.NodeInfo, error) {
 	fv, err := backend.As[backend.FlowVersioner](be, backend.CapFlowVersions)
 	if err != nil {
@@ -61,18 +60,5 @@ func liveNodes(ctx context.Context, be backend.Backend, flow string) ([]backend.
 		return nk.Nodes(ctx, liveWindow)
 	}
 	v, err := fv.FlowVersion(ctx, backend.FlowVersionOp{Flow: flow})
-	if err != nil {
-		return nil, err
-	}
-	now, err := be.Now(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("the backend's clock: %w", err)
-	}
-	var out []backend.NodeInfo
-	for _, n := range v.Nodes {
-		if now.Sub(n.Seen) <= liveWindow {
-			out = append(out, n)
-		}
-	}
-	return out, nil
+	return v.Nodes, err
 }

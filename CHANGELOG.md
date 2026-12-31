@@ -61,6 +61,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 - `journal.RunState` has its fields in embedded groups, such as `StateIdentity` and `StateAttempt`, which say what a reset clears. `st.Run` and what is saved stay the same; a literal of a `RunState` names the groups.
 - A run that goes on with `ContinueAsNew` on an engine with `Retention` remembers a `DeliveryID` as long as the history of the generation whose wait took the signal. It kept every id for its whole life, so each write of a run that lives for months grew with every signal and every end of a child. The same id sent after that is a new signal. No table changes, and saved runs are read as before.
+- `engine`: a worker counts as running for at least three times `Poll`, whatever `LiveWithin` says. An idle worker shows only at its polls that it runs, so with a `Poll` near `LiveWithin` or above it a flow's current version went back and forth between two values. `versions.SetCurrent` and `Engine.Move` go by `LiveWithin` too, and no longer by one minute.
 
 ### Removed
 
@@ -116,7 +117,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `memory`, `sqlstore`: `FireDue` with a count below 0 returns no schedule. It returned all that were due.
 - `history.WriteLive` on a backend that shows no history says so when there is no run too. It returned 0 and no error.
 - `memory`: a pass of `RunInline` on a run that an operator had held could be ended by a `Cancel` while it still ran, five minutes after the operator came. The lease of the operator ends with it now.
-- `versions`: the refusal of a version that nobody serves says that the `LiveWithin` of the workers decided, not "in the last minute", and is made without a second read.
+- `versions`: the refusal of a version that nobody serves says that no running worker serves it, not "in the last minute": the `LiveWithin` of the workers decides. It is made without a second read.
 
 ## [0.3.0, every module] - not released yet
 
