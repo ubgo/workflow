@@ -285,9 +285,7 @@ func killedProcess(t *testing.T) {
 	if err := w.Register(killRef, killChild, killKid); err != nil {
 		t.Fatal(err)
 	}
-	errc := make(chan error, 1)
-	wctx, stop := context.WithCancel(ctx)
-	go func() { errc <- w.Start(wctx) }()
+	stop := launch(ctx, w)
 	out, err := killRef.Attach(eng, workflow.RunRef{Flow: killRef.Name(), ID: workflow.RunID(os.Getenv(envKillRun))}).Result(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -297,8 +295,7 @@ func killedProcess(t *testing.T) {
 		appendLine(filepath.Join(killDir, filePoints), strconv.FormatInt(m.n.Load(), 10))
 		appendLine(filepath.Join(killDir, fileWorks), strconv.FormatInt(killWorks.Load(), 10))
 	}
-	stop()
-	if err := <-errc; err != nil && !errors.Is(err, context.Canceled) {
+	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
 }

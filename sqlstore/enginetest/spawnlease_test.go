@@ -128,10 +128,8 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 		if err := w.Register(parent); err != nil {
 			t.Fatal(err)
 		}
-		wctx, stop := context.WithCancel(ctx)
-		done := make(chan error, 1)
-		go func() { done <- w.Start(wctx) }()
-		defer func() { stop(); <-done }()
+		stop := launch(ctx, w)
+		defer stop() // how it ends is not this test's question
 		if _, err := parent.Start(ctx, eng, n); err != nil {
 			t.Fatal(err)
 		}

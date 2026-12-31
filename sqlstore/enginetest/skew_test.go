@@ -122,15 +122,7 @@ func newSkewWorker(t *testing.T, e enginetest.Engine, loc string, off time.Durat
 }
 
 func (s *skewWorker) start(t *testing.T, ctx context.Context) {
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- s.w.Start(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
-			t.Error(err)
-		}
-	})
+	runWorker(t, ctx, s.w)
 }
 
 // TestClockSkew: a worker two minutes ahead never takes a run whose lease

@@ -26,10 +26,8 @@ func TestEndedRunsLeaveTheKeyCount(t *testing.T) {
 	if err := w.Register(fl); err != nil {
 		t.Fatal(err)
 	}
-	wctx, stop := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- w.Start(wctx) }()
-	defer func() { stop(); <-done }()
+	stop := launch(ctx, w)
+	defer stop() // how it ends is not this test's question
 	for i := range 3 {
 		h, err := fl.Start(ctx, eng, i)
 		if err != nil {

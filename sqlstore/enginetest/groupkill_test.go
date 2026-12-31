@@ -121,10 +121,8 @@ func TestAGroupGoesOnAfterAKillBetweenItsParts(t *testing.T) {
 		if err := w.Register(parent, child); err != nil {
 			t.Fatal(err)
 		}
-		wctx, stop := context.WithCancel(ctx)
-		ended := make(chan error, 1)
-		go func() { ended <- w.Start(wctx) }()
-		defer func() { stop(); <-ended }()
+		stop := launch(ctx, w)
+		defer stop() // how it ends is not this test's question
 		if got, err := h.Result(ctx); err != nil || got != n {
 			t.Fatalf("the parent saw %d of %d children done, %v", got, n, err)
 		}
@@ -149,10 +147,8 @@ func TestAGroupWithAnUnreadableInputHasNoChild(t *testing.T) {
 		if err := w.Register(parent, child); err != nil {
 			t.Fatal(err)
 		}
-		wctx, stop := context.WithCancel(ctx)
-		ended := make(chan error, 1)
-		go func() { ended <- w.Start(wctx) }()
-		defer func() { stop(); <-ended }()
+		stop := launch(ctx, w)
+		defer stop() // how it ends is not this test's question
 		h, err := parent.Start(ctx, eng, 0)
 		if err != nil {
 			t.Fatal(err)

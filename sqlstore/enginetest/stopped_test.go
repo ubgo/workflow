@@ -217,10 +217,8 @@ func TestALostCommitGivesNoTokenTwice(t *testing.T) {
 			if err := w.Register(flow); err != nil {
 				t.Fatal(err)
 			}
-			wctx, stop := context.WithCancel(ctx)
-			over := make(chan struct{})
-			go func() { _ = w.Start(wctx); close(over) }()
-			t.Cleanup(func() { stop(); <-over })
+			stop := launch(ctx, w)
+			t.Cleanup(func() { _ = stop() })
 			return eng
 		}
 		starter := engine.New(s.Backend(), engine.StartOnly())
