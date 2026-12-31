@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// apartTable is a table that keeps group ends apart from the parent.
+// apartTable is a table with every optional ability: it keeps group ends apart
+// from the parent, and tells which runs are live.
 type apartTable struct {
 	*memTable
 	groups map[string]map[int]GroupChildEnd
@@ -48,6 +50,16 @@ func (a *apartTable) TakeBackEnd(p RunID, g string, i int) error {
 func (a *apartTable) GroupEnds(p RunID, g string) (out []ChildEnd, err error) {
 	for _, e := range a.groups[string(p)+g] {
 		out = append(out, e.End)
+	}
+	return out, nil
+}
+
+// Live implements LiveTx, so the random starts run with that ability too.
+func (a *apartTable) Live(ids []RunID) (out []RunID, err error) {
+	for _, id := range slices.Backward(ids) { // any order will do
+		if st := a.runs[id]; st != nil && !st.Status.Ended() {
+			out = append(out, id)
+		}
 	}
 	return out, nil
 }

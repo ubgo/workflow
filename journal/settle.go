@@ -208,22 +208,24 @@ func endCancelled(tx Tx, st *RunState, now time.Time) error {
 // cancelAttached asks each live child of the current generation to stop, but not
 // the detached ones. why is the line on the run's page, after the child's name.
 func cancelAttached(tx Tx, st *RunState, why EventLine, now time.Time) error {
+	var ours []ChildLink
 	for _, l := range st.Children {
-		if l.Detached {
-			continue
-		}
-		if err := cancelChild(tx, st, st.Instance, l, why, now); err != nil {
-			return err
+		if !l.Detached {
+			ours = append(ours, l)
 		}
 	}
-	return nil
+	return cancelAll(tx, st, st.Instance, ours, why, now)
 }
 
 // cancelAll asks each live child of links to stop, the detached ones too, as a
 // reset does: it runs their call again. instance names the generation that
 // started them.
 func cancelAll(tx Tx, st *RunState, instance string, links []ChildLink, why EventLine, now time.Time) error {
-	for _, l := range links {
+	live, err := liveOf(tx, links)
+	if err != nil {
+		return err
+	}
+	for _, l := range live { // one may end with another before it, so each is looked at
 		if err := cancelChild(tx, st, instance, l, why, now); err != nil {
 			return err
 		}

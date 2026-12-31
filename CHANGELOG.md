@@ -22,6 +22,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `workflowvet` advises on a `Go` branch whose `Future` is thrown away: its error is lost, and the run ends done.
 - `engine/backend`: `UpTo` is the rule for a count of 0 or below: a method that reads or changes up to n things then does nothing. `memory` and `sqlstore` call it, and `engine/backendtest` has cases for it.
 - `journal`: `ErrTooSlow` is in the error of a write that was too big for the time it had while the database answered others. `sqlstore` returns it on Postgres when it saves a result of 1 MiB or more, never in an outage or after a wait for a lock.
+- `journal`: `LiveTx` is an optional ability of a `Tx`: it tells which of many runs have not ended. A run that ends then reads only the children it has to cancel. Without it each child is read, as before.
 
 ### Changed
 

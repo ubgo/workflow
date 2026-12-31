@@ -53,6 +53,14 @@ type watchTx struct {
 	seen map[RunID]int
 }
 
+// tableTx is the table's own Tx, which has the optional abilities.
+func tableTx(tx Tx) Tx {
+	if w, watched := tx.(*watchTx); watched {
+		return w.Tx
+	}
+	return tx
+}
+
 // before is a run as the write found it.
 type before struct {
 	st                  *RunState
