@@ -33,6 +33,8 @@ func TestStandsReadsOneRun(t *testing.T) {
 	body := func(end BodyEnd, called bool) Stretch {
 		return Stretch{Instance: "i", Generation: 1, Attempt: 1, BodyKey: "b", BodyEnd: end, Called: called}
 	}
+	keyedBody := body(BodyUnknown, false)
+	keyedBody.BodyKeyed = true
 	for name, c := range map[string]struct {
 		v    View
 		want string
@@ -82,6 +84,10 @@ func TestStandsReadsOneRun(t *testing.T) {
 		"done after a try in doubt, then given back": {View{Attempt: 1, Records: []Record{does("a#0", "i/a", unsure), does("u#0", "i/u", undoes("a#0"))}}, "a#0 done"},
 		"done after a try in doubt, refused after a reset, then given back": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second, refused), does("u#0", "i/u", undoes("a#0"), second)},
 			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", unsure)}}}}, "a#0 done"},
+		"a body's no settles an older try of the body under its key": {View{Attempt: 2, BodyKey: "b", BodyEnd: BodyNo, BodyKeyed: true,
+			Past: []Stretch{keyedBody}}, ""},
+		"a body that saved a call says nothing of an older one": {View{Attempt: 2, BodyKey: "b", BodyEnd: BodyNo, BodyKeyed: true, Records: []Record{does("a#0", "i/a", second)},
+			Past: []Stretch{keyedBody}}, "a#0 done, body unknown"},
 		"a body that was done twice with no key":          {View{Attempt: 2, BodyKey: "b", BodyEnd: BodyDone, Past: []Stretch{body(BodyDone, false)}}, "body done, body done"},
 		"a body that was done, then one that only called": {View{Attempt: 2, BodyKey: "b", Records: []Record{does("s#0", "", func(r *Record) { r.Kind = KindSleep })}, Past: []Stretch{body(BodyDone, false)}}, "body done"},
 		"a body that sent its key, unknown, then one that only called": {View{Attempt: 2, BodyKey: "b", Records: []Record{does("s#0", "", func(r *Record) { r.Kind = KindWait })},

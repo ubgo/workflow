@@ -695,13 +695,10 @@ func (st *RunState) owed() []OwedCall {
 	no := declinedKeys{}
 	for _, s := range v.stretches() {
 		no.add(s)
-		if !s.Called && s.isBodyKeyDeclined() {
-			no[s.BodyKey] = true
-		}
 		if s.Instance != v.Instance || s.Attempt >= v.Attempt {
 			continue
 		}
-		if end := s.Trace(); end == BodyDone || end == BodyUnknown && !(s.BodyKeyed && no[s.BodyKey]) {
+		if no.leavesBody(s) {
 			add(OwedCall{Key: FromBody, Request: s.BodyKey, Attempt: s.Attempt})
 		}
 		for _, r := range s.Records {

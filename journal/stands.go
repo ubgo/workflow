@@ -104,9 +104,9 @@ func (v View) Stands() []Stand {
 			}
 			out = append(out, x)
 		}
-		if end := s.Trace(); end == BodyDone || end == BodyUnknown && !(s.BodyKeyed && no[s.BodyKey]) {
+		if no.leavesBody(s) {
 			x := at
-			x.Done, x.Reached = end == BodyDone, !bodies.hasMissed(s)
+			x.Done, x.Reached = s.Trace() == BodyDone, !bodies.hasMissed(s)
 			if s.BodyKeyed {
 				x.sent, x.effect = s.BodyKey, s.BodyKey
 			}
@@ -114,9 +114,6 @@ func (v View) Stands() []Stand {
 		}
 		for key, read := range sent {
 			later[key] = later[key] || read
-		}
-		if s.isBodyKeyDeclined() {
-			no[s.BodyKey] = true
 		}
 		bodies.add(s)
 	}
@@ -137,15 +134,16 @@ func (v View) isGivenBack(r Record, s Stretch) bool {
 	return w.made && !w.uncertain
 }
 
-// declinedKeys are the effects (effectKey) whose latest answer was a definite no. They are
-// filled from the newest stretch to the oldest, so what a stretch is asked
-// about was answered in it or later. The key of a body is never the key of a
-// call, so whether a reader adds the no of a body too changes nothing for the
-// calls. The value says whether some try behind the no read the key: when none did,
-// the no settles a try only when that one never sent the key either.
+// declinedKeys are the effects (effectKey) whose latest answer was a definite no, and the
+// keys of bodies that got one. They are filled from the newest stretch to the oldest, so
+// what a stretch is asked about was answered in it or later. The key of a body is never
+// the key of a call, so neither speaks for the other. The value says whether some try
+// behind the no read the key: when none did, the no settles a try only when that one never
+// sent the key either.
 type declinedKeys map[string]bool
 
-// add notes the calls of a stretch that got a definite no.
+// add notes what got a definite no in a stretch: its calls, and its body when no saved
+// call holds its work.
 func (no declinedKeys) add(s Stretch) {
 	for _, r := range s.Records {
 		if r.hasMatchedKey() && r.Declined() {
@@ -153,6 +151,17 @@ func (no declinedKeys) add(s Stretch) {
 			no[key] = no[key] || r.KeyUse != KeyUnread
 		}
 	}
+	if s.Trace() == BodyNo && s.BodyKeyed {
+		no[s.BodyKey] = true
+	}
+}
+
+// leavesBody reports whether the body of stretch s did its work outside any saved call, or
+// may have: it ended done, or nobody knows how, and no later answer under its key says that
+// nothing was done.
+func (no declinedKeys) leavesBody(s Stretch) bool {
+	end := s.Trace()
+	return end == BodyDone || end == BodyUnknown && !(s.BodyKeyed && no[s.BodyKey])
 }
 
 // answers reports whether the key that a call of stretch s was sent under got a
