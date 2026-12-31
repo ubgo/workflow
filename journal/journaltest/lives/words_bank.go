@@ -204,6 +204,9 @@ func (b *wordBank) ask(c charge) (string, error) {
 	if n < 0 {
 		n, b.charges = len(b.charges), append(b.charges, &c)
 	}
+	if b.charges[n].run == c.run { // a run that asks again was not deleted
+		b.charges[n].replaced = false
+	}
 	b.charges[n].try, b.charges[n].path = c.try, c.path // a release may have moved the call
 	b.charges[n].at = append(b.charges[n].at, attemptPath(c.try, c.path))
 	if x >= 66 {

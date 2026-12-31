@@ -50,6 +50,9 @@ func (m *wordLife) pricedChildren(seed int64) {
 	s.what, s.backBy, s.backOnce, s.backDone, s.retry = stepChildPriced, "", false, false, false
 	more := draw(3)
 	s.back, c.keep = more == 1, more == 2
+	if c.keep { // there has to be a done child to keep, and another price that it does not have
+		c.says[1], c.ends[1], m.prices.of[2] = answers, "done", otherPrice
+	}
 	s.kid = &wordBody{name: "flow-" + s.id, end: "no", steps: []wordStep{{id: "charge", what: stepKeyed}}}
 	m.top.steps, m.top.job, m.top.end = m.top.steps[:1], false, "no"
 	if (seed+seed/childPrices)%2 == 0 {
