@@ -52,7 +52,17 @@ func Event(ctx Ctx, id, msg string, opts ...EventOption) error {
 	if b, err = p.seal(m.key, journal.PayloadOutput, b, 0); err != nil {
 		return p.halt(p.interruptedOr(err))
 	}
-	return p.put(journal.Record{Key: m.key, ID: id, Kind: journal.KindEvent, Status: journal.StatusDone, Definite: true, Attempt: p.run.Attempt, Output: b, Started: now, Ended: now})
+	return p.put(journal.Record{
+		Key:      m.key,
+		ID:       id,
+		Kind:     journal.KindEvent,
+		Status:   journal.StatusDone,
+		Definite: true,
+		Attempt:  p.run.Attempt,
+		Output:   b,
+		Started:  now,
+		Ended:    now,
+	})
 }
 
 func attrMap(attrs []slog.Attr) map[string]any {

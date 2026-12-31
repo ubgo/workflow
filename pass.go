@@ -82,10 +82,30 @@ type pass struct {
 }
 
 func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass {
-	p := &pass{req: req, run: req.Begun, flow: s.name, version: s.version, retry: s.retry, job: s.jobRetry, accepts: map[string]reflect.Type{},
-		codec: codecOr(req.Codec), grace: req.Grace, limits: req.Limits, base: bodyCtx{ctx}, store: context.WithoutCancel(ctx), faulted: make(chan struct{}),
-		recs: map[string]journal.Record{}, counts: map[string]int{}, equal: map[string]int{}, branchIDs: map[string]bool{}, pending: map[string]bool{},
-		reached: map[string]bool{}, owners: map[int64]bool{}, active: 1, moved: time.Now()}
+	p := &pass{
+		req:       req,
+		run:       req.Begun,
+		flow:      s.name,
+		version:   s.version,
+		retry:     s.retry,
+		job:       s.jobRetry,
+		accepts:   map[string]reflect.Type{},
+		codec:     codecOr(req.Codec),
+		grace:     req.Grace,
+		limits:    req.Limits,
+		base:      bodyCtx{ctx},
+		store:     context.WithoutCancel(ctx),
+		faulted:   make(chan struct{}),
+		recs:      map[string]journal.Record{},
+		counts:    map[string]int{},
+		equal:     map[string]int{},
+		branchIDs: map[string]bool{},
+		pending:   map[string]bool{},
+		reached:   map[string]bool{},
+		owners:    map[int64]bool{},
+		active:    1,
+		moved:     time.Now(),
+	}
 	p.cond = sync.NewCond(&p.mu)
 	p.guardHost()
 	p.codes, _ = req.Codes.(*ErrorCodes)
@@ -111,9 +131,14 @@ func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass
 	if p.run.KeyHash == "" {
 		p.run.KeyHash = keyHashScheme(p.codec)
 	}
-	p.body = &callState{key: bodyKey(p.run.Instance, p.run.Declines), run: req.Run, dry: req.DryRun, hash: func(ctx context.Context, b []byte) (string, error) {
-		return hashUnder(ctx, p.codec, p.run.KeyHash, b)
-	}}
+	p.body = &callState{
+		key: bodyKey(p.run.Instance, p.run.Declines),
+		run: req.Run,
+		dry: req.DryRun,
+		hash: func(ctx context.Context, b []byte) (string, error) {
+			return hashUnder(ctx, p.codec, p.run.KeyHash, b)
+		},
+	}
 	return p
 }
 

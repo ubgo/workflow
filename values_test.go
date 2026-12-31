@@ -40,7 +40,11 @@ func TestRetryPolicy(t *testing.T) {
 			t.Errorf("%s: another try %v, want %v", name, ok, c.want)
 		}
 	}
-	own := RetryPolicy{Attempts: 9, Initial: time.Hour, DelayFor: func(err error) (time.Duration, bool) { return time.Minute, errors.Is(err, boom) }}
+	own := RetryPolicy{
+		Attempts: 9,
+		Initial:  time.Hour,
+		DelayFor: func(err error) (time.Duration, bool) { return time.Minute, errors.Is(err, boom) },
+	}
 	if own.delay(1, boom) != time.Minute || own.delay(1, errors.New("other")) != time.Hour || own.delay(1, RetryAfter(time.Second, boom)) != time.Second {
 		t.Error("DelayFor and RetryAfter")
 	}

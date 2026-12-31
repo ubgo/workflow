@@ -176,7 +176,10 @@ func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, v verd
 		}
 	}
 	if !v.final {
-		r.Status, r.WakeAt, r.Err, r.Definite = journal.StatusRetry, v.wakeAt, v.saved, v.definite
+		r.Status = journal.StatusRetry
+		r.WakeAt = v.wakeAt
+		r.Err = v.saved
+		r.Definite = v.definite
 		if err := p.put(r); err != nil {
 			return err
 		}

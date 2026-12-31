@@ -101,7 +101,16 @@ func (p *pass) put(r journal.Record) error {
 	}
 	if p.req.Observe != nil {
 		r.Canon = nil
-		p.req.Observe(Observed{Run: p.req.Run, Pass: p.req.Pass, Flow: p.flow, Version: p.version, Instance: p.run.Instance, Generation: p.run.Generation, Attempt: p.run.Attempt, Record: r})
+		p.req.Observe(Observed{
+			Run:        p.req.Run,
+			Pass:       p.req.Pass,
+			Flow:       p.flow,
+			Version:    p.version,
+			Instance:   p.run.Instance,
+			Generation: p.run.Generation,
+			Attempt:    p.run.Attempt,
+			Record:     r,
+		})
 		return p.hostPanicked()
 	}
 	return nil

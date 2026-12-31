@@ -183,7 +183,10 @@ func reportPanic(report func(what string, c CallInfo, v any), what string, c Cal
 // cloneRecord copies every slice, map and pointer of a record, so host code
 // that changes what it got changes nothing the pass keeps.
 func cloneRecord(r journal.Record) journal.Record {
-	r.Beat, r.Canon, r.Input, r.Output = bytes.Clone(r.Beat), bytes.Clone(r.Canon), bytes.Clone(r.Input), bytes.Clone(r.Output)
+	r.Beat = bytes.Clone(r.Beat)
+	r.Canon = bytes.Clone(r.Canon)
+	r.Input = bytes.Clone(r.Input)
+	r.Output = bytes.Clone(r.Output)
 	if r.Err != nil {
 		e := cloneSaved(*r.Err)
 		r.Err = &e

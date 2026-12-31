@@ -54,7 +54,15 @@ func changeNotices(changes []journal.Change, own RunID, codes *ErrorCodes) []Obs
 	var out []Observed
 	for _, c := range changes {
 		if c.Run != own {
-			out = append(out, withError(Observed{Run: c.Run, Flow: c.Flow, Version: c.Version, Instance: c.Instance, Generation: c.Generation, Attempt: c.Attempt, Status: c.Status}, c.Err, codes))
+			out = append(out, withError(Observed{
+				Run:        c.Run,
+				Flow:       c.Flow,
+				Version:    c.Version,
+				Instance:   c.Instance,
+				Generation: c.Generation,
+				Attempt:    c.Attempt,
+				Status:     c.Status,
+			}, c.Err, codes))
 		}
 	}
 	return out
@@ -83,8 +91,16 @@ type passNotice struct {
 
 // withStatus is a notice of the pass with a status.
 func (t *passNotice) withStatus(s RunStatus, saved *journal.SavedError, codes *ErrorCodes) Observed {
-	return withError(Observed{Run: t.run, Pass: t.pass, Flow: t.d.Name(), Version: t.d.Version(), Instance: t.at.Instance, Generation: t.at.Generation,
-		Attempt: t.at.Attempt, Status: s}, saved, codes)
+	return withError(Observed{
+		Run:        t.run,
+		Pass:       t.pass,
+		Flow:       t.d.Name(),
+		Version:    t.d.Version(),
+		Instance:   t.at.Instance,
+		Generation: t.at.Generation,
+		Attempt:    t.at.Attempt,
+		Status:     s,
+	}, saved, codes)
 }
 
 // notices are the pass's end, after its continued notice when it continued as
@@ -110,8 +126,16 @@ func (t *passNotice) notices(codes *ErrorCodes) []Observed {
 		end.Left = t.left
 		out = append(out, end)
 	default:
-		out = append(out, Observed{Run: t.run, Pass: t.pass, Flow: t.d.Name(), Version: t.d.Version(), Instance: t.at.Instance, Generation: t.at.Generation,
-			Attempt: t.at.Attempt, Left: t.left})
+		out = append(out, Observed{
+			Run:        t.run,
+			Pass:       t.pass,
+			Flow:       t.d.Name(),
+			Version:    t.d.Version(),
+			Instance:   t.at.Instance,
+			Generation: t.at.Generation,
+			Attempt:    t.at.Attempt,
+			Left:       t.left,
+		})
 	}
 	return append(out, changeNotices(t.changes, t.run, codes)...)
 }

@@ -313,7 +313,12 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 	}
 	p.mu.Lock()
 	sc.down = true
-	p.next = &journal.Continue{Input: saved, Codec: p.codec.Name(), Writer: writerOf[In](fl.Name(), fl.Version()), Instance: generationInstance(p.run.FirstInstance, p.run.Generation+1, h)}
+	p.next = &journal.Continue{
+		Input:    saved,
+		Codec:    p.codec.Name(),
+		Writer:   writerOf[In](fl.Name(), fl.Version()),
+		Instance: generationInstance(p.run.FirstInstance, p.run.Generation+1, h),
+	}
 	p.mu.Unlock()
 	return p.halt(nil)
 }

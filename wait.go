@@ -228,7 +228,16 @@ func awaitSignal(ctx Ctx, c call, sources []source, set waitSettings) (takenSign
 		return takenSignal{}, err
 	}
 	if !m.found {
-		r = journal.Record{Key: m.key, ID: c.id, Kind: c.kind, Action: c.what, Status: journal.StatusWaiting, Attempt: p.run.Attempt, Started: now, Reached: now}
+		r = journal.Record{
+			Key:     m.key,
+			ID:      c.id,
+			Kind:    c.kind,
+			Action:  c.what,
+			Status:  journal.StatusWaiting,
+			Attempt: p.run.Attempt,
+			Started: now,
+			Reached: now,
+		}
 		if set.timeout > 0 {
 			r.WakeAt = now.Add(set.timeout)
 		}
@@ -253,7 +262,13 @@ func awaitSignal(ctx Ctx, c call, sources []source, set waitSettings) (takenSign
 		if err != nil {
 			return takenSignal{}, err
 		}
-		r.Status, r.Definite, r.Took, r.Output, r.OutCodec, r.Writer, r.Ended = journal.StatusDone, true, sig.Key, sig.Output, sig.OutputCodec(), sig.Writer, now
+		r.Status = journal.StatusDone
+		r.Definite = true
+		r.Took = sig.Key
+		r.Output = sig.Output
+		r.OutCodec = sig.OutputCodec()
+		r.Writer = sig.Writer
+		r.Ended = now
 		return t, p.put(r)
 	case due:
 		r.Status, r.Definite, r.Ended = journal.StatusDone, true, now
@@ -420,7 +435,15 @@ func Sleep(ctx Ctx, id string, d time.Duration) error {
 		return err
 	}
 	if !m.found {
-		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindSleep, Status: journal.StatusWaiting, Attempt: p.run.Attempt, Started: now, WakeAt: now.Add(max(d, 0))}
+		r = journal.Record{
+			Key:     m.key,
+			ID:      id,
+			Kind:    journal.KindSleep,
+			Status:  journal.StatusWaiting,
+			Attempt: p.run.Attempt,
+			Started: now,
+			WakeAt:  now.Add(max(d, 0)),
+		}
 	}
 	over := p.req.DryRun || !now.Before(r.WakeAt) // a rehearsal does not wait
 	if over {

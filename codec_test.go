@@ -153,7 +153,16 @@ func passOnce(t *testing.T, st *journal.MemoryJournal, fl Definition, in any, c 
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := st.Begin(ctx, journal.BeginRequest{Run: "r", Flow: fl.Name(), Version: fl.Version(), Input: saved, Codec: codecOr(c).Name(), InputFP: "one input", KeyHash: keyHashScheme(codecOr(c)), Resume: true})
+	b, err := st.Begin(ctx, journal.BeginRequest{
+		Run:     "r",
+		Flow:    fl.Name(),
+		Version: fl.Version(),
+		Input:   saved,
+		Codec:   codecOr(c).Name(),
+		InputFP: "one input",
+		KeyHash: keyHashScheme(codecOr(c)),
+		Resume:  true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +248,11 @@ func TestCodecAddedToAWaitingRun(t *testing.T) {
 	if err := p.sameCall(match{key: "a#0", rec: v.Records[0]}, call{kind: journal.KindDo, what: "act", canon: []byte("1")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.sameCall(match{key: "a#0", rec: v.Records[0]}, call{kind: journal.KindDo, what: "act", canon: []byte("2")}); !errors.Is(err, ErrChanged) {
+	if err := p.sameCall(match{key: "a#0", rec: v.Records[0]}, call{
+		kind:  journal.KindDo,
+		what:  "act",
+		canon: []byte("2"),
+	}); !errors.Is(err, ErrChanged) {
 		t.Fatalf("another input under another scheme: %v", err)
 	}
 }
@@ -605,7 +618,17 @@ func TestCodecOfAChild(t *testing.T) {
 	labels := map[string]string{"tenant": "acme"}
 	in, _ := c.Marshal(ctx, CodecInfo{Run: "r"}, 1)
 	fp, _ := fingerprint(ctx, c, keyHashScheme(c), []byte("1"))
-	b, err := st.Begin(ctx, journal.BeginRequest{Run: "r", Key: "order-1", Flow: "f", Version: 1, Input: in, InputFP: fp, Codec: "xor", KeyHash: keyHashScheme(c), Labels: labels})
+	b, err := st.Begin(ctx, journal.BeginRequest{
+		Run:     "r",
+		Key:     "order-1",
+		Flow:    "f",
+		Version: 1,
+		Input:   in,
+		InputFP: fp,
+		Codec:   "xor",
+		KeyHash: keyHashScheme(c),
+		Labels:  labels,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

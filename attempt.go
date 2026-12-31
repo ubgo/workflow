@@ -236,7 +236,12 @@ func saveResult[T any](t *attempt, v T, timeout time.Duration) error {
 		t.runAftersFor(err)
 		return err
 	}
-	t.r.Status, t.r.Definite, t.r.Err, t.r.Ended, t.r.Tries, t.r.Writer = journal.StatusDone, true, nil, end, t.r.Tries+1, writerOf[T](p.flow, p.version)
+	t.r.Status = journal.StatusDone
+	t.r.Definite = true
+	t.r.Err = nil
+	t.r.Ended = end
+	t.r.Tries = t.r.Tries + 1
+	t.r.Writer = writerOf[T](p.flow, p.version)
 	t.runAftersFor(nil)
 	return p.put(t.r)
 }

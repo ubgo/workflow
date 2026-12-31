@@ -109,8 +109,16 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 		if err != nil {
 			return zero, err
 		}
-		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindCall, Action: set.identity(child.Name()), Status: journal.StatusRunning, Attempt: p.run.Attempt,
-			Detached: set.detach, Started: now}
+		r = journal.Record{
+			Key:      m.key,
+			ID:       id,
+			Kind:     journal.KindCall,
+			Action:   set.identity(child.Name()),
+			Status:   journal.StatusRunning,
+			Attempt:  p.run.Attempt,
+			Detached: set.detach,
+			Started:  now,
+		}
 		r.Compensates = compensates(ctx)
 		if set.timeout > 0 {
 			r.WakeAt = now.Add(set.timeout)
@@ -129,9 +137,15 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 			return zero, err
 		}
 	}
-	req := p.spawnRequest(r, child, set, []journal.SpawnItem{{Key: r.Child, Identity: r.Request, Input: canon}}, writerOf[In](child.Name(), child.Version()))
+	req := p.spawnRequest(r, child, set, []journal.SpawnItem{{
+		Key:      r.Child,
+		Identity: r.Request,
+		Input:    canon,
+	}}, writerOf[In](child.Name(), child.Version()))
 	req.Call, req.Until = true, r.WakeAt
-	if err := p.startChildren(&r, req); err != nil && !errors.Is(err, journal.ErrStopping) { // a child still stopping is awaited as a started one: the record stays running, so the next pass asks again
+	// A child still stopping is awaited as a started one: the record stays running,
+	// so the next pass asks again.
+	if err := p.startChildren(&r, req); err != nil && !errors.Is(err, journal.ErrStopping) {
 		return zero, err
 	}
 	return awaitChild[Out](m.sc, r, child.Name(), set)
@@ -143,7 +157,10 @@ func (p *pass) notStarted(r journal.Record, err error) error {
 	if err = p.interruptedOr(err); isGiveBack(err) || p.interrupted() != nil {
 		return p.halt(err)
 	}
-	r.InputFP, r.Request, r.Child, r.Tries = "", "", "", 1
+	r.InputFP = ""
+	r.Request = ""
+	r.Child = ""
+	r.Tries = 1
 	return p.fail(r, unsentError{err})
 }
 
@@ -170,7 +187,10 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 		if err := unmarshal(sig.Output, &e); err != nil {
 			return zero, p.halt(changedBy(decodeError("the end of child "+r.Child, "the library", "journal.ChildEnd", err)))
 		}
-		r.Took, r.Ended, r.Tries, r.NoEffect = sig.Key, now, 1, e.NoEffect
+		r.Took = sig.Key
+		r.Ended = now
+		r.Tries = 1
+		r.NoEffect = e.NoEffect
 		if e.Status == StatusDone {
 			plain, err := openPayload(p.base, p.codec, e.Codec, childInfo(e), e.Out)
 			var v Out
@@ -210,7 +230,10 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 				return zero, p.halt(asStoreError(err))
 			}
 		}
-		r.Status, r.Ended, r.Tries, r.Err = journal.StatusFailed, now, 1, p.codes.save(fmt.Errorf("%w: child %s did not end in time", ErrTimeout, r.Child))
+		r.Status = journal.StatusFailed
+		r.Ended = now
+		r.Tries = 1
+		r.Err = p.codes.save(fmt.Errorf("%w: child %s did not end in time", ErrTimeout, r.Child))
 		if err := p.put(r); err != nil {
 			return zero, err
 		}
@@ -229,9 +252,23 @@ func (p *pass) addressOf(r journal.Record) journal.Address {
 }
 
 func (p *pass) spawnRequest(r journal.Record, child journal.Child, set childSettings, items []journal.SpawnItem, writer string) journal.SpawnRequest {
-	return journal.SpawnRequest{Parent: p.req.Run, Lease: p.req.Lease, Address: p.addressOf(r), Child: child, Each: set.each, Counts: set.counts, Detached: set.detach,
-		Queue: set.queue, Writer: writer, Items: items, DryRun: p.req.DryRun, KeepDone: p.run.KeepDone, DropTaken: p.run.DropSignals, KeyHash: p.run.KeyHash,
-		ParentTags: p.run.Labels}
+	return journal.SpawnRequest{
+		Parent:     p.req.Run,
+		Lease:      p.req.Lease,
+		Address:    p.addressOf(r),
+		Child:      child,
+		Each:       set.each,
+		Counts:     set.counts,
+		Detached:   set.detach,
+		Queue:      set.queue,
+		Writer:     writer,
+		Items:      items,
+		DryRun:     p.req.DryRun,
+		KeepDone:   p.run.KeepDone,
+		DropTaken:  p.run.DropSignals,
+		KeyHash:    p.run.KeyHash,
+		ParentTags: p.run.Labels,
+	}
 }
 
 // startChildren starts the children of a record still running, which is safe
@@ -311,7 +348,12 @@ func (g Group[Out]) Done() Signal[GroupResult[Out]] {
 		if err := unmarshal(b, &e); err != nil {
 			return GroupResult[Out]{}, err
 		}
-		out := GroupResult[Out]{Succeeded: e.Succeeded, Failed: e.Failed, Cancelled: e.Cancelled, Children: make([]ChildResult[Out], len(e.Children))}
+		out := GroupResult[Out]{
+			Succeeded: e.Succeeded,
+			Failed:    e.Failed,
+			Cancelled: e.Cancelled,
+			Children:  make([]ChildResult[Out], len(e.Children)),
+		}
 		for i, c := range e.Children {
 			r, err := childResult[Out](p, c)
 			if err != nil {

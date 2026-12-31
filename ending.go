@@ -158,7 +158,10 @@ func (p *pass) returned(out journal.PassResult, plain []byte) journal.PassResult
 		}
 		return p.endedAs(out, journal.PassFailed, err)
 	}
-	out.End, out.Output, out.Codec, out.Writer = journal.PassDone, b, p.codec.Name(), p.writer
+	out.End = journal.PassDone
+	out.Output = b
+	out.Codec = p.codec.Name()
+	out.Writer = p.writer
 	return out
 }
 

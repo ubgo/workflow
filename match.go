@@ -154,7 +154,13 @@ func (p *pass) place(ctx Ctx, sc *scope, c call) (match, error) {
 	if !m.found {
 		p.reach(m.key)
 	}
-	if ref := (CallRef{run: p.req.Run, key: m.key, attempt: p.run.Attempt, kind: c.kind, undoes: compensates(ctx)}); c.kind == journal.KindDo || c.kind == journal.KindRun || c.kind == journal.KindCall || c.kind == journal.KindSpawn {
+	if ref := (CallRef{
+		run:     p.req.Run,
+		key:     m.key,
+		attempt: p.run.Attempt,
+		kind:    c.kind,
+		undoes:  compensates(ctx),
+	}); c.kind == journal.KindDo || c.kind == journal.KindRun || c.kind == journal.KindCall || c.kind == journal.KindSpawn {
 		if m.found {
 			ref.attempt = m.rec.Attempt
 		}

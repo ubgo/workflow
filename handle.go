@@ -166,7 +166,14 @@ func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartO
 	if err != nil {
 		return Handle[Out]{}, err
 	}
-	req := StartRequest{Flow: fl.Name(), Version: fl.Version(), Input: canon, Writer: writerOf[In](fl.Name(), fl.Version()), Queue: fl.settings().queue, FlowDefaults: !fl.hasBody()}
+	req := StartRequest{
+		Flow:         fl.Name(),
+		Version:      fl.Version(),
+		Input:        canon,
+		Writer:       writerOf[In](fl.Name(), fl.Version()),
+		Queue:        fl.settings().queue,
+		FlowDefaults: !fl.hasBody(),
+	}
 	if req.Limits, err = fl.LimitKeys(canon); err != nil {
 		return Handle[Out]{}, err
 	}

@@ -135,7 +135,13 @@ func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallO
 	if err != nil {
 		return zero, misuse(ctx, err)
 	}
-	w := work[Out]{call: call{id: id, kind: journal.KindDo, what: a.Name(), canon: canon, in: reflect.TypeFor[In]()}, input: canon, keyed: isKeyed(a), readOnly: isReadOnly(a), noEffect: isNoEffect(a)}
+	w := work[Out]{
+		call:     call{id: id, kind: journal.KindDo, what: a.Name(), canon: canon, in: reflect.TypeFor[In]()},
+		input:    canon,
+		keyed:    isKeyed(a),
+		readOnly: isReadOnly(a),
+		noEffect: isNoEffect(a),
+	}
 	w.settings(ctx, opts)
 	fn := a.Run
 	if inDryRun(ctx) {
@@ -223,7 +229,16 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 	p, r := m.sc.p, m.rec
 	switch {
 	case !m.found:
-		r = journal.Record{Key: m.key, ID: w.id, Kind: w.kind, Action: w.what, Attempt: p.run.Attempt, Keyed: w.keyed, ReadOnly: w.readOnly, NoEffect: w.noEffect}
+		r = journal.Record{
+			Key:      m.key,
+			ID:       w.id,
+			Kind:     w.kind,
+			Action:   w.what,
+			Attempt:  p.run.Attempt,
+			Keyed:    w.keyed,
+			ReadOnly: w.readOnly,
+			NoEffect: w.noEffect,
+		}
 		r.Compensates = compensates(ctx)
 	case r.Status == journal.StatusDone:
 		return savedResult[T](p, r)

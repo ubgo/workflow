@@ -374,7 +374,14 @@ func writtenBy(t reflect.Type) []jsonField {
 					}
 					continue
 				}
-				x := jsonField{StructField: f, part: part{typ: f.Type, place: at.place + "." + f.Name}, name: cmp.Or(tag.name, f.Name), tagged: tag.name != "", depth: depth, under: at.under}
+				x := jsonField{
+					StructField: f,
+					part:        part{typ: f.Type, place: at.place + "." + f.Name},
+					name:        cmp.Or(tag.name, f.Name),
+					tagged:      tag.name != "",
+					depth:       depth,
+					under:       at.under,
+				}
 				for range min(at.copies, 2) {
 					all = append(all, x)
 				}

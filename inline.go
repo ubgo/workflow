@@ -168,12 +168,21 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 	}
 	o := Outcome{Status: end.Status, Codes: r.codes}
 	if end.Status == StatusDone {
-		if o.Output, err = openPayload(ctx, r.codec, end.OutputCodec, CodecInfo{Run: req.Run, RunKey: end.Key, Flow: fl.Name(), Payload: journal.PayloadOutput, Labels: end.Labels}, end.Output); err != nil {
+		if o.Output, err = openPayload(ctx, r.codec, end.OutputCodec, CodecInfo{
+			Run:     req.Run,
+			RunKey:  end.Key,
+			Flow:    fl.Name(),
+			Payload: journal.PayloadOutput,
+			Labels:  end.Labels,
+		}, end.Output); err != nil {
 			return zero, fmt.Errorf("the output of run %s: %w", req.Run, err)
 		}
 	}
 	if end.Err != nil {
-		o.Error, o.Code, o.Type, o.Call = end.Err.Msg, end.Err.Code, end.Err.Type, end.Err.Call
+		o.Error = end.Err.Msg
+		o.Code = end.Err.Code
+		o.Type = end.Err.Type
+		o.Call = end.Err.Call
 	}
 	return decodeOutcome[Out](ref, o)
 }
@@ -222,7 +231,11 @@ func (r *inlineRun) request(ctx context.Context, d Definition, canon []byte, wri
 // which it passes through the codec. The fingerprint of a run that exists is
 // compared under that run's own scheme.
 func (r *inlineRun) complete(ctx context.Context, req *journal.BeginRequest, d Definition) error {
-	req.Flow, req.Version, req.UpgradeFrom, req.KeyHash, req.Now = d.Name(), max(d.Version(), 1), d.UpgradeFrom(), keyHashScheme(r.codec), r.clock.Now()
+	req.Flow = d.Name()
+	req.Version = max(d.Version(), 1)
+	req.UpgradeFrom = d.UpgradeFrom()
+	req.KeyHash = keyHashScheme(r.codec)
+	req.Now = r.clock.Now()
 	scheme := req.KeyHash
 	if req.Parent == nil && r.id != "" && !r.dry {
 		v, err := r.store.View(ctx, req.Run)
@@ -238,7 +251,13 @@ func (r *inlineRun) complete(ctx context.Context, req *journal.BeginRequest, d D
 		return err
 	}
 	req.Codec = r.codec.Name()
-	req.Input, err = sealPayload(ctx, r.codec, CodecInfo{Run: req.Run, RunKey: req.Key, Flow: req.Flow, Payload: journal.PayloadInput, Labels: req.Labels}, req.Input)
+	req.Input, err = sealPayload(ctx, r.codec, CodecInfo{
+		Run:     req.Run,
+		RunKey:  req.Key,
+		Flow:    req.Flow,
+		Payload: journal.PayloadInput,
+		Labels:  req.Labels,
+	}, req.Input)
 	return err
 }
 
@@ -251,9 +270,15 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 	}
 	told := b.Changes
 	err = r.underLease(ctx, req.Run, b.Lease, nil, nil, func() error {
-		changes, err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, NextKey: r.nextKey, Now: r.clock.Now(), Inline: true})
+		changes, err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{
+			From:    r.reset,
+			NextKey: r.nextKey,
+			Now:     r.clock.Now(),
+			Inline:  true,
+		})
 		if err != nil {
-			_, _ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
+			// It gives the run back; the reset's error is the one to report.
+			_, _ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true})
 			return err
 		}
 		told = append(told, changes...)
@@ -289,7 +314,11 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 			if b.Status != StatusQueued {
 				return stopped{Begun: b}, nil
 			}
-			if going, err := r.wait(ctx, d, journal.View{Status: b.Status, DueAt: b.DueAt, TimeoutFrom: b.TimeoutFrom}, by); err != nil || !going { // a job between tries
+			if going, err := r.wait(ctx, d, journal.View{
+				Status:      b.Status,
+				DueAt:       b.DueAt,
+				TimeoutFrom: b.TimeoutFrom,
+			}, by); err != nil || !going { // a job between tries
 				b.Status = StatusWaiting
 				return stopped{Begun: b}, err
 			}
@@ -364,9 +393,23 @@ func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginReq
 			}
 		}()
 	}
-	return d.Pass(base, journal.PassRequest{Run: req.Run, Pass: pid, Lease: b.Lease, Journal: r.store, Begun: b, Now: r.clock.Now(),
-		Clock: func(context.Context) (time.Time, error) { return r.clock.Now(), nil }, Grace: r.grace, Codes: r.codes, Codec: r.codec, Starter: r, DryRun: r.dry,
-		CheckGoroutines: inTest(), Observe: r.observe(), Hooks: r.hooksOf()})
+	return d.Pass(base, journal.PassRequest{
+		Run:             req.Run,
+		Pass:            pid,
+		Lease:           b.Lease,
+		Journal:         r.store,
+		Begun:           b,
+		Now:             r.clock.Now(),
+		Clock:           func(context.Context) (time.Time, error) { return r.clock.Now(), nil },
+		Grace:           r.grace,
+		Codes:           r.codes,
+		Codec:           r.codec,
+		Starter:         r,
+		DryRun:          r.dry,
+		CheckGoroutines: inTest(),
+		Observe:         r.observe(),
+		Hooks:           r.hooksOf(),
+	})
 }
 
 // hooksOf gives a pass the host's hooks, each wrapped so that its panic is
@@ -423,7 +466,13 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 	if err != nil {
 		return journal.View{}, err
 	}
-	b.Status, b.Output, b.OutputCodec, b.Err, b.Instance, b.Generation, b.Attempt = v.Status, v.Output, v.OutputCodec, v.Err, v.Instance, v.Generation, v.Attempt
+	b.Status = v.Status
+	b.Output = v.Output
+	b.OutputCodec = v.OutputCodec
+	b.Err = v.Err
+	b.Instance = v.Instance
+	b.Generation = v.Generation
+	b.Attempt = v.Attempt
 	return v, nil
 }
 
@@ -529,7 +578,13 @@ func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (b
 		if _, own := journal.AddressOf(w.Signal); w.Signal == "" || own {
 			continue
 		}
-		b, err := r.answers(ctx, Waiting{Run: RunRef{Flow: v.Flow, ID: v.Run}, Key: w.Key, Signal: w.Signal, Event: r.lastEvent(ctx, v), Until: w.Until})
+		b, err := r.answers(ctx, Waiting{
+			Run:    RunRef{Flow: v.Flow, ID: v.Run},
+			Key:    w.Key,
+			Signal: w.Signal,
+			Event:  r.lastEvent(ctx, v),
+			Until:  w.Until,
+		})
 		if errors.Is(err, ErrWaiting) {
 			continue
 		}
@@ -616,7 +671,12 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 		return fmt.Errorf("%w: child %s is not a flow", ErrMisuse, req.Child.Name())
 	}
 	if len(req.Items) == 0 {
-		_, err := r.store.Deliver(ctx, req.Parent, journal.Record{ID: req.Address.GroupSignal(), Output: []byte(`{"Children":[]}`), DeliveryID: req.Address.DoneDelivery(), At: r.clock.Now()})
+		_, err := r.store.Deliver(ctx, req.Parent, journal.Record{
+			ID:         req.Address.GroupSignal(),
+			Output:     []byte(`{"Children":[]}`),
+			DeliveryID: req.Address.DoneDelivery(),
+			At:         r.clock.Now(),
+		})
 		return err
 	}
 	by, _ := ctx.Value(deadlineKey{}).(deadline)
@@ -629,10 +689,28 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 		if req.Call {
 			size = 0
 		}
-		begin := journal.BeginRequest{Run: inlineChildID(req.Child.Name(), it.Key), Key: it.Key, Dry: r.dry, Input: it.Input, Writer: req.Writer, Labels: req.ParentTags,
-			ParentLease: req.Lease, LeaseOver: true, // its passes end with this process, so one it finds running is dead
-			KeepDone: req.KeepDone, DropSignals: req.DropTaken,
-			Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size, Each: req.Each, Counts: req.Counts, Detached: req.Detached}}
+		begin := journal.BeginRequest{
+			Run:         inlineChildID(req.Child.Name(), it.Key),
+			Key:         it.Key,
+			Dry:         r.dry,
+			Input:       it.Input,
+			Writer:      req.Writer,
+			Labels:      req.ParentTags,
+			ParentLease: req.Lease,
+			LeaseOver:   true,
+			KeepDone:    req.KeepDone,
+			DropSignals: req.DropTaken,
+			Parent: &journal.Parent{
+				Run:      req.Parent,
+				Address:  req.Address.String(),
+				Identity: it.Identity,
+				Index:    i,
+				Size:     size,
+				Each:     req.Each,
+				Counts:   req.Counts,
+				Detached: req.Detached,
+			},
+		}
 		if err := r.complete(ctx, &begin, d); err != nil {
 			return err
 		}

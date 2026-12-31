@@ -23,7 +23,9 @@ type RetryPolicy struct {
 	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
 	Max      time.Duration // the longest delay; 0: no bound
 	Jitter   float64       // 0.2 moves each delay by up to 20% either way
-	Until    time.Duration // no try starts this long after the first one, also when the run was stopped or waited in a queue meanwhile; well above the worker's poll; 0: none
+	// No try starts this long after the first one, also when the run was stopped or
+	// waited in a queue meanwhile. Set it well above the worker's poll; 0: no end.
+	Until time.Duration
 	// DelayFor chooses the delay for an error: true waits that long, false
 	// uses the backoff. It never stops a retry; Permanent does.
 	DelayFor func(err error) (time.Duration, bool)
