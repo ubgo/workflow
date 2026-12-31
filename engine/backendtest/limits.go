@@ -22,6 +22,7 @@ var limitCases = []testCase{
 	{"limits/a-run-that-names-a-key-is-never-claimed-as-free", limitsNoLimits},
 	{"limits/reserved-keys-come-from-create", limitsReserved},
 	{"limits/moved-run-waits-for-no-old-key", limitsMoved},
+	{"limits/a-run-moved-before-its-admission-is-given-back", limitsMovedUnadmitted},
 	{"limits/continue-keeps-slots", limitsContinue},
 	{"limits/backoff-frees-the-slot", limitsBackoffFrees},
 	{"limits/default-holds-through-backoff", limitsDefaultHolds},
@@ -282,6 +283,38 @@ func limitsMoved(t *testing.T, h Harness) {
 	}
 	if !f.admit(cs[0], nil) {
 		t.Fatal("the moved run was refused with no key")
+	}
+}
+
+// limitsMovedUnadmitted: a run is moved to another version after its claim, and the
+// worker then asks for the keys of the version it left. It gets no slot, whether they
+// are full or not, and the run waits for none of them: a worker of the new version
+// claims it at once.
+func limitsMovedUnadmitted(t *testing.T, h Harness) {
+	for name, room := range map[string]int{"full": 0, "free": 1} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, h)
+			lim := f.limiter()
+			f.need(backend.CapMove)
+			f.noErr("set limit", lim.SetLimit(f.ctx, "a", backend.MaxRuns(room)))
+			id := f.createRun("lm")
+			c := f.claimOne("lm", id)
+			f.noErr("move", f.mover().Move(f.ctx, id, 2))
+			ok, _, err := lim.Admit(f.ctx, backend.Admission{Run: id, Lease: c.Lease, Pin: c.Row.Pin, Keys: []journal.LimitKey{{Key: "a", Max: 1}}})
+			if ok || err != nil {
+				t.Fatalf("admission of a run that was moved since its claim: %v, %v; want it given back", ok, err)
+			}
+			if _, n, err := lim.Holders(f.ctx, "a", 1); n != 0 || err != nil {
+				t.Fatalf("%d runs hold the key of the version the run left (%v), want none", n, err)
+			}
+			cs := f.claimAs("n1", "lm", 10, backend.ServedVersion{Version: 2})
+			if len(cs) != 1 || cs[0].Row.ID != id {
+				t.Fatalf("a worker of version 2 claimed %v, want the run moved to it", ids(cs))
+			}
+			if !f.admit(cs[0], nil) {
+				t.Fatal("the moved run was refused with no key")
+			}
+		})
 	}
 }
 

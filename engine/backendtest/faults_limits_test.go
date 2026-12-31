@@ -56,6 +56,9 @@ var limitFaults = []fault{
 			return err
 		}}
 	}},
+	{"an admission does not see that its run was moved", []string{"limits/a-run-moved-before-its-admission-is-given-back"}, always(on{
+		admission: func(a *backend.Admission) { a.Pin = 0 },
+	})},
 	{"a continue gives the slots back", []string{"limits/continue-keeps-slots"}, func(b *memory.Backend) on {
 		return on{settle: func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 			if s.Continue != nil {

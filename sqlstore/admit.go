@@ -50,7 +50,9 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs [
 		if st == nil || st.Status != journal.RunRunning || !leased(st, a.Lease) {
 			return journal.ErrLeaseLost
 		}
-		if ok, err = x.admit(a); err != nil || ok {
+		if a.Pin != 0 && a.Pin != st.Pin { // moved since its claim: the keys are of the body it left, and stay stale
+			x.passWake(x.rows[a.Run])
+		} else if ok, err = x.admit(a); err != nil || ok {
 			return err
 		}
 		cs, err = b.settle(x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true})

@@ -60,6 +60,11 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 		return false, nil, journal.ErrLeaseLost
 	}
 	m := b.meta[a.Run]
+	if a.Pin != 0 && a.Pin != st.Pin { // moved since its claim: the keys are of the body it left
+		m.offered = ""
+		cs, err := b.unadmitted(ctx, a)
+		return false, cs, err
+	}
 	keys := append(clone(a.Keys), m.reserved...)
 	m.limits, m.namedPin, m.namedGen = keys, st.Pin, st.Generation
 	for k := range m.held { // a key the run no longer names is given back
@@ -81,11 +86,10 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 			// passes over it until a slot of the key is given back
 			giveAll := b.refusedHolder(k.Key)
 			offers := b.offers(k.Key, b.clock.Now())
-			cs, err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true, Now: b.clock.Now()})
+			cs, err := b.unadmitted(ctx, a)
 			if err != nil {
 				return false, nil, err
 			}
-			m.leaseEnd = time.Time{}
 			m.offered = ""
 			m.blocked = k.Key
 			m.recheck = a.RecheckAt
@@ -94,7 +98,7 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 				clear(m.held)
 			}
 			b.waitToo(k.Key, st, m, offers)
-			return false, clone(cs), nil
+			return false, cs, nil
 		}
 	}
 	m.offered = ""
@@ -105,6 +109,16 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 		m.held[k.Key] = true
 	}
 	return true, nil, nil
+}
+
+// unadmitted gives a claimed run back to the queue, with no try counted (b.mu held).
+func (b *Backend) unadmitted(ctx context.Context, a backend.Admission) ([]journal.Change, error) {
+	cs, err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true, Now: b.clock.Now()})
+	if err != nil {
+		return nil, err
+	}
+	b.meta[a.Run].leaseEnd = time.Time{}
+	return clone(cs), nil
 }
 
 // namesKey reports whether the key is one of keys.

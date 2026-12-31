@@ -36,6 +36,9 @@ func (l Limit) Valid() bool { return l.valid }
 type Admission struct {
 	Run   workflow.RunID // the claimed run
 	Lease journal.Lease  // of the claim
+	// Pin is the version the claim handed out (RunRow.Pin), whose body named Keys. 0:
+	// not compared.
+	Pin int
 	// Keys are the keys LimitBy names for the run now. A key the library keeps
 	// for itself (ReservedLimit), such as the slot of a schedule with
 	// SkipIfRunning, is not in it: the backend knows it from NewRun.Limits and
@@ -72,8 +75,13 @@ type Limiter interface {
 	// queue: its lease ends, no crash is counted, and Claim passes over it until
 	// a slot of the full key may be free (Admission.RecheckAt). The engine does
 	// nothing more with that run. The changes are those of this write: a refused
-	// run that somebody asked to cancel ends here. It returns ErrLeaseLost when
-	// the lease is not the current one.
+	// run that somebody asked to cancel ends here.
+	//
+	// A run that was moved to another version since its claim is given back in the same
+	// way, also when no key is full. But it waits for no key, and the keys saved for it
+	// stay as they were: those in a are of the body it left.
+	//
+	// It returns ErrLeaseLost when the lease is not the current one.
 	Admit(ctx context.Context, a Admission) (bool, []journal.Change, error)
 	// Holding returns how many runs name a key and are queued, running, or
 	// waiting with its slot, and how many may use it. A run that gave its slot

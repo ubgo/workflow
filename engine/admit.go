@@ -61,7 +61,7 @@ func (p *pass) admit(k *keeper) (end passEnd, ok bool) {
 	if len(keys) == 0 && p.c.NoLimits && p.e.opt.clock.Now().Before(p.sent.Add(p.e.opt.lease/3)) {
 		return passEnd{}, true // no slot to win, and no renewal due that could tell more
 	}
-	a := backend.Admission{Run: p.id, Lease: p.c.Lease, Keys: keys, Max: p.w.caps(k.ctx, keys)}
+	a := backend.Admission{Run: p.id, Lease: p.c.Lease, Pin: p.c.Row.Pin, Keys: keys, Max: p.w.caps(k.ctx, keys)}
 	if a.Outside, err = p.w.outside(k.ctx, keys); err != nil {
 		return p.notAdmitted(k, "HeldOutside failed: nothing admitted under the key", err), false
 	}
