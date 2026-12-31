@@ -55,12 +55,18 @@ func init() {
 }
 
 // engineRig is the real engine on the memory backend, both on one fake clock,
-// with a worker for cart and ticket running until the test ends.
-func engineRig(t *testing.T) (context.Context, *engine.Engine) {
+// with a worker for cart and ticket running until the test ends. moved gets one
+// for each generation a run left.
+func engineRig(t *testing.T) (ctx context.Context, eng *engine.Engine, moved <-chan struct{}) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	fk := clock.NewFake(time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC))
-	eng := engine.New(memory.New(memory.WithClock(fk)), engine.Clock(fk), engine.Poll(10*time.Millisecond))
+	next := make(chan struct{}, 9)
+	eng = engine.New(memory.New(memory.WithClock(fk)), engine.Clock(fk), engine.Poll(10*time.Millisecond), engine.Observe(func(o journal.Observed) {
+		if o.Status == journal.RunContinued {
+			next <- struct{}{}
+		}
+	}))
 	w := eng.Worker()
 	if err := w.Register(cart, ticket); err != nil {
 		t.Fatal(err)
@@ -73,42 +79,33 @@ func engineRig(t *testing.T) (context.Context, *engine.Engine) {
 			t.Errorf("worker: %v", err)
 		}
 	})
-	return ctx, eng
+	return ctx, eng, next
 }
 
 // movedEngine is the engine as an Asker whose Deliver returns only once the
 // run has left its generation, so Ask meets a run that continued as new (the
 // timing the test host's moved gives) without racing the worker.
-type movedEngine struct{ history.Host }
+type movedEngine struct {
+	history.Host
+	moved <-chan struct{} // the run continued as new
+}
 
 func (e movedEngine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
-	info, err := e.Host.Info(ctx, to)
-	if err != nil {
-		return err
-	}
 	if err := e.Host.Deliver(ctx, to, d); err != nil {
 		return err
 	}
-	for {
-		now, err := e.Host.Info(ctx, to)
-		if err != nil {
-			return err
-		}
-		if now.Generation > info.Generation {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Millisecond):
-		}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.moved:
+		return nil
 	}
 }
 
 // TestAskOnTheEngine: on the real engine, a flow that replies and ends gives
 // Ask its reply.
 func TestAskOnTheEngine(t *testing.T) {
-	ctx, eng := engineRig(t)
+	ctx, eng, _ := engineRig(t)
 	h, err := cart.Start(ctx, eng, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -126,12 +123,12 @@ func TestAskOnTheEngine(t *testing.T) {
 // replies and then continues as new in the same pass leaves its reply in the
 // generation it ended, and Ask reads it there through history.All.
 func TestAskOnTheEngineAfterContinueAsNew(t *testing.T) {
-	ctx, eng := engineRig(t)
+	ctx, eng, moved := engineRig(t)
 	h, err := ticket.Start(ctx, eng, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := update.Ask[int, int](ctx, movedEngine{history.Of(eng)}, h.Ref(), add, 4, update.Poll(time.Millisecond))
+	got, err := update.Ask[int, int](ctx, movedEngine{history.Of(eng), moved}, h.Ref(), add, 4, update.Poll(time.Millisecond))
 	if err != nil || got != 40 {
 		t.Fatalf("ask: %d %v, want 40", got, err)
 	}
