@@ -12,14 +12,12 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func schedKey(flow, name string) string { return flow + "\x00" + name }
-
 // PutSchedule implements backend.Scheduler.
 func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOperator bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	row = clone(row)
-	k := schedKey(row.Def.Flow, row.Def.Name)
+	k := keyOf(row.Def.Flow, row.Def.Name)
 	old := b.sched[k]
 	if old != nil && !old.Next.IsZero() && !old.Next.After(b.clock.Now()) {
 		row.Next = old.Next // due: the tick is still to fire, or to be passed over by its misfire policy
@@ -32,7 +30,8 @@ func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOper
 		r := row
 		b.sched[k] = &r
 	case byOperator: // spec, input and options; never the revision or the hash
-		row.Def.Revision, row.Hash, row.Paused, row.LastTick, row.LastRun = old.Def.Revision, old.Hash, old.Paused, old.LastTick, old.LastRun
+		row.Def.Revision, row.Hash = old.Def.Revision, old.Hash
+		row.Paused, row.LastTick, row.LastRun = old.Paused, old.LastTick, old.LastRun
 		*old = row
 	case row.Def.Revision > old.Def.Revision || old.Hash == "": // an operator's row is below every declaration
 		row.Paused, row.LastTick, row.LastRun = old.Paused, old.LastTick, old.LastRun
@@ -47,10 +46,10 @@ func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOper
 func (b *Backend) DeleteSchedule(_ context.Context, flow, name string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.sched[schedKey(flow, name)] == nil {
+	if b.sched[keyOf(flow, name)] == nil {
 		return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, name, flow)
 	}
-	delete(b.sched, schedKey(flow, name))
+	delete(b.sched, keyOf(flow, name))
 	return nil
 }
 
@@ -82,14 +81,15 @@ func (b *Backend) FireDue(_ context.Context, n int) ([]backend.ScheduleRow, erro
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
-	return b.schedules(func(r *backend.ScheduleRow) bool { return !r.Paused && !r.Next.IsZero() && !r.Next.After(now) }, n), nil
+	due := func(r *backend.ScheduleRow) bool { return !r.Paused && !r.Next.IsZero() && !r.Next.After(now) }
+	return b.schedules(due, n), nil
 }
 
 // Advance implements backend.Scheduler.
 func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	r := b.sched[schedKey(flow, name)]
+	r := b.sched[keyOf(flow, name)]
 	if r == nil || !r.Next.Equal(prev) {
 		return false, nil
 	}
@@ -104,7 +104,7 @@ func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick
 func (b *Backend) SetSchedulePaused(_ context.Context, flow, name string, paused bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	r := b.sched[schedKey(flow, name)]
+	r := b.sched[keyOf(flow, name)]
 	if r == nil {
 		return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, name, flow)
 	}

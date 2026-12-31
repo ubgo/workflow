@@ -77,7 +77,8 @@ func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, 
 		if err != nil {
 			return n, clone(changes), err
 		}
-		n, changes = n+1, append(changes, cs...)
+		n++
+		changes = append(changes, cs...)
 	}
 	return n, clone(changes), nil
 }

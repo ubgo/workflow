@@ -35,14 +35,47 @@ type meta struct {
 // row is a run's RunRow, for a caller to keep.
 func (b *Backend) row(st *journal.RunState) backend.RunRow {
 	m := b.meta[st.Run]
-	r := backend.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
-		InputFP: st.StartFP, KeyHash: st.KeyHash, FirstInstance: st.FirstInstance, Instance: st.Instance, Generation: st.Generation,
-		Attempt: st.Attempt, Dry: st.Dry, Labels: st.Labels, DueAt: st.DueAt, CancelAsked: st.CancelAsked, BodyTries: st.BodyTries,
-		BodyDefinite: st.BodyDefinite, BodyUnsure: st.BodyUnsure, Declines: st.Declines, NeedsKey: st.NeedsKey, Waits: st.Waits, Parent: st.Parent,
-		Output: st.Output, OutputCodec: st.OutputCodec, Err: st.Err, Progress: st.Progress, Records: len(st.Calls) + len(st.Signals),
-		Created: st.Created, Ended: st.Ended, ChangedBy: st.ChangedBy}
+	r := backend.RunRow{
+		ID:            st.Run,
+		Flow:          st.Flow,
+		Key:           st.Key,
+		Status:        st.Status,
+		Pin:           st.Pin,
+		Version:       st.Version,
+		PrevPin:       st.PrevPin,
+		InputFP:       st.StartFP,
+		KeyHash:       st.KeyHash,
+		FirstInstance: st.FirstInstance,
+		Instance:      st.Instance,
+		Generation:    st.Generation,
+		Attempt:       st.Attempt,
+		Dry:           st.Dry,
+		Labels:        st.Labels,
+		DueAt:         st.DueAt,
+		CancelAsked:   st.CancelAsked,
+		BodyTries:     st.BodyTries,
+		BodyDefinite:  st.BodyDefinite,
+		BodyUnsure:    st.BodyUnsure,
+		Declines:      st.Declines,
+		NeedsKey:      st.NeedsKey,
+		Waits:         st.Waits,
+		Parent:        st.Parent,
+		Output:        st.Output,
+		OutputCodec:   st.OutputCodec,
+		Err:           st.Err,
+		Progress:      st.Progress,
+		Records:       len(st.Calls) + len(st.Signals),
+		Created:       st.Created,
+		Ended:         st.Ended,
+		ChangedBy:     st.ChangedBy,
+	}
 	if m != nil {
-		r.KeepKey, r.LibraryKey, r.Tick, r.Queue, r.Priority, r.Source = m.keepKey, m.library, m.tick, m.queue, m.priority, m.source
+		r.KeepKey = m.keepKey
+		r.LibraryKey = m.library
+		r.Tick = m.tick
+		r.Queue = m.queue
+		r.Priority = m.priority
+		r.Source = m.source
 		if st.Status == journal.RunQueued {
 			r.FullKey = m.blocked
 		}

@@ -25,7 +25,8 @@ func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error
 		for _, id := range b.sortedIDs() {
 			if pruned < req.N && b.mayGo(b.runs[id], req.Before) {
 				b.drop(b.runs[id])
-				pruned, more = pruned+1, true
+				pruned++
+				more = true
 			}
 		}
 	}
@@ -49,7 +50,8 @@ func (b *Backend) names(parent, child workflow.RunID) bool {
 		return false
 	}
 	is := func(l journal.ChildLink) bool { return l.Run == child }
-	return slices.ContainsFunc(st.Children, is) || slices.ContainsFunc(st.Past, func(p *journal.PastState) bool { return slices.ContainsFunc(p.Children, is) })
+	return slices.ContainsFunc(st.Children, is) ||
+		slices.ContainsFunc(st.Past, func(p *journal.PastState) bool { return slices.ContainsFunc(p.Children, is) })
 }
 
 // drop deletes a run, but what its kept key still says of it.
@@ -57,7 +59,14 @@ func (b *Backend) drop(st *journal.RunState) {
 	id, m := st.Run, b.meta[st.Run]
 	b.makerGone(id, st.Ended)
 	if m.keepKey || m.library {
-		p := prunedRun{flow: st.Flow, key: st.Key, inputFP: st.StartFP, status: st.Status, madeBy: m.madeBy, ended: st.Ended}
+		p := prunedRun{
+			flow:    st.Flow,
+			key:     st.Key,
+			inputFP: st.StartFP,
+			status:  st.Status,
+			madeBy:  m.madeBy,
+			ended:   st.Ended,
+		}
 		if m.keyUntil.After(p.ended) {
 			p.ended = m.keyUntil
 		}
@@ -79,7 +88,8 @@ func (b *Backend) drop(st *journal.RunState) {
 
 // pruneOld prunes the old generations of up to N live runs, the oldest first.
 func (b *Backend) pruneOld(req backend.PruneRequest) error {
-	n, ids := 0, b.sortedIDs()
+	n := 0
+	ids := b.sortedIDs()
 	kids := map[workflow.RunID][]workflow.RunID{} // by the run that made them: a child let go has no link
 	for _, id := range ids {
 		if p := b.runs[id].Parent; p != nil {
@@ -95,7 +105,8 @@ func (b *Backend) pruneOld(req backend.PruneRequest) error {
 		}
 		got, err := journal.PruneOld(b.runs[id], req.Before, journal.Below{
 			Final: func(ids []workflow.RunID) (bool, error) {
-				return !b.anyBelow(kids, ids, map[workflow.RunID]bool{}, func(st *journal.RunState) bool { return !st.Status.Ended() }), nil
+				live := func(st *journal.RunState) bool { return !st.Status.Ended() }
+				return !b.anyBelow(kids, ids, map[workflow.RunID]bool{}, live), nil
 			},
 			GaveBack: func(ids []workflow.RunID) (bool, error) {
 				return b.anyBelow(kids, ids, map[workflow.RunID]bool{}, (*journal.RunState).GaveBack), nil

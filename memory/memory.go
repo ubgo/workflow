@@ -47,9 +47,19 @@ func WithClock(c clock.Clock) Option {
 
 // New returns an empty backend. A nil option is passed over.
 func New(opts ...Option) *Backend {
-	b := &Backend{clock: clock.Real{}, runs: map[workflow.RunID]*journal.RunState{}, meta: map[workflow.RunID]*meta{},
-		keys: map[string]workflow.RunID{}, pruned: map[workflow.RunID]prunedRun{}, lent: map[string]workflow.RunID{}, flows: map[string]*flowRow{},
-		limits: map[string]*limitRow{}, paused: map[backend.PauseTarget]bool{}, sched: map[string]*backend.ScheduleRow{}, touched: map[workflow.RunID]bool{}}
+	b := &Backend{
+		clock:   clock.Real{},
+		runs:    map[workflow.RunID]*journal.RunState{},
+		meta:    map[workflow.RunID]*meta{},
+		keys:    map[string]workflow.RunID{},
+		pruned:  map[workflow.RunID]prunedRun{},
+		lent:    map[string]workflow.RunID{},
+		flows:   map[string]*flowRow{},
+		limits:  map[string]*limitRow{},
+		paused:  map[backend.PauseTarget]bool{},
+		sched:   map[string]*backend.ScheduleRow{},
+		touched: map[workflow.RunID]bool{},
+	}
 	for _, o := range opts {
 		if o != nil {
 			o.memoryOpt(b)

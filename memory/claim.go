@@ -155,15 +155,29 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req backend.Cl
 		}
 	}
 	m := b.meta[st.Run]
-	offered := "" // what a dead worker's claim took is the next waiter's: a run that kills each worker keeps no slot from the others
+	// What a dead worker's claim took is the next waiter's: a run that kills each
+	// worker keeps no slot from the others.
+	offered := ""
 	if st.Status != journal.RunRunning && b.offers(m.blocked, now)[st.Run] {
 		offered = m.blocked
 	}
-	bg, err := b.store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
-		InputFP: st.StartFP, Dry: st.Dry, Now: now})
+	bg, err := b.store.Begin(ctx, journal.BeginRequest{
+		Run:         st.Run,
+		Flow:        st.Flow,
+		Version:     body,
+		UpgradeFrom: up,
+		Input:       st.StartInput,
+		InputFP:     st.StartFP,
+		Dry:         st.Dry,
+		Now:         now,
+	})
 	if err != nil || bg.Lease == (journal.Lease{}) { // refused, or ended by the claim itself: its changes say so
 		return backend.Claimed{Begun: bg}, false, err
 	}
-	m.leaseEnd, m.node, m.blocked, m.outside, m.offered = now.Add(req.Lease), req.Node, "", 0, offered
+	m.leaseEnd = now.Add(req.Lease)
+	m.node = req.Node
+	m.blocked = ""
+	m.outside = 0
+	m.offered = offered
 	return backend.Claimed{Row: b.row(st), Lease: bg.Lease, Body: body, Begun: clone(bg), NoLimits: len(m.limits)+len(m.reserved) == 0}, true, nil
 }

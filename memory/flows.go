@@ -35,7 +35,12 @@ type nodeRow struct {
 // newFlowRow is the row of a flow nobody served yet. Its mode is "" until a
 // claim or an operator makes the flow: a heartbeat only keeps its node there.
 func newFlowRow(mode string) *flowRow {
-	return &flowRow{mode: mode, nodes: map[string]*nodeRow{}, defaults: map[int]backend.ServedVersion{}, since: map[int]time.Time{}}
+	return &flowRow{
+		mode:     mode,
+		nodes:    map[string]*nodeRow{},
+		defaults: map[int]backend.ServedVersion{},
+		since:    map[int]time.Time{},
+	}
 }
 
 // flow is a flow's row; nil for one that has no more than heartbeats.
@@ -139,19 +144,38 @@ func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (back
 			row.current = v
 		}
 		row.rev++
-		row.log = backend.LogVersion(row.log, backend.VersionChange{At: b.clock.Now(), By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
+		row.log = backend.LogVersion(row.log, backend.VersionChange{
+			At:      b.clock.Now(),
+			By:      op.By,
+			Reason:  op.Reason,
+			Current: row.current,
+			Ramp:    op.Ramp,
+			RampPct: op.RampPct,
+		})
 	}
 	return b.versionsOf(op.Flow, row), nil
 }
 
 func (b *Backend) versionsOf(flow string, row *flowRow) backend.FlowVersions {
-	out := backend.FlowVersions{Flow: flow, Mode: backend.VersionMode(row.mode), Current: row.current, Ramp: row.ramp, RampPct: row.rampPct, Rev: row.rev, Log: slices.Clone(row.log)}
+	out := backend.FlowVersions{
+		Flow:    flow,
+		Mode:    backend.VersionMode(row.mode),
+		Current: row.current,
+		Ramp:    row.ramp,
+		RampPct: row.rampPct,
+		Rev:     row.rev,
+		Log:     slices.Clone(row.log),
+	}
 	now := b.clock.Now()
 	for id, n := range row.nodes {
 		if !row.live(n, now) {
 			continue
 		}
-		out.Nodes = append(out.Nodes, backend.NodeInfo{Node: id, Seen: n.seen, Bodies: map[string][]backend.ServedVersion{flow: clone(n.flow.Versions)}})
+		out.Nodes = append(out.Nodes, backend.NodeInfo{
+			Node:   id,
+			Seen:   n.seen,
+			Bodies: map[string][]backend.ServedVersion{flow: clone(n.flow.Versions)},
+		})
 	}
 	slices.SortFunc(out.Nodes, byNode)
 	return out
@@ -162,12 +186,16 @@ func (b *Backend) Versions(context.Context) ([]backend.VersionCount, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
-	counts := map[[2]any]*backend.VersionCount{}
+	type version struct {
+		flow string
+		pin  int
+	}
+	counts := map[version]*backend.VersionCount{}
 	for _, st := range b.runs {
 		if st.Status.Ended() {
 			continue
 		}
-		k := [2]any{st.Flow, st.Pin}
+		k := version{st.Flow, st.Pin}
 		c := counts[k]
 		if c == nil {
 			c = &backend.VersionCount{Flow: st.Flow, Pin: st.Pin, Served: b.served(st.Flow, st.Pin, now)}

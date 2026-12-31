@@ -69,8 +69,12 @@ func (b *Backend) allOrNone(n int, fn func() error) error {
 	if n < 2 {
 		return fn()
 	}
-	b.undo = &undoLog{runs: map[workflow.RunID]*journal.RunState{}, meta: map[workflow.RunID]*meta{}, keys: map[string]workflow.RunID{},
-		groups: map[groupID]*groupRow{}}
+	b.undo = &undoLog{
+		runs:   map[workflow.RunID]*journal.RunState{},
+		meta:   map[workflow.RunID]*meta{},
+		keys:   map[string]workflow.RunID{},
+		groups: map[groupID]*groupRow{},
+	}
 	defer func() { b.undo = nil }()
 	err := fn()
 	if err != nil {

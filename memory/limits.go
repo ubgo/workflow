@@ -74,12 +74,17 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 		if capped && b.holders(k.Key)+a.Outside[k.Key] >= n {
 			// full: the run goes back queued, no try counted, and the claim
 			// passes over it until a slot of the key is given back
-			giveAll, offers := b.refusedHolder(k.Key), b.offers(k.Key, b.clock.Now())
+			giveAll := b.refusedHolder(k.Key)
+			offers := b.offers(k.Key, b.clock.Now())
 			cs, err := b.store.Settle(ctx, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true, Now: b.clock.Now()})
 			if err != nil {
 				return false, nil, err
 			}
-			m.leaseEnd, m.offered, m.blocked, m.recheck, m.outside = time.Time{}, "", k.Key, a.RecheckAt, a.Outside[k.Key]
+			m.leaseEnd = time.Time{}
+			m.offered = ""
+			m.blocked = k.Key
+			m.recheck = a.RecheckAt
+			m.outside = a.Outside[k.Key]
 			if giveAll {
 				clear(m.held)
 			}
@@ -178,7 +183,8 @@ func (b *Backend) Holders(_ context.Context, key string, n int) ([]backend.RunRo
 		if !b.meta[id].held[key] {
 			continue
 		}
-		if total++; len(out) < n {
+		total++
+		if len(out) < n {
 			out = append(out, b.row(b.runs[id]))
 		}
 	}

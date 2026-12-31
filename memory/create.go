@@ -178,9 +178,24 @@ func (b *Backend) childAgain(ctx context.Context, id workflow.RunID, nr backend.
 	st := b.runs[id]
 	was := st.Attempt
 	nr.ID = id // the run that starts: its place in a ramp is its own, never that of the id the engine made for a new one
-	bg, _, err := b.store.Create(ctx, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: nr.Version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
-		Now: b.clock.Now(), Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
-		ParentLease: nr.ParentLease, LeaseOver: b.leaseOver(id), Refused: nr.Refused, Unfit: nr.Unfit, PinNow: func() (int, error) { return b.pinFor(nr) }})
+	bg, _, err := b.store.Create(ctx, journal.BeginRequest{
+		Run:         id,
+		Flow:        nr.Flow,
+		Key:         st.Key,
+		Version:     nr.Version,
+		Input:       st.StartInput,
+		InputFP:     st.StartFP,
+		Dry:         st.Dry,
+		Now:         b.clock.Now(),
+		Parent:      nr.Parent,
+		KeepDone:    nr.KeepDone,
+		DropSignals: nr.DropSignals,
+		ParentLease: nr.ParentLease,
+		LeaseOver:   b.leaseOver(id),
+		Refused:     nr.Refused,
+		Unfit:       nr.Unfit,
+		PinNow:      func() (int, error) { return b.pinFor(nr) },
+	})
 	if err != nil {
 		return backend.Created{}, err
 	}
@@ -197,7 +212,14 @@ func created(id workflow.RunID, bg journal.Begun) backend.Created {
 	if bg.Unstarted {
 		id = ""
 	}
-	return backend.Created{ID: id, Existing: id != "" || bg.Unstarted, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: clone(bg.Changes)}
+	return backend.Created{
+		ID:        id,
+		Existing:  id != "" || bg.Unstarted,
+		Status:    bg.Status,
+		Stopping:  bg.Stopping,
+		Unstarted: bg.Unstarted,
+		Changes:   clone(bg.Changes),
+	}
 }
 
 // pin gives a new run its version, and the defaults the flow row keeps for that

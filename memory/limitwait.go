@@ -50,7 +50,8 @@ func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
 		n, capped = row.max.N()
 	}
 	held := b.holders(key)
-	waiting, taken := map[claimGroup][]*journal.RunState{}, map[claimGroup]int{}
+	waiting := map[claimGroup][]*journal.RunState{}
+	taken := map[claimGroup]int{}
 	for id, m := range b.meta {
 		st := b.runs[id]
 		switch {
