@@ -174,7 +174,7 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 			}
 		}
 	}
-	for _, l := range startedAgain(v, p) {
+	for _, l := range s.startedAgain(v, p) {
 		told := func(words ...string) bool { // a call that has another key now left this child behind, so its own line tells of all in it
 			return says(words...) || l.left && says(fmt.Sprintf("%s of attempt %d", l.Record, l.attempt))
 		}
@@ -195,7 +195,7 @@ type olderChild struct {
 // startedAgain are the children that a run may ask for again after a reset with this
 // plan, or left behind there: also those of an older attempt, when the newest one never
 // came to their call.
-func startedAgain(v journal.View, p journal.ResetPlan) []olderChild {
+func (s *story) startedAgain(v journal.View, p journal.ResetPlan) []olderChild {
 	var out []olderChild
 	seen := map[journal.RunID]bool{}
 	for _, g := range newestFirst(v) {
@@ -204,7 +204,9 @@ func startedAgain(v journal.View, p journal.ResetPlan) []olderChild {
 			again := slices.ContainsFunc(p.Again, func(c journal.PlannedCall) bool { return c.Key == l.Record })
 			if g.Instance == v.Instance && !seen[l.Run] && (again || !made) {
 				seen[l.Run] = true
-				out = append(out, olderChild{l, g.Attempt, g.Declines[l.Identity] != v.Declines[l.Identity]})
+				kid := s.view(string(l.Run))
+				left := kid.Key != "" && kid.Key != journal.WithDecline(l.Identity, v.Declines[l.Identity])
+				out = append(out, olderChild{l, g.Attempt, left})
 			}
 		}
 	}
