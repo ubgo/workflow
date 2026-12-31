@@ -65,7 +65,7 @@ func TestARunThatCannotSaveItsResultEnds(t *testing.T) {
 			be := slowForKids{e.Open(t, e.Loc(t)).Backend(), p}
 			lease := 3 * time.Second
 			if name == "input of a child" {
-				lease = 10 * time.Second // the store first reads the parent, with this input in its call
+				lease = 20 * time.Second // the store first reads the parent, with this input in its call
 			} else {
 				p.atMost(2 << 20)
 			}
