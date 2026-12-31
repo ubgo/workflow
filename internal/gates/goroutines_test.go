@@ -19,6 +19,7 @@ var goroutines = map[string]int{
 	"engine/lease.go":          2, // recovered; guard
 	"engine/loop.go":           2, // guard; the pass recovers
 	"engine/pass.go":           1, // runs no code of the app
+	"engine/schedule.go":       1, // guard
 	"inline_pass.go":           1, // runs no code of the app
 	"pass.go":                  2, // root recovers; the other only waits
 	"sentry/event.go":          1, // recovers

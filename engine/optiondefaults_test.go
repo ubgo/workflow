@@ -28,6 +28,33 @@ func Looking(e *Engine) (n int) {
 	return n
 }
 
+// Resting waits until every worker of e waits for a wake, a slot or its poll, with no pass
+// and no round of schedules under way. It is Idle without its wake. A poll that has come
+// and that the loop has not taken yet looks like one that has not.
+func Resting(ctx context.Context, e *Engine) error {
+	e.mu.Lock()
+	ws := slices.Clone(e.workers)
+	e.mu.Unlock()
+	for _, w := range ws {
+		for rests := false; !rests; {
+			w.mu.Lock()
+			next, freed, s := w.looped.changed(), w.freed.changed(), w.state
+			rests = s.parked && !s.firing && s.running == 0 && s.sawWake == e.wake.count() && s.sawFreed == w.freed.count()
+			w.mu.Unlock()
+			if rests {
+				continue
+			}
+			select {
+			case <-next:
+			case <-freed:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	return nil
+}
+
 // Rest puts f in the place of the pause of Idle between two looks that fail. Call it
 // before the engine is used.
 func Rest(e *Engine, f func(time.Duration) <-chan time.Time) { e.rest = f }

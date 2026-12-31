@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -278,9 +277,10 @@ func TestLongPollLosesNoTick(t *testing.T) {
 		r.fk.Advance(time.Minute)
 		// what the minute made due is over and the loop waits for its next poll. An
 		// Idle would wake it, and the test is about a worker nothing wakes.
-		r.eventually("the loop parked", func() bool {
-			return r.fk.Pending() == 1 && !slices.ContainsFunc(r.runsOf("rv-poll"), func(w backend.RunRow) bool { return !w.Status.Ended() })
-		})
+		r.eventually("the loop's next poll", func() bool { return r.fk.Pending() == 1 })
+		if err := engine.Resting(r.ctx, eng); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r.idle(eng)
 	if n := len(r.runsOf("rv-poll")); n != 2 {
