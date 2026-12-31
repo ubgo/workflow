@@ -297,8 +297,8 @@ func TestANoBeforeTheKeyRaisesNothing(t *testing.T) {
 }
 
 // The no of a try that never read the key of its Do speaks for no older try that sent
-// it, so the key stays, in the attempt that sent it and in a later one. One that never
-// sent it is settled by any no.
+// it, so the key stays, in the attempt that sent it and in a later one. A no is no try
+// that may have acted, so another one after it moves the key on.
 func TestANoOfADoBeforeItsKeyRaisesNothing(t *testing.T) {
 	use := func(u KeyUse) func(*Record) { return func(r *Record) { r.KeyUse = u } }
 	no := []func(*Record){keyed, definite, attempt(2)}
@@ -309,7 +309,7 @@ func TestANoOfADoBeforeItsKeyRaisesNothing(t *testing.T) {
 	}{
 		"sent, then a no without the key": {[]func(*Record){keyed, use(KeyOpen)}, KeyUnread, "raises [] unknown [charge#0 of attempt 1]"},
 		"sent, then a no under it":        {[]func(*Record){keyed, use(KeyOpen)}, "", "raises [i/charge~h0#0] unknown []"},
-		"never sent, then a no":           {[]func(*Record){keyed, use(KeyUnread)}, KeyUnread, "raises [i/charge~h0#0] unknown []"},
+		"a no, and another no":            {[]func(*Record){keyed, definite, use(KeyUnread)}, KeyUnread, "raises [i/charge~h0#0] unknown []"},
 		"open in the last attempt":        {[]func(*Record){keyed, definite, use(KeyUnread)}, KeyOpen, "raises [] unknown []"},
 	} {
 		v := view(rec(2, "charge#0", StatusFailed, append(no, use(c.last))...))
@@ -375,5 +375,108 @@ func TestPlanUnknownUnderTheOldKey(t *testing.T) {
 	}
 	if !slices.Equal(p.Unknown, []string{"charge#0 of attempt 1"}) {
 		t.Errorf("nobody knows what charge#0 of attempt 1 did under its own key; the plan lists %q", p.Unknown)
+	}
+}
+
+// A run that started again from its first generation and stopped there has a later one
+// only in its history. What stands of that one is in the plan too, whether its parent
+// starts the run again or the run itself is reset.
+func TestAPlanNamesWhatALaterGenerationDid(t *testing.T) {
+	stretch := func(instance string, generation, n int, continued bool, recs ...Record) Stretch {
+		return Stretch{Instance: instance, Generation: generation, Attempt: n, Called: true, Continued: continued, Records: recs}
+	}
+	part := func(instance string, n int, status Status, change ...func(*Record)) Record {
+		return rec(1, "part#0", status, append(change, request(instance+"/part~h0#0"), attempt(n))...)
+	}
+	for name, c := range map[string]struct {
+		second   []Record // of generation 2 in attempt 1, and then in attempt 2
+		later    []Record
+		of       string // the instance of generation 2 in attempt 2
+		declines map[string]int
+		child    string // what the plan of the parent says of it, "" for nothing
+		own      string // the same of a reset of the run itself
+	}{
+		"refused later under one key": {
+			second: []Record{part("j", 1, StatusDone, keyed)}, later: []Record{part("j", 2, StatusFailed, keyed, definite)}, of: "j",
+			child: "part#0 of generation 2 was done in attempt 1 and refused in attempt 2 under one key",
+			own:   "g2/part#0 of attempt 1 is done and stands: with the input it had it sends the same key",
+		},
+		"never reached again": {
+			second: []Record{part("j", 1, StatusDone, keyed)}, later: nil, of: "j",
+			child: "g2/part#0 of attempt 1 is done and stands: with the input it had it sends the same key",
+			own:   "g2/part#0 of attempt 1 is done and stands: with the input it had it sends the same key",
+		},
+		"another input later": {
+			second: []Record{part("j", 1, StatusDone, keyed)}, later: []Record{part("other", 2, StatusFailed, keyed, definite)}, of: "other",
+			child: "a call before g2/part#0 runs again and may answer otherwise: with another input that is another request, made beside what stands",
+			own:   "g2/part#0 of attempt 1 is done and stands: with the input it had it sends the same key, and with another it is made beside this one",
+		},
+		"nobody knows": {
+			second: []Record{part("j", 1, StatusFailed, keyed)}, later: nil, of: "j",
+			child: "g2/part#0 of attempt 1 may have happened",
+			own:   "g2/part#0 of attempt 1 may have happened",
+		},
+		"without a key": {
+			second: []Record{part("j", 1, StatusDone)}, later: nil, of: "j",
+			child: "g2/part#0 of attempt 1 is done and stands: it had no key, so made again it happens a second time",
+			own:   "g2/part#0 of attempt 1 is done and stands: it had no key, so made again it happens a second time",
+		},
+		"its key moved on": {
+			second: []Record{part("j", 1, StatusDone, keyed)}, later: nil, of: "j", declines: map[string]int{"j/part~h0#0": 1},
+			child: "g2/part#0 of attempt 1 is done and stands: made again, it goes out under another key and happens a second time",
+			own:   "g2/part#0 of attempt 1 is done and stands: made again, it goes out under another key and happens a second time",
+		},
+		"it only read": {
+			second: []Record{part("j", 1, StatusDone, keyed, readOnly)}, later: nil, of: "j",
+		},
+	} {
+		run := View{Run: "kid", Key: "id", Status: RunFailed, Instance: "i", Generation: 1, Attempt: 3, Declines: c.declines,
+			Records: []Record{rec(9, "look#0", StatusFailed, readOnly, attempt(3))},
+			Past: []Stretch{stretch("i", 1, 1, false), stretch("j", 2, 1, false, c.second...),
+				stretch("i", 1, 2, false), stretch(c.of, 2, 2, false, c.later...)}}
+		top := view(rec(1, "price#0", StatusDone, keyed), rec(2, "k#0", StatusFailed, func(r *Record) { r.Kind, r.Request = KindCall, "id" }))
+		top.Children = []ChildLink{{Run: "kid", Record: "k#0", Identity: "id"}}
+		of, err := PlanReset(top, ResetRequest{From: "k#0"}, func(RunID) (View, error) { return run, nil })
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		own, err := PlanReset(run, ResetRequest{From: FromStart}, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for who, x := range map[string]struct {
+			notes []string
+			want  string
+		}{"the parent": {of.Notes, c.child}, "the run": {own.Notes, c.own}} {
+			notes := strings.Join(x.notes, "\n")
+			if said := strings.Contains(notes, "part#0"); x.want == "" && said || !strings.Contains(notes, x.want) {
+				t.Errorf("%s: the plan of %s says %q, want %q", name, who, notes, x.want)
+			}
+		}
+	}
+}
+
+// The same for what an older attempt of a child did in the generation it is in: the
+// newest attempt never came to that call.
+func TestAPlanNamesWhatAnOlderAttemptOfAChildDid(t *testing.T) {
+	for name, c := range map[string]struct {
+		past Stretch
+		want string
+	}{
+		"a call with a key":    {older(1, rec(1, "pay#0", StatusDone, keyed)), "pay#0 of attempt 1 is done and stands: with the input it had it sends the same key"},
+		"a call without one":   {older(1, rec(1, "mail#0", StatusDone)), "mail#0 of attempt 1 is done and stands: it had no key"},
+		"a body without a key": {Stretch{Instance: "i", Generation: 1, Attempt: 1, BodyKey: "i/~body", BodyEnd: BodyDone}, "the body of attempt 1 is done and stands: it had no key"},
+	} {
+		kid := View{Run: "kid", Key: "id", Status: RunFailed, Instance: "i", Generation: 1, Attempt: 2,
+			Records: []Record{rec(2, "look#0", StatusFailed, readOnly, attempt(2))}, Past: []Stretch{c.past}}
+		top := view(rec(1, "k#0", StatusFailed, func(r *Record) { r.Kind, r.Request = KindCall, "id" }))
+		top.Children = []ChildLink{{Run: "kid", Record: "k#0", Identity: "id"}}
+		p, err := PlanReset(top, ResetRequest{From: "k#0"}, func(RunID) (View, error) { return kid, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if notes := strings.Join(p.Notes, "\n"); strings.Count(notes, "child k#0: "+c.want) != 1 {
+			t.Errorf("%s: the plan says %q, want once %q", name, notes, c.want)
+		}
 	}
 }

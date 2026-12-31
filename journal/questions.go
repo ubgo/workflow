@@ -238,16 +238,17 @@ func (w childWalk) visit(run RunID, at string) (questions, error) {
 		return questions{failing: []string{note}}, nil // so nothing of it runs again
 	}
 	found := questions{notes: v.notesOnNoKey(at)}
+	most := v.highestGeneration()
 	for _, g := range v.generations() {
 		in := v.atStretch(g)
 		for _, r := range v.childCalls(g) {
 			links := in.childrenOf(r)
 			for _, l := range links {
-				more, err := w.child(in, r, links, l, at+"/"+CallName(v.Generation, g.Generation, ""), false)
+				more, err := w.child(in, r, links, l, at+"/"+CallName(most, g.Generation, ""), false)
 				if err != nil {
 					return found, err
 				}
-				if !in.isAskedAbout(r, l.Identity) {
+				if !in.isAskedAbout(r, l.Identity) || !v.isOfThisStart(g) { // asked about when the run comes to it again
 					more = more.onlyNotes()
 				}
 				found.add(more)

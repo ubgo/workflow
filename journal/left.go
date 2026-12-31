@@ -37,7 +37,7 @@ func (st *RunState) sayWhatIsLeft() {
 	}
 	names := make([]string, 0, mostLeft)
 	for _, s := range left[:min(len(left), mostLeft)] {
-		names = append(names, s.words(v.Generation))
+		names = append(names, s.words(v.highestGeneration()))
 	}
 	said := strings.Join(names, ", ")
 	if n := len(left) - len(names); n > 0 {

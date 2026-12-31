@@ -229,23 +229,27 @@ func (p *planner) notesOnEarlier() (notes []string) {
 func (v View) notesOnNoKey(at string) (notes []string) {
 	note := func(what string, a ...any) { notes = append(notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
 	var holds []string
-	for _, g := range v.generations() {
+	gens, most := v.generations(), v.highestGeneration()
+	told := map[string]bool{} // what notesOnOlder need not say again
+	for _, g := range gens {
 		of := ""
-		if v.Generation > 1 {
+		if most > 1 {
 			of = " of generation " + strconv.Itoa(g.Generation)
 		}
 		for _, h := range sortedHeld(v.heldIn(g)) {
 			if h.key == WithDecline(h.id, v.Declines[h.id]) { // else a later attempt has a new one already
+				told[h.key] = true
 				note("%s", h.says(of))
 			}
 		}
 		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
+			told[g.placeOf("")] = true
 			note("the body%s ran, saved no call and never read its key: what it did is done again", of)
 		} else if g.Generation > 1 && (end == BodyDone || end == BodyUnknown) {
 			holds = append(holds, "the body of generation "+strconv.Itoa(g.Generation))
 		}
 		for _, r := range g.Records {
-			key := CallName(v.Generation, g.Generation, r.Key)
+			key := CallName(most, g.Generation, r.Key)
 			if !r.isEffectWithoutKey() {
 				follows := slices.ContainsFunc(g.Records, func(o Record) bool { return o.Seq < r.Seq && o.hasAnswer() })
 				if r.hasInputKey() && (g.Generation > 1 || follows) {
@@ -257,6 +261,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 			if r.Status != StatusDone {
 				how = "may have happened"
 			}
+			told[g.placeOf(r.Key)] = true
 			note("%s %s, and is made again with no key a provider could match", key, how)
 		}
 	}
@@ -264,8 +269,55 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 		note("a call before %s runs again and may answer otherwise: with another input that is another request, made beside what stands",
 			strings.Join(holds, ", "))
 	}
+	for _, text := range v.notesOnOlder(told, func(s Stand) bool {
+		return s.Record.Kind == KindCall || s.Record.Kind == KindSpawn || // visit looks into every child
+			slices.ContainsFunc(gens, func(g Stretch) bool { return g.Generation == s.Generation && g.Attempt == s.Attempt })
+	}) {
+		note("%s", text)
+	}
 	return notes
 }
+
+// notesOnOlder say of what earlier attempts did, that stands or may, what becomes of it
+// when the run comes to that place again: the newest attempt did not get that far, so
+// nothing else in a plan shows it. skip passes over what the caller tells itself, and
+// told has the keys and places somebody told already.
+func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes []string) {
+	most := v.highestGeneration()
+	for _, s := range v.Stands() {
+		if s.Pruned || s.GivenBack || s.Reached || skip(s) {
+			continue
+		}
+		g, r := v.stretchOf(s.Generation, s.Attempt), s.Record
+		name, request := CallName(most, s.Generation, r.Key), r.Request
+		if s.Body() {
+			name, request = CallName(most, s.Generation, "the body"), BodyKey(g.Instance)
+		}
+		id := cmp.Or(s.sent, g.placeOf(r.Key))
+		if told[id] {
+			continue
+		}
+		told[id] = true
+		state, how := "may have happened", "with the input it had it sends the same key, and with another it is made beside this one"
+		if s.happened() {
+			state = "is done and stands"
+		}
+		switch {
+		case r.Kind == KindSpawn:
+			how = "with the list it had it starts the same children, and another item makes another child"
+		case s.sent == "":
+			how = "it had no key, so made again it happens a second time"
+		case WithDecline(request, v.Declines[request]) != s.sent:
+			how = "made again, it goes out under another key and happens a second time"
+		}
+		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, state, how))
+	}
+	return notes
+}
+
+// placeOf names a call of the stretch, or with "" its body, over the attempts of its
+// generation.
+func (s Stretch) placeOf(call string) string { return s.Instance + " " + call }
 
 // replacedChild is what a plan does with the runs that NextKey replaces by a new
 // child.

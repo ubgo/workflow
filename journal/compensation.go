@@ -109,13 +109,13 @@ type compensationClaim struct {
 func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
 	for _, u := range v.compensationsOf(r, s) {
 		if !w.made || u.first.After(w.lastMade) {
-			w.lastMade, w.lastBy = u.first, CallName(v.Generation, u.where, u.Key)
+			w.lastMade, w.lastBy = u.first, CallName(v.highestGeneration(), u.where, u.Key)
 		}
 		if !w.made || u.first.Before(w.firstMade) {
 			w.firstMade = u.first
 		}
 		if !w.made || u.state == UndoneUnknown && !w.uncertain {
-			w.by = CallName(v.Generation, u.where, u.Key)
+			w.by = CallName(v.highestGeneration(), u.where, u.Key)
 		}
 		w.made, w.uncertain = true, w.uncertain || u.state == UndoneUnknown
 	}

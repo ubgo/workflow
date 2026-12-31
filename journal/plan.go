@@ -249,7 +249,9 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 	if out.Notes = append(out.Notes, left...); err != nil {
 		return steps, err
 	}
-	out.Notes = slices.Concat(out.Notes, p.notesOnDone(), p.notesOnEarlier())
+	out.Notes = slices.Concat(out.Notes, p.notesOnDone(), p.notesOnEarlier(),
+		// a run whose parent started it again from its first generation comes to the later ones anew
+		p.view.notesOnOlder(map[string]bool{}, func(s Stand) bool { return s.Generation <= p.view.Generation }))
 	out.Again, out.Unknown = p.plannedCalls(), p.unknownBefore()
 	return steps, nil
 }
@@ -380,14 +382,33 @@ func (p *planner) lookIntoChildren(steps *resetSteps) (questions, error) {
 	return found, nil
 }
 
-// generations are the current stretch, and then every ended generation the run
-// goes through again when it starts from its first.
+// generations are the current stretch, then every ended generation the run went
+// through since it last started from its first, and the newest stretch of each one that
+// only an earlier start came to: the next start may come to it again.
 func (v View) generations() []Stretch {
 	out := v.stretches()[:1]
-	for _, s := range v.Past {
-		if s.Continued {
+	for i, s := range v.Past {
+		newer := func(o Stretch) bool { return o.Instance == s.Instance }
+		if s.Continued || v.Instance != s.Instance && !slices.ContainsFunc(v.Past[i+1:], newer) {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// isOfThisStart reports whether the stretch, one of generations, belongs to the run
+// since it last started from its first generation.
+func (v View) isOfThisStart(s Stretch) bool {
+	return s.Continued || s.Generation == v.Generation && s.Attempt == v.Attempt
+}
+
+// highestGeneration is the highest generation the history knows: the current one, or a
+// later one that the run had come to before it started from its first again. The names
+// of its calls say which generation they are of when it is above 1.
+func (v View) highestGeneration() int {
+	n := v.Generation
+	for _, s := range v.Past {
+		n = max(n, s.Generation)
+	}
+	return n
 }
