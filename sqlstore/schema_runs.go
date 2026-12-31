@@ -150,11 +150,10 @@ func runLeaseCols() []decl.Column {
 		decl.Col("named", decl.Int),
 		decl.Col("cancel_asked", decl.Int),
 		// dead_at is the end of the lease of a running run that was asked to
-		// cancel, else NULL. After it the worker is dead, and any claim ends
-		// the run, whatever flows it serves; a claim at work on it moves the
-		// time on, so only one is (endDead). On a run below such a one it is
-		// heldDown while its own children are cancelled first: no claim takes
-		// it, and none ends it alone.
+		// cancel, else NULL. After it any claim ends the run, whatever flows
+		// it serves, and moves the time on while it works on it (endDead). It
+		// is heldDown on a run below such a one while its own children are
+		// cancelled first: no claim takes that run, and none ends it alone.
 		decl.Null("dead_at", decl.Int),
 	}
 }

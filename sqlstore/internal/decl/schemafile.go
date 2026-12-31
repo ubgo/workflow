@@ -9,13 +9,10 @@ import (
 	"github.com/ubgo/sqlb/contrib/migrate"
 )
 
-// CheckSchemaFile compares the tables of c with testdata/schema/<engine>.sql of
-// the package whose test calls it. The files keep the tables as SQL, so a change
-// of a declaration shows in the diff, and `task migrations:compare` can tell
-// whether the tables changed since the last release.
-//
-// With WFTEST_UPDATE_SCHEMA=1 it writes the file first. When the last release has
-// other tables, raise the package's Generation too.
+// CheckSchemaFile compares the tables of c with testdata/schema/<engine>.sql of the package
+// whose test calls it, so a changed declaration shows in the diff and to the task
+// migrations:compare. WFTEST_UPDATE_SCHEMA=1 writes the file first; when the last release
+// has other tables, raise the package's Generation too.
 func CheckSchemaFile(engine string, c migrate.Contribution) error {
 	script, err := migrate.Install(c)
 	if err != nil {
