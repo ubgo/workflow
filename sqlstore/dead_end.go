@@ -139,7 +139,7 @@ func (x *sqlTx) leaveOffers(ids []string) error {
 		return err
 	}
 	for _, k := range keys {
-		x.freed(k)
+		x.limits.freed(k)
 	}
 	_, err = x.exec("UPDATE {runs} SET woken = NULL"+in, stringArgs(ids)...)
 	return err

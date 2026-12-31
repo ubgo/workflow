@@ -14,16 +14,15 @@ import (
 
 // sqlTx is one transaction of the store and the runs it read for change.
 type sqlTx struct {
-	ctx   context.Context
-	s     *Store
-	tx    *sql.Tx
-	runs  map[journal.RunID]*journal.RunState
-	rows  map[journal.RunID]*rowMeta
-	order []journal.RunID
-	locks lockSet             // which run rows it locked, and which it read without a lock
-	wake  map[string]wakeKind // limit keys whose free slots or waiters this write changed (offer)
-	given map[string]int64    // slots this write gave back whose key does not count them yet (takeCount)
-	due   bool                // the write made a run claimable now, or ended one: notify at commit
+	ctx    context.Context
+	s      *Store
+	tx     *sql.Tx
+	runs   map[journal.RunID]*journal.RunState
+	rows   map[journal.RunID]*rowMeta
+	order  []journal.RunID
+	locks  lockSet     // which run rows it locked, and which it read without a lock
+	limits limitLedger // what it did to limit keys, for its save
+	due    bool        // the write made a run claimable now, or ended one: notify at commit
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
@@ -46,8 +45,8 @@ type sqlTx struct {
 }
 
 func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
-	return &sqlTx{ctx: ctx, s: s, tx: tx, runs: map[journal.RunID]*journal.RunState{}, rows: map[journal.RunID]*rowMeta{}, wake: map[string]wakeKind{}, given: map[string]int64{},
-		locks: newLockSet()}
+	return &sqlTx{ctx: ctx, s: s, tx: tx, runs: map[journal.RunID]*journal.RunState{}, rows: map[journal.RunID]*rowMeta{},
+		locks: newLockSet(), limits: newLimitLedger()}
 }
 
 // table is the journal.Table of a Store: each Update one transaction that

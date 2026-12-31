@@ -59,7 +59,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 	}
 	if m.letGo = st.LetGo; m.untouched(blob) {
 		if m.blocked != "" {
-			x.wake[m.blocked] = mayBeFewer // a freed slot may have passed over this row while it was held
+			x.limits.changed(m.blocked) // a freed slot may have passed over this row while it was held
 		}
 		return x.writeRecords(st.Run, m, recs) // a record may change in place, under its rev
 	}
@@ -119,7 +119,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 		return fmt.Errorf("sqlstore: write run %s: %w", st.Run, err)
 	}
 	if m.wasBlocked != "" && !m.taken {
-		x.wake[m.wasBlocked] = mayBeFewer
+		x.limits.changed(m.wasBlocked)
 	}
 	m.created, m.written, m.wasBlocked, m.taken = false, row.vals, m.blocked, false
 	return nil

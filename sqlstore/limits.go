@@ -28,7 +28,7 @@ func (b *Backend) SetLimit(ctx context.Context, key string, l backend.Limit) err
 		if _, err := x.lockLimit(key, limitCap{max: l}); err != nil {
 			return err
 		}
-		x.wake[hashKey(key)] = mayBeFewer
+		x.limits.changed(hashKey(key))
 		return nil
 	})
 }
@@ -64,7 +64,7 @@ func (x *sqlTx) lockLimit(key string, c limitCap) (limitRow, error) {
 	}
 	if c.max != r.max { // a changed cap may admit waiting runs
 		r.recapped = true
-		x.wake[r.hash] = mayBeFewer
+		x.limits.changed(r.hash)
 	}
 	r.limitCap = c
 	n, capped := c.max.N()
@@ -198,7 +198,7 @@ func (x *sqlTx) release(run journal.RunID, m *rowMeta, cond string) error {
 		if err := x.dropSlot(run, h); err != nil {
 			return err
 		}
-		x.given[h]++
+		x.limits.gaveBack(h)
 		m.holds--
 	}
 	return nil
@@ -214,17 +214,9 @@ func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
 
 // dropSlot is giveBack without the key's count, which the save lowers.
 func (x *sqlTx) dropSlot(run journal.RunID, hash string) error {
-	x.freed(hash)
+	x.limits.freed(hash)
 	_, err := x.exec("UPDATE {run_limits} SET held = 0 WHERE run = ? AND key_hash = ?", string(run), hash)
 	return err
-}
-
-// freed notes that a key may have a slot for one more waiter than before, and for no
-// fewer: the save offers it, and takes no offer back.
-func (x *sqlTx) freed(hash string) {
-	if x.wake[hash] != mayBeFewer {
-		x.wake[hash] = moreFree
-	}
 }
 
 // holdingSQL counts the runs that hold a key's slot, or are queued or running and

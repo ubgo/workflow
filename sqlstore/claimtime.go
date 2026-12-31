@@ -151,7 +151,7 @@ const notFullSQL = `(blocked IS NULL OR NOT EXISTS (
 // next waiter gets it, if a slot is still free.
 func (x *sqlTx) passWake(m *rowMeta) {
 	if m.woken != "" {
-		x.freed(m.woken)
+		x.limits.freed(m.woken)
 		m.woken = ""
 	}
 }

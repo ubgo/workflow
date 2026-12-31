@@ -63,7 +63,7 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 				return err
 			}
 			for _, k := range keys {
-				x.wake[k] = mayBeFewer
+				x.limits.changed(k)
 			}
 			x.due = x.due || wrote > 0 // work may be due now: wake the listeners
 		}

@@ -220,10 +220,10 @@ func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error 
 		return err
 	}
 	if key.Valid { // it leaves the key's waiters, and the next one gets its offer
-		x.wake[key.String] = mayBeFewer
+		x.limits.changed(key.String)
 	}
 	if woken.Valid { // a worker that died had taken it for a slot
-		x.wake[woken.String] = mayBeFewer
+		x.limits.changed(woken.String)
 	}
 	const q = `UPDATE {runs}
 	SET claim_at = ?, blocked = NULL, woken = NULL, recheck_at = NULL

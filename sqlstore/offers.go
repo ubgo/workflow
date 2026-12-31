@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"maps"
-	"slices"
 )
 
 // How a free slot of a limit key reaches the runs that wait for it.
@@ -45,12 +43,12 @@ import (
 // wait for them, one key after the other in the order of their hashes. It comes
 // last in a write: from then on the transaction holds the rows of those keys.
 func (x *sqlTx) wakeBlocked() error {
-	for _, k := range slices.Sorted(maps.Keys(x.wake)) {
-		if err := x.offer(k, x.wake[k]); err != nil {
+	for k, kind := range x.limits.toOffer() {
+		if err := x.offer(k, kind); err != nil {
 			return err
 		}
 	}
-	clear(x.wake)
+	clear(x.limits.wake)
 	return nil
 }
 
@@ -206,7 +204,7 @@ func (b *Backend) finishWakes(ctx context.Context) error {
 			if _, err := x.exec("UPDATE {limits} SET rewake = 0 WHERE key_hash = ?", k); err != nil {
 				return err
 			}
-			x.wake[k] = mayBeFewer
+			x.limits.changed(k)
 		}
 		return nil
 	})
@@ -222,7 +220,7 @@ const wakeWithoutCap = 256
 func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
 	const cols = "max_runs, no_limit, held"
 	q, args := "SELECT "+cols+" FROM {limits} WHERE key_hash = ?"+x.forUpdate(), []any{hash}
-	if n := x.given[hash]; n > 0 {
+	if n := x.limits.takeGiven(hash); n > 0 {
 		q = `UPDATE {limits}
 	SET held = CASE WHEN held > ? THEN held - ? ELSE 0 END
 	WHERE key_hash = ?
@@ -231,7 +229,6 @@ func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
 	}
 	var maxRuns, noLimit, held int64
 	err = x.queryRow(q, args...).Scan(&maxRuns, &noLimit, &held)
-	delete(x.given, hash)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return wakeWithoutCap, false, nil

@@ -104,7 +104,7 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 				return false, err
 			}
 		}
-		x.wake[rows[i].hash] = mayBeFewer
+		x.limits.changed(rows[i].hash)
 		if err := x.setAside(a.Run, rows[i].hash, m); err != nil {
 			return false, err
 		}
@@ -134,11 +134,11 @@ func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*
 		m.holds++
 		switch _, capped := r.max.N(); {
 		case !capped:
-			x.freed(h) // no slot is gone, and one offer is: the next waiter has it
+			x.limits.freed(h) // no slot is gone, and one offer is: the next waiter has it
 		case h == offered && !r.recapped && !others:
-			delete(x.wake, h) // one slot and one offer fewer: the same as before for its other waiters
+			x.limits.unchanged(h) // one slot and one offer fewer: the same as before for its other waiters
 		default:
-			x.wake[h] = mayBeFewer // the slot taken may have been offered to a waiter
+			x.limits.changed(h) // the slot taken may have been offered to a waiter
 		}
 	}
 	return nil
