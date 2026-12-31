@@ -81,8 +81,12 @@ func (m *MemoryBuckets) Reserve(_ context.Context, key string, spec BucketSpec, 
 	return waitToFit(units+cost-spec.Capacity, spec, at, now), nil
 }
 
-// Observe implements BucketStore.
+// Observe implements BucketStore. A level that is not a number is workflow.ErrMisuse:
+// a bucket that took it in would have room for everything from then on.
 func (m *MemoryBuckets) Observe(_ context.Context, key string, spec BucketSpec, level float64, now time.Time) error {
+	if math.IsNaN(level) {
+		return fmt.Errorf("%w: ratelimit: a level is a number", workflow.ErrMisuse)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.buckets == nil {

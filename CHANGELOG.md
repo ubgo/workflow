@@ -32,7 +32,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Changed
 
 - `sqlstore`: each worker counts the runs of each version when it starts and every five minutes, and read the row of each run that has not ended for it. The counts come from an index alone now, which has two more columns.
-- `sqlstore`, `lib/ratelimit`: `Buckets` and `MemoryBuckets` refuse a cost that is below zero or infinite, as `Limit` does, and `MemoryBuckets` one that is not a number. A negative cost gave away units that others had taken.
+- `sqlstore`, `lib/ratelimit`: `Buckets` and `MemoryBuckets` refuse a cost that is below zero or infinite, as `Limit` does, and `MemoryBuckets` a cost or a level that is not a number. A negative cost gave away units that others had taken.
 - `engine/history`: a run that cannot be read stops `WriteLive` no longer. It writes the histories of the others and returns their count with a `*backend.DamagedError`.
 - `sqlstore`: one run that cannot be read, such as one of a newer release, ended every list and every bulk cancel that came to it. `Engine.Query` returns the others with a `*backend.DamagedError`, and `Engine.CancelMatching` cancels the others and returns it with the count. `admin`, its page and `cli` show and change the others and say how many cannot be read (`Damaged`), and the log names them. The reconciler of `recorder` copies the others.
 - `sqlstore` on Postgres: a claim no longer fails while an app's own transaction holds a limit (`StartTx` with `SkipWhenFull`, or `SettleTx`) and a cancelled run was offered a slot of it when its worker died. Every claim of every worker failed until the app committed.

@@ -308,7 +308,7 @@ func TestTakeRefusesWhatNeverFits(t *testing.T) {
 
 // TestBucketsRefuseACostThatIsNone: a cost below zero would free what others have taken,
 // and an infinite one would never leak away. Both stores refuse them, and one that is not
-// a number, and the level stays as it was.
+// a number, as a cost and as a level, and the level stays as it was.
 func TestBucketsRefuseACostThatIsNone(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
@@ -330,6 +330,9 @@ func TestBucketsRefuseACostThatIsNone(t *testing.T) {
 				if w, err := s.store.Reserve(ctx, "k", spec, cost, fk.Now()); !errors.Is(err, s.want) || w != 0 {
 					t.Errorf("%s: Reserve of %v: wait %v, %v; want %v", s.name, cost, w, err, s.want)
 				}
+			}
+			if err := s.store.Observe(ctx, "k", spec, math.NaN(), fk.Now()); !errors.Is(err, s.want) {
+				t.Errorf("%s: Observe of a level that is not a number: %v; want %v", s.name, err, s.want)
 			}
 			if w, err := s.store.Take(ctx, "k", spec, 1, fk.Now()); err != nil || w != 3*time.Second {
 				t.Errorf("%s: one more unit after that: wait %v, %v; want 3s, for the 2 that were over and itself", s.name, w, err)

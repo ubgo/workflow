@@ -50,7 +50,7 @@ type BucketStore interface {
 	// Observe takes in what the upstream reported for key (Shopify's "32/40"
 	// call-limit header, a GraphQL throttle status), so the bucket counts
 	// calls made by other apps on the same credential too. The reading is
-	// clamped to 0..Capacity; it is never NaN (Limit refuses that).
+	// clamped to 0..Capacity; one that is not a number is an error (Limit refuses it first).
 	//
 	// A reading may raise the level but never lowers it: the new level is
 	// the larger of the reading and the level after the leak. The level
