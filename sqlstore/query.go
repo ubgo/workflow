@@ -8,10 +8,12 @@ import (
 	"time"
 )
 
-// sql writes a statement for the store's engine: every "?" becomes "$n" on
-// Postgres. Statements are fixed text with table names from name(), never
-// a value, so no "?" appears inside a literal.
+// sql writes a statement for the store's engine: "{runs}" and the like become
+// the table's name (tableNames), and every "?" becomes "$n" on Postgres.
+// Statements are fixed text, never a value, so neither appears inside a literal.
+// A statement written twice through here is the same statement.
 func (s *Store) sql(q string) string {
+	q = s.tables.Replace(q)
 	if !s.pg() {
 		return q
 	}
@@ -27,6 +29,62 @@ func (s *Store) sql(q string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// tableNames replaces "{stem}" by the name of the table with that stem.
+func (s *Store) tableNames() *strings.Replacer {
+	var pairs []string
+	for _, stem := range stems {
+		pairs = append(pairs, "{"+stem+"}", s.name(stem))
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+// exec runs a statement of the transaction and returns how many rows it changed.
+func (x *sqlTx) exec(q string, args ...any) (int64, error) {
+	res, err := x.tx.ExecContext(x.ctx, x.s.sql(q), args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// queryRow runs a query of the transaction that reads one row.
+func (x *sqlTx) queryRow(q string, args ...any) *sql.Row {
+	return x.tx.QueryRowContext(x.ctx, x.s.sql(q), args...)
+}
+
+// queryRows runs a query of the transaction that reads many rows. The caller closes
+// them; queryAll does it all.
+func (x *sqlTx) queryRows(q string, args ...any) (*sql.Rows, error) {
+	return x.tx.QueryContext(x.ctx, x.s.sql(q), args...)
+}
+
+// scanner is one row to read: a *sql.Row, or a *sql.Rows at one of its rows.
+type scanner interface{ Scan(...any) error }
+
+// queryAll runs a query of the transaction and reads each row with scan.
+func queryAll[T any](x *sqlTx, scan func(scanner) (T, error), q string, args ...any) ([]T, error) {
+	rows, err := x.queryRows(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		v, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// scanOne reads the only column of a row.
+func scanOne[T any](sc scanner) (v T, err error) {
+	err = sc.Scan(&v)
+	return v, err
 }
 
 // name is the table of stem as a statement writes it: prefixed, and
@@ -103,20 +161,7 @@ func (s *Store) query(ctx context.Context, q string, args []any, scan func(*sql.
 
 // strings runs a query of one text column.
 func (x *sqlTx) strings(q string, args ...any) ([]string, error) {
-	rows, err := x.tx.QueryContext(x.ctx, x.s.sql(q), args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryAll(x, scanOne[string], q, args...)
 }
 
 // nanos is t as stored: Unix nanoseconds, 0 for the zero time.

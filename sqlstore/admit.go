@@ -106,7 +106,7 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 // takeSlots counts the run against each key it holds no slot of yet, whose rows
 // are locked and have room. offered is the key a claim took the run for.
 func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*runLimit, offered string) error {
-	s, m := x.s, x.rows[run]
+	m := x.rows[run]
 	taken := map[string]bool{}
 	for _, r := range rows {
 		h := r.hash
@@ -118,7 +118,7 @@ func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*
 		if err != nil {
 			return err
 		}
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRunLimits)+" SET held = 1 WHERE run = ? AND key_hash = ?"), string(run), h); err != nil {
+		if _, err := x.exec("UPDATE {run_limits} SET held = 1 WHERE run = ? AND key_hash = ?", string(run), h); err != nil {
 			return err
 		}
 		m.holds++
@@ -137,13 +137,12 @@ func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*
 // takeSlot counts one slot more of the key, and reports whether runs of another
 // part than the run's wait for the key: the slot was offered to them too.
 func (x *sqlTx) takeSlot(run journal.RunID, hash string) (others bool, err error) {
-	s := x.s
 	st, m := x.runs[run], x.rows[run]
 	part := claimGroupOf(m.queue, needsOf(st), st.Flow, st.Pin)
-	waits := "EXISTS (SELECT 1 FROM " + s.name(tblRuns) + " WHERE blocked = ? AND paused = 0 AND part "
-	q := s.sql("UPDATE " + s.name(tblLimits) + " SET held = held + 1 WHERE key_hash = ? RETURNING CASE WHEN " + waits + "< ?) OR " + waits + "> ?) THEN 1 ELSE 0 END")
+	waits := "EXISTS (SELECT 1 FROM {runs} WHERE blocked = ? AND paused = 0 AND part "
+	q := "UPDATE {limits} SET held = held + 1 WHERE key_hash = ? RETURNING CASE WHEN " + waits + "< ?) OR " + waits + "> ?) THEN 1 ELSE 0 END"
 	var n int
-	err = x.tx.QueryRowContext(x.ctx, q, hash, hash, part, hash, part).Scan(&n)
+	err = x.queryRow(q, hash, hash, part, hash, part).Scan(&n)
 	return n == 1, err
 }
 
@@ -165,12 +164,11 @@ func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
 		return err
 	}
 	s := x.s
-	t := s.name(tblRuns)
 	st := x.runs[run]
 	var recheck any
 	claim, args := "NULL", []any{hash}
 	if m.recheck != 0 {
-		recheck, claim = m.recheck, "CASE WHEN wake_at > ? THEN wake_at ELSE CAST(? AS BIGINT) END"
+		recheck, claim = m.recheck, recheckedAtSQL
 		args = append(args, m.recheck, m.recheck)
 	}
 	args = append(args, recheck, m.outside, m.queue, needsOf(st), st.Flow, -m.priority, st.Pin, nanos(now), setAsideMax, hash, hash, nanos(now))
@@ -178,11 +176,11 @@ func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
 	if s.pg() { // the marked rows alone: another claim may want the rest
 		of = " FOR UPDATE OF r SKIP LOCKED"
 	}
-	q := s.sql("UPDATE " + t + " SET blocked = ?, claim_at = " + claim + ", recheck_at = ?, outside = ? WHERE id IN (SELECT r.id FROM" +
-		" (SELECT id FROM " + t + " WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ? ORDER BY claim_at, id LIMIT ?) d" +
-		" JOIN " + s.name(tblRunLimits) + " l ON l.run = d.id AND l.key_hash = ? AND l.live = 1 AND l.held = 0 JOIN " + t + " r ON r.id = d.id" +
-		" WHERE r.status = 'queued' AND (r.blocked IS NULL OR r.blocked = ?) AND r.holds = 0 AND r.named = 1 AND r.lease_until = 0 AND r.claim_at <= ?" + of + ")")
-	_, err = x.tx.ExecContext(x.ctx, q, args...)
+	q := "UPDATE {runs} SET blocked = ?, claim_at = " + claim + ", recheck_at = ?, outside = ? WHERE id IN (SELECT r.id FROM" +
+		" (SELECT id FROM {runs} WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ? ORDER BY claim_at, id LIMIT ?) d" +
+		" JOIN {run_limits} l ON l.run = d.id AND l.key_hash = ? AND l.live = 1 AND l.held = 0 JOIN {runs} r ON r.id = d.id" +
+		" WHERE r.status = 'queued' AND (r.blocked IS NULL OR r.blocked = ?) AND r.holds = 0 AND r.named = 1 AND r.lease_until = 0 AND r.claim_at <= ?" + of + ")"
+	_, err = x.exec(q, args...)
 	return err
 }
 
@@ -207,11 +205,10 @@ func (x *sqlTx) giveWay(run journal.RunID, hash string, named map[string]*runLim
 	if m.holds == 0 {
 		return nil
 	}
-	s := x.s
 	var refused bool
-	q := s.sql("SELECT EXISTS (SELECT 1 FROM " + s.name(tblRunLimits) + " l JOIN " + s.name(tblRuns) + " r ON r.id = l.run" +
-		" WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1 AND r.status = 'queued' AND r.blocked IS NOT NULL)")
-	if err := x.tx.QueryRowContext(x.ctx, q, hash).Scan(&refused); err != nil || !refused {
+	q := "SELECT EXISTS (SELECT 1 FROM {run_limits} l JOIN {runs} r ON r.id = l.run" +
+		" WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1 AND r.status = 'queued' AND r.blocked IS NOT NULL)"
+	if err := x.queryRow(q, hash).Scan(&refused); err != nil || !refused {
 		return err
 	}
 	var held []string
@@ -254,7 +251,6 @@ func (x *sqlTx) rename(run journal.RunID, named map[string]*runLimit, keys []jou
 	for _, k := range keys {
 		want[hashKey(k.Key)] = k
 	}
-	s := x.s
 	var gone []string
 	for h := range named {
 		if _, ok := want[h]; !ok {
@@ -269,7 +265,7 @@ func (x *sqlTx) rename(run journal.RunID, named map[string]*runLimit, keys []jou
 			}
 			x.rows[run].holds--
 		}
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblRunLimits)+" WHERE run = ? AND key_hash = ?"), string(run), h); err != nil {
+		if _, err := x.exec("DELETE FROM {run_limits} WHERE run = ? AND key_hash = ?", string(run), h); err != nil {
 			return nil, err
 		}
 		delete(named, h)
@@ -277,7 +273,7 @@ func (x *sqlTx) rename(run journal.RunID, named map[string]*runLimit, keys []jou
 	for h, k := range want {
 		if l := named[h]; l != nil {
 			if l.key != k { // the same key, declared otherwise now
-				_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRunLimits)+" SET max_runs = ?, release_waiting = ? WHERE run = ? AND key_hash = ?"),
+				_, err := x.exec("UPDATE {run_limits} SET max_runs = ?, release_waiting = ? WHERE run = ? AND key_hash = ?",
 					k.Max, boolInt(k.ReleaseWhileWaiting), string(run), h)
 				if err != nil {
 					return nil, err
@@ -313,7 +309,7 @@ func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 			continue
 		}
 		var n int
-		if err := x.tx.QueryRowContext(x.ctx, x.s.sql(holdingSQL(x.s)), r.hash).Scan(&n); err != nil {
+		if err := x.queryRow(holdingSQL(x.s), r.hash).Scan(&n); err != nil {
 			return err
 		}
 		if n >= c {

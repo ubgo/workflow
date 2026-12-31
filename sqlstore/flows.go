@@ -42,8 +42,8 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 		within         int64
 		defaults, vlog string
 	)
-	q := s.sql("SELECT mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog FROM " + s.name(tblFlows) + " WHERE name = ?" + s.forUpdate())
-	err := x.tx.QueryRowContext(x.ctx, q, name).Scan(&f.mode, &f.current, &f.ramp, &f.rampPct, &f.rev, &within, &defaults, &vlog)
+	q := "SELECT mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog FROM {flows} WHERE name = ?" + s.forUpdate()
+	err := x.queryRow(q, name).Scan(&f.mode, &f.current, &f.ramp, &f.rampPct, &f.rev, &within, &defaults, &vlog)
 	if errors.Is(err, sql.ErrNoRows) {
 		f.mode, f.defaults, f.created = "fleet", map[int]keptVersion{}, true
 		return f, nil
@@ -66,7 +66,6 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 
 // saveFlow writes a flow's row.
 func (x *sqlTx) saveFlow(f *flowRow) error {
-	s := x.s
 	defaults, err := json.Marshal(f.defaults)
 	if err != nil {
 		return err
@@ -76,12 +75,12 @@ func (x *sqlTx) saveFlow(f *flowRow) error {
 		return err
 	}
 	args := []any{f.mode, f.current, f.ramp, f.rampPct, f.rev, int64(f.liveWithin), string(defaults), string(vlog), f.name}
-	q := "UPDATE " + s.name(tblFlows) + " SET mode = ?, current_v = ?, ramp = ?, ramp_pct = ?, rev = ?, live_within = ?, defaults = ?, vlog = ? WHERE name = ?"
+	q := "UPDATE {flows} SET mode = ?, current_v = ?, ramp = ?, ramp_pct = ?, rev = ?, live_within = ?, defaults = ?, vlog = ? WHERE name = ?"
 	if f.created {
-		q = "INSERT INTO " + s.name(tblFlows) + " (mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+		q = "INSERT INTO {flows} (mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 		f.created = false
 	}
-	_, err = x.tx.ExecContext(x.ctx, s.sql(q), args...)
+	_, err = x.exec(q, args...)
 	return err
 }
 
@@ -110,7 +109,7 @@ func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) 
 		return nil, err
 	}
 	var out []backend.VersionCount
-	err = s.query(ctx, "SELECT flow, pin, COUNT(*), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM "+s.name(tblRuns)+
+	err = s.query(ctx, "SELECT flow, pin, COUNT(*), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM {runs}"+
 		" WHERE status IN "+unendedStatuses+" AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin", []any{string(journal.RunFailed), string(journal.RunChanged), nanos(now)}, func(rows *sql.Rows) error {
 		var (
 			c      backend.VersionCount
@@ -201,13 +200,12 @@ func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) backend.FlowVersio
 // its body of that version (0 when one declares none, or no live node
 // serves it), read in the settle's write.
 func (x *sqlTx) continueTarget(st *journal.RunState) (target, from int, err error) {
-	s := x.s
 	var (
 		set    backend.FlowVersions
 		within int64
 	)
-	q := s.sql("SELECT current_v, ramp, ramp_pct, live_within FROM " + s.name(tblFlows) + " WHERE name = ?")
-	err = x.tx.QueryRowContext(x.ctx, q, st.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &within)
+	q := "SELECT current_v, ramp, ramp_pct, live_within FROM {flows} WHERE name = ?"
+	err = x.queryRow(q, st.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &within)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, nil
 	}
@@ -240,13 +238,12 @@ func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, erro
 	if nr.Version > 0 && !nr.FlowDefaults {
 		return nr.Version, nr, nil
 	}
-	s := x.s
 	var (
 		set      backend.FlowVersions
 		defaults sql.NullString
 	)
-	q := s.sql("SELECT current_v, ramp, ramp_pct, defaults FROM " + s.name(tblFlows) + " WHERE name = ?")
-	err := x.tx.QueryRowContext(x.ctx, q, nr.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &defaults)
+	q := "SELECT current_v, ramp, ramp_pct, defaults FROM {flows} WHERE name = ?"
+	err := x.queryRow(q, nr.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &defaults)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, nr, err
 	}

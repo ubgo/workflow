@@ -17,7 +17,7 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 		if err := x.pauseLock(false); err != nil {
 			return err
 		}
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblPauses)+" WHERE queue = ? AND flow = ?"), t.Queue, t.Flow); err != nil {
+		if _, err := x.exec("DELETE FROM {pauses} WHERE queue = ? AND flow = ?", t.Queue, t.Flow); err != nil {
 			return err
 		}
 		if paused {
@@ -25,7 +25,7 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 			if err != nil {
 				return err
 			}
-			_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblPauses)+" (queue, flow, at) VALUES (?, ?, ?)"), t.Queue, t.Flow, nanos(now))
+			_, err = x.exec("INSERT INTO {pauses} (queue, flow, at) VALUES (?, ?, ?)", t.Queue, t.Flow, nanos(now))
 			if err != nil {
 				return err
 			}
@@ -47,20 +47,18 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 		// (save), so a pause costs the live runs it covers, not the history
 		// of the queue or flow (6.9).
 		cover += " AND status IN " + liveStatuses
-		r := s.name(tblRuns)
-		q := "UPDATE " + r + " SET paused = CASE WHEN " + s.pauseCovers(r) + " THEN 1 ELSE 0 END WHERE " + cover
-		if _, err := x.tx.ExecContext(x.ctx, s.sql(q), arg); err != nil {
+		q := "UPDATE {runs} SET paused = CASE WHEN " + s.pauseCovers("{runs}") + " THEN 1 ELSE 0 END WHERE " + cover
+		if _, err := x.exec(q, arg); err != nil {
 			return err
 		}
-		q = "UPDATE " + r + " SET claim_at = CASE WHEN paused = 1 OR dead_at IS NOT NULL THEN NULL WHEN blocked IS NULL OR lease_until > 0 THEN wake_at ELSE " + recheckedSQL + " END WHERE " + cover
-		res, err := x.tx.ExecContext(x.ctx, s.sql(q), arg)
+		wrote, err := x.exec("UPDATE {runs} SET claim_at = "+claimAfterPauseSQL+" WHERE "+cover, arg)
 		if err != nil {
 			return err
 		}
 		if !paused {
 			// The save offers the free slots of each key to its first waiters,
 			// under the key's lock.
-			keys, err := x.strings("SELECT DISTINCT blocked FROM "+r+" WHERE "+cover+" AND blocked IS NOT NULL", arg)
+			keys, err := x.strings("SELECT DISTINCT blocked FROM {runs} WHERE "+cover+" AND blocked IS NOT NULL", arg)
 			if err != nil {
 				return err
 			}
@@ -71,9 +69,7 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 		if !paused {
 			// An unpause can make covered runs claimable now: wake the
 			// listeners, as any other write that makes work due does.
-			if n, err := res.RowsAffected(); err != nil || n > 0 {
-				x.due = true
-			}
+			x.due = x.due || wrote > 0
 		}
 		return nil
 	})
@@ -83,7 +79,7 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	s := b.s
 	var out []backend.PauseTarget
-	err := s.query(ctx, "SELECT queue, flow FROM "+s.name(tblPauses), nil, func(rows *sql.Rows) error {
+	err := s.query(ctx, "SELECT queue, flow FROM {pauses}", nil, func(rows *sql.Rows) error {
 		var t backend.PauseTarget
 		if err := rows.Scan(&t.Queue, &t.Flow); err != nil {
 			return err
@@ -101,7 +97,7 @@ func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 // pauseCovers is the condition "a pause row covers the run row r": a
 // flow's pause (queue "") or a queue's (flow "").
 func (s *Store) pauseCovers(r string) string {
-	return "EXISTS (SELECT 1 FROM " + s.name(tblPauses) + " p WHERE (p.queue = '' AND p.flow = " + r + ".flow) OR (p.flow = '' AND p.queue = " + r + ".queue))"
+	return "EXISTS (SELECT 1 FROM {pauses} p WHERE (p.queue = '' AND p.flow = " + r + ".flow) OR (p.flow = '' AND p.queue = " + r + ".queue))"
 }
 
 // pauseLock takes the store's pause lock until the transaction ends, on
@@ -117,7 +113,7 @@ func (x *sqlTx) pauseLock(shared bool) error {
 	if shared {
 		fn += "_shared"
 	}
-	_, err := x.tx.ExecContext(x.ctx, "SELECT "+fn+"(hashtext($1))", x.s.name(tblPauses))
+	_, err := x.exec("SELECT "+fn+"(hashtext($1))", x.s.name(tblPauses))
 	x.pausesHeld = x.pausesHeld || shared && err == nil
 	return err
 }
@@ -127,12 +123,11 @@ func (x *sqlTx) pauseLock(shared bool) error {
 // runs between this read and the commit that writes the run: it waits, and
 // its UPDATE then sees the run (SQLite serialises every write anyway).
 func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
-	s := x.s
 	if err := x.pauseLock(true); err != nil {
 		return false, err
 	}
 	var n int
-	q := s.sql("SELECT COUNT(*) FROM " + s.name(tblPauses) + " WHERE (queue = '' AND flow = ?) OR (flow = '' AND queue = ?)")
-	err := x.tx.QueryRowContext(x.ctx, q, flow, queue).Scan(&n)
+	q := "SELECT COUNT(*) FROM {pauses} WHERE (queue = '' AND flow = ?) OR (flow = '' AND queue = ?)"
+	err := x.queryRow(q, flow, queue).Scan(&n)
 	return n > 0, err
 }

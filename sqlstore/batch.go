@@ -73,15 +73,15 @@ func (x *sqlTx) recordsAhead(ids []journal.RunID) error {
 	}
 	s := x.s
 	args := padded(ids)
-	q := "SELECT run, rev, data FROM " + s.name(tblRecords) + " WHERE run IN (" + marks(len(args)) + ")"
+	q := "SELECT run, rev, data FROM {records} WHERE run IN (" + marks(len(args)) + ")"
 	if s.pg() {
 		for i := len(ids); i < len(args); i++ {
 			args[i] = nil // a repeated id would be read again
 		}
 		q = "SELECT v.id, r.rev, r.data FROM (VALUES " + strings.TrimSuffix(strings.Repeat("(CAST(? AS TEXT)), ", len(args)), ", ") + ") v(id)," +
-			" LATERAL (SELECT rev, data FROM " + s.name(tblRecords) + " WHERE run = v.id OFFSET 0) r"
+			" LATERAL (SELECT rev, data FROM {records} WHERE run = v.id OFFSET 0) r"
 	}
-	recs, err := x.tx.QueryContext(x.ctx, s.sql(q), args...)
+	recs, err := x.queryRows(q, args...)
 	if err != nil {
 		return err
 	}
@@ -144,7 +144,7 @@ func (x *sqlTx) flushRows() error {
 		for _, r := range x.rowsLeft[:n] {
 			args = append(args, r.vals...)
 		}
-		if _, err := x.tx.ExecContext(x.ctx, x.s.sql(x.rowsLeft[0].updateMany(x.s.name(tblRuns), n)), args...); err != nil {
+		if _, err := x.exec(x.rowsLeft[0].updateMany(x.s.name(tblRuns), n), args...); err != nil {
 			return fmt.Errorf("sqlstore: write %d runs: %w", n, err)
 		}
 		x.rowsLeft = x.rowsLeft[n:]

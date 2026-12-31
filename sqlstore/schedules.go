@@ -61,7 +61,7 @@ func decodeDef(b []byte) (workflow.ScheduleDef, error) {
 
 const schedCols = "def, hash, revision, next_at, paused, last_tick, last_run"
 
-func scanSched(sc interface{ Scan(...any) error }) (backend.ScheduleRow, error) {
+func scanSched(sc scanner) (backend.ScheduleRow, error) {
 	var (
 		r                       backend.ScheduleRow
 		def                     []byte
@@ -88,8 +88,8 @@ func schedNotFound(flow, name string) error {
 // lockSched reads and locks one schedule row; nil when there is none.
 func (x *sqlTx) lockSched(flow, name string) (*backend.ScheduleRow, error) {
 	s := x.s
-	q := s.sql("SELECT " + schedCols + " FROM " + s.name(tblSchedules) + " WHERE flow = ? AND name = ?" + s.forUpdate())
-	r, err := scanSched(x.tx.QueryRowContext(x.ctx, q, flow, name))
+	q := "SELECT " + schedCols + " FROM {schedules} WHERE flow = ? AND name = ?" + s.forUpdate()
+	r, err := scanSched(x.queryRow(q, flow, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -101,7 +101,6 @@ func (x *sqlTx) lockSched(flow, name string) (*backend.ScheduleRow, error) {
 
 // writeSched inserts or rewrites a schedule row.
 func (x *sqlTx) writeSched(r backend.ScheduleRow, insert bool) error {
-	s := x.s
 	def, err := encodeDef(r.Def)
 	if err != nil {
 		return err
@@ -111,11 +110,11 @@ func (x *sqlTx) writeSched(r backend.ScheduleRow, insert bool) error {
 		last = string(r.LastRun)
 	}
 	args := []any{string(def), r.Hash, r.Def.Revision, nanos(r.Next), boolInt(r.Paused), nanos(r.LastTick), last, r.Def.Flow, r.Def.Name}
-	q := "UPDATE " + s.name(tblSchedules) + " SET def = ?, hash = ?, revision = ?, next_at = ?, paused = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ?"
+	q := "UPDATE {schedules} SET def = ?, hash = ?, revision = ?, next_at = ?, paused = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ?"
 	if insert {
-		q = "INSERT INTO " + s.name(tblSchedules) + " (" + schedCols + ", flow, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+		q = "INSERT INTO {schedules} (" + schedCols + ", flow, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 	}
-	_, err = x.tx.ExecContext(x.ctx, s.sql(q), args...)
+	_, err = x.exec(q, args...)
 	return err
 }
 
@@ -158,8 +157,7 @@ func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOp
 
 // DeleteSchedule implements backend.Scheduler.
 func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
-	s := b.s
-	n, err := b.execSched(ctx, "DELETE FROM "+s.name(tblSchedules)+" WHERE flow = ? AND name = ?", flow, name)
+	n, err := b.execSched(ctx, "DELETE FROM {schedules} WHERE flow = ? AND name = ?", flow, name)
 	if err == nil && n == 0 {
 		err = schedNotFound(flow, name)
 	}
@@ -168,8 +166,7 @@ func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
 
 // ListSchedules implements backend.Scheduler.
 func (b *Backend) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, error) {
-	s := b.s
-	return b.schedules(ctx, "SELECT "+schedCols+" FROM "+s.name(tblSchedules)+" ORDER BY flow, name")
+	return b.schedules(ctx, "SELECT "+schedCols+" FROM {schedules} ORDER BY flow, name")
 }
 
 // FireDue implements backend.Scheduler: by the database's clock.
@@ -182,7 +179,7 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 	if err != nil {
 		return nil, err
 	}
-	q := "SELECT " + schedCols + " FROM " + s.name(tblSchedules) + " WHERE paused = 0 AND next_at > 0 AND next_at <= ? ORDER BY flow, name"
+	q := "SELECT " + schedCols + " FROM {schedules} WHERE paused = 0 AND next_at > 0 AND next_at <= ? ORDER BY flow, name"
 	args := []any{nanos(now)}
 	if n > 0 {
 		q += " LIMIT ?"
@@ -212,11 +209,7 @@ func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]backe
 // other (its turn at the gate, its retry), and answers how many it wrote.
 func (b *Backend) execSched(ctx context.Context, q string, args ...any) (n int64, err error) {
 	err = b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
-		res, err := x.tx.ExecContext(x.ctx, x.s.sql(q), args...)
-		if err != nil {
-			return err
-		}
-		n, err = res.RowsAffected()
+		n, err = x.exec(q, args...)
 		return err
 	})
 	return n, err
@@ -225,15 +218,14 @@ func (b *Backend) execSched(ctx context.Context, q string, args ...any) (n int64
 // Advance implements backend.Scheduler: one compare-and-set statement on
 // the next fire time.
 func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
-	s := b.s
-	q := "UPDATE " + s.name(tblSchedules) + " SET next_at = ? WHERE flow = ? AND name = ? AND next_at = ?"
+	q := "UPDATE {schedules} SET next_at = ? WHERE flow = ? AND name = ? AND next_at = ?"
 	args := []any{nanos(next), flow, name, nanos(prev)}
 	if !tick.IsZero() {
 		var last any
 		if run != "" {
 			last = string(run)
 		}
-		q = "UPDATE " + s.name(tblSchedules) + " SET next_at = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ? AND next_at = ?"
+		q = "UPDATE {schedules} SET next_at = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ? AND next_at = ?"
 		args = []any{nanos(next), nanos(tick), last, flow, name, nanos(prev)}
 	}
 	n, err := b.execSched(ctx, q, args...)
@@ -242,8 +234,7 @@ func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, ti
 
 // SetSchedulePaused implements backend.Scheduler.
 func (b *Backend) SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
-	s := b.s
-	n, err := b.execSched(ctx, "UPDATE "+s.name(tblSchedules)+" SET paused = ? WHERE flow = ? AND name = ?", boolInt(paused), flow, name)
+	n, err := b.execSched(ctx, "UPDATE {schedules} SET paused = ? WHERE flow = ? AND name = ?", boolInt(paused), flow, name)
 	if err == nil && n == 0 {
 		// SQLite counts a row whose value did not change; Postgres too. No
 		// row is a missing schedule.

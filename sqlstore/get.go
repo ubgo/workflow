@@ -34,7 +34,7 @@ func (b *Backend) GetTx(ctx context.Context, tx *sql.Tx, ref workflow.RunRef) (b
 func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (backend.RunRow, error) {
 	s := b.s
 	one := func(cond string, args ...any) (backend.RunRow, error) {
-		r, _, err := scanRowP(q.QueryRowContext(ctx, s.sql("SELECT "+s.rowCols()+" FROM "+s.name(tblRuns)+" r WHERE "+cond), args...))
+		r, _, err := scanRowP(q.QueryRowContext(ctx, s.sql("SELECT "+s.rowCols()+" FROM {runs} r WHERE "+cond), args...))
 		return r, err
 	}
 	var (

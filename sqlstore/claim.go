@@ -122,7 +122,7 @@ func (x *sqlTx) lockDue(ids []workflow.RunID, now time.Time, n int) ([]workflow.
 	}
 	s := x.s
 	args := padded(ids)
-	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id, "+lockCols+" FROM "+s.name(tblRuns)+" WHERE id IN ("+marks(len(args))+") AND claim_at <= ? ORDER BY rank, claim_at, id LIMIT ?"+s.skipLocked()),
+	rows, err := x.queryRows("SELECT id, "+lockCols+" FROM {runs} WHERE id IN ("+marks(len(args))+") AND claim_at <= ? ORDER BY rank, claim_at, id LIMIT ?"+s.skipLocked(),
 		append(args, nanos(now), n)...)
 	if err != nil {
 		return nil, err
@@ -204,7 +204,7 @@ func (e *unreadableError) Unwrap() error { return e.err }
 func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error {
 	s := b.s
 	var key, woken sql.NullString
-	if err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT blocked, woken FROM "+s.name(tblRuns)+" WHERE id = ?"), string(bad.run)).Scan(&key, &woken); err != nil {
+	if err := x.queryRow("SELECT blocked, woken FROM {runs} WHERE id = ?", string(bad.run)).Scan(&key, &woken); err != nil {
 		return err
 	}
 	if key.Valid { // woken for a slot it will not take: it leaves the key's line, and the next is woken
@@ -213,8 +213,8 @@ func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error 
 	if woken.Valid { // or a worker that died had taken it for one
 		x.wake[woken.String] = true
 	}
-	q := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = ?, blocked = NULL, woken = NULL, recheck_at = NULL WHERE id = ? AND claim_at IS NOT NULL")
-	if _, err := x.tx.ExecContext(x.ctx, q, nanos(now.Add(passOverFor)), string(bad.run)); err != nil {
+	q := "UPDATE {runs} SET claim_at = ?, blocked = NULL, woken = NULL, recheck_at = NULL WHERE id = ? AND claim_at IS NOT NULL"
+	if _, err := x.exec(q, nanos(now.Add(passOverFor)), string(bad.run)); err != nil {
 		return err
 	}
 	s.log.LogAttrs(x.ctx, slog.LevelWarn, "sqlstore: a claim passed over a run it cannot read",

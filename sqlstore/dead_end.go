@@ -38,8 +38,8 @@ func (b *Backend) finishOthers(ctx context.Context) ([]journal.Change, error) {
 	}
 	var wakes, dead int
 	err := s.single(ctx, laneClaim, func(ctx context.Context, q pooled) error {
-		return q.QueryRowContext(ctx, s.sql("SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM "+s.name(tblLimits)+" WHERE rewake = 1 LIMIT 1) w),"+
-			" (SELECT COUNT(*) FROM (SELECT 1 FROM "+s.name(tblRuns)+" WHERE dead_at <= ? ORDER BY dead_at LIMIT 1) d)"), nanos(s.clock.now())).Scan(&wakes, &dead)
+		return q.QueryRowContext(ctx, s.sql("SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM {limits} WHERE rewake = 1 LIMIT 1) w),"+
+			" (SELECT COUNT(*) FROM (SELECT 1 FROM {runs} WHERE dead_at <= ? ORDER BY dead_at LIMIT 1) d)"), nanos(s.clock.now())).Scan(&wakes, &dead)
 	})
 	if err != nil {
 		return nil, err
@@ -72,7 +72,7 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 		if err != nil {
 			return err
 		}
-		if ids, err = x.strings("SELECT id FROM "+s.name(tblRuns)+" WHERE dead_at <= ? ORDER BY dead_at, id LIMIT ?"+s.skipLocked(), nanos(now), deadMax); err != nil {
+		if ids, err = x.strings("SELECT id FROM {runs} WHERE dead_at <= ? ORDER BY dead_at, id LIMIT ?"+s.skipLocked(), nanos(now), deadMax); err != nil {
 			return err
 		}
 		if err := x.leaveOffers(ids); err != nil {
@@ -134,7 +134,7 @@ func (x *sqlTx) leaveOffers(ids []string) error {
 	for _, k := range keys {
 		x.freed(k)
 	}
-	_, err = x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+r+" SET woken = NULL"+in), stringArgs(ids)...)
+	_, err = x.exec("UPDATE "+r+" SET woken = NULL"+in, stringArgs(ids)...)
 	return err
 }
 
@@ -150,7 +150,7 @@ func (x *sqlTx) lookAgain(ids []string, at time.Time) error {
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	_, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET dead_at = ? WHERE id IN ("+marks(len(ids))+") AND dead_at IS NOT NULL"), args...)
+	_, err := x.exec("UPDATE {runs} SET dead_at = ? WHERE id IN ("+marks(len(ids))+") AND dead_at IS NOT NULL", args...)
 	return err
 }
 
@@ -160,6 +160,6 @@ func (x *sqlTx) waitLess() error {
 	if !x.s.pg() {
 		return nil
 	}
-	_, err := x.tx.ExecContext(x.ctx, "SET LOCAL lock_timeout = '"+deadWait+"'")
+	_, err := x.exec("SET LOCAL lock_timeout = '" + deadWait + "'")
 	return err
 }

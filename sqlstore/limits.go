@@ -70,9 +70,9 @@ func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 		err                 error
 	)
 	n, capped := c.max.N()
-	q := s.sql("SELECT max_runs, no_limit, by_code, held FROM " + s.name(tblLimits) + " WHERE key_hash = ?" + s.forUpdate())
+	q := "SELECT max_runs, no_limit, by_code, held FROM {limits} WHERE key_hash = ?" + s.forUpdate()
 	for {
-		err = x.tx.QueryRowContext(x.ctx, q, r.hash).Scan(&maxRuns, &none, &code, &r.held)
+		err = x.queryRow(q, r.hash).Scan(&maxRuns, &none, &code, &r.held)
 		if err == nil {
 			break
 		}
@@ -82,14 +82,14 @@ func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 		// A key's first row. Two first admissions may both find none: the
 		// insert that loses the race writes nothing, and the loop locks the
 		// winner's row once its transaction ends.
-		res, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblLimits)+" (key_hash, lkey, max_runs, no_limit, by_code, held, rewake) VALUES (?, ?, ?, ?, ?, 0, 0) ON CONFLICT (key_hash) DO NOTHING"),
+		made, err := x.exec("INSERT INTO {limits} (key_hash, lkey, max_runs, no_limit, by_code, held, rewake) VALUES (?, ?, ?, ?, ?, 0, 0) ON CONFLICT (key_hash) DO NOTHING",
 			r.hash, key, n, boolInt(!capped), boolInt(c.byCode))
 		if err != nil {
 			return r, err
 		}
-		if made, err := res.RowsAffected(); err != nil || made == 1 {
+		if made == 1 {
 			r.max = c.max
-			return r, err
+			return r, nil
 		}
 	}
 	r.max = backend.MaxRuns(int(maxRuns))
@@ -103,7 +103,7 @@ func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 		r.max, r.recapped = c.max, true
 		x.wake[r.hash] = true
 	}
-	_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET max_runs = ?, no_limit = ?, by_code = ? WHERE key_hash = ?"),
+	_, err = x.exec("UPDATE {limits} SET max_runs = ?, no_limit = ?, by_code = ? WHERE key_hash = ?",
 		n, boolInt(!capped), boolInt(c.byCode), r.hash)
 	return r, err
 }
@@ -114,14 +114,13 @@ func (x *sqlTx) nameLimits(run journal.RunID, keys []journal.LimitKey) error {
 		return nil
 	}
 	x.rows[run].named = true
-	s := x.s
 	last := map[string]journal.LimitKey{} // a key named twice is one, declared as the last of them (rename)
 	for _, k := range keys {
 		last[k.Key] = k
 	}
 	for _, name := range slices.Sorted(maps.Keys(last)) {
 		k := last[name]
-		_, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblRunLimits)+" (run, key_hash, lkey, max_runs, release_waiting, held, live) VALUES (?, ?, ?, ?, ?, 0, 1)"),
+		_, err := x.exec("INSERT INTO {run_limits} (run, key_hash, lkey, max_runs, release_waiting, held, live) VALUES (?, ?, ?, ?, ?, 0, 1)",
 			string(run), hashKey(k.Key), k.Key, k.Max, boolInt(k.ReleaseWhileWaiting))
 		if err != nil {
 			return err
@@ -139,11 +138,10 @@ type runLimit struct {
 
 // runLimits reads the keys a run names, by key hash.
 func (x *sqlTx) runLimits(run journal.RunID) (map[string]*runLimit, error) {
-	s := x.s
 	if !x.rows[run].named {
 		return map[string]*runLimit{}, nil
 	}
-	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT key_hash, lkey, max_runs, release_waiting, held FROM "+s.name(tblRunLimits)+" WHERE run = ?"), string(run))
+	rows, err := x.queryRows("SELECT key_hash, lkey, max_runs, release_waiting, held FROM {run_limits} WHERE run = ?", string(run))
 	if err != nil {
 		return nil, err
 	}
@@ -178,8 +176,7 @@ func (x *sqlTx) releaseSlots(run journal.RunID, parked bool) error {
 	if m.holds == 0 {
 		return nil
 	}
-	s := x.s
-	q := "SELECT key_hash FROM " + s.name(tblRunLimits) + " WHERE run = ? AND held = 1"
+	q := "SELECT key_hash FROM {run_limits} WHERE run = ? AND held = 1"
 	if parked {
 		q += " AND release_waiting = 1"
 	}
@@ -199,7 +196,7 @@ func (x *sqlTx) releaseSlots(run journal.RunID, parked bool) error {
 
 // giveBack returns one slot a run holds, now.
 func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
-	if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblLimits)+" SET held = held - 1 WHERE key_hash = ? AND held > 0"), hash); err != nil {
+	if _, err := x.exec("UPDATE {limits} SET held = held - 1 WHERE key_hash = ? AND held > 0", hash); err != nil {
 		return err
 	}
 	return x.dropSlot(run, hash)
@@ -208,7 +205,7 @@ func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
 // dropSlot is giveBack without the key's count.
 func (x *sqlTx) dropSlot(run journal.RunID, hash string) error {
 	x.freed(hash)
-	_, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRunLimits)+" SET held = 0 WHERE run = ? AND key_hash = ?"), string(run), hash)
+	_, err := x.exec("UPDATE {run_limits} SET held = 0 WHERE run = ? AND key_hash = ?", string(run), hash)
 	return err
 }
 
@@ -224,7 +221,7 @@ func (x *sqlTx) freed(hash string) {
 // running under it; the live index keeps the key's ended runs out of the
 // scan.
 func holdingSQL(s *Store) string {
-	return "SELECT COUNT(*) FROM " + s.name(tblRunLimits) + " l JOIN " + s.name(tblRuns) + " r ON r.id = l.run" +
+	return "SELECT COUNT(*) FROM {run_limits} l JOIN {runs} r ON r.id = l.run" +
 		" WHERE l.key_hash = ? AND l.live = 1 AND r.status NOT IN ('done', 'cancelled', 'failed', 'changed') AND (l.held = 1 OR r.status IN ('queued', 'running'))"
 }
 
@@ -241,7 +238,7 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, 
 	}
 	var maxRuns, none int64
 	err := s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
-		return q.QueryRowContext(ctx, s.sql("SELECT max_runs, no_limit FROM "+s.name(tblLimits)+" WHERE key_hash = ?"), h).Scan(&maxRuns, &none)
+		return q.QueryRowContext(ctx, s.sql("SELECT max_runs, no_limit FROM {limits} WHERE key_hash = ?"), h).Scan(&maxRuns, &none)
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -258,10 +255,10 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, 
 // of the index, so the runs that wait for the key cost nothing.
 func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend.RunRow, total int, err error) {
 	s := b.s
-	held := " FROM " + s.name(tblRunLimits) + " l WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1"
+	held := " FROM {run_limits} l WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1"
 	h := hashKey(key)
 	err = s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
-		if err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT COUNT(*)"+held), h).Scan(&total); err != nil || total == 0 || n < 1 {
+		if err := x.queryRow("SELECT COUNT(*)"+held, h).Scan(&total); err != nil || total == 0 || n < 1 {
 			return err
 		}
 		out, err = x.runRows("r.id IN (SELECT l.run"+held+") ORDER BY r.id LIMIT ?", h, n)
@@ -279,7 +276,7 @@ func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []backe
 	if after != "" {
 		last = hashKey(after)
 	}
-	next := s.sql("SELECT blocked FROM " + s.name(tblRuns) + " WHERE blocked > ? ORDER BY blocked LIMIT 1")
+	next := "SELECT blocked FROM {runs} WHERE blocked > ? ORDER BY blocked LIMIT 1"
 	err = s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
 		for len(out) < n {
 			keys, err := x.strings(next, last)
@@ -308,8 +305,8 @@ func (x *sqlTx) firstWaiter(hash string) (first []backend.RunRow, err error) {
 			return nil, err
 		}
 		for _, part := range parts {
-			rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT rank, wake_at, id FROM "+x.s.name(tblRuns)+
-				" WHERE blocked = ? AND paused = ? AND part = ? AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT 1"), hash, paused, part)
+			rows, err := x.queryRows("SELECT rank, wake_at, id FROM {runs}"+
+				" WHERE blocked = ? AND paused = ? AND part = ? AND wake_at IS NOT NULL ORDER BY rank, wake_at, id LIMIT 1", hash, paused, part)
 			if err != nil {
 				return nil, err
 			}
@@ -336,7 +333,7 @@ func (x *sqlTx) firstWaiter(hash string) (first []backend.RunRow, err error) {
 
 // runRows reads the rows of the runs that match, without a lock.
 func (x *sqlTx) runRows(cond string, args ...any) ([]backend.RunRow, error) {
-	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT "+x.s.rowCols()+" FROM "+x.s.name(tblRuns)+" r WHERE "+cond), args...)
+	rows, err := x.queryRows("SELECT "+x.s.rowCols()+" FROM {runs} r WHERE "+cond, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -68,7 +68,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := migrate.Auto(ctx, s.db, s.MigrateConfig(), s.Contribution()); err != nil {
 		return fmt.Errorf("sqlstore: migrate: %w", err)
 	}
-	q := s.sql("INSERT INTO " + s.name(tblMeta) + " (id, n) VALUES (1, 0) ON CONFLICT (id) DO NOTHING")
+	q := s.sql("INSERT INTO {meta} (id, n) VALUES (1, 0) ON CONFLICT (id) DO NOTHING")
 	if _, err := s.db.ExecContext(s.whole(ctx), q); err != nil {
 		return fmt.Errorf("sqlstore: migrate: %w", err)
 	}

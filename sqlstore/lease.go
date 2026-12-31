@@ -32,9 +32,9 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 			return err
 		}
 		end := nanos(now.Add(d))
-		q := s.sql("UPDATE " + s.name(tblRuns) + " SET lease_until = ?, dead_at = CASE WHEN cancel_asked = 1 THEN CAST(? AS BIGINT) END, wake_at = ?, claim_at = CASE WHEN paused = 0 AND cancel_asked = 0 AND " + s.notFull() + " THEN CAST(? AS BIGINT) END" +
-			" WHERE id = ? AND token = ? AND status = 'running' RETURNING cancel_asked, flow, holder")
-		err = x.tx.QueryRowContext(ctx, q, end, end, end, end, string(run), token).Scan(&cancel, &flow, &holder)
+		q := "UPDATE {runs} SET lease_until = ?, dead_at = CASE WHEN cancel_asked = 1 THEN CAST(? AS BIGINT) END, wake_at = ?, claim_at = " + s.claimWhileRunningSQL() +
+			" WHERE id = ? AND token = ? AND status = 'running' RETURNING cancel_asked, flow, holder"
+		err = x.queryRow(q, end, end, end, end, string(run), token).Scan(&cancel, &flow, &holder)
 		if errors.Is(err, sql.ErrNoRows) {
 			return b.lost(ctx, x, run)
 		}
@@ -62,8 +62,7 @@ func (x *sqlTx) leaseOver(id journal.RunID, now time.Time) bool {
 // there, or another lease holds it.
 func (b *Backend) lost(ctx context.Context, x *sqlTx, run workflow.RunID) error {
 	var n int
-	s := b.s
-	if err := x.tx.QueryRowContext(ctx, s.sql("SELECT COUNT(*) FROM "+s.name(tblRuns)+" WHERE id = ? AND pruned = 0"), string(run)).Scan(&n); err != nil {
+	if err := x.queryRow("SELECT COUNT(*) FROM {runs} WHERE id = ? AND pruned = 0", string(run)).Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 {
@@ -116,9 +115,8 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 // keyFree refuses a done run whose key another run holds now: a reset
 // would make two runs of one key.
 func (b *Backend) keyFree(x *sqlTx, st *journal.RunState) error {
-	s := b.s
 	var id string
-	err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT id FROM "+s.name(tblRuns)+" WHERE key_hash = ? AND id <> ?"), hashKey(st.Flow, st.Key), string(st.Run)).Scan(&id)
+	err := x.queryRow("SELECT id FROM {runs} WHERE key_hash = ? AND id <> ?", hashKey(st.Flow, st.Key), string(st.Run)).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil

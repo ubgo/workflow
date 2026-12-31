@@ -28,6 +28,10 @@ const (
 	tblLabels     = "run_labels"
 )
 
+// stems is every stem, for the "{stem}" of a statement (Store.sql).
+var stems = []string{tblRuns, tblRecords, tblMeta, tblFlows, tblNodes, tblLimits, tblRunLimits, tblPauses, tblSchedules,
+	tblBuckets, tblGroups, tblGroupParts, tblGroupEnds, tblGone, tblLabels}
+
 // tables is every table Migrate creates, in order.
 func tables() []decl.Table {
 	return []decl.Table{runsTable(), recordsTable(), metaTable(), flowsTable(), nodesTable(), limitsTable(), runLimitsTable(),

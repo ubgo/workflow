@@ -225,7 +225,7 @@ func (x *sqlTx) letGoBelow(id string) error {
 	if err := x.lockNoWait(tblRuns, "id", "parent = ? AND pruned = 0", id); err != nil {
 		return err
 	}
-	_, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET let_go = 1, prune_wait = NULL WHERE parent = ? AND pruned = 0"), id)
+	_, err := x.exec("UPDATE {runs} SET let_go = 1, prune_wait = NULL WHERE parent = ? AND pruned = 0", id)
 	return err
 }
 
@@ -236,7 +236,7 @@ func (x *sqlTx) mark(ids []string) error {
 		for i, id := range part {
 			args[i] = id
 		}
-		if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET prune_wait = 1 WHERE id IN ("+marks(len(part))+")"), args...); err != nil {
+		if _, err := x.exec("UPDATE {runs} SET prune_wait = 1 WHERE id IN ("+marks(len(part))+")", args...); err != nil {
 			return err
 		}
 	}
@@ -248,8 +248,8 @@ func (x *sqlTx) mark(ids []string) error {
 // it, or to the next prune.
 func (x *sqlTx) victims(status journal.RunStatus, before time.Time) ([]victim, error) {
 	s := x.s
-	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id, parent, made_by, keep_key, library, let_go, key_ref, ended_at FROM "+s.name(tblRuns)+
-		" WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY prune_wait, ended_at, id LIMIT ?"+s.skipLocked()), string(status), nanos(before), pruneRead)
+	rows, err := x.queryRows("SELECT id, parent, made_by, keep_key, library, let_go, key_ref, ended_at FROM {runs}"+
+		" WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY prune_wait, ended_at, id LIMIT ?"+s.skipLocked(), string(status), nanos(before), pruneRead)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +290,7 @@ func (x *sqlTx) presence(id sql.NullString, seen map[string]presence) (presence,
 	}
 	look := func(lock string) (bool, error) {
 		var one int
-		err := x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT 1 FROM "+x.s.name(tblRuns)+" WHERE id = ? AND pruned = 0"+lock), id.String).Scan(&one)
+		err := x.queryRow("SELECT 1 FROM {runs} WHERE id = ? AND pruned = 0"+lock, id.String).Scan(&one)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
@@ -330,12 +330,11 @@ var waiting = []string{
 // marked while the run that made it is there.
 func (x *sqlTx) deleteRun(v victim, makerThere bool) error {
 	s := x.s
-	r := s.name(tblRuns)
 	if err := x.leaveGone(v); err != nil {
 		return err
 	}
 	for _, t := range []string{tblRecords, tblRunLimits, tblLabels} {
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(t)+" WHERE run = ?"), v.id); err != nil {
+		if _, err := x.exec("DELETE FROM "+s.name(t)+" WHERE run = ?", v.id); err != nil {
 			return err
 		}
 	}
@@ -351,18 +350,18 @@ func (x *sqlTx) deleteRun(v victim, makerThere bool) error {
 		if makerThere { // it may ask for the key again
 			mark = 1
 		}
-		_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET pruned = 1, prune_wait = ?, ended_at = CASE WHEN key_until > ended_at THEN key_until ELSE ended_at END,"+
-			" state = ?, wake_at = NULL, claim_at = NULL WHERE id = ?"), mark, blob, v.id)
+		_, err = x.exec("UPDATE {runs} SET pruned = 1, prune_wait = ?, ended_at = CASE WHEN key_until > ended_at THEN key_until ELSE ended_at END,"+
+			" state = ?, wake_at = NULL, claim_at = NULL WHERE id = ?", mark, blob, v.id)
 		return err
 	}
-	_, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+r+" WHERE id = ?"), v.id)
+	_, err := x.exec("DELETE FROM {runs} WHERE id = ?", v.id)
 	return err
 }
 
 // keptState is the state blob a pruned run keeps beside its kept key.
 func (x *sqlTx) keptState(id string) ([]byte, error) {
 	var blob []byte
-	if err := x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT state FROM "+x.s.name(tblRuns)+" WHERE id = ?"), id).Scan(&blob); err != nil {
+	if err := x.queryRow("SELECT state FROM {runs} WHERE id = ?", id).Scan(&blob); err != nil {
 		return nil, err
 	}
 	var c core

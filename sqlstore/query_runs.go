@@ -71,7 +71,7 @@ func (f *runFilter) and(cond string, args ...any) {
 
 // matching is the filter of q and the conditions only.
 func (s *Store) matching(q backend.RunQuery, only []string) *runFilter {
-	f := &runFilter{from: s.name(tblRuns) + " r", id: "id", where: slices.Clone(only)}
+	f := &runFilter{from: "{runs} r", id: "id", where: slices.Clone(only)}
 	if q.Flow != "" {
 		f.and("flow = ?", q.Flow)
 	}
@@ -96,12 +96,12 @@ func (s *Store) matching(q backend.RunQuery, only []string) *runFilter {
 func (s *Store) byLabels(f *runFilter, labels map[string]string) {
 	for i, k := range slices.Sorted(maps.Keys(labels)) {
 		if i == 0 {
-			f.from = s.name(tblLabels) + " l JOIN " + s.name(tblRuns) + " r ON r.id = l.run"
+			f.from = "{run_labels} l JOIN {runs} r ON r.id = l.run"
 			f.id = "l.run"
 			f.and("l.name = ?", k)
 			f.and("l.value = ?", labels[k])
 		} else {
-			f.and("id IN (SELECT run FROM "+s.name(tblLabels)+" WHERE name = ? AND value = ?)", k, labels[k])
+			f.and("id IN (SELECT run FROM {run_labels} WHERE name = ? AND value = ?)", k, labels[k])
 		}
 	}
 }
@@ -109,7 +109,7 @@ func (s *Store) byLabels(f *runFilter, labels map[string]string) {
 // readFiltered reads the first n runs of f after the id, in the order of their ids.
 func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]backend.RunRow, error) {
 	where := append([]string{"pruned = 0", f.id + " > ?"}, f.where...)
-	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT "+x.s.rowCols()+" FROM "+f.from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+f.id+" LIMIT ?"),
+	rows, err := x.queryRows("SELECT "+x.s.rowCols()+" FROM "+f.from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+f.id+" LIMIT ?",
 		slices.Concat([]any{after}, f.args, []any{n})...)
 	if err != nil {
 		return nil, err
@@ -156,7 +156,7 @@ func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []work
 		return nil, nil
 	}
 	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
-		ids, err := x.strings("SELECT id FROM "+x.s.name(tblRuns)+" WHERE status = ? AND flow = ? AND pin = ? AND pruned = 0 ORDER BY ended_at DESC, id LIMIT ?",
+		ids, err := x.strings("SELECT id FROM {runs} WHERE status = ? AND flow = ? AND pin = ? AND pruned = 0 ORDER BY ended_at DESC, id LIMIT ?",
 			string(journal.RunDone), flow, pin, n)
 		for _, id := range ids {
 			out = append(out, workflow.RunID(id))

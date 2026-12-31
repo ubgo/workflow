@@ -35,7 +35,7 @@ func (b *Backend) pruneOld(ctx context.Context, req backend.PruneRequest) error 
 	for left > 0 && ctx.Err() == nil {
 		var ids []string
 		var ends []int64
-		err := s.query(ctx, "SELECT id, old_gen FROM "+s.name(tblRuns)+" WHERE old_gen >= ? AND old_gen < ? AND (old_gen > ? OR id > ?) ORDER BY old_gen, id LIMIT ?",
+		err := s.query(ctx, "SELECT id, old_gen FROM {runs} WHERE old_gen >= ? AND old_gen < ? AND (old_gen > ? OR id > ?) ORDER BY old_gen, id LIMIT ?",
 			[]any{at, nanos(req.Before), at, after, pruneRead}, func(rows *sql.Rows) error {
 				var id string
 				var end int64
@@ -81,7 +81,7 @@ const putOffFor = time.Hour
 func (b *Backend) putOff(ctx context.Context, id string, end int64, until time.Time) {
 	s := b.s
 	_ = s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
-		_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRuns)+" SET old_gen = ? WHERE id IN (SELECT id FROM "+s.name(tblRuns)+" WHERE id = ? AND old_gen = ?"+s.skipLocked()+")"),
+		_, err := x.exec("UPDATE {runs} SET old_gen = ? WHERE id IN (SELECT id FROM {runs} WHERE id = ? AND old_gen = ?"+s.skipLocked()+")",
 			nanos(until), id, end)
 		return err
 	}) // best effort: it is tried again at the next call then
@@ -145,13 +145,13 @@ func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, erro
 	for part := range slices.Chunk(groups, lockChunk) {
 		where, args := of(part)
 		for _, t := range []string{tblGroupEnds, tblGroupParts, tblGroups} {
-			if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(t)+" WHERE "+where), args...); err != nil {
+			if _, err := x.exec("DELETE FROM "+s.name(t)+" WHERE "+where, args...); err != nil {
 				return false, err
 			}
 		}
 	}
 	for part := range slices.Chunk(free, lockChunk) {
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRuns)+" SET let_go = 1, prune_wait = NULL WHERE id IN ("+marks(len(part))+") AND pruned = 0"), stringArgs(part)...); err != nil {
+		if _, err := x.exec("UPDATE {runs} SET let_go = 1, prune_wait = NULL WHERE id IN ("+marks(len(part))+") AND pruned = 0", stringArgs(part)...); err != nil {
 			return false, err
 		}
 	}
@@ -177,7 +177,7 @@ func (x *sqlTx) lockNoWait(table, col, where string, args ...any) error {
 
 // groupsOf are the hashes of the groups a run opened in the generations.
 func (x *sqlTx) groupsOf(run journal.RunID, instances []string) ([]string, error) {
-	groups, err := x.strings("SELECT grp FROM "+x.s.name(tblGroups)+" WHERE parent = ? ORDER BY grp_hash", string(run))
+	groups, err := x.strings("SELECT grp FROM {groups} WHERE parent = ? ORDER BY grp_hash", string(run))
 	if err != nil {
 		return nil, err
 	}
@@ -194,9 +194,8 @@ func (x *sqlTx) groupsOf(run journal.RunID, instances []string) ([]string, error
 // pruned ones. The plus: SQLite reads the children by parent, not every run by
 // pruned.
 func (x *sqlTx) belowAll(n int) string {
-	r := x.s.name(tblRuns)
-	return "WITH RECURSIVE below (id, status) AS (SELECT id, status FROM " + r + " WHERE id IN (" + marks(n) + ") AND pruned = 0" +
-		" UNION SELECT c.id, c.status FROM below b JOIN " + r + " c ON c.parent = b.id WHERE +c.pruned = 0)"
+	return "WITH RECURSIVE below (id, status) AS (SELECT id, status FROM {runs} WHERE id IN (" + marks(n) + ") AND pruned = 0" +
+		" UNION SELECT c.id, c.status FROM below b JOIN {runs} c ON c.parent = b.id WHERE +c.pruned = 0)"
 }
 
 // allFinal reports whether every one of the runs, and every run below them, is
@@ -222,8 +221,8 @@ func (x *sqlTx) gaveBack(ids []journal.RunID) (bool, error) {
 		has = "position(CAST(? AS bytea) in %s) > 0"
 	}
 	for part := range slices.Chunk(ids, lockChunk) {
-		some, err := x.strings(x.belowAll(len(part))+" SELECT b.id FROM below b WHERE EXISTS (SELECT 1 FROM "+s.name(tblRecords)+" c WHERE c.run = b.id AND "+strings.Replace(has, "%s", "c.data", 1)+
-			") OR EXISTS (SELECT 1 FROM "+s.name(tblRuns)+" r WHERE r.id = b.id AND "+strings.Replace(has, "%s", "r.state", 1)+")",
+		some, err := x.strings(x.belowAll(len(part))+" SELECT b.id FROM below b WHERE EXISTS (SELECT 1 FROM {records} c WHERE c.run = b.id AND "+strings.Replace(has, "%s", "c.data", 1)+
+			") OR EXISTS (SELECT 1 FROM {runs} r WHERE r.id = b.id AND "+strings.Replace(has, "%s", "r.state", 1)+")",
 			append(runArgs(part), []byte(`"compensates":`), []byte(`"gaveBack":`))...)
 		if err != nil {
 			return false, err

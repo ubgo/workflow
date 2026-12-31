@@ -31,7 +31,7 @@ func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 		}
 		err = b.s.inTxKeyedLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
 			var flowWithin int64
-			err := x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT COALESCE(MAX(live_within), 0) FROM "+x.s.name(tblFlows)+" WHERE name = ?"), name).Scan(&flowWithin)
+			err := x.queryRow("SELECT COALESCE(MAX(live_within), 0) FROM {flows} WHERE name = ?", name).Scan(&flowWithin)
 			if err != nil {
 				return err
 			}
@@ -66,7 +66,7 @@ func (b *Backend) heartbeatNotDue(flow, node string, versions []backend.ServedVe
 // Leave implements backend.NodeKeeper.
 func (b *Backend) Leave(ctx context.Context, node string) error {
 	err := b.s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
-		_, err := x.tx.ExecContext(x.ctx, x.s.sql("DELETE FROM "+x.s.name(tblNodes)+" WHERE node = ?"), node)
+		_, err := x.exec("DELETE FROM {flow_nodes} WHERE node = ?", node)
 		return err
 	})
 	if err != nil {
@@ -86,7 +86,7 @@ func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backen
 	if err != nil {
 		return nil, err
 	}
-	err = s.query(ctx, "SELECT flow, node, seen, served FROM "+s.name(tblNodes)+" WHERE seen >= ? ORDER BY node, flow", []any{nanos(now.Add(-within))}, func(rows *sql.Rows) error {
+	err = s.query(ctx, "SELECT flow, node, seen, served FROM {flow_nodes} WHERE seen >= ? ORDER BY node, flow", []any{nanos(now.Add(-within))}, func(rows *sql.Rows) error {
 		var (
 			flow, node, served string
 			at                 int64
@@ -128,8 +128,7 @@ type seenNode struct {
 
 // nodes reads every node row of a flow.
 func (x *sqlTx) nodes(flow string) ([]nodeRow, error) {
-	s := x.s
-	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT node, seen, served FROM "+s.name(tblNodes)+" WHERE flow = ? ORDER BY node"), flow)
+	rows, err := x.queryRows("SELECT node, seen, served FROM {flow_nodes} WHERE flow = ? ORDER BY node", flow)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +144,7 @@ func (x *sqlTx) nodes(flow string) ([]nodeRow, error) {
 	return out, rows.Err()
 }
 
-func scanNode(sc interface{ Scan(...any) error }) (nodeRow, error) {
+func scanNode(sc scanner) (nodeRow, error) {
 	var (
 		n      nodeRow
 		seen   int64
@@ -252,22 +251,19 @@ func (x *sqlTx) serve(name string, f backend.ServedFlow, served string, req back
 // upsertNode writes a node's time and versions on a flow.
 func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string, liveWithin time.Duration) error {
 	s := x.s
-	res, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblNodes)+" SET seen = ?, served = ? WHERE flow = ? AND node = ?"), nanos(now), served, flow, node)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n > 0 {
+	n, err := x.exec("UPDATE {flow_nodes} SET seen = ?, served = ? WHERE flow = ? AND node = ?", nanos(now), served, flow, node)
+	if err != nil || n > 0 {
 		return err
 	}
 	// A new node of the flow: forget the rows of nodes not seen for the
 	// node-rows window, so the rows every claim reads stay the nodes of
 	// that window, not every process that ever served the flow (6.9).
 	keep := max(s.nodeRows, 4*liveWithin)
-	if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblNodes)+" WHERE flow = ? AND seen < ?"), flow, nanos(now.Add(-keep))); err != nil {
+	if _, err := x.exec("DELETE FROM {flow_nodes} WHERE flow = ? AND seen < ?", flow, nanos(now.Add(-keep))); err != nil {
 		return err
 	}
 	// A heartbeat does not hold the flow's row, so the same node may be new twice.
-	_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblNodes)+" (flow, node, seen, served) VALUES (?, ?, ?, ?) ON CONFLICT (flow, node) DO UPDATE SET seen = excluded.seen, served = excluded.served"), flow, node, nanos(now), served)
+	_, err = x.exec("INSERT INTO {flow_nodes} (flow, node, seen, served) VALUES (?, ?, ?, ?) ON CONFLICT (flow, node) DO UPDATE SET seen = excluded.seen, served = excluded.served", flow, node, nanos(now), served)
 	return err
 }
 
@@ -283,8 +279,7 @@ func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
 	if ok && b.s.clock.now().Sub(last.at) < renewGap(last) {
 		return nil
 	}
-	s := b.s
-	_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblNodes)+" SET seen = ? WHERE flow = ? AND node = ?"), nanos(now), flow, node)
+	_, err := x.exec("UPDATE {flow_nodes} SET seen = ? WHERE flow = ? AND node = ?", nanos(now), flow, node)
 	return err
 }
 
@@ -308,8 +303,8 @@ func (b *Backend) renewedAt(flow, node string) {
 func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]backend.ServedFlow, error) {
 	s := b.s
 	out := map[string][]backend.ServedFlow{}
-	err := s.query(ctx, "SELECT n.node, n.seen, n.served, n.flow, f.live_within FROM "+s.name(tblNodes)+" n JOIN "+
-		s.name(tblFlows)+" f ON f.name = n.flow", nil, func(rows *sql.Rows) error {
+	err := s.query(ctx, "SELECT n.node, n.seen, n.served, n.flow, f.live_within FROM {flow_nodes} n JOIN "+
+		"{flows} f ON f.name = n.flow", nil, func(rows *sql.Rows) error {
 		var (
 			n            nodeRow
 			seen, within int64

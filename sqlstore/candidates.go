@@ -27,7 +27,6 @@ import (
 // as with none (6.9); a due run at a pin no body here runs is never read
 // either. The parts' rows are merged by rank, due time and id.
 func (b *Backend) candidates(x *sqlTx, req backend.ClaimRequest, now time.Time, n int) ([]workflow.RunID, error) {
-	s := b.s
 	queues := slices.Clone(req.Queues)
 	if len(queues) == 0 {
 		var err error
@@ -38,8 +37,8 @@ func (b *Backend) candidates(x *sqlTx, req backend.ClaimRequest, now time.Time, 
 	slices.Sort(queues)
 	queues = slices.Compact(queues)
 	flows := servedFlows(req)
-	rng := s.sql("SELECT id, claim_at FROM " + s.name(tblRuns) + " WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ?" +
-		" ORDER BY claim_at, id LIMIT ?")
+	rng := "SELECT id, claim_at FROM {runs} WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ?" +
+		" ORDER BY claim_at, id LIMIT ?"
 	var got []candidate
 	for _, q := range queues {
 		needs, err := x.distinct("needs", "queue = ?", []any{q})
@@ -64,7 +63,7 @@ func (b *Backend) candidates(x *sqlTx, req backend.ClaimRequest, now time.Time, 
 						return nil, err
 					}
 					for _, p := range pins {
-						rows, err := x.tx.QueryContext(x.ctx, rng, q, nv, f.name, r, p, nanos(now), n)
+						rows, err := x.queryRows(rng, q, nv, f.name, r, p, nanos(now), n)
 						if err != nil {
 							return nil, err
 						}
@@ -130,15 +129,14 @@ func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
 // that probes it once per value (a loose index scan), however many rows each
 // value has.
 func distinctOf[T any](x *sqlTx, col, cond string, args []any) ([]T, error) {
-	s := x.s
-	from := " FROM " + s.name(tblRuns) + " WHERE "
+	from := " FROM {runs} WHERE "
 	if cond != "" {
 		from += cond + " AND "
 	}
 	first := strings.TrimSuffix(strings.TrimSuffix(from, " AND "), " WHERE ")
-	q := s.sql("WITH RECURSIVE d(v) AS (SELECT * FROM (SELECT " + col + first + " ORDER BY " + col + " LIMIT 1) a UNION ALL SELECT (SELECT " + col + from + col + " > d.v ORDER BY " + col +
-		" LIMIT 1) FROM d WHERE d.v IS NOT NULL) SELECT v FROM d WHERE v IS NOT NULL ORDER BY v")
-	rows, err := x.tx.QueryContext(x.ctx, q, slices.Concat(args, args)...)
+	q := "WITH RECURSIVE d(v) AS (SELECT * FROM (SELECT " + col + first + " ORDER BY " + col + " LIMIT 1) a UNION ALL SELECT (SELECT " + col + from + col + " > d.v ORDER BY " + col +
+		" LIMIT 1) FROM d WHERE d.v IS NOT NULL) SELECT v FROM d WHERE v IS NOT NULL ORDER BY v"
+	rows, err := x.queryRows(q, slices.Concat(args, args)...)
 	if err != nil {
 		return nil, err
 	}

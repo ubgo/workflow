@@ -67,8 +67,8 @@ func (x *sqlTx) lockGroup(g *groupRow) error { return g.gone(x.readGroup(g, x.fo
 
 func (x *sqlTx) readGroup(g *groupRow, lock string) error {
 	var closed int64
-	q := x.s.sql("SELECT size, parts, filled, closed FROM " + x.s.name(tblGroups) + " WHERE parent = ? AND grp_hash = ?" + lock)
-	err := x.tx.QueryRowContext(x.ctx, q, string(g.parent), g.hash).Scan(&g.size, &g.parts, &g.filled, &closed)
+	q := "SELECT size, parts, filled, closed FROM {groups} WHERE parent = ? AND grp_hash = ?" + lock
+	err := x.queryRow(q, string(g.parent), g.hash).Scan(&g.size, &g.parts, &g.filled, &closed)
 	g.closed = closed == 1
 	return err
 }
@@ -76,8 +76,8 @@ func (x *sqlTx) readGroup(g *groupRow, lock string) error {
 // lockPart locks the part that counts index.
 func (x *sqlTx) lockPart(g groupRow, index int) error {
 	var part int
-	q := x.s.sql("SELECT part FROM " + x.s.name(tblGroupParts) + " WHERE parent = ? AND grp_hash = ? AND part = ?" + x.forUpdate())
-	return g.gone(x.tx.QueryRowContext(x.ctx, q, string(g.parent), g.hash, index%g.parts).Scan(&part))
+	q := "SELECT part FROM {group_parts} WHERE parent = ? AND grp_hash = ? AND part = ?" + x.forUpdate()
+	return g.gone(x.queryRow(q, string(g.parent), g.hash, index%g.parts).Scan(&part))
 }
 
 // OpenGroup implements journal.GroupTx. The parent's row is locked by the
@@ -88,7 +88,7 @@ func (x *sqlTx) OpenGroup(parent journal.RunID, group string, size int) error {
 		return err // opened already, or a failed read
 	}
 	h, parts := hashKey(group), partsOf(size)
-	if _, err := x.tx.ExecContext(x.ctx, x.s.sql("INSERT INTO "+x.s.name(tblGroups)+" (parent, grp_hash, grp, size, parts, filled, closed) VALUES (?, ?, ?, ?, ?, 0, 0)"),
+	if _, err := x.exec("INSERT INTO {groups} (parent, grp_hash, grp, size, parts, filled, closed) VALUES (?, ?, ?, ?, ?, 0, 0)",
 		string(parent), h, group, size, parts); err != nil {
 		return err
 	}
@@ -100,8 +100,8 @@ func (x *sqlTx) OpenGroup(parent journal.RunID, group string, size int) error {
 		}
 		args = append(args, string(parent), h, i, n)
 	}
-	_, err = x.tx.ExecContext(x.ctx, x.s.sql("INSERT INTO "+x.s.name(tblGroupParts)+" (parent, grp_hash, part, size, ended) VALUES "+
-		strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, 0), ", parts), ", ")), args...)
+	_, err = x.exec("INSERT INTO {group_parts} (parent, grp_hash, part, size, ended) VALUES "+
+		strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?, 0), ", parts), ", "), args...)
 	return err
 }
 
@@ -123,13 +123,8 @@ func (x *sqlTx) EndChild(parent journal.RunID, group string, e journal.GroupChil
 	if err != nil {
 		return false, err
 	}
-	s := x.s
-	res, err := x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblGroupEnds)+" (parent, grp_hash, idx, src, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (parent, grp_hash, idx) DO NOTHING"),
+	n, err := x.exec("INSERT INTO {group_ends} (parent, grp_hash, idx, src, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (parent, grp_hash, idx) DO NOTHING",
 		string(parent), g.hash, e.Index, e.From, data)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
 	if err != nil {
 		return false, err
 	}
@@ -137,10 +132,10 @@ func (x *sqlTx) EndChild(parent journal.RunID, group string, e journal.GroupChil
 		return false, x.replaceEnd(g, e, data) // the index was counted already
 	}
 	var size, ended int
-	err = x.tx.QueryRowContext(x.ctx, s.sql("UPDATE "+s.name(tblGroupParts)+" SET ended = ended + 1 WHERE parent = ? AND grp_hash = ? AND part = ? RETURNING size, ended"),
+	err = x.queryRow("UPDATE {group_parts} SET ended = ended + 1 WHERE parent = ? AND grp_hash = ? AND part = ? RETURNING size, ended",
 		string(parent), g.hash, e.Index%g.parts).Scan(&size, &ended)
 	if errors.Is(err, sql.ErrNoRows) { // a prune took the parent since the read: nothing of its group stays
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblGroupEnds)+" WHERE parent = ? AND grp_hash = ? AND idx = ?"), string(parent), g.hash, e.Index); err != nil {
+		if _, err := x.exec("DELETE FROM {group_ends} WHERE parent = ? AND grp_hash = ? AND idx = ?", string(parent), g.hash, e.Index); err != nil {
 			return false, err
 		}
 	}
@@ -148,7 +143,7 @@ func (x *sqlTx) EndChild(parent journal.RunID, group string, e journal.GroupChil
 		return false, g.gone(err)
 	}
 	var closed int64
-	err = x.tx.QueryRowContext(x.ctx, s.sql("UPDATE "+s.name(tblGroups)+" SET filled = filled + 1, closed = CASE WHEN filled + 1 = parts THEN 1 ELSE 0 END WHERE parent = ? AND grp_hash = ? RETURNING closed"),
+	err = x.queryRow("UPDATE {groups} SET filled = filled + 1, closed = CASE WHEN filled + 1 = parts THEN 1 ELSE 0 END WHERE parent = ? AND grp_hash = ? RETURNING closed",
 		string(parent), g.hash).Scan(&closed)
 	return closed == 1, err
 }
@@ -162,7 +157,7 @@ func (x *sqlTx) replaceEnd(g groupRow, e journal.GroupChildEnd, data []byte) err
 	if err := x.lockGroup(&g); err != nil || g.closed {
 		return err
 	}
-	_, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblGroupEnds)+" SET src = ?, data = ? WHERE parent = ? AND grp_hash = ? AND idx = ? AND src <> ?"),
+	_, err := x.exec("UPDATE {group_ends} SET src = ?, data = ? WHERE parent = ? AND grp_hash = ? AND idx = ? AND src <> ?",
 		e.From, data, string(g.parent), g.hash, e.Index, e.From)
 	return err
 }
@@ -179,21 +174,17 @@ func (x *sqlTx) TakeBackEnd(parent journal.RunID, group string, index int) error
 	if err := x.lockGroup(&g); err != nil || g.closed {
 		return err
 	}
-	s := x.s
-	res, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblGroupEnds)+" WHERE parent = ? AND grp_hash = ? AND idx = ?"), string(parent), g.hash, index)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
+	n, err := x.exec("DELETE FROM {group_ends} WHERE parent = ? AND grp_hash = ? AND idx = ?", string(parent), g.hash, index)
+	if err != nil || n == 0 {
 		return err
 	}
 	var size, ended int
-	err = x.tx.QueryRowContext(x.ctx, s.sql("UPDATE "+s.name(tblGroupParts)+" SET ended = ended - 1 WHERE parent = ? AND grp_hash = ? AND part = ? RETURNING size, ended"),
+	err = x.queryRow("UPDATE {group_parts} SET ended = ended - 1 WHERE parent = ? AND grp_hash = ? AND part = ? RETURNING size, ended",
 		string(parent), g.hash, index%g.parts).Scan(&size, &ended)
 	if err != nil || ended < size-1 {
 		return err // the part was not full
 	}
-	_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblGroups)+" SET filled = filled - 1 WHERE parent = ? AND grp_hash = ?"), string(parent), g.hash)
+	_, err = x.exec("UPDATE {groups} SET filled = filled - 1 WHERE parent = ? AND grp_hash = ?", string(parent), g.hash)
 	return err
 }
 
@@ -206,7 +197,7 @@ func (x *sqlTx) GroupEnds(parent journal.RunID, group string) ([]journal.ChildEn
 	if err != nil {
 		return nil, err
 	}
-	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT data FROM "+x.s.name(tblGroupEnds)+" WHERE parent = ? AND grp_hash = ?"), string(parent), g.hash)
+	rows, err := x.queryRows("SELECT data FROM {group_ends} WHERE parent = ? AND grp_hash = ?", string(parent), g.hash)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +226,7 @@ func (x *sqlTx) groupsFree(run string) (bool, error) {
 	for _, t := range []string{tblGroupParts, tblGroups} {
 		from := " FROM " + x.s.name(t) + " WHERE parent = ?"
 		var all int
-		if err := x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT COUNT(*)"+from), run).Scan(&all); err != nil {
+		if err := x.queryRow("SELECT COUNT(*)"+from, run).Scan(&all); err != nil {
 			return false, err
 		}
 		if all == 0 {
@@ -251,7 +242,7 @@ func (x *sqlTx) groupsFree(run string) (bool, error) {
 // pruneGroups deletes the groups a pruned run opened.
 func (x *sqlTx) pruneGroups(run string) error {
 	for _, t := range []string{tblGroupEnds, tblGroupParts, tblGroups} {
-		if _, err := x.tx.ExecContext(x.ctx, x.s.sql("DELETE FROM "+x.s.name(t)+" WHERE parent = ?"), run); err != nil {
+		if _, err := x.exec("DELETE FROM "+x.s.name(t)+" WHERE parent = ?", run); err != nil {
 			return err
 		}
 	}

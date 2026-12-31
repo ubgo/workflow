@@ -43,7 +43,7 @@ func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]stri
 	var parts []string
 	var args []any
 	for i, st := range unended {
-		parts = append(parts, "SELECT id FROM (SELECT id FROM "+x.s.name(tblRuns)+" WHERE status >= ? AND status <= ? AND flow = ? AND pin = ? AND pruned = 0"+cond+" AND id > ? ORDER BY status, flow, pin, id LIMIT ?) s"+strconv.Itoa(i))
+		parts = append(parts, "SELECT id FROM (SELECT id FROM {runs} WHERE status >= ? AND status <= ? AND flow = ? AND pin = ? AND pruned = 0"+cond+" AND id > ? ORDER BY status, flow, pin, id LIMIT ?) s"+strconv.Itoa(i))
 		args = append(args, st, st, flow, pin, after, n)
 	}
 	return x.strings(strings.Join(parts, " UNION ALL ")+" ORDER BY id LIMIT ?", append(args, n)...)

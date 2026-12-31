@@ -13,17 +13,16 @@ import (
 // leaveGone leaves a goneTable row for a run about to be pruned that others
 // point at.
 func (x *sqlTx) leaveGone(v victim) error {
-	s := x.s
 	for _, cond := range waiting {
 		var id string
-		err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT id FROM "+s.name(tblRuns)+" WHERE "+cond), v.id, 1).Scan(&id)
+		err := x.queryRow("SELECT id FROM {runs} WHERE "+cond, v.id, 1).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblGone)+" (run, ended_at) VALUES (?, ?) ON CONFLICT (run) DO NOTHING"), v.id, v.ended)
+		_, err = x.exec("INSERT INTO {gone} (run, ended_at) VALUES (?, ?) ON CONFLICT (run) DO NOTHING", v.id, v.ended)
 		return err
 	}
 	return nil
@@ -58,9 +57,8 @@ func (b *Backend) tellAll(ctx context.Context) (told bool, err error) {
 // the row is deleted.
 func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 	s := x.s
-	r := s.name(tblRuns)
 	var ended int64
-	err = x.tx.QueryRowContext(x.ctx, s.sql("SELECT run, ended_at FROM "+s.name(tblGone)+" WHERE run > ? ORDER BY run LIMIT 1"+s.skipLocked()), after).Scan(&gone, &ended)
+	err = x.queryRow("SELECT run, ended_at FROM {gone} WHERE run > ? ORDER BY run LIMIT 1"+s.skipLocked(), after).Scan(&gone, &ended)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, nil
 	}
@@ -72,13 +70,13 @@ func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 	sets[1] = "key_until = ?, prune_wait = CASE WHEN pruned = 1 THEN NULL ELSE prune_wait END, ended_at = CASE WHEN pruned = 1 AND ended_at < ? THEN ? ELSE ended_at END"
 	left := false
 	for i, cond := range waiting {
-		ids, err := x.strings("SELECT id FROM "+r+" WHERE "+cond+s.skipLocked(), gone, pruneRead)
+		ids, err := x.strings("SELECT id FROM {runs} WHERE "+cond+s.skipLocked(), gone, pruneRead)
 		if err != nil {
 			return "", 0, err
 		}
 		if len(ids) == 0 {
 			var id string
-			err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT id FROM "+r+" WHERE "+cond), gone, 1).Scan(&id)
+			err := x.queryRow("SELECT id FROM {runs} WHERE "+cond, gone, 1).Scan(&id)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return "", 0, err
 			}
@@ -92,7 +90,7 @@ func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 		for _, id := range ids {
 			args = append(args, id)
 		}
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET "+sets[i]+" WHERE id IN ("+marks(len(ids))+")"), args...); err != nil {
+		if _, err := x.exec("UPDATE {runs} SET "+sets[i]+" WHERE id IN ("+marks(len(ids))+")", args...); err != nil {
 			return "", 0, err
 		}
 		n += len(ids)
@@ -100,7 +98,7 @@ func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 	if n > 0 || left {
 		return gone, n, nil
 	}
-	_, err = x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblGone)+" WHERE run = ?"), gone)
+	_, err = x.exec("DELETE FROM {gone} WHERE run = ?", gone)
 	return gone, 0, err
 }
 
@@ -113,8 +111,7 @@ func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 // left for the next prune.
 func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 	s := x.s
-	r := s.name(tblRuns)
-	q := "SELECT id FROM " + r + " WHERE pruned = 1 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY prune_wait, ended_at, id LIMIT ?" + s.skipLocked()
+	q := "SELECT id FROM {runs} WHERE pruned = 1 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY prune_wait, ended_at, id LIMIT ?" + s.skipLocked()
 	gone := 0
 	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
 		if gone >= n {
@@ -129,11 +126,10 @@ func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 			for i, id := range part {
 				args[i] = id
 			}
-			res, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+r+" WHERE id IN ("+marks(len(part))+") AND NOT EXISTS (SELECT 1 FROM "+s.name(tblGone)+")"), args...)
+			k, err := x.exec("DELETE FROM {runs} WHERE id IN ("+marks(len(part))+") AND NOT EXISTS (SELECT 1 FROM {gone})", args...)
 			if err != nil {
 				return gone, err
 			}
-			k, _ := res.RowsAffected()
 			gone += int(k)
 		}
 	}
@@ -147,21 +143,20 @@ func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 // the latest of its key, for the next prune, since a prune never waits.
 func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
 	s := x.s
-	r := s.name(tblRuns)
-	latest, err := x.strings("SELECT id FROM "+r+" WHERE key_hash = ?", ref)
+	latest, err := x.strings("SELECT id FROM {runs} WHERE key_hash = ?", ref)
 	if err == nil && len(latest) == 0 {
-		latest, err = x.strings("SELECT id FROM "+r+" WHERE key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", ref)
+		latest, err = x.strings("SELECT id FROM {runs} WHERE key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", ref)
 	}
 	if err != nil || len(latest) == 0 || latest[0] != id { // none: the latest went before, and took the key's side with it
 		return err == nil, err
 	}
 	const olds = " WHERE key_ref = ? AND key_hash IS NULL"
-	all, err := x.strings("SELECT id FROM "+r+olds, ref)
+	all, err := x.strings("SELECT id FROM {runs}"+olds, ref)
 	if err != nil {
 		return false, err
 	}
 	if s.pg() { // these alone: a later run of the key keeps its side
-		mine, err := x.strings("SELECT id FROM "+r+olds+s.skipLocked(), ref)
+		mine, err := x.strings("SELECT id FROM {runs}"+olds+s.skipLocked(), ref)
 		if err != nil {
 			return false, err
 		}
@@ -176,7 +171,7 @@ func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
 		for i, id := range part {
 			args[i] = id
 		}
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET key_ref = NULL WHERE id IN ("+marks(len(part))+")"), args...); err != nil {
+		if _, err := x.exec("UPDATE {runs} SET key_ref = NULL WHERE id IN ("+marks(len(part))+")", args...); err != nil {
 			return false, err
 		}
 	}

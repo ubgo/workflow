@@ -251,18 +251,18 @@ func rowOf(st *journal.RunState, m *rowMeta) backend.RunRow {
 // (scanRow). The last is the text of the key the run waits for.
 func (s *Store) rowCols() string {
 	return "r.id, r.flow, r.run_key, r.keep_key, r.library, r.status, r.queue, r.rank, r.lease_until, r.holder, r.source, r.tick, r.pruned, r.state," +
-		" (SELECT k.lkey FROM " + s.name(tblLimits) + " k WHERE k.key_hash = r.blocked)"
+		" (SELECT k.lkey FROM {limits} k WHERE k.key_hash = r.blocked)"
 }
 
 // scanRow reads one row of rowCols into a RunRow, from the state blob
 // without its records.
-func scanRow(sc interface{ Scan(...any) error }) (backend.RunRow, error) {
+func scanRow(sc scanner) (backend.RunRow, error) {
 	r, _, err := scanRowP(sc)
 	return r, err
 }
 
 // scanRowP is scanRow that also says whether the row is a pruned kept key.
-func scanRowP(sc interface{ Scan(...any) error }) (backend.RunRow, bool, error) {
+func scanRowP(sc scanner) (backend.RunRow, bool, error) {
 	var (
 		r                    backend.RunRow
 		id, status           string

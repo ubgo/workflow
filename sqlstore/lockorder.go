@@ -132,7 +132,7 @@ func (x *sqlTx) byParent(ids []journal.RunID) (map[string][]string, error) {
 		for i, id := range part {
 			args[i] = string(id)
 		}
-		rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT id, parent FROM "+x.s.name(tblRuns)+" WHERE id IN ("+marks(len(part))+") AND parent IS NOT NULL"), args...)
+		rows, err := x.queryRows("SELECT id, parent FROM {runs} WHERE id IN ("+marks(len(part))+") AND parent IS NOT NULL", args...)
 		if err != nil {
 			return nil, err
 		}
@@ -162,8 +162,8 @@ func (x *sqlTx) eachChild(parents []string, fn func(id, status string)) error {
 		for i, id := range part {
 			args[i] = id
 		}
-		rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT id, status FROM "+x.s.name(tblRuns)+" WHERE parent IN ("+
-			strings.TrimSuffix(strings.Repeat("?, ", len(part)), ", ")+") AND status NOT IN ('done', 'cancelled') AND pruned = 0"), args...)
+		rows, err := x.queryRows("SELECT id, status FROM {runs} WHERE parent IN ("+
+			strings.TrimSuffix(strings.Repeat("?, ", len(part)), ", ")+") AND status NOT IN ('done', 'cancelled') AND pruned = 0", args...)
 		if err != nil {
 			return err
 		}
@@ -270,7 +270,7 @@ func (x *sqlTx) lockRuns(ids []journal.RunID) error {
 	for i, id := range ids {
 		names[i], x.locked[id] = string(id), true
 	}
-	return x.lockIDs("SELECT id FROM "+x.s.name(tblRuns)+" WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), names)
+	return x.lockIDs("SELECT id FROM {runs} WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), names)
 }
 
 // lockIDs runs a locking select over ids, sorted, in chunks; q holds one
@@ -287,7 +287,7 @@ func (x *sqlTx) lockIDs(q string, ids []string) error {
 		for i, id := range part {
 			marks[i], args[i] = "?", id
 		}
-		rows, err := x.tx.QueryContext(x.ctx, x.s.sql(strings.Replace(q, "%s", strings.Join(marks, ", "), 1)), args...)
+		rows, err := x.queryRows(strings.Replace(q, "%s", strings.Join(marks, ", "), 1), args...)
 		if err != nil {
 			return err
 		}
@@ -323,7 +323,7 @@ func (x *sqlTx) lockChildren(runs []backend.NewRun) error {
 		for i, h := range part {
 			args[i] = h
 		}
-		ids, err := x.strings("SELECT id FROM "+x.s.name(tblRuns)+" WHERE key_hash IN ("+marks(len(part))+") AND pruned = 0", args...)
+		ids, err := x.strings("SELECT id FROM {runs} WHERE key_hash IN ("+marks(len(part))+") AND pruned = 0", args...)
 		if err != nil {
 			return err
 		}

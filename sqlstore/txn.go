@@ -303,7 +303,7 @@ func (x *sqlTx) notifyDue() error {
 		return nil
 	}
 	x.due = false
-	_, err := x.tx.ExecContext(x.ctx, "SELECT pg_notify($1, '')", x.s.WakeChannel())
+	_, err := x.exec("SELECT pg_notify($1, '')", x.s.WakeChannel())
 	return err
 }
 

@@ -83,7 +83,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 	if ended := st.Status.Stopped(); !m.created && ended != m.ended {
 		// the run stopped, or a resume or reset made it live again: its limit rows follow
 		if m.named {
-			if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRunLimits)+" SET live = ? WHERE run = ?"), boolInt(!ended), string(st.Run)); err != nil {
+			if _, err := x.exec("UPDATE {run_limits} SET live = ? WHERE run = ?", boolInt(!ended), string(st.Run)); err != nil {
 				return err
 			}
 		}
@@ -115,7 +115,7 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 		if err := x.keepRow(row, len(blob)); err != nil {
 			return err
 		}
-	} else if _, err := x.tx.ExecContext(x.ctx, x.s.sql(q), row.vals...); err != nil {
+	} else if _, err := x.exec(q, row.vals...); err != nil {
 		return fmt.Errorf("sqlstore: write run %s: %w", st.Run, err)
 	}
 	if m.wasBlocked != "" && !m.taken {
@@ -145,7 +145,6 @@ func (x *sqlTx) settleMeta(st *journal.RunState, m *rowMeta) {
 // writeRecords inserts the record versions the write made, rewrites one
 // whose bytes changed, and deletes the versions no place holds any more.
 func (x *sqlTx) writeRecords(run journal.RunID, m *rowMeta, recs map[int64]*journal.Stored) error {
-	s := x.s
 	seen := make(map[int64]bool, len(recs))
 	for rev, r := range recs {
 		seen[rev] = true
@@ -156,9 +155,9 @@ func (x *sqlTx) writeRecords(run journal.RunID, m *rowMeta, recs map[int64]*jour
 		old, had := m.recs[rev]
 		switch {
 		case !had:
-			_, err = x.tx.ExecContext(x.ctx, s.sql("INSERT INTO "+s.name(tblRecords)+" (run, rev, data) VALUES (?, ?, ?)"), string(run), rev, b)
+			_, err = x.exec("INSERT INTO {records} (run, rev, data) VALUES (?, ?, ?)", string(run), rev, b)
 		case !bytes.Equal(old, b):
-			_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRecords)+" SET data = ? WHERE run = ? AND rev = ?"), b, string(run), rev)
+			_, err = x.exec("UPDATE {records} SET data = ? WHERE run = ? AND rev = ?", b, string(run), rev)
 		}
 		if err != nil {
 			return err
@@ -169,7 +168,7 @@ func (x *sqlTx) writeRecords(run journal.RunID, m *rowMeta, recs map[int64]*jour
 		if seen[rev] {
 			continue
 		}
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("DELETE FROM "+s.name(tblRecords)+" WHERE run = ? AND rev = ?"), string(run), rev); err != nil {
+		if _, err := x.exec("DELETE FROM {records} WHERE run = ? AND rev = ?", string(run), rev); err != nil {
 			return err
 		}
 		delete(m.recs, rev)
@@ -187,9 +186,9 @@ func (x *sqlTx) writeLabels(st *journal.RunState) error {
 		names = append(names, k)
 	}
 	slices.Sort(names)
-	q := x.s.sql("INSERT INTO " + x.s.name(tblLabels) + " (run, name, value) VALUES (?, ?, ?)")
+	q := "INSERT INTO {run_labels} (run, name, value) VALUES (?, ?, ?)"
 	for _, k := range names {
-		if _, err := x.tx.ExecContext(x.ctx, q, string(st.Run), k, st.Labels[k]); err != nil {
+		if _, err := x.exec(q, string(st.Run), k, st.Labels[k]); err != nil {
 			return fmt.Errorf("sqlstore: write label %q of run %s: %w", k, st.Run, err)
 		}
 	}

@@ -82,7 +82,7 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	if a := x.ahead[id]; a != nil {
 		return a.blob, a.meta, nil
 	}
-	blob, m, err := scanLocked(x.tx.QueryRowContext(x.ctx, x.s.sql("SELECT "+lockCols+" FROM "+x.s.name(tblRuns)+" WHERE id = ?"+x.forUpdate()), string(id)).Scan)
+	blob, m, err := scanLocked(x.queryRow("SELECT "+lockCols+" FROM {runs} WHERE id = ?"+x.forUpdate(), string(id)).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, nil
 	}
@@ -140,7 +140,7 @@ func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta, saved bool) (map[int64
 		}
 		return out, nil
 	}
-	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("SELECT rev, data FROM "+x.s.name(tblRecords)+" WHERE run = ?"), string(id))
+	rows, err := x.queryRows("SELECT rev, data FROM {records} WHERE run = ?", string(id))
 	if err != nil {
 		return nil, err
 	}

@@ -16,8 +16,7 @@ import (
 // belong together; nil as lockRow. The rest of its row is not read: a write that
 // changes the run does not go on.
 func (x *sqlTx) peek(id journal.RunID) ([]byte, *rowMeta, map[int64]*journal.Stored, error) {
-	s := x.s
-	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT -1, state, let_go FROM "+s.name(tblRuns)+" WHERE id = ? AND pruned = 0 UNION ALL SELECT rev, data, NULL FROM "+s.name(tblRecords)+" WHERE run = ?"), string(id), string(id))
+	rows, err := x.queryRows("SELECT -1, state, let_go FROM {runs} WHERE id = ? AND pruned = 0 UNION ALL SELECT rev, data, NULL FROM {records} WHERE run = ?", string(id), string(id))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -93,9 +92,8 @@ func (x *sqlTx) asOne(err error) error {
 // sameAsRead answers relockError with the peeked runs that are not as they were
 // read. The database hashes them, so they do not travel a second time.
 func (x *sqlTx) sameAsRead(ids []string) error {
-	s := x.s
 	in := " IN (" + marks(len(ids)) + ")"
-	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id, -1, sha256(state) FROM "+s.name(tblRuns)+" WHERE id"+in+" AND pruned = 0 UNION ALL SELECT run, rev, sha256(data) FROM "+s.name(tblRecords)+" WHERE run"+in),
+	rows, err := x.queryRows("SELECT id, -1, sha256(state) FROM {runs} WHERE id"+in+" AND pruned = 0 UNION ALL SELECT run, rev, sha256(data) FROM {records} WHERE run"+in,
 		append(stringArgs(ids), stringArgs(ids)...)...)
 	if err != nil {
 		return err

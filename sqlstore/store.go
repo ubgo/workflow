@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -33,6 +34,7 @@ type Store struct {
 	engine string // sqlb.DialectName of the dialect
 	prefix string
 	schema string
+	tables *strings.Replacer // the "{stem}" of a statement to its table's name (sql)
 	clock  *dbClock
 	tbl    *table
 	gate   *gate // how many transactions are at the database at once
@@ -98,6 +100,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if s.pg() {
 		s.gate.bounds = func() (work, all int) { return poolBounds(db.Stats().MaxOpenConnections, int(s.listening.Load())) }
 	}
+	s.tables = s.tableNames()
 	s.clock = newDBClock(db, engine)
 	s.clock.fixed = c.clock
 	s.tbl = &table{s: s}

@@ -49,7 +49,7 @@ func (x *sqlTx) wakeBlocked() error {
 // followed by the bounds of the read. One an operator holds cannot take a slot:
 // it is due when that lease ends (claimTimes), and its return wakes the key.
 func (s *Store) waitersSQL(cols string) string {
-	return "SELECT " + cols + " FROM " + s.name(tblRuns) + " WHERE blocked = ? AND paused = 0 AND part = ? AND wake_at IS NOT NULL AND lease_until = 0 ORDER BY rank, wake_at, id LIMIT ?"
+	return "SELECT " + cols + " FROM {runs} WHERE blocked = ? AND paused = 0 AND part = ? AND wake_at IS NOT NULL AND lease_until = 0 ORDER BY rank, wake_at, id LIMIT ?"
 }
 
 // offer is wakeBlocked for one key. With fewer the key may have fewer slots to
@@ -73,8 +73,8 @@ func (x *sqlTx) offer(k string, fewer bool) error {
 		// Taken back before it is offered: a waiter whose row another write lets go
 		// of in between then has an offer too many. The other way round it has none.
 		if fewer {
-			q := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = " + recheckedSQL + " WHERE claim_at = wake_at AND id IN (" + s.waitersSQL("id") + " OFFSET ?" + s.skipLocked() + ")")
-			if _, err := x.tx.ExecContext(x.ctx, q, k, part, takeBackMax, n); err != nil {
+			q := "UPDATE {runs} SET claim_at = " + recheckedSQL + " WHERE claim_at = wake_at AND id IN (" + s.waitersSQL("id") + " OFFSET ?" + s.skipLocked() + ")"
+			if _, err := x.exec(q, k, part, takeBackMax, n); err != nil {
 				return err
 			}
 		}
@@ -87,7 +87,7 @@ func (x *sqlTx) offer(k string, fewer bool) error {
 		}
 	}
 	if passed {
-		_, err = x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET rewake = 1 WHERE key_hash = ?"), k)
+		_, err = x.exec("UPDATE {limits} SET rewake = 1 WHERE key_hash = ?", k)
 	}
 	return err
 }
@@ -104,13 +104,9 @@ func (x *sqlTx) offerFirst(k, part string, n int64, capped bool) (missed bool, e
 	s := x.s
 	first := s.waitersSQL("id")
 	if !capped {
-		first = "SELECT id FROM " + s.name(tblRuns) + " WHERE id IN (" + first + ") AND (claim_at IS NULL OR claim_at <> wake_at)"
+		first = "SELECT id FROM {runs} WHERE id IN (" + first + ") AND (claim_at IS NULL OR claim_at <> wake_at)"
 	}
-	res, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRuns)+" SET claim_at = "+s.claimSQL()+" WHERE id IN ("+first+s.skipLocked()+")"), k, part, n)
-	if err != nil {
-		return false, err
-	}
-	made, err := res.RowsAffected()
+	made, err := x.exec("UPDATE {runs} SET claim_at = "+s.claimSQL()+" WHERE id IN ("+first+s.skipLocked()+")", k, part, n)
 	if err != nil {
 		return false, err
 	}
@@ -121,7 +117,7 @@ func (x *sqlTx) offerFirst(k, part string, n int64, capped bool) (missed bool, e
 		return false, nil
 	}
 	var want int64
-	err = x.tx.QueryRowContext(x.ctx, s.sql("SELECT COUNT(*) FROM ("+first+") w"), k, part, n).Scan(&want)
+	err = x.queryRow("SELECT COUNT(*) FROM ("+first+") w", k, part, n).Scan(&want)
 	if !capped {
 		made = 0 // the ones it made due are not among them any more
 	}
@@ -132,10 +128,9 @@ func (x *sqlTx) offerFirst(k, part string, n int64, capped bool) (missed bool, e
 // each, and for each how many of its runs a claim took for a slot of the key and
 // were not admitted yet.
 func (x *sqlTx) waitingParts(k string) (map[string]int64, error) {
-	t := x.s.name(tblRuns)
 	const least = "SELECT MIN(part) AS part FROM "
-	rows, err := x.tx.QueryContext(x.ctx, x.s.sql("WITH RECURSIVE p AS ("+least+t+" WHERE blocked = ? AND paused = 0 UNION ALL SELECT ("+least+t+" WHERE blocked = ? AND paused = 0 AND part > p.part) FROM p WHERE p.part IS NOT NULL)"+
-		" SELECT p.part, (SELECT COUNT(*) FROM "+t+" w WHERE w.woken = ? AND w.part = p.part) FROM p WHERE p.part IS NOT NULL"), k, k, k)
+	rows, err := x.queryRows("WITH RECURSIVE p AS ("+least+"{runs} WHERE blocked = ? AND paused = 0 UNION ALL SELECT ("+least+"{runs} WHERE blocked = ? AND paused = 0 AND part > p.part) FROM p WHERE p.part IS NOT NULL)"+
+		" SELECT p.part, (SELECT COUNT(*) FROM {runs} w WHERE w.woken = ? AND w.part = p.part) FROM p WHERE p.part IS NOT NULL", k, k, k)
 	if err != nil {
 		return nil, err
 	}
@@ -172,12 +167,12 @@ const rewakeMax = 32
 func (b *Backend) finishWakes(ctx context.Context) error {
 	s := b.s
 	return s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
-		keys, err := x.strings("SELECT key_hash FROM "+s.name(tblLimits)+" WHERE rewake = 1 ORDER BY key_hash LIMIT ? FOR UPDATE SKIP LOCKED", rewakeMax)
+		keys, err := x.strings("SELECT key_hash FROM {limits} WHERE rewake = 1 ORDER BY key_hash LIMIT ? FOR UPDATE SKIP LOCKED", rewakeMax)
 		if err != nil {
 			return err
 		}
 		for _, k := range keys {
-			if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblLimits)+" SET rewake = 0 WHERE key_hash = ?"), k); err != nil {
+			if _, err := x.exec("UPDATE {limits} SET rewake = 0 WHERE key_hash = ?", k); err != nil {
 				return err
 			}
 			x.wake[k] = true
@@ -196,14 +191,13 @@ const wakeWithoutCap = 256
 // which each waiter's claimSQL counts): its cap less the slots held, never below
 // 0; wakeWithoutCap, capped false, for a key with no stored cap or no limit.
 func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
-	s := x.s
 	const cols = "max_runs, no_limit, held"
-	q, args := "SELECT "+cols+" FROM "+s.name(tblLimits)+" WHERE key_hash = ?"+x.forUpdate(), []any{hash}
+	q, args := "SELECT "+cols+" FROM {limits} WHERE key_hash = ?"+x.forUpdate(), []any{hash}
 	if n := x.given[hash]; n > 0 {
-		q, args = "UPDATE "+s.name(tblLimits)+" SET held = CASE WHEN held > ? THEN held - ? ELSE 0 END WHERE key_hash = ? RETURNING "+cols, []any{n, n, hash}
+		q, args = "UPDATE {limits} SET held = CASE WHEN held > ? THEN held - ? ELSE 0 END WHERE key_hash = ? RETURNING "+cols, []any{n, n, hash}
 	}
 	var maxRuns, noLimit, held int64
-	err = x.tx.QueryRowContext(x.ctx, s.sql(q), args...).Scan(&maxRuns, &noLimit, &held)
+	err = x.queryRow(q, args...).Scan(&maxRuns, &noLimit, &held)
 	delete(x.given, hash)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

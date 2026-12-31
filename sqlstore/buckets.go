@@ -165,8 +165,8 @@ func laterTime(a, b time.Time) time.Time {
 func (x *sqlTx) lockBucket(key string) (level float64, at time.Time, found bool, err error) {
 	s := x.s
 	var ns int64
-	q := s.sql("SELECT level, at FROM " + s.name(tblBuckets) + " WHERE key_hash = ?" + s.forUpdate())
-	err = x.tx.QueryRowContext(x.ctx, q, hashKey(key)).Scan(&level, &ns)
+	q := "SELECT level, at FROM {buckets} WHERE key_hash = ?" + s.forUpdate()
+	err = x.queryRow(q, hashKey(key)).Scan(&level, &ns)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, time.Time{}, false, nil
 	}
@@ -179,13 +179,12 @@ func (x *sqlTx) lockBucket(key string) (level float64, at time.Time, found bool,
 // writeBucket writes a bucket row. A row two first calls both insert is
 // refused by the key, and the call runs again (inTxKeyed).
 func (x *sqlTx) writeBucket(key string, l bucketLevel) error {
-	s := x.s
-	q := "UPDATE " + s.name(tblBuckets) + " SET level = ?, at = ? WHERE key_hash = ?"
+	q := "UPDATE {buckets} SET level = ?, at = ? WHERE key_hash = ?"
 	args := []any{l.level, l.at.UnixNano(), hashKey(key)}
 	if !l.found {
-		q = "INSERT INTO " + s.name(tblBuckets) + " (level, at, key_hash, bkey) VALUES (?, ?, ?, ?)"
+		q = "INSERT INTO {buckets} (level, at, key_hash, bkey) VALUES (?, ?, ?, ?)"
 		args = append(args, key)
 	}
-	_, err := x.tx.ExecContext(x.ctx, s.sql(q), args...)
+	_, err := x.exec(q, args...)
 	return err
 }

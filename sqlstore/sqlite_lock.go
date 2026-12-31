@@ -77,7 +77,7 @@ func (s *Store) lockWriteBy(ctx context.Context, tx *sql.Tx, deadline time.Time)
 			}()
 		}
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE "+s.name(tblMeta)+" SET n = n + 1 WHERE id = 1")
+	res, err := tx.ExecContext(ctx, s.sql("UPDATE {meta} SET n = n + 1 WHERE id = 1"))
 	if err != nil {
 		return err
 	}
@@ -87,7 +87,7 @@ func (s *Store) lockWriteBy(ctx context.Context, tx *sql.Tx, deadline time.Time)
 	// No meta row: the tables came from Contribution in the app's own
 	// migration, not from Migrate. The update above already holds the write
 	// lock; the row is made here, once.
-	_, err = tx.ExecContext(ctx, "INSERT INTO "+s.name(tblMeta)+" (id, n) VALUES (1, 1) ON CONFLICT (id) DO NOTHING")
+	_, err = tx.ExecContext(ctx, s.sql("INSERT INTO {meta} (id, n) VALUES (1, 1) ON CONFLICT (id) DO NOTHING"))
 	return err
 }
 
