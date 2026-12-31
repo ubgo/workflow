@@ -31,7 +31,8 @@ type spawnFunc func(*childSettings)
 func (f spawnFunc) spawnOpt(s *childSettings) { f(s) }
 
 // ReportEach makes the group send Ended once per child as it ends, beside
-// Done: wait on it twice for "two of the three quotes are in".
+// Done: wait on it twice for "two of the three quotes are in". What a child that runs
+// again sends, and what comes last, is at Group.Ended.
 func ReportEach() SpawnOption { return spawnFunc(func(s *childSettings) { s.each = true }) }
 
 // CountsOnly leaves the children's outputs out of Done, so a group of ten
@@ -438,6 +439,12 @@ func (g Group[Out]) Done() Signal[GroupResult[Out]] {
 
 // Ended is the signal sent once per child as it ends, the earliest first, when
 // the Spawn has ReportEach. Without it a wait on Ended is refused. It needs no Accepts.
+//
+// The flow takes at most one for each child. When an operator resets a failed child alone
+// before the flow took its Ended, that one is withdrawn, and the child sends it when it
+// ends again. Once the flow took it the child cannot be reset alone any more: what the
+// flow heard stays true, and the parent is reset from the Spawn. The last Ended is kept
+// before Done, so a [Select] over both in a loop has had every child when Done comes.
 func (g Group[Out]) Ended() Signal[ChildResult[Out]] {
 	s := Signal[ChildResult[Out]]{name: g.at.EndedSignal(), internal: true, decode: func(p *pass, b []byte) (ChildResult[Out], error) {
 		var e journal.ChildEnd

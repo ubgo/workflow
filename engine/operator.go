@@ -96,6 +96,13 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // the others start again. To find that key, ask Get for each run in the Children of the
 // View: it is the Record of the one that failed.
 //
+// When a run has both, a failed call and a Spawn with a failed child, begin at the earlier
+// of the two by Record.Seq, with KeepDone: all after it is made again, while a reset from the
+// later one keeps the earlier failure. Begin at the later one when the flow handled
+// the earlier failure and that answer may stay, such as a card that was refused before
+// another one paid: from the earlier one, both would be asked again. Of several Spawns take the
+// earliest that has a failed child. The example failedChild shows it.
+//
 // A reset stays inside the current generation. What those before a ContinueAsNew did
 // is not done again, also not from FromStart.
 //
@@ -269,8 +276,9 @@ func prunedRun(row backend.RunRow) error {
 // has used its failure already. Such a child is repaired through the parent
 // (RunRow.Parent), a detached one too: Resume and Reset of the child alone are refused,
 // and the error names the call to reset the parent from. Two are reset alone: one of a
-// Spawn whose other children are still at work, and a detached one whose parent was
-// cancelled, went on with ContinueAsNew or is pruned.
+// Spawn whose other children are still at work, unless the flow took its
+// [workflow.Group.Ended], and a detached one whose parent was cancelled, went on with
+// ContinueAsNew or is pruned.
 //
 // When some runs of the page cannot be read it returns the others, and a
 // *backend.DamagedError that names them. It returns ErrUnsupported when the backend

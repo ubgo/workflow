@@ -20,6 +20,8 @@ import (
 var groupCases = []testCase{
 	{"group/racing-ends-done-once", groupRacingEnds},
 	{"group/report-each", groupReportEach},
+	{"group/last-ended-before-done", groupEndedBeforeDone},
+	{"group/ended-of-a-child-that-runs-again", groupEndedOfReset},
 	{"group/take-back-before-done", groupTakeBack},
 	{"group/take-back-after-done-refused", groupTakeBackClosed},
 }
@@ -232,6 +234,154 @@ func groupReportEach(t *testing.T, h Harness) {
 	checkTally(t, got, n)
 	if d := r.dones(hd.Ref().ID); d != 1 {
 		t.Fatalf("the parent holds %d Done signals, want 1", d)
+	}
+}
+
+// groupEndedBeforeDone: the Ended of the last child is kept before the group's Done, so a
+// Select over both, also one that names Done first, has heard of every child by then.
+func groupEndedBeforeDone(t *testing.T, h Harness) {
+	const n = 6
+	begin := workflow.NewSignal[int]("begin")
+	child := workflow.Define("grp-order-child", func(ctx workflow.Ctx, in item) (int, error) {
+		if in.N == 2 {
+			return 0, errors.New("fails")
+		}
+		return in.N, nil
+	})
+	parent := workflow.Define("grp-order", func(ctx workflow.Ctx, _ int) (int, error) {
+		ins := make([]item, n)
+		for i := range ins {
+			ins[i] = item{N: i}
+		}
+		g, err := workflow.Spawn(ctx, "kids", child, ins, workflow.ReportEach())
+		if err != nil {
+			return 0, err
+		}
+		if _, err := workflow.Wait(ctx, "begin", begin); err != nil {
+			return 0, err
+		}
+		for heard, closed := 0, false; ; heard++ {
+			if _, err := workflow.Select(ctx, "next",
+				workflow.On(g.Done(), func(workflow.Ctx, workflow.GroupResult[int]) (int, error) { closed = true; return 0, nil }),
+				workflow.On(g.Ended(), func(workflow.Ctx, workflow.ChildResult[int]) (int, error) { return 0, nil }),
+			); err != nil || closed {
+				return heard, err
+			}
+		}
+	}, workflow.Accepts(begin))
+	r := newGroupRig(t, h, 3, parent, child)
+	hd, err := parent.Start(r.ctx, r.eng, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.until("the group to close", func() bool { return r.dones(hd.Ref().ID) == 1 })
+	s, err := r.be.Snapshot(r.ctx, hd.Ref().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ended, done int64
+	for _, rec := range s.Records {
+		switch {
+		case rec.Kind == journal.KindSignal && strings.HasPrefix(rec.ID, "~ended/"):
+			ended = max(ended, rec.Seq)
+		case rec.Kind == journal.KindSignal && strings.HasPrefix(rec.ID, "~group/"):
+			done = rec.Seq
+		}
+	}
+	if ended == 0 || ended >= done {
+		t.Errorf("the last Ended has the place %d and Done %d, want it before Done", ended, done)
+	}
+	if err := workflow.Send(r.ctx, r.eng, hd.Ref(), begin, 1); err != nil {
+		t.Fatal(err)
+	}
+	if heard, err := hd.Result(r.ctx); err != nil || heard != n {
+		t.Errorf("Done came after %d of %d Ended, %v", heard, n, err)
+	}
+}
+
+// groupEndedOfReset: Ended comes once for each child, however often the child runs. An
+// Ended of a failure that the parent has not taken is withdrawn when the child is reset
+// alone, and comes when it ends again. One that the parent took refuses that reset.
+func groupEndedOfReset(t *testing.T, h Harness) {
+	for name, took := range map[string]bool{"taken": true, "not taken": false} {
+		t.Run(name, func(t *testing.T) {
+			var failOnce atomic.Bool
+			failOnce.Store(true)
+			begin, other := workflow.NewSignal[int]("begin"), make(chan struct{})
+			child := workflow.Define("grp-again-child", func(ctx workflow.Ctx, in item) (int, error) {
+				if in.N == 0 {
+					if failOnce.CompareAndSwap(true, false) {
+						return 0, errors.New("the first run fails")
+					}
+					return in.N, nil
+				}
+				return workflow.Run(ctx, "gate", func(ctx context.Context) (int, error) {
+					select {
+					case <-other:
+						return in.N, nil
+					case <-ctx.Done():
+						return 0, ctx.Err()
+					}
+				})
+			})
+			var heard atomic.Int32
+			parent := workflow.Define("grp-again", func(ctx workflow.Ctx, _ int) (string, error) {
+				g, err := workflow.Spawn(ctx, "kids", child, []item{{N: 0}, {N: 1}}, workflow.ReportEach())
+				if err != nil {
+					return "", err
+				}
+				if _, err := workflow.Wait(ctx, "begin", begin); err != nil {
+					return "", err
+				}
+				said := ""
+				for i := range 2 {
+					c, err := workflow.Wait(ctx, "one", g.Ended())
+					if err != nil {
+						return "", err
+					}
+					heard.Store(int32(i + 1))
+					said += strconv.Itoa(c.Index) + " " + string(c.Status) + ", "
+				}
+				res, err := workflow.Wait(ctx, "all", g.Done())
+				return said + strconv.Itoa(res.Failed) + " failed", err
+			}, workflow.Accepts(begin))
+			r := newGroupRig(t, h, 3, parent, child)
+			hd, err := parent.Start(r.ctx, r.eng, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := func() {
+				if err := workflow.Send(r.ctx, r.eng, hd.Ref(), begin, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failed := workflow.RunRef{Flow: "grp-again-child", ID: r.failedChild("grp-again-child")}
+			if took {
+				start()
+				r.until("the parent to take the first Ended", func() bool {
+					if heard.Load() != 1 { // asked first: a row read before it may be of the wait before
+						return false
+					}
+					row, err := r.eng.Get(r.ctx, hd.Ref())
+					return err == nil && row.Status == journal.RunWaiting
+				})
+			}
+			err = r.eng.Reset(r.ctx, failed, journal.ResetRequest{From: journal.FromBody})
+			if refused := errors.Is(err, workflow.ErrMisuse); refused != took || !refused && err != nil {
+				t.Fatalf("the reset of the child alone: %v; want it refused: %v", err, took)
+			}
+			want := "0 failed, 1 done, 1 failed"
+			if !took {
+				want = "0 done, 1 done, 0 failed"
+				r.until("the child to be done", func() bool { return r.doneChildren("grp-again-child") == 1 })
+				start()
+				r.until("the parent to take the first Ended", func() bool { return heard.Load() == 1 })
+			}
+			close(other)
+			if got, err := hd.Result(r.ctx); err != nil || got != want {
+				t.Errorf("the parent heard %q, %v; want %q", got, err, want)
+			}
+		})
 	}
 }
 

@@ -106,7 +106,10 @@ func replyID(request string) string { return "reply-" + request }
 //
 // A run that has stopped before the send gets no request: Ask returns ErrNoReply
 // at once. A run that stops just after that look keeps the request, so a later
-// reset or resume may still act on it.
+// reset or resume may still act on it. A wish that must not be lost while the run
+// stands as failed, such as a cancel by a customer, goes by workflow.Send of a plain
+// signal: the failed run keeps it, and the flow reads it when somebody has mended the run.
+// Nobody gets a reply then, so tell the customer that the wish is noted.
 //
 // A reply that was encrypted (codec.Encrypted) is opened with the codec of the
 // engine. An engine without that codec, or without the run's key, could not read it:

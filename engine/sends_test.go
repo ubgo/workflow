@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -360,5 +361,41 @@ func TestASignalIsCheckedAgainstTheRunsOwnVersion(t *testing.T) {
 	r.idle(r.eng)
 	if info, err := h.Info(r.ctx); err != nil || info.Status != workflow.StatusDone {
 		t.Errorf("%+v, %v", info, err)
+	}
+}
+
+// A signal sent to a run that stands as failed is kept, and the flow reads it when the run
+// goes on after a reset: the way for a wish that must not be lost meanwhile.
+func TestASignalToAFailedRunIsKept(t *testing.T) {
+	r := newRig(t)
+	var up atomic.Bool
+	fl := workflow.Define("kept", func(ctx workflow.Ctx, _ in) (string, error) {
+		if _, err := workflow.Run(ctx, "book", func(context.Context) (int, error) {
+			if !up.Load() {
+				return 0, errors.New("the airline is down")
+			}
+			return 1, nil
+		}); err != nil {
+			return "", err
+		}
+		return workflow.Wait(ctx, "stop", csStop)
+	}, workflow.Accepts(csStop))
+	r.worker(r.eng, defs(fl))
+	h, err := fl.Start(r.ctx, r.eng, in{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Result(r.ctx); err == nil {
+		t.Fatal("setting: the run did not fail")
+	}
+	if err := workflow.Send(r.ctx, r.eng, h.Ref(), csStop, "the customer cancels"); err != nil {
+		t.Fatal(err)
+	}
+	up.Store(true)
+	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "book#0"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.Result(r.ctx); err != nil || got != "the customer cancels" {
+		t.Errorf("the mended run read %q, %v", got, err)
 	}
 }

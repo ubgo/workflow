@@ -130,7 +130,8 @@ func At(t time.Time) StartOption { return setStart(func(r *StartRequest) { r.At 
 
 // Priority orders due runs within a queue, higher first. A few values are meant, such as
 // low, normal and urgent. With a value of its own for each run, such as an amount or a
-// time, a claim on a SQL database asks for each value that a live run has. A child of Call
+// time, a claim on a SQL database asks for each value that a live run of the flow has in
+// that queue. Other flows, and the flow's runs in other queues, are not slowed by it. A child of Call
 // or Spawn has the priority of its parent. To give one child another, put it in the
 // child's input and set StartRequest.Priority in an engine.InterceptStart: the Input it
 // sees is plain JSON, also with a codec. The lowest is math.MinInt+1: Start returns
@@ -500,7 +501,9 @@ func (r RunRef) String() string {
 // once for a run that stopped.
 //
 // WaitingFor is text for operators, not for customers and not to be parsed: a
-// child is named in it by its key. For the child's own RunInfo take its id from the
+// child is named in it by its key. A wait for the children of a Spawn stands there as a
+// signal of the library, "signal ~group/..." for Done and "signal ~ended/..." for Ended,
+// with the key of the Spawn at its end. For the child's own RunInfo take its id from the
 // Children of history.Read, and Attach the child's flow to it.
 //
 // Tick is the planned time of the schedule tick the run stands for, also when the

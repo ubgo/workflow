@@ -14,6 +14,7 @@ import (
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -259,6 +260,101 @@ func ExampleEngine_Reset() {
 	// failed: mail#0: the mail server is down
 	// keeps [count#0] and makes again mail#0
 	// 12 sales, mailed to north <nil>
+}
+
+// A trip failed since a child of its Spawn failed, and it has a failed call too: the first
+// card was refused, and the flow took another one. That answer may stay, so the reset
+// begins at the Spawn. From the refused card, the earlier of the two, both cards would be
+// asked again.
+func ExampleEngine_Reset_failedChild() {
+	var airlineWorks atomic.Bool
+	book := workflow.Define("book", func(ctx workflow.Ctx, part string) (string, error) {
+		return workflow.Run(ctx, "ask", func(context.Context) (string, error) {
+			if part == "flight" && !airlineWorks.Load() {
+				return "", errors.New("the airline is down")
+			}
+			return part + " booked", nil
+		})
+	})
+	pay := func(ctx workflow.Ctx, card string) error {
+		_, err := workflow.Run(ctx, "pay", func(context.Context) (string, error) {
+			if card == "old" {
+				return "", workflow.Permanent(errors.New("the card is refused"))
+			}
+			return "paid", nil
+		})
+		return err
+	}
+	trip := workflow.Define("trip", func(ctx workflow.Ctx, _ string) (string, error) {
+		if err := pay(ctx, "old"); err != nil {
+			if err := pay(ctx, "new"); err != nil {
+				return "", err
+			}
+		}
+		parts, err := workflow.Spawn(ctx, "parts", book, []string{"flight", "hotel"})
+		if err != nil {
+			return "", err
+		}
+		all, err := workflow.Wait(ctx, "all", parts.Done())
+		if err != nil {
+			return "", err
+		}
+		if all.Failed > 0 {
+			return "", fmt.Errorf("%d of the parts failed", all.Failed)
+		}
+		return all.Children[0].Out + ", " + all.Children[1].Out, nil
+	})
+	be := memory.New()
+	eng := engine.New(be)
+	worker := eng.Worker()
+	if err := worker.Register(trip, book); err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = worker.Start(ctx) }()
+
+	run, err := trip.Start(ctx, eng, "to Rome")
+	if err != nil {
+		log.Fatal(err)
+	}
+	_, err = run.Result(ctx)
+	fmt.Println("failed:", err)
+
+	view, err := history.Read(ctx, be, run.Ref())
+	if err != nil {
+		log.Fatal(err)
+	}
+	spawn := "" // the first one with a failed child: the Records are in the order of their Seq
+	for _, call := range view.Records {
+		for _, child := range view.Children {
+			if child.Record != call.Key || spawn != "" {
+				continue
+			}
+			if row, err := eng.Get(ctx, workflow.RunRef{ID: child.Run}); err != nil {
+				log.Fatal(err)
+			} else if row.Status == workflow.StatusFailed {
+				spawn = call.Key
+			}
+		}
+	}
+	for _, from := range []string{view.Anchor, spawn} {
+		plan, err := eng.PlanReset(ctx, run.Ref(), journal.ResetRequest{From: from, KeepDone: true})
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("from", from, "it keeps", plan.Kept)
+	}
+	airlineWorks.Store(true)
+	if err := eng.Reset(ctx, run.Ref(), journal.ResetRequest{From: spawn, KeepDone: true}); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(run.Result(ctx))
+	// Output:
+	// failed: 1 of the parts failed
+	// from pay#0 it keeps []
+	// from parts#0 it keeps [pay#0 pay#1]
+	// flight booked, hotel booked <nil>
 }
 
 // There is one video encoder, so one run at a time may use it, and the others are
