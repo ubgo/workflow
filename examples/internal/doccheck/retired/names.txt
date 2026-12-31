@@ -1504,9 +1504,7 @@ WithNewerSchema
 WithNodeID
 WithNotifier
 WithObserver
-WithOnError
 WithOutcomeSetter
-WithOutputs
 WithParenting
 WithPayloadLimit
 WithPingLogger
@@ -1519,7 +1517,6 @@ WithQueues
 WithReconcileClock
 WithReconcileOnError
 WithRecycle
-WithRedactor
 WithRepeat
 WithResultReader
 WithResumableDispatch
