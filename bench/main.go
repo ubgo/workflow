@@ -1,7 +1,7 @@
 // Command bench measures sqlstore under the v0.3 engine against River on
 // the same Postgres: insert throughput, end-to-end jobs with and without a
-// backlog of ready rows, the cost of a claim as the table grows (C5),
-// admission and settle with many active runs (C4), flows with saved calls,
+// backlog of ready rows, the cost of a claim as the table grows,
+// admission and settle with many active runs, flows with saved calls,
 // wake latency from another process, a concurrency limit, the cost of the
 // goroutine check, a long history and a fan-out. Where River has no such
 // thing its row reads n/a. One system and one scenario per invocation;

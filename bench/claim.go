@@ -41,6 +41,11 @@ func (s *claim) check(env) error {
 	return errors.Join(s.common.check(), atLeast(0, "backlog", s.backlog), atLeast(1, "claims", s.claims), atLeast(1, "batch", s.batch))
 }
 
+var claimCols = []string{
+	"backlog kind", "backlog rows", "claims", "runs per claim", "mean", "p50", "p99",
+	"rows per claim", "seed time", "load start / end",
+}
+
 func (s *claim) run(ctx context.Context, e env) (res result, err error) {
 	w, err := e.open(ctx, storeOpts{})
 	if err != nil {

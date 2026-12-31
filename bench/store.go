@@ -121,7 +121,9 @@ func (w *wfStore) connect() (*sqlstore.Store, error) {
 			opts = append(opts, sqlstore.WithListener(countedListener{Notifier: pgnotify.New(db), n: &w.woken}))
 		}
 	} else {
-		if db, err = sql.Open("sqlite", filepath.Join(w.dir, "runs.db")+"?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"); err != nil {
+		file := filepath.Join(w.dir, "runs.db")
+		pragmas := "?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+		if db, err = sql.Open("sqlite", file+pragmas); err != nil {
 			return nil, err
 		}
 	}

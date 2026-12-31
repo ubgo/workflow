@@ -18,8 +18,10 @@ import (
 // database server and the versions.
 func printEnv(ctx context.Context, out *report, pgs *pgServer) {
 	out.println("- date:", time.Now().UTC().Format(time.RFC3339))
-	out.printf("- machine: %s, %d CPUs, GOMAXPROCS %d, %s of memory\n", field("/proc/cpuinfo", "model name", runtime.GOARCH), runtime.NumCPU(), runtime.GOMAXPROCS(0), ram())
-	out.printf("- OS: %s, %s, %s/%s\n", strings.Trim(field("/etc/os-release", "PRETTY_NAME", runtime.GOOS), `"`), kernel(), runtime.GOOS, runtime.GOARCH)
+	out.printf("- machine: %s, %d CPUs, GOMAXPROCS %d, %s of memory\n",
+		field("/proc/cpuinfo", "model name", runtime.GOARCH), runtime.NumCPU(), runtime.GOMAXPROCS(0), ram())
+	out.printf("- OS: %s, %s, %s/%s\n",
+		strings.Trim(field("/etc/os-release", "PRETTY_NAME", runtime.GOOS), `"`), kernel(), runtime.GOOS, runtime.GOARCH)
 	out.println("- load (1, 5, 15 min):", loadLine())
 	out.println("- Go:", runtime.Version())
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -140,7 +142,8 @@ func (p *pgServer) cpu(ctx context.Context) (total time.Duration, err error) {
 	stat := func(pid, name string) string { return "pg_read_file('/proc/' || " + pid + " || '/" + name + "', true)" }
 	// The parent of this session's process is the server's main process.
 	q := "WITH main AS (SELECT split_part(split_part(" + stat("pg_backend_pid()", "stat") + ", ') ', 2), ' ', 2) AS pid) " +
-		"SELECT true, " + stat("pid", "stat") + " FROM main UNION ALL SELECT false, " + stat("pid", "stat") + " FROM pg_stat_activity WHERE pid IS NOT NULL"
+		"SELECT true, " + stat("pid", "stat") + " FROM main " +
+		"UNION ALL SELECT false, " + stat("pid", "stat") + " FROM pg_stat_activity WHERE pid IS NOT NULL"
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
 		return 0, err

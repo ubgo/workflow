@@ -110,7 +110,8 @@ func (w *wfStore) tableNames(ctx context.Context) ([]string, error) {
 
 func (w *wfStore) columns(ctx context.Context, table string) (names, types []string, err error) {
 	if w.engine == "postgres" {
-		rows, err := w.db().QueryContext(ctx, "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position", table)
+		rows, err := w.db().QueryContext(ctx, "SELECT column_name, data_type FROM information_schema.columns"+
+			" WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position", table)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -158,7 +159,8 @@ func (w *wfStore) cloneChunk(ctx context.Context, tmpl string, tables []keyedTab
 		if _, err := tx.ExecContext(ctx, "CREATE TEMP TABLE bench_ids (g bigint, nid text) ON COMMIT DROP"); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO bench_ids SELECT g + $2, 'r_' || md5(random()::text || clock_timestamp()::text || g::text) FROM generate_series(1, $1) g", k, base); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO bench_ids SELECT g + $2, 'r_' || md5(random()::text || clock_timestamp()::text || g::text)"+
+			" FROM generate_series(1, $1) g", k, base); err != nil {
 			return err
 		}
 	} else {
@@ -168,7 +170,8 @@ func (w *wfStore) cloneChunk(ctx context.Context, tmpl string, tables []keyedTab
 		if _, err := tx.ExecContext(ctx, "DELETE FROM bench_ids"); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?) INSERT INTO bench_ids SELECT x + ?, 'r_' || lower(hex(randomblob(16))) FROM c", k, base); err != nil {
+		if _, err := tx.ExecContext(ctx, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?)"+
+			" INSERT INTO bench_ids SELECT x + ?, 'r_' || lower(hex(randomblob(16))) FROM c", k, base); err != nil {
 			return err
 		}
 	}
@@ -186,7 +189,8 @@ func (w *wfStore) cloneChunk(ctx context.Context, tmpl string, tables []keyedTab
 			case t.textish[c] == "text" && pgdb:
 				sel[i] = "replace(" + q + ", " + w.mark(1) + ", i.nid)"
 			case t.textish[c] != "":
-				sel[i] = "CASE WHEN typeof(" + q + ") = 'blob' THEN CAST(replace(CAST(" + q + " AS TEXT), ?, i.nid) AS BLOB) ELSE replace(" + q + ", ?, i.nid) END"
+				sel[i] = "CASE WHEN typeof(" + q + ") = 'blob' " +
+					"THEN CAST(replace(CAST(" + q + " AS TEXT), ?, i.nid) AS BLOB) ELSE replace(" + q + ", ?, i.nid) END"
 			default:
 				sel[i] = q
 			}

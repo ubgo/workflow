@@ -31,6 +31,11 @@ func (s *admission) check(env) error {
 	return errors.Join(s.common.check(), atLeast(1, "jobs", s.jobs), atLeast(0, "active", s.active))
 }
 
+var admissionCols = []string{
+	"active runs", "jobs", "workers", "enqueue/s", "end-to-end jobs/s",
+	"slots held at start", "duplicates", "setup time", "load start / end",
+}
+
 func (s *admission) run(ctx context.Context, e env) (res result, err error) {
 	w, err := e.open(ctx, storeOpts{})
 	if err != nil {
@@ -74,6 +79,15 @@ func (s *admission) run(ctx context.Context, e env) (res result, err error) {
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)
 	}
-	return one(count(s.active), count(s.jobs), count(s.conc), num(tp.EnqueuePerS, 0, ""), num(tp.E2EPerS, 0, ""), count(held),
-		num(float64(tp.Dups), 0, ""), secs(setup), loads(l0)), nil
+	return one(
+		count(s.active),
+		count(s.jobs),
+		count(s.conc),
+		num(tp.EnqueuePerS, 0, ""),
+		num(tp.E2EPerS, 0, ""),
+		count(held),
+		num(float64(tp.Dups), 0, ""),
+		secs(setup),
+		loads(l0),
+	), nil
 }

@@ -23,6 +23,8 @@ func (s *insert) check(env) error {
 	return errors.Join(s.common.check(), atLeast(1, "jobs", s.jobs))
 }
 
+var insertCols = []string{"jobs", "producers", "time", "jobs/s", "load start / end"}
+
 // measure times the starts, after an untimed warm-up.
 func (s *insert) measure(ctx context.Context, enqueue enqueueFunc) (res result, err error) {
 	l := s.load(enqueue, nil)

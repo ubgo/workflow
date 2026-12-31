@@ -67,6 +67,11 @@ func (s *history) check(env) error {
 	return errors.Join(s.common.check(), atLeast(1, "passes", s.passes), atLeast(1, "fresh", s.fresh))
 }
 
+var historyCols = []string{
+	"output size", "calls saved", "records read", "read of the history", "bytes read",
+	"replay in the body", "whole pass", "one new call", "load start / end",
+}
+
 const flowLong = "bench-long" // one run of very many saved calls
 
 // passEnd is one pass of the run, from its start to after its settle.

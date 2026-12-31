@@ -43,6 +43,11 @@ func (s *wake) check(e env) error {
 	return errors.Join(s.common.check(), atLeast(1, "parked", s.parked))
 }
 
+var wakeCols = []string{
+	"woken by", "parked runs", "poll", "send gap", "p50", "p95", "p99", "max",
+	"under 100 ms", "load start / end",
+}
+
 // envSender, when set, makes the program the process that sends the signals.
 const envSender = "BENCH_SENDER"
 
@@ -119,8 +124,18 @@ func (s *wake) measure(ctx context.Context, seen *wakes, l0 float64, poll time.D
 	slices.Sort(took)
 	quick, _ := slices.BinarySearch(took, wakeTarget)
 	by := map[string]string{wakeNotify: "LISTEN/NOTIFY", wakePoll: "polling only"}[s.how]
-	return one(txt(by), count(s.parked), txt(poll.String()), txt(s.sendGap.String()), dur(percentile(took, 50)), dur(percentile(took, 95)), dur(percentile(took, 99)),
-		dur(took[len(took)-1]), num(100*float64(quick)/float64(len(took)), 1, " %"), loads(l0)), nil
+	return one(
+		txt(by),
+		count(s.parked),
+		txt(poll.String()),
+		txt(s.sendGap.String()),
+		dur(percentile(took, 50)),
+		dur(percentile(took, 95)),
+		dur(percentile(took, 99)),
+		dur(took[len(took)-1]),
+		num(100*float64(quick)/float64(len(took)), 1, " %"),
+		loads(l0),
+	), nil
 }
 
 // sendFromAnother runs this program again as the sender and waits for it to
@@ -130,7 +145,14 @@ func (s *wake) sendFromAnother(ctx context.Context, e env, dbName, dir string, i
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, exe, "-system", e.system, "-pg-env", e.pgEnv, "-db", dbName, "-dir", dir, "-wake", s.how, "-send-gap", s.sendGap.String())
+	cmd := exec.CommandContext(ctx, exe,
+		"-system", e.system,
+		"-pg-env", e.pgEnv,
+		"-db", dbName,
+		"-dir", dir,
+		"-wake", s.how,
+		"-send-gap", s.sendGap.String(),
+	)
 	cmd.Env = append(os.Environ(), envSender+"=1")
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n"))
 	var said strings.Builder

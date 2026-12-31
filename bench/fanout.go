@@ -44,6 +44,12 @@ func (s *fanout) check(env) error {
 	return errors.Join(s.common.check(), s.fleetSize.check(), atLeast(1, "items", s.items), atLeast(1, "max-passes", s.maxPasses))
 }
 
+var fanoutCols = []string{
+	"children", "end together", "workers", "slots per worker", "lease", "total time",
+	"start of the children", "parent passes", "settles/s", "settle p50", "settle p99",
+	"slowest settle", "bytes of the parent's history", "load start / end",
+}
+
 const (
 	flowParent = "bench-parent" // spawns children and waits for all of them
 	flowChild  = "bench-child"

@@ -46,6 +46,11 @@ func (s *limits) check(env) error {
 	return errors.Join(s.common.check(), s.fleetSize.check(), atLeast(1, "runs", s.runs), atLeast(1, "limit", s.limit))
 }
 
+var limitsCols = []string{
+	"runs", "limit", "workers", "slots per worker", "job time", "enqueue/s",
+	"end-to-end jobs/s", "most at once", "breaches", "duplicates", "load start / end",
+}
+
 // inside counts the jobs that run at one moment, over every worker.
 type inside struct {
 	max            int64
@@ -126,8 +131,19 @@ func (s *limits) measure(ctx context.Context, enqueue enqueueFunc, rec *recorder
 			break
 		}
 	}
-	res = one(count(s.runs), count(s.limit), count(s.workers), count(s.conc), txt(s.hold.String()), num(tp.EnqueuePerS, 0, ""), num(tp.E2EPerS, 0, ""),
-		num(float64(job.in.most.Load()), 0, ""), num(float64(job.in.bad.Load()), 0, ""), num(float64(tp.Dups), 0, ""), loads(l0))
+	res = one(
+		count(s.runs),
+		count(s.limit),
+		count(s.workers),
+		count(s.conc),
+		txt(s.hold.String()),
+		num(tp.EnqueuePerS, 0, ""),
+		num(tp.E2EPerS, 0, ""),
+		num(float64(job.in.most.Load()), 0, ""),
+		num(float64(job.in.bad.Load()), 0, ""),
+		num(float64(tp.Dups), 0, ""),
+		loads(l0),
+	)
 	if n := job.in.bad.Load(); n > 0 {
 		return res, fmt.Errorf("the limit was passed: %d jobs started with %d at once allowed, %d at the most", n, s.limit, job.in.most.Load())
 	}

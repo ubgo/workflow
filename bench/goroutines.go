@@ -41,6 +41,11 @@ func (s *goroutines) check(env) error {
 	return errors.Join(s.common.check(), atLeast(1, "runs", s.runs), atLeast(1, "calls", s.calls))
 }
 
+var goroutinesCols = []string{
+	"runs", "calls per run", "frames", "CPU per call, check off", "check on", "the check",
+	"one journal write", "the check against the write", "load start / end",
+}
+
 // under calls fn from n frames below its caller.
 //
 //go:noinline
@@ -91,7 +96,17 @@ func (s *goroutines) run(ctx context.Context, e env) (res result, err error) {
 		if write > 0 {
 			one, share = micros(write), num(100*float64(on-off)/float64(write), 1, " %")
 		}
-		res.rows = append(res.rows, []cell{count(s.runs), count(s.calls), count(frames), micros(off), micros(on), micros(on - off), one, share, loads(l0)})
+		res.rows = append(res.rows, []cell{
+			count(s.runs),
+			count(s.calls),
+			count(frames),
+			micros(off),
+			micros(on),
+			micros(on - off),
+			one,
+			share,
+			loads(l0),
+		})
 	}
 	return res, nil
 }

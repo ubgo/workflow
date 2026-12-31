@@ -33,6 +33,12 @@ func (s *e2e) check(env) error {
 	return errors.Join(s.common.check(), atLeast(1, "jobs", s.jobs), atLeast(0, "backlog", s.backlog), atLeast(1, "probes", s.probes))
 }
 
+var e2eCols = []string{
+	"backlog", "jobs", "producers", "workers", "enqueue/s", "end-to-end jobs/s",
+	"pickup p50", "p95", "p99", "max", "database CPU per job", "database CPUs busy",
+	"duplicates", "backlog left", "seed time", "load start / end",
+}
+
 // dbCPU is the CPU time the Postgres server has used so far, an error on
 // SQLite, which runs inside this process.
 func (e env) dbCPU(ctx context.Context) (time.Duration, error) {
@@ -71,6 +77,22 @@ func (s *e2e) measure(ctx context.Context, e env, enqueue enqueueFunc, rec *reco
 		perJob = micros(dbCPU / time.Duration(s.jobs))
 		busy = num(dbCPU.Seconds()/tp.Took.Seconds(), 2, "")
 	}
-	return one(count(s.backlog), count(s.jobs), count(s.producers), count(s.conc), num(tp.EnqueuePerS, 0, ""), num(tp.E2EPerS, 0, ""),
-		dur(lat.P50), dur(lat.P95), dur(lat.P99), dur(lat.Max), perJob, busy, num(float64(tp.Dups), 0, ""), txt(backlog), secs(seeded), loads(l0)), leftErr
+	return one(
+		count(s.backlog),
+		count(s.jobs),
+		count(s.producers),
+		count(s.conc),
+		num(tp.EnqueuePerS, 0, ""),
+		num(tp.E2EPerS, 0, ""),
+		dur(lat.P50),
+		dur(lat.P95),
+		dur(lat.P99),
+		dur(lat.Max),
+		perJob,
+		busy,
+		num(float64(tp.Dups), 0, ""),
+		txt(backlog),
+		secs(seeded),
+		loads(l0),
+	), leftErr
 }
