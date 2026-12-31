@@ -123,7 +123,7 @@ func staleLeaseIsRefused(s storeCase) {
 func racingHoldersWriteInTurn(s storeCase) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	saved := map[string]string{} // record: the token that saved it
+	saved := map[string]int{} // record: which holder saved it, the first is 0
 	for i := range 8 {
 		b := s.start("r", nil)
 		wg.Add(1)
@@ -133,7 +133,7 @@ func racingHoldersWriteInTurn(s storeCase) {
 				key := fmt.Sprintf("w%dx%d#0", i, j)
 				if err := s.store.Put(s.ctx, "r", b.Lease, doRecord(key, journal.StatusDone)); err == nil {
 					mu.Lock()
-					saved[key] = b.Lease.Token
+					saved[key] = i
 					mu.Unlock()
 				} else if !errors.Is(err, journal.ErrLeaseLost) {
 					s.Errorf("put: %v", err)
@@ -142,7 +142,16 @@ func racingHoldersWriteInTurn(s storeCase) {
 		}()
 	}
 	wg.Wait()
-	s.equal("what was acknowledged is what is saved", len(s.view("r").Records), len(saved))
+	recs := s.view("r").Records // in the order they were saved
+	s.equal("what was acknowledged is what is saved", len(recs), len(saved))
+	last := 0
+	for _, r := range recs {
+		holder, ok := saved[r.Key]
+		if !ok || holder < last {
+			s.Fatalf("%s of holder %d is saved after a write of holder %d, who took the run over (acknowledged: %v)", r.Key, holder, last, ok)
+		}
+		last = holder
+	}
 }
 
 func putKeepsOrderAndInputs(s storeCase) {
