@@ -173,7 +173,11 @@ func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err er
 			if !r.Created.Before(t) {
 				continue
 			}
-			if err := eng.Cancel(ctx, workflow.RunRef{ID: r.ID}); err != nil && !errors.Is(err, workflow.ErrRunEnded) {
+			err := eng.Cancel(ctx, workflow.RunRef{ID: r.ID})
+			if errors.Is(err, workflow.ErrRunEnded) || errors.Is(err, workflow.ErrNotFound) {
+				continue // it ended or was deleted since we read it
+			}
+			if err != nil {
 				return n, err
 			}
 			n++

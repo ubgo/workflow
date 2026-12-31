@@ -167,14 +167,18 @@ for _, row := range page.Runs {
 	}
 	run, from := workflow.RunRef{ID: row.ID}, journal.ResetRequest{From: row.Err.Call}
 	plan, err := eng.PlanReset(ctx, run, from)
-	if err != nil {
-		return err
+	if err == nil {
+		fmt.Fprintf(w, "%s failed at %s: %s\n", row.Key, row.Err.Call, row.Err.Msg)
+		fmt.Fprintf(w, "a reset keeps %v and makes %d call again\n", plan.Kept, len(plan.Again))
+		// Only if nobody touched the run since we read it.
+		seen := engine.RunAt{Attempt: row.Attempt, Generation: row.Generation}
+		err = eng.ResetAt(ctx, run, from, seen)
 	}
-	fmt.Fprintf(w, "%s failed at %s: %s\n", row.Key, row.Err.Call, row.Err.Msg)
-	fmt.Fprintf(w, "a reset keeps %v and makes %d call again\n", plan.Kept, len(plan.Again))
-	// Only if nobody touched the run since we read it.
-	seen := engine.RunAt{Attempt: row.Attempt, Generation: row.Generation}
-	if err := eng.ResetAt(ctx, run, from, seen); err != nil {
+	if leaveAlone(err) {
+		fmt.Fprintf(w, "%s is left alone: %v\n", row.Key, err)
+		continue // the runs after it still need their repair
+	}
+	if err != nil {
 		return err
 	}
 }
@@ -193,7 +197,21 @@ a reset keeps [charge#0 packed#0] and makes 1 call again
 
 The charge stays. Only the mail is made again.
 
-`ResetAt` takes the state in which Bob saw the run. If a colleague reset the same run a moment before, the call returns `engine.ErrMovedOn`, and the run is not reset twice. The page [Recovering a failed run](../concepts/recovery.md) explains how to choose the call to start from.
+`ResetAt` takes the state in which Bob saw the run. If a colleague reset the same run a moment before, the call returns `engine.ErrMovedOn`, and the run is not reset twice. Such an error is about one run, so the loop goes on to the next one:
+
+<!-- snippet: examples/engine/main.go#alone -->
+```go
+// leaveAlone says that err is about this one run. Somebody reset it, continued it,
+// cancelled it or deleted it since we read it, or its parent went on without it.
+func leaveAlone(err error) bool {
+	return slices.ContainsFunc([]error{
+		engine.ErrMovedOn, journal.ErrLeaseLost, workflow.ErrRunEnded,
+		workflow.ErrNotFound, workflow.ErrExists, workflow.ErrMisuse,
+	}, func(target error) bool { return errors.Is(err, target) })
+}
+```
+
+Every other error stops the loop, for example when the database does not answer. The page [Recovering a failed run](../concepts/recovery.md) explains how to choose the call to start from.
 
 A run can also fail with no failed call: the flow's own code returned an error. A reset then gives the same answer again, unless you deploy other code first. So the loop leaves such a run alone.
 
