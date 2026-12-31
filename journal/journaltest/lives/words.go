@@ -83,6 +83,7 @@ type wordLife struct {
 	slow     map[string]time.Duration // the paths whose child is slow in this attempt, and the time of the call
 	prunes   bool                     // the first failure is followed by a prune, and children wait in their later generations
 	released map[string]bool          // the paths whose action runs the new release
+	whole    *wholeStore              // what the history would be had nothing been pruned
 	draws    map[string]drawn         // what each attempt has behind a call
 	backIn   map[string]int           // the attempt that first gave the path back
 	fault    string                   // the first untrue word
@@ -114,6 +115,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		prunes:   g.prunes,
 		backIn:   map[string]int{},
 		draws:    map[string]drawn{},
+		whole:    newWholeStore(st),
 		count:    map[string]int{},
 	}
 	m.top.name = "order"
@@ -164,7 +166,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		}
 		m.doubt(m.last, "a process that died") // nobody asked: a body may have done something all the same
 		m.st.Forget()
-		m.over.Forget() // a child that was still at work died too
+		m.stop() // a slow child, on another worker, outlives it
 		more = nil      // a reset is saved before its attempt begins, or not at all
 	}
 	m.say("the order ends: %v", err)
@@ -261,13 +263,18 @@ func (m *wordLife) actions() (out []undo.Action) {
 }
 
 // names are the names of all that undo speaks of.
-func (m *wordLife) names() (names []string, err error) {
-	p, err := undo.Plan(bg, m.st, m.id, m.actions())
+func (m *wordLife) names() (names []string, err error) { return m.namesOn(m.st, m.holdQuestions) }
+
+// namesOn are those of a store. asked is told of what undo asks a person there, nil for nobody.
+func (m *wordLife) namesOn(st journal.InlineStore, asked func(*undo.NotCoveredError)) (names []string, err error) {
+	p, err := undo.Plan(bg, st, m.id, m.actions())
 	var left *undo.NotCoveredError
 	if errors.As(err, &left) { // it names first what it cannot do, and then the rest
-		m.holdQuestions(left)
+		if asked != nil {
+			asked(left)
+		}
 		names = left.Keys
-		p, err = undo.Plan(bg, m.st, m.id, m.actions(), undo.Skip(left.Keys...))
+		p, err = undo.Plan(bg, st, m.id, m.actions(), undo.Skip(left.Keys...))
 	}
 	for _, e := range p.Effects {
 		if !e.Undone {
@@ -282,6 +289,7 @@ func (m *wordLife) holdHistory() {
 	if m.fault != "" {
 		return
 	}
+	defer m.holdPruned()
 	stand := m.standing("")
 	if len(stand) > 0 {
 		m.count["something stands"]++
@@ -446,6 +454,9 @@ func (b *wordBody) isSimple() bool {
 
 // prune lets the store forget all that is old enough to go.
 func (m *wordLife) prune() {
+	if err := m.whole.keep(m.id); err != nil {
+		m.Fatal(err, m.log)
+	}
 	err := m.st.Prune(time.Now().Add(time.Hour))
 	m.pruned = true
 	m.say("pruned, %v", err)

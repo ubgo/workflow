@@ -25,6 +25,7 @@ type Store struct {
 type keptEnd struct {
 	lease journal.Lease
 	set   journal.Settlement
+	asked bool // it was asked to stop
 }
 
 // New is that store over another one.
@@ -55,7 +56,7 @@ func (o *Store) Settle(ctx context.Context, l journal.Lease, s journal.Settlemen
 		return o.InlineStore.Settle(ctx, l, s)
 	}
 	delete(o.slow, s.Run)
-	o.kept, o.late = append(o.kept, keptEnd{l, s}), 2*callTime
+	o.kept, o.late = append(o.kept, keptEnd{lease: l, set: s}), 2*callTime
 	return nil, nil
 }
 
@@ -75,7 +76,8 @@ func (o *Store) View(ctx context.Context, run workflow.RunID) (journal.View, err
 
 // Begin refuses an operator a child that still runs: its call only asks it to stop.
 func (o *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
-	if req.Operator && o.isKept(req.Run) {
+	if i := slices.IndexFunc(o.kept, func(k keptEnd) bool { return k.set.Run == req.Run }); req.Operator && i >= 0 {
+		o.kept[i].asked = true
 		return journal.Begun{}, workflow.ErrNotFound
 	}
 	return o.InlineStore.Begin(ctx, req)
@@ -93,11 +95,12 @@ func (o *Store) Put(ctx context.Context, run workflow.RunID, l journal.Lease, re
 	return o.InlineStore.Put(ctx, run, l, recs...)
 }
 
-// Stop lets the children stop now, as they were asked to, and returns how each ended. It is
-// called when the pass of the parent is over.
+// Stop lets the children stop now, and returns how each ended: one that was asked to stop is
+// cancelled unless it was done. It is called when the pass of the parent is over, or when its
+// process died, which a child on another worker outlives.
 func (o *Store) Stop() (ended []journal.RunStatus, err error) {
 	for _, k := range o.kept {
-		if k.set.Status != journal.RunDone {
+		if k.asked && k.set.Status != journal.RunDone {
 			k.set.Status = journal.RunCancelled
 		}
 		k.set.Now = time.Now()
@@ -106,9 +109,6 @@ func (o *Store) Stop() (ended []journal.RunStatus, err error) {
 		}
 		ended = append(ended, k.set.Status)
 	}
-	o.Forget()
+	o.slow, o.kept, o.late = map[workflow.RunID]time.Duration{}, nil, 0
 	return ended, nil
 }
-
-// Forget drops the children that were at work: their process died.
-func (o *Store) Forget() { o.slow, o.kept, o.late = map[workflow.RunID]time.Duration{}, nil, 0 }
