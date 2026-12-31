@@ -22,13 +22,37 @@ on:
         description: 'only the hour-long searches, for a frozen commit'
         type: boolean
         default: false
+      packages:
+        description: 'only these packages, as in ./engine ./memory/... (empty: everything)'
+        default: ''
+      module:
+        description: 'the folder of the module they are in'
+        default: '.'
+      run:
+        description: 'only the tests that match this pattern'
+        default: ''
+      race:
+        description: 'with the race detector'
+        type: boolean
+        default: true
+      count:
+        description: 'how many times each'
+        default: '1'
+      timeout:
+        description: 'the -timeout of go test'
+        default: '20m'
+      database:
+        description: 'a server to run them on, besides SQLite'
+        type: choice
+        options: [none, postgres, mysql]
+        default: none
 
 permissions:
   contents: read
 
 jobs:
   check:
-    if: ${{ !inputs.hours }}
+    if: ${{ !inputs.hours && inputs.packages == '' }}
     name: task check
     runs-on: ubuntu-latest
     services:
@@ -65,7 +89,7 @@ jobs:
 
   # The store's own suite on SQLite and Postgres, and what one job takes of it.
   store:
-    if: ${{ !inputs.hours }}
+    if: ${{ !inputs.hours && inputs.packages == '' }}
     name: store ${{ matrix.run }}
     strategy:
       fail-fast: false
@@ -95,7 +119,7 @@ jobs:
       - run: task ${{ matrix.run }}
 
   onsql:
-    if: ${{ !inputs.hours }}
+    if: ${{ !inputs.hours && inputs.packages == '' }}
     name: the modules above the engine on SQL
     runs-on: ubuntu-latest
     services:
@@ -120,7 +144,7 @@ jobs:
       - run: task test:onsql
 
   recorder:
-    if: ${{ !inputs.hours }}
+    if: ${{ !inputs.hours && inputs.packages == '' }}
     name: recorder on ${{ matrix.db }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -148,6 +172,51 @@ jobs:
           go test -race -v -timeout 20m ./recorder/sqlrecorder/sqltest/... | tee out.txt
           ! grep -E -- "--- SKIP.*$DB" out.txt
         env: {DB: "${{ matrix.db }}"}
+
+  # Some tests alone (gh workflow run test.yml --ref <branch> -f packages=./engine -f run=TestName).
+  one:
+    if: ${{ inputs.packages != '' }}
+    name: ${{ inputs.packages }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env: # the inputs reach the shell as variables only, never as text of the script
+      MODULE: ${{ inputs.module }}
+      PACKAGES: ${{ inputs.packages }}
+      RUN: ${{ inputs.run }}
+      RACE: ${{ inputs.race }}
+      COUNT: ${{ inputs.count }}
+      TIMEOUT: ${{ inputs.timeout }}
+      DATABASE: ${{ inputs.database }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: true
+      - name: the database
+        if: ${{ inputs.database != 'none' }}
+        shell: bash
+        run: |
+          if [ "$DATABASE" = postgres ]; then
+            docker run -d --name db -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18
+            ready=(pg_isready -h 127.0.0.1 -U postgres)
+            echo 'WFTEST_PG_DSN=postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable' >> "$GITHUB_ENV"
+          else
+            docker run -d --name db -p 3306:3306 -e MYSQL_ROOT_PASSWORD=workflow -e MYSQL_DATABASE=workflow mysql:8
+            ready=(mysqladmin ping -h 127.0.0.1 -pworkflow)
+            echo 'WFTEST_MYSQL_DSN=root:workflow@tcp(127.0.0.1:3306)/workflow?parseTime=true' >> "$GITHUB_ENV"
+          fi
+          for _ in $(seq 60); do docker exec db "${ready[@]}" && exit 0; sleep 2; done
+          docker logs db; exit 1
+      - name: the tests, at least one of them
+        shell: bash
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          for p in "${packages[@]}"; do [[ $p == . || $p == ./* ]] || { echo "not a package path: $p"; exit 2; }; done
+          args=(-v "-timeout=$TIMEOUT" "-count=$COUNT" "-race=$RACE" "-run=$RUN")
+          cd "./$MODULE"
+          go test "${args[@]}" "${packages[@]}" | tee "$RUNNER_TEMP/out.txt"
+          grep -q '^=== RUN' "$RUNNER_TEMP/out.txt" || { echo "no test matches"; exit 1; }
 
   # An hour of search each, on a frozen commit (gh workflow run test.yml --ref <branch> -f hours=true).
   hours:
