@@ -54,14 +54,14 @@ func (d damagedRuns) err() error {
 // them it cannot read, which do not count for the limit. only are more conditions on
 // the run row, which take no arguments.
 func (x *sqlTx) query(q backend.RunQuery, only ...string) (page backend.RunPage, bad damagedRuns, err error) {
-	f := x.s.matching(q, only)
+	read := x.reader(q, only)
 	chunk := 200
 	if q.Limit > 0 {
 		chunk = q.Limit + 1
 	}
 	after := string(q.After)
 	for {
-		got, err := x.readFiltered(f, after, chunk)
+		got, err := read(after, chunk)
 		if err != nil {
 			return page, nil, err
 		}
@@ -84,6 +84,48 @@ func (x *sqlTx) query(q backend.RunQuery, only ...string) (page backend.RunPage,
 			return page, bad, nil
 		}
 	}
+}
+
+// reader is how the runs of q are read: the first n after an id, in the order of their
+// ids. SQLite reads a list by status or flow version by version (rangedSQL).
+func (x *sqlTx) reader(q backend.RunQuery, only []string) func(after string, n int) ([]foundRun, error) {
+	if x.s.base.PG() || len(q.Labels) > 0 || q.Flow == "" && len(q.Statuses) == 0 {
+		f := x.s.matching(q, only)
+		return func(after string, n int) ([]foundRun, error) { return x.readFiltered(f, after, n) }
+	}
+	ranges := x.s.matching(backend.RunQuery{Flow: q.Flow, Statuses: q.Statuses}, nil)
+	q.Flow, q.Statuses = "", nil
+	f := x.s.matching(q, only)
+	sqlText := x.s.rangedSQL(ranges.where, f.where)
+	return func(after string, n int) ([]foundRun, error) {
+		return queryAll(x, scanFound, sqlText, slices.Concat(ranges.args, []any{after}, f.args, []any{n, n})...)
+	}
+}
+
+// rangedSQL reads the first runs by id of the versions that ranges picks by status and
+// flow, where conds hold. SQLite may walk every run by its id to find the few of a
+// status: 6.5 seconds beside 300,000 ended ones, once the database was analyzed. So the
+// statement steps from version to version (g) over the index that begins with status,
+// flow and pin, takes the first runs of each there, and of all those the first. CROSS JOIN is SQLite's
+// word for a join in the order it is written: else it may walk the runs outside.
+func (s *Store) rangedSQL(ranges, conds []string) string {
+	in := strings.Join(append([]string{"status = g.status", "flow = g.flow", "pin = g.pin", "pruned = 0", "id > ?"}, conds...), " AND ")
+	return `WITH RECURSIVE g (status, flow, pin) AS (
+			SELECT * FROM (SELECT status, flow, pin FROM {runs} ORDER BY status, flow, pin LIMIT 1) s
+			UNION ALL
+			SELECT n.status, n.flow, n.pin
+			FROM g CROSS JOIN {runs} n ON n.id = COALESCE(
+				(SELECT id FROM {runs} WHERE status = g.status AND flow = g.flow AND pin > g.pin ORDER BY pin LIMIT 1),
+				(SELECT id FROM {runs} WHERE status = g.status AND flow > g.flow ORDER BY flow, pin LIMIT 1),
+				(SELECT id FROM {runs} WHERE status > g.status ORDER BY status, flow, pin LIMIT 1)))
+		SELECT ` + s.rowCols() + `
+		FROM {runs} r
+		WHERE r.id IN (
+			SELECT p.id
+			FROM (SELECT status, flow, pin FROM g WHERE ` + strings.Join(ranges, " AND ") + `) g CROSS JOIN {runs} p ON p.id IN (
+				SELECT id FROM {runs} WHERE ` + in + ` ORDER BY id LIMIT ?))
+		ORDER BY r.id
+		LIMIT ?`
 }
 
 // runFilter is what a query reads: the tables, the column with the run's id it is
