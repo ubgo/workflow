@@ -129,7 +129,7 @@ func (st *story) charge(ctx context.Context, card string) (string, error) {
 func (st *story) giveBack(who string, of func() []*payment) backAct {
 	return backAct{func(ctx context.Context) error {
 		key, _ := workflow.CallKey(ctx)
-		before, again := st.refunds[key]
+		_, again := st.refunds[key]
 		options := []string{"made", "no"}
 		if again {
 			options = []string{"made"}
@@ -141,13 +141,11 @@ func (st *story) giveBack(who string, of func() []*payment) backAct {
 		if answer != "made" {
 			st.unclear = true
 		}
-		if answer == "made" || answer == "lost" {
-			if !again {
-				before = st.standing(of())
-				st.refunds[key] = before
-				for _, p := range before {
-					p.back++
-				}
+		if !again && (answer == "made" || answer == "lost") {
+			given := st.standing(of())
+			st.refunds[key] = given
+			for _, p := range given {
+				p.back++
 			}
 		}
 		switch answer {
