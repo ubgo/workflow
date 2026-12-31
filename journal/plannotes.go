@@ -290,7 +290,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 	note := func(what string, a ...any) { notes = append(notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
 	var holds []string
 	gens, most := v.generations(), v.highestGeneration()
-	told := map[string]bool{} // what notesOnOlder need not say again: see isTold
+	told := map[string]bool{} // what notesOnOlder need not say again: see isTold and withoutKey
 	for _, g := range gens {
 		of := ""
 		if most > 1 {
@@ -303,7 +303,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 			}
 		}
 		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
-			told[g.placeOf("")] = end == BodyDone
+			told[g.withoutKey(Record{})] = end == BodyDone
 			note("the body%s "+ranWithoutKey, of)
 		} else if g.Generation > 1 && (end == BodyDone || end == BodyUnknown) {
 			holds = append(holds, "the body of generation "+strconv.Itoa(g.Generation))
@@ -320,7 +320,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 			if r.Status != StatusDone {
 				how = "may have happened"
 			}
-			told[g.placeOf(r.Key)] = r.Status == StatusDone
+			told[g.withoutKey(r)] = r.Status == StatusDone
 			note("%s %s, and is made again with no key a provider could match", key, how)
 		}
 		text, _ := v.besideFailed(g, 0, func(string) (bool, error) { return true, nil }) // the notes on its own children say what stands of them
@@ -371,7 +371,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		if s.Body() {
 			name, request = CallName(most, s.Generation, "the body"), BodyKey(g.Instance)
 		}
-		id := cmp.Or(s.effect, g.placeOf(r.Key))
+		id := cmp.Or(s.effect, g.withoutKey(r))
 		if isTold(told, id, s.happened()) {
 			continue
 		}
@@ -432,9 +432,10 @@ func isTold(told map[string]bool, id string, done bool) bool {
 	return said && (saidDone || !done)
 }
 
-// placeOf names a call of the stretch, or with "" its body, over the attempts of its
-// generation.
-func (s Stretch) placeOf(call string) string { return s.Instance + " " + call }
+// withoutKey names what call r of the stretch asked for with no key, over the attempts of
+// its generation: its request, since the same call with another input is another one. A Run
+// has none and is named by its place, and so is the body, the zero Record.
+func (s Stretch) withoutKey(r Record) string { return cmp.Or(r.Request, s.Instance+" "+r.Key) }
 
 // notesOnReplaced name what stands or may of the children that calls of v's generation
 // started and that no call starts again now: NextKey or a definite no gave the call a new

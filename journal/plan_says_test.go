@@ -44,3 +44,28 @@ func TestANoteTellsWhatMayHaveBeenGivenBack(t *testing.T) {
 		}
 	}
 }
+
+// A child charged 90 with no key in attempt 1, and 100 at the same place in attempt 2. Its
+// parent starts it again, and both charges have a line. One made again with the input it had
+// is the same charge, and has one.
+func TestAPlanNamesBothInputsOfACallWithoutAKey(t *testing.T) {
+	const old = "charge#0 of attempt 1 is done and stands: it had no key"
+	for name, c := range map[string]struct {
+		was  string
+		both bool
+	}{"another input": {"i/charge~hA#0", true}, "the same input": {"i/charge~hB#0", false}} {
+		kid := view(rec(2, "charge#0", StatusDone, attempt(2), request("i/charge~hB#0")))
+		kid.Run, kid.Key, kid.Attempt = "kid", "id", 2
+		kid.Past = []Stretch{older(1, rec(1, "charge#0", StatusDone, request(c.was)))}
+		top := view(rec(1, "k#0", StatusFailed, kind(KindCall), request("id")))
+		top.Children = []ChildLink{{Run: "kid", Record: "k#0", Identity: "id"}}
+		p, err := PlanReset(top, ResetRequest{From: "k#0"}, reader(map[RunID]View{"kid": kid}))
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		notes := strings.Join(p.Notes, "\n")
+		if strings.Contains(notes, old) != c.both || !strings.Contains(notes, "charge#0 is done, and is made again with no key") {
+			t.Errorf("%s: notes %q", name, notes)
+		}
+	}
+}

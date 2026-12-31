@@ -125,6 +125,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Fixed
 
 - The plan of a reset, and the line about a child left behind, said that a charge stands when a refund may have given it back. They say `may have been given back` now, and so does `EffectMayBeGivenBack`, which was `may be given back`.
+- The plan of a reset names a charge with no key that a child made in an older attempt with another input. A newer charge at the same place hid it.
 - The plan of a reset with `NextKey` said that the yes covers nothing that a child does which still runs. It covers all of it when the child ends before the reset is made. The plan says so now, and to plan again once the child has ended.
 - The plan of a reset tells of the newest body of a plain job: that it never read its key, so what it did is done again, or that `NextKey` makes it do it a second time. Such a plan was empty, and the reset charged once more.
 - `workflowtest`: `Check` no longer hangs on a value that holds itself, such as a tree whose decoder gives every node its parent back.
