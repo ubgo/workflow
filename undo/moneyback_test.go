@@ -473,7 +473,7 @@ func (st *story) play() string {
 		kid.attempt = st.attemptOf(ctx)
 		kid.calledIn = st.attempt
 		if st.late {
-			st.over.KeepBack(ctx)
+			st.over.KeepBack(ctx, lives.CallTime)
 		}
 		switch st.payer {
 		case "parcel":

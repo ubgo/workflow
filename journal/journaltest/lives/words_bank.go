@@ -25,6 +25,7 @@ type charge struct {
 	back int            // how often it was given back
 	try  int            // the last attempt of that run that asked for it
 	told bool           // it was answered
+	mute bool           // the step that made it asked to give it back, and got no answer: it was not
 	// replaced: an operator asked for a new key for it. The request after that is another
 	// one, whose error says nothing of this charge.
 	replaced bool
@@ -50,6 +51,7 @@ type wordBank struct {
 	calm    bool // it answers every request
 	forgets bool // it may say no to a charge that it made for an earlier attempt
 	strict  bool // it answers every request, and refuses every third refund
+	mute    bool // many a refund is not made and gets no answer
 	// unclear: something happened of which the library cannot know how it ended, or that
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
@@ -169,7 +171,7 @@ func (b *wordBank) ask(c charge) (string, error) {
 		b.say("  %s %s at %s: charge %d made, and no answer", c.what, c.path, c.desk, n)
 		return "", b.lose(c.path, c.askedAs())
 	}
-	b.charges[n].told = true
+	b.charges[n].told, b.charges[n].mute = true, false
 	b.answers(charge{path: c.path, key: c.askedAs()})
 	b.say("  %s %s at %s: charge %d made", c.what, c.path, c.desk, n)
 	return fmt.Sprint(n), nil
@@ -194,8 +196,11 @@ func (b *wordBank) giveBack(ctx context.Context, desk, path string, of func() []
 		}
 		b.doubtUntil(path, aRefusedRefund, key)
 		return "", errNo
-	case x >= 84 && !again:
+	case !again && (x >= 84 || b.mute && x >= 56 && x < 78):
 		b.say("  refund of %s: not made, and no answer", path)
+		for _, c := range of() {
+			c.mute = c.mute || c.path == path
+		}
 		return "", b.lose(path, "")
 	}
 	if !again {

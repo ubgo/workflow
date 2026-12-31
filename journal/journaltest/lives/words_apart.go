@@ -16,9 +16,9 @@ import (
 // parent the child still runs, and its time is up.
 type Overtime struct {
 	journal.InlineStore
-	slow map[workflow.RunID]bool // the children whose end is kept back
+	slow map[workflow.RunID]time.Duration // the children whose end is kept back, and the time of their Call
 	kept []keptEnd
-	late bool // the clock of the parent is past the time of the call
+	late time.Duration // how far the clock of the parent is ahead, past the time of the call
 }
 
 type keptEnd struct {
@@ -26,35 +26,40 @@ type keptEnd struct {
 	set   journal.Settlement
 }
 
-// CallTime is the time that a Call of a slow child gets.
-const CallTime = time.Hour
+// CallTime is the time that a Call of a slow child gets. One that has slow children of its
+// own gets longerTime, or its time would be over with theirs.
+const (
+	CallTime   = time.Hour
+	longerTime = 8 * CallTime
+)
 
 // NewOvertime is that store over another one.
 func NewOvertime(st journal.InlineStore) *Overtime {
-	return &Overtime{InlineStore: st, slow: map[workflow.RunID]bool{}}
+	return &Overtime{InlineStore: st, slow: map[workflow.RunID]time.Duration{}}
 }
 
-// KeepBack is called by the body of a child whose end is to come too late for its Call.
-func (o *Overtime) KeepBack(ctx workflow.Ctx) { o.slow[workflow.Info(ctx).Ref.ID] = true }
+// KeepBack is called by the body of a child whose end is to come too late for its Call,
+// which has this time.
+func (o *Overtime) KeepBack(ctx workflow.Ctx, callTime time.Duration) {
+	o.slow[workflow.Info(ctx).Ref.ID] = callTime
+}
 
 // Now is the time of the pass. The time of the call is over for as long as the call has not
 // failed.
 func (o *Overtime) Now() time.Time {
-	if o.late {
-		return time.Now().Add(2 * CallTime)
-	}
-	return time.Now()
+	return time.Now().Add(o.late)
 }
 
 func (*Overtime) NewTimer(d time.Duration) clock.Timer { return clock.Real{}.NewTimer(d) }
 
 func (o *Overtime) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	ends := slices.Contains([]journal.RunStatus{journal.RunDone, journal.RunFailed, journal.RunCancelled}, s.Status)
-	if !o.slow[s.Run] || !ends || s.Continue != nil || s.Abandon {
+	callTime, isSlow := o.slow[s.Run]
+	if !isSlow || !ends || s.Continue != nil || s.Abandon {
 		return o.InlineStore.Settle(ctx, l, s)
 	}
 	delete(o.slow, s.Run)
-	o.kept, o.late = append(o.kept, keptEnd{l, s}), true
+	o.kept, o.late = append(o.kept, keptEnd{l, s}), 2*callTime
 	return nil, nil
 }
 
@@ -69,8 +74,8 @@ func (o *Overtime) Begin(ctx context.Context, req journal.BeginRequest) (journal
 func (o *Overtime) Put(ctx context.Context, run workflow.RunID, l journal.Lease, recs ...journal.Record) error {
 	recs = slices.Clone(recs)
 	for i, r := range recs {
-		if o.late && r.Kind == journal.KindCall && r.Status == journal.StatusFailed {
-			o.late = false
+		if o.late > 0 && r.Kind == journal.KindCall && r.Status == journal.StatusFailed {
+			o.late = 0
 			recs[i].Ended = time.Now()
 		}
 	}
@@ -105,18 +110,22 @@ func (m *wordLife) stop() {
 	}
 }
 
-func (o *Overtime) forget() { o.slow, o.kept, o.late = map[workflow.RunID]bool{}, nil, false }
+func (o *Overtime) forget() { o.slow, o.kept, o.late = map[workflow.RunID]time.Duration{}, nil, 0 }
 
 // callOvertime are the options of a call whose child stops after the call timed out, and
 // after what the parent does then.
 func (m *wordLife) callOvertime(at place, s wordStep) []workflow.ChildOption {
 	path := at.at(s.id)
-	m.slow[path] = s.what == stepOvertime && (!s.slowOnce || at.attempt == 1)
-	if !m.slow[path] {
+	delete(m.slow, path)
+	if s.what != stepOvertime || s.slowOnce && at.attempt > 1 {
 		return nil
 	}
+	m.slow[path] = longerTime
+	if at.path != "" {
+		m.slow[path] = CallTime
+	}
 	m.doubt(path, "a call that timed out")
-	return []workflow.ChildOption{workflow.Timeout(CallTime)}
+	return []workflow.ChildOption{workflow.Timeout(m.slow[path])}
 }
 
 // changes reports whether the action of the step is another one in later attempts.

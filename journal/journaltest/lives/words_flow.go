@@ -95,6 +95,7 @@ type wordWriter struct {
 	jobs   bool // children, and the run itself, may be plain jobs
 	strict bool // each step is given back, once or always
 	late   bool // children may have two generations
+	backs  bool // most steps are given back
 	n      int
 }
 
@@ -114,7 +115,7 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			what:    w.kinds[w.r.Intn(len(w.kinds))],
 			charges: w.oneIn(2),
 			retry:   w.oneIn(2),
-			back:    w.oneIn(3) || w.strict,
+			back:    w.oneIn(3) || w.strict || w.backs && w.oneIn(2),
 			goesOn:  w.oneIn(2),
 		}
 		if w.oneIn(4) {
@@ -164,13 +165,13 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 			b = b.next
 		}
 		at := m.whereIs(ctx, path)
-		if m.slow[path] {
-			m.over.KeepBack(ctx)
+		if callTime, isSlow := m.slow[path]; isSlow {
+			m.over.KeepBack(ctx, callTime)
 		}
 		if b.sold && at.attempt > 1 {
 			return "", workflow.Permanent(errors.New("sold out"))
 		}
-		if path == "" && at.gen > 1 { // the history of a run that waits may be pruned
+		if (path == "" || m.prunes) && at.gen > 1 { // the history of a run that waits may be pruned
 			if _, err := workflow.Wait(ctx, "ready", isReady); err != nil {
 				return "", err
 			}
@@ -339,6 +340,11 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 				return slices.DeleteFunc(m.standing(path), func(c *charge) bool { return c.replaced && c.key != "" })
 			}
 			return slices.DeleteFunc(m.current(path), func(c *charge) bool { return s.kid == nil && c.try != at.attempt })
+		}
+	}
+	if all := of; s.kid != nil { // it takes a refund for made that the child asked for and heard nothing of
+		of = func() []*charge {
+			return slices.DeleteFunc(all(), func(c *charge) bool { return m.prunes && c.mute })
 		}
 	}
 	if berr := m.refund(ctx, at, s, of); berr != nil {

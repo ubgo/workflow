@@ -73,15 +73,15 @@ type wordLife struct {
 	id       workflow.RunID
 	deaths   *rand.Rand // of the processes; another one, so that a life without them goes the same way
 	top      *wordBody
-	changed  string            // what an operator did last, "" for nothing
-	saidNo   map[string]bool   // the runs whose last pass ended with a no of its own, by path
-	carried  map[string]string // what the generations before did, as the body carries it on, by path
-	over     *Overtime         // the store of a pass, which keeps back the end of a slow child
-	slow     map[string]bool   // the paths whose child is slow in this attempt
-	prunes   bool              // the first failure is followed by a prune
-	released map[string]bool   // the paths whose action runs the new release
-	backIn   map[string]int    // the attempt that first gave the path back
-	fault    string            // the first untrue word
+	changed  string                   // what an operator did last, "" for nothing
+	saidNo   map[string]bool          // the runs whose last pass ended with a no of its own, by path
+	carried  map[string]string        // what the generations before did, as the body carries it on, by path
+	over     *Overtime                // the store of a pass, which keeps back the end of a slow child
+	slow     map[string]time.Duration // the paths whose child is slow in this attempt, and the time of the call
+	prunes   bool                     // the first failure is followed by a prune, and children wait in their later generations
+	released map[string]bool          // the paths whose action runs the new release
+	backIn   map[string]int           // the attempt that first gave the path back
+	fault    string                   // the first untrue word
 	how      string
 	count    map[string]int
 }
@@ -90,10 +90,10 @@ type wordLife struct {
 // run yet.
 func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	r := rand.New(rand.NewSource(seed))
-	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late || g.prunes}
+	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late || g.prunes, backs: g.prunes}
 	m := &wordLife{
 		wordBank: &wordBank{
-			r: r, strict: g.strict, forgets: g.late, refunds: map[string]bool{},
+			r: r, strict: g.strict, forgets: g.late, mute: g.prunes, refunds: map[string]bool{},
 			doubts: map[string]doubt{}, ever: map[string]string{}, replies: map[string]int{},
 		},
 		TB:       t,
@@ -105,7 +105,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		carried:  map[string]string{},
 		released: map[string]bool{},
 		over:     NewOvertime(st),
-		slow:     map[string]bool{},
+		slow:     map[string]time.Duration{},
 		prunes:   g.prunes,
 		backIn:   map[string]int{},
 		count:    map[string]int{},
