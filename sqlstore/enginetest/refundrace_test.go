@@ -186,6 +186,10 @@ const noParcel = "o0"
 // paper comes when an operator has reset the refund there (paper).
 const slowPaper = "o1"
 
+// unknownRefund is the order whose refund is cancelled each time its body runs, before it
+// made a call (cancelUnknown): nobody knows what such a body did, so the order needs a person.
+const unknownRefund = "o2"
+
 func (b *till) act(what string) provider {
 	return provider{true, func(ctx context.Context, order string) (string, error) {
 		k := callKey(ctx)
@@ -233,8 +237,9 @@ func (b *till) act(what string) provider {
 //
 // No time places the operators: they come before the refund, which waits for them;
 // among it, since it goes on only after one got an answer; and after the order ended.
-// Then one resumes the parcel that is sure to have failed (noParcel), and one refund
-// waits until it was reset (slowPaper).
+// Then one resumes the parcel that is sure to have failed (noParcel), one refund waits
+// until it was reset (slowPaper), and one is cancelled each time before it made a call
+// (unknownRefund).
 func TestARefundByAChildInARace(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		orders := 16
@@ -271,6 +276,11 @@ func TestARefundByAChildInARace(t *testing.T) {
 			return "", err
 		}, workflow.Accepts(closed))
 		back := workflow.Define("back", func(ctx workflow.Ctx, in string) (string, error) {
+			if in == unknownRefund {
+				bank.calls[in].refunding.open()
+				<-ctx.Done()
+				return "", context.Cause(ctx)
+			}
 			if _, err := workflow.Do(ctx, "void", bank.act("void"), in, once); err != nil {
 				return "", err
 			}
@@ -332,8 +342,9 @@ func TestARefundByAChildInARace(t *testing.T) {
 		count := map[string]int{}
 		var wg sync.WaitGroup
 		begun := time.Now()
+		aside := func() {}         // ends what stands beside the operators of two orders
+		defer func() { aside() }() // also when the test ends early
 		var handles []workflow.Handle[string]
-		paperDone := func() {}
 		for n := range orders {
 			name := fmt.Sprintf("o%d", n)
 			h, err := order.Start(ctx, ops, name)
@@ -342,17 +353,24 @@ func TestARefundByAChildInARace(t *testing.T) {
 			}
 			handles = append(handles, h)
 			m := bank.calls[name]
-			if name == slowPaper {
-				done := make(chan struct{})
-				pctx, stop := context.WithCancel(ctx)
+			beside := func(f func(context.Context) error) {
+				done, before := make(chan struct{}), aside
+				fctx, stop := context.WithCancel(ctx)
 				go func() {
 					defer close(done)
-					if err := paper(pctx, ops, h, w, paperCame, func() { mu.Lock(); count["refund-reset let through"]++; mu.Unlock() }); err != nil {
+					if err := f(fctx); err != nil {
 						t.Errorf("%s: %v", name, err)
 					}
 				}()
-				paperDone = func() { stop(); <-done }
-				defer paperDone() // also when the test ends early
+				aside = func() { before(); stop(); <-done }
+			}
+			switch name {
+			case slowPaper:
+				beside(func(ctx context.Context) error {
+					return paper(ctx, ops, h, w, paperCame, func() { mu.Lock(); count["refund-reset let through"]++; mu.Unlock() })
+				})
+			case unknownRefund:
+				beside(func(ctx context.Context) error { m.refunding.wait(ctx); return cancelUnknown(ctx, ops, h, w) })
 			}
 			var ready sync.WaitGroup // both operators had their turn before the refund
 			ready.Add(2)
@@ -446,7 +464,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 			}
 			again += tries
 		}
-		paperDone()
+		aside()
 		t.Logf("%v for %d orders", time.Since(begun).Round(time.Millisecond), orders)
 		bank.mu.Lock()
 		defer bank.mu.Unlock()
@@ -470,7 +488,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 			count["passes cut off"] += c.cut
 			c.mu.Unlock()
 		}
-		reached := []string{"acted: void", "passes cut off", "parcel-reset refused by the rule", "parcel-resume refused by the rule", "order-reset refused by the rule", "refund-reset let through",
+		reached := []string{"acted: void", "passes cut off", "parcel-reset refused by the rule", "parcel-resume refused by the rule", "order-reset refused by the rule", "refund-reset let through", "orders that need a person",
 			"answered before the refund", "answered among the refund", "answered after the refund", "calls that outlived a lease", "calls that acted after their lease"}
 		if e.Name == "postgres" { // enough orders for the rest too
 			reached = append(reached, "acted: ship", "parcel-reset let through", "refund-cancel let through", "order-again let through")
@@ -536,6 +554,30 @@ func paper(ctx context.Context, ops *engine.Engine, h workflow.Handle[string], w
 			errors.Is(err, workflow.ErrRunEnded), errors.Is(err, journal.ErrMisuse): // or it was cancelled meanwhile
 		default:
 			return fmt.Errorf("the paper of its refund: %w", err)
+		}
+		select {
+		case <-moved:
+		case <-ctx.Done():
+		}
+	}
+}
+
+// cancelUnknown cancels the refund of unknownRefund, whose body has begun, and again
+// whenever an operator had it run once more, until ctx ends.
+func cancelUnknown(ctx context.Context, ops *engine.Engine, h workflow.Handle[string], w *watch) error {
+	for {
+		moved := w.next()
+		err := eachRefund(ctx, ops, h, func(v journal.View) error {
+			if v.Status != journal.RunRunning || v.CancelAsked {
+				return nil
+			}
+			return ops.Cancel(ctx, workflow.RunRef{ID: v.Run})
+		})
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case err != nil && !errors.Is(err, journal.ErrLeaseLost) && !errors.Is(err, workflow.ErrRunEnded):
+			return fmt.Errorf("the cancel of its refund: %w", err)
 		}
 		select {
 		case <-moved:
