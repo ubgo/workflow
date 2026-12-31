@@ -32,7 +32,7 @@ type story struct {
 	sizes []int
 	log   []string
 
-	payer   string // who charges: "order", its child "parcel", or "card", a child of that
+	payer   string // who charges: "order", its child "parcel", "job" for a parcel that is a plain job, or "card", a child of the parcel
 	how     string // "keyed", "unkeyed" or "run"
 	by      string // who gives back in a flow: "itself", a "child" of it that looks first, or itself after a "look"
 	codec   bool   // the codec may be down when a call is made again
@@ -334,6 +334,29 @@ func (st *story) pay(ctx workflow.Ctx) error {
 	return err
 }
 
+// job is the body of a plain job, which charges and then ships, both under its one key.
+// When the shop does not ship, that no speaks for the parcel and not for the charge.
+func (st *story) job(ctx context.Context) error {
+	k := st.kid()
+	st.kids[k].tries++
+	st.asked, st.told = nil, nil
+	if _, err := st.charge(ctx, "cardA"); err != nil {
+		return err
+	}
+	if _, ok := workflow.CallKey(ctx); !ok {
+		return errors.New("the body has no key")
+	}
+	switch st.pick(fmt.Sprintf("the shop, attempt %d", st.kids[k].tries), "ships", "no", "lost") {
+	case "no":
+		return workflow.Permanent(errors.New("does not ship"))
+	case "lost":
+		st.unclear = true
+		return errLostAnswer
+	}
+	st.told = st.asked
+	return nil
+}
+
 // after is what a caller does once the call below it ended: it may give back what it was
 // told of, all that is left there or only what the last attempt did.
 func (st *story) after(ctx workflow.Ctx, who string, err error) error {
@@ -394,8 +417,11 @@ func (st *story) play() string {
 		kid := st.kids[st.kid()]
 		kid.attempt++
 		kid.calledIn = st.attempt
-		if st.payer == "parcel" {
+		switch st.payer {
+		case "parcel":
 			return "", st.pay(ctx)
+		case "job":
+			return "", st.job(ctx)
 		}
 		_, err := workflow.Call(ctx, "card", card, "")
 		return "", st.after(ctx, "parcel", err)
@@ -490,7 +516,7 @@ func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 	}
 	var left *undo.NotCoveredError
 	if errors.As(err, &left) {
-		if !st.unclear && st.how == "keyed" {
+		if !st.unclear && st.how == "keyed" && st.payer != "job" { // what a body did undo cannot give back
 			return "undo asks a person where all is clear"
 		}
 		byHand(left.Keys)
@@ -599,8 +625,12 @@ func (st *story) names(p *payment) (out []string) {
 	if st.payer == "card" {
 		prefix += older(kid.cardIn, kid.attempt) + "card#0/"
 	}
+	call := p.card + "#0"
+	if st.payer == "job" {
+		call = journal.FromBody
+	}
 	for _, try := range p.tries {
-		out = append(out, prefix+older(try, kid.tries)+p.card+"#0")
+		out = append(out, prefix+older(try, kid.tries)+call)
 	}
 	return out
 }
@@ -641,9 +671,10 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 		{"parcel", 1, false, 25000},
 		{"parcel", 2, true, 90000},
 		{"card", 1, true, 18000},
+		{"job", 1, false, 1000},
 	} {
 		for _, w := range ways {
-			if w.retry && c.small { // no answer is lost there
+			if w.retry && c.small || c.payer == "job" && (w.how != "keyed" || w.by != "itself" || w.retry) { // no answer is lost there; a job has one key and no call
 				continue
 			}
 			if (w.by != "itself" || w.codec) && c.least >= 90000 { // twice as many stories or more, and the smaller tables have every way
