@@ -104,6 +104,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `undo`: a flow that refunded after a `Call` had failed for it, by its `Timeout` for example, may have refunded all that the child did, also when the child had ended done after a refused refund of its own. `undo.Run` gave that charge back once more; it asks a person now.
 - `engine`: `Retention` deleted 10,000 runs every five minutes and no more, so with above 33 finished runs a second for each worker the tables grew for ever, and nothing said so. A worker that left old runs behind goes on after ten seconds, and warns once when it stays behind for five minutes.
 - `undo` gave money back twice after `Retention` or `Engine.Prune`: a failed run stays for ever, its undo was deleted after the retention, and nothing else knew that the charge was given back. An undo stays now as long as the run it belongs to (`journal.BeginRequest.UndoOf`, `RunState.UndoOf`, `View.UndoOf`, `backend.NewRun.UndoOf`), and `undo.Plan` says of each effect whether it is undone (`PlannedEffect.Undone`). `sqlstore` has a new column `undo_of` with an index; a backend of your own must keep such a run, and `engine/backendtest` has a case for it.
 - `undo`, `update`, `sqlstore/outbox`: saved bytes that lack a field marked `workflow:"required"` are an error there too, before anything is done with them. Undo gave its action a zero, `Ask` returned one, and a relay started a run with one.

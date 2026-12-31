@@ -23,6 +23,7 @@ type compensation struct {
 	// firstSeq is the number of the record that first made it: the numbers of a
 	// run only go up, over its attempts too.
 	firstSeq int64
+	ofFailed bool // it names a call that had failed for the flow: see compensationClaim.ofFailed
 }
 
 // verb is what it did to its effect, for the list of a refusal.
@@ -86,15 +87,19 @@ func (v View) compensationsOf(e Record, s Stretch) []compensation {
 	if !e.isEffect() || e.Key == "" {
 		return nil
 	}
-	work, unsure := v.sameWork(e, s), map[string]bool{}
+	work, unsure, failed := v.sameWork(e, s), map[string]bool{}, map[string]bool{}
 	out := v.compensations(func(c Record, x Stretch) bool {
 		speaks, sure := work.isUndoneBy(c, x)
 		if speaks && !sure {
 			unsure[c.requestName()] = true
 		}
+		if speaks && work.isOfFailed(c, x) {
+			failed[c.requestName()] = true
+		}
 		return speaks
 	})
 	for i, u := range out {
+		out[i].ofFailed = failed[u.requestName()]
 		if unsure[u.requestName()] {
 			out[i].state = UndoneUnknown
 		}
@@ -186,11 +191,23 @@ func (v View) triesBefore(r Record, x Stretch) int {
 // one of the tries, and was made from the attempt that made that try to the one it ended in.
 func (w workTries) isUndoneBy(c Record, x Stretch) (speaks, sure bool) {
 	for _, t := range w {
-		if t.call.Key != "" && c.Compensates == t.call.Key && x.Instance == t.in.Instance && t.call.Attempt <= x.Attempt && x.Attempt <= t.in.Attempt {
+		if t.isNamedBy(c, x) {
 			return true, t.sure
 		}
 	}
 	return false, false
+}
+
+// isOfFailed reports whether compensation c of stretch x names a try that failed for the
+// flow that made c. Such a call may stand for a child that ended done all the same: one
+// that was waited for no longer, or one of an older attempt that was not asked again.
+func (w workTries) isOfFailed(c Record, x Stretch) bool {
+	return slices.ContainsFunc(w, func(t tryOf) bool { return t.isNamedBy(c, x) && t.call.Status == StatusFailed })
+}
+
+// isNamedBy reports whether compensation c of stretch x names the try.
+func (t tryOf) isNamedBy(c Record, x Stretch) bool {
+	return t.call.Key != "" && c.Compensates == t.call.Key && x.Instance == t.in.Instance && t.call.Attempt <= x.Attempt && x.Attempt <= t.in.Attempt
 }
 
 // isDone reports whether the try is known to have done its work.
@@ -208,8 +225,9 @@ type compensationClaim struct {
 	firstMade time.Time // of several, when the first of them was
 	uncertain bool      // nobody knows whether it did its work
 	inherited bool      // the run is itself one that undid something, so it is judged with that
-	// ofFailed: a run between the compensation and this one failed. Its error named what
-	// it left, so whoever gave that back may have given back all that stood below it.
+	// ofFailed: a run between the compensation and this one failed, or the call did for the
+	// flow that made the compensation. That flow heard of a failure, and not of a result,
+	// so it may have given back all that stood below the call.
 	ofFailed bool
 	by       string // the call that is the compensation
 	lastBy   string // the call that was made at lastMade
@@ -227,6 +245,7 @@ func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
 		if !w.made || u.state == UndoneUnknown && !w.uncertain {
 			w.by = CallName(v.highestGeneration(), u.where, u.Key)
 		}
+		w.ofFailed = w.ofFailed || u.ofFailed
 		w.made, w.uncertain = true, w.uncertain || u.state == UndoneUnknown
 	}
 	return w

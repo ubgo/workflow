@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
 
@@ -160,5 +161,34 @@ func TestUndoAsksAPersonWhenAFailedChildCouldNotGiveBack(t *testing.T) {
 	}
 	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "parcel#0/charge#0 (charge: transfer#0 may have given it back, or not") {
 		t.Errorf("undo says %v, want a refusal that names the charge and the transfer", err)
+	}
+}
+
+// A child charged, tried to give the charge back and was refused, and ended done, which
+// tells its caller nothing of the charge. What the caller gives back speaks for the charge
+// when the caller heard no result: it no longer waited for the child, so it may have
+// given back all that it found. Undo then asks a person. A caller that heard the result
+// gave back what that told, so the charge stands.
+func TestARefundAfterACallThatFailedMayBeOfAllBelowIt(t *testing.T) {
+	for name, waited := range map[string]bool{"the caller heard the result": true, "the caller waited no longer": false} {
+		t.Run(name, func(t *testing.T) {
+			pay := ended("pay", did("pay", "charge", "done", 1), giveBack("pay", "charge", "no", 2))
+			pay.Status = journal.RunDone
+			order := ended("order")
+			calls(&order, "pay", &pay, 1)
+			if !waited {
+				order.Records[0].Status, order.Records[0].Definite = journal.StatusFailed, false
+			}
+			order.Records = append(order.Records, giveBack("order", "pay", "done", 2))
+			store := views{runs: map[journal.RunID]journal.View{"order": order, "pay": pay}}
+			plan, err := undo.Plan(context.Background(), store, "order", actions(t, act{name: "charge", keyed: true, book: &book{}}))
+			var nc *undo.NotCoveredError
+			switch {
+			case waited && (err != nil || len(plan.Effects) != 1):
+				t.Errorf("the plan has %+v (%v), want the charge", plan.Effects, err)
+			case !waited && (!errors.As(err, &nc) || !slices.Equal(nc.Keys, []string{"pay#0/charge#0"})):
+				t.Errorf("the plan has %+v (%v), want a refusal that names the charge", plan.Effects, err)
+			}
+		})
 	}
 }
