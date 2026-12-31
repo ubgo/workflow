@@ -19,7 +19,8 @@ type written map[string]any
 // for the flags: only flag, of the flags of runCols, is set.
 func writtenRow(t *testing.T, flag string) (written, *rowMeta) {
 	t.Helper()
-	st := &journal.RunState{Run: "r1", Flow: "f1", Key: "k1", Status: journal.RunRunning, Pin: 1, LetGo: flag == "let_go"}
+	st := &journal.RunState{}
+	st.Run, st.Flow, st.Key, st.Status, st.Pin, st.LetGo = "r1", "f1", "k1", journal.RunRunning, 1, flag == "let_go"
 	m := &rowMeta{runCols: runCols{
 		keepKey: flag == "keep_key", library: flag == "library", paused: flag == "paused", named: flag == "named", letGo: flag == "let_go",
 		queue: "q1", blocked: "b1", woken: "w1", holder: "h1", source: "s1", madeBy: "m1",
