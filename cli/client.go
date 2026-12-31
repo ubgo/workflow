@@ -17,16 +17,17 @@ import (
 // misconfigured URL pointing at a large file cannot exhaust memory.
 const maxResponse = 32 << 20
 
-// APIError is an error answer from the admin API: its HTTP status and the
-// code and message from its {"error":{...}} body.
+// APIError is an error answer from the admin API. Run prints it and returns
+// ExitError.
 type APIError struct {
-	Status  int
-	Code    string
-	Message string
+	Status  int    // the HTTP status
+	Code    string // the code in the answer's body, such as "not_found"; empty when the body has none
+	Message string // what went wrong: the message in the body, or the CLI's own words
 
 	forward *forwardJSON // the list of a refusal to go back over what a run gave back
 }
 
+// Error is the status, the code and the message in one line.
 func (e *APIError) Error() string {
 	if e.Code == "" {
 		return fmt.Sprintf("admin API: HTTP %d: %s", e.Status, e.Message)
