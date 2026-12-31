@@ -328,6 +328,10 @@ func (h Handle[Out]) Cancel(ctx context.Context) error {
 // Result waits until the run is done, cancelled, failed or changed, and
 // returns its output or a *RunError. A failed or changed run has not ended, but
 // Result does not block for days on an operator; Final does.
+//
+// It reads an output leniently, so that a web server one release behind or ahead keeps
+// working: a field the saved output lacks is its zero, also one with the tag
+// `workflow:"required"`. Where a zero would do harm, look at it before you act on it.
 func (h Handle[Out]) Result(ctx context.Context) (Out, error) {
 	var zero Out
 	ref, err := h.target(ctx, "Result")
@@ -346,7 +350,7 @@ func (h Handle[Out]) Result(ctx context.Context) (Out, error) {
 const finalPoll = time.Second
 
 // Final waits until the run has ended, done or cancelled, through any resume
-// or reset; only ctx bounds it.
+// or reset; only ctx bounds it. It reads the output as Result does.
 func (h Handle[Out]) Final(ctx context.Context) (Out, error) {
 	for {
 		out, err := h.Result(ctx)

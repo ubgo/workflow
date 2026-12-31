@@ -61,7 +61,8 @@
 //   - A method Permanent() bool on an error: no retry changes it, see [IsPermanent].
 //   - [Secret]: a value of the type is never saved.
 //   - The tag `workflow:"required"` on a field: saved bytes that lack it stop the
-//     run as changed, where a zero would do harm, such as an amount.
+//     run as changed, where a zero would do harm, such as an amount. Package undo, Ask
+//     of package update and an outbox relay refuse them too. [Handle.Result] does not.
 //
 // # Words
 //

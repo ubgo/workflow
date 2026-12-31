@@ -121,7 +121,8 @@ func inTest() bool { return flag.Lookup("test.v") != nil }
 // RunInline runs a flow in this process with no engine: a test, a script, a
 // command. It returns the flow's output, or a *RunError with the run's ref:
 // failed, changed, cancelled, or waiting (ErrWaiting) when the run parked and
-// nothing here can wake it. Spawn's children run one after another.
+// nothing here can wake it. Spawn's children run one after another. The output of a
+// run that was done already is read as Handle.Result does.
 //
 // A sleep holds the calling goroutine, unless the run has a Store: then it
 // parks, and a later RunInline with its id continues it. A retry's backoff is
