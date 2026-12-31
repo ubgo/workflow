@@ -262,10 +262,15 @@ func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journa
 			}
 		}
 	}
-	if !stood || !done && r.Keyed && r.SpeaksForKey() && other == "" {
-		return no
-	}
 	e := *no
+	if !stood || !done && r.Keyed && r.SpeaksForKey() && other == "" {
+		if !p.run.StoodPruned {
+			return no
+		}
+		e.Code = journal.AsPartial(e.Code)
+		e.Msg += "; but an earlier attempt, whose history was deleted, may have done it"
+		return &e
+	}
 	e.Code = journal.AsPartial(e.Code)
 	how := ""
 	if r.Keyed {

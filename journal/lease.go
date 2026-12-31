@@ -157,6 +157,10 @@ type Begun struct {
 	// StoodActions are the actions of the Do calls in Stood, by the same name. When one of
 	// them is not the action that got the no, that no settles nothing of what it did.
 	StoodActions map[string][]string
+	// StoodPruned: an earlier attempt of the generation did something that stands, or may,
+	// and was pruned, so nobody can say which calls that were. It may be any that this
+	// attempt makes, so no no that it gets says that nothing was done.
+	StoodPruned bool
 }
 
 // Settlement ends a pass, or an operator's lease.

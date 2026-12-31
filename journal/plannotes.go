@@ -146,6 +146,10 @@ func (p *planner) equalTo(r Record) []string {
 func (p *planner) unknownBefore() []string {
 	var out []string
 	for _, s := range p.view.Stands() {
+		if s.in.mayStandPruned(p.view.stretches()[0]) {
+			out = append(out, fmt.Sprintf("generation %d of attempt %d, which was pruned", s.Generation, s.Attempt))
+			continue
+		}
 		if !s.isOf(p.view.Instance) || s.Attempt == p.view.Attempt || s.happened() || s.Reached || s.GivenBack {
 			continue
 		}
@@ -330,7 +334,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		}
 		if s.Pruned {
 			note := fmt.Sprintf("generation %d of attempt %d was pruned, and something it did stands or may: "+
-				"with the input it had it is asked for under the same keys, and with another it is made beside that", s.Generation, s.Attempt)
+				"with the input it had it is asked for under the same keys, and with another, or where it had no key, it is made beside that", s.Generation, s.Attempt)
 			if s.in.Pruned.Children > 0 {
 				note += ". A child it called may be pruned too: such a call fails, and NextKey with the call of the run it is in makes all of it once more under new keys"
 			}

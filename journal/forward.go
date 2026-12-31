@@ -742,6 +742,14 @@ func (st *RunState) hasOlderAttempt() bool {
 	return slices.ContainsFunc(st.Past, func(p *PastState) bool { return p.Instance == st.Instance })
 }
 
+// mayHaveStoodPruned is Begun.StoodPruned.
+func (st *RunState) mayHaveStoodPruned() bool {
+	now := Stretch{Generation: st.Generation, Attempt: st.Attempt}
+	return slices.ContainsFunc(st.Past, func(p *PastState) bool {
+		return Stretch{Generation: p.Generation, Attempt: p.Attempt, Pruned: p.Pruned}.mayStandPruned(now)
+	})
+}
+
 // stood is Begun.Stood and Begun.StoodActions, read from the history as owed is.
 func (st *RunState) stood() (out map[string]bool, actions map[string][]string) {
 	if !st.hasOlderAttempt() {

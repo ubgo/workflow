@@ -32,7 +32,8 @@ type ResetPlan struct {
 	// Unknown are the effects of older attempts whose outcome nobody knows and
 	// that no later attempt asked for again under the same key, "charge#0 of
 	// attempt 1". The same call with another input or a new key, or one that sends
-	// no key, is another request. Ask the provider about them.
+	// no key, is another request. An attempt that was pruned is named as a whole, "generation
+	// 1 of attempt 1, which was pruned". Ask the provider about them.
 	Unknown []string
 	// Raises are the identities whose decline count the reset raises: those of the Do
 	// calls in Again with RaisesKey, those of children that start again as new runs, and
@@ -251,7 +252,9 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 	}
 	out.Notes = slices.Concat(out.Notes, p.notesOnDone(), p.notesOnEarlier(),
 		// a run whose parent started it again from its first generation comes to the later ones anew
-		p.view.notesOnOlder(map[string]bool{}, func(s Stand) bool { return s.Generation <= p.view.Generation }))
+		p.view.notesOnOlder(map[string]bool{}, func(s Stand) bool {
+			return s.Generation <= p.view.Generation && !s.in.mayStandPruned(p.view.stretches()[0]) // nothing else tells of such a line
+		}))
 	out.Again, out.Unknown = p.plannedCalls(), p.unknownBefore()
 	return steps, nil
 }

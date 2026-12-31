@@ -245,6 +245,10 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 func (v View) triesBefore(r Record, x Stretch) int {
 	made := map[int]bool{}
 	for _, s := range v.stretches() {
+		if s.Pruned != nil && s.Pruned.Stood && s.Generation == x.Generation && s.Attempt < x.Attempt {
+			made[s.Attempt] = true // a line does not say what it did, so it may have been this
+			continue
+		}
 		if s.Instance != x.Instance || s.Attempt >= x.Attempt {
 			continue
 		}
