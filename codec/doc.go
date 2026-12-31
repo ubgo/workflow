@@ -45,10 +45,28 @@
 // To change a key, first add the new one in second place on every host. Then move it
 // to the front. Keep the old key for as long as a saved run that used it may be read:
 // the payloads are not encrypted again, and the library cannot know when that is
-// over. An old hash key is needed longer, as long as the engine remembers the keys of
-// deleted runs (its KeptKeys): without it, a start under such a key fails with a
-// *journal.MissingKeyError and not with ErrExists. A seal key is good for 2^32
-// payloads.
+// over.
+//
+// A run that lives for years moves to the new seal key at its next ContinueAsNew: the
+// input of that generation, and all that is saved after it, is under the new one.
+// Workers without the old key run it from then on. What stays under the old key, for
+// as long as it is kept:
+//
+//   - the generations that ended, for a page that shows them
+//   - a signal that came before the change, for the wait that takes it
+//   - the input the run was started with, for a page that shows it, and for a
+//     child that starts again because its parent was reset: without the key that
+//     child waits
+//
+// So keep an old seal key while such a run is there. engine.Engine.Lacked lists the
+// runs that wait for a key now, and not those that will need one later.
+//
+// A run keeps the hash key it was started under in every generation. An old one is
+// needed longer still, as long as the engine remembers the keys of deleted runs (its
+// KeptKeys): without it, a start under such a key fails with a
+// *journal.MissingKeyError and not with ErrExists.
+//
+// A seal key is good for 2^32 payloads.
 //
 // # What goes wrong
 //

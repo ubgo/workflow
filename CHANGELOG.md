@@ -6,6 +6,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Added
 
+- `undo`: `Result.GivenBack` and `Preview.GivenBack` name each effect that the flow gave back itself, with the call that did it. Before, a charge of which a linked refund gave back a part was passed over in silence.
+- `journal`: `PlannedCall.RaisesKey` says that a call of a reset goes out under another key than before. `admin` has it as `raisesKey`, and the page and the command `reset --preview` show it.
 - `update`: `Ask` works on an engine that encrypts its payloads: it opens the answer with the codec of the engine. A program without the codec or the key is told before anything is sent. It got a decode error after the flow had acted. `Engine.OpenPayload` and `history.Host.OpenPayload` open a payload of a history.
 - `journal`: `CallName` and `ItemName` make the names of a call and of a Spawn's item as a refused reset and package `undo` write them.
 - `journal`: `Stretch.SentKey` and `View.SentKey` give the key that a call was sent under, in an earlier attempt and in the current one.

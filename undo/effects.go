@@ -110,7 +110,9 @@ func (w *runPlanner) planKey(first callRecord, sent []callRecord) {
 		if i := slices.IndexFunc(tries, func(r callRecord) bool { return r.Status == journal.StatusDone }); i >= 0 {
 			r = tries[i]
 		}
-		if coverOf(tries).state != journal.UndoneDone {
+		if c := coverOf(tries); c.state == journal.UndoneDone {
+			w.noteGivenBack(w.path(r.name), r.Action, c)
+		} else {
 			w.refuse(w.path(r.name), r.Action+", "+string(r.Status)+": the same key was sent with action "+
 				strings.Join(slices.DeleteFunc(slices.Clone(actions), func(b string) bool { return b == a }), " and ")+
 				" too, so nobody knows whether that is one effect or two: "+byHand)

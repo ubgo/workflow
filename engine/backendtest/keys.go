@@ -3,6 +3,7 @@ package backendtest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ var keyCases = []testCase{
 	{"keys/a-new-hash-key-keeps-every-run", keysChanged},
 	{"keys/a-run-given-back-waits-for-its-key", keysGivenBack},
 	{"keys/runs-nobody-opens-are-listed", keysLacked},
+	{"keys/a-run-that-goes-on-moves-to-the-new-key", keysOfALongRun},
 }
 
 // key is a key of the codec, whose secret is 32 times the letter b.
@@ -124,6 +126,106 @@ func keysGivenBack(t *testing.T, h Harness) {
 	}
 	f.host(fl, codec.Keys{Seal: []codec.Key{s2, s1}, Hash: hash})
 	f.reach(journal.RunDone, hd.Ref())
+}
+
+// keysOfALongRun: a run that lives for years meets a new seal key. Its next generation
+// is saved under that one, and it goes on without the old key, also when somebody starts
+// its key again. The input it was started with stays under the old key: a child whose
+// parent is reset begins with it again, and waits for a worker that has that key. The hash
+// key it began under it keeps in every generation.
+func keysOfALongRun(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	views := f.viewer()
+	sig := workflow.NewSignal[string]("next")
+	car := workflow.Define("car", func(c workflow.Ctx, n int) (int, error) {
+		if what, err := workflow.Wait(c, "w", sig); err != nil || what == "end" {
+			return n, err
+		}
+		return 0, workflow.Ref[int, int]("car").ContinueAsNew(c, n+1)
+	}, workflow.Accepts(sig))
+	garage := workflow.Define("garage", func(c workflow.Ctx, n int) (int, error) { return workflow.Call(c, "car", car, n) })
+	s1, s2, h1, h2 := key("s1", 1), key("s2", 2), key("h1", 3), key("h2", 4)
+	hash := []codec.Key{h1, h2}
+	hosts := func(seal ...codec.Key) (eng *engine.Engine, stop func()) {
+		t.Helper()
+		keys := codec.Keys{Seal: seal, Hash: hash}
+		eng, stopCars := f.host(car, keys)
+		_, stopGarages := f.host(garage, keys)
+		return eng, func() { stopCars(); stopGarages() }
+	}
+	send := func(eng *engine.Engine, what string, refs ...workflow.RunRef) {
+		t.Helper()
+		for _, ref := range refs {
+			f.noErr("send", workflow.Send(f.ctx, eng, ref, sig, what))
+		}
+	}
+	waitsIn := func(generation int, refs ...workflow.RunRef) {
+		t.Helper()
+		for _, ref := range refs {
+			f.news.until(t, 20*time.Second, "the next generation waits", func() bool {
+				r := f.get(ref.ID)
+				return r.Generation == generation && r.Status == journal.RunWaiting
+			})
+		}
+	}
+
+	// Deploy 1 is everywhere, and deploy 2 has reached the web server alone.
+	web, stop := hosts(s2, s1)
+	stop()
+	first, stop := hosts(s1, s2)
+	old, err := car.Start(f.ctx, first, 0, workflow.Key("before"))
+	f.noErr("start a car", err)
+	parent, err := garage.Start(f.ctx, web, 0)
+	f.noErr("start a garage", err)
+	f.reach(journal.RunWaiting, old.Ref(), parent.Ref())
+	v, err := views.View(f.ctx, parent.Ref().ID)
+	f.noErr("view", err)
+	if len(v.Children) != 1 {
+		t.Fatalf("the garage has the children %+v, want its car", v.Children)
+	}
+	child := workflow.RunRef{Flow: car.Name(), ID: v.Children[0].Run}
+	waitsIn(1, child)
+	stop()
+
+	hash = []codec.Key{h2, h1}
+	eng, stop := hosts(s2, s1)
+	send(eng, "on", child, old.Ref())
+	waitsIn(2, child, old.Ref())
+	stop()
+	v, err = views.View(f.ctx, child.ID)
+	f.noErr("view", err)
+	if now, start := sealedUnder(v.Input), sealedUnder(v.StartInput); now != "s2" || start != "s1" {
+		t.Errorf("in generation 2 the input is under %s and the start input under %s, want s2 and s1", now, start)
+	}
+
+	// The old key is taken away.
+	eng, _ = hosts(s2)
+	send(eng, "on", child, old.Ref())
+	waitsIn(3, child, old.Ref())
+	if r := f.get(old.Ref().ID); r.KeyHash != "hmac-sha256/h1" {
+		t.Errorf("in generation 3 the run has the key hash %q, want that of h1", r.KeyHash)
+	}
+	if again, err := car.Start(f.ctx, eng, 0, workflow.Key("before")); !errors.Is(err, workflow.ErrExists) || errors.Is(err, workflow.ErrKeyConflict) || again.Ref().ID != old.Ref().ID {
+		t.Errorf("the same start without the old key gives run %s and %v, want run %s and ErrExists", again.Ref().ID, err, old.Ref().ID)
+	}
+	send(eng, "end", child, old.Ref())
+	f.reach(journal.RunDone, child, old.Ref(), parent.Ref())
+
+	f.noErr("reset the garage", eng.Reset(f.ctx, parent.Ref(), journal.ResetRequest{From: "car#0"}))
+	f.news.until(t, 20*time.Second, "the car that starts again waits for the key s1", func() bool {
+		return slices.Equal(f.get(child.ID).NeedsKey, []string{"seal:s1"})
+	})
+	f.wait(time.Minute) // past the give-back delay: it is due
+	hosts(s2, s1)
+	waitsIn(1, child)
+}
+
+// sealedUnder is the id of the seal key that a payload names.
+func sealedUnder(payload []byte) string {
+	if len(payload) < 2 || len(payload) < 2+int(payload[1]) {
+		return "no key"
+	}
+	return string(payload[2 : 2+int(payload[1])])
 }
 
 // keysLacked: Lacked names the runs a claim could hand out but for a key, once
