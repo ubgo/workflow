@@ -12,8 +12,8 @@ import (
 
 // LimitWait is the full limit a queued run waits for, and who holds it.
 type LimitWait struct {
-	Key     string        `json:"key"`
-	Max     int           `json:"max"`
+	Key     string        `json:"key"`               // the limit's key
+	Max     int           `json:"max"`               // how many runs may hold it at a time
 	Held    int           `json:"held"`              // how many runs hold a slot
 	Holders []LimitHolder `json:"holders,omitempty"` // ten at most, and on the API only those the caller may see
 	Hidden  int           `json:"hidden,omitempty"`  // how many of the ten the caller may not see
@@ -21,14 +21,14 @@ type LimitWait struct {
 	// wait does not end by itself (limits.Wait.Forever). Summary says in
 	// words how it goes on.
 	Forever bool   `json:"forever,omitempty"`
-	Summary string `json:"summary"`
+	Summary string `json:"summary"` // how the wait goes on, in words
 }
 
 // LimitHolder is a run that holds a slot.
 type LimitHolder struct {
-	Run    workflow.RunID     `json:"run"`
-	Flow   string             `json:"flow"`
-	Status workflow.RunStatus `json:"status"`
+	Run    workflow.RunID     `json:"run"`             // the run that holds the slot
+	Flow   string             `json:"flow"`            // its flow
+	Status workflow.RunStatus `json:"status"`          // its status now
 	Child  string             `json:"child,omitempty"` // the key of the child, or of the Spawn, it waits for
 	Above  bool               `json:"above,omitempty"` // a run above this one, which waits for it
 }

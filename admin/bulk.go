@@ -15,10 +15,10 @@ import (
 // follow. The same query with it as After goes on from there; the last answer
 // has no Next.
 type Bulk struct {
-	Matched int  `json:"matched"` // runs the filter matched, up to the query's Limit
-	Changed int  `json:"changed"` // runs the operation changed; 0 on a dry run
-	Failed  int  `json:"failed,omitempty"`
-	DryRun  bool `json:"dryRun,omitempty"`
+	Matched int  `json:"matched"`          // runs the filter matched, up to the query's Limit
+	Changed int  `json:"changed"`          // runs the operation changed; 0 on a dry run
+	Failed  int  `json:"failed,omitempty"` // runs that refused, such as one that ended just before
+	DryRun  bool `json:"dryRun,omitempty"` // only counted: nothing was changed
 
 	Next workflow.RunID `json:"next,omitempty"` // the After of the next call; empty: this was the last
 }

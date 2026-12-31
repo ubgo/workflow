@@ -12,52 +12,52 @@ import (
 
 // Run is a run as the admin shows it.
 type Run struct {
-	ID          workflow.RunID     `json:"id"`
-	Flow        string             `json:"flow"`
-	Key         string             `json:"key,omitempty"`
-	Status      workflow.RunStatus `json:"status"`
-	Pin         int                `json:"pin"`     // the version whose body runs it
-	Version     int                `json:"version"` // the version its current generation started on
-	Generation  int                `json:"generation"`
-	Attempt     int                `json:"attempt"`
-	Queue       string             `json:"queue,omitempty"`
-	Priority    int                `json:"priority,omitempty"`
-	Labels      map[string]string  `json:"labels,omitempty"`
-	Source      string             `json:"source,omitempty"`
-	Dry         bool               `json:"dry,omitempty"`
-	Tick        time.Time          `json:"tick,omitzero"`
-	DueAt       time.Time          `json:"dueAt,omitzero"`
-	Node        string             `json:"node,omitempty"`
-	LeaseEnd    time.Time          `json:"leaseEnd,omitzero"`
-	CancelAsked bool               `json:"cancelAsked,omitempty"`
-	WaitingFor  string             `json:"waitingFor,omitempty"`
-	Records     int                `json:"records"`
-	Parent      workflow.RunID     `json:"parent,omitempty"`
+	ID          workflow.RunID     `json:"id"`                    // names the run in every operation
+	Flow        string             `json:"flow"`                  // the flow it runs
+	Key         string             `json:"key,omitempty"`         // the key it was started with
+	Status      workflow.RunStatus `json:"status"`                // how it stands: queued, running, waiting, failed, changed, done or cancelled
+	Pin         int                `json:"pin"`                   // the version whose body runs it
+	Version     int                `json:"version"`               // the version its current generation started on
+	Generation  int                `json:"generation"`            // counts the times it went on as new, from 1
+	Attempt     int                `json:"attempt"`               // counts its resets, from 1
+	Queue       string             `json:"queue,omitempty"`       // "" is the default queue
+	Priority    int                `json:"priority,omitempty"`    // a higher one is taken first in its queue
+	Labels      map[string]string  `json:"labels,omitempty"`      // only WithLabels
+	Source      string             `json:"source,omitempty"`      // who or what started it, such as "schedule:nightly"
+	Dry         bool               `json:"dry,omitempty"`         // a rehearsal: its actions change nothing outside
+	Tick        time.Time          `json:"tick,omitzero"`         // the time of the schedule it was started for
+	DueAt       time.Time          `json:"dueAt,omitzero"`        // queued or waiting: when a worker may take it; a waiting run without it waits for a signal
+	Node        string             `json:"node,omitempty"`        // running: the worker that has it
+	LeaseEnd    time.Time          `json:"leaseEnd,omitzero"`     // running: until when that worker has it, unless it renews
+	CancelAsked bool               `json:"cancelAsked,omitempty"` // somebody cancelled it while it ran: it ends when its worker sees that
+	WaitingFor  string             `json:"waitingFor,omitempty"`  // what it waits for, in words
+	Records     int                `json:"records"`               // how many calls and kept signals its attempt saved
+	Parent      workflow.RunID     `json:"parent,omitempty"`      // the run whose Call or Spawn started it; blank when the caller may not see it
 	// ChangedBy is the child run that stopped this run as changed (the
 	// engine's RunRow.ChangedBy); blank when the caller may not see it.
 	ChangedBy workflow.RunID  `json:"changedBy,omitempty"`
-	Error     *Error          `json:"error,omitempty"`
-	Created   time.Time       `json:"created,omitzero"`
-	Ended     time.Time       `json:"ended,omitzero"`
-	Output    json.RawMessage `json:"output,omitempty"` // only WithPayloads
-	Progress  json.RawMessage `json:"progress,omitempty"`
+	Error     *Error          `json:"error,omitempty"`    // why it failed or stopped
+	Created   time.Time       `json:"created,omitzero"`   // when it was started
+	Ended     time.Time       `json:"ended,omitzero"`     // when it was done or cancelled; a failed run has not ended
+	Output    json.RawMessage `json:"output,omitempty"`   // only WithPayloads
+	Progress  json.RawMessage `json:"progress,omitempty"` // the last value of workflow.Progress; only WithPayloads
 }
 
 // Error is a saved error: its text and its codes.
 type Error struct {
-	Message string    `json:"message"`
+	Message string    `json:"message"`        // the error's text, as the code returned it
 	Code    string    `json:"code,omitempty"` // the codes, joined with "+"
-	Try     int       `json:"try,omitempty"`
-	At      time.Time `json:"at,omitzero"`
+	Try     int       `json:"try,omitempty"`  // which try of the call it came from; 0 for a final error
+	At      time.Time `json:"at,omitzero"`    // when that try failed
 }
 
 // Call is one saved record of a run: a call, a wait, a child, a kept signal.
 type Call struct {
-	Key    string         `json:"key"` // its position, "charge#0"
-	ID     string         `json:"id"`
-	Kind   journal.Kind   `json:"kind"`
-	Action string         `json:"action,omitempty"`
-	Status journal.Status `json:"status"`
+	Key    string         `json:"key"`              // its position, "charge#0"
+	ID     string         `json:"id"`               // the id the code gives it; of a kept signal its name
+	Kind   journal.Kind   `json:"kind"`             // what sort of call it is: "do", "run", "wait" and so on
+	Action string         `json:"action,omitempty"` // the action, signal or child flow it names
+	Status journal.Status `json:"status"`           // how it stands: "running", "waiting", "done", "failed", or "retry" and "snooze" before its next try
 	// Unknown: it failed, and its effect may have happened all the same: no
 	// try got a definite answer, or one did that does not speak for an earlier
 	// try (Unsure). A failed call without it is a plain no.
@@ -69,50 +69,50 @@ type Call struct {
 	// "may have happened", "may have happened twice", "an earlier try may have
 	// acted". Empty: Status says it all.
 	Doubt       string          `json:"doubt,omitempty"`
-	NoEffect    bool            `json:"noEffect,omitempty"` // it changed nothing outside the run
-	Attempt     int             `json:"attempt"`
-	Child       string          `json:"child,omitempty"`
-	Keyed       bool            `json:"keyed,omitempty"`
-	ReadOnly    bool            `json:"readOnly,omitempty"`
-	Detached    bool            `json:"detached,omitempty"`
-	Compensates string          `json:"compensates,omitempty"`
-	Tries       int             `json:"tries,omitempty"`
-	Reclaims    int             `json:"reclaims,omitempty"`
-	Snoozes     int             `json:"snoozes,omitempty"`
-	Error       *Error          `json:"error,omitempty"`
-	TryErrors   []Error         `json:"tryErrors,omitempty"`
-	WakeAt      time.Time       `json:"wakeAt,omitzero"`
-	Took        string          `json:"took,omitempty"`
-	DeliveryID  string          `json:"deliveryId,omitempty"`
-	At          time.Time       `json:"at,omitzero"`
-	Started     time.Time       `json:"started,omitzero"`
-	Ended       time.Time       `json:"ended,omitzero"`
-	Input       json.RawMessage `json:"input,omitempty"`  // only WithPayloads
-	Output      json.RawMessage `json:"output,omitempty"` // only WithPayloads
+	NoEffect    bool            `json:"noEffect,omitempty"`    // it changed nothing outside the run
+	Attempt     int             `json:"attempt"`               // the attempt of the run that made it
+	Child       string          `json:"child,omitempty"`       // a Call's child, by its key
+	Keyed       bool            `json:"keyed,omitempty"`       // its action sends a key, so that the provider does the work once
+	ReadOnly    bool            `json:"readOnly,omitempty"`    // it only reads, so it can run twice
+	Detached    bool            `json:"detached,omitempty"`    // its children go on when this run ends
+	Compensates string          `json:"compensates,omitempty"` // the key of the call it undoes
+	Tries       int             `json:"tries,omitempty"`       // how many tries have ended
+	Reclaims    int             `json:"reclaims,omitempty"`    // how often its worker was lost while it ran
+	Snoozes     int             `json:"snoozes,omitempty"`     // how often it asked to be called again later
+	Error       *Error          `json:"error,omitempty"`       // why it failed
+	TryErrors   []Error         `json:"tryErrors,omitempty"`   // the errors of its failed tries, the newest ones
+	WakeAt      time.Time       `json:"wakeAt,omitzero"`       // when a sleep, a pause between tries or a wait is over
+	Took        string          `json:"took,omitempty"`        // the key of the signal it took
+	DeliveryID  string          `json:"deliveryId,omitempty"`  // a signal's id: a second one with the same id is dropped
+	At          time.Time       `json:"at,omitzero"`           // a signal: when it was kept
+	Started     time.Time       `json:"started,omitzero"`      // when its first try began
+	Ended       time.Time       `json:"ended,omitzero"`        // when it was done or failed for good
+	Input       json.RawMessage `json:"input,omitempty"`       // only WithPayloads
+	Output      json.RawMessage `json:"output,omitempty"`      // only WithPayloads
 }
 
 // Attempt is an attempt a reset ended.
 type Attempt struct {
-	N      int                `json:"n"`
-	From   string             `json:"from"`
-	Status workflow.RunStatus `json:"status"`
-	Ended  time.Time          `json:"ended,omitzero"`
+	N      int                `json:"n"`              // counts from 1
+	From   string             `json:"from"`           // the call the reset started at
+	Status workflow.RunStatus `json:"status"`         // the run's status when it was reset
+	Ended  time.Time          `json:"ended,omitzero"` // when it was reset
 }
 
 // Child is a child run a Call or Spawn started.
 type Child struct {
-	Run      workflow.RunID `json:"run"`
-	Record   string         `json:"record"`
-	Detached bool           `json:"detached,omitempty"`
+	Run      workflow.RunID `json:"run"`                // the child
+	Record   string         `json:"record"`             // the key of the Call or Spawn that started it
+	Detached bool           `json:"detached,omitempty"` // it goes on when this run ends
 }
 
 // Past is what an ended attempt or generation left behind.
 type Past struct {
-	Attempt    int    `json:"attempt"`
-	Generation int    `json:"generation"`
-	Calls      []Call `json:"calls"` // the first DefaultLimit
-	CallsTotal int    `json:"callsTotal"`
-	Continued  bool   `json:"continued,omitempty"`
+	Attempt    int    `json:"attempt"`             // the attempt
+	Generation int    `json:"generation"`          // the generation
+	Calls      []Call `json:"calls"`               // the first DefaultLimit
+	CallsTotal int    `json:"callsTotal"`          // how many calls it saved
+	Continued  bool   `json:"continued,omitempty"` // it ended by going on as new, not by a reset
 }
 
 // RunDetail is a run with its history and what to do about it.
@@ -126,26 +126,26 @@ type RunDetail struct {
 	// one that stopped may have done its work all the same; a stopped job
 	// without it did none.
 	Job         bool   `json:"job,omitempty"`
-	BodyUnknown bool   `json:"bodyUnknown,omitempty"`
-	Calls       []Call `json:"calls,omitempty"` // one page of the calls, see CallsFrom
+	BodyUnknown bool   `json:"bodyUnknown,omitempty"` // see Job
+	Calls       []Call `json:"calls,omitempty"`       // one page of the calls, see CallsFrom
 	// CallsTotal is how many calls the run saved, CallsFrom the index of
 	// the first one in Calls, CallsNext the From of the next page (0: none).
 	CallsTotal int       `json:"callsTotal,omitempty"`
-	CallsFrom  int       `json:"callsFrom,omitempty"`
-	CallsNext  int       `json:"callsNext,omitempty"`
-	Untaken    []string  `json:"untaken,omitempty"` // kept signals no wait took yet
-	Attempts   []Attempt `json:"attempts,omitempty"`
-	Children   []Child   `json:"children,omitempty"` // the first MaxLimit, and on the API only those the caller may see
-	Past       []Past    `json:"past,omitempty"`     // the newest MaxPast
-	Events     []Call    `json:"events,omitempty"`   // what the library wrote on the run's page, the newest DefaultLimit
+	CallsFrom  int       `json:"callsFrom,omitempty"` // 0 on the first page
+	CallsNext  int       `json:"callsNext,omitempty"` // 0 on the last page
+	Untaken    []string  `json:"untaken,omitempty"`   // kept signals no wait took yet
+	Attempts   []Attempt `json:"attempts,omitempty"`  // the attempts that resets ended
+	Children   []Child   `json:"children,omitempty"`  // the first MaxLimit, and on the API only those the caller may see
+	Past       []Past    `json:"past,omitempty"`      // the newest MaxPast
+	Events     []Call    `json:"events,omitempty"`    // what the library wrote on the run's page, the newest DefaultLimit
 	// ChildrenTotal, PastTotal and EventsTotal count them all.
 	ChildrenTotal int             `json:"childrenTotal,omitempty"`
-	PastTotal     int             `json:"pastTotal,omitempty"`
-	EventsTotal   int             `json:"eventsTotal,omitempty"`
-	Input         json.RawMessage `json:"input,omitempty"` // only WithPayloads
-	Advice        *Advice         `json:"advice,omitempty"`
-	Limit         *LimitWait      `json:"limit,omitempty"`      // a queued run that waits at a full limit
-	CancelWait    *CancelWait     `json:"cancelWait,omitempty"` // a running run that was asked to cancel
+	PastTotal     int             `json:"pastTotal,omitempty"`   // how many there are, Past shows the newest
+	EventsTotal   int             `json:"eventsTotal,omitempty"` // how many there are, Events shows the newest
+	Input         json.RawMessage `json:"input,omitempty"`       // only WithPayloads
+	Advice        *Advice         `json:"advice,omitempty"`      // what to do about it; only a failed or changed run has one
+	Limit         *LimitWait      `json:"limit,omitempty"`       // a queued run that waits at a full limit
+	CancelWait    *CancelWait     `json:"cancelWait,omitempty"`  // a running run that was asked to cancel
 
 	running []string // the keys of the calls in flight, in the order they were made
 

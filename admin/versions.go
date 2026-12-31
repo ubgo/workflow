@@ -15,11 +15,11 @@ import (
 // VersionCount is how many live runs of a flow are pinned to one version,
 // and whether a body serves them.
 type VersionCount struct {
-	Flow      string    `json:"flow"`
-	Pin       int       `json:"pin"`
-	Runs      int       `json:"runs"`
-	Served    bool      `json:"served"`
-	OldestDue time.Time `json:"oldestDue,omitzero"`
+	Flow      string    `json:"flow"`               // the flow
+	Pin       int       `json:"pin"`                // the version
+	Runs      int       `json:"runs"`               // how many have not ended, failed and changed ones too
+	Served    bool      `json:"served"`             // a live worker has a body for it; without one its runs wait
+	OldestDue time.Time `json:"oldestDue,omitzero"` // since when its oldest due run waits; zero: none is due
 }
 
 // Versions counts the live runs per flow and pinned version: when a
@@ -45,23 +45,23 @@ func versionsOf(vs []backend.VersionCount) []VersionCount {
 
 // FlowVersions is a flow's version setting, its live nodes and its log.
 type FlowVersions struct {
-	Flow    string          `json:"flow"`
-	Mode    string          `json:"mode"` // "fleet" or "set"
-	Current int             `json:"current"`
-	Ramp    int             `json:"ramp,omitempty"`
-	RampPct int             `json:"rampPct,omitempty"`
-	Rev     int64           `json:"rev"`
-	Nodes   []Node          `json:"nodes"`
-	Log     []VersionChange `json:"log"`
+	Flow    string          `json:"flow"`              // the flow
+	Mode    string          `json:"mode"`              // "fleet" or "set"
+	Current int             `json:"current"`           // the version a new run gets when its caller names none
+	Ramp    int             `json:"ramp,omitempty"`    // the version that gets a share of the new runs; 0: no ramp
+	RampPct int             `json:"rampPct,omitempty"` // that share, in percent
+	Rev     int64           `json:"rev"`               // goes up with each change
+	Nodes   []Node          `json:"nodes"`             // the workers that serve the flow; never nil
+	Log     []VersionChange `json:"log"`               // the changes; never nil
 }
 
-// VersionChange is one entry of a flow's version log.
+// VersionChange is one entry of a flow's version log: the setting after a change.
 type VersionChange struct {
-	At      time.Time `json:"at"`
-	By      string    `json:"by,omitempty"`
-	Current int       `json:"current"`
-	Ramp    int       `json:"ramp,omitempty"`
-	RampPct int       `json:"rampPct,omitempty"`
+	At      time.Time `json:"at"`                // when
+	By      string    `json:"by,omitempty"`      // who, as Auth.Name says; "fleet" for a change the workers made
+	Current int       `json:"current"`           // the current version from then on
+	Ramp    int       `json:"ramp,omitempty"`    // the version of the ramp from then on; 0: none
+	RampPct int       `json:"rampPct,omitempty"` // its share, in percent
 }
 
 // FlowVersions reads a flow's version setting and its log.
@@ -89,11 +89,13 @@ type VersionChangeRequest struct {
 	// Mode is "set" (make Version current, manual mode), "ramp" (send Pct
 	// percent of new store-pinned runs to Version) or "follow" (fleet mode).
 	Mode    string `json:"mode"`
-	Version int    `json:"version,omitempty"`
-	Pct     int    `json:"pct,omitempty"`
+	Version int    `json:"version,omitempty"` // for "set" and "ramp": a version that a live worker serves
+	Pct     int    `json:"pct,omitempty"`     // for "ramp": 0 to 100; 0 ends the ramp
 }
 
-// SetVersion changes a flow's current version; by names who, for the log.
+// SetVersion changes which version of a flow new runs get; by names who did it,
+// for the log. Runs that exist keep theirs: see Move. A version that no live
+// worker serves is refused with workflow.ErrMisuse.
 func (a *Admin) SetVersion(ctx context.Context, flow string, s VersionChangeRequest, by string) error {
 	if err := a.need(OpFlowVersions); err != nil {
 		return err

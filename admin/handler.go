@@ -36,10 +36,12 @@ type handlerConfig struct {
 	read      time.Duration
 }
 
-// WithCursorKey sets the key that seals every list cursor. It is required with an Authorize and must
-// be secret bytes, at least MinCursorKey long (an empty or short key, as an
-// unset environment variable gives, is refused). Give every replica behind
-// one address the same key.
+// WithCursorKey sets the key that seals the next of every list, which could
+// else name a hidden run. It is required with an Authorize and must be secret
+// bytes, at least MinCursorKey long: an empty or short key, as an unset
+// environment variable gives, is refused. Give every process behind one address
+// the same key. A next that was sealed with another one, or a plain run id in its
+// place, is answered 400.
 func WithCursorKey(key []byte) HandlerOption {
 	return func(c *handlerConfig) { c.cursorKey = slices.Clone(key) }
 }
@@ -77,9 +79,11 @@ func WithAudit(sink AuditSink) HandlerOption { return func(c *handlerConfig) { c
 // margin is measured on the backend's clock, not this one.
 func WithClock(c clock.Clock) HandlerOption { return func(h *handlerConfig) { h.clock = c } }
 
-// WithPruneBound sets how many runs may have ended before a checked prune's
-// time (MaxPruneCheck by default); above it the prune is refused and an
-// earlier time is asked for. Zero or less keeps the default.
+// WithPruneBound sets how many runs may have ended before the time of a prune
+// over HTTP (MaxPruneCheck by default). Each of them is checked against the
+// caller first, and one that is hidden refuses the whole prune with 403. With
+// more than the bound the answer is 409: ask with an earlier time. Zero or less
+// keeps the default.
 func WithPruneBound(n int) HandlerOption { return func(h *handlerConfig) { h.prune = n } }
 
 type handler[P any] struct {
@@ -89,9 +93,15 @@ type handler[P any] struct {
 	mux  *http.ServeMux
 }
 
-// NewHandler serves the JSON API and the UI of a. Mount it under any prefix
-// with http.StripPrefix. With an Authorize set it needs WithCursorKey (a
-// key of at least MinCursorKey bytes) and refuses to build without it.
+// NewHandler serves the JSON API and the web page of a. Mount it twice, for the
+// prefix with and without its slash, with the prefix cut off:
+//
+//	mux.Handle("/admin", http.StripPrefix("/admin", h))
+//	mux.Handle("/admin/", http.StripPrefix("/admin", h))
+//
+// A handler with a nil Identify or Authorize refuses every request. One with an
+// Authorize needs WithCursorKey, and is not made without it: the error matches
+// workflow.ErrMisuse.
 func NewHandler[P any](a *Admin, auth Auth[P], opts ...HandlerOption) (http.Handler, error) {
 	cfg := handlerConfig{maxBody: DefaultMaxBody, clock: clock.Real{}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for _, o := range opts {

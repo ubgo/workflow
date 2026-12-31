@@ -14,19 +14,19 @@ import (
 // Advice is what an operator can do about a changed or failed run, in the
 // order to try.
 type Advice struct {
-	Summary string `json:"summary"`
-	Steps   []Step `json:"steps"`
+	Summary string `json:"summary"` // what happened to the run
+	Steps   []Step `json:"steps"`   // the ways out, the first to try first
 }
 
 // Step is one way out. Op is the admin operation that does it ("" when the
 // step is outside the admin: a deploy); Supported is false when this backend
 // cannot do Op.
 type Step struct {
-	Op        Operation      `json:"op,omitempty"`
+	Op        Operation      `json:"op,omitempty"`  // "" when the admin has no button for it
 	Run       workflow.RunID `json:"run,omitempty"` // the run the step is about, when it is another run
-	Title     string         `json:"title"`
-	Detail    string         `json:"detail"`
-	Supported bool           `json:"supported"`
+	Title     string         `json:"title"`         // what to do, in a few words
+	Detail    string         `json:"detail"`        // how, and what follows from it
+	Supported bool           `json:"supported"`     // false: this backend cannot do Op
 }
 
 // adviser is what the advice for one run is made from.

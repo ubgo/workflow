@@ -9,9 +9,9 @@ import (
 
 // Node is one worker process and the versions it serves, per flow.
 type Node struct {
-	Node  string           `json:"node"`
-	Flows map[string][]int `json:"flows"`
-	Seen  time.Time        `json:"seen"`
+	Node  string           `json:"node"`  // the name of the process
+	Flows map[string][]int `json:"flows"` // the versions it serves, by flow; never nil
+	Seen  time.Time        `json:"seen"`  // its last sign of life
 }
 
 // Nodes lists the worker processes seen within WithNodesWithin.
@@ -44,7 +44,7 @@ func nodeOf(n backend.NodeInfo) Node {
 
 // Health is whether the backend answers, and the runs no body serves.
 type Health struct {
-	OK bool      `json:"ok"`
+	OK bool      `json:"ok"` // always true: a backend that does not answer is an error
 	At time.Time `json:"at"` // the backend's clock
 	// Stranded are live runs pinned to an older version than this engine's
 	// newest body of their flow, that nothing serves: a body was deleted too

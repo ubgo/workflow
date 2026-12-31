@@ -16,11 +16,11 @@ type ResetPlan struct {
 	// read: send it with the reset (ResetAt) so a run that moved on since
 	// is refused.
 	Run     RunAt         `json:"run"`
-	From    string        `json:"from"`
-	Attempt int           `json:"attempt"`
-	Again   []PlannedCall `json:"again"`
-	Kept    []string      `json:"kept"`
-	Notes   []string      `json:"notes,omitempty"`
+	From    string        `json:"from"`            // the call it starts at
+	Attempt int           `json:"attempt"`         // the attempt the reset would start
+	Again   []PlannedCall `json:"again"`           // the calls that run again, in the order they were made
+	Kept    []string      `json:"kept"`            // the keys of the calls that stay as they are
+	Notes   []string      `json:"notes,omitempty"` // what else to know, such as an effect that is sent twice
 	// NotesHidden is how many notes are left out, since the plan read a run the
 	// caller may not see and they may name its calls (set by the API).
 	NotesHidden int      `json:"notesHidden,omitempty"`
@@ -30,28 +30,29 @@ type ResetPlan struct {
 	// it gave something back; EffectsHidden is how many more are of runs the
 	// caller may not see (set by the API).
 	Effects       []Effect `json:"effects,omitempty"`
-	EffectsHidden int      `json:"effectsHidden,omitempty"`
+	EffectsHidden int      `json:"effectsHidden,omitempty"` // 0 when every effect is shown
 
 	read []workflow.RunID // the other runs the plan was worked out from
 }
 
 // PlannedCall is one call a reset runs again.
 type PlannedCall struct {
-	Key       string         `json:"key"`
-	Kind      journal.Kind   `json:"kind"`
-	Action    string         `json:"action,omitempty"`
-	NewKey    string         `json:"newKey,omitempty"`
-	DependsOn []string       `json:"dependsOn,omitempty"`
-	Status    journal.Status `json:"status"`
-	Unknown   bool           `json:"unknown,omitempty"`
-	NoKey     bool           `json:"noKey,omitempty"` // sent again with nothing to dedupe it
-	EqualTo   []string       `json:"equalTo,omitempty"`
-	Signal    string         `json:"signal,omitempty"` // the kept signal a wait would take now
-	Children  []Child        `json:"children,omitempty"`
-	Ended     time.Time      `json:"ended,omitzero"`
+	Key       string         `json:"key"`                 // its position, "charge#0"
+	Kind      journal.Kind   `json:"kind"`                // what sort of call it is
+	Action    string         `json:"action,omitempty"`    // the action, signal or child flow it names
+	NewKey    string         `json:"newKey,omitempty"`    // the key it sends if its input stays the same; "" when it sends none
+	DependsOn []string       `json:"dependsOn,omitempty"` // calls before it that run again too: they can change its input, and so NewKey
+	Status    journal.Status `json:"status"`              // how it stands now
+	Unknown   bool           `json:"unknown,omitempty"`   // it may have happened
+	NoKey     bool           `json:"noKey,omitempty"`     // sent again with nothing to dedupe it
+	EqualTo   []string       `json:"equalTo,omitempty"`   // other calls with the same id and input: a reset can swap their keys
+	Signal    string         `json:"signal,omitempty"`    // the kept signal a wait would take now
+	Children  []Child        `json:"children,omitempty"`  // the children it starts again
+	Ended     time.Time      `json:"ended,omitzero"`      // when it finished
 }
 
-// PlanReset previews a reset and changes nothing.
+// PlanReset says what a reset would do and changes nothing. Pass its Run to
+// ResetAt, and the reset is refused when the run has moved on since.
 func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.ResetRequest) (ResetPlan, error) {
 	if err := a.need(OpPlanReset); err != nil {
 		return ResetPlan{}, err
@@ -90,11 +91,11 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 // Effect is one thing a run did or may have done, or a whole run that still runs
 // or is gone, in the list of a refusal and of a reset's preview.
 type Effect struct {
-	Run     workflow.RunID      `json:"run,omitempty"`
-	Name    string              `json:"name"` // the calls that lead to it from the top run, then its own
-	Attempt int                 `json:"attempt,omitempty"`
-	State   journal.EffectState `json:"state"`
-	By      string              `json:"by,omitempty"` // the compensation that gives it its state
+	Run     workflow.RunID      `json:"run,omitempty"`     // the run that did it
+	Name    string              `json:"name"`              // the calls that lead to it from the top run, then its own
+	Attempt int                 `json:"attempt,omitempty"` // the attempt of the run that did it
+	State   journal.EffectState `json:"state"`             // whether it still stands, was given back, or nobody knows
+	By      string              `json:"by,omitempty"`      // the compensation that gives it its state
 
 	own string // its name without the calls that lead to its run
 }
@@ -102,9 +103,9 @@ type Effect struct {
 // Forward is why a reset or a resume was refused that would go back over a
 // compensation. No option lets it through: Ways are the ways on.
 type Forward struct {
-	Why     []string `json:"why,omitempty"`
-	Effects []Effect `json:"effects"`
-	Ways    []string `json:"ways,omitempty"`
+	Why     []string `json:"why,omitempty"`  // what was given back and is in the way
+	Effects []Effect `json:"effects"`        // all that was done, and what is known of each; never nil
+	Ways    []string `json:"ways,omitempty"` // how to go on, in words
 	// Hidden is how many more effects are of runs the caller may not see. Then
 	// Why, Ways, By and the way to each run are left out, since they may name
 	// those runs' calls.

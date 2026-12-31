@@ -13,8 +13,9 @@ import (
 // MaxPrune bounds how many runs one Prune may delete.
 const MaxPrune = 10000
 
-// Prune deletes up to n final runs (done or cancelled) that ended before the
-// time, with their records.
+// Prune deletes up to n runs, at most MaxPrune, that are done or cancelled and
+// ended before the time, with all they saved, and returns how many it deleted.
+// It cannot be undone. It returns less than n when no more are left.
 func (a *Admin) Prune(ctx context.Context, before time.Time, n int) (int, error) {
 	if err := a.need(OpPrune); err != nil {
 		return 0, err

@@ -12,23 +12,23 @@ import (
 
 // Queue is the live runs of one queue ("" is the default queue).
 type Queue struct {
-	Name    string `json:"name"`
+	Name    string `json:"name"`    // "" is the default queue
 	Queued  int    `json:"queued"`  // due, and not taken by a worker yet
 	Delayed int    `json:"delayed"` // queued to start later, or to be tried again later
-	Running int    `json:"running"`
-	Waiting int    `json:"waiting"`
-	Failed  int    `json:"failed"`
-	Changed int    `json:"changed"`
+	Running int    `json:"running"` // a worker has it now
+	Waiting int    `json:"waiting"` // parked: for a signal, a child or a time
+	Failed  int    `json:"failed"`  // stopped by an error, until an operator acts
+	Changed int    `json:"changed"` // stopped because the code no longer fits, until an operator acts
 	// OldestDue is the due time of the oldest of Queued: how long work waits.
 	OldestDue time.Time `json:"oldestDue,omitzero"`
-	Paused    bool      `json:"paused,omitempty"`
+	Paused    bool      `json:"paused,omitempty"` // no worker takes a run from it
 }
 
 // QueueStats are the queues, and whether the count stopped at WithQueueScan.
 type QueueStats struct {
-	Queues    []Queue `json:"queues"`
-	Scanned   int     `json:"scanned"`
-	Truncated bool    `json:"truncated,omitempty"`
+	Queues    []Queue `json:"queues"`              // by name; those without a live run only when paused
+	Scanned   int     `json:"scanned"`             // how many live runs were read
+	Truncated bool    `json:"truncated,omitempty"` // more runs are left, so the numbers are too low
 }
 
 // count adds a run to the queue's numbers.
@@ -54,7 +54,9 @@ func (qu *Queue) count(r backend.RunRow, now time.Time) {
 	}
 }
 
-// Queues counts the live runs of every queue, reading at most WithQueueScan runs.
+// Queues counts the live runs of every queue, to see where work piles up. It
+// reads the runs one by one, at most WithQueueScan of them: QueueStats.Truncated
+// says when it stopped there.
 func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 	if err := a.need(OpQueues); err != nil {
 		return QueueStats{}, err

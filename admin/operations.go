@@ -80,10 +80,11 @@ var abilities = []backend.Capability{
 // UnsupportedError refuses an operation the backend has no ability for. It
 // matches workflow.ErrUnsupported.
 type UnsupportedError struct {
-	Operation Operation
-	Missing   backend.Capability
+	Operation Operation          // what was asked for
+	Missing   backend.Capability // the ability the backend lacks
 }
 
+// Error says which operation needs which ability.
 func (e *UnsupportedError) Error() string {
 	return fmt.Sprintf("admin: %s needs the backend's %q ability, which this backend does not have", e.Operation, e.Missing)
 }
@@ -117,10 +118,10 @@ func (a *Admin) need(op Operation) error {
 
 // Features are the backend's abilities and the operations they allow.
 type Features struct {
-	Abilities  []Ability       `json:"abilities"`
-	Operations []OperationInfo `json:"operations"`
-	Payloads   bool            `json:"payloads"` // inputs and outputs are shown
-	Labels     bool            `json:"labels"`   // run labels are shown
+	Abilities  []Ability       `json:"abilities"`  // every optional ability, and whether the backend has it
+	Operations []OperationInfo `json:"operations"` // every operation, and whether it can run here
+	Payloads   bool            `json:"payloads"`   // inputs and outputs are shown
+	Labels     bool            `json:"labels"`     // run labels are shown
 	// Backend is the author-facing summary the engine gives (Engine.Features):
 	// schedules, zones, a transactional start, history.
 	Backend journal.Features `json:"backend"`
@@ -128,15 +129,15 @@ type Features struct {
 
 // Ability is one optional ability of the backend.
 type Ability struct {
-	Name backend.Capability `json:"name"`
-	Has  bool               `json:"has"`
+	Name backend.Capability `json:"name"` // the ability
+	Has  bool               `json:"has"`  // the backend has it
 }
 
 // OperationInfo says whether an operation can run, and what it lacks.
 type OperationInfo struct {
-	Operation Operation          `json:"operation"`
-	Supported bool               `json:"supported"`
-	Missing   backend.Capability `json:"missing,omitempty"`
+	Operation Operation          `json:"operation"`         // the operation
+	Supported bool               `json:"supported"`         // it can run on this backend
+	Missing   backend.Capability `json:"missing,omitempty"` // the first ability it lacks; "" when it can run
 }
 
 // Features lists the backend's abilities and every operation.

@@ -16,11 +16,13 @@ const (
 
 // Page is one page of runs.
 type Page struct {
-	Runs []Run          `json:"runs"`
+	Runs []Run          `json:"runs"`           // never nil; it can be empty while Next is set
 	Next workflow.RunID `json:"next,omitempty"` // "": the last page
 }
 
-// Runs reads a page of runs.
+// Runs reads a page of the runs that q matches. To go on, call it again with
+// Page.Next as q.After. A q.Limit of 0 is DefaultLimit, and no page is longer
+// than MaxLimit.
 func (a *Admin) Runs(ctx context.Context, q backend.RunQuery) (Page, error) {
 	if err := a.need(OpRuns); err != nil {
 		return Page{}, err

@@ -18,8 +18,8 @@ const MaxPast = 20
 // of the first call (in the order they were saved), Limit how many;
 // 0: DefaultLimit, at most MaxLimit.
 type CallPage struct {
-	From  int
-	Limit int
+	From  int // the first call, counted from 0
+	Limit int // 0: DefaultLimit; at most MaxLimit
 }
 
 // Run reads one run with the first page of its calls, when the backend can

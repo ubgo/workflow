@@ -11,19 +11,19 @@ import (
 
 // Schedule is a schedule as the admin shows it.
 type Schedule struct {
-	Flow          string         `json:"flow"`
-	Name          string         `json:"name"`
-	Expr          string         `json:"expr"`
-	Zone          string         `json:"zone"`
-	Misfire       string         `json:"misfire"`
-	Window        string         `json:"window,omitempty"`
-	SkipIfRunning bool           `json:"skipIfRunning,omitempty"`
-	Jitter        string         `json:"jitter,omitempty"`
-	Revision      int            `json:"revision"`
-	Next          time.Time      `json:"next,omitzero"`
-	Paused        bool           `json:"paused,omitempty"`
-	LastTick      time.Time      `json:"lastTick,omitzero"`
-	LastRun       workflow.RunID `json:"lastRun,omitempty"`
+	Flow          string         `json:"flow"`                    // the flow each tick starts
+	Name          string         `json:"name"`                    // unique in its flow
+	Expr          string         `json:"expr"`                    // when it fires: a cron expression, or an interval
+	Zone          string         `json:"zone"`                    // the time zone Expr is read in
+	Misfire       string         `json:"misfire"`                 // what becomes of missed ticks: "fire-once", "skip" or "fire-all"
+	Window        string         `json:"window,omitempty"`        // how old a missed tick may be, "1h0m0s"; "" is any age
+	SkipIfRunning bool           `json:"skipIfRunning,omitempty"` // a tick starts nothing while the last run goes on
+	Jitter        string         `json:"jitter,omitempty"`        // each run starts up to this much later
+	Revision      int            `json:"revision"`                // which declaration in code this is; a higher one replaces it
+	Next          time.Time      `json:"next,omitzero"`           // when it fires next
+	Paused        bool           `json:"paused,omitempty"`        // it does not fire until ResumeSchedule
+	LastTick      time.Time      `json:"lastTick,omitzero"`       // the last time it fired for
+	LastRun       workflow.RunID `json:"lastRun,omitempty"`       // the run that tick started
 }
 
 // misfireNames are the misfire policies' names.

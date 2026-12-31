@@ -19,7 +19,9 @@ func ref(id workflow.RunID) (workflow.RunRef, error) {
 	return workflow.RunRef{ID: id}, nil
 }
 
-// Cancel ends a run (a running one gets a cancel request).
+// Cancel ends a run for good. One that a worker runs now only gets the request,
+// and ends when its calls have returned (RunDetail.CancelWait says which). A run
+// that is done or cancelled returns workflow.ErrRunEnded.
 func (a *Admin) Cancel(ctx context.Context, id workflow.RunID) error {
 	r, err := ref(id)
 	if err != nil {
@@ -28,7 +30,10 @@ func (a *Admin) Cancel(ctx context.Context, id workflow.RunID) error {
 	return a.eng.Cancel(ctx, r)
 }
 
-// Resume makes a changed or failed run due again as it stands.
+// Resume lets a failed or changed run go on as it stands, once its cause is
+// fixed. No finished call runs again, and a call that failed for good gives its
+// saved error again: to make it again, use Reset. A plain job is refused with
+// workflow.ErrMisuse, since it saved nothing to go on from: Reset it.
 func (a *Admin) Resume(ctx context.Context, id workflow.RunID) error {
 	r, err := ref(id)
 	if err != nil {
@@ -37,8 +42,11 @@ func (a *Admin) Resume(ctx context.Context, id workflow.RunID) error {
 	return a.eng.Resume(ctx, r)
 }
 
-// Reset starts the run's next attempt from one call (journal.FromStart for
-// the whole run, journal.FromBody for a plain job).
+// Reset runs a part of a run again, from one call on: the calls before it stay,
+// and it and all after it are made again. journal.FromStart is the whole run,
+// journal.FromBody a plain job. Look at PlanReset first: it lists the effects
+// that would happen twice. A reset that would go back over something the run
+// gave back returns a *journal.ForwardError.
 func (a *Admin) Reset(ctx context.Context, id workflow.RunID, req journal.ResetRequest) error {
 	return a.ResetAt(ctx, id, req, RunAt{})
 }
@@ -46,8 +54,8 @@ func (a *Admin) Reset(ctx context.Context, id workflow.RunID, req journal.ResetR
 // RunAt is the attempt and generation a run was at (engine.RunAt in JSON
 // form); zero fields are not checked.
 type RunAt struct {
-	Attempt    int `json:"attempt,omitempty"`
-	Generation int `json:"generation,omitempty"`
+	Attempt    int `json:"attempt,omitempty"`    // counts the resets, from 1
+	Generation int `json:"generation,omitempty"` // counts the times it went on as new, from 1
 }
 
 // ResetAt is Reset of a run that must still be at the attempt and
@@ -74,7 +82,11 @@ func checkReset(req journal.ResetRequest) error {
 	return nil
 }
 
-// Move pins a run that has not ended to another version.
+// Move pins a run that has not ended to another version of its flow, whose body
+// runs it from then on. Use it when the code of its own version is gone, then
+// Resume the run. A version that no live worker serves is refused with
+// workflow.ErrMisuse. A body that makes other calls than the run saved stops it
+// as changed again, with nothing repeated.
 func (a *Admin) Move(ctx context.Context, id workflow.RunID, version int) error {
 	if err := a.need(OpMove); err != nil {
 		return err
@@ -89,8 +101,11 @@ func (a *Admin) Move(ctx context.Context, id workflow.RunID, version int) error 
 	return a.eng.Move(ctx, r, version)
 }
 
-// Send delivers a signal to a run. value is the signal's JSON; deliveryID,
-// when set, makes a second send with the same id a no-op.
+// Send delivers a signal to a run. value is the signal's JSON; empty is null.
+// deliveryID, when set, makes a second send with the same id a no-op. A signal
+// that the flow does not accept returns workflow.ErrUnknownSignal, but only when
+// this process has the flow's body to ask; otherwise it is kept with the run and
+// never taken.
 func (a *Admin) Send(ctx context.Context, id workflow.RunID, signal string, value json.RawMessage, deliveryID string) error {
 	r, err := ref(id)
 	if err != nil {

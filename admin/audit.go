@@ -8,15 +8,15 @@ import (
 
 // AuditEntry is one write action as the audit sees it.
 type AuditEntry struct {
-	At       time.Time
-	Who      any // the principal Identify returned; nil when there is none
-	Method   string
-	Path     string
-	Action   Action // "" when the write was refused before its action was known
-	Resource Resource
-	Allowed  bool
-	Status   int    // the HTTP status answered
-	Err      string // the operation's error, unredacted: the audit is the server's
+	At       time.Time // when the write was answered, by WithClock
+	Who      any       // the principal Identify returned; nil when there is none
+	Method   string    // the HTTP method
+	Path     string    // the path below the mount
+	Action   Action    // "" when the write was refused before its action was known
+	Resource Resource  // what the action was about
+	Allowed  bool      // Authorize said yes; the operation may have failed all the same (Err)
+	Status   int       // the HTTP status answered
+	Err      string    // the operation's error, unredacted: the audit is the server's
 }
 
 // AuditSink receives audit entries. It must not block for long.

@@ -16,7 +16,7 @@ import (
 type CancelWait struct {
 	Calls   []string `json:"calls,omitempty"`   // the keys of the running calls, oldest first, the first MaxCancelCalls
 	Running int      `json:"running,omitempty"` // how many calls run in all
-	Summary string   `json:"summary"`
+	Summary string   `json:"summary"`           // what the run waits for, in words
 }
 
 // MaxCancelCalls bounds the calls a CancelWait names.

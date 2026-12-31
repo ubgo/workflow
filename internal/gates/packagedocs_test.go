@@ -21,7 +21,6 @@ type docs struct {
 // docsOpen lists the packages that are not there yet. A line only shrinks, and
 // goes when it is empty; a new package is never put in.
 var docsOpen = map[string]docs{
-	"admin":                        {noExample: true, unsaid: 173, history: 6},
 	"cli":                          {noExample: true, unsaid: 4},
 	"examples/internal/hosts":      {history: 3},
 	"examples/reference":           {history: 5},

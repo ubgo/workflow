@@ -8,8 +8,9 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// Pause stops claims of a queue or a flow; backend.PauseTarget{} is the
-// default queue. A target naming both is refused by the engine.
+// Pause keeps workers from taking runs of a queue or a flow, until Unpause. Runs
+// that a worker has already go on. backend.PauseTarget{} is the default queue. A
+// target that names both a queue and a flow is refused with workflow.ErrMisuse.
 func (a *Admin) Pause(ctx context.Context, t backend.PauseTarget) error {
 	if err := a.need(OpPause); err != nil {
 		return err
@@ -17,7 +18,7 @@ func (a *Admin) Pause(ctx context.Context, t backend.PauseTarget) error {
 	return a.eng.Pause(ctx, t)
 }
 
-// Unpause lets claims of a paused queue or flow go on.
+// Unpause lets workers take the runs of a paused queue or flow again.
 func (a *Admin) Unpause(ctx context.Context, t backend.PauseTarget) error {
 	if err := a.need(OpPause); err != nil {
 		return err
@@ -29,9 +30,9 @@ func (a *Admin) Unpause(ctx context.Context, t backend.PauseTarget) error {
 // HTTP a pause body names exactly one of them, so an empty body pauses
 // nothing.
 type PauseState struct {
-	Queue   string `json:"queue,omitempty"`
-	Flow    string `json:"flow,omitempty"`
-	Default bool   `json:"default,omitempty"`
+	Queue   string `json:"queue,omitempty"`   // a queue by its name
+	Flow    string `json:"flow,omitempty"`    // every run of a flow, in any queue
+	Default bool   `json:"default,omitempty"` // the default queue, which has no name
 }
 
 // target is the engine's pause target p names, or an error when it names

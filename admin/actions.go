@@ -134,9 +134,9 @@ type Resource struct {
 // Request is one HTTP call as Authorize sees it. P is the app's own
 // principal type, whatever Identify returns.
 type Request[P any] struct {
-	Who      P
-	Action   Action
-	Resource Resource
+	Who      P        // the caller, as Identify returned it
+	Action   Action   // what the caller asks to do
+	Resource Resource // what the action is about
 	// HTTP is the request, for headers Authorize needs. Its body may have
 	// been read; do not read it.
 	HTTP *http.Request
