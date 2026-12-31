@@ -229,7 +229,8 @@ While a worker runs, the engine also:
 
 - fires the schedules that are due,
 - takes over runs whose lease ended,
-- deletes ended runs older than the retention, up to 10,000 every five minutes, beside its other work,
+- deletes ended runs older than the retention every five minutes, beside its other work: up to 10,000 at a time, and the next 10,000 ten seconds later while more is left,
+- writes a warning to the log when it stays behind with that for five minutes,
 - writes a warning to the log when runs wait for a flow or a version that no live worker has.
 
 Several workers may do this at the same time on one database. A tick of a schedule still starts one run.

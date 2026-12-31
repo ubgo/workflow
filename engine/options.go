@@ -209,7 +209,10 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // Retention deletes runs that are done or cancelled when they ended longer ago
 // than d, of every flow and every program on the database: the shortest Retention
 // among them counts. Set it in production: by default, and with 0 or less, runs are kept
-// for ever and the tables grow. The workers delete in small parts, every few minutes. Failed
+// for ever and the tables grow. The workers delete in small parts, every few
+// minutes, and again after ten seconds while more is left: 10,000 runs at a time, so up
+// to about 1,000 a second for each worker, less on a slow database. One that stays
+// behind logs a warning. Failed
 // runs stay, since a person may still continue them, and the undo of a run (package
 // undo) stays as long as that run. Of a live run that goes on
 // with ContinueAsNew, the history of the generations that ended longer ago goes

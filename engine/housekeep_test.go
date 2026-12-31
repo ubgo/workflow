@@ -251,3 +251,86 @@ func TestAClaimThatEndedRunsIsFollowedByAnother(t *testing.T) {
 	r.worker(r.eng, defs(plain("f", new(atomic.Int32)))) // the clock stands still, so no poll comes
 	r.eventually("a fourth claim", func() bool { return claims.Load() >= 4 })
 }
+
+// backlog is a backend with a number of runs that the retention may delete.
+type backlog struct {
+	*looks
+	down  atomic.Bool // Prune fails
+	left  atomic.Int64
+	calls atomic.Int64
+}
+
+func (b *backlog) Prune(_ context.Context, req backend.PruneRequest) (int, error) {
+	if b.calls.Add(1); b.down.Load() {
+		return 0, errors.New("the disk is full")
+	}
+	n := min(b.left.Load(), int64(req.N))
+	b.left.Add(-n)
+	return int(n), nil
+}
+
+// withBacklog starts a worker over so many old runs, and lets its first round end.
+func withBacklog(t *testing.T, old int64) (*rig, *backlog) {
+	t.Helper()
+	r := newFakeRig(t)
+	be := &backlog{looks: &looks{Backend: r.be}}
+	be.left.Store(old)
+	r.eng = r.engineOn(be, engine.Retention(time.Hour))
+	r.worker(r.eng, defs(plain("any", new(atomic.Int32))))
+	r.idle(r.eng)
+	r.advance(time.Minute) // the first round comes within a minute
+	if n := be.calls.Load(); n != 20 {
+		t.Fatalf("setting: the first round made %d calls, want its bound of 20", n)
+	}
+	return r, be
+}
+
+// A round that ends at its bound of calls, with runs left to delete, is followed by one
+// after some seconds: with one in five minutes a worker would delete 33 runs a second at
+// most, and it finishes far more. Once all are gone it asks every five minutes again.
+func TestABacklogOfOldRunsIsPrunedOn(t *testing.T) {
+	r, be := withBacklog(t, 25_000)
+	for range 2 {
+		r.advance(10 * time.Second)
+	}
+	if n := be.left.Load(); n != 0 {
+		t.Fatalf("%d old runs are still there 20 seconds after a round that ended at its bound", n)
+	}
+	calls := be.calls.Load()
+	for range 6 {
+		r.advance(10 * time.Second)
+	}
+	if n := be.calls.Load() - calls; n > 1 {
+		t.Errorf("%d more calls in the minute after the last run was deleted, want 1 at most", n)
+	}
+	r.logged("in the end", "the prune is behind", 0)
+}
+
+// A worker that cannot keep up with the old runs says so, once, and says when that is
+// over.
+func TestAPruneThatStaysBehindIsTold(t *testing.T) {
+	const behind, over = "the prune is behind", "the prune caught up"
+	r, be := withBacklog(t, 1<<40)
+	for range 4 {
+		r.advance(time.Minute)
+	}
+	r.logged("after four minutes", behind, 0)
+	for range 10 {
+		r.advance(time.Minute)
+	}
+	r.logged("after fourteen minutes", behind, 1)
+	r.logged("after fourteen minutes", over, 0)
+	be.down.Store(true)
+	for range 6 {
+		r.advance(time.Minute)
+	}
+	r.logged("while the prune fails", "prune failed", 2) // one ends the row, then every five minutes
+	r.logged("while the prune fails", over, 0)
+	be.down.Store(false)
+	be.left.Store(3)
+	for range 5 {
+		r.advance(time.Minute)
+	}
+	r.logged("once all is deleted", behind, 1)
+	r.logged("once all is deleted", over, 1)
+}

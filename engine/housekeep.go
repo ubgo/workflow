@@ -20,9 +20,16 @@ const (
 	housekeepFirst = time.Minute
 )
 
+// pruneAgain is how long after a round that left old runs behind the worker prunes
+// again, and pruneBehind how long that may go on before it warns.
+const (
+	pruneAgain  = 10 * time.Second
+	pruneBehind = 5 * time.Minute
+)
+
 // pruneChunk is how many runs one Prune call deletes; pruneChunks bounds the
 // calls of one round, and one lease its time, so neither a backlog nor a slow
-// store keeps the reports from their turn: the rest waits for the next round.
+// store keeps the reports from their turn. The rest waits for pruneAgain.
 const (
 	pruneChunk  = 500
 	pruneChunks = 20
@@ -31,7 +38,9 @@ const (
 // housekeeping is a worker's periodic work: when it is next due, on the engine's
 // clock (the loop's own), and what its rounds reported already (the round's own).
 type housekeeping struct {
-	next     time.Time
+	next     time.Time // a whole round
+	more     time.Time // the rest of a prune, before that; zero: none. Under the worker's mu
+	behind   backlog
 	unserved map[versionKey]bool
 	limits   limitCheck
 	lacked   lackedCheck
@@ -39,6 +48,12 @@ type housekeeping struct {
 
 func newHousekeeping(next time.Time) *housekeeping {
 	return &housekeeping{next: next, unserved: map[versionKey]bool{}, limits: limitCheck{seen: map[string]bool{}, found: map[string]bool{}}}
+}
+
+// backlog is what the rounds know of old runs that they did not get to.
+type backlog struct {
+	since time.Time // the first round in a row that left some; zero: the last one left none
+	told  bool
 }
 
 // lackedCheck is what the rounds told of runs that need a key this worker lacks.
@@ -55,76 +70,114 @@ type limitCheck struct {
 	seen, found map[string]bool
 }
 
-// housekeep starts a round when one is due and none is under way. The round has a
+// housekeep starts a round when one is due and none is under way. After a round that
+// left old runs behind, one that only prunes is due soon. The round has a
 // goroutine of its own, so claims, ticks and heartbeats never wait for it, however
 // long the store takes. It ends with ctx.
 func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
 	now := w.e.opt.clock.Now()
-	if ctx.Err() != nil || now.Before(hk.next) {
-		return
-	}
+	whole := !now.Before(hk.next)
 	w.mu.Lock()
-	begins := !w.state.keeping
-	w.state.keeping = true
+	more := !hk.more.IsZero() && !now.Before(hk.more)
+	begins := ctx.Err() == nil && !w.state.keeping && (whole || more)
+	w.state.keeping = w.state.keeping || begins
 	w.mu.Unlock()
 	if !begins {
 		return
 	}
-	hk.next = now.Add(housekeepEvery)
+	if whole {
+		hk.next = now.Add(housekeepEvery)
+	}
 	w.rounds.Add(1)
-	go w.housekeepingRound(ctx, hk)
+	go w.housekeepingRound(ctx, hk, whole)
 }
 
-// housekeepingRound prunes, and reports the runs that wait for something no worker
-// has or gives.
-func (w *Worker) housekeepingRound(ctx context.Context, hk *housekeeping) {
+// housekeepingRound prunes, and, when it is a whole one, reports the runs that wait for
+// something no worker has or gives.
+func (w *Worker) housekeepingRound(ctx context.Context, hk *housekeeping, whole bool) {
+	var more time.Time
 	defer func() {
 		w.mu.Lock()
-		w.state.keeping = false
+		w.state.keeping, hk.more = false, more
 		w.looped.notify() // an Idle waits for it
 		w.mu.Unlock()
 		w.rounds.Done()
 	}()
 	defer w.e.recovered("housekeeping", nil) // a panic skips the round: the next comes as usual
-	w.prune(ctx)
+	left, ok := w.prune(ctx)
+	if ok { // one that failed says nothing of what is left
+		w.reportBehind(left, &hk.behind)
+	}
+	if left {
+		more = w.e.opt.clock.Now().Add(pruneAgain)
+	}
+	if !whole {
+		return
+	}
 	w.reportUnserved(ctx, hk.unserved)
 	w.reportLacked(ctx, &hk.lacked)
 	w.reportLimitWaits(ctx, &hk.limits)
 }
 
 // prune deletes final runs that ended more than the retention ago, by the
-// backend's clock, in chunks; off when no retention is set.
-func (w *Worker) prune(ctx context.Context) {
+// backend's clock, in chunks; off when no retention is set. left reports that it came to
+// its bound of calls, or of time, and more old runs are there to delete; ok that it did
+// not fail.
+func (w *Worker) prune(ctx context.Context) (left, ok bool) {
 	if w.e.opt.retention <= 0 {
-		return
+		return false, true
 	}
 	p, err := backend.As[backend.Pruner](w.e.be, backend.CapPrune)
 	if err != nil { // begin refused to start without it
-		return
+		return false, false
 	}
 	now, err := w.e.now(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			w.e.logf(slog.LevelWarn, "prune skipped", "err", err)
 		}
-		return
+		return false, false
 	}
 	before := now.Add(-w.e.opt.retention)
 	req := backend.PruneRequest{Before: before, KeysBefore: w.e.keysBefore(now), N: pruneChunk}
 	// all calls together, not each: the reports have their turn soon
-	ctx, cancel := w.e.bounded(ctx)
+	all, cancel := w.e.bounded(ctx)
 	defer cancel()
+	deleted := 0
 	for range pruneChunks {
-		n, err := call(ctx, w.e, "Prune", func(ctx context.Context) (int, error) { return p.Prune(ctx, req) })
-		if err != nil {
-			if ctx.Err() == nil {
-				w.e.logf(slog.LevelWarn, "prune failed", "err", err)
-			}
-			return
+		n, err := call(all, w.e, "Prune", func(ctx context.Context) (int, error) { return p.Prune(ctx, req) })
+		deleted += n
+		switch {
+		case ctx.Err() != nil:
+			return false, false
+		case err != nil && all.Err() != nil && deleted > 0: // it had its time, and got on
+			return true, true
+		case err != nil:
+			w.e.logf(slog.LevelWarn, "prune failed", "err", err)
+			return false, false
+		case n < pruneChunk:
+			return false, true
 		}
-		if n < pruneChunk {
-			return
-		}
+	}
+	return true, true
+}
+
+// reportBehind warns once when the rounds leave old runs behind for longer than
+// pruneBehind, and says when that is over.
+func (w *Worker) reportBehind(left bool, b *backlog) {
+	now := w.e.opt.clock.Now()
+	switch {
+	case !left && b.told:
+		w.e.logf(slog.LevelInfo, "the prune caught up with the old runs")
+		fallthrough
+	case !left:
+		*b = backlog{}
+	case b.since.IsZero():
+		b.since = now
+	case !b.told && now.Sub(b.since) >= pruneBehind:
+		b.told = true
+		w.e.logf(slog.LevelWarn, "the prune is behind: more old runs are there than this worker deletes, so the tables grow or shrink slowly; more workers delete more",
+			"retention", w.e.opt.retention, "since", b.since)
 	}
 }
 

@@ -106,7 +106,7 @@ A run that waits or sleeps holds no lease, no slot and no connection. A million 
 
 ## Retention
 
-A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention). With 30 days, as above, the workers delete what ended more than a month ago, in small portions every few minutes. Of a run that lives on with `ContinueAsNew` they delete the [old generations](../concepts/waiting.md#runs-that-live-for-months).
+A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention). With 30 days, as above, the workers delete what ended more than a month ago, in small portions every few minutes. While more is left they go on after ten seconds, so each worker deletes up to about 1,000 runs a second, less on a slow database. A worker that stays behind for five minutes writes `the prune is behind` to the log: start more workers. Of a run that lives on with `ContinueAsNew` they delete the [old generations](../concepts/waiting.md#runs-that-live-for-months).
 
 - Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is. If nobody will come for the old ones, cancel them once a night, for example with the function below.
 - A child stays as long as its parent. Of a parent that lives on with `ContinueAsNew`, the children of an old generation go with it. And an [undo](../libraries/undo.md) stays as long as the run it gave something back for.
