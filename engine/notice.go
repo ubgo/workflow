@@ -118,20 +118,20 @@ func (e *Engine) hooksOf() []journal.Hooks {
 	})
 }
 
-// changed tells the observers of a status settled before any pass started (a
+// tellBeforePass tells the observers of a status settled before any pass started (a
 // timeout found first, a refused admission): a status change, not a pass end.
-func (p *pass) changed(o journal.Observed) {
+func (p *pass) tellBeforePass(o journal.Observed) {
 	if o.Left == journal.PassSettled {
 		o = p.fill(o)
 		o.Left, o.Pass = "", "" // no pass ran: the notice is from none
 		p.e.notice(o)
 	}
-	p.others()
+	p.tellOthers()
 }
 
-// others tells the observers of the other runs the pass's settle changed, and
+// tellOthers tells the observers of the other runs the pass's settle changed, and
 // then the log what the settle left to say (after).
-func (p *pass) others() {
+func (p *pass) tellOthers() {
 	p.e.noticeChanges(p.then, p.id)
 	p.then = nil
 	if p.after != nil {
@@ -140,10 +140,10 @@ func (p *pass) others() {
 	}
 }
 
-// gaveBack tells what a write that gave the run back changed. The run itself
+// tellGiveBack tells what a write that gave the run back changed. The run itself
 // being due again is no news: the pass's end says so, or no pass had started.
 // That it ended cancelled instead is.
-func (p *pass) gaveBack(cs []journal.Change) {
+func (p *pass) tellGiveBack(cs []journal.Change) {
 	own := p.id
 	if c, ok := journal.ChangeOf(cs, p.id); ok && c.Status == journal.RunCancelled {
 		own = ""
@@ -161,12 +161,8 @@ func (p *pass) emit(o journal.Observed) {
 // holding to give the run back.
 func (p *pass) notify(o journal.Observed) {
 	if f := p.e.observer(); f != nil {
-		p.call(f, o)
+		f(p.fill(o))
 	}
-}
-
-func (p *pass) call(f func(journal.Observed), o journal.Observed) {
-	f(p.fill(o))
 }
 
 // fill names the run, the attempt and this pass on a notice of the pass.

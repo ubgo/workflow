@@ -80,7 +80,7 @@ func (p *pass) admit(k *keeper) bool {
 		p.notAdmitted(k, "admission failed", err)
 		return false
 	case !admitted: // Admit gave the run back itself, in its one write
-		p.gaveBack(cs)
+		p.tellGiveBack(cs)
 		return false
 	}
 	return true
@@ -164,9 +164,9 @@ func (p *pass) refuse(k *keeper, err error) {
 		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 	case errors.As(err, new(unopened)), errors.Is(err, workflow.ErrDecode):
 		err = fmt.Errorf("%w: %w", workflow.ErrChanged, err)
-		p.changed(p.settle(k.ctx, k, journal.PassResult{End: journal.PassChanged, Err: err, Saved: p.e.saved(err)}))
+		p.tellBeforePass(p.settle(k.ctx, k, journal.PassResult{End: journal.PassChanged, Err: err, Saved: p.e.saved(err)}))
 	default:
-		p.changed(p.settle(k.ctx, k, journal.PassResult{End: journal.PassFailed, Err: err, Saved: p.e.saved(err)}))
+		p.tellBeforePass(p.settle(k.ctx, k, journal.PassResult{End: journal.PassFailed, Err: err, Saved: p.e.saved(err)}))
 	}
 }
 

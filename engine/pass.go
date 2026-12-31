@@ -55,25 +55,25 @@ func (p *pass) run(ctx context.Context) {
 	defer k.stop()
 	// the claim's answer came too late: another worker may have the run by now
 	if k.late() {
-		p.changed(p.lateBack(ctx))
+		p.tellBeforePass(p.giveBackLate(ctx))
 		return
 	}
 	if res, over := p.overdue(k.ctx); over { // before admission: a full key never holds back the timeout
-		p.changed(p.settle(ctx, k, res))
+		p.tellBeforePass(p.settle(ctx, k, res))
 		return
 	}
 	if !p.admit(k) {
 		return
 	}
 	if k.late() { // the admission took too long; nobody was told of this pass yet
-		p.changed(p.lateBack(ctx))
+		p.tellBeforePass(p.giveBackLate(ctx))
 		return
 	}
 	// the one notice that ends the pass, sent once whatever way it ends; a
 	// panic below gives the run back (runPass), and so does an Observer that
 	// panics on the running notice, which some observers may have seen
 	end := journal.Observed{Left: journal.PassGaveBack}
-	defer func() { p.emit(end); p.others() }()
+	defer func() { p.emit(end); p.tellOthers() }()
 	if !p.holding(ctx, func() { p.notify(journal.Observed{Status: journal.RunRunning}) }) {
 		if c, ok := journal.ChangeOf(p.then, p.id); ok && c.Status == journal.RunCancelled {
 			end = p.settled(c) // asked to cancel meanwhile: the give-back ended it, as in settle

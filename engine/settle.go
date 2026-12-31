@@ -21,7 +21,7 @@ import (
 func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) journal.Observed {
 	if k.lost() {
 		if !p.went {
-			return p.lateBack(ctx)
+			return p.giveBackLate(ctx)
 		}
 		return journal.Observed{Left: journal.PassLeaseLost}
 	}
@@ -124,17 +124,17 @@ func (p *pass) settled(c journal.Change) journal.Observed {
 
 // giveBack hands the run back unsettled, due after d.
 func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) {
-	cs, _ := p.handBack(ctx, d, needs)
-	p.gaveBack(cs)
+	cs, _ := p.writeGiveBack(ctx, d, needs)
+	p.tellGiveBack(cs)
 }
 
-// lateBack gives back, due now, a run whose lease ran out before its body
+// giveBackLate gives back, due now, a run whose lease ran out before its body
 // began. Left alone it would count as a job whose worker died (MaxReclaims),
 // though nothing ran. When another worker has the run by now, the give-back is
 // refused by its token and changes nothing.
-func (p *pass) lateBack(ctx context.Context) journal.Observed {
+func (p *pass) giveBackLate(ctx context.Context) journal.Observed {
 	p.e.logf(slog.LevelWarn, "the lease ran out before the body began: the run goes back", "run", p.id, "flow", p.c.Row.Flow)
-	cs, err := p.handBack(ctx, 0, nil)
+	cs, err := p.writeGiveBack(ctx, 0, nil)
 	if err == nil {
 		p.e.wake.notify()
 	}
@@ -153,9 +153,9 @@ func (p *pass) lateBack(ctx context.Context) journal.Observed {
 	return journal.Observed{Left: journal.PassGaveBack}
 }
 
-// handBack is giveBack's write: it answers what it changed and tells nobody.
+// writeGiveBack is giveBack's write: it answers what it changed and tells nobody.
 // A failure is logged here, but for a lease that is another's by now.
-func (p *pass) handBack(ctx context.Context, d time.Duration, needs []string) ([]journal.Change, error) {
+func (p *pass) writeGiveBack(ctx context.Context, d time.Duration, needs []string) ([]journal.Change, error) {
 	ctx = context.WithoutCancel(ctx)
 	now, err := p.e.now(ctx)
 	if err != nil {
@@ -186,7 +186,7 @@ func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
 			return
 		}
 		r := recover()
-		p.then, _ = p.handBack(ctx, p.e.opt.giveBack, nil) // told after the pass's end
+		p.then, _ = p.writeGiveBack(ctx, p.e.opt.giveBack, nil) // told after the pass's end
 		p.e.logf(slog.LevelError, "an observer panicked before the pass; the run was given back", "run", p.id, "panic", r)
 	}()
 	fn()
