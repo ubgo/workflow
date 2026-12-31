@@ -529,7 +529,7 @@ func TestNoAdmissionChangesNoOutcome(t *testing.T) {
 					t.Error(err)
 				}
 			}}
-			eng := engine.New(b, engine.Logger(r.log), engine.Poll(10*time.Millisecond), engine.Lease(3*time.Second))
+			eng := engine.New(b, engine.Logger(slog.New(slog.NewJSONHandler(r.log, nil))), engine.Poll(10*time.Millisecond), engine.Lease(3*time.Second))
 			job := workflow.Define("free", func(ctx workflow.Ctx, v in) (out, error) {
 				<-ctx.Done()
 				return out{}, ctx.Err()
