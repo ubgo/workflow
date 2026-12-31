@@ -768,12 +768,13 @@ func (st *planStory) isCurrent(parent, v journal.View) bool {
 	return false
 }
 
-// Without WF_STORIES=all a big table plays some stories, picked at random and the same each
-// time. With it every story is played, but for two kinds of table that stay a random sample,
-// since they have too many: two resets of a charge in an item, or below a child or an item
-// of the order, and two generations of a charge in an item of a child or in its child.
+// Without WF_STORIES=all each table plays a few stories, picked at random and the same each
+// time: under the race detector a story takes seconds. With it, in task test:plans, every
+// story is played, but for two kinds of table that stay a random sample, since they have too
+// many: two resets of a charge in an item, or below a child or an item of the order, and two
+// generations of a charge in an item of a child or in its child.
 const (
-	someStories = 200
+	someStories = 20
 	manyStories = 3000
 )
 
@@ -845,7 +846,7 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 				if all {
 					most = manyStories
 				}
-				if !all && (c.resets > 1 || c.gens > 1) || tooMany {
+				if !all || tooMany {
 					some = rand.New(rand.NewSource(1))
 				}
 				played, looked, wrong, count := 0, 0, map[string]int{}, map[string]int{}
@@ -873,7 +874,7 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 					}
 				}
 				t.Logf("share %d of %d looked at %d of %d stories: %v", first+1, shares, looked, played, count)
-				if count["child reset alone"] == 0 && deep && place != inItemsKid {
+				if all && count["child reset alone"] == 0 && deep && place != inItemsKid {
 					t.Error("no child was reset by itself: the table has no replaced call inside a child")
 				}
 				if count["made again"] == 0 {
