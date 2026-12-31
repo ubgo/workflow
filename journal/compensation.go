@@ -181,14 +181,13 @@ func (w workTries) isUndoneBy(c Record, x Stretch) (speaks, sure bool) {
 	return false, false
 }
 
-// isOfAttempt reports whether the attempt holds a try of the work.
-func (w workTries) isOfAttempt(attempt int) (holds, sure bool) {
-	for _, t := range w {
-		if t.in.Attempt == attempt {
-			return true, t.sure
-		}
+// mayStand reports whether the try did its work, or may have.
+func (t tryOf) mayStand() bool {
+	if t.call.Key == "" {
+		end := t.in.Trace()
+		return end == BodyDone || end == BodyUnknown
 	}
-	return false, false
+	return t.call.mayStand()
 }
 
 // compensationClaim is what the compensations of a call say of what the call

@@ -98,6 +98,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `undo.Run` paid money back twice after this: a child charged, a reset started it again, it was refused before it came to the charge, and the parent refunded because the error said "not given back: charge#0". Undo refuses now, with `ErrNotCovered`, and a person decides. It also refuses when a child was refused its old charge, charged another card and ended done, and the parent then refunded: undo took both for given back.
 - `cron.Describe` called a step that does not divide its field a period: `*/45 * * * *` was "Every 45 minutes", and it fires at minutes 0 and 45. It lists the values now, for minutes, hours and months, and a step wider than its range is the one value it fires at.
 - A schedule that was changed while a worker started its tick kept the next time of its old definition: one changed from once a year to every 5 minutes did nothing for a year. It ticks as changed now. For the author of a backend: `Scheduler.Advance` takes the row as `FireDue` returned it, and compares `ScheduleRow.Writes`, which each `PutSchedule` that writes raises. `sqlstore` has a column for it in its first schema.
 - A run that was moved to another version between its claim and its admission waited for a limit key of the version it had left. It is given back and waits for none. `backend.Admission.Pin` is the version of the claim.

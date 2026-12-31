@@ -116,8 +116,10 @@ const FlowName = "workflow.undo"
 // result; for any other action each success is its own effect. So a charge that a
 // reset made again under a new key (ResetRequest.NextKey) is a second effect. An effect
 // that a done compensation gave back (workflow.Compensating) is not undone again. The
-// compensation of a Call gave back what the last attempt of its child did, so
-// what the child's earlier attempts did is undone. A compensation made after a
+// compensation of a Call gave back what the last attempt of its child did. What
+// the child's earlier attempts did is undone when the child ended done. When it
+// failed, its error named that work too, and nobody can say what the compensation
+// was for: Run refuses it with ErrNotCovered. A compensation made after a
 // reset also gave back what the call did before it, when the call was asked for
 // again under the same key and refused. A dry run is refused with
 // workflow.ErrMisuse: its effects never happened.

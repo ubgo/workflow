@@ -295,12 +295,9 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 
 // claimBelow is the claim on what call r of stretch s did, when above is the
 // claim on the run, which is at the path at: the run's own compensation of the
-// call, or else the one above, which covers what the last attempt did (sameWork).
+// call, or else what the one above says of it.
 func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim) compensationClaim {
-	last, sure := v.sameWork(r, s).isOfAttempt(v.Attempt)
-	if last && !sure && above.made && !above.inherited {
-		above.uncertain = true
-	}
+	last, sure := v.isOfLastAttempt(r, s)
 	switch {
 	case last && above.inherited:
 		return above
@@ -310,10 +307,33 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 			c.by, c.lastBy = at+"/"+c.by, at+"/"+c.lastBy
 		}
 		return c
+	case !above.made || above.inherited:
+		return compensationClaim{}
 	case last:
+		above.uncertain = above.uncertain || !sure
+		return above
+	case v.Status != RunDone: // its error told the caller of older work too, which it may have given back
+		above.uncertain = true
 		return above
 	}
 	return compensationClaim{}
+}
+
+// isOfLastAttempt reports whether a compensation of the call that started the run
+// speaks for call r of stretch s: the last attempt did it, or holds the same work
+// (sameWork). It is not sure when nobody can say which try that is, or when the run
+// ended done though its last attempt was refused this: the caller was told of what
+// that attempt did, not of what it left.
+func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
+	if s.Attempt == v.Attempt || s.Continued { // a generation before the one it is in
+		return true, true
+	}
+	for _, t := range v.sameWork(r, s) {
+		if t.in.Attempt == v.Attempt || t.in.Continued {
+			return true, t.sure && (v.Status != RunDone || t.mayStand())
+		}
+	}
+	return false, false
 }
 
 // pathTo is the path to child l of stretch s, of a run at the path at.

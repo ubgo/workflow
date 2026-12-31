@@ -108,13 +108,64 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 		},
 		"an earlier attempt of the grandchild": {
 			refund: "done",
-			set:    func(x *tree) { past(&x.card, did("card", "charge", "done", 1)) },
+			set: func(x *tree) {
+				past(&x.card, did("card", "charge", "done", 1))
+				x.card.Status = journal.RunDone
+			},
 			undone: []string{"pay#0/card#0/a1/charge#0"},
+		},
+		"an earlier attempt of a grandchild that failed": { // its error named the charge
+			refund: "done",
+			set:    func(x *tree) { past(&x.card, did("card", "charge", "done", 1)) },
+			keys:   []string{"pay#0/card#0/a1/charge#0"},
+		},
+		"an earlier attempt of a child that failed before it came there again": {
+			refund: "done",
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "charge", "done", 1))
+				x.pay.Records = append(x.pay.Records, again(did("pay", "stock", "no", 2)))
+			},
+			keys: []string{"pay#0/a1/charge#0"},
+		},
+		"the same, and nothing was given back": {
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "charge", "done", 1))
+				x.pay.Records = append(x.pay.Records, again(did("pay", "stock", "no", 2)))
+			},
+			undone: []string{"pay#0/a1/charge#0"},
+		},
+		"an earlier attempt of a child that failed and charged another card": {
+			refund: "done",
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "cardA", "done", 1))
+				x.pay.Records = append(x.pay.Records, again(did("pay", "cardB", "done", 2)))
+			},
+			keys: []string{"pay#0/a1/cardA#0"},
+		},
+		"a child that was refused its old charge, charged another card and ended done": {
+			refund: "done",
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "cardA", "done", 1))
+				x.pay.Records = append(x.pay.Records, again(did("pay", "cardA", "no", 2)), again(did("pay", "cardB", "done", 3)))
+				x.pay.Status = journal.RunDone
+			},
+			keys: []string{"pay#0/a1/cardA#0"},
+		},
+		"a generation before the one in which the child was reset": {
+			refund: "done",
+			set: func(x *tree) {
+				x.pay.Past = []journal.Stretch{{Instance: "pay", Generation: 1, Attempt: 1, Records: []journal.Record{did("pay", "charge", "done", 1)}, Continued: true, Called: true},
+					{Instance: "pay2", Generation: 2, Attempt: 1, Records: []journal.Record{did("pay2", "look", "no", 2)}, Called: true}}
+				x.pay.Generation, x.pay.Attempt, x.pay.Instance, x.pay.Status = 2, 2, "pay2", journal.RunDone
+			},
 		},
 		"an earlier attempt that may have charged": {
 			refund: "done",
-			set:    func(x *tree) { past(&x.pay, did("pay", "charge", "?", 1)) },
-			keys:   []string{"pay#0/a1/charge#0"},
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "charge", "?", 1))
+				x.pay.Status = journal.RunDone
+			},
+			keys: []string{"pay#0/a1/charge#0"},
 		},
 		"the same key again in the last attempt is one effect": {
 			refund: "done",

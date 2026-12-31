@@ -71,3 +71,53 @@ func TestUndoSkipsWhatALaterAttemptGaveBack(t *testing.T) {
 		t.Errorf("given back a second time: %v (undone %v)", got, res.Undone)
 	}
 }
+
+// Attempt 1 of the parcel charges, and the order fails later on. After a reset the
+// parcel is refused before it comes to the charge. The order hears that the charge is not
+// given back, and refunds. Undo must not give the money back once more: nobody can tell
+// from the runs which work the refund was for, so it refuses.
+func TestUndoAsksAPersonWhenAFailedChildLeftOlderWork(t *testing.T) {
+	ctx, b := context.Background(), &book{}
+	charge, refund := act{name: "charge", keyed: true, book: b}, act{name: "refund", keyed: true}
+	sold := false
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Run(ctx, "stock", func(context.Context) (string, error) {
+			if sold {
+				return "", workflow.Permanent(errors.New("sold out"))
+			}
+			return "there", nil
+		}, workflow.ReadOnly()); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "charge", charge, in)
+	})
+	var heard error
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "parcel", parcel, in); err != nil {
+			heard = err
+			paid, _ := workflow.LastCall(ctx)
+			_, rerr := workflow.Do(workflow.Compensating(ctx, paid), "refund", refund, in)
+			return "", errors.Join(err, rerr)
+		}
+		return workflow.Run(ctx, "courier", func(context.Context) (string, error) { return "", errors.New("courier gone") }, workflow.ReadOnly())
+	})
+	store := newStore()
+	run := func(more ...workflow.InlineOption) error {
+		_, err := workflow.RunInline(ctx, fl, "o1", append(more, workflow.Store(store), workflow.RunIDOf("order-1"))...)
+		return err
+	}
+	if err := run(); err == nil || heard != nil {
+		t.Fatalf("setting, attempt 1: %v, the order heard %v", err, heard)
+	}
+	sold = true
+	if err := run(workflow.ResetFrom("parcel#0")); err == nil || heard == nil || !strings.Contains(heard.Error(), "not given back: charge#0") {
+		t.Fatalf("setting, attempt 2: %v, the order heard %v", err, heard)
+	}
+	_, err := undo.Run(ctx, store, "order-1", actions(t, charge))
+	if got := b.list(); len(got) != 0 {
+		t.Errorf("given back a second time: %v", got)
+	}
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "charge#0") {
+		t.Errorf("undo says %v, want a refusal that names the charge", err)
+	}
+}
