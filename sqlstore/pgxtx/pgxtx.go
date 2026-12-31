@@ -1,27 +1,3 @@
-// Package pgxtx lets an app whose transactions are pgx transactions (not
-// database/sql ones) write flow starts inside them: Run hands a
-// database/sql *sql.Tx whose every statement runs on the app's pgx.Tx, so
-// outbox.Write and sqlstore's Backend.StartTx commit or roll back with the
-// app's own pgx writes.
-//
-//	tx, _ := pool.Begin(ctx) // a pgx transaction
-//	defer tx.Rollback(ctx)
-//	// ... the app's own writes on tx ...
-//	err := pgxtx.Run(ctx, tx, func(stx *sql.Tx) error {
-//		_, err := outbox.Write(ctx, ob, stx, ShipOrder, order)
-//		return err
-//	})
-//	// ... then tx.Commit(ctx), and relay.Notify()
-//
-// The *sql.Tx is a view, not a transaction: its Commit and Rollback do
-// nothing, and it is valid only inside fn. Committing or rolling back is
-// the app's, on its pgx transaction. The pgx transaction must be open on
-// the database the outbox or the store lives in.
-//
-// It works through a minimal database/sql driver over the pgx transaction
-// (one connection, no prepared statements), so the SQL, its savepoints and
-// its errors (pgconn.PgError carries the SQLSTATE) run unchanged. Postgres
-// only, as pgx is.
 package pgxtx
 
 import (
