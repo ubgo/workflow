@@ -489,7 +489,8 @@ func (m *branchLife) holdError(err error) {
 
 // holdHistory holds what Standings says of each branch. It has a line for each attempt that
 // called or kept the call: that of an earlier one stays a maybe when the answer had not come
-// by its end, also when a later attempt was told under the same key.
+// by its end, also when a later attempt was told under the same key. And each line of a
+// charge is a maybe while nobody knows of its refund.
 func (m *branchLife) holdHistory() {
 	inAttempt := func(id string, n int) string { return fmt.Sprintf("%s in attempt %d", id, n) }
 	for _, id := range branchIDs {
@@ -507,7 +508,7 @@ func (m *branchLife) holdHistory() {
 		switch {
 		case !wasMade:
 			m.lie("Standings names a branch that did nothing", "%s; it says %s", id, wordsOn(all))
-		case isMaybe && !m.unclear[inAttempt(id, s.Attempt)]:
+		case isMaybe && !m.isUnclear(id) && !m.unclear[inAttempt(id, s.Attempt)]:
 			m.lie("Standings says maybe of a branch where all is clear", "%s; it says %s", id, wordsOn(all))
 		}
 		named[id] = named[id] || s.Word != journal.UndoneDone
