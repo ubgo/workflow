@@ -45,3 +45,19 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 		}
 	})
 }
+
+// Every wait of a run over a SQL store hears what it must, over resets and deaths of its
+// process (lives.Waits).
+func TestEveryWaitHearsWhatItMust(t *testing.T) {
+	const each = 200
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		clk := &lives.Clock{}
+		s := e.Open(t, e.Loc(t), sqlstore.WithClock(clk))
+		st := lives.WordStore{InlineStore: throughBackend{s, s.Backend(), &sync.Map{}}, Forget: s.Forget, Clock: clk}
+		var all lives.Tally
+		for seed := range int64(each) {
+			all.Add(lives.Waits(t, st, workflow.RunID("w"+strconv.FormatInt(seed, 10)), seed))
+		}
+		all.Report(t, append(lives.WaitStories(), "a process died"))
+	})
+}

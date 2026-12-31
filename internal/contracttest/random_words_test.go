@@ -38,3 +38,22 @@ func holdWords(t *testing.T, n int64, deaths bool) {
 		})
 	}
 }
+
+// Every wait of a run hears what it must, over resets that drop its signals or not, and gets
+// the answer again that it took the last time (lives.Waits).
+func TestEveryWaitHearsWhatItMust(t *testing.T) { holdWaits(t, 1600, false) }
+
+// So it is when the process that runs it dies now and then.
+func TestEveryWaitHearsWhatItMustAfterAProcessDied(t *testing.T) { holdWaits(t, 1600, true) }
+
+func holdWaits(t *testing.T, n int64, deaths bool) {
+	t.Parallel()
+	liveMany(t, n, 1000, lives.WaitStories(), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+		clk := &lives.Clock{}
+		st := lives.WordStore{InlineStore: memory.New(memory.WithClock(clk)).Inline(), Clock: clk}
+		if deaths {
+			st.Forget = st.InlineStore.(interface{ Forget() }).Forget
+		}
+		return lives.Waits(t, st, run, seed)
+	})
+}
