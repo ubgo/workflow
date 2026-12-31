@@ -175,93 +175,168 @@ func (s *history) run(ctx context.Context, e env) (res result, err error) {
 		return res, err
 	}
 	defer func() { err = errors.Join(err, wk.stop()) }()
-	parked := func(what string) (passEnd, error) {
-		select {
-		case e := <-l.ends:
-			if e.left != journal.PassSettled || e.status != journal.RunWaiting {
-				return e, fmt.Errorf("%s: the pass ended %s, the run %s: %w", what, e.left, e.status, errors.Join(errors.New("not parked"), e.err))
-			}
-			return e, nil
-		case <-time.After(s.timeout):
-			return passEnd{}, fmt.Errorf("%s: no pass ended within %s", what, s.timeout)
-		case <-ctx.Done():
-			return passEnd{}, ctx.Err()
-		}
-	}
 	h, err := fl.Start(ctx, eng, msg{K: kindTput})
 	if err != nil {
 		return res, err
 	}
-	run := h.Ref()
-	if _, err := parked("the first call"); err != nil {
+	g := &growing{history: s, w: w, backend: b, eng: eng, long: l, ref: h.Ref(), saved: 1}
+	if _, err := g.parked(ctx, "the first call"); err != nil {
 		return res, err
 	}
-	saved := 1
 	for _, mark := range s.marks {
-		l0 := loadAverage()
-		if to := mark - s.fresh; s.grow == growFill && to > saved {
-			if err := fill(ctx, w, run.ID, saved, to); err != nil {
-				return res, fmt.Errorf("fill to %d calls: %w", to, err)
-			}
-		}
-		l.mu.Lock()
-		l.fresh = nil
-		l.mu.Unlock()
-		if err := workflow.Send(ctx, eng, run, goSignal, 1); err != nil {
+		row, err := g.measureAt(ctx, mark)
+		if err != nil {
 			return res, err
 		}
-		if _, err := parked(fmt.Sprintf("growing to %d calls", mark)); err != nil {
-			return res, err
-		}
-		saved = mark
-		var (
-			reads, replays, passes []time.Duration
-			records                int
-			bytes                  int64
-		)
-		for k := range s.passes {
-			l.mu.Lock()
-			l.target, l.reached = passWait(mark, k), time.Time{}
-			l.mu.Unlock()
-			b.fromPostgres(&w.read)
-			if err := workflow.Send(ctx, eng, run, goSignal, 1); err != nil {
-				return res, err
-			}
-			e, err := parked(fmt.Sprintf("a pass at %d calls", mark))
-			if err != nil {
-				return res, err
-			}
-			read, ok := b.lastRead()
-			l.mu.Lock()
-			reached := l.reached
-			l.mu.Unlock()
-			if !ok || read.start.Before(e.start) || reached.Before(read.end) {
-				return res, fmt.Errorf("a pass at %d calls did not read the history and come to its wait", mark)
-			}
-			reads, replays, passes = append(reads, read.took()), append(replays, reached.Sub(read.end)), append(passes, e.end.Sub(e.start))
-			records, bytes = read.records, read.bytes
-		}
-		if w.engine == "sqlite" { // no connection to count on: what is stored of the records
-			n, err := w.count(ctx, "SELECT coalesce(sum(length(data)), 0) FROM "+prefix+"records WHERE run = "+w.mark(1), string(run.ID))
-			if err != nil {
-				return res, err
-			}
-			bytes = int64(n)
-		}
-		if records < mark {
-			return res, fmt.Errorf("a pass at %d calls read %d records", mark, records)
-		}
-		l.mu.Lock()
-		fresh := l.fresh
-		l.mu.Unlock()
-		if len(fresh) < s.fresh {
-			return res, fmt.Errorf("%d calls were made before %d, want at least %d", len(fresh), mark, s.fresh)
-		}
-		fresh = fresh[len(fresh)-s.fresh:]
-		res.rows = append(res.rows, []cell{txt(strconv.Itoa(s.output) + " B"), count(mark), count(records), dur(middle(reads)), num(float64(bytes)/1e6, 2, " MB"),
-			dur(middle(replays)), dur(middle(passes)), dur(middle(fresh)), loads(l0)})
+		res.rows = append(res.rows, row)
 	}
 	return res, nil
+}
+
+// growing is the one run while it is measured.
+type growing struct {
+	*history
+	w       *wfStore
+	backend *timed
+	eng     *engine.Engine
+	long    *longRun
+	ref     workflow.RunRef
+	saved   int // calls
+}
+
+// parked waits for the next pass to end, which must leave the run waiting.
+func (g *growing) parked(ctx context.Context, what string) (passEnd, error) {
+	select {
+	case p := <-g.long.ends:
+		if p.left != journal.PassSettled || p.status != journal.RunWaiting {
+			why := errors.Join(errors.New("not parked"), p.err)
+			return p, fmt.Errorf("%s: the pass ended %s, the run %s: %w", what, p.left, p.status, why)
+		}
+		return p, nil
+	case <-time.After(g.timeout):
+		return passEnd{}, fmt.Errorf("%s: no pass ended within %s", what, g.timeout)
+	case <-ctx.Done():
+		return passEnd{}, ctx.Err()
+	}
+}
+
+// measureAt grows the run to mark calls and is the row of its passes there.
+func (g *growing) measureAt(ctx context.Context, mark int) ([]cell, error) {
+	l0 := loadAverage()
+	if err := g.growTo(ctx, mark); err != nil {
+		return nil, err
+	}
+	var (
+		reads, replays, passes []time.Duration
+		last                   passParts
+	)
+	for k := range g.passes {
+		p, err := g.onePass(ctx, mark, k)
+		if err != nil {
+			return nil, err
+		}
+		reads = append(reads, p.read)
+		replays = append(replays, p.replay)
+		passes = append(passes, p.whole)
+		last = p
+	}
+	if g.w.engine == "sqlite" { // no connection to count on: what is stored of the records
+		q := "SELECT coalesce(sum(length(data)), 0) FROM " + prefix + "records WHERE run = " + g.w.mark(1)
+		n, err := g.w.count(ctx, q, string(g.ref.ID))
+		if err != nil {
+			return nil, err
+		}
+		last.bytes = int64(n)
+	}
+	if last.records < mark {
+		return nil, fmt.Errorf("a pass at %d calls read %d records", mark, last.records)
+	}
+	fresh, err := g.freshCalls(mark)
+	if err != nil {
+		return nil, err
+	}
+	return []cell{
+		txt(strconv.Itoa(g.output) + " B"),
+		count(mark),
+		count(last.records),
+		dur(middle(reads)),
+		num(float64(last.bytes)/1e6, 2, " MB"),
+		dur(middle(replays)),
+		dur(middle(passes)),
+		dur(middle(fresh)),
+		loads(l0),
+	}, nil
+}
+
+// growTo wakes the run to make its calls up to mark. With -grow fill all but
+// the last of them are written into its history before.
+func (g *growing) growTo(ctx context.Context, mark int) error {
+	if to := mark - g.fresh; g.grow == growFill && to > g.saved {
+		if err := fill(ctx, g.w, g.ref.ID, g.saved, to); err != nil {
+			return fmt.Errorf("fill to %d calls: %w", to, err)
+		}
+	}
+	g.long.mu.Lock()
+	g.long.fresh = nil
+	g.long.mu.Unlock()
+	if err := workflow.Send(ctx, g.eng, g.ref, goSignal, 1); err != nil {
+		return err
+	}
+	if _, err := g.parked(ctx, fmt.Sprintf("growing to %d calls", mark)); err != nil {
+		return err
+	}
+	g.saved = mark
+	return nil
+}
+
+// passParts is where the time of one pass went.
+type passParts struct {
+	read    time.Duration // of the history
+	replay  time.Duration // from the read to the wait the pass was woken for
+	whole   time.Duration
+	records int   // read
+	bytes   int64 // read
+}
+
+// onePass wakes the run for its k-th wait at mark and times the pass.
+func (g *growing) onePass(ctx context.Context, mark, k int) (passParts, error) {
+	var p passParts
+	g.long.mu.Lock()
+	g.long.target, g.long.reached = passWait(mark, k), time.Time{}
+	g.long.mu.Unlock()
+	g.backend.fromPostgres(&g.w.read)
+	if err := workflow.Send(ctx, g.eng, g.ref, goSignal, 1); err != nil {
+		return p, err
+	}
+	pass, err := g.parked(ctx, fmt.Sprintf("a pass at %d calls", mark))
+	if err != nil {
+		return p, err
+	}
+	read, ok := g.backend.lastRead()
+	g.long.mu.Lock()
+	reached := g.long.reached
+	g.long.mu.Unlock()
+	if !ok || read.start.Before(pass.start) || reached.Before(read.end) {
+		return p, fmt.Errorf("a pass at %d calls did not read the history and come to its wait", mark)
+	}
+	return passParts{
+		read:    read.took(),
+		replay:  reached.Sub(read.end),
+		whole:   pass.end.Sub(pass.start),
+		records: read.records,
+		bytes:   read.bytes,
+	}, nil
+}
+
+// freshCalls are the times of the last -fresh calls made before mark.
+func (g *growing) freshCalls(mark int) ([]time.Duration, error) {
+	g.long.mu.Lock()
+	made := g.long.fresh
+	g.long.mu.Unlock()
+	if len(made) < g.fresh {
+		return nil, fmt.Errorf("%d calls were made before %d, want at least %d", len(made), mark, g.fresh)
+	}
+	return made[len(made)-g.fresh:], nil
 }
 
 // fillChunk is how many records one write of fill saves.
