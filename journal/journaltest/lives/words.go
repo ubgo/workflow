@@ -34,6 +34,7 @@ type WordGroup struct {
 	prunes bool // children have generations, and the first failure is followed by a prune
 	strict bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
 	parks  bool // children wait, and go on when their call may be over
+	items  bool // the first seeds name what two items of a Spawn come to, and how it is started again
 	pairs  bool // the seed names what the first two attempts of one call have behind it, and what they hear
 }
 
@@ -55,6 +56,7 @@ var WordGroups = []WordGroup{
 	{Name: "each attempt beside the one before", kinds: []string{stepDrawn}, pairs: true},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
+	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true},
 }
 
@@ -78,29 +80,32 @@ type WordStore struct {
 type wordLife struct {
 	*wordBank
 	testing.TB
-	st       WordStore
-	id       workflow.RunID
-	deaths   *rand.Rand // of the processes; another one, so that a life without them goes the same way
-	top      *wordBody
-	changed  string                                           // what an operator did last, "" for nothing
-	saidNo   map[string]bool                                  // the runs whose last pass ended with a no of its own, by path
-	carried  map[string]string                                // what the generations before did, as the body carries it on, by path
-	over     *overtime.Store                                  // the store of a pass, which keeps back the end of a slow child
-	slow     map[string]time.Duration                         // the paths whose child is slow in this attempt, and the time of the call
-	prunes   bool                                             // the first failure is followed by a prune, and children wait in their later generations
-	released map[string]bool                                  // the paths whose action runs the new release
-	whole    *wholeStore                                      // what the history would be had nothing been pruned
-	parks    bool                                             // each parked child goes on when chance has it
-	waiting  map[workflow.RunID]workflow.Flow[string, string] // the flows of the children that waited
-	flights  map[string]*flight                               // the refunds that a release may change while they are at work
-	process  *dyingStore                                      // the store of the process that runs the order, nil when it cannot die
-	unkeyed  map[string]int                                   // of each attempt that sent a refund without a key: the processes that had died
-	draws    map[string]drawn                                 // what each attempt has behind a call
-	behind   map[int]drawn                                    // by attempt: what it has, when the seed names it
-	backIn   map[string]int                                   // the attempt that first gave the path back
-	fault    string                                           // the first untrue word
-	how      string
-	count    map[string]int
+	st         WordStore
+	id         workflow.RunID
+	deaths     *rand.Rand // of the processes; another one, so that a life without them goes the same way
+	top        *wordBody
+	changed    string                                           // what an operator did last, "" for nothing
+	saidNo     map[string]bool                                  // the runs whose last pass ended with a no of its own, by path
+	carried    map[string]string                                // what the generations before did, as the body carries it on, by path
+	over       *overtime.Store                                  // the store of a pass, which keeps back the end of a slow child
+	slow       map[string]time.Duration                         // the paths whose child is slow in this attempt, and the time of the call
+	prunes     bool                                             // the first failure is followed by a prune, and children wait in their later generations
+	released   map[string]bool                                  // the paths whose action runs the new release
+	whole      *wholeStore                                      // what the history would be had nothing been pruned
+	items      itemScript                                       // what the seed names of a Spawn
+	isScripted bool                                             // the seed names what the first attempts come to
+	undoReset  bool                                             // an operator started an undo run again
+	parks      bool                                             // each parked child goes on when chance has it
+	waiting    map[workflow.RunID]workflow.Flow[string, string] // the flows of the children that waited
+	flights    map[string]*flight                               // the refunds that a release may change while they are at work
+	process    *dyingStore                                      // the store of the process that runs the order, nil when it cannot die
+	unkeyed    map[string]int                                   // of each attempt that sent a refund without a key: the processes that had died
+	draws      map[string]drawn                                 // what each attempt has behind a call
+	behind     map[int]drawn                                    // by attempt: what it has, when the seed names it
+	backIn     map[string]int                                   // the attempt that first gave the path back
+	fault      string                                           // the first untrue word
+	how        string
+	count      map[string]int
 }
 
 // Words is the life of the group that seed names of the order run. The store must not know
@@ -134,8 +139,11 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		whole:    newWholeStore(st),
 		count:    map[string]int{},
 	}
-	if g.pairs {
+	switch {
+	case g.pairs:
 		m.pair(seed)
+	case g.items && seed < 400: // so many there are
+		m.spawnScript(seed)
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
@@ -241,7 +249,7 @@ func (m *wordLife) live() {
 			break
 		}
 		x := m.r.Intn(10)
-		if m.next != nil && m.view().Attempt == 1 {
+		if m.isScripted && m.view().Attempt == 1 {
 			x = 0
 		}
 		switch {
@@ -294,7 +302,7 @@ func (m *wordLife) holdError(err error) {
 // actions are what undo may give back by itself.
 func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
-		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked,
+		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
 	}
 	for _, name := range names {
@@ -448,13 +456,17 @@ func (m *wordLife) reset() {
 	v := m.view()
 	calls := namesOfCalls(v)
 	req := journal.ResetRequest{From: calls[m.r.Intn(len(calls))]}
-	if first := m.top.steps[0].id + "#0"; m.next != nil && v.Attempt == 1 && slices.Contains(calls, first) {
+	if first := m.top.steps[0].id + "#0"; m.isScripted && v.Attempt == 1 && slices.Contains(calls, first) {
 		req.From = first
 	} else if m.r.Intn(6) == 0 {
 		req.NextKey = []string{req.From}
 	}
+	if m.isSpawn(v, req.From) {
+		req = m.itemsAgain(v, req.From)
+	}
 	plan, err := journal.PlanReset(v, req, m.read)
-	m.say("reset from %s, new key %v: notes %q, unknown %q, raises %q, %v", req.From, req.NextKey, plan.Notes, plan.Unknown, plan.Raises, err)
+	m.say("reset from %s, keep done %v, new key %v: notes %q, unknown %q, raises %q, %v",
+		req.From, req.KeepDone, req.NextKey, plan.Notes, plan.Unknown, plan.Raises, err)
 	if err != nil {
 		return
 	}
@@ -467,13 +479,21 @@ func (m *wordLife) reset() {
 		m.unclear = true // a refund of a child need not speak for its earlier attempts
 	}
 	if len(req.NextKey) > 0 {
-		at := strings.TrimSuffix(strings.TrimPrefix(req.From, journal.FromBody), "#0")
+		at := pathOf(req.NextKey[0])
 		for _, c := range m.standing(at) {
 			c.replaced = true
 		}
 	}
 	before, n := m.current(""), len(m.charges)
-	err = m.play(workflow.ResetFrom(req.From), workflow.NextKey(req.NextKey...))
+	if req.KeepDone {
+		if err = m.startAgain(req); err != nil {
+			m.lie("the plan takes a reset that the store refuses", "%v", err)
+			return
+		}
+		err = m.play()
+	} else {
+		err = m.play(workflow.ResetFrom(req.From), workflow.NextKey(req.NextKey...))
+	}
 	m.holdError(err)
 	says := fmt.Sprint(plan.Notes, plan.Unknown, plan.Raises)
 	for _, p := range plan.Again {
@@ -530,7 +550,11 @@ func (m *wordLife) holdUndone(names []string) {
 	for i, c := range m.charges {
 		switch {
 		case c.back > 1:
-			m.lie("undo gave a "+c.what+" back twice", "charge %d of %s", i, c.path)
+			kind := "undo gave a " + c.what + " back twice"
+			if m.undoReset { // another way to it than undo alone
+				kind += ", after its run was reset"
+			}
+			m.lie(kind, "charge %d of %s", i, c.path)
 		case c.back == 0 && !c.isNamed(names):
 			m.lie("undo is through, and a "+c.what+" stands that it does not name", "charge %d of %s", i, c.path)
 		}

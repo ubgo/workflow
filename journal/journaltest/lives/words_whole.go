@@ -139,9 +139,26 @@ func (m *wordLife) holdPrunedStandings() {
 		}
 		if !slices.ContainsFunc(now, func(p journal.Standing) bool { return p.Word != journal.UndoneDone && speaksFor(p, s) }) {
 			m.lie("Standings says less since a prune", "%s/%s of attempt %d; it says %s, and with the whole history %s",
-				s.Path, s.Record.Key, s.Attempt, wordsOn(now), wordsOn(whole))
+				s.Path, s.Record.Key, s.Attempt, wordsOn(now), wordsOn(whole)+m.timesOf(s))
 		}
 	}
+}
+
+// timesOf are when the run of the standing was last at work, and when each call of the order was.
+func (m *wordLife) timesOf(s journal.Standing) string {
+	const layout = "15:04:05.000000"
+	below, err := m.whole.read(s.Run)
+	order, orderErr := m.whole.read(m.id)
+	if err = errors.Join(err, orderErr); err != nil {
+		return "; " + err.Error()
+	}
+	out := "; its run was last at work at " + below.LastPass.Format(layout)
+	for _, past := range append(slices.Clone(order.Past), journal.Stretch{Attempt: order.Attempt, Generation: order.Generation, Records: order.Records}) {
+		for _, r := range past.Records {
+			out += fmt.Sprintf("; g%d/a%d/%s %s %s to %s", past.Generation, past.Attempt, r.Key, r.Status, r.Started.Format(layout), r.Ended.Format(layout))
+		}
+	}
+	return out
 }
 
 // speaksFor reports whether p, of a history that was pruned, says of s that it stands or may.

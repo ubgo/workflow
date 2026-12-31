@@ -52,6 +52,7 @@ func (m *wordLife) pair(seed int64) {
 	all := allFacts()
 	n := int64(len(all))
 	first, second := all[seed%n], all[seed/n%n]
+	m.isScripted = true
 	m.behind = map[int]drawn{1: first.drawn, 2: second.drawn}
 	m.next = map[int]int{1: first.hears, 2: second.hears}
 	b := m.top

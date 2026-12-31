@@ -31,6 +31,7 @@ const (
 	stepDrawn    = "drawn-action"                  // a Do whose action, promises and answer each attempt draws anew, and its refund too
 	stepReleased = "refund-released"               // a keyed Do whose refund changes with a release while it is at work
 	stepParked   = "charge-of-a-child-that-waited" // a Call with a Timeout of a child that waits before it charges
+	stepSpawn    = "charge-of-an-item"             // a Spawn of two children that pay, and a wait for both
 	partOfJob    = "part-of-a-job"                 // one of the things a plain job does under its one key
 	jobPasses    = "job-passes-on-no"              // a plain job that ends with the no of a run it started
 )
@@ -142,6 +143,8 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			if w.oneIn(2) {
 				s.backBy = "child"
 			}
+		case s.what == stepSpawn: // a refund cannot be linked to it
+			s.back = false
 		case s.what == stepReleased:
 			s.back, s.backBy = true, ""
 		case s.changes():
@@ -329,6 +332,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	switch s.what {
 	case stepWaits:
 		return "", m.leaveStraggler(ctx, path, s)
+	case stepSpawn:
+		return m.spawnItems(ctx, path, s)
 	case stepChanged:
 		ids, err = workflow.Do(ctx, s.id, m.changedAct(at, s), "", opts...)
 	case stepDrawn:
@@ -489,8 +494,9 @@ func (m *wordLife) hears(at place, s wordStep, err error) {
 // namesOfCalls are the calls of the current generation that a reset may begin from, a refund
 // that did not end well too.
 func namesOfCalls(v journal.View) (out []string) {
+	kinds := []journal.Kind{journal.KindDo, journal.KindRun, journal.KindCall, journal.KindSpawn}
 	for _, r := range v.Records {
-		if (r.Compensates == "" || r.Status == journal.StatusFailed) && slices.Contains([]journal.Kind{journal.KindDo, journal.KindRun, journal.KindCall}, r.Kind) {
+		if (r.Compensates == "" || r.Status == journal.StatusFailed) && slices.Contains(kinds, r.Kind) {
 			out = append(out, r.Key)
 		}
 	}

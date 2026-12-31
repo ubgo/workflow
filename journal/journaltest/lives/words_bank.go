@@ -269,12 +269,19 @@ func (u bankUndo) Undo(ctx context.Context, _, id string) error {
 // attemptOrGeneration is the part of a name that says which attempt or generation did it.
 var attemptOrGeneration = regexp.MustCompile(`^[ag][0-9]+$`)
 
+// itemHash is the part of a name that says which item of a Spawn did it.
+var itemHash = regexp.MustCompile(`^[0-9a-f]{5,}$`)
+
 // pathOf is the path that a name of undo or of Standings speaks of.
 func pathOf(name string) string {
 	var path []string
 	for p := range strings.SplitSeq(name, "/") {
 		if !attemptOrGeneration.MatchString(p) && p != journal.FromBody && p != "" {
-			path = append(path, strings.TrimSuffix(p, "#0"))
+			p = strings.TrimSuffix(p, "#0")
+			if itemHash.MatchString(p) { // Standings cuts it, and undo does not
+				p = p[:4]
+			}
+			path = append(path, p)
 		}
 	}
 	return strings.Join(path, "/")
