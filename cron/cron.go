@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// Parse is a Parser; the assertion keeps the two in step.
-var _ Parser = Parse
-
 // Schedule is a parsed schedule. Implementations are immutable and safe for
 // concurrent use.
 type Schedule interface {
@@ -99,19 +96,8 @@ const everyPrefix = "@every"
 // schedule follows real time across DST transitions (see the package doc).
 const allHours = uint64(1)<<24 - 1
 
-// Parser turns an expression into a Schedule. Parse is the one
-// workflow.Schedule uses, which is what makes one expression mean the same
-// on every backend. The others here (the extended "L", "W" and "#" fields, a
-// seconds field, a year field) are for code that asks for the next fire
-// itself; workflow.Schedule refuses what only they understand. A Parser must
-// return a Schedule that
-// keeps the interface's contract (Next never returns a time at or before
-// after; nil loc means UTC) and must be safe for concurrent use.
-type Parser func(expr string) (Schedule, error)
-
 // Parse parses a five-field cron expression, a macro, or "@every
-// <duration>". Every error is a *ParseError naming the bad field. It is
-// the default Parser.
+// <duration>". Every error is a *ParseError naming the bad field.
 func Parse(expr string) (Schedule, error) {
 	trimmed := strings.TrimSpace(expr)
 	if trimmed == "" {

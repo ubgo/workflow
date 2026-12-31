@@ -1,9 +1,11 @@
-package cron
+package cronext
 
 import (
 	"hash/fnv"
 	"strconv"
 	"strings"
+
+	"github.com/ubgo/workflow/cron"
 )
 
 // hashDOMMax is the top of a day-of-month "H": days 1-28 exist in every
@@ -11,9 +13,8 @@ import (
 const hashDOMMax = 28
 
 // Hash rewrites the hashed items of a five-field expression into fixed
-// values derived from seed, and returns a standard expression that Parse
-// accepts, so the result runs on every driver, engines with their own
-// dialect included. It spreads many schedules written alike ("once an
+// values derived from seed, and returns a standard expression that cron.Parse
+// and workflow.Schedule take. It spreads many schedules written alike ("once an
 // hour") across the field's range instead of firing them all at minute 0.
 //
 // The hashed items, allowed in any of the five fields and inside lists:
@@ -32,25 +33,25 @@ const hashDOMMax = 28
 // one seed move independently, and different seeds spread evenly. Hash it
 // once where the schedule is declared and store the result; an
 // expression without "H" comes back trimmed and otherwise unchanged.
-// Macros are returned as they are. Every error is a *ParseError naming
+// Macros are returned as they are. Every error is a *cron.ParseError naming
 // the field.
 func Hash(expr, seed string) (string, error) {
 	trimmed := strings.TrimSpace(expr)
 	if trimmed == "" {
-		return "", &ParseError{Expr: expr, Field: "expression", Reason: "empty expression"}
+		return "", &cron.ParseError{Expr: expr, Field: "expression", Reason: "empty expression"}
 	}
 	if strings.HasPrefix(trimmed, "@") {
-		if _, err := Parse(trimmed); err != nil {
+		if _, err := cron.Parse(trimmed); err != nil {
 			return "", err
 		}
 		return trimmed, nil
 	}
 	parts := strings.Fields(trimmed)
-	if len(parts) != len(fields) {
-		_, err := Parse(expr)
+	if len(parts) != len(standard) {
+		_, err := cron.Parse(expr)
 		return "", err
 	}
-	for i, f := range fields {
+	for i, f := range standard {
 		out, err := hashField(parts[i], f, i, seed)
 		if err != nil {
 			err.Expr = expr
@@ -59,17 +60,14 @@ func Hash(expr, seed string) (string, error) {
 		parts[i] = out
 	}
 	result := strings.Join(parts, " ")
-	if _, err := Parse(result); err != nil {
-		if pe, ok := err.(*ParseError); ok {
-			pe.Expr = expr // name what the caller wrote, not the rewrite
-		}
-		return "", err
+	if _, err := cron.Parse(result); err != nil {
+		return "", about(expr, err) // what the caller wrote, not the rewrite
 	}
 	return result, nil
 }
 
 // hashField rewrites each hashed item of one field.
-func hashField(text string, f field, index int, seed string) (string, *ParseError) {
+func hashField(text string, f field, index int, seed string) (string, *cron.ParseError) {
 	if !strings.Contains(strings.ToUpper(text), "H") {
 		return text, nil
 	}
@@ -85,8 +83,8 @@ func hashField(text string, f field, index int, seed string) (string, *ParseErro
 		if !strings.HasPrefix(strings.ToUpper(item), "H") {
 			continue
 		}
-		fail := func(reason string) *ParseError {
-			return &ParseError{Field: f.name, Value: item, Reason: reason}
+		fail := func(reason string) *cron.ParseError {
+			return f.fail(item, reason)
 		}
 		rest := item[1:]
 		a, b := lo, hi
@@ -100,10 +98,10 @@ func hashField(text string, f field, index int, seed string) (string, *ParseErro
 				return "", fail("want H(a-b)")
 			}
 			var err error
-			if a, err = parseValue(ra, f); err != nil {
+			if a, err = f.value(ra); err != nil {
 				return "", fail(err.Error())
 			}
-			if b, err = parseValue(rb, f); err != nil {
+			if b, err = f.value(rb); err != nil {
 				return "", fail(err.Error())
 			}
 			if a > b {

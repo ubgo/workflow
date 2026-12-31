@@ -19,12 +19,9 @@ var ErrBuilder = errors.New("cron: invalid builder")
 const leapYear = 2024
 
 // Builder writes a cron expression from named frequencies (Daily,
-// EveryMinutes(5), Weekdays, At("13:00")). It emits the same expression a person would write, never a
-// new format, so every driver keeps parsing one syntax and the result can
-// be stored, logged and read back as text. Most frequencies emit five
-// plain fields, which every driver takes (Hatchet refuses macros);
-// EverySeconds emits "@every <n>s", which the memory, SQL and Redis
-// drivers take and Hatchet refuses.
+// EveryMinutes(5), Weekdays, At("13:00")). The result is the expression a person
+// would write: five fields, or "@every <n>s" from EverySeconds. It can be stored,
+// logged and read back as text.
 //
 // A Builder is an immutable value: each method returns a new one, so a
 // base frequency can be shared and refined. Invalid input does not panic

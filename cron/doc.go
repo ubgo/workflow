@@ -27,9 +27,9 @@
 // @midnight ("0 0 * * *"), @hourly ("0 * * * *"). "@every 90s" is a fixed
 // interval.
 //
-// [ParseExtended], [ParseSeconds] and [ParseYear] read more, such as the last
-// day of a month. They are for code that asks for the fire times itself:
-// workflow.Schedule takes only what Parse takes.
+// Package x/cronext reads more, such as seconds and the last day of a month. It is
+// an experiment, for code that asks for the fire times itself: workflow.Schedule
+// takes only what Parse takes.
 //
 // # Two day fields
 //

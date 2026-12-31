@@ -1,9 +1,11 @@
-package cron
+package cronext
 
 import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/ubgo/workflow/cron"
 )
 
 func TestParseExtendedNext(t *testing.T) {
@@ -115,7 +117,7 @@ func TestParseExtendedErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		_, err := ParseExtended(c.expr)
-		var pe *ParseError
+		var pe *cron.ParseError
 		if !errors.As(err, &pe) {
 			t.Errorf("ParseExtended(%q) = %v, want *ParseError", c.expr, err)
 			continue
@@ -127,7 +129,7 @@ func TestParseExtendedErrors(t *testing.T) {
 }
 
 // TestParseExtendedPlainIsParse: an expression without a special item is
-// exactly what Parse returns, so switching a driver to Extended changes no
+// exactly what Parse returns, so a program that moves to it changes no
 // existing schedule.
 func TestParseExtendedPlainIsParse(t *testing.T) {
 	for _, expr := range []string{"0 9 * * MON-FRI", "*/15 * * * *", "0 0 * * WED", "@daily", "@every 90s", "0 0 1 * MON"} {
@@ -142,11 +144,10 @@ func TestParseExtendedPlainIsParse(t *testing.T) {
 		from := utc(2026, 1, 1, 0, 0)
 		ga, gb := a.Between(from, from.AddDate(0, 2, 0), time.UTC, 500), b.Between(from, from.AddDate(0, 2, 0), time.UTC, 500)
 		if len(ga) != len(gb) || len(ga) == 0 || !ga[len(ga)-1].Equal(gb[len(gb)-1]) {
-			t.Errorf("%q: Extended and Parse disagree", expr)
+			t.Errorf("%q: ParseExtended and Parse disagree", expr)
 		}
 	}
-	var _ Parser = Extended
-	if _, err := Parse("0 0 L * *"); err == nil {
+	if _, err := cron.Parse("0 0 L * *"); err == nil {
 		t.Fatal("the standard dialect accepted L: the extended dialect must stay opt-in")
 	}
 }

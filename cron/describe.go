@@ -14,39 +14,21 @@ import (
 //	"0 9 * * MON-FRI"  At 09:00, Monday through Friday
 //	"*/15 * * * *"     Every 15 minutes
 //	"5 * * * *"        At minute 5 past every hour
-//	"0 0 L * *"        At 00:00, on the last day of the month
 //	"@every 1h30m"     Every 1 hour and 30 minutes
 //
-// It accepts the extended day items of ParseExtended too ("L", "L-n",
-// "nW", "LW", "d#n", "dL"). When both day fields are restricted the
-// description says "or", as cron fires on either (the Vixie rule). Times
-// are the schedule's wall clock, 24-hour; the text names no zone, since
-// the expression carries none. An invalid expression returns the parser's
-// *ParseError.
+// When both day fields are restricted the description says "or", as cron fires on
+// either. Times are the schedule's wall clock, 24-hour; the text names no zone,
+// since the expression has none. A bad expression returns the *ParseError of
+// Parse.
 func Describe(expr string) (string, error) {
 	trimmed := strings.TrimSpace(expr)
-	if _, err := ParseExtended(expr); err != nil {
+	if _, err := Parse(expr); err != nil {
 		return "", err
 	}
 	if strings.HasPrefix(trimmed, "@") {
 		return describeMacro(trimmed)
 	}
-	return describeFields(strings.Fields(trimmed), false), nil
-}
-
-// DescribeSeconds is Describe for the six-field dialect of ParseSeconds
-// (seconds first): "*/10 * * * * *" is "Every 10 seconds", "30 0 9 * *
-// MON-FRI" is "At 09:00:30, Monday through Friday". Macros and "@every"
-// read as they do in Describe.
-func DescribeSeconds(expr string) (string, error) {
-	trimmed := strings.TrimSpace(expr)
-	if _, err := ParseSeconds(expr); err != nil {
-		return "", err
-	}
-	if strings.HasPrefix(trimmed, "@") {
-		return describeMacro(trimmed)
-	}
-	return describeFields(strings.Fields(trimmed), true), nil
+	return describeFields(strings.Fields(trimmed)), nil
 }
 
 func describeMacro(trimmed string) (string, error) {
@@ -55,7 +37,7 @@ func describeMacro(trimmed string) (string, error) {
 		d, _ := time.ParseDuration(parts[1]) // validated by the parser
 		return "Every " + durationWords(d), nil
 	}
-	return describeFields(strings.Fields(macros[strings.ToLower(parts[0])]), false), nil
+	return describeFields(strings.Fields(macros[strings.ToLower(parts[0])])), nil
 }
 
 // durationWords writes d as "1 hour and 30 minutes".
@@ -75,14 +57,13 @@ func durationWords(d time.Duration) string {
 
 // citem is one list item of a field, as parseField reads it.
 type citem struct {
-	star    bool
-	lo, hi  int
-	step    int  // 1 without a step
-	ranged  bool // "a-b" or "a/n" (a through the field's max)
-	special string
+	star   bool
+	lo, hi int
+	step   int  // 1 without a step
+	ranged bool // "a-b" or "a/n" (a through the field's max)
 }
 
-func (it citem) single() bool { return !it.star && !it.ranged && it.special == "" }
+func (it citem) single() bool { return !it.star && !it.ranged }
 
 // readItems splits an already validated field into items.
 func readItems(text string, f field) []citem {
@@ -132,15 +113,10 @@ func singles(items []citem) ([]int, bool) {
 
 func isStar(items []citem) bool { return len(items) == 1 && items[0].star && items[0].step == 1 }
 
-func describeFields(parts []string, seconds bool) string {
-	sec := []citem{{lo: 0, hi: 0, step: 1}}
-	if seconds {
-		sec = readItems(parts[0], secondField)
-		parts = parts[1:]
-	}
+func describeFields(parts []string) string {
 	minute := readItems(parts[0], fields[0])
 	hour := readItems(parts[1], fields[1])
-	out := describeTime(sec, minute, hour, seconds)
+	out := describeTime(minute, hour)
 	if day := describeDays(parts[2], parts[4]); day != "" {
 		out += ", " + day
 	}
@@ -156,55 +132,31 @@ func describeFields(parts []string, seconds bool) string {
 // before the description switches to field phrases.
 const maxTimes = 8
 
-func describeTime(sec, minute, hour []citem, seconds bool) string {
-	secs, sOK := singles(sec)
+func describeTime(minute, hour []citem) string {
 	mins, mOK := singles(minute)
 	hours, hOK := singles(hour)
-	clock := func(h, m, s int) string {
-		if s != 0 {
-			return fmt.Sprintf("%02d:%02d:%02d", h, m, s)
-		}
-		return fmt.Sprintf("%02d:%02d", h, m)
-	}
-	times := func(s int) []string {
-		var out []string
+	if mOK && hOK && len(mins)*len(hours) <= maxTimes {
+		var times []string
 		for _, h := range hours {
 			for _, m := range mins {
-				out = append(out, clock(h, m, s))
+				times = append(times, fmt.Sprintf("%02d:%02d", h, m))
 			}
 		}
-		return out
+		return "at " + joinList(times)
 	}
-	fewTimes := mOK && hOK && len(mins)*len(hours) <= maxTimes
-	if sOK && len(secs) == 1 && fewTimes {
-		return "at " + joinList(times(secs[0]))
+	if mOK && len(mins) == 1 && mins[0] == 0 {
+		switch {
+		case isStar(hour):
+			return "every hour"
+		case len(hour) == 1 && hour[0].star:
+			return "every " + plural(hour[0].step, "hour")
+		}
 	}
-	secPhrase := ""
-	if seconds && !(sOK && len(secs) == 1 && secs[0] == 0) {
-		secPhrase = unitPhrase(sec, "second", strconv.Itoa)
-	}
-	if secPhrase != "" && fewTimes {
-		return secPhrase + ", during " + joinList(times(0))
-	}
-	minPhrase := ""
-	switch {
-	case secPhrase != "" && isStar(minute):
-	case mOK && len(mins) == 1 && mins[0] == 0 && isStar(hour):
-		return "every hour"
-	case mOK && len(mins) == 1 && mins[0] == 0 && len(hour) == 1 && hour[0].star:
-		return "every " + plural(hour[0].step, "hour")
-	default:
-		minPhrase = unitPhrase(minute, "minute", strconv.Itoa)
-	}
-	out := secPhrase
-	if out != "" && minPhrase != "" {
-		out += ", "
-	}
-	out += minPhrase
-	return out + hourQualifier(hour, strings.HasPrefix(minPhrase, "at "))
+	phrase := unitPhrase(minute, "minute", strconv.Itoa)
+	return phrase + hourQualifier(hour, strings.HasPrefix(phrase, "at "))
 }
 
-// unitPhrase describes a second or minute field.
+// unitPhrase describes a minute field.
 func unitPhrase(items []citem, unit string, name func(int) string) string {
 	if vals, ok := singles(items); ok {
 		names := make([]string, len(vals))
@@ -237,8 +189,6 @@ func itemTexts(items []citem, name func(int) string) []string {
 	out := make([]string, len(items))
 	for i, it := range items {
 		switch {
-		case it.special != "":
-			out[i] = it.special
 		case it.star && it.step == 1:
 			out[i] = "every value"
 		case it.star:
@@ -286,13 +236,13 @@ func hourQualifier(items []citem, minuteAt bool) string {
 }
 
 func describeDays(domText, dowText string) string {
-	domStar := strings.HasPrefix(domText, "*") && !strings.ContainsAny(strings.ToUpper(domText), "LW")
-	dowStar := strings.HasPrefix(dowText, "*") && !strings.ContainsAny(dowText, "#Ll")
+	domStar := strings.HasPrefix(domText, "*")
+	dowStar := strings.HasPrefix(dowText, "*")
 	dom, dow := "", ""
-	if !(domStar && domText == "*") {
+	if domText != "*" {
 		dom = describeDOM(domText)
 	}
-	if !(dowStar && dowText == "*") {
+	if dowText != "*" {
 		dow = describeDOW(dowText)
 	}
 	switch {
@@ -306,68 +256,34 @@ func describeDays(domText, dowText string) string {
 
 // onlyOn reads "on Monday" as "only on Monday" where no OR follows.
 func onlyOn(dow string) string {
-	if strings.HasPrefix(dow, "on ") && !strings.HasPrefix(dow, "on the ") {
+	if strings.HasPrefix(dow, "on ") {
 		return "only " + dow
 	}
 	return dow
 }
 
 func describeDOM(text string) string {
-	plain, special, _ := splitDOM(text)
-	var parts, vals []string
-	if plain != "" {
-		items := readItems(plain, fields[2])
-		if len(items) == 1 && items[0].star {
-			parts = append(parts, "every "+ordinal(items[0].step)+" day of the month")
-		} else {
-			vals = itemTexts(items, strconv.Itoa)
-		}
+	items := readItems(text, fields[2])
+	if len(items) == 1 && items[0].star {
+		return "every " + ordinal(items[0].step) + " day of the month"
 	}
-	if len(vals) == 1 && !strings.Contains(vals[0], " ") {
-		parts = append(parts, "on day "+vals[0]+" of the month")
-	} else if len(vals) > 0 {
-		parts = append(parts, "on days "+joinList(vals)+" of the month")
+	days := itemTexts(items, strconv.Itoa)
+	if len(days) == 1 && !strings.Contains(days[0], " ") {
+		return "on day " + days[0] + " of the month"
 	}
-	for _, it := range special {
-		switch it.kind {
-		case domLast:
-			if it.n == 0 {
-				parts = append(parts, "on the last day of the month")
-			} else {
-				parts = append(parts, plural(it.n, "day")+" before the last day of the month")
-			}
-		case domNearest:
-			parts = append(parts, fmt.Sprintf("on the weekday nearest day %d of the month", it.n))
-		case domLastWeekday:
-			parts = append(parts, "on the last weekday of the month")
-		}
-	}
-	return joinList(parts)
+	return "on days " + joinList(days) + " of the month"
 }
 
 func describeDOW(text string) string {
-	plain, special, _ := splitDOW(text)
 	day := func(v int) string { return time.Weekday(v % 7).String() }
-	var parts []string
-	if plain != "" {
-		items := readItems(plain, fields[4])
-		switch {
-		case len(items) == 1 && items[0].star:
-			parts = append(parts, "every "+ordinal(items[0].step)+" day of the week")
-		case len(items) == 1 && items[0].ranged && items[0].step == 1:
-			parts = append(parts, day(items[0].lo)+" through "+day(items[0].hi))
-		default:
-			parts = append(parts, "on "+joinList(itemTexts(items, day)))
-		}
+	items := readItems(text, fields[4])
+	switch {
+	case len(items) == 1 && items[0].star:
+		return "every " + ordinal(items[0].step) + " day of the week"
+	case len(items) == 1 && items[0].ranged && items[0].step == 1:
+		return day(items[0].lo) + " through " + day(items[0].hi)
 	}
-	for _, it := range special {
-		if it.nth == 0 {
-			parts = append(parts, "on the last "+it.day.String()+" of the month")
-		} else {
-			parts = append(parts, "on the "+ordinalWord(it.nth)+" "+it.day.String()+" of the month")
-		}
-	}
-	return joinList(parts)
+	return "on " + joinList(itemTexts(items, day))
 }
 
 func describeMonths(text string) string {
@@ -417,9 +333,4 @@ func ordinal(n int) string {
 		}
 	}
 	return strconv.Itoa(n) + suffix
-}
-
-// ordinalWord writes 1-5 as words, for "the third Monday".
-func ordinalWord(n int) string {
-	return [...]string{"", "first", "second", "third", "fourth", "fifth"}[n]
 }

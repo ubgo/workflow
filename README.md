@@ -139,6 +139,7 @@ You download only what you import. Each line is a Go module with a tag of its ow
 | `…/workflow/sqlstore/pgnotify` | wakes workers at once through Postgres LISTEN/NOTIFY |
 | `…/workflow/sqlstore/pgxtx` | starts a run inside a pgx transaction |
 | `…/workflow/lib` | `ratelimit` for outside APIs, `guard` for who may start what |
+| `…/workflow/x` | experiments, with no promise: `cronext` reads crons with seconds, years, L, W and # |
 | `…/workflow/admin` | operator calls, a JSON API and a web page |
 | `…/workflow/cli` | the `workflow` command, a client of that API |
 | `…/workflow/otel` | OpenTelemetry traces and metrics |

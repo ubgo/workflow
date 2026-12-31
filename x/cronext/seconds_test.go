@@ -1,9 +1,11 @@
-package cron
+package cronext
 
 import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/ubgo/workflow/cron"
 )
 
 func TestParseSecondsErrors(t *testing.T) {
@@ -19,7 +21,7 @@ func TestParseSecondsErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		_, err := ParseSeconds(c.expr)
-		var pe *ParseError
+		var pe *cron.ParseError
 		if !errors.As(err, &pe) {
 			t.Errorf("ParseSeconds(%q) = %v, want *ParseError", c.expr, err)
 			continue
@@ -84,7 +86,7 @@ func TestParseSecondsDST(t *testing.T) {
 // TestParseSecondsNeverAutoDetected keeps Parse at five fields: a
 // six-field expression is ambiguous and only ParseSeconds reads it.
 func TestParseSecondsNeverAutoDetected(t *testing.T) {
-	if _, err := Parse("0 0 9 * * *"); err == nil {
+	if _, err := cron.Parse("0 0 9 * * *"); err == nil {
 		t.Fatal("Parse accepted six fields")
 	}
 }

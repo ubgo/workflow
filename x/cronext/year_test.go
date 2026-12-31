@@ -1,10 +1,12 @@
-package cron
+package cronext
 
 import (
 	"errors"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/ubgo/workflow/cron"
 )
 
 func TestParseYearErrors(t *testing.T) {
@@ -26,7 +28,7 @@ func TestParseYearErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		_, err := ParseYear(c.expr)
-		var pe *ParseError
+		var pe *cron.ParseError
 		if !errors.As(err, &pe) {
 			t.Errorf("ParseYear(%q) = %v, want *ParseError", c.expr, err)
 			continue
@@ -163,7 +165,7 @@ func TestParseYearZoneDecidesTheYear(t *testing.T) {
 // TestParseYearNeverAutoDetected keeps the other parsers at their field
 // counts: seven fields are read only by ParseYear.
 func TestParseYearNeverAutoDetected(t *testing.T) {
-	for name, p := range map[string]Parser{"Parse": Parse, "ParseSeconds": ParseSeconds} {
+	for name, p := range map[string]Parser{"Parse": cron.Parse, "ParseSeconds": ParseSeconds} {
 		if _, err := p("0 0 9 * * * 2026"); err == nil {
 			t.Errorf("%s accepted seven fields", name)
 		}
@@ -176,11 +178,11 @@ func TestFieldsOf(t *testing.T) {
 		parse Parser
 		want  Fields
 	}{
-		{"0 9 * * MON-FRI", Parse, Fields{
+		{"0 9 * * MON-FRI", cron.Parse, Fields{
 			Second: []int{0}, Minute: []int{0}, Hour: []int{9},
 			DayOfMonth: seq(1, 31), Month: seq(1, 12), DayOfWeek: []int{1, 2, 3, 4, 5},
 		}},
-		{"0 0 1 * 7", Parse, Fields{
+		{"0 0 1 * 7", cron.Parse, Fields{
 			Second: []int{0}, Minute: []int{0}, Hour: []int{0},
 			DayOfMonth: []int{1}, Month: seq(1, 12), DayOfWeek: []int{0}, DayOr: true,
 		}},
@@ -203,7 +205,7 @@ func TestFieldsOf(t *testing.T) {
 			t.Errorf("FieldsOf(%q) = %+v, %v; want %+v", c.expr, got, ok, c.want)
 		}
 	}
-	every, _ := Parse("@every 90s")
+	every, _ := cron.Parse("@every 90s")
 	if _, ok := FieldsOf(every); ok {
 		t.Error("FieldsOf(@every) reported fields; an interval has none")
 	}

@@ -18,9 +18,8 @@ var ErrCalendar = errors.New("cron: invalid calendar")
 // values instead of a cron string ("hour 9, minutes 0 and 30, Monday to
 // Friday"). An empty list means every value of that field, except Minute,
 // where empty means minute 0, so Calendar{Hour: []int{9}} fires once at
-// 09:00 rather than sixty times. It compiles to the five-field expression
-// a person would write (Expr), never a new format, so every driver takes
-// it, and a stored schedule stays plain text.
+// 09:00 rather than sixty times. Expr gives the five-field expression a
+// person would write.
 //
 // Day matching is AND, the way people read a calendar: DayOfMonth and
 // DayOfWeek together would need "the 13th AND a Friday", which a cron

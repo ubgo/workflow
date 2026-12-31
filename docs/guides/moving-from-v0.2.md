@@ -333,7 +333,7 @@ func TestFlows(t *testing.T) {
 | `Workflow.CronSeconds`, `Schedule.Seconds` | `@every 5s` | a schedule takes five fields, or a fixed step |
 | `WithSource` | `Source` of [`StartRequest`](https://pkg.go.dev/github.com/ubgo/workflow#StartRequest) | set by a start interceptor |
 | `RecordEvent` | [`Event`](https://pkg.go.dev/github.com/ubgo/workflow#Event) | a call in the flow |
-| packages `clock` and `cron` | the same paths | the same code |
+| packages `clock` and `cron` | the same paths | the same code; `ParseSeconds`, `ParseYear`, `ParseExtended`, `Hash` and `FieldsOf` are in `github.com/ubgo/workflow/x/cronext`, an experiment |
 
 `Start`, `Send`, limits and schedules work through a host, the part that runs flows on workers. See [Workers and storage](../start/workers.md).
 

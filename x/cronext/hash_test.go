@@ -1,4 +1,4 @@
-package cron
+package cronext
 
 import (
 	"errors"
@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ubgo/workflow/cron"
 )
 
 func TestHashShapes(t *testing.T) {
@@ -32,7 +34,7 @@ func TestHashShapes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Hash(%q, %q): %v", c.expr, seed, err)
 			}
-			if _, err := Parse(got); err != nil {
+			if _, err := cron.Parse(got); err != nil {
 				t.Fatalf("Hash(%q, %q) = %q does not parse: %v", c.expr, seed, got, err)
 			}
 			if !c.check(strings.Fields(got)) {
@@ -113,7 +115,7 @@ func TestHashErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		_, err := Hash(c.expr, "seed")
-		var pe *ParseError
+		var pe *cron.ParseError
 		if !errors.As(err, &pe) {
 			t.Errorf("Hash(%q) = %v, want *ParseError", c.expr, err)
 			continue

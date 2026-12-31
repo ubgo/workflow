@@ -40,6 +40,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `recorder`, `admin`: an option says With, as in the packages beside them: `recorder.WithClock`, `WithBuffer`, `WithOutputs`, `WithInputs`, `WithEvents`, `WithRedactor` (was `Redact`), `WithOnError`, and of the reconciler `WithEvery`, `WithPageSize`, `WithPages`, `WithOnlyFlow`, `WithRetention` (was `Retain`); `admin.WithQueueScan` and `WithNodesWithin`.
 - `admin`: the type `Pausing` is `PauseState`, and `SetVersion` is `VersionChangeRequest`. The JSON is the same.
 - `lib/ratelimit`: the function `Take` that a flow calls is `Hold`, and the method `Limit.Wait`, which never waited, is `Limit.TryTake`. A run under way goes on: the ids of its saved calls are the same. `Option` is a `func(*Limit)`.
+- `cron`: the readers that a schedule never used moved to `x/cronext`, a new module of experiments: `ParseExtended`, `ParseSeconds`, `ParseYear`, `Hash`, `Fields`, `FieldsOf`, `DescribeSeconds` and `Parser`. `Extended` is `cronext.ParseExtended`. `cron.Describe` reads what `cron.Parse` reads; `cronext.Describe` also reads L, W and #.
 - `undo`: `UndoPlan` is `Preview`.
 - Renamed: `journal.SpawnRequest.DropTaken` -> `DropSignals`, `journal.Of` -> `journal.ChangeOf`.
 - `journal.ForwardError`: `Why` is a list of `journal.Blocker` and `Ways` a list of `journal.Way`, no longer of strings. `Text` has the same words. `Way.Reset` is the reset that a way offers, and `Runs` are the runs that the words name.
@@ -101,7 +102,7 @@ Read this before you change the version, also if you use one small part only.
 
 - `admin`, `cli`, `otel`, `sentry`, `recorder`, `recorder/sqlrecorder` and `sqlstore/outbox` keep their paths and have a new API.
 - `recorder/sqlrecorder` writes to new tables, `recorder_…` in place of `wf_rec_…`. It still runs on SQLite, Postgres and MySQL. The history that v0.2 recorded stays in the old tables, and the new code does not read it.
-- `cron` and `clock` keep their paths and their names.
+- `cron` and `clock` keep their paths. The readers of `cron` that a schedule does not take are in `x/cronext`.
 - A run that failed keeps its key and waits until somebody runs it again or cancels it.
 
 ### Removed
