@@ -13,23 +13,29 @@ import (
 	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/memory"
+	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/outbox"
 )
+
+// Order is the input of the flow.
+type Order struct {
+	ID    int    `json:"id"`
+	Buyer string `json:"buyer"`
+}
 
 // What the short examples stand on: a flow, the app's database and its engine.
 var (
 	ctx  = context.Background()
 	db   *sql.DB
 	eng  workflow.Host
-	ship = workflow.Define("order.ship", func(_ workflow.Ctx, order int) (string, error) {
-		return fmt.Sprintf("order %d is on its way", order), nil
+	ship = workflow.Define("order.ship", func(_ workflow.Ctx, o Order) (string, error) {
+		return fmt.Sprintf("order %d is on its way to %s", o.ID, o.Buyer), nil
 	})
 )
 
 // The order and the wish to start its run are saved in one transaction. The
-// relay starts the run afterwards, on an engine that may keep its runs
-// anywhere.
+// relay starts the run afterwards, on an engine whose runs are in a database of
+// their own.
 func ExampleWrite() {
 	// This module has no database driver, so it is compiled and not run. The
 	// app imports one: _ "github.com/jackc/pgx/v5/stdlib"
@@ -47,10 +53,16 @@ func ExampleWrite() {
 		log.Fatal(err)
 	}
 
-	ship := workflow.Define("order.ship", func(_ workflow.Ctx, order int) (string, error) {
-		return fmt.Sprintf("order %d is on its way", order), nil
-	})
-	eng := engine.New(memory.New())
+	runsDB, err := sql.Open("pgx", os.Getenv("RUNS_DATABASE_URL"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer runsDB.Close()
+	runs, err := sqlstore.Open(runsDB, pg.Dialect{}) // its Migrate is part of a deploy
+	if err != nil {
+		log.Fatal(err)
+	}
+	eng := engine.New(runs.Backend()) // a worker that serves the flow runs here or in another process
 	relay, err := ob.NewRelay(eng, []outbox.Route{outbox.Target(ship)})
 	if err != nil {
 		log.Fatal(err)
@@ -68,7 +80,7 @@ func ExampleWrite() {
 	if _, err := tx.ExecContext(ctx, "INSERT INTO orders (id, buyer) VALUES ($1, $2)", 42, "alice"); err != nil {
 		log.Fatal(err)
 	}
-	if _, err := outbox.Write(ctx, ob, tx, ship, 42); err != nil {
+	if _, err := outbox.Write(ctx, ob, tx, ship, Order{ID: 42, Buyer: "alice"}); err != nil {
 		log.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -84,7 +96,7 @@ func ExampleChangeTrigger() {
 	trigger, err := outbox.ChangeTrigger(sqlite.Dialect{}, outbox.TriggerSpec{
 		Table:   "orders",
 		Ops:     []outbox.ChangeOp{outbox.OnInsert},
-		Flow:    "order.ship",
+		Flow:    ship.Name(),
 		Columns: []string{"id", "buyer"}, // the input of the run: {"id": 42, "buyer": "alice"}
 	})
 	if err != nil {
