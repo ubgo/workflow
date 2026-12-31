@@ -127,34 +127,71 @@ func TestAFlushGoesOnAfterALease(t *testing.T) {
 	})
 }
 
-// TestAFailingFlowEndsNoFlush: a whole batch of the flow that has the turn fails. The
-// other flow has its turn in the same flush, also when its relay is new each time.
+// TestAFailingFlowEndsNoFlush: a program makes a relay for each flush, so the same flow
+// has the first turn each time, and its starts always fail. Each flush comes to the
+// entry of the other flow all the same.
 func TestAFailingFlowEndsNoFlush(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		for i := range 3 {
 			r.write(t, true, ship, order{Test: t.Name(), ID: fmt.Sprint("fails-", i)})
 		}
-		r.write(t, true, other, order{Test: t.Name(), ID: "other"})
-		relay, err := r.ob.NewRelay(&downFor{Host: r.eng, flow: ship.Name()}, []outbox.Route{outbox.Target(other), outbox.Target(ship)},
-			outbox.WithBatchSize(1), outbox.WithBackoff(0, 0)) // so the failed ones are due again at once
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
-			t.Errorf("the flush did %d entries, %v; want the one of the other flow", n, err)
+		for i := range 3 {
+			r.write(t, true, other, order{Test: t.Name(), ID: fmt.Sprint("other-", i)})
+			host := &downFor{Host: r.eng, flows: []string{ship.Name()}}
+			if n, err := alwaysDue(t, r, host).Flush(r.ctx); err != nil || n != 1 {
+				t.Errorf("flush %d did %d entries, %v; want the one of the other flow", i, n, err)
+			}
+			if len(host.asked) == 0 || host.asked[0] != ship.Name() {
+				t.Fatalf("setting: started %v, want the failing flow first", host.asked)
+			}
 		}
 	})
 }
 
-// downFor is a host whose starts of one flow fail.
+// TestAFlushThatOnlyFailsEnds: the starts of every flow fail, and their entries are due
+// again at once. The flush gives each flow one turn and returns.
+func TestAFlushThatOnlyFailsEnds(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		for i := range 3 {
+			r.write(t, true, ship, order{Test: t.Name(), ID: fmt.Sprint("ship-", i)})
+			r.write(t, true, other, order{Test: t.Name(), ID: fmt.Sprint("other-", i)})
+		}
+		host := &downFor{Host: r.eng, flows: []string{ship.Name(), other.Name()}}
+		if n, err := alwaysDue(t, r, host).Flush(r.ctx); err != nil || n != 0 {
+			t.Errorf("the flush did %d entries, %v; want none and no error", n, err)
+		}
+		if want := []string{ship.Name(), other.Name()}; !slices.Equal(host.asked, want) {
+			t.Errorf("started %v, want %v", host.asked, want)
+		}
+		if n := r.pending(t); n != 6 {
+			t.Errorf("%d entries are left, want all 6", n)
+		}
+	})
+}
+
+// alwaysDue is a new relay that takes one entry a claim, those of ship first. An entry
+// that fails is due again at once.
+func alwaysDue(t *testing.T, r *rig, host workflow.Host) *outbox.Relay {
+	t.Helper()
+	relay, err := r.ob.NewRelay(host, []outbox.Route{outbox.Target(other), outbox.Target(ship)}, // the first claim begins with the second
+		outbox.WithBatchSize(1), outbox.WithBackoff(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return relay
+}
+
+// downFor is a host whose starts of some flows fail. It notes the flows it was asked for.
 type downFor struct {
 	workflow.Host
-	flow string
+	flows, asked []string
 }
 
 func (h *downFor) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
-	if req.Flow == h.flow {
+	h.asked = append(h.asked, req.Flow)
+	if slices.Contains(h.flows, req.Flow) {
 		return workflow.RunRef{}, errors.New("the service is down")
 	}
 	return h.Host.Start(ctx, req)
