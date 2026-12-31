@@ -113,3 +113,54 @@ func TestOneKeyAtTwoActions(t *testing.T) {
 		})
 	}
 }
+
+// The bank gives no answer, and says no when it is asked again under the same key: so it never
+// charged. What another attempt charged after or before that is undone, and undo asks a person
+// about nothing, whether that one went out with no key or by another action.
+func TestANoSettlesAnOlderTryBesideAnotherCharge(t *testing.T) {
+	b := &book{}
+	lost := func(string) error { return errors.New("no answer") }
+	no := func(string) error { return workflow.Permanent(errors.New("declined")) }
+	bank := func(fail func(string) error) workflow.Action[string, string] {
+		return sendsKey{act{name: "bank", keyed: true, book: b, fail: fail}}
+	}
+	for name, c := range map[string]struct {
+		tries  []workflow.Action[string, string] // one for each attempt
+		undoes string
+	}{
+		"then a charge with no key":      {[]workflow.Action[string, string]{bank(lost), bank(no), act{name: "bank", book: b}}, "charge#0"},
+		"after a charge by another bank": {[]workflow.Action[string, string]{sendsKey{act{name: "other", keyed: true, book: b}}, bank(lost), bank(no)}, "a1/charge#0"},
+		"nothing but the no":             {[]workflow.Action[string, string]{bank(lost), bank(no)}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, store := context.Background(), newStore()
+			for i, pay := range c.tries {
+				fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+					if _, err := workflow.Do(ctx, "charge", pay, in); err != nil {
+						return "", err
+					}
+					return workflow.Do(ctx, "ship", act{name: "ship", fail: no}, in)
+				})
+				opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
+				if i > 0 {
+					opts = append(opts, workflow.ResetFrom("charge#0"))
+				}
+				if _, err := workflow.RunInline(ctx, fl, "o1", opts...); err == nil {
+					t.Fatalf("setting: attempt %d did not fail", i+1)
+				}
+			}
+			v, err := store.View(ctx, "o")
+			if err != nil || len(v.Past) != len(c.tries)-1 {
+				t.Fatalf("setting: %d older attempts, %v", len(v.Past), err)
+			}
+			p, err := undo.Plan(ctx, store, "o", actions(t, act{name: "bank", book: b}, act{name: "other", book: b}))
+			var want []string
+			if c.undoes != "" {
+				want = []string{c.undoes}
+			}
+			if got := keysOf(p); err != nil || !slices.Equal(got, want) {
+				t.Errorf("undoes %v (%v), want %v and no question", got, err, want)
+			}
+		})
+	}
+}

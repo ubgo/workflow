@@ -38,11 +38,11 @@ func groupByRequest(calls []callRecord) [][]callRecord {
 
 // planRequest plans the effects of one request, whose tries are in creation
 // order. A keyed action's successes under one key are one effect; any other
-// action's are one each.
+// action's are one each. A try that a later no under its key settled did nothing.
 func (w *runPlanner) planRequest(tries []callRecord) error {
-	var keyed, unkeyed bool // of the tries that did something, or may have
+	var keyed, unkeyed bool
 	for _, r := range tries {
-		if r.Status == journal.StatusDone || r.Unknown() {
+		if r.stands {
 			keyed, unkeyed = keyed || r.Keyed, unkeyed || !r.Keyed
 		}
 	}
@@ -52,7 +52,8 @@ func (w *runPlanner) planRequest(tries []callRecord) error {
 	case keyed:
 		return w.planKeyed(tries)
 	default:
-		w.noteSettling(tries, func(r callRecord) bool { return r.Status == journal.StatusDone || r.Unknown() })
+		tries = slices.DeleteFunc(tries, func(r callRecord) bool { return !r.stands })
+		w.noteSettling(tries, func(callRecord) bool { return true })
 		for _, r := range tries {
 			if err := w.planTry(r, r.compensation); err != nil {
 				return err
@@ -68,7 +69,7 @@ func (w *runPlanner) planRequest(tries []callRecord) error {
 func (w *runPlanner) refuseTries(tries []callRecord) error {
 	for _, r := range tries {
 		switch {
-		case r.Status != journal.StatusDone && !r.Unknown():
+		case !r.stands:
 		case r.compensation.state == journal.UndoneDone:
 			w.noteGivenBack(w.path(r.name), r.Action, r.compensation)
 		default:
@@ -141,20 +142,17 @@ func (w *runPlanner) planKey(first callRecord, sent []callRecord) error {
 	var actions []string
 	byAction := map[string][]callRecord{}
 	for _, r := range sent {
-		if (r.Status == journal.StatusDone || r.Unknown()) && !slices.Contains(actions, r.Action) {
+		if r.stands && !slices.Contains(actions, r.Action) {
 			actions = append(actions, r.Action)
 		}
 		byAction[r.Action] = append(byAction[r.Action], r)
 	}
 	w.noteSettling(sent, func(r callRecord) bool { return len(actions) == 1 || slices.Contains(actions, r.Action) })
-	if len(actions) < 2 {
-		if w.isSkipped(sent) {
-			return nil
-		}
-		if len(actions) == 1 { // the no of another action says nothing of this one
-			sent = byAction[actions[0]]
-		}
-		return w.planEffect(first, sent)
+	switch {
+	case len(actions) == 0 || len(actions) == 1 && w.isSkipped(sent):
+		return nil
+	case len(actions) == 1: // the no of another action says nothing of this one
+		return w.planEffect(first, byAction[actions[0]])
 	}
 	actions = slices.DeleteFunc(actions, func(a string) bool { return w.isSkipped(byAction[a]) })
 	if len(actions) == 1 {
