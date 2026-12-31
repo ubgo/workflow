@@ -213,7 +213,7 @@ var operations = []operation{
 			got, err := s.Runs(ctx, recorder.Query{Labels: labels})
 			return found(err, len(got.Runs) == 1)
 		}, check: nothing},
-	{name: "archived", sites: []string{"read an archived run"}, reads: true, large: true, setup: archivedRun, at: regexp.MustCompile("select body "),
+	{name: "archived", sites: []string{"read an archived run"}, reads: true, large: true, setup: archivedRun, at: regexp.MustCompile("select body, "),
 		run: func(ctx context.Context, s *sqlrecorder.Store) error {
 			got, err := s.Archived(ctx, "a")
 			return found(err, len(got.Calls) == 2)

@@ -101,8 +101,8 @@ func TestMigrateIntoTheFirstSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 		var n int
-		if err := s.db.QueryRow("SELECT COUNT(*) FROM pg_tables WHERE schemaname = $1", name).Scan(&n); err != nil || n != 4 {
-			t.Fatalf("%d tables in the first schema, want 4 (%v)", n, err)
+		if err := s.db.QueryRow("SELECT COUNT(*) FROM pg_tables WHERE schemaname = $1", name).Scan(&n); err != nil || n != 6 {
+			t.Fatalf("%d tables in the first schema, want 6 (%v)", n, err)
 		}
 	}, "postgres")
 }
