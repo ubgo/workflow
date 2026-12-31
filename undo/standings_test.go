@@ -61,57 +61,6 @@ func TestUndoGivesBackWhatARefundDoesNotSpeakFor(t *testing.T) {
 	}
 }
 
-// views is a store of runs as written down here: Plan reads nothing else.
-type views struct {
-	journal.InlineStore
-	runs map[journal.RunID]journal.View
-}
-
-func (s views) View(_ context.Context, run journal.RunID) (journal.View, error) {
-	v, ok := s.runs[run]
-	if !ok {
-		return v, journal.ErrNotFound
-	}
-	return v, nil
-}
-
-var noon = time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
-
-// did is a call of a run: how it ended is the status, "?" for a try that may
-// have happened.
-func did(run, id, status string, seq int64) journal.Record {
-	r := journal.Record{Key: id + "#0", ID: id, Kind: journal.KindDo, Action: "charge", Request: run + "/" + id, Keyed: true, Attempt: 1, Seq: seq,
-		Status: journal.StatusDone, Definite: true, Input: []byte(`"x"`), Output: []byte(`"x"`)}
-	switch status {
-	case "?":
-		r.Status, r.Definite, r.Tries = journal.StatusFailed, false, 1
-	case "no":
-		r.Status, r.Tries = journal.StatusFailed, 1
-	}
-	return r
-}
-
-// giveBack is a compensation of the call named of, first made at noon.
-func giveBack(run, of, status string, seq int64) journal.Record {
-	r := did(run, "refund-"+of, status, seq)
-	r.Action, r.Compensates, r.Started = "refund", of+"#0", noon
-	return r
-}
-
-// ended is a run whose last pass ended before noon.
-func ended(id string, recs ...journal.Record) journal.View {
-	return journal.View{Run: journal.RunID(id), Flow: id, Status: journal.RunFailed, Instance: id, Generation: 1, Attempt: 1, Records: recs, LastPass: noon.Add(-time.Minute)}
-}
-
-// calls makes child the child of v's call id.
-func calls(v *journal.View, id string, child *journal.View, seq int64) {
-	r := did(string(v.Run), id, "done", seq)
-	r.Kind, r.Action, r.Child = journal.KindCall, "", string(child.Run)
-	v.Records = append(v.Records, r)
-	v.Children = append(v.Children, journal.ChildLink{Run: child.Run, Record: r.Key, Identity: r.Request})
-	child.Parent = &journal.Parent{Run: v.Run}
-}
-
 // Undo undoes what no word speaks for, passes over what was given back and
 // refuses what nobody knows or may still happen, wherever it is.
 func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
@@ -280,17 +229,5 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 				t.Fatalf("a gone grandchild: %v", err)
 			}
 		})
-	}
-}
-
-// A run that a compensating Call started is the compensation: it is not undone
-// alone either.
-func TestUndoRefusesACompensatingRunAlone(t *testing.T) {
-	order, back := ended("order", did("order", "charge", "done", 1)), ended("back", did("back", "charge", "done", 1))
-	calls(&order, "back", &back, 2)
-	order.Records[1].Compensates = "charge#0"
-	_, err := undo.Plan(context.Background(), views{runs: map[journal.RunID]journal.View{"order": order, "back": back}}, "back", actions(t, act{name: "charge", keyed: true, book: &book{}}))
-	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "under a compensation run order made at back#0") {
-		t.Fatalf("got %v", err)
 	}
 }
