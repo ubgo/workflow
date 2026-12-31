@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -72,17 +74,33 @@ func (b *bell) ring() {
 // until looks at cond now and after each ring, until it holds or ctx ends.
 func (b *bell) until(t *testing.T, ctx context.Context, what string, cond func() bool) {
 	t.Helper()
+	if err := b.wait(ctx, cond); err != nil {
+		t.Fatalf("waiting for %s: %v", what, err)
+	}
+}
+
+// wait is until for a goroutine that is not the test's.
+func (b *bell) wait(ctx context.Context, cond func() bool) error {
 	for {
 		rung := b.next() // before the look: no change is missed
 		if cond() {
-			return
+			return nil
 		}
 		select {
 		case <-rung:
 		case <-ctx.Done():
-			t.Fatalf("waiting for %s: %v", what, ctx.Err())
+			return ctx.Err()
 		}
 	}
+}
+
+// ringAt rings at each notice of a run of one of the flows.
+func (b *bell) ringAt(flows ...string) engine.Option {
+	return engine.Observe(func(o workflow.Observed) {
+		if slices.Contains(flows, o.Flow) {
+			b.ring()
+		}
+	})
 }
 
 // heard is a pgnotify listener that counts its wake-ups, the one of the

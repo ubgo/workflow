@@ -146,7 +146,8 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 		loc := e.Loc(t)
 		gate := make(chan struct{})
 		var running atomic.Int64
-		var tried sync.Map // the input of a child that failed once
+		var fixed sync.Map // the input of a bad child whose body has its bug no more
+		var told bell      // a child's status changed
 		type outcome struct {
 			ref     workflow.RunRef
 			resumed bool
@@ -185,9 +186,10 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 			if err != nil || i%partsKids >= bad {
 				return o, err
 			}
-			if _, again := tried.LoadOrStore(i, true); !again {
-				refs.Store(i, workflow.Info(ctx).Ref)
-				fails <- i
+			if _, ok := fixed.Load(i); !ok { // each try before the resume, also one after a lost lease
+				if _, again := refs.LoadOrStore(i, workflow.Info(ctx).Ref); !again {
+					fails <- i
+				}
 				return 0, workflow.Permanent(errors.New("a bug in the body"))
 			}
 			return o, nil
@@ -219,7 +221,7 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 		})
 		var eng *engine.Engine
 		for i := range 2 {
-			en := engine.New(openPool(t, e, loc).Backend(), engine.Poll(10*time.Millisecond), engine.Node("race"+string(rune('a'+i))))
+			en := engine.New(openPool(t, e, loc).Backend(), engine.Poll(10*time.Millisecond), engine.Node("race"+string(rune('a'+i))), told.ringAt("race-kid"))
 			w := en.Worker(engine.Slots(parents*partsKids/2 + 50))
 			if err := w.Register(parent, kid); err != nil {
 				t.Fatal(err)
@@ -251,13 +253,16 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 					v, _ := refs.Load(i)
 					ref := v.(workflow.RunRef)
 					results[i].ref = ref
-					if err := asked(ctx, func() bool {
+					var looked error
+					if err := told.wait(ctx, func() bool {
 						info, err := eng.Info(ctx, ref)
-						return err == nil && info.Status == workflow.StatusFailed
-					}); err != nil {
-						t.Errorf("child %d never read as failed: %v", i, err)
+						looked = err
+						return err != nil || info.Status == workflow.StatusFailed
+					}); err != nil || looked != nil {
+						t.Errorf("child %d never read as failed: %v, %v", i, err, looked)
 						return
 					}
+					fixed.Store(i, true)
 					switch err := eng.Resume(ctx, ref); {
 					case err == nil:
 						results[i].resumed = true
@@ -376,21 +381,21 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 		db := s.DB()
 		type gate struct {
 			open    chan struct{}
-			held    atomic.Int64  // of the two last children, how many wait now
-			failed  chan struct{} // child 0 failed once
-			ref     workflow.RunRef
-			again   atomic.Bool
+			held    atomic.Int64                    // of the two last children, how many wait now
+			ref     atomic.Pointer[workflow.RunRef] // of child 0
+			fixed   atomic.Bool                     // child 0's body has its bug no more
 			resetOK bool
 		}
+		var told bell // a child's status changed, or one of the last two began to wait
 		gates := make([]*gate, groups)
 		for g := range gates {
-			gates[g] = &gate{open: make(chan struct{}), failed: make(chan struct{})}
+			gates[g] = &gate{open: make(chan struct{})}
 		}
 		kid := workflow.Define("last-kid", func(ctx workflow.Ctx, i int) (int, error) {
 			g, idx := gates[i/size], i%size
-			if idx == 0 && i/size%2 == 1 && !g.again.Swap(true) {
-				g.ref = workflow.Info(ctx).Ref
-				close(g.failed)
+			if idx == 0 && i/size%2 == 1 && !g.fixed.Load() { // each try before the reset, also one after a lost lease
+				ref := workflow.Info(ctx).Ref
+				g.ref.Store(&ref)
 				return 0, workflow.Permanent(errors.New("a bug in the body"))
 			}
 			return workflow.Run(ctx, "work", func(ctx context.Context) (int, error) {
@@ -398,6 +403,7 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 					return i, nil
 				}
 				g.held.Add(1)
+				told.ring()
 				defer g.held.Add(-1) // a body that lost its lease waits no more; the run's next one does
 				select {
 				case <-g.open:
@@ -433,7 +439,7 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 		})
 		var eng *engine.Engine
 		for _, node := range []string{"last-a", "last-b"} {
-			en := engine.New(openPool(t, e, loc).Backend(), engine.Poll(10*time.Millisecond), engine.Node(node))
+			en := engine.New(openPool(t, e, loc).Backend(), engine.Poll(10*time.Millisecond), engine.Node(node), told.ringAt("last-kid", "last-parent"))
 			w := en.Worker(engine.Slots(200))
 			if err := w.Register(parent, kid); err != nil {
 				t.Fatal(err)
@@ -455,21 +461,25 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				where := " WHERE parent = '" + string(hs[p].Ref().ID) + "'"
-				if err := asked(ctx, func() bool { // every end but the last of each part is counted
+				var looked error
+				if err := told.wait(ctx, func() bool { // every end but the last of each part is counted
+					if g.held.Load() != 2 {
+						return false
+					}
 					var parts, ended int
-					err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(ended), 0) FROM "+e.Table(loc, "group_parts")+where).Scan(&parts, &ended)
-					return err == nil && ended == size-2 && g.held.Load() == 2
-				}); err != nil {
-					t.Errorf("group %d: the ends before the last two: %v", p, err)
+					looked = db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(ended), 0) FROM "+e.Table(loc, "group_parts")+where).Scan(&parts, &ended)
+					return looked != nil || ended == size-2
+				}); err != nil || looked != nil {
+					t.Errorf("group %d: the ends before the last two: %v, %v", p, err, looked)
 					return
 				}
 				if p%2 == 0 {
 					close(g.open)
 					return
 				}
-				<-g.failed
-				reset := func() {
-					err := eng.Reset(ctx, g.ref, journal.ResetRequest{From: journal.FromBody})
+				reset := func() { // child 0 failed: its end is one of those counted
+					g.fixed.Store(true)
+					err := eng.Reset(ctx, *g.ref.Load(), journal.ResetRequest{From: journal.FromBody})
 					g.resetOK = err == nil
 					if err != nil && !errors.Is(err, journal.ErrMisuse) && !errors.Is(err, journal.ErrRunEnded) && !errors.Is(err, journal.ErrLeaseLost) { // the last: the parent ended first, and cancelled it under the operator
 						t.Errorf("reset in group %d: %v", p, err)
@@ -481,12 +491,12 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 					close(g.open)
 				case resetLast:
 					close(g.open)
-					if err := asked(ctx, func() bool {
+					if err := told.wait(ctx, func() bool {
 						var closed int
-						err := db.QueryRowContext(ctx, "SELECT closed FROM "+e.Table(loc, "groups")+where).Scan(&closed)
-						return err == nil && closed == 1
-					}); err != nil {
-						t.Errorf("group %d never closed: %v", p, err)
+						looked = db.QueryRowContext(ctx, "SELECT closed FROM "+e.Table(loc, "groups")+where).Scan(&closed)
+						return looked != nil || closed == 1
+					}); err != nil || looked != nil {
+						t.Errorf("group %d never closed: %v, %v", p, err, looked)
 						return
 					}
 					reset()
