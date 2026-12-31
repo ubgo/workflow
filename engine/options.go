@@ -156,7 +156,7 @@ func MaxReclaims(n int) Option { return optionFunc(func(o *options) { o.maxRecla
 // saves, and how many bytes of results. A run that goes beyond one of them
 // fails. A flow that runs for long should use ContinueAsNew instead of a higher
 // bound, since each pass reads the whole history. 0 or less keeps the default of
-// each: 20,000 records and 32 MB.
+// each: 20,000 records and 32 MB. More than 99,999 records counts as 99,999.
 func History(records int, bytes int64) Option {
 	return optionFunc(func(o *options) { o.history = journal.Limits{Records: records, Bytes: bytes} })
 }

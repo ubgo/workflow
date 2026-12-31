@@ -35,7 +35,7 @@ type RetryPolicy struct {
 	// give it a delay.
 	Until time.Duration
 	// DelayFor chooses the delay for an error: true waits that long, false
-	// uses the backoff. It never stops a retry; Permanent does.
+	// uses the backoff. A time below 0 counts as 0. It never stops a retry; Permanent does.
 	DelayFor func(err error) (time.Duration, bool)
 }
 
@@ -240,14 +240,15 @@ func snoozeCode(s *journal.SavedError) bool {
 
 // Snooze, returned from an action, a Run function or a job's body, tries
 // again after d without counting a try. A call snoozes at most 100 times and
-// never past its policy's Until.
+// never past its policy's Until. A d below 0 counts as 0.
 func Snooze(d time.Duration) error { return snoozeError{max(d, 0)} }
 
 const maxSnoozes = 100
 
 // RetryAfter is a failed try whose next one waits d instead of the backoff:
-// a provider's Retry-After header. The policy's Max does not cut it. It counts as a try, so without a policy
-// that allows another it fails like any error.
+// a provider's Retry-After header. The policy's Max does not cut it. A d
+// below 0 counts as 0. It counts as a try, so without a policy that allows another it
+// fails like any error.
 func RetryAfter(d time.Duration, err error) error {
 	if err == nil {
 		err = errors.New("workflow: retry later")

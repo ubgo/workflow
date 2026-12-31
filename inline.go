@@ -80,8 +80,8 @@ func Hook(h Hooks) InlineOption {
 // WithErrors gives the run the host's error codes. nil is no table.
 func WithErrors(t *ErrorCodes) InlineOption { return inlineFunc(func(r *inlineRun) { r.codes = t }) }
 
-// Grace is how long a stopped pass waits for its goroutines, five seconds by
-// default.
+// Grace is how long a stopped pass waits for its goroutines. 0 or less is the
+// default, five seconds.
 func Grace(d time.Duration) InlineOption { return inlineFunc(func(r *inlineRun) { r.grace = d }) }
 
 // RunIDOf names the run. With the id of a saved run it continues that run as

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -354,8 +355,11 @@ func hasBadUTF8(v any, enc []byte) bool {
 }
 
 func badUTF8(v reflect.Value, way walkPath) bool {
-	if !v.IsValid() {
+	if !v.IsValid() || v.Kind() == reflect.Pointer && v.IsNil() {
 		return false
+	}
+	if text, ok := textOf(v); ok {
+		return !utf8.Valid(text)
 	}
 	leave, ok := way.enter(v)
 	if !ok {
@@ -366,15 +370,15 @@ func badUTF8(v reflect.Value, way walkPath) bool {
 	case reflect.String:
 		return !utf8.ValidString(v.String())
 	case reflect.Pointer, reflect.Interface:
-		return !v.IsNil() && badUTF8(v.Elem(), way)
+		return badUTF8(v.Elem(), way)
 	case reflect.Struct:
-		for i := range v.NumField() {
-			if savedField(v.Type().Field(i)) && badUTF8(v.Field(i), way) {
+		for _, f := range structOf(v.Type()).fields { // those of an embedded struct too, without its methods
+			if badUTF8(f.valueIn(v), way) {
 				return true
 			}
 		}
 	case reflect.Slice, reflect.Array:
-		if v.Type().Elem().Kind() == reflect.Uint8 {
+		if e := v.Type().Elem(); e.Kind() == reflect.Uint8 && !writesItself(e, true) {
 			return false
 		}
 		for i := range v.Len() {
@@ -384,12 +388,42 @@ func badUTF8(v reflect.Value, way walkPath) bool {
 		}
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			if badUTF8(it.Key(), way) || badUTF8(it.Value(), way) {
+			if badKey(it.Key(), way) || badUTF8(it.Value(), way) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// badKey is badUTF8 of the key of a map: json writes one of kind string as it is, and
+// asks no method of it.
+func badKey(k reflect.Value, way walkPath) bool {
+	if k.Kind() == reflect.String {
+		return !utf8.ValidString(k.String())
+	}
+	return badUTF8(k, way)
+}
+
+// textOf is what the value's own MarshalText writes, when that is what encoding/json asks:
+// a MarshalJSON goes before it. A type may write any bytes there, whatever it holds.
+func textOf(v reflect.Value) ([]byte, bool) {
+	if !v.CanInterface() || !writesItself(v.Type(), v.CanAddr()) {
+		return nil, false
+	}
+	x := v.Interface()
+	if v.CanAddr() && v.Kind() != reflect.Pointer { // its methods hold those of the value
+		x = v.Addr().Interface()
+	}
+	if _, ok := x.(json.Marshaler); ok {
+		return nil, false
+	}
+	m, ok := x.(encoding.TextMarshaler)
+	if !ok {
+		return nil, false
+	}
+	text, err := m.MarshalText()
+	return text, err == nil
 }
 
 // encodeResult is a result as it is saved: plain JSON, no secret in it, and no
