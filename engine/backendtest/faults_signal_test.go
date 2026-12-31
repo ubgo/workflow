@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -33,6 +34,14 @@ var signalFaults = []fault{
 			s.Records[i].At = time.Time{}
 		}
 	}})},
+	{"a signal dated ahead wakes nobody", []string{"signal/one-dated-ahead-wakes-now"}, func(b *memory.Backend) on {
+		return on{deliver: func(ctx context.Context, id workflow.RunID, sig journal.Record) ([]journal.Change, error) {
+			if now, err := b.Now(ctx); err != nil || sig.At.After(now) {
+				return nil, err
+			}
+			return b.Deliver(ctx, id, sig)
+		}}
+	}},
 	{"an answer to one wait is a signal like any other", []string{"signal/an-answer-counts-for-its-own-wait"}, always(on{signal: func(r *journal.Record) {
 		if strings.HasPrefix(r.DeliveryID, "~answer/") {
 			r.DeliveryID = ""
