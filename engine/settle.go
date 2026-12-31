@@ -118,10 +118,12 @@ func (p *pass) timeOfEnd(ctx context.Context, stopped bool) (now time.Time, err 
 // settleAgain is the wait before the second try of whileHeld; each one doubles.
 const settleAgain = 100 * time.Millisecond
 
-// whileHeld calls try, and again while it fails, the lease still has time and the
-// host does not stop the pass; again is what the log then says. An error that a
-// second try cannot change is not tried again. The lease is not renewed any more
-// after a failure, so the tries come to an end.
+// whileHeld calls try, and again while it fails and the lease still has time; again
+// is what the log then says. With stopped, the host asked the pass to stop before its
+// end: then there is one try. A host that asks later waits for the tries, since the
+// body is over and its end must not be lost. An error that a second try cannot change
+// is not tried again. The lease is not renewed any more after a failure, so the tries
+// come to an end.
 func (p *pass) whileHeld(stopped bool, again string, try func() error) error {
 	for wait := settleAgain; ; wait *= 2 {
 		err := try()

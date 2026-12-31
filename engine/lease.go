@@ -23,7 +23,8 @@ const minMargin = 5 * time.Second
 // counted on the engine's clock from the moment the last successful renewal
 // was sent, without another success.
 type keeper struct {
-	// ctx is the pass's: cancelled by a cancel request, a lost lease or the fence.
+	// ctx is the pass's: cancelled by a cancel request, a lost lease, the fence, or
+	// the end of the pass.
 	ctx context.Context
 	// base is the renewals': never cancelled, so they continue until the pass returns.
 	base     context.Context
@@ -193,6 +194,16 @@ func (k *keeper) lost() bool { return k.isLost.Load() }
 func (k *keeper) stop() {
 	k.stopOnce.Do(func() { close(k.quit) })
 	<-k.done
+}
+
+// errPassOver is the cause of the ctx of a pass that ended.
+var errPassOver = errors.New("engine: the pass is over")
+
+// end is stop, and frees the pass's ctx: until it is cancelled, the ctx of the
+// worker holds on to it.
+func (k *keeper) end() {
+	k.stop()
+	k.cancel(errPassOver)
 }
 
 // livePolls is how many polls a worker may be silent and still count as running.

@@ -450,3 +450,31 @@ func TestLeaseKeptAfterCancelRequest(t *testing.T) {
 		t.Fatalf("the call was entered %d times, want 1", n)
 	}
 }
+
+// The ctx that a call got ends with its pass, while the worker goes on. Left alone,
+// the ctx of the worker would hold one for each pass it ever ran.
+func TestAPassEndsItsCtx(t *testing.T) {
+	r := newRig(t)
+	r.eng = r.engine()
+	got := make(chan context.Context, 1)
+	fl := workflow.Define("ctx-ends", func(ctx workflow.Ctx, _ in) (out, error) {
+		return workflow.Run(ctx, "one", func(c context.Context) (out, error) {
+			got <- c
+			return out{}, nil
+		})
+	})
+	r.worker(r.eng, defs(fl))
+	h, err := fl.Start(r.ctx, r.eng, in{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.idle(r.eng)
+	select {
+	case <-(<-got).Done():
+	case <-time.After(waitMax):
+		t.Fatal("the pass is over and its ctx is not")
+	}
+}
