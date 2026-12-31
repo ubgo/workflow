@@ -391,10 +391,7 @@ func TestForwardPlanOfAnUndoingRunLooksIntoEarlierChildren(t *testing.T) {
 		Children: []ChildLink{{Run: "sub", Record: "sub#0", Identity: "s"}}}}
 	sub := View{Run: "sub", Key: "s", Status: RunCancelled, Instance: "x", Generation: 1, Attempt: 1, Records: []Record{rec(1, "back#0", StatusDone)}}
 	_, err := PlanReset(v, ResetRequest{From: "how#0"}, reader(map[RunID]View{"sub": sub}))
-	what, _ := effectBelowWithoutKey(reader(map[RunID]View{"sub": sub}), "sub", "sub#0")
-	if err == nil && what.Text != "" {
-		t.Errorf("the plan says yes, and the write that starts sub#0 will stop: %s", what)
-	}
+	want(t, "a child of an earlier attempt did a thing without a key", err, "sub#0/back#0 has no key")
 }
 
 // A read on a Compensating ctx is no compensation, so a reset from it is no
