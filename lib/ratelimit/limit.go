@@ -19,7 +19,7 @@ var ErrThrottled = errors.New("ratelimit: upstream rate limit reached")
 type Limit struct {
 	store     BucketStore
 	spec      BucketSpec
-	clk       clock.Clock
+	clock     clock.Clock
 	drawRetry workflow.RetryPolicy
 }
 
@@ -35,7 +35,7 @@ type Option func(*Limit)
 func WithClock(c clock.Clock) Option {
 	return func(l *Limit) {
 		if c != nil {
-			l.clk = c
+			l.clock = c
 		}
 	}
 }
@@ -57,7 +57,7 @@ func New(store BucketStore, spec BucketSpec, opts ...Option) (*Limit, error) {
 	if store == nil {
 		store = &MemoryBuckets{}
 	}
-	l := &Limit{store: store, spec: spec, clk: clock.Real{}, drawRetry: DefaultDrawRetry}
+	l := &Limit{store: store, spec: spec, clock: clock.Real{}, drawRetry: DefaultDrawRetry}
 	for _, o := range opts {
 		o(l)
 	}
@@ -73,7 +73,7 @@ func (l *Limit) TryTake(ctx context.Context, key string, cost float64) (time.Dur
 	if err := l.checkCost(cost); err != nil {
 		return 0, err
 	}
-	return l.store.Take(ctx, key, l.spec, cost, l.clk.Now())
+	return l.store.Take(ctx, key, l.spec, cost, l.clock.Now())
 }
 
 // TakeOrSnooze reserves cost in key's bucket and returns nil, or, when it
@@ -115,7 +115,7 @@ func (l *Limit) Observe(ctx context.Context, key string, level float64) error {
 	if math.IsNaN(level) {
 		return fmt.Errorf("%w: ratelimit: observed level %v for key %q", workflow.ErrMisuse, level, key)
 	}
-	return l.store.Observe(ctx, key, l.spec, level, l.clk.Now())
+	return l.store.Observe(ctx, key, l.spec, level, l.clock.Now())
 }
 
 // checkCost refuses a cost the bucket can never hold.

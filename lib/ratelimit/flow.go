@@ -21,25 +21,25 @@ const maxIDLen = 128
 // snoozes, which spends no try, so it never needs a second one.
 var waitRetry = workflow.RetryPolicy{Attempts: 1}
 
-// drawIn is the saved input of a Hold's draw.
-type drawIn struct {
+// drawInput is the saved input of a Hold's draw.
+type drawInput struct {
 	Key  string  `json:"key"`
 	Cost float64 `json:"cost"`
 }
 
-// draw reserves the next slot in a bucket and returns when it is due.
-type draw struct{ l *Limit }
+// drawAction reserves the next slot in a bucket and returns when it is due.
+type drawAction struct{ limit *Limit }
 
-func (draw) Name() string { return "ratelimit.take" }
+func (drawAction) Name() string { return "ratelimit.take" }
 
-func (a draw) Run(ctx context.Context, in drawIn) (time.Time, error) {
+func (a drawAction) Run(ctx context.Context, in drawInput) (time.Time, error) {
 	// Checked here, on the new call only: a saved draw answers from its record,
 	// so a Capacity lowered later never fails a run that drew under the old one.
-	if err := a.l.checkCost(in.Cost); err != nil {
+	if err := a.limit.checkCost(in.Cost); err != nil {
 		return time.Time{}, err
 	}
-	now := a.l.clk.Now()
-	wait, err := a.l.store.Reserve(ctx, in.Key, a.l.spec, in.Cost, now)
+	now := a.limit.clock.Now()
+	wait, err := a.limit.store.Reserve(ctx, in.Key, a.limit.spec, in.Cost, now)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -51,36 +51,38 @@ func (a draw) Run(ctx context.Context, in drawIn) (time.Time, error) {
 // shared bucket, yet there is nothing to give back: a reservation is spent by
 // the time it is due, and one made by a run that never calls only slows the
 // others for its slot, the over-count the package doc names.
-func (draw) NoEffect() bool { return true }
+func (drawAction) NoEffect() bool { return true }
 
 // A rehearsal draws nothing: it makes no limited call either.
-func (draw) CanDryRun() bool { return true }
+func (drawAction) CanDryRun() bool { return true }
 
-func (a draw) DryRun(context.Context, drawIn) (time.Time, error) { return a.l.clk.Now(), nil }
+func (a drawAction) DryRun(context.Context, drawInput) (time.Time, error) {
+	return a.limit.clock.Now(), nil
+}
 
-// waitIn is the saved input of a Hold's wait.
-type waitIn struct {
+// waitInput is the saved input of a Hold's wait.
+type waitInput struct {
 	Due time.Time `json:"due"`
 }
 
-// wait snoozes until a drawn slot is due.
-type wait struct{ l *Limit }
+// waitAction snoozes until a drawn slot is due.
+type waitAction struct{ limit *Limit }
 
-func (wait) Name() string { return "ratelimit.wait" }
+func (waitAction) Name() string { return "ratelimit.wait" }
 
-func (a wait) Run(_ context.Context, in waitIn) (struct{}, error) {
-	if d := in.Due.Sub(a.l.clk.Now()); d > 0 {
+func (a waitAction) Run(_ context.Context, in waitInput) (struct{}, error) {
+	if d := in.Due.Sub(a.limit.clock.Now()); d > 0 {
 		return struct{}{}, workflow.Snooze(d)
 	}
 	return struct{}{}, nil
 }
 
-func (wait) NoEffect() bool { return true }
+func (waitAction) NoEffect() bool { return true }
 
 // A rehearsal does not wait.
-func (wait) CanDryRun() bool { return true }
+func (waitAction) CanDryRun() bool { return true }
 
-func (wait) DryRun(context.Context, waitIn) (struct{}, error) { return struct{}{}, nil }
+func (waitAction) DryRun(context.Context, waitInput) (struct{}, error) { return struct{}{}, nil }
 
 // Hold reserves cost in key's bucket and holds the run until its slot is due.
 // It is flow code; the limited call comes right after it:
@@ -113,10 +115,10 @@ func Hold(ctx workflow.Ctx, id string, l *Limit, key string, cost float64) error
 	if len(id)+len(waitSuffix) > maxIDLen {
 		return workflow.Permanent(fmt.Errorf("%w: ratelimit: id %.20q... is %d bytes; Hold adds %q, and a call id holds at most %d", workflow.ErrMisuse, id, len(id), waitSuffix, maxIDLen))
 	}
-	due, err := workflow.Do(ctx, id, draw{l}, drawIn{Key: key, Cost: cost}, workflow.Retry(l.drawRetry))
+	due, err := workflow.Do(ctx, id, drawAction{l}, drawInput{Key: key, Cost: cost}, workflow.Retry(l.drawRetry))
 	if err != nil {
 		return err
 	}
-	_, err = workflow.Do(ctx, id+waitSuffix, wait{l}, waitIn{Due: due}, workflow.Retry(waitRetry))
+	_, err = workflow.Do(ctx, id+waitSuffix, waitAction{l}, waitInput{Due: due}, workflow.Retry(waitRetry))
 	return err
 }

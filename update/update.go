@@ -118,8 +118,8 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	if err != nil {
 		return zero, err
 	}
-	r := pending[A]{h: h, to: to, want: replyID(id), again: len(send) > 0, from: before.Generation}
-	if a, found, err := r.earlier(ctx, before); found || err != nil {
+	request := pendingRequest[A]{h: h, to: to, reply: replyID(id), maybeSent: len(send) > 0, sentIn: before.Generation}
+	if a, found, err := request.findEarlierReply(ctx, before); found || err != nil {
 		return a, err
 	}
 	// A stopped run takes no request now, but would act on one kept for a
@@ -134,7 +134,7 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	t := time.NewTimer(poll)
 	defer t.Stop()
 	for {
-		if a, found, err := r.look(ctx); found || err != nil {
+		if a, found, err := request.readReply(ctx); found || err != nil {
 			return a, err
 		}
 		t.Reset(poll)
@@ -146,82 +146,82 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	}
 }
 
-// pending is one request of Ask, while its reply is looked for.
-type pending[A any] struct {
-	h     Asker
-	to    workflow.RunRef
-	want  string // the id of its reply
-	again bool   // it may have been sent before: its id is derived from a call
-	from  int    // the run's generation just before it was sent
+// pendingRequest is one request of Ask, while its reply is looked for.
+type pendingRequest[A any] struct {
+	h         Asker
+	to        workflow.RunRef
+	reply     string // the id of the Run that answers it
+	maybeSent bool   // it may have been sent before: its id is derived from a call
+	sentIn    int    // the run's generation just before it was sent
 }
 
-// earlier looks, before anything is sent, for the reply a try of the same call
-// got before this one. A derived id makes a reply in any generation this
+// findEarlierReply looks, before anything is sent, for the reply that an earlier
+// try of the same call got. A derived id makes a reply in any generation this
 // request's: a try that runs again after the run continued as new finds it in
 // the generation that answered. The delivery id outlives generations, so a
 // request sent again would be dropped and never answered; a host that cannot
 // read ended generations cannot rule that out, so Ask refuses.
-func (r pending[A]) earlier(ctx context.Context, before journal.View) (A, bool, error) {
-	if a, found, err := replyIn[A](before, r.want); found || err != nil || !r.again || before.Generation <= 1 {
+func (p pendingRequest[A]) findEarlierReply(ctx context.Context, before journal.View) (A, bool, error) {
+	if a, found, err := findReply[A](before, p.reply); found || err != nil || !p.maybeSent || before.Generation <= 1 {
 		return a, found, err
 	}
 	var zero A
-	all, ok := r.h.(allExporter)
+	all, ok := p.h.(allExporter)
 	if !ok {
 		return zero, false, fmt.Errorf("%w: run %s continued as new, and this host cannot read its ended generations for an earlier try's reply", ErrNoReply, before.Run)
 	}
-	views, err := all.ExportAll(ctx, r.to)
+	views, err := all.ExportAll(ctx, p.to)
 	if err != nil {
 		return zero, false, err
 	}
 	for _, g := range views {
-		if a, found, err := replyIn[A](g, r.want); found || err != nil {
+		if a, found, err := findReply[A](g, p.reply); found || err != nil {
 			return a, found, err
 		}
 	}
 	return zero, false, nil
 }
 
-// look reads the run once after the request was sent. It fails when no reply
-// can come any more: the run stopped, started again, or is where Ask cannot
+// readReply reads the run once, after the request was sent. It fails when no
+// reply can come any more: the run stopped, started again, or is where Ask cannot
 // follow it.
-func (r pending[A]) look(ctx context.Context) (A, bool, error) {
+func (p pendingRequest[A]) readReply(ctx context.Context) (A, bool, error) {
 	var zero A
-	v, err := r.h.Export(ctx, r.to)
+	v, err := p.h.Export(ctx, p.to)
 	if err != nil {
 		return zero, false, err
 	}
-	if v.Generation < r.from {
+	if v.Generation < p.sentIn {
 		return zero, false, fmt.Errorf("%w: run %s started again from generation %d", ErrNoReply, v.Run, v.Generation)
 	}
 	views := []journal.View{v}
-	if v.Generation > r.from {
-		all, ok := r.h.(allExporter)
+	if v.Generation > p.sentIn {
+		all, ok := p.h.(allExporter)
 		if !ok {
 			// A request not taken yet moved into the new generation: a
 			// reply already there is returned; Ask waits no longer, since
 			// it cannot tell whether an ended generation answered.
-			if a, found, err := replyIn[A](v, r.want); found || err != nil {
+			if a, found, err := findReply[A](v, p.reply); found || err != nil {
 				return a, found, err
 			}
 			return zero, false, fmt.Errorf("%w: run %s continued as new, and this host cannot read its ended generations", ErrNoReply, v.Run)
 		}
-		if views, err = all.ExportAll(ctx, r.to); err != nil {
+		if views, err = all.ExportAll(ctx, p.to); err != nil {
 			return zero, false, err
 		}
 	}
 	for _, g := range views {
-		if g.Generation < r.from {
+		if g.Generation < p.sentIn {
 			continue
 		}
-		if a, found, err := replyIn[A](g, r.want); found || err != nil {
+		if a, found, err := findReply[A](g, p.reply); found || err != nil {
 			return a, found, err
 		}
 		// A reply an attempt saved before a reset ended it is history.
 		// The new attempt may take the request again (a reset keeps it
 		// unless it drops signals) and reply anew, so asking again may
 		// act on it twice: the caller decides.
-		if inPast(g, r.want) {
+		if repliedBeforeReset(g, p.reply) {
 			return zero, false, fmt.Errorf("%w: run %s answered in an attempt a reset ended", ErrNoReply, g.Run)
 		}
 	}
@@ -231,9 +231,9 @@ func (r pending[A]) look(ctx context.Context) (A, bool, error) {
 	return zero, false, nil
 }
 
-// replyIn looks for the reply among a generation's current records: one an
+// findReply looks for the reply among a generation's current records: one an
 // older attempt saved is history.
-func replyIn[A any](v journal.View, want string) (A, bool, error) {
+func findReply[A any](v journal.View, want string) (A, bool, error) {
 	var a A
 	for _, r := range v.Records {
 		if r.Kind != journal.KindRun || r.ID != want {
@@ -286,9 +286,9 @@ func requestID[Q any](ctx context.Context, to workflow.RunRef, sig string, q Q) 
 	return id, []workflow.SendOption{workflow.DeliveryID("update-" + id)}, nil
 }
 
-// inPast reports whether an attempt of v's generation that a reset ended
+// repliedBeforeReset reports whether an attempt of v's generation that a reset ended
 // saved the reply.
-func inPast(v journal.View, want string) bool {
+func repliedBeforeReset(v journal.View, want string) bool {
 	for _, st := range v.Past {
 		if st.Generation != v.Generation { // an ended generation, not a reset
 			continue

@@ -38,15 +38,15 @@ var ErrSource = errors.New("guard: start refused for its source")
 // An empty allowed source refuses every start, so a bad allow-list fails on
 // the first start rather than never matching.
 func RequireSource(allowed ...string) workflow.StartInterceptor {
-	var bad error
+	var badAllowList error
 	if slices.Contains(allowed, "") {
-		bad = fmt.Errorf("%w: %w: guard.RequireSource: an allowed source is empty", ErrSource, workflow.ErrMisuse)
+		badAllowList = fmt.Errorf("%w: %w: guard.RequireSource: an allowed source is empty", ErrSource, workflow.ErrMisuse)
 	}
 	allowed = slices.Clone(allowed)
 	return func(ctx context.Context, req workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
 		switch {
-		case bad != nil:
-			return workflow.RunRef{}, bad
+		case badAllowList != nil:
+			return workflow.RunRef{}, badAllowList
 		case workflow.StartOrigin(ctx).FromLibrary():
 			return next(ctx, req)
 		case req.Source == "":

@@ -11,20 +11,21 @@ import (
 // use.
 type MemoryBuckets struct {
 	mu      sync.Mutex
-	buckets map[string]level
+	buckets map[string]bucketLevel
 }
 
-type level struct {
-	n  float64
-	at time.Time
+// bucketLevel is how much one bucket held at a time.
+type bucketLevel struct {
+	units   float64
+	updated time.Time
 }
 
-// drained is l at now, after leaking since l.at.
-func (l level) drained(spec BucketSpec, now time.Time) float64 {
-	if s := now.Sub(l.at).Seconds(); s > 0 {
-		return max(l.n-s*spec.LeakPerSecond, 0)
+// unitsAt is what is left at now of the units, after the leak since the update.
+func (l bucketLevel) unitsAt(spec BucketSpec, now time.Time) float64 {
+	if s := now.Sub(l.updated).Seconds(); s > 0 {
+		return max(l.units-s*spec.LeakPerSecond, 0)
 	}
-	return l.n
+	return l.units
 }
 
 // Take implements BucketStore.
@@ -32,15 +33,15 @@ func (m *MemoryBuckets) Take(_ context.Context, key string, spec BucketSpec, cos
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.buckets == nil {
-		m.buckets = map[string]level{}
+		m.buckets = map[string]bucketLevel{}
 	}
-	b := m.buckets[key]
-	n, at := b.drained(spec, now), later(b.at, now)
-	if over := n + cost - spec.Capacity; over > 0 {
-		m.buckets[key] = level{n: n, at: at}
-		return waitOver(over, spec, at, now), nil
+	bucket := m.buckets[key]
+	units, at := bucket.unitsAt(spec, now), laterOf(bucket.updated, now)
+	if over := units + cost - spec.Capacity; over > 0 {
+		m.buckets[key] = bucketLevel{units: units, updated: at}
+		return waitToFit(over, spec, at, now), nil
 	}
-	m.buckets[key] = level{n: n + cost, at: at}
+	m.buckets[key] = bucketLevel{units: units + cost, updated: at}
 	return 0, nil
 }
 
@@ -49,43 +50,44 @@ func (m *MemoryBuckets) Reserve(_ context.Context, key string, spec BucketSpec, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.buckets == nil {
-		m.buckets = map[string]level{}
+		m.buckets = map[string]bucketLevel{}
 	}
-	b := m.buckets[key]
-	n, at := b.drained(spec, now), later(b.at, now)
-	m.buckets[key] = level{n: n + cost, at: at}
-	return waitOver(n+cost-spec.Capacity, spec, at, now), nil
+	bucket := m.buckets[key]
+	units, at := bucket.unitsAt(spec, now), laterOf(bucket.updated, now)
+	m.buckets[key] = bucketLevel{units: units + cost, updated: at}
+	return waitToFit(units+cost-spec.Capacity, spec, at, now), nil
 }
 
 // Observe implements BucketStore.
-func (m *MemoryBuckets) Observe(_ context.Context, key string, spec BucketSpec, n float64, now time.Time) error {
+func (m *MemoryBuckets) Observe(_ context.Context, key string, spec BucketSpec, level float64, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.buckets == nil {
-		m.buckets = map[string]level{}
+		m.buckets = map[string]bucketLevel{}
 	}
-	b := m.buckets[key]
+	bucket := m.buckets[key]
 	// A reading may raise the level but never lowers it: it frees no promised slot.
-	m.buckets[key] = level{n: max(min(max(n, 0), spec.Capacity), b.drained(spec, now)), at: later(b.at, now)}
+	m.buckets[key] = bucketLevel{units: max(min(max(level, 0), spec.Capacity), bucket.unitsAt(spec, now)), updated: laterOf(bucket.updated, now)}
 	return nil
 }
 
-// waitOver is how long until over units have drained from a bucket whose
-// time is at, read by a worker whose clock says now: zero when nothing is
-// over. The bucket's time may be ahead of this worker's clock: it waits from
-// it.
-func waitOver(over float64, spec BucketSpec, at, now time.Time) time.Duration {
+// waitToFit is how long until over units have drained from a bucket that was
+// updated at the time at, for a worker whose clock says now: zero when nothing is
+// over. The bucket's time may be ahead of this worker's clock: the wait counts
+// from the bucket's.
+func waitToFit(over float64, spec BucketSpec, at, now time.Time) time.Duration {
 	if !(over > 0) {
 		return 0
 	}
-	w, ahead := WaitFor(over, spec), max(at.Sub(now), 0)
-	if w > time.Duration(math.MaxInt64)-ahead { // never wraps to a negative wait
+	wait, ahead := WaitFor(over, spec), max(at.Sub(now), 0)
+	if wait > time.Duration(math.MaxInt64)-ahead { // never wraps to a negative wait
 		return time.Duration(math.MaxInt64)
 	}
-	return w + ahead
+	return wait + ahead
 }
 
-func later(a, b time.Time) time.Time {
+// laterOf is the later of two times.
+func laterOf(a, b time.Time) time.Time {
 	if a.After(b) {
 		return a
 	}
