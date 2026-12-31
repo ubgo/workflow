@@ -56,8 +56,6 @@ func TestThePauseBeforeALookEndsEarly(t *testing.T) {
 	why := errors.New("the caller left")
 	left, leave := context.WithCancelCause(t.Context())
 	leave(why)
-	soon, cancel := context.WithDeadline(t.Context(), time.Now().Add(time.Hour))
-	defer cancel()
 	for name, c := range map[string]struct {
 		ctx  context.Context
 		d    time.Duration
@@ -65,7 +63,7 @@ func TestThePauseBeforeALookEndsEarly(t *testing.T) {
 		want error
 	}{
 		"at the poll":                        {ctx: t.Context(), d: time.Hour, poll: closed()},
-		"at the last look":                   {ctx: atItsEnd{soon}, d: time.Hour},
+		"at the last look":                   {ctx: atItsEnd{left}, d: time.Hour},
 		"with the ctx":                       {ctx: left, d: time.Hour, want: why},
 		"at once, with no time left to wait": {ctx: t.Context()},
 	} {
@@ -85,7 +83,9 @@ func TestThePauseBeforeALookEndsEarly(t *testing.T) {
 	}
 }
 
-// atItsEnd is a ctx whose deadline is as near as the last look before it.
+// atItsEnd is a ctx whose deadline is as near as the last look before it. Around
+// a ctx that is over it tells a pause that ends at once, for that look, from one
+// that waits up to the deadline.
 type atItsEnd struct{ context.Context }
 
 func (atItsEnd) Deadline() (time.Time, bool) { return time.Now().Add(lastLook), true }

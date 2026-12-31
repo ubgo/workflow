@@ -280,7 +280,7 @@ func (b *broadcast) within(ctx context.Context, limit time.Duration, cond func()
 		case <-ctx.Done():
 			return false
 		case <-over:
-			return false
+			return cond()
 		}
 	}
 }

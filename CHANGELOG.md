@@ -43,6 +43,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `undo`: `UndoPlan` is `Preview`.
 - Renamed: `journal.SpawnRequest.DropTaken` -> `DropSignals`, `journal.Of` -> `journal.ChangeOf`.
 - `journal.ForwardError`: `Why` is a list of `journal.Blocker` and `Ways` a list of `journal.Way`, no longer of strings. `Text` has the same words. `Way.Reset` is the reset that a way offers, and `Runs` are the runs that the words name.
+- `engine/backendtest`: a backend must read the clock that `Harness.New` is given, and `Suite` fails one that does not, so a backend whose time comes only from its server cannot run the suite. `Harness.RealClock` is gone. `TakeBack` takes the backend itself, on the real clock.
 
 ### Removed
 

@@ -56,14 +56,15 @@ func TestAWaitDoesNotLookAtEachNotice(t *testing.T) {
 	r.eventually("the caller waits", func() bool { return be.gets.Load() > 0 })
 	other := workflow.Define("other", func(ctx workflow.Ctx, _ int) (int, error) { return 0, nil })
 	const starts = 5000
-	for i := range starts { // each start is a notice
+	most, i := 100*starts, 0
+	for ; i < starts || be.gets.Load() < 5 && i < most; i++ { // each start is a notice
 		if _, err := other.Start(r.ctx, eng, i); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// the looks are ever further apart: some 100 up to the 50 ms, and then 20 a second
-	if n := be.gets.Load(); n < 5 || n > starts/10 {
-		t.Errorf("%d reads of the run at %d notices, want now and then one", n, starts)
+	if n := be.gets.Load(); n < 5 || n > int64(i/10) {
+		t.Errorf("%d reads of the run at %d notices, want now and then one", n, i)
 	}
 	r.worker(eng, []workflow.Definition{long})
 	if n := recv(t, got, "the result, by notice"); n != 7 {

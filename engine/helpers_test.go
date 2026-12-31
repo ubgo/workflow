@@ -183,7 +183,7 @@ func (r *rig) eventually(what string, cond func() bool) {
 
 // within waits until cond holds, and reports whether it did before limit was
 // over or ctx ended. It asks cond again at each change something here told of, and at no
-// other time: what cond reads must tell (changed, a toldCount, a toldFlag, a Backend, a
+// other time: what cond reads must tell (changed, a toldCount, a Backend, a
 // syncBuf, an observer of notices), or the wait ends at its limit. A step, a
 // backend or an observer calls it, which may not end the test as eventually
 // does.
@@ -199,7 +199,7 @@ func within(ctx context.Context, limit time.Duration, cond func() bool) bool {
 		case <-ctx.Done():
 			return false
 		case <-over:
-			return false
+			return cond()
 		}
 	}
 }
@@ -242,15 +242,6 @@ func (c *toldCount) Load() int64 { return c.n.Load() }
 func (c *toldCount) Add(d int64) int64 {
 	defer changed()
 	return c.n.Add(d)
-}
-
-// toldFlag is a bool that tells when it is set.
-type toldFlag struct{ v atomic.Bool }
-
-func (f *toldFlag) Load() bool { return f.v.Load() }
-func (f *toldFlag) Store(v bool) {
-	f.v.Store(v)
-	changed()
 }
 
 // fakeClock is a clock.Fake that tells when a timer is set or stopped: who

@@ -266,11 +266,11 @@ func groupTakeBack(t *testing.T, h Harness) {
 		row, err := r.eng.Get(r.ctx, hd.Ref())
 		return err == nil && row.Status == journal.RunWaiting
 	}
-	r.until("the parent to wait", waits) // its first pass may still run
 	if err := r.eng.Reset(r.ctx, workflow.RunRef{Flow: "grp-tb-child", ID: failed}, journal.ResetRequest{From: journal.FromBody}); err != nil {
 		t.Fatalf("reset of a failed child before Done: %v", err)
 	}
-	close(gates[1]) // the other child ends while the reset one runs again
+	r.until("the parent to wait", waits) // its first pass may still run, also during the reset
+	close(gates[1])                      // the other child ends while the reset one runs again
 	// the write that ends a child wakes the parent whose group it closes: from
 	// here on the parent waits, or it never will again
 	r.until("the other child to end", func() bool { return r.doneChildren("grp-tb-child") == 1 })

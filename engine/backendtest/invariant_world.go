@@ -163,17 +163,21 @@ const invOverlap = 60
 // outlast waits until the lease a call of run began under is surely over: it was
 // renewed six times, a third of a lease apart, or the call lost its run, since a
 // claim took the run or ended it, or its pass was told to stop. After a loss it
-// waits for invOverlap more looks. It reports false when none of this came; the
-// end of the round ends it too.
+// waits for invOverlap more looks. It never ends before two leases are over, so
+// that a call also comes back late, after another pass has begun. It reports
+// false when none of this came; the end of the round ends it too.
 func (b *heard) outlast(round, call context.Context, run workflow.RunID) bool {
 	b.mu.Lock()
-	renewed, taken, lost := b.renewed[run], b.taken[run], -1
+	began, renewed, taken, lost := time.Now(), b.renewed[run], b.taken[run], -1
 	b.mu.Unlock()
 	return b.news.within(round, invEndLimit, func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if lost < 0 && (call.Err() != nil || b.taken[run] > taken) {
 			lost = b.claims
+		}
+		if time.Since(began) < 2*invLease {
+			return false
 		}
 		if lost >= 0 {
 			return b.claims >= lost+invOverlap
@@ -292,7 +296,10 @@ func (iw *invWorld) finish(ctx context.Context) {
 	// a look lists every run: looks close together would take the database from
 	// the workers, and leases would run out
 	end := time.Now().Add(invEndLimit)
-	for iw.be.looks(ctx, invLookEvery) && time.Now().Before(end) {
+	for goesOn := true; goesOn; goesOn = goesOn && time.Now().Before(end) {
+		if goesOn = iw.be.looks(ctx, invLookEvery); !goesOn {
+			iw.failf("the workers looked for work fewer than %d times in %s", invLookEvery, invEndLimit)
+		}
 		if open = iw.open(ctx); len(open) == 0 {
 			return
 		}
