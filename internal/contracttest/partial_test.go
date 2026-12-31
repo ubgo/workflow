@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/journal"
 )
 
 // Flows whose last call is refused for good, after they did what their name says.
@@ -164,5 +165,25 @@ func TestARefusalBesideAChildThatWasPaid(t *testing.T) {
 				t.Errorf("after %d passes: %v, permanent %v", passes, err, workflow.IsPermanent(err))
 			}
 		})
+	}
+}
+
+// A run that is cancelled while it fails for good keeps why it failed, and what stands
+// is said there too.
+func TestARefusalOfACancelledRun(t *testing.T) {
+	st := journal.NewMemoryJournal()
+	fl := workflow.Define("cancelled", func(ctx workflow.Ctx, _ int) (int, error) {
+		if _, err := act(ctx, "charge", nil); err != nil {
+			return 0, err
+		}
+		_, err := refuse(ctx)
+		if _, cerr := st.Cancel(bg, "r", time.Now(), false); cerr != nil { // an operator, just before the pass ends
+			t.Error(cerr)
+		}
+		return 0, err
+	})
+	_, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
+	if !errors.Is(err, workflow.ErrCancelled) || workflow.IsPermanent(err) || !strings.Contains(err.Error(), "not given back: charge#0") {
+		t.Errorf("%v: cancelled %v, permanent %v", err, errors.Is(err, workflow.ErrCancelled), workflow.IsPermanent(err))
 	}
 }
