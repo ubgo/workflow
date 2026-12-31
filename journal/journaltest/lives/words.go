@@ -42,6 +42,7 @@ type WordGroup struct {
 	keyUse  bool // the seed names which tries of one call read their key
 	acts    bool // the seed names what an operator does after the first failure
 	priced  bool // the seed names the input of the first three attempts of one call, and what they hear
+	lateBy  bool // the seed names a child whose Call comes too late in the second attempt
 	hard    bool // the seed names how the tries of the first two attempts of one call end
 }
 
@@ -65,6 +66,9 @@ var WordGroups = []WordGroup{
 	{Name: "an operator between two attempts", kinds: []string{stepKeyed}, acts: true},
 	{Name: "each attempt with an input of its own", kinds: []string{stepPriced}, priced: true, Stories: []string{"a call with another input"}},
 	{Name: "answers that cannot be kept or come too late", kinds: []string{stepScripted}, hard: true, Stories: scriptStories},
+	{Name: "children that are called too late", kinds: []string{stepLateCall}, lateBy: true, Stories: []string{
+		"a child was called too late", "a new key for a call that came too late",
+	}},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
@@ -128,6 +132,7 @@ type wordLife struct {
 	behind     map[int]drawn                                    // by attempt: what it has, when the seed names it
 	backIn     map[string]int                                   // the attempt that first gave the path back
 	keyUse     *keyUse                                          // which tries read their key, nil in other groups
+	lateCall   *lateCall                                        // which attempts call too late, nil in other groups
 	operated   *operated                                        // what an operator does, nil in other groups
 	named      int                                              // with isScripted: how many attempts that is, when it is more than two
 	prices     *prices                                          // of a group whose calls have a price
@@ -179,6 +184,8 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.useKey(seed)
 	case g.acts:
 		m.operate(seed)
+	case g.lateBy:
+		m.callTooLate(seed)
 	case g.priced:
 		m.pricedAttempts(seed)
 	case g.hard:
@@ -509,12 +516,19 @@ func (m *wordLife) reset() {
 	} else if m.r.Intn(6) == 0 && (m.keyUse == nil || !m.keyUse.byNumber) { // a new key changes nothing for an action that sends a number
 		req.NextKey = []string{req.From}
 	}
+	asksNewKey := m.asksNewKey(v, req.From)
+	if asksNewKey {
+		req.NextKey = []string{req.From}
+	}
 	if m.isSpawn(v, req.From) {
 		req = m.itemsAgain(v, req.From)
 	}
 	plan, err := journal.PlanReset(v, req, m.read)
 	m.say("reset from %s, keep done %v, new key %v: notes %q, unknown %q, raises %q, %v",
 		req.From, req.KeepDone, req.NextKey, plan.Notes, plan.Unknown, plan.Raises, err)
+	if asksNewKey {
+		m.holdNewKey(req.From, err)
+	}
 	if err != nil {
 		return
 	}

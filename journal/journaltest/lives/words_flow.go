@@ -352,6 +352,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = m.scriptedCall(ctx, at, s)
 	case stepChild, stepOvertime:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
+	case stepLateCall:
+		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.timeOfCall(at)...)
 	case stepParked:
 		ids, err = m.callParked(ctx, path, s)
 	case stepRun:
