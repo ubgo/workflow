@@ -1,33 +1,93 @@
-// Package sqlstore keeps runs in a SQL database: SQLite and Postgres
-// through database/sql, with the app's own driver. It is a backend of the
-// engine (workflow/engine): runs, their journals, limits, pauses and
-// schedules live in about fifteen tables of its own, on a migration ledger
-// of its own, beside any v0.2 tables in the same database, which it never
-// touches.
+// Package sqlstore keeps runs in a SQL database: SQLite for an app on one
+// machine, Postgres for an app on several. Use it when runs must outlive the
+// process, when more than one process works on them, or when a run must start in
+// the same transaction as the app's own writes. For tests, and for work that may
+// be lost, package memory is enough.
 //
-// The rules of a journal (what a Put, a Reset or a Deliver does to a run)
-// are written once, in journal.Store; this package keeps the runs that
-// store works on in SQL rows, each change one transaction that holds the
-// rows it reads. What only a database can do well is written here as
-// statements: the claim of due runs through one index, lease ends and due
-// times on the database's clock, and limit counters changed in the writes
-// that admit a run and that stop or park it.
+// # Setting it up
+//
+// The app opens its database as it always does. Open puts a store on it, Migrate
+// makes the tables, and Backend is what an engine runs on:
+//
+//	db, err := sql.Open("sqlite", "shop.db?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)")
+//	// ...
+//	store, err := sqlstore.Open(db, sqlite.Dialect{}) // pg.Dialect{} for Postgres
+//	// ...
+//	err = store.Migrate(ctx)
+//	// ...
+//	eng := engine.New(store.Backend())
+//
+// The dialects are github.com/ubgo/sqlb/sqlite and github.com/ubgo/sqlb/pg.
+//
+// Call Migrate once in each deploy, before the new workers start. It makes about
+// fifteen tables whose names begin with DefaultTablePrefix, changes nothing the
+// second time, and may be called by several processes at once. Nothing else
+// migrates, and Open reads nothing. An app that already has a migrate.Auto call
+// adds the Contribution to it instead.
+//
+// A worker is the engine's: eng.Worker, Register, Start. Any number of processes
+// may work on one database. Each run is worked on by one of them, under a lease,
+// and a run whose process dies is taken over when its lease ends.
+//
+// # A run in the app's own transaction
+//
+// A flow started on eng.Tx(tx) is written with the app's own rows: it exists when
+// tx commits, and never when it rolls back. The app begins and commits tx on the
+// store's database:
+//
+//	tx, err := db.BeginTx(ctx, nil)
+//	// ... the app's own writes on tx ...
+//	run, err := shipOrder.Start(ctx, eng.Tx(tx), order)
+//	err = tx.Commit()
+//	eng.Wake() // the workers of this process look now, not at their next poll
+//
+// Commit soon: other writes to the store may wait for this one. When the runs live
+// in another database than the app's rows, package outbox does the same job, and
+// package pgxtx is for an app whose transactions are pgx ones.
 //
 // # Drivers
 //
-// The module requires no database driver: the app picks one and its version.
+// The module brings no driver: the app picks one, and its version.
+//
+//   - Postgres: any database/sql driver whose errors have a SQLState method;
+//     github.com/jackc/pgx/v5/stdlib is the tested one, on Postgres 18. Allow as
+//     many idle connections as open ones (SetMaxIdleConns), or most statements
+//     log in first. An app's transaction that starts a run must be read
+//     committed, which is what Postgres does unless told otherwise.
+//   - SQLite: a file on a local disk, opened with a busy timeout and in WAL mode,
+//     and all processes on one machine. One process writes at a time.
+//
 // With modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT refused
-// because a reader outlasted busy_timeout (in any journal mode but WAL)
-// leaves its connection inside the transaction, and the database locked.
-// Before v1.41.0, a query the app cancels can also leave a connection reading
-// an old snapshot of the file, and a run that continues on it may make a saved
-// call again. The store guards its own writes and reads against both, so an
-// older version is safe for it alone; an app that must stay on one gives the
-// store a *sql.DB of its own.
+// because a reader outlasted busy_timeout (in any journal mode but WAL) leaves its
+// connection inside the transaction, and the database locked. Before v1.41.0, a
+// query the app cancels can also leave a connection reading an old snapshot of the
+// file, and a run that continues on it may make a saved call again. The store
+// guards its own statements against both; an app that must stay on an older version
+// gives the store a *sql.DB of its own.
 //
-// On Postgres any database/sql driver whose errors have a SQLState method
-// works; github.com/jackc/pgx/v5/stdlib is the tested one.
+// Lease ends and due times are read from the database's clock, so workers whose
+// own clocks differ do not take each other's runs.
 //
-// Nothing runs until asked: Open reads nothing, Migrate is the deploy's
-// decision, and the store starts no goroutine.
+// Workers look for work once a second, and at once for work of their own process.
+// On Postgres, WithListener with package pgnotify wakes them for the work of other
+// processes too.
+//
+// # Errors
+//
+// Compare them with errors.Is.
+//
+//   - ErrInvalid: Open, an option or a call was given something it cannot use: a
+//     nil database, a prefix that would need quotes, a transaction that is not
+//     read committed. The text says what. Correct the setting.
+//   - ErrSchemaTooNew: Migrate found a database that a newer release changed. It
+//     changed nothing. Deploy that release, or a newer one.
+//   - The errors of a run are those of package workflow, whatever the backend:
+//     ErrExists and ErrKeyConflict from a start with a key in use, ErrNotFound for
+//     a run that is not there, ErrRunEnded for one that is over.
+//   - journal.ErrLeaseLost: another worker has the run now, and nothing was
+//     saved. The engine sees it, an app does not.
+//
+// Any other error is the driver's: errors.As finds it. A transaction that the database gave up
+// for a deadlock or a busy file is run again by the store, and is an error only
+// after several tries.
 package sqlstore

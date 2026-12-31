@@ -3,11 +3,14 @@ package sqlstore_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log"
 	"os"
 	"os/signal"
 
+	"github.com/ubgo/sqlb/contrib/migrate"
 	"github.com/ubgo/sqlb/pg"
+	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/sqlstore"
@@ -83,4 +86,42 @@ func ExampleBackend_StartTx() {
 		log.Fatal(err)
 	}
 	eng.Wake() // the workers of this process look for the run now
+}
+
+// A SQLite file is opened with a busy timeout and in WAL mode.
+func ExampleOpen_sqlite() {
+	db, err := sql.Open("sqlite", "shop.db?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)") // import _ "modernc.org/sqlite"
+	if err != nil {
+		log.Fatal(err)
+	}
+	store, err := sqlstore.Open(db, sqlite.Dialect{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	_ = store.Backend() // for engine.New
+}
+
+// Migrate is a step of the deploy, before the new workers start.
+func ExampleStore_Migrate() {
+	var store *sqlstore.Store // from Open
+	err := store.Migrate(context.Background())
+	if errors.Is(err, sqlstore.ErrSchemaTooNew) {
+		log.Fatal("a newer release has migrated this database: deploy that one")
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+// An app that migrates its own tables with migrate.Auto adds the store's to the
+// same call, and does not call Migrate.
+func ExampleStore_Contribution() {
+	var (
+		ctx   = context.Background()
+		store *sqlstore.Store      // from Open
+		own   migrate.Contribution // the app's own tables
+	)
+	if _, err := migrate.Auto(ctx, store.DB(), store.MigrateConfig(), own, store.Contribution()); err != nil {
+		log.Fatal(err)
+	}
 }
