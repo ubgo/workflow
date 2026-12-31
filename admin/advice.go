@@ -55,7 +55,7 @@ func adviceFor(d RunDetail, vs []backend.VersionCount, f Features) *Advice {
 	switch {
 	case d.Job:
 		again = "reset"
-		a.job(d, ad.served, ad.step, ad.cancel())
+		ad.job(a)
 	case d.unsettled():
 		ad.unsettled(a)
 	case d.Status == workflow.StatusChanged:
@@ -66,9 +66,9 @@ func adviceFor(d RunDetail, vs []backend.VersionCount, f Features) *Advice {
 		a.Summary = "The run's code returned an error it did not handle. The run has not ended: it waits for an operator."
 		a.Steps = append(a.Steps, ad.step(OpResume, "Fix the cause, then resume it",
 			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again. A call that failed for good returns the same error again: to make it again, reset from it."),
-			ad.reset(), ad.cancel())
+			ad.reset(resetIt, orNewRun), ad.cancel())
 	}
-	a.Summary += d.below()
+	a.Summary += ad.below()
 	if !ad.pinServed {
 		a.Summary += fmt.Sprintf(" No worker serves version %d of %s now, so a %s run waits until one does.", d.Pin, d.Flow, again)
 	}
@@ -85,21 +85,28 @@ func (ad adviser) cancel() Step {
 	return ad.step(OpCancel, "Cancel it", "End the run here. If the work still has to happen, start a new run.")
 }
 
+// The titles of the step that reset makes, when it is not the first one.
+const (
+	resetIt  = "Reset it from " // and then the call
+	orNewRun = "Or start a new run"
+)
+
 // reset is the step that goes over a part of the run again, or what stands in
-// its place once the run gave something back.
-func (ad adviser) reset() Step {
+// its place once the run gave something back. from is the title of a reset, up
+// to the call it starts at; fresh is the title when only a new run is left.
+func (ad adviser) reset(from, fresh string) Step {
 	d := ad.d
 	if len(d.undos) > 0 && !d.failedLater {
-		return d.forward(ad.step)
+		return ad.forward(from, fresh)
 	}
-	from := "the call that differs, or from the start"
+	call := "the call that differs, or from the start"
 	if d.Status == workflow.StatusFailed {
-		from = "the call that failed"
+		call = "the call that failed"
 		if d.failed != "" {
-			from = d.failed + ", the call that failed"
+			call = d.failed + ", the call that failed"
 		}
 	}
-	return ad.step(OpReset, "Reset it from "+from,
+	return ad.step(OpReset, from+call,
 		"Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had. It is refused when a child it would start again gave something back: the preview lists what stands then.")
 }
 
@@ -124,54 +131,50 @@ func (ad adviser) changed(a *Advice) {
 			fmt.Sprintf("Put the body that started this run back as version %d of %s, beside the new code under a higher Version. Then resume this run: the old body finishes it.", d.Pin, d.Flow)),
 		ad.step(OpResume, "Resume it", "After the old body is deployed again, resume the run: its next pass runs on that body."),
 		ad.step(OpMove, "Move it to a version that fits", move),
-		ad.reset(), ad.cancel())
+		ad.reset(resetIt, orNewRun), ad.cancel())
 }
 
 // failedCall is the advice for a run that failed by the error of a call that
 // failed. That call is final: a resume gives the body the same error again
-// (design 4.7), so what helps first is a reset.
+// so what helps first is a reset.
 func (ad adviser) failedCall(a *Advice) {
-	failed, reset := ad.d.failed, ad.reset()
+	failed, reset := ad.d.failed, ad.reset("Fix the cause, then reset it from ", "Start a new run")
 	a.Summary = "The call " + failed + " failed for good and the run's code did not handle its error. The run has not ended: it waits for an operator."
-	if reset.Op == OpReset {
-		reset.Title = "Fix the cause, then reset it from " + strings.TrimPrefix(reset.Title, "Reset it from ")
-	} else {
-		reset.Title = strings.Replace(reset.Title, "Or start", "Start", 1)
-	}
 	a.Steps = append(a.Steps, reset, ad.step(OpResume, "Or deploy code that handles the error, then resume it",
 		"A resume makes no failed call again: "+failed+" returns the error it saved, so on the code that failed the run fails again at once. It helps only after a deploy that changes what the code does after that error."), ad.cancel())
 }
 
-// forward is the way on for a run that gave something back, or may have: it is
-// never reset to before that (design 4.7, "After a compensation a run only goes
-// forward").
-func (d RunDetail) forward(step func(op Operation, title, detail string) Step) Step {
+// forward is the way on for a run that gave something back, or may have: after
+// that it only goes forward, so it is never reset to a call before it. Its
+// titles are those of reset.
+func (ad adviser) forward(from, fresh string) Step {
+	d := ad.d
 	done := func(r journal.Record) bool { return r.Status == journal.StatusDone }
 	i := slices.IndexFunc(d.undos, func(r journal.Record) bool { return !done(r) })
-	fresh := "To do the work after all, cancel this run and start a new one. A new run sends again what still stands of this one: preview a reset first, its refusal lists that."
+	after := "To do the work after all, cancel this run and start a new one. A new run sends again what still stands of this one: preview a reset first, its refusal lists that."
 	if i < 0 {
 		var gave []string
 		for _, r := range d.undos {
 			gave = append(gave, r.Key+" gave back "+r.Compensates)
 		}
-		return step("", "Or start a new run", "This run gave something back ("+strings.Join(gave, ", ")+"), so it is not reset to a call before that. "+fresh)
+		return ad.step("", fresh, "This run gave something back ("+strings.Join(gave, ", ")+"), so it is not reset to a call before that. "+after)
 	}
 	u := d.undos[i]
 	may := "Nobody knows whether " + u.Key + " gave back " + u.Compensates + ". "
 	if u.Kind == journal.KindDo && !u.Keyed || u.Kind == journal.KindRun {
-		return step("", "Check whether "+u.Key+" happened", may+"It sends no key, so it is not sent again by itself: look at the provider, and finish it by hand. "+fresh)
+		return ad.step("", "Check whether "+u.Key+" happened", may+"It sends no key, so it is not sent again by itself: look at the provider, and finish it by hand. "+after)
 	}
 	if slices.ContainsFunc(d.undos[i:], done) {
-		return step("", "Check whether "+u.Key+" happened", may+"What was given back after it is never given back again, so the run is not reset from it: look at the provider, and finish it by hand. "+fresh)
+		return ad.step("", "Check whether "+u.Key+" happened", may+"What was given back after it is never given back again, so the run is not reset from it: look at the provider, and finish it by hand. "+after)
 	}
-	return step(OpReset, "Reset it from "+u.Key, may+"A reset from it sends it again under the same key, and nothing before it. An earlier point is refused. "+fresh)
+	return ad.step(OpReset, from+u.Key, may+"A reset from it sends it again under the same key, and nothing before it. An earlier point is refused. "+after)
 }
 
-// below says when a child is held where it is by the runs above it (design 4.7):
+// below says when a child is held where it is by the runs above it:
 // what it would go on with may count for nothing any more. The admin does not
 // read those runs for the advice, so it says when, not whether.
-func (d RunDetail) below() string {
-	if d.Parent == "" {
+func (ad adviser) below() string {
+	if ad.d.Parent == "" {
 		return ""
 	}
 	return " It is a child: a resume or a reset of it is refused when a run above it gave something back since it made the call that leads here, unless this child is itself part of giving something back. The refusal lists what was given back."
@@ -185,13 +188,14 @@ func (d RunDetail) unsettled() bool {
 
 // job is the advice for a plain job: it saved no call to go on over, so it is
 // never resumed, and a reset from its body runs it again.
-func (a *Advice) job(d RunDetail, served []string, step func(op Operation, title, detail string) Step, cancel Step) {
+func (ad adviser) job(a *Advice) {
+	d := ad.d
 	again := "It runs again from its beginning, under the key it had."
 	if d.Status == workflow.StatusChanged {
 		a.Summary = fmt.Sprintf("Version %d of flow %s, as deployed, cannot run this plain job.", d.Pin, d.Flow)
-		a.Steps = append(a.Steps, step("", "Deploy a body that can run it", fmt.Sprintf("Put a body that reads this job's input back as version %d of %s. Then reset the job.", d.Pin, d.Flow)))
-		if len(served) > 0 {
-			a.Steps = append(a.Steps, step(OpMove, "Or move it to a version that fits", fmt.Sprintf("Versions served now: %s. Move the job to one that reads its input, then reset it.", strings.Join(served, ", "))))
+		a.Steps = append(a.Steps, ad.step("", "Deploy a body that can run it", fmt.Sprintf("Put a body that reads this job's input back as version %d of %s. Then reset the job.", d.Pin, d.Flow)))
+		if len(ad.served) > 0 {
+			a.Steps = append(a.Steps, ad.step(OpMove, "Or move it to a version that fits", fmt.Sprintf("Versions served now: %s. Move the job to one that reads its input, then reset it.", strings.Join(ad.served, ", "))))
 		}
 	} else {
 		a.Summary = "This plain job's code returned an error. The run has not ended: it waits for an operator."
@@ -202,7 +206,7 @@ func (a *Advice) job(d RunDetail, served []string, step func(op Operation, title
 		title = "Check whether it did its work, then reset it from ~body"
 		again += " Work that a try did already is done twice, unless it is deduplicated by that key."
 	}
-	a.Steps = append(a.Steps, step(OpReset, title, again+" A plain job saved no call to go on over, so it cannot be resumed."), cancel)
+	a.Steps = append(a.Steps, ad.step(OpReset, title, again+" A plain job saved no call to go on over, so it cannot be resumed."), ad.cancel())
 }
 
 // childAdvice is the first step for a run stopped because a child stopped as
