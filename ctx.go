@@ -252,6 +252,18 @@ func (c *callState) derive(ctx context.Context, what, name string, canon []byte)
 	return derivedKey(c.key, what, name, h, n), nil
 }
 
+// hashInCall is hostkit.HashInCall. It is no use of the key, so a body that read its key
+// once has still read it once.
+func hashInCall(ctx context.Context, b []byte) (string, error) {
+	if cs, ok := ctx.Value(callStateKey{}).(*callState); ok {
+		return cs.hash(ctx, b)
+	}
+	if sc, ok := ctx.Value(journal.FlowMarker{}).(*scope); ok {
+		return sc.p.body.hash(ctx, b)
+	}
+	return "", fmt.Errorf("%w: a hash in a call, outside of one", ErrMisuse)
+}
+
 // callCtx is the plain context a call's function gets: the flow's values and
 // cancellation, the call's state, and no flow marker, since inside a call the
 // code talks to the world like any program.

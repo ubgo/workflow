@@ -171,3 +171,19 @@ func TestKeysAreNotShown(t *testing.T) {
 		}
 	}
 }
+
+// No verb of fmt prints the secret of a Key, nor of what holds one.
+func TestNoVerbPrintsAKey(t *testing.T) {
+	k := Key{"k1", bytes.Repeat([]byte{231}, 32)}
+	if s := fmt.Sprintf("%v %+v %#v %s", k, k, k, k); strings.Contains(s, "231") {
+		t.Fatalf("setting: the usual verbs show it: %s", s)
+	}
+	held := must(t, Keys{Seal: []Key{key("s1", 1)}, Hash: []Key{k}})
+	for verb, shows := range map[string]string{"%x": "e7e7", "%d": "231", "%o": "347", "%b": "11100111", "%c": "\u00e7", "%U": "U+00E7"} {
+		for _, v := range []any{k, &k, Keys{Hash: []Key{k}}, held} {
+			if s := fmt.Sprintf(verb, v); strings.Contains(s, shows) {
+				t.Errorf("%s of a %T shows the secret: %s", verb, v, s)
+			}
+		}
+	}
+}

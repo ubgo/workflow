@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/ubgo/workflow"
@@ -38,6 +39,9 @@ func (k Key) String() string { return "key " + k.ID }
 // GoString is String.
 func (k Key) GoString() string { return k.String() }
 
+// Format is String for every verb, also for one like %d or %x that never asks String.
+func (k Key) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, k.String()) }
+
 // MarshalJSON leaves the secret out too, for a logger that writes JSON.
 func (k Key) MarshalJSON() ([]byte, error) { return json.Marshal(map[string]string{"ID": k.ID}) }
 
@@ -60,6 +64,9 @@ func (c *encrypted) String() string { return c.Name() }
 
 // GoString is String.
 func (c *encrypted) GoString() string { return c.Name() }
+
+// Format is String for every verb, as a Key's.
+func (c *encrypted) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.Name()) }
 
 type sealKey struct {
 	id   string

@@ -3,12 +3,12 @@ package update
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -322,11 +322,15 @@ func findReply[A any](ctx context.Context, h Asker, v journal.View, want string)
 	return a, false, nil
 }
 
+// requestDigits is how many hex digits of a hash name a request.
+const requestDigits = 32
+
 // requestID names one request. Inside a call it is derived from the call's
 // key, the target run, the signal and the request, and sent as the delivery
 // id, so a try that runs again reaches the same request (and its reply)
 // instead of sending a second one; two equal asks in one call are one
-// request. Outside a call it is random.
+// request. Outside a call it is random. The id is saved readable, so it is hashed as
+// the run's own keys are: under the hash key of a codec that encrypts.
 func requestID[Q any](ctx context.Context, to workflow.RunRef, sig string, q Q) (string, []workflow.SendOption, error) {
 	key, ok := workflow.CallKey(ctx)
 	if !ok {
@@ -340,12 +344,11 @@ func requestID[Q any](ctx context.Context, to workflow.RunRef, sig string, q Q) 
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: update: the request: %v", workflow.ErrMisuse, err)
 	}
-	h := sha256.New()
-	for _, part := range []string{key, to.Flow, string(to.ID), sig, string(body)} {
-		h.Write([]byte(part))
-		h.Write([]byte{0})
+	hash, err := hostkit.HashInCall(ctx, []byte(strings.Join([]string{key, to.Flow, string(to.ID), sig, string(body)}, "\x00")))
+	if err != nil {
+		return "", nil, err
 	}
-	id := hex.EncodeToString(h.Sum(nil)[:16])
+	id := hash[:requestDigits]
 	return id, []workflow.SendOption{workflow.DeliveryID("update-" + id)}, nil
 }
 

@@ -27,6 +27,10 @@ var (
 	// Decode reads plain JSON that was saved into v, as the core does: one that lacks a
 	// field tagged as required is an error, and not a zero.
 	Decode func(b []byte, v any) error
+	// HashInCall is the hex hash of b under the hash key of the run whose call, or plain
+	// job, ctx is of: what is saved readable, as a delivery id, lets nobody test a guess of
+	// an encrypted payload then. ctx has to be one that workflow.CallKey takes.
+	HashInCall func(ctx context.Context, b []byte) (string, error)
 	// CheckFlowName refuses a name that workflow.Define refuses.
 	CheckFlowName func(name string) error
 	// CheckRunKey refuses a run key that the option workflow.Key refuses.
