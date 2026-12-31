@@ -17,13 +17,13 @@ import (
 )
 
 // startChunk is how many children one Create makes at first, and startChunkMost how many
-// it makes on a store that is fast (partSize). Each Create has to end within a third of a lease: a store may lock the row of the parent while it
-// writes them, and the renewal of the pass waits for that lock. Between two
-// Creates the pass renews its lease, so a group of any size can be started, and
-// a pass that crashed continues from the children that are saved. A store needs
-// a few milliseconds for a child, more for big inputs: those end a part early
-// (startBytes). When one part takes longer than the lease all the same, every pass
-// begins the start again; the log says so (cutOff).
+// it makes on a store that is fast (partSize). Each Create has to end within a third of a
+// lease: a store may lock the row of the parent while it writes them, and the renewal of
+// the pass waits for that lock. Between two Creates the pass renews its lease, so a group
+// of any size can be started, and a pass that crashed continues from the children that are
+// saved. A store needs a few milliseconds for a child, more for big inputs: those end a
+// part early (startBytes). When one part takes longer than the lease all the same, every
+// pass begins the start again; the log says so (cutOff).
 const (
 	startChunk     = 100
 	startChunkMost = 500
@@ -49,7 +49,7 @@ func partSize(n int, took, lease time.Duration, cs []backend.Created) int {
 	if took >= lease/30 {
 		return startChunk
 	}
-	return min(2*n, startChunkMost)
+	return max(startChunk, min(2*n, startChunkMost)) // n is small when its inputs were big
 }
 
 // partOf is how many of runs the next Create takes: at least one, and at most so many.
@@ -105,7 +105,7 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 			return err
 		}
 		made += len(part)
-		most = partSize(most, s.e.opt.clock.Now().Sub(began), s.e.opt.lease, cs)
+		most = partSize(len(part), s.e.opt.clock.Now().Sub(began), s.e.opt.lease, cs)
 		s.e.noticeCreated(part, cs)
 		s.e.wake.notify()
 		for i, c := range cs {

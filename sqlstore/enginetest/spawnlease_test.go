@@ -78,8 +78,9 @@ func (b *slowStarts) before(q string) {
 	case <-b.asked:
 	default:
 	}
+	// This write is a slow one, however soon the renewal comes: else the next would be bigger.
+	b.clk.late.Add(int64(250 * time.Millisecond))
 	if b.waits.Load() > 0 { // it did not pass between the writes before this one: let it pass now
-		b.clk.late.Add(int64(250 * time.Millisecond)) // this write is a slow one too, or the next would be bigger
 		return
 	}
 	select {
