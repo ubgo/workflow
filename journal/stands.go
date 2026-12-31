@@ -428,7 +428,11 @@ func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
 	if p := s.Pruned; p != nil && (p.Doubt || p.GaveBack && !p.NothingLeft && !p.SureIfDone) {
 		return s.Attempt == v.Attempt || s.Continued, false // what it could not give back for sure
 	}
-	for _, t := range v.sameWork(r, s) {
+	work := v.sameWork(r, s)
+	// The effect itself speaks before a call that only told of it.
+	told := slices.DeleteFunc(slices.Clone(work), func(t tryOf) bool { return t.same })
+	itself := slices.DeleteFunc(work, func(t tryOf) bool { return !t.same })
+	for _, t := range append(itself, told...) {
 		if t.in.Attempt == v.Attempt || t.in.Continued { // or a generation before the one it is in
 			sure = t.sure && t.same && (v.Status != RunDone || t.isDone() || s.Pruned != nil && s.Pruned.SureIfDone)
 			if sure && t.isDone() { // it did the work once more, whatever became of a refund before that

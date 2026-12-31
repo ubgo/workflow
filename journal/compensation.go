@@ -240,16 +240,16 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 			continue
 		}
 		for _, r := range x.Records {
-			if !e.isEffect() || r.Kind != e.Kind || r.Attempt <= e.Attempt {
+			if !e.isEffect() || r.Attempt <= e.Attempt {
 				continue
 			}
-			if r.isUnasked() && e.Request != "" { // it failed before it had one: only its place says what it was
+			if r.isUnasked() && !e.isUnasked() { // it failed before it had one: only its place says what it was
 				if r.Key == e.Key {
 					out = append(out, tryOf{call: r, in: x})
 				}
 				continue
 			}
-			if r.StoodName() != e.StoodName() {
+			if r.Kind != e.Kind || r.StoodName() != e.StoodName() {
 				if x.isToldBy(r, e, s) {
 					out = append(out, tryOf{call: r, in: x})
 				}
@@ -270,18 +270,24 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 }
 
 // isToldBy reports whether the error of call r of stretch x named work e of the older
-// stretch s to the flow: r asked for something else at the place of e, and was refused. It
-// did not when NextKey had given the request of e a new key, or when a call that x made
+// stretch s to the flow: r asked for something else at the place of e, or is another kind
+// of call there, and was refused. It did not when NextKey had given the request of e a new key, or when a call that x made
 // before r had asked for e again. A flow that heard of e may have given it back, and link
 // that to r, so nobody can say which of the two its refund was for.
 func (x Stretch) isToldBy(r, e Record, s Stretch) bool {
-	if r.Key != e.Key || r.Request == "" || e.Request == "" || r.Status != StatusFailed || !r.Definite ||
-		e.hasMatchedKey() && x.SentKey(e) != s.SentKey(e) {
+	if r.Key != e.Key || !r.isRefused() || e.hasMatchedKey() && x.SentKey(e) != s.SentKey(e) {
 		return false
 	}
 	return !slices.ContainsFunc(x.Records, func(o Record) bool {
-		return o.Request == e.Request && o.Seq < r.Seq && o.SpeaksForKey()
+		return e.Request != "" && o.Request == e.Request && o.Seq < r.Seq && o.SpeaksForKey()
 	})
+}
+
+// isRefused reports whether the call ended on a no whose error names what older attempts
+// did in its place: a definite one, or that of a child that says nothing of it is left,
+// whichever of its calls or its own body said no.
+func (r Record) isRefused() bool {
+	return r.Status == StatusFailed && (r.Definite || r.NothingLeft && r.Err != nil && hasCode(r.Err.Code, CodePartial))
 }
 
 // triesBefore counts the attempts before that of call r, in stretch x, or of its body,

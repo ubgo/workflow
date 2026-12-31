@@ -82,7 +82,7 @@ func (st *RunState) isNeededByOlder(gen []int) bool {
 	refused := map[string]bool{} // by place
 	for _, j := range gen {
 		for _, r := range st.Past[j].Records {
-			if r.Record.Status == StatusFailed && r.Record.Definite {
+			if r.Record.isRefused() {
 				refused[st.Past[j].Instance+" "+r.Record.Key] = true
 			}
 		}
