@@ -19,13 +19,17 @@ var errSettings = errors.New("the settings did not load")
 // callTries is what the seed names of the tries of one call.
 type callTries struct {
 	keyed bool
+	made  map[string]int // by drawID: how many there were, over the passes of the body
 	first []int // what the tries of the first attempt come to, one after the other
 	next  []int // the same of the second attempt, of which the seed names one try
 }
 
-// allTries are all that three tries may come to: one that gets an answer is the last.
+// allTries are all that one to three tries may come to: one that gets an answer is the last.
 func allTries() (out [][]int) {
 	open, ends := []int{madeUnheard, neverMade, failsBefore}, []int{answers, declines}
+	for _, x := range ends {
+		out = append(out, []int{x})
+	}
 	for _, first := range open {
 		for _, x := range ends {
 			out = append(out, []int{first, x})
@@ -46,7 +50,7 @@ func (m *wordLife) tryThrice(seed int64) {
 	all, next := allTries(), []int{answers, madeUnheard, neverMade, failsBefore, declines}
 	draw := seedDraw(spread(seed, int64(len(all)*2*2*len(next))))
 	m.isScripted = true
-	m.tries = &callTries{first: slices.Clone(all[draw(len(all))]), keyed: draw(2) == 0, next: []int{next[draw(len(next))]}}
+	m.tries = &callTries{made: map[string]int{}, first: slices.Clone(all[draw(len(all))]), keyed: draw(2) == 0, next: []int{next[draw(len(next))]}}
 	b := m.top
 	b.steps, b.job, b.end = b.steps[:1], false, "no"
 	s := &b.steps[0]
@@ -69,13 +73,13 @@ func (t *callTries) says(m *wordLife, at place) int {
 
 // callThrice is the call.
 func (m *wordLife) callThrice(ctx workflow.Ctx, at place, s wordStep) (string, error) {
-	path, n := at.at(s.id), 0
+	path, call := at.at(s.id), drawID(at, s.id, at.attempt)
 	act := bankAct{name: s.what, provider: provider{m.tries.keyed, func(ctx context.Context, _ string) (string, error) {
 		c := charge{path: path, run: at.run, what: s.what, desk: s.id, gen: at.gen, try: at.attempt}
 		if m.tries.keyed {
 			c.key = callKey(ctx)
 		}
-		if n++; n == 3 {
+		if m.tries.made[call]++; m.tries.made[call] == 3 {
 			m.count["a third try"]++
 		}
 		x := m.tries.says(m, at)
