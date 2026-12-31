@@ -27,19 +27,22 @@ type WordGroup struct {
 	Name   string
 	kinds  []string
 	jobs   bool // plain jobs too
+	late   bool // children end late, and the bank forgets
 	strict bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
 }
 
 // WordGroups are all of them.
 var WordGroups = []WordGroup{
-	{"plain jobs of several things", []string{stepKeyed, stepChild}, true, false},
-	{"actions without a key", []string{stepUnkeyed, stepRun, stepKeyed}, false, false},
-	{"actions that pass on a no", []string{stepPasses, stepKeyed}, false, false},
-	{"children that leave something", []string{stepKeyed, stepChild, stepChild}, false, false},
-	{"calls whose time is over", []string{stepLate, stepKeyed}, false, false},
-	{"children of actions without a key", []string{stepUnkeyed, stepRun, stepChild}, false, false},
-	{"everything beside everything", []string{stepKeyed, stepUnkeyed, stepRun, stepPasses, stepChild, stepLate}, true, false},
-	{"refunds that are refused", []string{stepKeyed, stepChild}, false, true},
+	{Name: "plain jobs of several things", kinds: []string{stepKeyed, stepChild}, jobs: true},
+	{Name: "actions without a key", kinds: []string{stepUnkeyed, stepRun, stepKeyed}},
+	{Name: "actions that pass on a no", kinds: []string{stepPasses, stepKeyed}},
+	{Name: "children that leave something", kinds: []string{stepKeyed, stepChild, stepChild}},
+	{Name: "calls whose time is over", kinds: []string{stepLate, stepKeyed}},
+	{Name: "children of actions without a key", kinds: []string{stepUnkeyed, stepRun, stepChild}},
+	{Name: "everything beside everything", kinds: []string{stepKeyed, stepUnkeyed, stepRun, stepPasses, stepChild, stepLate}, jobs: true},
+	{Name: "refunds that are refused", kinds: []string{stepKeyed, stepChild}, strict: true},
+	{Name: "children that end late", kinds: []string{stepKeyed, stepWaits, stepChild}, late: true},
+	{Name: "a release that changes a promise", kinds: []string{stepChanged, stepKeyed}},
 }
 
 // WordStories are what some life of a thousand of each group must have come to.
@@ -62,30 +65,34 @@ type WordStore struct {
 type wordLife struct {
 	*wordBank
 	testing.TB
-	st      WordStore
-	id      workflow.RunID
-	deaths  *rand.Rand // of the processes; another one, so that a life without them goes the same way
-	top     *wordBody
-	changed string          // what an operator did last, "" for nothing
-	saidNo  map[string]bool // the runs whose last pass ended with a no of its own, by path
-	fault   string          // the first untrue word
-	how     string
-	count   map[string]int
+	st       WordStore
+	id       workflow.RunID
+	deaths   *rand.Rand // of the processes; another one, so that a life without them goes the same way
+	top      *wordBody
+	changed  string            // what an operator did last, "" for nothing
+	saidNo   map[string]bool   // the runs whose last pass ended with a no of its own, by path
+	carried  map[string]string // what the generations before did, as the body carries it on, by path
+	released map[string]bool   // the paths whose action runs the new release
+	fault    string            // the first untrue word
+	how      string
+	count    map[string]int
 }
 
 // Words is the life of the group that seed names of the order run. The store must not know
 // run yet.
 func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	r := rand.New(rand.NewSource(seed))
-	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict}
+	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late}
 	m := &wordLife{
-		wordBank: &wordBank{r: r, refunds: map[string]bool{}, doubts: map[string]doubt{}, strict: g.strict},
+		wordBank: &wordBank{r: r, refunds: map[string]bool{}, doubts: map[string]doubt{}, strict: g.strict, forgets: g.late},
 		TB:       t,
 		st:       st,
 		id:       run,
 		deaths:   rand.New(rand.NewSource(seed)),
 		top:      w.body(0, 1+r.Intn(2)),
 		saidNo:   map[string]bool{},
+		carried:  map[string]string{},
+		released: map[string]bool{},
 		count:    map[string]int{},
 	}
 	m.top.name = "order"
@@ -143,6 +150,9 @@ func (m *wordLife) ready(context.Context, workflow.Waiting) ([]byte, error) {
 	if m.r.Intn(2) == 0 {
 		m.prune()
 	}
+	if m.deaths.Intn(2) == 0 {
+		m.endStragglers()
+	}
 	return []byte(`"yes"`), nil
 }
 
@@ -161,9 +171,13 @@ func (m *wordLife) live() {
 		case x < 9:
 			m.undoInBetween()
 		}
+		if m.deaths.Intn(2) == 0 {
+			m.endStragglers()
+		}
 		m.holdHistory()
 	}
 	if m.fault == "" {
+		m.endStragglers()
 		m.settle()
 	}
 }
@@ -193,7 +207,7 @@ func (m *wordLife) holdError(err error) {
 
 // actions are what undo may give back by itself.
 func (m *wordLife) actions() (out []undo.Action) {
-	for _, name := range []string{stepKeyed, stepUnkeyed, stepLate} {
+	for _, name := range []string{stepKeyed, stepUnkeyed, stepLate, stepChanged} {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
 		if !ok {
 			m.Fatal("the charge has no undo")
@@ -249,6 +263,9 @@ func (m *wordLife) holdHistory() {
 		}
 	}
 	m.holdMaybes(all)
+	if len(m.stragglers()) > 0 { // undo waits for them
+		return
+	}
 	names, err := m.names()
 	if err != nil {
 		if s := m.view().Status; s == journal.RunFailed || s == journal.RunDone {
@@ -269,7 +286,7 @@ func (m *wordLife) holdHistory() {
 // holdMaybes looks for a "maybe" where the bank knows that nothing was unclear.
 func (m *wordLife) holdMaybes(all []journal.Standing) {
 	for _, s := range all {
-		if s.Pruned {
+		if s.Pruned || s.Live || s.Gone {
 			continue
 		}
 		m.count["words of Standings"]++
@@ -314,7 +331,7 @@ func (c *charge) isOf(s journal.Standing) bool {
 		return true
 	}
 	if s.Run != c.run {
-		return s.Pruned && strings.HasPrefix(c.path, strings.ReplaceAll(s.Path, "#0", ""))
+		return s.Pruned && strings.HasPrefix(c.path, pathOf(s.Path))
 	}
 	call := c.path[strings.LastIndex(c.path, "/")+1:]
 	return s.Pruned || s.Body() || s.Record.Key == call+"#0"

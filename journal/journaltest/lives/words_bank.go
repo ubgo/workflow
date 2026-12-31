@@ -24,6 +24,7 @@ type charge struct {
 	gen  int            // the generation of that run
 	back int            // how often it was given back
 	try  int            // the last attempt of that run that asked for it
+	told bool           // it was answered
 	// replaced: an operator asked for a new key for it. The request after that is another
 	// one, whose error says nothing of this charge.
 	replaced bool
@@ -47,6 +48,7 @@ type wordBank struct {
 	refunds map[string]bool // by key: a refund asked for again is not made again
 	log     []string
 	calm    bool // it answers every request
+	forgets bool // it may say no to a charge that it made for an earlier attempt
 	strict  bool // it answers every request, and refuses every third refund
 	// unclear: something happened of which the library cannot know how it ended, or that
 	// it may be careful about. It must still never say that nothing stands when something
@@ -133,6 +135,10 @@ func (b *wordBank) ask(c charge) (string, error) {
 		b.say("  %s %s at %s: not made, and no answer", c.what, c.path, c.desk)
 		return "", b.lose(c.path, c.askedAs())
 	}
+	if x >= 85 && b.forgets && c.askedAs() != "" && b.charges[n].told && b.charges[n].try < c.try {
+		b.say("  %s %s at %s: declined, though charge %d was made", c.what, c.path, c.desk, n)
+		return "", errNo
+	}
 	if n < 0 {
 		n, b.charges = len(b.charges), append(b.charges, &c)
 	}
@@ -141,6 +147,7 @@ func (b *wordBank) ask(c charge) (string, error) {
 		b.say("  %s %s at %s: charge %d made, and no answer", c.what, c.path, c.desk, n)
 		return "", b.lose(c.path, c.askedAs())
 	}
+	b.charges[n].told = true
 	b.answers(charge{path: c.path, key: c.askedAs()})
 	b.say("  %s %s at %s: charge %d made", c.what, c.path, c.desk, n)
 	return fmt.Sprint(n), nil

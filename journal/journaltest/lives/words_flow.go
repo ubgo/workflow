@@ -21,6 +21,8 @@ const (
 	stepPasses  = "passes-on-a-no"   // a Do whose action charges, or not, and then passes on the no of a run it started
 	stepChild   = "child"            // a Call
 	stepLate    = "charge-too-late"  // a keyed Do whose time is over in every attempt after the first
+	stepWaits   = "straggler"        // a Spawn of a child that still runs when the body goes on, and ends some time later
+	stepChanged = "changed-promise"  // a Do whose action says something else of itself since a release that came between its tries
 	partOfJob   = "part-of-a-job"    // one of the things a plain job does under its one key
 	jobPasses   = "job-passes-on-no" // a plain job that ends with the no of a run it started
 )
@@ -36,6 +38,7 @@ type wordStep struct {
 	backOnce bool      // it is given back in the first attempt alone
 	backDone bool      // it is given back only when it was done
 	goesOn   bool      // the body goes on when the step or its refund failed
+	promise  string    // what only the old release said of a changed action
 }
 
 // wordBody is the body of a random run.
@@ -84,6 +87,7 @@ type wordWriter struct {
 	kinds  []string
 	jobs   bool // children, and the run itself, may be plain jobs
 	strict bool // each step is given back, once or always
+	late   bool // children may have two generations
 	n      int
 }
 
@@ -117,8 +121,16 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			s.what, s.goesOn = partOfJob, false
 		case s.what == stepChild && depth == 2:
 			s.what = stepKeyed
+		case s.what == stepWaits:
+			s.back = false
+		case s.what == stepChanged:
+			s.retry, s.promise = true, pick(w.r, promiseKeyed, promiseReads, promiseNothing)
 		case s.what == stepChild:
-			s.kid = w.body(depth+1, 1)
+			generations := 1
+			if w.late && w.oneIn(2) {
+				generations = 2
+			}
+			s.kid = w.body(depth+1, generations)
 			s.kid.name = "flow-" + s.id
 		}
 		b.steps = append(b.steps, s)
@@ -149,6 +161,9 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 			}
 		}
 		var ids []string
+		if generation != "" {
+			ids = append(ids, m.carried[path])
+		}
 		for _, s := range b.steps {
 			if b.job {
 				id, err := m.part(ctx, at, s)
@@ -169,6 +184,7 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 		}
 		switch {
 		case b.next != nil:
+			m.carried[path] = strings.Join(ids, " ")
 			return "", workflow.Ref[string, string](first.name).ContinueAsNew(ctx, generation+"+")
 		case b.end == "done":
 			return strings.Join(ids, " "), nil
@@ -188,9 +204,12 @@ var isReady = workflow.NewSignal[string]("ready")
 type bankAct struct {
 	name string
 	provider
+	promise string // what it says of itself, besides Keyed
 }
 
-func (a bankAct) Name() string { return a.name }
+func (a bankAct) Name() string   { return a.name }
+func (a bankAct) ReadOnly() bool { return a.promise == promiseReads }
+func (a bankAct) NoEffect() bool { return a.promise == promiseNothing }
 
 // place is where a body runs.
 type place struct {
@@ -214,7 +233,7 @@ func (m *wordLife) whereIs(ctx workflow.Ctx, path string) place {
 
 // refusedRun is a run that a provider refused: a caller may take its no for its own.
 var refusedRun = workflow.Define("receipt", func(ctx workflow.Ctx, _ string) (string, error) {
-	return workflow.Do(ctx, "mail", bankAct{"mail", provider{true, func(context.Context, string) (string, error) { return "", errNo }}}, "")
+	return workflow.Do(ctx, "mail", bankAct{name: "mail", provider: provider{true, func(context.Context, string) (string, error) { return "", errNo }}}, "")
 })
 
 func passOn(ctx context.Context) (string, error) {
@@ -277,13 +296,18 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	var ids string
 	var err error
 	switch s.what {
+	case stepWaits:
+		return "", m.leaveStraggler(ctx, path, s)
+	case stepChanged:
+		ids, err = workflow.Do(ctx, s.id, m.changedAct(at, s), "", opts...)
 	case stepChild:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "")
 	case stepRun:
 		ids, err = workflow.Run(ctx, s.id, do, opts...)
 	default:
 		keyed := s.what != stepUnkeyed
-		ids, err = workflow.Do(ctx, s.id, bankAct{s.what, provider{keyed, func(ctx context.Context, _ string) (string, error) { return do(ctx) }}}, "", opts...)
+		act := bankAct{name: s.what, provider: provider{keyed, func(ctx context.Context, _ string) (string, error) { return do(ctx) }}}
+		ids, err = workflow.Do(ctx, s.id, act, "", opts...)
 	}
 	m.hears(path, s, err)
 	if err != nil && s.kid != nil && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
@@ -314,7 +338,7 @@ func (m *wordLife) refund(ctx workflow.Ctx, path string, s wordStep, of func() [
 		return nil
 	}
 	ctx = workflow.Compensating(ctx, call)
-	act := bankAct{"refund", provider{true, func(ctx context.Context, _ string) (string, error) { return m.giveBack(ctx, path, of) }}}
+	act := bankAct{name: "refund", provider: provider{true, func(ctx context.Context, _ string) (string, error) { return m.giveBack(ctx, path, of) }}}
 	if s.backBy == "child" {
 		_, err := workflow.Call(ctx, s.id+"-back", workflow.Define("give-back", func(ctx workflow.Ctx, _ string) (string, error) {
 			return workflow.Do(ctx, "refund", act, "")
