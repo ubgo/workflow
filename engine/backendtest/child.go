@@ -98,6 +98,7 @@ func childOldEnd(t *testing.T, h Harness) {
 	if recs := f.records(fam.parent); len(recs) != 0 {
 		t.Fatalf("the new attempt reads the old one's child end: %+v", recs)
 	}
+	f.wantOldEnd(fam.pass, "pay#0")
 }
 
 // childRefused: a start that says Refused makes no run. The call of the parent
@@ -261,6 +262,21 @@ func childVersion(t *testing.T, h Harness) {
 	f.noErr("the call made again", err)
 	if r := f.get(kid.ID); r.Pin != 2 || r.Attempt != 2 {
 		t.Fatalf("started again at attempt %d on version %d, want 2 on 2", r.Attempt, r.Pin)
+	}
+	p = f.createRun("refuser")
+	c = f.claimOne("refuser", p)
+	f.putCall(c, "pay#0", "unserved", "kid")
+	cr, err := f.tryCreate(f.child(c, "pay#0", "unserved", "kid", func(nr *backend.NewRun) {
+		nr.Version, nr.Refused = 0, &journal.SavedError{Msg: "not today"}
+	}))
+	f.noErr("a refused child of a flow with no current version", err)
+	if !cr.Unstarted {
+		t.Errorf("a refused child of a flow with no current version: %+v, want it unstarted", cr)
+	}
+	ends := f.signals(p, address(c, "pay#0").EndSignal())
+	var e journal.ChildEnd
+	if len(ends) != 1 || json.Unmarshal(ends[0].Output, &e) != nil || e.Status != journal.RunFailed || !e.Definite {
+		t.Errorf("the ends of the refused child: %+v, want one, failed and a definite no", ends)
 	}
 }
 

@@ -40,6 +40,21 @@ var childFaults = []fault{
 		}
 	})},
 	{"a child's end wakes whatever its parent waits for", []string{"child/end-to-an-old-attempt-is-history", "continue/late-child-end-is-history"}, childEndsWake},
+	{"a late end of a child is thrown away", []string{"child/end-to-an-old-attempt-is-history", "continue/late-child-end-is-history"},
+		eachStretch(func(_ *journal.View, s *journal.Stretch) {
+			s.Records = slices.DeleteFunc(slices.Clone(s.Records), func(r journal.Record) bool { return r.Kind == journal.KindSignal })
+		})},
+	{"a refused child asks for a version", []string{"child/version-is-that-of-a-new-child"}, func(b *memory.Backend) on {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
+			if nr := runs[0]; nr.Refused != nil && nr.Version == 0 {
+				nr.ID, nr.Key, nr.Refused, nr.Parent = "r_asks", "asks", nil, nil
+				if _, err := b.Create(ctx, nr); err != nil { // no version: what a start that needs one is told
+					return nil, err
+				}
+			}
+			return b.Create(ctx, runs...)
+		}}
+	}},
 	{"a refused child is started", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *backend.NewRun) { nr.Refused = nil })},
 	{"a refused child is not a definite no", []string{"child/refused-start-is-a-failed-end"}, newRun(func(nr *backend.NewRun) {
 		if nr.Refused != nil {

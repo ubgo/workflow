@@ -44,14 +44,15 @@ func continueNext(t *testing.T, h Harness) {
 }
 
 // continueLateEnd: a child that outlives the generation that called it ends into
-// the history of that generation. The next one is not woken by it and does not
-// read it.
+// the history of that generation, where a person finds it. The next one is not woken
+// by it and does not read it.
 func continueLateEnd(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	p := f.createRun("parent")
 	c := f.claimOne("parent", p)
 	child := f.callTo(c, "pay#0", "child", "kid", func(nr *backend.NewRun) { nr.Parent.Detached = true }).ID
 	f.settle(c, nextGeneration(journal.NewInstanceID()))
+	old := c
 	c = f.claimOne("parent", p)
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}})
 	f.done(f.claimOne("child", child))
@@ -59,6 +60,7 @@ func continueLateEnd(t *testing.T, h Harness) {
 	if recs := f.records(p); len(recs) != 0 {
 		t.Fatalf("the next generation reads the end of the last one's child: %+v", recs)
 	}
+	f.wantOldEnd(old, "pay#0")
 }
 
 // continuePin: the next generation keeps the version of the run. It moves to the

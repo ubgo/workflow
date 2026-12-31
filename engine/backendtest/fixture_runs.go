@@ -266,6 +266,28 @@ func (f *fixture) history(id workflow.RunID) []journal.Stretch {
 	return v.Past
 }
 
+// wantOldEnd checks that the end of the child that c's call at key started is once
+// in the history of the parent, on a backend that can show it. c is the pass that
+// made the call, which is history by now.
+func (f *fixture) wantOldEnd(c backend.Claimed, key string) {
+	f.t.Helper()
+	v := f.view(c.Row.ID)
+	if v == nil {
+		return
+	}
+	n := 0
+	for _, s := range v.Past {
+		for _, r := range s.Records {
+			if r.Kind == journal.KindSignal && r.ID == address(c, key).EndSignal() {
+				n++
+			}
+		}
+	}
+	if n != 1 {
+		f.t.Errorf("the history has %d ends of the child of %s, want 1: a late end is kept with the call it belongs to", n, key)
+	}
+}
+
 // admit asks for a slot under each of the keys for the claimed run, and reports
 // whether it got them. max holds the answers of MaxOf, by key.
 func (f *fixture) admit(c backend.Claimed, max map[string]backend.Limit, keys ...journal.LimitKey) bool {
