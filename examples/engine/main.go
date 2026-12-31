@@ -145,7 +145,9 @@ func run(ctx context.Context, w io.Writer) error {
 func repair(ctx context.Context, w io.Writer, eng *engine.Engine) error {
 	// snippet:repair
 	page, err := eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 50})
-	if err != nil {
+	if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
+		fmt.Fprintln(w, "cannot read:", damaged.Names) // the page has the others
+	} else if err != nil {
 		return err
 	}
 	left := 0

@@ -1,6 +1,7 @@
 package history
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,8 +48,10 @@ func DoneSample(n int) LiveOption { return liveFunc(func(o *liveOptions) { o.don
 // ErrMisuse; a program that has no flows gives an empty list.
 //
 // It returns ErrUnsupported when the backend cannot list runs or show histories
-// (backend.CapLive, backend.CapView), before it makes anything. After any other
-// error the files written so far are complete.
+// (backend.CapLive, backend.CapView), before it makes anything. A run that cannot be
+// read stops no other: the count of the files then comes with a
+// *backend.DamagedError that names such runs. After any other error the files written
+// so far are complete.
 //
 // The files hold the real inputs and results of the runs, so only the user who
 // runs this can read them: a new file has the mode 0600 and a new directory 0700.
@@ -78,6 +81,7 @@ func WriteLive(ctx context.Context, be backend.Backend, dir string, flows []work
 		return 0, err
 	}
 	n := 0
+	var unread backend.DamagedError
 	for _, v := range withFlows(vs, flows) {
 		live, err := ls.Live(ctx, v.Flow, v.Pin, o.live)
 		if err != nil {
@@ -88,14 +92,20 @@ func WriteLive(ctx context.Context, be backend.Backend, dir string, flows []work
 			return n, err
 		}
 		for _, id := range append(live, done...) {
+			var damaged *backend.DamagedError
 			switch err := writeOne(ctx, be, dir, id); {
 			case errors.Is(err, workflow.ErrNotFound): // ended and pruned since the look for it
+			case errors.As(err, &damaged):
+				unread.Names, unread.Err = append(unread.Names, damaged.Names...), cmp.Or(unread.Err, damaged.Err)
 			case err != nil:
 				return n, err
 			default:
 				n++
 			}
 		}
+	}
+	if len(unread.Names) > 0 {
+		return n, &unread
 	}
 	return n, nil
 }

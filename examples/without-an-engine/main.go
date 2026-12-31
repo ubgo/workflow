@@ -123,13 +123,15 @@ func (t tool) wake(ctx context.Context) error {
 // snippet:list
 func (t tool) list(ctx context.Context) error {
 	ids, err := t.store.Runs(ctx)
-	if err != nil {
+	if damaged := (*filestore.DamagedError)(nil); err != nil && !errors.As(err, &damaged) {
 		return err
 	}
+	errs := []error{err} // a run that cannot be read hides no other
 	for _, id := range ids {
 		v, err := t.store.View(ctx, id)
 		if err != nil {
-			return err
+			errs = append(errs, err)
+			continue
 		}
 		fmt.Fprintf(t.out, "  %s is %s", id, v.Status)
 		if v.Status == workflow.StatusWaiting {
@@ -137,7 +139,7 @@ func (t tool) list(ctx context.Context) error {
 		}
 		fmt.Fprintln(t.out)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // snippet:end

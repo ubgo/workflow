@@ -116,12 +116,16 @@ A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/g
 <!-- snippet: examples/production/main.go#giveup -->
 ```go
 // giveUp cancels the failed runs that were started before t and that nobody
-// has repaired. Retention deletes them later, like every cancelled run.
+// has repaired. Retention deletes them later, like every cancelled run. A run that
+// cannot be read stops no other: the error names it at the end.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
+	var unread error
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
 	for {
 		page, err := eng.Query(ctx, q)
-		if err != nil {
+		if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
+			unread = errors.Join(unread, err) // the page has the others
+		} else if err != nil {
 			return n, err
 		}
 		for _, r := range page.Runs {
@@ -132,13 +136,17 @@ func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err er
 			if errors.Is(err, workflow.ErrRunEnded) || errors.Is(err, workflow.ErrNotFound) {
 				continue // it ended or was deleted since we read it
 			}
+			if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
+				unread = errors.Join(unread, err) // a run above or below it cannot be read
+				continue
+			}
 			if err != nil {
 				return n, err
 			}
 			n++
 		}
 		if page.Next == "" {
-			return n, nil
+			return n, unread
 		}
 		q.After = page.Next
 	}
@@ -222,7 +230,9 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 	const many = 100
 	for _, status := range []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged} {
 		page, err := eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{status}, Limit: many})
-		if err != nil {
+		if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
+			alerts = append(alerts, fmt.Sprintf("%d run(s) cannot be read: %v", len(damaged.Names), damaged.Names))
+		} else if err != nil {
 			return nil, err
 		}
 		if n := len(page.Runs); n == many {

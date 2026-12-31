@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -94,5 +96,55 @@ func TestGiveUpGoesOnAfterARunSomebodyTouched(t *testing.T) {
 	be.first[ids[1]], be.first[ids[2]] = gone, gone
 	if n, err := giveUp(ctx, eng, later); n != 0 || !errors.Is(err, gone) {
 		t.Fatalf("it gave up %d runs, %v; want the error of the database", n, err)
+	}
+}
+
+// unread is a backend whose lists cannot read one run, as sqlstore answers for a row that
+// is damaged or of a newer release.
+type unread struct {
+	*memory.Backend
+	bad workflow.RunID
+}
+
+func (b unread) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
+	page, err := b.Backend.Query(ctx, q)
+	n := len(page.Runs)
+	page.Runs = slices.DeleteFunc(page.Runs, func(r backend.RunRow) bool { return r.ID == b.bad })
+	if err == nil && len(page.Runs) < n {
+		err = &backend.DamagedError{Names: []string{string(b.bad)}, Err: errors.New("of a newer release")}
+	}
+	return page, err
+}
+
+// One run that cannot be read stops neither giveUp nor the check, and both name it.
+func TestARunThatCannotBeReadStopsNeither(t *testing.T) {
+	ctx, clk := t.Context(), clock.NewFake(monday)
+	mem := memory.New(memory.WithClock(clk))
+	eng := engine.New(mem, engine.Clock(clk), engine.Logger(nil))
+	bad := workflow.Define("bad", func(workflow.Ctx, int) (int, error) { return 0, errors.New("no") })
+	worker := eng.Worker()
+	if err := worker.Register(bad); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- worker.Start(context.WithoutCancel(ctx)) }()
+	var first workflow.RunID
+	for i := range 3 {
+		run, err := bad.Start(ctx, eng, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = run.Ref().ID
+		}
+	}
+	if err := errors.Join(worker.Idle(ctx), worker.Drain(ctx), <-ended); err != nil {
+		t.Fatal(err)
+	}
+	eng = engine.New(unread{mem, first}, engine.Clock(clk), engine.Logger(nil))
+	alerts(t, eng, "1 run(s) cannot be read: ["+string(first)+"]", "2 run(s) failed", "no worker is alive")
+	n, err := giveUp(ctx, eng, monday.Add(time.Hour))
+	if damaged := (*backend.DamagedError)(nil); n != 2 || !errors.As(err, &damaged) || !slices.Equal(damaged.Names, []string{string(first)}) {
+		t.Fatalf("it gave up %d runs, %v; want the two others and the name of the one", n, err)
 	}
 }

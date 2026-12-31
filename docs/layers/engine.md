@@ -158,7 +158,9 @@ Bob has started the mail server again. He looks for failed runs, asks what a res
 <!-- snippet: examples/engine/main.go#repair -->
 ```go
 page, err := eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 50})
-if err != nil {
+if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
+	fmt.Fprintln(w, "cannot read:", damaged.Names) // the page has the others
+} else if err != nil {
 	return err
 }
 left := 0

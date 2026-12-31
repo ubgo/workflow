@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,5 +210,40 @@ func TestWriteLiveWithoutFlows(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the folder: %v, want none", err)
+	}
+}
+
+// oneUnread is a backend with one run whose row cannot be read, as sqlstore has for a
+// row that is damaged or of a newer release.
+type oneUnread struct {
+	*memory.Backend
+	bad workflow.RunID
+}
+
+func (b oneUnread) View(ctx context.Context, id workflow.RunID) (journal.View, error) {
+	if id == b.bad {
+		return journal.View{}, &backend.DamagedError{Names: []string{string(id)}, Err: errors.New("damaged")}
+	}
+	return b.Backend.View(ctx, id)
+}
+
+// A run that cannot be read is named in the error, and keeps no other history from
+// being written.
+func TestWriteLivePassesOverARunItCannotRead(t *testing.T) {
+	be := memory.New()
+	var ids []workflow.RunID
+	for v := range 3 { // of three versions
+		ids = append(ids, create(t, be, v+1, time.Time{}))
+	}
+	for _, bad := range ids {
+		dir := t.TempDir()
+		n, err := history.WriteLive(t.Context(), oneUnread{be, bad}, dir, []workflow.Definition{})
+		var damaged *backend.DamagedError
+		if n != 2 || !errors.As(err, &damaged) || !slices.Equal(damaged.Names, []string{string(bad)}) || damaged.Err == nil {
+			t.Errorf("run %s cannot be read: wrote %d, %v; want the two others and its name", bad, n, err)
+		}
+		if files, err := os.ReadDir(dir); err != nil || len(files) != 2 {
+			t.Errorf("run %s cannot be read: %d files, %v; want 2", bad, len(files), err)
+		}
 	}
 }
