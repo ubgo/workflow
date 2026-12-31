@@ -52,7 +52,7 @@
 //     still have acted on the request.
 //   - workflow.ErrDecode: the answer does not fit the type, and the flow did act on
 //     the request.
-//   - "nothing was sent": the runs are encrypted, and this program has not the codec
+//   - "nothing was sent now": the runs are encrypted, and this program has not the codec
 //     or the key of its workers. Give its engine the same engine.Codec, or send a plain
 //     signal and read the result in another way.
 //   - The error of ctx: no answer in time. The request stays with the run, which

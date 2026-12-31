@@ -101,8 +101,9 @@ func replyID(request string) string { return "reply-" + request }
 //
 // A reply that was encrypted (codec.Encrypted) is opened with the codec of the
 // engine. An engine without that codec, or without the run's key, could not read it:
-// Ask then says so and sends nothing. While a key service does not answer, Ask asks
-// it again until ctx ends.
+// Ask then says so and sends nothing. A key service that does not answer
+// before the send is such an error too. Once the request is sent, Ask asks it again
+// until ctx ends.
 //
 // Inside a call, a try that runs again asks the same request and gets its reply,
 // in whichever generation answered it. Two equal questions to one run in one call
@@ -167,7 +168,7 @@ func canOpen(ctx context.Context, h Asker, v journal.View) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("update: nothing was sent, since the reply could not be read: %w", err)
+	return fmt.Errorf("update: nothing was sent now, since the reply could not be read: %w", err)
 }
 
 // open is the plain JSON of a payload of v, which the codec of that name wrote.

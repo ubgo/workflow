@@ -135,6 +135,8 @@ A run that stopped this way has the status `changed`, and its error is [`ErrChan
 - **Reset it** from a call before the difference, with a body that serves its version. A reset never changes the version, not even one from the start: the run stays on the path of its old version. If the message says that a call was saved with another input, look first at what that call did: from a reset it goes out with a new key, and a payment that was made is made again. Read [Recovery](recovery.md) first.
 - **Cancel it** and start a new run. This is the only way onto the new path.
 
+A run that waits for a child stops too when the child has changed, and its error names the child. Then act on the child: the run above goes on by itself. See [A changed run](../guides/operations.md#a-changed-run) in the guide for operators.
+
 ## Which changes need a new version
 
 Ask one question: would the new code make the same calls, with the same inputs, as the old code did? If not, it is a new version.

@@ -45,8 +45,12 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 // use Reset.
 //
 // It returns ErrMisuse for a plain job, which has no place to continue from
-// (start it again), and for a child whose parent already used its failure;
-// ErrRunEnded for a run that has ended; and ErrNotFound when there is none.
+// (reset it from journal.FromBody), and for a child whose parent already used its
+// failure; ErrRunEnded for a run that has ended; and ErrNotFound when there is none.
+//
+// A run that stopped because a child of it changed, as its error says, goes on by
+// itself when the child is resumed or reset: act on the child, since the run alone
+// would stop again.
 func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 	row, err := e.target(ctx, ref, "resume")
 	if err != nil {

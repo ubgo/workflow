@@ -150,6 +150,8 @@ RUN  FLOW  STATUS  PIN  ATTEMPT  DUE  ERROR
 
 `resume --all --status changed --flow order`, without the dry run, takes them all. If the old code is not there yet, they stop again in the same way, and nothing is harmed.
 
+**When the error begins with `child r_… stopped as changed`,** the run itself fits. It waits for that child, and the child is what you act on: put its code right and resume the child by the id in the error. The runs above it then go on by themselves. If you resume only the upper run, it stops again with the same error. With several levels each error names the run below it, so follow them down to the one whose error is about its own calls. A child that saved no call since it last started has nothing to resume, and the command says so. Reset it with `--from ~body`.
+
 ## Send what a run waits for
 
 A run that waits for an answer goes on when it gets it. Usually your app sends it. You can do it by hand when the webhook was lost:
