@@ -771,7 +771,7 @@ func (st *RunState) stood() []StoodCall {
 	}
 	v := st.view()
 	var out []StoodCall
-	for _, x := range v.Stands() {
+	for _, x := range v.notEmptied(v.Stands()) {
 		r := x.Record
 		if !x.isOf(v.Instance) || x.Attempt == v.Attempt || !r.isEffect() || x.GivenBack {
 			continue

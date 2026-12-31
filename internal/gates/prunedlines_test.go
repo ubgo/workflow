@@ -112,6 +112,32 @@ func TestEveryReaderOfHistoryKnowsWhatAPruneLeaves(t *testing.T) {
 	checkReaders(t, historyReaders, []string{"Past", "stretches()", "Stands()"}, "the attempts of a run", "what it makes of a pruned one")
 }
 
+// standReaders are the functions that ask what a run did that stands, each with what it
+// makes of a call whose child told that nothing of it is left: the child gave all of it back
+// itself. The call is among the Stands all the same. Whoever says that it stands sends a
+// person to look for money that is back, or keeps a flow from its other way.
+var standReaders = map[string]string{
+	"journal/forward.go stood":              "asks notEmptied",
+	"journal/plannotes.go unknownBefore":    "asks notEmptied",
+	"journal/plannotes.go notesOnOlder":     "asks notEmptied",
+	"journal/left.go sayWhatIsLeft":         "asks left, which asks notEmptied",
+	"journal/children.go childEnd":          "asks left; NoEffect says that nothing was done at all",
+	"journal/prune.go whatStood":            "asks left; Stood of a line says that something was done",
+	"journal/plannotes.go notesOnDone":      "passes over calls of children: the notes on the children look into them",
+	"journal/plannotes.go doneUnder":        "asked about a Do alone",
+	"journal/plan_beside.go besideFailed":   "asks its caller, who looks into the child",
+	"journal/plan.go newKeys":               "a run that gives something back, where a new key is refused for whatever was done",
+	"journal/stands.go own":                 "passes over calls of children: the walk looks into them",
+	"undo/givenback.go noteGivenBackByName": "bodies and Runs alone",
+	"undo/compensations.go namesOfStanding": "bodies and Runs alone",
+}
+
+// TestEveryReaderOfWhatStandsKnowsAnEmptiedChild: a new reader needs a look at it, and a
+// line in the table.
+func TestEveryReaderOfWhatStandsKnowsAnEmptiedChild(t *testing.T) {
+	checkReaders(t, standReaders, []string{"Stands()"}, "what of a run stands", "what it makes of a child that left nothing")
+}
+
 // checkReaders holds a table of the functions of packages journal and undo that read a
 // field or call a method with one of the names against the code. A method has "()" after its
 // name.

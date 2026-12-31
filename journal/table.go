@@ -91,6 +91,9 @@ type PrunedStretch struct {
 	SureIfDone bool `json:"sureIfDone,omitempty"`
 }
 
+// mayStand reports whether something of what the line speaks for stands, or may.
+func (p PrunedStretch) mayStand() bool { return p.Stood && !p.NothingLeft }
+
 // GroupState is what a run keeps about the children of one of its Call or Spawn
 // records: how they ended, and which of them stopped as changed. The end of a
 // Call's child is no part of it: that comes as a signal.

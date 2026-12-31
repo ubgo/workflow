@@ -35,19 +35,14 @@ func (v View) untold(stands []Stand) []remains {
 // leftUnder is what is left under the claim of a call above (claimBelow).
 func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 	v = v.withUndone()
-	emptied := v.emptiedCalls()
 	named := map[string]bool{} // the effects (Stand.effect) that are in out
 	var out []remains
-	for _, s := range stands {
+	for _, s := range v.notEmptied(stands) {
 		r := s.Record
 		if r.Compensates != "" || s.Reached && (s.Body() || named[s.effect]) { // Reached: the attempt that did it again speaks for it
 			continue
 		}
-		told := v.toldBelow(r, *s.in)
-		if told.nothing || emptied[callAt{s.Generation, s.Attempt, r.Key}] {
-			continue
-		}
-		back := s.GivenBack
+		told, back := v.toldBelow(r, *s.in), s.GivenBack
 		if !back && (above.made || s.Reached) {
 			c := v.claimBelow(r, *s.in, "", above)
 			back = c.made && !c.uncertain || s.Reached && !c.made
@@ -62,6 +57,20 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 		}
 	}
 	return out
+}
+
+// notEmptied are those of the stands of which something is left, or may be: not a call
+// whose child told that nothing is, in its end there or in a later one, and not the line of
+// an attempt of which nothing was left when it was pruned. Whoever says of a call that its
+// work stands, or may, asks this or looks into the child.
+func (v View) notEmptied(stands []Stand) []Stand {
+	emptied := v.emptiedCalls()
+	return slices.DeleteFunc(slices.Clone(stands), func(s Stand) bool {
+		if s.Pruned {
+			return !s.in.Pruned.mayStand()
+		}
+		return v.toldBelow(s.Record, *s.in).nothing || emptied[callAt{s.Generation, s.Attempt, s.Record.Key}]
+	})
 }
 
 // callAt is the place of a call in the history of a run.

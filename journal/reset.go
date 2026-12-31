@@ -252,7 +252,7 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 // mayStandPruned reports whether the stretch is the line of an older attempt of generation
 // g, and something of it stands or may.
 func (s Stretch) mayStandPruned(g Stretch) bool {
-	return s.Pruned != nil && s.Generation == g.Generation && s.Attempt < g.Attempt && s.Pruned.Stood && !s.Pruned.NothingLeft
+	return s.Pruned != nil && s.Generation == g.Generation && s.Attempt < g.Attempt && s.Pruned.mayStand()
 }
 
 // says is a line of a plan about a held key. of tells the generation, or is "".

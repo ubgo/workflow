@@ -150,7 +150,7 @@ func (p *planner) equalTo(r Record) []string {
 // nobody knows, and that no later attempt asked for again under the same key.
 func (p *planner) unknownBefore() []string {
 	var out []string
-	for _, s := range p.view.Stands() {
+	for _, s := range p.view.notEmptied(p.view.Stands()) {
 		if s.in.mayStandPruned(p.view.stretches()[0]) {
 			out = append(out, fmt.Sprintf("generation %d of attempt %d, which was pruned", s.Generation, s.Attempt))
 			continue
@@ -332,7 +332,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 // told has the keys and places somebody told already, true when as done.
 func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes []string) {
 	most := v.highestGeneration()
-	for _, s := range v.Stands() {
+	for _, s := range v.notEmptied(v.Stands()) {
 		if s.GivenBack || s.Reached || skip(s) {
 			continue
 		}
