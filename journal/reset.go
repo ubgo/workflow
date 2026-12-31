@@ -171,6 +171,7 @@ type heldKey struct {
 	key           string // as it was sent
 	open          bool   // nobody knows whether the first of the two did the work
 	why           string // the no is no answer to the key, and why; "": it is one
+	pruned        int    // the generation, when all that is left of attempt done is a line that names no key
 	done, refused int    // the attempts
 }
 
@@ -189,7 +190,8 @@ func (r Record) whyNoAnswer() string {
 }
 
 // heldIn are the held keys among the definite answers of a stretch, by identity.
-// What was given back does not stand, so it holds no key.
+// What was given back does not stand, so it holds no key. A pruned line of which something
+// stands or may holds each of them: nobody can say under which key that was sent.
 func (v View) heldIn(g Stretch) map[string]heldKey {
 	refused := map[string]string{} // the identity of each key
 	why := map[string]string{}     // of each key whose no is no answer to it, why not
@@ -209,12 +211,16 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 		return nil
 	}
 	out := map[string]heldKey{}
+	pruned := 0 // the newest attempt of the generation that has such a line; 0: none has
 	note := func(key, effect, other string, attempt int, open bool) {
 		if id := refused[key]; id != "" && (out[id].done == 0 || out[id].open && !open) { // the newest, but one that is known to have done it says more
 			out[id] = heldKey{id: id, effect: effect, other: other, call: calls[id], key: key, open: open, why: why[key], done: attempt, refused: g.Attempt}
 		}
 	}
 	for _, s := range v.stretches() {
+		if s.mayStandPruned(g) {
+			pruned = max(pruned, s.Attempt)
+		}
 		if s.Instance != g.Instance || s.Attempt >= g.Attempt {
 			continue
 		}
@@ -235,7 +241,18 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 			note(s.BodyKey, s.BodyKey, "", s.Attempt, false)
 		}
 	}
+	for key, id := range refused {
+		if pruned > 0 && out[id].done == 0 {
+			out[id] = heldKey{id: id, call: calls[id], key: key, open: true, pruned: g.Generation, done: pruned, refused: g.Attempt}
+		}
+	}
 	return out
+}
+
+// mayStandPruned reports whether the stretch is the line of an older attempt of generation
+// g, and something of it stands or may.
+func (s Stretch) mayStandPruned(g Stretch) bool {
+	return s.Pruned != nil && s.Generation == g.Generation && s.Attempt < g.Attempt && s.Pruned.Stood && !s.Pruned.NothingLeft
 }
 
 // says is a line of a plan about a held key. of tells the generation, or is "".
@@ -243,6 +260,10 @@ func (h heldKey) says(of string) string {
 	what := h.call
 	if what == FromBody {
 		what = "the body"
+	}
+	if h.pruned > 0 {
+		return fmt.Sprintf("%s%s was refused in attempt %d, and generation %d of attempt %d, which was pruned, may have done it under the same key, so it keeps that key: ask the provider whether it was done",
+			what, of, h.refused, h.pruned, h.done)
 	}
 	if h.other != "" {
 		did := "was done"
