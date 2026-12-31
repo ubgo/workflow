@@ -38,8 +38,9 @@ func (b *Backend) finishOthers(ctx context.Context) ([]journal.Change, error) {
 	}
 	var wakes, dead int
 	err := s.single(ctx, laneClaim, func(ctx context.Context, q pooled) error {
-		return q.QueryRowContext(ctx, s.sql("SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM {limits} WHERE rewake = 1 LIMIT 1) w),"+
-			" (SELECT COUNT(*) FROM (SELECT 1 FROM {runs} WHERE dead_at <= ? ORDER BY dead_at LIMIT 1) d)"), nanos(s.clock.now())).Scan(&wakes, &dead)
+		return q.QueryRowContext(ctx, s.sql(`SELECT
+	(SELECT COUNT(*) FROM (SELECT 1 FROM {limits} WHERE rewake = 1 LIMIT 1) w),
+	(SELECT COUNT(*) FROM (SELECT 1 FROM {runs} WHERE dead_at <= ? ORDER BY dead_at LIMIT 1) d)`), nanos(s.clock.now())).Scan(&wakes, &dead)
 	})
 	if err != nil {
 		return nil, err
@@ -72,7 +73,8 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 		if err != nil {
 			return err
 		}
-		if ids, err = x.strings("SELECT id FROM {runs} WHERE dead_at <= ? ORDER BY dead_at, id LIMIT ?"+s.skipLocked(), nanos(now), deadMax); err != nil {
+		q := "SELECT id FROM {runs} WHERE dead_at <= ? ORDER BY dead_at, id LIMIT ?" + s.skipLocked()
+		if ids, err = x.strings(q, nanos(now), deadMax); err != nil {
 			return err
 		}
 		if err := x.leaveOffers(ids); err != nil {
@@ -126,15 +128,15 @@ func (x *sqlTx) leaveOffers(ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	r, in := x.s.name(tblRuns), " WHERE id IN ("+marks(len(ids))+") AND woken IS NOT NULL"
-	keys, err := x.strings("SELECT DISTINCT woken FROM "+r+in, stringArgs(ids)...)
+	in := " WHERE id IN (" + marks(len(ids)) + ") AND woken IS NOT NULL"
+	keys, err := x.strings("SELECT DISTINCT woken FROM {runs}"+in, stringArgs(ids)...)
 	if err != nil || len(keys) == 0 {
 		return err
 	}
 	for _, k := range keys {
 		x.freed(k)
 	}
-	_, err = x.exec("UPDATE "+r+" SET woken = NULL"+in, stringArgs(ids)...)
+	_, err = x.exec("UPDATE {runs} SET woken = NULL"+in, stringArgs(ids)...)
 	return err
 }
 
@@ -146,11 +148,8 @@ func (x *sqlTx) lookAgain(ids []string, at time.Time) error {
 	if err := x.waitLess(); err != nil {
 		return err
 	}
-	args := []any{nanos(at)}
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	_, err := x.exec("UPDATE {runs} SET dead_at = ? WHERE id IN ("+marks(len(ids))+") AND dead_at IS NOT NULL", args...)
+	q := "UPDATE {runs} SET dead_at = ? WHERE id IN (" + marks(len(ids)) + ") AND dead_at IS NOT NULL"
+	_, err := x.exec(q, append([]any{nanos(at)}, stringArgs(ids)...)...)
 	return err
 }
 

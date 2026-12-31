@@ -71,15 +71,15 @@ func (x *sqlTx) recordsAhead(ids []journal.RunID) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	s := x.s
 	args := padded(ids)
 	q := "SELECT run, rev, data FROM {records} WHERE run IN (" + marks(len(args)) + ")"
-	if s.pg() {
+	if x.s.pg() {
 		for i := len(ids); i < len(args); i++ {
 			args[i] = nil // a repeated id would be read again
 		}
-		q = "SELECT v.id, r.rev, r.data FROM (VALUES " + strings.TrimSuffix(strings.Repeat("(CAST(? AS TEXT)), ", len(args)), ", ") + ") v(id)," +
-			" LATERAL (SELECT rev, data FROM {records} WHERE run = v.id OFFSET 0) r"
+		q = `SELECT v.id, r.rev, r.data
+	FROM (VALUES ` + strings.TrimSuffix(strings.Repeat("(CAST(? AS TEXT)), ", len(args)), ", ") + `) v(id),
+		LATERAL (SELECT rev, data FROM {records} WHERE run = v.id OFFSET 0) r`
 	}
 	recs, err := x.queryRows(q, args...)
 	if err != nil {
@@ -188,6 +188,7 @@ func (r *rowVals) updateMany(table string, n int) string {
 		}
 	}
 	row := "(" + strings.Join(vals, ", ") + ")"
-	return "UPDATE " + table + " r SET " + strings.Join(sets, ", ") + " FROM (VALUES " + strings.TrimSuffix(strings.Repeat(row+", ", n), ", ") +
-		") v(" + strings.Join(r.names[:], ", ") + ") WHERE r.id = v." + r.names[key]
+	rows := strings.TrimSuffix(strings.Repeat(row+", ", n), ", ")
+	return "UPDATE " + table + " r SET " + strings.Join(sets, ", ") +
+		" FROM (VALUES " + rows + ") v(" + strings.Join(r.names[:], ", ") + ") WHERE r.id = v." + r.names[key]
 }

@@ -129,27 +129,19 @@ func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
 // that probes it once per value (a loose index scan), however many rows each
 // value has.
 func distinctOf[T any](x *sqlTx, col, cond string, args []any) ([]T, error) {
-	from := " FROM {runs} WHERE "
+	first, next := "", "WHERE "
 	if cond != "" {
-		from += cond + " AND "
+		first, next = "WHERE "+cond, "WHERE "+cond+" AND "
 	}
-	first := strings.TrimSuffix(strings.TrimSuffix(from, " AND "), " WHERE ")
-	q := "WITH RECURSIVE d(v) AS (SELECT * FROM (SELECT " + col + first + " ORDER BY " + col + " LIMIT 1) a UNION ALL SELECT (SELECT " + col + from + col + " > d.v ORDER BY " + col +
-		" LIMIT 1) FROM d WHERE d.v IS NOT NULL) SELECT v FROM d WHERE v IS NOT NULL ORDER BY v"
-	rows, err := x.queryRows(q, slices.Concat(args, args)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []T
-	for rows.Next() {
-		var v T
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	q := `WITH RECURSIVE d(v) AS (
+		SELECT * FROM (SELECT ` + col + ` FROM {runs} ` + first + ` ORDER BY ` + col + ` LIMIT 1) a
+		UNION ALL
+		SELECT (SELECT ` + col + ` FROM {runs} ` + next + col + ` > d.v ORDER BY ` + col + ` LIMIT 1)
+		FROM d
+		WHERE d.v IS NOT NULL
+	)
+	SELECT v FROM d WHERE v IS NOT NULL ORDER BY v`
+	return queryAll(x, scanOne[T], q, slices.Concat(args, args)...)
 }
 
 // servedFlow is one flow a claim serves and the condition "a body of this

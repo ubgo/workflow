@@ -32,7 +32,7 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 			return err
 		}
 		end := nanos(now.Add(d))
-		q := "UPDATE {runs} SET lease_until = ?, dead_at = CASE WHEN cancel_asked = 1 THEN CAST(? AS BIGINT) END, wake_at = ?, claim_at = " + s.claimWhileRunningSQL() +
+		q := "UPDATE {runs} SET lease_until = ?, dead_at = CASE WHEN cancel_asked = 1 THEN CAST(? AS BIGINT) END, wake_at = ?, claim_at = " + claimWhileRunningSQL +
 			" WHERE id = ? AND token = ? AND status = 'running' RETURNING cancel_asked, flow, holder"
 		err = x.queryRow(q, end, end, end, end, string(run), token).Scan(&cancel, &flow, &holder)
 		if errors.Is(err, sql.ErrNoRows) {

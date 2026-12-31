@@ -133,12 +133,21 @@ func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*
 func (x *sqlTx) takeSlot(run journal.RunID, hash string) (others bool, err error) {
 	st, m := x.runs[run], x.rows[run]
 	part := claimGroupOf(m.queue, needsOf(st), st.Flow, st.Pin)
-	waits := "EXISTS (SELECT 1 FROM {runs} WHERE blocked = ? AND paused = 0 AND part "
-	q := "UPDATE {limits} SET held = held + 1 WHERE key_hash = ? RETURNING CASE WHEN " + waits + "< ?) OR " + waits + "> ?) THEN 1 ELSE 0 END"
 	var n int
-	err = x.queryRow(q, hash, hash, part, hash, part).Scan(&n)
+	err = x.queryRow(takeSlotSQL, hash, hash, part, hash, part).Scan(&n)
 	return n == 1, err
 }
+
+// takeSlotSQL is takeSlot in one statement.
+const takeSlotSQL = `UPDATE {limits}
+	SET held = held + 1
+	WHERE key_hash = ?
+	RETURNING CASE
+		WHEN EXISTS (SELECT 1 FROM {runs} WHERE blocked = ? AND paused = 0 AND part < ?)
+			OR EXISTS (SELECT 1 FROM {runs} WHERE blocked = ? AND paused = 0 AND part > ?)
+		THEN 1
+		ELSE 0
+	END`
 
 // setAside marks the runs due beside the refused one, run, that name the full
 // key hash as waiting for it, as run is: a claim passes over them, and a free
@@ -157,25 +166,42 @@ func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
 	if err != nil {
 		return err
 	}
-	s := x.s
 	st := x.runs[run]
-	var recheck any
-	claim, args := "NULL", []any{hash}
+	claim, recheck, args := "NULL", any(nil), []any{hash}
 	if m.recheck != 0 {
-		recheck, claim = m.recheck, recheckedAtSQL
-		args = append(args, m.recheck, m.recheck)
+		claim, recheck, args = recheckedAtSQL, m.recheck, append(args, m.recheck, m.recheck)
 	}
-	args = append(args, recheck, m.outside, m.queue, needsOf(st), st.Flow, -m.priority, st.Pin, nanos(now), setAsideMax, hash, hash, nanos(now))
-	of := ""
-	if s.pg() { // the marked rows alone: another claim may want the rest
-		of = " FOR UPDATE OF r SKIP LOCKED"
-	}
-	q := "UPDATE {runs} SET blocked = ?, claim_at = " + claim + ", recheck_at = ?, outside = ? WHERE id IN (SELECT r.id FROM" +
-		" (SELECT id FROM {runs} WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ? ORDER BY claim_at, id LIMIT ?) d" +
-		" JOIN {run_limits} l ON l.run = d.id AND l.key_hash = ? AND l.live = 1 AND l.held = 0 JOIN {runs} r ON r.id = d.id" +
-		" WHERE r.status = 'queued' AND (r.blocked IS NULL OR r.blocked = ?) AND r.holds = 0 AND r.named = 1 AND r.lease_until = 0 AND r.claim_at <= ?" + of + ")"
-	_, err = x.exec(q, args...)
+	args = append(args, recheck, m.outside)
+	args = append(args, m.queue, needsOf(st), st.Flow, -m.priority, st.Pin, nanos(now), setAsideMax)
+	args = append(args, hash, hash, nanos(now))
+	_, err = x.exec(x.s.setAsideSQL(claim), args...)
 	return err
+}
+
+// setAsideSQL is the statement of setAside, with claim the new claim_at. Its
+// arguments are the key, those of claim, recheck_at and outside; then the queue,
+// needs, flow, rank and pin of the refused run, now and setAsideMax; then the key
+// twice, and now.
+func (s *Store) setAsideSQL(claim string) string {
+	lock := ""
+	if s.pg() { // the marked rows alone: another claim may want the rest
+		lock = " FOR UPDATE OF r SKIP LOCKED"
+	}
+	return `UPDATE {runs}
+	SET blocked = ?, claim_at = ` + claim + `, recheck_at = ?, outside = ?
+	WHERE id IN (
+		SELECT r.id
+		FROM (
+			SELECT id FROM {runs}
+			WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ?
+			ORDER BY claim_at, id
+			LIMIT ?
+		) d
+		JOIN {run_limits} l ON l.run = d.id AND l.key_hash = ? AND l.live = 1 AND l.held = 0
+		JOIN {runs} r ON r.id = d.id
+		WHERE r.status = 'queued' AND (r.blocked IS NULL OR r.blocked = ?)
+			AND r.holds = 0 AND r.named = 1 AND r.lease_until = 0 AND r.claim_at <= ?` + lock + `
+	)`
 }
 
 // setAsideMax bounds one setAside, which runs with the key's row locked.
@@ -199,9 +225,13 @@ func (x *sqlTx) giveWay(run journal.RunID, hash string, named map[string]*runLim
 	if m.holds == 0 {
 		return nil
 	}
+	const q = `SELECT EXISTS (
+		SELECT 1
+		FROM {run_limits} l
+		JOIN {runs} r ON r.id = l.run
+		WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1 AND r.status = 'queued' AND r.blocked IS NOT NULL
+	)`
 	var refused bool
-	q := "SELECT EXISTS (SELECT 1 FROM {run_limits} l JOIN {runs} r ON r.id = l.run" +
-		" WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1 AND r.status = 'queued' AND r.blocked IS NOT NULL)"
 	if err := x.queryRow(q, hash).Scan(&refused); err != nil || !refused {
 		return err
 	}
@@ -303,7 +333,7 @@ func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 			continue
 		}
 		var n int
-		if err := x.queryRow(holdingSQL(x.s), r.hash).Scan(&n); err != nil {
+		if err := x.queryRow(holdingSQL, r.hash).Scan(&n); err != nil {
 			return err
 		}
 		if n >= c {

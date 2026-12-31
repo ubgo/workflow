@@ -97,8 +97,9 @@ func (f *deadFamily) children(x *sqlTx, st *journal.RunState) (live, rest []stri
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 	for part := range slices.Chunk(ids, lockChunk) {
-		got, err := x.strings("SELECT id FROM {runs} WHERE id IN ("+marks(len(part))+") AND status NOT IN "+endedStatuses+
-			" AND NOT (status = 'running' AND cancel_asked = 1) AND pruned = 0", stringArgs(part)...)
+		got, err := x.strings(`SELECT id FROM {runs}
+	WHERE id IN (`+marks(len(part))+`) AND status NOT IN `+endedStatuses+`
+		AND NOT (status = 'running' AND cancel_asked = 1) AND pruned = 0`, stringArgs(part)...)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -150,8 +151,9 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 			}
 			var deeper []string
 			for part := range slices.Chunk(ids, lockChunk) {
-				got, err := x.strings("SELECT r.id FROM {runs} r WHERE r.id IN ("+marks(len(part))+") AND r.status <> 'running'"+
-					" AND EXISTS (SELECT 1 FROM {runs} k WHERE k.parent = r.id AND k.status NOT IN "+endedStatuses+" AND k.pruned = 0)", stringArgs(part)...)
+				got, err := x.strings(`SELECT r.id FROM {runs} r
+	WHERE r.id IN (`+marks(len(part))+`) AND r.status <> 'running'
+		AND EXISTS (SELECT 1 FROM {runs} k WHERE k.parent = r.id AND k.status NOT IN `+endedStatuses+` AND k.pruned = 0)`, stringArgs(part)...)
 				if err != nil {
 					return err
 				}
@@ -275,7 +277,9 @@ func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 				if dead, err := f.dead(x); err != nil || !dead {
 					return err
 				}
-				_, err := x.exec("UPDATE {runs} SET dead_at = ?, claim_at = NULL, wake_at = NULL WHERE id IN ("+marks(len(part))+") AND status NOT IN "+runningOrEndedStatuses+" AND pruned = 0",
+				_, err := x.exec(`UPDATE {runs}
+	SET dead_at = ?, claim_at = NULL, wake_at = NULL
+	WHERE id IN (`+marks(len(part))+`) AND status NOT IN `+runningOrEndedStatuses+` AND pruned = 0`,
 					append([]any{int64(heldDown)}, stringArgs(part)...)...)
 				return err
 			})
@@ -293,7 +297,9 @@ func (f *deadFamily) dead(x *sqlTx) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	ids, err := x.strings("SELECT id FROM {runs} WHERE id = ? AND status = 'running' AND cancel_asked = 1 AND lease_until > 0 AND lease_until <= ?", string(f.root), nanos(now))
+	const q = `SELECT id FROM {runs}
+	WHERE id = ? AND status = 'running' AND cancel_asked = 1 AND lease_until > 0 AND lease_until <= ?`
+	ids, err := x.strings(q, string(f.root), nanos(now))
 	return len(ids) == 1, err
 }
 
@@ -327,7 +333,8 @@ func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (de
 		if dead, err = f.dead(x); err != nil || !dead {
 			return err
 		}
-		held, err := x.strings("SELECT id FROM {runs} WHERE id IN ("+marks(len(above))+") AND (id = ? OR dead_at = ?)", append(stringArgs(above), string(f.root), int64(heldDown))...)
+		q := "SELECT id FROM {runs} WHERE id IN (" + marks(len(above)) + ") AND (id = ? OR dead_at = ?)"
+		held, err := x.strings(q, append(stringArgs(above), string(f.root), int64(heldDown))...)
 		if err != nil {
 			return err
 		}

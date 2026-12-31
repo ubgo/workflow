@@ -163,9 +163,8 @@ func laterTime(a, b time.Time) time.Time {
 
 // lockBucket reads and locks a bucket row.
 func (x *sqlTx) lockBucket(key string) (level float64, at time.Time, found bool, err error) {
-	s := x.s
 	var ns int64
-	q := "SELECT level, at FROM {buckets} WHERE key_hash = ?" + s.forUpdate()
+	q := "SELECT level, at FROM {buckets} WHERE key_hash = ?" + x.forUpdate()
 	err = x.queryRow(q, hashKey(key)).Scan(&level, &ns)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, time.Time{}, false, nil

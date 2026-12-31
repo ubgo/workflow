@@ -120,10 +120,12 @@ func (x *sqlTx) lockDue(ids []workflow.RunID, now time.Time, n int) ([]workflow.
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	s := x.s
 	args := padded(ids)
-	rows, err := x.queryRows("SELECT id, "+lockCols+" FROM {runs} WHERE id IN ("+marks(len(args))+") AND claim_at <= ? ORDER BY rank, claim_at, id LIMIT ?"+s.skipLocked(),
-		append(args, nanos(now), n)...)
+	q := "SELECT id, " + lockCols + ` FROM {runs}
+	WHERE id IN (` + marks(len(args)) + `) AND claim_at <= ?
+	ORDER BY rank, claim_at, id
+	LIMIT ?` + x.s.skipLocked()
+	rows, err := x.queryRows(q, append(args, nanos(now), n)...)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +215,9 @@ func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error 
 	if woken.Valid { // or a worker that died had taken it for one
 		x.wake[woken.String] = true
 	}
-	q := "UPDATE {runs} SET claim_at = ?, blocked = NULL, woken = NULL, recheck_at = NULL WHERE id = ? AND claim_at IS NOT NULL"
+	const q = `UPDATE {runs}
+	SET claim_at = ?, blocked = NULL, woken = NULL, recheck_at = NULL
+	WHERE id = ? AND claim_at IS NOT NULL`
 	if _, err := x.exec(q, nanos(now.Add(passOverFor)), string(bad.run)); err != nil {
 		return err
 	}
