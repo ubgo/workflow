@@ -55,10 +55,12 @@ type story struct {
 // child is one child of the order as it ran: a call that was never sent, since the codec was
 // down, starts nothing below it.
 type child struct {
-	calledIn int // the attempt of the order that started it last
-	attempt  int // its own, when it is a parcel
-	cardIn   int // the attempt of it that started the card last
-	tries    int // how often the payer was started: itself, the card below it, or the order
+	calledIn int               // the attempt of the order that started it last
+	attempt  int               // its own, when it is a parcel
+	cardIn   int               // the attempt of it that started the card last
+	tries    int               // the last attempt of the payer: itself, the card below it, or the order
+	picked   map[string]string // what the payer picked in that attempt
+	first    []*payment        // what it was told of the first card in that attempt; nil: no answer came yet
 }
 
 // payment is one charge as the till has it.
@@ -81,6 +83,34 @@ func (st *story) pick(what string, options ...string) string {
 	st.made, st.sizes = append(st.made, n), append(st.sizes, len(options))
 	st.log = append(st.log, what+": "+options[n])
 	return options[n]
+}
+
+// attemptOf is the attempt of the run whose body asks.
+func (st *story) attemptOf(ctx workflow.Ctx) int {
+	v, err := st.base.View(ctx, workflow.Info(ctx).Ref.ID)
+	if err != nil {
+		panic(err)
+	}
+	return v.Attempt
+}
+
+// starts begins a pass of the payer: a pass that goes on with an attempt finds what the ones
+// before it picked and heard, since a body that a retry calls again takes the same way.
+func (st *story) starts(attempt int) *child {
+	kid := st.kids[st.kid()]
+	if kid.tries != attempt {
+		kid.tries, kid.picked, kid.first, st.asked = attempt, map[string]string{}, nil, nil
+	}
+	st.told = nil
+	return kid
+}
+
+// pickOnce is what the payer picks in its attempt, whichever pass asks.
+func (k *child) pickOnce(st *story, what string, options ...string) string {
+	if k.picked[what] == "" {
+		k.picked[what] = st.pick(what, options...)
+	}
+	return k.picked[what]
 }
 
 // next is the story after this one, nil after the last.
@@ -275,11 +305,9 @@ func (st *story) giveBackFlow(who string, of func() []*payment) workflow.Flow[st
 
 // pay is the body of whoever charges.
 func (st *story) pay(ctx workflow.Ctx) error {
-	k := st.kid()
-	st.kids[k].tries++
-	st.asked, st.told = nil, nil
-	who := fmt.Sprintf("payer, attempt %d", st.kids[k].tries)
-	if st.kids[k].tries > 1 && st.pick(who, "in stock", "sold out") == "sold out" {
+	k, kid := st.kid(), st.starts(st.attemptOf(ctx))
+	who := fmt.Sprintf("payer, attempt %d", kid.tries)
+	if kid.tries > 1 && kid.pickOnce(st, who, "in stock", "sold out") == "sold out" {
 		return workflow.Permanent(errors.New("sold out"))
 	}
 	ask := func(card string) error {
@@ -295,11 +323,15 @@ func (st *story) pay(ctx workflow.Ctx) error {
 		return err
 	}
 	err := ask("cardA")
-	first := slices.Clone(st.asked)
-	if err == nil {
-		first = first[len(first)-1:] // it knows the payment that was answered, and none of a try before it
+	first := kid.first
+	switch {
+	case first != nil: // a retry of the second card called the body again
+	case err == nil:
+		first = st.asked[len(st.asked)-1:] // it knows the payment that was answered, and none of a try before it
+	default:
+		first = append([]*payment{}, st.asked...)
 	}
-	if err != nil && strings.Contains(err.Error(), "but an earlier attempt") { // it is told of what stands from before
+	if kid.first == nil && err != nil && strings.Contains(err.Error(), "but an earlier attempt") { // it is told of what stands from before
 		for _, p := range st.payments {
 			if p.kid == k && p.card == "cardA" && p.key == "" {
 				first = append(first, p)
@@ -308,16 +340,17 @@ func (st *story) pay(ctx workflow.Ctx) error {
 			}
 		}
 	}
+	kid.first = first
 	if err == nil {
 		st.told = first
 	}
-	switch st.pick(who+" goes on", "ends", "gives back", "pays with cardB") {
+	switch kid.pickOnce(st, who+" goes on", "ends", "gives back", "pays with cardB") {
 	case "gives back":
 		st.told = nil // its result says nothing of the first card any more
 		if berr := st.compensate(ctx, who, "own-refund", func() []*payment { return first }); berr != nil {
 			err = errors.Join(err, berr)
 		}
-		if st.pick(who+" ends", "failed", "done") == "done" {
+		if kid.pickOnce(st, who+" ends", "failed", "done") == "done" {
 			return nil
 		}
 		return errors.Join(err, workflow.Permanent(errors.New("given up")))
@@ -326,7 +359,7 @@ func (st *story) pay(ctx workflow.Ctx) error {
 			return err
 		}
 		st.told = append(slices.Clone(st.told), st.asked[len(st.asked)-1])
-		if st.pick(who+" ends", "failed", "done") == "done" {
+		if kid.pickOnce(st, who+" ends", "failed", "done") == "done" {
 			return nil
 		}
 		return workflow.Permanent(errors.New("given up"))
@@ -336,17 +369,15 @@ func (st *story) pay(ctx workflow.Ctx) error {
 
 // job is the body of a plain job, which charges and then ships, both under its one key.
 // When the shop does not ship, that no speaks for the parcel and not for the charge.
-func (st *story) job(ctx context.Context) error {
-	k := st.kid()
-	st.kids[k].tries++
-	st.asked, st.told = nil, nil
+func (st *story) job(ctx workflow.Ctx) error {
+	kid := st.starts(st.attemptOf(ctx))
 	if _, err := st.charge(ctx, "cardA"); err != nil {
 		return err
 	}
 	if _, ok := workflow.CallKey(ctx); !ok {
 		return errors.New("the body has no key")
 	}
-	switch st.pick(fmt.Sprintf("the shop, attempt %d", st.kids[k].tries), "ships", "no", "lost") {
+	switch st.pick(fmt.Sprintf("the shop, attempt %d", kid.tries), "ships", "no", "lost") {
 	case "no":
 		return workflow.Permanent(errors.New("does not ship"))
 	case "lost":
@@ -415,7 +446,7 @@ func (st *story) play() string {
 	})
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, _ string) (string, error) {
 		kid := st.kids[st.kid()]
-		kid.attempt++
+		kid.attempt = st.attemptOf(ctx)
 		kid.calledIn = st.attempt
 		switch st.payer {
 		case "parcel":
@@ -427,7 +458,7 @@ func (st *story) play() string {
 		return "", st.after(ctx, "parcel", err)
 	})
 	order := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
-		st.attempt++
+		st.attempt = st.attemptOf(ctx)
 		if st.payer == "order" {
 			if err := st.pay(ctx); err != nil {
 				return "", err
@@ -588,6 +619,9 @@ func (st *story) afterPrune(ctx context.Context, store journal.InlineStore, acts
 func (st *story) skipped(ctx context.Context, store journal.InlineStore, acts []undo.Action) string {
 	for _, p := range st.payments {
 		names := st.names(p)
+		if st.payer == "job" { // an older attempt of a body may have done other work than the last: only its own name settles that
+			names = names[len(names)-1:]
+		}
 		for _, name := range names {
 			plan, err := undo.Plan(ctx, store, "o", acts, undo.Skip(name))
 			speaks := plan.Passed
