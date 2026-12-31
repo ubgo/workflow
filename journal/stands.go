@@ -5,10 +5,10 @@ import (
 	"slices"
 )
 
-// This file is the one answer to "what of a run stands or may" (design 4.7,
-// "What may stand"): View.Stands reads one run, and Standings walks from it to
-// every run below. The definite no, the guard against a second effect, the
-// notes of NextKey and undo all ask here, and nothing else judges it.
+// This file is the one answer to "what of a run stands or may": View.Stands
+// reads one run, and Standings walks from it to every run below. The definite
+// no, the guard against a second effect, the notes of NextKey and undo all ask
+// here, and nothing else judges it.
 
 // Stand is one thing a run did in one attempt and generation that stands, or
 // may.
@@ -116,7 +116,7 @@ func (no declinedKeys) answers(r Record, s Stretch) bool {
 func (s Stretch) keyOf(r Record) string { return WithDecline(r.Request, s.Declines[r.Request]) }
 
 // reachedBodies are what later attempts did under each body key: what a trace
-// needs to count as made again (design 4.7, "What may stand").
+// needs to count as made again.
 type reachedBodies map[string]struct{ done, called bool }
 
 func (b reachedBodies) add(key string, end BodyEnd, called bool) {
@@ -238,9 +238,9 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 	return nil
 }
 
-// claimBelow is the claim on what call r of stretch s did, when above is the claim
-// on the run, which is at the path at: the run's own compensation of the call, or
-// else the one above, which covers the last attempt only.
+// claimBelow is the claim on what call r of stretch s did, when above is the
+// claim on the run, which is at the path at: the run's own compensation of the
+// call, or else the one above, which covers the last attempt only.
 func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim) compensationClaim {
 	last := s.Attempt == v.Attempt
 	switch {

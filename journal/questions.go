@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// This file asks what an operator must say before a child is made again (design
-// 4.7, "The write that makes a new child judges the child it replaces"). The plan
+// This file asks what an operator must say before a child is made again.
+// The write that makes a new child judges the child it replaces. The plan
 // of a reset and the write that starts a child ask the same questions here, of
 // the same facts; the write wins, since it comes last.
 

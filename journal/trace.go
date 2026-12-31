@@ -3,7 +3,7 @@ package journal
 import "time"
 
 // A body that did its work outside any saved call leaves a trace in the
-// history (design 4.7, "What may stand"): the key it ran under and how it
+// history: the key it ran under and how it
 // ended, kept with the stretch its attempt or generation became.
 
 // BodyEnd is how a body that ran ended.

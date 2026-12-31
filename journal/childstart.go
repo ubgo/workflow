@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-// This file is the one decision of what a start of a child does (design
-// 6.2.3): a first start and a repeated one, by an engine's backend
-// (Store.Create) and by RunInline (Store.Begin). Nothing else judges one.
+// This file is the one decision of what a start of a child does: a first start
+// and a repeated one, by an engine's backend (Store.Create) and by RunInline
+// (Store.Begin). Nothing else judges one.
 
 // PrunedChild is what a kept key says of a child whose run was pruned.
 type PrunedChild struct {
@@ -94,13 +94,14 @@ func (c *childStart) link(st *RunState) error {
 	return nil
 }
 
-// Row 1.
+// startedHere is row 1: the child belongs to this very call already.
 func (c *childStart) startedHere() bool {
 	return c.st != nil && c.st.Parent != nil && c.st.Parent.Address == c.req.Parent.Address
 }
 
-// Row 2. The mark names the call by its address, which holds the parent's
-// instance (its generation) and attempt, so another attempt's never counts.
+// answered is row 2: the call was told before that nothing starts. The mark
+// names the call by its address, which holds the parent's instance (its
+// generation) and attempt, so another attempt's never counts.
 func (c *childStart) answered() bool { return c.parent.Delivered[c.mark()] }
 
 func (c *childStart) mark() string { return c.req.Parent.Address + "~unstarted/" + c.req.Key }
@@ -110,7 +111,8 @@ func (c *childStart) unstarted() error {
 	return nil
 }
 
-// Row 3. An attempt whose lease ran out is over: its worker is dead.
+// stopping is row 3: the child has not ended. An attempt whose lease ran out is
+// over: its worker is dead.
 func (c *childStart) stopping() bool {
 	return c.st != nil && c.st.Status == RunRunning && !c.req.LeaseOver
 }
@@ -124,7 +126,8 @@ func (c *childStart) askToStop() error {
 	return nil
 }
 
-// Row 4. The child's place in the parent is this call from now on.
+// keptDone is row 4: the reset keeps a child that ended done. The child's place
+// in the parent is this call from now on.
 func (c *childStart) keptDone() bool {
 	return c.st != nil && c.req.KeepDone && c.st.Status == RunDone
 }
@@ -136,8 +139,9 @@ func (c *childStart) deliverKept() error {
 	return deliverEnd(c.tx, c.st, c.req.Now)
 }
 
-// Row 5. The call is linked to the run that is gone, so every rule that reads
-// the call's children meets it, and takes it for one whose effects may stand.
+// endMissing is row 5: the child was pruned. The call is linked to the run that
+// is gone, so every rule that reads the call's children meets it, and takes it
+// for one whose effects may stand.
 func (c *childStart) endMissing() error {
 	p := c.req.Pruned
 	return c.endUnstarted(stub{run: p.Run}, &SavedError{Code: "notfound",
@@ -161,14 +165,15 @@ func (st *RunState) prunedSignals() *PastState {
 	return nil
 }
 
-// Row 6. The child is not changed: a reset with DropSignals starts it.
+// endLost is row 6: signals the child would need are gone. The child is not
+// changed: a reset with DropSignals starts it.
 func (c *childStart) endLost() error {
 	return c.endUnstarted(stub{run: c.st.Run}, &SavedError{Code: "notfound",
 		Msg: fmt.Sprintf("%v: generation %d of child run %s was pruned with the signals it took, so it cannot start again as it ran: reset with DropSignals",
 			ErrNotFound, c.st.prunedSignals().Generation, c.st.Run)})
 }
 
-// Row 7: the child starts again, and when the start is refused its new
+// again is row 7: the child starts again, and when the start is refused its new
 // attempt ends in the same write, before a body runs.
 func (c *childStart) again() error {
 	if err := c.settleVersion(); err != nil {
@@ -194,10 +199,11 @@ func (c *childStart) again() error {
 	return deliverEnd(c.tx, c.st, c.req.Now)
 }
 
-// Row 8. Nothing was ever sent under this key: a definite no.
+// endRefused is row 8: the start is refused and there is no child. Nothing was
+// ever sent under this key: a definite no.
 func (c *childStart) endRefused() error { return c.endUnstarted(stub{definite: true}, c.req.Refused) }
 
-// Row 9.
+// create is row 9: the child is new.
 func (c *childStart) create() error {
 	if err := c.settleVersion(); err != nil {
 		return err

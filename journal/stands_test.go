@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The matrix of "what may stand" (design 4.7): every kind of effect in every
+// The matrix of "what may stand": every kind of effect in every
 // state, in the child and in a child of it, in its last attempt, an earlier
 // one and an ended generation, as each reader of it answers.
 
@@ -46,10 +46,10 @@ func (c standCase) exists() bool {
 	return true
 }
 
-// standAnswers are what the design says.
+// standAnswers are what each reader must answer.
 type standAnswers struct{ definite, left, notes string }
 
-func (c standCase) design() standAnswers {
+func (c standCase) wanted() standAnswers {
 	yes := func(b bool) string { return map[bool]string{true: "yes", false: "no"}[b] }
 	stands := c.kind != "read-only" && (c.state == "done" || c.state == "unknown" || c.state == "live" ||
 		c.state == "unknown, then no" && !strings.HasPrefix(c.kind, "keyed"))
@@ -232,12 +232,12 @@ func TestWhatStands(t *testing.T) {
 					if !c.exists() {
 						continue
 					}
-					got, want := c.answers(t), c.design()
+					got, want := c.answers(t), c.wanted()
 					for _, x := range []struct{ reader, got, want string }{{"definite no", got.definite, want.definite}, {"left after a compensation", got.left, want.left}, {"NextKey names it", got.notes, want.notes}} {
 						asked++
 						if x.got != x.want {
 							wrong[x.reader]++
-							t.Errorf("%s: %s: %s, the design says %s", c, x.reader, x.got, x.want)
+							t.Errorf("%s: %s: %s, want %s", c, x.reader, x.got, x.want)
 						}
 					}
 				}

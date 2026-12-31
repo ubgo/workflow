@@ -8,7 +8,7 @@ import (
 )
 
 // What a plan and a page tell of what a call leaves behind when it is made with
-// another input (design 4.7, "Another input is no question").
+// another input: nobody is asked about it.
 
 // The plan names what stands of the child, and before it each run that may still
 // act, whatever saved it has.

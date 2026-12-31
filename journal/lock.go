@@ -49,7 +49,7 @@ type BeginRequest struct {
 	Operator bool
 	// Inline marks a pass of RunInline. While one such pass of this process
 	// holds a run, another is refused with ErrLeaseLost: the second would run
-	// the calls of the first beside it (design question 40).
+	// the calls of the first beside it.
 	Inline bool
 	// Parent is set for a child run: the call that starts it. For a call made
 	// again this is how the child starts again: its next attempt, from its

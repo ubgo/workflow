@@ -46,7 +46,7 @@ type PastState struct {
 	Offerable bool `json:"offerable,omitempty"`
 	// The body that ran in the stretch: its key, how it ended, whether every
 	// try of it that may have acted read the key, and whether it saved a call
-	// that runs or waits (trace.go).
+	// that runs or waits.
 	BodyKey   string    `json:"bodyKey,omitempty"`
 	BodyEnd   BodyEnd   `json:"bodyEnd,omitempty"`
 	BodyKeyed bool      `json:"bodyKeyed,omitempty"`
@@ -130,7 +130,7 @@ type RunState struct {
 	Refused     bool                   `json:"refused,omitempty"` // failed: its parent's call asked again and the start was refused, so no body ran
 	BodyErrs    []SavedError           `json:"bodyErrs,omitempty"`
 	LastPass    time.Time              `json:"lastPass,omitzero"`  // when its last pass ended, or its worker was found dead: it did nothing since
-	Accepted    map[RunID]string       `json:"accepted,omitempty"` // replaced child: what stood of it when an operator said to make it again (judge.go)
+	Accepted    map[RunID]string       `json:"accepted,omitempty"` // replaced child: what stood of it when an operator said to make it again (saveAcceptance)
 	Declines    map[string]int         `json:"declines,omitempty"`
 	KeepDone    bool                   `json:"keepDone,omitempty"`
 	DropSignals bool                   `json:"dropSignals,omitempty"`
@@ -144,8 +144,8 @@ type RunState struct {
 	Groups      map[string]*GroupState `json:"groups,omitempty"`    // by the key of the Call or Spawn record
 	Children    []ChildLink            `json:"children,omitempty"`
 	Parent      *Parent                `json:"parent,omitempty"`
-	AskedBy     []RunID                `json:"askedBy,omitempty"` // running, and these runs' calls wait for this attempt to end (childstart.go)
-	stub        *stub                  // no run: only the end of a child that is not started (childstart.go)
+	AskedBy     []RunID                `json:"askedBy,omitempty"` // running, and these runs' calls wait for this attempt to end
+	stub        *stub                  // no run: only the end of a child that is not started
 	Calls       map[string]*Stored     `json:"calls,omitempty"` // the current records, by key
 	Signals     []*Stored              `json:"signals,omitempty"`
 	Past        []*PastState           `json:"past,omitempty"`
@@ -160,7 +160,8 @@ type bodyState struct {
 	BodyReclaims int       `json:"bodyReclaims,omitempty"`
 	BodyDefinite bool      `json:"bodyDefinite,omitempty"` // its last try failed with a definite no
 	BodyStarted  time.Time `json:"bodyStarted,omitzero"`
-	// BodyNew: the pass that holds the run set BodyStarted, so it can take it back.
+	// BodyNew: the pass that holds the run set BodyStarted, so it can take it
+	// back.
 	BodyNew bool `json:"bodyNew,omitempty"`
 	// BodyKeyed: a pass that settled read the body's key.
 	BodyKeyed bool `json:"bodyKeyed,omitempty"`

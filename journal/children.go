@@ -234,7 +234,7 @@ func (st *RunState) childEnd() ChildEnd {
 }
 
 // isDefiniteNo reports whether a child that ended without a result is a
-// definite no (design 4.7): its last attempt ended on one, was refused before
+// definite no: its last attempt ended on one, was refused before
 // it began, or was cancelled before its worker began a pass, and nothing any
 // attempt or generation of it did stands or may (View.Stands). A run below it
 // is judged by the record of the call that started it: a Call's answer was
@@ -363,7 +363,7 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 // is withdrawn from its parent first, and will be sent again: once the parent
 // took it, only a reset of the parent helps.
 func resume(tx Tx, st *RunState, now time.Time) error {
-	if st.isPlainJob() { // failed or changed: a job has no saved call to continue over (4.7)
+	if st.isPlainJob() { // failed or changed: a job has no saved call to continue over
 		return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
 	}
 	if err := st.checkResume(readerOf(tx)); err != nil {

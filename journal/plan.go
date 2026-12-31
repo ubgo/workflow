@@ -249,7 +249,7 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 	return out, nil
 }
 
-// childrenOf are all runs ever made for a Call or Spawn (design 4.7): those
+// childrenOf are all runs ever made for a Call or Spawn: those
 // linked to it, and those a call of the same id in an earlier attempt of this
 // generation started for an item or an input the current one has not. The next
 // attempt may ask for any of them again.

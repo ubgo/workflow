@@ -291,8 +291,8 @@ type leftBehind struct {
 }
 
 // childrenLeftBehind are the children the call had in the newest attempt that
-// made it, those that goes holds for.
-// Another input is another request, so nobody is asked (owner, 2026-12-26).
+// made it, those that goes holds for. Another
+// input is another request, so nobody is asked about them.
 func (v View) childrenLeftBehind(read ReadRun, call string, goes func(ChildLink) bool) (leftBehind, error) {
 	for _, s := range v.stretches() {
 		if s.Instance != v.Instance || !slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == call }) {

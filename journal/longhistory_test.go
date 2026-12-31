@@ -11,8 +11,7 @@ import (
 )
 
 // A run whose history grows long gets one line on its page that says so, by its
-// records or by the bytes of its results, long before it stops at its limit
-// (design 5.4).
+// records or by the bytes of its results, long before it stops at its limit.
 func TestALongHistoryIsSaidOnce(t *testing.T) {
 	for _, c := range []struct {
 		name        string

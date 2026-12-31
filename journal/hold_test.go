@@ -36,7 +36,7 @@ func (m *memTable) Run(id journal.RunID) (*journal.RunState, error)           { 
 func (m *memTable) Create(st *journal.RunState) error                         { m.runs[st.Run] = st; return nil }
 
 // An inline Begin whose table panics never leaves the run held by this
-// process (design 4.4, "Host code inside a pass"): the panic goes on, and the
+// process: the panic goes on, and the
 // next pass of this process is not refused as a second live pass.
 func TestBeginThatPanicsGivesTheHoldBack(t *testing.T) {
 	ctx, now := context.Background(), time.Unix(1000, 0)

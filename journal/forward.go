@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// This file is the forward rule (design 4.7, "After a compensation a run only
-// goes forward"): a reset never goes back over a compensation that is done, or
+// This file is the forward rule, that after a compensation a run only
+// goes forward: a reset never goes back over a compensation that is done, or
 // may be. Nothing about it is saved on an effect: the history is the only
 // source. The plan of a reset and the write that starts a child ask it here.
 

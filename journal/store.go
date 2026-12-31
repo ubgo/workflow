@@ -168,7 +168,7 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 	})
 }
 
-// A history of this size gets a line on the run's page (design 5.4): one call of
+// A history of this size gets a line on the run's page: one call of
 // it costs about 40 ms on Postgres, and the run's time grows with the square of
 // its length.
 const (
@@ -350,7 +350,7 @@ func (s *Store) takeForOperator(st *RunState, req BeginRequest) (Begun, error) {
 // worker never saw comes before its status is looked at, and its version before a
 // resume.
 func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error) {
-	if st.Status == RunRunning && req.Inline && req.Parent == nil && s.isHeld(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first (design question 40)
+	if st.Status == RunRunning && req.Inline && req.Parent == nil && s.isHeld(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first
 		return Begun{}, fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
 	}
 	if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
