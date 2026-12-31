@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync/atomic"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -19,18 +20,34 @@ import (
 // writes them, and the renewal of the pass waits for that lock. Between two
 // Creates the pass renews its lease, so a group of any size can be started, and
 // a pass that crashed continues from the children that are saved. A store needs
-// a few milliseconds for a child, more for inputs of megabytes. When 100
-// children take longer than the lease, every pass begins the start again; the
-// log says so (cutOff).
+// a few milliseconds for a child, more for big inputs: those end a part early
+// (startBytes). When one part takes longer than the lease all the same, every pass
+// begins the start again; the log says so (cutOff).
 const startChunk = 100
 
+// startBytes is how many bytes of inputs one Create takes. A child whose own input has
+// more is a part alone, so an input that is too big for its time is the only one that
+// can hold up the start.
+const startBytes = 1 << 20
+
+// partOf is how many of runs the next Create takes: at least one.
+func partOf(runs []backend.NewRun) (n int) {
+	for size := 0; n < min(len(runs), startChunk); n++ {
+		if size += len(runs[n].Input); n > 0 && size > startBytes {
+			break
+		}
+	}
+	return n
+}
+
 // starter starts the children of one pass's Call or Spawn as runs of their
-// own, startChunk to a Create. The backend links each child to its parent's call in
+// own, in parts (partOf). The backend links each child to its parent's call in
 // the write that creates it, and finds the children a call made again
 // already started.
 type starter struct {
 	e      *Engine
 	parent backend.RunRow
+	slow   *atomic.Pointer[slowWrite] // the pass's: where a Create too big for its time is kept
 }
 
 // StartChildren implements journal.Starter.
@@ -50,14 +67,17 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 	}
 	unfitFirst(runs)
 	var stopping string
-	made := 0
-	for part := range slices.Chunk(runs, startChunk) {
+	for made := 0; made < len(runs); {
+		part := runs[made : made+partOf(runs[made:])]
 		if err := ctx.Err(); err != nil {
 			s.cutOff(ctx, err, made, len(runs))
 			return err
 		}
 		cs, err := call(ctx, s.e, "Create", func(ctx context.Context) ([]backend.Created, error) { return s.e.be.Create(ctx, part...) })
 		if err != nil {
+			if errors.Is(err, journal.ErrTooSlow) { // when the pass loses its lease meanwhile, its end says only that
+				s.slow.Store(&slowWrite{err, req.Address.Key})
+			}
 			s.cutOff(ctx, err, made, len(runs))
 			return err
 		}

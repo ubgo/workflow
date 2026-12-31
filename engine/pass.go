@@ -24,7 +24,7 @@ type pass struct {
 	sent  time.Time // when the claim that leased it was sent
 	lease *keeper   // renews its lease until the pass is over
 	body  bodyState
-	slow  atomic.Pointer[slowWrite] // a Put that was too big for its time; nil: none
+	slow  atomic.Pointer[slowWrite] // a write that was too big for its time; nil: none
 }
 
 // bodyState is what a give-back says of the body, in the words of Settlement.
@@ -184,7 +184,7 @@ func (p *pass) request(k *keeper, now time.Time) journal.PassRequest {
 		Grace:           o.grace,
 		Codes:           codesOf(o.codes),
 		Codec:           o.codec,
-		Starter:         &starter{e: p.e, parent: p.c.Row},
+		Starter:         &starter{e: p.e, parent: p.c.Row, slow: &p.slow},
 		DryRun:          p.c.Begun.Dry,
 		CheckGoroutines: o.checkGoroutines || inTest(),
 		MaxReclaims:     o.maxReclaims,

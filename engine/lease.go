@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -38,8 +39,10 @@ type keeper struct {
 	fence    atomic.Pointer[time.Time] // when the pass must have stopped: the loop moves it, the pass reads it
 }
 
-// errLeaseFenced is the cause of a pass the holder stopped itself.
-var errLeaseFenced = errors.New("engine: the lease could not be renewed in time")
+// errLeaseFenced is the cause of a pass the holder stopped itself. It is a deadline
+// that passed: a store that asks why the ctx of its write ended (context.Cause) tells it
+// from a host that stops, though Err is context.Canceled for both.
+var errLeaseFenced = fmt.Errorf("engine: the lease could not be renewed in time: %w", context.DeadlineExceeded)
 
 // keep starts renewing a lease claimed at sent.
 func (e *Engine) keep(ctx context.Context, run workflow.RunID, lease journal.Lease, sent time.Time) *keeper {

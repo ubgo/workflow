@@ -69,10 +69,10 @@ func (p *pass) settleEnd(ctx context.Context, res journal.PassResult, set journa
 	return p.outcome(res, set, cs, stopped)
 }
 
-// slowWrite is a Put that was too big for its time.
+// slowWrite is a Put, or a start of children, that was too big for its time.
 type slowWrite struct {
 	err  error
-	call string // the call whose result it had, "" for none: a reset starts from it by default
+	call string // the call whose result or children it had, "" for none: a reset starts from it by default
 }
 
 // actionSaved is the key of the first Run or Do that recs hold a result of, "" for
@@ -112,7 +112,7 @@ func (p *pass) countSlow(set *journal.Settlement, err error) bool {
 	return true
 }
 
-// settleSlow ends a pass that lost its lease during a Put too big for its time: the
+// settleSlow ends a pass that lost its lease during a write too big for its time: the
 // renewals may have waited behind it. Its token still writes as long as no other
 // worker has the run. It asks for the time once and settles once.
 func (p *pass) settleSlow(ctx context.Context, res journal.PassResult, slow error) passEnd {
