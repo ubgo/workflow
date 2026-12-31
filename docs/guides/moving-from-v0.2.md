@@ -45,7 +45,7 @@ func Welcome(s *Shop) workflow.Flow[Customer, string] {
 }
 ```
 
-The body of the step is the body of the flow. The mail now carries a key: a job has one [`CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) for all its tries, and a mail server that remembers it sends one mail. [`Define`](https://pkg.go.dev/github.com/ubgo/workflow#Define) now takes the name, and the first parameter is a [`workflow.Ctx`](https://pkg.go.dev/github.com/ubgo/workflow#Ctx), which you can still pass to everything that takes a `context.Context`. The input and the output have types from the start to the result, so there are no payload bytes to encode.
+The body of the step is the body of the flow. The mail now gets the job's `CallKey`. [`Define`](https://pkg.go.dev/github.com/ubgo/workflow#Define) now takes the name, and the first parameter is a [`workflow.Ctx`](https://pkg.go.dev/github.com/ubgo/workflow#Ctx), which still passes for a `context.Context`. Input and output are typed from start to result, so there are no payload bytes to encode.
 
 Look at the policy. `Max: 2` counted the retries after the first try; `Attempts: 3` counts all tries. And because this flow makes no saved call, its policy is a [`JobRetry`](https://pkg.go.dev/github.com/ubgo/workflow#JobRetry).
 
@@ -133,7 +133,7 @@ func (s Step[In, Out]) Keyed() bool                                 { return s.k
 func (s Step[In, Out]) Run(ctx context.Context, in In) (Out, error) { return s.run(ctx, in) }
 ```
 
-`After` is now the order of the lines. Two things got simpler: `ship` can use every variable above it, not only the output of `charge`, and the idempotency key for the bank comes from [`CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey). The courier gets one too, which the old step did not send. If the courier is busy, only `ship` is tried again, as before. [`Retry`](https://pkg.go.dev/github.com/ubgo/workflow#Retry) on `Define` is the default for every call of the flow.
+`After` is now the order of the lines. Two things got simpler: `ship` can use every variable above it, not only the output of `charge`, and the idempotency key for the bank and the courier comes from [`CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey). If the courier is busy, only `ship` is tried again, as before. [`Retry`](https://pkg.go.dev/github.com/ubgo/workflow#Retry) on `Define` is the default for every call of the flow.
 
 Steps with no `After` ran at the same time in v0.2. Lines run one after another. Where the time matters, use [`workflow.Go`](https://pkg.go.dev/github.com/ubgo/workflow#Go), see [Determinism](../concepts/determinism.md#work-side-by-side).
 
