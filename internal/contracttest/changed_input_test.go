@@ -79,11 +79,12 @@ func TestARefusedChargeOfAnotherAmountIsNoPlainNo(t *testing.T) {
 				if got := workflow.IsPermanent(heard); got != c.plain {
 					t.Errorf("the flow hears a plain no: %v, want %v: %v", got, c.plain, heard)
 				}
+				says := c.says
 				if inChild {
-					c.says = strings.Replace(c.says, "sent it with another input and got no answer", "started it with another input, and work of that run stands or may", 1)
+					says = strings.Replace(says, "sent it with another input and got no answer", "started it with another input, and work of that run stands or may", 1)
 				}
-				if !strings.Contains(heard.Error(), c.says) {
-					t.Errorf("the flow reads %q, want it to say %q", heard, c.says)
+				if !strings.Contains(heard.Error(), says) {
+					t.Errorf("the flow reads %q, want it to say %q", heard, says)
 				}
 
 				v, err := st.View(bg, "r")
