@@ -35,10 +35,11 @@ const (
 const startBytes = 1 << 20
 
 // partSize is how many children the Create after one of n takes, which took so long: twice
-// as many while a part needs less than a thirtieth of the lease, so that one on a store
-// that turns five times slower still ends within a third of it. Else it begins again with
-// the least. So it does after a part that found children there, or ones that cannot
-// start: they cost little, and say nothing of what a new one takes.
+// as many after one under a thirtieth of the lease, as many after one under a tenth, so
+// that a part on a store that turns three times slower still ends within a third of it.
+// After a slower one it begins again with the least. So it does after a part that found
+// children there, or ones that cannot start: they cost little, and say nothing of what a
+// new one takes.
 func partSize(n int, took, lease time.Duration, cs []backend.Created) int {
 	made := func(c backend.Created) bool { return !c.Existing && !c.Unstarted && !c.Stopping }
 	for _, c := range cs {
@@ -46,10 +47,13 @@ func partSize(n int, took, lease time.Duration, cs []backend.Created) int {
 			return startChunk
 		}
 	}
-	if took >= lease/30 {
+	switch {
+	case took >= lease/10:
 		return startChunk
+	case took < lease/30:
+		n = min(2*n, startChunkMost)
 	}
-	return max(startChunk, min(2*n, startChunkMost)) // n is small when its inputs were big
+	return max(startChunk, n) // n is small when its inputs were big
 }
 
 // partOf is how many of runs the next Create takes: at least one, and at most so many.

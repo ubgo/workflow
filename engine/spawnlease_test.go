@@ -163,17 +163,15 @@ func spawned(r *rig, be *slowCreate, n int, took func(part int) time.Duration) [
 	return parts
 }
 
-// On a store that is fast the parts of a group grow, up to 500 children. After one that
-// took a thirtieth of the lease they begin with 100 again.
+// On a store that is fast the parts of a group grow, up to 500 children. They keep their
+// size after one that took a thirtieth of the lease, and begin with 100 again after one
+// that took a tenth.
 func TestThePartsOfAGroupGrowWhileTheStoreIsFast(t *testing.T) {
 	r := newFakeRig(t)
 	parts := spawned(r, &slowCreate{Backend: r.be}, 2500, func(part int) time.Duration {
-		if part == 5 {
-			return time.Second
-		}
-		return 900 * time.Millisecond
+		return map[int]time.Duration{1: 990 * time.Millisecond, 2: time.Second, 4: 2990 * time.Millisecond, 5: 3 * time.Second}[part]
 	})
-	if want := []int{100, 200, 400, 500, 500, 100, 200, 400, 100}; !slices.Equal(parts, want) {
+	if want := []int{100, 200, 200, 400, 400, 100, 200, 400, 500}; !slices.Equal(parts, want) {
 		t.Errorf("the group started in parts of %v, want %v", parts, want)
 	}
 }
