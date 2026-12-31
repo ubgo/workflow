@@ -189,8 +189,9 @@ func runIndexes() []decl.Index {
 		// Ended runs are not in it, nor are those that only a signal makes due.
 		decl.Ix("queue", "needs", "flow", "rank", "pin", "claim_at", "id").Where("claim_at"),
 		// Versions: the runs that have not ended, by flow and pin. The status
-		// comes first, so ended runs are never read.
-		decl.Ix("status", "flow", "pin", "id"),
+		// comes first, so ended runs are never read, and the two times are in it, so
+		// the row of a sleeping run is not read either.
+		decl.Ix("status", "flow", "pin", "id", "wake_at", "due_at"),
 		// A pause of a queue: its runs that have not ended.
 		decl.Ix("queue", "status"),
 		// The first waiters of a limit key in each part, in the order of the

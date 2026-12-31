@@ -120,13 +120,15 @@ func (f *flowRow) serving(nodes []nodeRow, now time.Time) []backend.ServedFlow {
 }
 
 // versionsSQL counts the runs of each version that have not ended. Its arguments
-// are the status failed, the status changed and the time now.
+// are the status failed, the status changed and the time now. Each worker asks this
+// every few minutes, so it reads the index of the status alone: a column that is not in
+// that index would cost a read of each run that sleeps. A pruned run has ended.
 var versionsSQL = `SELECT flow, pin, COUNT(*),
 		SUM(CASE WHEN status = ? THEN 1 ELSE 0 END),
 		SUM(CASE WHEN status = ? THEN 1 ELSE 0 END),
 		MIN(CASE WHEN wake_at <= ? THEN due_at END)
 	FROM {runs}
-	WHERE status IN ` + unendedStatuses + ` AND pruned = 0
+	WHERE status IN ` + unendedStatuses + `
 	GROUP BY flow, pin
 	ORDER BY flow, pin`
 

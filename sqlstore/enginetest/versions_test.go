@@ -2,7 +2,11 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +16,7 @@ import (
 )
 
 // TestMeasureVersionsWalksNoEndedRuns: Versions counts the runs not ended through
-// the index (status, flow, pin), so ended runs, however many, add nothing to its
+// the index that begins with status, flow and pin, so ended runs, however many, add nothing to its
 // cost: a negated status would walk every row. Measured at 100,000 rows with
 // WFTEST_MEASURE set.
 func TestMeasureVersionsWalksNoEndedRuns(t *testing.T) {
@@ -44,6 +48,61 @@ func TestMeasureVersionsWalksNoEndedRuns(t *testing.T) {
 			t.Fatalf("Versions beside %d ended runs took %s, against %s beside one", n+1, backlog, base)
 		}
 	})
+}
+
+// TestVersionsReadsNoSleepingRun: every worker asks Versions every few minutes, so it
+// takes its counts from an index and reads the row of no run, however many sleep. The
+// plan is that of the statement the store really sent, with fresh statistics.
+func TestVersionsReadsNoSleepingRun(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newPruneRig(t, e)
+		const n = 5_000
+		sleepers(t, e, r, n)
+		var sent []sentQuery
+		be := watchedStore(t, e, r.s, r.loc, &faults{seen: func(q string, args []driver.NamedValue) {
+			s := sentQuery{q: q}
+			for _, a := range args {
+				s.args = append(s.args, a.Value)
+			}
+			sent = append(sent, s)
+		}})
+		vs, err := be.Versions(r.ctx)
+		if err != nil || len(vs) != 1 || vs[0].Runs != n || !vs[0].OldestDue.IsZero() {
+			t.Fatalf("versions: %+v, %v; want one with %d runs and none due", vs, err, n)
+		}
+		i := slices.IndexFunc(sent, func(s sentQuery) bool { return strings.Contains(s.q, "GROUP BY flow, pin") })
+		if i < 0 {
+			t.Fatal("the store sent no statement that counts")
+		}
+		_, plan := badPlan(t, e, r.s.DB(), e.Table(r.loc, "runs"), "", sent[i])
+		want := "COVERING INDEX"
+		if e.Name == "postgres" {
+			want = "Index Only Scan"
+		}
+		if !strings.Contains(plan, want) {
+			t.Errorf("no %q in the plan of\n%s\n%s", want, sent[i].q, plan)
+		}
+	})
+}
+
+// sleepers puts n runs into the store that sleep for a hundred years, by any clock,
+// beside one that ended, and gives the planner fresh statistics.
+func sleepers(t *testing.T, e enginetest.Engine, r *pruneRig, n int) {
+	t.Helper()
+	runs, db := e.Table(r.loc, "runs"), r.s.DB()
+	cloneRun(t, r.s, runs, string(r.done("", false)), n)
+	at := strconv.FormatInt(r.clk.Now().AddDate(100, 0, 0).UnixNano(), 10)
+	stats := "ANALYZE"
+	if e.Name == "postgres" {
+		stats = "VACUUM ANALYZE " + runs
+	}
+	for _, q := range []string{"UPDATE " + runs + " SET status = 'waiting', wake_at = " + at + ", claim_at = " + at + ", due_at = " + at + " WHERE id LIKE 'c%'", stats} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.SetMaxIdleConns(0) // a connection to SQLite reads the statistics when it opens
+	db.SetMaxIdleConns(2)
 }
 
 // allNamed fails the test when a run has a limit row and its named column says
