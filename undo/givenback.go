@@ -15,16 +15,34 @@ type GivenBack struct {
 	// generation.
 	Action string `json:"action,omitempty"`
 
-	// By is the call that gave it back, by its name: "refund#0". When several did, it is
-	// the newest one that is known to be done.
+	// By is the call that gave it back, by its name, as Skip takes it: "refund#0", or
+	// "a1/refund#0" when an earlier attempt made it. When several did, it is the newest
+	// one that is known to be done.
 	By string `json:"by"`
 }
 
 // noteGivenBack notes that the flow gave back what is named path, unless Skip names it.
 func (p *planner) noteGivenBack(path, action string, c compensation) {
 	if !p.skip[path] {
-		p.givenBack = append(p.givenBack, GivenBack{Key: path, Action: action, By: c.by})
+		p.givenBack = append(p.givenBack, GivenBack{Key: path, Action: action, By: p.nameOf(c.call)})
 	}
+}
+
+// nameOf is the name of a call that gave something back, as Skip takes it. It is of a run
+// that is planned already: the run of the effect, or one above it. It
+// is "" for no call.
+func (p *planner) nameOf(c journal.CallPlace) string {
+	r, ok := p.runNames[c.Run]
+	if !ok {
+		return ""
+	}
+	return r.prefix + r.namer.name(c.Generation, c.Attempt, c.Key)
+}
+
+// runNames names the calls of one run in the whole plan.
+type runNames struct {
+	prefix string // before the name of each: "" in the target, "pay#0/" in a child
+	namer  callNamer
 }
 
 // noteGivenBackByName notes the Runs and the bodies of v that its flow, or one above it,

@@ -51,6 +51,7 @@ type compensation struct {
 	first  time.Time // when it was first made
 	last   time.Time // the latest that a try of it can have been at work
 	where  int       // the generation it was made in
+	try    int       // the attempt it was made in
 	// firstSeq is the number of the record that first made it: the numbers of a
 	// run only go up, over its attempts too.
 	firstSeq int64
@@ -86,7 +87,7 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 			if !r.MayHaveGivenBack() || !count(r, s) || r.Status != StatusDone && !r.canHaveHappened(s, no) {
 				continue
 			}
-			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation}
+			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation, try: max(s.Attempt, 1)}
 			if r.Status == StatusDone {
 				u.state = UndoneDone
 			}
@@ -293,13 +294,32 @@ type compensationClaim struct {
 	// flow that made the compensation. That flow heard of a failure, and not of a result,
 	// so it may have given back all that stood below the call.
 	ofFailed bool
-	by       string // the call that is the compensation
-	lastBy   string // the call that was made at lastMade
+	by       compensatingCall // the call that is the compensation
+	lastBy   compensatingCall // the call that was made at lastMade
 	// behind is a claim from further above. Whoever made it may have been told of what this
 	// claim does not speak for, by a result or an error, and may have given that back. It is
 	// never sure. nil: none, as always with inherited, where the whole run is judged with
 	// what it undid.
 	behind *compensationClaim
+}
+
+// CallPlace is where a call was made: its key alone may be that of several.
+type CallPlace struct {
+	Run                 RunID
+	Generation, Attempt int // from 1
+	Key                 string
+}
+
+// compensatingCall is a call that gave something back: its path, for a message, and
+// where it is.
+type compensatingCall struct {
+	path string
+	at   CallPlace
+}
+
+// callOf is the call of the run that is compensation u.
+func (v View) callOf(u compensation) compensatingCall {
+	return compensatingCall{CallName(v.highestGeneration(), u.where, u.Key), CallPlace{v.Run, u.where, u.try, u.Key}}
 }
 
 // forEffect is the nearest claim that may hold for effect s of run v, of this one and
@@ -372,14 +392,14 @@ func (v View) childrenBegan() map[RunID]time.Time {
 func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
 	for _, u := range v.compensationsOf(r, s) {
 		if !w.made || u.first.After(w.lastMade) {
-			w.lastMade, w.lastBy = u.first, CallName(v.highestGeneration(), u.where, u.Key)
+			w.lastMade, w.lastBy = u.first, v.callOf(u)
 		}
 		if !w.made || u.first.Before(w.firstMade) {
 			w.firstMade = u.first
 		}
 		w.over = latest(w.over, u.last)
 		if !w.made || u.state == UndoneUnknown && !w.uncertain {
-			w.by = CallName(v.highestGeneration(), u.where, u.Key)
+			w.by = v.callOf(u)
 		}
 		w.ofFailed = w.ofFailed || u.ofFailed
 		w.made, w.uncertain = true, w.uncertain || u.state == UndoneUnknown

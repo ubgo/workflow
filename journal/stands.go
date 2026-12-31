@@ -244,8 +244,9 @@ type Standing struct {
 	// Word is what the compensation that covers it did, its own or one of a call
 	// above: UndoneDone (it was given back), UndoneUnknown (nobody knows), or ""
 	// when none covers it.
-	Word Undone
-	By   string // the call that is that compensation, by its path; "" without a Word, and for a pruned generation of which nothing was left
+	Word   Undone
+	By     string    // the call that is that compensation, by its path; "" without a Word, and for a pruned generation of which nothing was left
+	ByCall CallPlace // where the call By is, zero when By is ""
 }
 
 // Standings calls yield for all that stands or may in the run and in every run
@@ -366,9 +367,9 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 		case s.Pruned && s.GivenBack:
 			x.Word = UndoneDone
 		case c.uncertain:
-			x.Word, x.By = UndoneUnknown, c.by
+			x.Word, x.By, x.ByCall = UndoneUnknown, c.by.path, c.by.at
 		case c.made:
-			x.Word, x.By = UndoneDone, c.by
+			x.Word, x.By, x.ByCall = UndoneDone, c.by.path, c.by.at
 		}
 		if err := w.yield(x); err != nil {
 			return err
@@ -398,7 +399,7 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 			own.behind = &above
 		}
 		if at != "" {
-			own.by, own.lastBy = at+"/"+own.by, at+"/"+own.lastBy
+			own.by.path, own.lastBy.path = at+"/"+own.by.path, at+"/"+own.lastBy.path
 		}
 		return own
 	case !above.made || above.inherited:

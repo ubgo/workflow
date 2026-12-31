@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -126,6 +127,61 @@ func TestWhatWasGivenBackIsNamedOnce(t *testing.T) {
 			plan, err := undo.Plan(context.Background(), store, "order", nil)
 			if err != nil || len(plan.Effects) != 0 || !slices.Equal(plan.GivenBack, []undo.GivenBack{c.want}) {
 				t.Errorf("the plan is %+v (%v), want %+v given back and nothing else", plan, err, c.want)
+			}
+		})
+	}
+}
+
+// The call that gave something back has the name that Skip takes: whole, for the work of
+// a Spawn's child, and with its attempt, for a call that a reset moved.
+func TestTheCallThatGaveBackHasANameForSkip(t *testing.T) {
+	ctx := context.Background()
+	charge, refund := act{name: "charge", keyed: true, book: &book{}}, act{name: "refund", keyed: true}
+	month := workflow.Define("month", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		made, _ := workflow.LastCall(ctx)
+		return workflow.Do(workflow.Compensating(ctx, made), "refund", refund, in)
+	})
+	year := workflow.Define("year", func(ctx workflow.Ctx, in string) (string, error) {
+		g, err := workflow.Spawn(ctx, "month", month, []string{"may", "june"})
+		if err != nil {
+			return "", err
+		}
+		_, err = workflow.Wait(ctx, "all", g.Done())
+		return in, err
+	})
+	spawned := newStore()
+	if _, err := workflow.RunInline(ctx, year, "2027", workflow.Store(spawned), workflow.RunIDOf("run")); err != nil {
+		t.Fatal(err)
+	}
+
+	order := ended("run")
+	order.Attempt = 2
+	order.Past = []journal.Stretch{{Instance: "run", Generation: 1, Attempt: 1, Called: true, Records: []journal.Record{did("run", "charge", "done", 1), giveBack("run", "charge", "done", 2)}}}
+	reset := views{runs: map[journal.RunID]journal.View{"run": order}}
+
+	for name, c := range map[string]struct {
+		store journal.InlineStore
+		n     int
+		by    func(key string) string // the name of the refund, from that of the charge
+	}{
+		"children of a Spawn": {spawned, 2, func(key string) string { return strings.TrimSuffix(key, "charge#0") + "refund#0" }},
+		"an older attempt":    {reset, 1, func(string) string { return "a1/refund-charge#0" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan, err := undo.Plan(ctx, c.store, "run", actions(t, charge))
+			if err != nil || len(plan.GivenBack) != c.n {
+				t.Fatalf("the plan has %+v given back (%v), want %d", plan.GivenBack, err, c.n)
+			}
+			for _, g := range plan.GivenBack {
+				if want := c.by(g.Key); g.By != want {
+					t.Errorf("%s was given back by %s, want %s", g.Key, g.By, want)
+				}
+				if _, err := undo.Plan(ctx, c.store, "run", actions(t, charge), undo.Skip(g.Key, g.By)); err != nil {
+					t.Errorf("Skip takes %s and %s: %v", g.Key, g.By, err)
+				}
 			}
 		})
 	}

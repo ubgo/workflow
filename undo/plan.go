@@ -73,6 +73,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		problems:      map[string]string{},
 		planned:       map[journal.RunID]bool{target: true},
 		digests:       digests,
+		runNames:      map[journal.RunID]runNames{},
 	}
 	effects, err := p.walk(v, "")
 	if err != nil {
@@ -118,8 +119,9 @@ type planner struct {
 	store         journal.InlineStore
 	byName        map[string]Action
 	skip          map[string]bool
-	names         map[string]bool        // what Skip may name, found so far
-	planned       map[journal.RunID]bool // the target and each child reached so far
+	names         map[string]bool            // what Skip may name, found so far
+	runNames      map[journal.RunID]runNames // how the calls of each run walked so far are named
+	planned       map[journal.RunID]bool     // the target and each child reached so far
 	digests       runDigests
 	problems      map[string]string // why each effect is not covered, by its name
 	passed        []string          // the Runs passed over
@@ -167,6 +169,7 @@ type runPlanner struct {
 // walk plans one run: its own Do effects and, at the place of the Call or
 // Spawn that started them, its children's.
 func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
+	p.runNames[v.Run] = runNames{prefix, namerFor(v)}
 	p.refuseMissingGenerations(v, prefix)
 	w := &runPlanner{planner: p, view: v, prefix: prefix, calls: p.records(v)}
 	w.noteNames()

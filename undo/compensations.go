@@ -26,10 +26,12 @@ type effectPlace struct {
 // Call above; "" when none covers it.
 type compensations map[effectPlace]compensation
 
-// compensation is what became of one, and the call that is it, by its path.
+// compensation is what became of one, and the call that is it: by its path, for a
+// message, and where it is.
 type compensation struct {
 	state journal.Undone
 	by    string
+	call  journal.CallPlace
 }
 
 // of is what became of the compensation of the effect at that place.
@@ -42,7 +44,7 @@ func readCompensations(read journal.ReadRun, run journal.RunID) (compensations, 
 	c := compensations{}
 	err := journal.Standings(read, run, func(s journal.Standing) error {
 		if !s.Live && !s.Gone {
-			c[effectPlace{s.Run, s.Generation, s.Attempt, s.Record.Key}] = compensation{s.Word, s.By}
+			c[effectPlace{s.Run, s.Generation, s.Attempt, s.Record.Key}] = compensation{s.Word, s.By, s.ByCall}
 		}
 		return nil
 	})
