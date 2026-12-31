@@ -415,6 +415,11 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // that looks and ends done, or a Do that is not ReadOnly. With the look alone a run that
 // ends on a permanent error says "not given back", and undo.Run undoes the work once more.
 //
+// One linked call that is done speaks for the whole effect, also when another one for it
+// was refused: a card that refuses a refund which is then paid by bank looks the same as
+// the second part of a refund that failed. So a refund in parts belongs in one action,
+// which returns an error until all of it is back.
+//
 // A flow that gives several things back decides what a failure among them does:
 //
 //   - It stops there and returns the error. A reset from the failed call then makes

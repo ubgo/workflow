@@ -72,6 +72,11 @@ func (c compensations) checkAncestors(read journal.ReadRun, target, top journal.
 // namesOfStanding names, as the run page does, what v did or may have done in any
 // kept attempt and generation, that is wanted and was not given back. key is the
 // call or the body it was done in.
+//
+// It does not look at Stand.Reached, as the error of a run does. That a later attempt
+// ran the same body again says that the work was done then, and not that it was done
+// once: what a body does outside a saved call has no key that would make two of them
+// one. No undo can take it back either. So a person is asked about each attempt.
 func (p *planner) namesOfStanding(v journal.View, wanted func(journal.Stand) bool, key func(journal.Stand) string) (names []string) {
 	callNames := namerFor(v)
 	for _, s := range v.Stands() {

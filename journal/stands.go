@@ -25,7 +25,8 @@ type Stand struct {
 	Record Record
 	// Done: it happened. Else nobody knows whether it did.
 	Done bool
-	// GivenBack: it was compensated, and every compensation of it is known done. Of a
+	// GivenBack: it was compensated: one compensation of it is done, and none is in
+	// doubt. One that was refused does not count, so it says nothing of a part. Of a
 	// pruned generation: nothing of it was left when it was pruned.
 	GivenBack bool
 	// Reached: a later attempt sent the same request again under the same key with the
@@ -129,8 +130,8 @@ func (v View) Stands() []Stand {
 	return out
 }
 
-// isGivenBack reports whether an effect of a stretch was: every compensation of
-// it is known done.
+// isGivenBack reports whether an effect of a stretch was: one compensation
+// of it is done, and none is in doubt.
 func (v View) isGivenBack(r Record, s Stretch) bool {
 	w := v.claimOn(r, s)
 	return w.made && !w.uncertain

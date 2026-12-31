@@ -137,7 +137,7 @@ For many runs, do not name each mail. Give the mail action an `Undo` that return
 ## What is counted
 
 - **Every finished `Do`**, also those of child runs and those from before a reset.
-- **Not what the flow gave back itself.** If the flow linked a refund to its charge with `Compensating`, and the refund is done, the charge is left alone. If one refund of several failed for good, and the others are done, `undo` makes just the one that is left.
+- **Not what the flow gave back itself.** If the flow linked a refund to its charge with `Compensating`, and the refund is done, the charge is left alone. If a flow gave back several charges, each with a refund of its own, and one refund failed for good, `undo` makes just that one. But one linked refund that is done speaks for the whole charge. When the flow gives 60 of 100 euros back in one call and 40 in another, and the second is refused, `undo` passes over the charge, and nothing names the 40. So make a refund in parts in one action, which returns an error until all of it is back.
 - **Not a `workflow.Run`.** It is a plain function and has no undo. The result lists such calls in `Passed`. Read that list. Work that touches the outside belongs in an action, and this is one of the reasons.
 
 ## When it refuses
@@ -148,9 +148,11 @@ For many runs, do not name each mail. Give the mail action an `Undo` that return
 | not covered, `nobody knows whether it happened` | the call failed without a clear no, or its worker crashed | reset the run from there if the call sends a key, so that it asks again. Or ask the other side, then `Skip` it |
 | not covered, `refund#0 may have given it back` | that call gave back the child's `Call`, and nobody can say whether it was for this charge too. The text also names the child's own refund when that was refused | look at the provider for this charge. Give it back by hand if it still stands, then `Skip` it |
 | misuse, `Skip names …` | no effect of the run has that name | take the name from the list in the error, or from `Plan` |
-| not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")`. After a reset of a job, `Skip` each attempt that the error names |
+| not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")`. After a reset, `Skip` each attempt that this error names. |
 | `ErrMisuse`, not stopped | the run is still working | let it end, or cancel it and wait until it has stopped. Then undo. [What to do first](#before-you-undo) says which |
 | `ErrMisuse`, a child | its parent may have given back the same thing | undo the topmost run |
+
+The run's own error may name fewer attempts than `undo` does: it leaves out one whose code ran again later. `undo` asks about each, because work outside a saved call has no key, so it may have been done each time.
 
 A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call first. A child of a `Spawn` has its item in between, and a run that used `ContinueAsNew` has the generation in front: `g3/month#0/<hash>#0/charge#0`. Take names from the refusal, not from memory. A reset can change them.
 
