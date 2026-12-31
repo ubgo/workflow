@@ -343,6 +343,7 @@ func resetFromOnRunInline(s *suite) {
 // resetChildCases reset a run over its children.
 var resetChildCases = []suiteCase{
 	{"a parent's reset starts the same child again, its keyed calls deduped", parentResetStartsTheSameChild},
+	{"the plan of a run that nothing changed has one mark, also from a store opened anew", unchangedRunHasOneMark},
 	{"a call declined in a child has a new key when the child starts again", declinedCallInAChildHasANewKey},
 	{"another input makes another child", anotherInputMakesAnotherChild},
 	{"a Spawn made again names each child by its item", spawnMadeAgainNamesChildrenByItem},
@@ -350,6 +351,28 @@ var resetChildCases = []suiteCase{
 	{"a parent's reset cancels live children, and an old end never reaches the new wait", parentResetCancelsLiveChildren},
 	{"a reset from after a Spawn keeps its group open", resetAfterASpawnKeepsItsGroup},
 	{"a child is reset alone only while its parent has not taken its end", childIsResetAloneBeforeItsEndIsTaken},
+}
+
+// unchangedRunHasOneMark: an order called a child that paid and then failed. Nobody
+// touches it, so each plan of a reset has the same mark, or an operator who took time to
+// read would be refused for nothing.
+func unchangedRunHasOneMark(s *suite) {
+	s.world.failNext("label", errBoom)
+	child := s.payFlow()
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "pay", child, in) })
+	stops(s, fl, "o", "42", workflow.StatusFailed)
+	marks := map[string]bool{}
+	for range 3 {
+		for _, req := range []journal.ResetRequest{{From: "pay#0"}, {From: "pay#0", NextKey: []string{"pay#0"}}} {
+			p, err := journal.PlanReset(s.view("o"), req, s.read)
+			if err != nil || p.Mark == "" {
+				s.Fatalf("the plan has the mark %q: %v", p.Mark, err)
+			}
+			marks[p.Mark] = true
+		}
+		s.reopen()
+	}
+	s.equal("the marks of two requests, each planned three times", len(marks), 2)
 }
 
 func parentResetStartsTheSameChild(s *suite) {

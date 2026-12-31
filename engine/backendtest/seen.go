@@ -17,18 +17,20 @@ func resetSeen(t *testing.T, h Harness) {
 	charge.Kind, charge.Request, charge.Keyed = journal.KindDo, "kid/charge", true
 	look := rec("look#0", journal.StatusDone)
 	look.ReadOnly = true
+	sameChild := journal.ResetRequest{From: "pay#0"}
+	newChild := journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}
 	for name, c := range map[string]struct {
 		puts    []journal.Record // what the child saves between the plan and the reset
 		ends    bool             // and then it ends
 		req     journal.ResetRequest
 		refused bool
 	}{
-		"nothing happened":               {req: journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}},
-		"the child only looked":          {puts: []journal.Record{look}, req: journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}},
-		"it charged and still runs":      {puts: []journal.Record{charge}, req: journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}, refused: true},
-		"it charged and ended":           {puts: []journal.Record{charge}, ends: true, req: journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}, refused: true},
-		"it starts again, and charged":   {puts: []journal.Record{charge}, ends: true, req: journal.ResetRequest{From: "pay#0"}, refused: true},
-		"it starts again, and is as was": {req: journal.ResetRequest{From: "pay#0"}},
+		"nothing happened":               {req: newChild},
+		"the child only looked":          {puts: []journal.Record{look}, req: newChild},
+		"it charged and still runs":      {puts: []journal.Record{charge}, req: newChild, refused: true},
+		"it charged and ended":           {puts: []journal.Record{charge}, ends: true, req: newChild, refused: true},
+		"it starts again, and charged":   {puts: []journal.Record{charge}, ends: true, req: sameChild, refused: true},
+		"it starts again, and is as was": {req: sameChild},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, h)
