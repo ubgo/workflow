@@ -25,7 +25,7 @@ func TestConcurrentWriters(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				w := at.Add(time.Duration(i) * time.Second)
-				errs <- s.PutRun(ctx, recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusRunning, At: w, Labels: map[string]string{"n": fmt.Sprint(i)}})
+				errs <- s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusRunning, At: w, Labels: map[string]string{"n": fmt.Sprint(i)}}})
 				errs <- s.PutCalls(ctx, "r1", []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusRunning, At: w}})
 			}()
 		}
@@ -62,8 +62,8 @@ func TestWritersOnDifferentRuns(t *testing.T) {
 				defer wg.Done()
 				for i := w; i < runs; i += writers {
 					id := workflow.RunID(fmt.Sprintf("r%04d", i))
-					errs <- s.PutRun(ctx, recorder.Run{ID: id, Flow: "f", Status: workflow.StatusRunning, At: at, Created: at,
-						Labels: map[string]string{"n": fmt.Sprint(i % 7)}})
+					errs <- s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: id, Flow: "f", Status: workflow.StatusRunning, At: at, Created: at,
+						Labels: map[string]string{"n": fmt.Sprint(i % 7)}}})
 					errs <- s.PutCalls(ctx, id, []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusDone, At: at}})
 				}
 			}()

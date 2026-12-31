@@ -14,7 +14,7 @@ import (
 // deadStore never finishes a write until its ctx ends.
 type deadStore struct{ Store }
 
-func (deadStore) PutRun(ctx context.Context, _ Run) error { <-ctx.Done(); return ctx.Err() }
+func (deadStore) PutRun(ctx context.Context, _ RunWrite) error { <-ctx.Done(); return ctx.Err() }
 
 // A dead store holds shutdown for the drain bound once, not once per buffered
 // notice, whichever branch of Run's loop takes the first, and what was left is

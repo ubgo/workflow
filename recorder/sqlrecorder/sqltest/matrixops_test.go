@@ -42,7 +42,7 @@ var labels = map[string]string{"n": "1"}
 func endedRun(t *testing.T, r rig) {
 	t.Helper()
 	ctx := context.Background()
-	if err := r.PutRun(ctx, recorder.Run{ID: "a", Flow: "f", Labels: labels, Status: workflow.StatusDone, At: at, Ended: at}); err != nil {
+	if err := r.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Flow: "f", Labels: labels, Status: workflow.StatusDone, At: at, Ended: at}}); err != nil {
 		t.Fatal(err)
 	}
 	calls := twoCalls(at)
@@ -112,14 +112,14 @@ func migrate(ctx context.Context, s *sqlrecorder.Store) error { return s.Migrate
 var operations = []operation{
 	{name: "put run, first", sites: []string{"put run"}, setup: orphanCalls("a"), rows: []string{"calls"},
 		run: func(ctx context.Context, s *sqlrecorder.Store) error {
-			return s.PutRun(ctx, recorder.Run{ID: "a", Flow: "f", Labels: labels, Status: workflow.StatusDone, At: later, Ended: later})
+			return s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Flow: "f", Labels: labels, Status: workflow.StatusDone, At: later, Ended: later}})
 		},
 		check: func(r rig) error {
 			return r.holds("a", 2, func(got recorder.Run) bool { return got.At.Equal(later) })
 		}},
 	{name: "put run, later", sites: []string{"put run"}, setup: endedRun, rows: []string{"runs"},
 		run: func(ctx context.Context, s *sqlrecorder.Store) error {
-			return s.PutRun(ctx, recorder.Run{ID: "a", Status: workflow.StatusDone, At: later, Ended: later})
+			return s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Status: workflow.StatusDone, At: later, Ended: later}})
 		},
 		check: func(r rig) error {
 			return r.holds("a", 2, func(got recorder.Run) bool { return got.At.Equal(later) && got.Flow == "f" })

@@ -26,7 +26,7 @@ import (
 // Methods may be called concurrently.
 type Store interface {
 	// PutRun merges one run write.
-	PutRun(ctx context.Context, w Run) error
+	PutRun(ctx context.Context, w RunWrite) error
 
 	// PutCalls merges call writes of one run, in one write where the store
 	// can.

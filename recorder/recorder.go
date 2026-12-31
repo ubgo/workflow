@@ -185,14 +185,13 @@ func (r *Recorder) handle(ctx context.Context, it item) {
 func (r *Recorder) write(ctx context.Context, it item) (WriteOp, error) {
 	o := it.o
 	if o.Record.Key == "" {
-		w := r.runOf(o, it.at)
-		w.Wrote = r.opt.clock.Now()
+		w := RunWrite{Run: r.runOf(o, it.at), Kind: FromNotice, Wrote: r.opt.clock.Now()}
 		return OpRun, r.store.PutRun(ctx, w)
 	}
 	return OpCalls, r.store.PutCalls(ctx, o.Run, []Call{r.opt.call(o.Run, o.Flow, o.Instance, o.Record, it.at)})
 }
 
-// runOf is a status notice as a run write.
+// runOf is what a status notice knows of its run.
 func (r *Recorder) runOf(o workflow.Observed, at time.Time) Run {
 	// Generation and Attempt stay unknown (0) though the notice carries
 	// them: only a copy sets them (MergeRun)

@@ -53,11 +53,18 @@ func StoreSuite(t *testing.T, newStore func(t *testing.T) recorder.Store) {
 
 var t0 = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-func put(t *testing.T, s recorder.Store, w recorder.Run) {
+func put(t *testing.T, s recorder.Store, w recorder.RunWrite) {
 	t.Helper()
 	if err := s.PutRun(context.Background(), w); err != nil {
 		t.Fatalf("PutRun %s: %v", w.ID, err)
 	}
+}
+
+// putNotice writes what an observer was told, by a writer that says nothing of
+// its clock.
+func putNotice(t *testing.T, s recorder.Store, r recorder.Run) {
+	t.Helper()
+	put(t, s, recorder.RunWrite{Run: r, Kind: recorder.FromNotice})
 }
 
 func putCalls(t *testing.T, s recorder.Store, run workflow.RunID, calls ...recorder.Call) {
@@ -77,13 +84,14 @@ func get(t *testing.T, s recorder.Store, id workflow.RunID) recorder.Run {
 }
 
 func runMerge(t *testing.T, s recorder.Store) {
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, Version: 1, Instance: "i1", At: t0, Created: t0})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, Version: 1, Instance: "i1", At: t0, Created: t0})
 	// the reconciler's copy: it names the run and corrects Created
-	put(t, s, recorder.Run{ID: "r1", Flow: "order", Key: "k", Labels: map[string]string{"a": "1"}, Source: "api", Created: t0.Add(-time.Minute),
-		Status: workflow.StatusDone, At: t0.Add(time.Second), Copied: t0.Add(time.Second), Ended: t0.Add(time.Second), Output: []byte(`{"n":1}`),
-		OutputSize: 7, OutputCodec: "json", Input: []byte(`{"in":1}`), InputSize: 8, Generation: 2, Attempt: 3, Synced: "fp1"})
+	put(t, s, recorder.RunWrite{Kind: recorder.FromCopy, Run: recorder.Run{ID: "r1", Flow: "order", Key: "k", Labels: map[string]string{"a": "1"}, Source: "api",
+		Created: t0.Add(-time.Minute),
+		Status:  workflow.StatusDone, At: t0.Add(time.Second), Copied: t0.Add(time.Second), Ended: t0.Add(time.Second), Output: []byte(`{"n":1}`),
+		OutputSize: 7, OutputCodec: "json", Input: []byte(`{"in":1}`), InputSize: 8, Generation: 2, Attempt: 3, Synced: "fp1"}})
 	// a second writer names the run again: what names it is filled once
-	put(t, s, recorder.Run{ID: "r1", Flow: "other", Key: "k2", Labels: map[string]string{"b": "2"}, Source: "cron", Created: t0})
+	putNotice(t, s, recorder.Run{ID: "r1", Flow: "other", Key: "k2", Labels: map[string]string{"b": "2"}, Source: "cron", Created: t0})
 	r := get(t, s, "r1")
 	if r.Flow != "order" || r.Key != "k" || r.Source != "api" || r.Labels["a"] != "1" || len(r.Labels) != 1 || !r.Created.Equal(t0.Add(-time.Minute)) {
 		t.Fatalf("names replaced: %+v", r)
@@ -102,19 +110,19 @@ func runMerge(t *testing.T, s recorder.Store) {
 	// a done notice after the copy keeps the output, and clears the sync
 	// mark and the progress: a notice writes generation and attempt as
 	// unknown (0)
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0.Add(2 * time.Second), Generation: 5, Attempt: 6})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0.Add(2 * time.Second), Generation: 5, Attempt: 6})
 	if r := get(t, s, "r1"); string(r.Output) != `{"n":1}` || r.Synced != "" || r.Attempt != 0 || r.Generation != 0 || !r.Copied.Equal(t0.Add(time.Second)) {
 		t.Fatalf("a done notice dropped the output or kept what it does not know: %+v", r)
 	}
 	// a copy after a reset: the old result goes, the error is the new one
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusFailed, Err: &recorder.Error{Msg: "boom", Code: "permanent"}, At: t0.Add(3 * time.Second),
-		Copied: t0.Add(3 * time.Second), Generation: 2, Attempt: 4, Synced: "fp2"})
+	put(t, s, recorder.RunWrite{Kind: recorder.FromCopy, Run: recorder.Run{ID: "r1", Status: workflow.StatusFailed, Err: &recorder.Error{Msg: "boom", Code: "permanent"},
+		At: t0.Add(3 * time.Second), Copied: t0.Add(3 * time.Second), Generation: 2, Attempt: 4, Synced: "fp2"}})
 	if r := get(t, s, "r1"); r.Status != workflow.StatusFailed || r.Output != nil || r.Err == nil || r.Err.Msg != "boom" || r.Err.Code != "permanent" ||
 		r.Attempt != 4 || r.Synced != "fp2" {
 		t.Fatalf("failed after done: %+v", r)
 	}
 	// a run first seen by a notice sorts by the notice's time
-	put(t, s, recorder.Run{ID: "r2", Status: workflow.StatusRunning, At: t0, Created: t0})
+	putNotice(t, s, recorder.Run{ID: "r2", Status: workflow.StatusRunning, At: t0, Created: t0})
 	if r := get(t, s, "r2"); !r.Created.Equal(t0) {
 		t.Fatalf("a notice-first run has no Created: %+v", r)
 	}
@@ -122,28 +130,36 @@ func runMerge(t *testing.T, s recorder.Store) {
 
 // Between two notices the status orders them, then the clock.
 func runStaleStatus(t *testing.T, s recorder.Store) {
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Ended: t0})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Ended: t0})
 	// a live notice never takes an ended run back, even stamped later
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(time.Minute)})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(time.Minute)})
 	if r := get(t, s, "r1"); r.Status != workflow.StatusDone || !r.At.Equal(t0) {
 		t.Fatalf("a stale status took the run back: %+v", r)
 	}
 	// between two notices of an equal rank the clock decides, a tie to the
 	// write
-	put(t, s, recorder.Run{ID: "r2", Status: workflow.StatusRunning, At: t0.Add(time.Minute)})
-	put(t, s, recorder.Run{ID: "r2", Status: workflow.StatusWaiting, At: t0})
+	putNotice(t, s, recorder.Run{ID: "r2", Status: workflow.StatusRunning, At: t0.Add(time.Minute)})
+	putNotice(t, s, recorder.Run{ID: "r2", Status: workflow.StatusWaiting, At: t0})
 	if r := get(t, s, "r2"); r.Status != workflow.StatusRunning {
 		t.Fatalf("an older notice won: %+v", r)
 	}
-	put(t, s, recorder.Run{ID: "r2", Status: workflow.StatusQueued, At: t0.Add(time.Minute)})
+	putNotice(t, s, recorder.Run{ID: "r2", Status: workflow.StatusQueued, At: t0.Add(time.Minute)})
 	if r := get(t, s, "r2"); r.Status != workflow.StatusQueued {
 		t.Fatalf("a notice seen at the same time did not win: %+v", r)
+	}
+	// a write is a copy by its kind, not by what it holds
+	putNotice(t, s, recorder.Run{ID: "r3", Status: workflow.StatusDone, At: t0.Add(time.Second), Ended: t0})
+	putNotice(t, s, recorder.Run{ID: "r3", Status: workflow.StatusRunning, At: t0.Add(time.Minute), Copied: t0.Add(time.Minute)})
+	putNotice(t, s, recorder.Run{ID: "r4", Status: workflow.StatusRunning, At: t0, Copied: t0})
+	if r3, r4 := get(t, s, "r3"), get(t, s, "r4"); r3.Status != workflow.StatusDone || !r3.Copied.IsZero() || !r4.Copied.IsZero() {
+		t.Fatalf("a notice passed for a copy: %+v and %+v", r3, r4)
 	}
 }
 
 // copyOf is the reconciler's copy of an engine state, read at at.
-func copyOf(id workflow.RunID, st workflow.RunStatus, gen, attempt int, at time.Time) recorder.Run {
-	w := recorder.Run{ID: id, Status: st, Generation: gen, Attempt: attempt, At: at, Copied: at, Wrote: at, Synced: fmt.Sprintf("%s|%d|%d|%d", st, gen, attempt, at.UnixNano())}
+func copyOf(id workflow.RunID, st workflow.RunStatus, gen, attempt int, at time.Time) recorder.RunWrite {
+	w := recorder.RunWrite{Kind: recorder.FromCopy, Wrote: at, Run: recorder.Run{ID: id, Status: st, Generation: gen, Attempt: attempt, At: at, Copied: at,
+		Synced: fmt.Sprintf("%s|%d|%d|%d", st, gen, attempt, at.UnixNano())}}
 	if st.Stopped() {
 		w.Ended = at
 	}
@@ -153,7 +169,7 @@ func copyOf(id workflow.RunID, st workflow.RunStatus, gen, attempt int, at time.
 	return w
 }
 
-func sameAsCopy(t *testing.T, s recorder.Store, w recorder.Run, what string) {
+func sameAsCopy(t *testing.T, s recorder.Store, w recorder.RunWrite, what string) {
 	t.Helper()
 	r := get(t, s, w.ID)
 	if r.Status != w.Status || r.Generation != w.Generation || r.Attempt != w.Attempt || r.Synced != w.Synced || (r.Err == nil) != (w.Err == nil) {
@@ -168,7 +184,7 @@ func sameAsCopy(t *testing.T, s recorder.Store, w recorder.Run, what string) {
 func runSkewedClocks(t *testing.T, s recorder.Store) {
 	// a done notice from a replica whose clock runs a second ahead, then
 	// the reconciler's copy read at t0
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0.Add(time.Second), Ended: t0.Add(time.Second)})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0.Add(time.Second), Ended: t0.Add(time.Second)})
 	c1 := copyOf("r1", workflow.StatusDone, 1, 1, t0)
 	c1.Output, c1.OutputSize, c1.OutputCodec = []byte(`42`), 2, "json"
 	put(t, s, c1)
@@ -183,7 +199,7 @@ func runSkewedClocks(t *testing.T, s recorder.Store) {
 		t.Fatalf("a done copy with no output kept an earlier attempt's: %+v", r)
 	}
 	// a notice from before that copy never lands
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(30 * time.Second), Wrote: t0.Add(2 * time.Minute)})
+	put(t, s, recorder.RunWrite{Run: recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(30 * time.Second)}, Wrote: t0.Add(2 * time.Minute)})
 	sameAsCopy(t, s, c2, "a notice before the copy")
 	// a copy read earlier than the one the row took never lands, and
 	// leaves the sync mark alone
@@ -194,22 +210,8 @@ func runSkewedClocks(t *testing.T, s recorder.Store) {
 	// nor does a write that says nothing of its clock
 	old.Wrote = time.Time{}
 	put(t, s, old)
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(30 * time.Second)})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0.Add(30 * time.Second)})
 	sameAsCopy(t, s, c2, "writes with no clock")
-	if r := get(t, s, "r1"); !r.Wrote.IsZero() {
-		t.Fatalf("the store kept the writer's clock: %+v", r)
-	}
-
-	// the writer's clock is read by the merge, never kept
-	put(t, s, copyOf("w1", workflow.StatusRunning, 1, 1, t0))
-	put(t, s, copyOf("w1", workflow.StatusDone, 1, 1, t0.Add(time.Second)))
-	if r := get(t, s, "w1"); !r.Wrote.IsZero() {
-		t.Fatalf("the store kept the writer's clock: %+v", r)
-	}
-	put(t, s, copyOf("w2", workflow.StatusRunning, 1, 1, t0))
-	if r := get(t, s, "w2"); !r.Wrote.IsZero() {
-		t.Fatalf("the store kept the first writer's clock: %+v", r)
-	}
 
 	// a copy from a reconciler whose clock runs an hour ahead does not
 	// freeze the row: a copy or a notice written before that time on its
@@ -220,7 +222,7 @@ func runSkewedClocks(t *testing.T, s recorder.Store) {
 	put(t, s, failed)
 	sameAsCopy(t, s, failed, "a copy after one from a fast clock")
 	put(t, s, copyOf("r3", workflow.StatusFailed, 1, 1, t0.Add(time.Hour)))
-	put(t, s, recorder.Run{ID: "r3", Status: workflow.StatusDone, At: t0.Add(time.Minute), Wrote: t0.Add(time.Minute), Ended: t0})
+	put(t, s, recorder.RunWrite{Run: recorder.Run{ID: "r3", Status: workflow.StatusDone, At: t0.Add(time.Minute), Ended: t0}, Wrote: t0.Add(time.Minute)})
 	if r := get(t, s, "r3"); r.Status != workflow.StatusDone {
 		t.Fatalf("a notice after a copy from a fast clock did not land: %+v", r)
 	}
@@ -231,7 +233,7 @@ func runSkewedClocks(t *testing.T, s recorder.Store) {
 func runCopiesConverge(t *testing.T, s recorder.Store) {
 	// reset after a done notice: the row has no attempt (a notice's numbers
 	// are stored as 0); attempt 2 fails
-	put(t, s, recorder.Run{ID: "reset", Status: workflow.StatusDone, At: t0, Ended: t0, Generation: 1, Attempt: 1})
+	putNotice(t, s, recorder.Run{ID: "reset", Status: workflow.StatusDone, At: t0, Ended: t0, Generation: 1, Attempt: 1})
 	if r := get(t, s, "reset"); r.Generation != 0 || r.Attempt != 0 {
 		t.Fatalf("a notice stored its generation and attempt: %+v", r)
 	}
@@ -239,7 +241,7 @@ func runCopiesConverge(t *testing.T, s recorder.Store) {
 	put(t, s, failed)
 	sameAsCopy(t, s, failed, "failed after a done notice and a reset")
 	// the late done notice of attempt 1 never takes it back
-	put(t, s, recorder.Run{ID: "reset", Status: workflow.StatusDone, At: t0.Add(30 * time.Second), Wrote: t0.Add(2 * time.Minute), Ended: t0})
+	put(t, s, recorder.RunWrite{Run: recorder.Run{ID: "reset", Status: workflow.StatusDone, At: t0.Add(30 * time.Second), Ended: t0}, Wrote: t0.Add(2 * time.Minute)})
 	sameAsCopy(t, s, failed, "a late done notice of the first attempt")
 
 	// resume of a failed run keeps its generation and attempt: the copy of
@@ -253,7 +255,7 @@ func runCopiesConverge(t *testing.T, s recorder.Store) {
 	}
 	// and a notice after the failed copy lands too
 	put(t, s, copyOf("resume2", workflow.StatusFailed, 1, 1, t0))
-	put(t, s, recorder.Run{ID: "resume2", Status: workflow.StatusRunning, At: t0.Add(time.Second)})
+	putNotice(t, s, recorder.Run{ID: "resume2", Status: workflow.StatusRunning, At: t0.Add(time.Second)})
 	if r := get(t, s, "resume2"); r.Status != workflow.StatusRunning || r.Err != nil || r.Synced != "" || r.Attempt != 0 {
 		t.Fatalf("a notice after a copy did not land: %+v", r)
 	}
@@ -263,7 +265,7 @@ func runCopiesConverge(t *testing.T, s recorder.Store) {
 	// borrows the attempt, and clears the sync mark, so the next copy
 	// restores the engine's state
 	put(t, s, copyOf("late", workflow.StatusRunning, 1, 2, t0))
-	put(t, s, recorder.Run{ID: "late", Status: workflow.StatusDone, At: t0.Add(time.Second), Ended: t0})
+	putNotice(t, s, recorder.Run{ID: "late", Status: workflow.StatusDone, At: t0.Add(time.Second), Ended: t0})
 	if r := get(t, s, "late"); r.Status != workflow.StatusDone || r.Attempt != 0 || r.Synced != "" {
 		t.Fatalf("a late notice kept the copy's attempt or sync mark: %+v", r)
 	}
@@ -274,7 +276,7 @@ func runCopiesConverge(t *testing.T, s recorder.Store) {
 	// a slow pass's copy, read after the last copy but before a newer
 	// notice, lands over that notice; the next pass corrects it
 	put(t, s, copyOf("slow", workflow.StatusRunning, 1, 1, t0))
-	put(t, s, recorder.Run{ID: "slow", Status: workflow.StatusDone, At: t0.Add(2 * time.Minute), Ended: t0.Add(2 * time.Minute)})
+	putNotice(t, s, recorder.Run{ID: "slow", Status: workflow.StatusDone, At: t0.Add(2 * time.Minute), Ended: t0.Add(2 * time.Minute)})
 	stale := copyOf("slow", workflow.StatusRunning, 1, 1, t0.Add(time.Minute))
 	put(t, s, stale)
 	sameAsCopy(t, s, stale, "a slow pass's copy")
@@ -297,16 +299,16 @@ func runCopiesConverge(t *testing.T, s recorder.Store) {
 				if byCopy {
 					put(t, s, copyOf(id, from, 1, 1, at))
 				} else {
-					put(t, s, recorder.Run{ID: id, Status: from, At: at.Add(time.Second)})
+					putNotice(t, s, recorder.Run{ID: id, Status: from, At: at.Add(time.Second)})
 				}
 				// passes: the engine moved through attempts on its way to to
-				var last recorder.Run
+				var last recorder.RunWrite
 				for pass := 1; pass <= 3; pass++ {
 					last = copyOf(id, to, 1, 1+pass, at.Add(time.Duration(pass)*time.Minute))
 					put(t, s, last)
 					// a late notice and a slow pass's copy, both read before
 					// that copy and written after it
-					put(t, s, recorder.Run{ID: id, Status: from, At: last.Copied.Add(-time.Second), Wrote: last.Copied.Add(time.Second)})
+					put(t, s, recorder.RunWrite{Run: recorder.Run{ID: id, Status: from, At: last.Copied.Add(-time.Second)}, Wrote: last.Copied.Add(time.Second)})
 					stale := copyOf(id, from, 1, 1, last.Copied.Add(-time.Second))
 					stale.Wrote = last.Copied.Add(time.Second)
 					put(t, s, stale)
@@ -323,13 +325,13 @@ func runEnded(t *testing.T, s recorder.Store) {
 	n := 0
 	for _, st := range []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged} {
 		// what the engine's row holds, as a copy, and the notice of that stop
-		stop := func(id workflow.RunID, at time.Time) recorder.Run {
+		stop := func(id workflow.RunID, at time.Time) recorder.RunWrite {
 			w := copyOf(id, st, 1, 1, at)
 			w.Instance, w.Ended, w.Err = "i1", time.Time{}, &recorder.Error{Msg: "boom", Code: "permanent"}
 			return w
 		}
 		notice := func(id workflow.RunID) {
-			put(t, s, recorder.Run{ID: id, Status: st, Instance: "i1", At: t0, Ended: t0, Err: &recorder.Error{Msg: "boom", Code: "permanent+changed"}})
+			putNotice(t, s, recorder.Run{ID: id, Status: st, Instance: "i1", At: t0, Ended: t0, Err: &recorder.Error{Msg: "boom", Code: "permanent+changed"}})
 		}
 		for _, c := range []struct {
 			name   string
@@ -366,7 +368,7 @@ func runEnded(t *testing.T, s recorder.Store) {
 				}
 			}
 			w := stop(id, t0.Add(time.Minute))
-			c.change(&w)
+			c.change(&w.Run)
 			put(t, s, w)
 			want := w.Ended
 			if c.keeps {
@@ -399,7 +401,7 @@ func call(key string, attempt int, st journal.Status, at time.Time) recorder.Cal
 }
 
 func callsMerge(t *testing.T, s recorder.Store) {
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0})
 	done := call("a#0", 1, journal.StatusDone, t0)
 	done.Output, done.OutputSize, done.Seq, done.Tries = []byte(`1`), 1, 1, 1
 	done.Err = nil
@@ -446,7 +448,7 @@ func callsMerge(t *testing.T, s recorder.Store) {
 // A call read from the journal (it has a Seq) wins over a notice stamped
 // later; more tries are ahead whatever the clock.
 func callsSkewedClocks(t *testing.T, s recorder.Store) {
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusRunning, At: t0})
 	note := call("a#0", 1, journal.StatusDone, t0.Add(time.Second))
 	note.Output, note.OutputSize = []byte(`"n"`), 3
 	putCalls(t, s, "r1", note)
@@ -478,15 +480,15 @@ func callsBeforeRun(t *testing.T, s recorder.Store) {
 	if _, err := s.Run(context.Background(), "r1"); !errors.Is(err, workflow.ErrNotFound) {
 		t.Fatalf("a run with only calls: %v", err)
 	}
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0})
 	if r := get(t, s, "r1"); len(r.Calls) != 1 {
 		t.Fatalf("calls written before the run were lost: %+v", r.Calls)
 	}
 }
 
 func heads(t *testing.T, s recorder.Store) {
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Synced: "x"})
-	put(t, s, recorder.Run{ID: "r2", Status: workflow.StatusWaiting, At: t0.Add(time.Second)})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Synced: "x"})
+	putNotice(t, s, recorder.Run{ID: "r2", Status: workflow.StatusWaiting, At: t0.Add(time.Second)})
 	live := copyOf("r4", workflow.StatusRunning, 5, 6, t0)
 	live.Version, live.Instance = 3, "i4"
 	put(t, s, live)
@@ -505,7 +507,7 @@ func heads(t *testing.T, s recorder.Store) {
 
 func copies(t *testing.T, s recorder.Store) {
 	in := recorder.Run{ID: "r1", Labels: map[string]string{"a": "1"}, Status: workflow.StatusDone, At: t0, Output: []byte("x"), OutputSize: 1}
-	put(t, s, in)
+	putNotice(t, s, in)
 	in.Labels["a"], in.Output[0] = "changed", 'y'
 	r := get(t, s, "r1")
 	if r.Labels["a"] != "1" || string(r.Output) != "x" {
@@ -519,7 +521,7 @@ func copies(t *testing.T, s recorder.Store) {
 
 func seed(t *testing.T, s recorder.Store, n int, mk func(i int) recorder.Run) {
 	for i := range n {
-		put(t, s, mk(i))
+		putNotice(t, s, mk(i))
 	}
 }
 
@@ -609,7 +611,7 @@ func queryRefused(t *testing.T, s recorder.Store) {
 
 // ended seeds a run that ended at t0 with one call.
 func ended(t *testing.T, s recorder.Store, id workflow.RunID, flow string, st workflow.RunStatus, endedAt time.Time) {
-	put(t, s, recorder.Run{ID: id, Flow: flow, Status: st, At: endedAt, Ended: endedAt})
+	putNotice(t, s, recorder.Run{ID: id, Flow: flow, Status: st, At: endedAt, Ended: endedAt})
 	putCalls(t, s, id, call("a#0", 1, journal.StatusDone, endedAt))
 }
 
@@ -620,7 +622,7 @@ func pruneStages(t *testing.T, s recorder.Store) {
 	ended(t, s, "new", "f", workflow.StatusDone, t0.Add(47*time.Hour))
 	ended(t, s, "failed", "f", workflow.StatusFailed, t0)
 	ended(t, s, "changed", "f", workflow.StatusChanged, t0)
-	put(t, s, recorder.Run{ID: "live", Flow: "f", Status: workflow.StatusWaiting, At: t0})
+	putNotice(t, s, recorder.Run{ID: "live", Flow: "f", Status: workflow.StatusWaiting, At: t0})
 	ret := recorder.Retention{Rule: recorder.Rule{Calls: time.Hour, Runs: 40 * time.Hour}}
 	now := t0.Add(48 * time.Hour)
 	res, err := s.Prune(ctx, now, ret)
@@ -635,7 +637,7 @@ func pruneStages(t *testing.T, s recorder.Store) {
 	}
 	// a dropped run takes its calls along: one written again under its id
 	// starts empty
-	put(t, s, recorder.Run{ID: "old", Flow: "f", Status: workflow.StatusRunning, At: now})
+	putNotice(t, s, recorder.Run{ID: "old", Flow: "f", Status: workflow.StatusRunning, At: now})
 	if r := get(t, s, "old"); len(r.Calls) != 0 {
 		t.Fatalf("calls of a dropped run kept: %+v", r.Calls)
 	}
@@ -695,7 +697,7 @@ func pruneArchive(t *testing.T, s recorder.Store) {
 // A call written while Archive holds the run is not deleted unseen: the run is
 // handed over again, with it.
 func pruneArchiveLateWrite(t *testing.T, s recorder.Store) {
-	put(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Ended: t0})
+	putNotice(t, s, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Ended: t0})
 	putCalls(t, s, "r1", call("a#0", 1, journal.StatusDone, t0))
 	var handed []int
 	ret := recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}, Archive: func(_ context.Context, runs []recorder.Run) error {
@@ -789,8 +791,8 @@ func pruneOrphans(t *testing.T, s recorder.Store) {
 	if err != nil || res.Orphans != 2 {
 		t.Fatalf("prune %+v %v", res, err)
 	}
-	put(t, s, recorder.Run{ID: "ghost", Status: workflow.StatusRunning, At: now})
-	put(t, s, recorder.Run{ID: "young", Status: workflow.StatusRunning, At: now})
+	putNotice(t, s, recorder.Run{ID: "ghost", Status: workflow.StatusRunning, At: now})
+	putNotice(t, s, recorder.Run{ID: "young", Status: workflow.StatusRunning, At: now})
 	if r := get(t, s, "ghost"); len(r.Calls) != 0 {
 		t.Fatalf("orphan calls kept: %+v", r.Calls)
 	}

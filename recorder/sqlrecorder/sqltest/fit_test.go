@@ -21,7 +21,7 @@ func TestCallerNamesAreFitted(t *testing.T) {
 		for i, name := range []string{long, long + "2", "nul\x00", "bad\xff", strings.Repeat("x", sqlrecorder.KeyLimit+1)} {
 			id := workflow.RunID("r" + str(int64(i)))
 			for range 2 { // a second write lands on the same rows
-				if err := s.PutRun(ctx, recorder.Run{ID: id, Flow: name, Source: name, Status: workflow.StatusDone, At: at, Ended: at}); err != nil {
+				if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: id, Flow: name, Source: name, Status: workflow.StatusDone, At: at, Ended: at}}); err != nil {
 					t.Fatal(err)
 				}
 				if err := s.PutCalls(ctx, id, []recorder.Call{{Instance: "i", Attempt: 1, Key: name, Action: name, At: at},

@@ -223,8 +223,8 @@ func TestEveryColumnHoldsItsOwn(t *testing.T) {
 			}
 
 			run, row := wholeRun()
-			noFieldForgotten(t, run, "Calls", "Wrote")
-			must(s.PutRun(ctx, run))
+			noFieldForgotten(t, run, "Calls")
+			must(s.PutRun(ctx, recorder.RunWrite{Run: run, Kind: recorder.FromCopy}))
 			got := db.take()
 			sameStatements(t, d, "a new run", got, readRun+" WHERE id = ?"+lock, insertRun,
 				"SELECT ckey FROM recorder_calls"+d.byRun+" WHERE run_id = ? ORDER BY instance"+d.collate+", attempt, ckey"+d.collate+lock, insertLabel)
@@ -237,7 +237,7 @@ func TestEveryColumnHoldsItsOwn(t *testing.T) {
 
 			db.rows["SELECT id, flow"] = append(got[1].args[:len(got[1].args)-1:len(got[1].args)-1], int64(1)) // trimmed since
 			db.rows["SELECT id FROM"] = []driver.Value{"id"}
-			must(s.PutRun(ctx, run))
+			must(s.PutRun(ctx, recorder.RunWrite{Run: run, Kind: recorder.FromCopy}))
 			got = db.take()
 			sameStatements(t, d, "a run held", got, readRun+" WHERE id = ?"+lock, updateRun)
 			sameRow(t, "a run held", got[1].named(t), row)

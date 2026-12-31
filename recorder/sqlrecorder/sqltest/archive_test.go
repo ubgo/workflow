@@ -17,7 +17,7 @@ func TestLateRowKeepsTheArchivedCopy(t *testing.T) {
 		ctx := context.Background()
 		full := recorder.Run{ID: "a", Flow: "f", Key: "k", Labels: map[string]string{"n": "1"}, Generation: 2, Attempt: 3,
 			Status: workflow.StatusDone, At: at, Copied: at, Ended: at, Synced: "row", Output: []byte("42"), OutputSize: 2}
-		if err := s.PutRun(ctx, full); err != nil {
+		if err := s.PutRun(ctx, recorder.RunWrite{Kind: recorder.FromCopy, Run: full}); err != nil {
 			t.Fatal(err)
 		}
 		s.call(t, "a", "a#0", at)
@@ -30,7 +30,7 @@ func TestLateRowKeepsTheArchivedCopy(t *testing.T) {
 				t.Fatalf("archived after prune %d: %+v %v", round, r, err)
 			}
 			late := at.Add(1)
-			if err := s.PutRun(ctx, recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: late, Ended: late}); err != nil {
+			if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: late, Ended: late}}); err != nil {
 				t.Fatal(err)
 			}
 			s.call(t, "a", "late#0", late)
@@ -75,7 +75,7 @@ func TestDropTakesTheLabels(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		ctx := context.Background()
 		w := recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: at, Ended: at, Labels: map[string]string{"n": "1"}}
-		if err := s.PutRun(ctx, w); err != nil {
+		if err := s.PutRun(ctx, recorder.RunWrite{Run: w}); err != nil {
 			t.Fatal(err)
 		}
 		if res, err := s.Prune(ctx, pruneAt, dropAfterHour); err != nil || res.Deleted != 1 {
@@ -85,7 +85,7 @@ func TestDropTakesTheLabels(t *testing.T) {
 		if err := s.db.QueryRow("SELECT COUNT(*) FROM " + s.prefix + "labels").Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%d labels left (%v)", n, err)
 		}
-		if err := s.PutRun(ctx, w); err != nil {
+		if err := s.PutRun(ctx, recorder.RunWrite{Run: w}); err != nil {
 			t.Fatal(err)
 		}
 	})

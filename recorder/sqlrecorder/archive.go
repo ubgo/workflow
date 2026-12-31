@@ -64,7 +64,11 @@ func (s *Store) archived(ctx context.Context, c *conn, id workflow.RunID) (recor
 func mergeArchived(old, r recorder.Run) recorder.Run {
 	out := old
 	if old.Synced == "" || r.Synced != "" {
-		out = recorder.MergeRun(&old, r)
+		w := recorder.RunWrite{Run: r, Kind: recorder.FromNotice}
+		if !r.Copied.IsZero() { // it took a copy while it was in the history
+			w.Kind = recorder.FromCopy
+		}
+		out = recorder.MergeRun(&old, w)
 	}
 	at := map[recorder.CallIdentity]int{}
 	out.Calls = nil

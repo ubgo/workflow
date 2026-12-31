@@ -212,7 +212,7 @@ type ctxStore struct {
 	entered, release chan struct{}
 }
 
-func (s *ctxStore) PutRun(ctx context.Context, w recorder.Run) error {
+func (s *ctxStore) PutRun(ctx context.Context, w recorder.RunWrite) error {
 	if s.entered != nil {
 		s.entered <- struct{}{}
 		<-s.release

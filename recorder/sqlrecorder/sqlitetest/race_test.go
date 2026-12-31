@@ -45,7 +45,7 @@ func TestPruneChecksAgainUnderTheLock(t *testing.T) {
 				t.Fatal(err)
 			}
 			if c.run {
-				if err := s.PutRun(ctx, recorder.Run{ID: "a", Status: workflow.StatusDone, At: t0, Ended: t0}); err != nil {
+				if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Status: workflow.StatusDone, At: t0, Ended: t0}}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -75,7 +75,7 @@ func TestPruneChecksAgainUnderTheLock(t *testing.T) {
 			if err := <-done; err != nil || res != (recorder.PruneResult{}) {
 				t.Fatalf("prune %+v %v", res, err)
 			}
-			if err := s.PutRun(ctx, recorder.Run{ID: "a", Status: workflow.StatusRunning, At: now}); err != nil {
+			if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Status: workflow.StatusRunning, At: now}}); err != nil {
 				t.Fatal(err)
 			}
 			if r, err := s.Run(ctx, "a"); err != nil || len(r.Calls) != 1 {
@@ -127,7 +127,7 @@ func TestMigrateTogether(t *testing.T) {
 					}
 				}
 				at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-				if err := stores[0].PutRun(ctx, recorder.Run{ID: "a", Status: workflow.StatusDone, At: at, Copied: at}); err != nil {
+				if err := stores[0].PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Status: workflow.StatusDone, At: at, Copied: at}, Kind: recorder.FromCopy}); err != nil {
 					t.Fatal(err)
 				}
 			})
@@ -157,7 +157,7 @@ func TestWriteTimeout(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	start := time.Now()
-	err = s.PutRun(context.Background(), recorder.Run{ID: "a", Status: workflow.StatusRunning})
+	err = s.PutRun(context.Background(), recorder.RunWrite{Run: recorder.Run{ID: "a", Status: workflow.StatusRunning}})
 	if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 5*time.Second {
 		t.Fatalf("after %s: %v", took, err)
 	}
@@ -307,7 +307,7 @@ func TestCancelledCallsLeaveNoLock(t *testing.T) {
 				t.Fatalf("round %d: %v", i, err)
 			}
 		case 1:
-			_ = s.PutRun(ctx, run)
+			_ = s.PutRun(ctx, recorder.RunWrite{Run: run})
 			_ = s.PutCalls(ctx, "a", call)
 		case 2:
 			_, _ = s.Run(ctx, "a")

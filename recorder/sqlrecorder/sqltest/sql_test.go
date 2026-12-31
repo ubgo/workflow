@@ -106,8 +106,8 @@ func TestCaseKept(t *testing.T) {
 	each(t, func(t *testing.T, open func(t *testing.T) *sqlrecorder.Store) {
 		s, ctx := open(t), context.Background()
 		for _, id := range []workflow.RunID{"Run1", "run1"} {
-			if err := s.PutRun(ctx, recorder.Run{ID: id, Flow: "F", Status: workflow.StatusRunning, At: at,
-				Labels: map[string]string{"Tenant": "A", "tenant": "a"}}); err != nil {
+			if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: id, Flow: "F", Status: workflow.StatusRunning, At: at,
+				Labels: map[string]string{"Tenant": "A", "tenant": "a"}}}); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.PutCalls(ctx, id, []recorder.Call{{Instance: "i", Attempt: 1, Key: "A#0", At: at}, {Instance: "i", Attempt: 1, Key: "a#0", At: at}}); err != nil {
@@ -140,8 +140,8 @@ func TestLimits(t *testing.T) {
 		s, ctx := open(t), context.Background()
 		id := workflow.RunID(strings.Repeat("r", sqlrecorder.KeyLimit))
 		labels := map[string]string{strings.Repeat("k", 3000): strings.Repeat("v", 70000)}
-		if err := s.PutRun(ctx, recorder.Run{ID: id, Flow: strings.Repeat("f", sqlrecorder.KeyLimit), Instance: strings.Repeat("i", sqlrecorder.KeyLimit),
-			Status: workflow.StatusFailed, At: at, Labels: labels, Err: &recorder.Error{Msg: "nul\x00 \xff", Code: "c"}}); err != nil {
+		if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: id, Flow: strings.Repeat("f", sqlrecorder.KeyLimit), Instance: strings.Repeat("i", sqlrecorder.KeyLimit),
+			Status: workflow.StatusFailed, At: at, Labels: labels, Err: &recorder.Error{Msg: "nul\x00 \xff", Code: "c"}}}); err != nil {
 			t.Fatal(err)
 		}
 		var calls []recorder.Call

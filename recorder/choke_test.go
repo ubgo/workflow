@@ -267,7 +267,7 @@ type captured struct {
 	calls []recorder.Call
 }
 
-func (c *captured) PutRun(ctx context.Context, w recorder.Run) error {
+func (c *captured) PutRun(ctx context.Context, w recorder.RunWrite) error {
 	c.mu.Lock()
 	c.runs = append(c.runs, w.Clone())
 	c.mu.Unlock()

@@ -27,11 +27,11 @@ func NewMemoryStore() *MemoryStore {
 }
 
 // PutRun implements Store.
-func (s *MemoryStore) PutRun(_ context.Context, w Run) error {
+func (s *MemoryStore) PutRun(_ context.Context, w RunWrite) error {
 	if w.ID == "" {
 		return fmt.Errorf("%w: recorder: a run write needs an id", workflow.ErrMisuse)
 	}
-	w = w.Clone()
+	w.Run = w.Clone()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := MergeRun(s.runs[w.ID], w)

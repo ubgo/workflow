@@ -30,7 +30,7 @@ func TestMigrateUpgradesOldTables(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		w := recorder.Run{ID: "r1", Status: workflow.StatusDone, At: at, Copied: at, Wrote: at}
+		w := recorder.RunWrite{Kind: recorder.FromCopy, Wrote: at, Run: recorder.Run{ID: "r1", Status: workflow.StatusDone, At: at, Copied: at}}
 		if err := s.PutRun(ctx, w); err == nil {
 			t.Fatal("a write to the old table did not fail")
 		}
@@ -83,7 +83,7 @@ func TestMigrateTogether(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					if err := s.PutRun(ctx, recorder.Run{ID: "r1", Status: workflow.StatusDone, At: at, Copied: at}); err != nil {
+					if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "r1", Status: workflow.StatusDone, At: at, Copied: at}, Kind: recorder.FromCopy}); err != nil {
 						t.Fatal(err)
 					}
 				}

@@ -94,8 +94,8 @@ func TestConcurrentWriters(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			at := t0.Add(time.Duration(i) * time.Second)
-			errs <- s.PutRun(ctx, recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusRunning, At: at,
-				Labels: map[string]string{"n": fmt.Sprint(i)}})
+			errs <- s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusRunning, At: at,
+				Labels: map[string]string{"n": fmt.Sprint(i)}}})
 			errs <- s.PutCalls(ctx, "r1", []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusRunning, At: at}})
 		}()
 	}
@@ -124,7 +124,7 @@ func TestArchiveTable(t *testing.T) {
 	s, _ := open(t, sqlrecorder.WithArchiveTable())
 	ctx := context.Background()
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := s.PutRun(ctx, recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusDone, At: t0, Ended: t0}); err != nil {
+	if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusDone, At: t0, Ended: t0}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PutCalls(ctx, "r1", []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusDone, At: t0}}); err != nil {
@@ -247,7 +247,7 @@ func TestRetriesRecoverConflicts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.PutRun(ctx, recorder.Run{ID: "r1", Flow: "f", At: t0}); err != nil {
+	if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "r1", Flow: "f", At: t0}}); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := s.Run(ctx, "r1"); err != nil || len(r.Calls) != 16 {
@@ -366,15 +366,15 @@ func TestKeysRefusedTextCleaned(t *testing.T) {
 		{ID: "r\x00", Status: workflow.StatusRunning, At: at},
 		{ID: "r1", Instance: "\xff", Status: workflow.StatusRunning, At: at},
 	} {
-		if err := s.PutRun(ctx, w); !errors.Is(err, workflow.ErrMisuse) {
+		if err := s.PutRun(ctx, recorder.RunWrite{Run: w}); !errors.Is(err, workflow.ErrMisuse) {
 			t.Fatalf("run %d: %v", i, err)
 		}
 	}
 	if err := s.PutCalls(ctx, "r1", []recorder.Call{{Instance: strings.Repeat("i", sqlrecorder.KeyLimit+1), Key: "k", At: at}}); !errors.Is(err, workflow.ErrMisuse) {
 		t.Fatalf("call instance: %v", err)
 	}
-	if err := s.PutRun(ctx, recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusFailed, At: at,
-		Err: &recorder.Error{Msg: "bad\x00byte \xff", Code: "c"}}); err != nil {
+	if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "r1", Flow: "f", Status: workflow.StatusFailed, At: at,
+		Err: &recorder.Error{Msg: "bad\x00byte \xff", Code: "c"}}}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := s.Run(ctx, "r1")
@@ -395,7 +395,7 @@ func TestMigrateUpgradesOldTables(t *testing.T) {
 	if _, err := db.Exec("ALTER TABLE recorder_runs DROP COLUMN copied"); err != nil {
 		t.Fatal(err)
 	}
-	w := recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Copied: t0, Wrote: t0}
+	w := recorder.RunWrite{Kind: recorder.FromCopy, Wrote: t0, Run: recorder.Run{ID: "r1", Status: workflow.StatusDone, At: t0, Copied: t0}}
 	if err := s.PutRun(ctx, w); err == nil {
 		t.Fatal("a write to the old table did not fail")
 	}

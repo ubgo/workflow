@@ -10,9 +10,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Run is one run as the history keeps it. As a write (Store.PutRun), a zero
-// field means "not known by this writer"; MergeRun says how it lands. The
-// engine row's ChangedBy is not kept: it belongs to the operator view.
+// Run is one run as the history keeps it. The engine row's ChangedBy is not
+// kept: it belongs to the operator view.
 type Run struct {
 	ID         workflow.RunID
 	Flow       string
@@ -57,15 +56,8 @@ type Run struct {
 	At time.Time
 
 	// Copied is when the engine was read for the copy whose status this row
-	// last took, on the Reconciler's clock; zero when it never took one. A
-	// write with Copied set is a copy: it is the engine's state at that
-	// time (MergeRun).
+	// last took, on the Reconciler's clock; zero when it never took one.
 	Copied time.Time
-
-	// Wrote is the writer's clock when it made the write. MergeRun reads it
-	// to tell a row whose Copied is ahead of the writer's clock (a copy from
-	// a replica whose clock runs fast), and no store keeps it.
-	Wrote time.Time
 
 	// Synced names the engine row the Reconciler last copied in full; ""
 	// when it never did, or when a notice changed the status since.
@@ -78,6 +70,38 @@ type Run struct {
 	// listings leave it nil.
 	Calls []Call
 }
+
+// RunWrite is what a Recorder or a Reconciler tells a Store of a run. A field
+// of Run that is empty means "not known by this writer". MergeRun says how a
+// write lands on the row the store holds, and gives the row to keep: of a
+// RunWrite a store keeps that Run and nothing else.
+type RunWrite struct {
+	Run
+
+	// Kind says who knows it: a notice or a copy.
+	Kind WriteKind
+
+	// Wrote is the writer's clock when it made the write. By it MergeRun
+	// tells a row whose Copied is ahead of that clock: a copy from a replica
+	// whose clock runs fast.
+	Wrote time.Time
+}
+
+// WriteKind is where a RunWrite comes from, which decides what it may replace
+// (MergeRun).
+type WriteKind int
+
+// The kinds of a RunWrite.
+const (
+	// FromNotice is a change of the run's status that an Observer was told
+	// of, at At. It can be late, and it does not know the run's generation
+	// and attempt. It is the kind of a write that names none.
+	FromNotice WriteKind = iota
+
+	// FromCopy is the engine's own state, read from it at Copied, which such
+	// a write must have.
+	FromCopy
+)
 
 // Error is an error as the history keeps it.
 type Error struct {

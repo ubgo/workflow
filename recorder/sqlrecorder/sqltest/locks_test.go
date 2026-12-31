@@ -221,7 +221,7 @@ func (s rig) addRun(id, model string) string {
 
 func (s rig) ended(t *testing.T, id workflow.RunID, end time.Time) {
 	t.Helper()
-	if err := s.PutRun(context.Background(), recorder.Run{ID: id, Flow: "f", Status: workflow.StatusDone, At: end, Ended: end}); err != nil {
+	if err := s.PutRun(context.Background(), recorder.RunWrite{Run: recorder.Run{ID: id, Flow: "f", Status: workflow.StatusDone, At: end, Ended: end}}); err != nil {
 		t.Fatal(err)
 	}
 	s.call(t, id, "a#0", end)
@@ -307,7 +307,7 @@ func TestOrphanPruneChecksAgeUnderTheLock(t *testing.T) {
 
 func (s rig) keptGhost(t *testing.T, res recorder.PruneResult, calls int) {
 	t.Helper()
-	if err := s.PutRun(context.Background(), recorder.Run{ID: "ghost", Status: workflow.StatusDone, At: pruneAt}); err != nil {
+	if err := s.PutRun(context.Background(), recorder.RunWrite{Run: recorder.Run{ID: "ghost", Status: workflow.StatusDone, At: pruneAt}}); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := s.Run(context.Background(), "ghost"); err != nil || len(r.Calls) != calls || res.Orphans != 0 {
@@ -320,7 +320,7 @@ func (s rig) keptGhost(t *testing.T, res recorder.PruneResult, calls int) {
 func TestOrphanPruneSeesTheRunLand(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.call(t, "ghost", "a#0", at)
-		if err := s.PutRun(context.Background(), recorder.Run{ID: "model", Status: workflow.StatusRunning, At: at}); err != nil {
+		if err := s.PutRun(context.Background(), recorder.RunWrite{Run: recorder.Run{ID: "model", Status: workflow.StatusRunning, At: at}}); err != nil {
 			t.Fatal(err)
 		}
 		var res recorder.PruneResult
@@ -339,7 +339,7 @@ func TestFirstRunWriteWaitsForItsCalls(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.call(t, "ghost", "a#0", at)
 		s.while(t, s.lockCalls("ghost"), func() error {
-			return s.PutRun(context.Background(), recorder.Run{ID: "ghost", Status: workflow.StatusRunning, At: at})
+			return s.PutRun(context.Background(), recorder.RunWrite{Run: recorder.Run{ID: "ghost", Status: workflow.StatusRunning, At: at}})
 		}, "")
 	})
 }

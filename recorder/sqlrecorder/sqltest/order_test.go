@@ -25,7 +25,7 @@ func TestCallsLockInOneOrder(t *testing.T) {
 	for name, write := range map[string]func(s rig) error{
 		"call write": func(s rig) error { return s.PutCalls(context.Background(), "a", calls) },
 		"run's first write": func(s rig) error {
-			return s.PutRun(context.Background(), recorder.Run{ID: "a", Status: workflow.StatusRunning, At: at})
+			return s.PutRun(context.Background(), recorder.RunWrite{Run: recorder.Run{ID: "a", Status: workflow.StatusRunning, At: at}})
 		},
 		"orphan prune": func(s rig) error { _, err := s.Prune(context.Background(), pruneAt, dropAfterHour); return err },
 	} {
@@ -72,7 +72,7 @@ func TestRunLocksBeforeItsCalls(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		ctx := context.Background()
 		s.call(t, "ghost", "a#0", at)
-		if err := s.PutRun(ctx, recorder.Run{ID: "model", Status: workflow.StatusRunning, At: at}); err != nil {
+		if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "model", Status: workflow.StatusRunning, At: at}}); err != nil {
 			t.Fatal(err)
 		}
 		tx, err := s.db.Begin()
@@ -84,7 +84,9 @@ func TestRunLocksBeforeItsCalls(t *testing.T) {
 			t.Fatal(err)
 		}
 		done := make(chan error, 1)
-		go func() { done <- s.PutRun(ctx, recorder.Run{ID: "ghost", Status: workflow.StatusRunning, At: at}) }()
+		go func() {
+			done <- s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "ghost", Status: workflow.StatusRunning, At: at}})
+		}()
 		s.blockedBefore(t, done) // for the other's row
 		bound, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
@@ -129,7 +131,7 @@ func TestOrphanPruneAndACallWriteDeadlock(t *testing.T) {
 		if err := errors.Join(<-done, <-done); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.PutRun(ctx, recorder.Run{ID: "ghost", Status: workflow.StatusDone, At: pruneAt}); err != nil {
+		if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "ghost", Status: workflow.StatusDone, At: pruneAt}}); err != nil {
 			t.Fatal(err)
 		}
 		r, err := s.Run(ctx, "ghost")

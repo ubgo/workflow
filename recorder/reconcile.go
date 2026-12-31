@@ -232,7 +232,7 @@ func (rc *Reconciler) copyStopped(ctx context.Context, row backend.RunRow, readA
 
 // updateLive takes the state of a run still going from the engine's row.
 func (rc *Reconciler) updateLive(ctx context.Context, row backend.RunRow, readAt time.Time) (out outcome, err error) {
-	if err = rc.rec.store.PutRun(ctx, rc.rowRun(row, readAt)); err == nil {
+	if err = rc.rec.store.PutRun(ctx, rc.rowWrite(row, readAt)); err == nil {
 		out.landed, err = rc.landed(ctx, row.ID, func(h Head) bool { return inStep(h, row) })
 	}
 	if err != nil {
@@ -284,11 +284,12 @@ func (rc *Reconciler) fingerprint(row backend.RunRow) string {
 	return Fingerprint(row)
 }
 
-// rowRun is an engine row as a status write.
-func (rc *Reconciler) rowRun(row backend.RunRow, readAt time.Time) Run {
+// rowWrite is an engine row as a status write.
+func (rc *Reconciler) rowWrite(row backend.RunRow, readAt time.Time) RunWrite {
 	o := &rc.rec.opt
-	w := Run{ID: row.ID, Flow: row.Flow, Key: row.Key, Version: row.Pin, Instance: row.Instance, Generation: row.Generation,
-		Attempt: row.Attempt, Labels: row.Labels, Source: row.Source, Status: row.Status, Created: row.Created, Ended: row.Ended, At: readAt, Copied: readAt, Wrote: o.clock.Now()}
+	w := RunWrite{Kind: FromCopy, Wrote: o.clock.Now(), Run: Run{ID: row.ID, Flow: row.Flow, Key: row.Key, Version: row.Pin,
+		Instance: row.Instance, Generation: row.Generation, Attempt: row.Attempt, Labels: row.Labels, Source: row.Source, Status: row.Status,
+		Created: row.Created, Ended: row.Ended, At: readAt, Copied: readAt}}
 	if row.Err != nil {
 		w.Err = o.errText(row.Flow, "", row.Err.Msg, row.Err.Code)
 	}
@@ -319,9 +320,10 @@ func (rc *Reconciler) copyRun(ctx context.Context, row backend.RunRow, readAt ti
 			return 0, err
 		}
 	}
-	w := Run{ID: v.Run, Flow: v.Flow, Key: v.Key, Version: v.Pin, Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt,
-		Labels: v.Labels, Source: row.Source, Status: v.Status, Created: v.Created, Ended: v.Ended, At: readAt, Copied: readAt, Wrote: o.clock.Now(), Synced: rc.fingerprint(row),
-		OutputCodec: v.OutputCodec, InputCodec: v.InputCodec}
+	w := RunWrite{Kind: FromCopy, Wrote: o.clock.Now(), Run: Run{ID: v.Run, Flow: v.Flow, Key: v.Key, Version: v.Pin,
+		Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt, Labels: v.Labels, Source: row.Source, Status: v.Status,
+		Created: v.Created, Ended: v.Ended, At: readAt, Copied: readAt, Synced: rc.fingerprint(row),
+		OutputCodec: v.OutputCodec, InputCodec: v.InputCodec}}
 	w.Output, w.OutputSize = o.body(PayloadInfo{Kind: PayloadOutput, Flow: v.Flow, Codec: v.OutputCodec}, v.Output, o.outputs)
 	w.Input, w.InputSize = o.body(PayloadInfo{Kind: PayloadInput, Flow: v.Flow, Codec: v.InputCodec}, v.StartInput, o.inputs)
 	if v.Err != nil {

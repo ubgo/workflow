@@ -489,7 +489,7 @@ func TestReconcilerRunAndRetain(t *testing.T) {
 	}
 	// a late notice after the prune makes a row; the run is past the age,
 	// so the pass does not copy it in
-	if err := r.store.PutRun(r.ctx, recorder.Run{ID: h.Ref().ID, Status: workflow.StatusDone, At: r.c.Now()}); err != nil {
+	if err := r.store.PutRun(r.ctx, recorder.RunWrite{Run: recorder.Run{ID: h.Ref().ID, Status: workflow.StatusDone, At: r.c.Now()}}); err != nil {
 		t.Fatal(err)
 	}
 	advance(time.Minute)
@@ -666,8 +666,8 @@ func TestRetainCopiesRunEndedWithoutNotice(t *testing.T) {
 // keepOut is a store that keeps every copy out, as a newer copy would.
 type keepOut struct{ *recorder.MemoryStore }
 
-func (k keepOut) PutRun(ctx context.Context, w recorder.Run) error {
-	if !w.Copied.IsZero() {
+func (k keepOut) PutRun(ctx context.Context, w recorder.RunWrite) error {
+	if w.Kind == recorder.FromCopy {
 		return nil
 	}
 	return k.MemoryStore.PutRun(ctx, w)
@@ -769,7 +769,7 @@ func TestFastClockCopyDoesNotFreeze(t *testing.T) {
 		t.Fatal(err)
 	}
 	ahead := r.c.Now().Add(time.Hour)
-	fast := recorder.Run{ID: h.Ref().ID, Status: workflow.StatusWaiting, At: ahead, Copied: ahead, Wrote: ahead}
+	fast := recorder.RunWrite{Kind: recorder.FromCopy, Wrote: ahead, Run: recorder.Run{ID: h.Ref().ID, Status: workflow.StatusWaiting, At: ahead, Copied: ahead}}
 	if err := r.store.PutRun(r.ctx, fast); err != nil {
 		t.Fatal(err)
 	}

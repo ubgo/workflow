@@ -322,7 +322,7 @@ func try(t *testing.T, r rig, w way, op operation) bool {
 	if err := op.check(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutRun(context.Background(), recorder.Run{ID: "next", Flow: "f", Status: workflow.StatusRunning, At: at}); err != nil {
+	if err := s.PutRun(context.Background(), recorder.RunWrite{Run: recorder.Run{ID: "next", Flow: "f", Status: workflow.StatusRunning, At: at}}); err != nil {
 		t.Fatal(err)
 	}
 	r.exec(t, "DELETE FROM "+r.prefix+"runs WHERE id = 'next'") // from another session: nothing is locked

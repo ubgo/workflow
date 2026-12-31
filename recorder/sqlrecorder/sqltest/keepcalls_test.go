@@ -83,7 +83,7 @@ func TestPruneKeepsACallItDidNotRead(t *testing.T) {
 			calls <- err
 		}()
 		<-arrived
-		if err := r.PutRun(ctx, recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: at, Ended: at}); err != nil {
+		if err := r.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: at, Ended: at}}); err != nil {
 			t.Fatal(err)
 		}
 		prune := r.hooked(t, func(q string, do func() error) error {
@@ -131,7 +131,7 @@ func TestALateCallIsTrimmedToo(t *testing.T) {
 			calls <- put.PutCalls(ctx, "a", []recorder.Call{{Instance: "i", Attempt: 1, Key: "late#0", Status: journal.StatusDone, At: at}})
 		}()
 		<-arrived
-		if err := r.PutRun(ctx, recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: at, Ended: at}); err != nil {
+		if err := r.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: at, Ended: at}}); err != nil {
 			t.Fatal(err)
 		}
 		prune := r.hooked(t, func(_ string, do func() error) error { return do() })
@@ -315,7 +315,7 @@ func TestEveryCallIsAccountedFor(t *testing.T) {
 					if flow == "keep" {
 						ended = pruneAt
 					}
-					if err := r.PutRun(context.Background(), recorder.Run{ID: id, Flow: flow, Status: workflow.StatusDone, At: pruneAt, Ended: ended}); err != nil {
+					if err := r.PutRun(context.Background(), recorder.RunWrite{Run: recorder.Run{ID: id, Flow: flow, Status: workflow.StatusDone, At: pruneAt, Ended: ended}}); err != nil {
 						tell(fmt.Errorf("put run: %w", err))
 					}
 				}
@@ -432,7 +432,7 @@ func TestAnyDatabaseCharacterSet(t *testing.T) {
 			t.Fatal(err)
 		}
 		const text = "sipariş-日本-🙂"
-		if err := s.PutRun(ctx, recorder.Run{ID: "a", Flow: "f", Key: text, Labels: map[string]string{text: text}, Status: workflow.StatusDone, At: at}); err != nil {
+		if err := s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Flow: "f", Key: text, Labels: map[string]string{text: text}, Status: workflow.StatusDone, At: at}}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := s.Run(ctx, "a"); err != nil || got.Key != text || got.Labels[text] != text {

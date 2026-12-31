@@ -15,14 +15,14 @@ import (
 
 // PutRun implements recorder.Store: the row is read under a lock, merged by
 // recorder.MergeRun and written back in one transaction.
-func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
+func (s *Store) PutRun(ctx context.Context, w recorder.RunWrite) error {
 	if w.ID == "" {
 		return fmt.Errorf("%w: sqlrecorder: a run write needs an id", workflow.ErrMisuse)
 	}
-	if err := checkRun(w); err != nil {
+	if err := checkRun(w.Run); err != nil {
 		return err
 	}
-	w = fitRun(w)
+	w.Run = fitRun(w.Run)
 	return s.write(ctx, "put run", func(ctx context.Context, tx *conn) error {
 		old, err := s.lockRun(ctx, tx, w.ID)
 		if err != nil {

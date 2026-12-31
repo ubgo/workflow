@@ -13,11 +13,11 @@ import (
 // once and never replaced; Created is filled once and corrected by any copy.
 // The status and what goes with it (Status, Err, Ended, Output, Version,
 // Instance, Generation, Attempt, Copied, Synced) are taken from the write
-// when it is ahead of the row, as below. A notice writes Generation and
-// Attempt as unknown (0), whatever it holds: only a copy sets them, since a
+// when it is ahead of the row, as below. A notice writes Generation, Attempt
+// and Copied as unknown, whatever it holds: only a copy sets them, since a
 // notice can be late or lost and its numbers would then be the wrong ones. A
-// notice that lands clears Synced and those two, so the next pass of the
-// Reconciler copies the run again; Trimmed is the store's.
+// notice that lands clears Synced, Generation and Attempt, so the next pass of
+// the Reconciler copies the run again; Trimmed is the store's.
 //
 // A copy is the engine's state, so its output replaces the row's even when it
 // is empty; a done notice, which never has one, keeps the row's. The engine
@@ -30,45 +30,45 @@ import (
 // These rules say whether a write is ahead of the row, so that the history
 // always comes to the engine's state:
 //
-//  1. A copy (Copied set) is the engine's state when it was read: it lands
-//     whenever it was read no earlier than the last copy the row took,
-//     whatever the status.
-//  2. A notice never lands over a copy read at or after it (At against the
+//  1. A copy is the engine's state when it was read: it lands whenever it was
+//     read no earlier than the last copy the row took, whatever the status.
+//  2. A notice never lands over a copy read at or after it (its At against the
 //     row's Copied).
-//
-// Neither refusal holds when the row's copy is later than the writer's own
-// clock (Wrote): that copy came from a clock running ahead, and refusing
-// would freeze the row until every other clock caught up. A write without
-// Wrote is refused as above.
 //  3. A notice after the copy the row holds lands: the engine moved on.
 //  4. Between two notices, an ended run (done, cancelled) is ahead of a
 //     stopped one that may run again (failed, changed), which is ahead of a
 //     live one; at an equal status the clock decides (At), and a tie goes to
 //     the write.
 //
+// Rules 1 and 2 refuse nothing when the row's copy is later than the writer's
+// own clock (RunWrite.Wrote): that copy came from a clock running ahead, and
+// refusing would freeze the row until every other clock caught up. A write
+// without Wrote is refused as they say.
+//
 // Clocks differ across replicas, and a notice writes no generation or
 // attempt, so a notice can briefly win where it should not (a late notice of
 // an earlier attempt, a resume that notices never told), and a copy from a
-// slow pass can briefly hide a newer notice. Either way the row no longer matches the
-// engine, so the next pass of the Reconciler copies it again: the history
-// converges to the engine rather than freezing on a wrong state.
-func MergeRun(old *Run, w Run) Run {
-	if !isCopy(w) {
-		w.Generation, w.Attempt = 0, 0
+// slow pass can briefly hide a newer notice. Either way the row no longer
+// matches the engine, so the next pass of the Reconciler copies it again: the
+// history converges to the engine rather than freezing on a wrong state.
+func MergeRun(old *Run, w RunWrite) Run {
+	isCopy := w.Kind == FromCopy
+	if !isCopy {
+		w.Generation, w.Attempt, w.Copied = 0, 0, time.Time{}
 	}
 	if old == nil {
-		w.Trimmed, w.Calls, w.Wrote = false, nil, time.Time{}
-		return w
+		w.Trimmed, w.Calls = false, nil
+		return w.Run
 	}
 	r := *old
-	r.Calls, r.Wrote = nil, time.Time{}
+	r.Calls = nil
 	once(&r.Flow, w.Flow)
 	once(&r.Key, w.Key)
 	once(&r.Source, w.Source)
 	if r.Labels == nil {
 		r.Labels = w.Labels
 	}
-	if !w.Created.IsZero() && (r.Created.IsZero() || isCopy(w)) {
+	if !w.Created.IsZero() && (r.Created.IsZero() || isCopy) {
 		r.Created = w.Created
 	}
 	if r.InputSize == 0 && w.InputSize > 0 {
@@ -77,17 +77,17 @@ func MergeRun(old *Run, w Run) Run {
 	if w.Status == "" || !ahead(w, r) {
 		return r
 	}
-	if isCopy(w) && w.Ended.IsZero() && sameStop(r, w) {
+	if isCopy && w.Ended.IsZero() && sameStop(r, w.Run) {
 		w.Ended = r.Ended
 	}
 	r.Status, r.At, r.Err, r.Ended = w.Status, w.At, w.Err, w.Ended
 	r.Generation, r.Attempt, r.Synced = w.Generation, w.Attempt, w.Synced
 	fillInt(&r.Version, w.Version)
 	fill(&r.Instance, w.Instance)
-	if isCopy(w) {
+	if isCopy {
 		r.Copied = w.Copied
 	}
-	if isCopy(w) || w.OutputSize > 0 || w.Status != workflow.StatusDone {
+	if isCopy || w.OutputSize > 0 || w.Status != workflow.StatusDone {
 		r.Output, r.OutputSize, r.OutputCodec = w.Output, w.OutputSize, w.OutputCodec
 	}
 	return r
@@ -114,11 +114,11 @@ func sameStop(r, w Run) bool {
 
 // ahead reports whether the status of a write w lands on the row r, by the
 // rules that MergeRun lists.
-func ahead(w, r Run) bool {
+func ahead(w RunWrite, r Run) bool {
 	switch {
 	case r.Status == "":
 		return true
-	case isCopy(w):
+	case w.Kind == FromCopy:
 		return !w.Copied.Before(r.Copied) || skewed(r, w)
 	case !r.Copied.IsZero() && !w.At.After(r.Copied) && !skewed(r, w):
 		return false
@@ -132,13 +132,10 @@ func ahead(w, r Run) bool {
 }
 
 // skewed reports whether the row's copy is later than the writer's clock.
-func skewed(r, w Run) bool { return !w.Wrote.IsZero() && r.Copied.After(w.Wrote) }
-
-// isCopy reports whether a write is the Reconciler's copy of the engine.
-func isCopy(w Run) bool { return !w.Copied.IsZero() }
+func skewed(r Run, w RunWrite) bool { return !w.Wrote.IsZero() && r.Copied.After(w.Wrote) }
 
 // fromCopy reports whether the row's status is the last copy it took.
-func fromCopy(r Run) bool { return isCopy(r) && r.At.Equal(r.Copied) }
+func fromCopy(r Run) bool { return !r.Copied.IsZero() && r.At.Equal(r.Copied) }
 
 // rank orders run statuses between two notices. Every live status ranks
 // alike: created (journal.RunCreated) with queued, running and waiting.

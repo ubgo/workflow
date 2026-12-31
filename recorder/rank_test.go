@@ -27,16 +27,16 @@ func TestCreatedRanksWithQueued(t *testing.T) {
 	at := func(s workflow.RunStatus, d time.Duration) Run {
 		return Run{Status: s, At: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC).Add(d)}
 	}
-	if !ahead(at(journal.RunCreated, time.Second), at(journal.RunQueued, 0)) {
+	if !ahead(RunWrite{Run: at(journal.RunCreated, time.Second)}, at(journal.RunQueued, 0)) {
 		t.Fatal("a later created notice did not land over queued")
 	}
-	if ahead(at(journal.RunCreated, 0), at(journal.RunQueued, time.Second)) {
+	if ahead(RunWrite{Run: at(journal.RunCreated, 0)}, at(journal.RunQueued, time.Second)) {
 		t.Fatal("an earlier created notice landed over queued")
 	}
-	if !ahead(at(journal.RunQueued, time.Second), at(journal.RunCreated, 0)) {
+	if !ahead(RunWrite{Run: at(journal.RunQueued, time.Second)}, at(journal.RunCreated, 0)) {
 		t.Fatal("a later queued notice did not land over created")
 	}
-	if ahead(at(journal.RunCreated, time.Hour), at(journal.RunFailed, 0)) {
+	if ahead(RunWrite{Run: at(journal.RunCreated, time.Hour)}, at(journal.RunFailed, 0)) {
 		t.Fatal("created landed over failed")
 	}
 }

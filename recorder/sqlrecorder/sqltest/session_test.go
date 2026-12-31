@@ -114,7 +114,7 @@ func TestCutAtEachStatement(t *testing.T) {
 			db.SetMaxOpenConns(1)
 			s := r.store(t, db, sqlrecorder.WithRetries(0))
 			put := func() error {
-				return s.PutRun(context.Background(), recorder.Run{ID: "a", Status: workflow.StatusDone, At: later, Ended: later})
+				return s.PutRun(context.Background(), recorder.RunWrite{Run: recorder.Run{ID: "a", Status: workflow.StatusDone, At: later, Ended: later}})
 			}
 			fresh := r.session(t, db)
 			for limit := 60; limit <= 70; limit += 10 { // a write that works comes after the first
@@ -157,7 +157,7 @@ func TestReadsAreFresh(t *testing.T) {
 		s := r.store(t, r.own)
 		for i := range 3 {
 			end := at.Add(time.Duration(i) * time.Minute)
-			if err := r.PutRun(ctx, recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: end, Ended: end}); err != nil {
+			if err := r.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: end, Ended: end}}); err != nil {
 				t.Fatal(err)
 			}
 			heads, err := s.Heads(ctx, []workflow.RunID{"a"})
@@ -227,7 +227,7 @@ func TestWritesLeaveOtherRunsAlone(t *testing.T) {
 					for n := range 10 {
 						calls = append(calls, recorder.Call{Instance: "i", Attempt: 1, Key: fmt.Sprintf("k#%d", n), At: pruneAt})
 					}
-					if err := r.PutRun(ctx, recorder.Run{ID: id, Flow: "f", Labels: labels, Status: workflow.StatusRunning, At: at.Add(time.Duration(i))}); err != nil {
+					if err := r.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: id, Flow: "f", Labels: labels, Status: workflow.StatusRunning, At: at.Add(time.Duration(i))}}); err != nil {
 						t.Fatal(err)
 					}
 					if err := r.PutCalls(ctx, id, calls); err != nil {
@@ -306,7 +306,7 @@ func TestPruneOfASmallTableLeavesOthersAlone(t *testing.T) {
 			eachRig(t, func(t *testing.T, r rig) {
 				ctx := context.Background()
 				if c.run.ID != "" {
-					if err := r.PutRun(ctx, c.run); err != nil {
+					if err := r.PutRun(ctx, recorder.RunWrite{Run: c.run}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -357,7 +357,7 @@ func TestDoubtfulConnectionIsClosed(t *testing.T) {
 		}})
 		defer db.Close()
 		s := r.store(t, db, sqlrecorder.WithRetries(0), sqlrecorder.WithWriteTimeout(time.Second))
-		next := recorder.Run{ID: "a", Status: workflow.StatusDone, At: later, Ended: later}
+		next := recorder.RunWrite{Run: recorder.Run{ID: "a", Status: workflow.StatusDone, At: later, Ended: later}}
 		if err := s.PutRun(ctx, next); err == nil || refused < 2 {
 			t.Fatalf("a commit was refused, and the write returned %v", err)
 		}
