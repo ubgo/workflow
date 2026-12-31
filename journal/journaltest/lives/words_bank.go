@@ -1,6 +1,7 @@
 package lives
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ type charge struct {
 	back int            // how often it was given back
 	half bool           // a half of it is back, by a refund that is no compensation: it stands for the rest
 	try  int            // the last attempt of that run that asked for it
+	at   []string       // where each attempt asked for it, as undo names the call of an older one: "a1/s1#1"
 	told bool           // it was answered
 	mute bool           // the step that made it asked to give it back, and got no answer: it was not
 	// replaced: an operator asked for a new key for it. The request after that is another
@@ -129,6 +131,23 @@ func (c charge) askedAs() string {
 // whyMaybe is why the library may say "maybe" of the path: something nobody can know came
 // at it or above it. "" is no reason.
 func (b *wordBank) whyMaybe(path string) string {
+	return cmp.Or(b.whyMaybeAt(path), b.whyMoved(path, b.whyMaybeAt))
+}
+
+// whyMoved is the reason at the place where a release put a call that was at the path before:
+// both are one charge, and what became of it is known there.
+func (b *wordBank) whyMoved(path string, why func(string) string) string {
+	for _, c := range b.charges {
+		if c.path != path && slices.ContainsFunc(c.at, func(at string) bool { return at[strings.Index(at, "/")+1:] == path }) {
+			if w := why(c.path); w != "" {
+				return w
+			}
+		}
+	}
+	return ""
+}
+
+func (b *wordBank) whyMaybeAt(path string) string {
 	for _, at := range slices.Sorted(maps.Keys(b.doubts)) {
 		d := b.doubts[at]
 		if at == path || isBelow(path, at) && (d.why != aRefusedRefund || b.replies[path] <= d.at) {
@@ -140,6 +159,10 @@ func (b *wordBank) whyMaybe(path string) string {
 
 // whyEver is the same for what an earlier attempt did: a later one settles nothing there.
 func (b *wordBank) whyEver(path string) string {
+	return cmp.Or(b.whyEverAt(path), b.whyMoved(path, b.whyEverAt))
+}
+
+func (b *wordBank) whyEverAt(path string) string {
 	for _, at := range slices.Sorted(maps.Keys(b.ever)) {
 		if at == path || isBelow(path, at) {
 			return b.ever[at]
@@ -181,6 +204,7 @@ func (b *wordBank) ask(c charge) (string, error) {
 		n, b.charges = len(b.charges), append(b.charges, &c)
 	}
 	b.charges[n].try, b.charges[n].path = c.try, c.path // a release may have moved the call
+	b.charges[n].at = append(b.charges[n].at, attemptPath(c.try, c.path))
 	if x >= 66 {
 		b.say("  %s %s at %s: charge %d made, and no answer", c.what, c.path, c.desk, n)
 		return "", b.lose(c.path, c.askedAs())
@@ -315,6 +339,14 @@ func (c *charge) isNamed(names []string) bool {
 		if attemptOrGeneration.MatchString(name[strings.LastIndex(name, "/")+1:]) { // a pruned generation, with all below it
 			return at == "" || strings.HasPrefix(c.path, at+"/")
 		}
+		if older := olderCall.FindStringSubmatch(name); older != nil && slices.Contains(c.at, "a"+older[1]+"/"+at) {
+			return true // the call that asked for it then, wherever it is now
+		}
 		return c.path == at
 	})
 }
+
+// olderCall is the name of a call of an older attempt.
+var olderCall = regexp.MustCompile(`(?:^|/)a([0-9]+)/[^/]+$`)
+
+func attemptPath(attempt int, path string) string { return fmt.Sprintf("a%d/%s", attempt, path) }
