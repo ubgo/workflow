@@ -1,6 +1,7 @@
 package admin_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"testing"
@@ -39,7 +40,9 @@ func TestPauseAndResumeSchedule(t *testing.T) {
 			t.Errorf("after %s: paused %v, %v", step.what, s.Paused, err)
 		}
 	}
-	if err := errors.Join(a.PauseSchedule(wd.ctx, "order", "none"), a.ResumeSchedule(wd.ctx, "order", "none")); !errors.Is(err, workflow.ErrNotFound) {
-		t.Errorf("a schedule that is not there: %v", err)
+	for what, do := range map[string]func(ctx context.Context, flow, name string) error{"PauseSchedule": a.PauseSchedule, "ResumeSchedule": a.ResumeSchedule} {
+		if err := do(wd.ctx, "order", "none"); !errors.Is(err, workflow.ErrNotFound) {
+			t.Errorf("%s of a schedule that is not there: %v", what, err)
+		}
 	}
 }
