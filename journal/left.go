@@ -51,12 +51,12 @@ func (st *RunState) sayWhatIsLeft() {
 
 // words name the thing for a person who reads that it was not given back.
 func (s Stand) words(generations int) string {
-	what := callName(generations, s.Generation, s.Record.Key)
+	what := CallName(generations, s.Generation, s.Record.Key)
 	switch {
 	case s.Pruned:
 		return fmt.Sprintf("what generation %d did, whose history was deleted", s.Generation)
 	case s.Body():
-		what = callName(generations, s.Generation, "the work of the body")
+		what = CallName(generations, s.Generation, "the work of the body")
 	}
 	if !s.happened() {
 		what += " (nobody knows whether it was done)"
