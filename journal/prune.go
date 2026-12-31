@@ -65,7 +65,8 @@ func (st *RunState) stretchesOfGeneration(i int) []int {
 
 // isNeededByOlder reports whether the generation made a request, or ran a body,
 // that an older stretch still kept made too: what it came to says what became
-// of the older try, so it stays as long (View.Stands).
+// of the older try, so it stays as long (View.Stands). So does a refused call at the
+// place of an older one: a refund linked to it may be of that one (Stretch.isToldBy).
 func (st *RunState) isNeededByOlder(gen []int) bool {
 	last := slices.Max(gen)
 	keys := map[string]bool{}
@@ -78,10 +79,22 @@ func (st *RunState) isNeededByOlder(gen []int) bool {
 	for _, j := range gen {
 		each(st.Past[j], func(k string) { keys[k] = k != "" })
 	}
+	refused := map[string]bool{} // by place
+	for _, j := range gen {
+		for _, r := range st.Past[j].Records {
+			if r.Record.Status == StatusFailed && r.Record.Definite {
+				refused[st.Past[j].Instance+" "+r.Record.Key] = true
+			}
+		}
+	}
 	found := false
 	for j, p := range st.Past[:last] {
-		if !slices.Contains(gen, j) {
-			each(p, func(k string) { found = found || keys[k] })
+		if slices.Contains(gen, j) {
+			continue
+		}
+		each(p, func(k string) { found = found || keys[k] })
+		for _, r := range p.Records {
+			found = found || r.Record.isEffect() && refused[p.Instance+" "+r.Record.Key]
 		}
 	}
 	return found

@@ -283,7 +283,7 @@ collect it at the counter: parcel#0: ship#0: Undredal: no courier goes there; no
 
 Before you take another way, do two things. Find the child's own error with `errors.Is`, and read what the text names as not given back. When it names the refused call itself, here `ship#0`, an earlier try may have sent the parcel: return the error, and let a person look. Then give back what stands, or finish it. `Compensating` links the refund to the child, so a later reset knows of it, and the error of the parent does not name a charge that was given back. When the child gives its money back itself, the parent need not know, and `IsPermanent` is true.
 
-After a reset the text can also name what an older attempt of the child did, such as a charge the child did not come to this time, or was refused before it asked for it. Give that back too. `undo.Run` then refuses and names the charge, since it cannot see what your refund was for: look at the provider, and name the charge in `undo.Skip` when the money is back.
+After a reset the text can also name what an older attempt of the child did, such as a charge the child did not come to this time, or was refused before it asked for it. So can the error of any call that was refused after a reset with another input, such as another amount. Give that back too. `undo.Run` then refuses and names the charge, since it cannot see what your refund was for: look at the provider, and name the charge in `undo.Skip` when the money is back.
 
 What counts as work that may stand:
 
