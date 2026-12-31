@@ -146,8 +146,9 @@ func (b *till) isLong() bool {
 }
 
 // takeLong lasts until the pass has been renewed for a whole lease, or, in a pass
-// that is cut off or told to stop, until its lease is over: it does not end with
-// its ctx. late says that the run is another's by then, or nobody's.
+// that is cut off, until its lease is over: it does not end with its ctx. A pass
+// that was renewed and is told to stop keeps its lease until this call is over, so
+// there it just ends. late says that the run is another's by now, or nobody's.
 func (b *till) takeLong(ctx context.Context, h *hold) (late bool) {
 	select {
 	case <-h.long:
@@ -156,6 +157,12 @@ func (b *till) takeLong(ctx context.Context, h *hold) (late bool) {
 		b.mu.Unlock()
 		return false
 	case <-ctx.Done():
+	}
+	b.w.mu.Lock()
+	renewed := h.renewals > 0
+	b.w.mu.Unlock()
+	if renewed {
+		return false
 	}
 	key := callKey(ctx)
 	err := asked(b.ctx, func() bool {
@@ -380,8 +387,9 @@ func TestARefundByAChildInARace(t *testing.T) {
 					ready.Done()
 					m.refunding.wait(ctx)
 					ask("among", 15, m.among.open)
-					if _, err := h.Result(ctx); err == nil {
-						t.Errorf("%s is done, want it failed", name)
+					if err := failed(ctx, ops, h); err != nil {
+						t.Errorf("%s: %v", name, err)
+						return
 					}
 					ask("after", 30, func() {})
 				})
@@ -392,7 +400,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 		for n, h := range handles {
 			tries, err := payBack(ctx, ops, h)
 			if err != nil {
-				t.Errorf("o%d: its refund came to no end: %v", n, err)
+				t.Fatalf("o%d: its refund came to no end: %v", n, err)
 			}
 			again += tries
 		}
@@ -433,23 +441,53 @@ func TestARefundByAChildInARace(t *testing.T) {
 	})
 }
 
+// failed waits for the order to fail. One that does not is an error that shows the
+// order and the runs below it as they stand.
+func failed(ctx context.Context, ops *engine.Engine, h workflow.Handle[string]) error {
+	short, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	_, err := h.Result(short)
+	if ended := (*workflow.RunError)(nil); errors.As(err, &ended) && ended.Status == journal.RunFailed {
+		return nil
+	}
+	return fmt.Errorf("the order came to %w, want it failed%s", err, treeOf(context.WithoutCancel(ctx), ops, h.Ref().ID, "\n  "))
+}
+
+// treeOf is a run and those below it, for the message of a failed test.
+func treeOf(ctx context.Context, ops *engine.Engine, id workflow.RunID, line string) string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	v, err := history.Read(ctx, ops.Backend(), workflow.RunRef{ID: id})
+	if err != nil {
+		return line + err.Error()
+	}
+	row, err := ops.Backend().Get(ctx, workflow.RunRef{ID: id})
+	s := fmt.Sprintf("%s%s %s is %s, attempt %d, due %v, lease of %q until %v, cancel asked %v, waits %+v, error %+v (%v)",
+		line, v.Flow, id, v.Status, v.Attempt, v.DueAt, row.Node, row.LeaseEnd, v.CancelAsked, v.Waits, v.Err, err)
+	for _, r := range v.Records {
+		s += fmt.Sprintf("%s  %s %s of attempt %d, try %d, took %q", line, r.Key, r.Status, r.Attempt, r.Tries, r.Took)
+	}
+	for _, r := range v.Page {
+		s += fmt.Sprintf("%s  page: %v %s%s", line, r.At, r.ID, r.Output)
+	}
+	for _, l := range v.Children {
+		s += treeOf(ctx, ops, l.Run, line+"    ")
+	}
+	return s
+}
+
 // payBack brings the refund of an order to its end, now that no operator comes any
 // more: while it has not worked, it is asked for again, and tries says how often.
 // The workers are still cut off meanwhile.
 func payBack(ctx context.Context, ops *engine.Engine, h workflow.Handle[string]) (tries int, err error) {
 	const most = 100 // each works with a chance of about four in nine
 	for ; ; tries++ {
-		_, err := h.Result(ctx)
-		var ended *workflow.RunError
-		if !errors.As(err, &ended) {
-			return tries, fmt.Errorf("the order came to %w, want it failed", err)
+		if err := failed(ctx, ops, h); err != nil {
+			return tries, err
 		}
 		order, err := history.Read(ctx, ops.Backend(), h.Ref())
 		if err != nil {
 			return tries, err
-		}
-		if order.Status != journal.RunFailed {
-			return tries, fmt.Errorf("the order is %s, want it failed: %w", order.Status, ended)
 		}
 		for _, l := range order.Children {
 			if l.Record != "refund#0" {
@@ -464,7 +502,7 @@ func payBack(ctx context.Context, ops *engine.Engine, h workflow.Handle[string])
 			}
 		}
 		if tries == most {
-			return tries, fmt.Errorf("asked for %d times: %w", tries, ended)
+			return tries, fmt.Errorf("asked for %d times%s", tries, treeOf(ctx, ops, h.Ref().ID, "\n  "))
 		}
 		if err := ops.Reset(ctx, h.Ref(), journal.ResetRequest{From: "refund#0"}); err != nil {
 			return tries, fmt.Errorf("asked for again: %w", err)
