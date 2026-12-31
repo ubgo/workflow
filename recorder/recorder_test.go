@@ -705,6 +705,61 @@ func TestReconcileCountsOnlyLanded(t *testing.T) {
 	}
 }
 
+// headsOnce is a store that reads the heads of a pass and then no more.
+type headsOnce struct {
+	*recorder.MemoryStore
+	reads int
+}
+
+func (h *headsOnce) Heads(ctx context.Context, ids []workflow.RunID) (map[workflow.RunID]recorder.Head, error) {
+	if h.reads++; h.reads > 1 {
+		return nil, errors.New("store down")
+	}
+	return h.MemoryStore.Heads(ctx, ids)
+}
+
+// A copy and an update that were written, and could not be looked at after,
+// count as failed and as nothing else; the calls that were written count.
+func TestReconcileCountsWhatItCannotCheck(t *testing.T) {
+	r := newRig(t, rigOpts{observe: true}, greet)
+	done, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	live, err := flaky.Start(r.ctx, r.eng, order{ID: "o2"}) // no worker runs flaky: it stays queued
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := recorder.New(&headsOnce{MemoryStore: recorder.NewMemoryStore()}, recorder.WithClock(r.c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := recorder.FromEngine(r.eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := rec.Reconciler(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := rc.Once(r.ctx)
+	if err == nil || rep.Calls == 0 {
+		t.Fatalf("report %+v err %v", rep, err)
+	}
+	if want := (recorder.Report{Runs: 2, Failed: 2, Calls: rep.Calls, Wrapped: true}); rep != want {
+		t.Fatalf("report %+v, want %+v", rep, want)
+	}
+	for _, text := range []string{
+		"recorder: copy " + string(done.Ref().ID) + ": recorder: heads: store down",
+		"recorder: update " + string(live.Ref().ID) + ": recorder: heads: store down",
+	} {
+		if !strings.Contains(err.Error(), text) {
+			t.Errorf("the error is %q, want in it %q", err, text)
+		}
+	}
+}
+
 // A copy from a replica whose clock runs an hour ahead does not freeze the
 // row: this process's notices and copies still land.
 func TestFastClockCopyDoesNotFreeze(t *testing.T) {
