@@ -58,11 +58,11 @@ const (
 // refunders is what the seed names of a life whose attempts give back each in a way of its own.
 type refunders struct {
 	ways  []string
-	of    map[string]string // by drawID of the charge: the way of the attempt that made it
-	now   string            // that of the call that the order makes now
-	first string            // the step whose first two attempts the seed names
-	held  func() error      // the refund of that step, which waits for the next one
-	flows map[workflow.RunID]workflow.Flow[string, string]
+	of    map[string]string       // by drawID of the charge: the way of the attempt that made it
+	now   string                  // that of the call that the order makes now
+	first string                  // the step whose first two attempts the seed names
+	held  func() error            // the refund of that step, which waits for the next one
+	runs  map[workflow.RunID]bool // those that give back, without the ones that wait first
 }
 
 // What a bank says to the first refund, as the numbers that giveBack draws.
@@ -124,7 +124,7 @@ func (m *wordLife) scriptRefunds(ways []string, draw func(int) int) *wordBody {
 	s := &b.steps[0]
 	s.what, s.kid, s.back, s.retry, s.goesOn = stepRefunds, nil, true, false, true
 	m.isScripted = true
-	m.refunders = &refunders{ways: ways, of: map[string]string{}, first: s.id, flows: map[workflow.RunID]workflow.Flow[string, string]{}}
+	m.refunders = &refunders{ways: ways, of: map[string]string{}, first: s.id, runs: map[workflow.RunID]bool{}}
 	for attempt := 1; attempt <= 2; attempt++ {
 		m.refunders.of[drawID(place{run: m.id}, s.id, attempt)] = ways[draw(len(ways))]
 	}
@@ -194,9 +194,8 @@ func (m *wordLife) refundAs(ctx workflow.Ctx, at place, s wordStep, call workflo
 	case backByTwo:
 		err = m.refundTwice(linked, at, s, of)
 	case backByChild:
-		var fl workflow.Flow[string, string]
-		fl = workflow.Define("give-back", func(ctx workflow.Ctx, _ string) (string, error) {
-			m.refunders.flows[workflow.Info(ctx).Ref.ID] = fl
+		fl := workflow.Define("give-back", func(ctx workflow.Ctx, _ string) (string, error) {
+			m.refunders.runs[workflow.Info(ctx).Ref.ID] = true
 			return "", m.refundDo(ctx, at, s, "refund", s.id, of)
 		})
 		_, err = workflow.Call(linked, id, fl, "")
@@ -265,9 +264,8 @@ func (m *wordLife) refundBySpawn(ctx workflow.Ctx, at place, call string, of fun
 	if err != nil || len(ids) == 0 {
 		return err
 	}
-	var fl workflow.Flow[string, string]
-	fl = workflow.Define("give-back-by-id", func(ctx workflow.Ctx, id string) (string, error) {
-		m.refunders.flows[workflow.Info(ctx).Ref.ID] = fl
+	fl := workflow.Define("give-back-by-id", func(ctx workflow.Ctx, id string) (string, error) {
+		m.refunders.runs[workflow.Info(ctx).Ref.ID] = true
 		return workflow.Do(ctx, "refund", bankAct{name: refundByID, provider: provider{true, func(_ context.Context, id string) (string, error) {
 			m.unclear = true // the order may say that the charge is not given back, and that the refund is not
 			return m.giveBack(keyOfID(id), at.at(call), func() []*charge { return m.told(id) })
@@ -371,10 +369,7 @@ func (m *wordLife) refundActions() (out []undo.Action) {
 // try to undo it, and to start it again, with a new key or without.
 func (m *wordLife) refundsAlone() {
 	for _, l := range m.view().Children {
-		fl, isHeard := m.refunders.flows[l.Run]
-		if late, ok := m.waiting[l.Run]; ok {
-			fl = late
-		} else if !isHeard {
+		if !m.refunders.runs[l.Run] && !m.isParked(l.Run) {
 			continue
 		}
 		v, err := m.read(l.Run)
@@ -386,7 +381,7 @@ func (m *wordLife) refundsAlone() {
 			m.Fatal(err, m.log)
 		}
 		m.undoRefund(v)
-		m.resetRefund(v, fl, isHeard)
+		m.resetRefund(v)
 	}
 }
 
@@ -403,9 +398,10 @@ func (m *wordLife) undoRefund(v journal.View) {
 	}
 }
 
-// resetRefund starts it again from the call that failed. When the order has the end of the refund
-// (isHeard), the library must refuse: the order would never hear of the other end.
-func (m *wordLife) resetRefund(v journal.View, fl workflow.Flow[string, string], isHeard bool) {
+// resetRefund tries to start it again from the call that failed. The library must refuse: the
+// call of the refund is over in the order, by its end or by its time, and the order would never
+// hear of another one.
+func (m *wordLife) resetRefund(v journal.View) {
 	failed := slices.IndexFunc(v.Records, func(r journal.Record) bool { return r.Status == journal.StatusFailed })
 	if failed < 0 || !v.Status.Stopped() {
 		return
@@ -420,21 +416,11 @@ func (m *wordLife) resetRefund(v journal.View, fl workflow.Flow[string, string],
 	}
 	_, err = m.st.Reset(bg, v.Run, begun.Lease, req)
 	m.say("reset of the refund alone, %s, new key %v: %v", v.Status, req.NextKey, err)
-	if err != nil {
-		if !errors.Is(err, workflow.ErrMisuse) {
-			m.lie("a refused reset of a refund by itself is ErrMisuse", "%v", err)
-		}
-		m.count["a reset of a refund by itself was refused"]++
-		if _, err := m.st.Settle(bg, begun.Lease, journal.Settlement{Run: v.Run, Abandon: true, Now: m.over.Now()}); err != nil {
-			m.Fatal(err, m.log)
-		}
-		return
+	if !errors.Is(err, workflow.ErrMisuse) {
+		m.lie("a refund whose call is over was reset by itself", "%s: %v", v.Run, err)
 	}
-	if isHeard {
-		m.lie("a refund whose end the order has was reset by itself", "%s", v.Run)
+	m.count["a reset of a refund by itself was refused"]++
+	if _, err := m.st.Settle(bg, begun.Lease, journal.Settlement{Run: v.Run, Abandon: true, Now: m.over.Now()}); err != nil {
+		m.Fatal(err, m.log)
 	}
-	m.count["a refund was reset by itself"]++
-	m.changed = "a reset of the refund alone"
-	_, err = workflow.RunInline(bg, fl, m.inputOf(v), workflow.Store(m.st), workflow.Clock(m.over), workflow.RunIDOf(v.Run))
-	m.say("the refund alone ends: %v", err)
 }

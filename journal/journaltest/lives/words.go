@@ -72,7 +72,7 @@ var WordGroups = []WordGroup{
 		"a child was called too late", "a new key for a call that came too late",
 	}},
 	{Name: "who gives a charge back", kinds: []string{stepRefunds}, whoBack: true, Stories: append(storiesOf(allWhoGiveBack),
-		"a refund was reset by itself", "a reset of a refund by itself was refused")},
+		"a reset of a refund by itself was refused")},
 	{Name: "what a refund gives back", kinds: []string{stepRefunds}, isBack: true, Stories: storiesOf(allGivenBack)},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
