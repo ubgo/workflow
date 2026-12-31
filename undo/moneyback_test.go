@@ -20,7 +20,7 @@ import (
 // is played on real runs against a till that counts, and then undone. A story is a list
 // of picks. Playing one shows which picks there are, and the next story changes the last
 // one that has an option left, so none is left out and none is played twice. That is half
-// a million stories: WF_STORIES=all plays them (task test:lives). Without it a big table
+// a million stories: WF_STORIES=all plays them (task test:money). Without it a big table
 // plays some, picked at random and the same each time.
 
 // story is one combination.

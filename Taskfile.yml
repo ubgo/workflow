@@ -44,14 +44,17 @@ tasks:
     cmds: ['WFTEST_MEASURE=1 {{.LOCK}} go test -count=1 -v -timeout 60m -p 1 -run "^Test(Measure|FiftyWorkers$)" . ./outbox | grep -vE "^=== "']
 
   test:lives:
-    desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once, and every story of who gives money back (undo) without it
+    desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once
     dir: sqlstore/enginetest
     cmds:
       - |
         {{.LOCK}} sh -c 'go test -race -timeout 60m -run "^TestOrdersNeverChargeTwice$" . & a=$!
         go test -race -timeout 60m -run "^TestOrdersNeverChargeTwiceOverThreeLevels$" .; b=$?
         wait $a && exit $b'
-      - cd ../.. && WF_STORIES=all {{.LOCK}} go test -timeout 60m -run "^TestMoneyIsGivenBackOnce$" ./undo
+
+  test:money:
+    desc: Play every story of who gives money back (undo), without the race detector
+    cmds: ['WF_STORIES=all {{.LOCK}} go test -v -timeout 180m -run "^TestMoneyIsGivenBackOnce$" ./undo']
 
   test:plans:
     desc: Play the tables of what the plan of a reset names (journaltest/lives), without the race detector - PLACE="order|child", "item", "grandchild" or ".*_item" is a part of them; all take about two hours on four cores
@@ -150,7 +153,7 @@ tasks:
       - task: vet:flows
       - task: lint
       - task: test
-      - cmd: '[ "${WF_LIVES:-}" = apart ] || { task test:lives && task test:plans; }' # apart: CI jobs of their own
+      - cmd: '[ "${WF_LIVES:-}" = apart ] || { task test:lives && task test:money && task test:plans; }' # apart: CI jobs of their own
       - task: bench:check
       - task: gomin
       - task: deps:check

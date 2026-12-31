@@ -102,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: ['test:store PART=1/5', 'test:store PART=2/5', 'test:store PART=3/5', 'test:store PART=4/5', 'test:store PART=5/5', 'test:lives', 'test:measure',
+        run: ['test:store PART=1/5', 'test:store PART=2/5', 'test:store PART=3/5', 'test:store PART=4/5', 'test:store PART=5/5', 'test:lives', 'test:money', 'test:measure',
               'test:plans PLACE="order|child"', 'test:plans PLACE="item"', 'test:plans PLACE="grandchild"', 'test:plans PLACE=".*_item"']
     timeout-minutes: 60
     runs-on: ubuntu-latest
