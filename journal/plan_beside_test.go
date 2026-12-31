@@ -10,7 +10,9 @@ import (
 // a new key: when it pays now, the body never comes to the second, whose charge stands.
 func TestAPlanNamesWhatStandsBesideACallThatMayWorkNow(t *testing.T) {
 	first := rec(1, "first#0", StatusFailed, definite, keyed)
+	unclear := rec(1, "first#0", StatusFailed, keyed)
 	second := rec(2, "second#0", StatusDone, keyed)
+	unclearToo := rec(2, "second#0", StatusFailed, keyed)
 	refusedToo, third := rec(2, "second#0", StatusFailed, definite, keyed), rec(3, "third#0", StatusDone, keyed)
 	ship := rec(3, "ship#0", StatusFailed, keyed)
 	for name, c := range map[string]struct {
@@ -18,10 +20,11 @@ func TestAPlanNamesWhatStandsBesideACallThatMayWorkNow(t *testing.T) {
 		from string
 		says string // "": no note
 	}{
-		"refused, and another paid":          {[]Record{first, second, ship}, FromStart, "after first#0 failed, and did second#0:"},
-		"nobody knows, and another paid":     {[]Record{rec(1, "first#0", StatusFailed, keyed), second, ship}, FromStart, "after first#0 failed, and did second#0:"},
-		"another paid with no key":           {[]Record{first, rec(2, "second#0", StatusDone), ship}, FromStart, "did second#0:"},
-		"two were refused":                   {[]Record{first, refusedToo, third}, FromStart, "after first#0, second#0 failed, and did third#0:"},
+		"refused, and another paid":          {[]Record{first, second, ship}, FromStart, "after first#0 failed, and made second#0:"},
+		"nobody knows, and another paid":     {[]Record{unclear, second, ship}, FromStart, "after first#0 failed, and made second#0:"},
+		"another paid with no key":           {[]Record{first, rec(2, "second#0", StatusDone), ship}, FromStart, "made second#0:"},
+		"two were refused":                   {[]Record{first, refusedToo, third}, FromStart, "after first#0, second#0 failed, and made third#0:"},
+		"nobody knows of the second either":  {[]Record{first, unclearToo}, FromStart, "after first#0 failed, and made second#0 (nobody knows whether it was done):"},
 		"the refused one stays":              {[]Record{first, second, ship}, "second#0", ""},
 		"nothing was done after the refusal": {[]Record{rec(1, "a#0", StatusDone, keyed), rec(2, "b#0", StatusFailed, keyed)}, FromStart, ""},
 		"what came after only reads":         {[]Record{first, rec(2, "look#0", StatusDone, readOnly)}, FromStart, ""},
@@ -41,6 +44,36 @@ func TestAPlanNamesWhatStandsBesideACallThatMayWorkNow(t *testing.T) {
 	}
 }
 
+// What was given back does not stand, so nobody has to hear of it.
+func TestNothingStandsBesideAFailedCallWhenItWasGivenBack(t *testing.T) {
+	recs := []Record{rec(1, "first#0", StatusFailed, definite, keyed), rec(2, "second#0", StatusDone, keyed)}
+	for name, c := range map[string]struct {
+		back []Record
+		says bool
+	}{
+		"it stands":                       {nil, true},
+		"it was given back":               {[]Record{rec(3, "refund#0", StatusDone, keyed, undoes("second#0"))}, false},
+		"nobody knows whether it is back": {[]Record{rec(3, "refund#0", StatusFailed, keyed, undoes("second#0"))}, true},
+	} {
+		v := view(append(slices.Clone(recs), c.back...)...)
+		text, err := v.besideFailed(v.stretches()[0], 0, nil)
+		if err != nil || (text != "") != c.says {
+			t.Errorf("%s: %q, %v", name, text, err)
+		}
+	}
+}
+
+// The second card was done in attempt 1 and refused under the same key in attempt 2: the
+// charge of attempt 1 stands.
+func TestAPlanNamesAnOlderChargeBesideAFailedCall(t *testing.T) {
+	v := view(rec(3, "first#0", StatusFailed, definite, keyed, attempt(2)), rec(4, "second#0", StatusFailed, definite, keyed, attempt(2)))
+	v.Attempt, v.Past = 2, []Stretch{older(1, rec(1, "first#0", StatusFailed, definite, keyed), rec(2, "second#0", StatusDone, keyed))}
+	text, err := v.besideFailed(v.stretches()[0], 0, nil)
+	if err != nil || !strings.Contains(text, "after first#0 failed, and made second#0:") {
+		t.Errorf("%q, %v", text, err)
+	}
+}
+
 // The same inside a child that starts again.
 func TestAPlanNamesWhatStandsBesideACallOfAChild(t *testing.T) {
 	kid := view(rec(1, "first#0", StatusFailed, definite, keyed), rec(2, "second#0", StatusDone, keyed), rec(3, "ship#0", StatusFailed, keyed))
@@ -51,7 +84,7 @@ func TestAPlanNamesWhatStandsBesideACallOfAChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if notes := strings.Join(p.Notes, "\n"); !strings.Contains(notes, "child pay#0: the body went on after first#0 failed, and did second#0:") {
+	if notes := strings.Join(p.Notes, "\n"); !strings.Contains(notes, "child pay#0: the body went on after first#0 failed, and made second#0:") {
 		t.Errorf("no note on the charge of the child's second card: %s", notes)
 	}
 }

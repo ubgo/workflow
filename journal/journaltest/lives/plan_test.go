@@ -48,6 +48,7 @@ type planStory struct {
 	place placeOfPay
 	keyed bool // the charge sends a key
 	gens  int  // the generations of the flow that charges
+	other bool // a second card is charged when the first one failed
 	small bool // without a lost answer to a charge that was not made: no history can tell it from one that was
 
 	table  *runTable
@@ -61,6 +62,7 @@ type planStory struct {
 
 // charged is one charge as the till has it.
 type charged struct {
+	call       string // card, or other for the second card
 	key        string
 	run        journal.RunID
 	item       string
@@ -185,7 +187,7 @@ func (st *planStory) stock(ctx workflow.Ctx, level, in string) (string, error) {
 }
 
 // charge is the till's side of a charge.
-func (st *planStory) charge(ctx context.Context, info workflow.RunInfo, item string) (string, error) {
+func (st *planStory) charge(ctx context.Context, info workflow.RunInfo, call, item string) (string, error) {
 	key := ""
 	if st.keyed {
 		key, _ = workflow.CallKey(ctx)
@@ -205,10 +207,10 @@ func (st *planStory) charge(ctx context.Context, info workflow.RunInfo, item str
 	}
 	answer := "made"
 	if item != "b" { // the second item of a Spawn always pays
-		answer = st.pick(fmt.Sprintf("charge in attempt %d, generation %d", info.Attempt, info.Generation), options...)
+		answer = st.pick(fmt.Sprintf(call+" in attempt %d, generation %d", info.Attempt, info.Generation), options...)
 	}
 	if known == nil && (answer == "made" || answer == "lost") {
-		known = &charged{key: key, run: info.Ref.ID, item: item, generation: info.Generation}
+		known = &charged{call: call, key: key, run: info.Ref.ID, item: item, generation: info.Generation}
 		st.till = append(st.till, known)
 	}
 	if known != nil {
@@ -228,13 +230,14 @@ func (st *planStory) charge(ctx context.Context, info workflow.RunInfo, item str
 type chargeOnce struct {
 	st   *planStory
 	info workflow.RunInfo
+	call string
 	item string
 }
 
 func (chargeOnce) Name() string { return "charge" }
 func (chargeOnce) Keyed() bool  { return true }
 func (a chargeOnce) Run(ctx context.Context, _ string) (string, error) {
-	return a.st.charge(ctx, a.info, a.item)
+	return a.st.charge(ctx, a.info, a.call, a.item)
 }
 
 // card makes the charge of a flow.
@@ -245,12 +248,18 @@ func (st *planStory) card(ctx workflow.Ctx, in, item string) error {
 		return err
 	}
 	info.Attempt = v.Attempt // the body is not told
-	if st.keyed {
-		_, err = workflow.Do(ctx, "card", chargeOnce{st, info, item}, in)
-	} else {
-		_, err = workflow.Run(ctx, "card", func(ctx context.Context) (string, error) { return st.charge(ctx, info, item) })
+	pay := func(call string) error {
+		if st.keyed {
+			_, err = workflow.Do(ctx, call, chargeOnce{st, info, call, item}, in)
+		} else {
+			_, err = workflow.Run(ctx, call, func(ctx context.Context) (string, error) { return st.charge(ctx, info, call, item) })
+		}
+		return err
 	}
-	return err
+	if err := pay("card"); err == nil || !st.other {
+		return err
+	}
+	return pay("other")
 }
 
 func itemOf(in string) string {

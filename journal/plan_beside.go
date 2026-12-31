@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,40 +14,53 @@ import (
 // call of it that is, and left says whether something stands of the children of a call.
 // It is "" when there is nothing to say.
 func (v View) besideFailed(s Stretch, from int64, left func(call string) (bool, error)) (string, error) {
-	var failed, stands []string
-	first := int64(0)
-	for _, r := range s.Records {
-		if r.Seq >= from && r.isEffect() && !r.hasNoEffect() && r.Compensates == "" && r.Status == StatusFailed {
-			if len(failed) == 0 || r.Seq < first {
-				first = r.Seq
-			}
-			failed = append(failed, r.Key)
-		}
-	}
-	if len(failed) == 0 {
+	calls := slices.Clone(s.Records)
+	slices.SortFunc(calls, func(a, b Record) int { return cmp.Compare(a.Seq, b.Seq) })
+	i := slices.IndexFunc(calls, func(r Record) bool { return r.Seq >= from && r.isFailedEffect() })
+	if i < 0 {
 		return "", nil
 	}
-	last := first // of the calls that stand
+	known, sure := map[string]bool{}, map[string]bool{} // by call: what stands or may, and what is known to
 	for _, x := range v.Stands() {
-		r := x.Record
-		if x.Generation != s.Generation || x.Attempt != s.Attempt || x.GivenBack || r.Seq <= first || r.Compensates != "" || r.Status != StatusDone {
+		r, ok := s.has(x.Record.Key)
+		if !ok || x.Generation != s.Generation || x.GivenBack || r.Compensates != "" ||
+			x.Attempt != s.Attempt && (x.sent == "" || x.sent != s.SentKey(r)) { // notesOnDone and notesOnOlder tell of another request
 			continue
 		}
-		if r.Kind == KindCall || r.Kind == KindSpawn {
-			if some, err := left(r.Key); err != nil {
+		known[r.Key], sure[r.Key] = true, sure[r.Key] || x.happened()
+	}
+	var failed, waits, stands []string // waits: failed calls after the last that stands, so far
+	for n, r := range calls[i:] {
+		some := n > 0 && known[r.Key]
+		if some && (r.Kind == KindCall || r.Kind == KindSpawn) {
+			var err error
+			if some, err = left(r.Key); err != nil {
 				return "", err
-			} else if !some {
-				continue
 			}
 		}
-		stands, last = append(stands, r.Key), max(last, r.Seq)
+		switch {
+		case some && sure[r.Key]:
+			stands = append(stands, r.Key)
+		case some:
+			stands = append(stands, r.Key+" (nobody knows whether it was done)")
+		case r.isFailedEffect():
+			waits = append(waits, r.Key)
+			continue
+		default:
+			continue
+		}
+		failed, waits = append(failed, waits...), nil
 	}
 	if len(stands) == 0 {
 		return "", nil
 	}
-	failed = slices.DeleteFunc(failed, func(key string) bool { return s.record(key).Seq > last })
-	return fmt.Sprintf("the body went on after %s failed, and did %s: if a call that failed works this time and the body goes another way, that stands beside it",
+	return fmt.Sprintf("the body went on after %s failed, and made %s: if a call that failed works this time and the body goes another way, that stands beside it",
 		strings.Join(failed, ", "), strings.Join(stands, ", ")), nil
+}
+
+// isFailedEffect reports whether the call failed and does something when it works.
+func (r Record) isFailedEffect() bool {
+	return r.Status == StatusFailed && r.isEffect() && !r.hasNoEffect() && r.Compensates == ""
 }
 
 // notesOnBeside say it of the run's own calls.
