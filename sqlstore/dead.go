@@ -379,7 +379,7 @@ func (f *deadFamily) endAll(ctx context.Context, t *deadTree) (done bool, err er
 			}
 		}
 		done = true
-		cs, err = s.Store.Cancel(ctx, f.root, now, true)
+		cs, err = s.rules.Cancel(ctx, f.root, now, true)
 		return err
 	})
 	if err != nil {
@@ -516,7 +516,7 @@ func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (de
 			} else if !ok {
 				continue
 			}
-			cs, err := s.Store.Cancel(ctx, st.Run, now, false)
+			cs, err := s.rules.Cancel(ctx, st.Run, now, false)
 			if err != nil {
 				return err
 			}

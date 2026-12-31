@@ -102,7 +102,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 				return err
 			}
 		}
-		bg, err := b.s.Store.Begin(ctx, journal.BeginRequest{Run: run, Operator: true, Now: now})
+		bg, err := b.s.rules.Begin(ctx, journal.BeginRequest{Run: run, Operator: true, Now: now})
 		if err != nil {
 			return err
 		}
@@ -184,7 +184,7 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 		}
 		s.Continue = &c
 	}
-	cs, err := b.s.Store.Settle(ctx, lease, s)
+	cs, err := b.s.rules.Settle(ctx, lease, s)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +218,7 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.C
 		if err != nil {
 			return err
 		}
-		if cs, err = b.s.Store.Resume(ctx, id, now); err != nil {
+		if cs, err = b.s.rules.Resume(ctx, id, now); err != nil {
 			return err
 		}
 		return x.release(id, false)
@@ -236,7 +236,7 @@ func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.C
 		if err != nil {
 			return err
 		}
-		cs, err = b.s.Store.Cancel(ctx, id, now, x.leaseOver(id, now))
+		cs, err = b.s.rules.Cancel(ctx, id, now, x.leaseOver(id, now))
 		return err
 	})
 	return committed(cs, err)

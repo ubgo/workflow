@@ -117,7 +117,7 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (back
 		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,
 		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
 		ParentLease: nr.ParentLease, Refused: nr.Refused, Unfit: nr.Unfit, Pruned: pruned, PinNow: pin}
-	bg, existed, err := b.s.Store.Create(ctx, req)
+	bg, existed, err := b.s.rules.Create(ctx, req)
 	if err != nil {
 		return backend.Created{}, err
 	}
@@ -226,7 +226,7 @@ func (b *Backend) childAgain(ctx context.Context, x *sqlTx, id workflow.RunID, n
 		return backend.Created{}, err
 	}
 	was := st.Attempt
-	bg, _, err := b.s.Store.Create(ctx, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: nr.Version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
+	bg, _, err := b.s.rules.Create(ctx, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: nr.Version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
 		Now: now, Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
 		ParentLease: nr.ParentLease, LeaseOver: x.leaseOver(id, now), Refused: nr.Refused, Unfit: nr.Unfit,
 		PinNow: func() (int, error) { v, _, err := b.pinFor(x, nr); return v, err }})

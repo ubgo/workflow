@@ -28,7 +28,7 @@ var ErrInvalid = errors.New("sqlstore: invalid")
 // Reset, Deliver, Input, View, Begin, Settle) are journal.Store's rules
 // over those tables.
 type Store struct {
-	*journal.Store
+	rules *journal.Store // the rules of a run, over tbl
 
 	db     *sql.DB
 	d      sqlb.Dialect
@@ -226,7 +226,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	s.clock = newDBClock(db, engine)
 	s.clock.fixed = c.clock
 	s.tbl = &table{s: s}
-	s.Store = journal.NewStore(s.tbl, journal.StoreOptions{Now: s.clock.now})
+	s.rules = journal.NewStore(s.tbl, journal.StoreOptions{Now: s.clock.now})
 	return s, nil
 }
 

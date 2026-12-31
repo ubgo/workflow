@@ -363,7 +363,7 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req bac
 			up = v.UpgradeFrom
 		}
 	}
-	bg, err := b.s.Store.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
+	bg, err := b.s.rules.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
 	if err != nil || bg.Lease == (journal.Lease{}) { // refused
 		return backend.Claimed{}, false, err

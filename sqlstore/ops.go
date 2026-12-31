@@ -304,7 +304,7 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, ne
 			if st == nil || st.Status.Ended() || st.Status == journal.RunRunning && st.CancelAsked && !over {
 				continue
 			}
-			cs, err := b.s.Store.Cancel(ctx, r.ID, now, over)
+			cs, err := b.s.rules.Cancel(ctx, r.ID, now, over)
 			if err != nil {
 				return err
 			}

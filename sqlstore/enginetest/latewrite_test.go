@@ -123,7 +123,7 @@ func TestALateWriteOnAnInlineRunThatWasCancelled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := first.Cancel(ctx, "o", time.Now(), false); err != nil {
+		if _, err := first.Backend().Cancel(ctx, "o"); err != nil {
 			t.Fatal(err)
 		}
 		if b, err := next.Begin(ctx, req); err != nil || b.Status != journal.RunCancelled {

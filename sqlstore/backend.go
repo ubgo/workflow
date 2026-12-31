@@ -75,7 +75,7 @@ func (b *Backend) Now(ctx context.Context) (time.Time, error) { return b.s.Now(c
 
 // Snapshot implements journal.Journal.
 func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
-	return b.s.Store.Snapshot(reading(ctx), run)
+	return b.s.rules.Snapshot(reading(ctx), run)
 }
 
 // Put implements journal.Journal.
@@ -116,7 +116,7 @@ func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.L
 		if req.Now, err = x.now(); err != nil {
 			return err
 		}
-		if cs, err = b.s.Store.Reset(ctx, run, lease, req); err != nil {
+		if cs, err = b.s.rules.Reset(ctx, run, lease, req); err != nil {
 			return err
 		}
 		if err := x.release(run, false); err != nil {
@@ -142,108 +142,14 @@ func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.R
 	return b.s.Deliver(ctx, run, sig)
 }
 
-// Put is journal.Store's Put. When a refund was first made is compared with when
-// other runs ended, so it is the time of this transaction, as those are.
-func (s *Store) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
-	return s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		st, err := x.Run(run)
-		if err != nil {
-			return err
-		}
-		var made []string
-		for _, r := range recs {
-			if st != nil && r.Compensates != "" && st.Calls[r.Key] == nil {
-				made = append(made, r.Key)
-			}
-		}
-		if err := s.Store.Put(ctx, run, lease, recs...); err != nil || len(made) == 0 {
-			return err
-		}
-		now, err := x.now()
-		if err != nil {
-			return err
-		}
-		for _, key := range made {
-			st.Calls[key].Record.Started = now
-		}
-		return nil
-	})
-}
-
-// Settle is journal.Store's Settle. When the run's last pass ended is compared
-// with when refunds were made, so it is the time of this transaction, whatever
-// clock the host of an inline run gives.
-func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) (cs []journal.Change, err error) {
-	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		now, err := x.now()
-		if err != nil {
-			return err
-		}
-		if set.Now.IsZero() {
-			set.Now = now
-		}
-		if cs, err = s.Store.Settle(ctx, lease, set); err != nil {
-			return err
-		}
-		x.passEnds(set.Now, now)
-		return nil
-	})
-	return committed(cs, err)
-}
-
-// passEnds times the passes this transaction ended, by the host's clock, as its
-// own time does.
-func (x *sqlTx) passEnds(host, now time.Time) {
-	for _, st := range x.runs {
-		if !st.LastPass.IsZero() && st.LastPass.Equal(host) {
-			st.LastPass = now
-		}
-	}
-}
-
-// hostKey is the ctx key of the time a host gave a write: table.Update times by
-// it the passes the write ended (passEnds). Not in a transaction around the
-// journal's: Begin keeps in this process that it holds the run, and takes that
-// back only when its own write fails.
-type hostKey struct{}
-
-// Begin is journal.Store's Begin. It may find the run's last pass dead, whose
-// end is timed as in Settle.
-func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
-	return s.Store.Begin(context.WithValue(ctx, hostKey{}, req.Now), req)
-}
-
-// Reset is journal.Store's Reset, timed as Begin.
-func (s *Store) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
-	return s.Store.Reset(context.WithValue(ctx, hostKey{}, req.Now), run, lease, req)
-}
-
-// Deliver is journal.Store's Deliver with the signal's arrival time read
-// in the delivery's own transaction, when it has none.
-func (s *Store) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) (cs []journal.Change, err error) {
-	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		if _, err := x.Run(run); err != nil { // locked first: the wait for it is not the arrival
-			return err
-		}
-		if sig.At.IsZero() {
-			if sig.At, err = x.now(); err != nil {
-				return err
-			}
-		}
-		cs, err = s.Store.Deliver(ctx, run, sig)
-		return err
-	})
-	return committed(cs, err)
-}
-
 // Input implements journal.Journal.
 func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) ([]byte, error) {
-	return b.s.Store.Input(reading(ctx), run, key)
+	return b.s.rules.Input(reading(ctx), run, key)
 }
 
 // View implements backend.Viewer.
 func (b *Backend) View(ctx context.Context, run workflow.RunID) (journal.View, error) {
-	return b.s.Store.View(reading(ctx), run)
+	return b.s.rules.View(reading(ctx), run)
 }
 
 // leased reports whether lease is the run's current one.
