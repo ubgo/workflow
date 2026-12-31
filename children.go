@@ -183,63 +183,80 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 	}
 	switch {
 	case ok:
-		var e journal.ChildEnd
-		if err := unmarshal(sig.Output, &e); err != nil {
-			return zero, p.halt(changedBy(decodeError("the end of child "+r.Child, "the library", "journal.ChildEnd", err)))
-		}
-		r.Took = sig.Key
-		r.Ended = now
-		r.Tries = 1
-		r.NoEffect = e.NoEffect
-		if e.Status == StatusDone {
-			plain, err := openPayload(p.base, p.codec, e.Codec, childInfo(e), e.Out)
-			var v Out
-			if err == nil {
-				err = decodeSaved(plain, &v)
-			}
-			if err != nil { // before it is taken, so a fixed deploy can take it
-				writer := e.Writer
-				if writer == "" {
-					writer = "flow " + flow
-				}
-				return zero, p.halt(p.unreadable(err, decodeError("the result of child "+r.Child, writer, writerOf[Out](p.flow, p.version), err)))
-			}
-			r.Status, r.Definite = journal.StatusDone, true
-			if err := p.sealOutput(&r, plain, 0); err != nil { // the end stays kept, so nothing is done twice for it
-				return zero, p.halt(p.interruptedOr(err))
-			}
-			return v, p.put(r)
-		}
-		msg, code := e.Err, e.Code
-		if msg == "" {
-			msg = "the child run ended " + string(e.Status)
-		}
-		if e.Status == StatusCancelled {
-			code = joinCode(code, "cancelled")
-		}
-		e.Out, e.Labels = nil, nil
-		r.Definite = e.Definite
-		r.Status, r.Err = journal.StatusFailed, &journal.SavedError{Msg: msg, Code: code, End: &e}
-		if err := p.put(r); err != nil {
-			return zero, err
-		}
-		return zero, p.callError(r)
+		return takeChildEnd[Out](p, r, flow, sig, now)
 	case due:
-		if !set.detach {
-			if err := p.req.Starter.CancelChild(p.store, journal.ChildRef{Flow: flow, Key: r.Child}, p.addressOf(r)); err != nil {
-				return zero, p.halt(asStoreError(err))
-			}
-		}
-		r.Status = journal.StatusFailed
-		r.Ended = now
-		r.Tries = 1
-		r.Err = p.codes.save(fmt.Errorf("%w: child %s did not end in time", ErrTimeout, r.Child))
-		if err := p.put(r); err != nil {
-			return zero, err
-		}
-		return zero, p.callError(r)
+		return zero, p.childTimedOut(r, flow, set.detach, now)
 	}
 	return zero, p.park(sc, journal.Waiting{Kind: journal.KindCall, Key: r.Key, Child: r.Child, Until: r.WakeAt})
+}
+
+// takeChildEnd saves the call as its child ended: with its result, or failed.
+func takeChildEnd[Out any](p *pass, r journal.Record, flow string, sig journal.Record, now time.Time) (Out, error) {
+	var zero Out
+	var e journal.ChildEnd
+	if err := unmarshal(sig.Output, &e); err != nil {
+		return zero, p.halt(changedBy(decodeError("the end of child "+r.Child, "the library", "journal.ChildEnd", err)))
+	}
+	r.Took = sig.Key
+	r.Ended = now
+	r.Tries = 1
+	r.NoEffect = e.NoEffect
+	if e.Status != StatusDone {
+		return zero, p.childFailed(r, e)
+	}
+	plain, err := openPayload(p.base, p.codec, e.Codec, childInfo(e), e.Out)
+	var v Out
+	if err == nil {
+		err = decodeSaved(plain, &v)
+	}
+	if err != nil { // before it is taken, so a fixed deploy can take it
+		writer := e.Writer
+		if writer == "" {
+			writer = "flow " + flow
+		}
+		return zero, p.halt(p.unreadable(err, decodeError("the result of child "+r.Child, writer, writerOf[Out](p.flow, p.version), err)))
+	}
+	r.Status, r.Definite = journal.StatusDone, true
+	if err := p.sealOutput(&r, plain, 0); err != nil { // the end stays kept, so nothing is done twice for it
+		return zero, p.halt(p.interruptedOr(err))
+	}
+	return v, p.put(r)
+}
+
+// childFailed saves the call of a child that failed or was cancelled.
+func (p *pass) childFailed(r journal.Record, e journal.ChildEnd) error {
+	msg, code := e.Err, e.Code
+	if msg == "" {
+		msg = "the child run ended " + string(e.Status)
+	}
+	if e.Status == StatusCancelled {
+		code = joinCode(code, "cancelled")
+	}
+	e.Out, e.Labels = nil, nil
+	r.Definite = e.Definite
+	r.Status, r.Err = journal.StatusFailed, &journal.SavedError{Msg: msg, Code: code, End: &e}
+	if err := p.put(r); err != nil {
+		return err
+	}
+	return p.callError(r)
+}
+
+// childTimedOut fails a call whose Timeout passed before its child ended, and
+// asks for the child's cancel unless it was detached.
+func (p *pass) childTimedOut(r journal.Record, flow string, detached bool, now time.Time) error {
+	if !detached {
+		if err := p.req.Starter.CancelChild(p.store, journal.ChildRef{Flow: flow, Key: r.Child}, p.addressOf(r)); err != nil {
+			return p.halt(asStoreError(err))
+		}
+	}
+	r.Status = journal.StatusFailed
+	r.Ended = now
+	r.Tries = 1
+	r.Err = p.codes.save(fmt.Errorf("%w: child %s did not end in time", ErrTimeout, r.Child))
+	if err := p.put(r); err != nil {
+		return err
+	}
+	return p.callError(r)
 }
 
 // childInfo is what a child's output was sealed with: the child's own.
