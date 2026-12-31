@@ -137,7 +137,7 @@ func TestACleanStopFinishesTheCall(t *testing.T) {
 	must[string](t)(must[workflow.Handle[string]](t)(quick.Start(t.Context(), other, "x")).Result(t.Context()))
 	stop()
 	stopLater()
-	<-idle // a worker with nothing to do, stopped after it, has made the whole of its stop
+	<-idle        // a worker with nothing to do, stopped after it, has made the whole of its stop
 	for range 3 { // and so have three more, from their start on
 		_, free := worker(t, memory.New(), quick)
 		over, cancel := context.WithCancel(t.Context())
