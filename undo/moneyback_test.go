@@ -40,13 +40,21 @@ type story struct {
 	small   bool      // without lost answers
 	unclear bool      // something happened that a person may have to judge
 
-	attempt  int   // of the order
-	calledIn []int // by child of the order (NextKey makes another): the attempt that called it last
-	tries    []int // by child: how often the payer below it was started
+	attempt  int      // of the order
+	kids     []*child // of the order: NextKey makes another
 	payments []*payment
 	asked    []*payment // what the payer asked for in its last attempt, and stands or may
 	told     []*payment // what it told its caller that it did, when it ended done
 	refunds  map[string][]*payment
+}
+
+// child is one child of the order as it ran: a call that was never sent, since the codec was
+// down, starts nothing below it.
+type child struct {
+	calledIn int // the attempt of the order that started it last
+	attempt  int // its own, when it is a parcel
+	cardIn   int // the attempt of it that started the card last
+	tries    int // how often the payer was started: itself, the card below it, or the order
 }
 
 // payment is one charge as the till has it.
@@ -81,13 +89,13 @@ func (st *story) next() []int {
 	return nil
 }
 
-func (st *story) kid() int { return len(st.tries) - 1 }
+func (st *story) kid() int { return len(st.kids) - 1 }
 
 var errLostAnswer = errors.New("no answer")
 
 // charge is the till's side of a charge.
 func (st *story) charge(ctx context.Context, card string) (string, error) {
-	try := st.tries[st.kid()]
+	try := st.kids[st.kid()].tries
 	who := fmt.Sprintf("charge %s, attempt %d", card, try)
 	if card == "cardA" && try > 1 && st.how == "keyed" && st.pick(who, "asks", "a no before its key") != "asks" {
 		return "", workflow.Permanent(errors.New("closed"))
@@ -264,10 +272,10 @@ func (st *story) giveBackFlow(who string, of func() []*payment) workflow.Flow[st
 // pay is the body of whoever charges.
 func (st *story) pay(ctx workflow.Ctx) error {
 	k := st.kid()
-	st.tries[k]++
+	st.kids[k].tries++
 	st.asked, st.told = nil, nil
-	who := fmt.Sprintf("payer, attempt %d", st.tries[k])
-	if st.tries[k] > 1 && st.pick(who, "in stock", "sold out") == "sold out" {
+	who := fmt.Sprintf("payer, attempt %d", st.kids[k].tries)
+	if st.kids[k].tries > 1 && st.pick(who, "in stock", "sold out") == "sold out" {
 		return workflow.Permanent(errors.New("sold out"))
 	}
 	ask := func(card string) error {
@@ -358,8 +366,15 @@ func (st *story) play() string {
 	if st.codec {
 		store = journal.WithCodec(store, storyCodec{st: st})
 	}
-	card := workflow.Define("card", func(ctx workflow.Ctx, _ string) (string, error) { return "", st.pay(ctx) })
+	card := workflow.Define("card", func(ctx workflow.Ctx, _ string) (string, error) {
+		kid := st.kids[st.kid()]
+		kid.cardIn = kid.attempt
+		return "", st.pay(ctx)
+	})
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, _ string) (string, error) {
+		kid := st.kids[st.kid()]
+		kid.attempt++
+		kid.calledIn = st.attempt
 		if st.payer == "parcel" {
 			return "", st.pay(ctx)
 		}
@@ -368,7 +383,6 @@ func (st *story) play() string {
 	})
 	order := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
 		st.attempt++
-		st.calledIn[st.kid()] = st.attempt
 		if st.payer == "order" {
 			if err := st.pay(ctx); err != nil {
 				return "", err
@@ -385,8 +399,7 @@ func (st *story) play() string {
 		_, err := workflow.RunInline(ctx, order, "", append(more, workflow.Store(store), workflow.RunIDOf("o"))...)
 		return err
 	}
-	newKid := func() { st.tries, st.calledIn = append(st.tries, 0), append(st.calledIn, 0) }
-	newKid()
+	st.kids = []*child{{}}
 	_ = run()
 	first := map[string]string{"order": "cardA#0"}[st.payer]
 	if first == "" {
@@ -402,14 +415,15 @@ func (st *story) play() string {
 		if how != "resets" {
 			opts = append(opts, workflow.NextKey(first))
 			if st.payer != "order" {
-				newKid()
+				st.kids = append(st.kids, &child{})
+				st.asked, st.told = nil, nil // the new one did nothing yet
 			}
 		}
 		err := run(opts...)
 		if st.attempt == before { // refused, and nothing changed
 			st.log = append(st.log, fmt.Sprintf("refused: %.200s", err))
 			if how != "resets" && st.payer != "order" {
-				st.tries, st.calledIn = st.tries[:len(st.tries)-1], st.calledIn[:len(st.calledIn)-1]
+				st.kids = st.kids[:len(st.kids)-1]
 			}
 			break
 		}
@@ -524,22 +538,22 @@ func (st *story) skipped(ctx context.Context, store journal.InlineStore, acts []
 
 // names are what undo may call a payment: a call of any attempt that asked for it.
 func (st *story) names(p *payment) (out []string) {
+	kid := st.kids[p.kid]
+	older := func(attempt, last int) string {
+		if attempt < last {
+			return fmt.Sprintf("a%d/", attempt)
+		}
+		return ""
+	}
 	prefix := ""
 	if st.payer != "order" {
-		prefix = "parcel#0/"
-		if in := st.calledIn[p.kid]; in < st.attempt {
-			prefix = fmt.Sprintf("a%d/", in) + prefix
-		}
+		prefix = older(kid.calledIn, st.attempt) + "parcel#0/"
 	}
 	if st.payer == "card" {
-		prefix += "card#0/"
+		prefix += older(kid.cardIn, kid.attempt) + "card#0/"
 	}
 	for _, try := range p.tries {
-		older := ""
-		if try < st.tries[p.kid] {
-			older = fmt.Sprintf("a%d/", try)
-		}
-		out = append(out, prefix+older+p.card+"#0")
+		out = append(out, prefix+older(try, kid.tries)+p.card+"#0")
 	}
 	return out
 }

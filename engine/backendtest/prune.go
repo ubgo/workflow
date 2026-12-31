@@ -169,8 +169,8 @@ func pruneTree(t *testing.T, h Harness) {
 func pruneUndo(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.pruner()
-	failed, done := f.createRun("order"), f.createRun("order")
-	f.settle(f.claimOne("order", failed), journal.Settlement{Status: journal.RunFailed})
+	failed, done := f.createRun("failed"), f.createRun("order")
+	f.settle(f.claimOne("failed", failed), journal.Settlement{Status: journal.RunFailed})
 	undo := func(id, of workflow.RunID) workflow.RunID {
 		nr := newRun("undo", "")
 		nr.ID, nr.UndoOf = id, of
