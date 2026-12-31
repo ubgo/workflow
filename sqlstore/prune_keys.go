@@ -126,8 +126,10 @@ func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 
 // forgetKey makes sure that no older run is found by the key of a run about to be
 // pruned: when that run is the latest of its key, the older ones lose the key too.
-// It answers false, and changes nothing, when another write holds one of them.
-func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
+// The run itself keeps it, since it may have to stay after all. free is false, and
+// nothing is changed, when another write holds one of them; forgot says that they
+// have lost it.
+func (x *sqlTx) forgetKey(id, ref string) (free, forgot bool, err error) {
 	latest, err := x.strings("SELECT id FROM {runs} WHERE key_hash = ?", ref)
 	if err == nil && len(latest) == 0 {
 		q := `SELECT id
@@ -138,15 +140,15 @@ func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
 		latest, err = x.strings(q, ref)
 	}
 	if err != nil || len(latest) == 0 || latest[0] != id { // none: the latest went before, and took the key's side with it
-		return err == nil, err
+		return err == nil, false, err
 	}
-	olds, free, err := x.lockNoWait(tblRuns, "id", "key_ref = ? AND key_hash IS NULL", ref)
+	olds, free, err := x.lockNoWait(tblRuns, "id", "key_ref = ? AND key_hash IS NULL AND id <> ?", ref, id)
 	if err != nil || !free {
-		return false, err
+		return false, false, err
 	}
 	err = inChunks(olds, func(in string, args []any) error { // these alone: a later run of the key keeps its side
 		_, err := x.exec("UPDATE {runs} SET key_ref = NULL WHERE id IN ("+in+")", args...)
 		return err
 	})
-	return err == nil, err
+	return err == nil, err == nil, err
 }

@@ -516,11 +516,11 @@ func (l *poolListener) Listen(ctx context.Context, _ string, _ func()) error {
 
 // TestPruneKeepsTheOtherChildrenOfARunThatStays (Postgres): a run its parent has
 // forgotten stays, as another write holds one of its children. Its other child stays
-// with it, and all go once that write is over.
+// with it, and its key still finds it. All go once that write is over.
 func TestPruneKeepsTheOtherChildrenOfARunThatStays(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
-	top := r.running(nil)
+	top := r.running(func(nr *backend.NewRun) { nr.Key = "acct-1" })
 	kids := r.spawn(top, "m#0", 2, nil)
 	for _, id := range kids {
 		if _, err := r.be.Cancel(r.ctx, id); err != nil {
@@ -547,6 +547,9 @@ func TestPruneKeepsTheOtherChildrenOfARunThatStays(t *testing.T) {
 	// A pruned child leaves a row that keeps its key, which is no run.
 	if n, left := prune(), r.countRuns("pruned = 0"); n != 0 || left != 3 {
 		t.Fatalf("beside a write that holds one child %d runs were pruned and %d are left, want 0 and 3", n, left)
+	}
+	if row, err := r.be.Get(r.ctx, workflow.RunRef{Flow: top.Row.Flow, Key: "acct-1"}); err != nil || row.ID != top.Row.ID {
+		t.Fatalf("the key of the run that stayed finds %q, %v", row.ID, err)
 	}
 	release()
 	if n, left := prune(), r.countRuns("pruned = 0"); n != 3 || left != 0 {

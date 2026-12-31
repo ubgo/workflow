@@ -103,7 +103,7 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 	if err != nil {
 		return 0, false, err
 	}
-	p := pruning{x: x, seen: map[string]presence{}, waitFor: map[string]bool{}, below: map[string]bool{}}
+	p := pruning{x: x, seen: map[string]presence{}, waitFor: map[string]bool{}, below: map[string]bool{}, forgot: map[string]bool{}}
 	for _, v := range vs {
 		if pruned == n {
 			break
@@ -145,6 +145,7 @@ type pruning struct {
 	wait    []string        // children to mark
 	waitFor map[string]bool // the parents of all children noted so far
 	below   map[string]bool // forgotten runs this step pruned: it read their children before
+	forgot  map[string]bool // keys whose older runs lost them in this step
 }
 
 // tryPrune prunes v if it may go now; the caller holds its row. It locks the rows
@@ -165,10 +166,8 @@ func (p *pruning) tryPrune(v victim) (took bool, err error) {
 	if free, err := p.x.groupsFree(v.id); err != nil || !free {
 		return false, err
 	}
-	if !v.kept && v.ref.Valid { // its key must not find an older run once it is gone
-		if free, err := p.x.forgetKey(v.id, v.ref.String); err != nil || !free {
-			return false, err
-		}
+	if free, err := p.forgetKey(v); err != nil || !free {
+		return false, err
 	}
 	if letGo {
 		if free, err := p.childrenLetGo(v); err != nil || !free {
@@ -207,6 +206,20 @@ func (p *pruning) maker(v victim) (presence, error) {
 		return runGone, nil
 	}
 	return p.x.presence(v.madeBy, p.seen)
+}
+
+// forgetKey makes sure that the key of v finds no older run once v is gone; false
+// when another write holds one of them. Once in a step for a key: v has lost it too
+// then, and to look again would walk what the first time left in the index.
+func (p *pruning) forgetKey(v victim) (bool, error) {
+	if v.kept || !v.ref.Valid || p.forgot[v.ref.String] {
+		return true, nil
+	}
+	free, forgot, err := p.x.forgetKey(v.id, v.ref.String)
+	if forgot {
+		p.forgot[v.ref.String] = true
+	}
+	return free, err
 }
 
 // childrenLetGo is letGoBelow for v: false when another write holds a child.
