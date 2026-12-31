@@ -152,16 +152,17 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			codes := workflow.NewErrorCodes().MustRegister("pay/declined", errDeclined)
-			check := func(who string, err error) {
+			check := func(who string, err error, permanent bool) {
 				t.Helper()
-				if !errors.Is(err, errDeclined) || workflow.IsPermanent(err) != (c.left == "") || !strings.Contains(err.Error(), c.left) {
-					t.Errorf("%s: %v; declined %v, permanent %v; want it declined, and to say %q", who, err, errors.Is(err, errDeclined), workflow.IsPermanent(err), c.left)
+				if !errors.Is(err, errDeclined) || workflow.IsPermanent(err) != permanent || !strings.Contains(err.Error(), c.left) {
+					t.Errorf("%s: %v; declined %v, permanent %v, want %v; want it declined, and to say %q",
+						who, err, errors.Is(err, errDeclined), workflow.IsPermanent(err), permanent, c.left)
 				}
 			}
 			starts := 0
 			parent := workflow.Define("parent", func(ctx workflow.Ctx, _ int) (int, error) {
 				_, err := workflow.Call(ctx, "child", c.flow, 0)
-				check("the parent", err)
+				check("the parent", err, c.left == "")
 				if serr := workflow.Sleep(ctx, "nap", time.Second); serr != nil { // the next pass reads the saved error
 					return 0, serr
 				}
@@ -169,11 +170,11 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 					starts++
 					return workflow.RunInline(context.Background(), c.flow, 0, workflow.WithErrors(codes))
 				}, workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
-				check("an action that ran it", err)
+				check("an action that ran it", err, false) // it never said that it did nothing itself
 				return 0, nil
 			})
 			_, err := workflow.RunInline(bg, c.flow, 0, workflow.WithErrors(codes))
-			check("RunInline", err)
+			check("RunInline", err, c.left == "")
 			if _, err := workflow.RunInline(bg, parent, 0, workflow.WithErrors(codes), workflow.Clock(clock.NewFake(startOf2026))); err != nil {
 				t.Fatal(err)
 			}
