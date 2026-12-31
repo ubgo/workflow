@@ -64,7 +64,11 @@ type Call struct {
 	Unknown bool `json:"unknown,omitempty"`
 	// Unsure: an earlier try of a call that sends no key may have acted, so one
 	// that is done may have acted twice.
-	Unsure      bool            `json:"unsure,omitempty"`
+	Unsure bool `json:"unsure,omitempty"`
+	// Doubt says in words what Status leaves out, for a page to show beside it:
+	// "may have happened", "may have happened twice", "an earlier try may have
+	// acted". Empty: Status says it all.
+	Doubt       string          `json:"doubt,omitempty"`
 	NoEffect    bool            `json:"noEffect,omitempty"` // it changed nothing outside the run
 	Attempt     int             `json:"attempt"`
 	Child       string          `json:"child,omitempty"`
@@ -191,6 +195,7 @@ func (a *Admin) callOf(rec journal.Record, input []byte) Call {
 		Took: rec.Took, DeliveryID: rec.DeliveryID, At: rec.At, Started: rec.Started, Ended: rec.Ended}
 	if !rec.ReadOnly && !rec.NoEffect {
 		c.Unknown, c.Unsure = rec.Status == journal.StatusFailed && rec.Unknown(), rec.Unsure
+		c.Doubt = doubtOf(c)
 	}
 	for i := range rec.TryErrs {
 		c.TryErrors = append(c.TryErrors, *errorOf(&rec.TryErrs[i]))
@@ -200,6 +205,19 @@ func (a *Admin) callOf(rec journal.Record, input []byte) Call {
 		c.Output = payload(rec.Output)
 	}
 	return c
+}
+
+// doubtOf is a call's Doubt, from its other fields.
+func doubtOf(c Call) string {
+	switch {
+	case c.Unknown:
+		return "may have happened"
+	case c.Unsure && c.Status == journal.StatusDone:
+		return "may have happened twice"
+	case c.Unsure:
+		return "an earlier try may have acted"
+	}
+	return ""
 }
 
 // payload is saved bytes as JSON: as they are when they are JSON (the JSON
