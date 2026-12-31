@@ -43,7 +43,7 @@ tasks:
         WF_LIVES=apart {{.LOCK}} go test -race -p 2 -timeout 30m $part
 
   test:store:
-    desc: Run a part of the SQL store's suite with the race detector, on SQLite and (WFTEST_PG_DSN) Postgres - PART=1/5 is the first of five
+    desc: Run a part of the SQL store's suite with the race detector, on SQLite and (WFTEST_PG_DSN) Postgres - PART=1/4 is the first of four parts
     dir: sqlstore/enginetest
     cmds: ['{{.LOCK}} ./part.sh {{.PART | default "1/1"}} -race -timeout 60m']
 
@@ -67,7 +67,7 @@ tasks:
     cmds: ['WF_STORIES=all WF_PART={{.PART | default "1/1"}} {{.LOCK}} go test -v -timeout 180m -run "^TestMoneyIsGivenBackOnce$" ./undo']
 
   test:plans:
-    desc: Play the tables of what the plan of a reset names (journaltest/lives), without the race detector - PART=1/7 is the first of seven shares, which look at each story once; all take about two hours on four cores
+    desc: Play the tables of what the plan of a reset names (journaltest/lives), without the race detector - PART=1/8 is the first of eight shares, which look at each story once; all take about two hours on four cores
     cmds:
       - 'WF_STORIES=all WF_PART={{.PART | default "1/1"}} {{.LOCK}} go test -v -timeout {{.TIMEOUT | default "180m"}} -run "^TestAPlanNamesEachChargeThatIsMadeAgain$" ./journal/journaltest/lives'
 
