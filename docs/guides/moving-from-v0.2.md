@@ -318,7 +318,7 @@ func TestFlows(t *testing.T) {
 | `Step.Timeout` | [`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) on the call | each try, as before. A plain job has no call: put its work into a `Do` if each try needs a limit |
 | `Workflow.RunTimeout` | `Timeout` on `Define` | the run ends as cancelled, not as failed, and no code of the flow runs |
 | `StepInfoFrom(ctx)` | [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info) in the flow, `CallKey` in an action | see below for `Attempt` |
-| `ReportProgress` | [`Progress`](https://pkg.go.dev/github.com/ubgo/workflow#Progress) | `workflow.Progress(ctx, value)` in the flow, with any value. It is not live as in v0.2: people see it when the run waits or ends, not in the middle of a long call |
+| `ReportProgress` | [`Progress`](https://pkg.go.dev/github.com/ubgo/workflow#Progress) | `workflow.Progress(ctx, value)` in the flow, with any value. Seen only when the run waits or ends |
 | `client.Enqueue`, `EnqueueOf` | [`Start`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.Start) of the flow | typed input |
 | `Job.IdempotencyKey`, `RunAt`, `Labels`, `Priority`, `Queue` | [`Key`](https://pkg.go.dev/github.com/ubgo/workflow#Key), [`At`](https://pkg.go.dev/github.com/ubgo/workflow#At), [`Labels`](https://pkg.go.dev/github.com/ubgo/workflow#Labels), [`Priority`](https://pkg.go.dev/github.com/ubgo/workflow#Priority), [`Queue`](https://pkg.go.dev/github.com/ubgo/workflow#Queue) | options of `Start` |
 | `client.Signal` | [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) | goes to one run |
