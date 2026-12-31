@@ -27,7 +27,9 @@ func (m *meet) wait() {
 	}
 	select {
 	case <-m.there:
-	case <-time.After(20 * time.Second): // nobody else came: the fault does not show, and the case passes, which fails the table
+	case <-time.After(20 * time.Second):
+		// Nobody else came: the fault does not show, so the case passes, and
+		// that fails TestEveryFaultFails.
 	}
 }
 

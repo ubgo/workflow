@@ -11,10 +11,11 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The saved fields that say what of a run stands or may (design 4.7, 5.1): a
-// backend that loses one turns "nobody knows" into a definite no, or a refund
-// that is owed into one already sent. Each case reads its field where it acts:
-// in the end the parent gets, or in the keys the child runs under next.
+// The cases below are about fields that say what a run did, or may have done. A
+// backend that loses one of them turns "nobody knows" into "surely nothing
+// happened", and money that is still owed into money already sent back. Each
+// case reads the field where it has its effect: in the end the parent gets, or
+// in the keys the child runs under next.
 
 var savedCases = []testCase{
 	{"saved/a-jobs-try-that-may-have-acted", savedUnsureBody},
@@ -27,14 +28,17 @@ var savedCases = []testCase{
 	{"saved/a-refund-made-while-the-child-still-acted", savedTimes},
 }
 
+// bodyNo is a try of a plain job that got a definite no, and bodyAgain one that
+// got no reply and is made again.
 var (
 	bodyNo    = journal.Settlement{Status: journal.RunFailed, BodyDefinite: true, BodyKeyed: true, BodyTries: 1, Err: &journal.SavedError{Msg: "declined"}}
 	bodyAgain = journal.Settlement{Status: journal.RunQueued, BodyTries: 1, BodyErr: &journal.SavedError{Msg: "no reply"}}
 )
 
-// savedUnsureBody: a try of a plain job that never read its key and may have
-// acted is remembered whatever the next try says, also when its pass gave the
-// run back: the end is no definite no, and the body runs again under its key.
+// savedUnsureBody: a try of a plain job may have acted and never read its key.
+// That is remembered whatever the next try says, also when the pass gave the run
+// back. So the end is no definite no, and the next attempt runs the body under
+// the same key.
 func savedUnsureBody(t *testing.T, h Harness) {
 	for name, first := range map[string]journal.Settlement{"none": {}, "a failed try": bodyAgain, "a pass that gave the run back": {Abandon: true}} {
 		f := newFixture(t, h)
@@ -62,8 +66,9 @@ func savedUnsureBody(t *testing.T, h Harness) {
 	}
 }
 
-// savedKeyedBody: a definite no speaks for an earlier attempt nobody knows
-// about when that one read its key too, since the provider saw one key.
+// savedKeyedBody: an earlier attempt got no reply, and the next got a definite
+// no. When the earlier one read its key too, the no counts for both, since the
+// provider saw the same key twice.
 func savedKeyedBody(t *testing.T, h Harness) {
 	for _, keyed := range []bool{true, false} {
 		f := newFixture(t, h)
@@ -79,8 +84,8 @@ func savedKeyedBody(t *testing.T, h Harness) {
 	}
 }
 
-// savedCalls: a call whose earlier try may have acted is no definite no, and
-// one with no effect leaves nothing behind.
+// savedCalls: a call whose earlier try may have acted is no definite no. A call
+// with no effect leaves nothing behind.
 func savedCalls(t *testing.T, h Harness) {
 	for name, c := range map[string]struct {
 		unsure, noEffect bool
@@ -101,9 +106,10 @@ func savedCalls(t *testing.T, h Harness) {
 	}
 }
 
-// savedUnbegun: a claim is no start of the body. A child that ends with a pass
-// that never called it, or after passes that all gave it back so, or that found
-// its limit full, did nothing; one an earlier pass began may have.
+// savedUnbegun: a claim does not mean that the body began. A child did nothing
+// when no pass ever began its body: each gave the run back before that, or found
+// its limit full. When an earlier pass did begin it, the child may have done
+// something.
 func savedUnbegun(t *testing.T, h Harness) {
 	for name, before := range map[string]func(f *fixture, kid workflow.RunID){
 		"its first pass": nil,
@@ -135,9 +141,9 @@ func savedUnbegun(t *testing.T, h Harness) {
 	}
 }
 
-// savedGeneration: a generation's body that saved no call goes to history with
-// its key, how it ended and whether it read the key, and its requests with the
-// counts they ran under.
+// savedGeneration: a generation whose body saved no call goes into the history
+// with the key of the body, how it ended and whether it read the key, and with
+// the number of declines each request ran under.
 func savedGeneration(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
@@ -175,10 +181,10 @@ func savedGeneration(t *testing.T, h Harness) {
 }
 
 // savedOwed: a refund whose reply was lost stays in the history of its run. A
-// pass of the next attempt is told to make it again as it was, a reset that
-// would go back over it is refused, and so it is while no newer record says it.
-// A run started by a call that gives something back owes all that it did, and is
-// not started again after it did something without a key.
+// pass of the next attempt is told to make it again as it was. A reset that
+// would go back over it is refused, as long as no newer record says it was made.
+// A run started by a call that gives something back owes everything it did, and
+// is not started again after it did something without a key.
 func savedOwed(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("order")
@@ -241,12 +247,13 @@ func savedOwed(t *testing.T, h Harness) {
 	f.wantErr("a refund's run started again after it did something without a key", err, journal.ErrUnsettled)
 }
 
-// savedDead: claims answer the end of every dead run that was asked to cancel,
-// each once, however many there are, and leave a run whose lease was renewed.
+// savedDead: every dead run that was asked to cancel is named by the claim that
+// ends it, exactly one time, however many there are. A run whose lease was
+// renewed is left alone.
 func savedDead(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	var made []backend.NewRun
-	for range 20 { // more than one claim may end (design 6.5)
+	for range 20 { // one claim may end only some of them
 		made = append(made, newRun("dead", ""))
 	}
 	all := f.create(made...)
@@ -290,8 +297,8 @@ func savedDead(t *testing.T, h Harness) {
 	}
 }
 
-// savedTimes: a refund of a call speaks for a child that ended before the refund
-// was made, and for none that ended after it: both times are the backend's.
+// savedTimes: a refund of a call covers a child that ended before the refund was
+// made, and not one that ended after it. Both times are the time of the backend.
 func savedTimes(t *testing.T, h Harness) {
 	for _, after := range []bool{false, true} {
 		f := newFixture(t, h)

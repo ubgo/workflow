@@ -23,7 +23,7 @@ var settleCases = []testCase{
 	{"settle/a-snooze-ends-at-the-timeout", snoozeEndsAtTheTimeout},
 }
 
-// settleKeepsFields: the row holds what each settlement gave it.
+// settleKeepsFields: the row holds every field each settlement gave it.
 func settleKeepsFields(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	due := f.now().Add(time.Hour).Truncate(time.Microsecond)
@@ -62,9 +62,9 @@ func settleDue(t *testing.T, h Harness) {
 	f.claimOne("sd", id)
 }
 
-// settleGiveBack: a run given back with a due time is claimed then and not
-// before; a signal does not make it due sooner, and since nobody died none of
-// its calls counts a reclaim. One with no due time is due now.
+// settleGiveBack: a run given back with a due time is claimed at that time and
+// not before, and a signal does not make it due sooner. Nobody died, so none of
+// its calls counts a reclaim. One given back with no due time is due at once.
 func settleGiveBack(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	wait := 2 * time.Second
@@ -107,8 +107,8 @@ func settleRetry(t *testing.T, h Harness) {
 	f.claimOne("sr", id)
 }
 
-// settleDoneWins: a run asked to cancel while its pass finished is done: its
-// work happened, and its result is kept.
+// settleDoneWins: a run that is asked to cancel while its pass finishes is done:
+// the work happened, and the result is kept.
 func settleDoneWins(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("dw")
@@ -120,9 +120,9 @@ func settleDoneWins(t *testing.T, h Harness) {
 	}
 }
 
-// settleCommitTime: a settle that commits late carries its commit time, not
-// the engine reading in Settlement.Now (6.2), so a prune by EndedBefore never
-// takes a run whose end committed after the cut-off.
+// settleCommitTime: a run ends at the time its settle commits, not at
+// Settlement.Now, which the engine read before. With the earlier time a prune
+// could delete a run that ended after its cut-off.
 func settleCommitTime(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapQuery)

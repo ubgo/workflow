@@ -45,7 +45,8 @@ func limitsConcurrent(t *testing.T, h Harness) {
 	}
 	const limit = 20 * time.Second
 	var holding, peak, done, looks atomic.Int64
-	var given, looked broadcast // a run may be there to claim, or none will come any more; and a worker looked for one
+	var given broadcast  // there may be a run to claim, or no more will come
+	var looked broadcast // a worker looked for a run
 	var wg sync.WaitGroup
 	for i := range workers {
 		wg.Add(1)
@@ -195,9 +196,9 @@ func limitsNoLimits(t *testing.T, h Harness) {
 	check([]backend.Claimed{f.claimOne("nl", loser)})
 }
 
-// limitsFewerKeys: an Admit that names fewer keys than the run holds gives
-// back the others in the same write, so a run whose body no longer limits
-// it (moved to a version without LimitBy) frees the slot a waiter needs.
+// limitsFewerKeys: an Admit that names fewer keys than the run holds gives back
+// the others in the same write. A run that was moved to a version without a
+// limit so frees the slot another run waits for.
 func limitsFewerKeys(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -237,9 +238,9 @@ func limitsFewerKeys(t *testing.T, h Harness) {
 	f.done(hc2)
 }
 
-// limitsReserved: the keys the library reserved (they start with "~") are in
-// no Admission: the backend keeps them from NewRun.Limits and judges them at
-// every admission of the run, beside the keys its body names.
+// limitsReserved: the keys the library makes start with "~" and are in no
+// Admission. The backend keeps them from NewRun.Limits and judges them at every
+// admission of the run, beside the keys the Admission names.
 func limitsReserved(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -262,8 +263,9 @@ func limitsReserved(t *testing.T, h Harness) {
 	}
 }
 
-// limitsMoved: a run refused for a full key is not passed over for it once it
-// is moved to a version whose body may name another key, or none.
+// limitsMoved: a run was refused for a full key and is then moved to another
+// version. A claim takes it again, since the new version may name another key,
+// or none.
 func limitsMoved(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
@@ -339,23 +341,25 @@ func parkedHolder(t *testing.T, h Harness, release bool) (second bool) {
 	return f.admit(cb, nil, key)
 }
 
-// limitsBackoffFrees: warehouse's case: a run under ReleaseWhileWaiting
-// that backs off gives its slot to another run of the key.
+// limitsBackoffFrees: a run under ReleaseWhileWaiting that waits for its next
+// try gives its slot to another run of the key.
 func limitsBackoffFrees(t *testing.T, h Harness) {
 	if !parkedHolder(t, h, true) {
 		t.Fatal("a run backing off under ReleaseWhileWaiting kept its slot")
 	}
 }
 
-// limitsDefaultHolds: by default the run keeps its slot through the backoff.
+// limitsDefaultHolds: without ReleaseWhileWaiting the run keeps its slot until
+// its next try.
 func limitsDefaultHolds(t *testing.T, h Harness) {
 	if parkedHolder(t, h, false) {
 		t.Fatal("a run backing off gave its slot back without ReleaseWhileWaiting")
 	}
 }
 
-// limitsCancelled: a run that holds a slot between two tries is cancelled, and
-// one whose worker died is cancelled by the next claim: both let it go.
+// limitsCancelled: two runs hold a slot and are cancelled, one between two tries
+// and one whose worker died, which the next claim ends. Both give their slot
+// back.
 func limitsCancelled(t *testing.T, h Harness) {
 	for _, dead := range []bool{false, true} {
 		t.Run(map[bool]string{false: "between tries", true: "its worker died"}[dead], func(t *testing.T) {
@@ -452,10 +456,10 @@ func limitsHolding(t *testing.T, h Harness) {
 	}
 }
 
-// limitsCapSource: a LimitBy maximum is the code's, so a later admission's
-// replaces an earlier one's, up or down: a release that changes LimitBy(1) to
-// LimitBy(5) means it. A cap that SetLimit or a MaxOf answer stored is the
-// operator's or the app's, and no LimitBy maximum changes it.
+// limitsCapSource: the maximum of LimitBy belongs to the code, so that of a
+// later admission replaces an earlier one, up or down. A cap that SetLimit
+// stored belongs to the operator, and one that MaxOf answered to the app: no
+// maximum of LimitBy changes them.
 func limitsCapSource(t *testing.T, h Harness) {
 	type step struct {
 		set    *backend.Limit // SetLimit first
@@ -496,8 +500,8 @@ func limitsCapSource(t *testing.T, h Harness) {
 	}
 }
 
-// limitsSet: SetLimit takes effect at once: MaxRuns(0) admits nothing, and a cap
-// raised lets the claim take the runs that wait for the key.
+// limitsSet: SetLimit works at once. With MaxRuns(0) no run is admitted, and
+// after the cap is raised a claim takes the runs that wait for the key.
 func limitsSet(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
@@ -591,6 +595,7 @@ func limitsWho(t *testing.T, h Harness) {
 	}
 }
 
+// rowIDs are the ids of the rows.
 func rowIDs(rows []backend.RunRow) []workflow.RunID {
 	var out []workflow.RunID
 	for _, r := range rows {

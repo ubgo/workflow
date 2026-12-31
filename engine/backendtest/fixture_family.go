@@ -8,13 +8,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// family is a parent parked on its Call pay#0 to a child that is queued.
+// family is a parent that waits for its Call pay#0 to a child, which is queued.
 type family struct {
 	parent, child workflow.RunID
 	pass          backend.Claimed // the parent's pass that made the call
 }
 
-// family makes one: flows parent and child, the child under the key "kid".
+// family makes a family of the flows parent and child, the child under the key
+// "kid". edit may change the start of the child; nil changes nothing.
 func (f *fixture) family(edit func(*backend.NewRun)) family {
 	f.t.Helper()
 	fam := family{parent: f.createRun("parent")}
@@ -24,7 +25,7 @@ func (f *fixture) family(edit func(*backend.NewRun)) family {
 	return fam
 }
 
-// child is the run a Call at key of the pass c starts.
+// child is the start of the child that a Call at key makes in the pass c.
 func (f *fixture) child(c backend.Claimed, key, flow, childKey string, edit func(*backend.NewRun)) backend.NewRun {
 	nr := newRun(flow, childKey)
 	nr.LibraryKey = true
@@ -54,22 +55,23 @@ func (f *fixture) callTo(c backend.Claimed, key, flow, childKey string, edit fun
 	return cr
 }
 
-// address is where the end of the child that the pass c called at key goes.
+// address is where a child that was called at key in the pass c sends its end.
 func address(c backend.Claimed, key string) journal.Address {
 	return journal.Address{Instance: c.Row.Instance, Attempt: c.Row.Attempt, Key: key}
 }
 
+// waitsOn is the settlement of a pass that waits for its Call at key.
 func waitsOn(key, childKey string) journal.Settlement {
 	return journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindCall, Key: key, Child: childKey}}}
 }
 
-// park settles the pass c waiting on its Call at key.
+// park ends the pass c: its run waits for the Call at key.
 func (f *fixture) park(c backend.Claimed, key, childKey string) {
 	f.t.Helper()
 	f.settle(c, waitsOn(key, childKey))
 }
 
-// children are the runs a run started.
+// children are the rows of the runs a run started.
 func (f *fixture) children(parent workflow.RunID) (out []backend.RunRow) {
 	f.t.Helper()
 	v, err := f.viewer().View(f.ctx, parent)
@@ -80,9 +82,10 @@ func (f *fixture) children(parent workflow.RunID) (out []backend.RunRow) {
 	return out
 }
 
+// detached makes the child one that lives on when its parent ends.
 func detached(nr *backend.NewRun) { nr.Parent.Detached = true }
 
-// operatorLease takes an operatorLease's lease on the run.
+// operatorLease takes the run for an operator's command and returns the lease.
 func (f *fixture) operatorLease(id workflow.RunID) journal.Lease {
 	f.t.Helper()
 	l, err := f.be.AcquireForOperator(f.ctx, id)
@@ -90,14 +93,15 @@ func (f *fixture) operatorLease(id workflow.RunID) journal.Lease {
 	return l
 }
 
-// reset resets the run under an operator's lease.
+// reset resets the run, as an operator's command does.
 func (f *fixture) reset(id workflow.RunID, req journal.ResetRequest) {
 	f.t.Helper()
 	f.noErr("reset from "+req.From, errOf(f.be.Reset(f.ctx, id, f.operatorLease(id), req)))
 }
 
-// resetToCall resets the parent from its call, as an operator does, and claims the
-// pass that makes the call resetToCall; its record is saved, the child not created.
+// resetToCall resets the parent to its Call pay#0, as an operator does, and
+// claims the pass that makes the call again. The record of the call is saved;
+// the child is not started yet (callAgain).
 func (f *fixture) resetToCall(fam family) backend.Claimed {
 	f.t.Helper()
 	f.reset(fam.parent, journal.ResetRequest{From: "pay#0"})
@@ -106,12 +110,13 @@ func (f *fixture) resetToCall(fam family) backend.Claimed {
 	return c
 }
 
-// callAgain makes the family's call again in the pass c.
+// callAgain starts the child of the family again, for the Call made in the pass
+// c.
 func (f *fixture) callAgain(c backend.Claimed, edit func(*backend.NewRun)) (backend.Created, error) {
 	return f.tryCreate(f.child(c, "pay#0", "child", "kid", edit))
 }
 
-// childChanged settles the queued child of flow as changed.
+// childChanged claims the queued child of flow and lets it stop as changed.
 func (f *fixture) childChanged(flow string, id workflow.RunID) {
 	f.t.Helper()
 	c := f.claimOne(flow, id)
@@ -119,7 +124,8 @@ func (f *fixture) childChanged(flow string, id workflow.RunID) {
 	f.settle(c, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "charge#0 is gone", Code: "changed"}})
 }
 
-// childActs are the acts that end a changed child's mark, by name.
+// childActs are, by name, the three things an operator can do with a changed
+// child. Each ends the hold the child has on its parent.
 var childActs = map[string]func(f *fixture, child workflow.RunID){
 	"Resume": func(f *fixture, id workflow.RunID) { f.t.Helper(); f.noErr("resume", errOf(f.be.Resume(f.ctx, id))) },
 	"Cancel": func(f *fixture, id workflow.RunID) { f.t.Helper(); f.cancel("a changed child", id, true, nil) },
@@ -129,7 +135,8 @@ var childActs = map[string]func(f *fixture, child workflow.RunID){
 	},
 }
 
-// endOf is the one end the family's call got from its child.
+// endOf is the end the call of the family got from its child. There must be
+// exactly one.
 func (f *fixture) endOf(fam family, c backend.Claimed) journal.ChildEnd {
 	f.t.Helper()
 	ends := f.signals(fam.parent, address(c, "pay#0").EndSignal())
@@ -141,8 +148,9 @@ func (f *fixture) endOf(fam family, c backend.Claimed) journal.ChildEnd {
 	return e
 }
 
-// wantEnd fails the case unless the end says so: a definite no, and that nothing
-// stands.
+// wantEnd fails the case unless the end says these two things: whether the child
+// surely did nothing (a definite no), and whether nothing it did is left
+// standing.
 func (f *fixture) wantEnd(what string, e journal.ChildEnd, definite, noEffect bool) {
 	f.t.Helper()
 	if e.Definite != definite || e.NoEffect != noEffect {
@@ -150,7 +158,7 @@ func (f *fixture) wantEnd(what string, e journal.ChildEnd, definite, noEffect bo
 	}
 }
 
-// chargeRecord is a call of the claimed child that took money.
+// chargeRecord is the record of an effect of the claimed child that took money.
 func chargeRecord(kid backend.Claimed) journal.Record {
 	return journal.Record{Key: "charge#0", ID: "charge", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Definite: true, Attempt: kid.Row.Attempt, Keyed: true,
 		Request: kid.Row.Instance + "/charge~h1#0"}

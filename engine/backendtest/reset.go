@@ -44,9 +44,9 @@ func resetFromCall(t *testing.T, h Harness) {
 	f.claimOne("rc", id)
 }
 
-// resetDeclines: a reset of a job whose last try was a definite no counts it
-// under the body's key, where the row, the snapshot and the next pass read it:
-// the next try sends another key.
+// resetDeclines: a job whose last try was a definite no is reset, and the no is
+// counted under the key of its body. The row, the snapshot and the next pass all
+// say the count, so the next try sends another key.
 func resetDeclines(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("rd")
@@ -89,8 +89,8 @@ func resetFenced(t *testing.T, h Harness) {
 }
 
 // resetChildAlone: a reset or a resume of a failed child alone takes its end
-// back while its parent has not taken it, and the next end is a new delivery;
-// once the parent's Call took the end both are refused and change nothing.
+// back, as long as the parent has not read it, and the next end is a new
+// delivery. After the parent read the end both are refused and change nothing.
 func resetChildAlone(t *testing.T, h Harness) {
 	acts := map[string]func(f *fixture, child backend.Claimed) error{
 		"Resume": func(f *fixture, c backend.Claimed) error { return errOf(f.be.Resume(f.ctx, c.Row.ID)) },

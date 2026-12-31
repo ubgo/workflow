@@ -55,9 +55,9 @@ func createAllOrNone(t *testing.T, h Harness) {
 	}
 }
 
-// createGroupAllOrNone: the same for the children of a Spawn. A refused
-// create leaves nothing at the parent, so the Spawn made again starts every
-// child, and the group closes once each has ended.
+// createGroupAllOrNone: the children of one Spawn are created together or not at
+// all. A refused create leaves nothing at the parent, so the same Spawn made
+// again starts every child, and the group closes when each has ended.
 func createGroupAllOrNone(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -161,9 +161,9 @@ func createExisting(t *testing.T, h Harness) {
 	f.wantErr("same key, other input", err, journal.ErrKeyConflict)
 }
 
-// createLibraryKey: a key the library made compares no input, and is kept
-// after its run ends: a repeated Create returns the ended run, never a new
-// one.
+// createLibraryKey: a key the library made is not compared by its input, and is
+// kept after its run ends: a Create repeated with it returns the ended run and
+// never makes a new one.
 func createLibraryKey(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lib := func(fp string) backend.NewRun {
@@ -183,9 +183,9 @@ func createLibraryKey(t *testing.T, h Harness) {
 	}
 }
 
-// createKeyAfterEnd: once a run is final its author's key is free, and a
-// start makes a new run; under KeepKey the key names the ended run for good.
-// A failed run is not final, and holds its key until it is cancelled.
+// createKeyAfterEnd: when a run has ended, the key its author gave it is free
+// and a start makes a new run. With KeepKey the key names the ended run for
+// good. A failed run has not ended: it holds its key until it is cancelled.
 func createKeyAfterEnd(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	start := func(keep bool) backend.Created {
@@ -231,7 +231,8 @@ func createKeyAfterEnd(t *testing.T, h Harness) {
 }
 
 // createKeepsFields: the row and the view of a new run hold every field the
-// NewRun gave it; the reserved ones only on a backend that declares them.
+// NewRun gave it. Labels, queue and priority are asked only of a backend that
+// says it has them.
 func createKeepsFields(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	nr := newRun("kf", "order-1")
@@ -355,9 +356,9 @@ func createDefaults(t *testing.T, h Harness) {
 	}
 }
 
-// createRefOfVersion: a run with FlowDefaults takes those of the version it
-// names, not of the current one; one whose program knows the flow takes none, and
-// a version nobody has served has none.
+// createRefOfVersion: a run with FlowDefaults takes the queue and the priority
+// of the version it names, not of the current one. A run without it takes none,
+// and a version nobody has served has none.
 func createRefOfVersion(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapQueue)
@@ -412,9 +413,9 @@ func createRamp(t *testing.T, h Harness) {
 	}
 }
 
-// createSkipWhenFull: starts that race for the one slot of a SkipWhenFull
-// key make one run, the rest ErrSkipped: Create judges the key in its own
-// write, not after a separate read (design 6.2, 6.8).
+// createSkipWhenFull: starts that race for the one slot of a SkipWhenFull key
+// make one run, and the others are ErrSkipped. Create must judge the limit in
+// its own write: a read before the write lets two through.
 func createSkipWhenFull(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()

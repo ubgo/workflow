@@ -17,22 +17,29 @@ var childTableCases = []testCase{
 	{"child/refused-over-an-old-run-is-a-failed-attempt", childRefusedOverOld},
 }
 
-// childRows are the rows of the one decision of a child start, in order
-// (design 6.2.3), but the last, which always holds: started by this call,
-// answered no before, still stopping, kept done, its run is gone, starts
-// again, and refused with no run ever made.
+// childRows are the cases a child start is judged by, in this order; the first
+// that holds decides:
+//   - here: this very call started the child already;
+//   - answered: this call was answered no before;
+//   - stopping: the old attempt of the child still runs;
+//   - kept: the child is done, and the call keeps a done child;
+//   - gone: the run of the child was pruned;
+//   - again: the child has ended, and starts again;
+//   - never: the start is refused, and there was never a run.
 var childRows = []string{"here", "answered", "stopping", "kept", "gone", "again", "never"}
 
-// kin is a parent whose current call starts a child, once per case.
+// kin is a parent and the child its current call starts.
 type kin struct {
 	*fixture
-	size   int // 0: a Call
-	each   bool
+	size   int  // the size of the Spawn, 0 for a Call
+	each   bool // the Spawn has ReportEach
 	parent workflow.RunID
 	pass   backend.Claimed
 	nr     backend.NewRun // the start the case makes last
 }
 
+// call claims the parent and saves its call to the child, and prepares the
+// start.
 func (k *kin) call() {
 	k.t.Helper()
 	k.pass = k.claimOne("parent", k.parent)
@@ -53,6 +60,7 @@ func (k *kin) start() backend.Created {
 	return c
 }
 
+// work claims the child.
 func (k *kin) work() backend.Claimed { return k.claimOne("child", "r_0") }
 
 // callAgain resets the parent from its call, which makes it again.
@@ -63,15 +71,18 @@ func (k *kin) callAgain() {
 	k.call()
 }
 
+// refuse makes the next start one that is refused.
 func (k *kin) refuse() { k.nr.Refused = &journal.SavedError{Msg: "not today"} }
 
+// allow makes the next start one that is not refused.
 func (k *kin) allow() { k.nr.Refused = nil }
 
-// oldDone leaves a child that ended done under an attempt a reset undid.
+// oldDone leaves a child that ended done, and the call made again after a reset
+// of the parent.
 func (k *kin) oldDone() { k.start(); k.fixture.done(k.work()); k.callAgain() }
 
-// gone leaves the kept key of a child whose run is gone, and the parent's
-// call: the run was no child of this parent, which would have kept it.
+// gone leaves a child key whose run was pruned, and the call. The run was
+// started on its own: a child of this parent would not have been pruned.
 func (k *kin) gone() {
 	k.t.Helper()
 	p := k.pruner()
@@ -88,9 +99,11 @@ func (k *kin) gone() {
 	}
 }
 
+// begin makes the start, for a case that does nothing else.
 func (k *kin) begin() { k.start() }
 
-// childStates make one row hold, or two.
+// childStates bring about one row of childRows, or two at the same time
+// ("here+kept").
 var childStates = map[string]func(k *kin){
 	"here":     (*kin).begin,
 	"answered": func(k *kin) { k.refuse(); k.start(); k.allow() },
@@ -114,7 +127,7 @@ var childStates = map[string]func(k *kin){
 	"again+never":    func(k *kin) { k.oldDone(); k.refuse() },
 }
 
-// childNever are the pairs that cannot hold at once, and why.
+// childNever are the pairs of rows that cannot hold at the same time, and why.
 var childNever = map[string]string{
 	"here+answered":     "a call that started the child was not answered no",
 	"here+gone":         "a run that exists is not gone",
@@ -127,8 +140,8 @@ var childNever = map[string]string{
 	"gone+again":        "a run that is gone does not exist",
 }
 
-// childPairs: whichever two rows of the table hold, the first decides, and
-// the same start made again with the refusal lifted answers the same.
+// childPairs: whichever two rows of childRows hold, the first decides. The same
+// start made again, no longer refused, gets the same answer.
 func childPairs(t *testing.T, h Harness) {
 	states := map[string]string{}
 	for i, r := range childRows {
@@ -182,6 +195,9 @@ func (k *kin) ends() (out []journal.ChildEnd) {
 	return out
 }
 
+// answers fails the case unless the answer c, the ends the call holds and the
+// row of the child are what the row of childRows says. refused is whether the
+// start was refused.
 func (k *kin) answers(row string, refused bool, c backend.Created) {
 	k.t.Helper()
 	ends := k.ends()
@@ -202,7 +218,9 @@ func (k *kin) answers(row string, refused bool, c backend.Created) {
 		ok = !c.Unstarted && one(journal.RunDone) && kid.Attempt == 1
 	case "again":
 		ok = !c.Unstarted && !c.Stopping && c.ID == "r_0" && kid.Attempt == 2
-		if refused { // an ordinary attempt that failed before it did anything; the first was done, so no definite no
+		if refused {
+			// An attempt that failed before it did anything. The first one was
+			// done, so the end is no definite no.
 			ok = ok && kid.Status == journal.RunFailed && one(journal.RunFailed) && !ends[0].Definite && ends[0].Ref.ID == "r_0" && ends[0].Err == "not today"
 		} else {
 			ok = ok && kid.Status == journal.RunQueued && len(ends) == 0
@@ -217,10 +235,11 @@ func (k *kin) answers(row string, refused bool, c backend.Created) {
 	}
 }
 
-// childRefusedOverOld: a refused start over a run of an earlier attempt is that
-// run's next attempt, failed before it did anything: what the old attempt left
-// below it is cancelled in the same write, which says so, and what it did is
-// not forgotten: the end is no definite no.
+// childRefusedOverOld: a start is refused, and the child has a run of an earlier
+// attempt. The refusal becomes the next attempt of that run, failed before it
+// did anything. What the old attempt left running below it is cancelled in the
+// same write, and the answer names those runs. The end is no definite no, since
+// the old attempt did something.
 func childRefusedOverOld(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	k := kin{fixture: f, parent: f.createRun("parent")}

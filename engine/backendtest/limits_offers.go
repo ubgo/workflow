@@ -23,8 +23,8 @@ var limitOfferCases = []testCase{
 	{"limits/a-run-that-asks-again-takes-no-offer", limitsAsker},
 }
 
-// waitersBehind makes a holder of the key's one slot and one waiter for it per flow
-// named, in that order.
+// waitersBehind makes a run that holds the one slot of the key, and a run of
+// each flow that waits for it, in that order.
 func (f *fixture) waitersBehind(key journal.LimitKey, flows ...string) (holder backend.Claimed, waiters []workflow.RunID) {
 	f.t.Helper()
 	holder = f.claimOne("holder", f.createRun("holder"))
@@ -47,11 +47,10 @@ func (f *fixture) waitersBehind(key journal.LimitKey, flows ...string) (holder b
 	return holder, waiters
 }
 
-// limitsOffered: a claim hands out as many of the runs that wait for a key as
-// the key has free slots, and no more while those are on their way to their
-// admission: each one more would only be refused, under the lock every run of the
-// key needs. A run that does not take its slot leaves it to the next, also when
-// its worker died.
+// limitsOffered: a claim takes only as many of the waiting runs of a key as it
+// has free slots, and no more while those are on their way to their admission:
+// each further one would only be refused. When a run does not take its slot, or
+// its worker dies, the next one gets it.
 func limitsOffered(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -124,8 +123,8 @@ func limitsOffered(t *testing.T, h Harness) {
 	offered("a dead worker's run left its slot", waiters[4])
 }
 
-// limitsLifted: "no limit" starts every run that waits for the key, however many
-// there are, although none of those started before them ends.
+// limitsLifted: when the cap is lifted (NoLimit), every run that waits for the
+// key starts, however many there are, and none has to wait for another to end.
 func limitsLifted(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
@@ -150,8 +149,9 @@ func limitsLifted(t *testing.T, h Harness) {
 	}
 }
 
-// limitsRaised: the run that takes the one free slot brings a higher maximum with
-// it (a MaxOf answer), so the next waiters have a slot too, at once.
+// limitsRaised: the run that takes the one free slot brings a higher maximum
+// with it (an answer of MaxOf). The next waiting runs have a slot then too, at
+// once.
 func limitsRaised(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -184,8 +184,9 @@ func limitsRaised(t *testing.T, h Harness) {
 	}
 }
 
-// limitsTwoFreed: a parent and its child both hold a slot of the key while they
-// wait. The cancel that ends the two in one write frees two slots, for two waiters.
+// limitsTwoFreed: a parent and its child each hold a slot of the key while they
+// wait. One cancel ends both in one write and frees two slots, so two waiting
+// runs start.
 func limitsTwoFreed(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -218,9 +219,9 @@ func limitsTwoFreed(t *testing.T, h Harness) {
 	}
 }
 
-// limitsMovedOffer: a worker takes a waiter for the free slot and dies, and the
-// run is moved to another version. The slot is the next waiter's: nobody who
-// serves the version the run left can take that run on.
+// limitsMovedOffer: a worker claims a waiting run for the free slot and dies,
+// and the run is moved to another version. The slot goes to the next waiting
+// run: no worker of the old version can take the moved run any more.
 func limitsMovedOffer(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -232,9 +233,9 @@ func limitsMovedOffer(t *testing.T, h Harness) {
 	f.claimOne("job", waiters[1])
 }
 
-// limitsHeldWaiter: an operator's command holds the first waiter while the slot
-// becomes free: the next one gets it. When the operator dies, the run is due at
-// the end of that lease, as any other it held.
+// limitsHeldWaiter: an operator's command holds the first waiting run when the
+// slot comes free, so the next one gets the slot. When the operator dies, the
+// run is due at the end of the operator's lease.
 func limitsHeldWaiter(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -260,9 +261,9 @@ func limitsHeldWaiter(t *testing.T, h Harness) {
 	f.claimOne("job", first)
 }
 
-// limitsDeadOperator: an operator's command opens a queued run and dies, and once
-// that lease is over the run beside it is refused for the full key. Both run when
-// the slot is free: nobody was told of the first, so nothing else brings it back.
+// limitsDeadOperator: an operator's command takes a queued run and dies. After
+// its lease the run beside it is refused for the full key. Both must run when
+// the slot is free, though no write told anyone that the first run is back.
 func limitsDeadOperator(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -299,8 +300,9 @@ func limitsDeadOperator(t *testing.T, h Harness) {
 	}
 }
 
-// limitsKiller: a run ends each worker that claims it before its admission. It
-// takes no try by that, so it never fails; the next waiter gets the slot.
+// limitsKiller: a run kills each worker that claims it before the worker admits
+// it. That counts as no try, so the run never fails; the slot must go to the
+// next waiting run.
 func limitsKiller(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -316,8 +318,9 @@ func limitsKiller(t *testing.T, h Harness) {
 	}
 }
 
-// limitsOtherFlow: a free slot of a key several flows share is offered to the
-// first waiter of each. Once one of them has it, no other is claimed for it.
+// limitsOtherFlow: several flows share a key, and its free slot is offered to
+// the first waiting run of each. When one of them has taken it, no claim takes
+// the others for it.
 func limitsOtherFlow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -341,8 +344,9 @@ func limitsOtherFlow(t *testing.T, h Harness) {
 	}
 }
 
-// limitsAsker: a run claimed because its time to ask again has come took no offer,
-// so a slot that becomes free while it is on its way is the first waiter's.
+// limitsAsker: a run is claimed because its RecheckAt has passed, not because a
+// slot is free. A slot that comes free before it is admitted belongs to the
+// first waiting run.
 func limitsAsker(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()

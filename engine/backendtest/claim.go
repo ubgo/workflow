@@ -44,7 +44,7 @@ func claimStaleLease(t *testing.T, h Harness) {
 	}
 }
 
-// claimRace: many claimers at once take each due run once.
+// claimRace: many claimers at the same time take each due run exactly one time.
 func claimRace(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	const runs, claimers = 40, 8
@@ -134,10 +134,10 @@ func claimRow(t *testing.T, h Harness) {
 	}
 }
 
-// claimRenewMoves: Renew moves the lease end to Now()+d. Past the first end
-// and before the renewed one, a second claim takes nothing; past the renewed
-// end it takes the run. A Renew that only checks the token lets two workers
-// run one pass at once.
+// claimRenewMoves: Renew moves the end of the lease to Now()+d. Past the first
+// end and before the new one another claim takes nothing; past the new end it
+// takes the run. A Renew that only compares the token lets two workers run one
+// pass at the same time.
 func claimRenewMoves(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("rn")
@@ -258,7 +258,9 @@ func claimPriority(t *testing.T, h Harness) {
 		return f.create(nr)[0]
 	}
 	var want []workflow.RunID
-	for p := range 6 { // created lowest first; a claim that ignores priority matches by chance once in 720
+	// Six runs, the lowest first: a claim that ignores priority gets the order
+	// right by chance one time in 720.
+	for p := range 6 {
 		want = slices.Insert(want, 0, mk(p+1))
 	}
 	var order []workflow.RunID
@@ -311,9 +313,9 @@ func claimMaxZero(t *testing.T, h Harness) {
 	}
 }
 
-// claimBegun: Claimed.Begun tells the pass its run's identity, its input and
-// what it saved: a Count of 0 is why a pass never reads the journal, so a
-// wrong one loses the history.
+// claimBegun: Claimed.Begun tells the pass its run's identity, its input and how
+// many records it has. A pass that is told 0 never reads the journal, so a wrong
+// count loses the history.
 func claimBegun(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	nr := newRun("bg", "order-1")
@@ -358,8 +360,8 @@ func claimReclaimsJob(t *testing.T, h Harness) {
 	if c.Begun.BodyReclaims != 1 {
 		t.Fatalf("a job whose lease ended counts %d reclaims, want 1", c.Begun.BodyReclaims)
 	}
-	// How the last try ended goes with the claim: it is all a late job says of
-	// itself (design 4.6, Until).
+	// How the last try ended comes with the claim: a job that is past its
+	// Until has nothing else to say why it failed.
 	last := func(when string, cut bool, msg string) {
 		t.Helper()
 		got := ""

@@ -19,9 +19,9 @@ var limitEngineCases = []testCase{
 // swapIn says what a run of limitsSwap holds now and what it goes on with.
 type swapIn struct{ Machine, Operator, NextMachine, NextOperator string }
 
-// limitsSwap runs real flows on an engine: each of two runs holds two keys and
-// waits, and then goes on under one of the other's, by ContinueAsNew or because
-// an operator moved it to a version with other keys. Both end.
+// limitsSwap runs real flows on an engine. Each of two runs holds two keys and
+// waits; then each goes on under a key of the other, by ContinueAsNew or because
+// an operator moved it to a version with other keys. Both must end.
 func limitsSwap(t *testing.T, h Harness) {
 	for _, how := range []string{"ContinueAsNew", "Move"} {
 		t.Run(how, func(t *testing.T) {
@@ -82,11 +82,11 @@ func limitsSwap(t *testing.T, h Harness) {
 	}
 }
 
-// limitsParent: a parent under the account's limit waits for a child that needs
-// the talk; the talk's holder wakes and needs the account. No refused run could
-// open that circle: the parent holds the account "to the end of the run", and
-// is not refused. With ReleaseWhileWaiting on the parent's limit all three end,
-// which is the way out the guide gives (design 6.8).
+// limitsParent: a parent holds a slot of "account" and waits for a child that
+// needs "talk". The run that holds "talk" wakes and needs "account". No refusal
+// can open this circle, since the parent holds its slot to the end of the run
+// and is not refused. With ReleaseWhileWaiting on the limit of the parent all
+// three must end.
 func limitsParent(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()

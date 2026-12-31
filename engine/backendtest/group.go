@@ -45,6 +45,8 @@ type groupRig struct {
 	runs sync.Map  // run id: the flow, for every run an Observer saw
 }
 
+// newGroupRig starts one worker on each of so many engines, all over one
+// backend.
 func newGroupRig(t *testing.T, h Harness, engines int, defs ...workflow.Definition) *groupRig {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -151,8 +153,8 @@ func spawner(name string, child workflow.Flow[item, int], opts ...workflow.Spawn
 	})
 }
 
-// every child's end reaches the group once, whatever the order: Done is sent
-// once, and holds each child's output at its place.
+// checkTally fails the case unless Done came one time, with the output of each
+// of the n children at its place.
 func checkTally(t *testing.T, got tally, n int) {
 	t.Helper()
 	if got.Succeeded != n || got.Failed != 0 || len(got.Outs) != n {
@@ -233,9 +235,9 @@ func groupReportEach(t *testing.T, h Harness) {
 	}
 }
 
-// groupTakeBack: a failed child reset alone before its group closed
-// withdraws its end: the group does not close on the other child's end while
-// it runs again, and Done holds the end its next run sends.
+// groupTakeBack: a failed child is reset alone before its group closed. That
+// takes its end back: the group does not close when the other child ends while
+// the first runs again, and Done holds the end of its next run.
 func groupTakeBack(t *testing.T, h Harness) {
 	var failOnce atomic.Bool
 	failOnce.Store(true)
@@ -283,9 +285,9 @@ func groupTakeBack(t *testing.T, h Harness) {
 	checkTally(t, got, 2)
 }
 
-// groupTakeBackClosed: a group of one closes on its child's failed end, so
-// the parent took it, and a reset of the child alone is refused while the
-// parent lives on.
+// groupTakeBackClosed: a group of one closes on the failed end of its child. The
+// parent has read it then, so a reset of the child alone is refused as long as
+// the parent lives.
 func groupTakeBackClosed(t *testing.T, h Harness) {
 	child := workflow.Define("grp-tbc-child", func(ctx workflow.Ctx, in item) (int, error) { return 0, errors.New("fails") })
 	hold := workflow.NewSignal[int]("hold")

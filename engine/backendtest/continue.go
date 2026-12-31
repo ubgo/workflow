@@ -43,8 +43,9 @@ func continueNext(t *testing.T, h Harness) {
 	}
 }
 
-// continueLateEnd: a child that outlives the generation that called it ends
-// into that generation's history: the next one neither wakes nor reads it.
+// continueLateEnd: a child that outlives the generation that called it ends into
+// the history of that generation. The next one is not woken by it and does not
+// read it.
 func continueLateEnd(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	p := f.createRun("parent")
@@ -60,9 +61,9 @@ func continueLateEnd(t *testing.T, h Harness) {
 	}
 }
 
-// continuePin: the next generation keeps the run's pin, and moves to the
+// continuePin: the next generation keeps the version of the run. It moves to the
 // current version only when that is newer and every live node that serves it
-// declares ContinueFrom covering the pin (design 4.9 point 8).
+// says, with ContinueFrom, that it takes over runs of the old one.
 func continuePin(t *testing.T, h Harness) {
 	v2 := func(from int) backend.ServedVersion { return backend.ServedVersion{Version: 2, ContinueFrom: from} }
 	for _, tc := range []struct {

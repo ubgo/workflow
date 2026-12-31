@@ -18,15 +18,22 @@ var workerCases = []testCase{
 	{"worker/stops-claiming-and-is-taken-back", stopsClaiming},
 }
 
-// stopsClaiming is TakeBack on a fake clock, which the engines do not run on.
+// stopsClaiming is TakeBack on the fake clock of the suite, on which no lease
+// runs out. The engines themselves use the real clock.
 func stopsClaiming(t *testing.T, h Harness) {
 	be, _ := newBackend(t, h) // the engines run on the real clock beside it
 	takeBack(t, be, func(workflow.RunRef) {})
 }
 
-// TakeBack is the case worker/stops-claiming-and-is-taken-back for a backend on
-// the clock it runs on in production: there the step that runs on also outlasts
-// its lease, by that clock. Call it beside Suite, whose clock stands still.
+// TakeBack checks a worker that stops claiming while a step runs, and is then
+// taken back into service. It is the case
+// worker/stops-claiming-and-is-taken-back for a backend on its own clock, the
+// one it uses in production: the step runs longer than its lease, so the lease
+// has to be renewed in the store in real time.
+//
+// Call it from a test beside the one that calls Suite, with an empty backend,
+// since the clock of Suite only moves when a case moves it. It takes some
+// seconds.
 func TakeBack(t *testing.T, be backend.Backend) {
 	r := &renewals{Backend: be, lease: takenBackLease, late: make(chan struct{})}
 	takeBack(t, r, func(ref workflow.RunRef) {
@@ -39,6 +46,8 @@ func TakeBack(t *testing.T, be backend.Backend) {
 	}, engine.Lease(takenBackLease))
 }
 
+// takenBackLease is the lease of TakeBack: short, since the case waits until it
+// is over.
 const takenBackLease = 1500 * time.Millisecond
 
 // renewals is a backend that says when a lease was renewed later than the length
@@ -52,6 +61,8 @@ type renewals struct {
 	late  chan struct{}
 }
 
+// Renew is the Renew of the backend. It closes late at the first renewal that
+// comes a whole lease after the first one.
 func (r *renewals) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
 	cancel, err := r.Backend.Renew(ctx, run, l, d)
 	if err != nil {
@@ -72,13 +83,13 @@ func (r *renewals) Renew(ctx context.Context, run workflow.RunID, l journal.Leas
 	return cancel, nil
 }
 
-// takeBack is a deploy that is called off. The old process stops claiming with
-// no deadline (Drain): its running step ends where it runs, once, under a lease
-// it renews all the while, and new work waits. Another process on the same
-// backend goes on as before. The old one then claims again through a second
+// takeBack is a deploy that is called off. The old process stops claiming, with
+// no deadline (Drain): the step it runs ends where it runs, runs only once, and
+// its lease is renewed all the while; new work waits. Another process on the
+// same backend goes on as before. The old one then claims again through a second
 // worker of its engine, which was made earlier and claims nothing until its
-// Start: so a process may also begin in the stopped state. outlast is called
-// while the step runs in the stopped worker, and the step ends after it.
+// Start. outlast is called while the step runs in the stopped worker, and the
+// step ends after it.
 func takeBack(t *testing.T, be backend.Backend, outlast func(workflow.RunRef), opts ...engine.Option) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -174,6 +185,7 @@ type askedCtx struct {
 	asked chan struct{}
 }
 
+// Done tells that it was asked, and never ends.
 func (c *askedCtx) Done() <-chan struct{} {
 	c.once.Do(func() { close(c.asked) })
 	return nil

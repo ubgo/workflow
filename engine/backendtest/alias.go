@@ -17,7 +17,7 @@ var aliasCases = []testCase{
 }
 
 // scribble writes over everything v points at: the bytes, elements and map
-// values a caller may still hold after a call. What v itself holds stays.
+// values a caller may still hold after a call. The fields of v itself stay.
 func scribble(v reflect.Value, inside bool) {
 	switch v.Kind() {
 	case reflect.Pointer:
@@ -120,9 +120,8 @@ func parked(now time.Time) journal.Settlement {
 		Waits: []journal.Waiting{{Kind: journal.KindSleep, Key: "nap#0", Until: now}}}
 }
 
-// aliasArguments: what a caller does to a map or slice after a call returned
-// changes nothing in the store (design 6.2: the backend stores a run's fields
-// and never changes them).
+// aliasArguments: what a caller does to a map or a slice after a call returned
+// changes nothing in the store. The backend must copy what it is given.
 func aliasArguments(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	nr := f.rich()
@@ -164,8 +163,9 @@ func aliasArguments(t *testing.T, h Harness) {
 	kept("waiting Settlement", &set)
 }
 
-// aliasAnswers: what a caller does to an answer changes nothing in the store,
-// so a page that formats a row never races with a write of the run.
+// aliasAnswers: what a caller does to an answer changes nothing in the store.
+// The backend must copy what it returns: else a page that formats a row races
+// with a write of that run.
 func aliasAnswers(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(f.rich())[0]

@@ -97,8 +97,9 @@ func childOldEnd(t *testing.T, h Harness) {
 	}
 }
 
-// childRefused: a child with Refused makes no run, and the parent's call gets
-// a failed end that says why, a definite no; a repeat adds nothing.
+// childRefused: a start that says Refused makes no run. The call of the parent
+// gets a failed end that says why, and that the child surely did nothing (a
+// definite no). A repeat of the start adds nothing.
 func childRefused(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	p := f.createRun("parent")
@@ -140,9 +141,9 @@ func childRefusedLate(t *testing.T, h Harness) {
 	f.wantStatus(id, journal.RunQueued)
 }
 
-// childStopping: a child asked for again while its old attempt runs is
-// Stopping; the write that ends the attempt makes the parent due, and the
-// create then starts the child again.
+// childStopping: a child is asked for again while its old attempt runs. Create
+// answers Stopping and starts nothing. The write that ends the old attempt makes
+// the parent due, and the create it then makes starts the child again.
 func childStopping(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
@@ -166,9 +167,9 @@ func childStopping(t *testing.T, h Harness) {
 	}
 }
 
-// childGone: a call whose child's kept key names a run that was pruned gets a
-// failed end that matches ErrNotFound, never a definite no, so its parent
-// never waits for a run that is gone.
+// childGone: a call names a child by a kept key whose run was pruned. It gets a
+// failed end that matches ErrNotFound, so the parent does not wait for a run
+// that is gone. The end is no definite no, since nobody knows what the run did.
 func childGone(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	k := kin{fixture: f, parent: f.createRun("parent")}
@@ -213,7 +214,7 @@ func childLate(t *testing.T, h Harness) {
 }
 
 // childDeadWorker: a child whose lease ran out is not waited for: it starts
-// again at once, and its old worker writes nothing any more.
+// again at once, and its old worker can write nothing more.
 func childDeadWorker(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
@@ -231,10 +232,10 @@ func childDeadWorker(t *testing.T, h Harness) {
 	f.wantLeaseLost("Settle", errOf(f.be.Settle(f.ctx, old.Lease, journal.Settlement{Run: fam.child, Status: journal.RunDone})))
 }
 
-// childVersion: a child whose call names no version is pinned, at each start,
-// as a start through a Ref is now; a flow with no current version yet gives an
-// error, which starts and refuses nothing, and is asked for only where a body
-// would run.
+// childVersion: a child whose call names no version is pinned, at each start, to
+// the version that is current then. When the flow has no current version yet the
+// create fails, and nothing is started or refused. A start that runs no body
+// needs no version.
 func childVersion(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	any := func(nr *backend.NewRun) { nr.Version = 0 }
@@ -260,10 +261,10 @@ func childVersion(t *testing.T, h Harness) {
 	}
 }
 
-// childQueue: real flows on two workers, one that serves only the parents' queue
-// and one that serves only "mail", the child flow's own. However a parent names
-// the child, it goes to "mail", unless the call names another queue: else no
-// worker takes it, and the parent waits for ever.
+// childQueue: real flows on two workers, one that serves only the queue of the
+// parents and one that serves only "mail", the queue of the child flow. However
+// the parent names the child, it goes to "mail", unless the call names another
+// queue. In any other queue no worker takes it, and the parent waits for ever.
 func childQueue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapQueue)
@@ -390,9 +391,10 @@ func callTimeout(t *testing.T, h Harness) {
 	}
 }
 
-// childLostSignals: a child whose pruned generation took signals cannot start
-// again as it ran: its call fails for good, naming the generation, and the
-// child is as it was. With DropSignals nothing taken is needed.
+// childLostSignals: a generation of the child took signals and was pruned, so
+// the child cannot start again as it ran. Its call fails for good and names the
+// generation, and the child stays as it was. With DropSignals the signals it
+// took are not needed, and it starts.
 func childLostSignals(t *testing.T, h Harness) {
 	for _, drop := range []bool{false, true} {
 		f := newFixture(t, h)

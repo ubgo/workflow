@@ -17,8 +17,8 @@ var changeCases = []testCase{
 	{"changed/parent-not-waiting-on-it-goes-on", changedLeaves},
 }
 
-// changesOfWrites: every write that can change a run's status, with an effect
-// on another run where it can have one.
+// changesOfWrites: the answer of every write that can change the status of a run
+// names all runs it changed, others than its own included.
 func changesOfWrites(t *testing.T, h Harness) {
 	for name, write := range statusWrites {
 		t.Run(name, func(t *testing.T) {
@@ -28,7 +28,8 @@ func changesOfWrites(t *testing.T, h Harness) {
 	}
 }
 
-// statusWrites are those writes by name. Each is made on a new family.
+// statusWrites are the writes of changesOfWrites, by name. Each is made on a new
+// family.
 var statusWrites = map[string]func(f *fixture, fam family){
 	"a cancel ends the child too": func(f *fixture, fam family) {
 		f.changesMatch(func() ([]journal.Change, error) { return f.be.Cancel(f.ctx, fam.parent) }, fam.parent, fam.child)
@@ -124,8 +125,8 @@ func stopped(s journal.RunStatus) journal.Settlement {
 	return journal.Settlement{Status: s, Err: &journal.SavedError{Msg: "why"}}
 }
 
-// changesOfContinue: a continue is named with the generation that ended and
-// the instance of the next.
+// changesOfContinue: the answer to a continue as new names the generation that
+// ended and the instance of the next.
 func changesOfContinue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("cont")
@@ -176,8 +177,9 @@ func (f *fixture) stoppedBy(id, child workflow.RunID) {
 	}
 }
 
-// changedStops: a child that stops as changed stops, in the same write, the
-// parent parked on it; one whose pass runs stops when that pass parks on it.
+// changedStops: a child that stops as changed also stops the parent that waits
+// for it, in the same write. A parent whose pass still runs stops when that pass
+// settles to wait for the child.
 func changedStops(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
@@ -194,8 +196,8 @@ func changedStops(t *testing.T, h Harness) {
 }
 
 // changedWakes: a resume, a cancel or a reset of the child alone makes the
-// parent it stopped due in the same write, and every parent further up; a
-// cancelled child's end is there for the call to take.
+// parent it stopped due, and every run above that, in the same write. The end of
+// a cancelled child is there for the call to read.
 func changedWakes(t *testing.T, h Harness) {
 	for name, act := range childActs {
 		t.Run(name, func(t *testing.T) {
@@ -220,7 +222,7 @@ func changedWakes(t *testing.T, h Harness) {
 				t.Fatalf("after the child's %s its parent holds %d ends", name, n)
 			}
 			mc = f.claimOne("mid", mid)
-			if name != "Cancel" { // the mark is cleared where it landed: the parent waits again
+			if name != "Cancel" { // the parent makes the call again and waits for its child
 				f.park(mc, "pay#0", "k")
 				f.wantStatus(mid, journal.RunWaiting)
 			}

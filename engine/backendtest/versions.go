@@ -117,10 +117,10 @@ func versionsDone(t *testing.T, h Harness) {
 	}
 }
 
-// versionsChange: a change of a flow's version row is made on the revision the
-// caller read: a second change on that revision is ErrLeaseLost and writes
-// nothing. Each change is logged with who made it, and no claim moves a
-// version an operator set.
+// versionsChange: the version row of a flow is changed on the revision the
+// caller read. A second change on the same revision is ErrLeaseLost and writes
+// nothing. Each change is logged with who made it, and no claim moves a version
+// an operator set.
 func versionsChange(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fv := f.versioner()
@@ -148,10 +148,10 @@ func versionsChange(t *testing.T, h Harness) {
 	}
 }
 
-// versionsFleet: in fleet mode the current version is the highest version
-// every live node can run (a body of it, or one that upgrades from it), not
-// the lowest of each node's top version: nodes serving {1, 3} and {1, 2}
-// make 1 current, since the first runs no version 2 (design 4.9 point 7).
+// versionsFleet: in fleet mode the current version is the highest that every
+// live node can run, with a body of it or with one that upgrades from it. That
+// is not the lowest of the top versions: with nodes that serve {1, 3} and {1, 2}
+// it is 1, since the first cannot run version 2.
 func versionsFleet(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fv := f.versioner()
@@ -186,9 +186,9 @@ func versionsFleet(t *testing.T, h Harness) {
 	}
 }
 
-// versionsFleetLive: a deploy moves the current version once the last old
-// worker is gone, and a rollback lowers it; when the live nodes share no
-// version it stays where it was (design 4.9 point 7).
+// versionsFleetLive: a deploy moves the current version up when the last old
+// worker is gone, and a rollback moves it down. When the live nodes have no
+// version in common it stays as it was.
 func versionsFleetLive(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.versioner()
@@ -232,9 +232,9 @@ func versionsFleetEmpty(t *testing.T, h Harness) {
 	}
 }
 
-// versionsAccepts: a flow's version row says which signals each live body
-// accepts, by the node's claim and by its heartbeat. A body that says it accepts
-// none is told apart from one that says nothing, a worker of an older release.
+// versionsAccepts: the version row of a flow says which signals each live body
+// accepts, from the claim of the node and from its heartbeat. A body that says
+// it accepts none is not the same as one that says nothing.
 func versionsAccepts(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.versioner()
@@ -256,8 +256,9 @@ func versionsAccepts(t *testing.T, h Harness) {
 	said("after a heartbeat", bodies)
 }
 
-// manualRow: a row a claim with Manual creates has its first current version
-// and no later claim moves it; Manual changes no row that exists.
+// manualRow: a claim with Manual makes the row of a new flow with the version it
+// serves, and no later claim moves it. On a row that exists Manual changes
+// nothing.
 func manualRow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapFlowVersions)
@@ -288,8 +289,8 @@ func manualRow(t *testing.T, h Harness) {
 	}
 }
 
-// latestDefaults: the defaults kept for a version are those of the worker
-// that started last, whichever claims last.
+// latestDefaults: the queue a version has by default is that of the worker that
+// started last, whichever worker claims last.
 func latestDefaults(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapQueue)

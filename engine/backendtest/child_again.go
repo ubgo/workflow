@@ -11,10 +11,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// A new child in place of an older one (design 4.7, "The write that makes a new
-// child judges the child it replaces"): a backend hands the write every run of
-// the tree, and saves what the answers rest on.
-
 var childAgainCases = []testCase{
 	{"child/started-again-by-its-call", againStarts},
 	{"child/kept-done-delivers-its-end", againKeepDone},
@@ -88,8 +84,9 @@ func againKeepDone(t *testing.T, h Harness) {
 	f.wantStatus(fam.parent, journal.RunQueued) // the end came during the pass
 }
 
-// againRunning: a child whose pass still runs is returned as running and left
-// to it: no new attempt, no new parent. The reset asked it to stop.
+// againRunning: a child whose pass still runs is not started again: the answer
+// says it runs, and it gets no new attempt and no new parent. The reset has
+// asked it to stop.
 func againRunning(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
@@ -131,9 +128,9 @@ func againSignals(t *testing.T, h Harness) {
 	}
 }
 
-// againRamp: a child of a call with Version 0 lands on the same side of a ramp
-// however often it is started again: the share is of its own id, never of one
-// the engine made for a run that is not started.
+// againRamp: a child whose call names no version lands on the same side of a
+// ramp each time it is started again: the ramp goes by the id of the child, not
+// by the id in the new start, which is not used.
 func againRamp(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.versioner()
@@ -155,9 +152,9 @@ func againRamp(t *testing.T, h Harness) {
 }
 
 // deadEnds: a run that was asked to cancel and whose worker died ends at the
-// next claim of any worker, one that has no body for it or no free slot
-// included, and also when its flow is paused: else the parent that waits for it
-// to stop would wait for ever.
+// next claim of any worker, also of one that has no body for it or no free slot,
+// and also when its flow is paused. Without that a parent that waits for the
+// child to stop would wait for ever.
 func deadEnds(t *testing.T, h Harness) {
 	serves := func(flow string, version, max int) func(*backend.ClaimRequest) {
 		return func(r *backend.ClaimRequest) {
@@ -206,10 +203,10 @@ func deadEnds(t *testing.T, h Harness) {
 }
 
 // againForward: a child that gave its charge back, or may have, is not started
-// again (ErrUnsettled, nothing changed), and no reset of its parent makes its call
-// again (ErrMisuse). Here the refund was made after the first reset, by a pass the
-// reset had only asked to stop, so only the write that starts the child sees it. A
-// refund that got a definite no is none.
+// again (ErrUnsettled, and nothing changes), and no reset of its parent makes
+// the call again (ErrMisuse). The refund here is made after the first reset, by
+// a pass the reset had only asked to stop, so only the write that starts the
+// child can see it. A refund that got a definite no does not count as one.
 func againForward(t *testing.T, h Harness) {
 	for name, refund := range map[string]journal.Record{
 		"done":     {Status: journal.StatusDone, Definite: true},
@@ -248,8 +245,8 @@ func againForward(t *testing.T, h Harness) {
 }
 
 // resumeForward: a child that stopped as changed goes on when it is resumed, but
-// not after its parent gave back what the call did, or may have: it would do work
-// that nobody gives back any more.
+// not after its parent gave back what the call did, or may have: the child would
+// do work that nobody gives back any more.
 func resumeForward(t *testing.T, h Harness) {
 	for name, void := range map[string]*journal.Record{
 		"nothing": nil,
@@ -307,9 +304,9 @@ func againPruned(t *testing.T, h Harness) {
 	}
 }
 
-// childKeptBelow: with KeepDone a done run below the child is taken as it is, so
-// what a replaced call of it left behind is no reason to refuse: the write that
-// starts the child answers as the plan did.
+// childKeptBelow: with KeepDone a done run below the child is taken as it is.
+// What an older call of that run left behind is then no reason to refuse the
+// start of the child.
 func childKeptBelow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	do := func(key string, attempt int) journal.Record {
@@ -342,14 +339,16 @@ func childKeptBelow(t *testing.T, h Harness) {
 	f.noErr("the start that the plan and the reset took", err)
 }
 
-// callForNewChild is the call made again when its child is to be a new one.
+// callForNewChild is the call made again after a reset with NextKey: it asks for
+// a new child in place of the old one.
 func (f *fixture) callForNewChild(c backend.Claimed) (backend.Created, error) {
 	return f.tryCreate(f.child(c, "pay#0", "child", journal.WithDecline("kid", 1), func(nr *backend.NewRun) { nr.Parent.Identity = "kid" }))
 }
 
-// newWaitsForOld: NextKey asks a child that still acts to stop and makes a new
-// one, which is not made before the old one ended. No run stands for the answer.
-// What the old one did until then is asked about, and nothing is changed.
+// newWaitsForOld: a call asks for a new child in place of one that still acts.
+// The old one is asked to stop, and the new one is not made before the old one
+// has ended: until then the answer names no run. What the old one did up to its
+// end is then judged, and that refusal changes nothing.
 func newWaitsForOld(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
@@ -385,8 +384,10 @@ func newWaitsForOld(t *testing.T, h Harness) {
 	}
 }
 
-// newAsksOfOld: a yes to a second charge holds over a reset that says nothing,
-// for the run it was given for.
+// newAsksOfOld: a reset with NextKey allows a second charge although the old
+// child took one. The parent keeps that permission, for the run it was given
+// for, so it still holds after a later reset that does not say NextKey. The old
+// child is left as it was.
 func newAsksOfOld(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)

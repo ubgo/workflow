@@ -10,27 +10,30 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// Harness says how the suite makes and drives a backend.
+// Harness tells the suite how to make the backend under test. Only New is
+// required.
 type Harness struct {
-	// New returns an empty backend whose clock is c: every time it measures is
-	// c's, how long ago it last wrote a node's time included. The suite moves c
-	// past leases, sleeps and days, so a backend that only knows a clock of its
-	// own, its database's for example, needs a way to be given one in tests. One
-	// that does not read c fails every case at once, and says so.
+	// New returns an empty backend that reads the time from c, and from no other
+	// clock: the suite moves c past leases, sleeps and days. A backend that takes
+	// the time from its database needs a way to be given a clock in tests. One
+	// that does not read c fails every case at once, and the message says so.
+	// Close what the backend holds with t.Cleanup.
 	New func(t *testing.T, c clock.Clock) backend.Backend
-	// Parallel runs the cases side by side (go test's -parallel bounds how
-	// many). New must then give each
-	// case a backend that shares no rows with another.
+	// Parallel runs the cases side by side, as many at a time as go test's
+	// -parallel allows. Set it only when each backend New returns shares no rows
+	// with another.
 	Parallel bool
-	// Skip names cases this backend does not run, with the reason in the
-	// value; an optional ability's cases are skipped on their own.
+	// Skip names the cases this backend does not run, each with the reason. A
+	// case that needs an ability the backend does not have is skipped without it.
 	Skip map[string]string
 }
 
 // start is when every fake clock of the suite starts.
 var start = time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC)
 
-// Suite runs every case on backends the harness makes.
+// Suite runs every case as a subtest, each on a new backend from h.New. Call it
+// from a test of your backend: a backend is right when all cases pass or are
+// skipped for an ability it does not have.
 func Suite(t *testing.T, h Harness) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

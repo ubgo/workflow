@@ -20,8 +20,8 @@ var operatorCases = []testCase{
 	{"operator/older-run-of-a-free-key", operatorOlder},
 }
 
-// pastOperatorLease is longer than any operator lease (design 6.10: five
-// minutes).
+// pastOperatorLease is longer than the lease of an operator, which is five
+// minutes.
 const pastOperatorLease = 6 * time.Minute
 
 // operatorRefusals: AcquireForOperator refuses a running run (ErrLeaseLost),
@@ -89,9 +89,9 @@ func operatorCancelled(t *testing.T, h Harness) {
 	}
 }
 
-// operatorLeaseEnds: an operator that never came back holds nothing once its
-// lease has ended: the key of a done run is free again, another operator may
-// take the run, and the late reset makes no second live run of the key.
+// operatorLeaseEnds: an operator that never came back holds nothing after its
+// lease: the key of a done run is free again, another operator may take the run,
+// and the late reset makes no second live run of the key.
 func operatorLeaseEnds(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(newRun("oe", "order-1"))[0]
@@ -148,9 +148,9 @@ func operatorLate(t *testing.T, h Harness) {
 	}
 }
 
-// operatorNotClaimed: no claim takes a run an operator holds, queued or
-// waiting, though it is due; once the lease ends the run is as it was: a due
-// one is claimed, and one due tomorrow is not.
+// operatorNotClaimed: no claim takes a run an operator holds, queued or waiting,
+// though it is due. After the lease the run is as it was: one that is due is
+// claimed, and one due tomorrow is not.
 func operatorNotClaimed(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	queued, waiting := f.createRun("on"), f.createRun("on")

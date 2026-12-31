@@ -109,9 +109,9 @@ func nodesHeartbeat(t *testing.T, h Harness) {
 	}
 }
 
-// nodesHeartbeatFlow: a heartbeat for a flow no claim has named makes the node
-// seen and nothing else: the flow has no version yet, and its first claim still
-// chooses its mode.
+// nodesHeartbeatFlow: a heartbeat for a flow no claim has named counts the node
+// as seen and does nothing else: the flow still has no version, and its first
+// claim chooses its mode.
 func nodesHeartbeatFlow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	nk := f.keeper()

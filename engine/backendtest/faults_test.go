@@ -15,7 +15,7 @@ import (
 )
 
 // The suite judges every backend, so the suite itself is tested here: a table
-// of faults, each one promise of design 6.2 broken over a correct backend, and
+// of faults, each one promise of a backend broken over a correct backend, and
 // for each fault the cases that must refuse it. A fault runs alone, in a
 // process of its own, since a case that fails fails its whole test binary.
 //

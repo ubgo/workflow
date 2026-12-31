@@ -29,13 +29,14 @@ func (f *fixture) create(runs ...backend.NewRun) []workflow.RunID {
 	return ids
 }
 
-// createRun creates createRun run of flow and returns its id.
+// createRun creates one run of flow and returns its id.
 func (f *fixture) createRun(flow string) workflow.RunID {
 	f.t.Helper()
 	return f.create(newRun(flow, ""))[0]
 }
 
-// tryCreate creates one run and returns what Create says of it.
+// tryCreate creates one run and returns the answer of Create, for a case that
+// looks at the answer or expects an error.
 func (f *fixture) tryCreate(r backend.NewRun) (backend.Created, error) {
 	cs, err := f.be.Create(f.ctx, r)
 	if err != nil {
@@ -115,7 +116,7 @@ func (f *fixture) claimWith(flow string, edit func(*backend.ClaimRequest)) []bac
 	return cs
 }
 
-// claimAs claims one run of flow with bodies of the versions given.
+// claimAs claims up to max runs of flow for a node that has the bodies vs.
 func (f *fixture) claimAs(node, flow string, max int, vs ...backend.ServedVersion) []backend.Claimed {
 	f.t.Helper()
 	req := f.request(node, max)
@@ -125,10 +126,12 @@ func (f *fixture) claimAs(node, flow string, max int, vs ...backend.ServedVersio
 	return cs
 }
 
+// liveWithin is how long a node counts as live after it was last seen, in the
+// cases about nodes.
 const liveWithin = 3 * time.Second
 
-// serve records a node that serves the versions, live while it was seen
-// within a second.
+// serve claims for a node that serves the versions, which counts as being seen:
+// the node is live for liveWithin.
 func (f *fixture) serve(node, flow string, max int, vs ...int) []backend.Claimed {
 	f.t.Helper()
 	req := f.request(node, max)
@@ -170,7 +173,7 @@ func ids(cs []backend.Claimed) []workflow.RunID {
 	return out
 }
 
-// settle settles a pass and fails the case on an error.
+// settle ends the pass c with s, and fails the case on an error.
 func (f *fixture) settle(c backend.Claimed, s journal.Settlement) {
 	f.t.Helper()
 	s.Run = c.Row.ID
@@ -179,21 +182,22 @@ func (f *fixture) settle(c backend.Claimed, s journal.Settlement) {
 	}
 }
 
-// done ends a pass done.
+// done ends the pass c, and its run, as done.
 func (f *fixture) done(c backend.Claimed) {
 	f.t.Helper()
 	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`), Codec: journal.JSONCodec})
 }
 
-// nextGeneration is the settlement that continues a run as new.
+// nextGeneration is the settlement of a run that continues as new. instance is
+// the id of the next generation.
 func nextGeneration(instance string) journal.Settlement {
 	return journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{Input: []byte(`{"page":2}`), Codec: journal.JSONCodec,
 		Writer: "v1 main.Page", Instance: instance}}
 }
 
 // giveBack gives back a run whose Admit was refused, as the engine does. A
-// backend whose Admit already queued the run has ended the lease, and answers
-// ErrLeaseLost: that is fine too.
+// backend may have put the run back in the queue in the Admit itself: then the
+// lease is over and the answer is ErrLeaseLost, which is right too.
 func (f *fixture) giveBack(c backend.Claimed) {
 	f.t.Helper()
 	if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
@@ -201,7 +205,8 @@ func (f *fixture) giveBack(c backend.Claimed) {
 	}
 }
 
-// continueAsNew ends the generation of the pass by continuing as new.
+// continueAsNew ends the pass c with a continue as new: the run goes on in its
+// next generation.
 func (f *fixture) continueAsNew(c backend.Claimed) {
 	f.t.Helper()
 	f.settle(c, nextGeneration(journal.NewInstanceID()))
@@ -212,7 +217,7 @@ func rec(key string, s journal.Status) journal.Record {
 	return journal.Record{Key: key, ID: key, Kind: journal.KindRun, Status: s, Attempt: 1}
 }
 
-// records are what a pass of the run would read.
+// records are the records the next pass of the run would read, signals included.
 func (f *fixture) records(id workflow.RunID) []journal.Record {
 	f.t.Helper()
 	s, err := f.be.Snapshot(f.ctx, id)
@@ -220,7 +225,7 @@ func (f *fixture) records(id workflow.RunID) []journal.Record {
 	return s.Records
 }
 
-// signals are the kept signals of a name the run's journal holds.
+// signals are the signals of a name in the journal of the run.
 func (f *fixture) signals(id workflow.RunID, name string) []journal.Record {
 	f.t.Helper()
 	var out []journal.Record
@@ -232,7 +237,8 @@ func (f *fixture) signals(id workflow.RunID, name string) []journal.Record {
 	return out
 }
 
-// view is the run as an operator sees it, nil when the backend shows none.
+// view is the run with its whole history, or nil on a backend that cannot show
+// it.
 func (f *fixture) view(id workflow.RunID) *journal.View {
 	f.t.Helper()
 	if !backend.Has(f.be, backend.CapView) {
@@ -243,8 +249,8 @@ func (f *fixture) view(id workflow.RunID) *journal.View {
 	return &v
 }
 
-// history is the run's past stretches; the case is skipped on a backend that
-// shows none.
+// history are the ended attempts and generations of the run. The case is skipped
+// on a backend that cannot show them.
 func (f *fixture) history(id workflow.RunID) []journal.Stretch {
 	f.t.Helper()
 	v := f.view(id)
@@ -254,7 +260,8 @@ func (f *fixture) history(id workflow.RunID) []journal.Stretch {
 	return v.Past
 }
 
-// admit asks for the claimed run's slots under the keys.
+// admit asks for a slot under each of the keys for the claimed run, and reports
+// whether it got them. max holds the answers of MaxOf, by key.
 func (f *fixture) admit(c backend.Claimed, max map[string]backend.Limit, keys ...journal.LimitKey) bool {
 	f.t.Helper()
 	ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: keys, Max: max})
@@ -264,7 +271,8 @@ func (f *fixture) admit(c backend.Claimed, max map[string]backend.Limit, keys ..
 	return ok
 }
 
-// holdAndPark admits a new run of the flow under the keys and parks it, due at once.
+// holdAndPark gives a new run of the flow a slot of each key and lets it wait,
+// due at once.
 func (f *fixture) holdAndPark(flow string, keys ...journal.LimitKey) workflow.RunID {
 	f.t.Helper()
 	id := f.createRun(flow)
@@ -284,7 +292,7 @@ func (f *fixture) flowVersions(flow string) backend.FlowVersions {
 	return v
 }
 
-// changeVersions writes a flow's version row on its current revision.
+// changeVersions writes a flow's version row, on the revision it has now.
 func (f *fixture) changeVersions(op backend.FlowVersionOp) backend.FlowVersions {
 	f.t.Helper()
 	op.Change, op.Rev = true, f.flowVersions(op.Flow).Rev
@@ -293,7 +301,8 @@ func (f *fixture) changeVersions(op backend.FlowVersionOp) backend.FlowVersions 
 	return v
 }
 
-// versionCount is the Versions count of one flow and pin; zero when not listed.
+// versionCount is what Versions counts for a flow and a pinned version, zero
+// when it lists neither.
 func (f *fixture) versionCount(flow string, pin int) backend.VersionCount {
 	f.t.Helper()
 	vs, err := f.be.Versions(f.ctx)
@@ -308,7 +317,7 @@ func (f *fixture) versionCount(flow string, pin int) backend.VersionCount {
 	return backend.VersionCount{}
 }
 
-// nodes are the nodes seen within LiveWithin.
+// nodes are the nodes seen within liveWithin.
 func (f *fixture) nodes() []backend.NodeInfo {
 	f.t.Helper()
 	ns, err := f.keeper().Nodes(f.ctx, liveWithin)
@@ -316,6 +325,7 @@ func (f *fixture) nodes() []backend.NodeInfo {
 	return ns
 }
 
+// prune deletes up to n runs that ended before now, and returns how many went.
 func (f *fixture) prune(n int) int {
 	f.t.Helper()
 	now := f.now()

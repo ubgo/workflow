@@ -10,8 +10,9 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The old generations of a run that continued as new are pruned while it lives
-// (design 4.18, "How an ended generation is pruned").
+// Prune also thins runs that still live: a generation that ended long ago is cut
+// down to one line in the history, and what it did is forgotten. The cases below
+// say when that may happen and what stays.
 
 var oldgenCases = []testCase{
 	{"oldgens/a-live-run-keeps-a-line", oldgensLine},
@@ -25,7 +26,8 @@ var oldgenCases = []testCase{
 	{"oldgens/up-to-n-runs-and-not-counted", oldgensBound},
 }
 
-// wantLine fails the case unless the stretch is the wantLine of a pruned generation.
+// wantLine fails the case unless the stretch is the one line a pruned generation
+// leaves.
 func (f *fixture) wantLine(s journal.Stretch, generation, attempt int, want journal.PrunedStretch) {
 	f.t.Helper()
 	if s.Pruned == nil || *s.Pruned != want || s.Generation != generation || s.Attempt != attempt || len(s.Records)+len(s.Children) != 0 {
@@ -33,9 +35,9 @@ func (f *fixture) wantLine(s journal.Stretch, generation, attempt int, want jour
 	}
 }
 
-// oldgensLine: what an old generation did shrinks to one line, whether
-// anything of it stands and whether it took signals; the generation that runs
-// keeps its own, and a signal sent twice is still kept once.
+// oldgensLine: a pruned generation leaves one line, which says whether anything
+// it did still stands and whether it took signals. The generation that runs
+// keeps its records, and a signal sent twice is still kept one time.
 func oldgensLine(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.pruner()
@@ -121,7 +123,8 @@ func oldgensRunning(t *testing.T, h Harness) {
 	f.done(c)
 }
 
-// oldgensCutOff: a generation is as old as its end, not as its run's start.
+// oldgensCutOff: the age of a generation counts from its own end, not from the
+// start of its run.
 func oldgensCutOff(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	p := f.pruner()
@@ -144,8 +147,8 @@ func oldgensCutOff(t *testing.T, h Harness) {
 	}
 }
 
-// oldgensStopped: a failed run can still be reset, and one that ended goes as
-// a whole: neither loses a generation.
+// oldgensStopped: a run that stopped loses no generation: a failed one can still
+// be reset, and one that ended is deleted as a whole.
 func oldgensStopped(t *testing.T, h Harness) {
 	for _, end := range []journal.Settlement{{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}}, {Status: journal.RunChanged, Err: &journal.SavedError{Msg: "changed"}}} {
 		f := newFixture(t, h)
@@ -163,8 +166,8 @@ func oldgensStopped(t *testing.T, h Harness) {
 	}
 }
 
-// oldgensBelow: a generation stays while a run below it, at any depth, may
-// still act or be reset, and the one after it does not wait for that.
+// oldgensBelow: a generation stays while a run below it, at any depth, may still
+// act or be reset. The generation after it does not wait for that.
 func oldgensBelow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.pruner()
@@ -207,9 +210,9 @@ func oldgensBelow(t *testing.T, h Harness) {
 	f.wantLine(past[0], 1, 1, journal.PrunedStretch{Stood: true, Children: 1})
 }
 
-// oldgensLetGo: the children only a pruned generation names go in the same
-// call, as runs without a parent; those the current one names stay. A key the
-// run made stays with it, and starts no second run.
+// oldgensLetGo: the children that only a pruned generation names are let go in
+// the same call and become runs without a parent. Those the current generation
+// names stay. A key the run made stays with it and starts no second run.
 func oldgensLetGo(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.pruner()
@@ -235,8 +238,9 @@ func oldgensLetGo(t *testing.T, h Harness) {
 	}
 }
 
-// oldgensHeldAgain: a child that was let go, and is not past the window itself,
-// starts again when its key is asked for, and is the parent's child once more.
+// oldgensHeldAgain: a child that was let go, and is not yet old enough to be
+// pruned itself, starts again when its key is asked for, and is then a child of
+// the parent as before.
 func oldgensHeldAgain(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	p := f.pruner()
@@ -264,8 +268,8 @@ func oldgensHeldAgain(t *testing.T, h Harness) {
 	}
 }
 
-// oldgensBound: one call thins at most N runs, and its answer counts whole runs
-// alone.
+// oldgensBound: one call thins at most N runs, and its answer counts only the
+// runs it deleted whole.
 func oldgensBound(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.pruner()

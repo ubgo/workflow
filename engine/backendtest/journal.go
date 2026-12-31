@@ -41,9 +41,9 @@ func journalPutFenced(t *testing.T, h Harness) {
 	}
 }
 
-// journalPutAll: a Put saves every record or none: one that takes a signal
-// withdrawn since the pass read it (the failed child's end, taken back by a
-// resume) refuses them all.
+// journalPutAll: a Put saves every record or none. Here one of them takes a
+// signal that was withdrawn after the pass read it (the end of a failed child,
+// taken back by a resume), so the whole Put is refused.
 func journalPutAll(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("pa")
@@ -56,9 +56,9 @@ func journalPutAll(t *testing.T, h Harness) {
 	}
 }
 
-// journalRecords: Snapshot returns the current records and signals in the
-// order the store first kept them, a record saved again at its first place,
-// without their inputs; Input reads one record's.
+// journalRecords: Snapshot returns the current records and signals in the order
+// the store first kept them. A record saved again keeps its first place. The
+// records come without their inputs; Input reads that of one record.
 func journalRecords(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("jr")
@@ -108,7 +108,7 @@ func journalDeliverRepeat(t *testing.T, h Harness) {
 }
 
 // journalDeliverStopped: a failed or changed run keeps a signal without waking
-// up; once a resume makes it due its pass reads it.
+// up. When a resume makes the run due, its pass reads the signal.
 func journalDeliverStopped(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	for _, s := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
@@ -167,9 +167,9 @@ func viewWhole(t *testing.T, h Harness) {
 	f.wantErr("view of an unknown run", err, journal.ErrNotFound)
 }
 
-// viewLongHistory: the write with which a run's history grows long, here by the
-// bytes of its results, puts one line on the run's page. A shorter history has
-// none, and the next write adds no second one.
+// viewLongHistory: the write that makes the history of a run long, here by the
+// size of its results, adds one line about it to the run's page. A shorter
+// history has no such line, and the next write adds no second one.
 func viewLongHistory(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapView)

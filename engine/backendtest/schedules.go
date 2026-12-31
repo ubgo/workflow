@@ -25,6 +25,8 @@ var scheduleCases = []testCase{
 	{"schedules/delete", schedulesDelete},
 }
 
+// schedRow is the schedule "nightly" of a flow, with its revision, its cron
+// expression, the hash of its declaration and its next time.
 func schedRow(rev int, expr, hash string, next time.Time) backend.ScheduleRow {
 	d := workflow.ScheduleDef{Flow: "sc", Name: "nightly", Spec: cron.Spec{Expr: expr}, Input: []byte(`{}`), Revision: rev}
 	return backend.ScheduleRow{Def: d, Hash: hash, Next: next}
@@ -83,9 +85,9 @@ func schedulesRow(t *testing.T, h Harness) {
 	}
 }
 
-// schedulesRevision: code writes a row only under a higher revision, writes
-// nothing under a lower one, and refuses an equal one with another hash; an
-// operator's put keeps the revision and the hash.
+// schedulesRevision: a declaration from code replaces the row only with a higher
+// revision. A lower one writes nothing, and an equal one with another hash is
+// refused. A put by an operator keeps the revision and the hash.
 func schedulesRevision(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc := f.scheduler()
@@ -120,8 +122,9 @@ func schedulesRevision(t *testing.T, h Harness) {
 	}
 }
 
-// schedulesByOperator: an operator's put of an unknown name makes the row,
-// below every declaration, revision 0 too, so code that declares the name later replaces it.
+// schedulesByOperator: an operator may make a schedule that no code declares.
+// The row is below every declaration, one of revision 0 too, so code that
+// declares the name later replaces it.
 func schedulesByOperator(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc, next := f.scheduler(), f.now().Add(time.Hour)
@@ -195,8 +198,9 @@ func schedulesTick(t *testing.T, h Harness) {
 	}
 }
 
-// schedulesKeepDue: a row that is due when it is replaced keeps its fire
-// time, so the tick a deploy missed is still found; one not due takes the new.
+// schedulesKeepDue: a row that is due when it is replaced keeps its time, so a
+// tick that came due during a deploy still fires. A row that is not due takes
+// the new time.
 func schedulesKeepDue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc, missed, later := f.scheduler(), f.now().Add(-time.Minute).Truncate(time.Second), f.now().Add(time.Hour).Truncate(time.Second)
@@ -216,9 +220,9 @@ func schedulesKeepDue(t *testing.T, h Harness) {
 	}
 }
 
-// schedulesFireDue: FireDue returns due rows only, never a paused one;
-// SetSchedulePaused round-trips through ListSchedules and FireDue, and an
-// unknown schedule is ErrNotFound.
+// schedulesFireDue: FireDue returns only rows that are due, and never a paused
+// one. ListSchedules says which are paused, and a row that is unpaused fires
+// again. A pause of an unknown schedule is ErrNotFound.
 func schedulesFireDue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc := f.scheduler()

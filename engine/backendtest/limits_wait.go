@@ -30,9 +30,8 @@ var limitWaitCases = []testCase{
 	{"limits/random-keys-all-end", limitsRandom},
 }
 
-// refuse admits the claimed run under key with the cap max and the
-// RecheckAt given, expects a refusal, and gives the run back as the engine
-// does.
+// refuse admits the claimed run under key with the cap max and the RecheckAt at,
+// expects a refusal, and gives the run back.
 func (f *fixture) refuse(c backend.Claimed, key journal.LimitKey, max backend.Limit, at time.Time) {
 	f.t.Helper()
 	ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{key},
@@ -78,11 +77,10 @@ func limitsRefusedWaits(t *testing.T, h Harness) {
 	f.done(again)
 }
 
-// limitsOutside: holders counted outside the backend (Admission.Outside, the
-// HeldOutside answer) fill a key as its own holders do: the run is refused,
-// and the claim passes it over until its RecheckAt, though the backend's
-// own count of the key is zero; then it is claimed and admitted once the
-// outside holders are gone (design 6.8).
+// limitsOutside: holders the backend does not know of (Admission.Outside) fill a
+// key as its own do. The run is refused, and the claim passes it over until its
+// RecheckAt, though the backend itself counts no holder. After that time it is
+// claimed, and admitted when the outside holders are gone.
 func limitsOutside(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapLimits)
@@ -110,10 +108,10 @@ func limitsOutside(t *testing.T, h Harness) {
 	f.done(again)
 }
 
-// limitsRecheckAt: a run refused with no RecheckAt waits for a slot or a
-// new stored cap; one refused with a RecheckAt is claimed again once that
-// time passes, though no slot was given back and the cap did not change, so
-// a cap an app raised outside the engine admits it (design 6.8).
+// limitsRecheckAt: a run refused without a RecheckAt waits until a slot is free
+// or a new cap is stored. One refused with a RecheckAt is also claimed after
+// that time, though no slot came free and the stored cap is the same: the app
+// may have raised the cap in its own data.
 func limitsRecheckAt(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapLimits)
@@ -137,10 +135,10 @@ func limitsRecheckAt(t *testing.T, h Harness) {
 	f.done(c)
 }
 
-// limitsStopped: a run that stopped as changed because of its child gave its
-// slot back like any stopped run, whoever stopped it. When an act on the child
-// makes it due again it waits for a slot beside the run that took its place:
-// the cap holds, for the parent and for the runs above it.
+// limitsStopped: a run that stopped because its child changed gives its slot
+// back, like any run that stops. When an operator acts on the child, the run is
+// due again and waits for a slot behind the run that took its place. The cap
+// also holds for the runs above it.
 func limitsStopped(t *testing.T, h Harness) {
 	for name, act := range childActs {
 		for _, holder := range []string{"mid", "top"} {
@@ -250,10 +248,10 @@ func limitsParked(t *testing.T, h Harness) {
 	}
 }
 
-// limitsTwoKeys: a waiter that is let through on the freed key and refused on
-// its second one waits for that one now: the others waiting on the first key
-// get their turn beside its free slot, and it gets its own when the second is
-// given back.
+// limitsTwoKeys: a run waits for two keys. It gets the first when that comes
+// free and is refused on the second. From then on it waits for the second, and
+// the other runs that wait for the first take their turn. It is claimed again
+// when the second comes free.
 func limitsTwoKeys(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	a, b := journal.LimitKey{Key: "acct:1", Max: 1}, journal.LimitKey{Key: "bank:1", Max: 1}
@@ -289,10 +287,10 @@ func limitsTwoKeys(t *testing.T, h Harness) {
 	}
 }
 
-// limitsCircle: each run holds a key and then asks for the next one's too, two
-// and three in a circle, also through one of two holders of a key, and when a
-// lowered cap closes it. The run whose key is held by a refused one gives back
-// all it holds, so all of them end (design 6.8).
+// limitsCircle: runs that wait for each other all end. Each holds a key and asks
+// for the key of the next, two or three in a circle, also through one of two
+// holders of a key, and when a lowered cap closes the circle. A refused run
+// whose own key another run waits for must give back all it holds.
 func limitsCircle(t *testing.T, h Harness) {
 	for _, c := range []struct {
 		name  string
@@ -344,9 +342,10 @@ func limitsCircle(t *testing.T, h Harness) {
 	}
 }
 
-// limitsKept: a run whose sleep gave back one limit finds it full, held by a
-// run that works. It keeps its default limit, "held to the end of the run", so
-// no other run of that key starts in the middle of it.
+// limitsKept: a run gave back one of its two limits while it slept, and finds it
+// full when it wakes, held by a run that works. It keeps the slot of the other
+// limit, which is held to the end of the run, so no other run of that key starts
+// in between.
 func limitsKept(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -371,10 +370,10 @@ func limitsKept(t *testing.T, h Harness) {
 	f.done(c)
 }
 
-// limitsBacklog: many runs of one full key are due before one run of a free
-// key. The first refusal makes the whole backlog wait, so the other run comes
-// next, not after a claim and a refusal of each (design 6.8). The backlog then
-// runs one after the other, and a time to ask again counts for all of it.
+// limitsBacklog: many runs of one full key are due before one run of a free key.
+// The first refusal lets all of them wait, so the run of the free key comes
+// next, and not after a claim and a refusal of each. The others then run one
+// after the other. A RecheckAt given with the refusal counts for all of them.
 func limitsBacklog(t *testing.T, h Harness) {
 	for _, recheck := range []bool{false, true} {
 		f := newFixture(t, h)
@@ -431,10 +430,10 @@ func limitsBacklog(t *testing.T, h Harness) {
 	}
 }
 
-// limitsSnoozers: more runs than the key has slots, and each does a little and
-// snoozes, giving its slot back. A run that wakes comes after the ones that
-// waited longer, so each gets its turn before any gets a second one; at its old
-// place the first few would share the slot for ever.
+// limitsSnoozers: more runs than the key has slots, and each works a little and
+// then snoozes, which gives its slot back. A run that wakes comes after those
+// that waited longer, so each gets a turn before any gets its second. If it kept
+// its old place, the first few would share the slots for ever.
 func limitsSnoozers(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -469,10 +468,11 @@ func limitsSnoozers(t *testing.T, h Harness) {
 	}
 }
 
-// limitsAsideOnly: what a refusal says of the other runs of its key counts for
-// two kinds of run not. One that holds a slot would then wait and never give it
-// back, though the run it waits for waits for that slot. One that waits for
-// another key may have been woken by it, and the wake would be lost.
+// limitsAsideOnly: a refusal lets the other runs of the key wait too, but not
+// two kinds of them. A run that holds a slot must stay due: others wait for that
+// slot, and it would never give it back. A run that already waits for another
+// key must keep that wait: it may just have been woken for it, and would miss
+// that.
 func limitsAsideOnly(t *testing.T, h Harness) {
 	m, o := journal.LimitKey{Key: "machine", Max: 1}, journal.LimitKey{Key: "operator", Max: 1}
 	setUp := func(t *testing.T) (f *fixture, start func(keys ...journal.LimitKey) workflow.RunID, turn func() (backend.Claimed, bool)) {
@@ -558,9 +558,10 @@ func limitsAsideOnly(t *testing.T, h Harness) {
 	})
 }
 
-// limitsWoken: a sleeping run holds one key and gave back the other; the run
-// that took it asks for the first and waits. The sleeper wakes and asks for its
-// second key: that is where the circle would close (design 6.8).
+// limitsWoken: a sleeping run holds one key and gave back another. The run that
+// took the other asks for the first and waits. The sleeper wakes and asks for
+// its second key again. Now each has what the other wants, and still both must
+// end.
 func limitsWoken(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
@@ -587,10 +588,10 @@ func limitsWoken(t *testing.T, h Harness) {
 	}
 }
 
-// limitsMovedAside: what a refusal says of the other runs of its key does not
-// count for a run moved since it was made. Its keys are those of its old version,
-// and the new one may name none: an operator moves it to get it past the limit.
-// Not when a run of the old version is refused, and not when one of the new is.
+// limitsMovedAside: a refusal does not let a run of the key wait that was moved
+// to another version since it was made. Its keys are those of the old version,
+// and the new one may name none: that is why an operator moves a stuck run. It
+// holds whether the refused run is of the old version or of the new.
 func limitsMovedAside(t *testing.T, h Harness) {
 	for _, pin := range []int{1, 2} {
 		f := newFixture(t, h)
@@ -623,8 +624,8 @@ func limitsMovedAside(t *testing.T, h Harness) {
 	}
 }
 
-// limitsContinuedAside: nor for a run that went on with another input
-// (ContinueAsNew) since it named its keys: that input may name others.
+// limitsContinuedAside: a refusal does not let a run of the key wait that
+// continued as new since it named its keys: its new input may name others.
 func limitsContinuedAside(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
@@ -649,8 +650,8 @@ func limitsContinuedAside(t *testing.T, h Harness) {
 }
 
 // limitsAskedAgain: runs of full keys that are asked again after a delay come
-// back behind the runs that are due since before that. At their old place they
-// would take every turn when refusing them lasts as long as the delay.
+// back behind the runs that were already due. At their old place they would take
+// every turn, when refusing them all takes as long as the delay.
 func limitsAskedAgain(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
