@@ -7,6 +7,8 @@ import (
 // Result lists the effects that stand undone, in the order Run reached them:
 // those this call undid and those an earlier call had undone already.
 type Result struct {
+	// Undone names each effect by its call, as Skip takes it: "charge#0", or
+	// "pay#0/charge#0" in a child.
 	Undone []string `json:"undone"`
 
 	// Runs is the undo run of each effect in Undone, in the same order.

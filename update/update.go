@@ -1,13 +1,3 @@
-// Package update is a request with a reply into a running flow ("add this
-// item to the open cart and tell me the new total"), built only on the
-// contract: Send, Wait or Select, Run, and a host that exports a run's
-// history. It adds nothing to the journal.
-//
-// The caller's Ask sends a Request with a fresh id. The flow takes it with
-// Wait or Select and answers it with Reply, a Run whose id is
-// "reply-<request id>", so the answer is that call's saved result, written
-// once whatever later passes do. Ask reads the run's history until the reply
-// is there in the run's current attempt, the run ends, or ctx ends.
 package update
 
 import (
@@ -24,15 +14,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Request carries the caller's question and the id its reply is saved under.
+// Request is the value of the signal that Ask sends. The flow gives it to Reply.
 type Request[Q any] struct {
-	ID   string `json:"id"`
-	Body Q      `json:"body"`
+	ID   string `json:"id"`   // names the request; its reply is saved under it
+	Body Q      `json:"body"` // the question
 }
 
 // Asker is a host whose runs' histories can be read: history.Of(eng), of
-// package engine/history. It is frozen; a new ability is an optional
-// interface beside it.
+// package engine/history. It gets no more methods.
 type Asker interface {
 	workflow.Host
 	// Export reads the run's current generation: its current attempt's
@@ -50,18 +39,18 @@ type allExporter interface {
 	ExportAll(ctx context.Context, ref workflow.RunRef) ([]journal.View, error)
 }
 
-// ErrNoReply: the run stopped (ended, failed or changed), started again, or
-// moved on where Ask cannot follow it, without answering the request; or a
-// reset sent its reply to history. In that last case the run may still take
+// ErrNoReply means that the run stopped (ended, failed or changed), started
+// again, or moved on where Ask cannot follow it, without answering the request;
+// or that a reset sent its reply to history. In that last case the run may still take
 // the request again and reply anew, so a caller that asks again may have it
 // acted on twice.
 var ErrNoReply = errors.New("update: the run ended without a reply")
 
-// ErrReplyFailed: the flow answered the request with an error. Its message
-// is the saved error's.
+// ErrReplyFailed means that the flow answered the request with an error. The
+// message is that of the saved error.
 var ErrReplyFailed = errors.New("update: the reply failed")
 
-// AskOption is an option of Ask. It is sealed.
+// AskOption is an option of Ask, made by Poll.
 type AskOption interface{ askOpt(*askSettings) }
 
 type askSettings struct{ poll time.Duration }
@@ -86,28 +75,31 @@ func (p pollOption) askOpt(s *askSettings) { s.poll = time.Duration(p) }
 // DefaultPoll is how often Ask reads the run's history without Poll.
 const DefaultPoll = 10 * time.Millisecond
 
-// Poll is how often Ask reads the run's history. The interval is the
-// caller's, never a package variable two callers would fight over.
+// Poll sets how often Ask reads the run's history. A longer time is easier on the
+// database, and the answer comes later. Zero or less is DefaultPoll.
 func Poll(d time.Duration) AskOption { return pollOption(d) }
 
 // replyID is the id of the Run that answers the request.
 func replyID(request string) string { return "reply-" + request }
 
 // Ask sends q to the run and waits for its reply. With an engine, h is
-// history.Of(eng), of package engine/history. A reply that fails is
-// returned as an error; a run that ends without one, ErrNoReply. A run seen
-// stopped before the send gets no request: Ask returns ErrNoReply at once. A
-// run that stops after that look (even before the send lands) keeps the
-// request, so a later reset or resume may still act on it. Replies are read
-// as JSON: on a host whose codec seals payloads (codec.Encrypted), a reply is
-// an ErrDecode error, though the run already acted on the request, so asking
-// again acts on it twice. Inside a call, a try that runs again asks the same
-// request and gets its reply, in whichever generation answered it; see
-// requestID. Inside a call, a run past its first generation on a host that
-// cannot read ended generations gets ErrNoReply without a send. A try that
-// runs again only after retention pruned the generation that answered cannot
-// find that reply: its request is dropped as already delivered, and it waits
-// until ctx ends, so give such a call a Timeout.
+// history.Of(eng), of package engine/history. A reply that failed is
+// ErrReplyFailed, and a run that ends without one ErrNoReply.
+//
+// A run that has stopped before the send gets no request: Ask returns ErrNoReply
+// at once. A run that stops just after that look keeps the request, so a later
+// reset or resume may still act on it.
+//
+// Replies are read as JSON. On a host whose codec encrypts payloads
+// (codec.Encrypted) a reply is a workflow.ErrDecode error, though the run already
+// acted on the request, so asking again acts on it twice.
+//
+// Inside a call, a try that runs again asks the same request and gets its reply,
+// in whichever generation answered it. Two equal questions to one run in one call
+// are one request. A run past its first generation, on a host that cannot read
+// ended generations, gives ErrNoReply without a send. When retention pruned the
+// generation that answered, the reply cannot be found: the request is dropped as
+// already delivered, and Ask waits until ctx ends, so give such a call a Timeout.
 func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflow.Signal[Request[Q]], q Q, opts ...AskOption) (A, error) {
 	var zero A
 	id, send, err := requestID(ctx, to, sig.Name(), q)

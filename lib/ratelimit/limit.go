@@ -12,7 +12,7 @@ import (
 )
 
 // ErrThrottled means a bucket has no room for the call now. Limit.Take returns
-// it marked with workflow.RetryAfter.
+// it marked with workflow.RetryAfter, so the retry waits until there is room.
 var ErrThrottled = errors.New("ratelimit: upstream rate limit reached")
 
 // Limit is a leaky-bucket limit over a BucketStore. Build it with New.
@@ -109,6 +109,7 @@ func (l *Limit) Take(ctx context.Context, key string, cost float64) error {
 // each response's rate-limit header. A reading may raise the level but
 // never lowers it (BucketStore.Observe), so it frees no slot already
 // promised.
+//
 // A level that is not a number (a header that did not parse) is refused
 // with workflow.ErrMisuse and changes nothing.
 func (l *Limit) Observe(ctx context.Context, key string, level float64) error {

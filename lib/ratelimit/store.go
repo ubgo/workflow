@@ -15,8 +15,8 @@ import (
 // LeakPerSecond 2 with cost 1 per call; its GraphQL limit is cost based
 // (Capacity 1000, LeakPerSecond 50, a cost per query).
 type BucketSpec struct {
-	Capacity      float64
-	LeakPerSecond float64
+	Capacity      float64 // the most units it holds; more than 0
+	LeakPerSecond float64 // the units that drain each second; more than 0
 }
 
 func (s BucketSpec) validate() error {

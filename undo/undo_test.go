@@ -3,7 +3,6 @@ package undo_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -124,9 +123,4 @@ func TestUndoRefusesARunThatHasNotStopped(t *testing.T) {
 	if len(b.list()) != 0 {
 		t.Fatalf("undid %v", b.list())
 	}
-}
-
-func ExampleRun() {
-	fmt.Println(undo.FlowName)
-	// Output: workflow.undo
 }

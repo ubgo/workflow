@@ -116,7 +116,7 @@ func TestUndoKeepsAChildsCompensationAcrossAttempts(t *testing.T) {
 	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge, ship)); err != nil {
 		t.Fatal(err)
 	}
-	// The refund of the first attempt still speaks for the child's charge: only
+	// The refund of the first attempt still covers the child's charge: only
 	// what was shipped after the reset is undone.
 	if got := b.list(); len(got) != 1 || !strings.HasPrefix(got[0], "ship:") {
 		t.Fatalf("undid %v: want the shipment only", got)

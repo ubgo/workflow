@@ -1,20 +1,3 @@
-// Package undo undoes what a finished, failed or changed run made: it calls
-// the undo of every finished Do of the target, of its old attempts and of
-// every child run its Call and Spawn records started, newest first, each as
-// a run of its own. It is a library on the root package's exported names and the
-// journal seam, never part of the contract.
-//
-// Undo is never automatic. It refuses, and undoes nothing, while any finished
-// Do has no undo action passed, or any Do may have happened with an unknown
-// result, unless Skip names it: a partial rollback is never reported as a
-// success. A run that has not stopped (queued, running or waiting) is
-// refused: it may still make effects.
-//
-// Only a Do can be undone, so work with an outside effect belongs in an
-// action. A body that worked outside any saved call (a plain job, or a flow
-// that did its work in its body), and is done or may have done it, is refused
-// as "~body" until Skip names it. A workflow.Run has no undo by its
-// definition: undo passes over it, and Result.Passed names it.
 package undo
 
 import (
@@ -33,13 +16,17 @@ import (
 // undo returned a definite no (workflow.Permanent), so send it to the
 // provider as its idempotency key.
 type Undoer[In, Out any] interface {
+	// CanUndo says whether Undo works: false, for example, when the app has no
+	// settings for refunds. Undoable asks it once.
 	CanUndo() bool
+	// Undo takes back the one effect that Run made of in and that returned out.
 	Undo(ctx context.Context, in In, out Out) error
 }
 
-// Action is an action the undo run can call by name. Make one with Undoable.
-// It is sealed, so it grows by methods.
+// Action is the undo of one action, as Run and Plan take it. Make one with
+// Undoable: no other type can be an Action.
 type Action interface {
+	// Name is the name of the workflow.Action whose calls it undoes.
 	Name() string
 	undo(ctx context.Context, d decoder, in, out []byte) error
 	check(ctx context.Context, d decoder, in, out []byte) error
@@ -85,7 +72,7 @@ func Undoable[In, Out any](a workflow.Action[In, Out]) (Action, bool) {
 	return undoable[In, Out]{name: a.Name(), undoer: undoer}, true
 }
 
-// Option is an option of Run. It is sealed: only this package makes one.
+// Option is an option of Run and Plan, made by Skip.
 type Option interface{ undoOpt(*settings) }
 
 type settings struct{ skip map[string]bool }
@@ -127,10 +114,10 @@ const FlowName = "workflow.undo"
 // Effects are counted by key: for an action that declares workflow.Keyed,
 // every success under one key is one effect, undone once with its newest
 // result; for any other action each success is its own effect. An effect
-// that a done compensation gave back (the saga link) is not undone again. The
+// that a done compensation gave back (workflow.Compensating) is not undone again. The
 // compensation of a Call gave back what the last attempt of its child did, so
-// what the child's earlier attempts did is undone. A rehearsal
-// (a dry run) is refused with workflow.ErrMisuse: its effects never happened.
+// what the child's earlier attempts did is undone. A dry run is refused with
+// workflow.ErrMisuse: its effects never happened.
 //
 // Run refuses with ErrNotCovered, before undoing anything, a success of an
 // action that is not keyed after a try that failed or whose worker crashed
@@ -138,8 +125,7 @@ const FlowName = "workflow.undo"
 // open. A child run undone alone is refused with workflow.ErrMisuse while
 // a run above it has not stopped, or when a compensation above it gave back,
 // or may have, something that it or a run below it did: undo the topmost run
-// instead. A target
-// or child that has not stopped is refused with
+// instead. A target or child that has not stopped is refused with
 // workflow.ErrMisuse, and so is one that a reset or resume moves while Run
 // undoes it, checked before each effect and once more at the end: call Run
 // again.

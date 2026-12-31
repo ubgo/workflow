@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// ErrNotCovered: the run has effects undo cannot cover: a finished Do with no
+// ErrNotCovered means that the run has effects that undo cannot cover: a finished Do with no
 // undo action passed, a Do that may have happened with an unknown result, a
 // body that did or may have done its work outside any saved call, a
 // compensation whose outcome is unknown, a success whose key cannot be told, or
-// a generation retention pruned. Nothing was undone. The error is a
+// a generation that retention pruned. Nothing was undone. The error is a
 // *NotCoveredError.
 var ErrNotCovered = errors.New("undo: effects not covered")
 

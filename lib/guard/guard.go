@@ -1,10 +1,3 @@
-// Package guard checks starts before a host takes them.
-//
-// RequireSource checks every start but those the library makes, as the host
-// says through workflow.StartOrigin: a Call or Spawn child, a schedule's tick,
-// and a start made inside a call with no Key, which is the app's own flow code
-// with a key the library derives. A start inside a call with its own Key is
-// checked.
 package guard
 
 import (

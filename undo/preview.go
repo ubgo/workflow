@@ -7,7 +7,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Preview is what Run would do.
+// Preview is what Run would do, as Plan returns it.
 type Preview struct {
 	Effects []PlannedEffect `json:"effects"`          // in the order they would be undone
 	Passed  []string        `json:"passed,omitempty"` // as Result.Passed
@@ -15,9 +15,9 @@ type Preview struct {
 
 // PlannedEffect is one effect Run would undo, or find undone already.
 type PlannedEffect struct {
-	Key    string          `json:"key"` // its name, as Result.Undone and Skip have it
-	Action string          `json:"action"`
-	Undo   workflow.RunRef `json:"undo"` // its undo run, whether or not it exists yet
+	Key    string          `json:"key"`    // its name, as Result.Undone and Skip have it
+	Action string          `json:"action"` // the name of the action that made it
+	Undo   workflow.RunRef `json:"undo"`   // its undo run, whether or not it exists yet
 }
 
 // Plan makes the plan Run makes for the same arguments and undoes nothing. It

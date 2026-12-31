@@ -23,13 +23,9 @@ type docs struct {
 var docsOpen = map[string]docs{
 	"examples/internal/hosts":      {history: 3},
 	"examples/reference":           {history: 5},
-	"lib/guard":                    {noFile: true, noExample: true},
-	"lib/ratelimit":                {noExample: true, unsaid: 2},
 	"otel":                         {noExample: true, unsaid: 3},
 	"recorder/sqlrecorder/sqltest": {history: 41},
 	"sentry":                       {noExample: true, unsaid: 7},
-	"undo":                         {noFile: true, unsaid: 5, history: 6},
-	"update":                       {noFile: true, noExample: true, unsaid: 2},
 }
 
 // pastWords are found in a comment that tells a story of the repository, or

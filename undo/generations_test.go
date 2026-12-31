@@ -15,7 +15,7 @@ import (
 
 // A generation whose history is gone may have had effects, so undo refuses
 // until a person names it; one that is kept and made no records is judged by
-// its body's trace, which Skip names (design 4.18).
+// its body's trace, which Skip names.
 func TestUndoRefusesAGenerationItCannotSee(t *testing.T) {
 	ctx := context.Background()
 	b := &book{}

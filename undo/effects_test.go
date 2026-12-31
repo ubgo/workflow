@@ -179,7 +179,7 @@ func TestUndoRefusesATryANextKeyMayHaveHidden(t *testing.T) {
 	if len(b.list()) != 0 {
 		t.Fatalf("undid %v", b.list())
 	}
-	// The design's recovery: the caller checked the unknown try by hand, so
+	// The way out: the caller checked the unknown try by hand, so
 	// the one success left is undone.
 	res, err := undo.Run(ctx, store, "order-1", actions(t, charge), undo.Skip("charge#0"))
 	if err != nil || !slices.Equal(res.Undone, []string{"a1/charge#0"}) || len(b.list()) != 1 {

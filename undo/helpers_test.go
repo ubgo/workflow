@@ -136,7 +136,7 @@ func (f forgetful) View(ctx context.Context, run journal.RunID) (journal.View, e
 }
 
 // pruning is a store that left only the line of the first generation of one
-// run, as retention leaves it (design 4.18).
+// run, as retention leaves it.
 type pruning struct {
 	journal.InlineStore
 	run  workflow.RunID

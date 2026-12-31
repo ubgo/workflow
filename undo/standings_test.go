@@ -15,8 +15,8 @@ import (
 )
 
 // The child charged card A in its first attempt and failed; reset, it paid
-// with card B. The parent's refund gave back B, so A is undo's to give back
-// (design 4.7, "What a word speaks for").
+// with card B. The parent's refund gave back B, so A is undo's to give back:
+// a refund covers only the last attempt of the child.
 func TestUndoGivesBackWhatARefundDoesNotSpeakFor(t *testing.T) {
 	ctx := context.Background()
 	b := &book{}
@@ -61,7 +61,7 @@ func TestUndoGivesBackWhatARefundDoesNotSpeakFor(t *testing.T) {
 	}
 }
 
-// Undo undoes what no word speaks for, passes over what was given back and
+// Undo undoes what no compensation covers, passes over what was given back and
 // refuses what nobody knows or may still happen, wherever it is.
 func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 	// An order that calls pay, which calls card; each may have effects.

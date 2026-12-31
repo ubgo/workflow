@@ -17,6 +17,13 @@
 // would take. The action is also the place for a cost that only it knows, such
 // as the price of a query.
 //
+// # What goes wrong
+//
+// Take returns [ErrThrottled] for a full bucket. A cost that the bucket can never
+// hold (below 0, above Capacity, not a number) is workflow.ErrMisuse and is not
+// tried again; [New] refuses a bad [BucketSpec] with the same error. An error of
+// the store comes back as it is. Hold tries its draw three times ([WithDrawRetry]).
+//
 // # What the bucket may get wrong
 //
 // It counts too much, never too little. A worker that dies after the draw and

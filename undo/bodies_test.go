@@ -79,7 +79,7 @@ func places() map[string]place {
 
 // Undo refuses while a body that worked, or may have, outside any saved call
 // is not named by Skip, wherever it sits; a definite no and a body that never
-// ran are no reason (design 4.7). Plan says what Run does.
+// ran are no reason. Plan says what Run does.
 func TestBodiesOutsideCalls(t *testing.T) {
 	ctx := context.Background()
 	for end, stands := range map[journal.BodyEnd]bool{journal.BodyDone: true, journal.BodyUnknown: true, journal.BodyNo: false, "": false} {
