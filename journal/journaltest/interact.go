@@ -135,6 +135,9 @@ type story struct {
 	// with KeepDone alone. The seed decides and no draw is spent on it: the
 	// stories of the seeds that tests keep stay as they were.
 	swaps bool
+	// older: the operator also names calls of earlier attempts for NextKey. The
+	// seed decides, as for swaps.
+	older bool
 }
 
 func newStory(t *testing.T, h Harness, seed uint64) *story {
@@ -147,6 +150,7 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 		count: map[string]int{},
 		name:  "r",
 		swaps: seed%3 == 1,
+		older: seed%4 == 3,
 	}
 	s.bank = &bank{
 		r:       rand.New(rand.NewPCG(seed, 2)),

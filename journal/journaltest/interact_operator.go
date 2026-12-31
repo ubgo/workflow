@@ -37,7 +37,7 @@ func (s *story) randomReset() {
 		names := points
 		for _, p := range v.Past { // a call that only an earlier attempt made can be named too
 			for _, r := range p.Records {
-				if p.Instance == v.Instance && r.Kind == journal.KindDo && !slices.Contains(names, r.Key) {
+				if s.older && p.Instance == v.Instance && r.Kind == journal.KindDo && !slices.Contains(names, r.Key) {
 					names = append(names, r.Key)
 				}
 			}
@@ -192,8 +192,13 @@ func (s *story) offers(v journal.View, no *journal.ForwardError) (again *journal
 		}
 		unless := w.Unless != "" // it may no longer be open
 		req, words := *w.Reset, "reset from "+w.Reset.From
-		if req.KeepDone {
+		switch {
+		case req.KeepDone && req.DropSignals:
+			words += " with KeepDone and DropSignals"
+		case req.KeepDone:
 			words += " with KeepDone"
+		case req.DropSignals:
+			words += " with DropSignals"
 		}
 		if !strings.HasPrefix(w.Text, words+", which ") {
 			s.die("a way on whose words name another reset than %+v: %s", req, w)
