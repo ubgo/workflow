@@ -163,7 +163,7 @@ stay := workflow.Define("hotel.stay", func(ctx workflow.Ctx, euros int) (string,
 })
 ```
 
-Two `Undo` methods do the rest. The one of the charge gives back **what is left**, so your bank, or your own table, must be able to tell it. The one of the refund does nothing:
+Two `Undo` methods do the rest. The one of the charge gives back **what is left**, so your bank, or your own table, must be able to tell it. The one of the refund does nothing. When nothing is left, `Undo` returns nil and asks for nothing: a try before this one may have given it back, and its answer was lost. If your provider can refund "the rest" without a sum, ask for that. Then each try sends the same request under the same key.
 
 <!-- snippet: examples/undo/part.go#part-actions -->
 ```go
@@ -176,7 +176,11 @@ func (r Room) Undo(ctx context.Context, _ int, receipt string) error {
 	if !ok {
 		return errNoKey
 	}
-	return r.bank.giveBack(key, receipt, r.bank[receipt])
+	left := r.bank[receipt]
+	if left == 0 { // also when a try before this one gave it back, and its answer was lost
+		return nil
+	}
+	return r.bank.giveBack(key, receipt, left)
 }
 
 // Part is a refund of a part of a charge.

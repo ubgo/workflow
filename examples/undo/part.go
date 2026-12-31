@@ -28,7 +28,11 @@ func (r Room) Undo(ctx context.Context, _ int, receipt string) error {
 	if !ok {
 		return errNoKey
 	}
-	return r.bank.giveBack(key, receipt, r.bank[receipt])
+	left := r.bank[receipt]
+	if left == 0 { // also when a try before this one gave it back, and its answer was lost
+		return nil
+	}
+	return r.bank.giveBack(key, receipt, left)
 }
 
 // Part is a refund of a part of a charge.

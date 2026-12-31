@@ -4,8 +4,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// GivenBack is one thing the run did and gave back itself, with a call made on
-// workflow.Compensating. Undo leaves it alone.
+// GivenBack is one thing that the run did, or may have done, and gave back itself, with a
+// call made on workflow.Compensating. Undo leaves it alone.
 type GivenBack struct {
 	// Key is its name, as Result.Undone has it: "charge#0". It is "~body" at the end for
 	// work outside any saved call, and "g2" for a whole generation that was pruned.
