@@ -68,6 +68,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		store:         store,
 		byName:        byName,
 		skip:          skip,
+		names:         map[string]bool{},
 		problems:      map[string]string{},
 		planned:       map[journal.RunID]bool{target: true},
 		digests:       digests,
@@ -85,6 +86,9 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	}
 	if len(p.problems) > 0 {
 		return plan{}, notCovered(p.problems)
+	}
+	if err := p.checkSkips(effects); err != nil {
+		return plan{}, err
 	}
 	return plan{effects: effects, passed: p.passed, digests: digests}, nil
 }
@@ -113,6 +117,7 @@ type planner struct {
 	store         journal.InlineStore
 	byName        map[string]Action
 	skip          map[string]bool
+	names         map[string]bool        // what Skip may name, found so far
 	planned       map[journal.RunID]bool // the target and each child reached so far
 	digests       runDigests
 	problems      map[string]string // why each effect is not covered, by its name
@@ -122,6 +127,7 @@ type planner struct {
 // refuse notes why the effect at path is not covered, unless Skip names it. The
 // first reason stays.
 func (p *planner) refuse(path, why string) {
+	p.names[path] = true
 	if !p.skip[path] {
 		if _, ok := p.problems[path]; !ok {
 			p.problems[path] = why
@@ -161,6 +167,7 @@ type runPlanner struct {
 func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
 	p.refuseMissingGenerations(v, prefix)
 	w := &runPlanner{planner: p, view: v, prefix: prefix, calls: p.records(v)}
+	w.noteNames()
 	for _, name := range p.bodiesOutsideCalls(v) {
 		p.refuse(prefix+name, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call")
 	}

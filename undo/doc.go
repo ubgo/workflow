@@ -40,7 +40,8 @@
 //     Pass the action, or deal with the call by hand and name it with [Skip].
 //     "~body" is work that a flow did outside any saved call.
 //   - workflow.ErrMisuse: the run has not stopped, it was a dry run, two actions
-//     have one name, or a run moved while it was undone. It is also the answer for
+//     have one name, a name in [Skip] is none that the run has, or a run moved while
+//     it was undone. It is also the answer for
 //     a run that a compensation made, or that is under one: what gives back is
 //     never undone. And for a child run of which a run above it may have given
 //     something back: undo the topmost run.

@@ -88,11 +88,16 @@ func (s skipOption) undoOpt(c *settings) {
 // Skip names effects the caller dealt with by hand (or that need no undo), so
 // Run neither refuses over them nor undoes them. A name is the call's key as
 // the run page shows it ("charge#0"), and inside a child the parent's call
-// first ("pay#0/charge#0"). A reset renames calls (the one it moves becomes
-// "a1/charge#0", and the call run again takes "charge#0"), so take names from
-// the latest refusal, never from one before a reset. "g<n>" names a whole
-// generation that was pruned, and "~body" a body that worked outside any saved
-// call ("pay#0/~body" for a child's).
+// first ("pay#0/charge#0"); the call of a child ("pay#0") names nothing by itself.
+// A reset renames calls (the one it moves becomes "a1/charge#0", and the call run
+// again takes "charge#0"), so take names from Plan or from the latest refusal, never
+// from one before a reset. When both calls went out under one key they are one
+// effect, and either name settles it. "g<n>" names a whole generation that was
+// pruned, and "~body" a body that worked outside any saved call ("pay#0/~body" for a
+// child's).
+//
+// A name that the run does not have is refused with workflow.ErrMisuse, before
+// anything is undone: the effect that was meant would be given back a second time.
 func Skip(keys ...string) Option { return skipOption(keys) }
 
 // FlowName is the name of the flow that undoes one effect. Its run id is the

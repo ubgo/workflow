@@ -80,8 +80,12 @@ func (w *runPlanner) planKeyed(tries []callRecord) {
 
 // planKey plans the one effect of the tries sent under one key: its newest
 // success, or its last try when none succeeded. first is the first try of the
-// whole request.
+// whole request. Skip settles it by the name of any of the tries, since the page of
+// the run shows each of them, and all asked for one thing.
 func (w *runPlanner) planKey(first callRecord, sent []callRecord) {
+	if slices.ContainsFunc(sent, func(r callRecord) bool { return w.skip[w.path(r.name)] }) {
+		return
+	}
 	newest, oldest := -1, -1
 	var covered compensation // unknown when it is of any try, else done when it is of any
 	for i, r := range sent {

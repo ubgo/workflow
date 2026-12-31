@@ -132,6 +132,7 @@ The original run does not change. It is still done, and its history still shows 
 |---|---|---|
 | not covered | a call has no undo in your list | pass the action, or `Skip` the call after you took care of it |
 | not covered, and the call failed or crashed | nobody knows if it happened | ask the other side, then `Skip` it |
+| misuse, `Skip names …` | no effect of the run has that name | take the name from the list in the error, or from `Plan` |
 | not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")` |
 | `ErrMisuse`, not stopped | the run is still working | cancel it, wait until it has stopped, then undo |
 | `ErrMisuse`, a child | its parent may have given back the same thing | undo the topmost run |
