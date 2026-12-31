@@ -14,8 +14,8 @@ import (
 // How a run wins the slots of its limit keys.
 //
 //  1. An admission locks the row of every key the run names, in the order of the
-//     keys' hashes, so two admissions never wait for each other. It writes each cap
-//     that changed.
+//     keys' hashes, so that two admissions do not wait for each other in a circle.
+//     It writes each cap that changed.
 //  2. Room is looked for in the order the run names its keys. With room at all of
 //     them it takes a slot of each it does not hold yet. Else it takes none, waits
 //     for the first full key, and is given back queued. The memory backend has the
@@ -94,8 +94,7 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 		if named[rows[i].hash].held || rows[i].room(a.Outside[k.Key]) {
 			continue
 		}
-		// The run waits for this key until a claim takes it again. When only the
-		// holders outside fill the key it is due again at once.
+		// The run waits for this key until a claim takes it again.
 		m.blocked, m.recheck, m.outside = rows[i].hash, 0, int64(a.Outside[k.Key])
 		if !a.RecheckAt.IsZero() {
 			m.recheck = nanos(a.RecheckAt)
