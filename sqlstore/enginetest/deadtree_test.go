@@ -192,6 +192,7 @@ func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 			r.die(top.Row.ID)
 			for i := 0; i < 20 && r.status(top.Row.ID) != journal.RunCancelled; i++ { // a claim ends what its time allows
 				r.other(0)
+				r.clk.Advance(2 * time.Minute) // one that spent its time leaves the run alone for a minute
 			}
 			if s, live := r.status(top.Row.ID), r.countRuns("flow = 'kids' AND status = 'queued'"); s != journal.RunCancelled || live != n {
 				t.Errorf("the dead run is %s and %d of its %d children live (each with a child: %v); want cancelled, and all", s, live, n, c.below)

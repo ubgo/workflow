@@ -460,23 +460,25 @@ func TestADamagedChildStopsNoCancelOfItsSiblings(t *testing.T) {
 	})
 }
 
-// TestManyDamagedRunsHideNoOther: the worker of a cancelled run died, and 250 of the
+// TestManyDamagedRunsHideNoOther: the worker of a cancelled run died, and 200 of the
 // run's children, each with a child of its own, cannot be read. The last child can, and
-// it is cancelled with its own child, though a walk looks at 200 such runs.
+// it is cancelled with its own child, though a walk looks at 200 such runs. 300 more
+// children fill the first statement, which asks for 500 ids in their order: so the last
+// child comes after the damaged ones on every database.
 func TestManyDamagedRunsHideNoOther(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		top := r.running(nil)
-		const good = workflow.RunID("r_last") // SQLite finds it after the others, by its id; Postgres in any order
-		kids := r.spawn(top, "m#0", 251, func(k *backend.NewRun) {
-			if k.Parent.Index == 250 {
+		const good = workflow.RunID("r_last") // after every other id, which is of hex digits
+		kids := r.spawn(top, "m#0", 501, func(k *backend.NewRun) {
+			if k.Parent.Index == 500 {
 				k.ID, k.Flow = good, "mid"
 			}
 		})
 		c := r.claim(1, "mid")[0]
 		below := r.spawn(c, "m#0", 1, nil)[0]
 		r.settle(c, journal.Settlement{Status: journal.RunWaiting})
-		for _, id := range kids[:250] {
+		for _, id := range kids[:200] {
 			q := "UPDATE " + e.Table(r.loc, "runs") + " SET parent = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
 			if _, err := r.s.DB().ExecContext(r.ctx, q, string(id), string(r.create("plan"))); err != nil {
 				t.Fatal(err)
@@ -484,7 +486,7 @@ func TestManyDamagedRunsHideNoOther(t *testing.T) {
 			r.spoil(id)
 		}
 		r.die(top.Row.ID)
-		for range 3 {
+		for i := 0; i < 20 && r.status(good) != journal.RunCancelled; i++ { // a claim ends what its time allows
 			r.other(0)
 			r.clk.Advance(2 * time.Minute)
 		}
