@@ -65,7 +65,7 @@ func TestARefundThatNobodyWaitedForMayHaveSeenALaterCharge(t *testing.T) {
 			p, err := undo.Plan(context.Background(), store, "order", actions(t, act{name: "charge", keyed: true, book: &book{}}))
 			asks, does := []string{"pay#0/charge#0"}, []string(nil)
 			if !c.asks {
-				asks, does = nil, []string{"charge#0"}
+				asks, does = nil, []string{"pay#0/charge#0"}
 			}
 			if got := asksAbout(t, err); !slices.Equal(got, asks) || !slices.Equal(keysOf(p), does) {
 				t.Errorf("would undo %v and asks about %v, want %v and %v", keysOf(p), got, does, asks)

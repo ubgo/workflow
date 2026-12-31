@@ -16,6 +16,7 @@ import (
 type refunding struct {
 	now    says // what the refund promises in the release that runs now
 	linked bool // it is made on the ctx of Compensating
+	pays   int  // how often the payment ran
 	tries  int
 	stop   context.CancelFunc
 }
@@ -30,7 +31,7 @@ func (o *refunding) flow() workflow.Flow[string, string] {
 		return "refunded", nil
 	}}
 	return workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := workflow.Run(ctx, "pay", func(context.Context) (string, error) { return "paid", nil }); err != nil {
+		if _, err := workflow.Run(ctx, "pay", func(context.Context) (string, error) { o.pays++; return "paid", nil }); err != nil {
 			return "", err
 		}
 		back := ctx
@@ -142,8 +143,11 @@ func TestAPromiseTakenBackIsHeldAgainstWhatIsOwed(t *testing.T) {
 			if c.another {
 				owed.Request += "x"
 			}
-			b.Owed, o.now = []journal.OwedCall{owed}, c.is
+			b.Owed, b.Count, o.now = []journal.OwedCall{owed}, 2, c.is // with a Count of 0 the pass reads no history
 			res := pass(bg)
+			if o.pays != 1 {
+				t.Fatalf("setting: the second pass read no history: the payment ran %d times", o.pays)
+			}
 			if c.says == "" {
 				if res.End != journal.PassDone || o.tries != 2 {
 					t.Errorf("the pass ended %s with %v after %d tries, want done after 2", res.End, res.Err, o.tries)
