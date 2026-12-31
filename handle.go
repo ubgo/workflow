@@ -438,6 +438,11 @@ func (r RunRef) String() string {
 // fixed within a generation; Handle.Info fills them all. The history of a run, with
 // its calls, the signals it has kept and the attempts that resets ended, is
 // engine/history.Read.
+//
+// Tick is the planned time of the schedule tick the run stands for, also when the
+// run starts late. Of the ticks that [FireOnce] makes one run for, it is the newest.
+// A run that an operator triggered has the moment of the trigger: no planned time,
+// so do not count on it to be a time of the schedule.
 type RunInfo struct {
 	Ref        RunRef            // body
 	Flow       string            // body

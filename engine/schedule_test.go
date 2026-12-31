@@ -333,6 +333,7 @@ func TestScheduleTriggerAndNoScheduler(t *testing.T) {
 	if n := len(r.runsOf("sch-trig")); n != 0 {
 		t.Fatalf("a NoScheduler worker fired %d runs", n)
 	}
+	r.advance(10 * time.Second) // between two ticks
 	ref, err := r.eng.TriggerSchedule(r.ctx, "sch-trig", "beat")
 	if err != nil {
 		t.Fatal(err)
@@ -340,6 +341,9 @@ func TestScheduleTriggerAndNoScheduler(t *testing.T) {
 	r.idle(r.eng)
 	if s := r.status(ref); s != journal.RunDone {
 		t.Fatalf("triggered run is %s", s)
+	}
+	if runs := r.runsOf("sch-trig"); len(runs) != 1 || !runs[0].Tick.Equal(epoch.Add(3*time.Minute+10*time.Second)) {
+		t.Fatalf("the triggered runs are %+v, want one whose Tick is the moment of the trigger", runs)
 	}
 	if _, err := r.eng.TriggerSchedule(r.ctx, "sch-trig", "nope"); !errors.Is(err, workflow.ErrNotFound) {
 		t.Fatalf("trigger of an unknown schedule: %v", err)

@@ -28,7 +28,7 @@ var nightly = cron.Spec{Expr: "30 2 * * *", Loc: berlin}
 
 Without `Loc` the time is UTC. It is never the zone of the machine: a schedule in `time.Local`, or in a zone without a name, is refused, since the next worker may read it as another one. In a small container the names of the zones may be missing. Then import `github.com/ubgo/workflow/cron/tzdata`, which brings them along.
 
-The flow reads its tick with [`workflow.Info(ctx).Tick`](https://pkg.go.dev/github.com/ubgo/workflow#RunInfo). That is the planned time, also when the run starts late.
+The flow reads its tick with [`workflow.Info(ctx).Tick`](https://pkg.go.dev/github.com/ubgo/workflow#RunInfo). That is the planned time, also when the run starts late. A run that you [trigger by hand](#change-a-schedule-while-it-runs) has the moment of the trigger there.
 
 ## Ticks that were missed
 
@@ -67,6 +67,8 @@ Skip: report for 2027-01-12
 | `FireAll` | each tick has work of its own: the invoices of *that* day |
 
 The second value is a window. With 48 hours, only ticks of the last two days are made up. For `FireAll` always think about it: a schedule that fires each minute missed about 3,700 ticks from Friday to Monday.
+
+The one run of `FireOnce` has the newest of the ticks as its `Tick`. The runs of `FireAll` are all due at once and go on side by side, in no order: Sunday's report may be done before Saturday's. If two of them must not run at a time, give the flow a [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) of one. Work that needs the day before to be finished belongs in one flow, not in ticks.
 
 A tick up to a minute late still counts as on time, whatever the rule says. So a daily job loses nothing in a deploy that takes half a minute, not even with `Skip`. `FireOnce` still makes one run of all ticks it finds. For a schedule that fires every few seconds, where each tick counts, take `FireAll`.
 

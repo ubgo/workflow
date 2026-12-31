@@ -190,6 +190,9 @@ func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 // the same second, the error of a start interceptor that refused it, and
 // ErrUnsupported when the backend has no schedules (backend.CapSchedules).
 //
+// The body reads the moment of the call as its [workflow.RunInfo] Tick, not the
+// planned time of a tick: a trigger does not make up for one that was missed.
+//
 // A second is the finest instant of a schedule: two calls in one second start one
 // run, and a call in the second of a tick that is due takes that tick's place.
 func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workflow.RunRef, error) {

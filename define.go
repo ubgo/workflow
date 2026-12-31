@@ -513,7 +513,10 @@ const (
 	// seconds, loses ticks with it, those on time too: use FireAll there.
 	FireOnce MisfirePolicy = iota
 	Skip                   // no run for a tick that was missed
-	FireAll                // one run for each
+	// FireAll makes one run for each tick. The runs of several missed ticks are all
+	// due now and go on beside each other, in no order: a body must not count on
+	// the run of an older tick having ended.
+	FireAll
 )
 
 // Misfire sets what happens to ticks missed within the last window; 0 is no
@@ -547,7 +550,8 @@ func Revision(n int) ScheduleOption {
 
 // Schedule starts a run of fl at every tick of spec, with one input. The body
 // reads the tick's planned time from Info(ctx).Tick, never from the clock. It is
-// in UTC: for the day in the schedule's zone, use Tick.In(zone).
+// in UTC: for the day in the schedule's zone, use Tick.In(zone). [RunInfo] says what
+// it is for a run that an operator triggered.
 //
 // Load the zone of spec with cron.LoadZone. ErrMisuse is for one that not every
 // worker would read alike: time.Local, and a zone without a name.
