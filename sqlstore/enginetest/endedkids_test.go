@@ -119,8 +119,12 @@ func TestAnEndReadsNoEndedChild(t *testing.T) {
 					return took
 				}
 				a, b := cost(few), cost(many)
-				if b > a+5 {
-					t.Fatalf("the end of a run took %d statements over %d ended children and %d over %d: one or more for each", a, few, b, many)
+				may := int64(5)
+				if what == "reset" { // it reads each child once, to judge what its work leaves behind, and locks and writes none
+					may += many - few
+				}
+				if b > a+may {
+					t.Fatalf("%s took %d statements over %d ended children and %d over %d", what, a, few, b, many)
 				}
 			})
 		})

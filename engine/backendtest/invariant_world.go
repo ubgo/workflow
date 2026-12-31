@@ -309,8 +309,13 @@ func (iw *invWorld) finish(ctx context.Context) {
 			return
 		}
 		for _, r := range open {
-			if r.Status == journal.RunFailed && r.Flow == "inv" {
+			switch {
+			case r.Status != journal.RunFailed:
+			case iw.failedAsMeant(r.ID):
 				iw.resume(ctx, r.ID)
+			default:
+				iw.failf("run %s of flow %s failed, though nothing in it does: %+v", r.ID, r.Flow, r.Err)
+				return
 			}
 		}
 	}

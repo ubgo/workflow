@@ -28,3 +28,19 @@ func TestTheInvariantSearchClosesItsBackends(t *testing.T) {
 		t.Fatalf("%d rounds, too few to show anything", made)
 	}
 }
+
+// TestTheInvariantSearchDoesWhatItSays: resets, resumes and the rest are refused at some
+// moments, and a test in which each one is refused would show nothing.
+func TestTheInvariantSearchDoesWhatItSays(t *testing.T) {
+	h := backendtest.Harness{New: func(_ *testing.T, c clock.Clock) backend.Backend { return memory.New(memory.WithClock(c)) }}
+	did := map[string]int{}
+	for seed := range int64(30) {
+		for what, n := range backendtest.InvariantRounds(t, h, 1000*(seed+1), 1, time.Second, time.Second) {
+			did[what] += n
+		}
+		if did["reset"] > 0 && did["reset a child"] > 0 && did["resumed"] > 0 && did["continued"] > 0 && did["paused"] > 0 {
+			return
+		}
+	}
+	t.Fatalf("in 30 rounds some operation changed nothing: %v", did)
+}

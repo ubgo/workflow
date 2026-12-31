@@ -80,6 +80,14 @@ func (iw *invWorld) resumeSome(ctx context.Context) {
 	}
 }
 
+// failedAsMeant reports whether a failed run is one that failsOnce made fail and nobody
+// has resumed since. Any other failed run is a fault of the engine or the backend.
+func (iw *invWorld) failedAsMeant(id workflow.RunID) bool {
+	iw.mu.Lock()
+	defer iw.mu.Unlock()
+	return iw.failed[id]
+}
+
 // resume resumes a run whose body failed. The run may not have settled yet
 // (ErrMisuse), and is then tried again later.
 func (iw *invWorld) resume(ctx context.Context, id workflow.RunID) {
@@ -98,7 +106,8 @@ func (iw *invWorld) resume(ctx context.Context, id workflow.RunID) {
 }
 
 // resetOne starts a run again from its beginning: one of the test's, live or ended, or
-// a child.
+// a child. The run counts as live from now on under every key it ever had, though it
+// needs only the last: that can only raise the cap which bound allows.
 func (iw *invWorld) resetOne(ctx context.Context) {
 	iw.mu.Lock()
 	if len(iw.children) > 0 && iw.rnd.Intn(3) == 0 {

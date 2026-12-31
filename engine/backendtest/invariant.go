@@ -87,10 +87,10 @@ func Invariants(t *testing.T, h Harness) {
 // invariants runs rounds of at most round each for total, and at least atLeast of
 // them. A round is a test of its own, so what h opened for it is closed before the
 // next one. Otherwise a long run would keep the connections of every round open
-// and use them all up.
-func invariants(t *testing.T, h Harness, seed int64, atLeast int, total, round time.Duration) {
+// and use them all up. It answers how often each operation changed something.
+func invariants(t *testing.T, h Harness, seed int64, atLeast int, total, round time.Duration) map[string]int {
 	end := time.Now().Add(total)
-	rounds, runs := 0, 0
+	rounds, runs, did := 0, 0, map[string]int{}
 	for i := int64(0); time.Now().Before(end) || rounds < atLeast; i++ {
 		d := max(min(round, time.Until(end)), min(round, time.Second))
 		var errs []string
@@ -98,7 +98,7 @@ func invariants(t *testing.T, h Harness, seed int64, atLeast int, total, round t
 		t.Run(fmt.Sprintf("seed %d", seed+i), func(t *testing.T) {
 			defer func() { skipped = t.Skipped() }()
 			var n int
-			n, errs = invRoundRun(t, h, seed+i, d)
+			n, errs = invRoundRun(t, h, seed+i, d, did)
 			runs += n
 			for _, e := range errs {
 				t.Error(e)
@@ -111,12 +111,13 @@ func invariants(t *testing.T, h Harness, seed int64, atLeast int, total, round t
 			t.Fatalf("randomised invariants: round %d failed with seed %d (WF_INVARIANT_SEED=%d), %d errors", rounds, seed+i, seed+i, len(errs))
 		}
 	}
-	t.Logf("randomised invariants: %d rounds, %d runs, first seed %d", rounds, runs, seed)
+	t.Logf("randomised invariants: %d rounds, %d runs, first seed %d, %v", rounds, runs, seed, did)
+	return did
 }
 
 // invRoundRun runs one round and returns how many runs it started and the
-// invariants it saw broken.
-func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []string) {
+// invariants it saw broken. It adds what its operations changed to did.
+func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration, did map[string]int) (int, []string) {
 	be := hear(h.New(t, clock.Real{}))
 	iw := &invWorld{t: t, be: be, rnd: rand.New(rand.NewSource(seed)), sig: workflow.NewSignal[int]("go"),
 		caps: map[string][]invCap{}, live: map[string]map[int]time.Time{}, running: map[string]map[workflow.RunID]int{},
@@ -150,6 +151,9 @@ func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []s
 	}
 	iw.mu.Lock()
 	defer iw.mu.Unlock()
+	for what, n := range iw.did {
+		did[what] += n
+	}
 	t.Logf("round seed %d: %d starts, %d attempts done, %d stalled calls, peak %d runs of one key inside a call, %v",
 		seed, n, len(iw.ends), iw.stalls, iw.peak, iw.did)
 	return n, iw.errs
