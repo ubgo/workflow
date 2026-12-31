@@ -33,6 +33,8 @@
 // call or signal. The new files are written first, and then one rename puts the
 // new run.json in place, so a crash leaves the run as it was before the write
 // or after it, never between. Every payload is plain JSON, unless the store has
-// another codec (journal.WithCodec and package codec). Nothing deletes old
+// another codec (journal.WithCodec and package codec). So only the user who runs
+// the program can read what it writes: a new folder has the mode 0700 and a new
+// file 0600. A folder that is there already keeps its own. Nothing deletes old
 // runs.
 package filestore

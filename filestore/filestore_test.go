@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -172,5 +173,34 @@ func TestDamageIsNamed(t *testing.T) {
 	var d *DamagedError
 	if !errors.As(err, &d) || len(d.Folders) != 1 || d.Folders[0] != "r" || slices.Contains(ids, "r") || !slices.Contains(ids, "ok") {
 		t.Fatalf("a broken run: %v, listed %v", err, ids)
+	}
+}
+
+// What a run saves is for the user of the program alone.
+func TestOnlyTheUserReadsARun(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "runs")
+	store := Dir(dir)
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		return workflow.Run(ctx, "a", func(context.Context) (int, error) { return 1, nil })
+	})
+	if _, err := workflow.RunInline(ctx, fl, 1, workflow.Store(store), workflow.RunIDOf("r")); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if seen++; fi.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s has the mode %v", path, fi.Mode().Perm())
+		}
+		return nil
+	})
+	if err != nil || seen < 4 {
+		t.Fatalf("%d files and folders, %v", seen, err)
 	}
 }

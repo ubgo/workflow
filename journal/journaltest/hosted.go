@@ -23,9 +23,10 @@ type Hosted struct {
 	// move it, and has stopped them when it returns. Its error is a refusal of
 	// the start, the reset or the resume, or the cause of a ctx that ended.
 	Work func(ctx context.Context, w Work) error
-	// Skip is why a case cannot run through a worker, "" for one that can. It
-	// must be set.
-	Skip func(name string) string
+	// Skip names the cases that cannot run through a worker, each with the reason.
+	// A name that is no case fails the suite, so a skip does not outlive a case
+	// that was renamed.
+	Skip map[string]string
 }
 
 // Operated is a host an operator can act on.
@@ -116,7 +117,7 @@ func (h Harness) newSuite(t *testing.T, name string) *suite {
 		s.store = h.New(t)
 		return s
 	}
-	if why := h.Hosted.Skip(name); why != "" {
+	if why, ok := h.Hosted.Skip[name]; ok {
 		t.Skip(why)
 	}
 	s.store = h.Hosted.New(t, c)

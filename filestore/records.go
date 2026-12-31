@@ -51,7 +51,7 @@ func (t *table) prepare(st *journal.RunState, before []byte) ([]byte, error) {
 	dir := t.runDir(st.Run)
 	c := t.of(st)
 	made := before == nil
-	if err := os.MkdirAll(filepath.Join(dir, recordsDir), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, recordsDir), 0o700); err != nil {
 		return nil, err
 	}
 	wrote := false

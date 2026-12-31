@@ -383,6 +383,10 @@ func LoadHistories(dir string) ([]History, error) {
 // WriteHistory writes one history into dir, named by its flow, version and
 // instance id, so two stores' runs of one name never overwrite each other. The
 // run's older attempts are left out: a replay never reads them.
+//
+// The file has the real input and results of the run, so only the user who runs
+// this can read it: it has the mode 0600, and a new dir 0700. Look at it before
+// you commit it.
 func WriteHistory(dir string, h History) error {
 	return writeHistory(dir, string(h.Instance), h, os.O_TRUNC)
 }
@@ -413,11 +417,11 @@ func writeHistory(dir, name string, h History, how int) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	file := filepath.Join(dir, fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, name))
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|how, 0o644)
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|how, 0o600)
 	if err != nil {
 		return err
 	}

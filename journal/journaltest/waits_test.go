@@ -396,3 +396,13 @@ func (z *waitStory) checkEffects() {
 		}
 	}
 }
+
+// A skip of a case that FlowSuite does not have is told, and one of a case it has
+// is not.
+func TestUnknownSkips(t *testing.T) {
+	known := flowGroups()[0].cases[0].name
+	got := unknownSkips(map[string]string{known: "a reason", "renamed since": "a reason", "a case": "a reason"})
+	if want := []string{"a case", "renamed since"}; !slices.Equal(got, want) {
+		t.Errorf("unknown: %q, want %q", got, want)
+	}
+}

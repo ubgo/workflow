@@ -31,10 +31,10 @@ func (t *table) hold(id journal.RunID, operator bool) error {
 		h.begins++
 		return nil
 	}
-	if err := os.MkdirAll(t.runDir(id), 0o755); err != nil {
+	if err := os.MkdirAll(t.runDir(id), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(t.runDir(id), holdFile), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(filepath.Join(t.runDir(id), holdFile), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}

@@ -3,10 +3,8 @@ package enginetest_test
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -63,20 +61,8 @@ func TestFlowsThroughAWorker(t *testing.T) {
 }
 
 func flowsThroughAWorker(t *testing.T, h journaltest.Harness) {
-	used := map[string]bool{}
-	h.Hosted.Skip = func(name string) string {
-		used[name] = true
-		return notThroughAWorker[name]
-	}
+	h.Hosted.Skip = notThroughAWorker
 	journaltest.FlowSuite(t, h)
-	if strings.Contains(flag.Lookup("test.run").Value.String(), "/") {
-		return // some of the cases only
-	}
-	for name := range notThroughAWorker {
-		if !used[name] && !t.Failed() {
-			t.Errorf("notThroughAWorker names %q, which is no case", name)
-		}
-	}
 }
 
 // workerHarness is harness with workers in place of RunInline.
