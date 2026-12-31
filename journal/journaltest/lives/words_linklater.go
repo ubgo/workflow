@@ -14,38 +14,43 @@ const (
 	refundLinkedLater = "refund-linked-later"
 	withoutLink       = "a refund without its link"
 	linkedNow         = "a refund had its link only after a reset"
+	linkForgotten     = "a refund had no link any more after a reset"
 	linkRefuses       = "a reset over a refund that had its link later was refused"
 )
 
-// linkLater is a life whose code forgot workflow.Compensating at a refund. A later attempt sends
-// the same refund again, under the same key and with its link: there is one refund, and it is no
-// work of the order in any attempt.
+// linkLater is a life whose code forgot workflow.Compensating at a refund, before a reset or after
+// it. The other attempts send the same refund, under the same key and with its link: there is one
+// refund, and it is no work of the order in any attempt. A no answers every try under its key: none
+// of them did anything, and a refund that is sent after it is another one, under another key.
 type linkLater struct {
 	path     string // of the charge
-	from     int    // the first attempt of the order that has the link
+	from     int    // the first attempt of the order that has the link, or has it no more
+	forgets  bool   // the attempts before from have the link, and not the later ones
 	reset    string // the call that the resets before it begin from
 	hasUndo  bool   // the refund has an Undo, which undo may use while it knows of no link
-	isLinked bool   // the link was sent
+	isLinked bool   // a try with the link gave the money back, or may have
+	isNo     bool   // the bank said no to the last refund
+	key      string // of the last refund: one under another key is another refund
 }
 
 // linkRefundLater makes the order, or its child, a charge that is given back. The seed names what
-// the bank says to the charge, to the first refund and to the one with the link, which attempt has
-// it, from where the order is started again, and whether the refund has an Undo. That makes 768
-// orders.
+// the bank says to the charge and to the refunds, which attempts have the link, from where the order
+// is started again, and whether the refund has an Undo. That makes 1536 orders.
 func (m *wordLife) linkRefundLater(seed int64) {
-	const orders = 2 * 4 * 4 * 2 * 3 * 2 * 2
+	const orders = 2 * 4 * 4 * 2 * 3 * 2 * 2 * 2
 	draw := seedDraw(spread(seed, orders))
 	s := &m.top.steps[0]
 	l := &linkLater{path: s.id}
 	m.next = map[int]int{1: []int{answers, madeUnheard}[draw(2)]}
-	first, linked := allRefundAnswers[draw(4)], allRefundAnswers[draw(4)]
+	first, last := allRefundAnswers[draw(4)], allRefundAnswers[draw(4)]
 	l.from = 2 + draw(2)
 	where := draw(3)
 	l.hasUndo = draw(2) == 1
-	m.refundsSay = []int{first, linked}
-	if draw(2) == 1 { // the attempt with the link sends a refund whose answers before were lost, or not
-		m.refundsSay = []int{first, first, linked}
+	m.refundsSay = []int{first, last}
+	if draw(2) == 1 { // the refund is sent twice with one answer before the last
+		m.refundsSay = []int{first, first, last}
 	}
+	l.forgets = draw(2) == 1
 	m.isScripted, m.named, m.linkLater = true, l.from, l
 	s.what, s.kid, s.back, s.backBy, s.backOnce, s.backDone, s.retry = stepRefunds, nil, true, "", false, false, false
 	m.top.steps, m.top.job, m.top.end = m.top.steps[:1], false, "no"
@@ -64,7 +69,7 @@ func (m *wordLife) linkRefundLater(seed int64) {
 	}
 }
 
-// request is the reset before the attempt that has the link.
+// request is the reset before the attempt from which the code is another.
 func (l *linkLater) request(v journal.View) (journal.ResetRequest, bool) {
 	has := slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Key == l.reset })
 	return journal.ResetRequest{From: l.reset}, has && v.Generation == 1 && v.Attempt < l.from
@@ -73,20 +78,33 @@ func (l *linkLater) request(v journal.View) (journal.ResetRequest, bool) {
 // refundLinked gives the charge back, with the link or without it as the attempt has it.
 func (m *wordLife) refundLinked(ctx workflow.Ctx, at place, s wordStep, call workflow.CallRef, of func() []*charge) error {
 	l, path := m.linkLater, at.at(s.id)
-	isLinked := m.view().Attempt >= l.from
-	if isLinked {
-		ctx, l.isLinked = workflow.Compensating(ctx, call), true
-		delete(m.doubts, path+"-back")
-	} else { // to the library the charge stands, and the refund is work beside it
+	hasLink := (m.view().Attempt >= l.from) != l.forgets
+	if hasLink {
+		ctx = workflow.Compensating(ctx, call)
+	} else { // to the library the charge stands
 		m.doubt(path, withoutLink)
-		m.doubt(path+"-back", withoutLink)
 	}
 	_, err := workflow.Do(ctx, s.id+"-back", bankAct{name: refundLinkedLater, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
-		return m.giveBack(s.id+" "+callKey(ctx), path, of)
+		back, said := m.giveBack(s.id+" "+callKey(ctx), path, of)
+		l.isNo = errors.Is(said, errNo)
+		l.isLinked = !l.isNo && (hasLink || l.isLinked && callKey(ctx) == l.key)
+		l.key = callKey(ctx)
+		return back, said
 	}}}, "")
-	if isLinked && err == nil { // it speaks for the whole charge, whatever was heard before
+	if l.isLinked || l.isNo {
+		delete(m.doubts, path+"-back")
+	} else { // to the library the refund is work beside the charge
+		m.doubt(path+"-back", withoutLink)
+	}
+	switch {
+	case err != nil:
+	case hasLink: // it speaks for the whole charge, whatever was heard before
 		delete(m.doubts, path)
-		m.count[linkedNow]++
+		if !l.forgets {
+			m.count[linkedNow]++
+		}
+	case l.isLinked:
+		m.count[linkForgotten]++
 	}
 	return err
 }
@@ -119,7 +137,7 @@ func (m *wordLife) linkActions() (out []undo.Action) {
 	return out
 }
 
-// holdLinked holds that nobody takes the refund for work of the order since its link was sent:
+// holdLinked holds that nobody takes the refund for work of the order once a try had its link:
 // not Standings, not undo, and not the refusal of a reset that would go back over it.
 func (m *wordLife) holdLinked(all []journal.Standing, names []string) {
 	l := m.linkLater
