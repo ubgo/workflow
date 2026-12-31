@@ -633,6 +633,11 @@ func (d *diff) schedule() {
 		if rows := d.fireDue(); len(rows) > 0 {
 			r := rows[0]
 			d.note("advance schedule %s", r.Def.Name)
+			c, ec := d.mem.AsSeen(ctx, r)
+			e, ee := d.sql.AsSeen(ctx, r)
+			if d.same("as seen", ec, ee) {
+				d.eq("as seen", c, e)
+			}
 			a, ea := d.mem.Advance(ctx, r, now.Add(time.Second), r.Next, "tick")
 			b, eb := d.sql.Advance(ctx, r, now.Add(time.Second), r.Next, "tick")
 			if d.same("advance", ea, eb) {

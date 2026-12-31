@@ -167,6 +167,13 @@ func (w *faulty) Advance(ctx context.Context, seen backend.ScheduleRow, next, ti
 	return w.Backend.Advance(ctx, seen, next, tick, run)
 }
 
+func (w *faulty) AsSeen(ctx context.Context, seen backend.ScheduleRow) (bool, error) {
+	if w.on.asSeen != nil {
+		return w.on.asSeen(ctx, seen)
+	}
+	return w.Backend.AsSeen(ctx, seen)
+}
+
 func (w *faulty) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 	if w.on.beat != nil {
 		return w.on.beat(ctx, n)

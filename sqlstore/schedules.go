@@ -343,8 +343,7 @@ func (b *Backend) execSched(ctx context.Context, q string, args ...any) (n int64
 // several workers that saw the same tick, one gets true, and none when PutSchedule
 // wrote the row since.
 func (b *Backend) Advance(ctx context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error) {
-	const asSeen = " WHERE flow = ? AND name = ? AND next_at = ? AND writes = ?"
-	row := []any{seen.Def.Flow, seen.Def.Name, nanos(seen.Next), seen.Writes}
+	row := seenArgs(seen)
 	q, args := "UPDATE {schedules} SET next_at = ?"+asSeen, append([]any{nanos(next)}, row...)
 	if !tick.IsZero() {
 		q = "UPDATE {schedules} SET next_at = ?, last_tick = ?, last_run = ?" + asSeen
@@ -352,6 +351,22 @@ func (b *Backend) Advance(ctx context.Context, seen backend.ScheduleRow, next, t
 	}
 	n, err := b.execSched(ctx, q, args...)
 	return n == 1, err
+}
+
+// asSeen picks a schedule that is as it was read; seenArgs are its values.
+const asSeen = " WHERE flow = ? AND name = ? AND next_at = ? AND writes = ?"
+
+func seenArgs(r backend.ScheduleRow) []any {
+	return []any{r.Def.Flow, r.Def.Name, nanos(r.Next), r.Writes}
+}
+
+// AsSeen implements backend.Scheduler: whether seen may still start its ticks.
+func (b *Backend) AsSeen(ctx context.Context, seen backend.ScheduleRow) (there bool, err error) {
+	err = b.s.query(ctx, "SELECT flow FROM {schedules}"+asSeen+" AND paused = 0", seenArgs(seen), func(*sql.Rows) error {
+		there = true
+		return nil
+	})
+	return there, err
 }
 
 // SetSchedulePaused implements backend.Scheduler: ErrNotFound when there is none.

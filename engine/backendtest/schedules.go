@@ -23,6 +23,7 @@ var scheduleCases = []testCase{
 	{"schedules/advance-records-the-tick", schedulesTick},
 	{"schedules/a-due-row-keeps-its-time", schedulesKeepDue},
 	{"schedules/a-change-during-a-tick-counts", schedulesChangedDuringTick},
+	{"schedules/as-seen-until-paused-changed-moved-or-gone", schedulesAsSeen},
 	{"schedules/firedue-skips-paused-and-not-due", schedulesFireDue},
 	{"schedules/firedue-up-to-n", schedulesUpTo},
 	{"schedules/firedue-longest-due-first", schedulesOldestFirst},
@@ -301,6 +302,40 @@ func schedulesChangedDuringTick(t *testing.T, h Harness) {
 	if r := f.schedule(); !r.Next.Equal(next) || !r.LastTick.Equal(tick) {
 		t.Fatalf("after its tick the changed schedule is %+v, want next %v", r, next)
 	}
+}
+
+// schedulesAsSeen: AsSeen is true for a due row as it was read, and false once the
+// schedule is paused, changed, moved on or gone. The end of a pause makes it true again,
+// and a pause does not keep Advance from saving a tick that had started.
+func schedulesAsSeen(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc, tick, next := f.scheduler(), f.now().Add(-time.Second).Truncate(time.Second), f.now().Add(time.Hour).Truncate(time.Second)
+	asSeen := func(when string, seen backend.ScheduleRow, want bool) {
+		t.Helper()
+		if got, err := sc.AsSeen(f.ctx, seen); err != nil || got != want {
+			t.Fatalf("%s AsSeen is %v, %v; want %v", when, got, err, want)
+		}
+	}
+	f.noErr("declare", sc.PutSchedule(f.ctx, schedRow(1, "0 2 * * *", "h1", tick), false))
+	seen := f.schedule()
+	asSeen("as it was read", seen, true)
+	f.noErr("pause", sc.SetSchedulePaused(f.ctx, "sc", "nightly", true))
+	asSeen("paused", seen, false)
+	f.noErr("end the pause", sc.SetSchedulePaused(f.ctx, "sc", "nightly", false))
+	asSeen("after the pause", seen, true)
+	f.noErr("change", sc.PutSchedule(f.ctx, schedRow(0, "0 3 * * *", "", next), true))
+	asSeen("changed", seen, false)
+	seen = f.schedule()
+	asSeen("read again", seen, true)
+	f.noErr("pause", sc.SetSchedulePaused(f.ctx, "sc", "nightly", true))
+	if ok, err := sc.Advance(f.ctx, seen, next, tick, "r_tick"); !ok || err != nil {
+		t.Fatalf("advance of a schedule paused during its tick: %v, %v; want true", ok, err)
+	}
+	f.noErr("end the pause", sc.SetSchedulePaused(f.ctx, "sc", "nightly", false))
+	asSeen("moved on", seen, false)
+	seen = f.schedule()
+	f.noErr("delete", sc.DeleteSchedule(f.ctx, "sc", "nightly"))
+	asSeen("gone", seen, false)
 }
 
 // schedulesFireDue: FireDue returns only rows that are due, and never a paused

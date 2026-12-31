@@ -112,6 +112,14 @@ func (b *Backend) Advance(_ context.Context, seen backend.ScheduleRow, next, tic
 	return true, nil
 }
 
+// AsSeen implements backend.Scheduler: whether seen may still start its ticks.
+func (b *Backend) AsSeen(_ context.Context, seen backend.ScheduleRow) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.sched[keyOf(seen.Def.Flow, seen.Def.Name)]
+	return r != nil && !r.Paused && r.Next.Equal(seen.Next) && r.Writes == seen.Writes, nil
+}
+
 // SetSchedulePaused implements backend.Scheduler: it stops the ticks of a
 // schedule or lets them go on; an unknown one is ErrNotFound. The next fire
 // time stays, so a schedule let go on after it may be due at once.

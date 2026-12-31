@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // flowRow is a flow's row as a transaction reads and writes it.
@@ -28,7 +29,8 @@ type flowRow struct {
 	created    bool
 }
 
-// unreadableFlowError is a flow's row whose JSON does not decode, as unreadableError is
+// unreadableFlowError is a flow's row whose JSON does not decode, or with a number column
+// that holds none, as unreadableError is
 // for a run. A claim leaves the flow out; a call about the flow fails with it.
 type unreadableFlowError struct {
 	flow string
@@ -40,6 +42,35 @@ func (e *unreadableFlowError) Error() string {
 }
 
 func (e *unreadableFlowError) Unwrap() error { return e.err }
+
+// As makes it a *backend.DamagedError, as unreadableError.As does.
+func (e *unreadableFlowError) As(target any) bool {
+	t, ok := target.(**backend.DamagedError)
+	if ok {
+		*t = &backend.DamagedError{Names: []string{e.flow}, Err: e}
+	}
+	return ok
+}
+
+// flowNumbers scans the number columns of a flow's row, and keeps what is wrong with
+// them (dbx.Numbers).
+type flowNumbers struct {
+	current, ramp, rampPct int64
+	nums                   dbx.Numbers
+}
+
+func (n *flowNumbers) targets() (current, ramp, rampPct any) {
+	return n.nums.Into("current_v", &n.current), n.nums.Into("ramp", &n.ramp), n.nums.Into("ramp_pct", &n.rampPct)
+}
+
+// set is what the row of flow says of its versions; an unreadableFlowError when a number
+// column of it holds none.
+func (n *flowNumbers) set(flow string) (backend.FlowVersions, error) {
+	if err := n.nums.Take(); err != nil {
+		return backend.FlowVersions{}, &unreadableFlowError{flow: flow, err: err}
+	}
+	return backend.FlowVersions{Current: int(n.current), Ramp: int(n.ramp), RampPct: int(n.rampPct)}, nil
+}
 
 // keptVersion is a version's defaults as the flow row keeps them, and when the
 // worker that gave them started.
@@ -56,11 +87,13 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 	var (
 		within         int64
 		defaults, vlog string
+		n              flowNumbers
 	)
 	q := `SELECT mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog
 		FROM {flows}
 		WHERE name = ?` + x.forUpdate()
-	err := x.queryRow(q, name).Scan(&f.mode, &f.current, &f.ramp, &f.rampPct, &f.rev, &within, &defaults, &vlog)
+	current, ramp, rampPct := n.targets()
+	err := x.queryRow(q, name).Scan(&f.mode, current, ramp, rampPct, n.nums.Into("rev", &f.rev), n.nums.Into("live_within", &within), &defaults, &vlog)
 	if errors.Is(err, sql.ErrNoRows) {
 		f.mode, f.defaults, f.created = "fleet", map[int]keptVersion{}, true
 		return f, nil
@@ -68,7 +101,11 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	f.liveWithin = time.Duration(within)
+	set, err := n.set(name)
+	if err != nil {
+		return nil, err
+	}
+	f.current, f.ramp, f.rampPct, f.liveWithin = set.Current, set.Ramp, set.RampPct, time.Duration(within)
 	if err := json.Unmarshal([]byte(defaults), &f.defaults); err != nil {
 		return nil, &unreadableFlowError{flow: name, err: fmt.Errorf("defaults: %w", err)}
 	}
@@ -272,14 +309,19 @@ func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) backend.FlowVersio
 // 0 when the flow has no row.
 func (x *sqlTx) continueTarget(st *journal.RunState) (target, from int, err error) {
 	var (
-		set    backend.FlowVersions
+		n      flowNumbers
 		within int64
 	)
 	q := "SELECT current_v, ramp, ramp_pct, live_within FROM {flows} WHERE name = ?"
-	err = x.queryRow(q, st.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &within)
+	current, ramp, rampPct := n.targets()
+	err = x.queryRow(q, st.Flow).Scan(current, ramp, rampPct, n.nums.Into("live_within", &within))
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, nil
 	}
+	if err != nil {
+		return 0, 0, err
+	}
+	set, err := n.set(st.Flow)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -313,12 +355,17 @@ func (x *sqlTx) pinFor(nr backend.NewRun) (pinned, error) {
 		return pinned{nr.Version, nr}, nil
 	}
 	var (
-		set      backend.FlowVersions
+		n        flowNumbers
 		defaults sql.NullString
 	)
 	q := "SELECT current_v, ramp, ramp_pct, defaults FROM {flows} WHERE name = ?"
-	err := x.queryRow(q, nr.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &defaults)
+	current, ramp, rampPct := n.targets()
+	err := x.queryRow(q, nr.Flow).Scan(current, ramp, rampPct, &defaults)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return pinned{run: nr}, err
+	}
+	set, err := n.set(nr.Flow)
+	if err != nil {
 		return pinned{run: nr}, err
 	}
 	if set.Current == 0 && nr.Version == 0 {
@@ -332,7 +379,7 @@ func (x *sqlTx) pinFor(nr backend.NewRun) (pinned, error) {
 	var ds map[int]keptVersion
 	if defaults.Valid && defaults.String != "" {
 		if err := json.Unmarshal([]byte(defaults.String), &ds); err != nil {
-			return pinned{run: nr}, fmt.Errorf("sqlstore: flow %s defaults: %w", nr.Flow, err)
+			return pinned{run: nr}, &unreadableFlowError{flow: nr.Flow, err: fmt.Errorf("defaults: %w", err)}
 		}
 	}
 	d := ds[version]

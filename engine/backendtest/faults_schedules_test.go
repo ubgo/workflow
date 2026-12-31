@@ -84,5 +84,8 @@ var scheduleFaults = []fault{
 			return got, err
 		}}
 	}},
+	{"a schedule is always as it was seen", []string{"schedules/as-seen-until-paused-changed-moved-or-gone"}, always(on{
+		asSeen: func(context.Context, backend.ScheduleRow) (bool, error) { return true, nil },
+	})},
 	{"DeleteSchedule writes nothing", []string{"schedules/delete"}, always(on{nothing: "DeleteSchedule"})},
 }

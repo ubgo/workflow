@@ -50,11 +50,12 @@ type RunPage struct {
 }
 
 // DamagedError names the rows that a call could not read: for Query and CancelMatching
-// the ids of runs, for ListSchedules flow/name of schedules. What it came with holds for
-// all the others. A call about one run that needs such a row fails with it too
-// (errors.As). A newer release wrote the row, which that release reads, or it is
-// damaged. Such a schedule starts nothing until somebody declares it again with a
-// higher Revision, puts it as an operator or deletes it.
+// the ids of runs, for ListSchedules flow/name of schedules, for a call that needs the
+// row of a flow the name of the flow. What it came with holds for all the others. A call
+// about one run that needs such a row fails with it too (errors.As). A newer release
+// wrote the row, which that release reads, or it is damaged. Such a schedule starts
+// nothing until somebody declares it again with a higher Revision, puts it as an
+// operator or deletes it.
 type DamagedError struct {
 	Names []string // the rows, each once
 	Err   error    // why, for each of them

@@ -168,7 +168,8 @@ func (e *Engine) Schedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	return sc.ListSchedules(ctx)
 }
 
-// PauseSchedule stops a schedule until ResumeSchedule. Runs it started continue.
+// PauseSchedule stops a schedule until ResumeSchedule. Runs it started continue. A
+// tick that a worker is starting at that moment may still start its run, and no other.
 // It stays paused when the workers start again. Pausing twice is no error. It
 // returns ErrNotFound for a schedule that does not exist, and ErrUnsupported
 // when the backend has no schedules (backend.CapSchedules).
@@ -194,7 +195,8 @@ func (e *Engine) setSchedulePaused(ctx context.Context, flow, name string, pause
 	return sc.SetSchedulePaused(ctx, flow, name, paused)
 }
 
-// DeleteSchedule removes a schedule. Runs it started continue. A worker whose
+// DeleteSchedule removes a schedule. Runs it started continue. A tick that a worker is
+// starting at that moment may still start its run. A worker whose
 // code still declares it makes it again at its next start, so take it out of the
 // code too. Its errors are those of PauseSchedule.
 func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
@@ -381,7 +383,9 @@ func (w *Worker) fireDue(ctx context.Context, sc backend.Scheduler) (more bool, 
 }
 
 // fireOne fires the ticks of one due schedule its misfire policy picks and
-// moves its next fire time past them.
+// moves its next fire time past them. When somebody paused, deleted or changed the
+// schedule meanwhile, or another worker was first, it starts no more of them, and those
+// that did not start stay due.
 func (e *Engine) fireOne(ctx context.Context, sc backend.Scheduler, r backend.ScheduleRow) (bool, error) {
 	now, err := e.now(ctx)
 	if err != nil {
@@ -394,6 +398,17 @@ func (e *Engine) fireOne(ctx context.Context, sc backend.Scheduler, r backend.Sc
 	var last time.Time
 	var lastRun workflow.RunID
 	for _, t := range due {
+		asSeen, err := sc.AsSeen(ctx, r)
+		if err != nil {
+			return false, err
+		}
+		if !asSeen {
+			if last.IsZero() {
+				return false, nil
+			}
+			next = t
+			break
+		}
 		id, err := e.fireTick(ctx, r.Def, t)
 		var refused *tickRefusal
 		if errors.As(err, &refused) { // a tick that starts nothing, as a skipped one

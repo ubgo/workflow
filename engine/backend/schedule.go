@@ -47,12 +47,18 @@ type Scheduler interface {
 	// and passed over, and takes the place of no other.
 	FireDue(ctx context.Context, n int) ([]ScheduleRow, error)
 	// Advance moves the Next of a schedule to next and saves the tick and its run; a
-	// zero tick keeps the last one. seen is the row as FireDue returned it. Advance
+	// zero tick keeps the last one. seen is the row as FireDue returned it. A pause does
+	// not stop it: a tick that started before the pause is saved. Advance
 	// returns false and changes nothing when the schedule is gone, when its Next is
 	// not that of seen any more, since another worker was first, or when its Writes is
 	// not: somebody changed the schedule meanwhile, and next was worked out from its
 	// old times. It is still due then, and the next FireDue returns it as changed.
 	Advance(ctx context.Context, seen ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error)
+	// AsSeen reports whether a schedule may still start the ticks that were worked out
+	// from seen, the row as FireDue returned it: it is there and not paused, and its
+	// Next and its Writes are those of seen. The engine asks before each tick, since
+	// the ticks before it may have taken long. It changes nothing.
+	AsSeen(ctx context.Context, seen ScheduleRow) (bool, error)
 	// SetSchedulePaused pauses a schedule (paused true) or ends the pause. Next
 	// stays as it is. It returns ErrNotFound when there is no such schedule.
 	SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error

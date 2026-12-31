@@ -239,7 +239,7 @@ func (b *Backend) byKey(x *sqlTx, nr backend.NewRun) (backend.Created, bool, err
 	if pruned == 1 {
 		var p prunedState
 		if err := json.Unmarshal(blob, &p); err != nil {
-			return backend.Created{}, false, fmt.Errorf("sqlstore: pruned run %s: %w", rid, err)
+			return backend.Created{}, false, &unreadableError{run: rid, err: fmt.Errorf("pruned: %w", err)}
 		}
 		if !nr.LibraryKey && nr.InputFP != p.InputFP {
 			return backend.Created{}, true, fmt.Errorf("%w (run %s)", journal.ErrKeyConflict, rid)

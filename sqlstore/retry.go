@@ -78,6 +78,9 @@ func retry(ctx context.Context, again func(error) bool, fn func() error) error {
 			i--
 			continue
 		}
+		if i == maxTxAttempts-1 { // no other run comes, so there is nothing to wait for
+			return err
+		}
 		d := time.Duration(1+rand.IntN(5<<i)) * time.Millisecond
 		select {
 		case <-ctx.Done():

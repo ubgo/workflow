@@ -145,6 +145,10 @@ func (b boundedScheduler) Advance(ctx context.Context, seen backend.ScheduleRow,
 	})
 }
 
+func (b boundedScheduler) AsSeen(ctx context.Context, seen backend.ScheduleRow) (bool, error) {
+	return call(ctx, b.e, "AsSeen", func(ctx context.Context) (bool, error) { return b.sc.AsSeen(ctx, seen) })
+}
+
 func (b boundedScheduler) SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
 	return b.e.backend(ctx, "SetSchedulePaused", func(ctx context.Context) error { return b.sc.SetSchedulePaused(ctx, flow, name, paused) })
 }
