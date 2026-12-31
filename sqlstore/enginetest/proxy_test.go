@@ -24,7 +24,8 @@ type proxy struct {
 	inside, before string        // swallowInside: when to go silent
 	told           bell          // of a new state
 	stop           string        // stopAt: the packet with this text waits
-	stopped        chan struct{} // closed when it does
+	left           int           // stopAfter: how many bytes still go by
+	stopped        chan struct{} // closed when a packet waits
 	goOn           chan struct{} // until this is closed
 	conns          map[net.Conn]bool
 	ended          bool
@@ -57,6 +58,7 @@ func newProxy(t *testing.T, dsn string) (*proxy, enginetest.Engine) {
 	cfg.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", ln.Addr().String())
 	}
+	cfg.RuntimeParams["application_name"] = p.session()
 	through := stdlib.RegisterConnConfig(cfg)
 	p.wg.Go(p.accept)
 	t.Cleanup(func() {
@@ -65,6 +67,9 @@ func newProxy(t *testing.T, dsn string) (*proxy, enginetest.Engine) {
 	})
 	return p, enginetest.Postgres(through)
 }
+
+// session is the application_name of the connections through the proxy.
+func (p *proxy) session() string { return "through " + p.ln.Addr().String() }
 
 func (p *proxy) accept() {
 	for {
@@ -156,7 +161,12 @@ func (p *proxy) copy(to, from net.Conn, lost *silence, up bool) {
 func (p *proxy) watch(b []byte, seen bool, lost *silence) bool {
 	p.mu.Lock()
 	var wait chan struct{}
-	if p.stop != "" && bytes.Contains(b, []byte(p.stop)) {
+	full := false
+	if p.left > 0 {
+		p.left = max(0, p.left-len(b))
+		full = p.left == 0
+	}
+	if full || p.stop != "" && bytes.Contains(b, []byte(p.stop)) {
 		p.stop, wait = "", p.goOn
 		close(p.stopped)
 	}
@@ -209,6 +219,16 @@ func (p *proxy) stopAt(text string) (stopped <-chan struct{}, goOn func()) {
 	free := make(chan struct{})
 	p.stop, p.stopped, p.goOn = text, make(chan struct{}), free
 	return p.stopped, sync.OnceFunc(func() { close(free) })
+}
+
+// stopAfter is stopAt for the packet that brings what is sent to the database, from
+// now on, to size bytes: the middle of a big statement.
+func (p *proxy) stopAfter(size int) (stopped <-chan struct{}, goOn func()) {
+	stopped, goOn = p.stopAt("")
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.left = size
+	return stopped, goOn
 }
 
 // swallowInside makes the link silent in the middle of a transaction: on the

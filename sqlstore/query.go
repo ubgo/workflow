@@ -15,9 +15,14 @@ func (s *Store) sql(q string) string { return s.base.SQL(q) }
 
 // exec runs a statement of the transaction and returns how many rows it changed.
 func (x *sqlTx) exec(q string, args ...any) (int64, error) {
+	size := sizeOf(args)
+	if err := x.allow(size); err != nil {
+		return 0, err
+	}
+	begun := time.Now()
 	res, err := x.tx.ExecContext(x.ctx, x.s.sql(q), args...)
 	if err != nil {
-		return 0, err
+		return 0, x.tooSlow(size, time.Since(begun), err)
 	}
 	return res.RowsAffected()
 }

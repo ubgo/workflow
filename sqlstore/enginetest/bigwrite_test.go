@@ -1,0 +1,117 @@
+package enginetest_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
+)
+
+// bigValue is larger than what a line that stalls lets through in one go.
+func bigValue() []byte { return []byte(`"` + strings.Repeat("x", 4<<20) + `"`) }
+
+// bigWrites are the writes that carry a value of the user's: the input of a run, the
+// result of a call and the result of a run.
+var bigWrites = []struct {
+	name string
+	do   func(ctx context.Context, be backend.Backend, c backend.Claimed) error
+}{
+	{"start", func(ctx context.Context, be backend.Backend, _ backend.Claimed) error {
+		nr := planRun()
+		nr.Input = bigValue()
+		_, err := be.Create(ctx, nr)
+		return err
+	}},
+	{"result of a call", func(ctx context.Context, be backend.Backend, c backend.Claimed) error {
+		return be.Put(ctx, c.Row.ID, c.Lease, journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindDo,
+			Status: journal.StatusDone, Attempt: 1, Output: bigValue()})
+	}},
+	{"result of a run", func(ctx context.Context, be backend.Backend, c backend.Claimed) error {
+		_, err := be.Settle(ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone, Output: bigValue(), Codec: "json"})
+		return err
+	}},
+}
+
+// claimedThrough is a store behind a proxy, with one run claimed for two minutes.
+func claimedThrough(t *testing.T, ctx context.Context) (*proxy, backend.Backend, backend.Claimed) {
+	t.Helper()
+	p, e := newProxy(t, os.Getenv(enginetest.EnvPostgres))
+	be := e.Open(t, e.Loc(t)).Backend()
+	if _, err := be.Create(ctx, planRun()); err != nil {
+		t.Fatal(err)
+	}
+	cs, _, err := be.Claim(ctx, frozenClaim("a", 1, 2*time.Minute))
+	if err != nil || len(cs) != 1 {
+		t.Fatal(len(cs), err)
+	}
+	return p, be, cs[0]
+}
+
+// Postgres counts the time in which a statement arrives as silence. A big value that
+// takes longer than a small write may be silent gets in all the same, within the time
+// its write has. It was cut after 10 seconds, sent again from its start, and cut again.
+func TestABigWriteOnASlowLineIsSaved(t *testing.T) {
+	watch := enginetest.PostgresOnly(t)
+	db := watch.Open(t, watch.Loc(t)).DB()
+	for _, w := range bigWrites {
+		t.Run(w.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			p, be, c := claimedThrough(t, ctx)
+			stopped, goOn := p.stopAfter(2 << 20)
+			defer goOn()
+			done := make(chan error, 1)
+			go func() { done <- w.do(ctx, be, c) }()
+			select {
+			case <-stopped:
+			case err := <-done:
+				t.Fatalf("the line never stalled: %v", err)
+			}
+			until(t, ctx, "Postgres to call the session silent for 11 seconds", func() bool {
+				select {
+				case err := <-done:
+					t.Fatalf("the write ended while its statement was on its way: %v", err)
+				default:
+				}
+				var n int
+				if err := db.QueryRowContext(ctx, "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1 "+
+					"AND state = 'idle in transaction' AND clock_timestamp() - state_change > interval '11 s'", p.session()).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n > 0
+			})
+			goOn()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A big write that does not get through in the time it has says how big it was.
+func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
+	enginetest.PostgresOnly(t)
+	for _, w := range bigWrites {
+		t.Run(w.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			p, be, c := claimedThrough(t, ctx)
+			_, goOn := p.stopAfter(2 << 20)
+			defer goOn()
+			short, stop := context.WithTimeout(ctx, 3*time.Second)
+			defer stop()
+			err := w.do(short, be, c)
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "a write of ") || !strings.Contains(err.Error(), "MiB failed after") {
+				t.Errorf("got %v, want the end of its time with the size of the write", err)
+			}
+		})
+	}
+}

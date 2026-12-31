@@ -26,6 +26,9 @@ type sqlTx struct {
 	locks  lockSet     // which run rows it locked, and which it read without a lock
 	limits limitLedger // what it did to limit keys, for its save
 	due    bool        // the write made a run claimable now, or ended one: notify at commit
+	// quiet is how long the database lets this transaction be silent, when a big
+	// statement was given more than silentFor (allow).
+	quiet time.Duration
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
@@ -266,27 +269,6 @@ func cutShort(ctx context.Context, err error) error {
 	if ctx.Err() != nil && (errors.Is(err, sql.ErrTxDone) || errors.Is(err, driver.ErrBadConn)) {
 		return fmt.Errorf("%w: %w", ctx.Err(), err)
 	}
-	return err
-}
-
-// silentFor is how long a write transaction on Postgres may stand open with no
-// statement running: far longer than the work between two of its statements.
-const silentFor = "10s"
-
-// endWhenSilent makes Postgres end the transaction, and its session, once the
-// client has sent nothing for silentFor. A worker that stops dead inside a write
-// (a suspended machine, a lost network) looks alive to Postgres, for hours when
-// the peer is gone, and its row locks would hide its run from every claim long
-// after the lease; stopped in the first step of a claim, it would hold up every
-// claim of the flow. A statement that runs or waits for a lock is not silence.
-// A transaction of the app's own keeps the app's setting. SQLite has no session
-// to end: a process stopped inside a write holds the file's one write lock.
-// The same statement sets serialPlans.
-func (s *Store) endWhenSilent(ctx context.Context, tx *sql.Tx) error {
-	if !s.pg() {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, "SELECT set_config('idle_in_transaction_session_timeout', '"+silentFor+"', true), "+serialPlans)
 	return err
 }
 
