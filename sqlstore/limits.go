@@ -222,7 +222,8 @@ func (x *sqlTx) freed(hash string) {
 // scan.
 func holdingSQL(s *Store) string {
 	return "SELECT COUNT(*) FROM {run_limits} l JOIN {runs} r ON r.id = l.run" +
-		" WHERE l.key_hash = ? AND l.live = 1 AND r.status NOT IN ('done', 'cancelled', 'failed', 'changed') AND (l.held = 1 OR r.status IN ('queued', 'running'))"
+		" WHERE l.key_hash = ? AND l.live = 1 AND r.status NOT IN " + stoppedStatuses +
+		" AND (l.held = 1 OR r.status IN " + activeStatuses + ")"
 }
 
 // Holding implements backend.Limiter: the runs that name the key and are
