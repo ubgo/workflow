@@ -561,7 +561,7 @@ func TestANoOfAnotherRunIsNoneOfTheAction(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			codes := workflow.NewErrorCodes()
-			if err := codes.Register("declined", errDeclined); err != nil {
+			if err := codes.Register("card/declined", errDeclined); err != nil {
 				t.Fatal(err)
 			}
 			act := keyedAct("pay", func(ctx context.Context, _ string) (string, error) {
