@@ -129,7 +129,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
-- The list of a refused reset said `given back` of a charge that `undo` and the error of the run were not sure of: an older attempt had charged, and nobody knew whether the refund was for that. All of them take one word for one effect now, also what a plan says and asks of the children it leaves behind or replaces. When a charge is asked for again under the same key after it was given back, it is `may have been given back`.
+- The list of a refused reset said `given back` of a charge that `undo` and the error of the run were not sure of: an older attempt had charged, and nobody knew whether the refund was for that. All of them take one word for one effect now, also what a plan says and asks of the children it leaves behind or replaces. When a charge is asked for again under the same key after it was given back, it is `may have been given back`. So is what a child did when that is not sure of an older attempt that started the same child.
 - The plan of a reset, and the line about a child left behind, said that a charge stands when a refund may have given it back. They say `may have been given back` now, and so does `EffectMayBeGivenBack`, which was `may be given back`.
 - The plan of a reset names a charge with no key that a child made in an older attempt with another input. A newer charge at the same place hid it.
 - The plan of a reset said that a wait for a group takes the signal of the old children when the group is started again too. That wait waits for the new children, as it did before: only the plan's text was wrong.

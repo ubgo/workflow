@@ -88,3 +88,65 @@ func TestARefusedResetSaysOfAChargeWhatUndoSays(t *testing.T) {
 		t.Errorf("the refusal says that the charge is %q, want %q: %v", said, journal.EffectMayBeGivenBack, err)
 	}
 }
+
+// The same one level deeper: the order calls pay, pay calls bank, and bank charges. In attempt 1
+// the refund that pay made of bank was refused. In attempt 2 the charge got no answer, and the
+// order gave pay#0 back. The order's error is not sure of what bank did, so undo is not either.
+func TestADoubtAboutAnOlderCallOfAChildIsADoubtAboutTheChild(t *testing.T) {
+	ctx, store, attempt := context.Background(), newStore(), 1
+	charge := sendsKey{act{name: "charge", keyed: true, fail: func(string) error {
+		if attempt == 2 {
+			return errors.New("no answer")
+		}
+		return nil
+	}}}
+	no := sendsKey{act{name: "no", keyed: true, fail: func(string) error { return workflow.Permanent(errors.New("no")) }}}
+	bank := workflow.Define("bank", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "charge", charge, in) })
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "bank", bank, in); err != nil {
+			return "", err
+		}
+		paid, _ := workflow.LastCall(ctx)
+		_, err := workflow.Do(ctx, "ship", no, in)
+		_, _ = workflow.Do(workflow.Compensating(ctx, paid), "own-refund", no, in)
+		return "", err
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		_, err := workflow.Call(ctx, "pay", pay, in)
+		if err == nil || attempt == 1 {
+			return "", err
+		}
+		paid, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, paid), "refund", act{name: "refund", keyed: true}, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no parcel"))
+	})
+	run := func() error {
+		_, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("o"))
+		return err
+	}
+	if err := run(); err == nil {
+		t.Fatal("setting: attempt 1 did not fail")
+	}
+	operatorReset(t, store, "o", journal.ResetRequest{From: "pay#0"})
+	attempt = 2
+	failed := run()
+	if failed == nil || !strings.Contains(failed.Error(), "not given back: pay#0/bank#0") {
+		t.Fatalf("setting: the order says %v, want it to name what bank did", failed)
+	}
+	words := map[journal.Undone]int{}
+	err := journal.Standings(func(id journal.RunID) (journal.View, error) { return store.View(ctx, id) }, "o", func(s journal.Standing) error {
+		if s.Record.Key == "charge#0" {
+			words[s.Word]++
+		}
+		return nil
+	})
+	if err != nil || len(words) != 1 || words[journal.UndoneUnknown] == 0 {
+		t.Errorf("the words of the charge are %v (%v), want only %q", words, err, journal.UndoneUnknown)
+	}
+	_, err = undo.Plan(ctx, store, "o", actions(t, act{name: "charge", keyed: true, book: &book{}}))
+	if got := asksAbout(t, err); len(got) != 1 || !strings.HasSuffix(got[0], "charge#0") {
+		t.Errorf("undo asks about %v (%v), want the charge", got, err)
+	}
+}

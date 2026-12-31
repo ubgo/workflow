@@ -307,16 +307,37 @@ func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping
 		began = v.childrenBegan()
 	}
 	for c := range v.startedRuns() {
-		r, l := c.starter, c.ChildLink
+		l := c.ChildLink
 		if c.compensates {
 			continue
 		}
-		claim := v.claimBelow(r, c.in, at, above.since(v, began[l.Run]))
+		claim := v.claimOnChild(c, at, above.since(v, began[l.Run]))
 		if err := w.run(l.Run, v.pathTo(at, c.in, l), claim, stopping && c.current && !v.Status.Ended() && !l.Detached); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// claimOnChild is the claim on what child c did, by claimBelow. The calls of several attempts
+// that started it are one effect, as the tries in withWords are: a doubt about an older one is
+// a doubt about the child, which did its work for both.
+func (v View) claimOnChild(c startedRun, at string, above compensationClaim) compensationClaim {
+	newest := v.claimBelow(c.starter, c.in, at, above)
+	if newest.uncertain || newest.inherited {
+		return newest
+	}
+	for _, o := range c.older {
+		switch older := v.claimBelow(o.in.record(o.key), o.in, at, above); {
+		case !older.uncertain:
+		case !newest.made:
+			return older
+		default:
+			newest.uncertain = true
+			return newest
+		}
+	}
+	return newest
 }
 
 // startedRun is a child of a run, with the newest call that started it: the one that the
@@ -325,9 +346,16 @@ type startedRun struct {
 	ChildLink
 	starter Record
 	in      Stretch
-	current bool // the call is one of the current attempt
+	current bool           // the call is one of the current attempt
+	older   []startingCall // those of older attempts that asked it for the same, the newest first
 
 	compensates bool // that call names an effect that the child undoes, or an older one did that asked for the same and may have undone it
+}
+
+// startingCall is a call that started a child, and the stretch it is in.
+type startingCall struct {
+	key string
+	in  Stretch
 }
 
 // startedRuns are the children of the run in every attempt and generation, each once, the
@@ -335,14 +363,21 @@ type startedRun struct {
 func (v View) startedRuns() iter.Seq[startedRun] {
 	return func(yield func(startedRun) bool) {
 		seen, linked := map[RunID]bool{}, v.linkedChildren()
+		all := map[childAsked][]startingCall{}
+		for _, s := range v.stretches() {
+			for _, l := range slices.Backward(s.Children) {
+				asked := childAsked{l.Run, l.Identity}
+				all[asked] = append(all[asked], startingCall{l.Record, s})
+			}
+		}
 		for i, s := range v.stretches() {
 			for _, l := range slices.Backward(s.Children) {
 				if seen[l.Run] {
 					continue
 				}
 				seen[l.Run] = true
-				r := s.record(l.Record)
-				if !yield(startedRun{l, r, s, i == 0, r.Compensates != "" || linked[childAsked{l.Run, l.Identity}]}) {
+				r, asked := s.record(l.Record), childAsked{l.Run, l.Identity}
+				if !yield(startedRun{l, r, s, i == 0, all[asked][1:], r.Compensates != "" || linked[asked]}) {
 					return
 				}
 			}
