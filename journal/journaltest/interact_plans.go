@@ -17,6 +17,9 @@ func newestFirst(v journal.View) []journal.Stretch {
 		Records:    v.Records,
 		Children:   v.Children,
 		Declines:   v.Declines,
+		BodyKey:    v.BodyKey,
+		BodyEnd:    v.BodyEnd,
+		BodyKeyed:  v.BodyKeyed,
 	}}
 	for _, g := range slices.Backward(v.Past) {
 		out = append(out, g)
@@ -36,11 +39,18 @@ func (s *story) forget() {
 	var keys []string
 	for _, v := range s.withAllBelow(s.view(s.name)) {
 		for _, g := range newestFirst(v) {
-			for _, r := range g.Records {
-				key := sentAs(g, r)
-				if r.Kind == journal.KindDo && r.Status == journal.StatusDone && len(s.bank.standing(key)) > 0 && !slices.Contains(keys, key) {
+			keep := func(key string) {
+				if len(s.bank.standing(key)) > 0 && !slices.Contains(keys, key) {
 					keys = append(keys, key)
 				}
+			}
+			for _, r := range g.Records {
+				if r.Kind == journal.KindDo && r.Status == journal.StatusDone {
+					keep(sentAs(g, r))
+				}
+			}
+			if g.BodyEnd == journal.BodyDone && g.BodyKeyed {
+				keep(g.BodyKey)
 			}
 		}
 	}

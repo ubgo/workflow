@@ -144,19 +144,23 @@ func (s *story) at(e journal.Effect) map[string]bool {
 		}
 	}
 	out := map[string]bool{}
+	add := func(sent string) {
+		for _, id := range s.bank.made[sent] {
+			if !s.bank.writeOff[id] {
+				out[id] = true
+			}
+		}
+	}
 	for _, g := range newestFirst(v) {
 		if g.Attempt != e.Attempt || generation > 0 && g.Generation != generation {
 			continue
 		}
+		if key == journal.FromBody {
+			add(g.BodyKey)
+		}
 		for _, r := range g.Records {
-			if r.Key != key {
-				continue
-			}
-			sent := sentAs(g, r)
-			for _, id := range s.bank.made[sent] {
-				if !s.bank.writeOff[id] {
-					out[id] = true
-				}
+			if r.Key == key {
+				add(sentAs(g, r))
 			}
 		}
 	}

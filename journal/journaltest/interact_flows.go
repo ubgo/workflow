@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ubgo/workflow"
 )
@@ -15,7 +16,7 @@ var (
 
 // bankFlows are the children a program starts.
 type bankFlows struct {
-	child, deep, wide, again, cards, swap, stoppable, unbook workflow.Flow[string, string]
+	child, deep, wide, again, cards, swap, job, stoppable, unbook workflow.Flow[string, string]
 }
 
 func (b *bank) flows() bankFlows {
@@ -27,6 +28,7 @@ func (b *bank) flows() bankFlows {
 		again:     b.againFlow(),
 		cards:     b.cardsFlow(),
 		swap:      b.swapFlow(),
+		job:       b.jobFlow(),
 		stoppable: b.stoppableFlow(),
 		unbook:    b.unbookFlow(),
 	}
@@ -154,6 +156,19 @@ func (b *bank) swapFlow() workflow.Flow[string, string] {
 		}
 		return workflow.Do(ctx, "card", b.charge(), in+" card B", b.policy())
 	})
+}
+
+// jobFlow is a plain job: its body charges by itself, under the key of the body.
+func (b *bank) jobFlow() workflow.Flow[string, string] {
+	return workflow.Define("interact-job", func(ctx workflow.Ctx, in string) (string, error) {
+		out, err := b.charge().Run(ctx, in)
+		if errors.Is(err, errClosed) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.closed["job"]++
+		}
+		return out, err
+	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 2, Initial: time.Second}))
 }
 
 // stoppableFlow waits, and tidies up when it is asked to stop.

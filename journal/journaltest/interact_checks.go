@@ -49,6 +49,9 @@ func (s *story) check() {
 	}
 	s.count["refund"] += len(s.bank.undone)
 	s.count["refunded already"] += s.bank.said
+	for name, n := range s.bank.closed {
+		s.count[name+" closed after the work"] += n
+	}
 	s.count["refund by order"] += s.bank.byOrder
 	for _, run := range s.given {
 		s.undid(s.view(run), map[string]bool{})

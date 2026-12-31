@@ -103,6 +103,7 @@ var bankSteps = map[string]stepFunc{
 	"again":     (*bankRun).callAgain,
 	"cards":     (*bankRun).callCards,
 	"swap":      (*bankRun).swap,
+	"job":       (*bankRun).callJob,
 	"branches":  (*bankRun).chargeInBranches,
 	"payouts":   (*bankRun).spawnPayouts,
 	"spawn":     (*bankRun).spawnAndWait,
@@ -190,6 +191,10 @@ func (run *bankRun) callAgain(ctx workflow.Ctx, x step, item string) (failed, er
 
 func (run *bankRun) callCards(ctx workflow.Ctx, x step, item string) (failed, err error) {
 	return run.callAs(ctx, "cards", run.kids.cards, x, item, byDo), nil
+}
+
+func (run *bankRun) callJob(ctx workflow.Ctx, x step, item string) (failed, err error) {
+	return run.callAs(ctx, "job", run.kids.job, x, item, byDo), nil
 }
 
 // swap gives a charge back, calls a child that does the same and ends done, and

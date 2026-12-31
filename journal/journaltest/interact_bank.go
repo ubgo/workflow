@@ -31,13 +31,19 @@ type bank struct {
 	forgot   map[string]bool
 	writeOff map[string]bool // by effect id
 	extra    map[string]int  // requests an operator gave a new key while their effect stood
-	said     int             // times it answered that a refund was made already
-	flaky    bool            // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
-	hasty    bool            // refunds are tried once
-	byOrder  int             // refunds that named the order
-	twice    string          // an effect that a second refund gave back once more
-	broken   string
-	stop     func(childKey, delivery string) error
+	// acted are the requests that did their work once, whoever heard of it. With closing
+	// set, an action that comes back with one of them now and then says a definite no of
+	// its own before it reads its key: true of itself, and no answer to the first try.
+	acted   map[string]bool
+	closing *rand.Rand
+	closed  map[string]int // times an action said that no, by its name; a plain job's body is "job"
+	said    int            // times it answered that a refund was made already
+	flaky   bool           // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
+	hasty   bool           // refunds are tried once
+	byOrder int            // refunds that named the order
+	twice   string         // an effect that a second refund gave back once more
+	broken  string
+	stop    func(childKey, delivery string) error
 }
 
 func (b *bank) calm() {
@@ -111,8 +117,11 @@ func (a bankAction) Name() string { return a.name }
 func (a bankAction) Keyed() bool  { return true }
 
 func (a bankAction) Run(ctx context.Context, in string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
 	b, req := a.b, a.name+" "+in
+	if b.isClosed(a.name, req) {
+		return "", workflow.Permanent(errClosed)
+	}
+	key, _ := workflow.CallKey(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if was, ok := b.asked[key]; ok && was != req {
@@ -182,11 +191,26 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		b.made[key] = append(b.made[key], id)
 		delete(b.forgot, key)
 	}
-	b.answers[key] = id
+	b.answers[key], b.acted[req] = id, true
 	if luck >= 74 {
 		return "", errors.New("the reply was lost")
 	}
 	return id, nil
+}
+
+// errClosed is the no of an action that asked its provider for nothing.
+var errClosed = errors.New("the customer is closed")
+
+// isClosed reports whether an action says no by itself, now and then, to a request
+// that did its work before.
+func (b *bank) isClosed(name, req string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closing == nil || !b.chaos || !b.acted[req] || b.closing.IntN(2) == 0 {
+		return false
+	}
+	b.closed[name]++
+	return true
 }
 
 const orderPrefix = "order "

@@ -55,6 +55,9 @@ const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 // In two stories of five the bank forgets the key of a charge that is long done: asked
 // again under it, it refuses, or charges a second time.
 //
+// In three of seven an action, and the body of a plain job, now and then says a definite
+// no before it reads its key, after an earlier try has done the work.
+//
 // Half of the refunds name the order and not the charge, so a refund of a new
 // charge under the key of the old one would give nothing back.
 //
@@ -100,6 +103,7 @@ var interactStories = []string{
 	"refused reset", "next key", "next key of an earlier attempt", "item named", "inside a child", "from the refund", "refused forward",
 	"new order, settled", "new order, accepted", "stopped child", "given back", "rotation",
 	"timed out call", "resets in a row", "refund by order", "spawned refund",
+	"charge closed after the work", "refund closed after the work", "job closed after the work",
 	"key forgotten", "refused after done", "left with another input",
 }
 
@@ -175,6 +179,8 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 		made:     map[string][]string{},
 		undone:   map[string]bool{},
 		forgot:   map[string]bool{},
+		acted:    map[string]bool{},
+		closed:   map[string]int{},
 		writeOff: map[string]bool{},
 		extra:    map[string]int{},
 		chaos:    true,
@@ -184,6 +190,9 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 	s.bank.stop = s.stopChild
 	if seed%5 < 2 {
 		s.forgetful = rand.New(rand.NewPCG(seed, 4))
+	}
+	if seed%7%3 == 0 { // draws of its own too, and a step more: isClosed
+		s.bank.closing = rand.New(rand.NewPCG(seed, 5))
 	}
 	if s.r.IntN(2) == 0 {
 		s.vault = newVault(rand.New(rand.NewPCG(seed, 3)))
@@ -197,6 +206,9 @@ func (s *story) program() program {
 	p := s.steps()
 	if s.swaps {
 		p.steps = append(p.steps, step{"swap", fmt.Sprintf("s%d", len(p.steps))})
+	}
+	if s.bank.closing != nil {
+		p.steps = append([]step{{"job", "j"}}, p.steps...)
 	}
 	return p
 }
