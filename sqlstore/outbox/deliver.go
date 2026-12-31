@@ -12,14 +12,22 @@ import (
 	"github.com/ubgo/workflow/internal/seal"
 )
 
-// claimSQL leases up to ? due pending entries of one flow whose lease is
-// free (never taken, released, or expired with a dead relay), first due
-// first, then first written. The index (status, flow, due, seq) serves the
-// filter and the order, so a claim reads only the rows it takes: entries of
-// other flows and the rest of the backlog are never scanned or sorted.
-// Postgres locks the candidates with FOR UPDATE SKIP LOCKED, so concurrent
-// relays pass over each other; SQLite has one writer, so the conditional
-// UPDATE alone is enough.
+// How a relay hands entries on (Flush does it until nothing is due):
+//
+//  1. claim gives due entries a lease: a token, and the time until which no
+//     other relay takes them.
+//  2. deliver starts the run of each, in order. It stops early when the lease
+//     could end before the next start does.
+//  3. An entry that is done is deleted; one whose start failed waits for its
+//     backoff, or is dead (fail). Each of these writes asks for the token, so a
+//     relay that lost its lease changes nothing.
+//
+// A relay may die between the start and the delete. The entry is then relayed
+// again, and the run is found by its id (entry.run).
+
+// claimSQL gives the lease to the due entries of one flow that no relay has, first due
+// first. The index (status, flow, due, seq) has them in this order, so a long backlog
+// costs nothing. On Postgres it passes over the rows another relay is claiming.
 func (o *Outbox) claimSQL() string {
 	return o.base.SQL(`
 		UPDATE {outboxes}
@@ -31,11 +39,10 @@ func (o *Outbox) claimSQL() string {
 			LIMIT ?` + o.base.SkipLocked() + `)`)
 }
 
-// claim leases up to a batch of due entries to this relay and reads them.
-// It claims one flow at a time and begins with a different flow at each
-// claim, so a flow with a long backlog does not keep the others waiting.
-// The time is read once, from the database (or WithClock), and the due
-// check, the free-lease check and the lease end all use it.
+// claim takes up to a batch of due entries for this relay, and returns them with the
+// token of their lease. Each claim begins with another flow, so a flow with a long
+// backlog does not keep the others waiting. The time is read once and serves as the
+// end of the wait and the beginning of the lease.
 func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	o := r.o
 	now, err := o.now(ctx)
@@ -77,16 +84,10 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	return out, token, nil
 }
 
-// start starts e's run. dropped is why the entry is done without one: another
-// run holds its key (ErrExists), or its flow's limit was full and says to skip
-// then (ErrSkipped). The app calling Start would get the same answer and no
-// run, and trying again later would start a run nobody expects by then. err is
-// a failure: the entry is tried again. A key held by a run with another input
-// (ErrKeyConflict) is one.
-//
-// An entry whose run is there was delivered before, by a relay that died or
-// could not delete it, whatever the start answers now: a deploy may have
-// changed what the flow accepts since then.
+// start starts e's run. With both results nil the run is there. dropped says why the
+// entry is done without a run: Start would have told the app the same, and to try
+// again later would start a run nobody expects by then. err is a failure, to be tried
+// again; a key that a run with another input holds is one.
 func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 	opts, lerr := e.startOptions()
 	if lerr != nil {
@@ -98,7 +99,10 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 	if err == nil || ref.ID == e.run() {
 		return nil, nil
 	}
-	if ctx.Err() != nil { // the relay stops: the entry goes back as it is
+	// Whatever the host answers, an entry whose run is there is done: a relay
+	// started it and could not delete the entry, and since then a deploy may
+	// have changed what the flow accepts.
+	if ctx.Err() != nil { // the relay stops: deliver gives the entry back
 		return nil, err
 	}
 	ictx, stop := context.WithTimeout(ctx, r.timeout) // its own: the start may have used up the other
@@ -110,19 +114,16 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 		return nil, nil
 	case noRun && errors.Is(ierr, workflow.ErrNotFound):
 		return err, nil
-	case noRun: // nobody knows yet whether its run is there
+	case noRun: // whether its run is there is not known, so the entry stays
 		return nil, fmt.Errorf("%w; and its run could not be read: %w", err, ierr)
 	}
 	return nil, err
 }
 
-// deliver starts each claimed entry in order and returns how many are done
-// (started, found started, or dropped). It stops early, releasing the rest of the batch, when ctx ends or
-// when the lease could run out during the next start and the question for its run.
-//
-// leaseEnd is the batch's lease end on the relay's own clock, counted from
-// before the claim read the time: the relay fences itself by it, a
-// duration, so the database's clock is not needed for it.
+// deliver starts the run of each entry and returns how many are done. When ctx ends, or
+// the lease could end before one more start and the question for its run, it gives the
+// rest back. leaseEnd is on this process's clock, and no later than the end the
+// database has.
 func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, leaseEnd time.Time) (int, error) {
 	o := r.o
 	sent := 0
@@ -132,7 +133,7 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		}
 		dropped, err := r.start(ctx, e)
 		if err != nil && ctx.Err() != nil {
-			// Stopping: the failure is the relay's, not the entry's.
+			// The relay stops: this is no failure of the entry.
 			return sent, r.release(ctx, batch[i:], token)
 		}
 		if err != nil {
@@ -143,8 +144,8 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		}
 		q := o.base.SQL("DELETE FROM {outboxes} WHERE id = ? AND lease_token = ?")
 		if _, err := o.db.ExecContext(context.WithoutCancel(ctx), q, e.id, token); err != nil {
-			// The host has the run; the entry is sent again after the lease
-			// and finds it by its id.
+			// The run is there. The entry is relayed again after the lease,
+			// and finds it.
 			return sent, fmt.Errorf("outbox: mark entry %s sent: %w", e.id, err)
 		}
 		sent++
@@ -155,7 +156,7 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 	return sent, nil
 }
 
-// drop says that e is done and started no run.
+// drop tells the app that e is done and started no run.
 func (r *Relay) drop(ctx context.Context, e *entry, cause error) {
 	if r.onDropped != nil {
 		r.onDropped(context.WithoutCancel(ctx), e.dead(e.attempts, ""), cause)
@@ -164,8 +165,8 @@ func (r *Relay) drop(ctx context.Context, e *entry, cause error) {
 	r.o.log.Warn("outbox: entry started no run", "entry", e.id, "flow", e.flow, "error", cause)
 }
 
-// fail records a failed start of e: due again after the backoff, or dead
-// once WithMaxAttempts is reached.
+// fail writes down that e's start failed: it is due again after the backoff, or dead
+// when it has failed WithMaxAttempts times.
 func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) error {
 	o := r.o
 	attempts := e.attempts + 1
@@ -179,8 +180,6 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) e
 	} else {
 		o.log.Warn("outbox: start failed; will retry", "entry", e.id, "flow", e.flow, "attempts", attempts, "error", cause)
 	}
-	// The backoff counts from the database's time (or WithClock), read in
-	// the statement itself.
 	now, nowArgs := o.nowSQL()
 	args := slices.Concat([]any{status, attempts}, nowArgs, []any{int64(r.backoff(attempts)), cause.Error(), e.id, token})
 	_, err := o.db.ExecContext(context.WithoutCancel(ctx), o.base.SQL(`
@@ -196,8 +195,8 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) e
 	return nil
 }
 
-// release hands entries back unclaimed so any relay takes them at once. It
-// outlives the relay's ctx, which may be done, and has releaseTimeout instead.
+// release gives entries back, so that any relay takes them at once. ctx may have ended:
+// the write has a time limit of its own.
 func (r *Relay) release(ctx context.Context, rest []*entry, token string) error {
 	if len(rest) == 0 {
 		return nil

@@ -12,10 +12,10 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
-// entryCols is the column list entry.targets scans, in order.
+// entryCols are the columns entry.targets reads, in its order.
 const entryCols = "id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, attempts, created_at"
 
-// entry is one claimed or listed outbox row.
+// entry is one row of the table, as claimed or listed.
 type entry struct {
 	id       string
 	flow     string
@@ -39,8 +39,8 @@ func (e *entry) targets() []any {
 	}
 }
 
-// labelMap decodes the labels. This package writes them from a map, so an
-// error means the row was edited by hand.
+// labelMap decodes the labels. Write and the triggers always write a JSON object, so
+// an error means that somebody edited the row by hand.
 func (e *entry) labelMap() (map[string]string, error) {
 	var m map[string]string
 	if err := json.Unmarshal([]byte(e.labels), &m); err != nil {
@@ -49,7 +49,7 @@ func (e *entry) labelMap() (map[string]string, error) {
 	return m, nil
 }
 
-// dead is e as ListDead and a DeadFunc see it.
+// dead is e as the app sees it, with a count of failures and the last error.
 func (e *entry) dead(attempts int64, lastErr string) DeadEntry {
 	labels, _ := e.labelMap() // a hand-edited row lists without labels
 	return DeadEntry{
@@ -69,16 +69,17 @@ func (e *entry) dead(attempts int64, lastErr string) DeadEntry {
 	}
 }
 
-// run is the id of the run e starts, made from the entry's own ID: an entry
-// delivered again finds its run by it, also when the run has ended and its key
-// is free or another run's.
+// run is the id of the run e starts. It is made from the entry's ID, so an entry that
+// is relayed again finds its run by it, also when that run has ended and its key is
+// free, or held by another run.
 func (e *entry) run() workflow.RunID {
 	sum := sha256.Sum256([]byte("outbox\x00" + e.flow + "\x00" + e.id))
 	return workflow.RunID("r_" + hex.EncodeToString(sum[:16]))
 }
 
-// startOptions are the start options of e: its key, kept when Write was asked
-// to or when it is the entry's own ID, and the other fields Write was given.
+// startOptions are the options e's run starts with. Without a key of the app's, the
+// key is the entry's ID and is kept. An error says that the labels could not be read;
+// the options are good without them.
 func (e *entry) startOptions() ([]workflow.StartOption, error) {
 	opts := []workflow.StartOption{workflow.Key(e.id), workflow.Priority(int(e.priority))}
 	if e.key.Valid {

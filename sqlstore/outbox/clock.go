@@ -5,11 +5,8 @@ import (
 	"fmt"
 )
 
-// nowSQL is the current time as Unix nanoseconds, written into a
-// statement: the database's clock, or a placeholder bound to WithClock's
-// time. Postgres reads clock_timestamp(), not now(), which is the
-// transaction's start. SQLite's 'now' has millisecond steps and is the same
-// for the whole statement.
+// nowSQL is the time as a SQL expression, in Unix nanoseconds, with its arguments:
+// the database's clock, or WithClock's time as an argument.
 func (o *Outbox) nowSQL() (string, []any) {
 	if o.fixed != nil {
 		return "?", []any{o.fixed.Now().UnixNano()}
@@ -17,9 +14,8 @@ func (o *Outbox) nowSQL() (string, []any) {
 	return o.base.NowNanos(), nil
 }
 
-// now reads the current time as Unix nanoseconds: the database's clock,
-// or WithClock's. A statement that needs one time in several places reads
-// it once here and binds it.
+// now reads the time once, in Unix nanoseconds, for a statement that needs the
+// same time in several places.
 func (o *Outbox) now(ctx context.Context) (int64, error) {
 	if o.fixed != nil {
 		return o.fixed.Now().UnixNano(), nil

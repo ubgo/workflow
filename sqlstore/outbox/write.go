@@ -12,10 +12,10 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
-// WriteOption sets a field of the start Write keeps.
+// WriteOption sets a field of the start that Write keeps.
 type WriteOption func(*start)
 
-// start is what one entry starts.
+// start is what Write was asked to start, but for the flow and its input.
 type start struct {
 	key      string
 	keepKey  bool
@@ -25,27 +25,26 @@ type start struct {
 	labels   map[string]string
 }
 
-// Key is the run's key (workflow.Key), free again when the run has ended. An
-// entry whose key another run holds when it is relayed starts nothing, as
-// Start would: the relay logs it and tells WithOnDropped. Without Key the
-// entry's ID is the key.
+// Key is the run's key, as workflow.Key: the run has it until it ends. An entry whose
+// key another run holds when it is relayed starts nothing (WithOnDropped). Without Key
+// the entry's ID is the key, and is kept. Write does not check a key: one that
+// workflow.Key refuses fails each time it is relayed. Postgres takes 191 characters.
 func Key(k string) WriteOption { return func(s *start) { s.key = k } }
 
-// KeepKey keeps the run's key taken after the run has ended (workflow.KeepKey):
-// a later entry with the same key and input starts nothing. Each one is a
-// warning in the log; WithOnDropped takes its place.
+// KeepKey keeps the key taken after the run has ended, as workflow.KeepKey: a later
+// entry with the same key and input starts nothing.
 func KeepKey() WriteOption { return func(s *start) { s.keepKey = true } }
 
-// At is when the run is due (workflow.At). Zero: when relayed.
+// At is when the run is due, as workflow.At. The zero time: when it is relayed.
 func At(t time.Time) WriteOption { return func(s *start) { s.at = t } }
 
-// Queue is the run's queue (workflow.Queue). Empty: the flow's own.
+// Queue is the run's queue, as workflow.Queue. Empty: the flow's own.
 func Queue(name string) WriteOption { return func(s *start) { s.queue = name } }
 
-// Priority is the run's priority (workflow.Priority).
+// Priority is the run's priority, as workflow.Priority: higher first.
 func Priority(p int) WriteOption { return func(s *start) { s.priority = p } }
 
-// Labels are the run's labels (workflow.Labels).
+// Labels are the run's labels, as workflow.Labels.
 func Labels(m map[string]string) WriteOption { return func(s *start) { s.labels = m } }
 
 // insertSQL writes one entry; now is the SQL of the time it is due and written.
@@ -57,11 +56,10 @@ func insertSQL(now string) string {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ` + now + `, 0, ` + now + `)`
 }
 
-// Write keeps a start of fl with input in inside the app's transaction tx
-// and returns the entry's ID. The entry exists only if tx commits; tx must
-// be open on the database the outbox lives in. The input is checked here
-// the way the flow decodes it, so a start the flow can never read is
-// refused before it is kept.
+// Write keeps a start of fl with input in, in the app's transaction tx, and returns
+// the entry's ID. tx must be open on the database of the outbox; when it does not
+// commit, there is no entry and no run. An input the flow could not read is refused
+// here. After any error of the database, roll tx back.
 func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.Flow[In, Out], in In, opts ...WriteOption) (string, error) {
 	if o == nil || tx == nil {
 		return "", fmt.Errorf("%w: outbox.Write needs an outbox and a transaction", ErrInvalid)

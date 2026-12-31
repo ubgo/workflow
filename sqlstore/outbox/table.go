@@ -2,27 +2,27 @@ package outbox
 
 import "github.com/ubgo/workflow/sqlstore/internal/decl"
 
-// tableStem names the table, <prefix>outboxes.
+// tableStem is the table's name without the prefix.
 const tableStem = "outboxes"
 
-// table is <prefix>outboxes: one row is one start written in an app's
-// transaction and waiting for a relay, or dead after its last failure.
+// table is one row for each start that Write or a trigger kept and no relay is done
+// with yet.
 func table() decl.Table {
 	return decl.Table{
 		Stem: tableStem,
 		Type: "Outbox",
 		Cols: []decl.Column{
-			// seq is the relay order: first written, first relayed.
+			// seq counts the entries: first written, first relayed.
 			decl.Serial("seq"),
 			// id is the entry's ID and the run's key when it had none.
 			decl.Col("id", decl.ID),
 			decl.Col("flow", decl.Name),
-			// version is the flow version Write was given (0 from a
-			// trigger); the relay starts the version of its Route.
+			// version is the flow's when Write was called, 0 from a
+			// trigger. It is for people: a relay starts its Route's.
 			decl.Col("version", decl.Int),
 			// input is the plain JSON of the flow's input.
 			decl.Col("input", decl.Blob),
-			// run_key is the key Write was given; NULL: the entry's ID.
+			// run_key is the key Write was given; NULL: id is the key.
 			decl.Null("run_key", decl.Name),
 			// keep_key is 1 when the run keeps run_key after its end.
 			decl.Col("keep_key", decl.Int),
@@ -32,29 +32,30 @@ func table() decl.Table {
 			decl.Col("priority", decl.Int),
 			// labels is a JSON object.
 			decl.Col("labels", decl.Text),
-			// status is pending or dead.
+			// status is statusPending or statusDead.
 			decl.Col("status", decl.Short),
-			// attempts counts failed starts.
+			// attempts counts the starts that failed.
 			decl.Col("attempts", decl.Int),
-			// due is when the entry may be claimed (after a failure: its
-			// backoff).
+			// due is when a relay may claim the entry: when it was
+			// written, and after a failure when its backoff ends.
 			decl.Col("due", decl.Int),
+			// lease_token names the claim that has the entry, until
+			// lease_until; NULL and 0 when none has it.
 			decl.Null("lease_token", decl.ID),
 			decl.Col("lease_until", decl.Int),
 			decl.Col("created_at", decl.Int),
 			decl.Null("last_err", decl.Text),
 		},
 		Uniques: [][]string{
-			// An entry's ID names one entry: the relay's delete, ListDead
-			// and Requeue find it by it, and it is a run's key.
+			// An ID names one entry: a relay deletes by it, ListDead and
+			// Requeue find by it, and a run's id is made from it.
 			decl.Keys("id"),
 		},
 		Indexes: []decl.Index{
-			// The relay's claim, one flow at a time: the due pending entries
-			// of a flow in claim order, so a claim reads only the rows it
-			// takes, never another flow's or the rest of the backlog.
+			// A claim: the due entries of one flow in the order they are
+			// taken, so it reads no row but the ones it takes.
 			decl.Ix("status", "flow", "due", "seq"),
-			// The read of a claimed batch by its lease token.
+			// The entries a claim has taken.
 			decl.Ix("lease_token"),
 		},
 	}

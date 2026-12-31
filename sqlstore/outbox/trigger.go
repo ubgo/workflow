@@ -9,18 +9,18 @@ import (
 	"github.com/ubgo/sqlb"
 )
 
-// ChangeOp is a row change a trigger fires on.
+// ChangeOp is a kind of change a trigger fires on.
 type ChangeOp string
 
-// The row changes ChangeTrigger can fire on.
+// The changes a trigger can fire on.
 const (
 	OnInsert ChangeOp = "INSERT"
 	OnUpdate ChangeOp = "UPDATE"
 	OnDelete ChangeOp = "DELETE"
 )
 
-// suffix is the per-operation suffix of a trigger's name on SQLite, which
-// takes one operation per trigger.
+// suffix ends the name of a trigger on SQLite, where a trigger fires on one kind of
+// change only.
 func (op ChangeOp) suffix() string {
 	switch op {
 	case OnInsert:
@@ -32,94 +32,72 @@ func (op ChangeOp) suffix() string {
 	}
 }
 
-// TriggerSpec describes a row trigger on an app table that writes an
-// outbox entry for every change it fires on, so a relay starts a run for it
-// after the change commits: a change made by any program, a migration or a
-// person at a SQL prompt, not only by Go code that calls Write.
+// TriggerSpec says which changes of an app's table write an entry, and what is in
+// it. Names are plain identifiers: letters, digits and _, at most 63.
 type TriggerSpec struct {
-	// Table is the app table the trigger watches. Required.
+	// Table is the app's table. Required.
 	Table string
-	// TableSchema is the Postgres schema holding Table (and the trigger
-	// function); empty uses the search_path. Refused on SQLite.
+	// TableSchema is the Postgres schema of Table and of the trigger's
+	// function; empty: the search_path decides. SQLite refuses it.
 	TableSchema string
-	// Ops are the changes the trigger fires on, each at most once.
-	// Required.
+	// Ops are the changes to fire on, each once. Required.
 	Ops []ChangeOp
-	// Flow is the flow's name. Required. It is written into the SQL as a
-	// string literal, so it is limited to letters, digits and _ . : / @ -
-	// (1 to 191 characters).
+	// Flow is the name of the flow to start. Required. Letters, digits and
+	// _ . : / @ - only, at most 191, since it is written into the SQL.
 	Flow string
-	// Columns are copied into the input, a JSON object with one field per
-	// column under the column's name: the new row's values on insert and
-	// update, the old row's on delete. Required, 1 to 50 (Postgres's
-	// json_build_object takes 100 arguments). SQLite's json_object refuses
-	// a binary column at change time, failing the app's statement: leave it
-	// out.
+	// Columns are the fields of the input, a JSON object, under their own
+	// names: the row's new values, or the old ones on a delete. Required, at
+	// most 50 with OpField. On SQLite leave out binary columns: JSON cannot
+	// hold them, and the app's own statement would fail.
 	Columns []string
-	// OpField, when set, adds the change to the input under this name:
-	// "insert", "update" or "delete". A plain identifier, not one of
-	// Columns.
+	// OpField, when set, is one more field of the input: "insert", "update"
+	// or "delete". No column in Columns may have the same name.
 	OpField string
-	// KeyColumn, when set, makes the column's value (as text) the run's
-	// key, kept for good: one run per row, ever. It suits an OnInsert
-	// trigger: a later change of the row has another input, so its start
-	// is a key conflict, retried and then dead. Empty: every change gets
-	// its own run, keyed by the entry's ID.
+	// KeyColumn, when set, makes this column's value the run's key, kept after
+	// the run ends: one run for each row. Use it with OnInsert alone. A later
+	// change of the row has another input, so its start is refused
+	// (workflow.ErrKeyConflict). Empty: a run for each change.
 	KeyColumn string
 	// Priority is the run's priority.
 	Priority int
-	// Name is the trigger's name. The default is the outbox's table prefix,
-	// Table and "_outbox" (flow_orders_outbox). On SQLite it gets a suffix
-	// per operation (_ins, _upd, _del); on Postgres the function is Name
-	// plus "_fn". A plain identifier of at most 59 characters.
+	// Name is the trigger's name, at most 59 characters; empty: the prefix,
+	// Table and "_outbox" (flow_orders_outbox). SQLite has a trigger for each
+	// change, with _ins, _upd or _del after the name; on Postgres the
+	// function's name ends in _fn.
 	Name string
 }
 
-// TriggerSQL is a change trigger as SQL text.
+// TriggerSQL is the SQL of a trigger, for the app's migrations.
 type TriggerSQL struct {
-	// Create installs the trigger, in order. Running it again replaces the
-	// trigger (each CREATE follows a DROP ... IF EXISTS; the Postgres
-	// function is CREATE OR REPLACE), so it is safe in a migration that may
-	// run again. Apply it after the outbox table exists, and in one
-	// transaction, on SQLite begun with BEGIN IMMEDIATE: between a DROP and
-	// its CREATE no change is written down, and on SQLite the CREATE can be
-	// refused, by another connection of a pool that still knows the dropped
-	// trigger or by a write that came between the two.
+	// Create installs the trigger, or replaces it. Run the statements in
+	// order, after Outbox.Migrate and in one transaction: a change made
+	// between a DROP and its CREATE writes no entry. On SQLite begin with
+	// BEGIN IMMEDIATE, or another connection can make a CREATE fail.
 	Create []string
 	// Drop removes what Create installed.
 	Drop []string
 }
 
-// identPattern is a plain SQL identifier, so a quoted name can never carry
-// another statement.
+// identPattern is a plain SQL identifier: with nothing else in a name, a name can never
+// carry a statement of its own.
 var identPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
-// flowLiteral is what a flow name may hold to be written as a string
-// literal: no quote and no backslash.
+// flowLiteral is a flow's name that may stand in SQL between quotes: it has no quote and
+// no backslash.
 var flowLiteral = regexp.MustCompile(`^[A-Za-z0-9_.:/@-]{1,191}$`)
 
-// maxTriggerColumns bounds Columns plus OpField: json_build_object takes at
-// most 100 arguments.
+// maxTriggerColumns is how many fields the input may have: Postgres's json_build_object
+// takes 100 arguments, two for each.
 const maxTriggerColumns = 50
 
-// maxTriggerName is Postgres's identifier limit.
+// maxTriggerName is the longest name Postgres keeps; it cuts off the rest.
 const maxTriggerName = 63
 
-// ChangeTrigger returns the SQL that installs a row trigger on spec.Table
-// writing an outbox entry for each change in spec.Ops, for dialect d
-// (Postgres or SQLite) and the table options among opts (WithTablePrefix,
-// WithSchema). It renders text only and touches no database.
-//
-// The entry is what Write keeps for spec.Flow with the JSON object of
-// spec.Columns as input, spec.Priority, spec.KeyColumn's value as the key
-// when set, no labels and no due time, due at once. Its ID is "obx_" and 32
-// random hex digits, made by the database (Postgres 13's gen_random_uuid,
-// SQLite's randomblob), and it is written inside the statement that changed
-// the row, so it commits or rolls back with it. Its version is 0: the relay
-// starts its Route's version.
-//
-// Every name is checked before it reaches the SQL; anything else is
-// refused with ErrInvalid.
+// ChangeTrigger is the SQL of a trigger that writes an entry for each change of a
+// row, whoever makes it: another program, a migration, a person at a prompt. The
+// entry commits or rolls back with the change, and a relay starts spec.Flow for it.
+// It only writes text, for dialect d and opts (WithTablePrefix, WithSchema).
+// Postgres 13 or later. A spec it cannot use is ErrInvalid.
 func ChangeTrigger(d sqlb.Dialect, spec TriggerSpec, opts ...Option) (TriggerSQL, error) {
 	o, err := build(nil, d, opts)
 	if err != nil {
@@ -134,7 +112,7 @@ func ChangeTrigger(d sqlb.Dialect, spec TriggerSpec, opts ...Option) (TriggerSQL
 	return o.sqliteTrigger(spec), nil
 }
 
-// checkTrigger validates spec and fills in its default Name.
+// checkTrigger refuses a spec that cannot be used, and gives it a Name when it has none.
 func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 	invalid := func(format string, args ...any) error {
 		return fmt.Errorf("%w: outbox.ChangeTrigger: "+format, append([]any{ErrInvalid}, args...)...)
@@ -214,14 +192,13 @@ func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 	return nil
 }
 
-// insertColumns is the column list every trigger writes, in the order
-// triggerInsert renders its values.
+// insertColumns are the columns a trigger writes, in the order of triggerInsert.
 const insertColumns = "id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, " +
 	"status, attempts, due, lease_until, created_at"
 
-// triggerInsert is the INSERT a trigger runs: id and now are the engine's
-// expressions for a new entry ID and the current Unix nanoseconds, input and
-// key the row's input and key (NULL: none).
+// triggerInsert is the INSERT a trigger runs. id, input, key and now are SQL: a new
+// entry ID, the input as JSON, the run's key or NULL, and the time in Unix nanoseconds.
+// The entry is due at 0, so at once.
 func (o *Outbox) triggerInsert(spec TriggerSpec, id, input, key, now string) string {
 	return "INSERT INTO " + o.base.Name(tableStem) + " (" + insertColumns + ") VALUES (" +
 		id + ", '" + spec.Flow + "', 0, " + input + ", " +
@@ -229,9 +206,8 @@ func (o *Outbox) triggerInsert(spec TriggerSpec, id, input, key, now string) str
 		"'" + statusPending + "', 0, 0, 0, " + now + ")"
 }
 
-// jsonPairs renders the key/value arguments of a JSON object builder: each
-// column's name and the row's value (row is NEW, OLD or r), then the
-// operation under OpField.
+// jsonPairs are the arguments of the function that builds the JSON of the input: each
+// column's name and its value in row (NEW, OLD or r), then OpField and op.
 func (o *Outbox) jsonPairs(spec TriggerSpec, row, op string) string {
 	parts := make([]string, 0, 2*len(spec.Columns)+2)
 	for _, col := range spec.Columns {
@@ -243,8 +219,8 @@ func (o *Outbox) jsonPairs(spec TriggerSpec, row, op string) string {
 	return strings.Join(parts, ", ")
 }
 
-// pgTrigger is the Postgres form: one plpgsql function that reads OLD on a
-// delete and NEW otherwise, and one trigger for every operation chosen.
+// pgTrigger is the trigger on Postgres: one function, and one trigger for all changes
+// that calls it.
 func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 	qual := func(name string) string {
 		if spec.TableSchema == "" {
@@ -282,8 +258,7 @@ func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 	}
 }
 
-// sqliteTrigger is the SQLite form: one trigger per operation, whose body
-// is the one INSERT.
+// sqliteTrigger is the trigger on SQLite: one for each kind of change.
 func (o *Outbox) sqliteTrigger(spec TriggerSpec) TriggerSQL {
 	var out TriggerSQL
 	table := o.base.Dialect.QuoteIdent(spec.Table)

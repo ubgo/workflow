@@ -11,34 +11,27 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// Relay defaults, each overridable by a RelayOption.
+// What a relay does when no RelayOption says otherwise.
 const (
-	// defaultPoll is how often an idle relay looks for entries written by
-	// other processes, or whose backoff ended.
-	defaultPoll = time.Second
-	// defaultBatch caps the entries one claim takes.
-	defaultBatch = 100
-	// defaultLease is how long a claimed batch stays claimed: a relay that
-	// dies loses its batch to another after at most this long.
-	defaultLease = time.Minute
-	// defaultStartTimeout bounds one start on the host, so a hung call
-	// cannot hold the batch past its lease.
+	defaultPoll         = time.Second
+	defaultBatch        = 100
+	defaultLease        = time.Minute
 	defaultStartTimeout = 10 * time.Second
-	// defaultBackoffInitial and defaultBackoffMax space retries of a
-	// failing entry: 1s doubling to 5m.
+	// The first backoff, and the longest: 1s, 2s, 4s and so on, up to 5m.
 	defaultBackoffInitial = time.Second
 	defaultBackoffMax     = 5 * time.Minute
 )
 
-// ErrAlreadyStarted is returned by a second Start of one relay.
+// ErrAlreadyStarted is returned by the second Start of one relay, also after Stop:
+// make a new one with NewRelay.
 var ErrAlreadyStarted = errors.New("outbox: the relay is already started")
 
-// RelayOption configures a Relay. NewRelay returns ErrInvalid for a value it
-// cannot use.
+// RelayOption is an option of NewRelay.
 type RelayOption func(*Relay) error
 
-// WithPollInterval sets how often an idle relay looks for entries; it must be
-// above zero.
+// WithPollInterval sets how often an idle relay looks for entries: those another
+// process wrote, and those whose backoff ended (default one second). It must be above
+// zero. In the process that writes, Relay.Notify makes the wait needless.
 func WithPollInterval(d time.Duration) RelayOption {
 	return func(r *Relay) error {
 		r.poll = d
@@ -46,7 +39,7 @@ func WithPollInterval(d time.Duration) RelayOption {
 	}
 }
 
-// WithBatchSize sets how many entries one claim takes, at least 1.
+// WithBatchSize sets how many entries one claim takes at most (default 100, at least 1).
 func WithBatchSize(n int) RelayOption {
 	return func(r *Relay) error {
 		if n < 1 {
@@ -57,8 +50,9 @@ func WithBatchSize(n int) RelayOption {
 	}
 }
 
-// WithLease sets how long a claimed batch stays claimed. It must exceed twice
-// the start timeout (a start, and the question for its run).
+// WithLease sets for how long a claim keeps its entries from other relays (default one
+// minute): when a relay dies, another takes them after this time. It must be longer
+// than twice the start timeout.
 func WithLease(d time.Duration) RelayOption {
 	return func(r *Relay) error {
 		r.lease = d
@@ -66,7 +60,8 @@ func WithLease(d time.Duration) RelayOption {
 	}
 }
 
-// WithStartTimeout bounds one start on the host; it must be above zero.
+// WithStartTimeout sets how long one start on the host may take (default 10 seconds).
+// A longer one is a failure, and the entry is tried again. It must be above zero.
 func WithStartTimeout(d time.Duration) RelayOption {
 	return func(r *Relay) error {
 		r.timeout = d
@@ -82,9 +77,10 @@ func above(d time.Duration, what string) error {
 	return nil
 }
 
-// WithBackoff sets the wait after an entry's n-th failed start: initial
-// doubled n-1 times, at most max. A zero initial retries at once. A time below
-// zero and a max below initial are refused.
+// WithBackoff sets how long a failed entry waits: initial after the first failure,
+// then twice as long each time, at most max (default one second, up to five minutes).
+// A zero initial tries again at once. NewRelay refuses an initial below zero, and a
+// max below initial.
 func WithBackoff(initial, max time.Duration) RelayOption {
 	return func(r *Relay) error {
 		if initial < 0 || max < initial {
@@ -95,8 +91,8 @@ func WithBackoff(initial, max time.Duration) RelayOption {
 	}
 }
 
-// WithMaxAttempts makes an entry dead after n failed starts. Zero (the
-// default) retries forever.
+// WithMaxAttempts makes an entry dead after n failed starts: no relay tries it again
+// until Requeue. Zero, the default, tries for ever, so no entry is ever dead.
 func WithMaxAttempts(n int) RelayOption {
 	return func(r *Relay) error {
 		if n < 0 {
@@ -107,20 +103,19 @@ func WithMaxAttempts(n int) RelayOption {
 	}
 }
 
-// DeadFunc is told about an entry the moment it goes dead, with the last
-// start error, after the dead status is written. It runs on the relay's
-// goroutine, so slow work belongs elsewhere. ctx is not cancelled by Stop.
+// DeadFunc hears of an entry that has just become dead, and why its last start failed.
+// It runs on the relay's goroutine: hand slow work to another. Stop does not cancel
+// ctx. A relay that dies just before the call tells nobody; ListDead has the entry.
 type DeadFunc func(ctx context.Context, e DeadEntry, cause error)
 
-// DropFunc is told about an entry that is done and started no run. cause is
-// what Start answered: workflow.ErrExists when another run holds the entry's
-// key, workflow.ErrSkipped when the flow's limit was full and says to skip
-// then. It runs on the relay's goroutine once the entry is deleted, so a relay
-// that dies in between tells nobody. ctx is not cancelled by Stop.
+// DropFunc hears of an entry that is done and started no run: cause is
+// workflow.ErrExists when another run holds its key, workflow.ErrSkipped when the
+// flow's limit was full and it says SkipWhenFull. The entry is deleted by then, so a
+// relay that dies just before the call tells nobody. It runs as a DeadFunc does.
 type DropFunc func(ctx context.Context, e DeadEntry, cause error)
 
-// WithOnDropped sets the hook told about each entry that started no run.
-// Without one, such entries are logged as warnings.
+// WithOnDropped sets who hears of the entries that started no run. Without it each is a
+// warning in the log (WithLogger).
 func WithOnDropped(fn DropFunc) RelayOption {
 	return func(r *Relay) error {
 		if fn == nil {
@@ -131,9 +126,8 @@ func WithOnDropped(fn DropFunc) RelayOption {
 	}
 }
 
-// WithOnDead sets the hook told about each entry that goes dead; ListDead
-// and Requeue are the read and replay side. Without one, dead entries are
-// logged.
+// WithOnDead sets who hears of the entries that become dead. Without it each is an error
+// in the log (WithLogger).
 func WithOnDead(fn DeadFunc) RelayOption {
 	return func(r *Relay) error {
 		if fn == nil {
@@ -144,14 +138,14 @@ func WithOnDead(fn DeadFunc) RelayOption {
 	}
 }
 
-// Relay starts committed outbox entries on a host. Build it with
-// Outbox.NewRelay; nothing runs until Start, and Flush relays once without
-// starting anything.
+// Relay starts the runs of committed entries on a host. Outbox.NewRelay makes one.
+// Start keeps it running in the background; Flush relays once what is due. Its methods
+// may be called from several goroutines.
 type Relay struct {
 	o           *Outbox
 	host        workflow.Host
 	routes      map[string]Route
-	flows       []any // the routed flow names, the claim's IN list
+	flows       []any // the names of the routed flows, as arguments
 	poll        time.Duration
 	batch       int
 	lease       time.Duration
@@ -161,7 +155,7 @@ type Relay struct {
 	maxAttempts int
 	onDead      DeadFunc
 	onDropped   DropFunc
-	turn        atomic.Uint64 // counts claims: each begins with the next flow
+	turn        atomic.Uint64 // counts claims: each begins with another flow
 
 	mu      sync.Mutex
 	started bool
@@ -170,9 +164,10 @@ type Relay struct {
 	done    chan struct{} // closed when the loop exits
 }
 
-// NewRelay returns a relay that starts this outbox's entries of the routed
-// flows on host. Entries of other flows are left for the relays that route
-// them.
+// NewRelay returns a relay that starts the entries of the flows in routes on host, an
+// engine for one. It leaves the entries of other flows alone, for relays that have a
+// Route for them. A route given twice, no route at all, or an option it cannot use is
+// ErrInvalid; a flow that is not valid returns its own error.
 func (o *Outbox) NewRelay(host workflow.Host, routes []Route, opts ...RelayOption) (*Relay, error) {
 	if host == nil || len(routes) == 0 {
 		return nil, fmt.Errorf("%w: NewRelay needs a host and at least one route", ErrInvalid)
@@ -213,8 +208,9 @@ func (o *Outbox) NewRelay(host workflow.Host, routes []Route, opts ...RelayOptio
 	return r, nil
 }
 
-// Start runs the relay loop until ctx ends or Stop is called. It does not
-// block, and it does not migrate.
+// Start relays in the background, on one goroutine, until ctx ends or Stop is called.
+// What goes wrong there is logged (WithLogger). A relay starts once: a second call is
+// ErrAlreadyStarted.
 func (r *Relay) Start(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -228,9 +224,8 @@ func (r *Relay) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop ends the loop and waits for it. Entries claimed but not yet started
-// are released for any relay at once. Safe to call more than once, and
-// before Start.
+// Stop ends the relay and waits until it has. Entries it had claimed and not started
+// are free for other relays at once. It may be called again, and before Start.
 func (r *Relay) Stop() {
 	r.mu.Lock()
 	cancel, done := r.cancel, r.done
@@ -242,8 +237,8 @@ func (r *Relay) Stop() {
 	<-done
 }
 
-// Notify wakes the loop to relay now rather than at its next poll: call it
-// after committing a transaction that wrote to the outbox. It never blocks.
+// Notify makes a started relay look for entries now and not at its next poll. Call it
+// after the commit of a transaction that wrote some. It never waits.
 func (r *Relay) Notify() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -276,16 +271,14 @@ func (r *Relay) loop(ctx context.Context) {
 	}
 }
 
-// Flush relays every entry due now and returns how many are done: started
-// on the host, found already started, or skipped by the flow's
-// SkipWhenFull. It
-// claims a batch at a time until a batch comes back short or delivers
-// nothing. An error is a database failure; a failed start is recorded on
-// the entry and retried later, not returned.
+// Flush relays what is due now and returns how many entries are done: their run is
+// started, or was there already, or is not wanted (DropFunc). A start that fails is not
+// an error here: the entry is tried again later, and Flush ends when a whole batch
+// fails. An error is one of the database.
 func (r *Relay) Flush(ctx context.Context) (int, error) {
 	total := 0
 	for {
-		mark := r.o.clk.Now() // before the claim reads the time its lease counts from
+		mark := r.o.clk.Now() // taken before the claim, so the lease ends no earlier than mark.Add(r.lease)
 		batch, token, err := r.claim(ctx)
 		if err != nil || len(batch) == 0 {
 			return total, err
@@ -298,7 +291,7 @@ func (r *Relay) Flush(ctx context.Context) (int, error) {
 	}
 }
 
-// backoff is the wait after the n-th failed start.
+// backoff is how long an entry waits after its n-th failed start.
 func (r *Relay) backoff(n int64) time.Duration {
 	d := r.initial
 	for i := int64(1); i < n && d > 0; i++ {

@@ -11,20 +11,22 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/decl"
 )
 
-// MigrationOwner is the outbox's owner in the ledger, beside sqlstore's
-// own, so the two keep separate histories in one ledger table.
+// MigrationOwner is the owner of the outbox's table in the ledger of migrations. It is
+// another one than the store's, so the two may share a ledger. Under another prefix
+// than the default the recorded name ends in "@<prefix>", under a schema in
+// "@<schema>.<prefix>".
 const MigrationOwner = "ubgo/workflow/sqlstore/outbox/v3"
 
-// Generation is the generation of the declared table. Raise it with every
-// change to it once a release is tagged.
+// Generation counts the changes of the declared table. Raise it with each change of it
+// once a release is tagged.
 const Generation = 1
 
-// ErrSchemaTooNew is returned by Migrate for a database a newer release
-// migrated.
+// ErrSchemaTooNew is returned by Migrate when a newer release has migrated the
+// database. Deploy that release or a newer one.
 var ErrSchemaTooNew = migrate.ErrNewerDatabase
 
-// Contribution is the outbox table for an application's one migrate.Auto
-// call.
+// Contribution is the outbox's table for an app that calls migrate.Auto itself, once for
+// all its tables.
 func (o *Outbox) Contribution() migrate.Contribution {
 	return migrate.Contribution{
 		Owner:      o.base.Owner(MigrationOwner, sqlstore.DefaultTablePrefix),
@@ -33,15 +35,15 @@ func (o *Outbox) Contribution() migrate.Contribution {
 	}
 }
 
-// MigrateConfig is the migrate.Config Migrate runs with: the ledger and the
-// lock sqlstore takes for the same prefix and schema (<prefix>migrations,
-// <prefix>migrate), so a store and its outbox never migrate at once.
+// MigrateConfig is what Migrate gives migrate.Auto: the ledger <prefix>migrations and
+// the lock <prefix>migrate, both the store's own when it has the same prefix and
+// schema, so the two never migrate at the same time.
 func (o *Outbox) MigrateConfig() migrate.Config { return o.base.MigrateConfig() }
 
-// Migrate brings the outbox table to this release's declaration under the
-// migration lock, so concurrent calls are safe. It never drops anything and
-// refuses with ErrSchemaTooNew a database a newer release migrated. Write
-// and relays never migrate: running it is the deploy's decision.
+// Migrate creates the table, or brings it to this release's form. Several processes may
+// call it at once. It drops nothing, and nothing else migrates: call it when you
+// deploy, before the first Write. A database that a newer release has migrated is
+// ErrSchemaTooNew.
 func (o *Outbox) Migrate(ctx context.Context) error {
 	if _, err := migrate.Auto(ctx, o.db, o.MigrateConfig(), o.Contribution()); err != nil {
 		return fmt.Errorf("outbox: migrate: %w", err)
@@ -49,10 +51,9 @@ func (o *Outbox) Migrate(ctx context.Context) error {
 	return nil
 }
 
-// InstallScript is the DDL that creates the outbox table on an empty
-// database, for dialect d and the table options among opts, for teams
-// whose DDL goes through their own pipeline. A later Migrate only records
-// it.
+// InstallScript is the SQL that creates the table in an empty database, for a team that
+// applies its SQL by other means. Of opts it reads WithTablePrefix and WithSchema. A
+// later Migrate finds the table there and only records it.
 func InstallScript(d sqlb.Dialect, opts ...Option) (ddl.Script, error) {
 	o, err := build(nil, d, opts)
 	if err != nil {

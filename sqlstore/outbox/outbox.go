@@ -13,27 +13,23 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
-// Entry states as stored in the status column. A delivered entry is
-// deleted, so there is no sent state.
+// The states of an entry. One that is done is deleted, so it has none.
 const (
-	statusPending = "pending" // waiting for a relay, or for its backoff to end
-	statusDead    = "dead"    // failed WithMaxAttempts times; never relayed again
+	statusPending = "pending" // a relay will start it, once it is due
+	statusDead    = "dead"    // it failed WithMaxAttempts times: only Requeue brings it back
 )
 
-// ErrInvalid is returned for a call given something it cannot use.
+// ErrInvalid is returned for a call, an option or a trigger that the outbox cannot
+// use; the text says why. It is sqlstore.ErrInvalid.
 var ErrInvalid = sqlstore.ErrInvalid
 
-// Option configures an Outbox. New returns ErrInvalid for a value it cannot use.
+// Option is an option of New. The ones about the table (WithTablePrefix, WithSchema)
+// are for ChangeTrigger and InstallScript too.
 type Option func(*Outbox) error
 
-// WithClock makes the outbox read c instead of the database's clock for
-// due times, backoff and lease ends, and drive the relay's poll timer and
-// its own lease count with c. It is for tests that move time by hand (a
-// clock.Fake); every process that shares the table must then share c.
-// Without it the times written and compared are the database's, read in
-// the statement (clock_timestamp() on Postgres), so relays whose machine
-// clocks differ never take each other's live batches, and the relay's
-// timers are the process's.
+// WithClock makes the outbox and its relays take the time from c, in place of the
+// database and of the process. It is for tests that move the time by hand
+// (clock.Fake). Every process that shares the table must then share c.
 func WithClock(c clock.Clock) Option {
 	return func(o *Outbox) error {
 		if c == nil {
@@ -44,9 +40,9 @@ func WithClock(c clock.Clock) Option {
 	}
 }
 
-// WithTablePrefix sets the prefix of the outbox table and its ledger
-// (default sqlstore.DefaultTablePrefix). Give the store's prefix, so both
-// share one ledger and one migration lock.
+// WithTablePrefix sets how the names of the table and of its ledger of migrations
+// begin (default sqlstore.DefaultTablePrefix). Beside a store in the same database,
+// give the store's own prefix. Lower-case letters, digits and _, at most 31.
 func WithTablePrefix(p string) Option {
 	return func(o *Outbox) error {
 		o.base.Prefix = p
@@ -54,7 +50,8 @@ func WithTablePrefix(p string) Option {
 	}
 }
 
-// WithSchema keeps the table in a Postgres schema, which must exist.
+// WithSchema keeps the table in this Postgres schema, which must exist. SQLite has
+// none, so New refuses it there.
 func WithSchema(s string) Option {
 	return func(o *Outbox) error {
 		o.base.Schema = s
@@ -62,15 +59,15 @@ func WithSchema(s string) Option {
 	}
 }
 
-// IDGenerator returns a new entry ID, 1 to 64 bytes, unique across every
-// writer of the table: it is also the key of the run when Write had none.
+// IDGenerator returns a new entry ID of 1 to 64 bytes. No two writers of the table may
+// ever make the same one: it names the entry, and is the run's key when Write was
+// given none.
 type IDGenerator func() (string, error)
 
 // DefaultIDGenerator returns "obx_" and 16 random bytes in hex.
 func DefaultIDGenerator() (string, error) { return randomID("obx"), nil }
 
-// WithIDGenerator sets how entry IDs are made (UUIDv7, ULID, the app's
-// own).
+// WithIDGenerator sets how entry IDs are made: UUIDv7, ULID or the app's own.
 func WithIDGenerator(g IDGenerator) Option {
 	return func(o *Outbox) error {
 		if g == nil {
@@ -81,8 +78,8 @@ func WithIDGenerator(g IDGenerator) Option {
 	}
 }
 
-// WithLogger sets where relays report what they cannot return to a caller
-// (a failed start, a dead entry). The default discards.
+// WithLogger sets where the relays log what no call returns: a failed start, a dead
+// entry, an entry that started no run. Nothing is logged by default.
 func WithLogger(l *slog.Logger) Option {
 	return func(o *Outbox) error {
 		if l == nil {
@@ -96,8 +93,9 @@ func WithLogger(l *slog.Logger) Option {
 // maxIDLen is the width of the id column.
 const maxIDLen = 64
 
-// Outbox is one outbox table. It holds no state of its own: every entry is
-// a row.
+// Outbox is one outbox table: Write puts entries in it, and a relay (NewRelay) takes
+// them out. Every entry is a row, so any number of Outbox values in any number of
+// processes may use one table.
 type Outbox struct {
 	db    *sql.DB
 	base  dbx.DB // the engine, and how the table is named
@@ -107,8 +105,10 @@ type Outbox struct {
 	log   *slog.Logger
 }
 
-// New returns the outbox over db, whose SQL dialect is d (Postgres or
-// SQLite). It opens nothing and starts nothing; Migrate creates the table.
+// New returns the outbox in db, whose SQL dialect is d: pg.Dialect{} or
+// sqlite.Dialect{}. db is the database of the app's own writes. New reads nothing and
+// starts nothing; Migrate creates the table. A dialect or an option it cannot use is
+// ErrInvalid.
 func New(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Outbox, error) {
 	if db == nil {
 		return nil, fmt.Errorf("%w: outbox.New needs a *sql.DB", ErrInvalid)
@@ -116,8 +116,8 @@ func New(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Outbox, error) {
 	return build(db, d, opts)
 }
 
-// build is New without the pool: ChangeTrigger and InstallScript render
-// text only.
+// build is New without a database, for ChangeTrigger and InstallScript, which only
+// write text.
 func build(db *sql.DB, d sqlb.Dialect, opts []Option) (*Outbox, error) {
 	if d == nil {
 		return nil, fmt.Errorf("%w: the outbox needs a dialect", ErrInvalid)
@@ -145,7 +145,7 @@ func build(db *sql.DB, d sqlb.Dialect, opts []Option) (*Outbox, error) {
 	return o, nil
 }
 
-// newID asks the generator for an entry ID and checks it fits the column.
+// newID asks the generator for an entry ID, and refuses one the column cannot hold.
 func (o *Outbox) newID() (string, error) {
 	id, err := o.ids()
 	if err != nil {
@@ -157,9 +157,7 @@ func (o *Outbox) newID() (string, error) {
 	return id, nil
 }
 
-// randomID is prefix, "_" and 16 random bytes in hex: the default entry ID
-// and every lease token. crypto/rand.Read never fails on a supported
-// platform.
+// randomID is prefix, "_" and 16 random bytes in hex.
 func randomID(prefix string) string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])

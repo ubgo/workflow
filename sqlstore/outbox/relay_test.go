@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// TestBackoff pins the wait after each failed start: initial doubling up to
-// max, and zero initial retrying at once.
+// TestBackoff: the wait doubles with each failed start and never passes max; a zero
+// initial does not wait.
 func TestBackoff(t *testing.T) {
 	r := &Relay{initial: time.Second, max: 5 * time.Second}
 	for n, want := range map[int64]time.Duration{

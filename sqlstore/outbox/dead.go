@@ -12,22 +12,21 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-// DeadEntry is an entry that failed WithMaxAttempts starts and is no
-// longer relayed, as ListDead and a DeadFunc see it.
+// DeadEntry is an entry as ListDead, a DeadFunc and a DropFunc see it. A dead one
+// failed WithMaxAttempts times and is not relayed any more, until Requeue.
 type DeadEntry struct {
-	ID       string // what Requeue takes
-	Flow     string
-	Version  int    // the version Write was given; 0 from a trigger
-	Input    []byte // the plain JSON of the input
-	Key      string // the key Write was given; empty: the entry's ID
-	KeepKey  bool   // the run keeps Key after its end
-	At       time.Time
-	Queue    string
-	Priority int
-	Labels   map[string]string
-	Attempts int    // how many starts failed
-	LastErr  string // the last start's error
-	// CreatedAt is when the entry was written.
+	ID        string // what Requeue takes
+	Flow      string
+	Version   int       // the flow's version when Write was called; 0 from a trigger
+	Input     []byte    // the plain JSON of the input
+	Key       string    // the key Write was given; empty: the entry's ID is the key
+	KeepKey   bool      // whether KeepKey was given
+	At        time.Time // when the run is due; zero: when it is relayed
+	Queue     string    // empty: the flow's own
+	Priority  int
+	Labels    map[string]string
+	Attempts  int    // how many starts failed
+	LastErr   string // why the last one failed
 	CreatedAt time.Time
 }
 
@@ -39,17 +38,19 @@ const (
 
 // DeadQuery selects a page of dead entries, oldest first.
 type DeadQuery struct {
-	// Flow keeps only entries of this flow; empty keeps all.
+	// Flow is the flow whose entries to list; empty: every flow's.
 	Flow string
-	// After continues after the entry with this ID (the last of the
-	// previous page); empty starts at the oldest.
+	// After is the ID of the last entry of the page before; empty: begin at
+	// the oldest.
 	After string
-	// Limit is the page size: zero means 100; it is capped at 1000.
+	// Limit is how many entries to return: 100 when it is not above 0, and
+	// never more than 1000.
 	Limit int
 }
 
-// ListDead returns a page of dead entries, oldest first. An After that
-// names no dead entry returns workflow.ErrNotFound rather than restarting.
+// ListDead returns a page of dead entries, oldest first. When DeadQuery.After names
+// no dead entry (it was requeued meanwhile), the error is workflow.ErrNotFound: begin
+// again without it.
 func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error) {
 	limit := q.Limit
 	switch {
@@ -92,10 +93,10 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 	return out, nil
 }
 
-// Requeue makes a dead entry pending again with a fresh attempt count, due
-// at once (Relay.Notify sends it now). It keeps the entry's ID, so the
-// run's key is the same as before. An id that names no dead entry returns
-// workflow.ErrNotFound.
+// Requeue makes a dead entry due at once, with its failures forgotten. Call
+// Relay.Notify to have it relayed now. The run's key and id stay what they were, so
+// an entry whose run exists after all starts no second one. When id names no dead
+// entry the error is workflow.ErrNotFound.
 func (o *Outbox) Requeue(ctx context.Context, id string) error {
 	now, nowArgs := o.nowSQL() // due at once by the database's clock (or WithClock's)
 	args := slices.Concat([]any{statusPending}, nowArgs, []any{id, statusDead})
